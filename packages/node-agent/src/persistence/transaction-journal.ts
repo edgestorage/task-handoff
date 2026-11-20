@@ -32,21 +32,42 @@ export function runInTransaction<T>(client: DatabaseSync, operation: () => T): T
   }
   client.exec("BEGIN IMMEDIATE");
   journal.depth += 1;
+  let result: T;
   try {
-    const result = operation();
+    result = operation();
     client.exec("COMMIT");
-    journal.depth -= 1;
-    if (journal.depth === 0) {
-      const callbacks = journal.afterCommit.splice(0);
-      for (const callback of callbacks) callback();
-    }
-    return result;
   } catch (error) {
     client.exec("ROLLBACK");
     journal.depth -= 1;
     if (journal.depth === 0) journal.afterCommit.length = 0;
     throw error;
   }
+  journal.depth -= 1;
+  // Listener failures occur after a successful commit. Never issue ROLLBACK
+  // after COMMIT or leave callbacks from this transaction for the next one.
+  const callbacks = journal.depth === 0 ? journal.afterCommit.splice(0) : [];
+  for (const callback of callbacks) callback();
+  return result;
+}
+
+export async function runInAsyncTransaction<T>(client: DatabaseSync, operation: () => Promise<T>): Promise<T> {
+  if (client.isTransaction) return operation();
+  const journal = journalFor(client);
+  client.exec("BEGIN IMMEDIATE");
+  journal.depth += 1;
+  let result: T;
+  try {
+    result = await operation();
+    client.exec("COMMIT");
+  } catch (error) {
+    client.exec("ROLLBACK"); journal.depth -= 1;
+    if (journal.depth === 0) journal.afterCommit.length = 0;
+    throw error;
+  }
+  journal.depth -= 1;
+  const callbacks = journal.depth === 0 ? journal.afterCommit.splice(0) : [];
+  for (const callback of callbacks) callback();
+  return result;
 }
 
 /** 在事务内注册提交后副作用；没有打开事务时立即执行。 */

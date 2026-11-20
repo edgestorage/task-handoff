@@ -157,6 +157,7 @@ export type CloudAccountNodes = {
 
 /** One token, two commands; the plaintext token is shown exactly once. */
 export type CloudNodeBindingToken = {
+  bindingToken?: string;
   tokenId: string;
   expiresAt: string;
   command: string;

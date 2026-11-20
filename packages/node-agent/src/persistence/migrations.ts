@@ -734,6 +734,31 @@ const controlPlanePairingCanonicalIdentity = `
 ALTER TABLE na_control_plane_pairings ADD COLUMN canonical_control_plane_id TEXT;
 `;
 
+// Compatibility for v0.0.56: legacy observations cannot prove an accepted
+// request for failed/deleting records. Leave these ambiguous rows without
+// intent; recovery must wait for an explicit new operator request.
+const instanceOperations = `
+CREATE TABLE na_instance_operation_intents (
+  instance_id TEXT PRIMARY KEY NOT NULL REFERENCES na_instances(id) ON DELETE CASCADE ON UPDATE CASCADE,
+  action TEXT NOT NULL CHECK(action IN ('start','restart','stop','delete')),
+  request_revision INTEGER NOT NULL CHECK(request_revision > 0),
+  delete_volumes INTEGER CHECK(delete_volumes IN (0,1)),
+  CHECK((action = 'delete' AND delete_volumes IS NOT NULL) OR (action <> 'delete' AND delete_volumes IS NULL))
+);
+INSERT INTO na_instance_operation_intents (instance_id, action, request_revision)
+SELECT id, CASE WHEN status IN ('starting','registering','registered','running','unhealthy') THEN 'start' ELSE 'stop' END,
+  MAX(state_revision, 1) FROM na_instances
+WHERE status IN ('starting','registering','registered','running','unhealthy','created','stopped','stopping');
+`;
+
+const kubernetesProfile = `
+CREATE TABLE na_kubernetes_profile (
+  singleton_key INTEGER PRIMARY KEY NOT NULL CHECK(singleton_key = 1),
+  runtime_id TEXT NOT NULL REFERENCES na_runtimes(id) ON DELETE RESTRICT ON UPDATE CASCADE,
+  profile_json TEXT NOT NULL
+);
+`;
+
 // All Node Agent domains share this immutable migration sequence.
 export const nodeAgentMigrations = [
   migration("0001_story_domain", initialStoryDomain),
@@ -772,4 +797,6 @@ export const nodeAgentMigrations = [
   migration("0030_th_mini_app_widget_metadata", thMiniAppWidgetMetadata),
   migration("0031_th_mini_app_session_widgets", thMiniAppSessionWidgets),
   migration("0032_control_plane_pairing_canonical_identity", controlPlanePairingCanonicalIdentity),
+  migration("0022_instance_operation_intents", instanceOperations),
+  migration("0023_kubernetes_profile", kubernetesProfile),
 ] as const;

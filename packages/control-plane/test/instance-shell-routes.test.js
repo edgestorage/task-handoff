@@ -196,6 +196,39 @@ test("instance shell uses one Control Plane gateway across every node transport"
   }
 });
 
+test("reachable adapter-owned endpoints need no stored URL for HTTP or WebSocket proxying", async () => {
+  const calls = [];
+  const node = { id: "node_shell" };
+  const gateway = new ControlledInstanceGateway({
+    requireNode: () => node,
+    nodeAgentTransport: () => ({
+      async request(_node, path, init) {
+        calls.push([path, JSON.parse(init.body).path]);
+        return Response.json({ data: { apps: [] } });
+      },
+      async requestStream(_node, path, init) {
+        calls.push([path, JSON.parse(init.body).path]);
+        return new Response("ok");
+      },
+      proxyWebSocket(_node, _socket, path) { calls.push([path]); },
+    }),
+  });
+  const target = { ...instance, ready: true, nodeId: node.id, connectionStatus: "online",
+    target: { strategy: "node-proxy" }, targetStatus: "reachable" };
+  assert.deepEqual(await gateway.request(target, "apps/management"), { apps: [] });
+  assert.deepEqual(await gateway.request({ ...target, targetStatus: "endpoint-unreachable", uiAccessStatus: "reachable" }, "apps/management"), { apps: [] });
+  assert.equal((await gateway.proxyHttp(target, "/api/health")).status, 200);
+  gateway.proxyWebSocket(target, {}, "/api/events");
+  assert.deepEqual(calls, [
+    [`/instances/${instance.id}/proxy`, "/api/apps/management"],
+    [`/instances/${instance.id}/proxy`, "/api/apps/management"],
+    [`/instances/${instance.id}/proxy/stream`, "/api/health"],
+    [`/instances/${instance.id}/proxy/ws/api/events`],
+  ]);
+  await assert.rejects(() => gateway.request({ ...target, targetStatus: "unknown" }, "apps/management"), { code: "INSTANCE_UNREACHABLE" });
+  await assert.rejects(() => gateway.request({ ...target, ready: false }, "apps/management"), { code: "INSTANCE_NOT_READY" });
+});
+
 test("instance shell rejects unauthenticated and offline instances before upgrade", async (t) => {
   const unauthenticated = await harness({ actor: null });
   await unauthenticated.app.ready();

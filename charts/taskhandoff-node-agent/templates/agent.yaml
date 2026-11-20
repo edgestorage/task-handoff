@@ -1,0 +1,162 @@
+{{- if eq .Release.Namespace .Values.workloadNamespace }}
+{{- fail "Agent and workloads require separate pre-created namespaces" }}
+{{- end }}
+{{- $name := include "taskhandoff.name" . }}
+{{- $workloadArch := get .Values.nodeSelector "kubernetes.io/arch" }}
+{{- if and $workloadArch .Values.architecture (ne $workloadArch .Values.architecture) }}
+{{- fail "nodeSelector architecture conflicts with the explicit architecture pin" }}
+{{- end }}
+{{- $arch := coalesce .Values.architecture $workloadArch }}
+{{- if and $arch (not (has $arch .Values.imageArchitectures)) }}
+{{- fail "The requested architecture is not supported by the Agent image" }}
+{{- end }}
+{{- $architectures := .Values.imageArchitectures }}
+{{- if $arch }}
+{{- $architectures = list $arch }}
+{{- end }}
+{{- $profile := dict "version" 1 "namespace" .Values.workloadNamespace "serviceAccountName" $name "storage" (dict "storageClassName" .Values.storageClassName "capacity" .Values.instanceStorage.capacity) "resources" .Values.instanceResources "nodeSelector" .Values.nodeSelector "imagePullSecrets" .Values.imagePullSecrets "security" (dict "podSecurity" "baseline" "uid" 1000 "gid" 1000) }}
+{{- if eq (len $architectures) 1 }}
+{{- $_ := set $profile "architecture" (first $architectures) }}
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels: {{- include "taskhandoff.labels" . | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "taskhandoff.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: {{- include "taskhandoff.labels" . | nindent 4 }}
+  ports:
+    - name: agent
+      port: 8091
+      targetPort: agent
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-profile
+  {{- include "taskhandoff.keep" . | nindent 2 }}
+data:
+  profile.json: |
+    {{- toJson $profile | nindent 4 }}
+{{- if not .Values.agentStorage.existingClaim }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}
+  {{- include "taskhandoff.keep" . | nindent 2 }}
+spec:
+  accessModes: [ReadWriteOncePod]
+  storageClassName: {{ required "A verified RWOP CSI StorageClass is required" .Values.storageClassName | quote }}
+  resources:
+    requests:
+      storage: {{ .Values.agentStorage.capacity | quote }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "taskhandoff.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {{- include "taskhandoff.labels" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "taskhandoff.labels" . | nindent 8 }}
+    spec:
+      # The Agent node identity is the installation, not the ephemeral Pod. A
+      # stable hostname prevents every rollout from surfacing a new default
+      # display name in Control Plane while preserving explicit user renames.
+      hostname: {{ $name | quote }}
+      serviceAccountName: {{ $name }}
+      nodeSelector:
+        kubernetes.io/os: linux
+        {{- if eq (len $architectures) 1 }}
+        kubernetes.io/arch: {{ first $architectures }}
+        {{- end }}
+      {{- if gt (len $architectures) 1 }}
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/arch
+                    operator: In
+                    values: {{ $architectures | toJson }}
+      {{- end }}
+      {{- if .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- range .Values.imagePullSecrets }}
+        - name: {{ . | quote }}
+        {{- end }}
+      {{- end }}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: node-agent
+          image: {{ printf "%s@%s" .Values.image.repository (required "A tested immutable Agent image digest is required" .Values.image.digest) | quote }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: agent
+              containerPort: 8091
+          env:
+            - name: TASK_HANDOFF_KUBERNETES_RUNTIME_ENABLED
+              value: {{ ternary "1" "0" .Values.enabled | quote }}
+            - name: TASK_HANDOFF_KUBERNETES_PROFILE_PATH
+              value: /etc/task-handoff/profile.json
+            - name: TASK_HANDOFF_POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - name: TASK_HANDOFF_POD_NAMESPACE
+              valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
+            - name: TASK_HANDOFF_POD_UID
+              valueFrom: { fieldRef: { fieldPath: metadata.uid } }
+            - name: TASK_HANDOFF_NODE_AGENT_CONTAINER_URL
+              value: {{ printf "http://%s.%s.svc:8091" $name .Release.Namespace | quote }}
+          {{- if .Values.existingSecret }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.existingSecret | quote }}
+          {{- end }}
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          readinessProbe:
+            exec:
+              command:
+                - node
+                - -e
+                - >-
+                  const http=require('node:http');
+                  const request=http.get({socketPath:'/run/task-handoff/node-agent.sock',path:'/api/node-agent/ready'},response=>{
+                  response.resume();response.on('end',()=>process.exit(response.statusCode===200?0:1));});
+                  request.setTimeout(3000,()=>{request.destroy();process.exit(1)});
+                  request.on('error',()=>process.exit(1));
+            timeoutSeconds: 5
+            periodSeconds: 5
+          startupProbe:
+            tcpSocket: { port: agent }
+            periodSeconds: 2
+            failureThreshold: 150
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/task-handoff/node-agent }
+            - { name: profile, mountPath: /etc/task-handoff, readOnly: true }
+            - { name: ipc, mountPath: /run/task-handoff }
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ default $name .Values.agentStorage.existingClaim | quote }}
+        - name: profile
+          configMap:
+            name: {{ $name }}-profile
+        - name: ipc
+          emptyDir: { medium: Memory, sizeLimit: 16Mi }

@@ -1,3 +1,4 @@
+import { NodeAgentKubernetesInstallationSchema } from "@task-handoff/protocol/control-plane";
 import { registerRemoteDesktopRoutes } from "./remote-desktop-routes.ts";
 import type { DesktopAccess, DesktopPrincipal } from "../remote-desktop/access.ts";
 import { openRemoteDesktopRelayChannel } from "../remote-desktop/relay-channel.ts";
@@ -1508,9 +1509,11 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
   // and degrades to `signedIn: false` so the UI can show sign-in guidance
   // instead of an error.
   app.get("/api/cloud-connectivity/account-nodes", async (request) => {
+    if (!cloudConnectivityEnabled) {
+      return { data: { signedIn: false, nodeRelay: cloudConnectivityRuntime.nodeRelayState(), items: [] } };
+    }
     await requireCloudConnectivityAdmin(request);
     const nodeRelay = cloudConnectivityRuntime.nodeRelayState();
-    if (!cloudConnectivityEnabled) return { data: { signedIn: false, nodeRelay, items: [] } };
     try {
       return { data: { signedIn: true, nodeRelay, items: await cloudConnectivityRuntime.listAccountNodes() } };
     } catch (error) {
@@ -1581,7 +1584,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     // command defaults to the GitHub-hosted installer and can be switched to
     // this Control Plane's copy in the command preview. The plaintext token is
     // never stored or echoed again.
-    return { data: { tokenId: issued.tokenId, expiresAt: issued.expiresAt, command: issued.command, installCommand } };
+    return { data: { tokenId: issued.tokenId, expiresAt: issued.expiresAt, command: issued.command, installCommand, ...(bindingToken ? { bindingToken } : {}) } };
   });
 
   app.delete("/api/cloud-connectivity/node-binding-tokens/:tokenId", async (request) => {
@@ -1676,6 +1679,11 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
       browserRelay: browserAccess.diagnostics(),
     },
   }));
+
+  app.get("/api/node-agent-kubernetes-installation", async () => {
+    const file = process.env.TASK_HANDOFF_KUBERNETES_INSTALLATION_PATH;
+    return { data: file ? NodeAgentKubernetesInstallationSchema.parse(JSON.parse(fs.readFileSync(file, "utf8"))) : null };
+  });
 
   app.get("/install-node-agent.sh", { config: PUBLIC_CONTROL_PLANE_ROUTE }, async (_request, reply) => {
     reply.header("cache-control", "no-store");

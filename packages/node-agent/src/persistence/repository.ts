@@ -1,3 +1,4 @@
+import { runInTransaction, runInAsyncTransaction } from "./transaction-journal.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { and, asc, count, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import type { NodeSQLiteDatabase } from "drizzle-orm/node-sqlite";
@@ -104,31 +105,13 @@ export function createNodeAgentRepository(database: NodeAgentDatabase) {
 
   const transaction = async <T>(operation: (repository: NodeAgentRepository) => Promise<T>): Promise<T> => {
     if (transactionContext.getStore()) return operation(repository as NodeAgentRepository);
-    return mutate(async () => {
-      database.client.exec("BEGIN IMMEDIATE");
-      try {
-        const result = await transactionContext.run(true, () => operation(repository as NodeAgentRepository));
-        database.client.exec("COMMIT");
-        return result;
-      } catch (error) {
-        database.client.exec("ROLLBACK");
-        throw error;
-      }
-    });
+    return mutate(() => runInAsyncTransaction(database.client,
+      () => transactionContext.run(true, () => operation(repository as NodeAgentRepository))));
   };
 
   const transactionSync = <T>(operation: (repository: NodeAgentRepository) => T): T => {
     assertOpen();
-    if ((database.client as typeof database.client & { isTransaction?: boolean }).isTransaction) return operation(repository as NodeAgentRepository);
-    database.client.exec("BEGIN IMMEDIATE");
-    try {
-      const result = operation(repository as NodeAgentRepository);
-      database.client.exec("COMMIT");
-      return result;
-    } catch (error) {
-      database.client.exec("ROLLBACK");
-      throw error;
-    }
+    return runInTransaction(database.client, () => operation(repository as NodeAgentRepository));
   };
 
   repository = {

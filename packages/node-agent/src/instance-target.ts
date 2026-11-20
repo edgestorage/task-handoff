@@ -14,6 +14,8 @@ export type AuthoritativeInstanceWebOptions = {
   fallbackKind?: string;
   /** 显式回退 endpoint；与 fallbackKind 二选一，缺省时按 fallbackKind + runtime.port 推导。 */
   fallbackWeb?: string;
+  /** Only a registered adapter may authorize a non-loopback origin. */
+  adapterOriginAuthorized?: boolean;
 };
 
 /**
@@ -46,7 +48,7 @@ export function resolveAuthoritativeInstanceWeb(instance: ControlledInstance, op
   }
   if (
     url.protocol !== "http:"
-    || url.hostname !== "127.0.0.1"
+    || (!options.adapterOriginAuthorized && url.hostname !== "127.0.0.1")
     || !url.port
     || url.username
     || url.password
@@ -54,7 +56,7 @@ export function resolveAuthoritativeInstanceWeb(instance: ControlledInstance, op
     || url.search
     || url.hash
   ) {
-    throw invalidTarget(instance, "endpoint must be an origin-only http://127.0.0.1:<port> URL");
+    throw invalidTarget(instance, "endpoint must be an authorized origin-only HTTP URL with an explicit port");
   }
   return url.origin;
 }

@@ -72,6 +72,7 @@ export function setCloudNodeOnboardingNodeHandle(nodeHandle: string) {
 }
 
 export function completeCloudNodeOnboarding(node: { id: string; name?: string }) {
+  clearCloudNodeOnboardingCode();
   update({ phase: "complete", nodeId: node.id, displayName: node.name || attempt.value?.displayName || "", error: undefined, reapplyDeadlineAt: undefined });
 }
 
@@ -118,6 +119,10 @@ export function expireCloudNodeReapplyWait(now: number, error: string) {
   return true;
 }
 
+export function clearCloudNodeOnboardingCode() {
+  if (attempt.value?.token) update({ token: { ...attempt.value.token, bindingToken: undefined, command: '', installCommand: '' } });
+}
+
 export function resetCloudNodeOnboarding() {
   attempt.value = undefined;
 }
@@ -138,11 +143,13 @@ export function syncCloudNodeOnboarding(snapshot: CloudAccountNodes | undefined,
   const hint = attempt.value.token
     ? relay.onboarding.find((item) => item.tokenId === attempt.value?.token?.tokenId)
     : undefined;
+  if (hint) clearCloudNodeOnboardingCode();
   const nodeHandle = attempt.value.nodeHandle || hint?.nodeHandle;
   if (nodeHandle && nodeHandle !== attempt.value.nodeHandle) update({ nodeHandle });
   if (!nodeHandle) return attempt.value;
   const channel = relay.channels.find((item) => item.nodeHandle === nodeHandle && item.connected);
   if (channel) {
+    clearCloudNodeOnboardingCode();
     update({ phase: "complete", nodeId: channel.nodeId, error: undefined, trust: undefined, reapplyDeadlineAt: undefined });
     return attempt.value;
   }

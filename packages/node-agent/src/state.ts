@@ -1,3 +1,4 @@
+import { KubernetesProfileSchema, assertKubernetesProfileCompatible, type KubernetesProfile } from "./runtimes/kubernetes/profile.ts";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
@@ -171,13 +172,13 @@ export class ControlledInstanceCollection {
     // The repository owns the persistence-boundary sanitize/validate step.
     // Re-parsing here only duplicates the same in-memory model on every write.
     const hydrated = this.records.put(record);
-    this.onStored?.(hydrated);
+    this.records.afterCommit(() => this.onStored?.(hydrated));
     return hydrated;
   }
 
   putObservation(record: ControlledInstance) {
     const hydrated = this.records.putObservation(record);
-    this.onStored?.(hydrated);
+    this.records.afterCommit(() => this.onStored?.(hydrated));
     return hydrated;
   }
 
@@ -213,8 +214,10 @@ export class NodeAgentState {
   private readonly platform: NodeJS.Platform;
   private readonly containerUrlOverride?: string;
   private builtinFolders?: BuiltinProjectFolderProjection;
+  private readonly hostRuntimesEnabled: boolean;
 
-  constructor(paths: NodeAgentStorePaths, nodeId: string, endpoint: string | undefined, containerUrl: string | undefined, listenerPort: number, platform: NodeJS.Platform, repository?: NodeAgentRepository) {
+  constructor(paths: NodeAgentStorePaths, nodeId: string, endpoint: string | undefined, containerUrl: string | undefined, listenerPort: number, platform: NodeJS.Platform, repository?: NodeAgentRepository, hostRuntimesEnabled = true) {
+    this.hostRuntimesEnabled = hostRuntimesEnabled;
     this.paths = paths;
     this.nodeId = nodeId;
     this.platform = platform;
@@ -239,7 +242,7 @@ export class NodeAgentState {
       unknownModelPolicy: () => this.modelRelaySwitch.unknownModelPolicy(),
       // Relay routes must be reachable from inside the instance: Docker
       // containers use the host-gateway alias, local runtimes use loopback.
-      originFor: (instance) => instance.runtime.kind === "docker"
+      originFor: (instance) => instance.runtime.kind === "docker" || this.requireRuntime(instance.runtimeId).type === "kubernetes"
         ? this.containerUrl
         : `http://127.0.0.1:${this.listenerPort}`,
     });
@@ -256,7 +259,7 @@ export class NodeAgentState {
       connectionMode: "direct-http",
       endpoint,
       controlEndpoint: endpoint,
-      containerEndpoint: this.containerUrl,
+      containerEndpoint: this.hostRuntimesEnabled ? this.containerUrl : undefined,
       publicWebBase: endpoint ? endpoint.replace(/:\d+$/, "") : undefined,
       status: "online",
       health: "ok",
@@ -276,6 +279,7 @@ export class NodeAgentState {
     this.modelRegistry.init();
     this.updateJobs.init();
     this.updateJobs.reconcileServerUpdates(desiredControlledInstanceVersion(), { processStarted: true });
+    if (this.hostRuntimesEnabled) {
     if (!this.nodeRuntimes.get("runtime_local_docker")) {
       const timestamp = now();
       this.nodeRuntimes.put(
@@ -325,6 +329,13 @@ export class NodeAgentState {
         createdAt: existingWslRuntime?.createdAt || timestamp,
         updatedAt: timestamp,
       }));
+    }
+    } else {
+      // A cluster deployment has no host Docker/Local process authority. Keep
+      // historical records visible for diagnosis instead of deleting them.
+      for (const runtime of this.nodeRuntimes.list()) {
+        if (runtime.type !== "kubernetes") this.nodeRuntimes.put({ ...runtime, status: "offline", updatedAt: now() });
+      }
     }
     for (const runtime of this.nodeRuntimes.list()) {
       if (runtime.nodeId !== this.nodeId) {
@@ -395,7 +406,7 @@ export class NodeAgentState {
         },
         modelSelection: {},
       });
-      this.applyInstanceLifecycle(instance.id, { type: "start-requested" });
+      this.requestInstanceOperation(instance.id, { action: "start" });
       this.initializationMarkers.put({
         key: DEFAULT_WORKSPACE_INSTANCE_INITIALIZATION_KEY,
         instanceId: instance.id,
@@ -450,7 +461,7 @@ export class NodeAgentState {
 
   setListenerPort(port: number) {
     this.listenerPort = port;
-    this.node.containerEndpoint = this.containerUrl;
+    this.node.containerEndpoint = this.hostRuntimesEnabled ? this.containerUrl : undefined;
     this.node.updatedAt = now();
   }
 
@@ -557,6 +568,7 @@ export class NodeAgentState {
   }
 
   createRuntime(input: z.infer<typeof CreateNodeRuntimeSchema>) {
+    if (input.type === "kubernetes") throw Object.assign(new Error("Kubernetes runtime is managed by the private deployment profile."), { code: "KUBERNETES_RUNTIME_PROFILE_REQUIRED", statusCode: 409 });
     if (input.type === "local") {
       const error = new Error("Local Runtime is built in and cannot be added manually.");
       Object.assign(error, { statusCode: 409, code: "LOCAL_RUNTIME_BUILTIN" });
@@ -660,8 +672,69 @@ export class NodeAgentState {
     return instance;
   }
 
+  configureKubernetesRuntime(profile: KubernetesProfile, enabled: boolean) {
+    const runtime = this.persistence.transactionSync(() => {
+      const existing = this.persistence.topology.kubernetesProfile.get();
+      if (existing) assertKubernetesProfileCompatible(KubernetesProfileSchema.parse(existing.profile), profile);
+      if (!existing && !enabled) return undefined;
+      const id = existing?.runtimeId ?? createId("runtime");
+      const previous = this.nodeRuntimes.get(id);
+      const runtime = this.nodeRuntimes.put(NodeRuntimeSchema.parse({
+        id, nodeId: this.nodeId, name: "Kubernetes", type: "kubernetes", status: "unknown", accessStrategy: "node-proxy",
+        capabilities: { requiresImage: true, artifactKind: "managed", isolation: "container", supportsControlledInstanceApi: true },
+        labels: {}, createdAt: previous?.createdAt ?? now(), updatedAt: now(),
+      }));
+      this.persistence.topology.kubernetesProfile.put(id, profile);
+      return runtime;
+    });
+    if (!runtime) return runtime;
+    // Kubernetes endpoint authority belongs to this Agent process. A persisted
+    // reachable target describes the previous Agent's pod snapshot and must not
+    // authorize proxy or background sync until the new adapter verifies the
+    // current Service, pod generation, and ready endpoint.
+    const observedAt = now();
+    for (const instance of this.controlledInstances.list()) {
+      if (instance.runtimeId !== runtime.id || instance.runtime.kind !== "kubernetes"
+        || (instance.targetStatus === "unknown" && instance.uiAccessStatus === "unknown" && instance.target.status === "unknown")) continue;
+      this.controlledInstances.putObservation(ControlledInstanceSchema.parse({
+        ...instance,
+        targetStatus: "unknown",
+        uiAccessStatus: "unknown",
+        target: { ...instance.target, status: "unknown" },
+        updatedAt: observedAt,
+      }));
+    }
+    return runtime;
+  }
+
+  instanceOperationIntent(id: string) {
+    return this.persistence.topology.instanceOperationIntents.get(id);
+  }
+
+  requestInstanceOperation(id: string, request: import("./persistence/topology-repository.ts").InstanceOperationRequest) {
+    return this.persistence.transactionSync(() => {
+      const current = this.requireInstance(id);
+      const next = request.action === "start"
+        ? reduceInstanceLifecycle(current, { type: "start-requested" })
+        : request.action === "stop"
+          ? reduceInstanceLifecycle(current, { type: "stop-requested" })
+          : request.action === "delete"
+            ? ControlledInstanceSchema.parse({ ...current, status: "deleting", ready: false, updatedAt: now() })
+            : this.requireRuntime(current.runtimeId).type === "kubernetes"
+              ? reduceInstanceLifecycle(current, { type: "restart-requested" })
+              : current;
+      const stored = this.controlledInstances.put(next);
+      this.persistence.topology.instanceOperationIntents.put(id, { ...request, requestRevision: stored.stateRevision });
+      return stored;
+    });
+  }
+
   applyInstanceLifecycle(id: string, event: InstanceLifecycleEvent) {
-    return this.controlledInstances.put(reduceInstanceLifecycle(this.requireInstance(id), event));
+    const current = this.requireInstance(id);
+    const intent = this.instanceOperationIntent(id);
+    if (intent && ["stop", "delete"].includes(intent.action)
+      && !["stop-requested", "stop-completed", "stop-failed"].includes(event.type)) return current;
+    return this.controlledInstances.put(reduceInstanceLifecycle(current, event));
   }
 
   listInstances() {
@@ -700,6 +773,7 @@ export class NodeAgentState {
     const timestamp = now();
     const id = input.id || createId("inst");
     const source = projectSourceWithoutLegacyGitSecretId(input.source);
+    if (runtime.type === "kubernetes" && source.type === "local-folder") throw Object.assign(new Error("Kubernetes does not support host folders."), { code: "CAPABILITY_UNAVAILABLE", statusCode: 409 });
     const environmentSource = input.environmentSource || (input.imageSelection ? { type: "image" as const, imageSelection: input.imageSelection } : undefined);
     if (environmentSource?.type === "template" && runtime.type !== "docker") {
       const error = new Error(`Runtime ${runtime.name} does not support environment templates.`);
@@ -826,7 +900,7 @@ export class NodeAgentState {
               },
             },
       target: { strategy: "node-proxy", status: "unknown" },
-      runtime: runtime.type === "local"
+      runtime: runtime.type === "kubernetes" ? { kind: "kubernetes", labels: {} } : runtime.type === "local"
         ? { kind: "local", workspacePath, labels: { "task-handoff.runtime-kind": "local" } }
         : { labels: {} },
       registrationToken: createSecret(),
@@ -846,8 +920,10 @@ export class NodeAgentState {
         }).instance;
       }
       if (input.gitWorkspaceProvisioning?.credentials.every((credential) => credential.retention === "operation-only")) {
-        this.gitCredentials.putWorkspaceProvisioning(input.gitWorkspaceProvisioning);
+        if (runtime.type === "kubernetes") this.persistence.topology.instances.afterCommit(() => this.gitCredentials.putEphemeralWorkspaceProvisioning(input.gitWorkspaceProvisioning));
+        else this.gitCredentials.putWorkspaceProvisioning(input.gitWorkspaceProvisioning);
       }
+      this.persistence.topology.instanceOperationIntents.put(id, { action: "stop", requestRevision: committed.stateRevision });
       return committed;
     });
     this.materializeInstancePrivateConfig(stored);
@@ -868,7 +944,8 @@ export class NodeAgentState {
         statusCode: 409,
       });
     }
-    this.gitCredentials.putWorkspaceProvisioning(input);
+    if (this.requireRuntime(instance.runtimeId).type === "kubernetes") this.gitCredentials.putEphemeralWorkspaceProvisioning(input);
+    else this.gitCredentials.putWorkspaceProvisioning(input);
   }
 
   private gitWorkspaceProvisioningFor(instance: ControlledInstance): GitWorkspaceProvisioningInput | undefined {
@@ -952,9 +1029,9 @@ export class NodeAgentState {
       processIncarnationId: parsed.processIncarnationId || existing.processIncarnationId,
       capabilities: parsed.capabilities,
       appInventory: parsed.appInventory,
-      // The node agent owns Git workspace materialization; the controlled
-      // instance only reports its own view of the materialized workspace.
-      workspace: {
+      // The Kubernetes init container prepares the workspace before the process
+      // starts. The adapter owns its observed path and status as well as Git state.
+      workspace: existing.runtime.kind === "kubernetes" ? existing.workspace : {
         ...parsed.workspace,
         ...(existing.workspace.gitProvisioning ? { gitProvisioning: existing.workspace.gitProvisioning } : {}),
       },
@@ -981,6 +1058,10 @@ export class NodeAgentState {
         `Instance ${id} report belongs to an obsolete controlled-instance process.`,
       );
     }
+    // Until the replacement registers, heartbeats still belong to the process
+    // the Kubernetes restart is retiring. Registration owns the handover.
+    if (current.runtime.kind === "kubernetes" && ["stopping", "starting"].includes(current.status)
+      && this.instanceOperationIntent(id)?.action === "restart") return current;
     warnProtocolVersion(parsed.protocolVersion, `Instance ${id}`);
     const timestamp = now();
     const target = current.target;
@@ -993,8 +1074,11 @@ export class NodeAgentState {
     const updated = ControlledInstanceSchema.parse({
       ...current,
       ...heartbeat,
-      // Node-agent-owned Git provisioning state survives instance heartbeats.
-      ...(parsed.workspace && current.workspace.gitProvisioning
+      // Kubernetes workspace observations belong to the adapter. Other runtimes
+      // retain the process report while preserving node-owned Git provisioning.
+      ...(current.runtime.kind === "kubernetes"
+        ? { workspace: current.workspace }
+        : parsed.workspace && current.workspace.gitProvisioning
         ? { workspace: { ...parsed.workspace, gitProvisioning: current.workspace.gitProvisioning } }
         : {}),
       target,
@@ -1052,6 +1136,7 @@ export class NodeAgentState {
       node: this.node,
       runtime: this.requireRuntime(instance.runtimeId),
       instance,
+      operationIntent: this.instanceOperationIntent(instance.id),
       nodeAgentUrl: this.containerUrl,
       modelEnv: effectiveModelEnv,
       privateConfigPath: this.instancePrivateConfigs.filePath(privateConfig.instanceId),

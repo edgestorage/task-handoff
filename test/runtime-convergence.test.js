@@ -55,6 +55,24 @@ function memoryStore(initial) {
   };
 }
 
+test("repeated cancelled/stopped reconciliation preserves one authoritative pending revision and timestamp", async () => {
+  const store = memoryStore(instance({ status: "stopped", ready: false }));
+  const put = store.put.bind(store);
+  let writes = 0, clock = Date.now();
+  store.put = (value) => { writes++; return put(value); };
+  const coordinator = new RuntimeConvergenceCoordinator(store, () => "2.0.0", {
+    install: async () => { throw new Error("stopped instances must not install"); },
+    restart: async () => { throw new Error("stopped instances must not restart"); },
+  }, { now: () => new Date(clock += 1000) });
+  coordinator.cancel("inst_runtime");
+  const first = await coordinator.schedule("inst_runtime");
+  for (let n = 0; n < 20; n++) assert.equal(await coordinator.schedule("inst_runtime"), first);
+  assert.equal(writes, 1);
+  assert.equal(first.status, "stopped");
+  assert.equal(first.runtimeVersion.phase, "pending");
+  assert.equal(first.runtimeVersion.attempt, 0);
+});
+
 test("runtime reconciliation installs, restarts, and verifies one exact version", async () => {
   const store = memoryStore(instance());
   const calls = [];

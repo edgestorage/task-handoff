@@ -1408,6 +1408,9 @@ export class ControlPlaneNodeAgentGateway {
     // already-established snapshot so a cold cache cannot hide sibling instances.
     if (!snapshot || snapshot.connectionKey !== connectionKey) return;
     const previousItems = snapshot.items;
+    const previous = previousItems.find((item) => item.id === instance.id);
+    // An accepted command can return after its newer lifecycle event arrives.
+    if (previous && previous.stateRevision > instance.stateRevision) return;
     snapshot.items = [...snapshot.items.filter((item) => item.id !== instance.id), instance];
     snapshot.phase = "ready";
     snapshot.revision = this.nextFleetRevision(node.id, "instances");

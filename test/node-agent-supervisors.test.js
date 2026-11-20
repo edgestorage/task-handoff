@@ -37,6 +37,7 @@ test("local recovery retries a transient failed state after bounded backoff", as
   const warnings = [];
   const supervisor = new NodeAgentRecoverySupervisor({
     state: {
+      instanceOperationIntent: () => undefined,
       listInstances: () => [instance],
       requireRuntime: () => ({ type: "local" }),
       requireInstance: () => instance,
@@ -92,6 +93,7 @@ test("Docker image preparation blocks restore and runtime convergence", async ()
   let provisions = 0;
   const supervisor = new NodeAgentRecoverySupervisor({
     state: {
+      instanceOperationIntent: () => undefined,
       listInstances: () => [instance],
       requireRuntime: () => ({ type: "docker" }),
       requireInstance: () => instance,
@@ -135,6 +137,7 @@ test("Docker runtime unavailability pauses instance recovery and resumes when th
   let convergences = 0;
   const supervisor = new NodeAgentRecoverySupervisor({
     state: {
+      instanceOperationIntent: () => undefined,
       listInstances: () => [instance],
       requireRuntime: () => ({ type: "docker", status: runtimeStatus }),
       requireInstance: () => instance,
@@ -174,6 +177,7 @@ test("an unexpected local exit wakes the supervisor and restores without waiting
   let restores = 0;
   const supervisor = new NodeAgentRecoverySupervisor({
     state: {
+      instanceOperationIntent: () => undefined,
       listInstances: () => [instance],
       requireRuntime: () => ({ type: "local" }),
       requireInstance: () => instance,
@@ -208,6 +212,7 @@ test("rapid successful local restarts still back off repeated crashes", async ()
   let restores = 0;
   const supervisor = new NodeAgentRecoverySupervisor({
     state: {
+      instanceOperationIntent: () => undefined,
       listInstances: () => [instance],
       requireRuntime: () => ({ type: "local" }),
       requireInstance: () => instance,
@@ -317,6 +322,7 @@ test("explicit stop intent waits for an active restore and suppresses exit recov
   let lifecycleEvents = 0;
   const supervisor = new NodeAgentRecoverySupervisor({
     state: {
+      instanceOperationIntent: () => undefined,
       listInstances: () => [instance],
       requireRuntime: () => ({ type: "local" }),
       requireInstance: () => instance,
@@ -361,6 +367,7 @@ test("suppressed unexpected exit is replayed on failure and discarded on success
   const events = [];
   const supervisor = new NodeAgentRecoverySupervisor({
     state: {
+      instanceOperationIntent: () => undefined,
       listInstances: () => [instance],
       requireRuntime: () => ({ type: "local" }),
       requireInstance: () => instance,
@@ -403,6 +410,7 @@ test("replayed exit recovery cannot race a queued explicit start", async () => {
   const startEnteredGate = new Promise((resolve) => { startEntered = resolve; });
   const supervisor = new NodeAgentRecoverySupervisor({
     state: {
+      instanceOperationIntent: () => undefined,
       listInstances: () => [instance],
       requireRuntime: () => ({ type: "local" }),
       requireInstance: () => instance,
@@ -445,6 +453,7 @@ test("successful stop clears the previous restored generation for later retry", 
   let restores = 0;
   const supervisor = new NodeAgentRecoverySupervisor({
     state: {
+      instanceOperationIntent: () => ({ action: "start", requestRevision: 1 }),
       listInstances: () => [instance],
       requireRuntime: () => ({ type: "local" }),
       requireInstance: () => instance,
@@ -479,6 +488,7 @@ test("shutdown drops a recovery operation already queued behind the instance gat
   let restores = 0;
   const supervisor = new NodeAgentRecoverySupervisor({
     state: {
+      instanceOperationIntent: () => undefined,
       listInstances: () => [instance],
       requireRuntime: () => ({ type: "docker" }),
       requireInstance: () => instance,
@@ -517,6 +527,7 @@ test("a blocked instance gate does not head-of-line block recovery for another i
   const restores = [];
   const supervisor = new NodeAgentRecoverySupervisor({
     state: {
+      instanceOperationIntent: () => undefined,
       listInstances: () => instances,
       requireRuntime: () => ({ type: "local" }),
       requireInstance: (id) => instances.find((instance) => instance.id === id),
@@ -548,6 +559,7 @@ test("forgetting a deleted instance clears recovery suppression, backoff, and re
   let restores = 0;
   const supervisor = new NodeAgentRecoverySupervisor({
     state: {
+      instanceOperationIntent: () => ({ action: "start", requestRevision: 1 }),
       listInstances: () => [instance],
       requireRuntime: () => ({ type: "local" }),
       requireInstance: () => instance,
@@ -587,6 +599,7 @@ test("exit during post-start auto import invalidates the old restore continuatio
   const importStartedGate = new Promise((resolve) => { importStarted = resolve; });
   const supervisor = new NodeAgentRecoverySupervisor({
     state: {
+      instanceOperationIntent: () => undefined,
       listInstances: () => [instance],
       requireRuntime: () => ({ type: "local" }),
       requireInstance: () => instance,
@@ -631,6 +644,7 @@ test("recovery shutdown waits for the active cycle and prevents later restores",
   let imageProvisioningStops = 0;
   const supervisor = new NodeAgentRecoverySupervisor({
     state: {
+      instanceOperationIntent: () => undefined,
       listInstances: () => instances,
       requireRuntime: () => ({ type: "docker" }),
       requireInstance: (id) => instances.find((instance) => instance.id === id),
@@ -684,7 +698,8 @@ test("external listener updates execute serially", async () => {
   const firstListenGate = new Promise((resolve) => { releaseFirstListen = resolve; });
   const manager = new NodeAgentExternalListenerManager({
     app: { server, log: { error: () => undefined } },
-    state: { runningInstanceCount: () => 0, setListenerPort: () => undefined },
+    state: {
+      instanceOperationIntent: () => undefined, runningInstanceCount: () => 0, setListenerPort: () => undefined },
     settings: {
       get: () => ({ version: 1, externalListener: { bindScope: "loopback", port: 18091 } }),
       put: (settings) => persistedPorts.push(settings.externalListener.port),
@@ -720,6 +735,7 @@ test("external listener live update rolls the listener and instances back when e
   const manager = new NodeAgentExternalListenerManager({
     app: { server, log: { error: () => undefined } },
     state: {
+      instanceOperationIntent: () => undefined,
       runningInstanceCount: () => 1,
       setListenerPort: (port) => { activePort = port; events.push(`state:${port}`); },
     },

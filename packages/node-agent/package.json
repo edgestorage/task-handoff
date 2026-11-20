@@ -38,6 +38,7 @@
   },
   "dependencies": {
     "@fastify/websocket": "^11.2.0",
+    "@kubernetes/client-node": "^2.0.2",
     "@task-handoff/cloud-contracts": "workspace:*",
     "@task-handoff/core": "workspace:*",
     "@task-handoff/th-mini-app-protocol": "workspace:*",

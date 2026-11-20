@@ -41,7 +41,8 @@ test("instance refreshes do not reset the selected settings tab", () => {
   const dialog = read("src/apps/control-plane/instance-settings/InstanceSettingsDialog.vue");
 
   assert.match(dialog, /\[\(\) => props\.open, \(\) => props\.instance\?\.id, \(\) => props\.initialSection\]/);
-  assert.match(dialog, /\[\(\) => props\.open, \(\) => props\.instance\?\.id, \(\) => section\.value\]/);
+  assert.match(dialog, /\[\(\) => props\.open, \(\) => props\.instance\?\.id, \(\) => section\.value, instanceAppManagementReachable\]/);
+  assert.match(dialog, /if \(open && instanceId && reachable && \(activeSection === "apps"/);
   assert.doesNotMatch(dialog, /\(\) => \[props\.open, props\.instance\?\.id/);
 });
 

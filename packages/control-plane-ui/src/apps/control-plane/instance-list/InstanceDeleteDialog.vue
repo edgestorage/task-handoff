@@ -24,7 +24,7 @@
       <section v-if="result?.volumeResults.some((volume) => volume.status === 'failed')" class="instance-delete-results" aria-live="polite">
         <strong>{{ t("instances.deleteDialog.partialFailure") }}</strong>
         <ul>
-          <li v-for="volume in result.volumeResults.filter((item) => item.status === 'failed')" :key="volume.name">
+          <li v-for="volume in uniqueVolumes(result.volumeResults.filter((item) => item.status === 'failed'))" :key="volume.name">
             <code>{{ volume.name }}</code><span>{{ volume.error?.message }}</span>
           </li>
         </ul>
@@ -34,7 +34,7 @@
         <strong>{{ t("instances.deleteDialog.retainedTitle") }}</strong>
         <p>{{ t("instances.deleteDialog.retainedHint") }}</p>
         <ul>
-          <li v-for="volume in result.retainedVolumes" :key="volume.name">
+          <li v-for="volume in uniqueVolumes(result.retainedVolumes)" :key="volume.name">
             <span><code>{{ volume.name }}</code><small>{{ volume.role }} · {{ volume.mountPath }}</small></span>
             <Button variant="ghost" size="sm" @click="copyName(volume.name)"><Copy :size="14" /> {{ t("instances.deleteDialog.copy") }}</Button>
           </li>
@@ -72,6 +72,9 @@ const props = defineProps<{
   submitting: boolean;
 }>();
 const emit = defineEmits<{ "update:open": [open: boolean]; confirm: [deleteVolumes: boolean] }>();
+function uniqueVolumes<T extends { name: string }>(volumes: T[]) {
+  return [...new Map(volumes.map((volume) => [volume.name, volume])).values()];
+}
 const { t } = useI18n();
 const deleteVolumes = ref(true);
 

@@ -108,7 +108,7 @@ test("shared adapter contracts are re-exported, not redefined, in implementation
 
 test("managedAdapters only returns managed members and stopAll only stops stopOnShutdown members", async () => {
   const stopped: string[] = [];
-  const managed = { ...fakeAdapter(), managedArtifacts: true as const, artifactTarget: async () => ({ platform: "linux", arch: "x64", launcherAbi: 1 }), installRuntime: async () => undefined, inspectRuntime: async () => true };
+  const managed = { ...fakeAdapter(), managedArtifacts: true as const, artifactTarget: async () => ({ platform: "linux", arch: "x64", launcherAbi: 1 }), prepareRuntime: async () => undefined, inspectRuntime: async () => true };
   const registry = new RuntimeAdapterRegistry([
     { type: "docker", adapter: { ...managed, stopAll: async () => stopped.push("docker") } },
     { type: "local", adapter: fakeAdapter({ stopOnShutdown: true, stopAll: async () => stopped.push("local") }) },

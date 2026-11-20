@@ -159,6 +159,7 @@ function apiRouteAuthorization(method: string, path: string): { action: ControlP
   if (path === "/api/ai-session-attachments") {
     return { action: "send-message", resource: { type: "ai-session" } };
   }
+  if (path === "/api/node-agent-kubernetes-installation") return { action: "manage-node-auth", resource: { type: "node" } };
   if (path === "/api/node-join/invites") {
     return { action: "manage-node-auth", resource: { type: "node" } };
   }

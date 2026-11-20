@@ -32,6 +32,7 @@
                   :can-browse-project-folder="canBrowseProjectFolder"
                   :can-create-project="canCreateProject"
                   :can-manage-secrets="canManageSecrets"
+                  :can-select-local-folder="canSelectLocalFolder"
                   :choose-folder-value="chooseFolderValue"
                   :creating-local-folder="creatingLocalFolder"
                   :creating-project="creatingProject"
@@ -46,9 +47,10 @@
                   :node-folder-tree-rows="nodeFolderTreeRows"
                   :nodes="nodes.data.value || []"
                   :project-create-error="projectCreateError"
-                  :projects="projects.data.value || []"
+                  :projects="workspaceProjects"
                   :show-node-folder-tree="showNodeFolderTree"
                   :source-draft="sourceDraft"
+                  :workspace-ready="workspaceRuntimes.length > 0"
                   @choose-project-folder-path="chooseProjectFolderPath"
                   @create-project="createQuickProject"
                   @load-node-folder-roots="loadNodeFolderRoots"
@@ -111,16 +113,17 @@
 </template>
 
 <script setup lang="ts">
+import { supportsNodeRuntimeOperation } from "@task-handoff/protocol/control-plane";
 import { computed, nextTick, reactive, ref, watch } from "vue";
 import { useQueryClient } from "@tanstack/vue-query";
 import { ArrowRight, LoaderCircle, Plus, X } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import { supportsNodeGitWorkspaceProvisioning, supportsNodeManagedGitCredentialRegistry } from "@task-handoff/protocol/control-plane";
 import { translateApiError } from "../../i18n/apiError";
-import { checkNodeRuntime, createControlledInstance, createImage, createProject, listNodeFolderTree, useAuthSessionQuery, useCurrentAccessQuery, useEnvironmentTemplatesQuery, useGitCredentialsQuery, useImageOptionsQuery, useModelsQuery, useNodeImageAvailabilityQuery, useNodeLocalFoldersQuery, useNodeRuntimesQuery, useNodesQuery, useProjectsQuery } from "../../api/queries";
+import { checkNodeRuntime, createControlledInstance, createImage, createProject, listNodeFolderTree, startControlledInstance, useAuthSessionQuery, useCurrentAccessQuery, useEnvironmentTemplatesQuery, useGitCredentialsQuery, useImageOptionsQuery, useModelsQuery, useNodeImageAvailabilityQuery, useNodeLocalFoldersQuery, useNodeRuntimesPayloadQuery, useNodesQuery, useProjectsQuery } from "../../api/queries";
 import { nodeLocalFolderDisplayName } from "./nodePath";
 import { controlPlaneQueryKeys } from "../../api/queryKeys.ts";
-import type { CreateControlledInstanceResult, InstanceBoardItem } from "../../api/types";
+import type { CreateControlledInstanceResult, InstanceBoardItem, NodeRuntime, ProjectSource } from "../../api/types";
 import { Button } from "../../components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "../../components/ui/dialog";
 import { ScrollArea } from "../../components/ui/scroll-area";
@@ -161,7 +164,7 @@ const projects = useProjectsQuery();
 const models = useModelsQuery();
 const imageOptions = useImageOptionsQuery();
 const nodes = useNodesQuery();
-const nodeRuntimes = useNodeRuntimesQuery();
+const nodeRuntimes = useNodeRuntimesPayloadQuery();
 
 const step = ref<WizardStep>("source");
 const newProjectOpen = ref(false);
@@ -231,10 +234,15 @@ const newImage = reactive<NewImageDraft>({
   name: "",
   reference: "",
 });
-const localFolders = useNodeLocalFoldersQuery(() => sourceDraft.nodeId);
-
 const activeStepIndex = computed(() => stepIndex(step.value));
-const selectedProject = computed(() => (projects.data.value || []).find((project) => project.id === sourceDraft.projectId));
+const workspaceRuntimes = computed(() => (nodeRuntimes.data.value?.data || []).filter((runtime) => runtime.nodeId === sourceDraft.nodeId));
+const canSelectLocalFolder = computed(() => workspaceRuntimes.value.some((runtime) => supportsWorkspaceSource(runtime, "local-folder")));
+const workspaceProjects = computed(() => (projects.data.value || []).filter((project) =>
+  workspaceRuntimes.value.some((runtime) => supportsWorkspaceSource(runtime, project.source.type)),
+));
+const selectedProject = computed(() => workspaceProjects.value.find((project) => project.id === sourceDraft.projectId));
+const workspaceSourceType = computed(() => sourceDraft.mode === "local-folder" ? "local-folder" : selectedProject.value?.source.type);
+const localFolders = useNodeLocalFoldersQuery(() => sourceDraft.nodeId, canSelectLocalFolder);
 const gitCredentials = useGitCredentialsQuery(computed(() => sourceDraft.mode === "project" && canManageSecrets.value));
 const selectedProjectGitCredentialId = computed(() => selectedProject.value?.source.type === "git-repository"
   ? selectedProject.value.source.auth?.secretId || ""
@@ -253,7 +261,7 @@ const folderSelectionMode = computed(() => nodeFolderSelectionMode(selectedWorks
 const canBrowseProjectFolder = computed(() => folderSelectionMode.value === "native");
 const showNodeFolderTree = computed(() => sourceDraft.mode === "local-folder" && localPathOpen.value && Boolean(sourceDraft.nodeId) && folderSelectionMode.value === "node");
 const localPathPlaceholder = computed(() => (folderSelectionMode.value === "native" ? "/Users/me/project" : "/path/to/project/on-node"));
-const runtimesForSelectedNode = computed(() => (nodeRuntimes.data.value || []).filter((runtime) => runtime.nodeId === runtimeDraft.nodeId));
+const runtimesForSelectedNode = computed(() => workspaceRuntimes.value.filter((runtime) => supportsWorkspaceSource(runtime, workspaceSourceType.value)));
 const selectedNode = computed(() => (nodes.data.value || []).find((node) => node.id === runtimeDraft.nodeId));
 const selectedNodePlatform = computed(() => nodePlatform(selectedNode.value));
 const controlPlaneDefaultNodeId = computed(() => {
@@ -262,7 +270,7 @@ const controlPlaneDefaultNodeId = computed(() => {
 });
 const workspaceNodeId = computed(() => sourceDraft.nodeId || controlPlaneDefaultNodeId.value);
 const workspaceNodeName = computed(() => (nodes.data.value || []).find((node) => node.id === workspaceNodeId.value)?.name || "");
-const selectedRuntime = computed(() => runtimesForSelectedNode.value.find((runtime) => runtime.id === runtimeDraft.runtimeId));
+const selectedRuntime = computed(() => workspaceRuntimes.value.find((runtime) => runtime.id === runtimeDraft.runtimeId));
 const selectedImageOption = computed(() => (imageOptions.data.value || []).find((image) => image.id === runtimeDraft.imageId));
 const selectedNodeAgentCapabilities = computed(() => {
   const agent = selectedNode.value?.capabilities.agent;
@@ -311,8 +319,16 @@ const sourceBlockedReason = computed(() => {
   if (!sourceDraft.nodeId) {
     return t("instances.create.blocked.node");
   }
+  if (!workspaceRuntimes.value.length) {
+    const phase = nodeRuntimes.data.value?.meta?.nodeStates?.find((state) => state.nodeId === sourceDraft.nodeId)?.phase;
+    const loading = nodeRuntimes.isFetching.value || phase === "uninitialized" || phase === "loading";
+    return t(loading ? "instances.create.blocked.loadingRuntimes" : "instances.create.blocked.noNodeRuntimes");
+  }
   if (sourceDraft.mode === "project") {
-    return sourceDraft.projectId ? "" : t("instances.create.blocked.repository");
+    return selectedProject.value ? "" : t("instances.create.blocked.repository");
+  }
+  if (!canSelectLocalFolder.value) {
+    return t("instances.create.blocked.kubernetesWorkspace");
   }
   if (!sourceDraft.localFolderId && !localFolderPath.value) {
     return t("instances.create.blocked.localFolder");
@@ -323,10 +339,16 @@ const runtimeBlockedReason = computed(() => {
   if (!runtimeDraft.nodeId) {
     return t("instances.create.blocked.workspaceNode");
   }
-  if (!runtimeDraft.runtimeId) {
+  const runtime = selectedRuntime.value;
+  if (!runtime) {
     return t("instances.create.blocked.runtime");
   }
-  if (selectedRuntime.value?.type === "docker") {
+  if (runtime.type === "kubernetes") {
+    if (!supportsNodeRuntimeOperation(selectedNodeAgentCapabilities.value, runtime, "create")) return t("instances.create.blocked.kubernetesUnavailable");
+    if (!supportsWorkspaceSource(runtime, workspaceSourceType.value)) return t("instances.create.blocked.kubernetesWorkspace");
+    if (runtimeDraft.environmentSourceType === "template") return t("instances.create.blocked.kubernetesEnvironment");
+  }
+  if (runtime.type === "docker") {
     if (dockerRuntimeCheck.key !== selectedDockerRuntimeKey.value || dockerRuntimeCheck.state === "idle" || dockerRuntimeCheck.state === "checking") {
       return t("instances.create.blocked.dockerChecking");
     }
@@ -342,24 +364,19 @@ const runtimeBlockedReason = computed(() => {
   }
   return "";
 });
-const currentBlockedReason = computed(() => {
-  if (step.value === "source") {
-    return sourceBlockedReason.value;
-  }
-  if (step.value === "runtime") {
-    return runtimeBlockedReason.value;
-  }
-  return runtimeBlockedReason.value;
-});
+const currentBlockedReason = computed(() => sourceBlockedReason.value || (step.value === "runtime" ? runtimeBlockedReason.value : ""));
 const canContinue = computed(() => !currentBlockedReason.value);
 const canCreateInstance = computed(() => !sourceBlockedReason.value && !runtimeBlockedReason.value);
 const canCreateProject = computed(() => Boolean(newProject.name.trim() && newProject.url.trim()));
 const canCreateImage = computed(() => Boolean(newImage.name.trim() && newImage.reference.trim()));
 
 watch(
-  () => projects.data.value,
-  (items) => {
-    const projectItems = items || [];
+  [workspaceProjects, workspaceRuntimes],
+  ([projectItems, runtimes]) => {
+    if (!runtimes.length) return;
+    if (!canSelectLocalFolder.value && sourceDraft.mode === "local-folder") {
+      selectSourceMode("project");
+    }
     if (sourceDraft.projectId && !projectItems.some((project) => project.id === sourceDraft.projectId)) {
       sourceDraft.projectId = "";
     }
@@ -426,7 +443,7 @@ watch(
 );
 
 watch(
-  () => nodeRuntimes.data.value,
+  runtimesForSelectedNode,
   () => {
     ensureRuntimeForNode();
   },
@@ -546,6 +563,10 @@ function selectSourceMode(mode: SourceMode) {
   }
 }
 
+function supportsWorkspaceSource(runtime: Pick<NodeRuntime, "type">, sourceType: ProjectSource["type"] | undefined) {
+  return runtime.type !== "kubernetes" || sourceType === "git-repository";
+}
+
 function selectLocalFolder(value: string) {
   projectCreateError.value = "";
   if (value === chooseFolderValue) {
@@ -597,7 +618,7 @@ function deriveRuntimeDefaults() {
   const firstImageId = imageOptions.data.value?.[0]?.id || "";
   const nodeId = workspaceNodeId.value;
   runtimeDraft.nodeId = nodeId;
-  runtimeDraft.runtimeId = runtimeIdForNode(nodeId, runtimeDraft.runtimeId);
+  runtimeDraft.runtimeId = compatibleRuntimeId(runtimeDraft.runtimeId);
   if (sourceDraft.mode === "project") {
     const project = selectedProject.value;
     runtimeDraft.imageId = selectedRuntimeRequiresImage.value ? project?.defaultImageSelection?.imageId || runtimeDraft.imageId || firstImageId : "";
@@ -611,19 +632,16 @@ function ensureRuntimeForNode() {
   if (!runtimeDraft.nodeId) {
     return;
   }
-  runtimeDraft.runtimeId = runtimeIdForNode(runtimeDraft.nodeId, runtimeDraft.runtimeId);
+  runtimeDraft.runtimeId = compatibleRuntimeId(runtimeDraft.runtimeId);
   if (!selectedRuntimeRequiresImage.value) {
     runtimeDraft.imageId = "";
     newImageOpen.value = false;
   }
 }
 
-function runtimeIdForNode(nodeId: string, preferredId?: string) {
-  const runtimeItems = nodeRuntimes.data.value || [];
-  if (preferredId && runtimeItems.some((runtime) => runtime.id === preferredId && runtime.nodeId === nodeId)) {
-    return preferredId;
-  }
-  return runtimeItems.find((runtime) => runtime.nodeId === nodeId)?.id || "";
+function compatibleRuntimeId(preferredId: string) {
+  const runtimes = runtimesForSelectedNode.value;
+  return runtimes.some((runtime) => runtime.id === preferredId) ? preferredId : runtimes[0]?.id || "";
 }
 
 async function checkSelectedDockerRuntime() {
@@ -681,6 +699,7 @@ async function createInstance() {
     return;
   }
   creating.value = true;
+  const startInBackground = selectedRuntime.value?.type === "kubernetes";
   let created: CreateControlledInstanceResult;
   try {
     created = await createControlledInstance({
@@ -716,7 +735,7 @@ async function createInstance() {
       ...(selectedProjectGitCredentialId.value && instanceDraft.retainGitCredential
         ? { gitCredentialRetention: "instance-retained" as const }
         : {}),
-      start: true,
+      start: !startInBackground,
       ...(instanceDraft.name.trim() ? { name: instanceDraft.name.trim() } : {}),
     });
     instanceDraft.name = "";
@@ -731,6 +750,13 @@ async function createInstance() {
   }
   emit("created", created);
   emit("close");
+  if (startInBackground) {
+    // The Node Agent records the start intent and publishes progress. The
+    // wizard only waits for the instance record and its settings to be saved.
+    void startControlledInstance(created.id).catch((error) => {
+      showControlPlaneToast(t("instances.create.feedback.createdButStartFailed", { error: errorText(error) }), "error");
+    });
+  }
   await refreshAfterMutation(t("instances.create.feedback.instanceCreated"));
   if (created.startOutcome.status === "failed") {
     showControlPlaneToast(t("instances.create.feedback.createdButStartFailed", { error: created.startOutcome.error?.message || t("common.status.unknown") }), "error");

@@ -1,4 +1,5 @@
 import type { InstanceBoardItem } from "../../api/types";
+import { controlledInstanceAcceptsTraffic } from "@task-handoff/protocol/control-plane";
 import type { InstanceAction } from "./useInstanceActions";
 import { connectionStatusKeys, healthStatusKeys, imagePullStatusKeys, instanceStatusKeys, translateStatus, type Translate } from "../../i18n/status.ts";
 
@@ -21,7 +22,13 @@ export function isInstanceNodeDisconnected(instance: Pick<InstanceBoardItem, "no
 }
 
 export function hasInstanceStatusPage(instance: InstanceBoardItem) {
-  return isInstanceNodeDisconnected(instance) || instance.status !== "running" || isInstanceRuntimeUpdating(instance) || isInstanceRuntimeUnavailable(instance);
+  return isInstanceNodeDisconnected(instance)
+    || instance.status !== "running"
+    || instance.ready === false
+    || !isInstanceAppReady(instance)
+    || isInstanceRuntimeUpdating(instance)
+    || isInstanceRuntimeUnavailable(instance)
+    || showGitPreparation(instance);
 }
 
 export function isInstanceStatusPending(instance: InstanceBoardItem) {
@@ -29,6 +36,9 @@ export function isInstanceStatusPending(instance: InstanceBoardItem) {
   // the instance waits on the runtime instead of retrying, so no spinner.
   if (isInstanceNodeDisconnected(instance) || isInstanceRuntimeUnavailable(instance)) return false;
   return isInstanceRuntimeUpdating(instance)
+    || (instance.status === "running" && instance.ready === false)
+    || (instance.status === "running" && !isInstanceAppReady(instance))
+    || (instance.status === "running" && showGitPreparation(instance) && instance.workspace.gitProvisioning?.phase !== "failed")
     || ["provisioning", "starting", "registering", "registered", "stopping"].includes(instance.status);
 }
 
@@ -37,6 +47,24 @@ export function needsInstanceBoardConnectionRefresh(instance: InstanceBoardItem)
   return isInstanceConnecting(instance)
     && !isInstanceNodeDisconnected(instance)
     && !isInstanceRuntimeUnavailable(instance);
+}
+
+/**
+ * Keep accepted lifecycle requests visible until the authoritative instance
+ * reaches the state that request can actually produce. Kubernetes restart
+ * passes through `stopped` while replacing the Pod, so that handoff is not a
+ * restart completion.
+ */
+export function lifecycleActionSettled(action: InstanceAction, instance: InstanceBoardItem, acceptedRevision: number, acceptedAt: string) {
+  // Reactive instance updates can arrive between the click and the accepted
+  // response. Without the response baseline, an old running snapshot must not
+  // settle the action before its authoritative transition has been observed.
+  if (acceptedRevision <= 0 || !acceptedAt) return false;
+  const isTerminal = action === "stop"
+    ? instance.status === "stopped" || instance.status === "failed"
+    : (instance.status === "running" && isInstanceAppReady(instance)) || instance.status === "failed";
+  if (!isTerminal) return false;
+  return instance.updatedAt > acceptedAt || (instance.updatedAt === acceptedAt && instance.stateRevision >= acceptedRevision);
 }
 
 /**
@@ -96,7 +124,7 @@ export function instanceRuntimeNameLabel(instance: InstanceBoardItem, t: Transla
 }
 
 export function isInstanceAppReady(instance: InstanceBoardItem) {
-  return instance.connectionStatus === "online" || instance.access.status === "reachable";
+  return instance.access.status === "reachable" && controlledInstanceAcceptsTraffic(instance);
 }
 
 export function canShowInstanceAction(instance: InstanceBoardItem, action: InstanceAction) {
@@ -139,7 +167,12 @@ export function instanceProvisioningRetryLabel(instance: InstanceBoardItem, t: T
     : t("instances.actions.retryImage");
 }
 
-export function instanceStatusTitle(instance: InstanceBoardItem, t: Translate) {
+export function instanceStatusTitle(instance: InstanceBoardItem, t: Translate, activeAction?: InstanceAction) {
+  if (
+    activeAction === "restart"
+    && instance.status !== "failed"
+    && (instance.status !== "running" || !isInstanceAppReady(instance))
+  ) return t("instances.lifecycle.restarting");
   if (isInstanceNodeDisconnected(instance)) return t("instances.lifecycle.nodeDisconnected");
   if (isInstanceRuntimeUnavailable(instance)) return instanceRuntimeUnavailableLabel(instance, t);
   if (isInstanceRuntimeUpdating(instance)) return t("instances.lifecycle.updatingRuntime");
@@ -148,7 +181,7 @@ export function instanceStatusTitle(instance: InstanceBoardItem, t: Translate) {
     if (["checking-image", "pulling-image", "resolving-image"].includes(imagePhase || "")) return t("instances.lifecycle.preparing");
     if (imagePhase === "failed") return t("instances.lifecycle.imageFailed");
     const gitPhase = instance.workspace.gitProvisioning?.phase;
-    if (gitPhase && ["pending", "cloning", "checking-out", "submodules", "lfs", "finalizing"].includes(gitPhase)) return t("instances.lifecycle.preparingWorkspace");
+    if (showGitPreparation(instance) && gitPhase !== "failed") return t("instances.lifecycle.preparingWorkspace");
     if (gitPhase === "failed") return t("instances.lifecycle.workspaceFailed");
   }
   if (instance.status === "created") return t("instances.lifecycle.created");
@@ -162,7 +195,12 @@ export function instanceStatusTitle(instance: InstanceBoardItem, t: Translate) {
   return t("instances.lifecycle.starting");
 }
 
-export function instanceStatusDetail(instance: InstanceBoardItem, t: Translate) {
+export function instanceStatusDetail(instance: InstanceBoardItem, t: Translate, activeAction?: InstanceAction) {
+  if (
+    activeAction === "restart"
+    && instance.status !== "failed"
+    && (instance.status !== "running" || !isInstanceAppReady(instance))
+  ) return t("instances.lifecycle.restartingDetail");
   if (isInstanceNodeDisconnected(instance)) return t("instances.lifecycle.nodeDisconnectedDetail");
   if (isInstanceRuntimeUnavailable(instance)) {
     const runtime = instanceRuntimeNameLabel(instance, t);
@@ -181,7 +219,7 @@ export function instanceStatusDetail(instance: InstanceBoardItem, t: Translate) 
     if (imagePhase === "checking-image") return t("instances.lifecycle.checkingImageDetail");
     if (imagePhase === "pulling-image") return t("instances.lifecycle.pullingImageDetail");
     if (imagePhase === "resolving-image") return t("instances.lifecycle.resolvingImageDetail");
-    const gitPhase = instance.workspace.gitProvisioning?.phase;
+    const gitPhase = showGitPreparation(instance) ? instance.workspace.gitProvisioning?.phase : undefined;
     if (gitPhase === "pending" || gitPhase === "cloning") return t("instances.lifecycle.cloningRepositoryDetail");
     if (gitPhase === "checking-out") return t("instances.lifecycle.checkingOutDetail");
     if (gitPhase === "submodules") return t("instances.lifecycle.submodulesDetail");
@@ -241,8 +279,9 @@ export function gitProvisioningLabel(instance: InstanceBoardItem, t: Translate) 
 }
 
 export function showGitPreparation(instance: InstanceBoardItem) {
-  const phase = instance.workspace.gitProvisioning?.phase;
-  return Boolean(phase && phase !== "ready");
+  const phase = instance.workspace?.gitProvisioning?.phase;
+  if (phase === "failed") return !["created", "stopped", "stopping"].includes(instance.status);
+  return Boolean(phase && phase !== "ready" && ["provisioning", "starting", "registering", "registered", "running"].includes(instance.status));
 }
 
 export function shortId(id: string) {

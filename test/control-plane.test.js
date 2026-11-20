@@ -4275,6 +4275,7 @@ test("control plane subscribes to direct node agent websocket events", async (t)
     uiAccessStatus: "reachable",
   });
   const desiredRuntimeVersion = runtimeVersionStateForActual().desiredVersion;
+  nodeAgent.nodeAgentState.requestInstanceOperation("inst_direct_events", { action: "start" });
   const registeredInstance = await nodeAgent.inject({
     method: "POST",
     url: "/api/node-agent/instances/inst_direct_events/register",
@@ -9205,6 +9206,7 @@ test("localhost stop refuses to kill an unverifiable residual lock pid", async (
     },
   });
   assert.equal(created.statusCode, 201);
+  app.nodeAgentState.requestInstanceOperation(instanceId, { action: "start" });
   const instance = app.nodeAgentState.controlledInstances.get(instanceId);
   app.nodeAgentState.controlledInstances.put({
     ...instance,
@@ -9221,7 +9223,9 @@ test("localhost stop refuses to kill an unverifiable residual lock pid", async (
   assert.equal(stopped.statusCode, 503);
   assert.equal(stopped.json().error.code, "LOCAL_INSTANCE_STOP_UNCONFIRMED");
   assert.equal(child.exitCode, null);
-  assert.equal(app.nodeAgentState.controlledInstances.get(instanceId).status, "running");
+  // The accepted stop intent remains authoritative while the unverifiable
+  // process cannot be terminated; the recovery supervisor may retry it.
+  assert.equal(app.nodeAgentState.controlledInstances.get(instanceId).status, "stopping");
 });
 
 test("localhost stop migrates a legacy residual process using its reported instance identity and pid", async (t) => {
@@ -9912,6 +9916,7 @@ test("register and heartbeat state transitions preserve authoritative convergenc
     },
   });
   assert.equal(created.statusCode, 201, created.body);
+  app.nodeAgentState.requestInstanceOperation("inst_attempts", { action: "start" });
   const original = app.nodeAgentState.controlledInstances.get("inst_attempts");
   app.nodeAgentState.controlledInstances.put(ControlledInstanceSchema.parse({
     ...original,
@@ -10004,6 +10009,7 @@ test("node agent rejects heartbeat reports from an obsolete process incarnation"
     },
   });
   const registrationToken = created.json().data.registrationToken;
+  app.nodeAgentState.requestInstanceOperation("inst_incarnation", { action: "start" });
   const registered = await app.inject({
     method: "POST",
     url: "/api/node-agent/instances/inst_incarnation/register",

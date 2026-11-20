@@ -3,7 +3,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { buildSessionTabs } from "../src/apps/control-plane/useInstanceSessions.ts";
-import { canShowInstanceAction, hasInstanceStatusPage, instanceRuntimeUnavailableLabel, instanceStatusDetail, instanceStatusTitle, isInstanceRuntimeUnavailable, isInstanceStatusPending } from "../src/apps/control-plane/useInstanceStatus.ts";
+import { canShowInstanceAction, hasInstanceStatusPage, instanceRuntimeUnavailableLabel, instanceStatusDetail, instanceStatusTitle, isInstanceAppReady, isInstanceRuntimeUnavailable, isInstanceStatusPending } from "../src/apps/control-plane/useInstanceStatus.ts";
 import { createControlPlaneI18nForTest } from "../src/i18n/testing.ts";
 
 const t = (key) => ({ "sessions.tabs.status": "Status", "sessions.title": "AI Sessions" })[key] || key;
@@ -21,6 +21,7 @@ function instance(status, runtimePhase) {
     apps: {
       sessions: [{ id: "app_terminal", appId: "terminal-tty", kind: "tty", status: "running" }],
     },
+    access: { strategy: "control-plane-proxy", status: "reachable" },
     aiSessions: {
       sessions: [{ id: "ai_active", status: "running" }],
     },
@@ -36,6 +37,21 @@ test("status lifecycle exposes only the Status tab", () => {
   }]);
 });
 
+test("restart keeps restart copy while Kubernetes retires the old Pod", () => {
+  const stopping = instance("stopping");
+  assert.equal(instanceStatusTitle(stopping, english, "restart"), "Restarting instance");
+  assert.equal(instanceStatusTitle(stopping, chinese, "restart"), "正在重启实例");
+  assert.match(instanceStatusDetail(stopping, english, "restart"), /current runtime to stop safely/);
+  const stopped = instance("stopped");
+  assert.equal(instanceStatusTitle(stopped, english, "restart"), "Restarting instance");
+  assert.equal(instanceStatusDetail(stopped, chinese, "restart"), "正在等待当前运行环境安全停止，随后会启动新的实例运行环境。");
+  assert.equal(instanceStatusTitle(stopping, english, "stop"), "Stopping instance");
+
+  const replacementNotReady = instance("running", "pending");
+  assert.equal(instanceStatusTitle(replacementNotReady, english, "restart"), "Restarting instance");
+  assert.match(instanceStatusDetail(replacementNotReady, english, "restart"), /current runtime to stop safely/);
+});
+
 test("status page exposes the lifecycle actions in the active pane", () => {
   const pane = source("apps/control-plane/instance-detail/SessionPaneContent.vue");
   const preview = source("apps/control-plane/instance-detail/SessionPreview.vue");
@@ -48,9 +64,43 @@ test("status page exposes the lifecycle actions in the active pane", () => {
   assert.match(detail, /@run-action="\(action, target\) => \$emit\('runAction', action, target\)"/);
 });
 
+test("app launching follows proxy access rather than process heartbeat alone", () => {
+  const current = instance("running");
+  assert.equal(isInstanceAppReady({ ...current, connectionStatus: "online", access: { strategy: "control-plane-proxy", status: "endpoint-unreachable" } }), false);
+  assert.equal(isInstanceAppReady({ ...current, connectionStatus: "offline", access: { strategy: "control-plane-proxy", status: "reachable" } }), true);
+});
+
+test("a running instance waits for traffic readiness before exposing session tabs", () => {
+  const notReady = { ...instance("running", "matched"), ready: false };
+  assert.equal(hasInstanceStatusPage(notReady), true);
+  assert.equal(isInstanceStatusPending(notReady), true);
+  assert.deepEqual(buildSessionTabs(notReady, t).map((tab) => tab.kind), ["status"]);
+  const endpointUnreachable = {
+    ...notReady,
+    ready: true,
+    access: { strategy: "control-plane-proxy", status: "endpoint-unreachable" },
+  };
+  assert.equal(hasInstanceStatusPage(endpointUnreachable), true);
+  assert.equal(isInstanceStatusPending(endpointUnreachable), true);
+  assert.deepEqual(buildSessionTabs(endpointUnreachable, t).map((tab) => tab.kind), ["status"]);
+  assert.equal(hasInstanceStatusPage({
+    ...endpointUnreachable,
+    access: { strategy: "control-plane-proxy", status: "reachable" },
+  }), false);
+});
+
 test("running lifecycle exposes session tabs without Status", () => {
   const tabs = buildSessionTabs(instance("running"), t);
   assert.deepEqual(tabs.map((tab) => tab.kind), ["ai", "terminal"]);
+});
+
+test("a running process exposes workspace progress until Git preparation completes", () => {
+  const current = { ...instance("running", "matched"), workspace: { gitProvisioning: { phase: "cloning" } } };
+  assert.equal(isInstanceStatusPending(current), true);
+  assert.deepEqual(buildSessionTabs(current, t).map((tab) => tab.kind), ["status"]);
+  current.workspace.gitProvisioning.phase = "ready";
+  assert.equal(isInstanceStatusPending(current), false);
+  assert.deepEqual(buildSessionTabs(current, t).map((tab) => tab.kind), ["ai", "terminal"]);
 });
 
 test("active runtime convergence exposes the Status tab for a running instance", () => {
@@ -68,7 +118,12 @@ test("active runtime convergence exposes the Status tab for a running instance",
 });
 
 test("non-active runtime convergence phases do not replace usable instance sessions", () => {
-  for (const phase of ["pending", "matched", "failed"]) {
+  const pending = instance("running", "pending");
+  assert.equal(hasInstanceStatusPage(pending), true);
+  assert.equal(isInstanceStatusPending(pending), true);
+  assert.deepEqual(buildSessionTabs(pending, t).map((tab) => tab.kind), ["status"]);
+
+  for (const phase of ["matched", "failed"]) {
     const current = instance("running", phase);
     assert.equal(hasInstanceStatusPage(current), false, phase);
     assert.deepEqual(buildSessionTabs(current, t).map((tab) => tab.kind), ["ai", "terminal"], phase);
@@ -100,7 +155,8 @@ test("failed start shows the recorded workspace reason instead of generic copy",
     ...instance("failed"),
     workspace: {
       mode: "git-clone",
-      status: "ready",
+      status: "pending",
+      gitProvisioning: { phase: "pending" },
       path: "/workspace",
       error: reason,
       gitProvisioning: { phase: "ready", generation: 0, remoteUrl: "https://git.example.test/team/repo.git" },

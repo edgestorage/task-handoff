@@ -20,7 +20,7 @@
             type="button"
             class="session-ai-home"
             :class="{ active: isSessionTabActive(tabGroup.statusTab), focused: isSessionTabFocused(tabGroup.statusTab) }"
-            :title="instanceStatusTitle(instance, t)"
+            :title="instanceStatusTitle(instance, t, activeInstanceAction?.(instance))"
             @click="$emit('selectSession', tabGroup.statusTab.key, tabGroup.id)"
           >
             <Activity :size="15" />
@@ -194,7 +194,7 @@
                   <span class="session-select-option">
                     <span>
                       <strong>{{ t("sessions.tabs.status") }}</strong>
-                      <small>{{ instanceStatusTitle(instance, t) }}</small>
+                      <small>{{ instanceStatusTitle(instance, t, activeInstanceAction?.(instance)) }}</small>
                     </span>
                   </span>
                 </DropdownMenuItem>
@@ -344,6 +344,7 @@
         <FileManagerTabCache :key="instance.id" :workspace-keys="pane.workspaceKeys" :active-key="pane.session?.key">
         <SessionPaneContent
           :active-action-label="activeActionLabel"
+          :active-instance-action="activeInstanceAction"
           :app-launch-button-title="appLaunchButtonTitle"
           :can-launch-app="canLaunchApp"
           :can-interact-remote-desktop="canInteractRemoteDesktop"
@@ -489,6 +490,7 @@ type DesktopWindowBridge = {
 
 const props = defineProps<{
   activeActionLabel: (instance: InstanceBoardItem, action: InstanceAction, idleLabel: string) => string;
+  activeInstanceAction?: (instance: InstanceBoardItem) => InstanceAction | undefined;
   activeAttachUrl: string;
   activeInstanceWebUrl: string;
   activeOpenUrl: string;

@@ -30,6 +30,7 @@ const expectedDomains = {
   ],
   models: [controlPlaneQueryKeys.models],
   nodeState: [controlPlaneQueryKeys.nodes],
+  nodeEnrollment: [controlPlaneQueryKeys.nodeJoinInviteStatus()],
   nodeTopology: [
     controlPlaneQueryKeys.nodes,
     controlPlaneQueryKeys.nodeRuntimes,

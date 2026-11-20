@@ -2,8 +2,8 @@
 /**
  * current-1 兼容基线自动锚定（openspec change refactor-runtime-adapter-registry，D6）。
  *
- * 从 `--current`（或最新稳定 git tag，或 `TASK_HANDOFF_VERSION`）推导 current-1，并重写 openspec
- * 变更文档里的 current-1 基线标记块，避免各提案手写 `v0.0.39` 造成漂移。
+ * 从 main 可达的稳定发布选择兼容基线；指定 --current 时取低于目标的最新发布，
+ * 未指定目标时取最新发布。不能通过版本号算术推测不存在的发布。
  *
  * 标记语法：`<!-- baseline:current-1 -->v0.0.39<!-- /baseline -->`
  *
@@ -15,23 +15,23 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import semver from "semver";
 
 export const BASELINE_MARKER_START = "<!-- baseline:current-1 -->";
 export const BASELINE_MARKER_END = "<!-- /baseline -->";
 const MARKER_PATTERN = /<!--\s*baseline:current-1\s*-->[\s\S]*?<!--\s*\/baseline\s*-->/g;
 
-/** 由 current 版本推导 current-1（只有 patch 递减；minor/major 归零时保守回退到上一 minor/major）。 */
-export function computeBaselineVersion(version) {
-  const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(String(version).trim());
-  if (!match) throw new Error(`Unsupported release version: ${version}`);
-  const [, majorText, minorText, patchText] = match;
-  const major = Number(majorText);
-  const minor = Number(minorText);
-  const patch = Number(patchText);
-  if (patch > 0) return `${major}.${minor}.${patch - 1}`;
-  if (minor > 0) return `${major}.${minor - 1}.0`;
-  if (major > 0) return `${major - 1}.0.0`;
-  throw new Error(`Cannot derive a previous version from ${version}`);
+/** reachableTags must come from git --merged main, never from all repository tags. */
+export function computeBaselineVersion(version, reachableTags) {
+  const target = version == null ? undefined : semver.valid(version);
+  if (version != null && !target) throw new Error(`Unsupported release version: ${version}`);
+  const releases = (reachableTags ?? [])
+    .filter((tag) => /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(tag))
+    .map((tag) => semver.valid(tag))
+    .filter((tag) => tag && (!target || semver.lt(tag, target)))
+    .sort(semver.rcompare);
+  if (!releases.length) throw new Error(`No stable release reachable from main${target ? ` below ${target}` : ""}. Fetch main and its release tags.`);
+  return releases[0];
 }
 
 /** 只改写基线条目内的版本号；标记块外文本保持不变。 */
@@ -68,35 +68,18 @@ export function baselineMarkedFiles(root) {
   return files.sort();
 }
 
-/** 解析 current 版本：显式参数 → TASK_HANDOFF_VERSION → 最新稳定 git tag。 */
-/**
- * 解析 current 版本：显式 `--current` → 最新稳定 git tag → `TASK_HANDOFF_VERSION`。
- * git tag 是本仓库的发布权威；环境变量只在无 tag（例如浅克隆）时兜底，避免开发 shell 里
- * 无关的 `TASK_HANDOFF_VERSION` 把基线改错。
- */
-export function resolveCurrentVersion(root, explicit) {
-  const normalize = (value) => value.trim().replace(/^v/, "");
-  if (explicit?.trim()) return normalize(explicit);
-  try {
-    const tags = execFileSync("git", ["tag", "--list", "v[0-9]*", "--sort=-v:refname"], { cwd: root, encoding: "utf8" })
-      .split("\n")
-      .map((tag) => tag.trim())
-      .filter((tag) => /^v\d+\.\d+\.\d+$/.test(tag));
-    if (tags.length) return normalize(tags[0]);
-  } catch {
-    // 没有 git 或不在此仓库：交给环境变量/调用方。
-  }
-  const env = process.env.TASK_HANDOFF_VERSION?.trim();
-  if (env) return normalize(env);
-  return undefined;
+export function resolveReleaseBaseline(root, explicit) {
+  const tags = execFileSync("git", ["tag", "--merged", "main", "--list", "v[0-9]*"], { cwd: root, encoding: "utf8" })
+    .trim().split("\n");
+  const baseline = computeBaselineVersion(explicit, tags);
+  const tag = `v${baseline}`;
+  const commit = execFileSync("git", ["rev-parse", `${tag}^{commit}`], { cwd: root, encoding: "utf8" }).trim();
+  return { current: explicit == null ? undefined : semver.valid(explicit), baseline, tag, commit };
 }
 
 export function anchorBaseline({ root, current, check = false }) {
-  const resolvedCurrent = resolveCurrentVersion(root, current);
-  if (!resolvedCurrent) {
-    throw new Error("Could not resolve the current release version. Pass --current <version> or set TASK_HANDOFF_VERSION.");
-  }
-  const baseline = computeBaselineVersion(resolvedCurrent);
+  const resolved = resolveReleaseBaseline(root, current);
+  const { baseline } = resolved;
   const changedFiles = [];
   for (const file of baselineMarkedFiles(root)) {
     const content = fs.readFileSync(file, "utf8");
@@ -105,7 +88,7 @@ export function anchorBaseline({ root, current, check = false }) {
     changedFiles.push(path.relative(root, file));
     if (!check) fs.writeFileSync(file, next);
   }
-  return { current: resolvedCurrent, baseline, changedFiles, check };
+  return { ...resolved, changedFiles, check };
 }
 
 function parseArgs(argv) {
@@ -114,7 +97,10 @@ function parseArgs(argv) {
     const value = argv[index];
     if (value === "--check") args.check = true;
     else if (value === "--root") args.root = path.resolve(argv[++index] ?? ".");
-    else if (value === "--current") args.current = argv[++index];
+    else if (value === "--current") {
+      args.current = argv[++index];
+      if (!args.current) throw new Error("--current requires a target version");
+    }
     else throw new Error(`Unknown argument: ${value}`);
   }
   return args;
@@ -127,7 +113,8 @@ function main() {
     console.error(JSON.stringify({
       message: "openspec current-1 baseline is stale",
       baseline: `v${result.baseline}`,
-      current: `v${result.current}`,
+      current: result.current ? `v${result.current}` : null,
+      commit: result.commit,
       files: result.changedFiles,
       hint: "Run `node scripts/openspec-reanchor-baseline.mjs` to re-anchor.",
     }));
@@ -136,7 +123,8 @@ function main() {
   console.log(JSON.stringify({
     message: args.check ? "openspec current-1 baseline is up to date" : "openspec current-1 baseline anchored",
     baseline: `v${result.baseline}`,
-    current: `v${result.current}`,
+    current: result.current ? `v${result.current}` : null,
+    commit: result.commit,
     updated: result.changedFiles.length,
   }));
 }

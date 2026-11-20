@@ -17,6 +17,7 @@ export type RuntimeLifecycleObservation = {
 
 export type InstanceLifecycleEvent =
   | { type: "start-requested" }
+  | { type: "restart-requested" }
   | { type: "stop-requested" }
   | { type: "stop-failed"; baseline: ControlledInstance }
   | { type: "convergence-restart-requested" }
@@ -45,6 +46,7 @@ function runtimeLifecycleCompleted(
   const hasFreshProcessReport = latest.stateRevision > baseline.stateRevision
     && latest.lastHeartbeatAt !== baseline.lastHeartbeatAt
     && latest.agentStatus === "online";
+  const adapterOwnsWorkspace = latest.runtime.kind === "kubernetes";
   return ControlledInstanceSchema.parse({
     ...latest,
     ...observation,
@@ -60,13 +62,13 @@ function runtimeLifecycleCompleted(
       ...(observation.targetStatus === undefined ? { targetStatus: latest.targetStatus } : {}),
       ...(observation.uiAccessStatus === undefined ? { uiAccessStatus: latest.uiAccessStatus } : {}),
     } : {}),
-    ready: hasFreshProcessReport ? latest.ready : false,
+    ready: hasFreshProcessReport || (adapterOwnsWorkspace && observation.status === undefined) ? latest.ready : false,
     // Runtime adapters own endpoint topology. A concurrent controlled-instance
     // report may win process health fields, but it must never replace a target
     // observed by the adapter completing this lifecycle operation.
     target: observation.target ? { ...latest.target, ...observation.target } : latest.target,
     workspace: observation.workspace
-      ? hasFreshProcessReport
+      ? hasFreshProcessReport && !adapterOwnsWorkspace
         ? {
             ...observation.workspace,
             ...latest.workspace,
@@ -97,6 +99,18 @@ export function reduceInstanceLifecycle(
         ready: false,
         updatedAt: observedAt,
       });
+    case "restart-requested":
+      return ControlledInstanceSchema.parse({
+        ...current,
+        status: "stopping",
+        ready: false,
+        connectionStatus: "offline",
+        agentStatus: "offline",
+        targetStatus: "unknown",
+        uiAccessStatus: "unknown",
+        target: { ...current.target, status: "unknown" },
+        updatedAt: observedAt,
+      });
     case "stop-requested":
       return ControlledInstanceSchema.parse({
         ...current,
@@ -105,22 +119,8 @@ export function reduceInstanceLifecycle(
         updatedAt: observedAt,
       });
     case "stop-failed":
-      if (current.status !== "stopping") return current;
-      return ControlledInstanceSchema.parse({
-        ...current,
-        status: event.baseline.status,
-        health: event.baseline.health,
-        connectionStatus: event.baseline.connectionStatus,
-        agentStatus: event.baseline.agentStatus,
-        targetStatus: event.baseline.targetStatus,
-        uiAccessStatus: event.baseline.uiAccessStatus,
-        ready: event.baseline.ready,
-        target: {
-          ...current.target,
-          status: event.baseline.target.status,
-        },
-        updatedAt: observedAt,
-      });
+      // Failure is an observation, not permission to reverse an accepted stop.
+      return current;
     case "convergence-restart-requested":
       return ControlledInstanceSchema.parse({
         ...current,

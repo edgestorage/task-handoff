@@ -135,6 +135,42 @@ test("app jobs freeze the install source policy when the request is accepted", a
   assert.equal(manager.getJob(job.id).installSourceRevision, 1);
 });
 
+test("install source revisions survive an app management restart without being treated as unknown", async () => {
+  const dirs = stateDirs("task-handoff-app-install-policy-reload-");
+  const installEnvironment = new AppInstallEnvironmentManager({
+    dataDir: path.dirname(dirs.stateDir),
+    stateDir: dirs.stateDir,
+    env: {},
+    platform: "linux",
+    arch: "x64",
+    osReleasePath: path.join(path.dirname(dirs.stateDir), "missing-os-release"),
+  });
+  installEnvironment.update({ settings: { profile: "official", custom: {} } });
+  let state = "not-installed";
+  const manager = new AppManagementManager({
+    ...dirs,
+    installEnvironment,
+    definitions: () => [app()],
+    capabilities: () => capabilities,
+    detection: () => ({ state, executablePaths: state === "installed" ? ["/bin/tool"] : [] }),
+    execute: async () => { state = "installed"; },
+  });
+  const job = manager.request("tool", "install");
+  await manager.waitForIdle();
+
+  const warnings = [];
+  const restarted = new AppManagementManager({
+    ...dirs,
+    installEnvironment,
+    definitions: () => [app()],
+    capabilities: () => capabilities,
+    detection: () => ({ state, executablePaths: ["/bin/tool"] }),
+    warn: (message) => warnings.push(message),
+  });
+  assert.equal(restarted.getJob(job.id).installSourceRevision, 1);
+  assert.deepEqual(warnings, []);
+});
+
 test("command and bounded live output remain part of the authoritative job", async () => {
   const dirs = stateDirs("task-handoff-app-manager-output-");
   let state = "not-installed";

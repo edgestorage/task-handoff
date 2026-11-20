@@ -1,0 +1,7 @@
+apiVersion: v2
+name: taskhandoff-node-agent
+description: Single-profile TaskHandoff Node Agent with persistent identity and isolated workloads
+type: application
+version: 0.1.0
+appVersion: "0.0.0"
+kubeVersion: ">=1.29.0-0"

@@ -1033,7 +1033,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   app.addContentTypeParser("application/octet-stream", (_request, payload, done) => done(null, payload));
   const desktopService = options.desktopService || new DesktopService({
     dataDir:storagePaths.dataDir,
-    mode:process.env.TASK_HANDOFF_RUNTIME_KIND === "docker" ? "virtual" : "local",
+    mode:["docker", "kubernetes"].includes(process.env.TASK_HANDOFF_RUNTIME_KIND || "") ? "virtual" : "local",
     installedPackage:()=>readManagedDesktopPackage(managedAppRoot,appManagementStateDir),
     canStart:()=>!appRuntime.isDraining() && !appManagement.hasActiveOperation(DESKTOP_COMPONENT_APP_ID),
     requestUpdate:async()=>{await appManagement.request(DESKTOP_COMPONENT_APP_ID,"update");},

@@ -8,7 +8,8 @@
         </DialogDescription>
       </DialogHeader>
 
-      <div class="node-agent-install-steps">
+      <NodeAgentHelmInstallPanel v-model="installMethod" v-model:settings="helmSettings" :installed="helmInstalled" @installed="helmInstalled = true" />
+      <div v-if="installMethod === 'host'" class="node-agent-install-steps">
         <section class="node-agent-install-step">
           <span class="node-agent-install-step-number">1</span>
           <div>
@@ -33,6 +34,7 @@
             <NodeAgentInstallerSourceToggle v-model="installerSource" />
             <div class="node-agent-install-command-head">
               <strong>{{ t("settings.nodeDialogs.runCommand") }}</strong>
+              <Button size="sm" variant="outline" :disabled="busy" @click="emit('request-invite')">{{ t('settings.kubernetes.generateCode') }}</Button>
               <Button size="sm" :disabled="!installCommand" @click="copyCommand">
                 <Check v-if="copied" :size="15" />
                 <Copy v-else :size="15" />
@@ -45,6 +47,13 @@
         </section>
       </div>
 
+      <template v-if="installMethod === 'kubernetes' && helmInstalled">
+        <p>{{ t('settings.kubernetes.connectAfterInstall') }}</p>
+        <pre><code>{{ nodeAgentKubernetesConnectCommand(helmSettings, { controlPlaneUrl }) }}</code></pre>
+        <Button type="button" variant="outline" :disabled="busy" @click="emit('request-invite')">{{ t('settings.kubernetes.generateCode') }}</Button>
+        <p v-if="joinToken">{{ t("settings.nodeDialogs.expiresHint", { time: formattedExpiry }) }}</p>
+        <Button type="button" variant="outline" :disabled="!joinToken" @click="copyToken">{{ t('settings.kubernetes.connectionCode') }}</Button>
+      </template>
       <DialogFooter>
         <Button variant="outline" @click="emit('close')">{{ t("settings.nodeDialogs.close") }}</Button>
       </DialogFooter>
@@ -62,6 +71,8 @@ import { DEFAULT_NODE_AGENT_INSTALLER_SOURCE, type NodeAgentInstallerSource } fr
 import ControlPlaneInput from "../shared/ControlPlaneInput.vue";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
 import { nodeAgentInstallCommand } from "./nodeAgentInstallCommand";
+import NodeAgentHelmInstallPanel from "./NodeAgentHelmInstallPanel.vue";
+import { createHelmInstallSettings, nodeAgentKubernetesConnectCommand } from "./nodeAgentHelmInstall";
 import NodeAgentInstallerSourceToggle from "./NodeAgentInstallerSourceToggle.vue";
 import { useControlPlaneLocale } from "../../../i18n/index";
 import { formatDateTime } from "../../../i18n/presentation";
@@ -75,18 +86,22 @@ const props = defineProps<{
   joinToken: string;
   open: boolean;
   version?: string;
+  busy?: boolean;
 }>();
 
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{ close: []; "request-invite": [] }>();
 const controlPlaneUrl = ref(props.initialControlPlaneUrl);
+const installMethod = ref<'host' | 'kubernetes'>('host');
+const helmInstalled = ref(false);
+const helmSettings = ref(createHelmInstallSettings());
 const installerSource = ref<NodeAgentInstallerSource>(DEFAULT_NODE_AGENT_INSTALLER_SOURCE);
 const copied = ref(false);
-const installCommand = computed(() => nodeAgentInstallCommand({
+const installCommand = computed(() => props.joinToken ? nodeAgentInstallCommand({
   controlPlaneUrl: controlPlaneUrl.value,
   joinToken: props.joinToken,
   installerSource: installerSource.value,
   version: props.version,
-}));
+}) : "");
 const formattedExpiry = computed(() => {
   const expiresAt = new Date(props.expiresAt);
   return Number.isNaN(expiresAt.getTime()) ? props.expiresAt : formatDateTime(expiresAt, locale.value);
@@ -101,6 +116,11 @@ watch(() => [props.joinToken, props.initialControlPlaneUrl], () => {
 watch([controlPlaneUrl, installerSource], () => {
   copied.value = false;
 });
+
+async function copyToken() {
+  try { await navigator.clipboard.writeText(props.joinToken); }
+  catch { showControlPlaneToast(t("settings.nodeDialogs.copyCommandFailed"), "error"); }
+}
 
 async function copyCommand() {
   try {

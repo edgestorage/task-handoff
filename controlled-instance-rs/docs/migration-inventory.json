@@ -628,7 +628,7 @@
       ]
     },
     {
-      "source": "packages/protocol/src/{agent-definitions,agent-orchestrations,browser-access,control-plane-access,control-plane-directory,control-plane-proxy,control-plane-users,crypto,device-trust,index,node-agent-capabilities,node-agent-control-plane-trust,node-relay-channel}.ts",
+      "source": "packages/protocol/src/{agent-definitions,agent-orchestrations,browser-access,control-plane-access,control-plane-directory,control-plane-proxy,control-plane-users,crypto,device-trust,index,node-agent-capabilities,node-agent-control-plane-trust,node-agent-kubernetes-installation,node-relay-channel}.ts",
       "rust": [
         "controlled-instance-rs/crates/protocol/src/lib.rs",
         "controlled-instance-rs/crates/protocol/src/status.rs"

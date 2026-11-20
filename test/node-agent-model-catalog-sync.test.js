@@ -85,6 +85,46 @@ test("model catalog is pushed to the instance even while it is not marked reacha
   assert.equal(state.materialized.length, 1);
 });
 
+test("Kubernetes model sync waits until the instance is running", async () => {
+  const state = instanceState({
+    status: "starting",
+    runtime: { kind: "kubernetes" },
+    targetStatus: "reachable",
+    target: { strategy: "node-proxy", status: "unknown" },
+  });
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls += 1;
+    return jsonResponse({ data: { applied: true } });
+  };
+
+  const synced = await syncAssignedModelEnvironment(fetchImpl, state, state.instance.id, undefined, resolveLocalInstance);
+
+  assert.equal(synced, false);
+  assert.equal(calls, 0);
+  assert.equal(state.materialized.length, 1);
+});
+
+test("Kubernetes model sync waits until the current endpoint is reachable", async () => {
+  const state = instanceState({
+    status: "running",
+    runtime: { kind: "kubernetes" },
+    targetStatus: "unknown",
+    target: { strategy: "node-proxy", status: "unknown" },
+  });
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls += 1;
+    return jsonResponse({ data: { applied: true } });
+  };
+
+  const synced = await syncAssignedModelEnvironment(fetchImpl, state, state.instance.id, undefined, resolveLocalInstance);
+
+  assert.equal(synced, false);
+  assert.equal(calls, 0);
+  assert.equal(state.materialized.length, 1);
+});
+
 test("the live model environment is projected with the current schema", async () => {
   const state = instanceState();
   const openCodeConfig = JSON.stringify({ model: "task-handoff-mdl_fresh/gpt-5.6-sol", provider: {} });

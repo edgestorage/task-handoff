@@ -1,3 +1,4 @@
+export { NodeAgentKubernetesInstallationSchema, type NodeAgentKubernetesInstallation } from "./node-agent-kubernetes-installation.ts";
 import { RemoteDesktopCapabilitiesSchema, normalizeRemoteDesktopCapabilities, unsupportedRemoteDesktopCapabilities, type RemoteDesktopCapabilities } from "./remote-desktop.ts";
 import { BrowserAutomationPolicySchema, EmbeddedBrowserChannelCapabilitiesSchema, normalizeEmbeddedBrowserChannelCapabilities, unsupportedEmbeddedBrowserChannelCapabilities, type EmbeddedBrowserChannelCapabilities } from "./embedded-browser-control.ts";
 import { z } from "zod";

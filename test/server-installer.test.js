@@ -609,7 +609,9 @@ test("standalone node-agent CLI can connect an existing service to a control pla
   const runtimeCli = fs.readFileSync(path.join(root, "apps", "cli", "src", "runtime", "node-agent.ts"), "utf8");
   assert.match(runtimeCli, /\.command\("connect"\)/);
   assert.match(runtimeCli, /\.requiredOption\("--control-plane <url>"/);
-  assert.match(runtimeCli, /\.requiredOption\("--join-token <token>"/);
+  assert.match(runtimeCli, /new Option\("--join-token <token>"/);
+  assert.match(runtimeCli, /\.option\("--join-token-stdin"/);
+  assert.match(runtimeCli, /readOneTimeToken\(options\.joinToken, options\.joinTokenStdin, "--join-token"\)/);
   assert.match(runtimeCli, /fetchNodeAgentIpc\(options\.ipcPath!, "\/control-plane-connections"/);
   assert.match(runtimeCli, /activate: true/);
 });
@@ -664,7 +666,9 @@ test("standalone node-agent CLI can bind and unbind the cloud relay over local I
   const runtimeCli = fs.readFileSync(path.join(root, "apps", "cli", "src", "runtime", "node-agent.ts"), "utf8");
   assert.match(runtimeCli, /\.command\("cloud-bind"\)/);
   assert.match(runtimeCli, /\.option\("--cloud-origin <url>"/);
-  assert.match(runtimeCli, /\.requiredOption\("--binding-token <token>"/);
+  assert.match(runtimeCli, /new Option\("--binding-token <token>"/);
+  assert.match(runtimeCli, /\.option\("--binding-token-stdin"/);
+  assert.match(runtimeCli, /readOneTimeToken\(options\.bindingToken, options\.bindingTokenStdin, "--binding-token"\)/);
   assert.match(runtimeCli, /INSTALLED_NODE_AGENT_IPC_PATH = "\/run\/task-handoff\/node-agent\.sock"/);
   assert.match(runtimeCli, /statSync\(INSTALLED_NODE_AGENT_IPC_PATH\)\.isSocket\(\)/);
   assert.match(runtimeCli, /fetchNodeAgentIpc\(options\.ipcPath!, "\/cloud-relay\/bind"/);

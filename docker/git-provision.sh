@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-workspace="/workspace"
+workspace="${TASK_HANDOFF_GIT_PROVISION_WORKSPACE:-/workspace}"
 staging="${workspace}/.task-handoff-git-provisioning"
 checkout="${staging}/checkout"
 owner_file="${staging}/owner"
@@ -89,11 +89,18 @@ for credential_dir in "${runtime_dir}"/credential-*; do
   rm -f -- "${credential_dir}/private-key" "${credential_dir}/passphrase" "${credential_dir}/ssh-askpass.sh"
 done
 
+credential_command="credential"
+ssh_command="ssh"
+if [ "${TASK_HANDOFF_GIT_BROKER_MODE:-0}" = "1" ]; then
+  credential_command="broker-credential"
+  ssh_command="broker-ssh"
+fi
+
 git_config=(
   -c credential.helper=
-  -c credential.helper="!${git_helper} credential"
+  -c credential.helper="!${git_helper} ${credential_command}"
   -c credential.useHttpPath=true
-  -c core.sshCommand="${git_helper} ssh"
+  -c core.sshCommand="${git_helper} ${ssh_command}"
 )
 # Workspace Git environment contract (mirrors @task-handoff/protocol/workspace-git).
 # Only the TASK_HANDOFF_WORKSPACE_GIT_* keys are provisioning input: released
@@ -114,7 +121,7 @@ stage cloning
 if ! runuser -u agent -- env \
   HOME=/tmp/task-handoff-git-home \
   GIT_TERMINAL_PROMPT=0 \
-  GIT_SSH_COMMAND="${git_helper} ssh" \
+  GIT_SSH_COMMAND="${git_helper} ${ssh_command}" \
   git "${git_config[@]}" "${clone_args[@]}"; then
   fail CLONE_FAILED 74
 fi
@@ -130,7 +137,7 @@ if [ "${TASK_HANDOFF_WORKSPACE_GIT_SUBMODULES:-false}" = "true" ]; then
   if ! runuser -u agent -- env \
     HOME=/tmp/task-handoff-git-home \
     GIT_TERMINAL_PROMPT=0 \
-    GIT_SSH_COMMAND="${git_helper} ssh" \
+    GIT_SSH_COMMAND="${git_helper} ${ssh_command}" \
     git "${git_config[@]}" -C "${checkout}" submodule update --init --recursive --progress; then
     fail CLONE_FAILED 74
   fi
@@ -138,7 +145,7 @@ fi
 if [ "${TASK_HANDOFF_WORKSPACE_GIT_LFS:-false}" = "true" ]; then
   stage lfs
   # git-lfs has no --progress flag; the stage marker is the progress contract here.
-  if ! runuser -u agent -- env GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="${git_helper} ssh" git "${git_config[@]}" -C "${checkout}" lfs pull; then
+  if ! runuser -u agent -- env GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="${git_helper} ${ssh_command}" git "${git_config[@]}" -C "${checkout}" lfs pull; then
     fail LFS_FAILED 76
   fi
 fi

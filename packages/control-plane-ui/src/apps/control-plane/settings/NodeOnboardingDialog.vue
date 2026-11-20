@@ -84,16 +84,17 @@
           </section>
 
           <section v-else-if="step === 'target'" class="node-onboarding-section">
-            <template v-if="controlPlanePublic">
+            <NodeAgentHelmInstallPanel v-model="installMethod" v-model:settings="helmSettings" :installed="helmInstalled" @installed="helmInstalled = true; chooseAgentInstalled(true)" />
+            <template v-if="controlPlanePublic && installMethod === 'host'">
               <h3>{{ t("settings.nodeOnboarding.target.agentInstalledTitle") }}</h3>
               <p>{{ t("settings.nodeOnboarding.target.agentInstalledDescription") }}</p>
             </template>
-            <template v-else>
+            <template v-else-if="!controlPlanePublic">
               <h3>{{ t("settings.nodeOnboarding.target.agentPublicTitle") }}</h3>
               <p>{{ t("settings.nodeOnboarding.target.agentPublicDescription") }}</p>
             </template>
 
-            <div class="node-onboarding-choice-list" :aria-label="t('settings.nodeOnboarding.steps.target')">
+            <div v-if="!controlPlanePublic || installMethod === 'host'" class="node-onboarding-choice-list" :aria-label="t('settings.nodeOnboarding.steps.target')">
               <template v-if="controlPlanePublic">
                 <button type="button" class="node-onboarding-choice" :class="{ selected: agentInstalled === true }" :aria-pressed="agentInstalled === true" @click="chooseAgentInstalled(true)">
                   <ServerCog :size="18" /><span><strong>{{ t("settings.nodeOnboarding.target.installed") }}</strong><small>{{ t("settings.nodeOnboarding.target.installedDescription") }}</small></span>
@@ -112,7 +113,7 @@
               </template>
             </div>
 
-            <label v-if="controlPlanePublic" class="node-onboarding-field" for="node-onboarding-join-name">
+            <label v-if="controlPlanePublic && installMethod === 'host'" class="node-onboarding-field" for="node-onboarding-join-name">
               <span>{{ t("settings.nodeOnboarding.target.optionalName") }}</span>
               <ControlPlaneInput id="node-onboarding-join-name" v-model="nodeName" :maxlength="160" :placeholder="t('settings.nodeDetail.hostnameNamePlaceholder')" />
             </label>
@@ -121,11 +122,11 @@
           <section v-else-if="step === 'connect' && connectionPath === 'reverse'" class="node-onboarding-section">
             <h3>{{ t(agentInstalled ? "settings.nodeOnboarding.reverse.connectTitle" : "settings.nodeOnboarding.reverse.installTitle") }}</h3>
             <p>{{ t(agentInstalled ? "settings.nodeOnboarding.reverse.connectDescription" : "settings.nodeOnboarding.reverse.installDescription") }}</p>
-            <div v-if="agentInstalled" class="node-onboarding-source-switch" :aria-label="t('settings.nodeOnboarding.reverse.method')">
+            <div v-if="agentInstalled && installMethod !== 'kubernetes'" class="node-onboarding-source-switch" :aria-label="t('settings.nodeOnboarding.reverse.method')">
               <button type="button" :class="{ active: reverseConnectionMethod === 'ui' }" :aria-pressed="reverseConnectionMethod === 'ui'" @click="chooseReverseMethod('ui')">{{ t("settings.nodeOnboarding.reverse.useUi") }}</button>
               <button type="button" :class="{ active: reverseConnectionMethod === 'command' }" :aria-pressed="reverseConnectionMethod === 'command'" @click="chooseReverseMethod('command')">{{ t("settings.nodeOnboarding.reverse.useCommand") }}</button>
             </div>
-            <div v-if="agentInstalled && reverseConnectionMethod === 'ui'" class="node-onboarding-ui-connect">
+            <div v-if="agentInstalled && reverseConnectionMethod === 'ui' && installMethod !== 'kubernetes'" class="node-onboarding-ui-connect">
               <ol>
                 <li>{{ t("settings.nodeOnboarding.reverse.uiStepOpen") }}</li>
                 <li>{{ t("settings.nodeOnboarding.reverse.uiStepAdd") }}</li>
@@ -149,7 +150,7 @@
               </div>
             </div>
             <template v-else>
-              <NodeAgentInstallerSourceToggle v-if="agentInstalled === false" v-model="installerSource" />
+              <NodeAgentInstallerSourceToggle v-if="agentInstalled === false && installMethod === 'host'" v-model="installerSource" />
               <div class="node-onboarding-command-head">
                 <span>{{ t("settings.nodeOnboarding.reverse.runCommand") }}</span>
                 <Button type="button" size="sm" variant="outline" :disabled="inviteExpired || !installCommand" @click="copyReverseValue('command')">
@@ -158,6 +159,11 @@
                 </Button>
               </div>
               <pre><code>{{ installCommand }}</code></pre>
+              <label v-if="installMethod === 'kubernetes'" class="node-onboarding-field">
+                <span>{{ t('settings.kubernetes.connectionCode') }}</span>
+                <ControlPlaneInput :model-value="joinInvite?.joinToken" readonly type="password" autocomplete="off" />
+                <Button type="button" variant="outline" size="sm" :disabled="inviteExpired" @click="copyReverseValue('token')">{{ t('settings.nodeOnboarding.copy') }}</Button>
+              </label>
             </template>
             <div class="node-onboarding-waiting" :class="{ expired: inviteExpired }" role="status">
               <Clock3 v-if="inviteExpired" :size="16" />
@@ -258,7 +264,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { useQueryClient } from "@tanstack/vue-query";
+import { useQuery, useQueryClient } from "@tanstack/vue-query";
 import { ArrowLeft, Check, CircleAlert, CircleCheck, Clock3, Cloud, Copy, Download, Globe2, Link2, LoaderCircle, Network, RefreshCw, Server, ServerCog, TriangleAlert } from "@lucide/vue";
 import type { NodeJoinedEvent } from "@task-handoff/protocol/control-plane";
 import { Badge } from "../../../components/ui/badge";
@@ -273,6 +279,8 @@ import { useControlPlaneLocale } from "../../../i18n/index";
 import { formatDateTime } from "../../../i18n/presentation";
 import ControlPlaneInput from "../shared/ControlPlaneInput.vue";
 import { nodeAgentConnectCommand, nodeAgentInstallCommand } from "./nodeAgentInstallCommand";
+import NodeAgentHelmInstallPanel from "./NodeAgentHelmInstallPanel.vue";
+import { createHelmInstallSettings, nodeAgentKubernetesConnectCommand } from "./nodeAgentHelmInstall";
 import NodeAgentInstallerSourceToggle from "./NodeAgentInstallerSourceToggle.vue";
 import { normalizeProxyOrigin, proxyClaimValidation } from "./controlPlaneProxyUi";
 import {
@@ -306,6 +314,9 @@ const step = ref<Step>("network");
 const decision = ref(initialReachabilityDecision());
 const controlPlaneOrigin = ref("");
 const agentInstalled = ref<boolean>();
+const installMethod = ref<'host' | 'kubernetes'>('host');
+const helmInstalled = ref(false);
+const helmSettings = ref(createHelmInstallSettings());
 const installerSource = ref<NodeAgentInstallerSource>(DEFAULT_NODE_AGENT_INSTALLER_SOURCE);
 const nodeAgentPublic = ref<boolean>();
 const nodeName = ref("");
@@ -324,9 +335,7 @@ const proxyDraft = reactive({ proxyOrigin: "", inviteToken: "", name: "", truste
 const nowMs = ref(Date.now());
 let probeRevision = 0;
 let clock: ReturnType<typeof setInterval> | undefined;
-let inviteStatusTimer: ReturnType<typeof setTimeout> | undefined;
-let inviteStatusRequest: AbortController | undefined;
-const INVITE_STATUS_POLL_MS = 2_000;
+
 
 const steps = computed(() => [
   { id: "network" as const, label: t("settings.nodeOnboarding.steps.network") },
@@ -337,10 +346,11 @@ const steps = computed(() => [
 const stepIndex = computed(() => steps.value.findIndex((item) => item.id === step.value));
 const controlPlanePublic = computed(() => decision.value.selection.value === "publicly-reachable");
 const connectionPath = computed<ConnectionPath>(() => controlPlanePublic.value ? "reverse" : nodeAgentPublic.value === true ? "direct" : "proxy");
-const canContinueTarget = computed(() => controlPlanePublic.value ? agentInstalled.value !== undefined : nodeAgentPublic.value !== undefined);
+const canContinueTarget = computed(() => (installMethod.value !== 'kubernetes' || helmInstalled.value) && (controlPlanePublic.value ? agentInstalled.value !== undefined : nodeAgentPublic.value !== undefined));
 const recommendedReachability = computed<ReachabilityValue>(() => decision.value.probe.status === "reachable" ? "publicly-reachable" : "not-publicly-reachable");
 const installCommand = computed(() => {
   if (!joinInvite.value) return "";
+  if (installMethod.value === 'kubernetes') return nodeAgentKubernetesConnectCommand(helmSettings.value, { controlPlaneUrl: controlPlaneOrigin.value });
   return agentInstalled.value
     ? nodeAgentConnectCommand({ controlPlaneUrl: controlPlaneOrigin.value, joinToken: joinInvite.value.joinToken })
     : nodeAgentInstallCommand({
@@ -377,17 +387,19 @@ watch(() => props.nodeJoinedEvent, (event) => {
 watch(() => props.nodes, completeFromSnapshot, { deep: false });
 onBeforeUnmount(() => {
   stopClock();
-  stopInviteStatusPolling();
+  cancelInviteSnapshot();
 });
 
 function reset() {
   stopClock();
-  stopInviteStatusPolling();
+  cancelInviteSnapshot();
   probeRevision += 1;
   step.value = "network";
   decision.value = initialReachabilityDecision();
   controlPlaneOrigin.value = props.publicBaseUrl.trim() || window.location.origin;
   agentInstalled.value = undefined;
+  installMethod.value = 'host';
+  helmInstalled.value = false;
   installerSource.value = DEFAULT_NODE_AGENT_INSTALLER_SOURCE;
   nodeAgentPublic.value = undefined;
   nodeName.value = "";
@@ -436,11 +448,11 @@ async function createInvite() {
   if (busy.value) return;
   busy.value = true;
   try {
-    stopInviteStatusPolling();
-    joinInvite.value = await createNodeJoinInvite(nodeName.value.trim() ? { nodeName: nodeName.value.trim() } : {});
+    cancelInviteSnapshot();
+    const name = installMethod.value === 'host' ? nodeName.value.trim() : "";
+    joinInvite.value = await createNodeJoinInvite(name ? { nodeName: name } : {});
     copiedReverseValue.value = undefined;
     step.value = "connect";
-    scheduleInviteStatusPoll(joinInvite.value.id, 0);
   } catch (error) {
     operationError.value = translateApiError(error, t);
   } finally {
@@ -448,41 +460,21 @@ async function createInvite() {
   }
 }
 
-function scheduleInviteStatusPoll(inviteId: string, delayMs = INVITE_STATUS_POLL_MS) {
-  if (!props.open || step.value !== "connect" || joinInvite.value?.id !== inviteId || inviteExpired.value) return;
-  if (inviteStatusTimer) clearTimeout(inviteStatusTimer);
-  inviteStatusTimer = setTimeout(() => {
-    inviteStatusTimer = undefined;
-    void pollInviteStatus(inviteId);
-  }, delayMs);
-}
-
-async function pollInviteStatus(inviteId: string) {
-  if (!props.open || step.value !== "connect" || joinInvite.value?.id !== inviteId || inviteExpired.value) return;
-  inviteStatusRequest?.abort();
-  const request = new AbortController();
-  inviteStatusRequest = request;
-  try {
-    const status = await getNodeJoinInviteStatus(inviteId, request.signal);
-    if (request.signal.aborted || joinInvite.value?.id !== inviteId) return;
-    if (status.status === "completed") {
-      pendingNodeId.value = status.nodeId;
-      await queryClient.invalidateQueries({ queryKey: controlPlaneQueryKeys.nodes });
-      completeFromSnapshot();
-    }
-  } catch (error) {
-    if (!request.signal.aborted) console.warn("NODE_JOIN_INVITE_STATUS_RECOVERY_FAILED", error);
-  } finally {
-    if (inviteStatusRequest === request) inviteStatusRequest = undefined;
-    scheduleInviteStatusPoll(inviteId);
-  }
-}
-
-function stopInviteStatusPolling() {
-  if (inviteStatusTimer) clearTimeout(inviteStatusTimer);
-  inviteStatusTimer = undefined;
-  inviteStatusRequest?.abort();
-  inviteStatusRequest = undefined;
+// Initial and reconnect HTTP snapshots recover events missed during disconnection.
+const inviteStatus = useQuery({
+  queryKey: computed(() => controlPlaneQueryKeys.nodeJoinInviteStatus(joinInvite.value?.id)),
+  queryFn: ({ signal }) => getNodeJoinInviteStatus(joinInvite.value!.id, signal),
+  enabled: () => props.open && step.value === 'connect' && Boolean(joinInvite.value),
+  staleTime: Infinity, refetchOnWindowFocus: false,
+});
+watch(() => inviteStatus.data.value, (status) => {
+  if (status?.status !== 'completed' || !joinInvite.value) return;
+  pendingNodeId.value = status.nodeId;
+  void queryClient.invalidateQueries({ queryKey: controlPlaneQueryKeys.nodes });
+  completeFromSnapshot();
+});
+function cancelInviteSnapshot() {
+  void queryClient.cancelQueries({ queryKey: controlPlaneQueryKeys.nodeJoinInviteStatus() });
 }
 
 async function regenerateInvite() {
@@ -580,7 +572,7 @@ function completeFromSnapshot() {
 }
 
 function markComplete(node: Node) {
-  stopInviteStatusPolling();
+  cancelInviteSnapshot();
   completedNode.value = node;
   directDraft.joinToken = "";
   proxyDraft.inviteToken = "";
@@ -593,7 +585,7 @@ function goBack() {
   operationError.value = "";
   if (step.value === "target") step.value = "network";
   else if (step.value === "connect") {
-    stopInviteStatusPolling();
+    cancelInviteSnapshot();
     joinInvite.value = undefined;
     copiedReverseValue.value = undefined;
     step.value = "target";

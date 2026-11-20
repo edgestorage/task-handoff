@@ -139,7 +139,7 @@ export class WslRuntimeAdapter implements ManagedRuntimeAdapter {
     return { platform: "linux", arch: process.arch, launcherAbi: 1 };
   }
 
-  async installRuntime(context: ExecutorContext, artifact: ResolvedRuntimeArtifact) {
+  async prepareRuntime(context: ExecutorContext, artifact: ResolvedRuntimeArtifact) {
     const lifecycle = this.requireLifecycle("installRuntime");
     const distroName = wslDistroNameForInstanceRecord(context.instance);
     await lifecycle.installRuntime(distroName, artifact);

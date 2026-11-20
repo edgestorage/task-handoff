@@ -1,0 +1,34 @@
+# Release publishing fills image.digest; development installs must provide one.
+image:
+  repository: ghcr.io/edgestorage/task-handoff-node-agent
+  digest: ""
+imagePullSecrets: []
+enabled: false
+# Release packaging verifies and writes this list from the image index.
+imageArchitectures: [arm64]
+# Optional explicit pin, including existing releases that already set this value.
+architecture: ""
+workloadNamespace: taskhandoff-workloads
+storageClassName: ""
+agentStorage:
+  capacity: 5Gi
+  existingClaim: ""
+instanceStorage:
+  capacity: 20Gi
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: "2"
+    memory: 2Gi
+instanceResources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: "2"
+    memory: 2Gi
+nodeSelector: {}
+# Optional existing Secret with long-lived process configuration, never enrollment codes.
+existingSecret: ""

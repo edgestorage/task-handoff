@@ -1,4 +1,4 @@
-import { ref } from "vue";
+import { ref, watch } from "vue";
 import type { InstanceDeleteResult } from "@task-handoff/protocol/control-plane";
 import {
   deleteControlledInstance,
@@ -10,7 +10,7 @@ import {
 } from "../../api/queries";
 import type { InstanceBoardItem } from "../../api/types";
 import { canExportInstanceConfig } from "./instanceConfigSync";
-import { canShowInstanceAction } from "./useInstanceStatus";
+import { canShowInstanceAction, lifecycleActionSettled } from "./useInstanceStatus";
 import type { Translate } from "../../i18n/status.ts";
 
 export type InstanceAction = "start" | "stop" | "restart" | "retry-image" | "retry-git" | "delete";
@@ -30,22 +30,40 @@ type UseInstanceActionsInput = {
   errorText: (error: unknown) => string;
   notifyError?: (message: string) => void;
   refresh: () => Promise<void>;
+  instances?: () => readonly InstanceBoardItem[];
   translate: Translate;
 };
 
-export function useInstanceActions({ clearActiveInstance, closeInstanceMenu, errorText, notifyError, refresh, translate: t }: UseInstanceActionsInput) {
-  const activeInstanceAction = ref<InstanceAction | "">("");
+export function useInstanceActions({ clearActiveInstance, closeInstanceMenu, errorText, notifyError, refresh, instances, translate: t }: UseInstanceActionsInput) {
+  const activeAction = ref<InstanceAction | "">("");
   const activeInstanceActionId = ref("");
   const deleteDialogInstance = ref<InstanceBoardItem>();
   const deleteResult = ref<InstanceDeleteResult>();
   const deleteError = ref("");
+  const activeLifecycleRevision = ref(0);
+  const activeLifecycleAcceptedAt = ref("");
+
+  function clearActiveAction() {
+    activeAction.value = "";
+    activeInstanceActionId.value = "";
+    activeLifecycleRevision.value = 0;
+    activeLifecycleAcceptedAt.value = "";
+  }
+
+  watch(() => instances?.(), (currentInstances) => {
+    if (!instances || !activeInstanceActionId.value || !currentInstances) return;
+    const instance = currentInstances.find((candidate) => candidate.id === activeInstanceActionId.value);
+    if (!instance || lifecycleActionSettled(activeAction.value as InstanceAction, instance, activeLifecycleRevision.value, activeLifecycleAcceptedAt.value)) {
+      clearActiveAction();
+    }
+  });
 
   function reportActionError(message: string) {
     notifyError?.(message);
   }
 
   async function startCreatedInstance(id: string) {
-    activeInstanceAction.value = "start";
+    activeAction.value = "start";
     activeInstanceActionId.value = id;
     try {
       await startControlledInstance(id);
@@ -53,7 +71,7 @@ export function useInstanceActions({ clearActiveInstance, closeInstanceMenu, err
       reportActionError(t("instances.create.feedback.createdButStartFailed", { error: errorText(error) }));
       await refresh();
     } finally {
-      activeInstanceAction.value = "";
+      activeAction.value = "";
       activeInstanceActionId.value = "";
     }
   }
@@ -68,15 +86,25 @@ export function useInstanceActions({ clearActiveInstance, closeInstanceMenu, err
       deleteError.value = "";
       return;
     }
-    activeInstanceAction.value = action;
+    activeAction.value = action;
     activeInstanceActionId.value = instance.id;
+    let acceptedLifecycleAction = false;
     try {
       if (action === "start") {
-        await startControlledInstance(instance.id);
+        const accepted = await startControlledInstance(instance.id);
+        activeLifecycleRevision.value = accepted.stateRevision;
+        activeLifecycleAcceptedAt.value = accepted.updatedAt;
+        acceptedLifecycleAction = true;
       } else if (action === "stop") {
-        await stopControlledInstance(instance.id);
+        const accepted = await stopControlledInstance(instance.id);
+        activeLifecycleRevision.value = accepted.stateRevision;
+        activeLifecycleAcceptedAt.value = accepted.updatedAt;
+        acceptedLifecycleAction = true;
       } else if (action === "restart") {
-        await restartControlledInstance(instance.id);
+        const accepted = await restartControlledInstance(instance.id);
+        activeLifecycleRevision.value = accepted.stateRevision;
+        activeLifecycleAcceptedAt.value = accepted.updatedAt;
+        acceptedLifecycleAction = true;
       } else if (action === "retry-image") {
         await retryInstanceImageProvisioning(instance.id);
       } else if (action === "retry-git") {
@@ -86,8 +114,8 @@ export function useInstanceActions({ clearActiveInstance, closeInstanceMenu, err
       reportActionError(errorText(error));
       await refresh();
     } finally {
-      activeInstanceAction.value = "";
-      activeInstanceActionId.value = "";
+      if (!acceptedLifecycleAction) clearActiveAction();
+      else await refresh();
     }
   }
 
@@ -101,7 +129,7 @@ export function useInstanceActions({ clearActiveInstance, closeInstanceMenu, err
   async function confirmDeleteInstance(deleteVolumes: boolean) {
     const instance = deleteDialogInstance.value;
     if (!instance || isInstanceActionBusy(instance)) return;
-    activeInstanceAction.value = "delete";
+    activeAction.value = "delete";
     activeInstanceActionId.value = instance.id;
     deleteError.value = "";
     try {
@@ -119,7 +147,7 @@ export function useInstanceActions({ clearActiveInstance, closeInstanceMenu, err
       reportActionError(deleteError.value);
       await refresh();
     } finally {
-      activeInstanceAction.value = "";
+      activeAction.value = "";
       activeInstanceActionId.value = "";
     }
   }
@@ -138,7 +166,7 @@ export function useInstanceActions({ clearActiveInstance, closeInstanceMenu, err
   }
 
   function activeActionLabel(instance: InstanceBoardItem, action: InstanceAction, idleLabel: string) {
-    if (activeInstanceActionId.value !== instance.id || activeInstanceAction.value !== action) return idleLabel;
+    if (activeInstanceActionId.value !== instance.id || activeAction.value !== action) return idleLabel;
     return t(actionLoadingKeys[action]);
   }
 
@@ -147,12 +175,19 @@ export function useInstanceActions({ clearActiveInstance, closeInstanceMenu, err
    * before the authoritative instance record reports the transition.
    */
   function activeInstanceActionLabel(instance: InstanceBoardItem) {
-    if (activeInstanceActionId.value !== instance.id || !activeInstanceAction.value) return undefined;
-    return t(actionLoadingKeys[activeInstanceAction.value]);
+    if (activeInstanceActionId.value !== instance.id || !activeAction.value) return undefined;
+    return t(actionLoadingKeys[activeAction.value]);
+  }
+
+  function activeInstanceAction(instance: InstanceBoardItem) {
+    return activeInstanceActionId.value === instance.id && activeAction.value
+      ? activeAction.value
+      : undefined;
   }
 
   return {
     activeActionLabel,
+    activeInstanceAction,
     activeInstanceActionLabel,
     canExportConfig,
     closeDeleteDialog,

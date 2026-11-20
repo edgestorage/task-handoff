@@ -190,6 +190,7 @@ test("localhost adapter materializes its private Codex home before startup readi
 function lifecycleRouteHarness(options = {}) {
   const calls = [];
   const lifecycleEvents = [];
+  const runtimeType = options.runtimeType ?? "local";
   const baselineInstance = ControlledInstanceSchema.parse({
     id: "inst_routes",
     name: "routes",
@@ -198,7 +199,7 @@ function lifecycleRouteHarness(options = {}) {
     modelSelection: {},
     nodeId: "node_routes",
     runtimeId: "runtime_local",
-    runtime: { kind: "local", labels: {} },
+    runtime: { kind: runtimeType, labels: {} },
     status: "running",
     health: "ok",
     connectionStatus: "online",
@@ -219,16 +220,28 @@ function lifecycleRouteHarness(options = {}) {
   });
   let instance = baselineInstance;
   let pendingGitProvisioningOperationId;
+  let operationIntent;
   const app = Fastify({ logger: false });
   const state = {
+    requestOperation: (_id, request) => {
+      instance = { ...instance, stateRevision: instance.stateRevision + 1,
+        ...(request.action === "stop" ? { status: "stopping", ready: false } : {}),
+        ...(request.action === "restart" && runtimeType === "kubernetes" ? { status: "stopping", ready: false } : {}),
+        ...(request.action === "delete" ? { status: "deleting", ready: false } : {}) };
+      operationIntent = { ...request, requestRevision: instance.stateRevision };
+      calls.push(`intent:${request.action}`);
+      return instance;
+    },
+    operationIntent: () => operationIntent,
     requireInstance: () => instance,
-    requireRuntime: () => ({ id: "runtime_local", type: "local" }),
+    requireRuntime: () => ({ id: "runtime_local", type: runtimeType }),
     putInstance: (value) => { instance = ControlledInstanceSchema.parse(value); return instance; },
     deleteInstance: () => true,
     applyLifecycle: (_id, event) => {
       lifecycleEvents.push(event);
       calls.push(`lifecycle:${event.type}`);
       if (event.type === "stop-requested") instance = { ...instance, status: "stopping" };
+      if (event.type === "stop-completed") instance = { ...instance, status: "stopped" };
       if (event.type === "stop-failed") instance = event.baseline;
       if (event.type === "runtime-lifecycle-completed") {
         instance = {
@@ -334,40 +347,70 @@ function lifecycleRouteHarness(options = {}) {
     isIntentCurrent: (id, intent) => operationGate.isIntentCurrent(id, intent),
     clearIntent: (id) => operationGate.clearIntent(id),
   };
-  registerInstanceLifecycleRoutes(app, state, { forRuntime: () => adapter }, convergence, hooks, operations);
+  const lifecycle = registerInstanceLifecycleRoutes(app, state, { forRuntime: () => adapter }, convergence, hooks, operations);
   return {
     app,
     calls,
     lifecycleEvents,
     baselineInstance,
+    lifecycle,
     replaceInstance: (next) => { instance = ControlledInstanceSchema.parse(next); },
   };
 }
+
+test("Kubernetes lifecycle commands acknowledge durable intent before waiting for the Pod", async (t) => {
+  let releasePod;
+  const stopGate = new Promise((resolve) => { releasePod = resolve; });
+  const { app, calls, lifecycle } = lifecycleRouteHarness({ runtimeType: "kubernetes", stopGate });
+  t.after(() => app.close());
+  const post = (action) => app.inject({ method: "POST", url: `/api/node-agent/instances/inst_routes/${action}` });
+  const restart = await post("restart");
+  assert.equal(restart.statusCode, 202);
+  assert.equal(restart.json().data.status, "stopping");
+  assert.equal((await post("restart")).json().data.stateRevision, restart.json().data.stateRevision);
+  assert.deepEqual(calls, ["intent:restart", "convergence:cancel"]);
+
+  const stop = await post("stop");
+  assert.equal(stop.statusCode, 202);
+  assert.equal(stop.json().data.status, "stopping");
+  assert.equal((await post("restart")).statusCode, 409);
+  const completion = lifecycle.replay("inst_routes");
+  try {
+    const repeated = await post("stop");
+    assert.equal(repeated.statusCode, 202);
+    assert.equal(repeated.json().data.stateRevision, stop.json().data.stateRevision);
+    assert.equal(calls.filter((call) => call === "intent:stop").length, 1);
+  } finally {
+    releasePod();
+  }
+  assert.equal((await completion).data.status, "stopped");
+  assert.equal(calls.filter((call) => call === "adapter:stop").length, 1);
+});
 
 test("instance lifecycle routes order recovery suppression and allowance around runtime actions", async (t) => {
   for (const entry of [
     {
       method: "POST",
       url: "/api/node-agent/instances/inst_routes/stop",
-      expected: ["convergence:cancel", "lifecycle:stop-requested", "recovery:suppress", "adapter:stop", "lifecycle:stop-completed", "recovery:complete-suppressed", "hook:sync"],
+      expected: ["intent:stop", "convergence:cancel", "recovery:suppress", "adapter:stop", "lifecycle:stop-completed", "recovery:complete-suppressed", "hook:sync"],
     },
     {
       method: "POST",
       url: "/api/node-agent/instances/inst_routes/delete",
       payload: { deleteVolumes: true },
-      expected: ["convergence:cancel", "lifecycle:stop-requested", "recovery:suppress", "adapter:delete", "recovery:forget", "metadata:delete", "instance-data:retire", "hook:sync"],
+      expected: ["intent:delete", "convergence:cancel", "recovery:suppress", "adapter:delete", "recovery:forget", "metadata:delete", "instance-data:retire", "hook:sync"],
     },
     {
       method: "POST",
       url: "/api/node-agent/instances/inst_routes/start",
       payload: {},
-      expected: ["recovery:allow", "hook:start"],
+      expected: ["intent:start", "recovery:allow", "hook:start"],
     },
     {
       method: "POST",
       url: "/api/node-agent/instances/inst_routes/restart",
       payload: {},
-      expected: ["recovery:allow", "convergence:schedule", "hook:sync"],
+      expected: ["intent:restart", "recovery:allow", "convergence:schedule", "hook:sync"],
     },
   ]) {
     await t.test(entry.url.split("/").at(-1), async () => {
@@ -409,7 +452,7 @@ test("instance start acknowledges Git provisioning only after consumption withou
   assert.equal(accepted.statusCode, 200, accepted.body);
   assert.equal(accepted.json().data.gitWorkspaceProvisioningOperationId, undefined);
   assert.equal(accepted.json().data.id, "inst_routes");
-  assert.deepEqual(managed.calls.slice(0, 3), ["git-provisioning:gitop_routes", "recovery:allow", "hook:start"]);
+  assert.deepEqual(managed.calls.slice(0, 4), ["intent:start", "git-provisioning:gitop_routes", "recovery:allow", "hook:start"]);
 
   const consumed = lifecycleRouteHarness({ gitSource: source, consumeGitProvisioning: true });
   t.after(() => consumed.app.close());
@@ -492,33 +535,16 @@ test("deleting a derived instance releases its environment image after instance 
   assert.ok(releaseIndex > metadataIndex);
 });
 
-test("failed stop and delete compensate lifecycle state before allowing recovery", async (t) => {
-  for (const entry of [
-    { action: "stop", option: "failStop", adapterCall: "adapter:stop" },
-    { action: "delete", option: "failDelete", adapterCall: "adapter:delete" },
-  ]) {
-    await t.test(entry.action, async () => {
-      const { app, calls, lifecycleEvents, baselineInstance } = lifecycleRouteHarness({ [entry.option]: true });
+test("failed stop and delete preserve accepted intent and suppress resurrection", async (t) => {
+  for (const action of ["stop", "delete"]) {
+    await t.test(action, async () => {
+      const { app, calls } = lifecycleRouteHarness({ [action === "stop" ? "failStop" : "failDelete"]: true });
       try {
-        const response = await app.inject({ method: "POST", url: `/api/node-agent/instances/inst_routes/${entry.action}`, ...(entry.action === "delete" ? { payload: { deleteVolumes: true } } : {}) });
+        const response = await app.inject({ method: "POST", url: `/api/node-agent/instances/inst_routes/${action}`,
+          ...(action === "delete" ? { payload: { deleteVolumes: true } } : {}) });
         assert.equal(response.statusCode, 500);
-        assert.deepEqual(calls, [
-          "convergence:cancel",
-          "lifecycle:stop-requested",
-          "recovery:suppress",
-          entry.adapterCall,
-          ...(entry.action === "stop" ? ["lifecycle:stop-failed"] : []),
-          "hook:sync",
-          "recovery:allow",
-        ]);
-        if (entry.action === "stop") {
-          const stopFailed = lifecycleEvents.find((event) => event.type === "stop-failed");
-          assert.equal(stopFailed.baseline, baselineInstance);
-          assert.equal(stopFailed.baseline.status, "running");
-        }
-      } finally {
-        await app.close();
-      }
+        assert.deepEqual(calls, [`intent:${action}`, "convergence:cancel", "recovery:suppress", `adapter:${action}`, "hook:sync"]);
+      } finally { await app.close(); }
     });
   }
 });
@@ -653,7 +679,7 @@ test("a later stop supersedes a start already queued behind the instance gate", 
     await new Promise((resolve) => setImmediate(resolve));
     stopGate.resolve();
 
-    assert.equal((await firstStop).statusCode, 200);
+    assert.equal((await firstStop).statusCode, 409);
     const startResponse = await queuedStart;
     assert.equal(startResponse.statusCode, 409, startResponse.body);
     assert.equal((await finalStop).statusCode, 200);

@@ -57,8 +57,8 @@ test("cloud node onboarding shows one generated command for the selected node st
   assert.match(dialog, /bindingToken\.value\?\.command/);
   assert.match(dialog, /installerSource = ref<NodeAgentInstallerSource>\(DEFAULT_NODE_AGENT_INSTALLER_SOURCE\)/);
   assert.match(dialog, /watch\(installerSource, \(\) => \{\n  copied\.value = false;/);
-  assert.match(dialog, /<NodeAgentInstallerSourceToggle v-if="commandMode === 'install'" v-model="installerSource" \/>/);
-  assert.match(dialog, /<Tabs v-model="commandMode">/);
+  assert.match(dialog, /<NodeAgentInstallerSourceToggle v-if="installMethod === 'host' && commandMode === 'install'" v-model="installerSource" \/>/);
+  assert.match(dialog, /<Tabs v-if="installMethod === 'host'" v-model="commandMode">/);
   assert.match(dialog, /<TabsTrigger value="install">/);
   assert.match(dialog, /<TabsTrigger value="bind">/);
   assert.doesNotMatch(dialog, /cloud-node-onboarding-source-switch/);

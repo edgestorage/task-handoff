@@ -1,3 +1,10 @@
+import { isPodStartupFailure, orphanedResources } from "./runtimes/kubernetes/observation.ts";
+import { KubernetesBootstrapSupervisor } from "./runtimes/kubernetes/bootstrap.ts";
+import { KubernetesRuntimeAdapter } from "./runtimes/kubernetes/adapter.ts";
+import { KubernetesRuntimeSupervisor } from "./runtimes/kubernetes/supervisor.ts";
+import { inClusterKubernetesClient, KUBERNETES_WATCH_KINDS } from "./runtimes/kubernetes/client.ts";
+import { kubernetesRuntimeEnabled, loadKubernetesDeploymentConfig } from "./runtimes/kubernetes/profile.ts";
+import { NODE_AGENT_CAPABILITIES_CHANGED_EVENT_TYPE, supportsNodeRuntimeOperation, type NodeAgentKubernetesOperation } from "@task-handoff/protocol/node-agent-capabilities";
 import { registerManagedDesktopRoutes } from "./instances/remote-desktop-routes.ts";
 import fs from "node:fs";
 import http from "node:http";
@@ -56,7 +63,7 @@ import { acquireNodeAgentSingletonLock, defaultNodeAgentSingletonLockPath } from
 import type { TerminalCommandRunner } from "@task-handoff/runtime-shared/process/terminal-command-runner";
 import { nodeAgentIpcEndpoint, nodeAgentIpcPath, prepareNodeAgentIpcPath } from "@task-handoff/runtime-shared/transport/node-agent-ipc";
 import { RuntimeArtifactResolver, type ResolvedRuntimeArtifact } from "./runtime-artifacts.ts";
-import { resolvePublishedRuntimeArtifact, type PublishedRuntimeArtifact } from "./runtime-release-source.ts";
+import { resolveBundledRuntimeArtifact, resolvePublishedRuntimeArtifact, type PublishedRuntimeArtifact } from "./runtime-release-source.ts";
 import { RuntimeConvergenceCoordinator, instanceGitPreparationPending, instanceImagePreparationPending, reportedVersion } from "./runtime-convergence.ts";
 import {
   NodeAgentState,
@@ -108,7 +115,6 @@ import { resolveAssistantWorkspacePath } from "./assistant-workspace.ts";
 import { AssistantProfileManager, resolveAssistantProfileBaselineDir } from "./assistant-profile/manager.ts";
 import { StoryChangedEventType, StoryDecisionChangedEventType } from "@task-handoff/protocol/stories";
 import { AssistantStoryChangedEventType } from "@task-handoff/protocol/assistant-stories";
-import { NODE_AGENT_CAPABILITIES_CHANGED_EVENT_TYPE } from "@task-handoff/protocol/node-agent-capabilities";
 import { registerRuntimeRoutes } from "./runtimes/routes.ts";
 import { registerInstanceManagementRoutes } from "./instances/routes.ts";
 import { registerInstanceLifecycleRoutes } from "./instances/lifecycle-routes.ts";
@@ -127,7 +133,7 @@ import { AI_SESSION_SENDER_CONTROL_PLANE_HEADER, isAiSessionSenderControlPlanePa
 import { trustedAiSessionSenderControlPlaneId } from "./instances/ai-session-sender.ts";
 import { registerThctlInstanceConnectionRoutes } from "./instances/thctl-instance-connection-routes.ts";
 import { THCTL_APP_ID, ThctlManagedAppConvergence } from "./instances/thctl-managed-app-convergence.ts";
-import { nodeLocalInstanceWebBase } from "./instance-target.ts";
+import { resolveAuthoritativeInstanceWeb, nodeLocalInstanceWebBase } from "./instance-target.ts";
 import {
   allocateNodeAgentExternalListener,
   NodeAgentExternalListenerManager,
@@ -530,6 +536,8 @@ export async function syncAssignedModelEnvironment(
   const modelEnvironment = state.resolvedAssignedModelEnvironment(instanceId);
   const modelCatalog = state.modelRegistry.privateCatalog(instanceId);
   state.materializeInstancePrivateConfig(instance, modelEnvironment);
+  if (instance.runtime?.kind === "kubernetes"
+    && (instance.status !== "running" || instance.targetStatus !== "reachable")) return false;
   // Materializing the private config is what applies a model change on the next
   // instance start. The live push instead makes the instance rebuild its shared
   // codex/opencode app-server, so it is withheld while sessions are bound to that
@@ -826,10 +834,11 @@ async function startNodeInstance(
     runtime: result.runtime ? { ...starting.runtime, ...result.runtime } : starting.runtime,
     updatedAt: now(),
   });
-  const probedEndpointStatus = result.target?.web
+  const runtimeType = state.requireRuntime(starting.runtimeId).type;
+  const probedEndpointStatus = result.target?.web || runtimeType === "kubernetes"
     ? await probeInstanceEndpoint(fetchImpl, observed, resolveInstanceWeb)
     : "unknown" as const;
-  if (state.requireRuntime(starting.runtimeId).type === "docker" && probedEndpointStatus === "reachable") {
+  if (runtimeType === "docker" && probedEndpointStatus === "reachable") {
     const nodeAgentUrl = await adapter.resolveNodeAgentUrl?.(state.context(observed)) || state.containerUrl;
     void syncControlledInstanceNodeAgentConnection(fetchImpl, observed, nodeAgentUrl, resolveInstanceWeb).then((syncStatus) => {
       loggers.diagnostic({ instanceId: id, action: "node-agent-connection.sync", reason, syncStatus, nodeAgentUrl }, "node instance connection endpoint synchronized");
@@ -877,13 +886,17 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
   const controlEndpoint = connectionMode === "local-ipc" ? nodeAgentIpcEndpoint(ipcPath) : endpoint;
   const platform = options.platform || process.platform;
   const arch = options.arch || process.arch;
-  const state = new NodeAgentState(paths, nodeId, endpoint, containerUrl, port, platform, storyRepository);
+  const persistedKubernetesProfile = storyRepository.topology.kubernetesProfile.get();
+  const kubernetesDeployment = loadKubernetesDeploymentConfig(persistedKubernetesProfile?.profile);
+  const state = new NodeAgentState(paths, nodeId, endpoint, containerUrl, port, platform, storyRepository, !kubernetesDeployment);
+  if (!kubernetesDeployment && persistedKubernetesProfile) throw new Error("Persisted Kubernetes runtime requires its private deployment profile.");
   const defaultWorkspacePath = resolveDefaultWorkspacePath(options.defaultWorkspacePath);
   const assistantWorkspacePath = resolveAssistantWorkspacePath(paths.dataDir, options.assistantWorkspacePath);
   state.node.connectionMode = connectionMode;
   state.node.controlEndpoint = controlEndpoint;
   state.node.endpoint = controlEndpoint;
   state.init();
+  const kubernetesRuntime = kubernetesDeployment ? state.configureKubernetesRuntime(kubernetesDeployment.profile, kubernetesRuntimeEnabled()) : undefined;
   const stories = new NodeStoryStore(paths, nodeId, storyRepository);
   await stories.init();
   const storyToolPolicy = new StoryToolPolicyService(storyRepository);
@@ -903,7 +916,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
   });
   let recoverySupervisor!: NodeAgentRecoverySupervisor;
   // 成员表驱动（refactor-runtime-adapter-registry D1）：新增 runtime 只在这里注册一个成员。
-  const runtimeAdapters = new RuntimeAdapterRegistry([
+  const runtimeAdapters = new RuntimeAdapterRegistry(kubernetesDeployment ? [] : [
     { type: "docker", adapter: new DockerRuntimeAdapter(dockerExecutor, dockerCommandRunner, platform, arch) },
     {
       type: "local",
@@ -953,10 +966,13 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
       logger: (message, data) => app.log.info(data, message),
     }));
   }
-  const resolveInstanceWeb: ResolveInstanceWeb = async (instance) => nodeLocalInstanceWebBase(
-    instance,
-    await runtimeAdapters.forRuntime(state.requireRuntime(instance.runtimeId)).resolveInstanceWeb(state.context(instance)),
-  );
+  const resolveInstanceWeb: ResolveInstanceWeb = async (instance) => {
+    const adapter = runtimeAdapters.forRuntime(state.requireRuntime(instance.runtimeId));
+    return resolveAuthoritativeInstanceWeb(instance, {
+      authoritativeWeb: await adapter.resolveInstanceWeb(state.context(instance)),
+      adapterOriginAuthorized: adapter.webOriginScope === "adapter",
+    });
+  };
   const updateCommandRunner = options.updateCommandRunner || options.dockerCommandRunner || defaultCommandRunner;
   const fetchImpl = options.fetchImpl || fetch;
   const thctlManagedAppConvergence = new ThctlManagedAppConvergence({
@@ -995,7 +1011,6 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     if (instance.targetStatus !== "endpoint-unreachable"
       || instance.connectionStatus !== "online"
       || instance.agentStatus !== "online"
-      || !instance.target.web
       || endpointProbePromises.has(instance.id)) return;
     const processIncarnationId = instance.processIncarnationId;
     const probe = (async () => {
@@ -1022,7 +1037,8 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
   };
   const syncAiSessionPersistenceSettings = async (id: string) => {
     const instance = state.requireInstance(id);
-    if (instance.targetStatus !== "reachable"
+    if ((instance.runtime?.kind === "kubernetes" && instance.status !== "running")
+      || instance.targetStatus !== "reachable"
       || !instance.registrationToken) return false;
     const syncKey = `${instance.processIncarnationId || "unknown"}:${instance.config.aiSessionHistoryLimit}:${instance.config.aiSessionAttachmentRetentionDays}:${instance.config.aiSessionMaxFileAttachmentBytes}`;
     if (aiSessionPersistenceSyncKeys.get(id) === syncKey) return true;
@@ -1058,7 +1074,8 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     const instance = state.requireInstance(id);
     state.materializeInstancePrivateConfig(instance);
     if (!instance.config.codexSettings) return true;
-    if (instance.targetStatus !== "reachable"
+    if ((instance.runtime?.kind === "kubernetes" && instance.status !== "running")
+      || instance.targetStatus !== "reachable"
       || !instance.registrationToken) return false;
     try {
       const response = await fetchWithTimeout(fetchImpl, `${await resolveInstanceWeb(instance)}/api/internal/codex-settings`, {
@@ -1121,6 +1138,52 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
       );
     }
     return artifactResolver.resolve(published.identity, published.source);
+  };
+  let onKubernetesChange: (() => void) | undefined;
+  let kubernetesBootstrapReady = false;
+  const kubernetesClient = kubernetesDeployment && kubernetesRuntime ? inClusterKubernetesClient({
+    profile: kubernetesDeployment.profile, nodeId, runtimeId: kubernetesRuntime.id,
+    changed: () => onKubernetesChange?.(),
+  }) : undefined;
+  const kubernetesCanRun = () => Boolean(kubernetesClient && kubernetesBootstrapReady && kubernetesRuntimeEnabled()
+    && KUBERNETES_WATCH_KINDS.every((kind) => !kubernetesClient.snapshot(kind).stale));
+  let bundledKubernetesArtifact: Promise<ResolvedRuntimeArtifact> | undefined;
+  const resolveKubernetesArtifact = () => bundledKubernetesArtifact ??= (async () => {
+    const published = await resolveBundledRuntimeArtifact(desiredControlledInstanceVersion());
+    if (!published) throw new Error("Kubernetes Node Agent image is missing its same-version bundled runtime artifact.");
+    return artifactResolver.resolve(published.identity, published.source);
+  })().catch((error) => { bundledKubernetesArtifact = undefined; throw error; });
+  let kubernetesBootstrapImage: Promise<string> | undefined;
+  const resolveKubernetesBootstrapImage = () => kubernetesBootstrapImage ??= (async () => {
+    const artifact = await resolveKubernetesArtifact();
+    return kubernetesClient!.bootstrapImage(kubernetesDeployment!.pod, artifact.identity, desiredControlledInstanceVersion());
+  })().catch((error) => { kubernetesBootstrapImage = undefined; throw error; });
+  const kubernetesAdapter = kubernetesClient ? new KubernetesRuntimeAdapter({
+    client: kubernetesClient, profile: kubernetesDeployment!.profile,
+    bootstrapImage: resolveKubernetesBootstrapImage, artifact: resolveKubernetesArtifact,
+    nodeAgentUrl: kubernetesDeployment!.nodeAgentUrl,
+    // Policy and observation are different authorities. Accepted operations
+    // wait through watch reconnects; they must not mistake stale snapshots for
+    // an administrator disabling Kubernetes after the old Pod was stopped.
+    enabled: kubernetesRuntimeEnabled,
+    operationCurrent: (context) => state.instanceOperationIntent(context.instance.id)?.requestRevision === context.operationIntent?.requestRevision,
+    registered: (context, incarnation) => {
+      const current = state.controlledInstances.get(context.instance.id);
+      return Boolean(current && current.processIncarnationId === incarnation && current.agentStatus === "online"
+        && (current.build?.packageVersion || current.instanceVersion) === desiredControlledInstanceVersion());
+    },
+    verifyActive: (pod) => kubernetesClient.verifyActive(pod),
+  }) : undefined;
+  if (kubernetesAdapter) runtimeAdapters.register("kubernetes", kubernetesAdapter);
+  const kubernetesCapabilities = () => {
+    const canRun = kubernetesCanRun();
+    const hasAdapter = Boolean(kubernetesAdapter);
+    return { create: canRun, start: canRun, restart: canRun, upgrade: canRun, stop: hasAdapter, delete: hasAdapter, proxy: hasAdapter, metrics: false };
+  };
+  const assertRuntimeOperation = (runtime: NodeRuntime, operation: NodeAgentKubernetesOperation) => {
+    if (!supportsNodeRuntimeOperation({ kubernetes: kubernetesCapabilities() }, runtime, operation)) {
+      throw Object.assign(new Error(`Runtime ${runtime.name} does not currently allow ${operation}.`), { statusCode: 409, code: "CAPABILITY_UNAVAILABLE" });
+    }
   };
   const adapterForInstance = (instance: ControlledInstance) => runtimeAdapters.forRuntime(state.requireRuntime(instance.runtimeId));
   const resolveNodeAgentUrlForInstance = async (instance: ControlledInstance) => {
@@ -1265,6 +1328,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
   }
   const convergence = new RuntimeConvergenceCoordinator(state.controlledInstances, desiredControlledInstanceVersion, {
     isInstalled: async (instance, desiredVersion) => {
+      if (state.requireRuntime(instance.runtimeId).type === "kubernetes") assertRuntimeOperation(state.requireRuntime(instance.runtimeId), "upgrade");
       const artifact = await resolveArtifactForInstance(instance, desiredVersion);
       const installed = await requireManagedAdapterForInstance(instance).inspectRuntime(state.context(instance), artifact.identity);
       return installed;
@@ -1300,8 +1364,9 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
       }
     },
     install: async (instance, desiredVersion) => {
+      assertRuntimeOperation(state.requireRuntime(instance.runtimeId), "upgrade");
       const adapter = requireManagedAdapterForInstance(instance);
-      await adapter.installRuntime(state.context(instance), await resolveArtifactForInstance(instance, desiredVersion));
+      await adapter.prepareRuntime(state.context(instance), await resolveArtifactForInstance(instance, desiredVersion));
     },
     restart: async (instance) => {
       const adapter = adapterForInstance(instance);
@@ -1334,6 +1399,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
   });
   state.controlledInstances.setOnStored((instance) => {
     eventForwarder.publishInstanceLifecycle(instance);
+    kubernetesAdapter?.notify();
   });
   eventForwarder.start();
   app.decorate("nodeAgentEventForwarder", eventForwarder);
@@ -1782,7 +1848,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
   // A node without a local runtime has no use for a host directory, so it is not
   // prepared there; a missing or mismatched bundle degrades to a diagnostic
   // instead of failing startup or instance creation.
-  const builtinProjects = loadBuiltinProjectsForApp(lifecycleLoggers, options.builtinProjectsDir);
+  const builtinProjects = kubernetesDeployment ? undefined : loadBuiltinProjectsForApp(lifecycleLoggers, options.builtinProjectsDir);
   if (builtinProjects) {
     const builtinFolders = createBuiltinProjectFolderProjection({
       definitions: builtinProjects,
@@ -1810,6 +1876,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     state,
     runtimeAdapters,
     convergence,
+    replayOperation: (id) => state.requireRuntime(state.requireInstance(id).runtimeId).type === "kubernetes" ? Promise.resolve() : lifecycleOperations.replay(id),
     restoreInstance: (id) => startNodeInstance(state, runtimeAdapters, fetchImpl, id, lifecycleLoggers, resolveInstanceWeb, "restore"),
     autoImport: (instance) => autoImportAgentConfig(fetchImpl, instance, "start", lifecycleLoggers, resolveInstanceWeb),
     provisionImage: provisionInstanceImage,
@@ -1983,6 +2050,8 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     // registration token, so they opt out of the node-agent management auth
     // hook and are handled by ModelRelayService instead.
     const relayPathname = request.url.split("?")[0];
+    // Same-image Kubernetes readiness probe; local IPC only, no identity data.
+    if (relayPathname === "/api/node-agent/ready" && isUnixSocketRequest(request)) return;
     if (parseModelRelayRoutePathname(relayPathname)) return;
     const hmacKeyId = pairedHmac.verify(request);
     if (hmacKeyId) {
@@ -2046,6 +2115,9 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
       assistantProfile.stop();
       eventForwarder.stop();
       await wslSessionSupervisor?.stop();
+      await kubernetesBootstrapSupervisor?.stop();
+      await kubernetesSupervisor?.stop();
+      await kubernetesClient?.stop();
       await recoverySupervisor.stop();
       await stories.drain();
       await storyRepository.close();
@@ -2055,7 +2127,9 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
   });
 
   app.decorate("nodeAgentRestoreManagedInstances", () => recoverySupervisor.restoreManagedInstances());
-  app.decorate("nodeAgentEnsureDefaultWorkspaceInstance", () => state.ensureDefaultWorkspaceInstance(defaultWorkspacePath));
+  app.decorate("nodeAgentEnsureDefaultWorkspaceInstance", () => kubernetesDeployment
+    ? { status: "already-initialized", workspacePath: defaultWorkspacePath }
+    : state.ensureDefaultWorkspaceInstance(defaultWorkspacePath));
   app.decorate("nodeAgentEnsureDefaultAssistant", async (defaultInstanceId?: string) => {
     try {
       await assistantProfile.initialize();
@@ -2077,6 +2151,13 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
   // Docker 式拉取（10.8）：启动后在后台预热期望版本的 base 模板，避免把大体积下载放进创建请求。
   app.decorate("nodeAgentPrefetchWslBaseTemplate", async () => {
     await wslProvisioner?.prefetchBaseTemplate();
+  });
+
+  app.get("/api/node-agent/ready", async (request, reply) => {
+    if (!isUnixSocketRequest(request)) return reply.code(403).send({ error: { code: "NODE_AGENT_IPC_REQUIRED", message: "Readiness is available only through local IPC." } });
+    const ready = !kubernetesRuntime || Boolean(kubernetesBootstrapReady && kubernetesClient
+      && KUBERNETES_WATCH_KINDS.every((kind) => !kubernetesClient.snapshot(kind).stale));
+    return reply.code(ready ? 200 : 503).send({ data: { ready } });
   });
 
   const nodeAgentCapabilityDocument = () => ({
@@ -2105,7 +2186,8 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     folderPlaces: true,
     localFolderNameUpdate: true,
     updateObservation: true,
-    managedGitCredentials: { registry: true, runtimeBroker: true, workspaceProvisioning: { docker: true, kubernetes: false, local: false, wsl: runtimeAdapters.has("wsl") } },
+    kubernetes: kubernetesCapabilities(),
+    managedGitCredentials: { registry: true, runtimeBroker: true, workspaceProvisioning: { docker: runtimeAdapters.has("docker"), kubernetes: Boolean(kubernetesAdapter), local: false, wsl: runtimeAdapters.has("wsl") } },
     stories: {
       enabled: true,
       agentTools: true,
@@ -2236,6 +2318,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
       // comes back here also resumes instance recovery.
       if (await runtimeAvailability.checkRuntime(id)) return state.requireRuntime(id);
       const runtime = state.requireRuntime(id);
+      if (runtime.type === "kubernetes") { onKubernetesChange?.(); return state.requireRuntime(id); }
       return state.checkRuntime(id, runtimeAdapters.forRuntime(runtime));
     },
     listLocalFolders: () => state.listLocalFolders(),
@@ -2305,9 +2388,12 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
 
   registerInstanceManagementRoutes(app, {
     list: () => state.listInstances(),
-    create: (input) => input.environmentSource?.type === "template"
-      ? environmentTemplates.runTemplateOperation(input.environmentSource.environmentTemplateId, () => state.createInstance(input))
-      : state.createInstance(input),
+    create: (input) => {
+      assertRuntimeOperation(state.requireRuntime(input.runtimeId), "create");
+      return input.environmentSource?.type === "template"
+        ? environmentTemplates.runTemplateOperation(input.environmentSource.environmentTemplateId, () => state.createInstance(input))
+        : state.createInstance(input);
+    },
     retryImageProvisioning: (id) => imageProvisioning.retry(id),
     retryGitProvisioning: (id) => gitProvisioning.retry(id),
     update: (id, input) => {
@@ -2402,7 +2488,9 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
       } else {
         logDiagnostic({ instanceId: instance.id, action: report, status: instance.status, health: instance.health, protocolVersion: instance.protocolVersion, build: instance.build, targetStatus: instance.targetStatus, apps: instance.apps.runningCount }, "node instance heartbeat accepted");
       }
-      if (usesManagedArtifact(instance) && (!instance.ready || instance.runtimeVersion?.phase !== "matched")) {
+      if (usesManagedArtifact(instance) && (!instance.ready || instance.runtimeVersion?.phase !== "matched")
+        && !["stop", "delete"].includes(state.instanceOperationIntent(instance.id)?.action ?? "")
+        && supportsNodeRuntimeOperation({ kubernetes: kubernetesCapabilities() }, state.requireRuntime(instance.runtimeId), "upgrade")) {
         void convergence.schedule(instance.id).catch((error) => app.log.error({ instanceId: instance.id, error }, `runtime convergence after ${report} failed`));
       }
     },
@@ -2434,6 +2522,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
   app.get("/api/node-agent/instances/:id/metrics", async (request) => {
     const id = (request.params as { id: string }).id;
     const instance = state.requireInstance(id);
+    assertRuntimeOperation(state.requireRuntime(instance.runtimeId), "metrics");
     if (state.requireRuntime(instance.runtimeId).type !== "docker") {
       const error = new Error(`Runtime type ${state.requireRuntime(instance.runtimeId).type} does not provide resource metrics.`);
       Object.assign(error, { statusCode: 409, code: "INSTANCE_METRICS_UNSUPPORTED" });
@@ -2442,7 +2531,13 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     return { data: await runtimeMetrics.snapshot(id) };
   });
 
-  registerInstanceLifecycleRoutes(app, {
+  const lifecycleOperations = registerInstanceLifecycleRoutes(app, {
+    requestOperation: (id, request) => {
+      const accepted = state.requestInstanceOperation(id, request);
+      if (accepted.runtime.kind === "kubernetes") kubernetesSupervisor?.notify();
+      return accepted;
+    },
+    operationIntent: (id) => state.instanceOperationIntent(id),
     requireInstance: (id) => state.requireInstance(id),
     requireRuntime: (id) => state.requireRuntime(id),
     putInstance: (instance) => state.controlledInstances.put(instance),
@@ -2453,6 +2548,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     discardGitWorkspaceProvisioning: (id) => state.discardGitWorkspaceProvisioning(id),
     gitWorkspaceProvisioningStatus: (id) => state.gitWorkspaceProvisioningStatus(id),
   }, runtimeAdapters, convergence, {
+    assertOperation: (id, operation) => assertRuntimeOperation(state.requireRuntime(state.requireInstance(id).runtimeId), operation),
     start: (id, shouldContinue, signal) => startInstanceWithFailureState(id, "request", shouldContinue, signal),
     sync: () => eventForwarder.syncNow(),
     isManaged: usesManagedArtifact,
@@ -2478,6 +2574,65 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     releaseEnvironmentImage: (imageId) => environmentTemplates.releaseUnusedImage(imageId),
     diagnostic: logDiagnostic,
   }, instanceOperations);
+
+  const kubernetesSupervisor = kubernetesAdapter && kubernetesRuntime ? new KubernetesRuntimeSupervisor({
+    state, adapter: kubernetesAdapter, runtimeId: kubernetesRuntime.id, operations: instanceOperations, convergence,
+    desiredVersion: desiredControlledInstanceVersion,
+    enabled: kubernetesCanRun,
+    replay: (id) => lifecycleOperations.replay(id),
+    probe: (instance) => probeInstanceEndpoint(fetchImpl, instance, resolveInstanceWeb),
+    diagnostic: (instanceId, error) => {
+      const instance = state.controlledInstances.get(instanceId);
+      const action = state.instanceOperationIntent(instanceId)?.action;
+      if (instance && (action === "start" || action === "restart") && isPodStartupFailure(error)
+        && instance.workspace.error !== error.message) {
+        state.applyInstanceLifecycle(instanceId, { type: "start-failed", error });
+        eventForwarder.syncNow();
+      }
+      app.log.warn({ instanceId, code: (error as { code?: string }).code ?? "KUBERNETES_RECONCILE_PENDING" }, "Kubernetes instance reconciliation will retry");
+    },
+  }) : undefined;
+  state.instancePrivateConfigs.setOnChanged(() => kubernetesSupervisor?.notify());
+  let reportedOrphans = new Set<string>();
+  onKubernetesChange = () => {
+    if (!kubernetesClient || !kubernetesRuntime) return;
+    const stale = KUBERNETES_WATCH_KINDS.some((kind) => kubernetesClient.snapshot(kind).stale);
+    const status = kubernetesCanRun() ? "online" : "degraded";
+    const previousStatus = state.requireRuntime(kubernetesRuntime.id).status;
+    if (previousStatus !== status) {
+      state.recordRuntimeProbe(kubernetesRuntime.id, { status });
+      eventForwarder.syncNow();
+      if (status === "online" || previousStatus === "online") {
+        eventForwarder.publish(NODE_AGENT_CAPABILITIES_CHANGED_EVENT_TYPE, {}, { nodeId });
+      }
+    }
+    if (!stale) {
+      const orphans = orphanedResources(KUBERNETES_WATCH_KINDS.flatMap((kind) => [...kubernetesClient.snapshot(kind).objects.values()]), {
+        nodeId, runtimeId: kubernetesRuntime.id,
+        instanceIds: state.listInstances().filter((instance) => instance.runtimeId === kubernetesRuntime.id).map((instance) => instance.id),
+      });
+      const current = new Set(orphans.map((object) => `${object.kind}/${object.metadata?.uid}`));
+      if ([...current].some((key) => !reportedOrphans.has(key))) {
+        // Never publish Kubernetes topology or Secret contents in business state.
+        app.log.warn({ code: "KUBERNETES_ORPHANED_RESOURCES", count: current.size }, "Owned resources have no instance record; manual review required, no resources adopted or deleted");
+      }
+      reportedOrphans = current;
+    }
+    kubernetesSupervisor?.notify();
+  };
+  const kubernetesBootstrapSupervisor = kubernetesClient ? new KubernetesBootstrapSupervisor({
+    verify: resolveKubernetesBootstrapImage,
+    ready: () => { kubernetesBootstrapReady = true; onKubernetesChange?.(); },
+    failed: () => {
+      kubernetesBootstrapReady = false;
+      onKubernetesChange?.();
+      app.log.warn({ code: 'KUBERNETES_BOOTSTRAP_IDENTITY_INVALID' }, 'Kubernetes bootstrap verification will retry; existing resources remain manageable');
+    },
+  }) : undefined;
+  app.addHook("onReady", async () => {
+    kubernetesClient?.start();
+    kubernetesBootstrapSupervisor?.start();
+  });
 
   registerManagedDesktopRoutes(app, {
     fetchImpl,

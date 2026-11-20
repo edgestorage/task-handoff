@@ -433,10 +433,17 @@ test("cloud connectivity feature flag disables only cloud routes", async () => {
   const app = await createControlPlaneApp({ dataDir: root, staticDir: path.join(root, "missing-ui"), logger: false, auth: { mode: "disabled" }, cloudConnectivityEnabled: false });
   try {
     const cloud = await app.inject({ method: "GET", url: "/api/cloud-connectivity" });
+    const accountNodes = await app.inject({ method: "GET", url: "/api/cloud-connectivity/account-nodes" });
     const health = await app.inject({ method: "GET", url: "/api/health" });
     assert.equal(cloud.statusCode, 503);
     // HTTP 5xx details are intentionally redacted by controlPlaneErrorPayload.
     assert.equal(cloud.json().error.code, "CONTROL_PLANE_INTERNAL_ERROR");
+    assert.equal(accountNodes.statusCode, 200, accountNodes.body);
+    assert.deepEqual(accountNodes.json().data, {
+      signedIn: false,
+      nodeRelay: { channels: [], claims: [], errors: [], onboarding: [] },
+      items: [],
+    });
     assert.equal(health.statusCode, 200);
   } finally { await app.close(); }
 });

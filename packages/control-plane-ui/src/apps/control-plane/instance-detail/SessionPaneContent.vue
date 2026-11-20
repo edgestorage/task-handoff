@@ -6,8 +6,8 @@
           <RefreshCw v-if="instance.imageProvisioning?.phase !== 'failed'" :size="34" />
           <CircleAlert v-else :size="34" />
           <div class="session-status-overview-copy">
-            <strong>{{ instanceStatusTitle(instance, t) }}</strong>
-            <span>{{ instanceStatusDetail(instance, t) }}</span>
+            <strong>{{ instanceStatusTitle(instance, t, activeInstanceAction?.(instance)) }}</strong>
+            <span>{{ instanceStatusDetail(instance, t, activeInstanceAction?.(instance)) }}</span>
           </div>
           <Button
             v-if="canShowInstanceAction(instance, 'retry-image')"
@@ -38,8 +38,8 @@
           <RefreshCw v-if="instance.workspace.gitProvisioning?.phase !== 'failed'" :size="34" />
           <CircleAlert v-else :size="34" />
           <div class="session-status-overview-copy">
-            <strong>{{ instanceStatusTitle(instance, t) }}</strong>
-            <span>{{ instanceStatusDetail(instance, t) }}</span>
+            <strong>{{ instanceStatusTitle(instance, t, activeInstanceAction?.(instance)) }}</strong>
+            <span>{{ instanceStatusDetail(instance, t, activeInstanceAction?.(instance)) }}</span>
           </div>
           <Button
             v-if="canShowInstanceAction(instance, 'retry-git')"
@@ -63,8 +63,8 @@
         <RefreshCw v-if="isInstanceStatusPending(instance)" :size="34" />
         <CircleAlert v-else-if="instance.status === 'failed' || instance.status === 'unhealthy' || isInstanceRuntimeUnavailable(instance)" :size="34" />
         <PowerOff v-else :size="34" />
-        <strong>{{ instanceStatusTitle(instance, t) }}</strong>
-        <span>{{ instanceStatusDetail(instance, t) }}</span>
+        <strong>{{ instanceStatusTitle(instance, t, activeInstanceAction?.(instance)) }}</strong>
+        <span>{{ instanceStatusDetail(instance, t, activeInstanceAction?.(instance)) }}</span>
         <div v-if="hasStatusActions" class="session-status-actions" :aria-label="t('instances.detail.controls')">
           <Button v-if="canShowInstanceAction(instance, 'start')" size="sm" :disabled="isInstanceActionBusy(instance)" @click="$emit('runAction', 'start', instance)">
             <Play :size="14" />
@@ -194,6 +194,7 @@ const { locale, t } = useI18n();
 
 const props = defineProps<{
   activeActionLabel: (instance: InstanceBoardItem, action: InstanceAction, idleLabel: string) => string;
+  activeInstanceAction?: (instance: InstanceBoardItem) => InstanceAction | undefined;
   appLaunchButtonTitle: string;
   canInteractRemoteDesktop?: boolean;
   canLaunchApp: boolean;

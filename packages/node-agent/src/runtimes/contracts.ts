@@ -45,6 +45,8 @@ export type ExecutorContext = {
   gitWorkspaceProvisioning?: GitWorkspaceProvisioningInput;
   completeGitWorkspaceProvisioning?: () => void;
   signal?: AbortSignal;
+  /** Private accepted request; never projected into the instance wire model. */
+  operationIntent?: import("../persistence/topology-repository.ts").InstanceOperationIntent;
 };
 
 export type ExecutorStartResult = {
@@ -62,6 +64,8 @@ export type ExecutorStartResult = {
 export type RuntimeLiveness = "running" | "stopped" | "absent" | "unknown";
 
 export type RuntimeAdapter = {
+  /** Non-loopback origins still require validation by this registered adapter. */
+  webOriginScope?: "adapter";
   resolveInstanceWeb(context: ExecutorContext): Promise<string>;
   resolveNodeAgentUrl?(context: ExecutorContext): Promise<string>;
   /** Reports whether the runtime is alive without touching the instance itself. */
@@ -84,7 +88,8 @@ export type RuntimeAdapter = {
 export type ManagedRuntimeAdapter = RuntimeAdapter & {
   managedArtifacts: true;
   artifactTarget(context?: ExecutorContext): Promise<{ platform: string; arch: string; launcherAbi: number }>;
-  installRuntime(context: ExecutorContext, artifact: ResolvedRuntimeArtifact): Promise<void>;
+  /** Prepare the verified release; workload activation belongs to restart, after drain. */
+  prepareRuntime(context: ExecutorContext, artifact: ResolvedRuntimeArtifact): Promise<void>;
   inspectRuntime(context: ExecutorContext, expected: RuntimeArtifactIdentity): Promise<boolean>;
 };
 

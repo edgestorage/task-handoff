@@ -87,8 +87,8 @@
           <span v-if="instance.imageProvisioning && instance.imageProvisioning.phase !== 'ready' && !instance.imagePullProgress" class="image-provisioning-status">
             {{ imageProvisioningLabel(instance, t) }}<template v-if="instance.imageProvisioning.error"> · {{ instance.imageProvisioning.error }}</template>
           </span>
-          <span v-else-if="instance.workspace.gitProvisioning && instance.workspace.gitProvisioning.phase !== 'ready' && !instance.gitProvisioningProgress" class="image-provisioning-status">
-            {{ gitProvisioningLabel(instance, t) }}<template v-if="instance.workspace.gitProvisioning.error"> · {{ instance.workspace.gitProvisioning.error }}</template>
+          <span v-else-if="showGitPreparation(instance) && !instance.gitProvisioningProgress" class="image-provisioning-status">
+            {{ gitProvisioningLabel(instance, t) }}<template v-if="instance.workspace.gitProvisioning?.error"> · {{ instance.workspace.gitProvisioning.error }}</template>
           </span>
         </div>
         <div ref="detailSideEl" class="detail-side">
@@ -201,6 +201,7 @@
       </header>
       <SessionPreview
         :active-action-label="activeActionLabel"
+        :active-instance-action="activeInstanceAction"
         :active-attach-url="activeAttachUrl"
         :active-instance-web-url="activeInstanceWebUrl"
         :active-open-url="activeOpenUrl"
@@ -301,7 +302,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } 
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../../components/ui/tooltip";
 import SessionPreview from "./SessionPreview.vue";
 import type { InstanceAction } from "../useInstanceActions";
-import { canShowInstanceAction, gitProvisioningLabel, imageProvisioningLabel, instanceProvisioningRetryAction, instanceProvisioningRetryLabel, instanceSourceLabel, instanceStatusBadgeLabel } from "../useInstanceStatus";
+import { canShowInstanceAction, gitProvisioningLabel, imageProvisioningLabel, instanceProvisioningRetryAction, instanceProvisioningRetryLabel, instanceSourceLabel, instanceStatusBadgeLabel, showGitPreparation } from "../useInstanceStatus";
 import type { LaunchableApp, RepositoryWorkspaceTabTarget, SessionTab } from "../useInstanceSessions";
 import type { SessionPaneId } from "./useActiveInstanceSessions";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
@@ -317,6 +318,7 @@ const connectionStatusLabel = (status: string) => translateStatus(connectionStat
 
 const props = defineProps<{
   activeActionLabel: (instance: InstanceBoardItem, action: InstanceAction, idleLabel: string) => string;
+  activeInstanceAction?: (instance: InstanceBoardItem) => InstanceAction | undefined;
   activeAttachUrl: string;
   activeInstanceWebUrl: string;
   activeOpenUrl: string;

@@ -177,8 +177,8 @@
                     <small v-if="instance.imageProvisioning && instance.imageProvisioning.phase !== 'ready'" class="image-provisioning-status">
                       {{ imageProvisioningLabel(instance, t) }}<template v-if="instance.imageProvisioning.error"> · {{ instance.imageProvisioning.error }}</template>
                     </small>
-                    <small v-else-if="instance.workspace.gitProvisioning && instance.workspace.gitProvisioning.phase !== 'ready'" class="image-provisioning-status">
-                      {{ gitProvisioningLabel(instance, t) }}<template v-if="instance.workspace.gitProvisioning.error"> · {{ instance.workspace.gitProvisioning.error }}</template>
+                    <small v-else-if="showGitPreparation(instance)" class="image-provisioning-status">
+                      {{ gitProvisioningLabel(instance, t) }}<template v-if="instance.workspace.gitProvisioning?.error"> · {{ instance.workspace.gitProvisioning.error }}</template>
                     </small>
                     <small v-if="isInstanceRuntimeUnavailable(instance)" class="runtime-unavailable-status">
                       {{ instanceRuntimeUnavailableLabel(instance, t) }}
@@ -232,7 +232,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "../../..
 import { Popover, PopoverContent, PopoverTrigger } from "../../../components/ui/popover";
 import { ScrollArea } from "../../../components/ui/scroll-area";
 import type { InstanceAction } from "../useInstanceActions";
-import { canShowInstanceAction, gitProvisioningLabel, imageProvisioningLabel, instancePendingStatusLabel, instanceRuntimeUnavailableLabel, instanceSourceLabel, isInstanceNodeDisconnected, isInstanceRuntimeUnavailable } from "../useInstanceStatus";
+import { canShowInstanceAction, gitProvisioningLabel, imageProvisioningLabel, instancePendingStatusLabel, instanceRuntimeUnavailableLabel, instanceSourceLabel, isInstanceNodeDisconnected, isInstanceRuntimeUnavailable, showGitPreparation } from "../useInstanceStatus";
 import type { InstanceListSortMode } from "./useWorkbenchInstances";
 import InstanceViewOptionsMenu from "../shared/InstanceViewOptionsMenu.vue";
 import InstanceActionMenuItems from "./InstanceActionMenuItems.vue";
@@ -324,7 +324,7 @@ function instanceRuntimeLabel(instance: InstanceBoardItem) {
  * in-flight action label covers requests the record does not reflect yet.
  */
 function instanceRowStatus(instance: InstanceBoardItem) {
-  return instancePendingStatusLabel(instance, t) ?? props.activeInstanceActionLabel?.(instance);
+    return props.activeInstanceActionLabel?.(instance) ?? instancePendingStatusLabel(instance, t);
 }
 
 const collapsedGroups = reactive<Record<string, boolean>>({});

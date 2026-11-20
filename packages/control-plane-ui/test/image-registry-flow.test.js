@@ -124,6 +124,7 @@ test("instance status page exists for every lifecycle state except running", () 
     const value = {
       status,
       connectionStatus: status === "running" ? "unknown" : "online",
+      access: { strategy: "control-plane-proxy", status: status === "running" ? "reachable" : "unknown" },
     };
     assert.equal(hasInstanceStatusPage(value), status !== "running", status);
   }

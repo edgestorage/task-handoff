@@ -33,6 +33,8 @@ import {
   supportsControlledInstanceThMiniAppAgentTools,
   supportsGitCredentialProxy,
   supportsNodeFolderPlaces,
+  supportsNodeRuntimeOperation,
+  type NodeAgentKubernetesOperation,
   supportsNodeLocalFolderNameUpdate,
   supportsNodeAiSessionFileAttachmentLimit,
   supportsNodeAiSessionNextInputSuggestion,
@@ -204,7 +206,7 @@ import { NodeConnectionManager } from "../nodes/connection-manager.ts";
 import { NodeJoinService } from "../nodes/join-service.ts";
 import { ControlPlaneModelService } from "../models/service.ts";
 import { ControlPlaneModelRepository } from "../models/repository.ts";
-import { ControlledInstanceGateway } from "../instances/gateway.ts";
+import { ControlledInstanceGateway, isInstanceProxyOnline } from "../instances/gateway.ts";
 import { InstanceBoardReader } from "../instances/board-reader.ts";
 import { ControlledInstanceCreator } from "../instances/creator.ts";
 import { ControlPlaneTriggerService, type ControlPlaneTriggerEvent } from "../triggers/service.ts";
@@ -1731,6 +1733,7 @@ export class ControlPlaneService {
 
   async instanceResourceMetrics(instanceId: string) {
     const instance = await this.requireNodeInstance(instanceId);
+    await this.assertInstanceRuntimeOperation(instance, 'metrics');
     return this.nodeAgentGateway.instanceResourceMetrics(this.requireNode(instance.nodeId), instance.id);
   }
 
@@ -2453,6 +2456,7 @@ export class ControlPlaneService {
   async deleteControlledInstance(id: string, input: unknown) {
     const parsedInput = InstanceDeleteInputSchema.parse(input);
     const current = await this.requireNodeInstance(id);
+    await this.assertInstanceRuntimeOperation(current, 'delete');
     const node = this.requireNode(current.nodeId);
     const result = await this.nodeAgentGateway.deleteInstance(node, id, parsedInput);
     if (result.completed) {
@@ -2486,6 +2490,7 @@ export class ControlPlaneService {
 
   async startControlledInstance(id: string) {
     const current = await this.requireNodeInstance(id);
+    await this.assertInstanceRuntimeOperation(current, 'start');
     const node = this.requireNode(current.nodeId);
     await this.modelService.ensureInstanceAssignment(current);
     const gitWorkspaceProvisioning = await this.gitCredentials.operationProvisioning(id);
@@ -2498,6 +2503,7 @@ export class ControlPlaneService {
 
   async stopControlledInstance(id: string) {
     const current = await this.requireNodeInstance(id);
+    await this.assertInstanceRuntimeOperation(current, 'stop');
     const node = this.requireNode(current.nodeId);
     const instance = await this.nodeAgentGateway.stopInstance(node, id);
     return publicInstanceWithAccess(instance);
@@ -2505,6 +2511,7 @@ export class ControlPlaneService {
 
   async restartControlledInstance(id: string) {
     const current = await this.requireNodeInstance(id);
+    await this.assertInstanceRuntimeOperation(current, 'restart');
     const node = this.requireNode(current.nodeId);
     await this.modelService.ensureInstanceAssignment(current);
     const gitWorkspaceProvisioning = await this.gitCredentials.operationProvisioning(id);
@@ -2555,7 +2562,7 @@ export class ControlPlaneService {
     const instances = await this.listBootstrapNodeInstancesWithAiSessions();
     const states = await Promise.all(
       instances.map(async (instance) => {
-        if (!controlledInstanceAcceptsTraffic(instance) || !instance.target.web || (instance.connectionStatus !== "online" && instance.agentStatus !== "online")) {
+        if (!controlledInstanceAcceptsTraffic(instance) || !isInstanceProxyOnline(instance)) {
           return { streamId: `bootstrap:${instance.id}:ai.sessions`, revision: 0, lastEventAt: instance.aiSessions.updatedAt, snapshot: instance.aiSessions };
         }
         try {
@@ -2585,7 +2592,7 @@ export class ControlPlaneService {
     const instances = await this.listBootstrapNodeInstances();
     const states = await Promise.all(
       instances.map(async (instance) => {
-        if (!controlledInstanceAcceptsTraffic(instance) || !instance.target.web || (instance.connectionStatus !== "online" && instance.agentStatus !== "online")) {
+        if (!controlledInstanceAcceptsTraffic(instance) || !isInstanceProxyOnline(instance)) {
           const snapshot = emptyAppSessionsSnapshot();
           return { streamId: `bootstrap:${instance.id}:app.sessions`, revision: 0, lastEventAt: snapshot.updatedAt, snapshot };
         }
@@ -2870,7 +2877,7 @@ export class ControlPlaneService {
     const instanceResult = this.readCachedNodeInstances();
     this.refreshCachedNodeInstances();
     for (const instance of instanceResult.items) {
-      if ((instance.connectionStatus !== "online" && instance.agentStatus !== "online") || !instance.target.web) {
+      if (!isInstanceProxyOnline(instance)) {
         continue;
       }
       const project = instance.projectId ? this.catalogService.getProject(instance.projectId) : undefined;
@@ -3753,6 +3760,17 @@ export class ControlPlaneService {
     const instance = refreshed.items.find((item) => item.id === id);
     if (instance) return instance;
     throwNotFound("CONTROLLED_INSTANCE_NOT_FOUND", `Controlled instance ${id} was not found.`);
+  }
+
+  private async assertInstanceRuntimeOperation(instance: ControlledInstance, operation: NodeAgentKubernetesOperation) {
+    // Older runtimes keep their existing API semantics; Kubernetes additionally
+    // needs the current Agent's independently extensible operation capability.
+    if (instance.runtime.kind !== 'kubernetes') return;
+    const runtime = await this.requireNodeRuntimeOnNode(instance.nodeId, instance.runtimeId);
+    const agent = this.requireNode(instance.nodeId).capabilities.agent as { capabilities?: unknown } | undefined;
+    if (!supportsNodeRuntimeOperation(agent?.capabilities, runtime, operation)) {
+      throw Object.assign(new Error(`Runtime does not currently allow ${operation}.`), { code: 'CAPABILITY_UNAVAILABLE', statusCode: 409 });
+    }
   }
 
   private async requireNodeRuntimeOnNode(nodeId: string, runtimeId: string) {

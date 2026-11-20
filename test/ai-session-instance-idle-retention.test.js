@@ -44,6 +44,60 @@ test("instance idle retention closes the oldest idle sessions above the 100-sess
   assert.deepEqual(closed, ["session-0", "session-1", "session-2"]);
 });
 
+test("instance idle retention skips Kubernetes instances while they are transitioning", async () => {
+  const instance = {
+    id: "inst_starting",
+    registrationToken: "token",
+    status: "starting",
+    targetStatus: "reachable",
+    connectionStatus: "offline",
+    runtime: { kind: "kubernetes" },
+  };
+  const requests = [];
+  const warnings = [];
+  const coordinator = new InstanceIdleSessionRetentionCoordinator(
+    { listInstances: () => [instance] },
+    async (url, init = {}) => {
+      requests.push({ url, init });
+      return { ok: true, status: 200, json: async () => ({ data: [] }) };
+    },
+    async () => "http://instance.test",
+    (data, message) => warnings.push({ data, message }),
+  );
+
+  await coordinator.reconcile();
+
+  assert.deepEqual(requests, []);
+  assert.deepEqual(warnings, []);
+});
+
+test("instance idle retention skips Kubernetes instances until the current endpoint is reachable", async () => {
+  const instance = {
+    id: "inst_running_unverified",
+    registrationToken: "token",
+    status: "running",
+    targetStatus: "unknown",
+    connectionStatus: "online",
+    runtime: { kind: "kubernetes" },
+  };
+  const requests = [];
+  const warnings = [];
+  const coordinator = new InstanceIdleSessionRetentionCoordinator(
+    { listInstances: () => [instance] },
+    async (url, init = {}) => {
+      requests.push({ url, init });
+      return { ok: true, status: 200, json: async () => ({ data: [] }) };
+    },
+    async () => "http://instance.test",
+    (data, message) => warnings.push({ data, message }),
+  );
+
+  await coordinator.reconcile();
+
+  assert.deepEqual(requests, []);
+  assert.deepEqual(warnings, []);
+});
+
 test("instance idle retention leaves instances at or below the 100-session budget untouched", async () => {
   const instance = { id: "inst_1", registrationToken: "token" };
   const requests = [];

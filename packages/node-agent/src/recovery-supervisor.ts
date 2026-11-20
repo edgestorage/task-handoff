@@ -39,6 +39,7 @@ type Options = {
   runtimeAdapters: RuntimeAdapterRegistry;
   convergence: RuntimeConvergenceCoordinator;
   restoreInstance(id: string): Promise<unknown>;
+  replayOperation?(id: string): Promise<unknown>;
   autoImport(instance: ControlledInstance): Promise<unknown>;
   provisionImage(instance: ControlledInstance): void;
   provisionGit?(instance: ControlledInstance): void;
@@ -186,9 +187,11 @@ export class NodeAgentRecoverySupervisor {
       if (this.restoredInstances.has(instance.id)) return false;
       if (this.suppressedInstances.has(instance.id)) return false;
       const runtime = state.requireRuntime(instance.runtimeId);
+      const intent = state.instanceOperationIntent(instance.id);
+      if (intent && ["stop", "delete"].includes(intent.action)) return false;
       if (runtime.type === "local") {
         const retry = this.restoreErrors.get(instance.id);
-        return (RESTORABLE_INSTANCE_STATUSES.has(instance.status) || instance.status === "failed")
+        return (RESTORABLE_INSTANCE_STATUSES.has(instance.status) || (instance.status === "failed" && (intent?.action === "start" || intent?.action === "restart" || this.restoreErrors.has(instance.id))))
           && (!retry || retry.nextAttemptAt <= (this.options.nowMs?.() ?? Date.now()));
       }
       if (runtime.type !== "docker" && runtime.type !== "wsl") return false;
@@ -249,9 +252,11 @@ export class NodeAgentRecoverySupervisor {
   private isRestoreCandidate(instance: ControlledInstance) {
     if (this.restoredInstances.has(instance.id) || this.suppressedInstances.has(instance.id)) return false;
     const runtime = this.options.state.requireRuntime(instance.runtimeId);
+    const intent = this.options.state.instanceOperationIntent(instance.id);
+    if (intent && ["stop", "delete"].includes(intent.action)) return false;
     if (runtime.type === "local") {
       const retry = this.restoreErrors.get(instance.id);
-      return (RESTORABLE_INSTANCE_STATUSES.has(instance.status) || instance.status === "failed")
+      return (RESTORABLE_INSTANCE_STATUSES.has(instance.status) || (instance.status === "failed" && (intent?.action === "start" || intent?.action === "restart" || this.restoreErrors.has(instance.id))))
         && (!retry || retry.nextAttemptAt <= (this.options.nowMs?.() ?? Date.now()));
     }
     if (runtime.type !== "docker" && runtime.type !== "wsl") return false;
@@ -263,6 +268,8 @@ export class NodeAgentRecoverySupervisor {
     const { state, convergence } = this.options;
     const candidates = state.listInstances().filter((instance) => (
       this.options.usesManagedArtifact(instance)
+      && state.requireRuntime(instance.runtimeId).type !== "kubernetes"
+      && !["stop", "delete"].includes(state.instanceOperationIntent(instance.id)?.action ?? "")
       && !convergence.isRunning(instance.id)
       // A persisted runtime must be re-inspected before convergence consumes
       // its identity. Instances started in this process already have a target.
@@ -313,6 +320,15 @@ export class NodeAgentRecoverySupervisor {
   }
 
   private async runCycle() {
+    // Retry only unresolved accepted operations. Their persisted revisions are
+    // stable across process restarts; observations never mint new requests.
+    for (const instance of this.options.state.listInstances()) {
+      if (this.stopped) return;
+      const intent = this.options.state.instanceOperationIntent(instance.id);
+      if (!intent || !(intent.action === "delete" || (intent.action === "stop" && !["created", "provisioning", "stopped"].includes(instance.status)))) continue;
+      try { await this.options.replayOperation?.(instance.id); }
+      catch (error) { this.options.warn({ instanceId: instance.id, action: intent.action, error: error instanceof Error ? error.message : String(error) }, "accepted instance operation pending retry"); }
+    }
     await this.restoreManagedInstances();
     if (this.stopped) return;
     await this.recoverManagedInstances();

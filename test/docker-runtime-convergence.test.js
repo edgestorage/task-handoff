@@ -126,7 +126,7 @@ test("Docker adapter promotes the recovered container id to the install authorit
   const executor = new LocalDockerExecutor(runCommand);
   const adapter = new DockerRuntimeAdapter(executor, runCommand, "linux", "x64");
 
-  await adapter.installRuntime({
+  await adapter.prepareRuntime({
     project: { id: "project-1" },
     image: {},
     node: { id: "node-1" },

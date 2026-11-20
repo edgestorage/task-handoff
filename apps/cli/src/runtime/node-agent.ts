@@ -1,4 +1,4 @@
-import { Command, InvalidArgumentError } from "commander";
+import { Command, InvalidArgumentError, Option } from "commander";
 import fs from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -32,6 +32,28 @@ const INSTALLED_NODE_AGENT_IPC_PATH = "/run/task-handoff/node-agent.sock";
 const UPDATE_POLL_INTERVAL_MS = 1_000;
 const UPDATE_WAIT_TIMEOUT_SECONDS = 15 * 60;
 const TERMINAL_UPDATE_STATUSES = new Set<UpdateJob["status"]>(["succeeded", "degraded", "failed"]);
+
+async function readOneTimeToken(value: string | undefined, stdin: boolean | undefined, flag: string) {
+  if (value !== undefined) {
+    if (!value.trim()) throw new Error(`${flag} must not be empty.`);
+    return value;
+  }
+  if (!stdin) throw new Error(`Specify ${flag} <token> or ${flag}-stdin.`);
+  // Read a single line so kubectl exec -i can complete without waiting for EOF.
+  // No prompt, token echo, environment variable or temporary file is needed.
+  const lines = createInterface({ input: process.stdin, terminal: false, crlfDelay: Infinity });
+  try {
+    for await (const line of lines) {
+      const token = line.trim();
+      if (!token) break;
+      return token;
+    }
+    throw new Error(`${flag}-stdin requires a non-empty token on standard input.`);
+  } finally {
+    lines.close();
+    process.stdin.pause();
+  }
+}
 
 function resolveNodeAgentIpcPath(explicitIpcPath?: string, dataDir?: string) {
   if (explicitIpcPath) return explicitIpcPath;
@@ -477,7 +499,9 @@ async function main() {
     .command("connect")
     .description("Connect this Node Agent to a reachable Control Plane.")
     .requiredOption("--control-plane <url>", "Public Control Plane base URL")
-    .requiredOption("--join-token <token>", "One-time join token issued by the Control Plane")
+    // Compatibility for v0.0.56: retain argv input for existing installers.
+    .addOption(new Option("--join-token <token>", "One-time join token issued by the Control Plane").conflicts("joinTokenStdin"))
+    .option("--join-token-stdin", "Read the one-time join token from one line of standard input")
     .option("--control-plane-name <name>", "Control Plane display name")
     .option("--endpoint <url>", "Use the Node Agent HTTP endpoint instead of its local IPC socket")
     .option("--ipc-path <path>", "Local Node Agent IPC socket path")
@@ -485,20 +509,12 @@ async function main() {
     .option("--token <token>", "Bearer token for local Node Agent access", process.env.TASK_HANDOFF_NODE_AGENT_TOKEN)
     .option("--json", "Print raw JSON output")
     .action(async (options) => {
-      const rootOptions = program.opts();
-      const explicitIpcPath = options.ipcPath || rootOptions.ipcPath
-        || process.env.TASK_HANDOFF_NODE_AGENT_IPC_PATH;
-      const dataDir = options.dataDir || rootOptions.dataDir
-        || process.env.TASK_HANDOFF_NODE_AGENT_DATA_DIR;
-      const ipcPath = options.endpoint
-        ? undefined
-        : resolveNodeAgentIpcPath(explicitIpcPath, dataDir);
+      const joinToken = await readOneTimeToken(options.joinToken, options.joinTokenStdin, "--join-token");
       const result = await connectControlPlane({
         controlPlane: options.controlPlane,
-        joinToken: options.joinToken,
+        joinToken,
         controlPlaneName: options.controlPlaneName,
-        endpoint: options.endpoint,
-        ipcPath,
+        ...resolveNodeAgentTransport(program.opts(), options),
         token: options.token,
       });
       if (options.json) {
@@ -576,7 +592,8 @@ async function main() {
     .command("cloud-bind")
     .description("Bind this Node Agent to a cloud platform account with a one-time binding token.")
     .option("--cloud-origin <url>", "Pin the cloud platform origin and bypass cloud discovery")
-    .requiredOption("--binding-token <token>", "One-time binding token from the cloud platform")
+    .addOption(new Option("--binding-token <token>", "One-time binding token from the cloud platform").conflicts("bindingTokenStdin"))
+    .option("--binding-token-stdin", "Read the one-time binding token from one line of standard input")
     .option("--display-name <name>", "Display name shown in the account node directory")
     .option("--endpoint <url>", "Use the Node Agent HTTP endpoint instead of its local IPC socket")
     .option("--ipc-path <path>", "Local Node Agent IPC socket path")
@@ -584,20 +601,12 @@ async function main() {
     .option("--token <token>", "Bearer token for local Node Agent access", process.env.TASK_HANDOFF_NODE_AGENT_TOKEN)
     .option("--json", "Print raw JSON output")
     .action(async (options) => {
-      const rootOptions = program.opts();
-      const explicitIpcPath = options.ipcPath || rootOptions.ipcPath
-        || process.env.TASK_HANDOFF_NODE_AGENT_IPC_PATH;
-      const dataDir = options.dataDir || rootOptions.dataDir
-        || process.env.TASK_HANDOFF_NODE_AGENT_DATA_DIR;
-      const ipcPath = options.endpoint
-        ? undefined
-        : resolveNodeAgentIpcPath(explicitIpcPath, dataDir);
+      const bindingToken = await readOneTimeToken(options.bindingToken, options.bindingTokenStdin, "--binding-token");
       const result = await bindCloudRelay({
         cloudOrigin: options.cloudOrigin,
-        bindingToken: options.bindingToken,
+        bindingToken,
         displayName: options.displayName,
-        endpoint: options.endpoint,
-        ipcPath,
+        ...resolveNodeAgentTransport(program.opts(), options),
         token: options.token,
       });
       if (options.json) {

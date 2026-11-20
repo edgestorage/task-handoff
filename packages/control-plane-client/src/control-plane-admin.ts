@@ -1,3 +1,4 @@
+import { NodeAgentKubernetesInstallationSchema } from "@task-handoff/protocol/control-plane";
 import { z } from "zod";
 import {
   ControlPlaneSecurityWarningSchema,
@@ -157,6 +158,8 @@ const CloudNodeBindingTokenSchema = z.object({
   expiresAt: z.string(),
   command: z.string(),
   installCommand: z.string(),
+  // Compatibility for v0.0.56: absent on older Control Planes; disable only Helm binding.
+  bindingToken: z.string().optional(),
 }).strip();
 
 const CloudNodeBindingTokenCancelSchema = z.object({ tokenId: z.string(), cancelled: z.literal(true) }).strip();
@@ -220,6 +223,9 @@ export function createControlPlaneAdminApi(transport: ControlPlaneClientTranspor
     async exportDiagnosticLogs() {
       if (!transport.requestBinary) throw binaryUnsupported();
       return transport.requestBinary("/api/control-plane/diagnostic-logs/export");
+    },
+    nodeAgentKubernetesInstallation(signal?: AbortSignal) {
+      return requestData("/api/node-agent-kubernetes-installation", NodeAgentKubernetesInstallationSchema.nullable(), { signal });
     },
     cloudConnectivity(signal?: AbortSignal) {
       return requestData("/api/cloud-connectivity", CloudConnectivitySchema, { signal });

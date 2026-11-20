@@ -49,6 +49,7 @@ import { sessionTriggerState } from "./sessionTriggerState.ts";
 import { sharedControlPlaneClient } from "../../api/sharedClient.ts";
 import { appManagementEventChangesInstanceInventory, controlPlaneEventDomains } from "./eventInvalidation.ts";
 import { aiSessionMessageDeltaDemand, aiSessionTimelineDemand } from "./useAiSessionEventDemand.ts";
+import { isInstanceAppReady } from "./useInstanceStatus.ts";
 import {
   AiSessionEventType,
   AppSessionEventType,
@@ -155,7 +156,7 @@ export function useControlPlaneEvents(input: {
   const reconnectBackoff = new StandardReconnectBackoff();
   const authoritativeRecoveries = ([
     ["desktopTurn", ["desktopTurn", "desktopConnectionOptions"]],
-    ["nodes", ["nodeState"]],
+    ["nodes", ["nodeState", "nodeEnrollment"]],
     ["nodeTrust", ["nodeTrust"]],
     ["cloudNodeRelay", ["cloudNodeRelay"]],
     ["instances", ["instances"]],
@@ -689,6 +690,11 @@ export function useControlPlaneEvents(input: {
   }
 
   async function recoverInstanceTriggers(instanceId: string) {
+    const instance = cachedInstance(instanceId);
+    // Older trigger events can arrive during reconnect replay. Do not proxy a
+    // recovery request while the authoritative instance is stopped, restarting,
+    // or otherwise unable to accept traffic; the board snapshot owns that state.
+    if (instance && !isInstanceAppReady(instance)) return;
     const observedAt = new Date().toISOString();
     try {
       const snapshot = await getControlledInstanceTriggers(instanceId);
@@ -718,6 +724,14 @@ export function useControlPlaneEvents(input: {
       }
     }
     return ids;
+  }
+
+  function cachedInstance(instanceId: string) {
+    for (const [, payload] of queryClient.getQueriesData<InstanceBoardPayload>({ queryKey: controlPlaneQueryKeys.instanceBoard })) {
+      const instance = payload?.data?.find((entry) => entry.id === instanceId);
+      if (instance) return instance;
+    }
+    return undefined;
   }
 
   function rememberTransientEventId(id: string) {

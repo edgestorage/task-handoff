@@ -55,6 +55,17 @@ export const instances = sqliteTable("na_instances", {
   index("na_instances_status_idx").on(table.status, table.updatedAt),
 ]);
 
+// Private request authority, deliberately separate from the public instance.
+export const instanceOperationIntents = sqliteTable("na_instance_operation_intents", {
+  instanceId: text("instance_id").primaryKey().references(() => instances.id, { onDelete: "cascade", onUpdate: "cascade" }),
+  action: text("action", { enum: ["start", "restart", "stop", "delete"] }).notNull(),
+  requestRevision: integer("request_revision").notNull(),
+  deleteVolumes: integer("delete_volumes", { mode: "boolean" }),
+}, (table) => [
+  check("na_instance_operation_revision_check", sql`${table.requestRevision} > 0`),
+  check("na_instance_operation_delete_check", sql`(${table.action} = 'delete' AND ${table.deleteVolumes} IS NOT NULL) OR (${table.action} <> 'delete' AND ${table.deleteVolumes} IS NULL)`),
+]);
+
 export const instanceObservations = sqliteTable("na_instance_observations", {
   instanceId: text("instance_id").primaryKey().references(() => instances.id, { onDelete: "cascade", onUpdate: "cascade" }),
   health: text("health").notNull(),
@@ -280,3 +291,11 @@ export const gitWorkspaceProvisioning = sqliteTable("na_git_workspace_provisioni
   check("na_git_workspace_provisioning_input_check", sql`(${table.status} = 'pending' AND ${table.input} IS NOT NULL) OR (${table.status} = 'consumed' AND ${table.input} IS NULL)`),
   index("na_git_workspace_provisioning_expiry_idx").on(table.expiresAt),
 ]);
+
+// Private persisted profile identity permits detecting a destructive ConfigMap
+// edit after restart; it is never exported by the runtime API.
+export const kubernetesProfile = sqliteTable("na_kubernetes_profile", {
+  singletonKey: integer("singleton_key").primaryKey().default(1),
+  runtimeId: text("runtime_id").notNull().references(() => runtimes.id, { onDelete: "restrict", onUpdate: "cascade" }),
+  profile: text("profile_json", { mode: "json" }).$type<JsonObject>().notNull(),
+}, (table) => [check("na_kubernetes_profile_singleton_check", sql`${table.singletonKey} = 1`)]);

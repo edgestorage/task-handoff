@@ -1171,6 +1171,7 @@ const remoteDesktopActiveJob = computed(() => remoteDesktopApp.value ? activeJob
 const remoteDesktopMac = computed(() => props.appManagement?.capabilities.platform === "darwin");
 const remoteDesktopPermissionsVisible = computed(() => remoteDesktopInstalled.value && remoteDesktopMac.value && !remoteDesktopActiveJob.value);
 const thMiniAppsVisible = computed(() => isFeatureEnabled("thMiniApps") && supportsControlledInstanceThMiniApps(props.instance?.capabilities));
+const instanceAppManagementReachable = computed(() => props.instance?.access.status === "reachable");
 
 function hydrateDrafts() {
   if (!props.instance) return;
@@ -1224,9 +1225,9 @@ watch(() => props.instance, (instance) => {
 });
 
 watch(
-  [() => props.open, () => props.instance?.id, () => section.value],
-  ([open, instanceId, activeSection]) => {
-    if (open && instanceId && (activeSection === "apps" || activeSection === "browser" || activeSection === "codex" || activeSection === "remote-desktop")) {
+  [() => props.open, () => props.instance?.id, () => section.value, instanceAppManagementReachable],
+  ([open, instanceId, activeSection, reachable]) => {
+    if (open && instanceId && reachable && (activeSection === "apps" || activeSection === "browser" || activeSection === "codex" || activeSection === "remote-desktop")) {
       void props.refreshAppManagement(instanceId);
     }
   },

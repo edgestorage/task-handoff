@@ -45,8 +45,10 @@ test("git-provision.sh emits the machine-readable progress contract", () => {
   // Git only prints transfer progress without a TTY when asked.
   assert.match(script, /clone --progress/);
   assert.match(script, /git_helper="\$\{bootstrap_dir\}\/git-provisioning-helper"/);
-  assert.match(script, /\$\{git_helper\} credential/);
-  assert.match(script, /\$\{git_helper\} ssh/);
+  assert.match(script, /credential_command="credential"/);
+  assert.match(script, /\$\{git_helper\} \$\{credential_command\}/);
+  assert.match(script, /ssh_command="ssh"/);
+  assert.match(script, /\$\{git_helper\} \$\{ssh_command\}/);
   assert.doesNotMatch(script, /git-provisioning-helper\.js|\bjs-runtime\.sh\b/);
 });
 

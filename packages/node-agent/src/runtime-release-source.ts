@@ -21,7 +21,7 @@ function bundledRuntimeRoot() {
   return path.resolve(configured || path.join(path.dirname(process.argv[1] || process.cwd()), "..", "runtime-artifacts"));
 }
 
-async function resolveBundledRuntimeArtifact(version: string): Promise<PublishedRuntimeArtifact | undefined> {
+export async function resolveBundledRuntimeArtifact(version: string): Promise<PublishedRuntimeArtifact | undefined> {
   const stem = `controlled-instance-runtime-${version}-linux-universal`;
   const root = bundledRuntimeRoot();
   try {

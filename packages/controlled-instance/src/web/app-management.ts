@@ -43,7 +43,7 @@ import { recoverArchiveTransactions } from "./archive-transaction";
 const ACTIVE_STATES = new Set<AppManagementJob["state"]>(["queued", "running"]);
 const JOB_LOG_LIMIT = 32_768;
 const JOB_PROGRESS_PERSIST_INTERVAL_MS = 250;
-const JOB_FIELDS = new Set(["id", "requestId", "appId", "operation", "state", "phase", "progress", "command", "logTail", "logTruncated", "error", "requestedAt", "startedAt", "finishedAt", "updatedAt"]);
+const JOB_FIELDS = new Set(["id", "requestId", "installSourceRevision", "appId", "operation", "state", "phase", "progress", "command", "logTail", "logTruncated", "error", "requestedAt", "startedAt", "finishedAt", "updatedAt"]);
 
 function progressReachedTotal(progress: AppManagementProgress | undefined) {
   return progress?.current !== undefined

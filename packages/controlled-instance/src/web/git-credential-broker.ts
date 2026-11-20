@@ -45,12 +45,14 @@ export class GitCredentialBroker {
   private readonly options: {
     socketPath?: string;
     runtimeDir?: string;
+    filesystemOwner?: { uid: number; gid: number };
     nodeAgentClient?: () => NodeAgentRegistrationClient;
   };
 
   constructor(options: {
     socketPath?: string;
     runtimeDir?: string;
+    filesystemOwner?: { uid: number; gid: number };
     nodeAgentClient?: () => NodeAgentRegistrationClient;
   } = {}) {
     this.options = options;
@@ -95,6 +97,12 @@ export class GitCredentialBroker {
     });
     await listenOnLocalIpcEndpoint(this.server, this.endpoint);
     restrictToCurrentUser(this.socketPath, 0o600);
+    this.applyFilesystemOwner([this.runtimeDir, this.socketPath]);
+  }
+
+  private applyFilesystemOwner(files: string[]) {
+    const owner = this.options.filesystemOwner;
+    if (owner) for (const file of files) fs.chownSync(file, owner.uid, owner.gid);
   }
 
   async close() {
@@ -132,6 +140,7 @@ export class GitCredentialBroker {
         const local = await this.createSshAgentProxy(client, prepared.invocationId);
         fs.writeFileSync(path.join(local.directory, "identity.pub"), prepared.publicIdentity, { mode: 0o600 });
         fs.writeFileSync(path.join(local.directory, "known_hosts"), prepared.pinnedKnownHosts, { mode: 0o600 });
+        this.applyFilesystemOwner([local.directory, local.socketPath, path.join(local.directory, "identity.pub"), path.join(local.directory, "known_hosts")]);
         return {
           status: "ok",
           invocationId: prepared.invocationId,

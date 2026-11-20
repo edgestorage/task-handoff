@@ -57,6 +57,15 @@ export function registerNodeGitCredentialRoutes(app: FastifyInstance, state: Nod
     return { data: state.gitCredentials.putAuthorizationSet(desired) };
   });
 
+  app.post("/api/node-agent/instances/:id/git-credentials/workspace/complete", async (request) => {
+    const { id } = InstanceParamsSchema.parse(request.params);
+    state.authenticateInstance(id, bearerToken(request.headers));
+    const { operationId } = z.object({ operationId: z.string().min(1).max(240) }).strict().parse(request.body);
+    const completed = state.gitCredentials.completeWorkspaceProvisioning(id, operationId);
+    if (!completed) throw Object.assign(new Error("Workspace provisioning operation is no longer available."), { code: "GIT_WORKSPACE_PROVISIONING_EXPIRED", statusCode: 409 });
+    return { data: { completed: true } };
+  });
+
   app.post("/api/node-agent/instances/:id/git-credentials/https", async (request) => {
     const { id } = InstanceParamsSchema.parse(request.params);
     state.authenticateInstance(id, bearerToken(request.headers));

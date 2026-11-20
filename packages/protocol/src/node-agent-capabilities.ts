@@ -147,7 +147,17 @@ const NodeAgentAgentExecutionCapabilitiesConsumerSchema = NodeAgentAgentExecutio
   })
   .strip();
 
+// Compatibility for v0.0.56: absence closes only the Kubernetes operation
+// domain. Unknown future keys are ignored; each invalid known value fails closed.
+export const NodeAgentKubernetesCapabilitiesSchema = z.object({
+  create: z.boolean().default(false), start: z.boolean().default(false), restart: z.boolean().default(false),
+  upgrade: z.boolean().default(false), stop: z.boolean().default(false), delete: z.boolean().default(false),
+  proxy: z.boolean().default(false), metrics: z.boolean().default(false),
+}).strip();
+export type NodeAgentKubernetesOperation = keyof z.infer<typeof NodeAgentKubernetesCapabilitiesSchema>;
+
 export const NodeAgentCapabilitiesSchema = z.object({
+  kubernetes: NodeAgentKubernetesCapabilitiesSchema.optional(),
   modelEndpointProbe: z.boolean().optional(),
   aiSessionHistoryLimit: z.boolean().optional(),
   aiSessionAttachmentRetention: z.boolean().optional(),
@@ -179,6 +189,7 @@ export const NodeAgentCapabilitiesSchema = z.object({
 export type NodeAgentCapabilities = z.infer<typeof NodeAgentCapabilitiesSchema>;
 
 export function normalizeNodeAgentCapabilities(capabilities: unknown): NodeAgentCapabilities & {
+  kubernetes: z.infer<typeof NodeAgentKubernetesCapabilitiesSchema>;
   managedGitCredentials: z.infer<typeof NodeAgentManagedGitCapabilitiesSchema>;
   managedModels: z.infer<typeof NodeAgentManagedModelCapabilitiesSchema>;
   agentExecution: z.infer<typeof NodeAgentAgentExecutionCapabilitiesSchema>;
@@ -210,6 +221,7 @@ export function normalizeNodeAgentCapabilities(capabilities: unknown): NodeAgent
     updateObservation: typeof source.updateObservation === "boolean" ? source.updateObservation : undefined,
     ...(rawStories ? { stories: { ...rawStories, contextSettings, assistantStories } } : {}),
     agentExecution: undefined,
+    kubernetes: undefined,
   });
   const current = parsed.success ? parsed.data : {};
   const agentExecution = NodeAgentAgentExecutionCapabilitiesConsumerSchema.safeParse(source.agentExecution);
@@ -230,6 +242,10 @@ export function normalizeNodeAgentCapabilities(capabilities: unknown): NodeAgent
     : NodeAgentAgentExecutionCapabilitiesSchema.parse({});
   return {
     ...current,
+    kubernetes: NodeAgentKubernetesCapabilitiesSchema.parse(Object.fromEntries(
+      Object.keys(NodeAgentKubernetesCapabilitiesSchema.shape).map((key) => [key,
+        Boolean(source.kubernetes && typeof source.kubernetes === "object" && (source.kubernetes as Record<string, unknown>)[key] === true)]),
+    )),
     managedGitCredentials: NodeAgentManagedGitCapabilitiesSchema.parse(current.managedGitCredentials || {}),
     managedModels: NodeAgentManagedModelCapabilitiesSchema.parse(current.managedModels || {}),
     agentExecution: normalizedAgentExecution,
@@ -436,4 +452,14 @@ export function supportsNodeAiSessionNextInputSuggestionReasoningEffort(capabili
 
 export function supportsNodeAiSessionNextInputSuggestionModelSelection(capabilities: unknown) {
   return NodeAgentCapabilitiesSchema.safeParse(capabilities).data?.aiSessionNextInputSuggestionModelSelection === true;
+}
+
+/** One operation gate for this boundary; consumers never parse private flags. */
+export function supportsNodeRuntimeOperation(capabilities: unknown, runtime: { type: string; status: string }, operation: NodeAgentKubernetesOperation) {
+  if (runtime.type === "kubernetes") {
+    const allowed = normalizeNodeAgentCapabilities(capabilities).kubernetes[operation];
+    return allowed && (!["create", "start", "restart", "upgrade"].includes(operation) || runtime.status === "online");
+  }
+  if (!["docker", "local", "wsl"].includes(runtime.type)) return false;
+  return operation !== "metrics" || runtime.type === "docker";
 }

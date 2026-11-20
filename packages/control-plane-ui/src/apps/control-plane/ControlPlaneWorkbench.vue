@@ -1018,6 +1018,7 @@
           v-model:preview-expanded="sessionPreviewExpanded"
           v-model:session-menu-open="sessionMenuOpen"
           :active-action-label="activeActionLabel"
+          :active-instance-action="activeInstanceAction"
           :active-attach-url="activeAttachUrl"
           :active-instance-web-url="activeInstanceWebUrl"
           :active-open-url="activeOpenUrl"
@@ -3980,6 +3981,7 @@ async function resolveAiSessionApprovalAction(instance: InstanceBoardItem, sessi
 
 const {
   activeActionLabel,
+  activeInstanceAction,
   activeInstanceActionLabel,
   canExportConfig,
   closeDeleteDialog,
@@ -4002,6 +4004,7 @@ const {
   errorText,
   notifyError: (message: string) => showToast(message, errorToast),
   refresh,
+  instances: () => sortedInstances.value,
   translate: t,
 });
 

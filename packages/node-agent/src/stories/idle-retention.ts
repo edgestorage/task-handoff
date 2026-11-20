@@ -10,6 +10,11 @@ type InstanceIdleCandidate = { sessionId: string; status: "idle"; completedAt?: 
 
 const INSTANCE_MAX_IDLE_AI_SESSIONS = 100;
 
+function instanceCanBeInspected(instance: ControlledInstance) {
+  return instance.runtime?.kind !== "kubernetes"
+    || (instance.status === "running" && instance.targetStatus === "reachable");
+}
+
 /** Enforces Story's idle-session budget without owning Session state. */
 export class StoryIdleSessionRetentionCoordinator {
   private readonly closed = new Set<string>();
@@ -55,7 +60,7 @@ export class StoryIdleSessionRetentionCoordinator {
     const observed = new Set<string>();
     const closing: Promise<void>[] = [];
     for (const instance of this.state.listInstances()) {
-      if (!instance.registrationToken) continue;
+      if (!instance.registrationToken || !instanceCanBeInspected(instance)) continue;
       let response: Response;
       try {
         response = await this.fetchImpl(`${await this.resolveInstanceWeb(instance)}/api/internal/node-agent/ai-sessions/idle-retention`, {
@@ -171,7 +176,7 @@ export class InstanceIdleSessionRetentionCoordinator {
     const observed = new Set<string>();
     const closing: Promise<void>[] = [];
     for (const instance of this.state.listInstances()) {
-      if (!instance.registrationToken) continue;
+      if (!instance.registrationToken || !instanceCanBeInspected(instance)) continue;
       let response: Response;
       try {
         response = await this.fetchImpl(`${await this.resolveInstanceWeb(instance)}/api/internal/node-agent/ai-sessions/instance-idle-retention`, {

@@ -1119,7 +1119,7 @@ function instanceLifecycleSnapshotInput(instance: ControlledInstance) {
     status: instance.status,
     health: instance.health,
     connectionStatus: instance.connectionStatus,
-    accessStatus: instance.connectionStatus === "online" || instance.agentStatus === "online" ? "reachable" : "endpoint-unreachable",
+    accessStatus: instanceLifecycleAccessStatus(instance),
     imageProvisioning: instance.imageProvisioning,
     workspace: instance.workspace,
     runtime: instance.runtime,
@@ -1127,6 +1127,21 @@ function instanceLifecycleSnapshotInput(instance: ControlledInstance) {
     ready: instance.ready,
     lastHeartbeatAt: instance.lastHeartbeatAt,
   };
+}
+
+/**
+ * The control connection is necessary but not sufficient for proxy access.
+ * Kubernetes agents can register before their Service endpoint becomes
+ * reachable, so lifecycle consumers must see the same traffic gate used by
+ * the Control Plane proxy instead of treating registration as ready.
+ */
+export function instanceLifecycleAccessStatus(
+  instance: Pick<ControlledInstance, "connectionStatus" | "agentStatus" | "targetStatus">,
+) {
+  const controlConnected = instance.connectionStatus === "online" || instance.agentStatus === "online";
+  return controlConnected && instance.targetStatus === "reachable"
+    ? "reachable" as const
+    : "endpoint-unreachable" as const;
 }
 
 function eventPayloadMeta(payload: unknown) {

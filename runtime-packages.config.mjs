@@ -109,6 +109,10 @@ export const runtimePackages = {
     updateWorkerEntryFile: "node-update-worker.js",
     binName: "task-handoff-node-agent",
     standaloneInputs: [{
+      input: "apps/cli/src/runtime/kubernetes-init.ts",
+      entryFile: "kubernetes-init.js",
+      implementation: "node",
+    }, {
       input: "apps/cli/src/runtime/git-provisioning-helper.ts",
       entryFile: "git-provisioning-helper.js",
       implementation: "node",

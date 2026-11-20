@@ -71,7 +71,7 @@ export class DockerRuntimeAdapter implements RuntimeAdapter {
     return this.executor.runtimeState(containerName);
   }
 
-  async installRuntime(context: ExecutorContext, artifact: ResolvedRuntimeArtifact) {
+  async prepareRuntime(context: ExecutorContext, artifact: ResolvedRuntimeArtifact) {
     const containerName = context.instance.runtime.containerName;
     if (!containerName) {
       throw Object.assign(

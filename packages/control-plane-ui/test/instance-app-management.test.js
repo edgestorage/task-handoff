@@ -195,6 +195,8 @@ test("Apps settings exposes capability states, task feedback, safe confirmation,
   assert.match(dialog, /t\('instances\.settings\.appFilters'\)/);
   assert.match(dialog, /filteredManagedApps/);
   assert.match(dialog, /t\('instances\.settings\.refreshApps'\)/);
+  assert.match(dialog, /instanceAppManagementReachable/);
+  assert.match(dialog, /open && instanceId && reachable && \(activeSection === "apps"/);
   assert.match(dialog, /t\("instances\.settings\.confirmInstall"\)/);
   assert.match(dialog, /app\.canUpdate/);
   assert.match(dialog, /t\("instances\.settings\.confirmUpdate"\)/);

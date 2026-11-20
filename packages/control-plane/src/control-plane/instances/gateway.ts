@@ -19,6 +19,18 @@ export type ControlledInstanceProxyHttpInit = Omit<RequestInit, "body"> & {
   body?: RequestInit["body"] | Buffer;
 };
 
+export function hasInstanceProxyEndpoint(instance: ControlledInstance) {
+  // The node owns endpoint resolution. An adapter can report reachability
+  // without putting its private address in the instance record.
+  return Boolean(instance.target.web)
+    || (instance.target.strategy === "node-proxy"
+      && (instance.targetStatus === "reachable" || instance.uiAccessStatus === "reachable"));
+}
+
+export function isInstanceProxyOnline(instance: ControlledInstance) {
+  return (instance.connectionStatus === "online" || instance.agentStatus === "online") && hasInstanceProxyEndpoint(instance);
+}
+
 export class ControlledInstanceGateway {
   private readonly requireNode: ControlledInstanceGatewayOptions["requireNode"];
   private readonly nodeAgentTransport: ControlledInstanceGatewayOptions["nodeAgentTransport"];
@@ -43,7 +55,7 @@ export class ControlledInstanceGateway {
     init: RequestInit = {},
     onTiming?: (diagnostics: RequestTimingDiagnostics) => void,
   ) {
-    if (!instance.target.web || (instance.connectionStatus !== "online" && instance.agentStatus !== "online")) {
+    if (!isInstanceProxyOnline(instance)) {
       const error = new Error(`Instance ${instance.name} is not reachable.`);
       Object.assign(error, { statusCode: 409, code: "INSTANCE_UNREACHABLE" });
       throw error;
@@ -106,7 +118,7 @@ export class ControlledInstanceGateway {
       Object.assign(error, { statusCode: 409, code: "INSTANCE_UNREACHABLE" });
       throw error;
     }
-    if (!instance.target.web) {
+    if (!hasInstanceProxyEndpoint(instance)) {
       const error = new Error(`Instance ${instance.name} web endpoint is not reachable.`);
       Object.assign(error, { statusCode: 409, code: "INSTANCE_WEB_UNREACHABLE" });
       throw error;
@@ -206,7 +218,7 @@ export class ControlledInstanceGateway {
   }
 
   proxyWebSocket(instance: ControlledInstance, socket: NodeAgentWebSocket, path: string, protocols?: string | string[], headers: Record<string, string> = {}) {
-    if (!instance.target.web || (instance.connectionStatus !== "online" && instance.agentStatus !== "online")) {
+    if (!isInstanceProxyOnline(instance)) {
       const error = new Error(`Instance ${instance.name} web endpoint is not reachable.`);
       Object.assign(error, { statusCode: 409, code: "INSTANCE_WEB_UNREACHABLE" });
       throw error;

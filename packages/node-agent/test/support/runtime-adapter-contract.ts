@@ -17,6 +17,8 @@ export type RuntimeAdapterContractHarness = {
   contextWithoutPort(): ExecutorContext;
   /** 端点不可用时期望的结构化错误码；默认接受 INSTANCE_RUNTIME_ENDPOINT_UNAVAILABLE / NODE_INSTANCE_WEB_ENDPOINT_MISSING。 */
   missingEndpointCodes?: string[];
+  /** Adapter-owned endpoints must match this fixture origin exactly. */
+  expectedAdapterOrigin?: string;
 };
 
 const DEFAULT_MISSING_ENDPOINT_CODES = [
@@ -34,8 +36,8 @@ export function registerRuntimeAdapterContractTests(label: string, harness: () =
     assert.equal(registry.forRuntime(runtime), adapter);
   });
 
-  test(`${label} contract: resolveInstanceWeb returns an origin-only 127.0.0.1 endpoint or fails closed`, async () => {
-    const { adapter, contextWithPort, contextWithoutPort, missingEndpointCodes } = harness();
+  test(`${label} contract: resolveInstanceWeb respects its endpoint authority or fails closed`, async () => {
+    const { adapter, contextWithPort, contextWithoutPort, missingEndpointCodes, expectedAdapterOrigin } = harness();
     const codes = missingEndpointCodes ?? DEFAULT_MISSING_ENDPOINT_CODES;
     const assertFailsClosed = (error: unknown) => {
       const candidate = error as { code?: string; statusCode?: number };
@@ -43,12 +45,19 @@ export function registerRuntimeAdapterContractTests(label: string, harness: () =
       assert.equal(typeof candidate.statusCode, "number");
       return true;
     };
+    const assertOrigin = (value: string) => {
+      assert.equal(new URL(value).origin, value);
+      if (adapter.webOriginScope === 'adapter') {
+        assert.ok(expectedAdapterOrigin, 'adapter authority requires a known fixture origin');
+        assert.equal(value, expectedAdapterOrigin);
+      } else assert.match(value, /^http:\/\/127\.0\.0\.1:\d+$/);
+    };
     await adapter.resolveInstanceWeb(contextWithPort(18099)).then(
-      (value) => assert.match(value, /^http:\/\/127\.0\.0\.1:\d+$/),
+      assertOrigin,
       assertFailsClosed,
     );
     await adapter.resolveInstanceWeb(contextWithoutPort()).then(
-      (value) => assert.match(value, /^http:\/\/127\.0\.0\.1:\d+$/),
+      assertOrigin,
       assertFailsClosed,
     );
   });

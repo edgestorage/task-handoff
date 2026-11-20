@@ -28,13 +28,12 @@ test("node onboarding reuses authoritative connection APIs and invite identity",
   assert.match(dialog, /props\.nodes\.find/);
 });
 
-test("node onboarding polls authoritative invite status to recover a missed joined event", () => {
+test("node onboarding recovers initial/reconnected invite snapshots without polling", () => {
   const dialog = read("src/apps/control-plane/settings/NodeOnboardingDialog.vue");
-  assert.match(dialog, /getNodeJoinInviteStatus\(inviteId, request\.signal\)/);
-  assert.match(dialog, /status\.status === "completed"/);
-  assert.match(dialog, /pendingNodeId\.value = status\.nodeId/);
-  assert.match(dialog, /scheduleInviteStatusPoll\(joinInvite\.value\.id, 0\)/);
-  assert.match(dialog, /stopInviteStatusPolling\(\)/);
+  assert.match(dialog, /queryKey: computed\(\(\) => controlPlaneQueryKeys\.nodeJoinInviteStatus/);
+  assert.match(dialog, /status\.nodeId/);
+  assert.doesNotMatch(dialog, /scheduleInviteStatusPoll|INVITE_STATUS_POLL_MS/);
+  assert.match(read("src/api/queryInvalidation.ts"), /nodeEnrollment:.*nodeJoinInviteStatus/);
 });
 
 test("an installed Node Agent can connect from the UI or the local IPC command", () => {
@@ -53,7 +52,7 @@ test("an installed Node Agent can connect from the UI or the local IPC command",
 test("node onboarding can switch the installer script next to the copy action", () => {
   const dialog = read("src/apps/control-plane/settings/NodeOnboardingDialog.vue");
   assert.match(dialog, /installerSource = ref<NodeAgentInstallerSource>\(DEFAULT_NODE_AGENT_INSTALLER_SOURCE\)/);
-  assert.match(dialog, /<NodeAgentInstallerSourceToggle v-if="agentInstalled === false" v-model="installerSource" \/>/);
+  assert.match(dialog, /<NodeAgentInstallerSourceToggle v-if="agentInstalled === false && installMethod === \'host\'" v-model="installerSource" \/>/);
   assert.match(dialog, /installerSource: installerSource\.value/);
   assert.match(dialog, /installerSource\.value = DEFAULT_NODE_AGENT_INSTALLER_SOURCE/);
   assert.match(dialog, /watch\(installerSource, \(\) => \{\n  if \(copiedReverseValue\.value === "command"\) copiedReverseValue\.value = undefined;/);

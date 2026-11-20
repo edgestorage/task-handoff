@@ -6,7 +6,7 @@ import type {
   Project,
   SelectableImage,
 } from "@task-handoff/protocol/control-plane";
-import { InstanceCreateInputSchema, ProjectSourceSchema, projectSourceWithoutGitCredential, supportsNodeAiSessionFileAttachmentLimit, supportsNodeAiSessionNextInputSuggestion, supportsNodeAiSessionNextInputSuggestionModelSelection, supportsNodeAiSessionNextInputSuggestionReasoningEffort, supportsNodeCodexManagedSettings, supportsNodeGitCredentialRuntimeBroker, supportsNodeGitWorkspaceProvisioning, supportsNodeManagedGitCredentialRegistry } from "@task-handoff/protocol/control-plane";
+import { supportsNodeRuntimeOperation, InstanceCreateInputSchema, ProjectSourceSchema, projectSourceWithoutGitCredential, supportsNodeAiSessionFileAttachmentLimit, supportsNodeAiSessionNextInputSuggestion, supportsNodeAiSessionNextInputSuggestionModelSelection, supportsNodeAiSessionNextInputSuggestionReasoningEffort, supportsNodeCodexManagedSettings, supportsNodeGitCredentialRuntimeBroker, supportsNodeGitWorkspaceProvisioning, supportsNodeManagedGitCredentialRegistry } from "@task-handoff/protocol/control-plane";
 import { resolveGitCredential, type GitCredentialRetention, type GitWorkspaceProvisioningInput } from "@task-handoff/protocol/managed-git-credentials";
 import type { ControlPlaneNodeAgentGateway } from "../nodes/gateway.ts";
 import { now } from "../application/helpers.ts";
@@ -81,6 +81,8 @@ export class ControlledInstanceCreator {
       throw publicError("This node does not support a custom next-input suggestion model.", 409, "AI_SESSION_NEXT_INPUT_SUGGESTION_MODEL_SELECTION_UNSUPPORTED");
     }
     const runtime = await this.options.requireRuntime(node.id, runtimeId);
+    if (!supportsNodeRuntimeOperation(agentCapabilities, runtime, 'create')) throw publicError('This runtime does not allow creating instances.', 409, 'CAPABILITY_UNAVAILABLE');
+    if (runtime.type === 'kubernetes' && (parsedInput.source?.type === 'local-folder' || project?.source.type === 'local-folder')) throw publicError('Kubernetes requires a Git workspace.', 409, 'CAPABILITY_UNAVAILABLE');
     const requiresImage = runtime.capabilities.requiresImage ?? runtime.type !== "local";
     const environmentSource = parsedInput.environmentSource
       || (parsedInput.imageSelection ? { type: "image" as const, imageSelection: parsedInput.imageSelection } : undefined)

@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
 import { StandardReconnectBackoff } from "@task-handoff/core/core/reconnect";
 import {
   NODE_AGENT_PROTOCOL_VERSION_HEADER,
@@ -149,6 +150,12 @@ export class NodeAgentRegistrationClient {
     fetchImpl: typeof fetch = fetch,
   ) {
     this.config = config;
+    // Node Agent and controlled instance share one internal release domain.
+    // Kubernetes reads this process-local identity through bounded exec to bind
+    // an existing registration to the current Pod, without public Pod fields.
+    if (process.env.TASK_HANDOFF_RUNTIME_KIND === "kubernetes") {
+      fs.writeFileSync("/tmp/task-handoff-process-incarnation", this.processIncarnationId, { mode: 0o600, flag: "w" });
+    }
     this.snapshotProvider = snapshotProvider;
     this.fetchImpl = fetchImpl;
   }

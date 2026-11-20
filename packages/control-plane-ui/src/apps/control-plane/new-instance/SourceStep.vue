@@ -2,7 +2,7 @@
   <section class="wizard-section">
     <div class="section-head">
       <span>{{ t("instances.create.workspace") }}</span>
-      <button v-if="sourceDraft.mode === 'project'" type="button" @click="$emit('update:newProjectOpen', !newProjectOpen)">{{ newProjectOpen ? t("instances.create.useExisting") : t("instances.create.addRepository") }}</button>
+      <button v-if="workspaceReady && sourceDraft.mode === 'project'" type="button" @click="$emit('update:newProjectOpen', !newProjectOpen)">{{ newProjectOpen ? t("instances.create.useExisting") : t("instances.create.addRepository") }}</button>
     </div>
 
     <div class="step-fields">
@@ -14,18 +14,18 @@
       </label>
     </div>
 
-    <div class="choice-grid" :aria-label="t('instances.create.workspaceSource')">
-      <button type="button" class="choice-tile" :class="{ active: sourceDraft.mode === 'local-folder' }" @click="$emit('select-source-mode', 'local-folder')">
+    <div v-if="canSelectLocalFolder" class="choice-grid" role="group" :aria-label="t('instances.create.workspaceSource')">
+      <button type="button" class="choice-tile" :class="{ active: sourceDraft.mode === 'local-folder' }" :aria-pressed="sourceDraft.mode === 'local-folder'" @click="$emit('select-source-mode', 'local-folder')">
         <Folder :size="17" />
         <span>{{ t("instances.create.localFolder") }}</span>
       </button>
-      <button type="button" class="choice-tile" :class="{ active: sourceDraft.mode === 'project' }" @click="$emit('select-source-mode', 'project')">
+      <button type="button" class="choice-tile" :class="{ active: sourceDraft.mode === 'project' }" :aria-pressed="sourceDraft.mode === 'project'" @click="$emit('select-source-mode', 'project')">
         <GitBranch :size="17" />
         <span>{{ t("instances.create.repository") }}</span>
       </button>
     </div>
 
-    <div v-if="sourceDraft.mode === 'project' && !newProjectOpen" class="step-fields">
+    <div v-if="workspaceReady && sourceDraft.mode === 'project' && !newProjectOpen" class="step-fields">
       <label>
         <span>{{ t("instances.create.repository") }}</span>
         <ControlPlaneSelect v-model="sourceDraft.projectId" :placeholder="t('instances.create.selectProject')">
@@ -34,7 +34,7 @@
       </label>
     </div>
 
-    <div v-else-if="sourceDraft.mode === 'project'" class="step-fields">
+    <div v-else-if="workspaceReady && sourceDraft.mode === 'project'" class="step-fields">
       <label>
         <span>{{ t("instances.create.name") }}</span>
         <ControlPlaneInput v-model="newProject.name" :placeholder="t('instances.create.repositoryName')" />
@@ -57,7 +57,7 @@
       </Button>
     </div>
 
-    <div v-else class="step-fields">
+    <div v-else-if="canSelectLocalFolder" class="step-fields">
       <div class="field-group">
         <div class="field-head">
           <span class="field-label">{{ t("instances.create.projectFolder") }}</span>
@@ -122,6 +122,7 @@ const props = defineProps<{
   canBrowseProjectFolder: boolean;
   canCreateProject: boolean;
   canManageSecrets: boolean;
+  canSelectLocalFolder: boolean;
   chooseFolderValue: string;
   creatingLocalFolder: boolean;
   creatingProject: boolean;
@@ -140,6 +141,7 @@ const props = defineProps<{
   projects: Project[];
   showNodeFolderTree: boolean;
   sourceDraft: SourceDraft;
+  workspaceReady: boolean;
 }>();
 
 const enabledGitCredentials = computed(() => props.gitCredentials.filter((credential) => credential.status === "enabled"));

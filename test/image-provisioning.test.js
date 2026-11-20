@@ -496,6 +496,7 @@ test("node-agent restart resumes persisted image provisioning without a control 
     },
   });
   await waitFor(() => first.nodeAgentState.controlledInstances.get("inst_restore")?.status === "failed", "initial failed provisioning");
+  first.nodeAgentState.requestInstanceOperation("inst_restore", { action: "start" });
   const stored = first.nodeAgentState.controlledInstances.get("inst_restore");
   first.nodeAgentState.controlledInstances.put({
     ...stored,

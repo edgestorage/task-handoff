@@ -436,14 +436,16 @@ export class NodeModelRegistry {
 
   privateCatalog(instanceId: string) {
     const assignment = this.assignments.get(instanceId);
-    const updatedAt = assignment?.updatedAt || now();
+    const instance = this.instances.require(instanceId);
+    // No assignment is a stable empty catalog, not a change on every read.
+    // Its only existing authority is the instance's creation timestamp.
+    const updatedAt = assignment?.updatedAt || instance.createdAt;
     const models = (assignment?.modelEntityIds || []).map((id) => {
       const model = this.requireModel(id);
       this.validateEntityRef(id);
       return model;
     });
-    const instance = this.instances.has(instanceId) ? this.instances.require(instanceId) : undefined;
-    if (instance && this.usesRelayProjection(instance)) {
+    if (this.usesRelayProjection(instance)) {
       const origin = this.modelRelay?.originFor(instance) || "";
       return InstancePrivateModelCatalogSchema.parse({
         protocolVersion: INSTANCE_PRIVATE_MODEL_CATALOG_RELAY_PROTOCOL_VERSION,

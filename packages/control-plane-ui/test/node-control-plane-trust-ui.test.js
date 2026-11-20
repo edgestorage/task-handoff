@@ -267,7 +267,7 @@ test("dialog close and back only hide the view while explicit cancel owns join c
   assert.match(dialog, /function goBackFromApproval\(\) \{\n\s*if \(attempt\.value\) displayNameDraft\.value = attempt\.value\.displayName \|\| displayNameDraft\.value;\n\s*resetCloudNodeOnboarding\(\);\n\s*copied\.value = false;\n\s*step\.value = "connect";\n\s*\}/);
   assert.doesNotMatch(dialog, /function goBackFromApproval\(\) \{[\s\S]*?cancelBindingToken/);
   assert.doesNotMatch(dialog, /function goBackFromApproval\(\) \{[\s\S]*?cancelCloudNodeBindingToken/);
-  assert.match(dialog, /function closeDialog\(\) \{\s*stopClock\(\);\s*if \(attempt\.value\?\.phase === "complete"\) resetCloudNodeOnboarding\(\);\s*emit\("close"\);\s*\}/);
+  assert.match(dialog, /function closeDialog\(\) \{\s*clearCloudNodeOnboardingCode\(\);\s*stopClock\(\);\s*if \(attempt\.value\?\.phase === "complete"\) resetCloudNodeOnboarding\(\);\s*emit\("close"\);\s*\}/);
   assert.doesNotMatch(dialog, /function closeDialog\(\) \{[\s\S]*?cancelBindingToken/);
   assert.doesNotMatch(dialog, /function closeDialog\(\) \{[\s\S]*?cancelCloudNodeBindingToken/);
   assert.match(dialog, /async function cancelBindingToken\(\)[\s\S]*?cancelCloudNodeBindingToken/);

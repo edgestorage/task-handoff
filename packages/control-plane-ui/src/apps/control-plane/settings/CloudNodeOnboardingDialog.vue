@@ -108,6 +108,7 @@
 
           <section v-else-if="step === 'connect' && source === 'new'" class="cloud-node-onboarding-section">
             <h3>{{ t("settings.nodeRelay.installTitle") }}</h3>
+            <NodeAgentHelmInstallPanel v-model="installMethod" v-model:settings="helmSettings" :installed="helmInstalled" @installed="helmInstalled = true" />
             <p>{{ t("settings.nodeRelay.installHint") }}</p>
 
             <ul v-if="trust" class="cloud-node-onboarding-account-list">
@@ -116,20 +117,26 @@
               </li>
             </ul>
             <template v-else-if="!bindingToken">
-              <label class="cloud-node-onboarding-field" for="cloud-node-onboarding-name">
+              <label v-if="installMethod === 'host'" class="cloud-node-onboarding-field" for="cloud-node-onboarding-name">
                 <span>{{ t("settings.nodeRelay.displayName") }}</span>
                 <ControlPlaneInput id="cloud-node-onboarding-name" v-model="displayName" :maxlength="160" :placeholder="t('settings.nodeDetail.hostnameNamePlaceholder')" />
               </label>
-              <Tabs v-model="commandMode">
+              <Tabs v-if="installMethod === 'host'" v-model="commandMode">
                 <TabsList class="cloud-node-onboarding-mode-tabs" :aria-label="t('settings.nodeRelay.commandMode')">
                   <TabsTrigger value="install">{{ t("settings.nodeRelay.installMode") }}</TabsTrigger>
                   <TabsTrigger value="bind">{{ t("settings.nodeRelay.bindMode") }}</TabsTrigger>
                 </TabsList>
               </Tabs>
-              <p class="cloud-node-onboarding-instruction">{{ t(commandMode === "install" ? "settings.nodeRelay.installModeHint" : "settings.nodeRelay.bindModeHint") }}</p>
+              <p v-if="installMethod === 'host'" class="cloud-node-onboarding-instruction">{{ t(commandMode === "install" ? "settings.nodeRelay.installModeHint" : "settings.nodeRelay.bindModeHint") }}</p>
             </template>
 
             <template v-else>
+              <p v-if="installMethod === 'kubernetes' && !bindingToken?.bindingToken" role="status">{{ t('settings.kubernetes.bindingUnavailable') }}</p>
+              <label v-if="installMethod === 'kubernetes' && bindingToken?.bindingToken" class="cloud-node-onboarding-field">
+                <span>{{ t('settings.kubernetes.connectionCode') }}</span>
+                <ControlPlaneInput :model-value="bindingToken.bindingToken" type="password" readonly autocomplete="off" />
+                <Button type="button" size="sm" variant="outline" @click="copyBindingCode">{{ t('settings.nodeDialogs.copyCommand') }}</Button>
+              </label>
               <div class="cloud-node-onboarding-command-card">
                 <div class="cloud-node-onboarding-command-head">
                   <div class="cloud-node-onboarding-command-title">
@@ -141,7 +148,7 @@
                     <span>{{ copied ? t("settings.nodeRelay.copied") : t("settings.nodeRelay.copy") }}</span>
                   </Button>
                 </div>
-                <NodeAgentInstallerSourceToggle v-if="commandMode === 'install'" v-model="installerSource" />
+                <NodeAgentInstallerSourceToggle v-if="installMethod === 'host' && commandMode === 'install'" v-model="installerSource" />
                 <ScrollArea class="cloud-node-onboarding-command-code">
                   <pre tabindex="0"><code>{{ generatedCommand }}</code></pre>
                 </ScrollArea>
@@ -191,7 +198,7 @@
           <ArrowLeft :size="14" /><span>{{ t("common.actions.back") }}</span>
         </Button>
         <Button v-if="step === 'source'" type="button" :disabled="!source || !cloudRelayUsable" @click="step = 'connect'">{{ t("common.actions.continue") }}</Button>
-        <Button v-else-if="step === 'connect' && source === 'new' && !trust" type="button" :disabled="busy" @click="generateBindingToken">
+        <Button v-else-if="step === 'connect' && source === 'new' && !trust" type="button" :disabled="busy || (installMethod === 'kubernetes' && !helmInstalled)" @click="generateBindingToken">
           <LoaderCircle v-if="busy" class="spin" :size="14" /><Download v-else :size="14" />
           <span>{{ bindingToken ? t("settings.nodeRelay.regenerate") : t("settings.nodeRelay.generate") }}</span>
         </Button>
@@ -239,9 +246,12 @@ import { cloudAccountNodeCandidates } from "./cloudAccountNodeCandidates";
 import { cancelCloudNodeJoin } from "./cloudNodeJoinActions";
 import { connectCloudAccountNodeWithTrustRetry } from "./cloudAccountNodeConnection";
 import { withNodeAgentInstallerSource } from "./nodeAgentInstallCommand";
+import NodeAgentHelmInstallPanel from "./NodeAgentHelmInstallPanel.vue";
+import { createHelmInstallSettings, nodeAgentKubernetesConnectCommand } from "./nodeAgentHelmInstall";
 import NodeAgentInstallerSourceToggle from "./NodeAgentInstallerSourceToggle.vue";
 import {
   beginCloudNodeOnboarding,
+  clearCloudNodeOnboardingCode,
   completeCloudNodeOnboarding,
   expireCloudNodeReapplyWait,
   failCloudNodeOnboarding,
@@ -275,6 +285,9 @@ function selectSource(value: unknown) {
   if (value === "existing" || value === "new") source.value = value;
 }
 const commandMode = ref<CommandMode>("install");
+const installMethod = ref<'host' | 'kubernetes'>('host');
+const helmInstalled = ref(false);
+const helmSettings = ref(createHelmInstallSettings());
 const installerSource = ref<NodeAgentInstallerSource>(DEFAULT_NODE_AGENT_INSTALLER_SOURCE);
 const displayNameDraft = ref("");
 const copied = ref(false);
@@ -332,6 +345,8 @@ const accountNodeAccess = (item: CloudAccountNode) => item.access?.kind === 'sha
   : t("settings.nodeRelay.accountAccessOwner");
 const relayAccountError = computed(() => accountNodes.data.value?.nodeRelay.errors[0]?.message || "");
 const generatedCommand = computed(() => {
+  if (installMethod.value === 'kubernetes') return bindingToken.value?.bindingToken
+    ? nodeAgentKubernetesConnectCommand(helmSettings.value, { cloud: true, cloudOrigin: connectivity.data.value?.serviceOrigin }) : '';
   if (commandMode.value === "bind") return bindingToken.value?.command ?? "";
   const command = bindingToken.value?.installCommand ?? "";
   return command
@@ -434,12 +449,14 @@ async function connectAccountNode(nodeHandle: string) {
 }
 
 async function generateBindingToken() {
+  if (installMethod.value === 'kubernetes' && !helmInstalled.value) return;
   if (busy.value) return;
   busy.value = true;
-  beginCloudNodeOnboarding("new", displayName.value.trim());
+  const name = installMethod.value === 'host' ? displayName.value.trim() : "";
+  beginCloudNodeOnboarding("new", name);
   try {
     if (bindingToken.value) await cancelCloudNodeBindingToken(bindingToken.value.tokenId).catch(() => undefined);
-    setCloudNodeOnboardingToken(await createCloudNodeBindingToken(displayName.value.trim() ? { displayName: displayName.value.trim() } : {}));
+    setCloudNodeOnboardingToken(await createCloudNodeBindingToken(name ? { displayName: name } : {}));
     copied.value = false;
   } catch (error) {
     failCloudNodeOnboarding(translateApiError(error, t));
@@ -471,6 +488,10 @@ async function cancelBindingToken(): Promise<boolean> {
   }
 }
 
+async function copyBindingCode() {
+  try { if (bindingToken.value?.bindingToken) await navigator.clipboard.writeText(bindingToken.value.bindingToken); }
+  catch { failCloudNodeOnboarding(t('settings.nodeRelay.clipboardFailed')); }
+}
 async function copyCommand() {
   if (!generatedCommand.value || !navigator.clipboard?.writeText) return;
   try {
@@ -524,6 +545,7 @@ function goBackFromApproval() {
 }
 
 function closeDialog() {
+  clearCloudNodeOnboardingCode();
   stopClock();
   if (attempt.value?.phase === "complete") resetCloudNodeOnboarding();
   emit("close");

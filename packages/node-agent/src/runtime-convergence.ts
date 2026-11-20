@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   ControlledInstanceSchema,
   RuntimeConvergenceErrorSchema,
@@ -318,6 +319,16 @@ export class RuntimeConvergenceCoordinator {
     // convergence fields onto the latest record instead of restoring a stale
     // lifecycle snapshot.
     const current = this.store.get(instance.id) || instance;
+    // Timestamps describe transitions/attempts, not observation frequency.
+    // Watch notifications and cancellation replay may re-evaluate the same
+    // pending state; persisting it again creates revisions and more wakeups.
+    const semanticState = (value: RuntimeVersionState | undefined) => {
+      if (!value) return undefined;
+      const { lastAttemptAt: _attemptTime, matchedAt: _matchTime, ...state } = value;
+      return state;
+    };
+    if ((ready === undefined || ready === current.ready)
+      && isDeepStrictEqual(semanticState(current.runtimeVersion), semanticState(runtimeVersion))) return current;
     return this.store.put(ControlledInstanceSchema.parse({
       ...current,
       runtimeVersion,

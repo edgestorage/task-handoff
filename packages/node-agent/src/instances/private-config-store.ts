@@ -80,6 +80,8 @@ function samePrivateConfigPayload(left: InstancePrivateConfig, right: InstancePr
 
 export class InstancePrivateConfigStore {
   private readonly directory: string;
+  private onChanged?: (instanceId: string) => void;
+  setOnChanged(callback: (instanceId: string) => void) { this.onChanged = callback; }
 
   constructor(paths: NodeAgentStorePaths) {
     this.directory = paths.instancePrivateConfigsDir;
@@ -169,6 +171,7 @@ export class InstancePrivateConfigStore {
     fs.chmodSync(path.dirname(filePath), 0o700);
     writeFileAtomic.sync(filePath, `${JSON.stringify(parsed, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
     fs.chmodSync(filePath, 0o600);
+    this.onChanged?.(parsed.instanceId);
     return parsed;
   }
 

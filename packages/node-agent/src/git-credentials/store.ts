@@ -44,6 +44,10 @@ export class NodeGitCredentialStore {
   private readonly repository: GitPersistenceRepository;
   private readonly workspaceProvisioningTtlMs: number;
   private workspaceProvisioningCleanupTimer?: NodeJS.Timeout;
+  // Kubernetes init helpers are remote processes. Operation-only grants for
+  // them must never be projected into a Secret, host file or SQLite payload.
+  private readonly ephemeralProvisioning = new Map<string, { input: GitWorkspaceProvisioningInput; expiresAt: number }>();
+  private readonly ephemeralReceipts = new Map<string, { operationId: string; expiresAt: number }>();
 
   constructor(paths: NodeAgentStorePaths, options: { workspaceProvisioningTtlMs?: number; repository?: GitPersistenceRepository } = {}) {
     this.workspaceProvisioningTtlMs = options.workspaceProvisioningTtlMs ?? WORKSPACE_PROVISIONING_TTL_MS;
@@ -87,10 +91,14 @@ export class NodeGitCredentialStore {
 
   resolve(instanceId: string, remoteUrl: string) {
     const authorization = this.getAuthorizationSet(instanceId);
-    const payloads = authorization.credentialIds.flatMap((id) => {
+    const retained = authorization.credentialIds.flatMap((id) => {
       const payload = this.getPayload(id);
       return payload ? [payload] : [];
     });
+    const temporary = this.ephemeralProvisioning.get(instanceId);
+    const payloads = temporary && temporary.expiresAt > Date.now()
+      ? [...new Map([...retained, ...temporary.input.credentials.map((item) => item.payload)].map((payload) => [payload.credential.id, payload])).values()]
+      : retained;
     const match = resolveGitCredential(remoteUrl, payloads.map((payload) => ({
       id: payload.credential.id,
       kind: payload.credential.kind,
@@ -115,9 +123,17 @@ export class NodeGitCredentialStore {
 
   removeInstance(instanceId: string) {
     const removed = this.repository.deleteAuthorization(instanceId) ? 1 : 0;
-    this.repository.deleteProvisioning(instanceId);
-    this.scheduleWorkspaceProvisioningCleanup();
+    this.removeWorkspaceProvisioning(instanceId);
     return removed;
+  }
+
+  putEphemeralWorkspaceProvisioning(value: unknown): GitWorkspaceProvisioningInput {
+    const input = GitWorkspaceProvisioningInputSchema.parse(value);
+    if (!isOperationOnlyProvisioning(input)) throw Object.assign(new Error("Ephemeral provisioning requires operation-only credentials."), { code: "GIT_CREDENTIAL_PROVISIONING_RETENTION_INVALID", statusCode: 400 });
+    if (this.ephemeralReceipts.get(input.instanceId)?.operationId === input.operationId) return input;
+    this.ephemeralProvisioning.set(input.instanceId, { input, expiresAt: Date.now() + this.workspaceProvisioningTtlMs });
+    this.scheduleWorkspaceProvisioningCleanup();
+    return input;
   }
 
   putWorkspaceProvisioning(value: unknown): GitWorkspaceProvisioningInput {
@@ -144,6 +160,9 @@ export class NodeGitCredentialStore {
   }
 
   getWorkspaceProvisioning(instanceId: string) {
+    const ephemeral = this.ephemeralProvisioning.get(instanceId);
+    if (ephemeral && ephemeral.expiresAt > Date.now()) return ephemeral.input;
+    this.ephemeralProvisioning.delete(instanceId);
     const record = this.repository.getProvisioning(instanceId);
     if (!record || record.status !== "pending") return undefined;
     if (!isOperationOnlyProvisioning(record.input) || Date.parse(record.expiresAt) <= Date.now()) {
@@ -155,18 +174,29 @@ export class NodeGitCredentialStore {
   }
 
   removeWorkspaceProvisioning(instanceId: string) {
-    const removed = this.repository.deleteProvisioning(instanceId);
+    const ephemeral = this.ephemeralProvisioning.delete(instanceId);
+    this.ephemeralReceipts.delete(instanceId);
+    const removed = this.repository.deleteProvisioning(instanceId) || ephemeral;
     this.scheduleWorkspaceProvisioningCleanup();
     return removed;
   }
 
   discardPendingWorkspaceProvisioning(instanceId: string) {
+    if (this.ephemeralProvisioning.has(instanceId)) return this.removeWorkspaceProvisioning(instanceId);
     const record = this.repository.getProvisioning(instanceId);
     if (!record || record.status !== "pending") return false;
     return this.removeWorkspaceProvisioning(instanceId);
   }
 
   completeWorkspaceProvisioning(instanceId: string, operationId: string) {
+    if (this.ephemeralReceipts.get(instanceId)?.operationId === operationId) return true;
+    const ephemeral = this.ephemeralProvisioning.get(instanceId);
+    if (ephemeral?.input.operationId === operationId && ephemeral.expiresAt > Date.now()) {
+      this.ephemeralProvisioning.delete(instanceId);
+      this.ephemeralReceipts.set(instanceId, { operationId, expiresAt: Date.now() + WORKSPACE_PROVISIONING_RECEIPT_TTL_MS });
+      this.scheduleWorkspaceProvisioningCleanup();
+      return true;
+    }
     const timestamp = new Date().toISOString();
     const completed = this.repository.consumeProvisioning(
       instanceId,
@@ -179,6 +209,10 @@ export class NodeGitCredentialStore {
   }
 
   workspaceProvisioningStatus(instanceId: string) {
+    const ephemeral = this.ephemeralProvisioning.get(instanceId);
+    if (ephemeral && ephemeral.expiresAt > Date.now()) return { status: "pending" as const, operationId: ephemeral.input.operationId };
+    const receipt = this.ephemeralReceipts.get(instanceId);
+    if (receipt && receipt.expiresAt > Date.now()) return { status: "consumed" as const, operationId: receipt.operationId };
     const record = this.repository.getProvisioning(instanceId);
     if (!record) return undefined;
     if (Date.parse(record.expiresAt) <= Date.now()) {
@@ -193,12 +227,15 @@ export class NodeGitCredentialStore {
   private scheduleWorkspaceProvisioningCleanup() {
     if (this.workspaceProvisioningCleanupTimer) clearTimeout(this.workspaceProvisioningCleanupTimer);
     this.workspaceProvisioningCleanupTimer = undefined;
-    const deadline = Math.min(...this.repository.listProvisioning().map((record) => Date.parse(record.expiresAt)));
+    const deadline = Math.min(...this.repository.listProvisioning().map((record) => Date.parse(record.expiresAt)),
+      ...[...this.ephemeralProvisioning.values(), ...this.ephemeralReceipts.values()].map((entry) => entry.expiresAt));
     if (!Number.isFinite(deadline)) return;
     this.workspaceProvisioningCleanupTimer = setTimeout(() => {
       this.workspaceProvisioningCleanupTimer = undefined;
       const timestamp = Date.now();
       this.repository.deleteExpiredProvisioning(new Date(timestamp).toISOString());
+      for (const [id, entry] of this.ephemeralProvisioning) if (entry.expiresAt <= timestamp) this.ephemeralProvisioning.delete(id);
+      for (const [id, entry] of this.ephemeralReceipts) if (entry.expiresAt <= timestamp) this.ephemeralReceipts.delete(id);
       this.scheduleWorkspaceProvisioningCleanup();
     }, Math.min(MAX_TIMER_DELAY_MS, Math.max(0, deadline - Date.now())));
     this.workspaceProvisioningCleanupTimer.unref?.();

@@ -170,6 +170,7 @@
       </label>
     </div>
 
+    <p v-if="selectedRuntime?.type === 'kubernetes'" class="kubernetes-runtime-note" role="status">{{ t('settings.kubernetes.requirements') }}</p>
     <Card v-if="selectedRuntime?.type === 'docker'" class="docker-runtime-check" :data-state="dockerRuntimeCheckState">
       <CardContent class="docker-runtime-check-content">
         <CircleCheck v-if="dockerRuntimeCheckState === 'online'" :size="18" />
@@ -399,6 +400,7 @@ defineEmits<{
 </script>
 
 <style scoped>
+.kubernetes-runtime-note { font-size: 13px; line-height: 1.5; color: var(--text-muted); }
 .wizard-section {
   display: grid;
   gap: 14px;

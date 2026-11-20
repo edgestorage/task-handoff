@@ -9,18 +9,49 @@ import {
   anchorBaseline,
   baselineMarkedFiles,
   computeBaselineVersion,
+  resolveReleaseBaseline,
   rewriteBaselineMarkers,
 } from "../scripts/openspec-reanchor-baseline.mjs";
 
 const SCRIPT_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "scripts", "openspec-reanchor-baseline.mjs");
 const marker = (version) => `<!-- baseline:current-1 -->v${version}<!-- /baseline -->`;
 
-test("computes current-1 across patch, minor, and major boundaries", () => {
-  assert.equal(computeBaselineVersion("0.0.40"), "0.0.39");
-  assert.equal(computeBaselineVersion("v2.3.4"), "2.3.3");
-  assert.equal(computeBaselineVersion("0.1.0"), "0.0.0");
-  assert.equal(computeBaselineVersion("1.0.0"), "0.0.0");
-  assert.throws(() => computeBaselineVersion("not-a-version"));
+test("selects real releases across gaps and excludes prerelease tags", () => {
+  const tags = ["v0.0.53", "v0.0.55", "v0.0.56", "v1.0.0-rc.1", "invalid"];
+  assert.equal(computeBaselineVersion("v0.0.55", tags), "0.0.53");
+  assert.equal(computeBaselineVersion("0.1.0", tags), "0.0.56");
+  assert.equal(computeBaselineVersion("1.0.0-rc.2", tags), "0.0.56");
+  assert.equal(computeBaselineVersion(undefined, tags), "0.0.56");
+  assert.throws(() => computeBaselineVersion("not-a-version", tags));
+  assert.throws(() => computeBaselineVersion("0.0.53", tags), /No stable release/);
+  assert.throws(() => computeBaselineVersion(undefined, []), /No stable release/);
+});
+
+function initRepository(root) {
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  git("init", "-b", "main");
+  // Only the disposable fixture repository is committed, never the workspace.
+  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "fixture");
+  git("tag", "v0.0.39");
+  return git;
+}
+
+test("uses only main-reachable stable tags and ignores shell version overrides", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "th-baseline-git-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const git = initRepository(root);
+  git("tag", "v0.0.40-rc.1");
+  git("checkout", "-b", "unmerged");
+  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "unmerged");
+  git("tag", "v9.0.0");
+  const before = process.env.TASK_HANDOFF_VERSION;
+  process.env.TASK_HANDOFF_VERSION = "10.0.0";
+  t.after(() => { if (before === undefined) delete process.env.TASK_HANDOFF_VERSION; else process.env.TASK_HANDOFF_VERSION = before; });
+  const resolved = resolveReleaseBaseline(root);
+  assert.equal(resolved.current, undefined);
+  assert.equal(resolved.baseline, "0.0.39");
+  assert.equal(resolved.commit, git("rev-parse", "main"));
+  assert.equal(resolveReleaseBaseline(root, "0.0.41").baseline, "0.0.39");
 });
 
 test("rewrites only marked baseline blocks and is idempotent", () => {
@@ -35,8 +66,10 @@ test("rewrites only marked baseline blocks and is idempotent", () => {
   assert.equal(second.content, first.content);
 });
 
-test("anchors marked openspec change docs, skips archive, and reports stale check", () => {
+test("anchors marked openspec change docs, skips archive, and reports stale check", (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "th-baseline-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  initRepository(root);
   const changeDir = path.join(root, "openspec", "changes", "demo-change");
   const specDir = path.join(changeDir, "specs", "demo");
   fs.mkdirSync(specDir, { recursive: true });
@@ -65,8 +98,10 @@ test("anchors marked openspec change docs, skips archive, and reports stale chec
   assert.deepEqual(anchorBaseline({ root, current: "v0.0.40", check: true }).changedFiles, []);
 });
 
-test("reanchor CLI exits non-zero in check mode when stale and zero after anchoring", () => {
+test("reanchor CLI exits non-zero in check mode when stale and zero after anchoring", (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "th-baseline-cli-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  initRepository(root);
   const changeDir = path.join(root, "openspec", "changes", "demo-change");
   fs.mkdirSync(changeDir, { recursive: true });
   fs.writeFileSync(path.join(changeDir, "proposal.md"), `baseline ${marker("0.0.1")}\n`);

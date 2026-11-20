@@ -1,3 +1,4 @@
+import { runGitCredentialHelper, runGitSsh } from "@task-handoff/controlled-instance/web/git-credential-broker";
 import {
   runProvisioningGitCredentialHelper,
   runProvisioningGitSsh,
@@ -5,6 +6,8 @@ import {
 
 async function main() {
   const [command, ...args] = process.argv.slice(2);
+  if (command === "broker-credential") return runGitCredentialHelper(args[0]);
+  if (command === "broker-ssh") return runGitSsh(args);
   if (command === "credential") return runProvisioningGitCredentialHelper(args[0]);
   if (command === "ssh") return runProvisioningGitSsh(args);
   throw new Error("TASK_HANDOFF_GIT_PROVISIONING_ERROR=REMOTE_UNSUPPORTED");

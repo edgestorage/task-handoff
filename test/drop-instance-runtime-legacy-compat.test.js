@@ -35,7 +35,8 @@ const RETAINED_NODE_AGENT_COMPAT_SITES = new Map([
   ["packages/node-agent/src/persistence/legacy-migration.ts", "历史数据：P0 JSON 迁移"],
   ["packages/node-agent/src/persistence/migrations.ts", "历史数据：已发布行的可读性"],
   ["packages/node-agent/src/persistence/topology-repository.ts", "历史数据：P0 SQLite 实例快照的当前协议清洗"],
-  ["packages/node-agent/src/runtimes/docker.ts", "历史数据与更新链路：卷标签迁移与 artifact 热替换"],
+  ["packages/node-agent/src/runtimes/docker.ts", "历史数据：卷标签迁移"],
+  ["packages/node-agent/src/runtimes/workspace-git-environment.ts", "更新链路：artifact 热替换"],
   ["packages/node-agent/src/schemas.ts", "客户端边界：旧控制面的可选字段"],
   ["packages/node-agent/src/stories/action-execution-service.ts", "历史数据：历史 Story Action"],
   ["packages/node-agent/src/stories/idle-retention.ts", "历史数据：缺失时间戳的旧会话"],
@@ -87,7 +88,7 @@ test("preserved client-boundary and update-chain compatibility branches remain i
     ["packages/node-agent/src/models/registry.ts", /isModelEntityId\(input\.id\) \? input\.id : migratedModelEntityId\(input\.id\)/],
     ["packages/node-agent/src/schemas.ts", /defaultImageSelection: ImageSelectionSchema\.optional\(\)/],
     ["packages/node-agent/src/updates.ts", /export function resolveNodeAgentUpdateWorker/],
-    ["packages/node-agent/src/runtimes/docker.ts", /Compatibility for v0\.0\.34: the controlled-instance artifact is hot-swapped/],
+    ["packages/node-agent/src/runtimes/workspace-git-environment.ts", /Compatibility for v0\.0\.34: the controlled-instance artifact is hot-swapped/],
   ];
   for (const [file, pattern] of expectations) {
     assert.match(readSource(file), pattern, file);

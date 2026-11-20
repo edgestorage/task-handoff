@@ -9,6 +9,7 @@ export type ControlPlaneQueryDomain =
   | "images"
   | "market"
   | "models"
+  | "nodeEnrollment"
   | "nodeState"
   | "nodeTopology"
   | "nodeRuntimeState"
@@ -45,6 +46,7 @@ const domainQueryKeys: Record<Exclude<ControlPlaneQueryDomain, "manual">, () => 
   ],
   models: () => [controlPlaneQueryKeys.models],
   nodeState: () => [controlPlaneQueryKeys.nodes],
+  nodeEnrollment: () => [controlPlaneQueryKeys.nodeJoinInviteStatus()],
   nodeTopology: () => [
     controlPlaneQueryKeys.nodes,
     controlPlaneQueryKeys.nodeRuntimes,

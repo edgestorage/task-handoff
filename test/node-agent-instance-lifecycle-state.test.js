@@ -122,6 +122,22 @@ test("instance lifecycle reducer applies runtime start facts when no newer heart
   assert.equal(reduced.target.web, "http://127.0.0.1:32000");
 });
 
+test("Kubernetes init completion owns workspace readiness even when a process heartbeat arrives first", () => {
+  const baseline = instance({ status: "starting", stateRevision: 4, runtime: { kind: "kubernetes", labels: {} } });
+  const heartbeat = {
+    ...baseline, status: "running", agentStatus: "online", connectionStatus: "online", ready: true,
+    stateRevision: 6, lastHeartbeatAt: "2026-07-28T00:00:01.000Z",
+  };
+  const result = reduceInstanceLifecycle(heartbeat, {
+    type: "runtime-lifecycle-completed", baseline,
+    observation: { status: "registering", workspace: { status: "ready", path: "/workspace" }, targetStatus: "reachable" },
+  });
+  assert.equal(result.status, "running");
+  assert.equal(result.workspace.status, "ready");
+  assert.equal(result.targetStatus, "reachable");
+  assert.equal(result.ready, true);
+});
+
 test("runtime lifecycle completion clears a stale workspace error from a racing heartbeat", () => {
   const baseline = instance({ status: "starting", stateRevision: 4 });
   const heartbeat = instance({
@@ -225,7 +241,7 @@ test("stop request persists stopping intent before asynchronous shutdown", () =>
   assert.equal(reduced.ready, false);
 });
 
-test("stop failure restores lifecycle-owned state from the pre-stop generation", () => {
+test("stop failure preserves the accepted stopping state", () => {
   const baseline = instance({
     status: "running",
     health: "ok",
@@ -239,12 +255,9 @@ test("stop failure restores lifecycle-owned state from the pre-stop generation",
   const stopping = reduceInstanceLifecycle(baseline, { type: "stop-requested" });
   const reduced = reduceInstanceLifecycle(stopping, { type: "stop-failed", baseline });
 
-  assert.equal(reduced.status, "running");
-  assert.equal(reduced.health, "ok");
-  assert.equal(reduced.connectionStatus, "online");
-  assert.equal(reduced.agentStatus, "online");
-  assert.equal(reduced.ready, true);
-  assert.equal(reduced.target.status, "reachable");
+  assert.equal(reduced, stopping);
+  assert.equal(reduced.status, "stopping");
+  assert.equal(reduced.ready, false);
 });
 
 test("stop failure preserves a newer authoritative lifecycle report", () => {

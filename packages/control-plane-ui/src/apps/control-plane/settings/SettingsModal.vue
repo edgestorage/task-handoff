@@ -484,13 +484,15 @@
         @close="generatedToken = undefined"
       />
       <NodeAgentInstallDialog
-        v-if="nodeAgentInstallInvite"
-        :expires-at="nodeAgentInstallInvite.expiresAt"
+        v-if="nodeAgentInstallGuideOpen"
+        :expires-at="nodeAgentInstallInvite?.expiresAt || ''"
         :initial-control-plane-url="nodeAgentInstallControlPlaneUrl"
-        :join-token="nodeAgentInstallInvite.joinToken"
-        :open="Boolean(nodeAgentInstallInvite)"
+        :join-token="nodeAgentInstallInvite?.joinToken || ''"
+        :open="nodeAgentInstallGuideOpen"
+        :busy="creatingNodeAgentInstall"
+        @request-invite="refreshNodeAgentInstallInvite"
         :version="nodeAgentInstallVersion"
-        @close="nodeAgentInstallInvite = undefined"
+        @close="nodeAgentInstallGuideOpen = false; nodeAgentInstallInvite = undefined"
       />
       <AlertDialog :open="Boolean(pendingClaimForceId)" @update:open="(open) => !open && (pendingClaimForceId = '')">
         <AlertDialogContent>
@@ -761,6 +763,7 @@ const pendingClaimAction = ref<"resume" | "cancel" | "force-cancel">();
 const pendingClaimError = ref("");
 const pendingClaimForceId = ref("");
 const pendingProxyClaims = usePendingControlPlaneProxyClaimsQuery();
+const nodeAgentInstallGuideOpen = ref(false);
 const creatingNodeAgentInstall = ref(false);
 const nodeAgentInstallInvite = ref<{ joinToken: string; expiresAt: string }>();
 const nodeAgentInstallControlPlaneUrl = computed(() => publicBaseUrl.value.trim() || window.location.origin);
@@ -1213,12 +1216,17 @@ const canSubmitRemoteNode = computed(() => remoteNodeMode.value === "direct"
   : !proxyClaimValidation(proxyNodeDraft.value));
 const creatingRemoteNode = computed(() => creatingNode.value || creatingProxyNode.value);
 
-async function openNodeAgentInstallGuide() {
+function openNodeAgentInstallGuide() {
+  nodeAgentInstallInvite.value = undefined;
+  nodeAgentInstallGuideOpen.value = true;
+}
+
+async function refreshNodeAgentInstallInvite() {
   if (creatingNodeAgentInstall.value) return;
   creatingNodeAgentInstall.value = true;
   try {
     const invite = await createJoinInvite(false);
-    if (invite) nodeAgentInstallInvite.value = invite;
+    if (invite && nodeAgentInstallGuideOpen.value) nodeAgentInstallInvite.value = invite;
   } finally {
     creatingNodeAgentInstall.value = false;
   }

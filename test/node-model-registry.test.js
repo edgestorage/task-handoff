@@ -58,6 +58,28 @@ function instancePayload(id, timestamp) {
   };
 }
 
+test("an instance without model assignments has a stable empty catalog and private config across observations", async (t) => {
+  const dataDir = tempDataDir();
+  const app = await createNodeAgentApp({ dataDir, logger: false, token: "agent-secret", nodeId: "node_empty_catalog" });
+  t.after(async () => { await app.close(); fs.rmSync(dataDir, { recursive: true, force: true }); });
+  const state = app.nodeAgentState;
+  const instance = state.createInstance(instancePayload("inst_no_assignment", new Date().toISOString()));
+  const context = state.context(instance);
+  const before = fs.readFileSync(context.privateConfigPath, "utf8");
+  let writes = 0;
+  state.instancePrivateConfigs.setOnChanged(() => { writes++; });
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 10000 });
+  for (let n = 0; n < 10; n++) {
+    t.mock.timers.tick(1000);
+    const catalog = state.modelRegistry.privateCatalog(instance.id);
+    assert.equal(catalog.updatedAt, instance.createdAt);
+    assert.deepEqual(catalog.entities, []);
+    state.context(instance);
+  }
+  assert.equal(writes, 0);
+  assert.equal(fs.readFileSync(context.privateConfigPath, "utf8"), before);
+});
+
 test("node model registry keeps entity ids stable across edits and protects referenced models", async (t) => {
   const dataDir = tempDataDir();
   let app = await createNodeAgentApp({ dataDir, logger: false, token: "agent-secret", nodeId: "node_a" });

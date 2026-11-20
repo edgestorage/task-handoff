@@ -24,6 +24,7 @@ import {
   projectControlPlaneDirectoryCapabilities,
 } from "@task-handoff/protocol/control-plane-directory";
 import type { InstanceBoardResult } from "./instances/board-reader.ts";
+import { isInstanceProxyOnline } from "./instances/gateway.ts";
 
 export function publicNodeAgentCapabilities(data: unknown) {
   if (!data || typeof data !== "object") {
@@ -232,7 +233,7 @@ export function normalizeModel(model: unknown) {
 
 function withControlPlaneAccess<T extends ControlledInstance>(instance: T): T {
   const proxyBase = `/instances/${encodeURIComponent(instance.id)}`;
-  const accessStatus: "reachable" | "endpoint-unreachable" = instance.connectionStatus === "online" || instance.agentStatus === "online" ? "reachable" : "endpoint-unreachable";
+  const accessStatus: "reachable" | "endpoint-unreachable" = isInstanceProxyOnline(instance) ? "reachable" : "endpoint-unreachable";
   const access = {
     strategy: "control-plane-proxy" as const,
     web: `${proxyBase}/`,

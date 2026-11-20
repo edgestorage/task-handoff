@@ -12,6 +12,8 @@ import {
   type NodeRuntime,
 } from "@task-handoff/protocol/control-plane";
 
+import { registerAfterCommit } from "./transaction-journal.ts";
+
 type Row = Record<string, unknown>;
 
 const observationFields = [
@@ -162,6 +164,8 @@ export class InstanceRepository {
   };
   constructor(client: DatabaseSync) { this.client = client; }
 
+  afterCommit(callback: () => void) { registerAfterCommit(this.client, callback); }
+
   invalidate() {
     this.cache = undefined;
   }
@@ -255,10 +259,14 @@ export class InstanceRepository {
   }
 
   putObservation(input: ControlledInstance): ControlledInstance {
-    const parsed = ControlledInstanceSchema.parse(sanitizeStoredControlledInstance(input));
+    let parsed = ControlledInstanceSchema.parse(sanitizeStoredControlledInstance(input));
     return runImmediate(this.client, () => {
-      const current = this.client.prepare("SELECT state_revision, registration_credential FROM na_instances WHERE id = ?").get(parsed.id) as Row | undefined;
+      const current = this.client.prepare("SELECT status, state_revision, registration_credential FROM na_instances WHERE id = ?").get(parsed.id) as Row | undefined;
       if (!current) throw persistenceError("NODE_INSTANCE_NOT_FOUND", `Instance ${parsed.id} was not found.`, 404);
+      const intent = new InstanceOperationIntentRepository(this.client).get(parsed.id);
+      if (intent && ["stop", "delete"].includes(intent.action)) {
+        parsed = { ...parsed, status: intent.action === "delete" ? "deleting" : ["created", "provisioning", "stopped"].includes(String(current.status)) ? current.status as ControlledInstance["status"] : "stopping", ready: false };
+      }
       const stateRevision = Math.max(parsed.stateRevision || 0, Number(current.state_revision) || 0) + 1;
       const registrationCredential = parsed.registrationToken || (current.registration_credential as string | undefined);
       this.client.prepare(`UPDATE na_instances SET status = ?, state_revision = ?, process_incarnation_id = ?,
@@ -283,6 +291,62 @@ export class InstanceRepository {
   }
 }
 
+/** The accepted user request survives observation changes and process crashes. */
+export type InstanceOperationIntent = {
+  action: "start" | "restart" | "stop";
+  requestRevision: number;
+} | {
+  action: "delete";
+  requestRevision: number;
+  deleteVolumes: boolean;
+};
+export type InstanceOperationRequest = { action: "start" | "restart" | "stop" } | { action: "delete"; deleteVolumes: boolean };
+
+export class InstanceOperationIntentRepository {
+  private readonly client: DatabaseSync;
+  constructor(client: DatabaseSync) { this.client = client; }
+
+  get(instanceId: string): InstanceOperationIntent | undefined {
+    const row = this.client.prepare("SELECT action, request_revision, delete_volumes FROM na_instance_operation_intents WHERE instance_id = ?").get(instanceId) as Row | undefined;
+    if (!row) return undefined;
+    // Explicit projection ignores future columns. Invalid required authority must
+    // fail closed instead of falling back to a possibly stale observation.
+    const action = row.action;
+    const requestRevision = Number(row.request_revision);
+    if (!Number.isSafeInteger(requestRevision) || requestRevision <= 0
+      || !["start", "restart", "stop", "delete"].includes(String(action))) {
+      throw persistenceError("INSTANCE_OPERATION_INTENT_INVALID", "Stored instance operation intent is invalid.");
+    }
+    if (action === "delete") {
+      if (row.delete_volumes !== 0 && row.delete_volumes !== 1) throw persistenceError("INSTANCE_OPERATION_INTENT_INVALID", "Stored deletion policy is invalid.");
+      return { action, requestRevision, deleteVolumes: row.delete_volumes === 1 };
+    }
+    return { action: action as "start" | "restart" | "stop", requestRevision };
+  }
+
+  put(instanceId: string, intent: InstanceOperationIntent) {
+    this.client.prepare(`INSERT INTO na_instance_operation_intents (instance_id, action, request_revision, delete_volumes)
+      VALUES (?, ?, ?, ?) ON CONFLICT(instance_id) DO UPDATE SET action=excluded.action,
+      request_revision=excluded.request_revision, delete_volumes=excluded.delete_volumes`)
+      .run(instanceId, intent.action, intent.requestRevision, intent.action === "delete" ? Number(intent.deleteVolumes) : null);
+    return this.get(instanceId)!;
+  }
+}
+
+export class KubernetesProfileRepository {
+  private readonly client: DatabaseSync;
+  constructor(client: DatabaseSync) { this.client = client; }
+  get(): { runtimeId: string; profile: unknown } | undefined {
+    const row = this.client.prepare("SELECT runtime_id, profile_json FROM na_kubernetes_profile WHERE singleton_key = 1").get() as Row | undefined;
+    return row ? { runtimeId: String(row.runtime_id), profile: parseJson(row.profile_json) } : undefined;
+  }
+  put(runtimeId: string, profile: unknown) {
+    this.client.prepare(`INSERT INTO na_kubernetes_profile (singleton_key, runtime_id, profile_json) VALUES (1, ?, ?)
+      ON CONFLICT(singleton_key) DO UPDATE SET profile_json=excluded.profile_json`).run(runtimeId, json(profile));
+    if (this.get()?.runtimeId !== runtimeId) throw persistenceError("KUBERNETES_PROFILE_IDENTITY_MISMATCH", "Kubernetes profile identity cannot be replaced.");
+  }
+}
+
 export function createTopologyRepositories(client: DatabaseSync) {
   return {
     nodeIdentity: new NodeIdentityRepository(client),
@@ -290,6 +354,8 @@ export function createTopologyRepositories(client: DatabaseSync) {
     localFolders: new LocalFolderRepository(client),
     runtimes: new RuntimeRepository(client),
     instances: new InstanceRepository(client),
+    instanceOperationIntents: new InstanceOperationIntentRepository(client),
+    kubernetesProfile: new KubernetesProfileRepository(client),
   };
 }
 

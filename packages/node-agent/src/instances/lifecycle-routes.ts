@@ -20,7 +20,11 @@ const LifecycleRequestSchema = z.object({
   gitWorkspaceProvisioning: GitWorkspaceProvisioningInputSchema.optional(),
 }).default({});
 
+import type { InstanceOperationIntent, InstanceOperationRequest } from "../persistence/topology-repository.ts";
+
 type LifecycleState = {
+  requestOperation(id: string, request: InstanceOperationRequest): ControlledInstance;
+  operationIntent(id: string): InstanceOperationIntent | undefined;
   requireInstance(id: string): ControlledInstance;
   requireRuntime(id: string): NodeRuntime;
   putInstance(instance: ControlledInstance): ControlledInstance;
@@ -38,6 +42,7 @@ type Convergence = {
 };
 
 type Hooks = {
+  assertOperation?(id: string, operation: "start" | "restart" | "upgrade"): void;
   start(id: string, shouldContinue?: () => boolean, signal?: AbortSignal): Promise<ControlledInstance>;
   sync(): void;
   isManaged(instance: ControlledInstance): boolean;
@@ -103,6 +108,8 @@ export function registerInstanceLifecycleRoutes(
     const intent = intentFor(id);
     return operations.run(id, async () => {
       assertIntentCurrent(id, intent);
+      hooks.assertOperation?.(id, "start");
+      state.requestOperation(id, { action: "start" });
       applyGitProvisioning(id, body.gitWorkspaceProvisioning);
       hooks.allowRecovery(id);
       return { data: lifecycleResult(await hooks.start(id, () => operations.isIntentCurrent(id, intent), signalFor(id, intent)), body.gitWorkspaceProvisioning) };
@@ -116,6 +123,7 @@ export function registerInstanceLifecycleRoutes(
     return operations.run(id, async () => {
       assertIntentCurrent(id, intent);
       const current = state.requireInstance(id);
+      hooks.assertOperation?.(id, "upgrade");
       state.putInstance(ControlledInstanceSchema.parse({
         ...current,
         ready: false,
@@ -133,47 +141,89 @@ export function registerInstanceLifecycleRoutes(
     });
   });
 
-  app.post("/api/node-agent/instances/:id/stop", async (request) => {
-    const id = (request.params as { id: string }).id;
-    state.requireInstance(id);
-    // Stopping is an explicit cancellation boundary for a not-yet-consumed grant.
+  const assertRequestCurrent = (id: string, revision: number) => {
+    if (state.operationIntent(id)?.requestRevision === revision) return;
+    throw Object.assign(new Error(`Instance operation for ${id} was superseded.`), {
+      statusCode: 409, code: "INSTANCE_OPERATION_SUPERSEDED",
+    });
+  };
+  const stop = async (id: string, replayRevision?: number) => {
+    // Persist before waiting on the operation queue: a crash after accepting stop
+    // cannot leave the older start request as the recovery authority.
+    const accepted = replayRevision === undefined
+      ? state.requestOperation(id, { action: "stop" })
+      : state.requireInstance(id);
+    const revision = replayRevision ?? accepted.stateRevision;
     state.discardGitWorkspaceProvisioning(id);
     operations.invalidate(id);
     const cancellation = settledCancellation(id);
     return operations.run(id, async () => {
-      const baseline = state.requireInstance(id);
-      state.applyLifecycle(id, { type: "stop-requested" });
+      assertRequestCurrent(id, revision);
       hooks.revokeDebug?.(id);
+      await hooks.suppressRecovery(id);
       try {
-        await hooks.suppressRecovery(id);
-        const cancellationOutcome = await cancellation;
-        if ("error" in cancellationOutcome) throw cancellationOutcome.error;
+        const outcome = await cancellation;
+        if ("error" in outcome) throw outcome.error;
         const current = state.requireInstance(id);
-        hooks.diagnostic({ instanceId: id, action: "stop", runtimeId: current.runtimeId, containerName: current.runtime.containerName }, "node instance stop requested");
+        hooks.diagnostic({ instanceId: id, action: "stop", runtimeId: current.runtimeId }, "node instance stop requested");
         await adapters.forRuntime(state.requireRuntime(current.runtimeId)).stop(state.context(current));
+        assertRequestCurrent(id, revision);
+        const stored = state.applyLifecycle(id, { type: "stop-completed" });
+        hooks.completeSuppressedRecovery(id);
+        hooks.sync();
+        return { data: stored };
       } catch (error) {
-        try {
-          state.applyLifecycle(id, { type: "stop-failed", baseline });
-          hooks.sync();
-        } finally {
-          hooks.allowRecovery(id);
-        }
+        // Keep accepted intent and stopping observation; recovery may retry this
+        // operation, but must never compensate by starting the instance.
+        hooks.sync();
         throw error;
       }
-      const stored = state.applyLifecycle(id, { type: "stop-completed" });
-      hooks.completeSuppressedRecovery(id);
-      hooks.sync();
-      hooks.diagnostic({ instanceId: id, action: "stop", status: stored.status, connectionStatus: stored.connectionStatus, containerName: stored.runtime.containerName }, "node instance stop completed");
-      return { data: stored };
     });
+  };
+  app.post("/api/node-agent/instances/:id/stop", async (request, reply) => {
+    const id = (request.params as { id: string }).id;
+    const current = state.requireInstance(id);
+    if (state.requireRuntime(current.runtimeId).type !== "kubernetes") return stop(id);
+    const previous = state.operationIntent(id);
+    if (previous?.action === "stop" && current.status === "stopped") return { data: current };
+    if (previous?.action === "delete") {
+      throw Object.assign(new Error(`Instance ${id} is being deleted.`), { statusCode: 409, code: "INSTANCE_OPERATION_SUPERSEDED" });
+    }
+    if (previous?.action === "stop" && current.status === "stopping") return reply.code(202).send({ data: current });
+    const accepted = state.requestOperation(id, { action: "stop" });
+    state.discardGitWorkspaceProvisioning(id);
+    operations.invalidate(id);
+    // Interrupt any running start/upgrade immediately. The supervisor uses the
+    // persisted revision to finish stopping, including across agent restarts.
+    void settledCancellation(id);
+    return reply.code(202).send({ data: accepted });
   });
 
-  app.post("/api/node-agent/instances/:id/restart", async (request) => {
+  app.post("/api/node-agent/instances/:id/restart", async (request, reply) => {
     const id = (request.params as { id: string }).id;
     const body = LifecycleRequestSchema.parse(request.body);
+    const current = state.requireInstance(id);
+    if (state.requireRuntime(current.runtimeId).type === "kubernetes") {
+      hooks.assertOperation?.(id, "restart");
+      const previous = state.operationIntent(id);
+      if (previous?.action === "restart" && !current.ready && ["stopping", "starting", "registering", "registered", "running"].includes(current.status)) {
+        applyGitProvisioning(id, body.gitWorkspaceProvisioning);
+        return reply.code(202).send({ data: lifecycleResult(current, body.gitWorkspaceProvisioning) });
+      }
+      if (current.status === "stopping" || current.status === "deleting") {
+        throw Object.assign(new Error(`Instance ${id} is ${current.status}.`), { statusCode: 409, code: "INSTANCE_OPERATION_SUPERSEDED" });
+      }
+      applyGitProvisioning(id, body.gitWorkspaceProvisioning);
+      const accepted = state.requestOperation(id, { action: "restart" });
+      operations.invalidate(id);
+      void settledCancellation(id);
+      return reply.code(202).send({ data: lifecycleResult(accepted, body.gitWorkspaceProvisioning) });
+    }
     const intent = intentFor(id);
     return operations.run(id, async () => {
       assertIntentCurrent(id, intent);
+      hooks.assertOperation?.(id, "restart");
+      state.requestOperation(id, { action: "restart" });
       applyGitProvisioning(id, body.gitWorkspaceProvisioning);
       hooks.allowRecovery(id);
       let current = state.requireInstance(id);
@@ -222,29 +272,25 @@ export function registerInstanceLifecycleRoutes(
     });
   });
 
-  app.post("/api/node-agent/instances/:id/delete", async (request) => {
-    const id = (request.params as { id: string }).id;
-    const input = InstanceDeleteInputSchema.parse(request.body);
-    state.requireInstance(id);
+  const remove = async (id: string, input: z.infer<typeof InstanceDeleteInputSchema>, replayRevision?: number) => {
+    const accepted = replayRevision === undefined
+      ? state.requestOperation(id, { action: "delete", deleteVolumes: input.deleteVolumes })
+      : state.requireInstance(id);
+    const revision = replayRevision ?? accepted.stateRevision;
+    state.discardGitWorkspaceProvisioning(id);
     operations.invalidate(id);
     const cancellation = settledCancellation(id);
     return operations.run(id, async () => {
-      const current = state.requireInstance(id);
-      if (current.status !== "deleting") state.applyLifecycle(id, { type: "stop-requested" });
+      assertRequestCurrent(id, revision);
       hooks.revokeDebug?.(id);
       try {
         await hooks.suppressRecovery(id);
         const cancellationOutcome = await cancellation;
         if ("error" in cancellationOutcome) throw cancellationOutcome.error;
         const authoritative = state.requireInstance(id);
-        state.putInstance(ControlledInstanceSchema.parse({
-          ...authoritative,
-          status: "deleting",
-          ready: false,
-          updatedAt: now(),
-        }));
         hooks.diagnostic({ instanceId: id, action: "delete", runtimeId: authoritative.runtimeId, containerName: authoritative.runtime.containerName }, "node instance delete requested");
         const result = await adapters.forRuntime(state.requireRuntime(authoritative.runtimeId)).delete(state.context(authoritative, {}), input);
+        assertRequestCurrent(id, revision);
         if (!result.completed) {
           hooks.diagnostic({ instanceId: id, action: "delete", volumeResults: result.volumeResults }, "node instance delete requires retry");
           hooks.sync();
@@ -266,14 +312,22 @@ export function registerInstanceLifecycleRoutes(
         hooks.sync();
         return { data: result };
       } catch (error) {
-        try {
-          state.putInstance(ControlledInstanceSchema.parse({ ...current, updatedAt: now() }));
-          hooks.sync();
-        } finally {
-          hooks.allowRecovery(id);
-        }
+        hooks.sync();
         throw error;
       }
     });
-  });
+  };
+  app.post("/api/node-agent/instances/:id/delete", async (request) => remove(
+    (request.params as { id: string }).id, InstanceDeleteInputSchema.parse(request.body),
+  ));
+
+  return {
+    // Replays the captured revision and deletion policy, never mints a new
+    // request from a transient status or an HTTP client's retry.
+    async replay(id: string) {
+      const intent = state.operationIntent(id);
+      if (intent?.action === "stop") return stop(id, intent.requestRevision);
+      if (intent?.action === "delete") return remove(id, { deleteVolumes: intent.deleteVolumes }, intent.requestRevision);
+    },
+  };
 }

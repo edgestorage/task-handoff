@@ -22,7 +22,16 @@ type SshInvocation = {
   absoluteExpiresAt: number;
 };
 
-const ASKPASS_SCRIPT = "#!/bin/sh\nprintf '%s' \"${TASK_HANDOFF_SSH_KEY_PASSPHRASE:-}\"\n";
+// The secret is returned over a private, invocation-local socket. The helper
+// file and environment contain only an address, never a passphrase.
+const ASKPASS_SCRIPT = `#!/usr/bin/env node
+const net = require("node:net");
+const socket = net.createConnection(process.env.TASK_HANDOFF_SSH_ASKPASS_SOCKET);
+socket.setTimeout(5000, () => { socket.destroy(); process.exitCode = 1; });
+socket.on("data", (data) => process.stdout.write(data));
+socket.on("error", () => { process.exitCode = 1; });
+`;
+
 
 export class NodeGitCredentialRuntimeBroker {
   private readonly invocations = new Map<string, SshInvocation>();
@@ -165,18 +174,27 @@ function brokerError(code: string, statusCode: number) {
  */
 async function addIdentity(directory: string, privateKey: string, passphrase: string | undefined, agentEnv: NodeJS.ProcessEnv) {
   if (process.platform !== "win32") {
-    const askpassPath = path.join(directory, "askpass.sh");
+    const askpassPath = path.join(directory, "askpass.js");
+    const socketPath = path.join(directory, "askpass.sock");
     fs.writeFileSync(askpassPath, ASKPASS_SCRIPT, { mode: 0o700 });
+    let remaining = 3;
+    const connections = new Set<net.Socket>();
+    const server = net.createServer((socket) => {
+      connections.add(socket); socket.on("close", () => connections.delete(socket));
+      if (remaining-- <= 0) { socket.destroy(); return; }
+      socket.end(`${passphrase || ""}\n`);
+    });
+    await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(socketPath, resolve); });
+    fs.chmodSync(socketPath, 0o600);
     try {
       await spawnCaptureWithInput("ssh-add", ["-"], privateKey, {
-        ...agentEnv,
-        SSH_ASKPASS: askpassPath,
-        SSH_ASKPASS_REQUIRE: "force",
-        DISPLAY: process.env.DISPLAY || ":0",
-        TASK_HANDOFF_SSH_KEY_PASSPHRASE: passphrase || "",
+        ...agentEnv, SSH_ASKPASS: askpassPath, SSH_ASKPASS_REQUIRE: "force", DISPLAY: process.env.DISPLAY || ":0",
+        TASK_HANDOFF_SSH_ASKPASS_SOCKET: socketPath,
       });
     } finally {
-      fs.rmSync(askpassPath, { force: true });
+      for (const socket of connections) socket.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      fs.rmSync(askpassPath, { force: true }); fs.rmSync(socketPath, { force: true });
     }
     return;
   }
