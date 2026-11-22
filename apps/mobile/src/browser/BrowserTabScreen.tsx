@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Stack, useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 
 import { TaskHandoffBrowserView, type BrowserViewRef } from '../../modules/task-handoff-browser/src';
 import { BrowserStartPage } from './BrowserStartPage';
@@ -71,7 +71,7 @@ export function BrowserTabScreen({
   const contextId = mobileBrowserController.contextId(runtime.controlPlaneId || '', instanceId);
   const [addressDrafts, setAddressDrafts] = useState<Record<string, string>>({});
   const [editingTabId, setEditingTabId] = useState<string>();
-  const addressFocused = editingTabId === tab?.id;
+  const editingAddress = editingTabId === tab?.id;
   const [routeError, setRouteError] = useState('');
   const [creatingTab, setCreatingTab] = useState(false);
   const creatingTabRef = useRef(false);
@@ -158,11 +158,14 @@ export function BrowserTabScreen({
   if (!tab || !runtime.controlPlaneId) return null;
 
   const startPage = mobileBrowserStartPages.page(tab.controlPlaneId, tab.instanceId, startPages);
+  const standalone = !resource && !pane && !embeddedHeader;
   const isBlank = tab.currentUrl === 'about:blank';
-  const canDismissLibrary = !addressFocused && library?.tabId === tab.id && (!isBlank || library.mode === 'history');
-  const showLibrary = addressFocused || library?.tabId === tab.id || (!error && isBlank);
+  const addressHost = standalone && !isBlank ? new URL(tab.currentUrl).host : '';
+  const canDismissLibrary = !editingAddress && library?.tabId === tab.id && (!isBlank || library.mode === 'history');
+  const showLibrary = editingAddress || library?.tabId === tab.id || (!error && isBlank);
   const currentPinned = startPage.pinned.some((item) => item.url === tab.currentUrl);
   const address = addressDrafts[tab.id] ?? (tab.currentUrl === 'about:blank' ? '' : tab.currentUrl);
+  const suggestionQuery = editingAddress && (!standalone || address !== tab.currentUrl) ? address : '';
   const setTabAddress = (tabId: string, value: string) => setAddressDrafts((current) => ({ ...current, [tabId]: value }));
   const activeView = () => viewRefs.current[tab.id];
   const runViewAction = (action: (() => Promise<void>) | undefined) => {
@@ -254,40 +257,53 @@ export function BrowserTabScreen({
   }));
 
   return <SafeAreaView edges={[]} style={[styles.root, { backgroundColor: colors.background }]}>
-    {resource ? null : embeddedHeader
-      ? <EmbeddedPaneHeaderOptions enabled title={tab.title || t('browser.browser')} />
-      : pane ? null : <Stack.Screen options={{ headerLargeTitle: false, title: tab.title || t('browser.browser') }} />}
+    {!resource && embeddedHeader ? <EmbeddedPaneHeaderOptions enabled title={tab.title || t('browser.browser')} /> : null}
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.content}>
-      <View style={[styles.addressRow, { borderBottomColor: colors.workbenchCardBorder, backgroundColor: colors.surface }]}>
-        <View style={[styles.addressField, { borderColor: addressFocused ? colors.primary : 'transparent', backgroundColor: colors.surfaceInset }]}>
-          <Icon color={addressFocused ? colors.primary : colors.textMuted} name="globe-outline" size={18} />
-          <TextInput
+      <SafeAreaView edges={standalone ? ['top', 'left', 'right'] : []} style={[styles.addressRow, standalone && styles.compactAddressRow, { borderBottomColor: colors.workbenchCardBorder, backgroundColor: colors.surface }]}>
+        {standalone && !editingAddress ? <ToolbarButton label={t('browser.backToApp')} onPress={() => {
+          if (router.canGoBack()) router.back();
+          else router.replace('/(tabs)/(main)/apps');
+        }}><Icon color={colors.primary} name="chevron-back" size={24} /></ToolbarButton> : null}
+        <View style={[styles.addressField, { borderColor: editingAddress ? colors.primary : 'transparent', backgroundColor: colors.surfaceInset }]}>
+          {standalone && !editingAddress ? <Pressable
             accessibilityLabel={t('browser.address')}
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="url"
-            onBlur={() => setEditingTabId(undefined)}
-            onChangeText={(value) => setTabAddress(tab.id, value)}
-            onFocus={() => setEditingTabId(tab.id)}
-            onSubmitEditing={() => navigate()}
-            placeholder={t('browser.addressPlaceholder')}
-            placeholderTextColor={colors.textMuted}
-            ref={addressInput}
-            returnKeyType="go"
-            selectTextOnFocus
-            style={[styles.address, { color: colors.text }]}
-            value={address}
-          />
-          {addressFocused ? <>
+            accessibilityRole="button"
+            accessibilityValue={addressHost ? { text: addressHost } : undefined}
+            onPress={() => { setTabAddress(tab.id, isBlank ? '' : tab.currentUrl); setEditingTabId(tab.id); }}
+            style={({ pressed }) => [styles.addressDisplay, pressed && styles.pressed]}
+          >
+            <Icon color={colors.textMuted} name="globe-outline" size={18} />
+            <Text numberOfLines={1} style={[styles.addressLabel, { color: addressHost ? colors.text : colors.textMuted }]}>{addressHost || t('browser.addressPlaceholder')}</Text>
+          </Pressable> : <>
+            <Icon color={editingAddress ? colors.primary : colors.textMuted} name="globe-outline" size={18} />
+            <TextInput
+              accessibilityLabel={t('browser.address')}
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoFocus={standalone}
+              keyboardType="url"
+              onChangeText={(value) => setTabAddress(tab.id, value)}
+              onFocus={() => setEditingTabId(tab.id)}
+              onSubmitEditing={() => navigate()}
+              placeholder={t('browser.addressPlaceholder')}
+              placeholderTextColor={colors.textMuted}
+              ref={addressInput}
+              returnKeyType="go"
+              selectTextOnFocus
+              style={[styles.address, { color: colors.text }]}
+              value={address}
+            />
+          </>}
+          {editingAddress ? <View style={[styles.addressActions, standalone && styles.compactAddressActions]}>
             <ToolbarButton label={t('browser.clearAddress')} onPress={() => { setTabAddress(tab.id, ''); addressInput.current?.focus(); }}><Icon color={colors.textMuted} name="close-circle" size={18} /></ToolbarButton>
-            <ToolbarButton label={t('browser.go')} disabled={!contextId || !address.trim()} onPress={() => navigate()}><Icon color={colors.primary} name="arrow-forward-circle" size={25} /></ToolbarButton>
-          </>
+            <ToolbarButton label={t('browser.go')} disabled={!contextId || !address.trim()} onPress={() => navigate()} style={standalone && styles.compactGo}><Icon color={colors.primary} name="arrow-forward-circle" size={25} /></ToolbarButton>
+          </View>
             : <ToolbarButton label={loading ? t('browser.stop') : t('browser.reload')} disabled={!contextId || isBlank} onPress={() => runViewAction(() => loading ? activeView()!.stopLoading() : activeView()!.reload())}>
               <Icon color={colors.textMuted} name={loading ? 'close' : 'refresh'} size={19} />
             </ToolbarButton>}
         </View>
-        {addressFocused ? <ToolbarButton label={t('common.cancel')} onPress={() => { setTabAddress(tab.id, isBlank ? '' : tab.currentUrl); finishEditing(); }}><Text style={[styles.cancelText, { color: colors.primary }]}>{t('common.cancel')}</Text></ToolbarButton> : null}
-      </View>
+        {editingAddress ? <ToolbarButton label={t('common.cancel')} onPress={() => { setTabAddress(tab.id, isBlank ? '' : tab.currentUrl); finishEditing(); }}><Text style={[styles.cancelText, { color: colors.primary }]}>{t('common.cancel')}</Text></ToolbarButton> : null}
+      </SafeAreaView>
       {error ? <View accessibilityLiveRegion="polite" style={[styles.errorRow, { backgroundColor: colors.errorSoft }]}>
         <Icon color={colors.error} name="alert-circle-outline" size={18} />
         <Text selectable style={[styles.error, { color: colors.error }]}>{error}</Text>
@@ -328,7 +344,7 @@ export function BrowserTabScreen({
         </View>;
         }) : <View style={styles.loading}><ActivityIndicator color={colors.primary} /><Text style={[styles.connecting, { color: colors.textMuted }]}>{t('browser.connecting')}</Text></View>}
         {contextId && showLibrary ? <View style={styles.webViewLayer}>
-          <BrowserStartPage page={startPage} mode={addressFocused ? 'suggestions' : library?.tabId === tab.id ? library.mode : 'start'} query={addressFocused ? address : ''} onNavigate={navigate}
+          <BrowserStartPage page={startPage} mode={editingAddress ? 'suggestions' : library?.tabId === tab.id ? library.mode : 'start'} query={suggestionQuery} onNavigate={navigate}
             onUnpin={(item) => { void mobileBrowserStartPages.togglePinned(tab.controlPlaneId, tab.instanceId, item.url, item.title); }}
             onClear={() => { void mobileBrowserStartPages.clearRecent(tab.controlPlaneId, tab.instanceId); }} />
         </View> : null}
@@ -363,16 +379,22 @@ export function BrowserTabScreen({
   </SafeAreaView>;
 }
 
-function ToolbarButton({ children, disabled = false, label, onPress }: { children: React.ReactNode; disabled?: boolean; label: string; onPress?: () => void }) {
+function ToolbarButton({ children, disabled = false, label, onPress, style }: { children: React.ReactNode; disabled?: boolean; label: string; onPress?: () => void; style?: StyleProp<ViewStyle> }) {
   const unavailable = disabled;
-  return <Pressable accessibilityLabel={label} accessibilityRole="button" accessibilityState={{ disabled: unavailable }} disabled={unavailable} onPress={onPress} style={({ pressed }) => [styles.toolbarButton, unavailable && styles.disabledButton, pressed && styles.pressed]}>{children}</Pressable>;
+  return <Pressable accessibilityLabel={label} accessibilityRole="button" accessibilityState={{ disabled: unavailable }} disabled={unavailable} onPress={onPress} style={({ pressed }) => [styles.toolbarButton, style, unavailable && styles.disabledButton, pressed && styles.pressed]}>{children}</Pressable>;
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 }, content: { flex: 1 },
   addressRow: { alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, flexDirection: 'row', gap: 4, paddingHorizontal: 12, paddingVertical: 8 },
-  addressField: { alignItems: 'center', borderRadius: 14, borderWidth: 1, flex: 1, flexDirection: 'row', gap: 8, minHeight: 44, paddingLeft: 12 },
-  address: { flex: 1, fontSize: 15, minHeight: 44, paddingHorizontal: 0, paddingVertical: 8 },
+  compactAddressRow: { paddingVertical: 6 },
+  addressField: { alignItems: 'center', borderRadius: 14, borderWidth: 1, flex: 1, flexDirection: 'row', gap: 8, minHeight: 48, minWidth: 0, paddingLeft: 12 },
+  addressDisplay: { alignItems: 'center', flex: 1, flexDirection: 'row', gap: 8, minHeight: 48, minWidth: 0 },
+  addressLabel: { flexShrink: 1, fontSize: 15 },
+  address: { flex: 1, fontSize: 15, minHeight: 48, paddingHorizontal: 0, paddingVertical: 10 },
+  addressActions: { flexDirection: 'row', flexShrink: 0, gap: 8, marginLeft: -8 },
+  compactAddressActions: { gap: 0 },
+  compactGo: { paddingEnd: 8 },
   cancelText: { fontSize: 14, lineHeight: 20, paddingHorizontal: 4 },
   loadingTrack: { height: 2, left: 0, overflow: 'hidden', position: 'absolute', right: 0, top: 0 }, loadingIndicator: { height: 2 },
   errorRow: { alignItems: 'center', flexDirection: 'row', gap: 8, paddingLeft: 12, paddingVertical: 4 }, error: { flex: 1, fontSize: 13, lineHeight: 18 },
