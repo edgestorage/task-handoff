@@ -2,7 +2,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
-const { processStartIdentity } = require("../../../shared/process-start-identity.cjs");
+const { inspectProcessStartIdentity, processStartIdentity } = require("../../../shared/process-start-identity.cjs");
 
 const DESKTOP_CONTROL_PLANE_GRACEFUL_TIMEOUT_MS = 20_000;
 const DESKTOP_CONTROL_PLANE_FORCE_TIMEOUT_MS = 2_000;
@@ -72,17 +72,30 @@ function processIsAlive(pid) {
   }
 }
 
+function resolveProcessInspection(options) {
+  if (typeof options.inspectProcess === "function") return options.inspectProcess;
+  if (typeof options.processIdentity === "function") {
+    return (pid) => {
+      const identity = options.processIdentity(pid);
+      return identity ? { status: "found", identity } : { status: "unavailable" };
+    };
+  }
+  return inspectProcessStartIdentity;
+}
+
 function inspectExistingDesktopControlPlane(options = {}) {
   const lockPath = options.lockPath || resolveControlPlaneSingletonLockPath();
   const readOwner = options.readOwner || readControlPlaneLockOwner;
   const isAlive = options.isAlive || processIsAlive;
-  const processIdentity = options.processIdentity || processStartIdentity;
+  const inspectProcess = resolveProcessInspection(options);
   const owner = readOwner(lockPath);
-  if (!owner || !isAlive(owner.pid)) return { status: owner ? "stale" : "absent", owner };
+  if (!owner) return { status: "absent" };
+  if (!isAlive(owner.pid)) return { status: "stale", owner };
+  const current = inspectProcess(owner.pid);
+  if (current.status === "not-found") return { status: "stale", owner };
+  if (current.status !== "found") return { status: "unverified", owner };
   if (!owner.startIdentity) return { status: "unverified", owner };
-  const currentStartIdentity = processIdentity(owner.pid);
-  if (!currentStartIdentity) return { status: "unverified", owner };
-  if (currentStartIdentity !== owner.startIdentity) return { status: "stale", owner };
+  if (current.identity !== owner.startIdentity) return { status: "stale", owner };
   return { status: "running", owner };
 }
 
@@ -105,15 +118,16 @@ function inspectExistingDesktopNodeAgent(options = {}) {
   const lockPath = options.lockPath || resolveNodeAgentSingletonLockPath();
   const readOwner = options.readOwner || readNodeAgentLockOwner;
   const isAlive = options.isAlive || processIsAlive;
-  const processIdentity = options.processIdentity || processStartIdentity;
+  const inspectProcess = resolveProcessInspection(options);
   const owner = readOwner(lockPath);
   if (!owner) return { status: "absent" };
   if (path.resolve(owner.dataDir) !== path.resolve(options.dataDir)) return { status: "foreign", owner };
   if (!isAlive(owner.pid)) return { status: "stale", owner };
+  const current = inspectProcess(owner.pid);
+  if (current.status === "not-found") return { status: "stale", owner };
+  if (current.status !== "found") return { status: "unverified", owner };
   if (!owner.startIdentity) return { status: "unverified", owner };
-  const currentStartIdentity = processIdentity(owner.pid);
-  if (!currentStartIdentity) return { status: "unverified", owner };
-  if (currentStartIdentity !== owner.startIdentity) return { status: "stale", owner };
+  if (current.identity !== owner.startIdentity) return { status: "stale", owner };
   return { status: "running", owner };
 }
 

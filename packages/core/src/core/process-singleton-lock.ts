@@ -2,9 +2,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
-import { processStartIdentity } from "../../../../shared/process-start-identity.cjs";
+import { inspectProcessStartIdentity, processStartIdentity } from "../../../../shared/process-start-identity.cjs";
 
-export { processStartIdentity } from "../../../../shared/process-start-identity.cjs";
+export { inspectProcessStartIdentity, processStartIdentity } from "../../../../shared/process-start-identity.cjs";
 
 export type ProcessLockOwner = {
   pid: number;
@@ -109,14 +109,16 @@ function isPidAlive(pid: unknown) {
 
 export function processLockOwnerMatchesLiveProcess(owner: Pick<ProcessLockOwner, "pid" | "startIdentity"> | undefined) {
   if (!owner || !isPidAlive(owner.pid)) return false;
+  const current = inspectProcessStartIdentity(owner.pid);
+  if (current.status === "not-found") return false;
   if (!owner.startIdentity) return true;
-  const current = processStartIdentity(owner.pid);
-  return current === undefined || current === owner.startIdentity;
+  return current.status !== "found" || current.identity === owner.startIdentity;
 }
 
 export function verifiedProcessLockOwnerPid(owner: Pick<ProcessLockOwner, "pid" | "startIdentity"> | undefined) {
   if (!owner?.startIdentity) return undefined;
-  return processStartIdentity(owner.pid) === owner.startIdentity ? owner.pid : undefined;
+  const current = inspectProcessStartIdentity(owner.pid);
+  return current.status === "found" && current.identity === owner.startIdentity ? owner.pid : undefined;
 }
 
 function writeOwner(lockPath: string, owner: ProcessLockOwner) {

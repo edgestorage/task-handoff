@@ -372,3 +372,56 @@ test("desktop revalidates process identity before forcing a timed-out owner", as
   assert.equal(result.status, "stopped");
   assert.deepEqual(signals, ["SIGTERM"]);
 });
+
+test("desktop clears a Control Plane lock whose pid no longer exists despite a false-positive liveness probe", async () => {
+  const existing = owner({ component: "control-plane", dataDir: "/desktop/control-plane" });
+  let prompted = false;
+  const signals = [];
+  const inspection = {
+    readOwner: () => existing,
+    isAlive: () => true,
+    inspectProcess: () => ({ status: "not-found" }),
+  };
+
+  assert.deepEqual(inspectExistingDesktopControlPlane(inspection), { status: "stale", owner: existing });
+
+  const result = await ensureDesktopControlPlaneAvailable({
+    inspectOptions: inspection,
+    stopOptions: {
+      signal: (_pid, signal) => signals.push(signal),
+    },
+    confirmStop: () => {
+      prompted = true;
+      return true;
+    },
+  });
+
+  assert.equal(result.action, "clear");
+  assert.equal(prompted, false);
+  assert.deepEqual(signals, []);
+});
+
+test("desktop clears a dead Control Plane lock even when the owner never recorded a start identity", () => {
+  const existing = owner({
+    component: "control-plane",
+    dataDir: "/desktop/control-plane",
+    startIdentity: undefined,
+  });
+
+  assert.deepEqual(inspectExistingDesktopControlPlane({
+    readOwner: () => existing,
+    isAlive: () => true,
+    inspectProcess: () => ({ status: "not-found" }),
+  }), { status: "stale", owner: existing });
+});
+
+test("desktop treats a node-agent lock whose pid no longer exists as stale despite a false-positive liveness probe", () => {
+  const existing = owner();
+
+  assert.deepEqual(inspectExistingDesktopNodeAgent({
+    dataDir: existing.dataDir,
+    readOwner: () => existing,
+    isAlive: () => true,
+    inspectProcess: () => ({ status: "not-found" }),
+  }), { status: "stale", owner: existing });
+});
