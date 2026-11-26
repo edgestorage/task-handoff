@@ -71,6 +71,9 @@ import { ModelRelayService } from "./models/relay/server.ts";
 import type { InstancePrivateModelCatalog } from "./models/private-catalog.ts";
 import { registerNodeGitCredentialRoutes } from "./git-credentials/routes.ts";
 import { registerNodeStoryRoutes } from "./stories/routes.ts";
+import { MiniAppService } from "./mini-apps/service.ts";
+import { registerMiniAppRoutes } from "./mini-apps/routes.ts";
+import { createMiniAppEventPublisher } from "./mini-apps/events.ts";
 import { registerNodeAgentDefinitionRoutes, registerNodeAgentOrchestrationRoutes, registerNodeAgentRunRoutes, registerNodeStoryAgentEntryRoutes } from "./agents/routes.ts";
 import { AgentDefinitionService } from "./agents/service.ts";
 import { AgentOrchestrationService } from "./agents/orchestration-service.ts";
@@ -355,6 +358,7 @@ function isInstanceReportRoute(url: string) {
     || /^\/api\/node-agent\/instances\/[^/]+\/git-credentials\//.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/stories\/[^/]+\/context\/resolve$/.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/story-agent-tools$/.test(path)
+    || /^\/api\/node-agent\/instances\/[^/]+\/mini-app-agent-tools$/.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/ai-sessions\/[^/]+\/story-agent-tools$/.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/ai-sessions\/[^/]+\/story-agent-tools\/[^/]+$/.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/ai-sessions\/[^/]+\/agent-runs$/.test(path)
@@ -1170,6 +1174,13 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
       },
     },
   });
+  const miniApps = new MiniAppService({
+    state,
+    repository: storyRepository.miniApps,
+    fetchImpl,
+    resolveInstanceWeb,
+    publish: createMiniAppEventPublisher(eventForwarder),
+  });
   const convergence = new RuntimeConvergenceCoordinator(state.controlledInstances, desiredControlledInstanceVersion, {
     isInstalled: async (instance, desiredVersion) => {
       const artifact = await resolveArtifactForInstance(instance, desiredVersion);
@@ -1438,7 +1449,21 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     undefined,
     storyActionExecution,
   );
-  const storyCommands = new StoryCommandService(state, stories, storyAutomations, storyScheduler, storyRepository, storyAiSessionCloser, storyDecisions);
+  const storyCommands = new StoryCommandService(
+    state,
+    stories,
+    storyAutomations,
+    storyScheduler,
+    storyRepository,
+    storyAiSessionCloser,
+    storyDecisions,
+    (records) => {
+      for (const record of records) {
+        const event = { type: "mini-app.changed", instanceId: record.instanceId, appId: record.id, stateRevision: record.stateRevision };
+        eventForwarder.publish(event.type, event, { instanceId: record.instanceId });
+      }
+    },
+  );
   await storyCommands.init();
   await storyScheduler.start();
   stories.setOnChange((change, story) => {
@@ -1958,7 +1983,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     stories: {
       enabled: true,
       agentTools: true,
-      agentToolCapabilities: { policy: true, actions: true, automations: true, aiSessionRead: true, decisions: true },
+      agentToolCapabilities: { policy: true, actions: true, automations: true, aiSessionRead: true, decisions: true, miniApps: true },
       contextSettings: { settings: true, projects: true, sessionPrompting: true },
       sessionRetention: true,
       maxFileBytes: 32 * 1024 * 1024,
@@ -2128,6 +2153,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     contextResolution: storyContextResolution,
     decisions: storyDecisions,
     agentRuns,
+    miniApps,
     onToolPolicyInvalidated: (event) => storyToolPolicyInvalidation.notify(event),
   });
 
@@ -2313,6 +2339,24 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
       return token;
     },
   });
+
+  registerMiniAppRoutes(app, miniApps);
+
+  let miniAppRetentionRunning = false;
+  const reconcileMiniAppRetention = () => {
+    if (miniAppRetentionRunning) return;
+    miniAppRetentionRunning = true;
+    void miniApps.reconcileRetention().catch((error) => {
+      app.log.warn({ error }, "mini-app retention reconciliation failed");
+    }).finally(() => {
+      miniAppRetentionRunning = false;
+    });
+  };
+  const miniAppRetentionTimer = setInterval(reconcileMiniAppRetention, 60_000);
+  miniAppRetentionTimer.unref();
+  app.addHook("onClose", () => clearInterval(miniAppRetentionTimer));
+  reconcileMiniAppRetention();
+  void miniApps.collectGarbageAll();
 
   registerInstanceProxyRoutes(app, {
     fetchImpl,

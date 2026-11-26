@@ -92,8 +92,12 @@ for arch in "${REQUESTED_ARCHS[@]}"; do
       set -euo pipefail
       export PATH="/usr/local/rustup/toolchains/1.95.0-${RUST_TOOLCHAIN}/bin:${PATH}"
       cargo build --locked --release -p controlled-instance-cli
-      install -m 0755 "$CARGO_TARGET_DIR/release/controlled-instance-rs" \
-        "/out/controlled-instance-linux-'"$arch"'"
+      # Docker Desktop bind mounts reject the ftruncate/fallocate step of GNU
+      # `install` and `cp`; a streaming write plus chmod produces the same
+      # artifact portably.
+      cat "$CARGO_TARGET_DIR/release/controlled-instance-rs" \
+        > "/out/controlled-instance-linux-'"$arch"'"
+      chmod 0755 "/out/controlled-instance-linux-'"$arch"'"
     '
 done
 

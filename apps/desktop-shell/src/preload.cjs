@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld("taskHandoffDesktop", {
     mode: windowChromeMode,
     supportsDensity: true,
   },
+  miniAppFrameNavigationGuard: true,
   setWindowChromeTheme: (theme) => ipcRenderer.invoke("task-handoff:set-window-chrome-theme", theme),
   setWindowChromeDensity: (density) => ipcRenderer.invoke("task-handoff:set-window-chrome-density", density),
   chooseProjectFolder: () => ipcRenderer.invoke("task-handoff:choose-project-folder"),

@@ -559,6 +559,21 @@ impl NodeAgentClient {
         Ok(resolution)
     }
 
+    pub async fn resolve_mini_app_agent_tools(&self) -> Result<Value, NodeAgentClientError> {
+        let instance_id = self.required_instance_id()?;
+        let response = self
+            .request(
+                Method::GET,
+                &format!(
+                    "node-agent/instances/{}/mini-app-agent-tools",
+                    encode_path(&instance_id)
+                ),
+                None,
+            )
+            .await?;
+        response_data(response).await
+    }
+
     pub async fn invoke_story_agent_tool(
         &self,
         session_id: &str,

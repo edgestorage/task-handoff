@@ -13,6 +13,10 @@
     "./web/*": {
       "types": "./src/web/*.ts",
       "default": "./src/web/*.ts"
+    },
+    "./mini-apps/*": {
+      "types": "./src/mini-apps/*.ts",
+      "default": "./src/mini-apps/*.ts"
     }
   },
   "scripts": {

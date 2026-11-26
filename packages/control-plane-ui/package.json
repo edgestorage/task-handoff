@@ -29,6 +29,7 @@
     "@xterm/xterm": "^6.0.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "es-module-lexer": "3.0.5",
     "ky": "^1.14.1",
     "markstream-vue": "1.0.7-beta.4",
     "reka-ui": "^2.10.1",
@@ -41,6 +42,7 @@
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.0.3",
     "autoprefixer": "^10.4.23",
+    "jsdom": "20.0.3",
     "postcss": "^8.5.6",
     "tailwindcss": "^3.4.19",
     "tailwindcss-animate": "^1.0.7",

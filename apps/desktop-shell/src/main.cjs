@@ -68,6 +68,7 @@ const {
   isAllowedControlPlaneNavigation,
   isAllowedEmbeddedBrowserFrameUrl,
   isAllowedEmbeddedBrowserUrl,
+  isAllowedMiniAppFrameNavigation,
 } = require("./navigation-policy.cjs");
 const { createDesktopClipboardBridge } = require("./desktop-clipboard.cjs");
 
@@ -430,6 +431,12 @@ function guardControlPlaneNavigation(webContents, trustedOrigin) {
   };
   webContents.on("will-navigate", blockExternalNavigation);
   webContents.on("will-redirect", blockExternalNavigation);
+  webContents.on("will-frame-navigate", (details) => {
+    const currentFrameUrl = details.frame?.url || details.initiator?.url || "";
+    if (isAllowedMiniAppFrameNavigation(details.url, currentFrameUrl, trustedOrigin) !== false) return;
+    details.preventDefault();
+    logInfo(`[desktop-shell] blocked mini-app frame navigation webContents=${webContents.id} from=${browserDiagnosticUrl(currentFrameUrl)} to=${browserDiagnosticUrl(details.url)}`);
+  });
 }
 
 function createDesktopBrowserWindow(options, windowsOverlayHeight, browserTabs = false) {

@@ -212,7 +212,7 @@ export const sessions = {
     stopping: "正在停止", launching: "正在启动", connecting: "正在连接", offline: "离线", launchApp: "启动应用",
     launchUnavailable: "实例仍在启动；连接后才能启动应用。", unknownWorkspace: "未知工作区",
     terminal: "终端", browser: "浏览器", logs: "日志", session: "会话", appFallback: "应用 {number}",
-    embeddedBrowser: "内嵌浏览器",
+    embeddedBrowser: "内嵌浏览器", miniApps: "小程序", miniAppLoading: "正在打开小程序", miniAppLoadFailed: "无法打开小程序", miniAppEntryMissing: "小程序入口文件缺失。", miniAppNavigationBlocked: "已阻止小程序离开宿主页面。", miniAppRevisionMismatch: "打开期间小程序已更新，请重新打开以加载最新版本。", miniAppFileIntegrityFailed: "小程序包完整性校验失败", miniAppRevision: "v{revision}",
     profileDefault: "默认", profileDefaultHint: "默认 · {name}", profileRunning: "运行中会话", profileDiskUsage: "占用 {size}", profileDiskUnknown: "占用统计不可用", profileTemporary: "临时会话", profileTemporaryDescription: "使用一次性 Profile 启动", profileLoading: "正在加载 Profile…", profileLoadFailed: "无法加载 Profile。",
     appSessions: "{count} 个应用会话", noActiveApp: "没有活跃应用", readyAttach: "可以连接", waitingRegistration: "等待注册",
     createdNotStarted: "已创建，尚未启动", lastHeartbeat: "上次心跳 {time}", workbenchHint: "创建或注册受控实例后，此工作台即可使用。",

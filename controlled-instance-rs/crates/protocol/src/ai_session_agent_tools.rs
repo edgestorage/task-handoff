@@ -21,6 +21,9 @@ pub const AI_SESSION_AGENT_TOOL_NAMES: &[&str] = &[
     "story_get_ai_session",
     "story_get_ai_session_turn",
     "story_request_decision",
+    "mini_app_list",
+    "mini_app_create",
+    "mini_app_update",
     "agent_run",
     "browser_cdp_access",
     "thctl_instance_connection",
@@ -48,6 +51,9 @@ pub enum AiSessionAgentToolName {
     StoryGetAiSession,
     StoryGetAiSessionTurn,
     StoryRequestDecision,
+    MiniAppList,
+    MiniAppCreate,
+    MiniAppUpdate,
     AgentRun,
     BrowserCdpAccess,
     ThctlInstanceConnection,
@@ -71,6 +77,9 @@ impl AiSessionAgentToolName {
         Self::StoryGetAiSession,
         Self::StoryGetAiSessionTurn,
         Self::StoryRequestDecision,
+        Self::MiniAppList,
+        Self::MiniAppCreate,
+        Self::MiniAppUpdate,
         Self::AgentRun,
         Self::BrowserCdpAccess,
         Self::ThctlInstanceConnection,
@@ -94,6 +103,9 @@ impl AiSessionAgentToolName {
             Self::StoryGetAiSession => "story_get_ai_session",
             Self::StoryGetAiSessionTurn => "story_get_ai_session_turn",
             Self::StoryRequestDecision => "story_request_decision",
+            Self::MiniAppList => "mini_app_list",
+            Self::MiniAppCreate => "mini_app_create",
+            Self::MiniAppUpdate => "mini_app_update",
             Self::AgentRun => "agent_run",
             Self::BrowserCdpAccess => "browser_cdp_access",
             Self::ThctlInstanceConnection => "thctl_instance_connection",
@@ -106,6 +118,13 @@ impl AiSessionAgentToolName {
 
     pub fn is_thctl_instance(self) -> bool {
         matches!(self, Self::ThctlInstanceConnection)
+    }
+
+    pub fn is_mini_app(self) -> bool {
+        matches!(
+            self,
+            Self::MiniAppList | Self::MiniAppCreate | Self::MiniAppUpdate
+        )
     }
 }
 
@@ -140,6 +159,7 @@ mod tests {
             .collect::<HashSet<_>>();
         assert_eq!(names.len(), AI_SESSION_AGENT_TOOL_NAMES.len());
         assert!(names.contains("story_request_decision"));
+        assert!(names.contains("mini_app_create"));
         assert!(names.contains("agent_run"));
         assert!(names.contains("thctl_instance_connection"));
     }

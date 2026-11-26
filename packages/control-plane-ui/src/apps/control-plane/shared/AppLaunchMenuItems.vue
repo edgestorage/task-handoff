@@ -65,19 +65,38 @@
       </span>
     </DropdownMenuItem>
   </template>
+  <template v-if="miniApps?.length">
+    <DropdownMenuSeparator />
+    <DropdownMenuLabel class="app-launch-menu-label">{{ t("sessions.tabs.miniApps") }}</DropdownMenuLabel>
+    <DropdownMenuItem
+      v-for="app in miniApps"
+      :key="`mini-app-${app.id}`"
+      class="app-launch-menu-item"
+      :disabled="launching"
+      @select="$emit('launch', app.id)"
+    >
+      <Boxes :size="14" />
+      <span>
+        <strong>{{ app.name }}</strong>
+        <small>{{ app.description || `${t("sessions.tabs.miniAppRevision", { revision: app.revision })} · ${app.id}` }}</small>
+      </span>
+    </DropdownMenuItem>
+  </template>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { Folder, FolderPlus, Globe2, Search } from "@lucide/vue";
+import { Boxes, Folder, FolderPlus, Globe2, Search } from "@lucide/vue";
 import type { AppProfile } from "@task-handoff/protocol/app-profiles";
+import type { MiniAppRecord } from "@task-handoff/protocol/mini-apps";
 import type { InstanceBoardItem, NodeLocalFolder } from "../../../api/types";
 import { Badge } from "../../../components/ui/badge";
 import { nodeLocalFolderDisplayName } from "../nodePath";
 import { filterInstanceCwdFolders, selectableInstanceCwdFolders } from "./instanceCwdFolders";
 import {
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
@@ -95,6 +114,7 @@ const props = withDefaults(defineProps<{
   folders?: NodeLocalFolder[];
   instance: InstanceBoardItem;
   launching: boolean;
+  miniApps?: MiniAppRecord[];
   submenuClass?: string;
 }>(), {
   cwdSelection: true,

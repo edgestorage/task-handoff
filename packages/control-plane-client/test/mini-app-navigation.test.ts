@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import vm from "node:vm";
+import {
+  MINI_APP_NAVIGATION_CHANNEL,
+  MINI_APP_NAVIGATION_GUARD_VERSION,
+  createMiniAppNavigationGuardScript,
+} from "../src/mini-app-navigation.ts";
+
+function runGuard() {
+  const messages: Array<Record<string, unknown>> = [];
+  const listeners = new Map<string, Array<(event: any) => void>>();
+  const parent = { postMessage: (value: Record<string, unknown>) => messages.push(value) };
+  const windowObject: Record<string, any> = {
+    parent,
+    addEventListener: (type: string, listener: (event: any) => void) => {
+      const current = listeners.get(type) || [];
+      current.push(listener);
+      listeners.set(type, current);
+    },
+    open: () => ({ opened: true }),
+  };
+  const document = {
+    addEventListener: (type: string, listener: (event: any) => void) => {
+      const current = listeners.get(`document:${type}`) || [];
+      current.push(listener);
+      listeners.set(`document:${type}`, current);
+    },
+  };
+  class HTMLFormElement {
+    action = "https://example.test/submit";
+    submit() {}
+  }
+  const location = { href: "blob:http://127.0.0.1:8080/mini-app-entry" };
+  vm.runInNewContext(createMiniAppNavigationGuardScript(), {
+    window: windowObject,
+    parent,
+    document,
+    location,
+    URL,
+    HTMLFormElement,
+  });
+  return { messages, listeners, windowObject, HTMLFormElement, location };
+}
+
+test("mini-app navigation guard blocks external anchors, forms and popups", () => {
+  const guard = runGuard();
+  let prevented = false;
+  const anchor = { href: "https://example.test/leak?secret=1", closest: () => anchor };
+  guard.listeners.get("document:click")?.[0]?.({ target: anchor, preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, true);
+
+  let submitPrevented = false;
+  const form = new guard.HTMLFormElement();
+  guard.listeners.get("document:submit")?.[0]?.({ target: form, preventDefault: () => { submitPrevented = true; } });
+  assert.equal(submitPrevented, true);
+
+  const formSubmitPrevented = guard.HTMLFormElement.prototype.submit;
+  assert.equal(typeof formSubmitPrevented, "function");
+  form.submit();
+  assert.equal(guard.windowObject.open("https://example.test/popup"), null);
+
+  assert.deepEqual(guard.messages.map((message) => message.type), ["blocked", "blocked", "blocked", "blocked"]);
+  assert.equal(guard.windowObject.__taskHandoffMiniAppNavigationGuard.channel, MINI_APP_NAVIGATION_CHANNEL);
+  assert.equal(guard.windowObject.__taskHandoffMiniAppNavigationGuard.version, MINI_APP_NAVIGATION_GUARD_VERSION);
+});
+
+test("mini-app navigation guard allows package blob navigation and reports departure", () => {
+  const guard = runGuard();
+  let prevented = false;
+  const anchor = { href: "blob:http://127.0.0.1:8080/package-page#details", closest: () => anchor };
+  guard.listeners.get("document:click")?.[0]?.({ target: anchor, preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, false);
+
+  guard.listeners.get("pagehide")?.[0]?.({});
+  assert.equal(JSON.stringify(guard.messages), JSON.stringify([{
+    channel: MINI_APP_NAVIGATION_CHANNEL,
+    version: MINI_APP_NAVIGATION_GUARD_VERSION,
+    type: "departed",
+    url: guard.location.href,
+  }]));
+});

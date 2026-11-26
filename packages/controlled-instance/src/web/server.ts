@@ -78,6 +78,9 @@ import { StoryAgentToolBridge } from "./story-agent-tool-bridge";
 import { AgentRunMemberBindingStore } from "./agent-run-member-bindings";
 import { projectAgentRunMemberStatus } from "./agent-run-member-status";
 import { nodeAgentApiRoute, publicApiRoute, registerAuth, resolveWebAuth } from "./auth";
+import { registerMiniAppRoutes } from "./mini-app-routes";
+import { MiniAppPackageStore } from "../mini-apps/package-store";
+import { MiniAppScriptExecutor } from "../mini-apps/script-executor";
 import { InstanceShellRuntime, registerInstanceShellRoute } from "./instance-shell";
 import { AiSessionMessageDeltaCoalescer } from "./ai-session-message-delta-coalescer";
 import { projectAiSessionAuthorityChange } from "./ai-session-authority-events";
@@ -773,6 +776,8 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   const startedAt = new Date().toISOString();
   const storagePaths = resolveStoragePaths();
   const managedAppRoot = process.env.TASK_HANDOFF_MANAGED_APP_ROOT || path.join(storagePaths.dataDir, "managed-apps");
+  const miniAppPackageStore = new MiniAppPackageStore(process.env.TASK_HANDOFF_MINI_APP_ROOT || path.join(storagePaths.dataDir, "mini-apps"));
+  const miniAppScriptExecution = await MiniAppScriptExecutor.create();
   let nodeAgentClient!: NodeAgentRegistrationClient;
   const gitCredentialBroker = new GitCredentialBroker({ nodeAgentClient: () => nodeAgentClient });
   await gitCredentialBroker.start();
@@ -927,7 +932,9 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   const aiSessionController = new AiSessionController(aiSessions, async (session) => (
     session.storyId && nodeAgentClient.enabled()
       ? withBrowserAgentTools((await nodeAgentClient.resolveStoryAgentToolsForSession(session.id, session.storyId)).enabledTools)
-      : withInstanceAgentTools([])
+      : withInstanceAgentTools(nodeAgentClient.enabled()
+        ? (await nodeAgentClient.resolveMiniAppAgentTools()).enabledTools
+        : [])
   ));
   let aiSessionClose: AiSessionCloseCoordinator | undefined;
   const aiSessionProviderCapabilities = () => aiSessionProviders.capabilities();
@@ -945,6 +952,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     installEnvironment,
     desktopService.status(),
     browserControl.capabilities(),
+    miniAppScriptExecution.available,
   ));
   const resolveStoryCreateAppendedPrompt = async (storyId?: string) => {
     if (!storyId || !nodeAgentClient.enabled() || !(await nodeAgentClient.supportsStoryContextPrompting())) return undefined;
@@ -1605,7 +1613,9 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     resolveStoryAgentTools: async (item) => (
       item.storyId && nodeAgentClient.enabled()
         ? withBrowserAgentTools((await nodeAgentClient.resolveStoryAgentToolsForStory(item.storyId)).enabledTools)
-        : withInstanceAgentTools([])
+        : withInstanceAgentTools(nodeAgentClient.enabled()
+          ? (await nodeAgentClient.resolveMiniAppAgentTools()).enabledTools
+          : [])
     ),
     resumeProvider: async (item, storyAgentTools) => {
       return aiSessionProviders.resume(item, storyAgentTools);
@@ -1623,7 +1633,9 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     resolveStoryAgentTools: async (storyId) => (
       storyId && nodeAgentClient.enabled()
         ? withBrowserAgentTools((await nodeAgentClient.resolveStoryAgentToolsForStory(storyId)).enabledTools)
-        : withInstanceAgentTools([])
+        : withInstanceAgentTools(nodeAgentClient.enabled()
+          ? (await nodeAgentClient.resolveMiniAppAgentTools()).enabledTools
+          : [])
     ),
     onDiagnostic: (diagnostic) => app.log.warn({ diagnostic }, "AI session create compensation"),
     onTiming: (timing) => app.log.info({ ...timing, traceId: timing.clientRequestId }, "ai-session.create.coordinator"),
@@ -1650,7 +1662,9 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     resolveStoryAgentTools: async (source) => (
       source.storyId && nodeAgentClient.enabled()
         ? withBrowserAgentTools((await nodeAgentClient.resolveStoryAgentToolsForSession(source.id, source.storyId)).enabledTools)
-        : withInstanceAgentTools([])
+        : withInstanceAgentTools(nodeAgentClient.enabled()
+          ? (await nodeAgentClient.resolveMiniAppAgentTools()).enabledTools
+          : [])
     ),
     onDiagnostic: (diagnostic) => app.log.warn({ diagnostic }, "AI session Fork compensation"),
   });
@@ -2143,6 +2157,19 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     message: "Instance registration token is required.",
     requireControlled: true,
   });
+  registerMiniAppRoutes(app, miniAppPackageStore, {
+    workspaceRoots: repositoryWorkspaceRootsFromEnv().length
+      ? repositoryWorkspaceRootsFromEnv()
+      : [process.env.TASK_HANDOFF_WORKSPACE || process.cwd()],
+    bridge: {
+      instanceId,
+      workspaceRoot: repositoryWorkspaceRootsFromEnv()[0] || process.env.TASK_HANDOFF_WORKSPACE || process.cwd(),
+      aiSessions,
+      aiSessionCreate,
+      aiSessionTimeline: aiSessionController,
+      scriptExecution: miniAppScriptExecution,
+    },
+  });
   app.get("/api/internal/node-agent/process-identity", nodeAgentProcessRoute, async () => ({
     data: {
       instanceId,
@@ -2520,6 +2547,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       installEnvironment,
       desktopService.status(),
       browserControl.capabilities(),
+      miniAppScriptExecution.available,
     );
     return {
       data: {
@@ -2532,7 +2560,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   });
 
   app.get("/api/instance/capabilities", async () => ({
-    data: controlledInstanceCapabilities(appRuntime, aiSessionController.timelineCapabilities(), aiSessionProviderCapabilities(), gitCredentialBrokerInstalled, installEnvironment, desktopService.status(), browserControl.capabilities()),
+    data: controlledInstanceCapabilities(appRuntime, aiSessionController.timelineCapabilities(), aiSessionProviderCapabilities(), gitCredentialBrokerInstalled, installEnvironment, desktopService.status(), browserControl.capabilities(), miniAppScriptExecution.available),
   }));
 
   app.get("/api/workspace/status", async () => ({

@@ -1,0 +1,239 @@
+import type { FastifyInstance, FastifyReply } from "fastify";
+import { z } from "zod";
+import {
+  MiniAppBridgeAiSessionCreateInputSchema,
+  MiniAppBridgeAiSessionListInputSchema,
+  MiniAppBridgeAiSessionReadInputSchema,
+  MiniAppBridgeAiSessionTurnReadInputSchema,
+  MiniAppBridgeBindingSchema,
+  MiniAppBridgeFileReadInputSchema,
+  MiniAppBridgeScriptExecuteInputSchema,
+  MiniAppBridgeScriptRunInputSchema,
+  MiniAppCreateInputSchema,
+  MiniAppFrontendFileExpectationSchema,
+  MiniAppOpenInputSchema,
+  MiniAppSettingsUpdateInputSchema,
+  MiniAppUpdateInputSchema,
+} from "@task-handoff/protocol/mini-app-internal";
+import type { MiniAppService } from "./service.ts";
+
+const InstanceParamsSchema = z.object({ id: z.string().trim().min(1).max(160) }).strict();
+const AppParamsSchema = z.object({
+  id: z.string().trim().min(1).max(160),
+  appId: z.string().trim().min(1).max(160),
+}).strict();
+const FrontendFileParamsSchema = AppParamsSchema.extend({
+  "*": z.string().trim().min(1).max(4_096),
+}).strict();
+const FrontendFileQuerySchema = MiniAppFrontendFileExpectationSchema.extend({
+  revision: z.coerce.number().int().positive(),
+}).strict();
+const LeaseParamsSchema = AppParamsSchema.extend({ leaseId: z.string().trim().min(1).max(160) }).strict();
+const BridgeParamsSchema = AppParamsSchema.extend({ sessionId: z.string().trim().min(1).max(160) }).strict();
+const EventsQuerySchema = z.object({
+  after: z.coerce.number().int().nonnegative().default(0),
+  limit: z.coerce.number().int().positive().max(1_000).optional(),
+}).strict();
+const BridgeStartSchema = MiniAppBridgeBindingSchema.pick({
+  sessionId: true,
+  actorRef: true,
+  viewId: true,
+}).extend({
+  expectedRevision: z.number().int().positive(),
+  frontendDigest: z.string().trim().min(1).max(128),
+}).strict();
+const BridgeRequestSchema = <T extends z.ZodType>(input: T) => z.object({ binding: MiniAppBridgeBindingSchema, input }).strict();
+const BridgeFileReadRequestSchema = BridgeRequestSchema(MiniAppBridgeFileReadInputSchema);
+const BridgeAiSessionListRequestSchema = BridgeRequestSchema(MiniAppBridgeAiSessionListInputSchema);
+const BridgeAiSessionReadRequestSchema = BridgeRequestSchema(MiniAppBridgeAiSessionReadInputSchema);
+const BridgeAiSessionTurnReadRequestSchema = BridgeRequestSchema(MiniAppBridgeAiSessionTurnReadInputSchema);
+const BridgeAiSessionCreateRequestSchema = BridgeRequestSchema(MiniAppBridgeAiSessionCreateInputSchema);
+const BridgeScriptExecuteRequestSchema = BridgeRequestSchema(MiniAppBridgeScriptExecuteInputSchema);
+const BridgeScriptRunRequestSchema = BridgeRequestSchema(MiniAppBridgeScriptRunInputSchema);
+const BridgeCloseRequestSchema = z.object({ binding: MiniAppBridgeBindingSchema }).strict();
+
+function sendFrontendError(reply: FastifyReply, error: unknown) {
+  const record = error && typeof error === "object" ? error as Record<string, unknown> : {};
+  return reply.code(typeof record.statusCode === "number" ? record.statusCode : 400).send({
+    error: {
+      code: typeof record.code === "string" ? record.code : "MINI_APP_FRONTEND_INVALID",
+      message: error instanceof Error ? error.message : String(error),
+      ...(record.details && typeof record.details === "object" && !Array.isArray(record.details) ? { details: record.details } : {}),
+    },
+  });
+}
+
+export function registerMiniAppRoutes(app: FastifyInstance, miniApps: MiniAppService) {
+  app.get("/api/node-agent/instances/:id/mini-apps", async (request) => {
+    const { id } = InstanceParamsSchema.parse(request.params);
+    return { data: await miniApps.snapshot(id) };
+  });
+
+  app.get("/api/node-agent/instances/:id/mini-apps/events", async (request) => {
+    const { id } = InstanceParamsSchema.parse(request.params);
+    const { after, limit } = EventsQuerySchema.parse(request.query || {});
+    return { data: await miniApps.eventsAfter(id, after, limit) };
+  });
+
+  app.get("/api/node-agent/instances/:id/mini-apps/settings", async (request) => {
+    const { id } = InstanceParamsSchema.parse(request.params);
+    return { data: await miniApps.settings(id) };
+  });
+
+  app.patch("/api/node-agent/instances/:id/mini-apps/settings", async (request) => {
+    const { id } = InstanceParamsSchema.parse(request.params);
+    return { data: await miniApps.updateSettings(id, MiniAppSettingsUpdateInputSchema.parse(request.body || {})) };
+  });
+
+  app.post("/api/node-agent/instances/:id/mini-apps", async (request, reply) => {
+    const { id } = InstanceParamsSchema.parse(request.params);
+    const record = await miniApps.create(id, MiniAppCreateInputSchema.parse(request.body));
+    return reply.code(201).send({ data: record });
+  });
+
+  app.patch("/api/node-agent/instances/:id/mini-apps/:appId", async (request) => {
+    const { id, appId } = AppParamsSchema.parse(request.params);
+    return { data: await miniApps.update(id, appId, MiniAppUpdateInputSchema.parse(request.body)) };
+  });
+
+  app.post("/api/node-agent/instances/:id/mini-apps/:appId/archive", async (request) => {
+    const { id, appId } = AppParamsSchema.parse(request.params);
+    return { data: await miniApps.archive(id, appId) };
+  });
+
+  app.post("/api/node-agent/instances/:id/mini-apps/:appId/restore", async (request) => {
+    const { id, appId } = AppParamsSchema.parse(request.params);
+    return { data: await miniApps.restore(id, appId) };
+  });
+
+  app.delete("/api/node-agent/instances/:id/mini-apps/:appId", async (request) => {
+    const { id, appId } = AppParamsSchema.parse(request.params);
+    await miniApps.remove(id, appId);
+    return { data: { deleted: true } };
+  });
+
+  app.post("/api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions", async (request, reply) => {
+    const { id, appId } = AppParamsSchema.parse(request.params);
+    const input = BridgeStartSchema.parse(request.body);
+    return reply.code(201).send({
+      data: await miniApps.createBridgeSession(id, appId, input),
+    });
+  });
+
+  app.post("/api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/files/read", async (request) => {
+    const { id, appId, sessionId } = BridgeParamsSchema.parse(request.params);
+    const { binding, input } = BridgeFileReadRequestSchema.parse(request.body);
+    assertBridgePath(appId, sessionId, binding);
+    return { data: await miniApps.readBridgeFile(id, appId, binding, input) };
+  });
+
+  app.post("/api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/list", async (request) => {
+    const { id, appId, sessionId } = BridgeParamsSchema.parse(request.params);
+    const { binding, input } = BridgeAiSessionListRequestSchema.parse(request.body);
+    assertBridgePath(appId, sessionId, binding);
+    return { data: await miniApps.listBridgeAiSessions(id, appId, binding, input) };
+  });
+
+  app.post("/api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/read", async (request) => {
+    const { id, appId, sessionId } = BridgeParamsSchema.parse(request.params);
+    const { binding, input } = BridgeAiSessionReadRequestSchema.parse(request.body);
+    assertBridgePath(appId, sessionId, binding);
+    return { data: await miniApps.readBridgeAiSession(id, appId, binding, input) };
+  });
+
+  app.post("/api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/turns/read", async (request) => {
+    const { id, appId, sessionId } = BridgeParamsSchema.parse(request.params);
+    const { binding, input } = BridgeAiSessionTurnReadRequestSchema.parse(request.body);
+    assertBridgePath(appId, sessionId, binding);
+    return { data: await miniApps.readBridgeAiSessionTurn(id, appId, binding, input) };
+  });
+
+  app.post("/api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/create", async (request) => {
+    const { id, appId, sessionId } = BridgeParamsSchema.parse(request.params);
+    const { binding, input } = BridgeAiSessionCreateRequestSchema.parse(request.body);
+    assertBridgePath(appId, sessionId, binding);
+    return { data: await miniApps.createBridgeAiSession(id, appId, binding, input) };
+  });
+
+  app.post("/api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/scripts/execute", async (request) => {
+    const { id, appId, sessionId } = BridgeParamsSchema.parse(request.params);
+    const { binding, input } = BridgeScriptExecuteRequestSchema.parse(request.body);
+    assertBridgePath(appId, sessionId, binding);
+    return { data: await miniApps.executeBridgeScript(id, appId, binding, input) };
+  });
+
+  app.post("/api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/scripts/runs/read", async (request) => {
+    const { id, appId, sessionId } = BridgeParamsSchema.parse(request.params);
+    const { binding, input } = BridgeScriptRunRequestSchema.parse(request.body);
+    assertBridgePath(appId, sessionId, binding);
+    return { data: await miniApps.readBridgeScriptRun(id, appId, binding, input) };
+  });
+
+  app.post("/api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/scripts/runs/cancel", async (request) => {
+    const { id, appId, sessionId } = BridgeParamsSchema.parse(request.params);
+    const { binding, input } = BridgeScriptRunRequestSchema.parse(request.body);
+    assertBridgePath(appId, sessionId, binding);
+    return { data: await miniApps.cancelBridgeScriptRun(id, appId, binding, input) };
+  });
+
+  app.delete("/api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId", async (request) => {
+    const { id, appId, sessionId } = BridgeParamsSchema.parse(request.params);
+    const { binding } = BridgeCloseRequestSchema.parse(request.body);
+    assertBridgePath(appId, sessionId, binding);
+    return { data: await miniApps.closeBridgeSession(id, appId, binding) };
+  });
+
+  app.post("/api/node-agent/instances/:id/mini-apps/:appId/openings", async (request, reply) => {
+    const { id, appId } = AppParamsSchema.parse(request.params);
+    const lease = await miniApps.acquireOpening(id, appId, MiniAppOpenInputSchema.parse(request.body));
+    return reply.code(201).send({ data: lease });
+  });
+
+  app.post("/api/node-agent/instances/:id/mini-apps/:appId/openings/:leaseId/renew", async (request) => {
+    const { id, appId, leaseId } = LeaseParamsSchema.parse(request.params);
+    return { data: await miniApps.renewOpening(id, appId, leaseId) };
+  });
+
+  app.delete("/api/node-agent/instances/:id/mini-apps/:appId/openings/:leaseId", async (request) => {
+    const { id, appId, leaseId } = LeaseParamsSchema.parse(request.params);
+    return { data: { released: await miniApps.releaseOpening(id, appId, leaseId) } };
+  });
+
+  app.get("/api/node-agent/instances/:id/mini-apps/:appId/frontend", async (request, reply) => {
+    const { id, appId } = AppParamsSchema.parse(request.params);
+    try {
+      return { data: await miniApps.frontendDelivery(id, appId) };
+    } catch (error) {
+      return sendFrontendError(reply, error);
+    }
+  });
+
+  app.get<{ Params: { id: string; appId: string; "*": string } }>(
+    "/api/node-agent/instances/:id/mini-apps/:appId/frontend/files/*",
+    async (request, reply) => {
+      const { id, appId, "*": filePath } = FrontendFileParamsSchema.parse(request.params);
+      const expected = FrontendFileQuerySchema.parse(request.query || {});
+      try {
+        const file = await miniApps.frontendFile(id, appId, filePath, expected);
+        return reply
+          .header("cache-control", "private, no-store")
+          .header("content-type", file.contentType)
+          .header("content-security-policy", "sandbox")
+          .header("x-content-type-options", "nosniff")
+          .header("x-mini-app-file-digest", file.digest)
+          .send(file.bytes);
+      } catch (error) {
+        return sendFrontendError(reply, error);
+      }
+    },
+  );
+}
+
+function assertBridgePath(appId: string, sessionId: string, binding: { appId: string; sessionId: string }) {
+  if (binding.appId !== appId || binding.sessionId !== sessionId) {
+    throw Object.assign(new Error("Bridge session identity does not match the requested route."), {
+      code: "MINI_APP_BRIDGE_SESSION_MISMATCH",
+      statusCode: 404,
+    });
+  }
+}

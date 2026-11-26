@@ -31,6 +31,7 @@ import { ControlPlaneProxyErrorSchema, ProxyTargetStateSchema } from "./control-
 import { GitCredentialRetentionSchema } from "./managed-git-credentials.ts";
 import { NodeAgentCapabilitiesSchema } from "./node-agent-capabilities.ts";
 import { InstanceShellCapabilitiesSchema, INSTANCE_SHELL_PROTOCOL_VERSION, unsupportedInstanceShellCapabilities, type InstanceShellCapabilities } from "./instance-shell.ts";
+import { MINI_APP_PROTOCOL_VERSION, MiniAppCapabilitiesSchema, unsupportedMiniAppCapabilities, type MiniAppCapabilities } from "./mini-apps.ts";
 import { base64Decode, base64Encode, randomBytes, sha256Bytes, sha256Hex } from "./crypto.ts";
 export * from "./node-agent-capabilities.ts";
 import { ModelProtocolSchema, type ModelProtocol } from "./model-protocol.ts";
@@ -197,6 +198,7 @@ function defaultControlledInstanceFeatures() {
     remoteDesktop: unsupportedRemoteDesktopCapabilities(),
     embeddedBrowserChannel: unsupportedEmbeddedBrowserChannelCapabilities(),
     thctlInstanceConnections: unsupportedThctlInstanceConnectionsCapabilities(),
+    miniApps: unsupportedMiniAppCapabilities(),
   };
 }
 
@@ -406,6 +408,8 @@ export const ControlledInstanceFeatureCapabilitiesSchema = z.object({
   embeddedBrowserChannel: EmbeddedBrowserChannelCapabilitiesSchema.optional(),
   // Additive capability: absence disables only managed thctl instance connections.
   thctlInstanceConnections: ThctlInstanceConnectionsCapabilitiesSchema.optional(),
+  // Additive capability: absence disables only mini-app entries and calls.
+  miniApps: MiniAppCapabilitiesSchema.optional(),
 }).passthrough();
 
 /** The single capability document for the controlled-instance/control-plane boundary. */
@@ -466,6 +470,7 @@ type NormalizedControlledInstanceCapabilities = ControlledInstanceCapabilities &
     remoteDesktop: RemoteDesktopCapabilities;
     embeddedBrowserChannel: EmbeddedBrowserChannelCapabilities;
     thctlInstanceConnections: ThctlInstanceConnectionsCapabilities;
+    miniApps: MiniAppCapabilities;
   };
 };
 
@@ -524,6 +529,8 @@ export function normalizeControlledInstanceCapabilities(capabilities: unknown): 
   normalizedFeatures.remoteDesktop = normalizeRemoteDesktopCapabilities(features.remoteDesktop);
   normalizedFeatures.embeddedBrowserChannel = normalizeEmbeddedBrowserChannelCapabilities(features.embeddedBrowserChannel);
   normalizedFeatures.thctlInstanceConnections = normalizeThctlInstanceConnectionsCapabilities(features.thctlInstanceConnections);
+  const miniApps = MiniAppCapabilitiesSchema.safeParse(features.miniApps);
+  if (miniApps.success) normalizedFeatures.miniApps = miniApps.data;
   const instanceShell = InstanceShellCapabilitiesSchema.safeParse(features.instanceShell);
   if (instanceShell.success) normalizedFeatures.instanceShell = instanceShell.data;
   const appInstallEnvironment = ControlledInstanceAppInstallEnvironmentCapabilitiesSchema.safeParse(features.appInstallEnvironment);
@@ -566,6 +573,16 @@ export function supportsControlledInstanceShell(capabilities: unknown) {
   const shell = controlledInstanceShellCapabilities(capabilities);
   return shell.protocolVersion === INSTANCE_SHELL_PROTOCOL_VERSION
     && (shell.interactive || shell.exec || shell.execTty);
+}
+
+/** Single query for the mini-app capability declared by this boundary. */
+export function controlledInstanceMiniAppCapabilities(capabilities: unknown): MiniAppCapabilities {
+  return normalizeControlledInstanceCapabilities(capabilities).features.miniApps;
+}
+
+export function supportsControlledInstanceMiniApps(capabilities: unknown) {
+  const miniApps = controlledInstanceMiniAppCapabilities(capabilities);
+  return miniApps.protocolVersion === MINI_APP_PROTOCOL_VERSION && miniApps.renderers.includes("web");
 }
 
 export function supportsAiSessionWorkspaceSelection(capabilities: unknown) {

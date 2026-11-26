@@ -17,8 +17,13 @@ import {
   StoryAgentContentListInputSchema,
   StoryAgentContentListResultSchema,
   StoryAgentContentSetResultSchema,
+  StoryAgentMiniAppCreateInputSchema,
+  StoryAgentMiniAppListInputSchema,
+  StoryAgentMiniAppUpdateInputSchema,
   StoryAgentToolNameSchema,
+  isStoryAgentMiniAppToolName,
   storyAgentPagination,
+  storyAgentMiniAppUpdateHasSource,
 } from "@task-handoff/protocol/story-agent-tools";
 
 function storyToolError(code: string, message: string, statusCode = 400) {
@@ -52,6 +57,11 @@ function requireWithinWorkspace(session: AiSessionStatus, candidate: string, mus
   return target;
 }
 
+function requireMiniAppWorkspacePath(session: AiSessionStatus, candidate: string) {
+  const resolved = path.isAbsolute(candidate) ? candidate : path.resolve(workspaceRoot(session), candidate);
+  return requireWithinWorkspace(session, resolved, true);
+}
+
 export class StoryAgentToolService {
   private readonly nodeAgent: NodeAgentRegistrationClient;
   private readonly memberForSession?: (sessionId: string) => { runId: string; memberId: string } | undefined;
@@ -83,6 +93,33 @@ export class StoryAgentToolService {
     }
     if (tool === "story_get_content") return this.get(session, value, signal);
     if (tool === "story_set_content") return this.set(session, value, signal);
+    if (isStoryAgentMiniAppToolName(tool)) {
+      this.requireNodeAgent();
+      if (tool === "mini_app_list") {
+        const input = StoryAgentMiniAppListInputSchema.parse(value ?? {});
+        return this.nodeAgent.invokeStoryAgentTool(session.id, tool, input);
+      }
+      if (tool === "mini_app_create") {
+        const input = StoryAgentMiniAppCreateInputSchema.parse(value ?? {});
+        return this.nodeAgent.invokeStoryAgentTool(session.id, tool, {
+          ...input,
+          frontendPath: requireMiniAppWorkspacePath(session, input.frontendPath),
+          ...(input.instancePath ? { instancePath: requireMiniAppWorkspacePath(session, input.instancePath) } : {}),
+        });
+      }
+      const input = StoryAgentMiniAppUpdateInputSchema.parse(value ?? {});
+      if (!storyAgentMiniAppUpdateHasSource(input)) {
+        throw storyToolError("MINI_APP_UPDATE_EMPTY", "At least one package source must be provided.");
+      }
+      return this.nodeAgent.invokeStoryAgentTool(session.id, tool, {
+        appId: input.appId,
+        expectedRevision: input.expectedRevision,
+        ...(input.frontendPath !== undefined ? { frontendPath: requireMiniAppWorkspacePath(session, input.frontendPath) } : {}),
+        ...(input.instancePath !== undefined
+          ? { instancePath: input.instancePath === null ? null : requireMiniAppWorkspacePath(session, input.instancePath) }
+          : {}),
+      });
+    }
     const name = StoryAgentToolNameSchema.parse(tool);
     this.requireStory(session);
     return this.nodeAgent.invokeStoryAgentTool(session.id, name, value);
@@ -145,6 +182,10 @@ export class StoryAgentToolService {
 
   private requireStory(session: AiSessionStatus) {
     if (!session.storyId) throw storyToolError("STORY_CONTEXT_REQUIRED", "AI Session is not assigned to a Story.", 409);
+    this.requireNodeAgent();
+  }
+
+  private requireNodeAgent() {
     if (!this.nodeAgent.enabled()) throw storyToolError("STORY_NODE_AGENT_REQUIRED", "Story tools require a managed controlled instance.", 409);
   }
 }

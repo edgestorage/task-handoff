@@ -465,6 +465,7 @@
             <label class="story-agent-tool-option"><Checkbox :model-value="draftAgentToolPolicy.actions" @update:model-value="draftAgentToolPolicy.actions = $event === true" /><span>{{ t("stories.editor.agentToolActions") }}</span></label>
             <label class="story-agent-tool-option"><Checkbox :model-value="draftAgentToolPolicy.automations" @update:model-value="draftAgentToolPolicy.automations = $event === true" /><span>{{ t("stories.editor.agentToolAutomations") }}</span></label>
             <label class="story-agent-tool-option"><Checkbox :model-value="draftAgentToolPolicy.aiSessions" @update:model-value="draftAgentToolPolicy.aiSessions = $event === true" /><span>{{ t("stories.editor.agentToolAiSessions") }}</span></label>
+            <label v-if="draftMiniAppToolSupported" class="story-agent-tool-option"><Checkbox :model-value="draftAgentToolPolicy.miniApps" @update:model-value="draftAgentToolPolicy.miniApps = $event === true" /><span>{{ t("stories.editor.agentToolMiniApps") }}</span></label>
           </template>
         </fieldset>
         <fieldset v-if="storyAgentEntriesState !== 'hidden'" class="story-agent-tool-settings" :disabled="saving || storyAgentEntriesState !== 'ready'">
@@ -1028,6 +1029,10 @@ const decisionToolSupported = computed(() => {
 });
 /** 编辑器内的 决策 选项跟随草稿所属节点：新建时是所选节点，编辑时是 Story 所属节点。 */
 const draftDecisionToolSupported = computed(() => nodeSupportsStoryDecisions(draftNodeId.value));
+const draftMiniAppToolSupported = computed(() => {
+  const node = props.nodes.find((candidate) => candidate.id === draftNodeId.value);
+  return Boolean(node && nodeStoryAgentToolCapabilities(nodeAgentCapabilitiesFromPublicNode(node.capabilities)).miniApps);
+});
 const agentToolSettingsError = ref("");
 const storyAgentEntriesState = ref<StorySettingsState>("hidden");
 const storyAgentEntriesError = ref("");

@@ -242,6 +242,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::browser_control_routes::routes())
         .merge(crate::thctl_instance_connection_routes::routes())
         .merge(crate::browser_cdp_bridge::routes())
+        .merge(crate::mini_apps_routes::routes())
         .route("/api/instance/capabilities", get(capabilities))
         .route("/api/workspace/status", get(workspace_status))
         .route("/api/diagnostics", get(diagnostics))
@@ -17805,6 +17806,601 @@ mod tests {
         state.controlled_models = Arc::new(model_config);
         state.config_sync_environment = environment;
         (state, root)
+    }
+
+    #[tokio::test]
+    async fn mini_app_frontend_routes_require_registration_and_never_serve_instance_packages() {
+        let (state, _root) = test_state();
+        let fixture_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../test/fixtures/mini-app-packages");
+        let prepared = state
+            .mini_apps
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .prepare_revision(
+                14,
+                fixture_root.join("frontend"),
+                Some(&fixture_root.join("instance")),
+            )
+            .expect("prepared mini app");
+        let frontend_digest = prepared.frontend.reference.digest.clone();
+        let instance_digest = prepared
+            .instance
+            .as_ref()
+            .expect("instance")
+            .reference
+            .digest
+            .clone();
+        let app = router(state);
+        let delivery_uri =
+            format!("/api/internal/node-agent/mini-apps/frontends/{frontend_digest}");
+
+        let denied = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(&delivery_uri)
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("denied response");
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+
+        let delivery = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(&delivery_uri)
+                    .header(header::AUTHORIZATION, "Bearer test-registration-token")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("delivery response");
+        assert_eq!(delivery.status(), StatusCode::OK);
+        let delivery = body_json(delivery).await;
+        assert_eq!(delivery["data"]["entry"], "index.html");
+        assert_eq!(delivery["data"]["ref"]["digest"], frontend_digest);
+        assert_eq!(
+            delivery["data"]["files"]
+                .as_array()
+                .expect("files")
+                .iter()
+                .map(|file| file["path"].as_str().unwrap_or_default())
+                .collect::<Vec<_>>(),
+            vec![
+                "assets/app.js",
+                "assets/style.css",
+                "index.html",
+                "mini-app.json"
+            ]
+        );
+
+        let html = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/api/internal/node-agent/mini-apps/frontends/{frontend_digest}/files/index.html"
+                    ))
+                    .header(header::AUTHORIZATION, "Bearer test-registration-token")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("html response");
+        assert_eq!(html.status(), StatusCode::OK);
+        assert_eq!(
+            html.headers().get(header::CONTENT_TYPE),
+            Some(&header::HeaderValue::from_static("text/html"))
+        );
+        assert_eq!(
+            html.headers().get("x-mini-app-frontend-digest"),
+            Some(&header::HeaderValue::from_str(&frontend_digest).expect("digest header"))
+        );
+        let bytes = html
+            .into_body()
+            .collect()
+            .await
+            .expect("html body")
+            .to_bytes();
+        assert!(bytes.starts_with(b"<!doctype html>"));
+
+        let instance = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/api/internal/node-agent/mini-apps/frontends/{instance_digest}/files/scripts/run-checks.js"
+                    ))
+                    .header(header::AUTHORIZATION, "Bearer test-registration-token")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("instance response");
+        assert_eq!(instance.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            body_json(instance).await["error"]["code"],
+            "invalid_package"
+        );
+    }
+
+    #[tokio::test]
+    async fn mini_app_prepare_route_imports_workspace_packages_and_reuses_verified_digests() {
+        fn copy_directory(source: &std::path::Path, target: &std::path::Path) {
+            std::fs::create_dir_all(target).expect("create copied directory");
+            for entry in std::fs::read_dir(source).expect("read fixture directory") {
+                let entry = entry.expect("fixture entry");
+                let source_path = entry.path();
+                let target_path = target.join(entry.file_name());
+                let metadata = std::fs::symlink_metadata(&source_path).expect("fixture metadata");
+                assert!(!metadata.file_type().is_symlink());
+                if metadata.is_dir() {
+                    copy_directory(&source_path, &target_path);
+                } else {
+                    std::fs::copy(&source_path, &target_path).expect("copy fixture file");
+                }
+            }
+        }
+
+        let (state, _root) = test_state();
+        let fixture_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../test/fixtures/mini-app-packages");
+        let expected = state
+            .mini_apps
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .prepare_revision(
+                14,
+                fixture_root.join("frontend"),
+                Some(&fixture_root.join("instance")),
+            )
+            .expect("prepared fixture revision");
+        let frontend_digest = expected.frontend.reference.digest.clone();
+        let instance_digest = expected
+            .instance
+            .as_ref()
+            .expect("instance artifact")
+            .reference
+            .digest
+            .clone();
+
+        let workspace = state
+            .repository_service
+            .workspace_roots()
+            .first()
+            .cloned()
+            .unwrap_or_else(|| state.config.workspace_path.clone());
+        let frontend_source = workspace.join("mini-app-sources/frontend");
+        let instance_source = workspace.join("mini-app-sources/instance");
+        copy_directory(&fixture_root.join("frontend"), &frontend_source);
+        copy_directory(&fixture_root.join("instance"), &instance_source);
+        let app = router(state);
+
+        let prepared = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/internal/node-agent/mini-apps/prepare")
+                    .header(header::AUTHORIZATION, "Bearer test-registration-token")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(&json!({
+                            "revision": 14,
+                            "frontendPath": frontend_source,
+                            "instancePath": instance_source,
+                        }))
+                        .expect("prepare request body"),
+                    ))
+                    .expect("prepare request"),
+            )
+            .await
+            .expect("prepare response");
+        let prepared_status = prepared.status();
+        let prepared = body_json(prepared).await;
+        assert_eq!(prepared_status, StatusCode::OK, "{prepared}");
+        assert_eq!(prepared["data"]["revision"], 14);
+        assert_eq!(prepared["data"]["frontend"]["digest"], frontend_digest);
+        assert_eq!(prepared["data"]["instance"]["digest"], instance_digest);
+
+        let reused = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/internal/node-agent/mini-apps/prepare")
+                    .header(header::AUTHORIZATION, "Bearer test-registration-token")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(&json!({
+                            "revision": 15,
+                            "frontendDigest": frontend_digest,
+                            "instanceDigest": instance_digest,
+                        }))
+                        .expect("reuse request body"),
+                    ))
+                    .expect("reuse request"),
+            )
+            .await
+            .expect("reuse response");
+        assert_eq!(reused.status(), StatusCode::OK);
+        let reused = body_json(reused).await;
+        assert_eq!(reused["data"]["revision"], 15);
+        assert_eq!(reused["data"]["frontend"]["digest"], frontend_digest);
+        assert_eq!(reused["data"]["instance"]["digest"], instance_digest);
+
+        let gc = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/internal/node-agent/mini-apps/gc")
+                    .header(header::AUTHORIZATION, "Bearer test-registration-token")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(&json!({
+                            "liveFrontendDigests": [frontend_digest],
+                            "liveInstanceDigests": [instance_digest],
+                            "minimumAgeMs": 0,
+                        }))
+                        .expect("gc request body"),
+                    ))
+                    .expect("gc request"),
+            )
+            .await
+            .expect("gc response");
+        assert_eq!(gc.status(), StatusCode::OK);
+        let gc = body_json(gc).await;
+        assert_eq!(gc["data"]["removedFrontendDigests"], json!([]));
+        assert_eq!(gc["data"]["removedInstanceDigests"], json!([]));
+        assert_eq!(gc["data"]["skippedRecent"], 0);
+
+        let outside = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/internal/node-agent/mini-apps/prepare")
+                    .header(header::AUTHORIZATION, "Bearer test-registration-token")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(&json!({
+                            "revision": 16,
+                            "frontendPath": std::env::temp_dir(),
+                        }))
+                        .expect("outside request body"),
+                    ))
+                    .expect("outside request"),
+            )
+            .await
+            .expect("outside response");
+        assert_eq!(outside.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(body_json(outside).await["error"]["code"], "unsafe_path");
+    }
+
+    #[tokio::test]
+    async fn mini_app_bridge_routes_enforce_auth_paths_and_structured_errors() {
+        let (mut state, _root) = test_state();
+        let fixture_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../test/fixtures/mini-app-packages");
+        let prepared = state
+            .mini_apps
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .prepare_revision(
+                21,
+                fixture_root.join("frontend"),
+                Some(&fixture_root.join("instance")),
+            )
+            .expect("prepared mini app");
+        let frontend_digest = prepared.frontend.reference.digest.clone();
+        let instance_digest = prepared
+            .instance
+            .as_ref()
+            .expect("instance package")
+            .reference
+            .digest
+            .clone();
+        let workspace = state.config.workspace_path.clone();
+        std::fs::create_dir_all(&workspace).expect("workspace");
+        std::fs::write(workspace.join("bridge-route.txt"), "bridge route file")
+            .expect("bridge route file");
+        let instance_id = state.config.instance_id.clone();
+        state.mini_app_bridge = Arc::new(crate::mini_app_bridge::MiniAppBridgeController::new(
+            instance_id,
+            workspace.clone(),
+            state.ai_sessions.clone(),
+            state.ai_session_controller.clone(),
+            Arc::new(crate::mini_app_script_executor::MiniAppScriptExecutor::discover()),
+        ));
+        let ai_session: AiSession = serde_json::from_value(json!({
+            "id": "ai_route_session",
+            "agent": "codex",
+            "creationSource": "ai-session",
+            "storyId": "story_route",
+            "title": "Route session",
+            "cwd": workspace.display().to_string(),
+            "status": "completed",
+            "phase": "unknown",
+            "startedAt": "2026-11-26T00:00:00.000Z",
+            "updatedAt": "2026-11-26T00:00:00.000Z"
+        }))
+        .expect("route AI Session");
+        state
+            .ai_sessions
+            .save(ai_session)
+            .expect("save route session");
+        let script_execute = state.mini_app_bridge.script_execution_available();
+        let app = router(state);
+        let app_id = "mini_app_0000000000011";
+        let bridge_session_id = "bridge_route_one";
+        let binding = json!({
+            "sessionId": bridge_session_id,
+            "actorRef": "actor_0000000011",
+            "appId": app_id,
+            "viewId": "view_route",
+            "revision": 21,
+            "frontendDigest": frontend_digest,
+            "instanceDigest": instance_digest,
+            "storyId": "story_route"
+        });
+        let mut invalid_binding = binding.clone();
+        invalid_binding
+            .as_object_mut()
+            .expect("binding object")
+            .insert("unexpected".to_string(), json!(true));
+        let start_uri = format!("/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions");
+
+        let denied = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(&start_uri)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(binding.to_string()))
+                    .expect("denied request"),
+            )
+            .await
+            .expect("denied response");
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+
+        let invalid = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(&start_uri)
+                    .header(header::AUTHORIZATION, "Bearer test-registration-token")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(invalid_binding.to_string()))
+                    .expect("invalid request"),
+            )
+            .await
+            .expect("invalid response");
+        assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(body_json(invalid).await["error"]["code"], "invalid_package");
+
+        let started = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(&start_uri)
+                    .header(header::AUTHORIZATION, "Bearer test-registration-token")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(binding.to_string()))
+                    .expect("start request"),
+            )
+            .await
+            .expect("start response");
+        assert_eq!(started.status(), StatusCode::CREATED);
+        let started = body_json(started).await;
+        assert_eq!(started["data"]["id"], bridge_session_id);
+        assert_eq!(started["data"]["capabilities"]["fileRead"], true);
+        assert_eq!(
+            started["data"]["capabilities"]["scriptExecute"],
+            script_execute
+        );
+
+        let listed = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!(
+                        "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{bridge_session_id}/ai-sessions/list"
+                    ))
+                    .header(header::AUTHORIZATION, "Bearer test-registration-token")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({ "binding": binding, "input": { "page": 1, "pageSize": 20 } })
+                            .to_string(),
+                    ))
+                    .expect("list request"),
+            )
+            .await
+            .expect("list response");
+        assert_eq!(listed.status(), StatusCode::OK);
+        assert_eq!(
+            body_json(listed).await["data"]["sessions"][0]["id"],
+            "ai_route_session"
+        );
+
+        let file = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!(
+                        "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{bridge_session_id}/files/read"
+                    ))
+                    .header(header::AUTHORIZATION, "Bearer test-registration-token")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({ "binding": binding, "input": { "path": "bridge-route.txt" } })
+                            .to_string(),
+                    ))
+                    .expect("file request"),
+            )
+            .await
+            .expect("file response");
+        assert_eq!(file.status(), StatusCode::OK);
+        assert_eq!(
+            body_json(file).await["data"]["content"],
+            "bridge route file"
+        );
+
+        let mismatch = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!(
+                        "/api/internal/node-agent/mini-apps/mini_app_0000000000012/bridge/sessions/{bridge_session_id}/files/read"
+                    ))
+                    .header(header::AUTHORIZATION, "Bearer test-registration-token")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({ "binding": binding, "input": { "path": "bridge-route.txt" } })
+                            .to_string(),
+                    ))
+                    .expect("mismatch request"),
+            )
+            .await
+            .expect("mismatch response");
+        assert_eq!(mismatch.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            body_json(mismatch).await["error"]["code"],
+            "bridge_session_not_found"
+        );
+
+        if script_execute {
+            let executed = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(Method::POST)
+                        .uri(format!(
+                            "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{bridge_session_id}/scripts/execute"
+                        ))
+                        .header(header::AUTHORIZATION, "Bearer test-registration-token")
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(
+                            json!({
+                                "binding": binding,
+                                "input": {
+                                    "clientRequestId": "route_run",
+                                    "scriptId": "run-checks",
+                                    "input": { "profile": "strict" }
+                                }
+                            })
+                            .to_string(),
+                        ))
+                        .expect("execute script request"),
+                )
+                .await
+                .expect("execute script response");
+            assert_eq!(executed.status(), StatusCode::OK);
+            let executed = body_json(executed).await;
+            assert_eq!(executed["data"]["status"], "running");
+            let run_id = executed["data"]["runId"]
+                .as_str()
+                .expect("script run ID")
+                .to_string();
+            let mut completed = Value::Null;
+            for _ in 0..100 {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                let read = app
+                    .clone()
+                    .oneshot(
+                        Request::builder()
+                            .method(Method::POST)
+                            .uri(format!(
+                                "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{bridge_session_id}/scripts/runs/read"
+                            ))
+                            .header(header::AUTHORIZATION, "Bearer test-registration-token")
+                            .header(header::CONTENT_TYPE, "application/json")
+                            .body(Body::from(
+                                json!({ "binding": binding, "input": { "runId": run_id } })
+                                    .to_string(),
+                            ))
+                            .expect("read script run request"),
+                    )
+                    .await
+                    .expect("read script run response");
+                assert_eq!(read.status(), StatusCode::OK);
+                let read = body_json(read).await;
+                if read["data"]["status"] != "running" {
+                    completed = read["data"].clone();
+                    break;
+                }
+            }
+            assert_eq!(completed["status"], "succeeded");
+            assert_eq!(completed["output"]["ok"], true);
+            let cancelled = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(Method::POST)
+                        .uri(format!(
+                            "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{bridge_session_id}/scripts/runs/cancel"
+                        ))
+                        .header(header::AUTHORIZATION, "Bearer test-registration-token")
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(
+                            json!({ "binding": binding, "input": { "runId": run_id } })
+                                .to_string(),
+                        ))
+                        .expect("cancel script run request"),
+                )
+                .await
+                .expect("cancel script run response");
+            assert_eq!(cancelled.status(), StatusCode::OK);
+            assert_eq!(body_json(cancelled).await["data"]["status"], "succeeded");
+        }
+
+        let closed = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::DELETE)
+                    .uri(format!(
+                        "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{bridge_session_id}"
+                    ))
+                    .header(header::AUTHORIZATION, "Bearer test-registration-token")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(json!({ "binding": binding }).to_string()))
+                    .expect("close request"),
+            )
+            .await
+            .expect("close response");
+        assert_eq!(closed.status(), StatusCode::OK);
+        assert_eq!(body_json(closed).await["data"]["closed"], true);
+
+        let after_close = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!(
+                        "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{bridge_session_id}/files/read"
+                    ))
+                    .header(header::AUTHORIZATION, "Bearer test-registration-token")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({ "binding": binding, "input": { "path": "bridge-route.txt" } })
+                            .to_string(),
+                    ))
+                    .expect("after close request"),
+            )
+            .await
+            .expect("after close response");
+        assert_eq!(after_close.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            body_json(after_close).await["error"]["code"],
+            "bridge_session_not_found"
+        );
     }
 
     async fn body_json(response: Response) -> Value {

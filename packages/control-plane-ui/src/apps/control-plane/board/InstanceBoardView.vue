@@ -174,7 +174,7 @@
                 <DropdownMenu
                   v-if="canLaunchBoardApp(instance)"
                   :open="boardLaunchMenuId === instance.id"
-                  @update:open="(open) => boardLaunchMenuId = open ? instance.id : ''"
+                  @update:open="updateBoardLaunchMenu(instance, $event)"
                 >
                   <DropdownMenuTrigger as-child>
                     <Button variant="outline" size="sm" class="board-launch-button" :disabled="launchingApp" :aria-expanded="boardLaunchMenuId === instance.id" :title="t('instances.actions.launchApp')">
@@ -183,7 +183,7 @@
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent class="board-launch-menu" align="center" :side-offset="6">
-                    <AppLaunchMenuItems :apps="launchableAppsForInstance(instance, t)" :folders="projectFoldersForInstance(instance)" :instance="instance" :launching="launchingApp" submenu-class="board-launch-menu" @launch="(appId, cwdFolderId, profileId) => launchBoardApp(instance, appId, cwdFolderId, profileId)" @focus-session="(sessionId) => $emit('selectBoardSession', instance.id, sessionId)" @new-project="openProjectPicker(instance)" />
+                    <AppLaunchMenuItems :apps="launchableAppsForInstance(instance, t)" :folders="projectFoldersForInstance(instance)" :instance="instance" :launching="launchingApp" :mini-apps="miniAppsForInstance(instance.id)" submenu-class="board-launch-menu" @launch="(appId, cwdFolderId, profileId) => launchBoardApp(instance, appId, cwdFolderId, profileId)" @focus-session="(sessionId) => $emit('selectBoardSession', instance.id, sessionId)" @new-project="openProjectPicker(instance)" />
                   </DropdownMenuContent>
                 </DropdownMenu>
                 <span v-else>{{ boardCardDetail(instance) }}</span>
@@ -235,6 +235,7 @@ import MarkdownContent from "@task-handoff/web-theme/MarkdownContent.vue";
 import { computed, ref, type ComponentPublicInstance } from "vue";
 import { useI18n } from "vue-i18n";
 import type { AiSessionSummary, InstanceBoardItem, InstanceWithAiSessions, NodeLocalFolder } from "../../../api/types";
+import type { MiniAppRecord } from "@task-handoff/protocol/mini-apps";
 import { Badge } from "../../../components/ui/badge";
 import { Button } from "../../../components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../../components/ui/dropdown-menu";
@@ -290,6 +291,7 @@ const props = defineProps<{
   interactive: boolean;
   isInstanceActionBusy: (instance: InstanceBoardItem) => boolean;
   launchingApp: boolean;
+  miniAppsForInstance: (instanceId: string) => MiniAppRecord[];
   loading: boolean;
   nodeLocalFoldersByNodeId: Record<string, NodeLocalFolder[]>;
   projectFilter: string;
@@ -308,6 +310,7 @@ useAiSessionMessageDeltaDemand(computed(() => ({ instanceIds: props.visibleInsta
 
 const emit = defineEmits<{
   launchApp: [instance: InstanceBoardItem, appId: string, cwdFolderId?: string, options?: Record<string, unknown>];
+  openLaunchMenu: [instance: InstanceBoardItem];
   openWindow: [instance: InstanceWithAiSessions, session?: BoardSessionTab, aiSession?: AiSessionSummary];
   runAction: [action: InstanceAction, instance: InstanceBoardItem];
   selectBoardSession: [instanceId: string, sessionKey: string];
@@ -335,6 +338,11 @@ function boardAiSessionIndex(instance: InstanceWithAiSessions) {
 function launchBoardApp(instance: InstanceBoardItem, appId: string, cwdFolderId?: string, profileId?: string) {
   boardLaunchMenuId.value = "";
   emit("launchApp", instance, appId, cwdFolderId, profileId ? { profileId } : undefined);
+}
+
+function updateBoardLaunchMenu(instance: InstanceBoardItem, open: boolean) {
+  boardLaunchMenuId.value = open ? instance.id : "";
+  if (open) emit("openLaunchMenu", instance);
 }
 
 function openProjectPicker(instance: InstanceBoardItem) {

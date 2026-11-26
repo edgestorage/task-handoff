@@ -129,6 +129,7 @@ export const stories = {
     storyContextNoProjects: "暂无可用项目",
     storyContextPrompt: "Story 附加提示词",
     storyContextPromptPlaceholder: "从此 Story 创建的所有会话共享的附加说明。",
+    agentToolMiniApps: "小程序",
     entryAgents: "入口 Agent",
     entryAgentsLoading: "正在加载入口 Agent...",
     entryAgentsUnsupported: "当前 Node Agent 不支持入口 Agent 授权。",

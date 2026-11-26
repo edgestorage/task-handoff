@@ -1,6 +1,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch, type ComputedRef, type Ref } from "vue";
 import { launchAppSession, markAiSessionRead, stopAppSession } from "../../../api/queries";
 import type { AiSessionSummary, InstanceBoardItem, InstanceBoardItemWithAppSessions, InstanceWithAiSessions } from "../../../api/types";
+import type { MiniAppRecord } from "@task-handoff/protocol/mini-apps";
 import {
   aiSessionAppTab,
   appDisplayName,
@@ -105,6 +106,7 @@ type UseActiveInstanceSessionsInput = {
   closeFloatingLayers: (except?: "instance" | "session" | "app") => void;
   errorText: (error: unknown) => string;
   focusAppSession?: (instance: InstanceBoardItem, sessionId: string) => void | Promise<void>;
+  miniAppsForInstance?: (instanceId: string) => MiniAppRecord[];
   notifyError?: (message: string) => void;
   refresh: () => Promise<void>;
   appLaunchMenuOpen: Ref<boolean>;
@@ -121,6 +123,7 @@ export function useActiveInstanceSessions({
   errorText,
   focusAppSession,
   notifyError,
+  miniAppsForInstance,
   refresh,
   routeSessionRemoteDesktop,
   sessionMenuOpen,
@@ -141,6 +144,7 @@ export function useActiveInstanceSessions({
   const browserPages = reactive<Record<string, BrowserPageRecord[]>>({});
   const browserTabSlots = reactive<Record<string, BrowserTabSlot[]>>({});
   const remoteDesktopSessionTabs = reactive<Record<string, SessionTab[]>>(loadRemoteDesktopSessionTabs(t));
+  const miniAppSessionTabs = reactive<Record<string, SessionTab[]>>({});
   const pendingAiSessionAppSelections = new Map<string, AiSessionSummary>();
 
   const remoteDesktopEnabled = computed(() => Boolean(
@@ -182,6 +186,7 @@ export function useActiveInstanceSessions({
           ...(instanceId ? repositorySessionTabs[instanceId] || [] : []),
           ...(instanceId ? browserSessionTabs.value[instanceId] || [] : []),
           ...(instanceId && remoteDesktopEnabled.value ? remoteDesktopSessionTabs[instanceId] || [] : []),
+          ...(instanceId ? miniAppSessionTabs[instanceId] || [] : []),
         ];
   });
   const browserSurfaceState = computed<Record<string, {
@@ -514,6 +519,12 @@ export function useActiveInstanceSessions({
   }
 
   async function launchSelectedApp(instance: InstanceBoardItem, appId: string, cwdFolderId?: string, options?: Record<string, unknown>) {
+    const miniApp = miniAppsForInstance?.(instance.id).find((app) => app.id === appId);
+    if (miniApp) {
+      openMiniAppTab(instance.id, miniApp);
+      appLaunchMenuOpen.value = false;
+      return;
+    }
     if (appId === REMOTE_DESKTOP_APP_ID) {
       openRemoteDesktopTab(instance.id);
       appLaunchMenuOpen.value = false;
@@ -569,6 +580,14 @@ export function useActiveInstanceSessions({
     if (session.kind === "remote-desktop") {
       // Closing a presentation keeps the last capture target, as on mobile.
       remoteDesktopSessionTabs[instance.id] = (remoteDesktopSessionTabs[instance.id] || []).filter((tab) => tab.key !== session.key);
+      if (selectedSessionKeys[instance.id] === session.key) delete selectedSessionKeys[instance.id];
+      if (rightSelectedSessionKeys[instance.id] === session.key) delete rightSelectedSessionKeys[instance.id];
+      delete rightPaneSessionKeys[instance.id]?.[session.key];
+      normalizeSessionLayout();
+      return;
+    }
+    if (session.kind === "mini-app") {
+      miniAppSessionTabs[instance.id] = (miniAppSessionTabs[instance.id] || []).filter((tab) => tab.key !== session.key);
       if (selectedSessionKeys[instance.id] === session.key) delete selectedSessionKeys[instance.id];
       if (rightSelectedSessionKeys[instance.id] === session.key) delete rightSelectedSessionKeys[instance.id];
       delete rightPaneSessionKeys[instance.id]?.[session.key];
@@ -775,6 +794,42 @@ export function useActiveInstanceSessions({
     focusedSessionPanes[instanceId] = pane;
     rememberSessionKey(instanceId, key);
     return key;
+  }
+
+  function openMiniAppTab(instanceId: string, app: MiniAppRecord) {
+    const key = `mini-app:${instanceId}:${app.id}`;
+    const tabs = miniAppSessionTabs[instanceId] ||= reactive<SessionTab[]>([]);
+    const source = {
+      appId: app.id,
+      appRevision: app.revision,
+      frontendDigest: app.frontend.digest,
+      ...(app.instance ? { instanceDigest: app.instance.digest } : {}),
+      ...(app.storyId ? { storyId: app.storyId } : {}),
+    };
+    const existing = tabs.find((tab) => tab.key === key);
+    if (existing) {
+      existing.title = app.name;
+      existing.source = source;
+    } else {
+      tabs.push({
+        key,
+        kind: "mini-app",
+        label: app.name,
+        title: app.name,
+        status: "open",
+        source,
+      });
+    }
+    const pane = focusedSessionPanes[instanceId] === "right" && rightSelectedSessionKeys[instanceId] ? "right" : "left";
+    if (pane === "right") {
+      ensurePaneAssignments(instanceId)[key] = true;
+      rightSelectedSessionKeys[instanceId] = key;
+    } else {
+      selectedSessionKeys[instanceId] = key;
+    }
+    focusedSessionPanes[instanceId] = pane;
+    rememberSessionKey(instanceId, key);
+    normalizeSessionLayout();
   }
 
   function browserPageKeyOf(session: SessionTab) {

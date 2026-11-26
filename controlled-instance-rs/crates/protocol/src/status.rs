@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use crate::{
     AiSessionsSnapshot, ControlledInstanceAppInstallEnvironmentCapabilities,
-    EmbeddedBrowserChannelCapabilities, InstanceShellCapabilities,
+    EmbeddedBrowserChannelCapabilities, InstanceShellCapabilities, MiniAppCapabilities,
     ThctlInstanceConnectionsCapabilities, CONTROL_PLANE_PROTOCOL_VERSION,
 };
 
@@ -187,6 +187,8 @@ pub struct FeatureCapabilities {
     pub ai_session_conversation_attachments: AiSessionConversationAttachmentCapabilities,
     pub ai_session_providers: Vec<AiSessionProviderCapability>,
     pub instance_shell: InstanceShellCapabilities,
+    #[serde(default, deserialize_with = "crate::deserialize_mini_app_capabilities")]
+    pub mini_apps: MiniAppCapabilities,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -427,6 +429,19 @@ mod tests {
         assert_eq!(
             value["features"]["instanceShell"]["protocolVersion"],
             crate::INSTANCE_SHELL_PROTOCOL_VERSION
+        );
+        assert_eq!(
+            value["features"]["miniApps"],
+            serde_json::json!({
+                "protocolVersion": crate::MINI_APP_PROTOCOL_VERSION,
+                "renderers": [],
+                "bridge": {
+                    "fileRead": false,
+                    "aiSessionRead": false,
+                    "aiSessionCreate": false,
+                    "scriptExecute": false
+                }
+            })
         );
         assert!(value["features"].get("aiSessionTimeline").is_some());
     }

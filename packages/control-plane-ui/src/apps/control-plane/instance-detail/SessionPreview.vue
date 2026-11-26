@@ -155,7 +155,7 @@
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent class="app-launch-menu" align="start" :side-offset="6">
-                <AppLaunchMenuItems :apps="launchableApps" :folders="projectFolders" :instance="instance" :launching="launchingApp" @launch="(appId, cwdFolderId, profileId) => launchApp(appId, cwdFolderId, profileId)" @focus-session="(sessionId) => $emit('selectSession', sessionId)" @new-project="openProjectPicker" />
+                <AppLaunchMenuItems :apps="launchableApps" :folders="projectFolders" :instance="instance" :launching="launchingApp" :mini-apps="miniApps" @launch="(appId, cwdFolderId, profileId) => launchApp(appId, cwdFolderId, profileId)" @focus-session="(sessionId) => $emit('selectSession', sessionId)" @new-project="openProjectPicker" />
                 <DropdownMenuSeparator />
                 <DropdownMenuItem class="app-launch-menu-item" @select="$emit('openSettings', instance.id, 'apps')">
                   <Boxes :size="14" />
@@ -424,6 +424,7 @@ import { useI18n } from "vue-i18n";
 import { useMediaQuery, useNow, useStorage } from "@vueuse/core";
 import { Activity, AppWindow, Bot, Boxes, ChevronDown, Columns2, Folder, FolderGit2, Globe2, LoaderCircle, Maximize2, Minimize2, Monitor, PanelLeft, PanelRight, PanelRightClose, Pencil, Plus, X } from "@lucide/vue";
 import type { RepositorySessionKind } from "@task-handoff/protocol/repository";
+import type { MiniAppRecord } from "@task-handoff/protocol/mini-apps";
 import type { AiSessionSummary, InstanceBoardItem, InstanceResourceMetrics, InstanceWithAiSessions, NodeLocalFolder } from "../../../api/types";
 import { Button } from "../../../components/ui/button";
 import { ContextMenu, ContextMenuItem, ContextMenuTrigger } from "../../../components/ui/context-menu";
@@ -490,6 +491,7 @@ const props = defineProps<{
   isClosingAllSessions?: (instance: InstanceBoardItem) => boolean;
   isInstanceActionBusy: (instance: InstanceBoardItem) => boolean;
   launchableApps: LaunchableApp[];
+  miniApps: MiniAppRecord[];
   launchingApp: boolean;
   lastRefreshLabel: string;
   leftSession?: SessionTab;

@@ -14,6 +14,7 @@ mod git_credentials;
 mod id;
 mod instance_shell;
 pub(crate) mod json_number;
+mod mini_apps;
 mod model_config;
 mod repository;
 mod status;
@@ -44,6 +45,7 @@ pub use event::{
 pub use git_credentials::*;
 pub use id::{event_id, mint_entity_id};
 pub use instance_shell::*;
+pub use mini_apps::*;
 pub use model_config::*;
 pub use repository::*;
 pub use status::*;

@@ -11,6 +11,7 @@ import { createControlPlaneUsersApi } from "./users.ts";
 import { createControlPlaneBrowserApi } from "./browser.ts";
 import { createControlPlaneRemoteDesktopApi } from "./remote-desktop.ts";
 import { createControlPlaneStoriesApi } from "./stories.ts";
+import { createControlPlaneMiniAppsApi } from "./mini-apps.ts";
 import { createControlPlaneAgentsApi } from "./agents.ts";
 import { createControlPlaneRepositoryApi } from "./repository.ts";
 import { createControlPlaneCatalogApi } from "./catalog.ts";
@@ -48,6 +49,7 @@ export function createControlPlaneClient(transport: ControlPlaneClientTransport)
     resources: createControlPlaneResourcesApi(compatibleTransport),
     triggers: createControlPlaneTriggersApi(compatibleTransport),
     stories: createControlPlaneStoriesApi(compatibleTransport),
+    miniApps: createControlPlaneMiniAppsApi(compatibleTransport),
     agents: createControlPlaneAgentsApi(compatibleTransport),
     repository: createControlPlaneRepositoryApi(compatibleTransport),
     catalog: createControlPlaneCatalogApi(compatibleTransport),

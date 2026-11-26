@@ -39,6 +39,7 @@ export class StoryToolPolicyService {
         agentToolsAutomations: parsed.automations,
         agentToolsAiSessions: parsed.aiSessions,
         agentToolsDecisions: parsed.decisions,
+        agentToolsMiniApps: parsed.miniApps,
         updatedAt: new Date().toISOString(),
       });
     });
@@ -114,6 +115,7 @@ export class StoryToolPolicyService {
       automations: story.agentToolsAutomations,
       aiSessions: story.agentToolsAiSessions,
       decisions: story.agentToolsDecisions,
+      miniApps: story.agentToolsMiniApps,
     });
     const revision = crypto.createHash("sha256").update(storyAgentToolPolicyRevisionSource(policy)).digest("hex");
     return StoryAgentToolPolicySettingsSchema.parse({ policy, revision });

@@ -66,6 +66,9 @@ export const controlPlaneQueryKeys = {
     cwdFolderId || null,
   ] as const,
   appSessions: (instanceId?: string) => ["control-plane-app-sessions", instanceId || "*"] as const,
+  miniApps: (instanceId?: string) => instanceId
+    ? ["control-plane-mini-apps", instanceId] as const
+    : ["control-plane-mini-apps"] as const,
   instanceAppProfiles: (instanceId: string, appId: string) => ["control-plane-instance-app-profiles", instanceId, appId] as const,
   chatBridges: ["chat-gateway-bridges"] as const,
   chatStatus: ["chat-gateway-status"] as const,

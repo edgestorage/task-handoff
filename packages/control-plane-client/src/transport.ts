@@ -10,5 +10,5 @@ export interface ControlPlaneClientTransport {
    * response implement it; consumers must fail with a capability error when it
    * is missing instead of falling back to a direct fetch.
    */
-  requestBinary?(path: string, init?: RequestInit): Promise<{ body: Uint8Array; filename?: string; contentType?: string }>;
+  requestBinary?(path: string, init?: RequestInit): Promise<{ body: Uint8Array; filename?: string; contentType?: string; digest?: string }>;
 }

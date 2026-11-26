@@ -110,6 +110,14 @@
     <RepositoryChangesReviewTab v-else-if="session?.kind === 'repository' && session.source?.page === 'changes-review'" :instance-id="instance.id" :session="session" @open-workspace="$emit('openRepositoryWorkspace', $event)" />
     <RepositoryWorktreesTab v-else-if="session?.kind === 'repository' && session.source?.page === 'worktrees'" :instance-id="instance.id" :move-to-main-supported="supportsRepositoryWorktreeMoveToMain(instance.capabilities)" :session="session" />
     <RepositoryWorkspaceTab v-else-if="session?.kind === 'repository'" :instance-id="instance.id" :path-search-supported="supportsRepositoryPathSearch(instance.capabilities)" :file-content-supported="supportsRepositoryFileContent(instance.capabilities)" :session="session" @open-workspace="$emit('openRepositoryWorkspace', $event)" />
+    <MiniAppSurface
+      v-else-if="session?.kind === 'mini-app'"
+      :app-id="String(session.source?.appId || '')"
+      :app-revision="Number(session.source?.appRevision || 0)"
+      :frontend-digest="String(session.source?.frontendDigest || '')"
+      :instance-id="instance.id"
+      :title="session.title || session.label"
+    />
     <div
       v-else-if="session?.kind === 'remote-desktop' && canInteractRemoteDesktop"
       class="remote-desktop-surface-target"
@@ -159,6 +167,7 @@ import SessionTerminalPreview from "./SessionTerminalPreview.vue";
 import RepositoryChangesReviewTab from "./RepositoryChangesReviewTab.vue";
 import RepositoryWorktreesTab from "./RepositoryWorktreesTab.vue";
 import RepositoryWorkspaceTab from "./RepositoryWorkspaceTab.vue";
+import MiniAppSurface from "./MiniAppSurface.vue";
 import ImagePullStatus from "./ImagePullStatus.vue";
 import GitProvisioningStatus from "./GitProvisioningStatus.vue";
 import type { NativeNodeFolderPicker } from "../nodePath";

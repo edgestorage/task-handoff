@@ -49,10 +49,18 @@ import {
   StoryAgentAiSessionTurnResultSchema,
   StoryAgentDecisionRequestResultSchema,
   StoryAgentDeleteResultSchema,
+  StoryAgentMiniAppCreateInputSchema,
+  StoryAgentMiniAppListInputSchema,
+  StoryAgentMiniAppListResultSchema,
+  StoryAgentMiniAppResultSchema,
+  StoryAgentMiniAppToolResolutionSchema,
+  StoryAgentMiniAppUpdateInputSchema,
   StoryAgentToolPolicyUpdateInputSchema,
   StoryAgentToolResolutionSchema,
   StoryAgentToolNameSchema,
+  isStoryAgentMiniAppToolName,
   storyAgentPagination,
+  storyAgentMiniAppUpdateHasSource,
 } from "@task-handoff/protocol/story-agent-tools";
 import type { NodeAgentState } from "../state.ts";
 import { NodeStoryStore } from "./store.ts";
@@ -74,6 +82,9 @@ import {
 } from "@task-handoff/protocol/story-context";
 import type { StoryContextSettingsService } from "./context-settings-service.ts";
 import type { StoryContextResolutionService } from "./story-context-resolution-service.ts";
+import type { MiniAppService } from "../mini-apps/service.ts";
+import type { MiniAppRecord } from "@task-handoff/protocol/mini-apps";
+import { supportsControlledInstanceMiniApps } from "@task-handoff/protocol/control-plane";
 
 type NodeStoryRouteOptions = {
   fetchImpl?: typeof fetch;
@@ -89,6 +100,7 @@ type NodeStoryRouteOptions = {
   decisions?: StoryDecisionCommandService;
   contextSettings?: StoryContextSettingsService;
   contextResolution?: StoryContextResolutionService;
+  miniApps?: MiniAppService;
 };
 
 const StoryParamsSchema = z.object({ storyId: StoryIdSchema }).strict();
@@ -128,6 +140,21 @@ function projectAgentAutomationRun(run: z.infer<typeof StoryAutomationRunSchema>
   });
 }
 
+function projectMiniApp(record: MiniAppRecord) {
+  return StoryAgentMiniAppResultSchema.parse({
+    instanceId: record.instanceId,
+    appId: record.id,
+    ...(record.storyId ? { storyId: record.storyId } : {}),
+    name: record.name,
+    ...(record.description ? { description: record.description } : {}),
+    revision: record.revision,
+    status: record.status,
+    frontendDigest: record.frontend.digest,
+    ...(record.instance ? { instanceDigest: record.instance.digest } : {}),
+    updatedAt: record.updatedAt,
+  });
+}
+
 function projectAgentAutomationStatus(status: z.infer<typeof StoryAutomationStatusSchema>) {
   return StoryAgentAutomationStatusSchema.parse({
     id: status.automation.id,
@@ -144,10 +171,15 @@ function projectAgentAutomationStatus(status: z.infer<typeof StoryAutomationStat
   });
 }
 
-async function storyForSession(state: NodeAgentState, store: NodeStoryStore, instanceId: string, sessionId: string, token?: string) {
+async function sessionForTool(state: NodeAgentState, instanceId: string, sessionId: string, token?: string) {
   const instance = state.authenticateInstance(instanceId, token);
   const session = instance.aiSessions.sessions.find((candidate) => candidate.id === sessionId);
   if (!session) throw Object.assign(new Error("AI Session was not found in the authoritative instance snapshot."), { code: "AI_SESSION_NOT_FOUND", statusCode: 404 });
+  return { instance, session };
+}
+
+async function storyForSession(state: NodeAgentState, store: NodeStoryStore, instanceId: string, sessionId: string, token?: string) {
+  const { session } = await sessionForTool(state, instanceId, sessionId, token);
   if (!session.storyId) throw Object.assign(new Error("AI Session is not assigned to a Story."), { code: "STORY_CONTEXT_REQUIRED", statusCode: 409 });
   return await store.get(session.storyId) || (() => { throw Object.assign(new Error("Story was not found."), { code: "STORY_NOT_FOUND", statusCode: 404 }); })();
 }
@@ -415,6 +447,17 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
     return { data: StoryAgentToolResolutionSchema.parse(await options.toolPolicy.resolve(storyId)) };
   });
 
+  app.get("/api/node-agent/instances/:id/mini-app-agent-tools", async (request) => {
+    const { id } = z.object({ id: z.string().trim().min(1).max(120) }).strict().parse(request.params);
+    const instance = state.authenticateInstance(id, bearerToken(request.headers));
+    const available = Boolean(options.miniApps) && supportsControlledInstanceMiniApps(instance.capabilities);
+    return {
+      data: StoryAgentMiniAppToolResolutionSchema.parse({
+        enabledTools: available ? ["mini_app_list", "mini_app_create", "mini_app_update"] : [],
+      }),
+    };
+  });
+
   app.get("/api/node-agent/instances/:id/ai-sessions/:sessionId/story-agent-tools", async (request) => {
     const { id, sessionId } = InstanceSessionParamsSchema.parse(request.params);
     const story = await storyForSession(state, store, id, sessionId, bearerToken(request.headers));
@@ -447,13 +490,58 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
 
   app.post("/api/node-agent/instances/:id/ai-sessions/:sessionId/story-agent-tools/:tool", async (request) => {
     const { id, sessionId, tool } = InstanceSessionToolParamsSchema.parse(request.params);
-    const story = await storyForSession(state, store, id, sessionId, bearerToken(request.headers));
-    await options.toolPolicy?.assertEnabled(story.id, tool);
+    const token = bearerToken(request.headers);
+    const { instance, session } = await sessionForTool(state, id, sessionId, token);
+    const story = session.storyId ? await storyForSession(state, store, id, sessionId, token) : undefined;
+    if (!isStoryAgentMiniAppToolName(tool) && !story) {
+      throw Object.assign(new Error("AI Session is not assigned to a Story."), { code: "STORY_CONTEXT_REQUIRED", statusCode: 409 });
+    }
+    if (story) await options.toolPolicy?.assertEnabled(story.id, tool);
     const body = z.object({ input: z.unknown() }).strict().parse(request.body || {});
     const input = STORY_AGENT_TOOL_SCHEMAS[tool].input.parse(body.input ?? {});
+    if (isStoryAgentMiniAppToolName(tool)) {
+      if (!options.miniApps || !supportsControlledInstanceMiniApps(instance.capabilities)) {
+        throw Object.assign(new Error("Mini app Agent tools are unavailable."), { code: "MINI_APP_AGENT_TOOLS_UNAVAILABLE", statusCode: 503 });
+      }
+      if (tool === "mini_app_list") {
+        const listInput = StoryAgentMiniAppListInputSchema.parse(input);
+        const { page, pageSize } = listInput;
+        const apps = await options.miniApps.listAgentApps(id, session.storyId);
+        const offset = (page - 1) * pageSize;
+        return {
+          data: StoryAgentMiniAppListResultSchema.parse({
+            apps: apps.slice(offset, offset + pageSize).map(projectMiniApp),
+            pagination: storyAgentPagination(apps.length, page, pageSize),
+          }),
+        };
+      }
+      if (tool === "mini_app_create") {
+        const createInput = StoryAgentMiniAppCreateInputSchema.parse(body.input ?? {});
+        const record = await options.miniApps.create(id, {
+          ...createInput,
+          ...(session.storyId ? { storyId: session.storyId } : {}),
+        });
+        return { data: StoryAgentMiniAppResultSchema.parse(projectMiniApp(record)) };
+      }
+      const updateInput = StoryAgentMiniAppUpdateInputSchema.parse(body.input ?? {});
+      if (!storyAgentMiniAppUpdateHasSource(updateInput)) {
+        throw Object.assign(new Error("At least one package source must be provided."), { code: "MINI_APP_UPDATE_EMPTY", statusCode: 400 });
+      }
+      const current = await options.miniApps.get(id, updateInput.appId);
+      if (!current) throw Object.assign(new Error("Mini app was not found."), { code: "MINI_APP_NOT_FOUND", statusCode: 404 });
+      if (current.storyId !== session.storyId) {
+        throw Object.assign(new Error("The mini app belongs to another Story or instance scope."), { code: "MINI_APP_AGENT_SCOPE_FORBIDDEN", statusCode: 403 });
+      }
+      const record = await options.miniApps.update(id, updateInput.appId, {
+        expectedRevision: updateInput.expectedRevision,
+        ...(updateInput.frontendPath !== undefined ? { frontendPath: updateInput.frontendPath } : {}),
+        ...(updateInput.instancePath !== undefined ? { instancePath: updateInput.instancePath } : {}),
+      });
+      return { data: StoryAgentMiniAppResultSchema.parse(projectMiniApp(record)) };
+    }
     if (tool === "story_delete_content") {
       const { storyPath, expectedRevision } = StoryContentDeleteInputSchema.parse(input);
-      return { data: StoryAgentDeleteResultSchema.parse({ deleted: await store.deleteDocument(story.id, storyPath, expectedRevision) }) };
+      return { data: StoryAgentDeleteResultSchema.parse({ deleted: await store.deleteDocument(story!.id, storyPath, expectedRevision) }) };
     }
     if (tool === "story_list_actions") {
       const { page, pageSize } = StoryAgentActionListInputSchema.parse(input);

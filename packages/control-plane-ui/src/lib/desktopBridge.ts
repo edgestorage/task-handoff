@@ -73,6 +73,7 @@ export type DesktopBrowserCaptureSurface = {
 };
 
 type DesktopBridge = {
+  miniAppFrameNavigationGuard?: boolean;
   openLocalPath?: (path: string) => Promise<OpenLocalPathResult>;
   revealLocalPath?: (path: string) => Promise<OpenLocalPathResult>;
   openExternalUrl?: (url: string) => Promise<OpenLocalPathResult>;
@@ -105,6 +106,10 @@ type DesktopBridge = {
 
 function desktopBridge() {
   return (window as Window & { taskHandoffDesktop?: DesktopBridge }).taskHandoffDesktop;
+}
+
+export function canHostSecureMiniAppBridge() {
+  return desktopBridge()?.miniAppFrameNavigationGuard === true;
 }
 
 export function canOpenDesktopLocalPath() {

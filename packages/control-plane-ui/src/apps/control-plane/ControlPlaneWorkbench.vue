@@ -428,8 +428,10 @@
         :status-options="boardStatusOptions"
         :total-instances="sortedInstances.length"
         :visible-instances="boardVisibleInstances"
+        :mini-apps-for-instance="miniAppCatalog.apps"
+        @open-launch-menu="miniAppCatalog.ensure([$event.id])"
         @open-window="openInstanceWindow"
-        @launch-app="launchSelectedApp"
+        @launch-app="launchBoardSelectedApp"
         @run-action="runInstanceAction"
         @select-board-session="selectBoardSession"
         @step-board-ai-session="stepBoardAiSession"
@@ -575,6 +577,7 @@
         :left-session-key="leftSessionKey"
         :left-session-tabs="leftOrderedSessionTabs"
         :launchable-apps="launchableApps"
+        :mini-apps="miniAppCatalog.apps(activeInstanceId)"
         :launching-app="launchingApp"
         :loading="board.isLoading.value || selectedInstancePending || (standaloneMode && (!standaloneOwnershipResolved || standaloneBoardPending))"
         :standalone="standaloneMode"
@@ -776,6 +779,7 @@ import AccountSecurityDialog from "./settings/AccountSecurityDialog.vue";
 import SettingsModal from "./settings/SettingsModal.vue";
 import { buildSettingsSections, findSettingsSectionGroup, type SettingsSection } from "./settings/settingsSections";
 import { type NodeJoinedEvent } from "@task-handoff/protocol/control-plane";
+import { supportsControlledInstanceMiniApps } from "@task-handoff/protocol/control-plane";
 import type { RepositorySessionKind } from "@task-handoff/protocol/repository";
 import type { Story, StoryAction, StoryDecision } from "@task-handoff/protocol/stories";
 import { useActiveInstanceSessions, type BrowserPageSurface } from "./instance-detail/useActiveInstanceSessions";
@@ -791,6 +795,7 @@ import { useWorkbenchInstances } from "./instance-list/useWorkbenchInstances";
 import { useAiSessionStore } from "./useAiSessionStore";
 import { useAppSessionStore } from "./useAppSessionStore";
 import { useControlPlaneEvents } from "./useControlPlaneEvents";
+import { useMiniAppCatalog } from "./useMiniAppCatalog";
 import { showDelayedControlPlaneLoadingToast, useControlPlaneToasts } from "./useControlPlaneToasts";
 import { useImagePullProgress } from "./useImagePullProgress";
 import { useGitProvisioningProgress } from "./useGitProvisioningProgress";
@@ -1237,6 +1242,7 @@ const boardInstancesWithAiSessions = aiSessionStore.boardInstancesWithAiSessions
 const operationApprovalStore = useOperationApprovalStore();
 const operationApprovalsAccessible = computed(() => canReadOperationApprovals(authSession.data.value));
 const deviceTrustStore = useDeviceTrustStore();
+const miniAppCatalog = useMiniAppCatalog();
 const nodeControlPlaneTrust = useCloudAccountNodesQuery({
   enabled: () => canManageSettings.value,
 });
@@ -1743,6 +1749,22 @@ const boardAppOptions = computed(() => {
     .map(([appId, count]) => ({ appId, count }))
     .sort((a, b) => appDisplayName(a.appId, t).localeCompare(appDisplayName(b.appId, t)));
 });
+watch(
+  () => activeInstance.value && supportsControlledInstanceMiniApps(activeInstance.value.capabilities)
+    ? [activeInstance.value.id]
+    : [],
+  (instanceIds) => { void miniAppCatalog.ensure(instanceIds); },
+  { immediate: true },
+);
+watch(
+  () => boardMode.value
+    ? boardVisibleInstances.value
+      .filter((instance) => supportsControlledInstanceMiniApps(instance.capabilities))
+      .map((instance) => instance.id)
+    : [],
+  (instanceIds) => { void miniAppCatalog.ensure(instanceIds); },
+  { immediate: true },
+);
 const activeNodeLocalFolders = computed(() => activeInstance.value ? nodeLocalFoldersByNodeId.value[activeInstance.value.nodeId] || [] : []);
 const configSyncInstance = computed(() => sortedInstances.value.find((instance) => instance.id === configSyncInstanceId.value));
 const topbarKicker = computed(() => (settingsMode.value ? t("navigation.settings") : t("common.productName")));
@@ -1803,6 +1825,7 @@ useControlPlaneEvents({
     applyEvent: (payload) => { if (canManageSettings.value) deviceTrustStore.applyEvent(payload); },
     recoverOpen: () => canManageSettings.value ? deviceTrustStore.recover() : undefined,
   },
+  miniApps: miniAppCatalog,
   onAuthoritativeState(authoritative) {
     if (!authoritative) {
       deviceTrustStore.reset();
@@ -1884,10 +1907,19 @@ const {
   errorText,
   focusAppSession,
   notifyError: (message: string) => showToast(message, errorToast),
+  miniAppsForInstance: miniAppCatalog.apps,
   refresh,
   sessionMenuOpen,
   t,
 });
+async function launchBoardSelectedApp(instance: InstanceBoardItem, appId: string, cwdFolderId?: string, options?: Record<string, unknown>) {
+  if (miniAppCatalog.app(instance.id, appId)) {
+    await selectInstance(instance.id);
+    workbenchView.value = "instance";
+    await nextTick();
+  }
+  await launchSelectedApp(instance, appId, cwdFolderId, options);
+}
 const remoteDesktopSurfaceCapabilities = computed<Record<string, Record<string, unknown> | undefined>>(() => {
   const capabilities: Record<string, Record<string, unknown> | undefined> = {};
   for (const instanceId of Object.keys(remoteDesktopSessionTabs)) {

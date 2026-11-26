@@ -5,7 +5,7 @@ const ts = require("typescript");
 
 function normalizedPath(value) {
   return value
-    .replace(/\{\*rest\}/g, "*")
+    .replace(/\{\*[^}]+\}/g, "*")
     .replace(/\{[^}]+\}/g, "{}")
     .replace(/:[^/]+/g, "{}");
 }

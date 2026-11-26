@@ -402,7 +402,7 @@ pub struct AiSessionManagedCreateOptions {
 
 #[async_trait::async_trait]
 pub trait AiSessionStoryAgentToolResolver: Send + Sync {
-    async fn resolve(&self, story_id: &str) -> Vec<String>;
+    async fn resolve(&self, story_id: Option<&str>) -> Vec<String>;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1072,7 +1072,6 @@ impl AiSessionController {
     }
 
     async fn resolve_story_agent_tools(&self, story_id: Option<&str>) -> Option<Vec<String>> {
-        let story_id = story_id?;
         let resolver = self
             .story_agent_tool_resolver
             .read()

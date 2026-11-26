@@ -559,6 +559,87 @@ CREATE TABLE na_agent_run_story_context (
 );
 `;
 
+const miniAppDomain = `
+CREATE TABLE na_mini_apps (
+  id TEXT PRIMARY KEY NOT NULL,
+  instance_id TEXT NOT NULL REFERENCES na_instances(id) ON DELETE CASCADE ON UPDATE CASCADE,
+  story_id TEXT REFERENCES na_stories(id) ON DELETE SET NULL ON UPDATE CASCADE,
+  name TEXT NOT NULL,
+  description TEXT,
+  revision INTEGER NOT NULL CHECK(revision > 0),
+  state_revision INTEGER NOT NULL CHECK(state_revision > 0),
+  status TEXT NOT NULL CHECK(status IN ('active','archived')),
+  idle_since_at TEXT NOT NULL,
+  last_opened_at TEXT,
+  archived_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  CHECK((status = 'active' AND archived_at IS NULL) OR (status = 'archived' AND archived_at IS NOT NULL))
+);
+CREATE INDEX na_mini_apps_instance_status_idx ON na_mini_apps(instance_id, status, updated_at);
+CREATE INDEX na_mini_apps_instance_idle_idx ON na_mini_apps(instance_id, status, idle_since_at, id);
+CREATE INDEX na_mini_apps_story_idx ON na_mini_apps(story_id, updated_at);
+CREATE TABLE na_mini_app_revisions (
+  app_id TEXT NOT NULL REFERENCES na_mini_apps(id) ON DELETE CASCADE ON UPDATE CASCADE,
+  revision INTEGER NOT NULL CHECK(revision > 0),
+  frontend_digest TEXT NOT NULL,
+  frontend_manifest_digest TEXT NOT NULL,
+  frontend_size_bytes INTEGER NOT NULL CHECK(frontend_size_bytes >= 0),
+  frontend_file_count INTEGER NOT NULL CHECK(frontend_file_count > 0),
+  instance_digest TEXT,
+  instance_manifest_digest TEXT,
+  instance_size_bytes INTEGER CHECK(instance_size_bytes IS NULL OR instance_size_bytes >= 0),
+  instance_file_count INTEGER CHECK(instance_file_count IS NULL OR instance_file_count > 0),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY(app_id, revision),
+  CHECK((instance_digest IS NULL AND instance_manifest_digest IS NULL AND instance_size_bytes IS NULL AND instance_file_count IS NULL)
+    OR (instance_digest IS NOT NULL AND instance_manifest_digest IS NOT NULL AND instance_size_bytes IS NOT NULL AND instance_file_count IS NOT NULL))
+);
+CREATE TABLE na_mini_app_events (
+  sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+  instance_id TEXT NOT NULL,
+  app_id TEXT NOT NULL,
+  type TEXT NOT NULL CHECK(type IN ('created','updated','archived','restored','deleted')),
+  state_revision INTEGER NOT NULL CHECK(state_revision > 0),
+  payload_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(app_id, state_revision)
+);
+CREATE INDEX na_mini_app_events_instance_sequence_idx ON na_mini_app_events(instance_id, sequence);
+`;
+
+const miniAppLifecycleDomain = `
+ALTER TABLE na_mini_app_events ADD COLUMN instance_revision INTEGER NOT NULL DEFAULT 0;
+CREATE UNIQUE INDEX na_mini_app_events_instance_revision_uq
+  ON na_mini_app_events(instance_id, instance_revision) WHERE instance_revision > 0;
+CREATE TABLE na_mini_app_state (
+  instance_id TEXT PRIMARY KEY NOT NULL REFERENCES na_instances(id) ON DELETE CASCADE ON UPDATE CASCADE,
+  revision INTEGER NOT NULL DEFAULT 0 CHECK(revision >= 0),
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE na_mini_app_settings (
+  instance_id TEXT PRIMARY KEY NOT NULL REFERENCES na_instances(id) ON DELETE CASCADE ON UPDATE CASCADE,
+  max_active_apps INTEGER NOT NULL CHECK(max_active_apps > 0),
+  idle_archive_after_ms INTEGER CHECK(idle_archive_after_ms IS NULL OR idle_archive_after_ms >= 60000),
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE na_mini_app_openings (
+  lease_id TEXT PRIMARY KEY NOT NULL,
+  instance_id TEXT NOT NULL,
+  app_id TEXT NOT NULL REFERENCES na_mini_apps(id) ON DELETE CASCADE ON UPDATE CASCADE,
+  client_request_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  UNIQUE(instance_id, app_id, client_request_id)
+);
+CREATE INDEX na_mini_app_openings_app_expiry_idx ON na_mini_app_openings(app_id, expires_at);
+`;
+
+const storyAgentMiniAppTools = `
+ALTER TABLE na_stories ADD COLUMN agent_tools_mini_apps INTEGER NOT NULL DEFAULT 0 CHECK(agent_tools_mini_apps IN (0, 1));
+`;
+
 // All Node Agent domains share this immutable migration sequence.
 export const nodeAgentMigrations = [
   migration("0001_story_domain", initialStoryDomain),
@@ -584,4 +665,7 @@ export const nodeAgentMigrations = [
   migration("0020_cloud_relay_origin_mode", cloudRelayOriginMode),
   migration("0021_model_provider_capabilities", modelProviderCapabilities),
   migration("0022_story_context_domain", storyContextDomain),
+  migration("0023_mini_app_domain", miniAppDomain),
+  migration("0024_mini_app_lifecycle_domain", miniAppLifecycleDomain),
+  migration("0025_story_agent_mini_app_tools", storyAgentMiniAppTools),
 ] as const;

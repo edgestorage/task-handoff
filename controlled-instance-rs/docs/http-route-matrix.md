@@ -1,6 +1,6 @@
 # Controlled Instance HTTP and WebSocket Route Matrix
 
-This matrix separates the frozen 202-route `v0.0.47` release snapshot from 51 target-current Node additions. The snapshot includes the instance-shell WebSocket route introduced in `v0.0.47`. This is static registration evidence, not per-route behavioral parity; the earlier release comparison remains tracked in `baseline-v0.0.47.md`.
+This matrix separates the frozen 202-route `v0.0.47` release snapshot from 66 target-current Node additions. The snapshot includes the instance-shell WebSocket route introduced in `v0.0.47`. This is static registration evidence, not per-route behavioral parity; the earlier release comparison remains tracked in `baseline-v0.0.47.md`.
 
 ## Authority and scope
 
@@ -248,7 +248,7 @@ This section freezes 202 explicit Node registrations at tag `v0.0.47`, including
 
 ## Target-current Node extensions after `v0.0.47`
 
-These 52 registrations are outside the pinned `v0.0.47` release snapshot.
+These 66 registrations are outside the pinned `v0.0.47` release snapshot.
 
 | Method | Path | Auth | Transport | Success / notes |
 | --- | --- | --- | --- | --- |
@@ -304,6 +304,20 @@ These 52 registrations are outside the pinned `v0.0.47` release snapshot.
 | `POST` | `/api/internal/remote-desktop/stop` | Node Agent | JSON | 200 |
 | `POST` | `/api/internal/remote-desktop/takeover` | Node Agent | JSON | 200 |
 | `PUT` | `/api/internal/remote-desktop/settings` | Node Agent | JSON | 200 |
+| `POST` | `/api/internal/node-agent/mini-apps/prepare` | Node Agent | JSON | 201 |
+| `POST` | `/api/internal/node-agent/mini-apps/gc` | Node Agent | JSON | 200 |
+| `GET` | `/api/internal/node-agent/mini-apps/frontends/:digest` | Node Agent | JSON | 200 |
+| `GET` | `/api/internal/node-agent/mini-apps/frontends/:digest/files/*` | Node Agent | File | 200 |
+| `POST` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions` | Node Agent | JSON | 201 |
+| `POST` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/files/read` | Node Agent | JSON | 200 |
+| `POST` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/list` | Node Agent | JSON | 200 |
+| `POST` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/read` | Node Agent | JSON | 200 |
+| `POST` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/turns/read` | Node Agent | JSON | 200 |
+| `POST` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/create` | Node Agent | JSON | 200 |
+| `POST` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/scripts/execute` | Node Agent | JSON | 200 |
+| `POST` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/scripts/runs/read` | Node Agent | JSON | 200 |
+| `POST` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/scripts/runs/cancel` | Node Agent | JSON | 200 |
+| `DELETE` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId` | Node Agent | JSON | 200 |
 
 ## Additional contract families
 
@@ -322,7 +336,7 @@ These 52 registrations are outside the pinned `v0.0.47` release snapshot.
 - HTTP, WebSocket, Node Agent, private model/config, agent-tool, App Runtime, repository, Trigger, Config Sync, Story and Git credential domains have Rust handlers and contract tests in their owning crates.
 - AI Session message and Timeline deltas use the same 20-50ms coalescing window (32ms default), insertion order, authoritative-event flush and `event-source-close` behavior as Node. Diagnostics expose the live coalescer counters instead of placeholders.
 - Non-`/api` paths use the frozen UI's `index.html` with HTTP `200` for SPA route refreshes; unmatched `/api/*` paths remain structured `404` responses.
-- Tests compare the pinned release snapshot, the 255-route target-current matrix, and the Node/Rust registrations. Compatibility fixtures still need a separate per-route body/error corpus; registration parity alone is not a behavioral differential proof.
+- Tests compare the pinned release snapshot, the 268-route target-current matrix, and the Node/Rust registrations. Compatibility fixtures still need a separate per-route body/error corpus; registration parity alone is not a behavioral differential proof.
 
 ## Remaining fixture work
 

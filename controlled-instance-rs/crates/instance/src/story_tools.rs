@@ -256,20 +256,43 @@ impl StoryToolService {
     }
 
     pub async fn resolve_story_agent_tools_for_session(&self, session: &AiSession) -> Vec<String> {
-        let Some(story_id) = session.story_id.as_deref() else {
-            return Vec::new();
-        };
         if !self.node_agent.enabled() {
             return Vec::new();
         }
-        let Ok(value) = self
-            .node_agent
-            .resolve_story_agent_tools_for_session(&session.id)
-            .await
-        else {
+        if let Some(story_id) = session.story_id.as_deref() {
+            let Ok(value) = self
+                .node_agent
+                .resolve_story_agent_tools_for_session(&session.id)
+                .await
+            else {
+                return Vec::new();
+            };
+            self.remember_policy(story_id, value)
+        } else {
+            self.resolve_mini_app_agent_tools().await
+        }
+    }
+
+    pub async fn resolve_mini_app_agent_tools(&self) -> Vec<String> {
+        if !self.node_agent.enabled() {
+            return Vec::new();
+        }
+        let Ok(value) = self.node_agent.resolve_mini_app_agent_tools().await else {
             return Vec::new();
         };
-        self.remember_policy(story_id, value)
+        value
+            .get("enabledTools")
+            .and_then(Value::as_array)
+            .map(|tools| {
+                tools
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter_map(|tool| tool.parse::<AiSessionAgentToolName>().ok())
+                    .filter(|tool| tool.is_mini_app())
+                    .map(|tool| tool.as_str().to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     fn remember_policy(&self, story_id: &str, value: Value) -> Vec<String> {
@@ -400,7 +423,9 @@ impl StoryToolService {
                 409,
             ));
         }
-        require_story(session)?;
+        if !tool.is_mini_app() {
+            require_story(session)?;
+        }
         self.require_node_agent()?;
         match tool {
             AiSessionAgentToolName::StoryListContent => {
@@ -429,19 +454,79 @@ impl StoryToolService {
                 "Agent invocation requires a provider-owned call identity.",
                 400,
             )),
-            _ => {
+            AiSessionAgentToolName::MiniAppCreate => {
                 crate::story_agent_tool_bridge::validate_tool_arguments(tool.as_str(), &arguments)
                     .map_err(|message| StoryToolError::new("STORY_TOOL_FAILED", message, 400))?;
-                let value = self
-                    .node_agent
-                    .invoke_story_agent_tool(&session.id, tool.as_str(), arguments)
-                    .await
-                    .map_err(StoryToolError::from)?;
-                crate::story_agent_tool_bridge::validate_tool_output(tool.as_str(), &value)
-                    .map_err(|message| StoryToolError::new("STORY_TOOL_FAILED", message, 400))?;
-                Ok(value)
+                let mut forwarded = arguments;
+                let frontend_path = forwarded
+                    .get("frontendPath")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        StoryToolError::new("STORY_TOOL_FAILED", "frontendPath is required.", 400)
+                    })?;
+                let frontend_path = require_mini_app_workspace_path(session, frontend_path)?;
+                forwarded["frontendPath"] = Value::String(frontend_path);
+                if let Some(instance_path) = forwarded
+                    .get("instancePath")
+                    .and_then(Value::as_str)
+                    .map(ToString::to_string)
+                {
+                    forwarded["instancePath"] =
+                        Value::String(require_mini_app_workspace_path(session, &instance_path)?);
+                }
+                self.forward_tool(session, tool, forwarded).await
             }
+            AiSessionAgentToolName::MiniAppUpdate => {
+                crate::story_agent_tool_bridge::validate_tool_arguments(tool.as_str(), &arguments)
+                    .map_err(|message| StoryToolError::new("STORY_TOOL_FAILED", message, 400))?;
+                let has_source = arguments.get("frontendPath").is_some()
+                    || arguments.get("instancePath").is_some();
+                if !has_source {
+                    return Err(StoryToolError::new(
+                        "MINI_APP_UPDATE_EMPTY",
+                        "At least one package source must be provided.",
+                        400,
+                    ));
+                }
+                let mut forwarded = arguments;
+                if let Some(frontend_path) = forwarded
+                    .get("frontendPath")
+                    .and_then(Value::as_str)
+                    .map(ToString::to_string)
+                {
+                    forwarded["frontendPath"] =
+                        Value::String(require_mini_app_workspace_path(session, &frontend_path)?);
+                }
+                if let Some(instance_path) = forwarded
+                    .get("instancePath")
+                    .and_then(Value::as_str)
+                    .map(ToString::to_string)
+                {
+                    forwarded["instancePath"] =
+                        Value::String(require_mini_app_workspace_path(session, &instance_path)?);
+                }
+                self.forward_tool(session, tool, forwarded).await
+            }
+            _ => self.forward_tool(session, tool, arguments).await,
         }
+    }
+
+    async fn forward_tool(
+        &self,
+        session: &AiSession,
+        tool: AiSessionAgentToolName,
+        arguments: Value,
+    ) -> Result<Value, StoryToolError> {
+        crate::story_agent_tool_bridge::validate_tool_arguments(tool.as_str(), &arguments)
+            .map_err(|message| StoryToolError::new("STORY_TOOL_FAILED", message, 400))?;
+        let value = self
+            .node_agent
+            .invoke_story_agent_tool(&session.id, tool.as_str(), arguments)
+            .await
+            .map_err(StoryToolError::from)?;
+        crate::story_agent_tool_bridge::validate_tool_output(tool.as_str(), &value)
+            .map_err(|message| StoryToolError::new("STORY_TOOL_FAILED", message, 400))?;
+        Ok(value)
     }
 
     pub async fn invoke_agent_run(
@@ -679,8 +764,11 @@ impl StoryToolService {
 
 #[async_trait::async_trait]
 impl AiSessionStoryAgentToolResolver for StoryToolService {
-    async fn resolve(&self, story_id: &str) -> Vec<String> {
-        self.resolve_story_agent_tools(story_id).await
+    async fn resolve(&self, story_id: Option<&str>) -> Vec<String> {
+        match story_id.filter(|story_id| !trim_js_whitespace(story_id).is_empty()) {
+            Some(story_id) => self.resolve_story_agent_tools(story_id).await,
+            None => self.resolve_mini_app_agent_tools().await,
+        }
     }
 }
 
@@ -1253,6 +1341,27 @@ fn require_within_workspace(
     Ok(target)
 }
 
+fn require_mini_app_workspace_path(
+    session: &AiSession,
+    candidate: &str,
+) -> Result<String, StoryToolError> {
+    let candidate = Path::new(candidate);
+    let resolved = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        let cwd = session.cwd.as_deref().ok_or_else(|| {
+            StoryToolError::new(
+                "AI_SESSION_WORKSPACE_REQUIRED",
+                "AI Session has no workspace.",
+                409,
+            )
+        })?;
+        Path::new(cwd).join(candidate)
+    };
+    require_within_workspace(session, &resolved.to_string_lossy(), true)
+        .map(|path| path.to_string_lossy().into_owned())
+}
+
 fn normalize_path(path: &Path) -> PathBuf {
     let mut normalized = PathBuf::new();
     for component in path.components() {
@@ -1465,6 +1574,60 @@ mod tests {
             )
             .is_err());
         }
+    }
+
+    #[test]
+    fn mini_app_package_paths_resolve_relative_to_the_session_workspace() {
+        let root = tempfile::tempdir().expect("root");
+        let workspace = root.path().join("workspace");
+        let frontend = workspace.join("frontend");
+        let instance = workspace.join("instance");
+        let outside = root.path().join("outside");
+        std::fs::create_dir_all(&frontend).expect("frontend");
+        std::fs::create_dir_all(&instance).expect("instance");
+        std::fs::create_dir_all(&outside).expect("outside");
+        let state = session(workspace.clone());
+
+        assert_eq!(
+            require_mini_app_workspace_path(&state, "frontend").expect("frontend path"),
+            std::fs::canonicalize(frontend)
+                .expect("canonical frontend")
+                .display()
+                .to_string()
+        );
+        assert_eq!(
+            require_mini_app_workspace_path(&state, "instance").expect("instance path"),
+            std::fs::canonicalize(instance)
+                .expect("canonical instance")
+                .display()
+                .to_string()
+        );
+        assert!(outside.is_dir());
+        let error = require_mini_app_workspace_path(&state, "../outside").expect_err("escape");
+        assert_eq!(error.code, "STORY_RUNTIME_PATH_OUTSIDE_WORKSPACE");
+        assert_eq!(error.status_code, 403);
+    }
+
+    #[tokio::test]
+    async fn mini_app_tools_do_not_require_a_story_but_do_require_a_managed_instance() {
+        let root = tempfile::tempdir().expect("root");
+        let mut state = session(root.path().to_path_buf());
+        state.story_id = None;
+        let service = disabled_service();
+
+        let error = service
+            .invoke_story_tool(&state, AiSessionAgentToolName::MiniAppList, json!({}))
+            .await
+            .expect_err("disabled node agent");
+        assert_eq!(error.code, "STORY_NODE_AGENT_REQUIRED");
+        assert_eq!(error.status_code, 409);
+
+        let error = service
+            .invoke_story_tool(&state, AiSessionAgentToolName::StoryListContent, json!({}))
+            .await
+            .expect_err("story tool without story");
+        assert_eq!(error.code, "STORY_CONTEXT_REQUIRED");
+        assert_eq!(error.status_code, 409);
     }
 
     #[test]

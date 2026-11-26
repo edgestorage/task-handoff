@@ -7,10 +7,12 @@ const {
   isAllowedControlPlaneNavigation,
   isAllowedEmbeddedBrowserFrameUrl,
   isAllowedEmbeddedBrowserUrl,
+  isAllowedMiniAppFrameNavigation,
 } = require("../src/navigation-policy.cjs");
 
 const controlPlaneOrigin = "http://127.0.0.1:18081";
 const mainSource = fs.readFileSync(path.resolve(__dirname, "../src/main.cjs"), "utf8");
+const preloadSource = fs.readFileSync(path.resolve(__dirname, "../src/preload.cjs"), "utf8");
 
 test("control-plane navigation only allows the trusted origin", () => {
   assert.equal(isAllowedControlPlaneNavigation("http://127.0.0.1:18081/story/one", controlPlaneOrigin), true);
@@ -43,9 +45,23 @@ test("embedded browser main frames stay HTTP(S) while challenge subframes allow 
   assert.equal(isAllowedEmbeddedBrowserFrameUrl("data:text/html,hello"), false);
 });
 
+test("mini-app frames can only navigate between host-built blob documents", () => {
+  const entry = "blob:http://127.0.0.1:18081/mini-app-entry";
+  const asset = "blob:http://127.0.0.1:18081/asset";
+  assert.equal(isAllowedMiniAppFrameNavigation(asset, entry, controlPlaneOrigin), true);
+  assert.equal(isAllowedMiniAppFrameNavigation(entry, entry, controlPlaneOrigin), true);
+  assert.equal(isAllowedMiniAppFrameNavigation("https://example.com/leak?secret=1", entry, controlPlaneOrigin), false);
+  assert.equal(isAllowedMiniAppFrameNavigation("http://127.0.0.1:18081/story", entry, controlPlaneOrigin), false);
+  assert.equal(isAllowedMiniAppFrameNavigation("data:text/html,hello", entry, controlPlaneOrigin), false);
+  assert.equal(isAllowedMiniAppFrameNavigation("blob:http://127.0.0.1:18082/asset", entry, controlPlaneOrigin), false);
+  assert.equal(isAllowedMiniAppFrameNavigation("https://example.com", "http://127.0.0.1:18081/story", controlPlaneOrigin), undefined);
+});
+
 test("both control-plane window kinds install the cross-origin navigation guard", () => {
   assert.match(mainSource, /webContents\.on\("will-navigate", blockExternalNavigation\)/);
   assert.match(mainSource, /webContents\.on\("will-redirect", blockExternalNavigation\)/);
+  assert.match(mainSource, /webContents\.on\("will-frame-navigate"[\s\S]*isAllowedMiniAppFrameNavigation/);
   assert.match(mainSource, /guardControlPlaneNavigation\(mainWindow\.webContents, navigationOrigin\(url\)\)/);
   assert.match(mainSource, /guardControlPlaneNavigation\(controlPlaneWindow\.webContents, parsedUrl\.origin\)/);
+  assert.match(preloadSource, /miniAppFrameNavigationGuard: true/);
 });

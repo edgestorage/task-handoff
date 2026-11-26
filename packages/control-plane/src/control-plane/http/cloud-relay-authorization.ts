@@ -56,6 +56,7 @@ const EVENT_PERMISSION_PREFIXES: ReadonlyArray<readonly [string, ControlPlanePer
   ["market", "public-directory:read"],
   ["story", "public-directory:read"],
   ["document", "public-directory:read"],
+  ["mini-app", "instances:read"],
   ["agent", "ai-sessions:read"],
   ["git.", "instances:read"],
   ["device-trust", "settings:manage"],
@@ -167,6 +168,10 @@ function apiRouteAuthorization(method: string, path: string): { action: ControlP
     return { action: method === "GET" ? "read" : "manage-node-auth", resource: { type: "node" } };
   }
   if (path.startsWith("/api/controlled-instances")) {
+    if (/^\/api\/controlled-instances\/[^/]+\/mini-apps(?:\/|$)/.test(path)) {
+      const interactive = /\/openings(?:\/|$)|\/frontend(?:\/|$)|\/bridge(?:\/|$)/.test(path);
+      return { action: interactive ? "interactive-access" : action, resource: { type: "instance" } };
+    }
     const repository = /^\/api\/controlled-instances\/([^/]+)\/repository(?:\/(?:context|directories|files|changes|diff|worktrees|worktrees\/remove|worktrees\/move-to-main|worktrees\/move-to-main\/preflight|branches))?$/.exec(path);
     if (repository) return repositoryAuthorization(method, decodePathSegment(repository[1]));
     if (/^\/api\/controlled-instances\/[^/]+\/remote-desktop(?:-sessions)?(?:\/|$)/.test(path)) {

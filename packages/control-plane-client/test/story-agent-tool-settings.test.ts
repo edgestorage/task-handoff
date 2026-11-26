@@ -21,7 +21,7 @@ test("Stories client owns Agent Tool settings routes and sanitizes responses", a
   const stories = createControlPlaneStoriesApi(transport as never);
 
   assert.deepEqual(await stories.agentToolSettings("story/one", "node one"), {
-    policy: { content: true, actions: true, automations: false, aiSessions: false, decisions: false },
+    policy: { content: true, actions: true, automations: false, aiSessions: false, decisions: false, miniApps: false },
     revision,
   });
   await stories.updateAgentToolSettings("story/one", "node one", {
@@ -30,6 +30,7 @@ test("Stories client owns Agent Tool settings routes and sanitizes responses", a
     automations: true,
     aiSessions: false,
     decisions: false,
+    miniApps: false,
   });
 
   assert.equal(requests[0]?.path, "/api/stories/story%2Fone/settings/agent-tools?nodeId=node%20one");
@@ -37,7 +38,7 @@ test("Stories client owns Agent Tool settings routes and sanitizes responses", a
   assert.equal(requests[1]?.init?.method, "PUT");
   assert.deepEqual(JSON.parse(String(requests[1]?.init?.body)), {
     nodeId: "node one",
-    input: { policy: { content: false, actions: true, automations: true, aiSessions: false, decisions: false } },
+    input: { policy: { content: false, actions: true, automations: true, aiSessions: false, decisions: false, miniApps: false } },
   });
 });
 

@@ -110,6 +110,7 @@ test("Codex MCP bridge uses trusted request metadata to resolve an existing AI S
       .map((tool) => tool.name)
       .sort();
     assert.deepEqual(readOnlyTools, [
+      "mini_app_list",
       "story_get_ai_session",
       "story_get_ai_session_turn",
       "story_list_actions",

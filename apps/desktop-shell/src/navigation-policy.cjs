@@ -34,6 +34,23 @@ function isAllowedEmbeddedBrowserFrameUrl(targetUrl) {
   return target.origin.startsWith("http:") || target.origin.startsWith("https:");
 }
 
+function isTrustedMiniAppFrameUrl(targetUrl, trustedOrigin) {
+  const target = parseUrl(targetUrl);
+  const trusted = parseUrl(trustedOrigin);
+  if (!target || !trusted || target.protocol !== "blob:" || !WEB_PROTOCOLS.has(trusted.protocol)) return false;
+  return target.origin === trusted.origin;
+}
+
+/**
+ * Returns undefined for frames that are not mini-app documents, true for an
+ * allowed package blob navigation, and false when a mini-app frame is trying to
+ * leave the host-built package document.
+ */
+function isAllowedMiniAppFrameNavigation(targetUrl, currentFrameUrl, trustedOrigin) {
+  if (!isTrustedMiniAppFrameUrl(currentFrameUrl, trustedOrigin)) return undefined;
+  return isTrustedMiniAppFrameUrl(targetUrl, trustedOrigin);
+}
+
 function externalNavigationUrl(targetUrl) {
   const target = parseUrl(targetUrl);
   if (!target || !EXTERNAL_PROTOCOLS.has(target.protocol)) return undefined;
@@ -45,4 +62,5 @@ module.exports = {
   isAllowedControlPlaneNavigation,
   isAllowedEmbeddedBrowserFrameUrl,
   isAllowedEmbeddedBrowserUrl,
+  isAllowedMiniAppFrameNavigation,
 };

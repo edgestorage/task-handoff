@@ -22,6 +22,7 @@ import {
 } from "@task-handoff/protocol/stories";
 import { StoryAgentContentSetResultSchema } from "@task-handoff/protocol/story-agent-tools";
 import {
+  sanitizeStoryAgentMiniAppToolResolution,
   sanitizeStoryAgentToolResolution,
   type StoryAgentToolName,
   type StoryAgentToolPolicyInvalidated,
@@ -82,6 +83,12 @@ export type StoryAgentToolAccess = {
   storyId: string;
   enabledTools: AiSessionAgentToolName[];
   revision?: string;
+  source: "node-agent" | "fail-closed";
+  diagnostic?: string;
+};
+
+export type MiniAppAgentToolAccess = {
+  enabledTools: AiSessionAgentToolName[];
   source: "node-agent" | "fail-closed";
   diagnostic?: string;
 };
@@ -331,6 +338,26 @@ export class NodeAgentRegistrationClient {
       });
     }
     return resolution;
+  }
+
+  async resolveMiniAppAgentTools(): Promise<MiniAppAgentToolAccess> {
+    try {
+      const resolution = sanitizeStoryAgentMiniAppToolResolution(await this.request(
+        `node-agent/instances/${encodeURIComponent(this.requiredInstanceId())}/mini-app-agent-tools`,
+        {},
+        "GET",
+      ));
+      return {
+        enabledTools: aiSessionAgentToolNames({ enabledTools: resolution.enabledTools }),
+        source: "node-agent",
+      };
+    } catch (error) {
+      return {
+        enabledTools: [],
+        source: "fail-closed",
+        diagnostic: error instanceof Error ? error.message : String(error),
+      };
+    }
   }
 
   cachedStoryAgentTools(storyId: string) {

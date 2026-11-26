@@ -20,6 +20,7 @@ import type { EmbeddedBrowserChannelCapabilities } from "@task-handoff/protocol/
 import { thctlInstanceConnectionsCapability } from "./thctl-instance-connections.ts";
 import { workspaceGitEnvironmentValue } from "@task-handoff/protocol/workspace-git";
 import { INSTANCE_SHELL_PROTOCOL_VERSION } from "@task-handoff/protocol/instance-shell";
+import { supportedMiniAppCapabilities } from "@task-handoff/protocol/mini-apps";
 import { TriggerStore } from "../triggers/store";
 
 // The controlled-instance artifact is hot-swapped inside an older base image.
@@ -205,6 +206,7 @@ export function controlledInstanceCapabilities(
   installEnvironment?: AppInstallEnvironmentManager,
   remoteDesktop?: RemoteDesktopCapabilities,
   embeddedBrowserChannel?: EmbeddedBrowserChannelCapabilities,
+  miniAppScriptExecution = false,
 ): ControlledInstanceCapabilities {
   const inventory = appRuntime.appInventory();
   const available = inventory.items.filter((item) => item.availability === "available");
@@ -271,6 +273,7 @@ export function controlledInstanceCapabilities(
         execTty: true,
       },
       thctlInstanceConnections: thctlInstanceConnectionsCapability(availableProviders.map((provider) => provider.agent)),
+      miniApps: supportedMiniAppCapabilities({ scriptExecute: miniAppScriptExecution }),
       aiSessionConversationAttachments: {
         metadataAgents: availableProviders.filter((provider) => provider.actions.send).map((provider) => provider.agent),
         contentAgents: availableProviders.filter((provider) => provider.actions.send).map((provider) => provider.agent),
@@ -309,6 +312,7 @@ export async function controlledInstanceSnapshot(
   installEnvironment?: AppInstallEnvironmentManager,
   remoteDesktop?: RemoteDesktopCapabilities,
   embeddedBrowserChannel?: EmbeddedBrowserChannelCapabilities,
+  miniAppScriptExecution = false,
 ) {
   const appSessions = appRuntime.listSessions();
   return {
@@ -318,7 +322,7 @@ export async function controlledInstanceSnapshot(
     protocolVersion: CONTROL_PLANE_PROTOCOL_VERSION,
     build: buildInfo(),
     controlMode: (controlledMode() ? "controlled" : "standalone") as "standalone" | "controlled",
-    capabilities: controlledInstanceCapabilities(appRuntime, aiSessionTimeline, aiSessionProviders, gitCredentialBrokerInstalled, installEnvironment, remoteDesktop, embeddedBrowserChannel),
+    capabilities: controlledInstanceCapabilities(appRuntime, aiSessionTimeline, aiSessionProviders, gitCredentialBrokerInstalled, installEnvironment, remoteDesktop, embeddedBrowserChannel, miniAppScriptExecution),
     appInventory: appRuntime.appInventory(),
     apps: {
       runningCount: appRuntime.runningSessionCount(),

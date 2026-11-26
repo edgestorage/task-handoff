@@ -36,7 +36,7 @@ test("Story tool policy defaults, persists, resolves, and filters archived mutat
     const story = await stories.create({ title: "Policy", actions: [] });
     const service = new StoryToolPolicyService(fixture.repository);
     const initial = await service.settings(story.id);
-    assert.deepEqual(initial.policy, { content: true, actions: false, automations: false, aiSessions: false, decisions: true });
+    assert.deepEqual(initial.policy, { content: true, actions: false, automations: false, aiSessions: false, decisions: true, miniApps: false });
     assert.match(initial.revision, /^[a-f0-9]{64}$/);
     assert.deepEqual((await service.resolve(story.id)).enabledTools, [
       "story_list_content", "story_get_content", "story_set_content", "story_delete_content", "story_request_decision",
@@ -46,7 +46,7 @@ test("Story tool policy defaults, persists, resolves, and filters archived mutat
       allowedTargets: [],
     });
 
-    const updated = await service.update(story.id, { content: true, actions: true, automations: true, aiSessions: true, decisions: false });
+    const updated = await service.update(story.id, { content: true, actions: true, automations: true, aiSessions: true, decisions: false, miniApps: true });
     assert.notEqual(updated.revision, initial.revision);
     assert.deepEqual((await service.resolve(story.id)).enabledTools, [
       "story_list_content", "story_get_content", "story_set_content", "story_delete_content",
@@ -54,15 +54,21 @@ test("Story tool policy defaults, persists, resolves, and filters archived mutat
       "story_list_automations", "story_create_automation", "story_update_automation",
       "story_delete_automation", "story_run_automation", "story_list_automation_runs",
       "story_list_ai_sessions", "story_get_ai_session", "story_get_ai_session_turn",
+      "mini_app_list", "mini_app_create", "mini_app_update",
     ]);
 
     await fixture.repository.stories.update(story.id, { archivedAt: "2026-09-19T00:00:00.000Z" });
     assert.deepEqual((await service.resolve(story.id)).enabledTools, [
       "story_list_content", "story_get_content", "story_list_actions", "story_list_automations",
       "story_list_automation_runs", "story_list_ai_sessions", "story_get_ai_session", "story_get_ai_session_turn",
+      "mini_app_list",
     ]);
     await assert.rejects(
       () => service.assertEnabled(story.id, "story_run_action"),
+      (error: any) => error.code === "STORY_AGENT_TOOL_DISABLED" && error.statusCode === 403,
+    );
+    await assert.rejects(
+      () => service.assertEnabled(story.id, "mini_app_create"),
       (error: any) => error.code === "STORY_AGENT_TOOL_DISABLED" && error.statusCode === 403,
     );
   } finally {
@@ -169,7 +175,7 @@ test("Story tool policy fails closed for missing Stories and revocation is immed
     const service = new StoryToolPolicyService(fixture.repository);
 
     await service.assertEnabled("story_revoke", "story_get_content");
-    await service.update("story_revoke", { content: false, actions: false, automations: false, aiSessions: false, decisions: false });
+    await service.update("story_revoke", { content: false, actions: false, automations: false, aiSessions: false, decisions: false, miniApps: false });
     await assert.rejects(
       () => service.assertEnabled("story_revoke", "story_get_content"),
       (error: any) => error.code === "STORY_AGENT_TOOL_DISABLED" && error.statusCode === 403,
@@ -198,7 +204,7 @@ test("multiple policy service consumers observe the same node-agent SQLite autho
     const first = new StoryToolPolicyService(fixture.repository);
     const second = new StoryToolPolicyService(fixture.repository);
 
-    const updated = await first.update("story_shared", { content: false, actions: true, automations: false, aiSessions: true, decisions: false });
+    const updated = await first.update("story_shared", { content: false, actions: true, automations: false, aiSessions: true, decisions: false, miniApps: false });
     assert.deepEqual(await second.settings("story_shared"), updated);
     assert.deepEqual((await second.resolve("story_shared")).enabledTools, [
       "story_list_actions",

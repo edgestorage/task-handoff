@@ -114,6 +114,14 @@
       "types": "./src/app-catalog.ts",
       "default": "./src/app-catalog.ts"
     },
+    "./mini-apps": {
+      "types": "./src/mini-app-public.ts",
+      "default": "./src/mini-app-public.ts"
+    },
+    "./mini-app-internal": {
+      "types": "./src/mini-apps.ts",
+      "default": "./src/mini-apps.ts"
+    },
     "./browser-tunnel": {
       "types": "./src/browser-tunnel.ts",
       "default": "./src/browser-tunnel.ts"

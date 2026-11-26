@@ -15,7 +15,7 @@ const matrixPath = path.join(root, "controlled-instance-rs", "docs", "http-route
 const BASELINE_HEADING = "## `v0.0.47` compatibility baseline";
 const TARGET_HEADING = "## Target-current Node extensions after `v0.0.47`";
 const BASELINE_ROUTE_COUNT = 202;
-const TARGET_ROUTE_COUNT = 254;
+const TARGET_ROUTE_COUNT = 268;
 const POST_BASELINE_ROUTES = new Set([
   "DELETE /api/browser-control/access",
   "DELETE /api/browser-control/creation-context",
@@ -69,6 +69,20 @@ const POST_BASELINE_ROUTES = new Set([
   "POST /api/internal/thctl-instance-http",
   "GET /api/internal/thctl-instance-ws",
   "GET /api/internal/thctl-instance-connection",
+  "DELETE /api/internal/node-agent/mini-apps/{}/bridge/sessions/{}",
+  "GET /api/internal/node-agent/mini-apps/frontends/{}",
+  "GET /api/internal/node-agent/mini-apps/frontends/{}/files/*",
+  "POST /api/internal/node-agent/mini-apps/gc",
+  "POST /api/internal/node-agent/mini-apps/prepare",
+  "POST /api/internal/node-agent/mini-apps/{}/bridge/sessions",
+  "POST /api/internal/node-agent/mini-apps/{}/bridge/sessions/{}/ai-sessions/create",
+  "POST /api/internal/node-agent/mini-apps/{}/bridge/sessions/{}/ai-sessions/list",
+  "POST /api/internal/node-agent/mini-apps/{}/bridge/sessions/{}/ai-sessions/read",
+  "POST /api/internal/node-agent/mini-apps/{}/bridge/sessions/{}/ai-sessions/turns/read",
+  "POST /api/internal/node-agent/mini-apps/{}/bridge/sessions/{}/files/read",
+  "POST /api/internal/node-agent/mini-apps/{}/bridge/sessions/{}/scripts/execute",
+  "POST /api/internal/node-agent/mini-apps/{}/bridge/sessions/{}/scripts/runs/cancel",
+  "POST /api/internal/node-agent/mini-apps/{}/bridge/sessions/{}/scripts/runs/read",
 ]);
 const WEB_PROXY_METHODS = ["DELETE", "GET", "OPTIONS", "PATCH", "POST", "PUT"];
 const WEB_PROXY_ALIAS_PATH = "/api/apps/sessions/{}/web/";
@@ -268,10 +282,13 @@ function rustRouteSurface() {
   const thctlInstanceRoutes = serverProduction.includes(".merge(crate::thctl_instance_connection_routes::routes(")
     ? fs.readFileSync(thctlInstanceRoutesPath, "utf8").split("#[cfg(test)]")[0]
     : "";
+  const miniApps = serverProduction.includes(".merge(crate::mini_apps_routes::routes(")
+    ? fs.readFileSync(path.join(root, "controlled-instance-rs", "crates", "instance", "src", "mini_apps_routes.rs"), "utf8").split("#[cfg(test)]")[0]
+    : "";
   // Separate source modules with a synthetic function boundary so the last
   // helper in one module cannot absorb the next module's imports when the
   // lightweight function indexer slices declarations.
-  const production = [serverProduction, desktop, browserControl, browserCdp, thctlInstanceRoutes]
+  const production = [serverProduction, desktop, browserControl, browserCdp, thctlInstanceRoutes, miniApps]
     .flatMap((source, index) => [source, `fn __route_file_boundary_${index}() {}`])
     .join("\n");
   const functions = rustFunctions(production);

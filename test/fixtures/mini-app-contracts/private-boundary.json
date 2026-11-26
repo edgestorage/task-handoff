@@ -1,0 +1,304 @@
+{
+  "schemaVersion": 1,
+  "compatibility": {
+    "baseline": "v0.0.62",
+    "baselineCommit": "458bb90b9863c04bfc09ffa816a9517a8b97eb7a",
+    "capabilityPath": "features.miniApps",
+    "capabilityAbsence": "disable-mini-app-domain-only",
+    "unknownFields": "ignore",
+    "nodeAgentMigrations": [
+      "0022_story_context_domain",
+      "0023_mini_app_domain",
+      "0024_mini_app_lifecycle_domain",
+      "0025_story_agent_mini_app_tools"
+    ],
+    "futureEvent": {
+      "id": "event_future_0001",
+      "seq": 99,
+      "type": "future-capability.changed",
+      "topic": "future-capability",
+      "createdAt": "2026-11-26T00:00:00.000Z",
+      "payload": {
+        "future": true
+      }
+    },
+    "oldCapabilities": {
+      "features": {
+        "tty": true,
+        "aiSessionNextInputSuggestion": true,
+        "futureCapability": {
+          "enabled": true
+        }
+      }
+    }
+  },
+  "authority": {
+    "appIndex": "node-agent SQLite na_mini_apps",
+    "appRevision": "node-agent SQLite na_mini_app_revisions",
+    "frontendPackage": "controlled-instance private storage",
+    "instancePackage": "controlled-instance private storage",
+    "controlPlane": "proxy-only"
+  },
+  "storage": {
+    "root": "mini-apps",
+    "frontend": "frontend/<sha256-hex>",
+    "instance": "instance/<sha256-hex>",
+    "frontendIndex": "index/frontend/<sha256-hex>.json",
+    "instanceIndex": "index/instance/<sha256-hex>.json",
+    "staging": "staging"
+  },
+  "routes": {
+    "nodeAgentPrivate": [
+      "GET /api/node-agent/instances/:id/mini-apps",
+      "GET /api/node-agent/instances/:id/mini-apps/events",
+      "GET /api/node-agent/instances/:id/mini-apps/settings",
+      "PATCH /api/node-agent/instances/:id/mini-apps/settings",
+      "POST /api/node-agent/instances/:id/mini-apps",
+      "PATCH /api/node-agent/instances/:id/mini-apps/:appId",
+      "POST /api/node-agent/instances/:id/mini-apps/:appId/archive",
+      "POST /api/node-agent/instances/:id/mini-apps/:appId/restore",
+      "DELETE /api/node-agent/instances/:id/mini-apps/:appId",
+      "POST /api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions",
+      "POST /api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/files/read",
+      "POST /api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/list",
+      "POST /api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/read",
+      "POST /api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/turns/read",
+      "POST /api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/create",
+      "POST /api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/scripts/execute",
+      "POST /api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/scripts/runs/read",
+      "POST /api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/scripts/runs/cancel",
+      "DELETE /api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId",
+      "POST /api/node-agent/instances/:id/mini-apps/:appId/openings",
+      "POST /api/node-agent/instances/:id/mini-apps/:appId/openings/:leaseId/renew",
+      "DELETE /api/node-agent/instances/:id/mini-apps/:appId/openings/:leaseId",
+      "GET /api/node-agent/instances/:id/mini-apps/:appId/frontend",
+      "GET /api/node-agent/instances/:id/mini-apps/:appId/frontend/files/*"
+    ],
+    "controlPlanePublic": [
+      "GET /api/controlled-instances/:id/mini-apps",
+      "GET /api/controlled-instances/:id/mini-apps/events",
+      "GET /api/controlled-instances/:id/mini-apps/settings",
+      "PATCH /api/controlled-instances/:id/mini-apps/settings",
+      "POST /api/controlled-instances/:id/mini-apps",
+      "PATCH /api/controlled-instances/:id/mini-apps/:appId",
+      "POST /api/controlled-instances/:id/mini-apps/:appId/archive",
+      "POST /api/controlled-instances/:id/mini-apps/:appId/restore",
+      "DELETE /api/controlled-instances/:id/mini-apps/:appId",
+      "POST /api/controlled-instances/:id/mini-apps/:appId/openings",
+      "POST /api/controlled-instances/:id/mini-apps/:appId/openings/:leaseId/renew",
+      "DELETE /api/controlled-instances/:id/mini-apps/:appId/openings/:leaseId",
+      "GET /api/controlled-instances/:id/mini-apps/:appId/frontend",
+      "GET /api/controlled-instances/:id/mini-apps/:appId/frontend/files/*",
+      "POST /api/controlled-instances/:id/mini-apps/:appId/bridge/sessions",
+      "POST /api/controlled-instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/files/read",
+      "POST /api/controlled-instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/list",
+      "POST /api/controlled-instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/read",
+      "POST /api/controlled-instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/turns/read",
+      "POST /api/controlled-instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/create",
+      "POST /api/controlled-instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/scripts/execute",
+      "POST /api/controlled-instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/scripts/runs/read",
+      "POST /api/controlled-instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/scripts/runs/cancel",
+      "DELETE /api/controlled-instances/:id/mini-apps/:appId/bridge/sessions/:sessionId"
+    ],
+    "controlledInstancePrivate": [
+      "GET /api/internal/node-agent/mini-apps/frontends/:digest",
+      "GET /api/internal/node-agent/mini-apps/frontends/:digest/files/*",
+      "POST /api/internal/node-agent/mini-apps/prepare",
+      "POST /api/internal/node-agent/mini-apps/gc",
+      "POST /api/internal/node-agent/mini-apps/:appId/bridge/sessions",
+      "POST /api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/files/read",
+      "POST /api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/list",
+      "POST /api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/read",
+      "POST /api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/turns/read",
+      "POST /api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/create",
+      "POST /api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/scripts/execute",
+      "POST /api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/scripts/runs/read",
+      "POST /api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/scripts/runs/cancel",
+      "DELETE /api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId"
+    ]
+  },
+  "authorization": {
+    "controlPlaneActorRef": "server-derived",
+    "bridgePermission": "interactive-access",
+    "bridgeBinding": [
+      "actorRef",
+      "viewId",
+      "instanceId",
+      "appId",
+      "revision",
+      "frontendDigest",
+      "instanceDigest",
+      "storyId"
+    ],
+    "workspace": "instance primary workspace",
+    "aiSessions": "same Story when bound; sub-agent sessions excluded"
+  },
+  "bridge": {
+    "sessionTtlMs": 1800000,
+    "fileMaxBytes": 1048576,
+    "authorizationCases": [
+      {
+        "id": "file-path-escape",
+        "change": "filePath",
+        "value": "../outside.txt",
+        "expectedCode": "bridge_path_forbidden",
+        "status": 403
+      },
+      {
+        "id": "file-symlink",
+        "change": "filePath",
+        "value": "escape.txt",
+        "expectedCode": "bridge_path_forbidden",
+        "status": 403
+      },
+      {
+        "id": "file-too-large",
+        "change": "filePath",
+        "value": "large.txt",
+        "expectedCode": "bridge_file_too_large",
+        "status": 413
+      },
+      {
+        "id": "actor-changed",
+        "change": "actorRef",
+        "value": "actor_0000000002",
+        "expectedCode": "bridge_capability_denied",
+        "status": 403
+      },
+      {
+        "id": "view-changed",
+        "change": "viewId",
+        "value": "view_two",
+        "expectedCode": "bridge_revision_mismatch",
+        "status": 409
+      },
+      {
+        "id": "revision-changed",
+        "change": "revision",
+        "value": 4,
+        "expectedCode": "bridge_revision_mismatch",
+        "status": 409
+      },
+      {
+        "id": "frontend-digest-changed",
+        "change": "frontendDigest",
+        "value": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "expectedCode": "bridge_revision_mismatch",
+        "status": 409
+      },
+      {
+        "id": "app-changed",
+        "change": "appId",
+        "value": "mini_app_0000000000002",
+        "expectedCode": "bridge_revision_mismatch",
+        "status": 409
+      },
+      {
+        "id": "other-story-session",
+        "change": "aiSessionId",
+        "value": "ai_other_story",
+        "expectedCode": "bridge_ai_session_forbidden",
+        "status": 403
+      },
+      {
+        "id": "subagent-session",
+        "change": "aiSessionId",
+        "value": "ai_subagent",
+        "expectedCode": "bridge_ai_session_forbidden",
+        "status": 403
+      },
+      {
+        "id": "session-rebind",
+        "change": "startViewId",
+        "value": "view_two",
+        "expectedCode": "bridge_session_conflict",
+        "status": 409
+      },
+      {
+        "id": "session-expired",
+        "change": "expired",
+        "expectedCode": "bridge_session_not_found",
+        "status": 404
+      }
+    ]
+  },
+  "scripts": {
+    "capability": "script.execute",
+    "requiresFrontendDeclaration": true,
+    "idempotencyScope": [
+      "actorRef",
+      "appId",
+      "revision",
+      "instanceDigest",
+      "clientRequestId"
+    ],
+    "runOwnership": [
+      "actorRef",
+      "appId",
+      "revision",
+      "frontendDigest",
+      "instanceDigest"
+    ],
+    "defaultTimeoutMs": 30000,
+    "maxTimeoutMs": 900000,
+    "defaultMaxOutputBytes": 1048576,
+    "maxOutputBytes": 16777216,
+    "maxConcurrentRuns": 2,
+    "runRetentionMs": 3600000,
+    "reconnect": "bridge sessions may be recreated without changing run identity",
+    "statuses": [
+      "running",
+      "succeeded",
+      "failed",
+      "timed-out",
+      "cancelled",
+      "output-too-large"
+    ],
+    "errorCodes": [
+      "script_failed",
+      "script_output_invalid",
+      "script_timeout",
+      "script_output_too_large",
+      "script_cancelled",
+      "script_isolation_unavailable"
+    ]
+  },
+  "concurrency": {
+    "openingLeaseTtlMs": 120000,
+    "openRequiresExpectedRevision": true,
+    "updateRequiresExpectedRevision": true,
+    "openingIdempotencyField": "clientRequestId",
+    "activeLimitCode": "MINI_APP_ACTIVE_LIMIT_REACHED",
+    "revisionConflictCode": "MINI_APP_REVISION_CONFLICT"
+  },
+  "notifications": {
+    "topic": "mini-apps",
+    "changeEvent": "mini-app.changed",
+    "snapshotEvent": "mini-app.snapshot-changed",
+    "changeTypes": [
+      "created",
+      "updated",
+      "archived",
+      "restored",
+      "deleted"
+    ],
+    "eventRevision": "monotonic per instance",
+    "stateRevision": "monotonic per app",
+    "settingsMayReuseSnapshotRevision": true
+  },
+  "errors": {
+    "package": [
+      "invalid_package",
+      "invalid_manifest",
+      "wrong_package_kind",
+      "unsafe_path",
+      "symlink",
+      "non_regular_file",
+      "missing_entry",
+      "too_many_files",
+      "file_too_large",
+      "package_too_large",
+      "contract_mismatch"
+    ]
+  }
+}

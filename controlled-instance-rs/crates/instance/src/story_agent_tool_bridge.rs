@@ -322,6 +322,7 @@ mod tests {
                 "story_list_ai_sessions",
                 "story_get_ai_session",
                 "story_get_ai_session_turn",
+                "mini_app_list",
             ]
         );
     }

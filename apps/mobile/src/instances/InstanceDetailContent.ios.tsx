@@ -73,6 +73,33 @@ export function InstanceDetailContent(props: InstanceDetailContentProps) {
           </Button>
         </Section> : null}
 
+        {props.miniAppsAvailable && (props.miniApps.length || props.miniAppsLoading || props.miniAppsError) ? <Section title={t('miniApps.title').toLocaleUpperCase()}>
+          {props.miniAppsError ? <Button onPress={props.onRefreshMiniApps}>
+            <HStack spacing={10}>
+              <Image color={colors.error} size={18} systemName="exclamationmark.circle" />
+              <VStack alignment="leading" spacing={2} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+                <Text modifiers={[font({ weight: 'medium' }), foregroundStyle(colors.error)]}>{t('miniApps.loadFailed')}</Text>
+                <Text modifiers={[font({ size: 12 }), foregroundStyle('secondary')]}>{t('miniApps.refresh')}</Text>
+              </VStack>
+              <Image color={colors.textMuted} size={12} systemName="arrow.clockwise" />
+            </HStack>
+          </Button> : null}
+          {props.miniApps.map((app) => <Button key={app.id} onPress={() => props.onOpenMiniApp(app)}>
+            <HStack spacing={10}>
+              <Image color={colors.primary} size={19} systemName="square.grid.2x2" />
+              <VStack alignment="leading" spacing={2} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+                <Text modifiers={[font({ weight: 'medium' }), lineLimit(1)]}>{app.name}</Text>
+                <Text modifiers={[font({ size: 12 }), foregroundStyle('secondary'), lineLimit(1)]}>{app.description || t('miniApps.revision', { revision: app.revision })}</Text>
+              </VStack>
+              <Image color={colors.textMuted} size={12} systemName="chevron.right" />
+            </HStack>
+          </Button>)}
+          {!props.miniApps.length && props.miniAppsLoading ? <HStack spacing={9}>
+            <ProgressView modifiers={[controlSize('small')]} />
+            <Text modifiers={[font({ size: 13 }), foregroundStyle('secondary')]}>{t('miniApps.loading')}</Text>
+          </HStack> : null}
+        </Section> : null}
+
         <Section title={t('nav.instance').toLocaleUpperCase()}>
           <ValueRow icon="server.rack" label={t('nav.node')} value={props.nodeName} />
           <ValueRow icon="shippingbox" label={t('instance.runtime')} value={props.runtime} />

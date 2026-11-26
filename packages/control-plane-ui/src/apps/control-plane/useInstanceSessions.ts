@@ -32,7 +32,7 @@ export type SessionTab = {
   label: string;
   title?: string;
   status: string;
-  kind: "terminal" | "browser" | "embedded-browser" | "logs" | "app" | "ai" | "status" | "repository" | "remote-desktop";
+  kind: "terminal" | "browser" | "embedded-browser" | "logs" | "app" | "ai" | "status" | "repository" | "remote-desktop" | "mini-app";
   source?: Record<string, unknown>;
   aiSessions?: AiSessionSummary[];
 };
@@ -291,6 +291,9 @@ export function sessionMeta(session: SessionTab, t: Translate) {
   if (session.kind === "remote-desktop") {
     return t("instances.remoteDesktop.title");
   }
+  if (session.kind === "mini-app") {
+    return t("sessions.tabs.miniApps");
+  }
   const kind = sessionKindDisplayName(typeof session.source?.kind === "string" ? session.source.kind : session.kind, t);
   const id = typeof session.source?.id === "string" ? session.source.id : session.key;
   return [kind, id].filter(Boolean).join(" · ");
@@ -384,6 +387,7 @@ export function sessionKindDisplayName(kind: string, t: Translate) {
     logs: t("sessions.tabs.logs"),
     ai: "AI",
     "remote-desktop": t("instances.remoteDesktop.title"),
+    "mini-app": t("sessions.tabs.miniApps"),
   };
   return labels[kind] || appDisplayName(kind, t);
 }

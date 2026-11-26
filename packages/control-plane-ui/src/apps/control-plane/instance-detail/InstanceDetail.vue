@@ -222,6 +222,7 @@
         :is-closing-all-sessions="isClosingAllSessions"
         :is-instance-action-busy="isInstanceActionBusy"
         :launchable-apps="launchableApps"
+        :mini-apps="miniApps"
         :launching-app="launchingApp"
         :last-refresh-label="lastRefreshLabel"
         :left-session="leftSession"
@@ -287,6 +288,7 @@ import { Box, ExternalLink, Folder, FolderOpen, Package, Play, Plus, RotateCw, S
 import { useI18n } from "vue-i18n";
 import type { AiSessionSummary, InstanceBoardItem, InstanceResourceMetrics, InstanceWithAiSessions, NodeLocalFolder } from "../../../api/types";
 import type { ConfigSyncDirection } from "@task-handoff/protocol/config-sync";
+import type { MiniAppRecord } from "@task-handoff/protocol/mini-apps";
 import { Badge } from "../../../components/ui/badge";
 import { Button } from "../../../components/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../../../components/ui/context-menu";
@@ -336,6 +338,7 @@ const props = defineProps<{
   leftSessionKey: string;
   leftSessionTabs: SessionTab[];
   launchableApps: LaunchableApp[];
+  miniApps: MiniAppRecord[];
   launchingApp: boolean;
   nodeLocalFolders?: NodeLocalFolder[];
   loading: boolean;

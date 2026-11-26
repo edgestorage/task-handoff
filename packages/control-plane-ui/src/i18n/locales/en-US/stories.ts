@@ -126,6 +126,7 @@ export const stories = {
     storyContextNoProjects: "No available projects",
     storyContextPrompt: "Story additional instructions",
     storyContextPromptPlaceholder: "Instructions shared by sessions created from this Story.",
+    agentToolMiniApps: "Mini apps",
     entryAgents: "Entry Agents",
     entryAgentsLoading: "Loading entry Agents...",
     entryAgentsUnsupported: "Entry Agent authorization is not supported by this node agent.",

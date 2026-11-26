@@ -140,6 +140,9 @@ export function eventTopic(type: string) {
   if (type.startsWith("story.")) {
     return "stories";
   }
+  if (type.startsWith("mini-app.")) {
+    return "mini-apps";
+  }
   if (type.startsWith("agent.")) {
     return "agents";
   }

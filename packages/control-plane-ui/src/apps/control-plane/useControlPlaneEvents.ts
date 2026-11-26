@@ -116,6 +116,10 @@ export function useControlPlaneEvents(input: {
     applyEvent: (payload: unknown) => void;
     recoverOpen: () => void | Promise<void>;
   };
+  miniApps?: {
+    applyEvent: (payload: unknown) => boolean;
+    recoverOpen: () => void | Promise<void>;
+  };
   onAuthoritativeState?: (authoritative: boolean) => void;
 }) {
   const queryClient = useQueryClient();
@@ -133,6 +137,7 @@ export function useControlPlaneEvents(input: {
     ["cloudNodeRelay", ["cloudNodeRelay"]],
     ["instances", ["instances"]],
     ["stories", ["stories"]],
+    ["miniApps", ["miniApps"]],
   ] as const).map(([name, domains]) => createAuthoritativeQueryRecovery(
     () => recoverAuthoritativeDomains(domains),
     {
@@ -161,6 +166,7 @@ export function useControlPlaneEvents(input: {
       startKeepalive(current);
       for (const recovery of authoritativeRecoveries) void recovery.start();
       void input.appManagement?.recoverOpen();
+      void input.miniApps?.recoverOpen();
       void input.resourceMetrics?.recoverOpen();
       for (const triggerInstanceId of cachedInstanceIds(instanceId)) {
         void recoverInstanceTriggers(triggerInstanceId);
@@ -304,6 +310,9 @@ export function useControlPlaneEvents(input: {
     if (event.type === "device-trust.changed") {
       input.deviceTrust?.applyEvent(event.payload);
       return true;
+    }
+    if (event.type?.startsWith("mini-app.")) {
+      return input.miniApps?.applyEvent(event.payload) ?? false;
     }
     if (event.type === "node.control-plane-trust.changed") {
       queueDomainInvalidation("cloudNodeRelay");
