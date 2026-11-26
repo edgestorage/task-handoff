@@ -5,6 +5,7 @@ import Fastify from "fastify";
 import { ControlPlaneEventBus } from "../src/control-plane/events/bus.ts";
 import { OperationApprovals } from "../src/control-plane/approvals/operation-approvals.ts";
 import { executeApprovedOperation, registerOperationApprovalRoutes } from "../src/control-plane/http/operation-approval-routes.ts";
+import { THCTL_INTERNAL_APPROVAL_OWNER_HEADER } from "../src/control-plane/http/internal-headers.ts";
 import { setControlPlaneRequestActor } from "../src/control-plane/http/request-actor.ts";
 
 test("operation approval generations fence revisions across Control Plane restarts", () => {
@@ -212,6 +213,52 @@ test("disabled local CLI operations gate, surface and consume approvals through 
   });
   assert.equal(approved.statusCode, 200, approved.body);
   assert.deepEqual(approved.json(), { data: { removed: true } });
+  assert.equal(executions(), 1);
+});
+
+test("managed thctl operations gate through their instance owner and cannot self-approve", async (t) => {
+  const localOperator = localUser("user_owner");
+  const { app, approvals, executions } = await harness({ enabled: false, currentAccess: localOperator });
+  t.after(async () => { approvals.close(); await app.close(); });
+  const managedHeaders = {
+    "x-test-actor": JSON.stringify(localOperator),
+    [THCTL_INTERNAL_APPROVAL_OWNER_HEADER]: "thctl-instance:instance_one",
+  };
+
+  const support = await app.inject({ method: "GET", url: "/api/operation-approvals/support", headers: managedHeaders });
+  assert.equal(support.statusCode, 200, support.body);
+
+  const pendingResponse = await app.inject({ method: "POST", url: "/test/remove-node", headers: managedHeaders });
+  assert.equal(pendingResponse.statusCode, 202, pendingResponse.body);
+  const pendingId = pendingResponse.json().data.id;
+
+  const status = await app.inject({ method: "GET", url: `/api/operation-approvals/${pendingId}/status`, headers: managedHeaders });
+  assert.equal(status.statusCode, 200, status.body);
+  assert.equal(status.json().data.status, "pending");
+
+  const selfDecision = await app.inject({
+    method: "POST",
+    url: `/api/operation-approvals/${pendingId}/decision`,
+    headers: { ...managedHeaders, "content-type": "application/json" },
+    payload: { decision: "approve" },
+  });
+  assert.equal(selfDecision.statusCode, 403, selfDecision.body);
+  assert.match(selfDecision.body, /web UI/);
+
+  const decision = await app.inject({
+    method: "POST",
+    url: `/api/operation-approvals/${pendingId}/decision`,
+    headers: { "x-test-actor": JSON.stringify(localUser("user_approver")), "content-type": "application/json" },
+    payload: { decision: "approve" },
+  });
+  assert.equal(decision.statusCode, 200, decision.body);
+
+  const approved = await app.inject({
+    method: "POST",
+    url: "/test/remove-node",
+    headers: { ...managedHeaders, "x-task-handoff-approval-id": pendingId },
+  });
+  assert.equal(approved.statusCode, 200, approved.body);
   assert.equal(executions(), 1);
 });
 

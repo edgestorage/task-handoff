@@ -9,12 +9,13 @@ const serverPath = path.join(root, "controlled-instance-rs", "crates", "instance
 const remoteDesktopPath = path.join(root, "controlled-instance-rs", "crates", "instance", "src", "remote_desktop.rs");
 const browserControlPath = path.join(root, "controlled-instance-rs", "crates", "instance", "src", "browser_control_routes.rs");
 const browserCdpPath = path.join(root, "controlled-instance-rs", "crates", "instance", "src", "browser_cdp_bridge.rs");
+const thctlInstanceRoutesPath = path.join(root, "controlled-instance-rs", "crates", "instance", "src", "thctl_instance_connection_routes.rs");
 const matrixPath = path.join(root, "controlled-instance-rs", "docs", "http-route-matrix.md");
 
 const BASELINE_HEADING = "## `v0.0.47` compatibility baseline";
 const TARGET_HEADING = "## Target-current Node extensions after `v0.0.47`";
 const BASELINE_ROUTE_COUNT = 202;
-const TARGET_ROUTE_COUNT = 248;
+const TARGET_ROUTE_COUNT = 255;
 const POST_BASELINE_ROUTES = new Set([
   "DELETE /api/browser-control/access",
   "DELETE /api/browser-control/creation-context",
@@ -62,6 +63,13 @@ const POST_BASELINE_ROUTES = new Set([
   "POST /api/internal/remote-desktop/stop",
   "POST /api/internal/remote-desktop/takeover",
   "PUT /api/internal/remote-desktop/settings",
+  "GET /api/thctl-instance-connections",
+  "POST /api/thctl-instance-connections/requests/{}/decision",
+  "DELETE /api/thctl-instance-connections/connections/{}",
+  "GET /api/thctl-instance-connections/events",
+  "POST /api/internal/thctl-instance-http",
+  "GET /api/internal/thctl-instance-ws",
+  "GET /api/internal/thctl-instance-connection",
 ]);
 const WEB_PROXY_METHODS = ["DELETE", "GET", "OPTIONS", "PATCH", "POST", "PUT"];
 const WEB_PROXY_ALIAS_PATH = "/api/apps/sessions/{}/web/";
@@ -132,14 +140,62 @@ function routeBlocks(source) {
   return result;
 }
 
-function parseRustRoute(block, origin) {
-  const pathMatch = block.match(/"([^"]+)"/);
-  if (!pathMatch) return undefined;
-  let index = pathMatch.index + pathMatch[0].length;
+function rustRouteStringConstants() {
+  const constants = new Map();
+  for (const relative of [
+    "controlled-instance-rs/crates/protocol/src/thctl_instance_connections.rs",
+    "controlled-instance-rs/crates/protocol/src/thctl_instance_control.rs",
+  ]) {
+    const source = fs.readFileSync(path.join(root, relative), "utf8");
+    for (const match of source.matchAll(/pub const ([A-Z0-9_]+): &str = "([^"]*)";/g)) {
+      constants.set(match[1], match[2]);
+    }
+  }
+  return constants;
+}
+
+function rustRoutePath(expression, constants) {
+  const source = expression.trim();
+  const literal = source.match(/^"([^"]*)"$/);
+  if (literal) return literal[1];
+  if (constants.has(source)) return constants.get(source);
+  const formatted = source.match(/^&\s*format!\("([^"]*)"\)$/);
+  if (!formatted) return undefined;
+  let output = "";
+  for (let index = 0; index < formatted[1].length; index += 1) {
+    const character = formatted[1][index];
+    if (character === "{" && formatted[1][index + 1] === "{") {
+      output += "{";
+      index += 1;
+    } else if (character === "}" && formatted[1][index + 1] === "}") {
+      output += "}";
+      index += 1;
+    } else if (character === "{") {
+      const end = formatted[1].indexOf("}", index + 1);
+      if (end === -1) return undefined;
+      const name = formatted[1].slice(index + 1, end);
+      if (name === "prefix") {
+        output += "{prefix}";
+        index = end;
+        continue;
+      }
+      const value = constants.get(name);
+      if (value === undefined) return undefined;
+      output += value;
+      index = end;
+    } else {
+      output += character;
+    }
+  }
+  return output;
+}
+
+function firstRustRouteArgument(block) {
+  const start = block.startsWith(".route(") ? ".route(".length : 0;
   let depth = 0;
   let quote = false;
   let escape = false;
-  for (; index < block.length; index += 1) {
+  for (let index = start; index < block.length; index += 1) {
     const character = block[index];
     if (quote) {
       if (escape) escape = false;
@@ -150,19 +206,25 @@ function parseRustRoute(block, origin) {
     if (character === '"') quote = true;
     else if ("([{".includes(character)) depth += 1;
     else if (")]}".includes(character)) depth -= 1;
-    else if (character === "," && depth <= 0) {
-      index += 1;
-      break;
+    else if (character === "," && depth === 0) {
+      return { expression: block.slice(start, index), rest: block.slice(index + 1) };
     }
   }
+  return undefined;
+}
 
-  const chain = block.slice(index);
+function parseRustRoute(block, origin, constants) {
+  const first = firstRustRouteArgument(block);
+  if (!first) return undefined;
+  const routePath = rustRoutePath(first.expression, constants);
+  if (!routePath) return undefined;
+  const chain = first.rest;
   const methods = new Map();
   const methodPattern = /(?:^|\.)\s*(get|post|put|patch|delete|options|any)\(\s*([A-Za-z_][A-Za-z0-9_]*)/g;
   for (const match of chain.matchAll(methodPattern)) {
     methods.set(match[1].toUpperCase() === "ANY" ? "ANY" : match[1].toUpperCase(), match[2]);
   }
-  return { path: pathMatch[1], methods, origin };
+  return { path: routePath, methods, origin };
 }
 
 function rustFunctions(source) {
@@ -204,13 +266,22 @@ function rustRouteSurface() {
   const browserCdp = serverProduction.includes(".merge(crate::browser_cdp_bridge::routes(")
     ? fs.readFileSync(browserCdpPath, "utf8").split("#[cfg(test)]")[0]
     : "";
-  const production = [serverProduction, desktop, browserControl, browserCdp].join("\n");
+  const thctlInstanceRoutes = serverProduction.includes(".merge(crate::thctl_instance_connection_routes::routes(")
+    ? fs.readFileSync(thctlInstanceRoutesPath, "utf8").split("#[cfg(test)]")[0]
+    : "";
+  // Separate source modules with a synthetic function boundary so the last
+  // helper in one module cannot absorb the next module's imports when the
+  // lightweight function indexer slices declarations.
+  const production = [serverProduction, desktop, browserControl, browserCdp, thctlInstanceRoutes]
+    .flatMap((source, index) => [source, `fn __route_file_boundary_${index}() {}`])
+    .join("\n");
   const functions = rustFunctions(production);
+  const routeConstants = rustRouteStringConstants();
   const routes = new Map();
   const unresolved = [];
 
   for (const block of routeBlocks(production)) {
-    const route = parseRustRoute(block, block.slice(0, 80));
+    const route = parseRustRoute(block, block.slice(0, 80), routeConstants);
     if (!route) {
       unresolved.push("unparsed .route() registration");
       continue;

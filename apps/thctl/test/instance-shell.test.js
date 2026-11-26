@@ -13,6 +13,7 @@ import { CliProfileStore } from "../src/config.ts";
 import { defaultStreams } from "../src/output.ts";
 import { runCli } from "../src/program.ts";
 import { createFakeControlPlane } from "./helpers/fake-control-plane.js";
+import { MANAGED_CREDENTIAL, MANAGED_ENDPOINT, managedContext } from "./helpers/managed-instance.js";
 
 const ORIGIN = "http://control-plane.test";
 const LABEL = "control-plane.test";
@@ -294,6 +295,50 @@ test("exec rejects --json and --table before the delimiter but accepts them afte
   const [socket] = sockets;
   socket.open();
   assert.deepEqual(startFrame(socket).command, ["printf", "--json", "--table"]);
+  socket.emitStarted("exec", false);
+  socket.exitCode(0);
+  assert.equal(await run, 0, output.stderr());
+});
+
+test("managed exec requires --yes and targets the instance broker with the shell subprotocol", async () => {
+  const fake = createFakeControlPlane({ origin: MANAGED_ENDPOINT });
+  const requests = [];
+  const context = managedContext(fake, requests, { controlPlaneId: "cp_fakecp0000000" });
+  const deniedOutput = capture();
+  const deniedScript = scriptedSockets();
+  const denied = await runCli(["node", "thctl", "instance", "exec", INSTANCE, "--", "whoami"], {
+    ...context,
+    streams: deniedOutput.streams,
+    isTty: false,
+    terminal: new FakeTerminal(),
+    createWebSocket: deniedScript.createWebSocket,
+  });
+  assert.equal(denied, 4, deniedOutput.stderr());
+  assert.match(deniedOutput.stderr(), /CLI_CONFIRMATION_REQUIRED/);
+  assert.equal(deniedScript.sockets.length, 0);
+
+  const output = capture();
+  const { sockets, createWebSocket } = scriptedSockets();
+  const run = runCli(["node", "thctl", "instance", "exec", INSTANCE, "--yes", "--", "whoami"], {
+    ...context,
+    streams: output.streams,
+    isTty: false,
+    terminal: new FakeTerminal(),
+    createWebSocket,
+  });
+  await waitFor(() => sockets.length === 1, "the managed shell socket");
+  const [socket] = sockets;
+  const url = new URL(socket.options.url);
+  assert.equal(url.origin, "ws://127.0.0.1:4321");
+  assert.equal(url.pathname, "/api/internal/thctl-instance-ws");
+  assert.equal(url.searchParams.get("path"), `/api/controlled-instances/${INSTANCE}/shell`);
+  assert.equal(url.searchParams.get("controlPlaneId"), "cp_fakecp0000000");
+  assert.equal(url.searchParams.get("writeConfirmed"), "1");
+  assert.equal(socket.options.authorization, `Bearer ${MANAGED_CREDENTIAL}`);
+  assert.deepEqual(socket.options.subprotocols, ["task-handoff.instance-shell.2026-10-31"]);
+  assert.equal(context.store.list().length, 0, "managed exec must not select or create a local profile");
+  socket.open();
+  assert.deepEqual(startFrame(socket), { type: "start", mode: "exec", tty: false, command: ["whoami"] });
   socket.emitStarted("exec", false);
   socket.exitCode(0);
   assert.equal(await run, 0, output.stderr());

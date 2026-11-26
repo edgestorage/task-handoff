@@ -35,6 +35,8 @@ export type CliLeaf = {
   write?: boolean;
   /** Shell/exec 自行把本机 SIGINT/SIGTERM 转成终端输入或远端信号。 */
   ownsProcessSignals?: boolean;
+  /** Secret material is read from the process stdin and cannot cross MCP input. */
+  secretInput?: "stdin";
   handler?: CliHandler;
 };
 

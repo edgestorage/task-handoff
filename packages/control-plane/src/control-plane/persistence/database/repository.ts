@@ -38,6 +38,7 @@ import type {
   CloudDeviceTrustRequestRecord,
 } from "../../auth/database/cloud-device-trust-records.ts";
 import type { CloudDeviceAccessContext } from "../../device-trust/access-context.ts";
+import type { ThctlInstanceApprovalRecord } from "../../instances/thctl-instance-approval-record.ts";
 export type { CloudDeviceAccessContext } from "../../device-trust/access-context.ts";
 
 export type ControlPlaneUserStoreMetadata = { schemaVersion: 1; initializedAt?: string };
@@ -106,6 +107,14 @@ export type ControlPlaneCloudDeviceTrustRepository = {
   advanceRevision(bindingId: string, minimum: number): Promise<number>;
 };
 
+export type ControlPlaneThctlInstanceApprovalCollection = {
+  list(): Promise<ThctlInstanceApprovalRecord[]>;
+  get(instanceId: string): Promise<ThctlInstanceApprovalRecord | undefined>;
+  put(record: ThctlInstanceApprovalRecord): Promise<ThctlInstanceApprovalRecord>;
+  delete(instanceId: string): Promise<boolean>;
+  deleteForUser(userId: string): Promise<number>;
+};
+
 export type ControlPlaneDatabaseRepository = {
   readonly dialect: "sqlite" | "postgresql";
   readonly users: ControlPlaneRecordCollection<UserAccountRecord>;
@@ -127,6 +136,7 @@ export type ControlPlaneDatabaseRepository = {
   readonly gitProvisioningIntents: ControlPlaneGitProvisioningCollection;
   readonly gitAudit: ControlPlaneGitAuditCollection;
   readonly cloudDeviceTrust: ControlPlaneCloudDeviceTrustRepository;
+  readonly thctlInstanceApprovals: ControlPlaneThctlInstanceApprovalCollection;
   readonly desktopTurn: DesktopTurnRepository;
   metadata(): Promise<ControlPlaneUserStoreMetadata>;
   putMetadata(metadata: ControlPlaneUserStoreMetadata): Promise<void>;

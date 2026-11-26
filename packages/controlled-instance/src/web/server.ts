@@ -225,7 +225,7 @@ import { AppProfileCreateInputSchema, AppProfileListSchema, AppProfileRenameInpu
 import { TriggerSourceSchema, TriggerActionSchema, TriggerPolicySchema, TriggerTargetSchema } from "@task-handoff/protocol/triggers";
 import { bridgeWebSockets, TASK_HANDOFF_WEBSOCKET_SERVER_OPTIONS } from "@task-handoff/protocol/websocket-bridge";
 import { SESSION_STREAM_PROTOCOL_VERSION, SessionStreamsHelloEventType } from "@task-handoff/protocol/events";
-import { AppInstallSourceUpdateSchema, AppManagementOperationRequestSchema, CodexInstanceSettingsSchema, UpdateControlledInstanceNodeAgentConnectionSchema } from "@task-handoff/protocol/control-plane";
+import { AppInstallEnvironmentPrepareRequestSchema, AppInstallSourceUpdateSchema, AppManagementOperationRequestSchema, CodexInstanceSettingsSchema, UpdateControlledInstanceNodeAgentConnectionSchema } from "@task-handoff/protocol/control-plane";
 import { StoryAutomationInstanceCreateInputSchema, StoryAutomationInstanceCreateResultSchema } from "@task-handoff/protocol/story-automation-instance";
 import {
   AgentRunInstanceProbeStateSchema,
@@ -243,8 +243,14 @@ import { BrowserControlService } from "./browser-control";
 import { BrowserControlRelayRegistry } from "./browser-control-relay";
 import { registerBrowserControlRoutes } from "./browser-control-routes";
 import { registerBrowserCdpBridgeRoutes } from "./browser-cdp-bridge";
+import { ThctlInstanceConnectionService } from "./thctl-instance-connection-service";
+import { registerThctlInstanceConnectionRoutes } from "./thctl-instance-connection-routes";
+import { ThctlInstanceHttpBroker } from "./thctl-instance-http-broker";
+import { ThctlInstanceAgentTools } from "./thctl-instance-agent-tools";
+import { THCTL_INSTANCE_CONNECTIONS_READY } from "./thctl-instance-connections";
 import type { AiSessionAgentToolName } from "@task-handoff/protocol/ai-session-agent-tools";
 import { BROWSER_AGENT_TOOL_NAMES } from "@task-handoff/protocol/browser-agent-tools";
+import { THCTL_INSTANCE_AGENT_TOOL_NAMES } from "@task-handoff/protocol/thctl-instance-agent-tools";
 import { EMBEDDED_BROWSER_ACCESS_WAIT_MS, EMBEDDED_BROWSER_CHANNEL_PROTOCOL_VERSION, EmbeddedBrowserCdpAccessResultSchema } from "@task-handoff/protocol/embedded-browser-control";
 
 const WebSocketClient = require("ws");
@@ -785,6 +791,15 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   const events = new WebEventBus();
   const browserControl = new BrowserControlService();
   const browserControlRelay = new BrowserControlRelayRegistry(browserControl);
+  const thctlInstanceConnections = new ThctlInstanceConnectionService({
+    instanceId: process.env.TASK_HANDOFF_INSTANCE_ID || "standalone",
+  });
+  const thctlInstanceEndpoint = () => {
+    const address = app?.server?.address();
+    if (address && typeof address === "object") return `http://127.0.0.1:${address.port}`;
+    if (options.agentToolsBaseUrl) return options.agentToolsBaseUrl.replace(/\/+$/, "");
+    return `http://127.0.0.1:${Number(process.env.TASK_HANDOFF_WEB_PORT || 8080)}`;
+  };
   const browserCdpHttpEndpoint = (
     options.agentToolsBaseUrl || `http://127.0.0.1:${process.env.TASK_HANDOFF_WEB_PORT || 8080}`
   ).replace(/\/+$/, "");
@@ -792,8 +807,14 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     events.publish(event.type, event.payload);
     if (event.type === "browser.registry.changed") browserControlRelay.notifyBrowserStateChanged();
   });
+  const withInstanceAgentTools = (tools: readonly AiSessionAgentToolName[]): AiSessionAgentToolName[] => [
+    ...new Set<AiSessionAgentToolName>([
+      ...tools,
+      ...(THCTL_INSTANCE_CONNECTIONS_READY ? THCTL_INSTANCE_AGENT_TOOL_NAMES : []),
+    ]),
+  ];
   const withBrowserAgentTools = (tools: readonly AiSessionAgentToolName[]): AiSessionAgentToolName[] => [
-    ...new Set<AiSessionAgentToolName>([...tools, ...BROWSER_AGENT_TOOL_NAMES]),
+    ...new Set<AiSessionAgentToolName>([...withInstanceAgentTools(tools), ...BROWSER_AGENT_TOOL_NAMES]),
   ];
   const appRuntime = options.appRuntime || new AppRuntimeManager(storagePaths, undefined, { managedAppRoot });
   const app = Fastify({ logger: withSafeLogDestination(options.logger) as FastifyServerOptions["logger"] });
@@ -803,6 +824,13 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     dataDir: storagePaths.dataDir,
     stateDir: appManagementStateDir,
     warn: (message) => app.log?.warn?.({ message }, "app install environment warning"),
+  });
+  const thctlInstanceHttpBroker = new ThctlInstanceHttpBroker({
+    connections: () => thctlInstanceConnections.authorizedConnections(),
+  });
+  appRuntime.replaceRuntimeEnvironment(thctlInstanceHttpBroker.environment(thctlInstanceEndpoint()));
+  const thctlInstanceAgentTools = new ThctlInstanceAgentTools({
+    connections: thctlInstanceConnections,
   });
   app.addContentTypeParser("application/octet-stream", (_request, payload, done) => done(null, payload));
   const desktopService = options.desktopService || new DesktopService({
@@ -889,10 +917,10 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     onWarning: (warning) => app.log.warn({ warning }, "AI session history entry was sanitized"),
     onRemove: (sessionId) => aiSessionConversationAttachments.releaseSession(sessionId),
   });
-  const aiSessionController = new AiSessionController(aiSessions, async (session) => withBrowserAgentTools(
+  const aiSessionController = new AiSessionController(aiSessions, async (session) => (
     session.storyId && nodeAgentClient.enabled()
-      ? (await nodeAgentClient.resolveStoryAgentToolsForSession(session.id, session.storyId)).enabledTools
-      : [],
+      ? withBrowserAgentTools((await nodeAgentClient.resolveStoryAgentToolsForSession(session.id, session.storyId)).enabledTools)
+      : withInstanceAgentTools([])
   ));
   let aiSessionClose: AiSessionCloseCoordinator | undefined;
   const aiSessionProviderCapabilities = () => aiSessionProviders.capabilities();
@@ -963,6 +991,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
         protocolVersion: EMBEDDED_BROWSER_CHANNEL_PROTOCOL_VERSION,
       });
     },
+    ...(THCTL_INSTANCE_CONNECTIONS_READY ? { thctlInstanceTools: thctlInstanceAgentTools } : {}),
   }) : undefined;
   const replaceManagedAppEnvironment = () => appRuntime.replaceManagedEnvironment(installEnvironment.runtimeEnvironment(managedAppEnvironment(managedModelEnv)));
   installEnvironment.onChange(replaceManagedAppEnvironment);
@@ -986,6 +1015,12 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     relay: browserControlRelay,
     httpEndpoint: browserCdpHttpEndpoint,
     sessionExists: (sessionRef) => Boolean(aiSessions.get(sessionRef)),
+  });
+  registerThctlInstanceConnectionRoutes({
+    app,
+    service: thctlInstanceConnections,
+    broker: thctlInstanceHttpBroker,
+    registrationToken: process.env.TASK_HANDOFF_REGISTRATION_TOKEN?.trim(),
   });
   const instanceShellRuntime = new InstanceShellRuntime({
     environment: () => appRuntime.processEnvironment(),
@@ -1014,6 +1049,8 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   });
 
   app.addHook("onClose", async () => {
+    thctlInstanceHttpBroker.close();
+    thctlInstanceConnections.close();
     await instanceShellRuntime.shutdown(1001, "Controlled instance is shutting down.");
     attachmentDraftStreams.dispose();
     nodeAgentClient.stop();
@@ -1516,10 +1553,10 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
         providerSessionId: item.providerSessionId,
       },
     }),
-    resolveStoryAgentTools: async (item) => withBrowserAgentTools(
+    resolveStoryAgentTools: async (item) => (
       item.storyId && nodeAgentClient.enabled()
-        ? (await nodeAgentClient.resolveStoryAgentToolsForStory(item.storyId)).enabledTools
-        : [],
+        ? withBrowserAgentTools((await nodeAgentClient.resolveStoryAgentToolsForStory(item.storyId)).enabledTools)
+        : withInstanceAgentTools([])
     ),
     resumeProvider: async (item, storyAgentTools) => {
       return aiSessionProviders.resume(item, storyAgentTools);
@@ -1534,10 +1571,10 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       await aiSessionProviders.ensureReady(agent);
     },
     resolveModelSelection: (agent, requested) => resolveControlledPrivateModelSelection(privateModelCatalog, agent, requested, { intent: "target" }),
-    resolveStoryAgentTools: async (storyId) => withBrowserAgentTools(
+    resolveStoryAgentTools: async (storyId) => (
       storyId && nodeAgentClient.enabled()
-        ? (await nodeAgentClient.resolveStoryAgentToolsForStory(storyId)).enabledTools
-        : [],
+        ? withBrowserAgentTools((await nodeAgentClient.resolveStoryAgentToolsForStory(storyId)).enabledTools)
+        : withInstanceAgentTools([])
     ),
     onDiagnostic: (diagnostic) => app.log.warn({ diagnostic }, "AI session create compensation"),
     onTiming: (timing) => app.log.info({ ...timing, traceId: timing.clientRequestId }, "ai-session.create.coordinator"),
@@ -1560,10 +1597,10 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     prepareManagedWorktree: async (source, clientRequestId) => repositoryAiSessionWorkspace.prepareForkWorktree(source.id, clientRequestId),
     validateManagedWorktree: async (source, worktreeId, cwd) => repositoryAiSessionWorkspace.validateForkWorktree(source.id, worktreeId, cwd),
     removeManagedWorktree: async (source, worktreeId) => repositoryAiSessionWorkspace.removeForkWorktree(source.id, worktreeId),
-    resolveStoryAgentTools: async (source) => withBrowserAgentTools(
+    resolveStoryAgentTools: async (source) => (
       source.storyId && nodeAgentClient.enabled()
-        ? (await nodeAgentClient.resolveStoryAgentToolsForSession(source.id, source.storyId)).enabledTools
-        : []
+        ? withBrowserAgentTools((await nodeAgentClient.resolveStoryAgentToolsForSession(source.id, source.storyId)).enabledTools)
+        : withInstanceAgentTools([])
     ),
     onDiagnostic: (diagnostic) => app.log.warn({ diagnostic }, "AI session Fork compensation"),
   });
@@ -1602,6 +1639,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       }
     }));
     browserControl.cleanupSession(sessionId);
+    thctlInstanceConnections.cleanupSession(sessionId);
   };
   aiSessionClose = new AiSessionCloseCoordinator({
     registry: aiSessions,
@@ -3346,7 +3384,8 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
 
   app.post("/api/apps/install-environment/prepare", async (_request, reply) => {
     try {
-      const environment = await installEnvironment.prepareNodeToolchain();
+      const input = AppInstallEnvironmentPrepareRequestSchema.parse(_request.body || {});
+      const environment = await installEnvironment.prepareNodeToolchain(input);
       appManagement.publishSnapshot();
       return { data: { environment } };
     } catch (error) {

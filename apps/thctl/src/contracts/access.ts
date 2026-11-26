@@ -48,7 +48,7 @@ export const userAccessLeaves: readonly CliLeaf[] = [
     id: "user password-reset", group: "user", name: "password-reset", stage: "B", write: true, summary: "Reset a user's password (password is read from stdin)",
     args: [{ name: "userId", description: "User ID", required: true }],
     options: [{ flags: "--require-change", description: "Require the user to change the password at next sign-in" }],
-    input: inputOf({ userId: z.string(), requireChange: z.boolean().optional() }), output: looseOutput, outputPinned: false, handler: userPasswordReset,
+    input: inputOf({ userId: z.string(), requireChange: z.boolean().optional() }), output: looseOutput, outputPinned: false, secretInput: "stdin", handler: userPasswordReset,
   },
   {
     id: "user role list", group: "user", name: "role list", stage: "B", summary: "List roles",

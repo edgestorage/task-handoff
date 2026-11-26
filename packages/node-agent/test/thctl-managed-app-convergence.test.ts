@@ -1,0 +1,280 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  AppManagementSnapshotSchema,
+  type AppManagementJob,
+  type AppManagementSnapshot,
+  type ManagedAppProjection,
+} from "@task-handoff/protocol/control-plane";
+import { THCTL_INSTANCE_CLI_MANAGED_VERSION } from "@task-handoff/protocol/internal/thctl-instance-cli";
+import { ThctlManagedAppConvergence } from "../src/instances/thctl-managed-app-convergence.ts";
+
+const NOW = Date.parse("2026-11-26T10:00:00.000Z");
+const INSTANCE = {
+  id: "instance_alpha",
+  status: "running",
+  targetStatus: "reachable",
+  registrationToken: "registration-token",
+  processIncarnationId: "incarnation_one",
+};
+
+function snapshot(options: {
+  app?: Partial<ManagedAppProjection>;
+  nodeState?: "host" | "private" | "missing";
+  activeJobs?: AppManagementJob[];
+  recentJobs?: AppManagementJob[];
+} = {}): AppManagementSnapshot {
+  return AppManagementSnapshotSchema.parse({
+    streamId: "app_stream",
+    sequence: 1,
+    capabilities: {
+      platform: "linux",
+      arch: "x64",
+      installers: ["npm"],
+      privilege: "user",
+      installerAccess: { npmGlobalWritable: true },
+    },
+    apps: [{
+      id: "thctl",
+      name: "thctl",
+      kind: "tty",
+      state: "not-installed",
+      managementSource: "none",
+      canInstall: true,
+      canUninstall: false,
+      canUpdate: false,
+      ...options.app,
+    }],
+    activeJobs: options.activeJobs || [],
+    recentJobs: options.recentJobs || [],
+    installEnvironment: {
+      revision: 1,
+      settings: { profile: "official", custom: {} },
+      effective: {},
+      node: {
+        state: options.nodeState || "private",
+        version: "24.19.0",
+        npmVersion: "11.6.2",
+        minimumVersion: "24.15.0",
+        managedVersion: "24.19.0",
+      },
+      observedAt: "2026-11-26T10:00:00.000Z",
+    },
+    observedAt: "2026-11-26T10:00:00.000Z",
+  });
+}
+
+function successfulJob(operation: "install" | "update", requestId?: string): AppManagementJob {
+  return {
+    id: `job_${operation}`,
+    ...(requestId ? { requestId } : {}),
+    appId: "thctl",
+    operation,
+    state: "succeeded",
+    requestedAt: "2026-11-26T10:00:00.000Z",
+    startedAt: "2026-11-26T10:00:01.000Z",
+    finishedAt: "2026-11-26T10:00:02.000Z",
+    updatedAt: "2026-11-26T10:00:02.000Z",
+  };
+}
+
+function fixture(responses: Array<(url: string, init?: RequestInit) => unknown>) {
+  const calls: Array<{ url: string; init?: RequestInit }> = [];
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    calls.push({ url, init });
+    const index = calls.length - 1;
+    const route = responses[index];
+    if (!route) throw new Error(`Unexpected request ${url}`);
+    const body = route(url, init);
+    return new Response(JSON.stringify({ data: body }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  const convergence = new ThctlManagedAppConvergence({
+    resolveInstanceWeb: async () => `http://127.0.0.1:43123/`,
+    fetchImpl,
+    now: () => NOW,
+    sleep: async () => undefined,
+    logger: { info() {}, warn() {} },
+  });
+  return { calls, convergence };
+}
+
+test("an exact installed version converges without starting an install", async () => {
+  const { calls, convergence } = fixture([
+    () => snapshot({ app: { state: "installed", managementSource: "recipe", version: THCTL_INSTANCE_CLI_MANAGED_VERSION } }),
+  ]);
+
+  assert.equal(await convergence.converge(INSTANCE), "converged");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.url, "http://127.0.0.1:43123/api/apps/management");
+
+  assert.equal(await convergence.converge(INSTANCE), "converged");
+  assert.equal(calls.length, 1, "a converged instance is not re-read on every heartbeat");
+});
+
+test("missing private Node and thctl are prepared and installed outside an execution request", async () => {
+  const { calls, convergence } = fixture([
+    () => snapshot({ nodeState: "host" }),
+    () => ({
+      environment: snapshot({ nodeState: "private" }).installEnvironment,
+    }),
+    () => snapshot({ nodeState: "private" }),
+    () => ({ job: successfulJob("install") }),
+    () => snapshot({
+      app: {
+        state: "installed",
+        managementSource: "recipe",
+        version: THCTL_INSTANCE_CLI_MANAGED_VERSION,
+      },
+    }),
+  ]);
+
+  assert.equal(await convergence.converge(INSTANCE), "converged");
+  assert.deepEqual(calls.map((call) => new URL(call.url).pathname), [
+    "/api/apps/management",
+    "/api/apps/install-environment/prepare",
+    "/api/apps/management",
+    "/api/apps/thctl/install",
+    "/api/apps/management",
+  ]);
+  assert.deepEqual(JSON.parse(String(calls[1]?.init?.body)), { requirePrivateNodeRuntime: true });
+  const installBody = JSON.parse(String(calls[3]?.init?.body)) as { requestId?: string };
+  assert.match(installBody.requestId || "", /^thctljob_[a-z0-9]{13}$/);
+});
+
+test("private Node preparation is not interrupted by the short management timeout", async () => {
+  const calls: string[] = [];
+  let managementCalls = 0;
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const pathname = new URL(String(input)).pathname;
+    calls.push(pathname);
+    let data: unknown;
+    if (pathname === "/api/apps/management") {
+      managementCalls += 1;
+      data = managementCalls === 1
+        ? snapshot({ nodeState: "host" })
+        : managementCalls === 2
+          ? snapshot({ nodeState: "private" })
+          : snapshot({
+              app: {
+                state: "installed",
+                managementSource: "recipe",
+                version: THCTL_INSTANCE_CLI_MANAGED_VERSION,
+              },
+            });
+    } else if (pathname === "/api/apps/install-environment/prepare") {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, 80);
+        init?.signal?.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(init.signal?.reason);
+        }, { once: true });
+      });
+      data = { environment: snapshot({ nodeState: "private" }).installEnvironment };
+    } else if (pathname === "/api/apps/thctl/install") {
+      data = { job: successfulJob("install") };
+    } else {
+      throw new Error(`Unexpected request ${pathname}`);
+    }
+    return new Response(JSON.stringify({ data }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  const convergence = new ThctlManagedAppConvergence({
+    resolveInstanceWeb: async () => "http://127.0.0.1:43123/",
+    fetchImpl,
+    requestTimeoutMs: 10,
+    prepareTimeoutMs: 1_000,
+    now: () => NOW,
+    sleep: async () => undefined,
+    logger: { info() {}, warn() {} },
+  });
+
+  assert.equal(await convergence.converge(INSTANCE), "converged");
+  assert.deepEqual(calls, [
+    "/api/apps/management",
+    "/api/apps/install-environment/prepare",
+    "/api/apps/management",
+    "/api/apps/thctl/install",
+    "/api/apps/management",
+  ]);
+});
+
+test("an installed older version is updated to the exact managed version", async () => {
+  const { calls, convergence } = fixture([
+    () => snapshot({
+      app: {
+        state: "installed",
+        managementSource: "recipe",
+        version: "0.0.61",
+        canInstall: false,
+        canUpdate: true,
+      },
+    }),
+    () => ({ job: successfulJob("update") }),
+    () => snapshot({
+      app: {
+        state: "installed",
+        managementSource: "recipe",
+        version: THCTL_INSTANCE_CLI_MANAGED_VERSION,
+      },
+    }),
+  ]);
+
+  assert.equal(await convergence.converge(INSTANCE), "converged");
+  assert.equal(new URL(calls[1]!.url).pathname, "/api/apps/thctl/update");
+});
+
+test("platform-unsupported thctl remains a visible unsupported result", async () => {
+  const { calls, convergence } = fixture([
+    () => snapshot({
+      app: {
+        state: "unsupported",
+        canInstall: false,
+        installReason: { code: "UNSUPPORTED_PLATFORM", message: "Windows is not supported." },
+      },
+    }),
+  ]);
+
+  assert.equal(await convergence.converge(INSTANCE), "unsupported");
+  assert.equal(calls.length, 1);
+});
+
+test("a fixed operation failure is deferred instead of retried on every heartbeat", async () => {
+  const { calls, convergence } = fixture([
+    () => snapshot({
+      app: {
+        canInstall: false,
+        installReason: { code: "INSTALLER_UNAVAILABLE", message: "npm is unavailable." },
+      },
+    }),
+  ]);
+
+  assert.equal(await convergence.converge(INSTANCE), "failed");
+  assert.equal(await convergence.converge(INSTANCE), "deferred");
+  assert.equal(calls.length, 1);
+});
+
+test("concurrent reports share one convergence pass", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const { calls, convergence } = fixture([
+    () => snapshot({ app: { state: "installed", managementSource: "recipe", version: THCTL_INSTANCE_CLI_MANAGED_VERSION } }),
+  ]);
+  const originalFetch = convergence["fetchImpl"];
+  convergence["fetchImpl"] = (async (input: string | URL | Request, init?: RequestInit) => {
+    await gate;
+    return originalFetch(input, init);
+  }) as typeof fetch;
+
+  const first = convergence.converge(INSTANCE);
+  const second = convergence.converge(INSTANCE);
+  assert.equal(first, second);
+  release();
+  assert.equal(await first, "converged");
+  assert.equal(calls.length, 1);
+});

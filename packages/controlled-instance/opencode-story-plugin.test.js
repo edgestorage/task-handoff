@@ -4,6 +4,7 @@ import { createOpenCodeStoryPlugin } from "./src/opencode-story-plugin.ts";
 import { STORY_AGENT_TOOL_NAMES } from "@task-handoff/protocol/story-agent-tools";
 import { AGENT_INVOCATION_TOOL_NAMES } from "@task-handoff/protocol/agent-invocation-tools";
 import { BROWSER_AGENT_TOOL_NAMES, BROWSER_CDP_ACCESS_DESCRIPTION } from "@task-handoff/protocol/browser-agent-tools";
+import { THCTL_INSTANCE_AGENT_TOOL_NAMES } from "@task-handoff/protocol/thctl-instance-agent-tools";
 
 test("OpenCode Story plugin forwards the host-provided session identity", async () => {
   let request;
@@ -74,4 +75,41 @@ test("OpenCode Agent tool forwards provider-owned call identity outside model ar
     callId: "call-1",
   });
   assert.equal(JSON.parse(result).runId, "run-1");
+});
+
+test("OpenCode exposes instance thctl tools only when enabled and keeps session identity out of arguments", async () => {
+  const previous = process.env.TASK_HANDOFF_THCTL_INSTANCE_CONNECTIONS_ENABLED;
+  process.env.TASK_HANDOFF_THCTL_INSTANCE_CONNECTIONS_ENABLED = "1";
+  let request;
+  try {
+    const hooks = await createOpenCodeStoryPlugin({
+      endpoint: "http://127.0.0.1:8080/api/internal/agent-tools",
+      token: "private-token",
+      fetch: async (url, init) => {
+        request = { url, init };
+        return new Response(JSON.stringify({ data: { ok: true, controlPlaneId: "cp_one" } }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    })();
+    for (const name of THCTL_INSTANCE_AGENT_TOOL_NAMES) assert.ok(hooks.tool[name]);
+    assert.equal(hooks.tool.thctl_instance_execute, undefined);
+    assert.equal("sessionID" in hooks.tool.thctl_instance_connection.args, false);
+    const result = await hooks.tool.thctl_instance_connection.execute(
+      {},
+      { sessionID: "ses_opencode_1", callID: "call_1", abort: new AbortController().signal },
+    );
+    assert.deepEqual(JSON.parse(request.init.body), {
+      provider: "opencode",
+      providerSessionId: "ses_opencode_1",
+      tool: "thctl_instance_connection",
+      arguments: {},
+      callId: "call_1",
+    });
+    assert.equal(JSON.parse(result).ok, true);
+  } finally {
+    if (previous === undefined) delete process.env.TASK_HANDOFF_THCTL_INSTANCE_CONNECTIONS_ENABLED;
+    else process.env.TASK_HANDOFF_THCTL_INSTANCE_CONNECTIONS_ENABLED = previous;
+  }
 });

@@ -303,7 +303,39 @@ export type ThctlConnection = {
   identity: VerifiedControlPlaneIdentity;
   client: ControlPlaneClient;
   store: CliProfileStore;
+  /** True only when every HTTP and WebSocket command is brokered by a controlled instance. */
+  managed: boolean;
+  webSocketTarget: (options: {
+    path: string;
+    subprotocols?: readonly string[];
+    writeConfirmed?: boolean;
+  }) => {
+    url: string;
+    authorization: string;
+    subprotocols?: readonly string[];
+    onUnauthorized?: () => void;
+  };
 };
+
+export function directWebSocketTarget(
+  origin: string,
+  resolveToken: () => string | undefined,
+  onUnauthorized: () => void,
+  options: { path: string; subprotocols?: readonly string[] },
+) {
+  const token = resolveToken();
+  if (!token) {
+    throw new ThctlError("CLI_NOT_AUTHENTICATED", "No CLI session is stored for this profile. Run `thctl login`.", CLI_EXIT_CODES.notAuthenticated);
+  }
+  const url = new URL(requestUrl(origin, options.path));
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  return {
+    url: url.toString(),
+    authorization: `Bearer ${token}`,
+    ...(options.subprotocols ? { subprotocols: options.subprotocols } : {}),
+    onUnauthorized,
+  };
+}
 
 export async function connectToControlPlane(options: {
   store: CliProfileStore;
@@ -362,7 +394,19 @@ export async function connectToControlPlane(options: {
       await acquireLocalTrustCredential({ profile, identity, fetchImpl, secrets });
     }
   }
-  return { profile: refreshed, identity, client, store } satisfies ThctlConnection;
+  return {
+    profile: refreshed,
+    identity,
+    client,
+    store,
+    managed: false,
+    webSocketTarget: (options) => directWebSocketTarget(
+      profile.origin,
+      () => secrets.read(profile.label)?.sessionToken,
+      () => secrets.remove(profile.label),
+      options,
+    ),
+  } satisfies ThctlConnection;
 }
 
 /** 身份快照只在协议版本或 capability 变化时写回，避免每条命令都改配置。 */

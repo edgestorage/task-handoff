@@ -303,37 +303,6 @@ fn bundled_recipe() -> InstallRecipe {
     }
 }
 
-fn node_recipe(
-    installer: AppInstaller,
-    package: &str,
-    privilege: AppInstallPrivilege,
-) -> InstallRecipe {
-    node_recipe_with_version(installer, package, false, None, privilege)
-}
-
-fn node_recipe_with_version(
-    installer: AppInstaller,
-    package: &str,
-    managed: bool,
-    version: Option<&str>,
-    privilege: AppInstallPrivilege,
-) -> InstallRecipe {
-    InstallRecipe::NodePackage {
-        platforms: vec![
-            FinalComputerPlatform::Linux,
-            FinalComputerPlatform::Darwin,
-            FinalComputerPlatform::Win32,
-        ],
-        arches: Some(vec![FinalComputerArch::X64, FinalComputerArch::Arm64]),
-        privilege: Some(privilege),
-        installer,
-        packages: vec![package.to_string()],
-        managed,
-        version: version.map(ToString::to_string),
-        bin_name: None,
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn native_recipe(
     platform: FinalComputerPlatform,
@@ -898,18 +867,19 @@ pub fn builtin_managed_app_definitions() -> Vec<ManagedAppDefinition> {
         launchable: false,
         hidden_from_app_management: false,
         detection: launcher_detection(),
-        recipes: vec![
-            node_recipe(
-                AppInstaller::Npm,
-                "@task-handoff/thctl",
-                AppInstallPrivilege::User,
+        recipes: vec![InstallRecipe::NodePackage {
+            platforms: vec![FinalComputerPlatform::Linux, FinalComputerPlatform::Darwin],
+            arches: Some(vec![FinalComputerArch::X64, FinalComputerArch::Arm64]),
+            privilege: Some(AppInstallPrivilege::User),
+            installer: AppInstaller::Npm,
+            packages: vec!["@task-handoff/thctl".to_string()],
+            managed: true,
+            version: Some(
+                controlled_instance_protocol::thctl_instance_control::THCTL_INSTANCE_CLI_MANAGED_VERSION
+                    .to_string(),
             ),
-            node_recipe(
-                AppInstaller::Npm,
-                "@task-handoff/thctl",
-                AppInstallPrivilege::PasswordlessSudo,
-            ),
-        ],
+            bin_name: None,
+        }],
     });
     definitions.push(crate::remote_desktop::definition());
     if let Some(claude) = definitions
@@ -2259,11 +2229,10 @@ mod tests {
         assert!(select_install_recipe(&codex, &caps).recipe.is_some());
         let thctl = find_builtin_managed_app("thctl").expect("thctl");
         let selection = select_install_recipe(&thctl, &caps);
-        assert!(selection.recipe.is_none());
-        assert_eq!(
-            selection.reason.map(|reason| reason.code),
-            Some(ManagedAppActionReasonCode::InstallerNotWritable)
-        );
+        assert!(selection
+            .recipe
+            .as_ref()
+            .is_some_and(InstallRecipe::is_managed_node_package));
     }
 
     #[test]

@@ -140,8 +140,31 @@ export function detectManagedApp(
       : "broken" as const;
   const versionRule = state === "installed" ? definition.detection.find((rule) => rule.versionArgs?.length) : undefined;
   const versionCommand = versionRule?.type === "launcher-executable" ? definition.launcher.command : versionRule?.command;
-  const version = versionRule && versionCommand && options.version ? options.version(versionCommand, versionRule.versionArgs || []) : undefined;
+  const version = versionRule && versionCommand
+    ? (options.version || ((command, args) => probeManagedAppVersion(definition, executable, command, args)))(versionCommand, versionRule.versionArgs || [])
+    : undefined;
   return { state, executablePaths, ...(version?.trim() ? { version: version.trim().slice(0, 120) } : {}) };
+}
+
+function probeManagedAppVersion(
+  definition: ManagedAppDefinition,
+  executable: (command: string, env?: NodeJS.ProcessEnv, cwd?: string) => string | undefined,
+  command: string,
+  args: string[],
+) {
+  const env = { ...process.env, ...definition.launcher.env };
+  const resolved = executable(command, env, definition.launcher.cwd);
+  if (!resolved) return undefined;
+  const invocation = commandInvocation(resolved, args, { env, cwd: definition.launcher.cwd });
+  const result = spawnSync(invocation.executable, invocation.args, {
+    env: invocation.env,
+    cwd: definition.launcher.cwd,
+    encoding: "utf8",
+    timeout: 2_000,
+    maxBuffer: 64 * 1024,
+  });
+  if (result.status !== 0) return undefined;
+  return `${result.stdout || ""}${result.stderr || ""}`.trim() || undefined;
 }
 
 function privilegeAllows(actual: FinalComputerCapabilities["privilege"], required: ManagedAppRecipePrivilege = "user") {

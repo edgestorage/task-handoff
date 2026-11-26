@@ -23,17 +23,17 @@ use controlled_instance_protocol::{
     AgentRunMemberInstanceCreateResult, AgentRunMemberInstanceStatus, AgentRunResult,
     AiSessionConsumerProjection, AiSessionConversationAttachment, AiSessionTransientSubscription,
     AiSessionWorkspaceSelection, ApiEnvelope, ApiError, ApiErrorEnvelope, AppDisplayOptions,
-    AppInstallSourceUpdate, AppLaunchRequest, AppManagementOperation,
-    AppManagementOperationRequest, ConfigSyncDirection, ConfigSyncPreset, ConfigSyncRequest,
-    ManagedModelEnvironment, RepositoryAiSessionLaunchResult, RepositoryAiSessionWorkspace,
-    RepositoryAiSessionWorkspaceBranch, RepositoryAiSessionWorkspaceBranchKind,
-    RepositoryAiSessionWorkspaceCheckout, RepositoryAiSessionWorkspaceCheckoutRequest,
-    RepositoryAiSessionWorkspaceInspectRequest, RepositoryAvailability, RepositoryChangeScope,
-    RepositoryCheckoutBranchRequest, RepositoryCommitRequest, RepositoryCreateBranchRequest,
-    RepositoryCreateFileRequest, RepositoryCreateTrackingBranchRequest,
-    RepositoryCreateWorktreeAiSessionRequest, RepositoryCreateWorktreeRequest,
-    RepositoryDeleteBranchRequest, RepositoryDeleteFileRequest, RepositoryFetchRequest,
-    RepositoryMoveWorktreePreflightRequest, RepositoryMoveWorktreeRequest,
+    AppInstallEnvironmentPrepareRequest, AppInstallSourceUpdate, AppLaunchRequest,
+    AppManagementOperation, AppManagementOperationRequest, ConfigSyncDirection, ConfigSyncPreset,
+    ConfigSyncRequest, ManagedModelEnvironment, RepositoryAiSessionLaunchResult,
+    RepositoryAiSessionWorkspace, RepositoryAiSessionWorkspaceBranch,
+    RepositoryAiSessionWorkspaceBranchKind, RepositoryAiSessionWorkspaceCheckout,
+    RepositoryAiSessionWorkspaceCheckoutRequest, RepositoryAiSessionWorkspaceInspectRequest,
+    RepositoryAvailability, RepositoryChangeScope, RepositoryCheckoutBranchRequest,
+    RepositoryCommitRequest, RepositoryCreateBranchRequest, RepositoryCreateFileRequest,
+    RepositoryCreateTrackingBranchRequest, RepositoryCreateWorktreeAiSessionRequest,
+    RepositoryCreateWorktreeRequest, RepositoryDeleteBranchRequest, RepositoryDeleteFileRequest,
+    RepositoryFetchRequest, RepositoryMoveWorktreePreflightRequest, RepositoryMoveWorktreeRequest,
     RepositoryPublishRequest, RepositoryPullRequest, RepositoryPushRequest,
     RepositoryRemoveWorktreeRequest, RepositoryRenameFileRequest, RepositoryRuntimePathInput,
     RepositorySessionKind, RepositoryStartAiSessionRequest, RepositoryWriteFileRequest,
@@ -239,6 +239,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/instance/status", get(instance_status))
         .merge(crate::remote_desktop::routes(state.clone()))
         .merge(crate::browser_control_routes::routes())
+        .merge(crate::thctl_instance_connection_routes::routes())
         .merge(crate::browser_cdp_bridge::routes())
         .route("/api/instance/capabilities", get(capabilities))
         .route("/api/workspace/status", get(workspace_status))
@@ -4242,6 +4243,7 @@ pub async fn run_web(options: ServerOptions) -> anyhow::Result<()> {
     let listener = TcpListener::bind((bind_host.as_str(), bind_port)).await?;
     let local = listener.local_addr()?;
     state.set_browser_cdp_http_endpoint(format!("http://127.0.0.1:{}", local.port()));
+    state.set_thctl_instance_http_endpoint(format!("http://127.0.0.1:{}", local.port()));
     info!(address = %local, draining = state.is_draining(), "controlled instance HTTP server listening");
     state.start_node_agent();
     let server_state = state.clone();
@@ -4258,6 +4260,8 @@ pub async fn run_web(options: ServerOptions) -> anyhow::Result<()> {
         .await;
     server_state.stop_node_agent().await;
     server_state.stop_ai_session_services().await;
+    server_state.thctl_instance_http_broker.close().await;
+    server_state.thctl_instance_connections.close();
     let _ = server_state.desktop_service.close().await;
     server_state.app_runtime.stop_all().await;
     server_state.trigger_manager.stop();
@@ -5416,8 +5420,33 @@ async fn test_app_install_environment(State(state): State<AppState>) -> Response
     }
 }
 
-async fn prepare_app_install_environment(State(state): State<AppState>) -> Response {
-    match state.install_environment.prepare_node_toolchain().await {
+async fn prepare_app_install_environment(
+    State(state): State<AppState>,
+    payload: Result<JsonValueBody, JsonRejection>,
+) -> Response {
+    let JsonValueBody(value) = match payload {
+        Ok(payload) => payload,
+        Err(error) => return app_install_environment_body_error(error),
+    };
+    let request = match serde_json::from_value::<AppInstallEnvironmentPrepareRequest>(value) {
+        Ok(request) => request,
+        Err(error) => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "install_sources_input_invalid",
+                &error.to_string(),
+            )
+        }
+    };
+    let prepared = if request.require_private_node_runtime {
+        state
+            .install_environment
+            .prepare_private_node_toolchain()
+            .await
+    } else {
+        state.install_environment.prepare_node_toolchain().await
+    };
+    match prepared {
         Ok(environment) => {
             state.app_management.publish_snapshot();
             Json(ApiEnvelope {
@@ -10450,6 +10479,8 @@ fn parse_agent_tool_invocation(
             .filter(|value| {
                 *value != "agent_run"
                     && !controlled_instance_protocol::BROWSER_AGENT_TOOL_NAMES.contains(value)
+                    && !controlled_instance_protocol::THCTL_INSTANCE_AGENT_TOOL_NAMES
+                        .contains(value)
             })
             .collect::<Vec<_>>();
         let story_message = story_values
@@ -10459,6 +10490,12 @@ fn parse_agent_tool_invocation(
             .join("|");
         let browser_values = controlled_instance_protocol::BROWSER_AGENT_TOOL_NAMES;
         let browser_message = browser_values
+            .iter()
+            .map(|value| format!("\"{value}\""))
+            .collect::<Vec<_>>()
+            .join("|");
+        let thctl_values = controlled_instance_protocol::THCTL_INSTANCE_AGENT_TOOL_NAMES;
+        let thctl_message = thctl_values
             .iter()
             .map(|value| format!("\"{value}\""))
             .collect::<Vec<_>>()
@@ -10483,6 +10520,12 @@ fn parse_agent_tool_invocation(
                     "values": browser_values,
                     "path": [],
                     "message": format!("Invalid input: expected {browser_message}"),
+                }],
+                [{
+                    "code": "invalid_value",
+                    "values": thctl_values,
+                    "path": [],
+                    "message": format!("Invalid input: expected {thctl_message}"),
                 }],
             ],
             "path": ["tool"],
@@ -15475,6 +15518,9 @@ async fn auth_middleware(State(state): State<AppState>, request: Request, next: 
     {
         return next.run(request).await;
     }
+    if crate::thctl_instance_connection_routes::is_thctl_instance_connection_path(path) {
+        return next.run(request).await; // Dedicated registration-token middleware owns credentials.
+    }
     if path.starts_with("/api/internal/remote-desktop/") {
         return next.run(request).await; // Dedicated route middleware owns credentials.
     }
@@ -19180,6 +19226,18 @@ mod tests {
         let source_test = post_json(&app, "/api/apps/install-environment/test", json!({})).await;
         assert_eq!(source_test.status(), StatusCode::OK);
         assert_eq!(body_json(source_test).await["data"]["checks"], json!([]));
+
+        let invalid_prepare = post_json(
+            &app,
+            "/api/apps/install-environment/prepare",
+            json!({ "requirePrivateNodeRuntime": "yes" }),
+        )
+        .await;
+        assert_eq!(invalid_prepare.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            body_json(invalid_prepare).await["error"]["code"],
+            "install_sources_input_invalid"
+        );
 
         let unknown = post_json(&app, "/api/apps/not-an-app/install", json!({})).await;
         assert_eq!(unknown.status(), StatusCode::NOT_FOUND);

@@ -68,6 +68,14 @@ export const navigation = {
     approve: "允许访问",
     deny: "拒绝",
   },
+  thctlInstanceConnection: {
+    title: "实例连接申请",
+    hint: "AI 会话申请通过受管 thctl CLI 连接到一个控制面。每个控制面独立审批。",
+    instance: "实例",
+    expires: "申请过期",
+    approve: "允许连接",
+    deny: "拒绝",
+  },
   trustApproval: {
     showDetails: "详情",
     hideDetails: "收起详情",

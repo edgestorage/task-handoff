@@ -84,6 +84,17 @@ async fn invoke_for_session(
     if tool.is_browser() {
         let request_id = invocation_request_id(provider, provider_session_id, call_id);
         crate::browser_agent_tools::invoke(state, session, tool, arguments, &request_id).await
+    } else if tool == AiSessionAgentToolName::ThctlInstanceConnection {
+        let input: crate::thctl_instance_agent_tools::ThctlInstanceConnectionToolInput =
+            serde_json::from_value(arguments).map_err(|error| {
+                invalid_request(&format!(
+                    "The thctl_instance_connection arguments are invalid: {error}"
+                ))
+            })?;
+        Ok(state
+            .thctl_instance_agent_tools
+            .connection(&session.id, input)
+            .await)
     } else if tool == AiSessionAgentToolName::AgentRun {
         let request_id = invocation_request_id(provider, provider_session_id, call_id);
         let member = state
@@ -136,6 +147,8 @@ pub fn required_thread_id_for(
                 "Agent"
             } else if tool.is_browser() {
                 "Browser"
+            } else if tool.is_thctl_instance() {
+                "instance thctl"
             } else {
                 "Story"
             };
@@ -256,6 +269,40 @@ mod tests {
         }))
         .expect_err("unknown field must fail");
         assert!(error.to_string().contains("unknown field"));
+    }
+
+    #[test]
+    fn codex_identity_comes_only_from_trusted_thread_metadata() {
+        let meta = json!({
+            "threadId": "thread-1",
+            "sessionId": "forged-session",
+            "toolCallId": "call-1"
+        });
+        assert_eq!(
+            required_thread_id_for(AiSessionAgentToolName::StoryListContent, Some(&meta))
+                .expect("Codex thread identity"),
+            "thread-1"
+        );
+        assert_eq!(optional_call_id(Some(&meta)), Some("call-1"));
+        let error =
+            required_thread_id_for(AiSessionAgentToolName::StoryListContent, Some(&json!({})))
+                .expect_err("missing identity must fail");
+        assert_eq!(error.code, "AI_SESSION_IDENTITY_REQUIRED");
+    }
+
+    #[test]
+    fn opencode_body_identity_is_forwarded_without_becoming_a_model_argument() {
+        let invocation: AgentToolInvocationInput = serde_json::from_value(json!({
+            "provider": "opencode",
+            "providerSessionId": "ses_opencode_1",
+            "tool": "story_list_content",
+            "arguments": {},
+            "callId": "call-1"
+        }))
+        .expect("OpenCode plugin invocation");
+        assert_eq!(invocation.provider, "opencode");
+        assert_eq!(invocation.provider_session_id, "ses_opencode_1");
+        assert_eq!(invocation.call_id(), Some("call-1"));
     }
 
     #[test]

@@ -277,6 +277,14 @@ export class AppCatalogRepository {
     return this.resolvedEntries().get(appId)?.app;
   }
 
+  managedAppDefinition(appId: string) {
+    return this.managedApps?.definitions.find((definition) => definition.launcher.id === appId);
+  }
+
+  managedAppTarget(appId: string) {
+    return this.managedApps?.target(appId);
+  }
+
   custom() {
     return this.customStore.load();
   }

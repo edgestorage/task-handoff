@@ -1,0 +1,156 @@
+import type {
+  ThctlInstanceConnectionToolInput,
+  ThctlInstanceConnectionToolOutput,
+} from "@task-handoff/protocol/thctl-instance-agent-tools";
+import type { ThctlInstanceConnectionService } from "./thctl-instance-connection-service.ts";
+
+const DEFAULT_CONNECTION_WAIT_MS = 15_000;
+
+type Options = {
+  connections: ThctlInstanceConnectionService;
+  now?: () => number;
+  connectionWaitMs?: number;
+};
+
+/**
+ * MCP-facing adapter over the instance-authoritative connection service. It
+ * never accepts caller-provided identity and only projects connection state
+ * through the public tool model. Commands themselves run through ordinary
+ * `thctl` processes and are not represented as MCP tools.
+ */
+export class ThctlInstanceAgentTools {
+  private readonly connections: ThctlInstanceConnectionService;
+  private readonly now: () => number;
+  private readonly connectionWaitMs: number;
+
+  constructor(options: Options) {
+    this.connections = options.connections;
+    this.now = options.now || Date.now;
+    this.connectionWaitMs = options.connectionWaitMs ?? DEFAULT_CONNECTION_WAIT_MS;
+  }
+
+  async connection(
+    requesterSessionId: string,
+    input: ThctlInstanceConnectionToolInput = {},
+    signal?: AbortSignal,
+  ): Promise<ThctlInstanceConnectionToolOutput> {
+    if (this.connections.authorizedConnections().some((connection) => connection.state !== "disconnected")) {
+      return this.connectionOutput(requesterSessionId);
+    }
+
+    let outcome = this.connections.latestRequestForSession(requesterSessionId);
+    const definitive = outcome && this.definitiveOutcomeMessage(outcome);
+    if (definitive && !input.retry) return this.connectionOutput(requesterSessionId, outcome);
+
+    if (!input.retry && outcome?.state === "pending") {
+      await this.waitForAuthorization(requesterSessionId, outcome.expiresAt, signal);
+      return this.connectionOutput(requesterSessionId);
+    }
+
+    const request = this.connections.requestConnection(requesterSessionId, {
+      restart: outcome?.state === "pending" || outcome?.state === "decided",
+    });
+    await this.waitForAuthorization(requesterSessionId, request.expiresAt, signal);
+    outcome = this.connections.requestOutcome(request.requestRef);
+    return this.connectionOutput(requesterSessionId, outcome);
+  }
+
+  private connectionOutput(
+    requesterSessionId: string,
+    outcome = this.connections.latestRequestForSession(requesterSessionId),
+  ): ThctlInstanceConnectionToolOutput {
+    const connections = this.connections.authorizedConnections().map((connection) => ({
+      controlPlaneId: connection.controlPlaneId,
+      displayName: connection.displayName,
+      state: connection.state,
+      ...(connection.expiresAt ? { expiresAt: connection.expiresAt } : {}),
+    }));
+    if (connections.length > 0) {
+      const connected = connections.filter((connection) => connection.state === "connected");
+      const select = connected.length === 1
+        ? "Run ordinary `thctl` commands in this AI Session shell."
+        : connected.length > 1
+          ? "Set TASK_HANDOFF_THCTL_CONTROL_PLANE_ID to one controlPlaneId, then run ordinary `thctl` commands."
+          : "The approved Control Plane connection is still being established.";
+      return {
+        status: "granted",
+        ...(outcome ? { requestRef: outcome.requestRef } : {}),
+        connections,
+        pendingRequests: [],
+        message: select,
+      };
+    }
+    const definitive = outcome ? this.definitiveOutcomeMessage(outcome) : undefined;
+    if (definitive) return definitive;
+    const pending = outcome?.state === "pending" && Date.parse(outcome.expiresAt) > this.now();
+    return {
+      status: pending ? "pending" : "unavailable",
+      ...(outcome ? { requestRef: outcome.requestRef } : {}),
+      connections: [],
+      pendingRequests: pending && outcome
+        ? [{ requestRef: outcome.requestRef, createdAt: outcome.createdAt, expiresAt: outcome.expiresAt }]
+        : [],
+      message: pending
+        ? "Approve this instance in a Control Plane approval center, then call thctl_instance_connection again."
+        : "No Control Plane connection is available. Call thctl_instance_connection to request access.",
+    };
+  }
+
+  private definitiveOutcomeMessage(
+    outcome: NonNullable<ReturnType<ThctlInstanceConnectionService["requestOutcome"]>>,
+  ): ThctlInstanceConnectionToolOutput | undefined {
+    if (outcome.state === "expired") {
+      return {
+        status: "expired",
+        requestRef: outcome.requestRef,
+        connections: [],
+        pendingRequests: [],
+        message: "The instance connection approval expired. Call thctl_instance_connection with retry=true when the user wants to request a new approval.",
+      };
+    }
+    if (outcome.state === "cancelled") {
+      return {
+        status: "cancelled",
+        requestRef: outcome.requestRef,
+        connections: [],
+        pendingRequests: [],
+        message: "The AI Session closed before the instance connection was approved. Call thctl_instance_connection with retry=true to request a new approval.",
+      };
+    }
+    if (outcome.state === "decided" && outcome.decisions.length > 0 && outcome.decisions.every((entry) => entry.decision === "deny")) {
+      return {
+        status: "denied",
+        requestRef: outcome.requestRef,
+        connections: [],
+        pendingRequests: [],
+        message: "The available Control Plane denied this instance connection. Call thctl_instance_connection with retry=true only when the user wants to request a new approval.",
+      };
+    }
+    return undefined;
+  }
+
+  private async waitForAuthorization(requesterSessionId: string, expiresAt: string, signal?: AbortSignal) {
+    if (this.connectionWaitMs <= 0 || signal?.aborted) return;
+    const deadline = Math.min(Date.parse(expiresAt), this.now() + this.connectionWaitMs);
+    if (!Number.isFinite(deadline) || deadline <= this.now()) return;
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        unsubscribe();
+        signal?.removeEventListener("abort", finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, Math.max(0, deadline - this.now()));
+      timer.unref?.();
+      const unsubscribe = this.connections.subscribe(() => {
+        const ready = this.connections.authorizedConnections().some((entry) => entry.state === "connected" && entry.socket);
+        const outcome = this.connections.latestRequestForSession(requesterSessionId);
+        if (ready || (outcome && this.definitiveOutcomeMessage(outcome))) finish();
+      });
+      signal?.addEventListener("abort", finish, { once: true });
+    });
+  }
+}

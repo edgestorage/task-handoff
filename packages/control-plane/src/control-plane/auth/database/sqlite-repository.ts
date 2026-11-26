@@ -25,6 +25,7 @@ import {
   type ControlPlaneModelPendingNodeEditCollection,
   type ControlPlaneRecordCollection,
   type ControlPlaneSessionCollection,
+  type ControlPlaneThctlInstanceApprovalCollection,
   type ControlPlaneUserRepository,
   type ControlPlaneUserStoreMetadata,
   userRecordSchemas,
@@ -37,6 +38,7 @@ import {
   parseStoredCloudDeviceTrustAuditRecord,
   parseStoredCloudDeviceTrustRequestRecord,
 } from "./cloud-device-trust-records.ts";
+import { ThctlInstanceApprovalRecordSchema } from "../../instances/thctl-instance-approval-record.ts";
 import type { ExternalIdentityApprovalRecord, UserAccessGrantRecord } from "../user-records.ts";
 import * as schema from "./schema-sqlite.ts";
 
@@ -462,6 +464,44 @@ function cloudDeviceTrustRepository(db: any, mutate: <R>(operation: () => Promis
   };
 }
 
+function thctlInstanceApprovalCollection(db: any, mutate: <R>(operation: () => Promise<R>) => Promise<R>): ControlPlaneThctlInstanceApprovalCollection {
+  const table = schema.thctlInstanceApprovals;
+  const parse = (row: Record<string, unknown>) => ThctlInstanceApprovalRecordSchema.parse(row);
+  return {
+    async list() {
+      const rows = await db.select().from(table).orderBy(asc(table.instanceId));
+      return rows.map(parse);
+    },
+    async get(instanceId) {
+      const rows = await db.select().from(table).where(eq(table.instanceId, instanceId)).limit(1);
+      return rows[0] ? parse(rows[0]) : undefined;
+    },
+    async put(input) {
+      return mutate(async () => {
+        const record = ThctlInstanceApprovalRecordSchema.parse(input);
+        const values = rowForDatabase(record as Record<string, unknown>);
+        await db.insert(table).values(values as any).onConflictDoUpdate({
+          target: table.instanceId,
+          set: { userId: record.userId, identityId: record.identityId, approvedAt: record.approvedAt, updatedAt: record.updatedAt },
+        });
+        return ThctlInstanceApprovalRecordSchema.parse(values);
+      });
+    },
+    async delete(instanceId) {
+      return mutate(async () => {
+        const result = await db.delete(table).where(eq(table.instanceId, instanceId));
+        return Number(result.changes) > 0;
+      });
+    },
+    async deleteForUser(userId) {
+      return mutate(async () => {
+        const result = await db.delete(table).where(eq(table.userId, userId));
+        return Number(result.changes);
+      });
+    },
+  };
+}
+
 function repositoryFor(
   db: any,
   close: () => Promise<void>,
@@ -506,6 +546,7 @@ function repositoryFor(
     gitProvisioningIntents: gitProvisioningCollection(db, mutate),
     gitAudit: gitAuditCollection(db, mutate),
     cloudDeviceTrust: cloudDeviceTrustRepository(db, mutate),
+    thctlInstanceApprovals: thctlInstanceApprovalCollection(db, mutate),
     desktopTurn: {
       async get() {
         const rows = await db.select().from(schema.metadata).where(eq(schema.metadata.key, "desktop_turn")).limit(1);

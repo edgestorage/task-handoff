@@ -30,6 +30,10 @@ mod session_titles;
 pub mod state;
 mod story_agent_tool_bridge;
 mod story_tools;
+mod thctl_instance_agent_tools;
+mod thctl_instance_connection_routes;
+mod thctl_instance_connections;
+mod thctl_instance_http_broker;
 
 // Compatibility for v0.0.46: Node's ws transport accepts up to 100 MiB.
 // Subprotocol decoders own their smaller frame limits and structured errors.
@@ -62,3 +66,10 @@ pub use private_model::{
 };
 pub use server::run_web;
 pub use state::AppState;
+pub use thctl_instance_agent_tools::{ThctlInstanceAgentTools, ThctlInstanceConnectionToolInput};
+pub use thctl_instance_connections::{
+    ThctlAuthorizedConnection, ThctlChannelAttachment, ThctlConnectionError,
+    ThctlInstanceConnectionService, ThctlRequestDecision, ThctlRequestOutcome,
+    ThctlRequestOutcomeState, THCTL_INSTANCE_CONNECTION_REQUEST_TTL,
+};
+pub use thctl_instance_http_broker::ThctlInstanceHttpBroker;

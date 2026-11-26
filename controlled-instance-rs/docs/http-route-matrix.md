@@ -1,6 +1,6 @@
 # Controlled Instance HTTP and WebSocket Route Matrix
 
-This matrix separates the frozen 202-route `v0.0.47` release snapshot from 44 target-current Node additions. The snapshot includes the instance-shell WebSocket route introduced in `v0.0.47`. This is static registration evidence, not per-route behavioral parity; the earlier release comparison remains tracked in `baseline-v0.0.47.md`.
+This matrix separates the frozen 202-route `v0.0.47` release snapshot from 51 target-current Node additions. The snapshot includes the instance-shell WebSocket route introduced in `v0.0.47`. This is static registration evidence, not per-route behavioral parity; the earlier release comparison remains tracked in `baseline-v0.0.47.md`.
 
 ## Authority and scope
 
@@ -20,6 +20,7 @@ This matrix separates the frozen 202-route `v0.0.47` release snapshot from 44 ta
 | Node Agent process | `TASK_HANDOFF_REGISTRATION_TOKEN`; most routes are controlled-mode only | `/api/internal/node-agent/*`, `/api/internal/node-agent-connection`, `/api/internal/instance-shell` |
 | Node Agent private config | `TASK_HANDOFF_REGISTRATION_TOKEN` | `/api/internal/ai-session-persistence-settings`, `/api/internal/model-environment`, `/api/internal/model-catalog`, `/api/internal/codex-settings` |
 | Agent tool | Ephemeral Story tool bridge token | `POST /api/internal/agent-tools/invoke`, `GET/POST/DELETE /api/internal/agent-tools/mcp` |
+| Thctl instance connection | `TASK_HANDOFF_REGISTRATION_TOKEN`; proxy routes also verify Control Plane/user headers, broker routes use a one-shot instance credential | `/api/thctl-instance-connections/*`, `/api/internal/thctl-instance-http`, `/api/internal/thctl-instance-ws`, `/api/internal/thctl-instance-connection` |
 | Browser control proxy | `TASK_HANDOFF_REGISTRATION_TOKEN` plus verified Control Plane/user headers | `/api/browser-control/*` |
 | Browser CDP | AI Session-scoped CDP token via bearer or `token` query; instance browser access must be active | `/json/*`, `/devtools/*` |
 
@@ -247,7 +248,7 @@ This section freezes 202 explicit Node registrations at tag `v0.0.47`, including
 
 ## Target-current Node extensions after `v0.0.47`
 
-These 46 registrations are outside the pinned `v0.0.47` release snapshot.
+These 53 registrations are outside the pinned `v0.0.47` release snapshot.
 
 | Method | Path | Auth | Transport | Success / notes |
 | --- | --- | --- | --- | --- |
@@ -255,6 +256,13 @@ These 46 registrations are outside the pinned `v0.0.47` release snapshot.
 | `PUT` | `/api/apps/install-environment` | Web | JSON | 200 |
 | `POST` | `/api/apps/install-environment/test` | Web | JSON | 200 |
 | `POST` | `/api/apps/install-environment/prepare` | Web | JSON | 200 |
+| `GET` | `/api/thctl-instance-connections` | Thctl instance connection | JSON | 200 |
+| `POST` | `/api/thctl-instance-connections/requests/:requestRef/decision` | Thctl instance connection | JSON | 200 |
+| `DELETE` | `/api/thctl-instance-connections/connections/:controlPlaneId` | Thctl instance connection | JSON | 200 |
+| `GET` | `/api/thctl-instance-connections/events` | Thctl instance connection | WebSocket | 101 then framed |
+| `POST` | `/api/internal/thctl-instance-http` | Thctl instance connection | HTTP proxy | Passthrough |
+| `GET` | `/api/internal/thctl-instance-ws` | Thctl instance connection | WebSocket | 101 then bridged |
+| `GET` | `/api/internal/thctl-instance-connection` | Thctl instance connection | WebSocket | 101 then framed |
 | `GET` | `/api/ai-sessions/:id/repository/files/content` | Web | File | 200 or 206 |
 | `GET` | `/api/apps/sessions/:id/repository/files/content` | Web | File | 200 or 206 |
 | `GET` | `/api/ai-sessions/:id/turns/:turnId/tool-activity` | Web | JSON | 200 |
@@ -315,7 +323,7 @@ These 46 registrations are outside the pinned `v0.0.47` release snapshot.
 - HTTP, WebSocket, Node Agent, private model/config, agent-tool, App Runtime, repository, Trigger, Config Sync, Story and Git credential domains have Rust handlers and contract tests in their owning crates.
 - AI Session message and Timeline deltas use the same 20-50ms coalescing window (32ms default), insertion order, authoritative-event flush and `event-source-close` behavior as Node. Diagnostics expose the live coalescer counters instead of placeholders.
 - Non-`/api` paths use the frozen UI's `index.html` with HTTP `200` for SPA route refreshes; unmatched `/api/*` paths remain structured `404` responses.
-- Tests compare the pinned release snapshot, the 248-route target-current matrix, and the Node/Rust registrations. Compatibility fixtures still need a separate per-route body/error corpus; registration parity alone is not a behavioral differential proof.
+- Tests compare the pinned release snapshot, the 255-route target-current matrix, and the Node/Rust registrations. Compatibility fixtures still need a separate per-route body/error corpus; registration parity alone is not a behavioral differential proof.
 
 ## Remaining fixture work
 

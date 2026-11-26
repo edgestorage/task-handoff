@@ -3035,5 +3035,65 @@
       "required": ["status"],
       "additionalProperties": false
     }
+  },
+  {
+    "name": "thctl_instance_connection",
+    "description": "Request or inspect TaskHandoff Control Plane connections for this controlled instance. The runtime resolves the current AI Session; do not provide a session, control-plane URL, profile, port, or credential. The user approves each Control Plane independently in its approval center. Once a connection is granted, run ordinary `thctl` commands in this AI Session's shell; the instance connection is applied automatically. If several Control Planes are connected, set TASK_HANDOFF_THCTL_CONTROL_PLANE_ID to one returned controlPlaneId. If a previous approval was denied or expired, call again with retry=true only when the user wants to request a new approval.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "retry": { "type": "boolean" }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {},
+    "execution": {
+      "taskSupport": "forbidden"
+    },
+    "outputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["granted", "pending", "denied", "expired", "cancelled", "unavailable"]
+        },
+        "requestRef": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "connections": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "properties": {
+              "controlPlaneId": { "type": "string", "minLength": 1, "maxLength": 160 },
+              "displayName": { "type": "string", "minLength": 1, "maxLength": 160 },
+              "state": { "type": "string", "enum": ["connecting", "connected", "disconnected"] },
+              "expiresAt": { "type": "string", "minLength": 1, "maxLength": 80 }
+            },
+            "required": ["controlPlaneId", "displayName", "state"],
+            "additionalProperties": false
+          }
+        },
+        "pendingRequests": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "properties": {
+              "requestRef": { "type": "string", "minLength": 1, "maxLength": 160 },
+              "createdAt": { "type": "string", "minLength": 1, "maxLength": 80 },
+              "expiresAt": { "type": "string", "minLength": 1, "maxLength": 80 }
+            },
+            "required": ["requestRef", "createdAt", "expiresAt"],
+            "additionalProperties": false
+          }
+        },
+        "message": { "type": "string", "maxLength": 2000 }
+      },
+      "required": ["status", "connections", "pendingRequests"],
+      "additionalProperties": false
+    }
   }
 ]

@@ -65,6 +65,14 @@ export const navigation = {
     approve: "Allow access",
     deny: "Deny",
   },
+  thctlInstanceConnection: {
+    title: "Instance connection request",
+    hint: "An AI session wants to connect to a Control Plane through the managed thctl CLI. Each Control Plane decides independently.",
+    instance: "Instance",
+    expires: "Request expires",
+    approve: "Allow connection",
+    deny: "Deny",
+  },
   trustApproval: {
     showDetails: "Details",
     hideDetails: "Hide details",

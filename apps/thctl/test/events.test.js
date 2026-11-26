@@ -7,6 +7,7 @@ import { WebSocketServer } from "ws";
 import { CliProfileStore } from "../src/config.ts";
 import { runCli } from "../src/program.ts";
 import { createFakeControlPlane } from "./helpers/fake-control-plane.js";
+import { MANAGED_CREDENTIAL, MANAGED_ENDPOINT, managedContext } from "./helpers/managed-instance.js";
 
 const ORIGIN = "http://control-plane.test";
 const LABEL = "control-plane.test";
@@ -219,6 +220,66 @@ test("events clears the stored credential when the Control Plane rejects the upg
   assert.equal(code, 5, output.stderr());
   assert.match(output.stderr(), /CLI_EVENT_STREAM_UNAUTHORIZED/);
   assert.equal(store.secrets().read(LABEL), undefined);
+});
+
+test("managed events uses the instance broker WebSocket with its ambient credential", async () => {
+  const fake = createFakeControlPlane({ origin: MANAGED_ENDPOINT });
+  const requests = [];
+  const context = managedContext(fake, requests, { controlPlaneId: "cp_fakecp0000000" });
+  const output = capture();
+  const controller = new AbortController();
+  const { sockets, createEventSocket } = scriptedSockets();
+
+  const run = runCli(["node", "thctl", "events", "--instance", "instance_fake001"], {
+    ...context,
+    streams: output.streams,
+    isTty: false,
+    signal: controller.signal,
+    createEventSocket,
+  });
+
+  await waitFor(() => sockets.length === 1, "the managed event socket");
+  const [socket] = sockets;
+  const url = new URL(socket.options.url);
+  assert.equal(url.origin, "ws://127.0.0.1:4321");
+  assert.equal(url.pathname, "/api/internal/thctl-instance-ws");
+  assert.equal(url.searchParams.get("path"), "/api/events?aiSessionTransient=1&resourceMetricsScope=1&instanceId=instance_fake001");
+  assert.equal(url.searchParams.get("controlPlaneId"), "cp_fakecp0000000");
+  assert.equal(url.searchParams.get("writeConfirmed"), null);
+  assert.equal(socket.options.authorization, `Bearer ${MANAGED_CREDENTIAL}`);
+  assert.equal(context.store.list().length, 0, "managed events must not select or create a local profile");
+
+  socket.open();
+  socket.emit(helloFrame());
+  controller.abort();
+  assert.equal(await run, 0, output.stderr());
+});
+
+test("managed events stops retrying when the connection authorization is revoked", async () => {
+  const fake = createFakeControlPlane({ origin: MANAGED_ENDPOINT });
+  const requests = [];
+  const context = managedContext(fake, requests, { controlPlaneId: "cp_fakecp0000000" });
+  const output = capture();
+  const { sockets, createEventSocket } = scriptedSockets();
+
+  const run = runCli(["node", "thctl", "events", "--instance", "instance_fake001"], {
+    ...context,
+    streams: output.streams,
+    isTty: false,
+    createEventSocket,
+  });
+
+  await waitFor(() => sockets.length === 1, "the managed event socket");
+  sockets[0].open();
+  sockets[0].emit(helloFrame());
+  sockets[0].drop(1011, "The selected Control Plane connection disconnected; the request was not replayed.");
+  await waitFor(() => sockets.length === 2, "the reconnect after revocation");
+  sockets[1].drop(1008, "No approved Control Plane connection is ready. Call thctl_instance_connection before running thctl commands.");
+
+  assert.equal(await run, 6, output.stderr());
+  assert.match(output.stderr(), /CLI_AUTHORIZATION_CHANGED/);
+  assert.match(output.stderr(), /No approved Control Plane connection is ready/);
+  assert.equal(sockets.length, 2, "revocation must not schedule another reconnect");
 });
 
 test("events fails fast when the first connection cannot be established", async () => {

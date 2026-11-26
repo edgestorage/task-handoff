@@ -3,7 +3,8 @@ use serde_json::Value;
 
 use crate::{
     AiSessionsSnapshot, ControlledInstanceAppInstallEnvironmentCapabilities,
-    EmbeddedBrowserChannelCapabilities, InstanceShellCapabilities, CONTROL_PLANE_PROTOCOL_VERSION,
+    EmbeddedBrowserChannelCapabilities, InstanceShellCapabilities,
+    ThctlInstanceConnectionsCapabilities, CONTROL_PLANE_PROTOCOL_VERSION,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -196,6 +197,11 @@ pub struct FeatureCapabilities {
         deserialize_with = "crate::deserialize_embedded_browser_channel"
     )]
     pub embedded_browser_channel: Option<EmbeddedBrowserChannelCapabilities>,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_thctl_instance_connections"
+    )]
+    pub thctl_instance_connections: ThctlInstanceConnectionsCapabilities,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]

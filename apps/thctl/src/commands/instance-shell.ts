@@ -18,7 +18,6 @@ import {
   parseInstanceShellServerControlFrame,
   type InstanceShellStartedFrame,
 } from "@task-handoff/protocol/instance-shell";
-import { requestUrl } from "../control-plane.ts";
 import { CLI_EXIT_CODES, ThctlError, capabilityMissingError, networkError, protocolError, routeMissingError, usageError } from "../errors.ts";
 import { createControlPlaneWebSocket, type CliWebSocket, type CliWebSocketData } from "../event-socket.ts";
 import { assertActive, openConnection, type CliContext, type CliInvocation } from "../runtime.ts";
@@ -104,12 +103,6 @@ function assertInstanceReady(instanceId: string, entry: Awaited<ReturnType<Await
   }
 }
 
-function shellUrl(origin: string, instanceId: string) {
-  const url = new URL(requestUrl(origin, controlledInstanceShellRoute(instanceId)));
-  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-  return url.toString();
-}
-
 function mapUpgradeRejection(status: number, path: string) {
   if (status === 404 || status === 405 || status === 501) return routeMissingError(status, "GET", path);
   if (status === 401) return new ThctlError("CLI_NOT_AUTHENTICATED", "The Control Plane rejected the Instance Shell credential (HTTP 401). Run `thctl login`.", CLI_EXIT_CODES.notAuthenticated, { status });
@@ -162,9 +155,11 @@ function closeCode(
 
 async function runShellWebSocket(context: CliContext, options: {
   instanceId: string;
-  profileLabel: string;
-  origin: string;
-  authorization: string;
+  target: {
+    url: string;
+    authorization: string;
+    onUnauthorized?: () => void;
+  };
   mode: ShellCommandMode;
   tty: boolean;
   command?: readonly string[];
@@ -349,8 +344,8 @@ async function runShellWebSocket(context: CliContext, options: {
 
   try {
     socket = factory({
-      url: shellUrl(options.origin, options.instanceId),
-      authorization: options.authorization,
+      url: options.target.url,
+      authorization: options.target.authorization,
       subprotocols: [CONTROLLED_INSTANCE_SHELL_PROTOCOL],
       handlers: {
         opened: () => {
@@ -415,7 +410,7 @@ async function runShellWebSocket(context: CliContext, options: {
           if (!settled) finish(networkError(`Instance Shell connection failed: ${error.message}`, { route }));
         },
         rejected: (status) => {
-          if (status === 401) context.store.secrets().remove(options.profileLabel);
+          if (status === 401) options.target.onUnauthorized?.();
           if (!settled) finish(mapUpgradeRejection(status, route));
         },
       },
@@ -463,15 +458,22 @@ async function instanceShellCommand(context: CliContext, invocation: CliInvocati
   assertShellCapability(context, entry.capabilities, mode, tty);
   assertInstanceReady(instanceId, entry);
 
-  const credential = context.store.secrets().read(connection.profile.label);
-  if (!credential) {
-    throw new ThctlError("CLI_NOT_AUTHENTICATED", `No CLI session stored for \`${connection.profile.label}\`. Run \`thctl login\`.`, CLI_EXIT_CODES.notAuthenticated);
+  if (connection.managed && !context.yes) {
+    throw new ThctlError(
+      "CLI_CONFIRMATION_REQUIRED",
+      `Managed \`thctl instance ${mode}\` runs a process inside the controlled instance. Re-run with --yes to confirm.`,
+      CLI_EXIT_CODES.confirmationRequired,
+      { instanceId, mode },
+    );
   }
+  const target = connection.webSocketTarget({
+    path: controlledInstanceShellRoute(instanceId),
+    subprotocols: [CONTROLLED_INSTANCE_SHELL_PROTOCOL],
+    writeConfirmed: connection.managed,
+  });
   return runShellWebSocket(context, {
     instanceId,
-    profileLabel: connection.profile.label,
-    origin: connection.profile.origin,
-    authorization: `Bearer ${credential.sessionToken}`,
+    target,
     mode,
     tty,
     ...(command ? { command } : {}),

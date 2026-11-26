@@ -1,0 +1,196 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import Fastify from "fastify";
+import websocket from "@fastify/websocket";
+import { z } from "zod";
+import type { ControlPlaneUserAuthorizationContext } from "../src/control-plane/auth/authorization.ts";
+import { AuthorizationConnectionRegistry } from "../src/control-plane/auth/authorization-connections.ts";
+import { registerThctlInstanceConnectionRoutes } from "../src/control-plane/http/thctl-instance-connection-routes.ts";
+import { setControlPlaneRequestActor } from "../src/control-plane/http/request-actor.ts";
+
+const actor: ControlPlaneUserAuthorizationContext = {
+  type: "user",
+  userId: "user_one",
+  identityId: "identity_one",
+  roleIds: ["role_one"],
+  permissionIds: ["instances:interactive"],
+  nodeScope: { kind: "all" },
+  instanceScope: { kind: "inherit-node-scope" },
+  authorizationRevision: 1,
+  requiresPasswordChange: false,
+};
+const timestamp = "2026-11-26T00:00:00.000Z";
+
+async function fixture() {
+  const app = Fastify();
+  await app.register(websocket);
+  const requests: Array<{ path: string; method: string; body?: unknown }> = [];
+  const activations: string[] = [];
+  const revocations: string[] = [];
+  const audits: Array<Record<string, unknown>> = [];
+  const service = {
+    async requireControlledInstance(instanceId: string) {
+      return {
+        id: instanceId,
+        nodeId: "node_one",
+        capabilities: {
+          features: {
+            thctlInstanceConnections: {
+              supported: true,
+              protocolVersion: "2026-11-26",
+              providers: ["codex", "opencode"],
+              authorizationScopes: ["instance"],
+            },
+          },
+        },
+      };
+    },
+    proxyPrivateStore: { controlPlaneId: () => "control_plane_one" },
+    async thctlInstanceConnectionsRequest(_instanceId: string, path: string, init: RequestInit) {
+      requests.push({
+        path,
+        method: init.method || "GET",
+        ...(init.body ? { body: JSON.parse(String(init.body)) } : {}),
+      });
+      if (init.method === "POST") {
+        return {
+          generation: "generation_one",
+          requestRef: "request_one",
+          decision: "approve",
+          requestRevision: 1,
+          snapshotRevision: 2,
+          decidedAt: timestamp,
+        };
+      }
+      return {
+        generation: "generation_one",
+        controlPlaneId: "control_plane_one",
+        snapshotRevision: 3,
+        revokedAt: timestamp,
+      };
+    },
+  };
+  const auth = {
+    users: {
+      store: {
+        audit: {
+          async put(value: Record<string, unknown>) {
+            audits.push(value);
+          },
+        },
+      },
+    },
+  };
+  const channel = {
+    async activate(instanceId: string) {
+      activations.push(instanceId);
+    },
+    async revoke(instanceId: string) {
+      revocations.push(instanceId);
+    },
+  };
+  app.addHook("preHandler", async (request) => {
+    setControlPlaneRequestActor(request, actor);
+  });
+  app.setErrorHandler((error, _request, reply) => {
+    if (error instanceof z.ZodError) {
+      reply.code(400).send({
+        error: {
+          code: "VALIDATION_ERROR",
+          message: error.issues.map((issue) => `${issue.path.join(".") || "body"}: ${issue.message}`).join("; "),
+        },
+      });
+      return;
+    }
+    throw error;
+  });
+  registerThctlInstanceConnectionRoutes({
+    app,
+    service: service as never,
+    auth: auth as never,
+    authorizationConnections: new AuthorizationConnectionRegistry(),
+    channel: channel as never,
+  });
+  return { app, requests, activations, revocations, audits };
+}
+
+test("managed thctl decision route validates path parameters separately from and forwards only the decision body", async () => {
+  const current = await fixture();
+  const payload = {
+    decision: "approve",
+    expectedGeneration: "generation_one",
+    expectedRequestRevision: 0,
+  };
+
+  const response = await current.app.inject({
+    method: "POST",
+    url: "/api/controlled-instances/instance_one/thctl-instance-connections/requests/request_one/decision",
+    payload,
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(current.requests, [{
+    path: "/api/thctl-instance-connections/requests/request_one/decision",
+    method: "POST",
+    body: payload,
+  }]);
+  assert.deepEqual(current.activations, ["instance_one"]);
+  assert.deepEqual(current.audits.map(({ action, targetId }) => ({ action, targetId })), [{
+    action: "thctl-instance.approve",
+    targetId: "request_one",
+  }]);
+  await current.app.close();
+});
+
+test("managed thctl decision route still rejects extra body fields", async () => {
+  const current = await fixture();
+  const response = await current.app.inject({
+    method: "POST",
+    url: "/api/controlled-instances/instance_one/thctl-instance-connections/requests/request_one/decision",
+    payload: {
+      decision: "approve",
+      expectedGeneration: "generation_one",
+      expectedRequestRevision: 0,
+      requestRef: "injected_from_body",
+    },
+  });
+
+  assert.equal(response.statusCode, 400);
+  assert.equal(current.requests.length, 0);
+  assert.deepEqual(current.activations, []);
+  await current.app.close();
+});
+
+test("managed thctl revoke route validates its own path parameters and forwards the revision body", async () => {
+  const current = await fixture();
+  const payload = { expectedGeneration: "generation_one", expectedAuthorizationRevision: 2 };
+
+  const response = await current.app.inject({
+    method: "DELETE",
+    url: "/api/controlled-instances/instance_one/thctl-instance-connections/connections/control_plane_one",
+    payload,
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(current.requests, [{
+    path: "/api/thctl-instance-connections/connections/control_plane_one",
+    method: "DELETE",
+    body: payload,
+  }]);
+  assert.deepEqual(current.revocations, ["instance_one"]);
+  await current.app.close();
+});
+
+test("managed thctl revoke route rejects another Control Plane before forwarding", async () => {
+  const current = await fixture();
+  const response = await current.app.inject({
+    method: "DELETE",
+    url: "/api/controlled-instances/instance_one/thctl-instance-connections/connections/control_plane_other",
+    payload: { expectedGeneration: "generation_one", expectedAuthorizationRevision: 2 },
+  });
+
+  assert.equal(response.statusCode, 403);
+  assert.equal(current.requests.length, 0);
+  assert.deepEqual(current.revocations, []);
+  await current.app.close();
+});

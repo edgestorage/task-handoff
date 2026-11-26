@@ -6,6 +6,7 @@ import { assertCan } from "../auth/authorization.ts";
 import { controlPlaneRequestActor } from "./request-actor.ts";
 import { OperationApprovals } from "../approvals/operation-approvals.ts";
 import { createId } from "@task-handoff/runtime-shared/persistence/store";
+import { THCTL_INTERNAL_APPROVAL_OWNER_HEADER } from "./internal-headers.ts";
 
 const IdSchema = z.object({ id: z.string().min(1) }).strict();
 const DecisionSchema = z.object({ decision: z.enum(["approve", "deny"]) }).strict();
@@ -18,7 +19,18 @@ function cliToken(request: FastifyRequest) {
   return /^Bearer ([^\s]+)$/.exec(request.headers.authorization || "")?.[1];
 }
 
+function thctlApprovalOwner(request: FastifyRequest) {
+  const owner = request.headers[THCTL_INTERNAL_APPROVAL_OWNER_HEADER];
+  return typeof owner === "string" && owner ? owner : undefined;
+}
+
 async function cliOwner(request: FastifyRequest, auth: ControlPlaneAuth) {
+  const managedOwner = thctlApprovalOwner(request);
+  if (managedOwner) {
+    const actor = controlPlaneRequestActor(request);
+    if (!actor || actor.type !== "user") throw forbidden("A CLI session is required.", 401);
+    return { userId: actor.userId, sessionId: managedOwner };
+  }
   const token = cliToken(request);
   if (!token) throw forbidden("A CLI session is required.", 401);
   const actor = auth.enabled()
@@ -29,6 +41,7 @@ async function cliOwner(request: FastifyRequest, auth: ControlPlaneAuth) {
 }
 
 async function approvalApprover(request: FastifyRequest) {
+  if (thctlApprovalOwner(request)) throw forbidden("Operation approvals must be decided in the Control Plane web UI.");
   if (cliToken(request)) throw forbidden("A signed-in Control Plane session is required.");
   const actor = controlPlaneRequestActor(request);
   if (!actor || actor.type === "system" || actor.type === "chat-bridge") {
@@ -49,21 +62,24 @@ async function gateOperation(
   input: unknown,
   details?: ApprovalRequest["details"],
 ) {
-  if (request.headers.authorization === undefined) return undefined;
+  const managedOwner = thctlApprovalOwner(request);
+  if (request.headers.authorization === undefined && managedOwner === undefined) return undefined;
   const token = cliToken(request);
-  if (!token) throw forbidden("A valid CLI session is required.");
-  const cliActor = auth.enabled()
-    ? await auth.authorizationForSessionToken(token, ["cli"])
-    : await auth.disabledModeAuthorization(token, ["cli"]);
+  if (!managedOwner && !token) throw forbidden("A valid CLI session is required.");
+  const cliActor = managedOwner
+    ? controlPlaneRequestActor(request)
+    : auth.enabled()
+      ? await auth.authorizationForSessionToken(token!, ["cli"])
+      : await auth.disabledModeAuthorization(token!, ["cli"]);
   // An explicit bearer token is a CLI request. If it cannot be resolved, do
   // not let disabled auth fall back to the anonymous system actor and bypass
   // approval gates on protected operations.
-  if (!cliActor) throw forbidden("A valid CLI session is required.");
+  if (!cliActor || cliActor.type !== "user") throw forbidden("A valid CLI session is required.");
   if (!approvals.requiresApproval(operation)) {
     if (request.headers["x-task-handoff-approval-id"] !== undefined) throw forbidden("This operation does not require an approval.", 400);
     return undefined;
   }
-  const owner = await cliOwner(request, auth);
+  const owner = managedOwner ? { userId: cliActor.userId, sessionId: managedOwner } : await cliOwner(request, auth);
   const approvalId = request.headers["x-task-handoff-approval-id"];
   if (approvalId !== undefined && (typeof approvalId !== "string" || !approvalId)) throw forbidden("Invalid approval identifier.", 400);
   return approvals.gate(owner, operation, targetId, input, typeof approvalId === "string" ? approvalId : undefined, details);

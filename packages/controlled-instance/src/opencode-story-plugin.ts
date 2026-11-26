@@ -11,6 +11,11 @@ import {
   type AgentInvocationToolName,
 } from "@task-handoff/protocol/agent-invocation-tools";
 import { BROWSER_AGENT_TOOL_DESCRIPTIONS, BROWSER_AGENT_TOOL_NAMES, type BrowserAgentToolName } from "@task-handoff/protocol/browser-agent-tools";
+import {
+  THCTL_INSTANCE_AGENT_TOOL_DESCRIPTIONS,
+  THCTL_INSTANCE_AGENT_TOOL_SCHEMAS,
+  type ThctlInstanceAgentToolName,
+} from "@task-handoff/protocol/thctl-instance-agent-tools";
 
 type OpenCodeToolContext = {
   sessionID: string;
@@ -24,7 +29,7 @@ type PluginOptions = {
   fetch?: typeof globalThis.fetch;
 };
 
-async function invoke(options: PluginOptions, tool: StoryAgentToolName | AgentInvocationToolName | BrowserAgentToolName, args: unknown, context: OpenCodeToolContext) {
+async function invoke(options: PluginOptions, tool: StoryAgentToolName | AgentInvocationToolName | BrowserAgentToolName | ThctlInstanceAgentToolName, args: unknown, context: OpenCodeToolContext) {
   const endpoint = options.endpoint?.trim();
   const token = options.token?.trim();
   if (!endpoint || !token) throw new Error("TaskHandoff Story tools are not configured.");
@@ -55,6 +60,7 @@ export function createOpenCodeStoryPlugin(options: PluginOptions = {
   endpoint: process.env.TASK_HANDOFF_AGENT_TOOLS_ENDPOINT,
   token: process.env.TASK_HANDOFF_AGENT_TOOLS_TOKEN,
 }) {
+  const instanceConnectionsEnabled = process.env.TASK_HANDOFF_THCTL_INSTANCE_CONNECTIONS_ENABLED === "1";
   return async () => ({
     tool: Object.fromEntries([
       ...STORY_AGENT_TOOL_NAMES.map((name) => [name, {
@@ -72,6 +78,13 @@ export function createOpenCodeStoryPlugin(options: PluginOptions = {
         args: {},
         execute: (args: unknown, context: OpenCodeToolContext) => invoke(options, name, args, context),
       }] as const),
+      ...(instanceConnectionsEnabled ? [
+        ["thctl_instance_connection", {
+          description: THCTL_INSTANCE_AGENT_TOOL_DESCRIPTIONS.thctl_instance_connection,
+          args: {},
+          execute: (args: unknown, context: OpenCodeToolContext) => invoke(options, "thctl_instance_connection", args, context),
+        }],
+      ] as const : []),
     ]),
   });
 }

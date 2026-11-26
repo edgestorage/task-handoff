@@ -54,6 +54,10 @@ export type CliContext = {
   createEventSocket?: CliEventSocketFactory;
   /** 原始流命令的通用 WebSocket 工厂；未注入时使用同一个 `ws` 实现。 */
   createWebSocket?: CliWebSocketFactory;
+  /** Instance-managed commands use one broker-backed connection and never select a profile. */
+  connectionOverride?: ThctlConnection;
+  /** Lazily opens the instance-managed connection without affecting local-only commands. */
+  connectionProvider?: () => Promise<ThctlConnection>;
 };
 
 export type CliInvocation = {
@@ -107,6 +111,8 @@ export function persistProfileSnapshot(store: CliProfileStore, profile: CliProfi
 }
 
 export async function openConnection(context: CliContext, options: { profile?: CliProfile; withSession?: boolean } = {}): Promise<ThctlConnection> {
+  if (context.connectionOverride) return context.connectionOverride;
+  if (context.connectionProvider) return await context.connectionProvider();
   let profile = options.profile ?? await resolveProfile(context);
   let connection: ThctlConnection;
   try {

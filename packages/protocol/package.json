@@ -18,6 +18,18 @@
       "types": "./src/instance-shell.ts",
       "default": "./src/instance-shell.ts"
     },
+    "./thctl-instance-connections": {
+      "types": "./src/thctl-instance-connections.ts",
+      "default": "./src/thctl-instance-connections.ts"
+    },
+    "./thctl-instance-agent-tools": {
+      "types": "./src/thctl-instance-agent-tools.ts",
+      "default": "./src/thctl-instance-agent-tools.ts"
+    },
+    "./internal/thctl-instance-cli": {
+      "types": "./src/internal/thctl-instance-cli.ts",
+      "default": "./src/internal/thctl-instance-cli.ts"
+    },
     "./node-agent-capabilities": {
       "types": "./src/node-agent-capabilities.ts",
       "default": "./src/node-agent-capabilities.ts"

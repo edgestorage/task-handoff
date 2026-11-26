@@ -80,8 +80,8 @@ export class AiSessionResumeCoordinator {
     try {
       if (item.creationSource === "ai-session") {
         if (!this.options.resumeProvider) throw new Error("Provider does not support direct AI session resume.");
-        const storyAgentTools = item.storyId
-          ? await this.options.resolveStoryAgentTools?.(item) || []
+        const storyAgentTools = this.options.resolveStoryAgentTools
+          ? await this.options.resolveStoryAgentTools(item)
           : undefined;
         const actualModelSelection = await this.options.resumeProvider(resumeItem, storyAgentTools);
         if (requestedModelSelection && (!actualModelSelection

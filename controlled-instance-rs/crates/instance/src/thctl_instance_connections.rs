@@ -1,0 +1,1091 @@
+use chrono::{DateTime, Duration as ChronoDuration, SecondsFormat, Utc};
+use controlled_instance_protocol::thctl_instance_control::ThctlInstanceChannelFrame;
+use controlled_instance_protocol::{
+    mint_entity_id, ThctlInstanceAuthorizedControlPlane, ThctlInstanceConnectionChannelView,
+    ThctlInstanceConnectionDecision, ThctlInstanceConnectionDecisionKind,
+    ThctlInstanceConnectionDecisionResult, ThctlInstanceConnectionRequestView,
+    ThctlInstanceConnectionRevoke, ThctlInstanceConnectionRevokeResult,
+    ThctlInstanceConnectionSnapshot, ThctlInstanceConnectionState,
+    ThctlInstanceConnectionsChangedEvent, THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION,
+};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex, MutexGuard},
+};
+use tokio::sync::{broadcast, mpsc, watch};
+
+pub const THCTL_INSTANCE_CONNECTION_REQUEST_TTL: ChronoDuration = ChronoDuration::minutes(5);
+const MAX_PENDING_REQUESTS: usize = 32;
+const MAX_CONNECTIONS: usize = 32;
+
+#[derive(Debug, Clone)]
+pub struct ThctlConnectionError {
+    pub code: String,
+    pub message: String,
+    pub status_code: u16,
+    pub details: serde_json::Value,
+}
+
+impl ThctlConnectionError {
+    pub fn new(code: impl Into<String>, message: impl Into<String>, status_code: u16) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+            status_code,
+            details: serde_json::Value::Object(Default::default()),
+        }
+    }
+
+    pub fn with_details(mut self, details: serde_json::Value) -> Self {
+        self.details = details;
+        self
+    }
+}
+
+impl std::fmt::Display for ThctlConnectionError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ThctlConnectionError {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThctlChannelClose {
+    pub code: u16,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone)]
+struct ChannelRecord {
+    id: u64,
+    close: watch::Sender<Option<ThctlChannelClose>>,
+    sender: mpsc::Sender<ThctlInstanceChannelFrame>,
+}
+
+#[derive(Debug, Clone)]
+struct AuthorizationRecord {
+    control_plane_id: String,
+    display_name: String,
+    authorization_revision: u64,
+    granted_at: String,
+    expires_at: Option<String>,
+    state: ThctlInstanceConnectionState,
+    channel_generation: u64,
+    connected_at: Option<String>,
+    connection: Option<ChannelRecord>,
+}
+
+#[derive(Debug, Clone)]
+struct DecisionRecord {
+    decision: ThctlInstanceConnectionDecisionKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RequestState {
+    Pending,
+    Expired,
+    Cancelled,
+}
+
+#[derive(Debug, Clone)]
+struct RequestRecord {
+    view: ThctlInstanceConnectionRequestView,
+    state: RequestState,
+    expires_at_ms: i64,
+    decisions: BTreeMap<String, DecisionRecord>,
+}
+
+#[derive(Debug, Default)]
+struct ConnectionState {
+    revision: u64,
+    next_channel_id: u64,
+    requests: BTreeMap<String, RequestRecord>,
+    authorizations: BTreeMap<String, AuthorizationRecord>,
+    authorization_revisions: BTreeMap<String, u64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ThctlAuthorizedConnection {
+    pub control_plane_id: String,
+    pub display_name: String,
+    pub authorization_revision: u64,
+    pub expires_at: Option<String>,
+    pub state: ThctlInstanceConnectionState,
+    pub channel_id: Option<u64>,
+    pub sender: Option<mpsc::Sender<ThctlInstanceChannelFrame>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThctlRequestOutcomeState {
+    Pending,
+    Expired,
+    Cancelled,
+    Decided,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThctlRequestDecision {
+    pub control_plane_id: String,
+    pub decision: ThctlInstanceConnectionDecisionKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThctlRequestOutcome {
+    pub request_ref: String,
+    pub state: ThctlRequestOutcomeState,
+    pub created_at: String,
+    pub expires_at: String,
+    pub decisions: Vec<ThctlRequestDecision>,
+}
+
+pub struct ThctlChannelAttachment {
+    pub channel_id: u64,
+    pub generation: String,
+    pub revision: u64,
+    pub close: watch::Receiver<Option<ThctlChannelClose>>,
+}
+
+pub struct ThctlInstanceConnectionService {
+    instance_id: String,
+    generation: String,
+    request_ttl: ChronoDuration,
+    now: Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>,
+    state: Mutex<ConnectionState>,
+    changed: broadcast::Sender<ThctlInstanceConnectionsChangedEvent>,
+}
+
+impl ThctlInstanceConnectionService {
+    pub fn new(instance_id: impl Into<String>) -> Self {
+        Self::with_clock(
+            instance_id,
+            mint_entity_id("thcig"),
+            THCTL_INSTANCE_CONNECTION_REQUEST_TTL,
+            Arc::new(Utc::now),
+        )
+    }
+
+    pub fn with_generation(instance_id: impl Into<String>, generation: impl Into<String>) -> Self {
+        Self::with_clock(
+            instance_id,
+            generation,
+            THCTL_INSTANCE_CONNECTION_REQUEST_TTL,
+            Arc::new(Utc::now),
+        )
+    }
+
+    pub fn with_clock(
+        instance_id: impl Into<String>,
+        generation: impl Into<String>,
+        request_ttl: ChronoDuration,
+        now: Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>,
+    ) -> Self {
+        let (changed, _) = broadcast::channel(256);
+        Self {
+            instance_id: required_identity(&instance_id.into(), "instance id")
+                .unwrap_or_else(|error| panic!("{error}")),
+            generation: required_identity(&generation.into(), "instance generation")
+                .unwrap_or_else(|error| panic!("{error}")),
+            request_ttl,
+            now,
+            state: Mutex::new(ConnectionState::default()),
+            changed,
+        }
+    }
+
+    pub fn instance_id(&self) -> &str {
+        &self.instance_id
+    }
+
+    pub fn generation(&self) -> &str {
+        &self.generation
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<ThctlInstanceConnectionsChangedEvent> {
+        self.changed.subscribe()
+    }
+
+    pub fn revision(&self) -> u64 {
+        let mut state = self.lock();
+        self.expire_locked(&mut state);
+        state.revision
+    }
+
+    pub fn authorized_connections(&self) -> Vec<ThctlAuthorizedConnection> {
+        let mut state = self.lock();
+        self.expire_locked(&mut state);
+        state
+            .authorizations
+            .values()
+            .map(|record| ThctlAuthorizedConnection {
+                control_plane_id: record.control_plane_id.clone(),
+                display_name: record.display_name.clone(),
+                authorization_revision: record.authorization_revision,
+                expires_at: record.expires_at.clone(),
+                state: record.state.clone(),
+                channel_id: record.connection.as_ref().map(|channel| channel.id),
+                sender: record
+                    .connection
+                    .as_ref()
+                    .map(|channel| channel.sender.clone()),
+            })
+            .collect()
+    }
+
+    /// Each Control Plane sees pending requests it has not decided yet, but
+    /// every authenticated caller sees the same instance-wide connection list.
+    pub fn snapshot_for(
+        &self,
+        control_plane_id: &str,
+    ) -> Result<ThctlInstanceConnectionSnapshot, ThctlConnectionError> {
+        let caller = required_identity(control_plane_id, "Control Plane id")?;
+        let mut state = self.lock();
+        self.expire_locked(&mut state);
+        let mut pending_requests = state
+            .requests
+            .values()
+            .filter(|record| record.state == RequestState::Pending)
+            .filter(|record| !record.decisions.contains_key(&caller))
+            .map(|record| record.view.clone())
+            .collect::<Vec<_>>();
+        pending_requests.sort_by(|left, right| {
+            left.created_at
+                .cmp(&right.created_at)
+                .then_with(|| left.request_ref.cmp(&right.request_ref))
+        });
+        let mut connections = state
+            .authorizations
+            .values()
+            .map(|record| ThctlInstanceAuthorizedControlPlane {
+                control_plane_id: record.control_plane_id.clone(),
+                display_name: record.display_name.clone(),
+                scope: "instance".to_string(),
+                authorization_revision: record.authorization_revision,
+                granted_at: record.granted_at.clone(),
+                expires_at: record.expires_at.clone(),
+                connection: ThctlInstanceConnectionChannelView {
+                    state: record.state.clone(),
+                    generation: record.channel_generation,
+                    connected_at: record.connected_at.clone(),
+                },
+            })
+            .collect::<Vec<_>>();
+        connections.sort_by(|left, right| {
+            left.display_name
+                .cmp(&right.display_name)
+                .then_with(|| left.control_plane_id.cmp(&right.control_plane_id))
+        });
+        ThctlInstanceConnectionSnapshot {
+            protocol_version: THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION.to_string(),
+            instance_id: self.instance_id.clone(),
+            generation: self.generation.clone(),
+            revision: state.revision,
+            pending_requests,
+            connections,
+        }
+        .sanitized()
+        .ok_or_else(|| {
+            ThctlConnectionError::new(
+                "THCTL_CONNECTION_STATE_INVALID",
+                "The instance connection snapshot could not be normalized.",
+                500,
+            )
+        })
+    }
+
+    pub fn request_connection(
+        &self,
+        requester_session_id: &str,
+        restart: bool,
+    ) -> Result<ThctlInstanceConnectionRequestView, ThctlConnectionError> {
+        let session_id = required_identity(requester_session_id, "AI Session id")?;
+        let now = (self.now)();
+        let mut state = self.lock();
+        self.expire_locked(&mut state);
+        let existing = state
+            .requests
+            .values()
+            .filter(|record| {
+                record.state == RequestState::Pending
+                    && record.view.requester_session_id == session_id
+            })
+            .map(|record| record.view.request_ref.clone())
+            .collect::<Vec<_>>();
+        if let Some(request_ref) = existing.first().cloned() {
+            if !restart {
+                return Ok(state.requests[&request_ref].view.clone());
+            }
+            for request_ref in existing {
+                if let Some(record) = state.requests.get_mut(&request_ref) {
+                    record.state = RequestState::Cancelled;
+                    record.view.revision = record.view.revision.saturating_add(1);
+                }
+            }
+        }
+        if state
+            .requests
+            .values()
+            .filter(|record| record.state == RequestState::Pending)
+            .count()
+            >= MAX_PENDING_REQUESTS
+        {
+            return Err(ThctlConnectionError::new(
+                "THCTL_CONNECTION_REQUEST_LIMIT",
+                "Too many instance connection requests are pending.",
+                429,
+            ));
+        }
+        let expires_at = now + self.request_ttl;
+        let view = ThctlInstanceConnectionRequestView {
+            request_ref: mint_entity_id("thcreq"),
+            revision: 0,
+            requester_session_id: session_id,
+            scope: "instance".to_string(),
+            created_at: rfc3339(now),
+            expires_at: rfc3339(expires_at),
+        };
+        state.requests.insert(
+            view.request_ref.clone(),
+            RequestRecord {
+                view: view.clone(),
+                state: RequestState::Pending,
+                expires_at_ms: expires_at.timestamp_millis(),
+                decisions: BTreeMap::new(),
+            },
+        );
+        self.bump_revision_locked(&mut state);
+        Ok(view)
+    }
+
+    pub fn request_outcome(&self, request_ref: &str) -> Option<ThctlRequestOutcome> {
+        let mut state = self.lock();
+        self.expire_locked(&mut state);
+        state.requests.get(request_ref).map(outcome_for)
+    }
+
+    pub fn latest_request_for_session(
+        &self,
+        requester_session_id: &str,
+    ) -> Option<ThctlRequestOutcome> {
+        let session_id = requester_session_id.trim();
+        if session_id.is_empty() {
+            return None;
+        }
+        let mut state = self.lock();
+        self.expire_locked(&mut state);
+        state
+            .requests
+            .values()
+            .filter(|record| record.view.requester_session_id == session_id)
+            .max_by(|left, right| {
+                left.view
+                    .created_at
+                    .cmp(&right.view.created_at)
+                    .then_with(|| left.view.request_ref.cmp(&right.view.request_ref))
+            })
+            .map(outcome_for)
+    }
+
+    pub fn decide(
+        &self,
+        control_plane_id: &str,
+        display_name: &str,
+        request_ref: &str,
+        decision: &ThctlInstanceConnectionDecision,
+    ) -> Result<ThctlInstanceConnectionDecisionResult, ThctlConnectionError> {
+        let caller = required_identity(control_plane_id, "Control Plane id")?;
+        let name = required_identity(display_name, "Control Plane display name")?;
+        if decision.expected_generation != self.generation {
+            return Err(self.generation_error());
+        }
+        let now = (self.now)();
+        let mut state = self.lock();
+        self.expire_locked(&mut state);
+        let current_request_revision = {
+            let record = state.requests.get(request_ref).ok_or_else(|| {
+                ThctlConnectionError::new(
+                    "THCTL_CONNECTION_REQUEST_STALE",
+                    "The instance connection request is no longer pending.",
+                    409,
+                )
+                .with_details(serde_json::json!({"requestRef": request_ref}))
+            })?;
+            if record.state != RequestState::Pending {
+                return Err(ThctlConnectionError::new(
+                    "THCTL_CONNECTION_REQUEST_STALE",
+                    "The instance connection request is no longer pending.",
+                    409,
+                )
+                .with_details(serde_json::json!({"requestRef": request_ref})));
+            }
+            if let Some(previous) = record.decisions.get(&caller) {
+                return Err(ThctlConnectionError::new(
+                    "THCTL_CONNECTION_ALREADY_DECIDED",
+                    "This Control Plane already decided the instance connection request.",
+                    409,
+                )
+                .with_details(serde_json::json!({
+                    "requestRef": request_ref,
+                    "decision": decision_kind_name(previous.decision.clone())
+                })));
+            }
+            if decision.expected_request_revision != record.view.revision {
+                return Err(ThctlConnectionError::new(
+                    "THCTL_CONNECTION_REQUEST_STALE",
+                    "The instance connection request changed before it was decided.",
+                    409,
+                )
+                .with_details(serde_json::json!({
+                    "requestRef": request_ref,
+                    "actualRevision": record.view.revision
+                })));
+            }
+            record.view.revision
+        };
+        let existing = state.authorizations.contains_key(&caller);
+        if decision.decision == ThctlInstanceConnectionDecisionKind::Approve
+            && !existing
+            && state.authorizations.len() >= MAX_CONNECTIONS
+        {
+            return Err(ThctlConnectionError::new(
+                "THCTL_CONNECTION_LIMIT",
+                "Too many Control Planes are authorized for this instance.",
+                429,
+            ));
+        }
+        let request_revision = current_request_revision.saturating_add(1);
+        let record = state
+            .requests
+            .get_mut(request_ref)
+            .expect("the request was checked above");
+        record.view.revision = request_revision;
+        record.decisions.insert(
+            caller.clone(),
+            DecisionRecord {
+                decision: decision.decision.clone(),
+            },
+        );
+        if decision.decision == ThctlInstanceConnectionDecisionKind::Approve {
+            let next_revision = state
+                .authorization_revisions
+                .get(&caller)
+                .copied()
+                .unwrap_or_default()
+                .saturating_add(1);
+            state
+                .authorization_revisions
+                .insert(caller.clone(), next_revision);
+            state
+                .authorizations
+                .entry(caller.clone())
+                .and_modify(|authorization| {
+                    authorization.display_name = name.clone();
+                    authorization.authorization_revision = next_revision;
+                    authorization.granted_at = rfc3339(now);
+                    authorization.expires_at = None;
+                    if authorization.state != ThctlInstanceConnectionState::Connected {
+                        authorization.state = ThctlInstanceConnectionState::Connecting;
+                    }
+                })
+                .or_insert_with(|| AuthorizationRecord {
+                    control_plane_id: caller.clone(),
+                    display_name: name,
+                    authorization_revision: next_revision,
+                    granted_at: rfc3339(now),
+                    expires_at: None,
+                    state: ThctlInstanceConnectionState::Connecting,
+                    channel_generation: 0,
+                    connected_at: None,
+                    connection: None,
+                });
+        }
+        let snapshot_revision = self.bump_revision_locked(&mut state);
+        Ok(ThctlInstanceConnectionDecisionResult {
+            generation: self.generation.clone(),
+            request_ref: request_ref.to_string(),
+            decision: decision.decision.clone(),
+            request_revision,
+            snapshot_revision,
+            decided_at: rfc3339(now),
+        })
+    }
+
+    pub fn revoke(
+        &self,
+        control_plane_id: &str,
+        revoked: &ThctlInstanceConnectionRevoke,
+    ) -> Result<ThctlInstanceConnectionRevokeResult, ThctlConnectionError> {
+        let caller = required_identity(control_plane_id, "Control Plane id")?;
+        if revoked.expected_generation != self.generation {
+            return Err(self.generation_error());
+        }
+        let now = (self.now)();
+        let mut state = self.lock();
+        self.expire_locked(&mut state);
+        let Some(authorization) = state.authorizations.get(&caller) else {
+            return Err(self.authorization_stale_error(&caller, None));
+        };
+        if authorization.authorization_revision != revoked.expected_authorization_revision {
+            return Err(
+                self.authorization_stale_error(&caller, Some(authorization.authorization_revision))
+            );
+        }
+        let authorization = state
+            .authorizations
+            .remove(&caller)
+            .expect("the authorization was checked above");
+        close_channel(
+            &authorization,
+            4002,
+            "Control Plane revoked its instance connection authorization.",
+        );
+        let snapshot_revision = self.bump_revision_locked(&mut state);
+        Ok(ThctlInstanceConnectionRevokeResult {
+            generation: self.generation.clone(),
+            control_plane_id: caller,
+            snapshot_revision,
+            revoked_at: rfc3339(now),
+        })
+    }
+
+    pub fn attach_channel(
+        &self,
+        control_plane_id: &str,
+        display_name: &str,
+        sender: mpsc::Sender<ThctlInstanceChannelFrame>,
+    ) -> Result<ThctlChannelAttachment, ThctlConnectionError> {
+        let caller = required_identity(control_plane_id, "Control Plane id")?;
+        let name = required_identity(display_name, "Control Plane display name")?;
+        let now = (self.now)();
+        let mut state = self.lock();
+        self.expire_locked(&mut state);
+        if !state.authorizations.contains_key(&caller) {
+            return Err(ThctlConnectionError::new(
+                "THCTL_CONNECTION_AUTHORIZATION_REQUIRED",
+                "The Control Plane is not authorized to connect to this instance.",
+                403,
+            )
+            .with_details(serde_json::json!({"controlPlaneId": caller})));
+        }
+        state.next_channel_id = state.next_channel_id.saturating_add(1);
+        let channel_id = state.next_channel_id;
+        let (close, close_rx) = watch::channel(None);
+        let authorization = state.authorizations.get_mut(&caller).ok_or_else(|| {
+            ThctlConnectionError::new(
+                "THCTL_CONNECTION_AUTHORIZATION_REQUIRED",
+                "The Control Plane is not authorized to connect to this instance.",
+                403,
+            )
+            .with_details(serde_json::json!({"controlPlaneId": caller}))
+        })?;
+        let channel_generation = authorization.channel_generation.saturating_add(1);
+        if let Some(previous) = authorization.connection.take() {
+            let _ = previous.close.send(Some(ThctlChannelClose {
+                code: 4001,
+                reason: "A newer instance connection channel replaced this one.".to_string(),
+            }));
+        }
+        authorization.display_name = name;
+        authorization.state = ThctlInstanceConnectionState::Connected;
+        authorization.channel_generation = channel_generation;
+        authorization.connected_at = Some(rfc3339(now));
+        authorization.connection = Some(ChannelRecord {
+            id: channel_id,
+            close,
+            sender,
+        });
+        let revision = self.bump_revision_locked(&mut state);
+        Ok(ThctlChannelAttachment {
+            channel_id,
+            generation: self.generation.clone(),
+            revision,
+            close: close_rx,
+        })
+    }
+
+    pub fn detach_channel(&self, control_plane_id: &str, channel_id: u64) -> bool {
+        let caller = control_plane_id.trim();
+        let mut state = self.lock();
+        let Some(authorization) = state.authorizations.get_mut(caller) else {
+            return false;
+        };
+        if authorization
+            .connection
+            .as_ref()
+            .is_none_or(|channel| channel.id != channel_id)
+        {
+            return false;
+        }
+        authorization.connection = None;
+        authorization.state = ThctlInstanceConnectionState::Disconnected;
+        authorization.connected_at = None;
+        self.bump_revision_locked(&mut state);
+        true
+    }
+
+    pub fn cleanup_session(&self, requester_session_id: &str) -> usize {
+        let session_id = requester_session_id.trim();
+        if session_id.is_empty() {
+            return 0;
+        }
+        let mut state = self.lock();
+        self.expire_locked(&mut state);
+        let affected = state
+            .requests
+            .values_mut()
+            .filter(|record| {
+                record.state == RequestState::Pending
+                    && record.view.requester_session_id == session_id
+            })
+            .map(|record| {
+                record.state = RequestState::Cancelled;
+                record.view.revision = record.view.revision.saturating_add(1);
+            })
+            .count();
+        if affected > 0 {
+            self.bump_revision_locked(&mut state);
+        }
+        affected
+    }
+
+    pub fn close(&self) {
+        let mut state = self.lock();
+        for authorization in state.authorizations.values_mut() {
+            close_channel(
+                authorization,
+                1001,
+                "The controlled instance is shutting down.",
+            );
+            authorization.connection = None;
+            authorization.state = ThctlInstanceConnectionState::Disconnected;
+            authorization.connected_at = None;
+        }
+    }
+
+    pub fn channel_close_receiver(
+        &self,
+        control_plane_id: &str,
+    ) -> Option<watch::Receiver<Option<ThctlChannelClose>>> {
+        let state = self.lock();
+        state
+            .authorizations
+            .get(control_plane_id.trim())
+            .and_then(|authorization| authorization.connection.as_ref())
+            .map(|channel| channel.close.subscribe())
+    }
+
+    fn expire_locked(&self, state: &mut ConnectionState) {
+        let now = (self.now)();
+        let now_ms = now.timestamp_millis();
+        let mut changed = false;
+        for record in state.requests.values_mut() {
+            if record.state != RequestState::Pending || record.expires_at_ms > now_ms {
+                continue;
+            }
+            record.state = RequestState::Expired;
+            record.view.revision = record.view.revision.saturating_add(1);
+            changed = true;
+        }
+        if changed {
+            self.bump_revision_locked(state);
+        }
+    }
+
+    fn bump_revision_locked(&self, state: &mut ConnectionState) -> u64 {
+        state.revision = state.revision.saturating_add(1);
+        let event = ThctlInstanceConnectionsChangedEvent::new(
+            self.instance_id.clone(),
+            self.generation.clone(),
+            state.revision,
+        );
+        let _ = self.changed.send(event);
+        state.revision
+    }
+
+    fn lock(&self) -> MutexGuard<'_, ConnectionState> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn generation_error(&self) -> ThctlConnectionError {
+        ThctlConnectionError::new(
+            "THCTL_CONNECTION_GENERATION_STALE",
+            "The controlled instance restarted; recover the authoritative snapshot.",
+            409,
+        )
+        .with_details(serde_json::json!({"actualGeneration": self.generation}))
+    }
+
+    fn authorization_stale_error(
+        &self,
+        control_plane_id: &str,
+        actual_revision: Option<u64>,
+    ) -> ThctlConnectionError {
+        let mut details = serde_json::json!({"controlPlaneId": control_plane_id});
+        if let Some(revision) = actual_revision {
+            details["actualAuthorizationRevision"] = serde_json::json!(revision);
+        }
+        ThctlConnectionError::new(
+            "THCTL_CONNECTION_AUTHORIZATION_STALE",
+            "The instance connection authorization is no longer current.",
+            409,
+        )
+        .with_details(details)
+    }
+}
+
+fn required_identity(value: &str, field: &str) -> Result<String, ThctlConnectionError> {
+    let normalized = value.trim();
+    if normalized.is_empty() || normalized.chars().count() > 160 {
+        return Err(ThctlConnectionError::new(
+            "THCTL_CONNECTION_IDENTITY_REQUIRED",
+            format!("A verified {field} is required."),
+            403,
+        ));
+    }
+    Ok(normalized.to_string())
+}
+
+fn rfc3339(value: DateTime<Utc>) -> String {
+    value.to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+fn decision_kind_name(decision: ThctlInstanceConnectionDecisionKind) -> &'static str {
+    match decision {
+        ThctlInstanceConnectionDecisionKind::Approve => "approve",
+        ThctlInstanceConnectionDecisionKind::Deny => "deny",
+    }
+}
+
+fn outcome_for(record: &RequestRecord) -> ThctlRequestOutcome {
+    let state = match record.state {
+        RequestState::Expired => ThctlRequestOutcomeState::Expired,
+        RequestState::Cancelled => ThctlRequestOutcomeState::Cancelled,
+        RequestState::Pending if !record.decisions.is_empty() => ThctlRequestOutcomeState::Decided,
+        RequestState::Pending => ThctlRequestOutcomeState::Pending,
+    };
+    ThctlRequestOutcome {
+        request_ref: record.view.request_ref.clone(),
+        state,
+        created_at: record.view.created_at.clone(),
+        expires_at: record.view.expires_at.clone(),
+        decisions: record
+            .decisions
+            .iter()
+            .map(|(control_plane_id, decision)| ThctlRequestDecision {
+                control_plane_id: control_plane_id.clone(),
+                decision: decision.decision.clone(),
+            })
+            .collect(),
+    }
+}
+
+fn close_channel(authorization: &AuthorizationRecord, code: u16, reason: &str) {
+    if let Some(channel) = authorization.connection.as_ref() {
+        let _ = channel.close.send(Some(ThctlChannelClose {
+            code,
+            reason: reason.to_string(),
+        }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use controlled_instance_protocol::{
+        ThctlInstanceConnectionDecision, ThctlInstanceConnectionRevoke,
+    };
+
+    fn fixture() -> (ThctlInstanceConnectionService, Arc<Mutex<DateTime<Utc>>>) {
+        let now = Arc::new(Mutex::new(
+            DateTime::parse_from_rfc3339("2026-11-26T00:00:00Z")
+                .expect("timestamp")
+                .with_timezone(&Utc),
+        ));
+        let clock = now.clone();
+        (
+            ThctlInstanceConnectionService::with_clock(
+                "instance_one",
+                "generation_one",
+                THCTL_INSTANCE_CONNECTION_REQUEST_TTL,
+                Arc::new(move || *now.lock().unwrap()),
+            ),
+            clock,
+        )
+    }
+
+    fn approve(
+        service: &ThctlInstanceConnectionService,
+        control_plane: &str,
+        name: &str,
+        request_ref: &str,
+        expected_request_revision: u64,
+    ) {
+        service
+            .decide(
+                control_plane,
+                name,
+                request_ref,
+                &ThctlInstanceConnectionDecision {
+                    decision: ThctlInstanceConnectionDecisionKind::Approve,
+                    expected_generation: service.generation().to_string(),
+                    expected_request_revision,
+                },
+            )
+            .expect("approval");
+    }
+
+    fn channel_sender() -> mpsc::Sender<ThctlInstanceChannelFrame> {
+        mpsc::channel(8).0
+    }
+
+    #[test]
+    fn pending_requests_stay_visible_per_control_plane() {
+        let (service, _) = fixture();
+        let request = service
+            .request_connection("session_x", false)
+            .expect("request");
+        assert_eq!(
+            service.snapshot_for("cp_a").unwrap().pending_requests.len(),
+            1
+        );
+        assert_eq!(
+            service.snapshot_for("cp_b").unwrap().pending_requests.len(),
+            1
+        );
+        approve(&service, "cp_a", "Alpha", &request.request_ref, 0);
+        assert_eq!(
+            service.snapshot_for("cp_a").unwrap().pending_requests.len(),
+            0
+        );
+        assert_eq!(
+            service.snapshot_for("cp_b").unwrap().pending_requests.len(),
+            1
+        );
+        assert_eq!(
+            service.snapshot_for("cp_b").unwrap().connections[0].control_plane_id,
+            "cp_a"
+        );
+    }
+
+    #[test]
+    fn duplicate_approval_and_stale_generation_are_rejected() {
+        let (service, _) = fixture();
+        let request = service
+            .request_connection("session_x", false)
+            .expect("request");
+        approve(&service, "cp_a", "Alpha", &request.request_ref, 0);
+        let duplicate = service
+            .decide(
+                "cp_a",
+                "Alpha",
+                &request.request_ref,
+                &ThctlInstanceConnectionDecision {
+                    decision: ThctlInstanceConnectionDecisionKind::Approve,
+                    expected_generation: service.generation().to_string(),
+                    expected_request_revision: 1,
+                },
+            )
+            .expect_err("duplicate approval");
+        assert_eq!(duplicate.code, "THCTL_CONNECTION_ALREADY_DECIDED");
+        let stale = service
+            .decide(
+                "cp_b",
+                "Bravo",
+                &request.request_ref,
+                &ThctlInstanceConnectionDecision {
+                    decision: ThctlInstanceConnectionDecisionKind::Approve,
+                    expected_generation: "generation_old".to_string(),
+                    expected_request_revision: 0,
+                },
+            )
+            .expect_err("stale generation");
+        assert_eq!(stale.code, "THCTL_CONNECTION_GENERATION_STALE");
+    }
+
+    #[test]
+    fn deny_is_scoped_and_does_not_authorize_that_control_plane() {
+        let (service, _) = fixture();
+        let request = service
+            .request_connection("session_x", false)
+            .expect("request");
+        service
+            .decide(
+                "cp_a",
+                "Alpha",
+                &request.request_ref,
+                &ThctlInstanceConnectionDecision {
+                    decision: ThctlInstanceConnectionDecisionKind::Deny,
+                    expected_generation: service.generation().to_string(),
+                    expected_request_revision: 0,
+                },
+            )
+            .expect("denial");
+        approve(&service, "cp_b", "Bravo", &request.request_ref, 1);
+
+        let denied = match service.attach_channel("cp_a", "Alpha", channel_sender()) {
+            Ok(_) => panic!("denied Control Plane must not attach"),
+            Err(error) => error,
+        };
+        assert_eq!(denied.code, "THCTL_CONNECTION_AUTHORIZATION_REQUIRED");
+        service
+            .attach_channel("cp_b", "Bravo", channel_sender())
+            .expect("approved Control Plane attaches");
+        let snapshot = service.snapshot_for("cp_b").expect("snapshot");
+        assert!(snapshot.pending_requests.is_empty());
+        assert_eq!(snapshot.connections.len(), 1);
+        assert_eq!(snapshot.connections[0].control_plane_id, "cp_b");
+    }
+
+    #[test]
+    fn a_new_channel_replaces_only_the_same_control_planes_previous_channel() {
+        let (service, _) = fixture();
+        let request = service
+            .request_connection("session_x", false)
+            .expect("request");
+        approve(&service, "cp_a", "Alpha", &request.request_ref, 0);
+        let first = service
+            .attach_channel("cp_a", "Alpha", channel_sender())
+            .expect("first channel");
+        let second = service
+            .attach_channel("cp_a", "Alpha", channel_sender())
+            .expect("replacement channel");
+        assert_eq!(
+            first.close.borrow().clone().map(|close| close.code),
+            Some(4001)
+        );
+        assert!(second.close.borrow().is_none());
+        assert!(!service.detach_channel("cp_a", first.channel_id));
+        assert!(service.detach_channel("cp_a", second.channel_id));
+        assert_eq!(
+            service.snapshot_for("cp_b").unwrap().connections[0]
+                .connection
+                .state,
+            ThctlInstanceConnectionState::Disconnected
+        );
+    }
+
+    #[test]
+    fn channel_generation_and_revision_are_authoritative_per_control_plane() {
+        let (service, _) = fixture();
+        let request = service
+            .request_connection("session_x", false)
+            .expect("request");
+        approve(&service, "cp_a", "Alpha", &request.request_ref, 0);
+        approve(&service, "cp_b", "Bravo", &request.request_ref, 1);
+        let attachment_a = service
+            .attach_channel("cp_a", "Alpha", channel_sender())
+            .expect("attach a");
+        assert_eq!(
+            service
+                .snapshot_for("cp_b")
+                .unwrap()
+                .connections
+                .iter()
+                .find(|connection| connection.control_plane_id == "cp_a")
+                .unwrap()
+                .connection
+                .state,
+            ThctlInstanceConnectionState::Connected
+        );
+        assert!(service.detach_channel("cp_a", attachment_a.channel_id));
+        assert!(!service.detach_channel("cp_a", attachment_a.channel_id));
+        assert_eq!(
+            service
+                .snapshot_for("cp_b")
+                .unwrap()
+                .connections
+                .iter()
+                .find(|connection| connection.control_plane_id == "cp_a")
+                .unwrap()
+                .connection
+                .state,
+            ThctlInstanceConnectionState::Disconnected
+        );
+    }
+
+    #[test]
+    fn revoking_one_control_plane_keeps_other_channels() {
+        let (service, _) = fixture();
+        let request = service
+            .request_connection("session_x", false)
+            .expect("request");
+        approve(&service, "cp_a", "Alpha", &request.request_ref, 0);
+        approve(&service, "cp_b", "Bravo", &request.request_ref, 1);
+        let attachment_a = service
+            .attach_channel("cp_a", "Alpha", channel_sender())
+            .expect("attach a");
+        let attachment_b = service
+            .attach_channel("cp_b", "Bravo", channel_sender())
+            .expect("attach b");
+        let authorization = service
+            .snapshot_for("cp_a")
+            .unwrap()
+            .connections
+            .into_iter()
+            .find(|connection| connection.control_plane_id == "cp_a")
+            .expect("authorization");
+        service
+            .revoke(
+                "cp_a",
+                &ThctlInstanceConnectionRevoke {
+                    expected_generation: service.generation().to_string(),
+                    expected_authorization_revision: authorization.authorization_revision,
+                },
+            )
+            .expect("revoke");
+        assert_eq!(
+            attachment_a.close.borrow().clone().map(|close| close.code),
+            Some(4002)
+        );
+        assert_eq!(
+            service
+                .snapshot_for("cp_b")
+                .unwrap()
+                .connections
+                .iter()
+                .find(|connection| connection.control_plane_id == "cp_b")
+                .unwrap()
+                .connection
+                .generation,
+            1
+        );
+        assert!(service.detach_channel("cp_b", attachment_b.channel_id));
+    }
+
+    #[test]
+    fn requests_expire_and_session_close_cancels_only_that_session() {
+        let (service, now) = fixture();
+        let first = service
+            .request_connection("session_x", false)
+            .expect("first");
+        let second = service
+            .request_connection("session_y", false)
+            .expect("second");
+        assert_eq!(service.cleanup_session("session_x"), 1);
+        assert_eq!(
+            service
+                .snapshot_for("cp_a")
+                .unwrap()
+                .pending_requests
+                .iter()
+                .map(|request| request.request_ref.as_str())
+                .collect::<Vec<_>>(),
+            vec![second.request_ref.as_str()]
+        );
+        *now.lock().unwrap() += THCTL_INSTANCE_CONNECTION_REQUEST_TTL + ChronoDuration::seconds(1);
+        assert_eq!(
+            service.snapshot_for("cp_a").unwrap().pending_requests.len(),
+            0
+        );
+        assert_eq!(
+            service.request_outcome(&first.request_ref).unwrap().state,
+            ThctlRequestOutcomeState::Cancelled
+        );
+        assert_eq!(
+            service.request_outcome(&second.request_ref).unwrap().state,
+            ThctlRequestOutcomeState::Expired
+        );
+    }
+}

@@ -131,6 +131,7 @@ export class AppRuntimeManager extends EventEmitter {
   private readonly catalogRepository: AppCatalogRepository;
   private readonly persistSessionMetadata: boolean;
   private managedEnvironment: NodeJS.ProcessEnv = {};
+  private runtimeEnvironment: NodeJS.ProcessEnv = {};
   private draining = false;
   private appLaunchAllowed: (appId: string) => boolean = () => true;
   private readonly maintenanceTimer?: ReturnType<typeof setInterval>;
@@ -171,6 +172,14 @@ export class AppRuntimeManager extends EventEmitter {
 
   catalogEntry(appId: string) {
     return this.catalogRepository.find(appId);
+  }
+
+  managedAppDefinition(appId: string) {
+    return this.catalogRepository.managedAppDefinition(appId);
+  }
+
+  managedAppTarget(appId: string) {
+    return this.catalogRepository.managedAppTarget(appId);
   }
 
   catalog() {
@@ -281,6 +290,11 @@ export class AppRuntimeManager extends EventEmitter {
     if (changed) for (const extension of this.appRuntimeExtensions.values()) extension.managedEnvironmentChanged?.();
   }
 
+  /** Process-visible instance environment used by shells and managed apps. */
+  replaceRuntimeEnvironment(env: NodeJS.ProcessEnv) {
+    this.runtimeEnvironment = { ...env };
+  }
+
   beginDrain() {
     this.draining = true;
   }
@@ -329,7 +343,8 @@ export class AppRuntimeManager extends EventEmitter {
   }
 
   processEnvironment(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-    return this.catalogRepository.managedApps?.terminalEnvironment(base) || base;
+    const merged = { ...base, ...this.runtimeEnvironment };
+    return this.catalogRepository.managedApps?.terminalEnvironment(merged) || merged;
   }
 
   prepareManagedAgentLaunch(appId: string) {

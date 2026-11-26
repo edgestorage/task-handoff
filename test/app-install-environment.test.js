@@ -196,3 +196,26 @@ test("Node preparation verifies the pinned artifact checksum", async () => {
     (error) => error instanceof AppInstallEnvironmentError && error.code === "node_archive_checksum_mismatch",
   );
 });
+
+test("private Node preparation does not reuse a qualifying host runtime", async () => {
+  const paths = fixture();
+  const bin = path.join(paths.root, "bin");
+  fs.mkdirSync(bin, { recursive: true });
+  for (const [name, version] of [["node", "v24.15.0"], ["npm", "11.12.1"]]) {
+    const executable = path.join(bin, name);
+    fs.writeFileSync(executable, `#!/bin/sh\nprintf '%s\\n' '${version}'\n`, { mode: 0o755 });
+  }
+  const { environment } = manager({
+    env: { PATH: `${bin}${path.delimiter}${process.env.PATH || ""}` },
+    fetcher: async () => new Response("not the pinned archive", { status: 200 }),
+  });
+
+  const host = await environment.prepareNodeToolchain();
+  assert.equal(host.node.state, "host");
+  assert.equal(host.node.version, "24.15.0");
+
+  await assert.rejects(
+    environment.prepareNodeToolchain({ requirePrivateNodeRuntime: true }),
+    (error) => error instanceof AppInstallEnvironmentError && error.code === "node_archive_checksum_mismatch",
+  );
+});

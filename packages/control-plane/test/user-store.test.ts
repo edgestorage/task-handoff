@@ -41,6 +41,7 @@ test("database setup uses canonical ordered cp-prefixed migrations per dialect",
       "0012_cloud_device_trust_authorization_revision_bigint",
       "0013_model_pending_node_edits",
       "0014_model_provider_capabilities",
+      "0015_thctl_instance_approvals",
     ]);
     assert.doesNotMatch(migrations[0]!.sql, /control_plane_/);
     assert.match(migrations[0]!.sql, /CREATE TABLE cp_user_access_grants/);
@@ -57,6 +58,9 @@ test("database setup uses canonical ordered cp-prefixed migrations per dialect",
     assert.match(deviceTrustMigration.sql, /CREATE TABLE cp_cloud_device_trust_requests/);
     assert.match(deviceTrustMigration.sql, /CREATE TABLE cp_cloud_device_trust_audit/);
     assert.match(deviceTrustMigration.sql, /CREATE TABLE cp_cloud_device_trust_revisions/);
+    const thctlApprovalMigration = migrations.find((migration) => migration.id === "0015_thctl_instance_approvals")!;
+    assert.match(thctlApprovalMigration.sql, /CREATE TABLE cp_thctl_instance_approvals/);
+    assert.match(thctlApprovalMigration.sql, /instance_id TEXT PRIMARY KEY NOT NULL/);
     if (migrations === postgresqlMigrations) {
       const revisionMigration = migrations.find((migration) => migration.id === "0011_cloud_device_trust_revision_bigint")!;
       assert.match(revisionMigration.sql, /ALTER COLUMN revision TYPE BIGINT/);
@@ -250,6 +254,7 @@ test("fresh user store defaults to SQLite and initializes canonical system roles
         "cp_node_pairing_revocations",
         "cp_nodes",
         "cp_roles",
+        "cp_thctl_instance_approvals",
         "cp_user_access_grants",
         "cp_user_audit",
         "cp_user_roles",

@@ -17,6 +17,7 @@ import {
   type ControlledInstanceCapabilities,
 } from "@task-handoff/protocol/control-plane";
 import type { EmbeddedBrowserChannelCapabilities } from "@task-handoff/protocol/embedded-browser-control";
+import { thctlInstanceConnectionsCapability } from "./thctl-instance-connections.ts";
 import { workspaceGitEnvironmentValue } from "@task-handoff/protocol/workspace-git";
 import { INSTANCE_SHELL_PROTOCOL_VERSION } from "@task-handoff/protocol/instance-shell";
 import { TriggerStore } from "../triggers/store";
@@ -268,6 +269,7 @@ export function controlledInstanceCapabilities(
         exec: true,
         execTty: true,
       },
+      thctlInstanceConnections: thctlInstanceConnectionsCapability(availableProviders.map((provider) => provider.agent)),
       aiSessionConversationAttachments: {
         metadataAgents: availableProviders.filter((provider) => provider.actions.send).map((provider) => provider.agent),
         contentAgents: availableProviders.filter((provider) => provider.actions.send).map((provider) => provider.agent),

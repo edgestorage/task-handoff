@@ -12,6 +12,7 @@ import compress from "@fastify/compress";
 import cookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
 import { TASK_HANDOFF_WEBSOCKET_SERVER_OPTIONS } from "@task-handoff/protocol/websocket-bridge";
+import { INSTANCE_SHELL_WEBSOCKET_SUBPROTOCOL } from "@task-handoff/protocol/instance-shell";
 import { isControlPlaneCredentialHeader } from "./proxy-headers.ts";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { FastifyServerOptions } from "fastify";
@@ -20,6 +21,7 @@ import { TtyStreamSnapshotMessageSchema } from "@task-handoff/protocol/app-sessi
 import { RelayTtySnapshotEnvelopeSchema, UpdateControlPlaneAvailableRolesSchema } from "@task-handoff/cloud-contracts";
 import type { CloudDeviceTrustRoleOption } from "@task-handoff/protocol/device-trust";
 import { CONTROL_PLANE_PROTOCOL_VERSION, ControlPlaneHealthResponseSchema, GitProvisioningTerminalEventType, ImagePullTerminalEventType, NodeStateProjectionEventSchema, type BuildInfo, type Node } from "@task-handoff/protocol/control-plane";
+import { createId } from "@task-handoff/runtime-shared/persistence/store";
 import {
   ControlPlaneCliAuthorizationApprovalResponseSchema,
   ControlPlaneCliAuthorizationDenialResponseSchema,
@@ -52,9 +54,10 @@ import { assertCan, assertCanAccessResolvedResource, cloudAccountAuthorization, 
 import { cloudEventAllowed, cloudRelayRouteReachable, routeAuthorization } from "./cloud-relay-authorization.ts";
 import { resolveRequestResourceScopes } from "../auth/resource-scope.ts";
 import { controlPlaneRequestActor, setControlPlaneRequestActor } from "./request-actor.ts";
+import { THCTL_INTERNAL_ACTOR_HEADER, THCTL_INTERNAL_APPROVAL_OWNER_HEADER } from "./internal-headers.ts";
 import { registerControlPlaneManagementRoutes } from "./management-routes.ts";
 import { registerInstanceProxyRoutes } from "./instance-proxy-routes.ts";
-import { registerInstanceShellRoutes } from "./instance-shell-routes.ts";
+import { InstanceShellSessionManager, registerInstanceShellRoutes } from "./instance-shell-routes.ts";
 import { ControlPlaneAiSessionAggregator } from "../sessions/ai-session-aggregator.ts";
 import { StorySessionIndex } from "../sessions/story-session-index.ts";
 import { ControlPlaneAppSessionAggregator } from "../sessions/app-session-aggregator.ts";
@@ -88,6 +91,12 @@ import { nodeRelayInstallCommand } from "../cloud-connectivity/node-install-comm
 import { AuthorizationConnectionRegistry } from "../auth/authorization-connections.ts";
 import { registerBrowserRelayRoutes } from "./browser-relay-routes.ts";
 import { registerEmbeddedBrowserControlRoutes } from "./embedded-browser-control-routes.ts";
+import { registerThctlInstanceConnectionRoutes } from "./thctl-instance-connection-routes.ts";
+import {
+  ThctlInstanceConnectionChannel,
+  type ThctlInternalHttpExecutor,
+  type ThctlInternalWebSocketExecutor,
+} from "../instances/thctl-instance-connection-channel.ts";
 import { BrowserAccessService } from "../instances/browser-access-service.ts";
 import { ControlPlaneAgentAggregator } from "../agents/agent-aggregator.ts";
 import { decodeCloudRelayRequestBody } from "./relay-request-body.ts";
@@ -589,11 +598,15 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
   });
   const trustedDeviceSessions = new TrustedDeviceSessionRegistry();
   let cloudDeviceTrust: CloudDeviceTrustService | undefined;
+  let thctlInstanceConnectionChannel: ThctlInstanceConnectionChannel | undefined;
   const auth = new ControlPlaneAuth(paths, {
     ...options.auth,
     onUserAuthorizationChanged: (change) => {
       events.invalidateUserAuthorization(change.userId, change.authorizationRevision);
       authorizationConnections.invalidate(change.userId, change.authorizationRevision);
+      void thctlInstanceConnectionChannel?.revalidateUser(change.userId).catch((error) => {
+        app.log.warn({ error, userId: change.userId }, "managed thctl approval revalidation failed");
+      });
       options.auth?.onUserAuthorizationChanged?.(change);
     },
   }, { repository: database, secrets });
@@ -648,6 +661,47 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     onSignedInChanged: () => events.publish("desktop-connection-options.changed", {}),
   });
   const cloudRelayActors = new Map<string, ControlPlaneActor>();
+  const thctlInternalActors = new Map<string, ControlPlaneActor>();
+  const executeThctlInternalHttp: ThctlInternalHttpExecutor = async (actor, input, signal) => {
+    const requestPath = String(input.path || "");
+    if (!requestPath.startsWith("/api/") || requestPath.startsWith("//") || requestPath.includes("\\")) {
+      throw Object.assign(new Error("The managed thctl command can only reach Control Plane API routes."), {
+        code: "THCTL_INSTANCE_ROUTE_FORBIDDEN",
+        statusCode: 403,
+      });
+    }
+    const token = crypto.randomBytes(32).toString("base64url");
+    thctlInternalActors.set(token, actor);
+    try {
+      const headers = Object.fromEntries(Object.entries(input.headers ?? {}).filter(([name]) => {
+        const lower = name.toLowerCase();
+        return !["authorization", "cookie", "host", "connection", "upgrade", "content-length", CLOUD_INTERNAL_ACTOR_HEADER, THCTL_INTERNAL_ACTOR_HEADER, THCTL_INTERNAL_APPROVAL_OWNER_HEADER].includes(lower);
+      }).map(([name, value]) => [name, String(value)]));
+      const response = await app.inject({
+        method: input.method as never,
+        url: requestPath,
+        headers: {
+          ...headers,
+          [THCTL_INTERNAL_ACTOR_HEADER]: token,
+          [THCTL_INTERNAL_APPROVAL_OWNER_HEADER]: `thctl-instance:${input.instanceId}`,
+        },
+        signal,
+        ...(input.body === undefined ? {} : { payload: Buffer.from(input.body) }),
+      });
+      const responseHeaders = Object.fromEntries(Object.entries(response.headers).flatMap(([name, value]) => (
+        typeof value === "string" && !["connection", "content-length", "keep-alive", "transfer-encoding", "upgrade", "set-cookie"].includes(name.toLowerCase())
+          ? [[name, value]]
+          : []
+      )));
+      return {
+        status: response.statusCode,
+        headers: responseHeaders,
+        body: new Uint8Array(response.rawPayload.buffer, response.rawPayload.byteOffset, response.rawPayload.byteLength),
+      };
+    } finally {
+      thctlInternalActors.delete(token);
+    }
+  };
   const browserRelay = new BrowserRelayService(service, events);
   const cloudRelayBridge = {
     openBrowser: (actor: ControlPlaneActor, instanceId: string, handlers: import("@task-handoff/protocol/relay-browser-channel").BrowserChannelHandlers) => browserRelay.open(actor, instanceId, handlers),
@@ -1072,6 +1126,41 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     }));
   });
 
+  const authorizeResolvedActor = async (
+    actor: ControlPlaneActor,
+    request: FastifyRequest,
+    securityUrl: string,
+  ) => {
+    if (actor.type === "user" && actor.requiresPasswordChange && securityUrl !== "/api/auth/password") {
+      throw Object.assign(new Error("Change the temporary password before accessing the Control Plane."), {
+        code: "AUTH_PASSWORD_CHANGE_REQUIRED",
+        statusCode: 403,
+      });
+    }
+    const authorization = routeAuthorization(request.method, securityUrl);
+    if (!authorization) return;
+    if (actor.type === "user") {
+      assertCan(actor, authorization.action, authorization.resource);
+      let scopes;
+      try {
+        scopes = await resolveRequestResourceScopes(service, request, securityUrl, authorization.resource, actor, authorization.action);
+      } catch (error) {
+        if (error && typeof error === "object" && (error as { statusCode?: number }).statusCode === 404) {
+          throw Object.assign(new Error("The requested resource is not visible."), {
+            statusCode: 404,
+            code: "CONTROL_PLANE_RESOURCE_NOT_VISIBLE",
+          });
+        }
+        throw error;
+      }
+      if (scopes?.length) {
+        for (const scope of scopes) assertCanAccessResolvedResource(actor, authorization.action, authorization.resource, scope);
+      }
+    } else {
+      assertCan(actor, authorization.action, authorization.resource);
+    }
+  };
+
   app.addHook("preHandler", async (request, reply) => {
     // Fastify matches percent-decoded paths, while request.url retains the raw
     // client encoding. Security decisions must use the matched route template
@@ -1080,6 +1169,14 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     const matchedRoute = request.routeOptions.url;
     const securityUrl = authorizationRouteUrl(request.params, matchedRoute, matchedRoute && matchedRoute !== "*" ? matchedRoute : request.url);
     const authBoundary = request.routeOptions.config.controlPlaneAuthBoundary;
+    const thctlActorToken = request.headers[THCTL_INTERNAL_ACTOR_HEADER];
+    const thctlActor = typeof thctlActorToken === "string" ? thctlInternalActors.get(thctlActorToken) : undefined;
+    if (thctlActor) {
+      thctlInternalActors.delete(thctlActorToken as string);
+      setControlPlaneRequestActor(request, thctlActor);
+      await authorizeResolvedActor(thctlActor, request, securityUrl);
+      return;
+    }
     const internalActorToken = request.headers[CLOUD_INTERNAL_ACTOR_HEADER];
     let cloudActor = typeof internalActorToken === "string" ? cloudRelayActors.get(internalActorToken) : undefined;
     if (cloudActor) {
@@ -1128,35 +1225,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
       });
     }
     setControlPlaneRequestActor(request, actor);
-    if (actor.type === "user" && actor.requiresPasswordChange && securityUrl !== "/api/auth/password") {
-      throw Object.assign(new Error("Change the temporary password before accessing the Control Plane."), {
-        code: "AUTH_PASSWORD_CHANGE_REQUIRED",
-        statusCode: 403,
-      });
-    }
-    const authorization = routeAuthorization(request.method, securityUrl);
-    if (authorization) {
-      if (actor.type === "user") {
-        assertCan(actor, authorization.action, authorization.resource);
-        let scopes;
-        try {
-          scopes = await resolveRequestResourceScopes(service, request, securityUrl, authorization.resource, actor, authorization.action);
-        } catch (error) {
-          if (error && typeof error === "object" && (error as { statusCode?: number }).statusCode === 404) {
-            throw Object.assign(new Error("The requested resource is not visible."), {
-              statusCode: 404,
-              code: "CONTROL_PLANE_RESOURCE_NOT_VISIBLE",
-            });
-          }
-          throw error;
-        }
-        if (scopes?.length) {
-          for (const scope of scopes) assertCanAccessResolvedResource(actor, authorization.action, authorization.resource, scope);
-        }
-      } else {
-        assertCan(actor, authorization.action, authorization.resource);
-      }
-    }
+    await authorizeResolvedActor(actor, request, securityUrl);
   });
 
   const staticDir = path.resolve(options.staticDir || process.env.TASK_HANDOFF_CONTROL_PLANE_STATIC_DIR || defaultStaticDir());
@@ -1532,10 +1601,21 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     return nodeAgentInstallScript();
   });
 
-  app.get("/api/events", { websocket: true }, async (socket, request) => {
-    const eventQuery = request.query as { aiSessionTransient?: string; resourceMetricsScope?: string; instanceId?: string };
+  const connectControlPlaneEventStream = async (
+    socket: {
+      readyState: number;
+      OPEN: number;
+      bufferedAmount?: number;
+      send(value: string): void;
+      ping?(): void;
+      on(event: "close" | "message", listener: (value?: unknown) => void): void;
+      close(code?: number, reason?: string): void;
+    },
+    actor: ControlPlaneActor | undefined,
+    eventQuery: { aiSessionTransient?: string; resourceMetricsScope?: string; instanceId?: string },
+    webSession: boolean,
+  ) => {
     const eventInstanceId = typeof eventQuery.instanceId === "string" ? eventQuery.instanceId.trim() : "";
-    const actor = controlPlaneRequestActor(request);
     const visibleInstances = actor?.type === "user"
       ? (await service.listControlledInstances()).filter((instance) => instanceScopeAllows(actor.nodeScope, actor.instanceScope, instance.id, instance.nodeId))
       : undefined;
@@ -1555,7 +1635,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
         else pendingFrames.push(value);
       },
       ping() {
-        socket.ping();
+        socket.ping?.();
       },
       on(event: "close" | "message", listener: (value?: unknown) => void) {
         socket.on(event, listener);
@@ -1575,7 +1655,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
             ownerUserId: actor.ownerUserId,
             ownerAuthorizationRevision: actor.ownerAuthorizationRevision,
           } : {}),
-          ...(requestSessionCredential(request).source === "cookie" ? { webSession: true as const } : {}),
+          ...(webSession ? { webSession: true as const } : {}),
           authorizationRevision: actor.authorizationRevision,
           permissionIds: actor.permissionIds,
           ...(actor.type === "user" && actor.nodeScope.kind === "selected" ? {
@@ -1618,6 +1698,15 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
         scope: { instanceId: snapshot.instanceId },
       });
     }
+  };
+
+  app.get("/api/events", { websocket: true }, async (socket, request) => {
+    await connectControlPlaneEventStream(
+      socket as never,
+      controlPlaneRequestActor(request),
+      request.query as { aiSessionTransient?: string; resourceMetricsScope?: string; instanceId?: string },
+      requestSessionCredential(request).source === "cookie",
+    );
   });
 
   app.get("/api/auth/session", { config: PUBLIC_CONTROL_PLANE_ROUTE }, async (request) => {
@@ -1885,7 +1974,8 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
   });
 
   registerInstanceProxyRoutes({ app, service, auth, authorizationConnections });
-  registerInstanceShellRoutes({ app, service, authorizationConnections, events });
+  const instanceShellSessions = new InstanceShellSessionManager(service, authorizationConnections, events);
+  registerInstanceShellRoutes({ app, service, authorizationConnections, events, sessions: instanceShellSessions });
   desktopAccess = registerRemoteDesktopRoutes({
     app, service, authorizationConnections, events,
     cloudSignedIn: () => cloudAccountSession.snapshot().signedIn,
@@ -1917,6 +2007,73 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
   app.addHook("onClose", async () => { releaseDesktopLogout(); });
   registerBrowserRelayRoutes({ app, service, auth, authorizationConnections, events, browserAccess, browserRelay });
   registerEmbeddedBrowserControlRoutes({ app, service, auth, authorizationConnections, events });
+  const executeThctlInternalWebSocket: ThctlInternalWebSocketExecutor = async (actor, input, socket) => {
+    let url: URL;
+    try {
+      url = new URL(input.path, "https://control-plane.invalid");
+      if (url.origin !== "https://control-plane.invalid") throw new Error("cross-origin");
+    } catch {
+      throw Object.assign(new Error("The managed thctl WebSocket target is invalid."), { code: "THCTL_INSTANCE_ROUTE_FORBIDDEN" });
+    }
+    if (url.pathname === "/api/events") {
+      await connectControlPlaneEventStream(socket as never, actor, {
+        aiSessionTransient: url.searchParams.get("aiSessionTransient") ?? undefined,
+        resourceMetricsScope: url.searchParams.get("resourceMetricsScope") ?? undefined,
+        instanceId: url.searchParams.get("instanceId") ?? undefined,
+      }, false);
+      return;
+    }
+    const shell = url.pathname.match(/^\/api\/controlled-instances\/([^/]+)\/shell$/);
+    if (shell) {
+      const instanceId = decodeURIComponent(shell[1]!);
+      if (input.protocols.length !== 1 || input.protocols[0] !== INSTANCE_SHELL_WEBSOCKET_SUBPROTOCOL) {
+        throw Object.assign(new Error("Instance shell subprotocol is required."), { code: "INSTANCE_SHELL_PROTOCOL_ERROR", statusCode: 400 });
+      }
+      await instanceShellSessions.proxy(actor, instanceId, socket as never);
+      return;
+    }
+    throw Object.assign(new Error("This WebSocket target is not available through the managed thctl channel."), {
+      code: "THCTL_INSTANCE_WEBSOCKET_FORBIDDEN",
+      statusCode: 403,
+    });
+  };
+  const thctlChannel = new ThctlInstanceConnectionChannel({
+    service,
+    auth,
+    executeHttp: executeThctlInternalHttp,
+    executeWebSocket: executeThctlInternalWebSocket,
+    approvalStore: database.thctlInstanceApprovals,
+    audit: async (event) => {
+      await auth.users.store.audit.put({
+        id: createId("uaudit"),
+        action: "thctl-instance.request",
+        actorUserId: event.approverUserId,
+        targetType: "thctl-instance-connection",
+        targetId: event.requestId,
+        details: {
+          instanceId: event.instanceId,
+          controlPlaneId: event.controlPlaneId,
+          method: event.method,
+          path: event.path,
+          result: event.ok ? "completed" : "failed",
+          ...(event.status === undefined ? {} : { status: event.status }),
+          ...(event.errorCode ? { errorCode: event.errorCode } : {}),
+        },
+        createdAt: new Date().toISOString(),
+      });
+    },
+    logger: { info: (data, message) => app.log.info(data, message), warn: (data, message) => app.log.warn(data, message) },
+  });
+  thctlInstanceConnectionChannel = thctlChannel;
+  app.addHook("onClose", async () => thctlChannel.close());
+  await thctlChannel.init();
+  registerThctlInstanceConnectionRoutes({
+    app,
+    service,
+    auth,
+    authorizationConnections,
+    channel: thctlChannel,
+  });
 
   app.get("*", { config: PUBLIC_CONTROL_PLANE_UI_ROUTE }, async (_request, reply) =>
     fs.existsSync(staticDir)

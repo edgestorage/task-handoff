@@ -110,6 +110,8 @@ import {
   registerInstanceProxyRoutes,
 } from "./instances/proxy-routes.ts";
 import { browserControlIdentityHeaders } from "./instances/browser-control-proxy-headers.ts";
+import { registerThctlInstanceConnectionRoutes } from "./instances/thctl-instance-connection-routes.ts";
+import { ThctlManagedAppConvergence } from "./instances/thctl-managed-app-convergence.ts";
 import { nodeLocalInstanceWebBase } from "./instance-target.ts";
 import {
   allocateNodeAgentExternalListener,
@@ -924,6 +926,14 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
   );
   const updateCommandRunner = options.updateCommandRunner || options.dockerCommandRunner || defaultCommandRunner;
   const fetchImpl = options.fetchImpl || fetch;
+  const thctlManagedAppConvergence = new ThctlManagedAppConvergence({
+    resolveInstanceWeb: (instance) => resolveInstanceWeb(state.requireInstance(instance.id)),
+    fetchImpl,
+    logger: {
+      info: (data, message) => app.log.info(data, message),
+      warn: (data, message) => app.log.warn(data, message),
+    },
+  });
   const storyIdleRetention = new StoryIdleSessionRetentionCoordinator(
     state,
     stories,
@@ -2191,6 +2201,12 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
       // capabilities, so it is also the first moment the assigned catalog can be
       // projected for the process this node agent just started.
       void convergeAssignedModelEnvironment.converge(instance, report);
+      // App convergence follows the authoritative online report and never runs
+      // from an execution request. In-flight and cooldown state prevent
+      // heartbeat frequency from turning into repeated installs.
+      void thctlManagedAppConvergence.converge(instance).catch((error) => {
+        app.log.warn({ error, instanceId: instance.id }, "managed thctl convergence after report failed");
+      });
       void storyIdleRetention.reconcile();
       void instanceIdleRetention.reconcile();
       if (report === "register") {
@@ -2309,6 +2325,22 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
       return {};
     },
     diagnostic: logDiagnostic,
+  });
+
+  registerThctlInstanceConnectionRoutes(app, {
+    instanceBase: async (id) => resolveInstanceWeb(state.requireInstance(id)),
+    instanceCredential: (id) => {
+      const token = state.requireInstance(id).registrationToken;
+      if (!token) throw Object.assign(new Error("Instance registration token is unavailable."), { code: "INSTANCE_REGISTRATION_TOKEN_MISSING" });
+      return token;
+    },
+    fetchImpl,
+    diagnostic: logDiagnostic,
+    controlPlaneIdForRequest: (request) => {
+      const keyId = (request as { nodeAgentAuthKeyId?: string }).nodeAgentAuthKeyId;
+      if (!keyId) return undefined;
+      return identity.listControlPlanePairings(keyId).find((pairing) => pairing.keyId === keyId)?.id;
+    },
   });
 
   return app;

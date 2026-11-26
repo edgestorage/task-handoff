@@ -23,8 +23,55 @@ function sourceFiles(directory) {
   return files;
 }
 
-function staticRoutePaths(expression, sourceFile) {
-  if (ts.isStringLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression)) return [expression.text];
+function staticConstantValue(expression, sourceFile, constants, seen = new Set()) {
+  if (ts.isStringLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression)) return expression.text;
+  if (ts.isIdentifier(expression)) {
+    if (seen.has(expression.text)) return undefined;
+    const value = constants.get(expression.text);
+    if (value !== undefined) return value;
+    seen.add(expression.text);
+    return undefined;
+  }
+  if (ts.isTemplateExpression(expression)) {
+    let value = expression.head.text;
+    for (const span of expression.templateSpans) {
+      const resolved = staticConstantValue(span.expression, sourceFile, constants, seen);
+      if (resolved === undefined) return undefined;
+      value += resolved + span.literal.text;
+    }
+    return value;
+  }
+  if (ts.isBinaryExpression(expression) && expression.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    const left = staticConstantValue(expression.left, sourceFile, constants, seen);
+    const right = staticConstantValue(expression.right, sourceFile, constants, seen);
+    return left === undefined || right === undefined ? undefined : left + right;
+  }
+  return undefined;
+}
+
+function routeConstants(root) {
+  const constants = new Map();
+  for (const relative of [
+    "packages/protocol/src/thctl-instance-connections.ts",
+    "packages/protocol/src/internal/thctl-instance-cli.ts",
+  ]) {
+    const source = fs.readFileSync(path.join(root, relative), "utf8");
+    const sourceFile = ts.createSourceFile(relative, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    for (const statement of sourceFile.statements) {
+      if (!ts.isVariableStatement(statement)) continue;
+      for (const declaration of statement.declarationList.declarations) {
+        if (!ts.isIdentifier(declaration.name) || !declaration.initializer) continue;
+        const value = staticConstantValue(declaration.initializer, sourceFile, constants);
+        if (value !== undefined) constants.set(declaration.name.text, value);
+      }
+    }
+  }
+  return constants;
+}
+
+function staticRoutePaths(expression, sourceFile, constants) {
+  const resolved = staticConstantValue(expression, sourceFile, constants);
+  if (resolved !== undefined) return [resolved];
   if (!ts.isTemplateExpression(expression) || expression.templateSpans.length !== 1) return [];
   const span = expression.templateSpans[0];
   if (span.expression.getText(sourceFile) === "segment" && expression.head.text === "/api/") {
@@ -102,6 +149,7 @@ function nodeRouteSurface(root, sources) {
   const routes = new Map();
   const unresolved = [];
   const upgradeListeners = [];
+  const constants = routeConstants(root);
   const sourceRoot = path.join(root, "packages", "controlled-instance", "src");
   const inputs = sources ?? sourceFiles(sourceRoot).map((file) => ({
     file: path.relative(root, file),
@@ -129,7 +177,7 @@ function nodeRouteSurface(root, sources) {
           if (node.arguments.length === 0) {
             recordUnresolved(node, `app.${methodName}() has no path`);
           } else {
-            const paths = staticRoutePaths(node.arguments[0], sourceFile);
+            const paths = staticRoutePaths(node.arguments[0], sourceFile, constants);
             if (paths.length === 0) recordUnresolved(node, `app.${methodName}() has a non-static path`);
             const websocket = Boolean(node.arguments[1] && isWebSocketOptions(node.arguments[1], sourceFile));
             for (const routePath of paths) {
@@ -149,7 +197,7 @@ function nodeRouteSurface(root, sources) {
           } else {
             const routePath = objectProperty(route, "url", sourceFile);
             const method = objectProperty(route, "method", sourceFile);
-            const paths = routePath ? staticRoutePaths(routePath, sourceFile) : [];
+            const paths = routePath ? staticRoutePaths(routePath, sourceFile, constants) : [];
             const methods = method ? resolveMethods(method, methodVariables) : undefined;
             if (paths.length === 0) recordUnresolved(node, "app.route() has a non-static url");
             if (!methods || methods.length === 0) recordUnresolved(node, "app.route() has an unresolved method set");

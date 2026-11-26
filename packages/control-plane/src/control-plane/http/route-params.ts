@@ -6,6 +6,16 @@ export const IdParamsSchema = z.object({
   id: RouteIdSchema,
 }).strict();
 
+export const InstanceThctlConnectionRequestParamsSchema = z.object({
+  id: RouteIdSchema,
+  requestRef: RouteIdSchema,
+}).strict();
+
+export const InstanceThctlConnectionRevokeParamsSchema = z.object({
+  id: RouteIdSchema,
+  controlPlaneId: RouteIdSchema,
+}).strict();
+
 export const NodeRemoteKeyParamsSchema = z.object({
   id: RouteIdSchema,
   keyId: RouteIdSchema,

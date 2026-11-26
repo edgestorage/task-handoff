@@ -978,6 +978,11 @@
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
+            <ThctlInstanceConnectionsPopover
+              :capabilities="instance.capabilities"
+              :instance-id="instance.id"
+              :instance-name="instance.name"
+            />
           </div>
           <header ref="detailHeaderEl">
             <TooltipProvider :delay-duration="120">
@@ -1451,6 +1456,7 @@ import AiSessionCardContextMenu from "../../../components/ai-session/AiSessionCa
 import AiSessionRenameDialog from "../../../components/ai-session/AiSessionRenameDialog.vue";
 import AiSessionCardMarks from "../../../components/ai-session/AiSessionCardMarks.vue";
 import AiSessionStatusIndicator from "../../../components/ai-session/AiSessionStatusIndicator.vue";
+import ThctlInstanceConnectionsPopover from "./ThctlInstanceConnectionsPopover.vue";
 import AiSessionGoalBadge from "../../../components/ai-session/AiSessionGoalBadge.vue";
 import AiSessionStickyContext from "../../../components/ai-session/AiSessionStickyContext.vue";
 import AiAgentIcon from "../../../components/AiAgentIcon.vue";

@@ -111,8 +111,8 @@ export class AiSessionForkCoordinator {
       }
 
       if (!operation.providerSessionId) {
-        const storyAgentTools = source.storyId
-          ? await this.options.resolveStoryAgentTools?.(source) || []
+        const storyAgentTools = this.options.resolveStoryAgentTools
+          ? await this.options.resolveStoryAgentTools(source)
           : undefined;
         const created = await this.options.controller.forkSession(source.id, {
           throughTurnId: operation.input.throughTurnId,

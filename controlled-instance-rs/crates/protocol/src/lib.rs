@@ -20,6 +20,8 @@ mod status;
 mod stories;
 mod story_context;
 mod story_instance;
+mod thctl_instance_connections;
+pub mod thctl_instance_control;
 mod triggers;
 mod versions;
 
@@ -48,6 +50,7 @@ pub use status::*;
 pub use stories::*;
 pub use story_context::*;
 pub use story_instance::*;
+pub use thctl_instance_connections::*;
 pub use triggers::*;
 pub use versions::*;
 

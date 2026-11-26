@@ -637,6 +637,7 @@ struct AppRuntimeInner {
     shared_display_mutation: tokio::sync::Mutex<()>,
     managed_environment: RwLock<BTreeMap<String, String>>,
     managed_environment_unset: RwLock<BTreeSet<String>>,
+    runtime_environment: RwLock<BTreeMap<String, String>>,
     shared_resource_private_environment: RwLock<BTreeMap<String, BTreeMap<String, String>>>,
     persisted_sessions: RwLock<BTreeMap<String, AppSession>>,
     changes: broadcast::Sender<AppRuntimeChange>,
@@ -690,6 +691,7 @@ impl AppRuntime {
                 shared_display_mutation: tokio::sync::Mutex::new(()),
                 managed_environment: RwLock::new(BTreeMap::new()),
                 managed_environment_unset: RwLock::new(BTreeSet::new()),
+                runtime_environment: RwLock::new(BTreeMap::new()),
                 shared_resource_private_environment: RwLock::new(BTreeMap::new()),
                 persisted_sessions: RwLock::new(BTreeMap::new()),
                 changes,
@@ -895,6 +897,15 @@ impl AppRuntime {
         self.set_managed_environment_with_unset(env, BTreeSet::new());
     }
 
+    /// Process-visible instance environment used by shells and managed apps.
+    pub fn replace_runtime_environment(&self, environment: BTreeMap<String, String>) {
+        *self
+            .inner
+            .runtime_environment
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = environment;
+    }
+
     pub fn set_managed_environment_with_unset(
         &self,
         env: BTreeMap<String, String>,
@@ -1024,13 +1035,22 @@ impl AppRuntime {
         &self,
         base: &BTreeMap<String, String>,
     ) -> Result<BTreeMap<String, String>, AppRuntimeError> {
+        let mut merged = base.clone();
+        merged.extend(
+            self.inner
+                .runtime_environment
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone())),
+        );
         self.inner
             .catalog
             .managed_node_apps()
-            .map(|apps| apps.terminal_environment(base))
+            .map(|apps| apps.terminal_environment(&merged))
             .transpose()
             .map_err(|error| AppRuntimeError::storage(error.to_string()))
-            .map(|env| env.unwrap_or_else(|| base.clone()))
+            .map(|env| env.unwrap_or(merged))
     }
 
     pub fn prepare_managed_agent_launch(

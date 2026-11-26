@@ -229,6 +229,12 @@ impl StoryToolService {
                 plugin_path.display().to_string(),
             );
         }
+        if controlled_instance_protocol::THCTL_INSTANCE_CONNECTIONS_READY {
+            environment.insert(
+                "TASK_HANDOFF_THCTL_INSTANCE_CONNECTIONS_ENABLED".to_string(),
+                "1".to_string(),
+            );
+        }
         environment
     }
 
@@ -322,6 +328,13 @@ impl StoryToolService {
                     if tool == "agent_run" && !enabled_tools.iter().any(|value| value == tool) {
                         enabled_tools.push(tool.to_string());
                     }
+                }
+            }
+        }
+        if controlled_instance_protocol::THCTL_INSTANCE_CONNECTIONS_READY {
+            for tool in ["thctl_instance_connection"] {
+                if !enabled_tools.iter().any(|value| value == tool) {
+                    enabled_tools.push(tool.to_string());
                 }
             }
         }

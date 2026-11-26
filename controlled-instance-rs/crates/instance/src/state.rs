@@ -17,8 +17,8 @@ use controlled_instance_protocol::{
     project_ai_sessions_snapshot_for_consumer, AiSessionConsumerProjection, AiSessionHistoryItem,
     AiSessionsSnapshot, AiSessionsState, AppCounts, AppManagementOperation,
     ControlledInstanceCapabilities, EmbeddedBrowserTargetDetachParams, EventEnvelope,
-    InstanceStatusSnapshot, WorkspaceGitStatus, WorkspaceStatus, WorkspaceStorageStatus,
-    SESSION_STREAM_PROTOCOL_VERSION,
+    InstanceStatusSnapshot, ThctlInstanceConnectionsCapabilities, WorkspaceGitStatus, WorkspaceStatus,
+    WorkspaceStorageStatus, SESSION_STREAM_PROTOCOL_VERSION,
 };
 use controlled_instance_workspace::{
     triggers::{local_instance_id, TriggerExecutor, TriggerManager, TriggerStore},
@@ -70,6 +70,9 @@ use crate::{
     },
     session_titles::SessionTitleCoordinator,
     story_tools::StoryToolService,
+    thctl_instance_agent_tools::ThctlInstanceAgentTools,
+    thctl_instance_connections::ThctlInstanceConnectionService,
+    thctl_instance_http_broker::ThctlInstanceHttpBroker,
 };
 
 #[derive(Clone)]
@@ -270,6 +273,10 @@ pub struct AppState {
     pub browser_control: Arc<BrowserControlService>,
     pub browser_control_relay: BrowserControlRelayRegistry,
     browser_cdp_http_endpoint: Arc<OnceLock<String>>,
+    thctl_instance_http_endpoint: Arc<OnceLock<String>>,
+    pub thctl_instance_connections: Arc<ThctlInstanceConnectionService>,
+    pub thctl_instance_http_broker: Arc<ThctlInstanceHttpBroker>,
+    pub thctl_instance_agent_tools: Arc<ThctlInstanceAgentTools>,
     pub app_management: Arc<AppManagementManager>,
     pub desktop_service: desktop_component_host::service::DesktopService,
     pub install_environment: AppInstallEnvironmentManager,
@@ -959,6 +966,26 @@ impl AppState {
                 .unwrap_or_default()
         });
         ai_session_opencode.set_title_generator(controlled_models.clone());
+        let thctl_instance_http_endpoint = Arc::new(OnceLock::new());
+        let thctl_instance_connections = Arc::new(ThctlInstanceConnectionService::new(
+            config.instance_id.clone(),
+        ));
+        let broker_connections = thctl_instance_connections.clone();
+        let thctl_instance_http_broker =
+            Arc::new(ThctlInstanceHttpBroker::new(Arc::new(move || {
+                broker_connections.authorized_connections()
+            })));
+        let thctl_endpoint = match config.host.trim() {
+            "" | "0.0.0.0" | "::" | "[::]" => "127.0.0.1",
+            host => host,
+        };
+        app_runtime.replace_runtime_environment(
+            thctl_instance_http_broker
+                .environment(&format!("http://{thctl_endpoint}:{}", config.port)),
+        );
+        let thctl_instance_agent_tools = Arc::new(ThctlInstanceAgentTools::new(
+            thctl_instance_connections.clone(),
+        ));
         Ok(Self {
             config: Arc::new(config),
             auth: Arc::new(auth),
@@ -968,6 +995,10 @@ impl AppState {
             browser_control,
             browser_control_relay,
             browser_cdp_http_endpoint: Arc::new(OnceLock::new()),
+            thctl_instance_http_endpoint,
+            thctl_instance_connections,
+            thctl_instance_http_broker,
+            thctl_instance_agent_tools,
             app_management,
             desktop_service,
             install_environment,
@@ -1036,6 +1067,12 @@ impl AppState {
 
     pub fn set_browser_cdp_http_endpoint(&self, endpoint: String) {
         let _ = self.browser_cdp_http_endpoint.set(endpoint);
+    }
+
+    pub fn set_thctl_instance_http_endpoint(&self, endpoint: String) {
+        self.app_runtime
+            .replace_runtime_environment(self.thctl_instance_http_broker.environment(&endpoint));
+        let _ = self.thctl_instance_http_endpoint.set(endpoint);
     }
 
     pub fn browser_cdp_http_endpoint(&self) -> String {
@@ -2539,6 +2576,7 @@ impl AppState {
                         .detach_browser_leases_for_session(session_id, "session-closed")
                         .await;
                     let removed_leases = self.browser_control.cleanup_session(session_id);
+                    self.thctl_instance_connections.cleanup_session(session_id);
                     if had_cdp_tokens || detached > 0 || removed_leases > 0 {
                         crate::browser_control_routes::publish_browser_events(self);
                     }
@@ -3092,6 +3130,31 @@ fn controlled_instance_capabilities(
         .file_size_limit_settings = true;
     capabilities.features.instance_shell =
         controlled_instance_protocol::InstanceShellCapabilities::supported();
+    let thctl_providers = capabilities
+        .features
+        .ai_session_providers
+        .iter()
+        .filter(|provider| matches!(provider.agent.as_str(), "codex" | "opencode"))
+        .map(|provider| provider.agent.clone())
+        .collect::<Vec<_>>();
+    capabilities.features.thctl_instance_connections =
+        if controlled_instance_protocol::THCTL_INSTANCE_CONNECTIONS_READY {
+            ThctlInstanceConnectionsCapabilities {
+                supported: true,
+                protocol_version: Some(
+                    controlled_instance_protocol::THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION
+                        .to_string(),
+                ),
+                contract_version: None,
+                providers: thctl_providers,
+                authorization_scopes: vec!["instance".to_string()],
+                stream_transport: Some(
+                    controlled_instance_protocol::thctl_instance_control::ThctlInstanceStreamTransportCapabilities::supported(),
+                ),
+            }
+        } else {
+            ThctlInstanceConnectionsCapabilities::default()
+        };
     capabilities
 }
 

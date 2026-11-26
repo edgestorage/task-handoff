@@ -12,6 +12,7 @@ import {
   BROWSER_AGENT_TOOL_NAMES,
   BROWSER_CDP_ACCESS_DESCRIPTION,
 } from "@task-handoff/protocol/browser-agent-tools";
+import { THCTL_INSTANCE_AGENT_TOOL_NAMES } from "@task-handoff/protocol/thctl-instance-agent-tools";
 
 function testBridge(invocations) {
   return new StoryAgentToolBridge({
@@ -186,5 +187,79 @@ test("browser CDP tool description stays aligned across Node and Rust", () => {
     "expiresAt",
   ]) {
     assert.ok(browserTool.description.includes(expected), `Missing browser CDP tool guidance: ${expected}`);
+  }
+});
+
+test("instance thctl tools resolve Codex and OpenCode identities from trusted runtime context", async () => {
+  const calls = [];
+  const thctlInstanceTools = {
+    connection: async (sessionId) => {
+      calls.push({ kind: "connection", sessionId });
+      return { status: "granted", connections: [{ controlPlaneId: "cp_one", displayName: "One", state: "connected" }], pendingRequests: [] };
+    },
+  };
+  const bridge = new StoryAgentToolBridge({
+    token: "bridge-token",
+    endpoint: "http://127.0.0.1/unused",
+    service: { invoke: async () => assert.fail("unexpected story tool invocation") },
+    resolveSession: (provider, providerSessionId) => providerSessionId === `${provider}-provider-session`
+      ? { id: `${provider}-ai-session`, agent: provider }
+      : undefined,
+    thctlInstanceTools,
+  });
+  const app = Fastify();
+  bridge.register(app);
+
+  const openCode = await app.inject({
+    method: "POST",
+    url: "/api/internal/agent-tools/invoke",
+    headers: { authorization: "Bearer bridge-token" },
+    payload: {
+      provider: "opencode",
+      providerSessionId: "opencode-provider-session",
+      tool: "thctl_instance_connection",
+      arguments: {},
+    },
+  });
+  assert.equal(openCode.statusCode, 200);
+  assert.deepEqual(calls.shift(), {
+    kind: "connection",
+    sessionId: "opencode-ai-session",
+  });
+  assert.equal(bridge.openCodeRuntimeEnvironment().TASK_HANDOFF_THCTL_INSTANCE_CONNECTIONS_ENABLED, "1");
+
+  const transport = new StreamableHTTPClientTransport(
+    new URL("http://controlled-instance.test/api/internal/agent-tools/mcp"),
+    {
+      requestInit: { headers: { authorization: "Bearer bridge-token" } },
+      fetch: async (input, init) => {
+        const url = input instanceof URL ? input : new URL(typeof input === "string" ? input : input.url);
+        const response = await app.inject({
+          method: init?.method || "GET",
+          url: `${url.pathname}${url.search}`,
+          headers: Object.fromEntries(new Headers(init?.headers).entries()),
+          payload: init?.body ? String(init.body) : undefined,
+        });
+        return new Response(response.rawPayload, { status: response.statusCode, headers: response.headers });
+      },
+    },
+  );
+  const client = new Client({ name: "thctl-bridge-test", version: "1.0.0" });
+  try {
+    await client.connect(transport);
+    const listed = await client.listTools();
+    for (const name of THCTL_INSTANCE_AGENT_TOOL_NAMES) assert.ok(listed.tools.some((tool) => tool.name === name));
+    assert.equal(listed.tools.some((tool) => tool.name === "thctl_instance_execute"), false);
+    const result = await client.callTool({
+      name: "thctl_instance_connection",
+      arguments: {},
+      _meta: { threadId: "codex-provider-session", sessionId: "spoofed-session" },
+    });
+    assert.equal(result.isError, undefined);
+    assert.equal(result.structuredContent.status, "granted");
+    assert.deepEqual(calls.shift(), { kind: "connection", sessionId: "codex-ai-session" });
+  } finally {
+    await client.close();
+    await app.close();
   }
 });

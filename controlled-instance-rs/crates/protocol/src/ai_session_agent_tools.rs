@@ -23,9 +23,11 @@ pub const AI_SESSION_AGENT_TOOL_NAMES: &[&str] = &[
     "story_request_decision",
     "agent_run",
     "browser_cdp_access",
+    "thctl_instance_connection",
 ];
 
 pub const BROWSER_AGENT_TOOL_NAMES: &[&str] = &["browser_cdp_access"];
+pub const THCTL_INSTANCE_AGENT_TOOL_NAMES: &[&str] = &["thctl_instance_connection"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -48,6 +50,7 @@ pub enum AiSessionAgentToolName {
     StoryRequestDecision,
     AgentRun,
     BrowserCdpAccess,
+    ThctlInstanceConnection,
 }
 
 impl AiSessionAgentToolName {
@@ -70,6 +73,7 @@ impl AiSessionAgentToolName {
         Self::StoryRequestDecision,
         Self::AgentRun,
         Self::BrowserCdpAccess,
+        Self::ThctlInstanceConnection,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -92,11 +96,16 @@ impl AiSessionAgentToolName {
             Self::StoryRequestDecision => "story_request_decision",
             Self::AgentRun => "agent_run",
             Self::BrowserCdpAccess => "browser_cdp_access",
+            Self::ThctlInstanceConnection => "thctl_instance_connection",
         }
     }
 
     pub fn is_browser(self) -> bool {
         BROWSER_AGENT_TOOL_NAMES.contains(&self.as_str())
+    }
+
+    pub fn is_thctl_instance(self) -> bool {
+        matches!(self, Self::ThctlInstanceConnection)
     }
 }
 
@@ -132,6 +141,7 @@ mod tests {
         assert_eq!(names.len(), AI_SESSION_AGENT_TOOL_NAMES.len());
         assert!(names.contains("story_request_decision"));
         assert!(names.contains("agent_run"));
+        assert!(names.contains("thctl_instance_connection"));
     }
 
     #[test]

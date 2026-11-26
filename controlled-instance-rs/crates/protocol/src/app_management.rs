@@ -174,6 +174,13 @@ pub struct AppInstallEnvironmentUpdateResponse {
     pub environment: AppInstallEnvironment,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppInstallEnvironmentPrepareRequest {
+    #[serde(default)]
+    pub require_private_node_runtime: bool,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum AppInstallEnvironmentTestCheckId {

@@ -177,3 +177,13 @@ export const cloudDeviceTrustRevisions = pgTable("cp_cloud_device_trust_revision
   bindingId: text("binding_id").primaryKey(),
   revision: bigint("revision", { mode: "number" }).notNull(),
 });
+
+export const thctlInstanceApprovals = pgTable("cp_thctl_instance_approvals", {
+  instanceId: text("instance_id").primaryKey(),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  identityId: text("identity_id").notNull().references(() => identities.id, { onDelete: "cascade" }),
+  approvedAt: text("approved_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (table) => [
+  index("cp_thctl_instance_approvals_user_idx").on(table.userId),
+]);

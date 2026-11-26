@@ -14,6 +14,7 @@ export type RegisterInstanceShellRoutesOptions = {
   service: ControlPlaneService;
   authorizationConnections: AuthorizationConnectionRegistry;
   events: ControlPlaneEventBus;
+  sessions?: InstanceShellSessionManager;
 };
 
 type ShellSocket = {
@@ -23,21 +24,83 @@ type ShellSocket = {
   on: (event: "close", listener: () => void) => void;
 };
 
-export function registerInstanceShellRoutes({ app, service, authorizationConnections, events }: RegisterInstanceShellRoutesOptions) {
-  const connections = new Map<ShellSocket, string>();
-  const authorizedRequests = new WeakMap<FastifyRequest, { instanceId: string; actor: ControlPlaneActor }>();
-  const closeInstance = (instanceId: string) => {
-    for (const [socket, currentInstanceId] of connections) {
+export const INSTANCE_SHELL_ROUTE_PATH = "/api/controlled-instances/:id/shell";
+
+export class InstanceShellSessionManager {
+  private readonly connections = new Map<ShellSocket, string>();
+  private readonly service: ControlPlaneService;
+  private readonly authorizationConnections: AuthorizationConnectionRegistry;
+
+  constructor(service: ControlPlaneService, authorizationConnections: AuthorizationConnectionRegistry, events: ControlPlaneEventBus) {
+    this.service = service;
+    this.authorizationConnections = authorizationConnections;
+    events.on((event) => {
+      if (!["instance.stopped", "instance.deleted", "instance.restarted"].includes(event.type)) return;
+      const payload = event.payload && typeof event.payload === "object" ? event.payload as Record<string, unknown> : {};
+      if (typeof payload.instanceId === "string") this.closeInstance(payload.instanceId);
+    });
+  }
+
+  async authorize(actor: ControlPlaneActor, instanceId: string) {
+    const instance = await this.service.requireControlledInstance(instanceId, true);
+    if ((actor.type === "user" || actor.type === "cloud-account")
+      && !instanceScopeAllows(actor.nodeScope, actor.instanceScope, instanceId, instance.nodeId)) {
+      throw Object.assign(new Error("The requested resource is not visible."), {
+        statusCode: 404,
+        code: "CONTROL_PLANE_RESOURCE_NOT_VISIBLE",
+      });
+    }
+    assertCan(actor, "interactive-access", { type: "instance", id: instanceId, instanceId, nodeId: instance.nodeId });
+    if (!supportsControlledInstanceShell(instance.capabilities)) {
+      throw Object.assign(new Error("The controlled instance does not support Instance Shell."), {
+        statusCode: 409,
+        code: "INSTANCE_SHELL_UNSUPPORTED",
+      });
+    }
+    return instance;
+  }
+
+  async proxy(actor: ControlPlaneActor, instanceId: string, socket: ShellSocket) {
+    let releaseAuthorization: (() => void) | undefined;
+    try {
+      await this.authorize(actor, instanceId);
+      if (actor.type === "user") {
+        releaseAuthorization = this.authorizationConnections.track(
+          { userId: actor.userId, authorizationRevision: actor.authorizationRevision },
+          () => socket.close(4001, "Authorization changed."),
+        );
+      } else if (actor.type === "cloud-account" && actor.ownerUserId && actor.ownerAuthorizationRevision !== undefined) {
+        releaseAuthorization = this.authorizationConnections.track(
+          { userId: actor.ownerUserId, authorizationRevision: actor.ownerAuthorizationRevision },
+          () => socket.close(4001, "Authorization changed."),
+        );
+      }
+      this.connections.set(socket, instanceId);
+      socket.on("close", () => {
+        this.connections.delete(socket);
+        releaseAuthorization?.();
+      });
+      await this.service.proxyInstanceWebSocket(instanceId, socket as never, "/api/internal/instance-shell", [INSTANCE_SHELL_WEBSOCKET_SUBPROTOCOL], {});
+    } catch (error) {
+      this.connections.delete(socket);
+      releaseAuthorization?.();
+      const code = error && typeof error === "object" && "code" in error ? String(error.code) : "INSTANCE_SHELL_UNAVAILABLE";
+      socket.close(1008, code.slice(0, 123));
+    }
+  }
+
+  private closeInstance(instanceId: string) {
+    for (const [socket, currentInstanceId] of this.connections) {
       if (currentInstanceId === instanceId) socket.close(4001, "Instance lifecycle changed.");
     }
-  };
-  events.on((event) => {
-    if (!["instance.stopped", "instance.deleted", "instance.restarted"].includes(event.type)) return;
-    const payload = event.payload && typeof event.payload === "object" ? event.payload as Record<string, unknown> : {};
-    if (typeof payload.instanceId === "string") closeInstance(payload.instanceId);
-  });
+  }
+}
 
-  app.get("/api/controlled-instances/:id/shell", {
+export function registerInstanceShellRoutes({ app, service, authorizationConnections, events, sessions: providedSessions }: RegisterInstanceShellRoutesOptions) {
+  const sessions = providedSessions ?? new InstanceShellSessionManager(service, authorizationConnections, events);
+  const authorizedRequests = new WeakMap<FastifyRequest, { instanceId: string; actor: ControlPlaneActor }>();
+
+  app.get(INSTANCE_SHELL_ROUTE_PATH, {
     websocket: true,
     preHandler: [
       async (request, reply) => {
@@ -53,51 +116,19 @@ export function registerInstanceShellRoutes({ app, service, authorizationConnect
         const { id } = IdParamsSchema.parse(request.params);
         const actor = controlPlaneRequestActor(request);
         if (!actor) throw Object.assign(new Error("Authentication is required."), { statusCode: 401, code: "CONTROL_PLANE_AUTH_REQUIRED" });
-        const instance = await assertRequestInstanceVisible(service, request, id);
-        if ((actor.type === "user" || actor.type === "cloud-account")
-          && !instanceScopeAllows(actor.nodeScope, actor.instanceScope, id, instance.nodeId)) {
-          throw Object.assign(new Error("The requested resource is not visible."), {
-            statusCode: 404,
-            code: "CONTROL_PLANE_RESOURCE_NOT_VISIBLE",
-          });
-        }
-        assertCan(actor, "interactive-access", { type: "instance", id, instanceId: id, nodeId: instance.nodeId });
-        if (!supportsControlledInstanceShell(instance.capabilities)) {
-          throw Object.assign(new Error("The controlled instance does not support Instance Shell."), {
-            statusCode: 409,
-            code: "INSTANCE_SHELL_UNSUPPORTED",
-          });
-        }
+        await assertRequestInstanceVisible(service, request, id);
+        await sessions.authorize(actor, id);
         authorizedRequests.set(request, { instanceId: id, actor });
       },
     ],
   }, async (socket, request) => {
-    let releaseAuthorization: (() => void) | undefined;
     try {
       const authorization = authorizedRequests.get(request);
       if (!authorization) throw Object.assign(new Error("Instance Shell authorization was not completed."), { code: "INSTANCE_SHELL_UNAVAILABLE" });
       authorizedRequests.delete(request);
       const { instanceId: id, actor } = authorization;
-      if (actor.type === "user") {
-        releaseAuthorization = authorizationConnections.track(
-          { userId: actor.userId, authorizationRevision: actor.authorizationRevision },
-          () => socket.close(4001, "Authorization changed."),
-        );
-      } else if (actor.type === "cloud-account" && actor.ownerUserId && actor.ownerAuthorizationRevision !== undefined) {
-        releaseAuthorization = authorizationConnections.track(
-          { userId: actor.ownerUserId, authorizationRevision: actor.ownerAuthorizationRevision },
-          () => socket.close(4001, "Authorization changed."),
-        );
-      }
-      connections.set(socket as unknown as ShellSocket, id);
-      socket.on("close", () => {
-        connections.delete(socket as unknown as ShellSocket);
-        releaseAuthorization?.();
-      });
-      await service.proxyInstanceWebSocket(id, socket as any, "/api/internal/instance-shell", [INSTANCE_SHELL_WEBSOCKET_SUBPROTOCOL], {});
+      await sessions.proxy(actor, id, socket as unknown as ShellSocket);
     } catch (error) {
-      connections.delete(socket as unknown as ShellSocket);
-      releaseAuthorization?.();
       const code = error && typeof error === "object" && "code" in error ? String(error.code) : "INSTANCE_SHELL_UNAVAILABLE";
       socket.close(1008, code.slice(0, 123));
     }

@@ -19,11 +19,19 @@ import {
 } from "@task-handoff/protocol/agent-invocation-tools";
 import { BROWSER_AGENT_TOOL_DESCRIPTIONS, BROWSER_AGENT_TOOL_NAMES, BrowserAgentToolNameSchema } from "@task-handoff/protocol/browser-agent-tools";
 import { EmbeddedBrowserCdpAccessResultSchema, type EmbeddedBrowserCdpAccessResult } from "@task-handoff/protocol/embedded-browser-control";
+import {
+  THCTL_INSTANCE_AGENT_TOOL_DESCRIPTIONS,
+  THCTL_INSTANCE_AGENT_TOOL_NAMES,
+  THCTL_INSTANCE_AGENT_TOOL_SCHEMAS,
+  ThctlInstanceAgentToolNameSchema,
+  type ThctlInstanceAgentToolName,
+} from "@task-handoff/protocol/thctl-instance-agent-tools";
+import type { ThctlInstanceAgentTools } from "./thctl-instance-agent-tools.ts";
 
 const InvocationSchema = z.object({
   provider: z.literal("opencode"),
   providerSessionId: z.string().min(1).max(240),
-  tool: z.union([StoryAgentToolNameSchema, AgentInvocationToolNameSchema, BrowserAgentToolNameSchema]),
+  tool: z.union([StoryAgentToolNameSchema, AgentInvocationToolNameSchema, BrowserAgentToolNameSchema, ThctlInstanceAgentToolNameSchema]),
   arguments: z.unknown().optional(),
   callId: z.string().trim().min(1).max(240).optional(),
 }).strict();
@@ -45,6 +53,7 @@ type StoryAgentToolBridgeOptions = {
   pluginPath?: string;
   token?: string;
   issueBrowserCdpAccess?: (session: AiSessionStatus) => Promise<EmbeddedBrowserCdpAccessResult>;
+  thctlInstanceTools?: ThctlInstanceAgentTools;
 };
 
 // MCP tool output schemas must be a single object shape. The strict union is
@@ -107,6 +116,7 @@ export class StoryAgentToolBridge {
     return {
       ...this.runtimeEnvironment(),
       ...(this.options.pluginPath ? { TASK_HANDOFF_OPENCODE_STORY_PLUGIN: this.options.pluginPath } : {}),
+      ...(this.options.thctlInstanceTools ? { TASK_HANDOFF_THCTL_INSTANCE_CONNECTIONS_ENABLED: "1" } : {}),
     };
   }
 
@@ -134,6 +144,13 @@ export class StoryAgentToolBridge {
           )
           : input.tool === "browser_cdp_access"
             ? await this.browserCdpAccess(session)
+            : input.tool === "thctl_instance_connection"
+              ? THCTL_INSTANCE_AGENT_TOOL_SCHEMAS.thctl_instance_connection.output.parse(
+                await this.thctlInstanceTools().connection(
+                  session.id,
+                  THCTL_INSTANCE_AGENT_TOOL_SCHEMAS.thctl_instance_connection.input.parse(input.arguments ?? {}),
+                ),
+              )
             : await this.options.service.invoke(session, input.tool, input.arguments);
         return { data };
       } catch (error) {
@@ -207,6 +224,28 @@ export class StoryAgentToolBridge {
         return { content: [{ type: "text" as const, text: JSON.stringify(result) }], structuredContent: result };
       });
     }
+    if (this.options.thctlInstanceTools) {
+      for (const name of THCTL_INSTANCE_AGENT_TOOL_NAMES) {
+        server.registerTool(name, {
+          description: THCTL_INSTANCE_AGENT_TOOL_DESCRIPTIONS[name],
+          inputSchema: THCTL_INSTANCE_AGENT_TOOL_SCHEMAS[name].input as z.ZodObject,
+          outputSchema: THCTL_INSTANCE_AGENT_TOOL_SCHEMAS[name].output as z.ZodObject,
+        }, async (args, extra) => {
+          const threadId = typeof extra._meta?.threadId === "string" ? extra._meta.threadId : undefined;
+          if (!threadId) throw Object.assign(new Error("Codex did not provide a thread identity for the instance thctl tool call."), { code: "AI_SESSION_IDENTITY_REQUIRED", statusCode: 400 });
+          const session = this.options.resolveSession("codex", threadId);
+          if (!session) throw Object.assign(new Error("AI Session was not found for the instance thctl tool call."), { code: "AI_SESSION_NOT_FOUND", statusCode: 404 });
+          const result = THCTL_INSTANCE_AGENT_TOOL_SCHEMAS.thctl_instance_connection.output.parse(
+            await this.thctlInstanceTools().connection(
+              session.id,
+              THCTL_INSTANCE_AGENT_TOOL_SCHEMAS.thctl_instance_connection.input.parse(args ?? {}),
+              extra.signal,
+            ),
+          );
+          return { content: [{ type: "text" as const, text: JSON.stringify(result) }], structuredContent: result };
+        });
+      }
+    }
     server.registerTool("agent_run", {
       description: AGENT_INVOCATION_TOOL_DESCRIPTION,
       inputSchema: AGENT_INVOCATION_TOOL_SCHEMA.input,
@@ -232,5 +271,15 @@ export class StoryAgentToolBridge {
       throw Object.assign(new Error("Browser control is not available in this controlled instance."), { code: "BROWSER_CONTROL_UNSUPPORTED", statusCode: 409 });
     }
     return EmbeddedBrowserCdpAccessResultSchema.parse(await this.options.issueBrowserCdpAccess(session));
+  }
+
+  private thctlInstanceTools() {
+    if (!this.options.thctlInstanceTools) {
+      throw Object.assign(new Error("Instance thctl tools are not available in this controlled instance."), {
+        code: "THCTL_INSTANCE_TOOLS_UNAVAILABLE",
+        statusCode: 409,
+      });
+    }
+    return this.options.thctlInstanceTools;
   }
 }

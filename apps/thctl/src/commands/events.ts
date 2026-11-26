@@ -3,7 +3,7 @@ import { SessionStreamsHelloEventType, SessionStreamsHelloSchema } from "@task-h
 import { requestUrl } from "../control-plane.ts";
 import { CLI_EXIT_CODES, ThctlError, networkError, protocolError, serverError } from "../errors.ts";
 import { createControlPlaneEventSocket, type CliEventSocket, type CliEventSocketFactory } from "../event-socket.ts";
-import { openConnection, resolveProfile, type CliContext, type CliInvocation } from "../runtime.ts";
+import { openConnection, type CliContext, type CliInvocation } from "../runtime.ts";
 
 export const EVENT_KEEPALIVE_INTERVAL_MS = 20_000;
 
@@ -28,12 +28,17 @@ export function normalizeEventTopics(values: readonly string[] = []) {
 }
 
 /** `/api/events` 与 HTTP 命令共用同一个已固定 origin，只把协议换成 ws/wss。 */
-export function eventStreamUrl(origin: string, instanceId?: string) {
-  const url = new URL(requestUrl(origin, "/api/events"));
-  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+export function eventStreamPath(instanceId?: string) {
+  const url = new URL("/api/events", "https://control-plane.invalid");
   url.searchParams.set("aiSessionTransient", "1");
   url.searchParams.set("resourceMetricsScope", "1");
   if (instanceId) url.searchParams.set("instanceId", instanceId);
+  return `${url.pathname}${url.search}`;
+}
+
+export function eventStreamUrl(origin: string, instanceId?: string) {
+  const url = new URL(requestUrl(origin, eventStreamPath(instanceId)));
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   return url.toString();
 }
 
@@ -254,6 +259,17 @@ export async function streamControlPlaneEvents(context: CliContext, options: Eve
               });
               return;
             }
+            if (info.code === 1008) {
+              retire(record, {
+                error: new ThctlError(
+                  "CLI_AUTHORIZATION_CHANGED",
+                  `The Control Plane closed the event stream because its authorization changed (code ${closeDescription(info)}).`,
+                  CLI_EXIT_CODES.forbidden,
+                  { url: options.url, closeCode: info.code, closeReason: info.reason },
+                ),
+              });
+              return;
+            }
             if (!record.authoritative) {
               retire(record, {
                 error: networkError(
@@ -295,22 +311,13 @@ export async function streamControlPlaneEvents(context: CliContext, options: Eve
 export async function eventsCommand(context: CliContext, invocation: CliInvocation) {
   const topics = normalizeEventTopics((invocation.options.topic as string[] | undefined) ?? []);
   const instanceId = typeof invocation.options.instance === "string" ? invocation.options.instance.trim() : "";
-  const profile = await resolveProfile(context);
-  const connection = await openConnection(context, { profile });
-  const credential = context.store.secrets().read(connection.profile.label);
-  if (!credential) {
-    throw new ThctlError(
-      "CLI_NOT_AUTHENTICATED",
-      `No CLI session stored for \`${connection.profile.label}\`. Run \`thctl login\`.`,
-      CLI_EXIT_CODES.notAuthenticated,
-      { profile: connection.profile.label },
-    );
-  }
+  const connection = await openConnection(context);
+  const target = connection.webSocketTarget({ path: eventStreamPath(instanceId || undefined) });
   await streamControlPlaneEvents(context, {
-    url: eventStreamUrl(connection.profile.origin, instanceId || undefined),
-    authorization: `Bearer ${credential.sessionToken}`,
+    url: target.url,
+    authorization: target.authorization,
     topics,
     ...(instanceId ? { instanceId } : {}),
-    onUnauthorized: () => context.store.secrets().remove(connection.profile.label),
+    ...(target.onUnauthorized ? { onUnauthorized: target.onUnauthorized } : {}),
   });
 }

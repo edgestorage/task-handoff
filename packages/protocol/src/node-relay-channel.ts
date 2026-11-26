@@ -1,4 +1,15 @@
 import { z } from "zod";
+import {
+  BINARY_STREAM_FRAME_FLAG_BINARY,
+  BINARY_STREAM_FRAME_FLAG_MORE,
+  BINARY_STREAM_FRAME_HEADER_BYTES,
+  BINARY_STREAM_FRAME_MAGIC,
+  BINARY_STREAM_FRAME_VERSION,
+  decodeBinaryStreamFrame,
+  encodeBinaryStreamFrame,
+  isBinaryStreamFrame,
+  type BinaryStreamFrame,
+} from "./internal/binary-stream-frame.ts";
 
 /**
  * Control Plane <-> node agent payload protocol carried inside one cloud-relay
@@ -44,12 +55,12 @@ export const NODE_AGENT_CONTROL_PLANE_COMPARISON_DOMAIN = "task-handoff:node-age
  * never deflated: payloads are commonly already compressed, and skipping CPU
  * work matters more than a possible small win for text frames.
  */
-export const NODE_RELAY_DATA_MAGIC = 0xb2;
-export const NODE_RELAY_DATA_VERSION = 2;
-export const NODE_RELAY_DATA_HEADER_BYTES = 8;
-export const NODE_RELAY_DATA_FLAG_BINARY = 0x01;
+export const NODE_RELAY_DATA_MAGIC = BINARY_STREAM_FRAME_MAGIC;
+export const NODE_RELAY_DATA_VERSION = BINARY_STREAM_FRAME_VERSION;
+export const NODE_RELAY_DATA_HEADER_BYTES = BINARY_STREAM_FRAME_HEADER_BYTES;
+export const NODE_RELAY_DATA_FLAG_BINARY = BINARY_STREAM_FRAME_FLAG_BINARY;
 /** More fragments of the same logical tunnel message follow this frame. */
-export const NODE_RELAY_DATA_FLAG_MORE = 0x02;
+export const NODE_RELAY_DATA_FLAG_MORE = BINARY_STREAM_FRAME_FLAG_MORE;
 export const NODE_RELAY_MAIN_STREAM_ID = 0;
 /** Keeps a sealed data frame comfortably below the Relay's 1 MiB frame ceiling. */
 export const NODE_RELAY_DATA_MAX_BYTES = 768 * 1024;
@@ -59,7 +70,6 @@ export const NODE_RELAY_DATA_MAX_MESSAGE_BYTES = 8 * 1024 * 1024;
 export const NODE_RELAY_STREAM_MAX_QUEUED_BYTES = 4 * 1024 * 1024;
 /** Pause the peer before an auxiliary stream reaches the hard queue ceiling. */
 export const NODE_RELAY_STREAM_HIGH_WATER_BYTES = 1024 * 1024;
-const NODE_RELAY_DATA_KNOWN_FLAGS = NODE_RELAY_DATA_FLAG_BINARY | NODE_RELAY_DATA_FLAG_MORE;
 
 const IdSchema = z.string().trim().min(1).max(120).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/);
 const PublicKeySchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
@@ -297,29 +307,46 @@ export function nodeRelayDataFrameError(code = "NODE_RELAY_DATA_FRAME_INVALID") 
 }
 
 export function isNodeRelayDataFrame(raw: Uint8Array) {
-  return raw.byteLength > 0 && raw[0] === NODE_RELAY_DATA_MAGIC;
+  return isBinaryStreamFrame(raw);
 }
 
 export function encodeNodeRelayDataFrame(frame: NodeRelayDataFrame): Uint8Array {
-  if (!Number.isInteger(frame.streamId) || frame.streamId < 0 || frame.streamId > 0xffff_ffff) throw nodeRelayDataFrameError();
-  if (frame.data.byteLength > NODE_RELAY_DATA_MAX_BYTES) throw nodeRelayDataFrameError("NODE_RELAY_DATA_FRAME_TOO_LARGE");
-  const encoded = new Uint8Array(NODE_RELAY_DATA_HEADER_BYTES + frame.data.byteLength);
-  encoded[0] = NODE_RELAY_DATA_MAGIC;
-  encoded[1] = NODE_RELAY_DATA_VERSION;
-  encoded[2] = (frame.binary ? NODE_RELAY_DATA_FLAG_BINARY : 0) | (frame.more ? NODE_RELAY_DATA_FLAG_MORE : 0);
-  new DataView(encoded.buffer).setUint32(3, frame.streamId, false);
-  encoded.set(frame.data, NODE_RELAY_DATA_HEADER_BYTES);
-  return encoded;
+  // Stream 0 is the node relay's main tunnel socket; the shared codec reserves
+  // zero for invalid auxiliary streams.
+  if (frame.streamId === NODE_RELAY_MAIN_STREAM_ID) {
+    if (!Number.isInteger(frame.streamId) || frame.streamId !== 0) throw nodeRelayDataFrameError();
+    if (frame.data.byteLength > NODE_RELAY_DATA_MAX_BYTES) throw nodeRelayDataFrameError("NODE_RELAY_DATA_FRAME_TOO_LARGE");
+    const encoded = new Uint8Array(NODE_RELAY_DATA_HEADER_BYTES + frame.data.byteLength);
+    encoded[0] = NODE_RELAY_DATA_MAGIC;
+    encoded[1] = NODE_RELAY_DATA_VERSION;
+    encoded[2] = (frame.binary ? NODE_RELAY_DATA_FLAG_BINARY : 0) | (frame.more ? NODE_RELAY_DATA_FLAG_MORE : 0);
+    encoded.set(frame.data, NODE_RELAY_DATA_HEADER_BYTES);
+    return encoded;
+  }
+  try {
+    return encodeBinaryStreamFrame(frame, { maxFrameBytes: NODE_RELAY_DATA_MAX_BYTES });
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? String(error.code) : "NODE_RELAY_DATA_FRAME_INVALID";
+    throw nodeRelayDataFrameError(code);
+  }
 }
 
 export function decodeNodeRelayDataFrame(raw: Uint8Array): NodeRelayDataFrame {
   if (raw.byteLength < NODE_RELAY_DATA_HEADER_BYTES || raw[0] !== NODE_RELAY_DATA_MAGIC || raw[1] !== NODE_RELAY_DATA_VERSION) throw nodeRelayDataFrameError();
-  const flags = raw[2];
-  if ((flags & ~NODE_RELAY_DATA_KNOWN_FLAGS) !== 0) throw nodeRelayDataFrameError();
-  const data = raw.subarray(NODE_RELAY_DATA_HEADER_BYTES);
-  if (data.byteLength > NODE_RELAY_DATA_MAX_BYTES) throw nodeRelayDataFrameError("NODE_RELAY_DATA_FRAME_TOO_LARGE");
   const streamId = new DataView(raw.buffer, raw.byteOffset, raw.byteLength).getUint32(3, false);
-  return { streamId, data, binary: (flags & NODE_RELAY_DATA_FLAG_BINARY) !== 0, more: (flags & NODE_RELAY_DATA_FLAG_MORE) !== 0 };
+  if (streamId === 0) {
+    const flags = raw[2];
+    if ((flags & ~(NODE_RELAY_DATA_FLAG_BINARY | NODE_RELAY_DATA_FLAG_MORE)) !== 0) throw nodeRelayDataFrameError();
+    const data = raw.subarray(NODE_RELAY_DATA_HEADER_BYTES);
+    if (data.byteLength > NODE_RELAY_DATA_MAX_BYTES) throw nodeRelayDataFrameError("NODE_RELAY_DATA_FRAME_TOO_LARGE");
+    return { streamId, data, binary: (flags & NODE_RELAY_DATA_FLAG_BINARY) !== 0, more: (flags & NODE_RELAY_DATA_FLAG_MORE) !== 0 };
+  }
+  try {
+    return decodeBinaryStreamFrame(raw, { maxFrameBytes: NODE_RELAY_DATA_MAX_BYTES });
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? String(error.code) : "NODE_RELAY_DATA_FRAME_INVALID";
+    throw nodeRelayDataFrameError(code);
+  }
 }
 
 /** The pairing envelope sealed inside the handshake accept. */

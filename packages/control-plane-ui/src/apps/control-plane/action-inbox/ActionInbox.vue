@@ -152,6 +152,25 @@
                   <Button size="sm" variant="outline" :disabled="Boolean(busyKey)" @click="emit('decide-browser-access', item, 'deny')">{{ t('navigation.browserAccessRequest.deny') }}</Button>
                 </div>
               </template>
+              <template v-else-if="item.type === 'thctl-instance-connection-request'">
+                <header class="action-inbox-head">
+                  <span class="action-inbox-kind">
+                    <Bot :size="13" aria-hidden="true" />
+                    {{ t('navigation.thctlInstanceConnection.title') }}
+                  </span>
+                  <span class="action-inbox-source" :title="item.instanceName">{{ item.instanceName }}</span>
+                </header>
+                <div class="action-inbox-title" :title="item.sessionTitle || item.request.requesterSessionId">
+                  {{ item.sessionTitle || item.request.requesterSessionId }}
+                </div>
+                <div class="action-inbox-context">{{ t('navigation.thctlInstanceConnection.hint') }}</div>
+                <div class="action-inbox-context action-inbox-detail">{{ t('navigation.thctlInstanceConnection.instance') }}: {{ item.instanceName }}</div>
+                <div class="action-inbox-context">{{ t('navigation.thctlInstanceConnection.expires') }}: {{ formatExpiryRelative(item.request.expiresAt) }}</div>
+                <div class="action-inbox-actions">
+                  <Button size="sm" variant="outline" :disabled="Boolean(busyKey)" @click="emit('decide-thctl-connection', item, 'approve')">{{ t('navigation.thctlInstanceConnection.approve') }}</Button>
+                  <Button size="sm" variant="outline" :disabled="Boolean(busyKey)" @click="emit('decide-thctl-connection', item, 'deny')">{{ t('navigation.thctlInstanceConnection.deny') }}</Button>
+                </div>
+              </template>
               <template v-else>
                 <header class="action-inbox-head">
                   <span class="action-inbox-kind">
@@ -182,7 +201,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { ApprovalOperation } from "@task-handoff/protocol/operation-approvals";
 import { useI18n } from "vue-i18n";
-import { BookOpen, ChevronDown, ChevronUp, ExternalLink, InfoIcon, ShieldCheck, ShieldQuestion } from "@lucide/vue";
+import { BookOpen, Bot, ChevronDown, ChevronUp, ExternalLink, InfoIcon, ShieldCheck, ShieldQuestion } from "@lucide/vue";
 import { Button } from "../../../components/ui/button";
 import { ScrollArea } from "../../../components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../../components/ui/tooltip";
@@ -204,6 +223,7 @@ const emit = defineEmits<{
   "decide-device": [item: Extract<Item, { type: "device-trust" }>, decision: { decision: "approve" } | { decision: "reject" }];
   "decide-node-control-plane": [item: Extract<Item, { type: "node-control-plane-trust" }>, decision: "approve" | "reject"];
   "decide-browser-access": [item: Extract<Item, { type: "browser-access-request" }>, decision: "approve" | "deny"];
+  "decide-thctl-connection": [item: Extract<Item, { type: "thctl-instance-connection-request" }>, decision: "approve" | "deny"];
   "decide-story": [item: StoryDecisionItem, input: { optionId?: string; response?: string }];
   "cancel-story": [item: StoryDecisionItem];
   "open-story": [item: StoryDecisionItem];

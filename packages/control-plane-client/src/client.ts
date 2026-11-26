@@ -21,6 +21,7 @@ import { createControlPlaneChatGatewayApi } from "./chat-gateway.ts";
 import { createControlPlaneAdminApi } from "./control-plane-admin.ts";
 import { createOperationApprovalsApi } from "./operation-approvals.ts";
 import { createControlPlaneDeviceTrustApi } from "./device-trust.ts";
+import { createControlPlaneThctlInstanceConnectionsApi } from "./thctl-instance-connections.ts";
 
 export function createControlPlaneClient(transport: ControlPlaneClientTransport) {
   const compatibleTransport: ControlPlaneClientTransport = {
@@ -55,6 +56,7 @@ export function createControlPlaneClient(transport: ControlPlaneClientTransport)
     environmentTemplates: createControlPlaneEnvironmentTemplatesApi(compatibleTransport),
     chatGateway: createControlPlaneChatGatewayApi(compatibleTransport),
     admin: createControlPlaneAdminApi(compatibleTransport),
+    thctlConnections: createControlPlaneThctlInstanceConnectionsApi(compatibleTransport),
   };
 }
 

@@ -370,6 +370,15 @@ test("detection, not launcher registration, determines installed and broken stat
   }), { state: "installed", executablePaths: ["/external/bin/tool", "/external/bin/tool-helper"], version: "tool 1.2.3" });
 });
 
+test("installed launchers report their version without caller-provided probing", () => {
+  const app = definition({ detection: [{ type: "launcher-executable", versionArgs: ["--version"] }] });
+  const detected = detectManagedApp(app, {
+    executable: (command) => command === "tool" ? process.execPath : undefined,
+  });
+  assert.equal(detected.state, "installed");
+  assert.match(detected.version || "", /^v\d+\./);
+});
+
 test("managed projection derives actions without exposing trusted recipe details", () => {
   const app = definition();
   const capabilities = { platform: "linux", arch: "x64", installers: ["apt"], privilege: "passwordless-sudo" };
@@ -530,8 +539,15 @@ test("builtin definitions are the single launcher source and custom launchers ar
   const readOnlyThctlProjection = managedAppProjection(thctl, { state: "not-installed", executablePaths: [] }, {
     platform: "linux", arch: "arm64", installers: ["npm"], privilege: "user", installerAccess: { npmGlobalWritable: false },
   });
-  assert.equal(readOnlyThctlProjection.canInstall, false);
-  assert.equal(readOnlyThctlProjection.installReason.code, "INSTALLER_NOT_WRITABLE");
+  assert.equal(readOnlyThctlProjection.canInstall, true);
+  assert.equal(readOnlyThctlProjection.installReason, undefined);
+  const readOnlyNodePackageProjection = managedAppProjection(definition({
+    distribution: { recipes: [{ type: "node-package", platforms: ["linux"], installer: "npm", packages: ["@vendor/tool"], privilege: "user" }] },
+  }), { state: "not-installed", executablePaths: [] }, {
+    platform: "linux", arch: "arm64", installers: ["npm"], privilege: "user", installerAccess: { npmGlobalWritable: false },
+  });
+  assert.equal(readOnlyNodePackageProjection.canInstall, false);
+  assert.equal(readOnlyNodePackageProjection.installReason.code, "INSTALLER_NOT_WRITABLE");
   const publicDefinitions = publicManagedAppDefinitions({ includeOptional: true });
   assert.equal(publicDefinitions.some((entry) => entry.id === "custom-tool"), false);
   assert.equal(publicDefinitions.some((entry) => Object.hasOwn(entry, "command") || Object.hasOwn(entry, "args")), false);

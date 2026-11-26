@@ -428,7 +428,7 @@ export class AiSessionController {
     try {
       const storyAgentTools = input.storyAgentTools !== undefined
         ? input.storyAgentTools
-        : session.storyId && this.resolveStoryAgentTools
+        : this.resolveStoryAgentTools
         ? await this.resolveStoryAgentTools(session)
         : undefined;
       const result = await start.call(provider, session, {

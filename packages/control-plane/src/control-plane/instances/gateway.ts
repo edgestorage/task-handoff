@@ -1,5 +1,9 @@
 import { DesktopManagedSchemas, type DesktopManagedOperation } from "@task-handoff/runtime-shared/remote-desktop-managed";
 import { controlledInstanceAcceptsTraffic, type ControlledInstance, type ControlledInstanceHeartbeat, type Node } from "@task-handoff/protocol/control-plane";
+import {
+  THCTL_INSTANCE_CONNECTIONS_CONTROL_PLANE_HEADER,
+  THCTL_INSTANCE_CONNECTIONS_USER_HEADER,
+} from "@task-handoff/protocol/thctl-instance-connections";
 import { plainHeaders } from "../common/helpers.ts";
 import type { NodeAgentTransport, NodeAgentWebSocket } from "../nodes/client.ts";
 import { appendServerTiming, serverTimingDuration, TRACE_ID_HEADER, type RequestTimingDiagnostics } from "@task-handoff/runtime-shared/http/server-timing";
@@ -112,6 +116,79 @@ export class ControlledInstanceGateway {
       headers: Object.fromEntries(response.headers.entries()),
       body: response.body,
     };
+  }
+
+  async thctlInstanceConnectionsRequest(
+    instance: ControlledInstance,
+    path: string,
+    init: ControlledInstanceProxyHttpInit = {},
+  ) {
+    if (!instance.target.web || (instance.connectionStatus !== "online" && instance.agentStatus !== "online")) {
+      const error = new Error(`Instance ${instance.name} web endpoint is not reachable.`);
+      Object.assign(error, { statusCode: 409, code: "INSTANCE_WEB_UNREACHABLE" });
+      throw error;
+    }
+    assertInstanceAcceptsTraffic(instance);
+    const node = this.requireNode(instance.nodeId);
+    const applicationHeaders = plainHeaders(init.headers);
+    const identityHeaders = Object.fromEntries(
+      [THCTL_INSTANCE_CONNECTIONS_CONTROL_PLANE_HEADER, THCTL_INSTANCE_CONNECTIONS_USER_HEADER]
+        .flatMap((name) => applicationHeaders[name] ? [[name, applicationHeaders[name]]] : []),
+    );
+    const response = await this.nodeAgentTransport(node).request(
+      node,
+      `/instances/${encodeURIComponent(instance.id)}/thctl-instance-connections/http`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", ...identityHeaders },
+        body: JSON.stringify({
+          path,
+          method: init.method || "GET",
+          headers: applicationHeaders,
+          ...rawProxyBody(init.body),
+        }),
+      },
+    );
+    const payload = await response.json().catch(() => ({})) as { data?: unknown; error?: unknown };
+    if (!response.ok) {
+      const remoteError = remoteErrorPayload(payload.error);
+      const message = remoteError?.message || errorMessage(payload.error) || `Instance thctl request failed with HTTP ${response.status}`;
+      const error = new Error(message);
+      Object.assign(error, {
+        statusCode: response.status,
+        code: remoteError?.code || "THCTL_INSTANCE_REQUEST_FAILED",
+        ...(remoteError?.details ? { details: remoteError.details } : {}),
+        instanceId: instance.id,
+        nodeId: instance.nodeId,
+        route: path,
+      });
+      throw error;
+    }
+    return payload.data ?? payload;
+  }
+
+  thctlInstanceConnectionsWebSocket(
+    instance: ControlledInstance,
+    socket: NodeAgentWebSocket,
+    path: string,
+    protocols?: string | string[],
+    headers: Record<string, string> = {},
+  ) {
+    if (!instance.target.web || (instance.connectionStatus !== "online" && instance.agentStatus !== "online")) {
+      const error = new Error(`Instance ${instance.name} web endpoint is not reachable.`);
+      Object.assign(error, { statusCode: 409, code: "INSTANCE_WEB_UNREACHABLE" });
+      throw error;
+    }
+    assertInstanceAcceptsTraffic(instance);
+    const node = this.requireNode(instance.nodeId);
+    const proxyPath = path.startsWith("/") ? path : `/${path}`;
+    this.nodeAgentTransport(node).proxyWebSocket(
+      node,
+      socket,
+      `/instances/${encodeURIComponent(instance.id)}/thctl-instance-connections/ws${proxyPath}`,
+      protocols,
+      headers,
+    );
   }
 
   proxyWebSocket(instance: ControlledInstance, socket: NodeAgentWebSocket, path: string, protocols?: string | string[], headers: Record<string, string> = {}) {

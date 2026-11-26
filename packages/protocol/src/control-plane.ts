@@ -1,6 +1,12 @@
 import { RemoteDesktopCapabilitiesSchema, normalizeRemoteDesktopCapabilities, unsupportedRemoteDesktopCapabilities, type RemoteDesktopCapabilities } from "./remote-desktop.ts";
 import { EmbeddedBrowserChannelCapabilitiesSchema, normalizeEmbeddedBrowserChannelCapabilities, unsupportedEmbeddedBrowserChannelCapabilities, type EmbeddedBrowserChannelCapabilities } from "./embedded-browser-control.ts";
 import { z } from "zod";
+import {
+  ThctlInstanceConnectionsCapabilitiesSchema,
+  normalizeThctlInstanceConnectionsCapabilities,
+  unsupportedThctlInstanceConnectionsCapabilities,
+  type ThctlInstanceConnectionsCapabilities,
+} from "./thctl-instance-connections.ts";
 import { DateTimeStringSchema, NonEmptyTrimmedTextSchema, TrimmedTextSchema } from "./internal/text-schemas.ts";
 import {
   AI_SESSION_HISTORY_DEFAULT_LIMIT,
@@ -189,6 +195,7 @@ function defaultControlledInstanceFeatures() {
     instanceShell: unsupportedInstanceShellCapabilities(),
     remoteDesktop: unsupportedRemoteDesktopCapabilities(),
     embeddedBrowserChannel: unsupportedEmbeddedBrowserChannelCapabilities(),
+    thctlInstanceConnections: unsupportedThctlInstanceConnectionsCapabilities(),
   };
 }
 
@@ -302,6 +309,13 @@ export const AppInstallEnvironmentUpdateResponseSchema = z.object({
   environment: AppInstallEnvironmentSchema,
 }).strict();
 
+// Private instance control used by node-agent convergence. The public app
+// install environment UI keeps accepting a host Node runtime, while consumers
+// that require a pinned private runtime opt in explicitly.
+export const AppInstallEnvironmentPrepareRequestSchema = z.object({
+  requirePrivateNodeRuntime: z.boolean().default(false),
+}).strict();
+
 export const AppInstallEnvironmentTestCheckSchema = z.object({
   id: z.enum(["npm", "node", "apt-main", "apt-security"]),
   url: AppInstallSourceUrlSchema,
@@ -387,6 +401,8 @@ export const ControlledInstanceFeatureCapabilitiesSchema = z.object({
   appInstallEnvironment: ControlledInstanceAppInstallEnvironmentCapabilitiesSchema.optional(),
   // Additive capability: absence disables only Agent browser control.
   embeddedBrowserChannel: EmbeddedBrowserChannelCapabilitiesSchema.optional(),
+  // Additive capability: absence disables only managed thctl instance connections.
+  thctlInstanceConnections: ThctlInstanceConnectionsCapabilitiesSchema.optional(),
 }).passthrough();
 
 /** The single capability document for the controlled-instance/control-plane boundary. */
@@ -420,6 +436,7 @@ export type AppInstallEffectiveSources = z.infer<typeof AppInstallEffectiveSourc
 export type AppInstallNodeToolchain = z.infer<typeof AppInstallNodeToolchainSchema>;
 export type AppInstallEnvironment = z.infer<typeof AppInstallEnvironmentSchema>;
 export type AppInstallEnvironmentUpdateResponse = z.infer<typeof AppInstallEnvironmentUpdateResponseSchema>;
+export type AppInstallEnvironmentPrepareRequest = z.infer<typeof AppInstallEnvironmentPrepareRequestSchema>;
 export type AppInstallEnvironmentTestCheck = z.infer<typeof AppInstallEnvironmentTestCheckSchema>;
 export type AppInstallEnvironmentTestResponse = z.infer<typeof AppInstallEnvironmentTestResponseSchema>;
 export type ControlledInstanceAppInstallEnvironmentCapabilities = z.infer<typeof ControlledInstanceAppInstallEnvironmentCapabilitiesSchema>;
@@ -445,6 +462,7 @@ type NormalizedControlledInstanceCapabilities = ControlledInstanceCapabilities &
     instanceShell: InstanceShellCapabilities;
     remoteDesktop: RemoteDesktopCapabilities;
     embeddedBrowserChannel: EmbeddedBrowserChannelCapabilities;
+    thctlInstanceConnections: ThctlInstanceConnectionsCapabilities;
   };
 };
 
@@ -501,6 +519,7 @@ export function normalizeControlledInstanceCapabilities(capabilities: unknown): 
   if (managedModelEnvironment.success) normalizedFeatures.managedModelEnvironment = managedModelEnvironment.data;
   normalizedFeatures.remoteDesktop = normalizeRemoteDesktopCapabilities(features.remoteDesktop);
   normalizedFeatures.embeddedBrowserChannel = normalizeEmbeddedBrowserChannelCapabilities(features.embeddedBrowserChannel);
+  normalizedFeatures.thctlInstanceConnections = normalizeThctlInstanceConnectionsCapabilities(features.thctlInstanceConnections);
   const instanceShell = InstanceShellCapabilitiesSchema.safeParse(features.instanceShell);
   if (instanceShell.success) normalizedFeatures.instanceShell = instanceShell.data;
   const appInstallEnvironment = ControlledInstanceAppInstallEnvironmentCapabilitiesSchema.safeParse(features.appInstallEnvironment);
@@ -514,6 +533,19 @@ export function normalizeControlledInstanceCapabilities(capabilities: unknown): 
 /** Single query for the instance-shell capability declared by this boundary. */
 export function controlledInstanceShellCapabilities(capabilities: unknown): InstanceShellCapabilities {
   return normalizeControlledInstanceCapabilities(capabilities).features.instanceShell;
+}
+
+export function controlledInstanceThctlInstanceConnectionsCapabilities(capabilities: unknown) {
+  return normalizeControlledInstanceCapabilities(capabilities).features.thctlInstanceConnections;
+}
+
+export function supportsThctlInstanceConnections(capabilities: unknown) {
+  return controlledInstanceThctlInstanceConnectionsCapabilities(capabilities).supported;
+}
+
+export function supportsThctlInstanceStreamTransport(capabilities: unknown) {
+  const connection = controlledInstanceThctlInstanceConnectionsCapabilities(capabilities);
+  return connection.supported && connection.streamTransport.supported;
 }
 
 export function supportsControlledInstanceShell(capabilities: unknown) {

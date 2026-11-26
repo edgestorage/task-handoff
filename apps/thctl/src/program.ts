@@ -9,6 +9,7 @@ import { CLI_GLOBAL_OPTIONS } from "./global-options.ts";
 import { CliOutput, defaultStreams, type CliStreams } from "./output.ts";
 import type { CliResult } from "./runtime.ts";
 import { promptConfirm, type CliContext, type CliTerminal } from "./runtime.ts";
+import { instanceConnectionProvider } from "./instance-connection.ts";
 import {
   UPDATE_CHECK_CHILD_ARG,
   maybeScheduleUpdateCheck,
@@ -200,6 +201,7 @@ export async function runCli(argv: string[], options: RunCliOptions = {}) {
   const context = createRuntimeContext(options);
   context.commandLine = argv.slice(2);
   context.output.json = !requestedTableOutput(argv);
+  context.connectionProvider = instanceConnectionProvider(context);
   // 隐藏子进程入口：只刷新更新检查状态，不解析命令、不产生输出。
   if (argv[2] === UPDATE_CHECK_CHILD_ARG) {
     await runUpdateCheckChild(context);

@@ -378,6 +378,16 @@ CREATE UNIQUE INDEX cp_model_pending_node_edits_identity_uq ON cp_model_pending_
 CREATE INDEX cp_model_pending_node_edits_node_idx ON cp_model_pending_node_edits(node_id);
 `),
   migration("0014_model_provider_capabilities", `ALTER TABLE cp_models ADD COLUMN capabilities TEXT NOT NULL DEFAULT '{"image":false}';`),
+  migration("0015_thctl_instance_approvals", `
+CREATE TABLE cp_thctl_instance_approvals (
+  instance_id TEXT PRIMARY KEY NOT NULL,
+  user_id TEXT NOT NULL REFERENCES cp_users(id) ON DELETE CASCADE,
+  identity_id TEXT NOT NULL REFERENCES cp_login_identities(id) ON DELETE CASCADE,
+  approved_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX cp_thctl_instance_approvals_user_idx ON cp_thctl_instance_approvals(user_id);
+`),
 ];
 export const postgresqlMigrations = [
   migration("0001_user_access", postgresqlInitial),
@@ -476,4 +486,14 @@ CREATE UNIQUE INDEX cp_model_pending_node_edits_identity_uq ON cp_model_pending_
 CREATE INDEX cp_model_pending_node_edits_node_idx ON cp_model_pending_node_edits(node_id);
 `),
   migration("0014_model_provider_capabilities", `ALTER TABLE cp_models ADD COLUMN capabilities JSONB NOT NULL DEFAULT '{"image":false}'::jsonb;`),
+  migration("0015_thctl_instance_approvals", `
+CREATE TABLE cp_thctl_instance_approvals (
+  instance_id TEXT PRIMARY KEY NOT NULL,
+  user_id TEXT NOT NULL REFERENCES cp_users(id) ON DELETE CASCADE,
+  identity_id TEXT NOT NULL REFERENCES cp_login_identities(id) ON DELETE CASCADE,
+  approved_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX cp_thctl_instance_approvals_user_idx ON cp_thctl_instance_approvals(user_id);
+`),
 ];

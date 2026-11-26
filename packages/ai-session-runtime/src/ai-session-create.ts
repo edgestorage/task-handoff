@@ -119,7 +119,9 @@ export class AiSessionCreateCoordinator {
     const storyAgentTools = await this.measure(input, "story-agent-tools", async () => (
       input.agentTools !== undefined
         ? input.agentTools
-        : input.storyId ? await this.options.resolveStoryAgentTools?.(input.storyId) || [] : undefined
+        : this.options.resolveStoryAgentTools
+          ? await this.options.resolveStoryAgentTools(input.storyId)
+          : undefined
     ));
     const created = await this.measure(input, "provider-create", () => provider.createSession!({
       cwd: input.cwd,

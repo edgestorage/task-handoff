@@ -1,0 +1,55 @@
+import { z } from "zod";
+import { ThctlInstanceConnectionStateSchema } from "./thctl-instance-connections.ts";
+
+export const THCTL_INSTANCE_AGENT_TOOL_NAMES = [
+  "thctl_instance_connection",
+] as const;
+
+export const ThctlInstanceAgentToolNameSchema = z.enum(THCTL_INSTANCE_AGENT_TOOL_NAMES);
+export type ThctlInstanceAgentToolName = z.infer<typeof ThctlInstanceAgentToolNameSchema>;
+
+const IdSchema = z.string().trim().min(1).max(160);
+const TimestampSchema = z.string().datetime();
+
+export const THCTL_INSTANCE_CONNECTION_DESCRIPTION =
+  "Request or inspect TaskHandoff Control Plane connections for this controlled instance. The runtime resolves the current AI Session; do not provide a session, control-plane URL, profile, port, or credential. The user approves each Control Plane independently in its approval center. Once a connection is granted, run ordinary `thctl` commands in this AI Session's shell; the instance connection is applied automatically. If several Control Planes are connected, set TASK_HANDOFF_THCTL_CONTROL_PLANE_ID to one returned controlPlaneId. If a previous approval was denied or expired, call again with retry=true only when the user wants to request a new approval.";
+
+export const THCTL_INSTANCE_AGENT_TOOL_DESCRIPTIONS: Record<ThctlInstanceAgentToolName, string> = {
+  thctl_instance_connection: THCTL_INSTANCE_CONNECTION_DESCRIPTION,
+};
+
+export const ThctlInstanceConnectionToolInputSchema = z.object({
+  retry: z.boolean().optional(),
+}).strict();
+
+export type ThctlInstanceConnectionToolInput = z.infer<typeof ThctlInstanceConnectionToolInputSchema>;
+
+export const ThctlInstanceConnectionToolConnectionSchema = z.object({
+  controlPlaneId: IdSchema,
+  displayName: z.string().trim().min(1).max(160),
+  state: ThctlInstanceConnectionStateSchema,
+  expiresAt: TimestampSchema.optional(),
+}).strict();
+
+export const ThctlInstanceConnectionToolPendingSchema = z.object({
+  requestRef: IdSchema,
+  createdAt: TimestampSchema,
+  expiresAt: TimestampSchema,
+}).strict();
+
+export const ThctlInstanceConnectionToolOutputSchema = z.object({
+  status: z.enum(["granted", "pending", "denied", "expired", "cancelled", "unavailable"]),
+  requestRef: IdSchema.optional(),
+  connections: z.array(ThctlInstanceConnectionToolConnectionSchema).max(32),
+  pendingRequests: z.array(ThctlInstanceConnectionToolPendingSchema).max(32),
+  message: z.string().max(2_000).optional(),
+}).strict();
+
+export type ThctlInstanceConnectionToolOutput = z.infer<typeof ThctlInstanceConnectionToolOutputSchema>;
+
+export const THCTL_INSTANCE_AGENT_TOOL_SCHEMAS = {
+  thctl_instance_connection: {
+    input: ThctlInstanceConnectionToolInputSchema,
+    output: ThctlInstanceConnectionToolOutputSchema,
+  },
+} as const;

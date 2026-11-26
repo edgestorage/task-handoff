@@ -329,7 +329,7 @@
       v-if="!standaloneMode"
       :items="actionInboxItems"
       :collapsed="actionInboxCollapsed"
-      :busy-key="aiApprovalBusyKey || operationApprovalBusyKey || storyDecisionBusyKey || deviceTrustBusyKey || nodeControlPlaneTrustBusyKey || browserAccessBusyKey"
+      :busy-key="aiApprovalBusyKey || operationApprovalBusyKey || storyDecisionBusyKey || deviceTrustBusyKey || nodeControlPlaneTrustBusyKey || browserAccessBusyKey || thctlConnectionBusyKey"
       :error="actionInboxError"
       @collapse="actionInboxCollapsed = true"
       @resolve="resolveActionInboxApproval"
@@ -337,6 +337,7 @@
       @decide-device="decideActionInboxDeviceTrust"
       @decide-node-control-plane="decideActionInboxNodeControlPlaneTrust"
       @decide-browser-access="decideActionInboxBrowserAccess"
+      @decide-thctl-connection="decideActionInboxThctlConnection"
       @decide-story="decideActionInboxStoryDecision"
       @cancel-story="cancelActionInboxStoryDecision"
       @open-story="openActionInboxStory"
@@ -738,6 +739,8 @@ import { useDeviceTrustStore } from "./action-inbox/useDeviceTrustStore";
 import { useNodeControlPlaneTrustInbox } from "./action-inbox/useNodeControlPlaneTrustInbox";
 import { useStoryDecisionInbox } from "./action-inbox/useStoryDecisionInbox";
 import { useBrowserAccessRequests } from "./action-inbox/useBrowserAccessRequests";
+import { thctlInstanceConnectionsContextKey, useThctlInstanceConnections } from "./action-inbox/useThctlInstanceConnections";
+import { thctlConnectionInstancesForMode } from "./action-inbox/thctlInstanceConnectionProjection";
 import AgentView from "./agent/AgentView.vue";
 import { useAgentCatalog } from "./agent/useAgentCatalog";
 import StoryView from "./story/StoryView.vue";
@@ -1256,6 +1259,13 @@ const browserAccessRequestItems = computed(() => browserAccessRequests.items.val
     ...(session?.title ? { sessionTitle: session.title } : {}),
   };
 }));
+const thctlConnectionInstances = computed(() => thctlConnectionInstancesForMode(
+  boardInstancesWithAiSessions.value,
+  standaloneMode.value,
+  standaloneInstanceId.value,
+));
+const thctlConnections = useThctlInstanceConnections(() => thctlConnectionInstances.value);
+provide(thctlInstanceConnectionsContextKey, thctlConnections);
 // 会话内提示正在展示的决策不再进入右上角浮层，避免同一决策在会话和审批中心重复出现。
 const actionInboxItems = computed<ActionInboxItem[]>(() => mergeActionInboxItems(
   aiSessionApprovalItems(boardInstancesWithAiSessions.value),
@@ -1264,6 +1274,7 @@ const actionInboxItems = computed<ActionInboxItem[]>(() => mergeActionInboxItems
   deviceTrustStore.snapshot.value,
   managedNodeControlPlaneTrust.trust.value,
   browserAccessRequestItems.value,
+  thctlConnections.items.value,
 ));
 const actionInboxCollapsed = ref(false);
 const actionInboxError = ref("");
@@ -1272,6 +1283,7 @@ const storyDecisionBusyKey = ref("");
 const deviceTrustBusyKey = ref("");
 const nodeControlPlaneTrustBusyKey = ref("");
 const browserAccessBusyKey = ref("");
+const thctlConnectionBusyKey = ref("");
 
 function actionInboxPreview(item: ActionInboxItem) {
   if (item.type === "ai-session-approval") return `${item.instanceName} · ${item.session.title || item.session.id}`;
@@ -1279,6 +1291,7 @@ function actionInboxPreview(item: ActionInboxItem) {
   if (item.type === "device-trust") return `${t("navigation.deviceTrust.title")} · ${item.request.device.name}`;
   if (item.type === "node-control-plane-trust") return `${t("navigation.nodeControlPlaneTrust.title")} · ${item.trust.displayName || item.trust.nodeHandle}`;
   if (item.type === "browser-access-request") return `${t("navigation.browserAccessRequest.title")} · ${item.instanceName}`;
+  if (item.type === "thctl-instance-connection-request") return `${t("navigation.thctlInstanceConnection.title")} · ${item.instanceName}`;
   return `${t("navigation.operationApproval")} · ${item.request.targetId}`;
 }
 
@@ -1370,6 +1383,24 @@ async function decideActionInboxBrowserAccess(
     await browserAccessRequests.recover().catch(() => undefined);
   } finally {
     browserAccessBusyKey.value = "";
+  }
+}
+
+async function decideActionInboxThctlConnection(
+  item: Extract<ActionInboxItem, { type: "thctl-instance-connection-request" }>,
+  decision: "approve" | "deny",
+) {
+  if (thctlConnectionBusyKey.value) return;
+  actionInboxError.value = "";
+  thctlConnectionBusyKey.value = item.key;
+  try {
+    if (decision === "approve") await thctlConnections.approve(item);
+    else await thctlConnections.deny(item);
+  } catch (error) {
+    actionInboxError.value = errorText(error);
+    await thctlConnections.refresh(item.instanceId).catch(() => undefined);
+  } finally {
+    thctlConnectionBusyKey.value = "";
   }
 }
 

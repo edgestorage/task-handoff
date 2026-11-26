@@ -245,6 +245,14 @@ impl AppInstallExecutionPolicy {
         self.manager.prepare_node_runtime(&self.effective).await
     }
 
+    pub(crate) async fn prepare_private_node_runtime(
+        &self,
+    ) -> Result<NodeRuntime, AppInstallEnvironmentError> {
+        self.manager
+            .prepare_private_node_runtime(&self.effective)
+            .await
+    }
+
     pub(crate) fn node_environment(
         &self,
         base: &BTreeMap<String, String>,
@@ -432,6 +440,14 @@ impl AppInstallEnvironmentManager {
     ) -> Result<AppInstallEnvironment, AppInstallEnvironmentError> {
         let policy = self.create_execution_policy();
         policy.prepare_node_runtime().await?;
+        Ok(self.snapshot())
+    }
+
+    pub async fn prepare_private_node_toolchain(
+        &self,
+    ) -> Result<AppInstallEnvironment, AppInstallEnvironmentError> {
+        let policy = self.create_execution_policy();
+        policy.prepare_private_node_runtime().await?;
         Ok(self.snapshot())
     }
 
@@ -784,26 +800,48 @@ impl AppInstallEnvironmentManager {
         &self,
         effective: &AppInstallEffectiveSources,
     ) -> Result<NodeRuntime, AppInstallEnvironmentError> {
+        self.prepare_node_runtime_with(effective, false).await
+    }
+
+    async fn prepare_private_node_runtime(
+        &self,
+        effective: &AppInstallEffectiveSources,
+    ) -> Result<NodeRuntime, AppInstallEnvironmentError> {
+        self.prepare_node_runtime_with(effective, true).await
+    }
+
+    async fn prepare_node_runtime_with(
+        &self,
+        effective: &AppInstallEffectiveSources,
+        require_private: bool,
+    ) -> Result<NodeRuntime, AppInstallEnvironmentError> {
+        if let Some(runtime) = self.reusable_node_runtime(require_private).await {
+            return Ok(runtime);
+        }
+        let _guard = self.inner.prepare_lock.lock().await;
+        if let Some(runtime) = self.reusable_node_runtime(true).await {
+            return Ok(runtime);
+        }
+        self.install_private_node_runtime(effective).await
+    }
+
+    async fn reusable_node_runtime(&self, require_private: bool) -> Option<NodeRuntime> {
         if let Some(runtime) = self.private_runtime() {
             if let Some(probed) = self.probe_runtime(&runtime).await {
-                return Ok(probed);
+                return Some(probed);
             }
             self.lock().cached_private_runtime = None;
         }
-        if let Some(runtime) = self.host_runtime() {
-            if let Some(probed) = self.probe_runtime(&runtime).await {
-                if node_version_at_least(&probed.version, MINIMUM_NODE_VERSION) {
-                    return Ok(probed);
+        if !require_private {
+            if let Some(runtime) = self.host_runtime() {
+                if let Some(probed) = self.probe_runtime(&runtime).await {
+                    if node_version_at_least(&probed.version, MINIMUM_NODE_VERSION) {
+                        return Some(probed);
+                    }
                 }
             }
         }
-        let _guard = self.inner.prepare_lock.lock().await;
-        if let Some(runtime) = self.private_runtime() {
-            if let Some(probed) = self.probe_runtime(&runtime).await {
-                return Ok(probed);
-            }
-        }
-        self.install_private_node_runtime(effective).await
+        None
     }
 
     async fn install_private_node_runtime(
@@ -1730,5 +1768,41 @@ mod tests {
         std::fs::write(&archive, b"not the expected archive").expect("archive");
         let error = verify_file_sha256(&archive, &"0".repeat(64)).expect_err("checksum mismatch");
         assert_eq!(error.code, "node_archive_checksum_mismatch");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn private_node_requirement_does_not_reuse_host_runtime() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temporary = tempfile::tempdir().expect("temporary directory");
+        let bin = temporary.path().join("bin");
+        std::fs::create_dir_all(&bin).expect("fake host bin");
+        for (name, version) in [("node", "v24.15.0"), ("npm", "11.12.1")] {
+            let executable = bin.join(name);
+            std::fs::write(&executable, format!("#!/bin/sh\nprintf '%s\\n' '{version}'\n"))
+                .expect("fake executable");
+            let mut permissions = std::fs::metadata(&executable)
+                .expect("metadata")
+                .permissions();
+            permissions.set_mode(0o755);
+            std::fs::set_permissions(&executable, permissions).expect("permissions");
+        }
+        let mut options = AppInstallEnvironmentOptions::new(
+            temporary.path().join("data"),
+            temporary.path().join("state"),
+        );
+        options.env = BTreeMap::from([(
+            "PATH".to_string(),
+            bin.to_string_lossy().into_owned(),
+        )]);
+        let environment = AppInstallEnvironmentManager::with_options(options);
+
+        let host = environment
+            .reusable_node_runtime(false)
+            .await
+            .expect("host runtime");
+        assert_eq!(host.version, "24.15.0");
+        assert!(environment.reusable_node_runtime(true).await.is_none());
     }
 }

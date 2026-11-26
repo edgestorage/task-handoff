@@ -2492,6 +2492,16 @@ export class ControlPlaneService {
     );
   }
 
+  async thctlInstanceConnectionsRequest(instanceId: string, path: string, init: ProxyHttpInit = {}) {
+    const instance = await this.requireControlledInstance(instanceId, true) as ControlledInstance;
+    return this.controlledInstanceGateway.thctlInstanceConnectionsRequest(instance, path, init);
+  }
+
+  async thctlInstanceConnectionsWebSocket(instanceId: string, socket: NodeAgentWebSocket, path: string, protocols?: string | string[], headers: Record<string, string> = {}) {
+    const instance = await this.requireControlledInstance(instanceId, true) as ControlledInstance;
+    this.controlledInstanceGateway.thctlInstanceConnectionsWebSocket(instance, socket, path, protocols, headers);
+  }
+
   async proxyInstanceHttp(instanceId: string, path: string, init: ProxyHttpInit = {}) {
     const instance = await this.requireControlledInstance(instanceId, true) as ControlledInstance;
     return this.controlledInstanceGateway.proxyHttp(instance, path, init);

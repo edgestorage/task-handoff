@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import {
   AppInstallEnvironmentSchema,
   AppInstallEnvironmentTestCheckSchema,
+  type AppInstallEnvironmentPrepareRequest,
   AppInstallSourceCustomSchema,
   AppInstallSourceSettingsSchema,
   AppInstallSourceUpdateSchema,
@@ -593,17 +594,22 @@ export class AppInstallEnvironmentManager {
     return bytes;
   }
 
-  async prepareNodeRuntime(effective: AppInstallEffectiveSources = this.effectiveSources()): Promise<NodeRuntime> {
+  async prepareNodeRuntime(
+    effective: AppInstallEffectiveSources = this.effectiveSources(),
+    options: Partial<Pick<AppInstallEnvironmentPrepareRequest, "requirePrivateNodeRuntime">> = {},
+  ): Promise<NodeRuntime> {
     const current = this.privateRuntime();
     if (current) {
       const probed = await this.probeRuntime(current);
       if (probed) return probed;
       this.cachedPrivateRuntime = undefined;
     }
-    const host = this.hostRuntime();
-    if (host) {
-      const probed = await this.probeRuntime(host);
-      if (probed && nodeVersionAtLeast(probed.version, MINIMUM_NODE_VERSION)) return probed;
+    if (!options.requirePrivateNodeRuntime) {
+      const host = this.hostRuntime();
+      if (host) {
+        const probed = await this.probeRuntime(host);
+        if (probed && nodeVersionAtLeast(probed.version, MINIMUM_NODE_VERSION)) return probed;
+      }
     }
     if (this.preparePromise) return this.preparePromise;
     this.preparePromise = this.installPrivateNodeRuntime(effective).finally(() => {
@@ -612,8 +618,10 @@ export class AppInstallEnvironmentManager {
     return this.preparePromise;
   }
 
-  async prepareNodeToolchain() {
-    await this.prepareNodeRuntime();
+  async prepareNodeToolchain(
+    options: Partial<Pick<AppInstallEnvironmentPrepareRequest, "requirePrivateNodeRuntime">> = {},
+  ) {
+    await this.prepareNodeRuntime(this.effectiveSources(), options);
     return this.snapshot();
   }
 
