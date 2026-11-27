@@ -32,6 +32,13 @@ export function isInstanceStatusPending(instance: InstanceBoardItem) {
     || ["provisioning", "starting", "registering", "registered", "stopping"].includes(instance.status);
 }
 
+/** Connection polling only helps while the instance can still make progress. */
+export function needsInstanceBoardConnectionRefresh(instance: InstanceBoardItem) {
+  return isInstanceConnecting(instance)
+    && !isInstanceNodeDisconnected(instance)
+    && !isInstanceRuntimeUnavailable(instance);
+}
+
 /**
  * Compact in-progress copy for row surfaces such as the instance list.
  * Settled states return undefined so rows keep their regular presentation.

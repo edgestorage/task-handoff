@@ -10,6 +10,8 @@ const urlApi = ky.create({
   timeout: 30_000,
 });
 
+type ApiRequestOptions = { signal?: AbortSignal; retry?: number };
+
 type ErrorPayload = {
   error?: {
     code?: string;
@@ -60,7 +62,7 @@ export async function withApiError<T>(request: Promise<T>): Promise<T> {
   }
 }
 
-export async function getApiData<T>(path: string, options?: { signal?: AbortSignal }): Promise<T> {
+export async function getApiData<T>(path: string, options?: ApiRequestOptions): Promise<T> {
   const payload = await withApiError(api.get(path, options).json<{ data: T }>());
   return payload.data;
 }

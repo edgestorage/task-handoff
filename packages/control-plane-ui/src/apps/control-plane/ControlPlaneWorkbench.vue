@@ -781,7 +781,7 @@ import { useInstanceActions } from "./useInstanceActions";
 import { useWorkbenchLayoutPreferences } from "./useWorkbenchLayoutPreferences";
 import { useInstanceBoardSessions, type BoardSessionTab } from "./board/useInstanceBoardSessions";
 import { appDisplayName, buildAppSessionTabs, EMBEDDED_BROWSER_APP_ID, type RepositoryWorkspaceTabTarget, type SessionTab } from "./useInstanceSessions";
-import { isInstanceAppReady, isInstanceConnecting } from "./useInstanceStatus";
+import { isInstanceAppReady, needsInstanceBoardConnectionRefresh } from "./useInstanceStatus";
 import { applyInstanceBoardTargetSnapshot } from "./instanceBoardCache.ts";
 import { useResizableInstancesSidebar } from "./instance-list/useResizableInstancesSidebar";
 import { useWorkbenchInstances } from "./instance-list/useWorkbenchInstances";
@@ -1250,7 +1250,11 @@ const browserAccessRequests = useBrowserAccessRequests(() => boardInstancesWithA
 const browserAccessRequestItems = computed(() => browserAccessRequests.items.value.map((item) => {
   const instance = boardInstancesWithAiSessions.value.find((entry) => entry.id === item.instanceId);
   const session = instance?.aiSessions.sessions.find((entry) => entry.id === item.request.requesterSessionRef);
-  return { ...item, ...(session?.title ? { sessionTitle: session.title } : {}) };
+  return {
+    ...item,
+    ...(instance?.name ? { instanceName: instance.name } : {}),
+    ...(session?.title ? { sessionTitle: session.title } : {}),
+  };
 }));
 // 会话内提示正在展示的决策不再进入右上角浮层，避免同一决策在会话和审批中心重复出现。
 const actionInboxItems = computed<ActionInboxItem[]>(() => mergeActionInboxItems(
@@ -1775,7 +1779,7 @@ useControlPlaneEvents({
   },
 });
 const lastRefreshLabel = computed(() => formatTime(lastRefreshAt.value, locale.value as SupportedLocale));
-const connectingInstanceIds = computed(() => sortedInstances.value.filter(isInstanceConnecting).map((instance) => instance.id).join("\n"));
+const connectingInstanceIds = computed(() => sortedInstances.value.filter(needsInstanceBoardConnectionRefresh).map((instance) => instance.id).join("\n"));
 const {
   applyBoardAppSelection,
   boardAiSessions,

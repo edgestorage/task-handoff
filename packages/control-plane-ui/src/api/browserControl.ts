@@ -50,8 +50,11 @@ export async function grantBrowserControlAccess(
   return EmbeddedBrowserAccessViewSchema.parse(data);
 }
 
-export async function getBrowserControlAccess(instanceId: string): Promise<EmbeddedBrowserAccessView> {
-  const data = await getApiData<unknown>(instanceRoute(instanceId, "/access"));
+export async function getBrowserControlAccess(
+  instanceId: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<EmbeddedBrowserAccessView> {
+  const data = await getApiData<unknown>(instanceRoute(instanceId, "/access"), { ...options, retry: 0 });
   return EmbeddedBrowserAccessViewSchema.parse(data);
 }
 
