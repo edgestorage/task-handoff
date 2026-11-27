@@ -161,6 +161,34 @@ test("duplicate Codex completion events generate one suggestion", async (t) => {
   assert.equal(state.registry.get(state.session.id)?.nextInputSuggestion?.text, "继续补齐测试");
 });
 
+test("a first Codex turn retries when its assistant message arrives after completion", async (t) => {
+  let generated = 0;
+  let coordinator;
+  const state = codexFixture(t, (sessionId, providerTurnId) => coordinator?.observeSuccessfulTurn(sessionId, providerTurnId));
+  coordinator = new AiSessionNextInputSuggestionCoordinator({
+    registry: state.registry,
+    isEnabled: () => true,
+    debounceMs: 5,
+    generate: async () => {
+      generated += 1;
+      return JSON.stringify({ suggestion: "继续补充首轮结果" });
+    },
+  });
+  const stopReconciling = state.registry.onChange(() => coordinator?.reconcileSession(state.session.id));
+  t.after(() => coordinator.dispose());
+  t.after(stopReconciling);
+
+  emitCodex(state.client, "completed", "turn_1");
+  await wait(20);
+  assert.equal(generated, 0);
+
+  emitCodexAssistant(state.client, "turn_1", "首轮回答");
+  await wait(30);
+
+  assert.equal(generated, 1);
+  assert.equal(state.registry.get(state.session.id)?.nextInputSuggestion?.text, "继续补充首轮结果");
+});
+
 test("a Codex connection reset cancels an in-flight suggestion", async (t) => {
   let coordinator;
   let release;

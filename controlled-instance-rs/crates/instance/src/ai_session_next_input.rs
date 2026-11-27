@@ -44,6 +44,7 @@ struct SessionState {
     last_status: Option<String>,
     success_pending: bool,
     pending_success_turn_id: Option<String>,
+    deferred_turn_id: Option<String>,
     suppressed_turns: HashSet<String>,
     snapshots: HashMap<String, AiSessionNextInputTurnSnapshot>,
     suggestions_by_turn_id: HashMap<String, String>,
@@ -307,16 +308,21 @@ impl AiSessionNextInputSuggestionCoordinator {
         for session in state.ai_sessions.list() {
             active.insert(session.id.clone());
             let idle = session.status == "idle";
-            let (previous_status, success_pending, pending_turn_id) = {
+            let (previous_status, success_pending, pending_turn_id, deferred_turn_id) = {
                 let mut states = self.states.lock().await;
                 let entry = states.entry(session.id.clone()).or_default();
                 let previous_status = entry.last_status.replace(session.status.clone());
                 if idle {
                     let success_pending = std::mem::take(&mut entry.success_pending);
                     let pending_turn_id = entry.pending_success_turn_id.take();
-                    (previous_status, success_pending, pending_turn_id)
+                    (
+                        previous_status,
+                        success_pending,
+                        pending_turn_id,
+                        entry.deferred_turn_id.clone(),
+                    )
                 } else {
-                    (previous_status, false, None)
+                    (previous_status, false, None, None)
                 }
             };
             if (session.next_input_suggestion.is_some() && !suggestion_is_valid(&session))
@@ -336,6 +342,12 @@ impl AiSessionNextInputSuggestionCoordinator {
                     if matches_pending {
                         schedule.push((session.id.clone(), pending_turn_id));
                     }
+                } else if deferred_turn_id.as_deref().is_some_and(|turn_id| {
+                    latest_completed_turn(&session)
+                        .is_some_and(|turn| turn_matches_provider_turn(turn, Some(turn_id)))
+                }) && eligible(&session)
+                {
+                    schedule.push((session.id.clone(), deferred_turn_id));
                 } else if previous_status.is_none() {
                     baseline.push(session.clone());
                 }
@@ -436,6 +448,7 @@ impl AiSessionNextInputSuggestionCoordinator {
         for entry in states.values_mut() {
             entry.generation += 1;
             entry.queued = None;
+            entry.deferred_turn_id = None;
             if let Some(active) = entry.active.as_ref() {
                 let _ = active.cancel.send(true);
             }
@@ -451,6 +464,7 @@ impl AiSessionNextInputSuggestionCoordinator {
         entry.queued = None;
         entry.success_pending = false;
         entry.pending_success_turn_id = None;
+        entry.deferred_turn_id = None;
         if let Some(active) = entry.active.as_ref() {
             let _ = active.cancel.send(true);
         }
@@ -469,6 +483,10 @@ impl AiSessionNextInputSuggestionCoordinator {
             }
         }
         true
+    }
+
+    async fn forget_key(&self, key: &str) {
+        self.seen.lock().await.remove(key);
     }
 
     fn spawn_run(
@@ -552,22 +570,33 @@ impl AiSessionNextInputSuggestionCoordinator {
             let Some(entry) = states.get_mut(session_id) else {
                 return;
             };
-            let Some(plan) = create_ai_session_next_input_message_plan(
+            let plan = create_ai_session_next_input_message_plan(
                 &session,
                 &entry.snapshots,
                 &entry.suggestions_by_turn_id,
-            ) else {
-                return;
-            };
-            if plan.window_turn_ids.last() != Some(&pending.turn_id) {
-                return;
+            );
+            match plan {
+                Some(plan) => {
+                    if plan.window_turn_ids.last() != Some(&pending.turn_id) {
+                        return;
+                    }
+                    entry.deferred_turn_id = None;
+                    entry.snapshots = plan.snapshots;
+                    let snapshot_ids = entry.snapshots.keys().cloned().collect::<HashSet<_>>();
+                    entry
+                        .suggestions_by_turn_id
+                        .retain(|turn_id, _| snapshot_ids.contains(turn_id));
+                    Some(plan.messages)
+                }
+                None => {
+                    entry.deferred_turn_id = Some(pending.turn_id.clone());
+                    self.forget_key(&pending.key).await;
+                    None
+                }
             }
-            entry.snapshots = plan.snapshots;
-            let snapshot_ids = entry.snapshots.keys().cloned().collect::<HashSet<_>>();
-            entry
-                .suggestions_by_turn_id
-                .retain(|turn_id, _| snapshot_ids.contains(turn_id));
-            plan.messages
+        };
+        let Some(messages) = messages else {
+            return;
         };
         let reasoning_effort = *self.reasoning_effort.read().await;
         let raw = match self
@@ -1365,6 +1394,62 @@ mod tests {
             .and_then(|session| session.next_input_suggestion)
             .expect("suggestion");
         assert_eq!(suggestion.text, "继续修复测试。");
+        assert_eq!(suggestion.turn_id, "turn_1");
+    }
+
+    #[tokio::test]
+    async fn first_turn_retries_after_late_assistant_text() {
+        let (state, _root) = test_state();
+        let coordinator = Arc::new(AiSessionNextInputSuggestionCoordinator::with_debounce(
+            true,
+            Duration::from_millis(10),
+        ));
+        let calls = Arc::new(AtomicUsize::new(0));
+        coordinator
+            .set_test_generator(generator(
+                calls.clone(),
+                r#"{"suggestion":"继续补充首轮结果。"}"#,
+            ))
+            .await;
+        let mut turn = completed_turn("turn_1");
+        turn.as_object_mut().expect("turn").remove("summary");
+        state
+            .ai_sessions
+            .save(session_with_turns("idle", json!([turn])))
+            .expect("session");
+
+        coordinator
+            .handle_provider_event(&state, &success_event("turn_1"))
+            .await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+        state
+            .ai_sessions
+            .update("ses_0000000000001", |session| {
+                let turn = session
+                    .turns
+                    .as_mut()
+                    .and_then(|turns| turns.get_mut(0))
+                    .and_then(Value::as_object_mut)
+                    .expect("turn");
+                turn.insert("summary".to_string(), json!("首轮回答"));
+                turn.insert("lastMessage".to_string(), json!("首轮回答"));
+                turn.insert("completedAt".to_string(), json!("2026-11-25T00:00:31.000Z"));
+                turn.insert("updatedAt".to_string(), json!("2026-11-25T00:00:31.000Z"));
+                Ok(true)
+            })
+            .expect("turn text");
+        coordinator.handle_state_change(&state).await;
+        tokio::time::sleep(Duration::from_millis(80)).await;
+
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let suggestion = state
+            .ai_sessions
+            .get("ses_0000000000001")
+            .and_then(|session| session.next_input_suggestion)
+            .expect("suggestion");
+        assert_eq!(suggestion.text, "继续补充首轮结果。");
         assert_eq!(suggestion.turn_id, "turn_1");
     }
 

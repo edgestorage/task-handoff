@@ -388,6 +388,37 @@ test("coordinator does not generate when the latest completed turn lacks an assi
   assert.equal(generated, 0);
 });
 
+test("a first completed turn retries after its assistant reply arrives", async () => {
+  const registry = new FakeRegistry();
+  const session = registry.set(statusSession({
+    turns: [{ ...completedTurn("turn_1", "首轮问题", ""), lastMessage: "" }] as never,
+  }));
+  let generated = 0;
+  const coordinator = new AiSessionNextInputSuggestionCoordinator({
+    registry: registry as never,
+    isEnabled: () => true,
+    debounceMs: 5,
+    generate: async () => {
+      generated += 1;
+      return JSON.stringify({ suggestion: "继续补充首轮结果" });
+    },
+  });
+
+  coordinator.observeSuccessfulTurn(session.id, "turn_1");
+  await wait(20);
+  assert.equal(generated, 0);
+
+  registry.set({
+    ...session,
+    turns: [completedTurn("turn_1", "首轮问题", "首轮回答")] as never,
+  });
+  coordinator.reconcileSession(session.id);
+  await wait(20);
+
+  assert.equal(generated, 1);
+  assert.equal(registry.get(session.id)?.nextInputSuggestion?.text, "继续补充首轮结果");
+});
+
 test("the coordinator defaults to none, follows the session when selected, and lets an explicit mode override it", async () => {
   const registry = new FakeRegistry();
   const session = registry.set(statusSession({ reasoningEffort: "high" }));

@@ -308,6 +308,7 @@ type SessionState = {
   requestKey?: string;
   pendingSuccess?: boolean;
   pendingSuccessTurnId?: string;
+  deferredTurnId?: string;
   snapshots: Map<string, AiSessionNextInputTurnSnapshot>;
   suggestionsByTurnId: Map<string, string>;
 };
@@ -391,7 +392,21 @@ export class AiSessionNextInputSuggestionCoordinator {
       }
     }
     const turn = session ? latestCompletedTurn(session) : undefined;
-    if (!isAiSessionNextInputEligible(session) || !turn || (state.requestKey && this.key(session!, turn) !== state.requestKey)) {
+    if (!isAiSessionNextInputEligible(session) || !turn) {
+      this.invalidate(sessionId);
+      return;
+    }
+    if (state.deferredTurnId === turn.id) {
+      const deferredKey = this.key(session!, turn);
+      if (!this.seen.has(deferredKey)) {
+        this.schedule(session!);
+        return;
+      }
+      state.deferredTurnId = undefined;
+    }
+    if (state.deferredTurnId && state.deferredTurnId !== turn.id) state.deferredTurnId = undefined;
+    const key = this.key(session!, turn);
+    if (state.requestKey && key !== state.requestKey) {
       this.invalidate(sessionId);
     }
   }
@@ -522,6 +537,7 @@ export class AiSessionNextInputSuggestionCoordinator {
     state.generation += 1;
     state.pendingSuccess = false;
     state.pendingSuccessTurnId = undefined;
+    state.deferredTurnId = undefined;
     if (state.timer) clearTimeout(state.timer);
     state.timer = undefined;
     state.controller?.abort();
@@ -557,13 +573,22 @@ export class AiSessionNextInputSuggestionCoordinator {
     return true;
   }
 
+  private forget(key: string) {
+    this.seen.delete(key);
+  }
+
   private async run(sessionId: string, turnId: string, key: string, generation: number) {
     const state = this.state(sessionId);
     const initial = this.options.registry.get(sessionId);
     const initialTurn = initial ? latestCompletedTurn(initial) : undefined;
     if (!this.options.isEnabled() || generation !== state.generation || !isAiSessionNextInputEligible(initial) || initialTurn?.id !== turnId) return;
     const plan = this.messagePlan(initial!, state);
-    if (!plan || plan.windowTurnIds.at(-1) !== turnId) return;
+    if (!plan || plan.windowTurnIds.at(-1) !== turnId) {
+      state.deferredTurnId = turnId;
+      this.forget(key);
+      return;
+    }
+    state.deferredTurnId = undefined;
     const controller = new AbortController();
     let timedOut = false;
     let timeout: ReturnType<typeof setTimeout> | undefined;
