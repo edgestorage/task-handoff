@@ -283,6 +283,7 @@ export class ControlPlaneService {
   private readonly nodeAgentGateway: ControlPlaneNodeAgentGateway;
   private readonly nodeCapabilityCheckedAt = new Map<string, number>();
   private readonly nodeCapabilityRefreshes = new Map<string, Promise<Node>>();
+  private readonly thctlPairingIdentityRepairs = new Map<string, Promise<void>>();
   private readonly controlledInstanceGateway: ControlledInstanceGateway;
   private readonly aiSessionActionService: AiSessionActionService;
   private readonly controlledInstanceCreator: ControlledInstanceCreator;
@@ -393,6 +394,7 @@ export class ControlPlaneService {
       nodes: this.nodes,
       pendingPairingRevokes: this.pendingPairingRevokes,
       fetchImpl: this.fetchImpl,
+      controlPlaneId: () => this.proxyPrivateStore.controlPlaneId(),
       localNodeLabel: CONTROL_PLANE_LOCAL_NODE_LABEL,
       builtinNodeLabel: CONTROL_PLANE_BUILTIN_NODE_LABEL,
       info: (data, message) => this.logInfo(data, message),
@@ -2494,12 +2496,39 @@ export class ControlPlaneService {
 
   async thctlInstanceConnectionsRequest(instanceId: string, path: string, init: ProxyHttpInit = {}) {
     const instance = await this.requireControlledInstance(instanceId, true) as ControlledInstance;
+    await this.ensureThctlPairingIdentity(instance);
     return this.controlledInstanceGateway.thctlInstanceConnectionsRequest(instance, path, init);
   }
 
   async thctlInstanceConnectionsWebSocket(instanceId: string, socket: NodeAgentWebSocket, path: string, protocols?: string | string[], headers: Record<string, string> = {}) {
     const instance = await this.requireControlledInstance(instanceId, true) as ControlledInstance;
+    await this.ensureThctlPairingIdentity(instance);
     this.controlledInstanceGateway.thctlInstanceConnectionsWebSocket(instance, socket, path, protocols, headers);
+  }
+
+  /**
+   * Pairings created before the thctl transport stored a node-agent-generated
+   * id instead of the Control Plane identity. The HMAC still authenticates the
+   * pairing, so bind it once to the current identity before thctl traffic uses
+   * the pairing id as an authorization boundary.
+   */
+  private ensureThctlPairingIdentity(instance: ControlledInstance) {
+    const node = this.requireNode(instance.nodeId);
+    if (node.auth.mode !== "paired-hmac" || !node.auth.keyId) return Promise.resolve();
+    const controlPlaneId = this.proxyPrivateStore.controlPlaneId();
+    const key = `${node.id}\0${node.auth.keyId}\0${controlPlaneId}`;
+    const existing = this.thctlPairingIdentityRepairs.get(key);
+    if (existing) return existing;
+    const repair = this.nodeAgentGateway
+      .bindControlPlanePairingIdentity(node, controlPlaneId)
+      .then(() => undefined)
+      .catch((error: unknown) => {
+        if (error && typeof error === "object" && "statusCode" in error && error.statusCode === 404) return;
+        this.thctlPairingIdentityRepairs.delete(key);
+        throw error;
+      });
+    this.thctlPairingIdentityRepairs.set(key, repair);
+    return repair;
   }
 
   async proxyInstanceHttp(instanceId: string, path: string, init: ProxyHttpInit = {}) {

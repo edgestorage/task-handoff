@@ -1,5 +1,6 @@
 import WebSocket from "ws";
 import {
+  AppManagementEventSchema,
   InstanceAppInventoryEventType,
   InstanceAppInventorySnapshotSchema,
   InstanceLifecycleEventType,
@@ -15,6 +16,7 @@ import {
   instanceAppInventorySignalKey,
   instanceLifecycleHeartbeat,
   instanceLifecycleSignalKey,
+  type AppManagementJob,
   type GitProvisioningTerminalFinished,
   type GitProvisioningTerminalOutput,
   type ImagePullTerminalFinished,
@@ -55,6 +57,11 @@ import { EventConnectionRetryTimer, eventConnectionSafetyIntervalMs } from "@tas
 
 type NodeAgentInstanceEventState = {
   listInstances(): ControlledInstance[];
+};
+
+type AppManagementObserver = {
+  accepts: (instance: ControlledInstance) => boolean;
+  changed: (instanceId: string, job?: AppManagementJob) => void;
 };
 
 type ForwardedInstanceEvent = EventEnvelope & {
@@ -160,8 +167,9 @@ export class NodeAgentInstanceEventForwarder {
   private readonly clearIntervalFn: typeof clearInterval;
   private readonly setTimeoutFn: typeof setTimeout;
   private readonly clearTimeoutFn: typeof clearTimeout;
+  private readonly appManagement?: AppManagementObserver;
 
-  constructor(state: NodeAgentInstanceEventState, token?: string, options: { logger?: Logger; safetyIntervalMs?: number; lifecycleHeartbeatIntervalMs?: number; now?: () => number; createSocket?: NodeAgentInstanceEventForwarder["createSocket"]; setIntervalFn?: typeof setInterval; clearIntervalFn?: typeof clearInterval; setTimeoutFn?: typeof setTimeout; clearTimeoutFn?: typeof clearTimeout } = {}) {
+  constructor(state: NodeAgentInstanceEventState, token?: string, options: { logger?: Logger; safetyIntervalMs?: number; lifecycleHeartbeatIntervalMs?: number; now?: () => number; createSocket?: NodeAgentInstanceEventForwarder["createSocket"]; setIntervalFn?: typeof setInterval; clearIntervalFn?: typeof clearInterval; setTimeoutFn?: typeof setTimeout; clearTimeoutFn?: typeof clearTimeout; appManagement?: AppManagementObserver } = {}) {
     this.state = state;
     this.token = token;
     this.logger = options.logger;
@@ -175,9 +183,11 @@ export class NodeAgentInstanceEventForwarder {
     this.clearIntervalFn = options.clearIntervalFn || clearInterval;
     this.setTimeoutFn = options.setTimeoutFn || setTimeout;
     this.clearTimeoutFn = options.clearTimeoutFn || clearTimeout;
+    this.appManagement = options.appManagement;
   }
 
   start() {
+    if (this.timer) return;
     this.stopped = false;
     this.sync();
     this.timer = this.setIntervalFn(() => {
@@ -686,18 +696,9 @@ export class NodeAgentInstanceEventForwarder {
     for (const instanceId of this.gitProvisioningTerminalByInstance.keys()) {
       if (!instanceIds.has(instanceId)) this.gitProvisioningTerminalByInstance.delete(instanceId);
     }
-    if (!this.outputs.size) {
-      for (const socket of this.sockets.values()) {
-        socket.close();
-      }
-      this.sockets.clear();
-      this.socketUrls.clear();
-      for (const retry of this.retries.values()) retry.timer.cancel();
-      this.retries.clear();
-      return;
-    }
     const active = new Set<string>();
     for (const instance of instances) {
+      if (!this.wantsInstanceEvents(instance)) continue;
       const url = instanceEventUrl(instance);
       if (!url) {
         continue;
@@ -712,7 +713,10 @@ export class NodeAgentInstanceEventForwarder {
         this.sockets.get(instance.id)?.close();
         this.sockets.delete(instance.id);
       }
-      if (!this.sockets.has(instance.id) && !this.retries.get(instance.id)?.timer.pending) {
+      const socket = this.sockets.get(instance.id);
+      if (socket) {
+        if (this.appManagement?.accepts(instance)) this.sendInstanceSubscription(instance.id, socket);
+      } else if (!this.retries.get(instance.id)?.timer.pending) {
         this.connect(instance.id, url);
       }
     }
@@ -735,11 +739,16 @@ export class NodeAgentInstanceEventForwarder {
     }
   }
 
+  private wantsInstanceEvents(instance: ControlledInstance) {
+    return this.outputs.size > 0 || this.appManagement?.accepts(instance) === true;
+  }
+
   private connect(instanceId: string, url: string) {
     const headers = this.token ? { authorization: `Bearer ${this.token}` } : undefined;
     const socket = this.createSocket(url, { headers });
     this.sockets.set(instanceId, socket);
     this.socketUrls.set(instanceId, url);
+    let appManagementBootstrapped = false;
     socket.on("open", () => {
       const retry = this.retries.get(instanceId);
       this.retries.set(instanceId, { timer: retry?.timer || new EventConnectionRetryTimer(), url });
@@ -750,9 +759,22 @@ export class NodeAgentInstanceEventForwarder {
       }
     });
     socket.on("message", (raw) => {
+      if (this.sockets.get(instanceId) !== socket) return;
       const event = parseForwardedInstanceEvent(raw, instanceId);
       if (!event) {
         return;
+      }
+      if (this.appManagement && event.type === "app.management") {
+        const parsed = safeParseResponse(AppManagementEventSchema, event.payload);
+        if (parsed.success) {
+          const { job, snapshot } = parsed.data;
+          if (!appManagementBootstrapped && snapshot) {
+            appManagementBootstrapped = true;
+            this.appManagement.changed(instanceId);
+          } else if (job && job.state !== "queued" && job.state !== "running") {
+            this.appManagement.changed(instanceId, job);
+          }
+        }
       }
       if (event.type === SessionStreamsHelloEventType) {
         const hello = safeParseResponse(SessionStreamsHelloSchema, event.payload);
@@ -794,6 +816,10 @@ export class NodeAgentInstanceEventForwarder {
 
   private sendInstanceSubscription(instanceId: string, socket: WebSocket) {
     if (socket.readyState !== WebSocket.OPEN) return;
+    if (!this.outputs.size) {
+      this.sendInstanceSubscriptionFrame(socket, JSON.stringify({ v: 1, type: "subscribe", eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION, topics: ["apps", "thctl.instance-connections.changed"] }));
+      return;
+    }
     const subscriptions = [...this.outputs].map((output) => this.outputSubscriptions.get(output));
     const legacyAll = subscriptions.some((entry) => entry === undefined);
     if (legacyAll) {
@@ -845,7 +871,7 @@ export class NodeAgentInstanceEventForwarder {
   private scheduleReconnect(instanceId: string) {
     const instance = this.state.listInstances().find((candidate) => candidate.id === instanceId);
     const url = instance && instanceEventUrl(instance);
-    if (!url || !this.outputs.size) return;
+    if (!instance || !url || !this.wantsInstanceEvents(instance)) return;
     const current = this.retries.get(instanceId) ?? { timer: new EventConnectionRetryTimer() };
     if (current.timer.pending) return;
     current.url = url;

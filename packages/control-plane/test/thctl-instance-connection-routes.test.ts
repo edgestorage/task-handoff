@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import test from "node:test";
 import Fastify from "fastify";
 import websocket from "@fastify/websocket";
+import type { WebSocket as WebSocketClient } from "ws";
 import { z } from "zod";
-import type { ControlPlaneUserAuthorizationContext } from "../src/control-plane/auth/authorization.ts";
 import { AuthorizationConnectionRegistry } from "../src/control-plane/auth/authorization-connections.ts";
+import type { ControlPlaneUserAuthorizationContext } from "../src/control-plane/auth/authorization.ts";
+import { ControlPlaneEventBus } from "../src/control-plane/events/bus.ts";
 import { registerThctlInstanceConnectionRoutes } from "../src/control-plane/http/thctl-instance-connection-routes.ts";
 import { setControlPlaneRequestActor } from "../src/control-plane/http/request-actor.ts";
 
@@ -89,7 +92,9 @@ async function fixture() {
       revocations.push(instanceId);
     },
   };
-  app.addHook("preHandler", async (request) => {
+  const authorizationConnections = new AuthorizationConnectionRegistry();
+  const events = new ControlPlaneEventBus();
+  app.addHook("onRequest", async (request) => {
     setControlPlaneRequestActor(request, actor);
   });
   app.setErrorHandler((error, _request, reply) => {
@@ -108,10 +113,11 @@ async function fixture() {
     app,
     service: service as never,
     auth: auth as never,
-    authorizationConnections: new AuthorizationConnectionRegistry(),
+    authorizationConnections,
+    events,
     channel: channel as never,
   });
-  return { app, requests, activations, revocations, audits };
+  return { app, requests, activations, revocations, audits, authorizationConnections, events };
 }
 
 test("managed thctl decision route validates path parameters separately from and forwards only the decision body", async () => {
@@ -193,4 +199,40 @@ test("managed thctl revoke route rejects another Control Plane before forwarding
   assert.equal(current.requests.length, 0);
   assert.deepEqual(current.revocations, []);
   await current.app.close();
+});
+
+test("legacy per-instance event sockets receive Control Plane notifications without reconnecting", async () => {
+  const current = await fixture();
+  await current.app.ready();
+  const client = await (current.app as unknown as { injectWS: (url: string) => Promise<WebSocketClient> })
+    .injectWS("/api/controlled-instances/instance_one/thctl-instance-connections/events");
+  try {
+    current.events.publish("thctl.instance-connections.changed", {
+      type: "thctl.instance-connections.changed",
+      instanceId: "instance_one",
+      generation: "generation_one",
+      revision: 3,
+    }, { topic: "instances", scope: { instanceId: "instance_one" } });
+    const [message] = await once(client, "message");
+    assert.deepEqual(JSON.parse(String(message)), {
+      type: "thctl.instance-connections.changed",
+      instanceId: "instance_one",
+      generation: "generation_one",
+      revision: 3,
+    });
+    assert.equal(current.authorizationConnections.size(), 1);
+    assert.equal(
+      current.authorizationConnections.invalidate(actor.userId, actor.authorizationRevision + 1),
+      1,
+    );
+    const [code, reason] = await once(client, "close");
+    assert.equal(code, 4001);
+    assert.match(String(reason), /Authorization changed/);
+  } finally {
+    client.terminate();
+    for (const socket of (current.app as unknown as { websocketServer: { clients: Set<WebSocketClient> } }).websocketServer.clients) {
+      socket.terminate();
+    }
+    await current.app.close();
+  }
 });

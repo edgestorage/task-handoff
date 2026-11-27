@@ -127,6 +127,7 @@ test("read commands consume the authoritative projections", async () => {
   assert.equal(listed[0].status, "running");
   assert.equal(listed[0].runtime.type, "docker");
   assert.equal(listed[0].aiSessions.runningCount, 1);
+  assert.equal(listed[0].capabilities.thctlInstanceConnections.supported, true);
 
   const table = capture();
   assert.equal(await runCli(["node", "thctl", "instance", "list", "--table"], { store, streams: table.streams, fetchImpl: fake.fetchImpl, isTty: false }), 0);
@@ -139,7 +140,9 @@ test("read commands consume the authoritative projections", async () => {
 
   const show = capture();
   assert.equal(await runCli(["node", "thctl", "instance", "show", "instance_fake001", "--json"], { store, streams: show.streams, fetchImpl: fake.fetchImpl, isTty: false }), 0);
-  assert.equal(JSON.parse(show.stdout()).id, "instance_fake001");
+  const shown = JSON.parse(show.stdout());
+  assert.equal(shown.id, "instance_fake001");
+  assert.equal(shown.capabilities.thctlInstanceConnections.supported, true);
 
   const missing = capture();
   assert.equal(await runCli(["node", "thctl", "instance", "show", "instance_missing"], { store, streams: missing.streams, fetchImpl: fake.fetchImpl, isTty: false }), 7);

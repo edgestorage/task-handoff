@@ -44,6 +44,7 @@ type NodeConnectionManagerOptions = {
   nodes: ControlPlaneNodeStorage;
   pendingPairingRevokes?: ControlPlanePairingRevokeStorage;
   fetchImpl: typeof fetch;
+  controlPlaneId: () => string;
   localNodeLabel: string;
   builtinNodeLabel: string;
   info: (data: Record<string, unknown>, message: string) => void;
@@ -395,7 +396,11 @@ export class NodeConnectionManager {
     const response = await this.options.fetchImpl(`${endpoint.replace(/\/$/, "")}/api/node-agent/pairing/complete`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ joinToken, controlPlaneName: "Control Plane" }),
+      body: JSON.stringify({
+        joinToken,
+        controlPlaneId: this.options.controlPlaneId(),
+        controlPlaneName: "Control Plane",
+      }),
     });
     const payload = await response.json().catch(() => ({})) as {
       data?: { nodeId?: unknown; keyId?: unknown; secret?: unknown; pairedAt?: unknown };

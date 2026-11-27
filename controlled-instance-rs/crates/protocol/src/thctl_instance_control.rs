@@ -13,6 +13,7 @@ use crate::{
 pub const THCTL_INSTANCE_CLI_PROTOCOL_VERSION: &str = "2026-11-26";
 pub const THCTL_INSTANCE_CLI_WEBSOCKET_PATH: &str = "/api/internal/thctl-instance-connection";
 pub const THCTL_INSTANCE_CLI_WEBSOCKET_SUBPROTOCOL: &str = "task-handoff.thctl-instance.2026-11-26";
+pub const THCTL_INSTANCE_WEBSOCKET_ATTACHED: &str = "thctl-websocket-attached";
 pub const THCTL_INSTANCE_CLI_ENDPOINT_ENV: &str = "TASK_HANDOFF_THCTL_INSTANCE_ENDPOINT";
 pub const THCTL_INSTANCE_CLI_CREDENTIAL_ENV: &str = "TASK_HANDOFF_THCTL_INSTANCE_CREDENTIAL";
 pub const THCTL_INSTANCE_CLI_CONTROL_PLANE_ENV: &str = "TASK_HANDOFF_THCTL_CONTROL_PLANE_ID";
@@ -178,6 +179,8 @@ pub enum ThctlInstanceControlMessage {
         method: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         protocols: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attachment_id: Option<String>,
     },
     #[serde(rename = "stream-opened", rename_all = "camelCase")]
     StreamOpened {
@@ -277,6 +280,7 @@ impl ThctlInstanceControlMessage {
             write_confirmed,
             method: Some(method.into()),
             protocols: None,
+            attachment_id: None,
         }
     }
 
@@ -285,6 +289,7 @@ impl ThctlInstanceControlMessage {
         path: impl Into<String>,
         protocols: Vec<String>,
         write_confirmed: Option<bool>,
+        attachment_id: String,
     ) -> Self {
         Self::StreamOpen {
             stream_id,
@@ -294,6 +299,7 @@ impl ThctlInstanceControlMessage {
             write_confirmed,
             method: None,
             protocols: Some(protocols),
+            attachment_id: Some(attachment_id),
         }
     }
 

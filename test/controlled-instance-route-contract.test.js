@@ -15,7 +15,7 @@ const matrixPath = path.join(root, "controlled-instance-rs", "docs", "http-route
 const BASELINE_HEADING = "## `v0.0.47` compatibility baseline";
 const TARGET_HEADING = "## Target-current Node extensions after `v0.0.47`";
 const BASELINE_ROUTE_COUNT = 202;
-const TARGET_ROUTE_COUNT = 255;
+const TARGET_ROUTE_COUNT = 254;
 const POST_BASELINE_ROUTES = new Set([
   "DELETE /api/browser-control/access",
   "DELETE /api/browser-control/creation-context",
@@ -66,7 +66,6 @@ const POST_BASELINE_ROUTES = new Set([
   "GET /api/thctl-instance-connections",
   "POST /api/thctl-instance-connections/requests/{}/decision",
   "DELETE /api/thctl-instance-connections/connections/{}",
-  "GET /api/thctl-instance-connections/events",
   "POST /api/internal/thctl-instance-http",
   "GET /api/internal/thctl-instance-ws",
   "GET /api/internal/thctl-instance-connection",

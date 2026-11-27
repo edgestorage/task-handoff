@@ -263,6 +263,54 @@ export class NodeAgentIdentityService {
       .sort((a, b) => Number(b.current) - Number(a.current) || b.updatedAt.localeCompare(a.updatedAt));
   }
 
+  bindCurrentControlPlanePairingIdentity(currentKeyId: string, controlPlaneId: string): PublicNodeAgentControlPlanePairing {
+    if (!currentKeyId) {
+      throw Object.assign(new Error("Current paired-HMAC authentication is required to bind the Control Plane identity."), {
+        statusCode: 403,
+        code: "NODE_AGENT_PAIRING_IDENTITY_HMAC_REQUIRED",
+      });
+    }
+    const current = this.store.read();
+    const pairings = current?.controlPlanePairings || [];
+    const pairing = pairings.find((candidate) => candidate.keyId === currentKeyId);
+    if (!current || !pairing) {
+      throw Object.assign(new Error("The current Control Plane pairing no longer exists."), {
+        statusCode: 404,
+        code: "NODE_AGENT_PAIRING_NOT_FOUND",
+      });
+    }
+    if (pairing.revokedAt) {
+      throw Object.assign(new Error("The current Control Plane pairing has been revoked."), {
+        statusCode: 401,
+        code: "NODE_AGENT_HMAC_KEY_REVOKED",
+      });
+    }
+    const conflict = pairings.find((candidate) => candidate.keyId !== currentKeyId && !candidate.revokedAt && candidate.id === controlPlaneId);
+    if (conflict) {
+      throw Object.assign(new Error("The Control Plane identity is already bound to another active pairing."), {
+        statusCode: 409,
+        code: "NODE_AGENT_PAIRING_IDENTITY_CONFLICT",
+      });
+    }
+    if (pairing.id === controlPlaneId) {
+      const { secret: _secret, ...publicPairing } = pairing;
+      return { ...publicPairing, current: true };
+    }
+    const updatedAt = now();
+    const updated = { ...pairing, id: controlPlaneId, updatedAt };
+    this.store.write({
+      ...current,
+      // The persistence schema keeps control-plane ids unique even for revoked
+      // rows. Replacing a revoked owner matches pair completion, which also
+      // retires the previous pairing with the same control-plane identity.
+      controlPlanePairings: pairings
+        .filter((candidate) => candidate.keyId === currentKeyId || candidate.id !== controlPlaneId)
+        .map((candidate) => candidate.keyId === currentKeyId ? updated : candidate),
+    });
+    const { secret: _secret, ...publicPairing } = updated;
+    return { ...publicPairing, current: true };
+  }
+
   listControlPlaneConnections() {
     return [...(this.store.read()?.controlPlaneConnections || [])].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }

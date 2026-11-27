@@ -52,8 +52,9 @@ class FakeLocalWebSocket extends EventEmitter implements ThctlLocalWebSocket {
   pauses = 0;
   resumes = 0;
 
-  send(data: string | Uint8Array, options?: { binary?: boolean }) {
+  send(data: string | Uint8Array, options?: { binary?: boolean }, callback?: () => void) {
     this.sent.push({ data, binary: options?.binary ?? typeof data !== "string" });
+    callback?.();
   }
 
   close(code = 1000, reason = "") {
@@ -257,61 +258,28 @@ test("a disconnect rejects pending work once and never replays it", async () => 
   assert.equal(channel.controls().length, 2);
 });
 
-test("bridges a local WebSocket over one logical stream with text, binary, pause and close", () => {
+test("attaches WebSocket data once, on the selected Control Plane channel only", async () => {
   const { broker, channel } = fixture();
   const socket = new FakeLocalWebSocket();
-  broker.openLocalWebSocket("instance-secret", socket, {
-    path: "/api/events?aiSessionTransient=1&resourceMetricsScope=1",
-    protocols: [],
-  });
-  const open = channel.controls().find((frame) => frame.type === "stream-open");
-  assert.equal(open?.kind, "websocket");
-  assert.equal(open?.path, "/api/events?aiSessionTransient=1&resourceMetricsScope=1");
-
-  socket.message(JSON.stringify({ type: "subscribe" }));
-  assert.equal(channel.dataFrames().length, 0, "local data waits for stream-opened");
-  broker.receiveControlFrame("cp_a", { type: "stream-opened", streamId: open!.streamId, kind: "websocket", protocols: [] });
-  const subscribe = channel.dataFrames()[0]!;
-  assert.equal(subscribe.binary, false);
-  assert.equal(Buffer.from(subscribe.data).toString("utf8"), JSON.stringify({ type: "subscribe" }));
-
-  broker.receiveDataFrame("cp_a", encodeThctlInstanceStreamDataFrame({
-    streamId: open!.streamId,
-    data: Uint8Array.from([0, 255, 10]),
-    binary: true,
-  }));
-  assert.deepEqual(Array.from(socket.sent.at(-1)!.data as Uint8Array), [0, 255, 10]);
-  assert.equal(socket.sent.at(-1)!.binary, true);
-
-  broker.receiveControlFrame("cp_a", { type: "stream-pause", streamId: open!.streamId });
-  assert.equal(socket.pauses, 1);
-  broker.receiveControlFrame("cp_a", { type: "stream-resume", streamId: open!.streamId });
-  assert.equal(socket.resumes, 1);
-
-  socket.close(4001, "Authorization changed.");
-  const close = channel.controls().at(-1);
-  assert.equal(close?.type, "stream-close");
-  assert.equal(close?.type === "stream-close" ? close.code : undefined, 4001);
-});
-
-test("pauses a slow local WebSocket and resumes it after the buffer drains", async () => {
-  const { broker, channel } = fixture();
-  const socket = new FakeLocalWebSocket();
+  const peer = new FakeLocalWebSocket();
   broker.openLocalWebSocket("instance-secret", socket, { path: "/api/events", protocols: [] });
-  const open = channel.controls().find((frame) => frame.type === "stream-open");
-  broker.receiveControlFrame("cp_a", { type: "stream-opened", streamId: open!.streamId, kind: "websocket", protocols: [] });
-
-  socket.bufferedAmount = 2 * 1024 * 1024;
-  broker.receiveDataFrame("cp_a", encodeThctlInstanceStreamDataFrame({
-    streamId: open!.streamId,
-    data: Buffer.from(JSON.stringify({ type: "thread.started" })),
-    binary: false,
-  }));
-  assert.equal(channel.controls().at(-1)?.type, "stream-pause");
-
-  socket.bufferedAmount = 0;
-  await new Promise((resolve) => setTimeout(resolve, 40));
-  assert.equal(channel.controls().at(-1)?.type, "stream-resume");
+  const open = channel.controls().find((frame) => frame.type === "stream-open" && frame.kind === "websocket");
+  assert.ok(open?.kind === "websocket");
+  socket.message("subscribe");
+  assert.equal(channel.dataFrames().length, 0);
+  assert.equal(broker.attachWebSocket("cp_other", open.attachmentId, peer), false);
+  assert.equal(broker.attachWebSocket("cp_a", open.attachmentId, peer), true);
+  assert.equal(broker.attachWebSocket("cp_a", open.attachmentId, new FakeLocalWebSocket()), false);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(peer.sent.map((frame) => frame.data), ["thctl-websocket-attached", "subscribe"]);
+  const data = Buffer.alloc(192 * 1024, 0xff);
+  peer.message(data, true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(socket.sent, [{ data, binary: true }]);
+  assert.equal(channel.dataFrames().length, 0);
+  broker.channelClosed("cp_a");
+  assert.equal(socket.closed?.code, 1011);
+  assert.equal(peer.closed?.code, 1011);
 });
 
 test("enforces the maximum number of concurrent logical streams", () => {

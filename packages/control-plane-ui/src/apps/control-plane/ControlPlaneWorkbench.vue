@@ -1774,6 +1774,7 @@ useControlPlaneEvents({
   enabled: sessionEventsEnabled,
   aiSessions: aiSessionStore,
   appSessions: appSessionStore,
+  thctlConnections,
   appManagement: {
     applyEvent: instanceAppManagement.applyEvent,
     recoverOpen: () => instanceSettingsId.value ? instanceAppManagement.recover(instanceSettingsId.value) : undefined,

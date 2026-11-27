@@ -1,7 +1,6 @@
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch, type InjectionKey, type Ref } from "vue";
-import { StandardReconnectBackoff } from "@task-handoff/core/core/reconnect";
 import {
-  ThctlInstanceConnectionsChangedEventSchema,
+  type ThctlInstanceConnectionsChangedEvent,
   type ThctlInstanceAuthorizedControlPlane,
   type ThctlInstanceConnectionSnapshot,
 } from "@task-handoff/protocol/thctl-instance-connections";
@@ -10,23 +9,12 @@ import {
   dropThctlConnectionSnapshot,
   projectThctlInstanceConnectionRequestItems,
   supportsThctlConnectionInstance,
-  thctlConnectionChannelsToClose,
   thctlConnectionEventNeedsSnapshot,
   type ThctlConnectionInstance,
   type ThctlInstanceConnectionRequestItem,
 } from "./thctlInstanceConnectionProjection";
 
 export type { ThctlConnectionInstance, ThctlInstanceConnectionRequestItem } from "./thctlInstanceConnectionProjection";
-
-type InstanceChannel = {
-  socket?: WebSocket;
-  reconnect?: ReturnType<typeof setTimeout>;
-  backoff: InstanceChannelBackoff;
-  refreshPending: boolean;
-  refreshAgain: boolean;
-};
-
-type InstanceChannelBackoff = ReturnType<typeof createBackoff>;
 
 export type ThctlInstanceConnectionsContext = {
   snapshots: Ref<Record<string, ThctlInstanceConnectionSnapshot>>;
@@ -41,22 +29,10 @@ export const thctlInstanceConnectionsContextKey: InjectionKey<ThctlInstanceConne
   "thctl-instance-connections",
 );
 
-function createBackoff() {
-  return new StandardReconnectBackoff();
-}
-
-export function thctlConnectionEventsUrl(instanceId: string) {
-  const path = `/api/controlled-instances/${encodeURIComponent(instanceId)}/thctl-instance-connections/events`;
-  if (typeof window === "undefined") return path;
-  const url = new URL(path, window.location.origin);
-  url.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return url.toString();
-}
-
 export function useThctlInstanceConnections(instances: () => readonly ThctlConnectionInstance[]) {
   const snapshots = ref<Record<string, ThctlInstanceConnectionSnapshot>>({});
-  const channels = new Map<string, InstanceChannel>();
   const refreshEpochs = new Map<string, number>();
+  let refreshSequence = 0;
   let stopped = false;
 
   function eligibleInstances() {
@@ -64,7 +40,8 @@ export function useThctlInstanceConnections(instances: () => readonly ThctlConne
   }
 
   async function refresh(instanceId: string) {
-    const epoch = (refreshEpochs.get(instanceId) || 0) + 1;
+    if (stopped || !eligibleInstances().some((instance) => instance.id === instanceId)) return undefined;
+    const epoch = ++refreshSequence;
     refreshEpochs.set(instanceId, epoch);
     try {
       const snapshot = await sharedControlPlaneClient.thctlConnections.snapshot(instanceId);
@@ -82,93 +59,29 @@ export function useThctlInstanceConnections(instances: () => readonly ThctlConne
     }
   }
 
-  async function refreshCoalesced(instanceId: string) {
-    const channel = channels.get(instanceId);
-    if (!channel) {
-      await refresh(instanceId);
-      return;
-    }
-    if (channel.refreshPending) {
-      channel.refreshAgain = true;
-      return;
-    }
-    channel.refreshPending = true;
-    try {
-      do {
-        channel.refreshAgain = false;
-        await refresh(instanceId);
-      } while (channel.refreshAgain && !stopped);
-    } finally {
-      channel.refreshPending = false;
+  function applyEvent(event: ThctlInstanceConnectionsChangedEvent) {
+    if (thctlConnectionEventNeedsSnapshot(snapshots.value[event.instanceId], event)) {
+      void refresh(event.instanceId);
     }
   }
 
-  function openSocket(instanceId: string) {
-    const channel = channels.get(instanceId);
-    if (!channel || stopped || channel.socket || typeof WebSocket === "undefined") return;
-    const socket = new WebSocket(thctlConnectionEventsUrl(instanceId));
-    channel.socket = socket;
-    socket.addEventListener("open", () => {
-      if (channel.socket !== socket || stopped) return;
-      channel.backoff.reset();
-      void refreshCoalesced(instanceId);
-    });
-    socket.addEventListener("message", (event) => {
-      if (channel.socket !== socket || stopped) return;
-      try {
-        const parsed = ThctlInstanceConnectionsChangedEventSchema.safeParse(JSON.parse(String(event.data)));
-        if (!parsed.success || parsed.data.instanceId !== instanceId) return;
-        const current = snapshots.value[instanceId];
-        if (!thctlConnectionEventNeedsSnapshot(current, parsed.data)) return;
-        void refreshCoalesced(instanceId);
-      } catch {
-        // A malformed notice is not authoritative; the next reconnect recovers
-        // the HTTP snapshot rather than deriving state from the frame.
-      }
-    });
-    socket.addEventListener("close", () => {
-      if (channel.socket !== socket) return;
-      channel.socket = undefined;
-      if (stopped) return;
-      const { delay } = channel.backoff.next();
-      channel.reconnect = setTimeout(() => {
-        channel.reconnect = undefined;
-        openSocket(instanceId);
-      }, delay);
-    });
-    socket.addEventListener("error", () => socket.close());
-  }
-
-  function closeChannel(instanceId: string) {
-    const channel = channels.get(instanceId);
-    if (!channel) return;
-    if (channel.reconnect) clearTimeout(channel.reconnect);
-    channel.reconnect = undefined;
-    const socket = channel.socket;
-    channel.socket = undefined;
-    socket?.close();
-    channels.delete(instanceId);
+  async function recoverOpen() {
+    await Promise.all(eligibleInstances().map((instance) => refresh(instance.id)));
   }
 
   function reconcile() {
     if (stopped) return;
     const targets = eligibleInstances();
     const targetIds = new Set(targets.map((instance) => instance.id));
-    for (const instanceId of thctlConnectionChannelsToClose(channels.keys(), targetIds)) closeChannel(instanceId);
+    for (const instanceId of refreshEpochs.keys()) {
+      if (!targetIds.has(instanceId)) refreshEpochs.delete(instanceId);
+    }
     for (const instanceId of Object.keys(snapshots.value)) {
       if (targetIds.has(instanceId)) continue;
       snapshots.value = { ...dropThctlConnectionSnapshot(snapshots.value, instanceId) };
     }
     for (const instance of targets) {
-      if (!channels.has(instance.id)) {
-        channels.set(instance.id, {
-          backoff: createBackoff(),
-          refreshPending: false,
-          refreshAgain: false,
-        });
-        void refresh(instance.id);
-      }
-      openSocket(instance.id);
+      if (!refreshEpochs.has(instance.id)) void refresh(instance.id);
     }
   }
 
@@ -207,20 +120,16 @@ export function useThctlInstanceConnections(instances: () => readonly ThctlConne
     await refresh(instanceId);
   }
 
-  onMounted(() => {
-    reconcile();
-    window.addEventListener("online", reconcile);
-  });
+  onMounted(reconcile);
   onBeforeUnmount(() => {
     stopped = true;
-    window.removeEventListener("online", reconcile);
-    for (const instanceId of [...channels.keys()]) closeChannel(instanceId);
+    refreshEpochs.clear();
   });
   watch(
     () => instances().map((instance) => `${instance.id}:${supportsThctlConnectionInstance(instance) ? "1" : "0"}`).sort().join("|"),
     reconcile,
   );
-  return { snapshots, items, refresh, approve, deny, revoke, reconcile };
+  return { snapshots, items, refresh, approve, deny, revoke, applyEvent, recoverOpen };
 }
 
 export function useThctlInstanceConnectionsContext() {

@@ -63,14 +63,6 @@ export function dropThctlConnectionSnapshot(
   return next;
 }
 
-/** Removed or no-longer-eligible instances must lose both their snapshot and their event socket. */
-export function thctlConnectionChannelsToClose(
-  activeInstanceIds: Iterable<string>,
-  targetInstanceIds: ReadonlySet<string>,
-) {
-  return [...activeInstanceIds].filter((instanceId) => !targetInstanceIds.has(instanceId));
-}
-
 export function projectThctlInstanceConnectionRequestItems(
   instances: readonly ThctlConnectionInstance[],
   snapshots: Readonly<Record<string, ThctlInstanceConnectionSnapshot>>,

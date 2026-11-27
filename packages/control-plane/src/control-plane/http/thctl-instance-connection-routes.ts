@@ -1,7 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import {
   THCTL_INSTANCE_CONNECTIONS_CONTROL_PLANE_HEADER,
-  THCTL_INSTANCE_CONNECTIONS_EVENTS_PATH,
   THCTL_INSTANCE_CONNECTIONS_SNAPSHOT_PATH,
   THCTL_INSTANCE_CONNECTIONS_USER_HEADER,
   ThctlInstanceConnectionDecisionSchema,
@@ -9,6 +8,7 @@ import {
   ThctlInstanceConnectionRevokeResultSchema,
   ThctlInstanceConnectionRevokeSchema,
   ThctlInstanceConnectionSnapshotSchema,
+  ThctlInstanceConnectionsChangedEventSchema,
   thctlInstanceConnectionDecisionPath,
   thctlInstanceConnectionRevokePath,
 } from "@task-handoff/protocol/thctl-instance-connections";
@@ -16,8 +16,9 @@ import { supportsThctlInstanceConnections } from "@task-handoff/protocol/control
 import { createId } from "@task-handoff/runtime-shared/persistence/store";
 import type { ControlPlaneService } from "../application/service.ts";
 import type { ControlPlaneAuth } from "../auth/service.ts";
-import { assertCan, instanceScopeAllows, type ControlPlaneUserAuthorizationContext } from "../auth/authorization.ts";
 import type { AuthorizationConnectionRegistry } from "../auth/authorization-connections.ts";
+import { assertCan, instanceScopeAllows, type ControlPlaneUserAuthorizationContext } from "../auth/authorization.ts";
+import type { ControlPlaneEventBus } from "../events/bus.ts";
 import type { ThctlInstanceConnectionChannel } from "../instances/thctl-instance-connection-channel.ts";
 import { controlPlaneRequestActor } from "./request-actor.ts";
 import {
@@ -31,14 +32,20 @@ export type RegisterThctlInstanceConnectionRoutesOptions = {
   service: ControlPlaneService;
   auth: ControlPlaneAuth;
   authorizationConnections: AuthorizationConnectionRegistry;
+  events: Pick<ControlPlaneEventBus, "on">;
   channel?: ThctlInstanceConnectionChannel;
 };
 
 type ProxySocket = {
   on: (event: string, listener: (...args: unknown[]) => void) => void;
+  send: (value: string) => void;
+  ping?: () => void;
   close: (code?: number, reason?: string) => void;
   readyState: number;
+  OPEN: number;
 };
+
+const LEGACY_EVENTS_KEEPALIVE_MS = 20_000;
 
 function requireUserActor(request: FastifyRequest): ControlPlaneUserAuthorizationContext {
   const actor = controlPlaneRequestActor(request);
@@ -117,7 +124,7 @@ async function auditConnection(
 }
 
 export function registerThctlInstanceConnectionRoutes(options: RegisterThctlInstanceConnectionRoutesOptions) {
-  const { app, service, auth, authorizationConnections, channel } = options;
+  const { app, service, auth, authorizationConnections, events, channel } = options;
 
   const authorizeInstance = async (actor: ControlPlaneUserAuthorizationContext, instanceId: string) => {
     const instance = await service.requireControlledInstance(instanceId, true);
@@ -229,6 +236,9 @@ export function registerThctlInstanceConnectionRoutes(options: RegisterThctlInst
     },
   );
 
+  // Compatibility for v0.0.25-local.20261128.1 UI tabs loaded before the event
+  // stream moved to /api/events. Accepting and then closing this socket made
+  // those tabs reset their reconnect backoff on every successful upgrade.
   app.get("/api/controlled-instances/:id/thctl-instance-connections/events", { websocket: true }, async (socket, request) => {
     const proxySocket = socket as unknown as ProxySocket;
     try {
@@ -236,14 +246,21 @@ export function registerThctlInstanceConnectionRoutes(options: RegisterThctlInst
       const actor = requireUserActor(request);
       await authorizeInstance(actor, id);
       const release = authorizationConnections.track(actor, () => proxySocket.close(4001, "Authorization changed."));
-      proxySocket.on("close", release);
-      await service.thctlInstanceConnectionsWebSocket(
-        id,
-        proxySocket as never,
-        THCTL_INSTANCE_CONNECTIONS_EVENTS_PATH,
-        [],
-        instanceHeaders(service, actor, false),
-      );
+      const stopEvents = events.on((event) => {
+        if (event.type !== "thctl.instance-connections.changed" || event.scope?.instanceId !== id) return;
+        const parsed = ThctlInstanceConnectionsChangedEventSchema.safeParse(event.payload);
+        if (!parsed.success || parsed.data.instanceId !== id || proxySocket.readyState !== proxySocket.OPEN) return;
+        proxySocket.send(JSON.stringify(parsed.data));
+      });
+      const keepalive = setInterval(() => {
+        if (proxySocket.readyState === proxySocket.OPEN) proxySocket.ping?.();
+      }, LEGACY_EVENTS_KEEPALIVE_MS);
+      keepalive.unref?.();
+      proxySocket.on("close", () => {
+        clearInterval(keepalive);
+        stopEvents();
+        release();
+      });
     } catch (error) {
       proxySocket.close(
         typeof error === "object" && error && "statusCode" in error && Number(error.statusCode) >= 500 ? 1011 : 1008,

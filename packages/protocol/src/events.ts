@@ -119,7 +119,7 @@ export function eventTopic(type: string) {
   if (type.startsWith("trigger.")) {
     return "triggers";
   }
-  if (type.startsWith("instance.")) {
+  if (type.startsWith("instance.") || type === "thctl.instance-connections.changed") {
     return "instances";
   }
   if (type.startsWith("node.")) {

@@ -7,7 +7,11 @@ import {
   type Node,
 } from "@task-handoff/protocol/control-plane";
 import { INSTANCE_SHELL_PROTOCOL_VERSION } from "@task-handoff/protocol/instance-shell";
-import { supportsDirectoryInstanceShell } from "@task-handoff/protocol/control-plane-directory";
+import {
+  supportsDirectoryInstanceShell,
+  supportsDirectoryThctlInstanceConnections,
+} from "@task-handoff/protocol/control-plane-directory";
+import { THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION } from "@task-handoff/protocol/thctl-instance-connections";
 import { InstanceBoardReader } from "../src/control-plane/instances/board-reader.ts";
 import { publicInstanceDirectory } from "../src/control-plane/public-records.ts";
 
@@ -104,4 +108,27 @@ test("public instance directory preserves the additive instance-shell capability
   assert.deepEqual(directory.capabilities.instanceShell, shell);
   assert.equal(supportsDirectoryInstanceShell(directory.capabilities), true);
   assert.equal(publicInstanceDirectory(board(node(), instance({ capabilities: { features: {} } }))).capabilities.instanceShell, undefined);
+});
+
+test("public instance directory preserves the additive thctl connection capability", () => {
+  const thctlInstanceConnections = {
+    supported: true,
+    protocolVersion: THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION,
+    contractVersion: "2",
+    providers: ["codex", "opencode"],
+    authorizationScopes: ["instance"],
+    streamTransport: {
+      supported: true,
+      protocolVersion: THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION,
+      maxFrameBytes: 128 * 1024,
+      maxStreams: 64,
+    },
+  };
+  const directory = publicInstanceDirectory(board(node(), instance({
+    capabilities: { features: { thctlInstanceConnections } },
+  })));
+
+  assert.deepEqual(directory.capabilities.thctlInstanceConnections, thctlInstanceConnections);
+  assert.equal(supportsDirectoryThctlInstanceConnections(directory.capabilities), true);
+  assert.equal(supportsDirectoryThctlInstanceConnections({}), false);
 });

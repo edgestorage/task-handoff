@@ -794,6 +794,9 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   const thctlInstanceConnections = new ThctlInstanceConnectionService({
     instanceId: process.env.TASK_HANDOFF_INSTANCE_ID || "standalone",
   });
+  const unsubscribeThctlConnectionEvents = thctlInstanceConnections.subscribe((event) => {
+    events.publish(event.type, event);
+  });
   const thctlInstanceEndpoint = () => {
     const address = app?.server?.address();
     if (address && typeof address === "object") return `http://127.0.0.1:${address.port}`;
@@ -1049,6 +1052,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   });
 
   app.addHook("onClose", async () => {
+    unsubscribeThctlConnectionEvents();
     thctlInstanceHttpBroker.close();
     thctlInstanceConnections.close();
     await instanceShellRuntime.shutdown(1001, "Controlled instance is shutting down.");

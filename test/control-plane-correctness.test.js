@@ -69,6 +69,7 @@ function pairingManager(input = {}) {
       nodes,
       pendingPairingRevokes,
       fetchImpl,
+      controlPlaneId: input.controlPlaneId || (() => "control_plane_test"),
       localNodeLabel: "local",
       builtinNodeLabel: "builtin",
       info: input.info || ((data, message) => logs.info.push({ data, message })),
@@ -91,6 +92,20 @@ function createNode(manager, patch = {}) {
     ...patch,
   });
 }
+
+test("direct node pairing sends the Control Plane identity to the node agent", async () => {
+  const { manager, requests } = pairingManager({
+    controlPlaneId: () => "control_plane_pairing",
+  });
+  const node = await createNode(manager);
+  assert.equal(node.id, "node_paired");
+  const pairingRequest = requests.find((request) => new URL(request.url).pathname.endsWith("/pairing/complete"));
+  assert.deepEqual(JSON.parse(pairingRequest.body), {
+    joinToken: "one-time-join-token",
+    controlPlaneId: "control_plane_pairing",
+    controlPlaneName: "Control Plane",
+  });
+});
 
 test("direct node pairing revokes the new credential after every post-pair creation failure", async (t) => {
   const cases = [
@@ -370,6 +385,7 @@ test("direct node creation failure self-revokes the pairing on a real node-agent
   const manager = new NodeConnectionManager({
     nodes: { get: () => undefined, put: (node) => node },
     fetchImpl,
+    controlPlaneId: () => "control_plane_real_compensation",
     localNodeLabel: "local",
     builtinNodeLabel: "builtin",
     info: () => undefined,

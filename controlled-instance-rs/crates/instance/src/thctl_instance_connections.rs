@@ -1,3 +1,4 @@
+use crate::events::EventBus;
 use chrono::{DateTime, Duration as ChronoDuration, SecondsFormat, Utc};
 use controlled_instance_protocol::thctl_instance_control::ThctlInstanceChannelFrame;
 use controlled_instance_protocol::{
@@ -153,6 +154,7 @@ pub struct ThctlInstanceConnectionService {
     now: Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>,
     state: Mutex<ConnectionState>,
     changed: broadcast::Sender<ThctlInstanceConnectionsChangedEvent>,
+    events: Option<EventBus>,
 }
 
 impl ThctlInstanceConnectionService {
@@ -190,7 +192,13 @@ impl ThctlInstanceConnectionService {
             now,
             state: Mutex::new(ConnectionState::default()),
             changed,
+            events: None,
         }
+    }
+
+    pub(crate) fn with_events(mut self, events: EventBus) -> Self {
+        self.events = Some(events);
+        self
     }
 
     pub fn instance_id(&self) -> &str {
@@ -693,13 +701,18 @@ impl ThctlInstanceConnectionService {
 
     fn bump_revision_locked(&self, state: &mut ConnectionState) -> u64 {
         state.revision = state.revision.saturating_add(1);
-        let event = ThctlInstanceConnectionsChangedEvent::new(
-            self.instance_id.clone(),
-            self.generation.clone(),
-            state.revision,
-        );
+        let event = self.change_notice(state.revision);
+        if let Some(events) = &self.events {
+            if let Ok(payload) = serde_json::to_value(&event) {
+                events.publish(&event.event_type, payload);
+            }
+        }
         let _ = self.changed.send(event);
         state.revision
+    }
+
+    fn change_notice(&self, revision: u64) -> ThctlInstanceConnectionsChangedEvent {
+        ThctlInstanceConnectionsChangedEvent::new(&self.instance_id, &self.generation, revision)
     }
 
     fn lock(&self) -> MutexGuard<'_, ConnectionState> {
@@ -813,6 +826,21 @@ mod tests {
             ),
             clock,
         )
+    }
+
+    #[test]
+    fn thctl_instance_connection_notice_uses_the_shared_event_bus() {
+        let (service, _) = fixture();
+        let events = EventBus::default();
+        let mut receiver = events.subscribe();
+        let service = service.with_events(events);
+        service
+            .request_connection("session_one", false)
+            .expect("request");
+        let event = receiver.try_recv().expect("shared event");
+        assert_eq!(event.topic, "instances");
+        assert_eq!(event.payload["type"], "thctl.instance-connections.changed");
+        assert_eq!(event.payload["revision"], 1);
     }
 
     fn approve(

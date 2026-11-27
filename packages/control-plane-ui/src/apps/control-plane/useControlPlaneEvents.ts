@@ -19,6 +19,7 @@ import {
 } from "@task-handoff/protocol/control-plane";
 import { AiSessionEventType as ProtocolAiSessionEventType, AiSessionTimelineItemDeltaEventSchema, AiSessionTimelineItemEventSchema, normalizeAiSessionMessageDeltaEvent, normalizeAiSessionTimelineItemDeltaEvent, type AiSessionTimelineItemDeltaEvent, type AiSessionTimelineItemEvent } from "@task-handoff/protocol/ai-sessions";
 import { safeParseResponse } from "@task-handoff/protocol/response-validation";
+import { ThctlInstanceConnectionsChangedEventSchema, type ThctlInstanceConnectionsChangedEvent } from "@task-handoff/protocol/thctl-instance-connections";
 import { ControlPlaneNodeFleetUpdatedEventSchema } from "@task-handoff/protocol/control-plane-directory";
 import { ControlPlaneAiSessionTriggerBoundEventSchema, ControlPlaneAiSessionTriggerUnboundEventSchema } from "@task-handoff/protocol/triggers";
 import type { SessionStreamDescriptor } from "@task-handoff/protocol/events";
@@ -85,6 +86,10 @@ export function useControlPlaneEvents(input: {
   appManagement?: {
     applyEvent: (instanceId: string, event: AppManagementEvent) => boolean;
     recoverOpen: () => void | Promise<void>;
+  };
+  thctlConnections?: {
+    applyEvent: (event: ThctlInstanceConnectionsChangedEvent) => void;
+    recoverOpen: () => Promise<void>;
   };
   resourceMetrics?: {
     applyEvent: (metrics: InstanceResourceMetrics) => boolean;
@@ -237,6 +242,7 @@ export function useControlPlaneEvents(input: {
         input.onAuthoritativeState?.(true);
         void input.operationApprovals?.recoverOpen();
         void input.deviceTrust?.recoverOpen();
+        void input.thctlConnections?.recoverOpen();
         // Browser creation context is per instance and has no global store.
         // Every mounted browser surface refetches its authoritative snapshot.
         dispatchBrowserCreationEvent(BROWSER_CREATION_CONTEXT_CHANGED_EVENT, {});
@@ -263,6 +269,13 @@ export function useControlPlaneEvents(input: {
   }
 
   function applyToCache(event: EventMessage) {
+    if (event.type === "thctl.instance-connections.changed") {
+      const parsed = safeParseResponse(ThctlInstanceConnectionsChangedEventSchema, event.payload);
+      if (parsed.success && parsed.data.instanceId === event.scope?.instanceId) {
+        input.thctlConnections?.applyEvent(parsed.data);
+      }
+      return true;
+    }
     if (event.type === "browser.creation-context.changed" || event.type === "browser.creation.changed") {
       dispatchBrowserCreationEvent(BROWSER_CREATION_CONTEXT_CHANGED_EVENT, {
         instanceId: eventInstanceId(event),

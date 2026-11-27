@@ -93,6 +93,29 @@ test("event bus combines topic and optional instance subscription filters", () =
   assert.deepEqual(client.sent.map((event) => event.scope.instanceId), ["a"]);
 });
 
+test("thctl approval notices reach only interactive subscribers in the instance scope", () => {
+  const events = new ControlPlaneEventBus();
+  const panel = socket();
+  const otherInstance = socket();
+  const readOnly = socket();
+  const anonymous = socket();
+  const interactive = { userId: "operator", authorizationRevision: 1, permissionIds: ["instances:interactive"] };
+  events.connect(panel.value, { authorization: interactive });
+  events.connect(otherInstance.value, { authorization: { ...interactive, allowedInstanceIds: new Set(["instance_a"]) } });
+  events.connect(readOnly.value, { authorization: { ...interactive, permissionIds: ["instances:read"] } });
+  events.connect(anonymous.value);
+
+  const type = "thctl.instance-connections.changed";
+  const payload = { type, instanceId: "instance_b", generation: "generation", revision: 2 };
+  events.publish(type, payload, { scope: { nodeId: "node", instanceId: "instance_b" } });
+  events.publish(type, { revision: 3 });
+
+  assert.deepEqual(panel.sent.map((event) => event.payload), [payload]);
+  assert.deepEqual(otherInstance.sent, []);
+  assert.deepEqual(readOnly.sent, []);
+  assert.deepEqual(anonymous.sent, []);
+});
+
 test("resource metrics use an independent active-instance scope without hiding lifecycle events", () => {
   const events = new ControlPlaneEventBus();
   const legacy = socket();

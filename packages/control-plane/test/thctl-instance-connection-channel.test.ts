@@ -516,8 +516,29 @@ test("each managed thctl HTTP hop rechecks write confirmation and current approv
   }
 });
 
-test("managed WebSocket streams bridge text and binary while pause/resume controls only that stream", async () => {
+test("managed WebSockets carry complete messages on a separate proxy socket", async () => {
   const current = await fixture();
+  const state = {
+    authorizationMode: "valid" as const,
+    opens: [] as any[],
+    wsCall: undefined as { actor: ControlPlaneUserAuthorizationContext; path: string } | undefined,
+    wsSocket: undefined as any,
+    inbound: [] as unknown[],
+    executeWebSocket: async (executingActor, request, socket) => {
+      state.wsCall = { actor: executingActor, path: request.path };
+      state.wsSocket = socket;
+      await Promise.resolve();
+      socket.on("message", (value) => state.inbound.push(value));
+    },
+  } satisfies {
+    authorizationMode: "valid";
+    opens: any[];
+    wsCall: { actor: ControlPlaneUserAuthorizationContext; path: string } | undefined;
+    wsSocket: any;
+    inbound: unknown[];
+    executeWebSocket: NonNullable<ConstructorParameters<typeof ThctlInstanceConnectionChannel>[0]["executeWebSocket"]>;
+  };
+  const { channel } = createChannel(current.repository, state);
   try {
     await current.repository.thctlInstanceApprovals.put({
       instanceId: "instance_one",
@@ -526,51 +547,34 @@ test("managed WebSocket streams bridge text and binary while pause/resume contro
       approvedAt: timestamp,
       updatedAt: timestamp,
     });
-    const state: {
-      authorizationMode: "valid";
-      opens: any[];
-      wsCall?: { actor: ControlPlaneUserAuthorizationContext; path: string };
-      wsSocket?: any;
-      executeWebSocket: ConstructorParameters<typeof ThctlInstanceConnectionChannel>[0]["executeWebSocket"];
-    } = {
-      authorizationMode: "valid",
-      opens: [],
-      executeWebSocket: async (executingActor, request, socket) => {
-        state.wsCall = { actor: executingActor, path: request.path };
-        state.wsSocket = socket;
-      },
-    };
-    const { channel } = createChannel(current.repository, state);
     await channel.init();
-    const socket = await readySocket(channel, state);
-    const framed: Array<{ control?: Record<string, any>; data?: ReturnType<typeof decodeThctlInstanceStreamDataFrame> }> = [];
-    socket.on("message", (raw: unknown, isBinary?: boolean) => {
-      if (isBinary) framed.push({ data: decodeThctlInstanceStreamDataFrame(raw as Uint8Array) });
-      else framed.push({ control: JSON.parse(String(raw)) });
-    });
-
-    receive(socket, { type: "stream-open", streamId: 21, kind: "websocket", path: "/api/events", headers: {}, protocols: [] });
-    await waitFor(() => Boolean(state.wsSocket), "WebSocket executor did not start");
+    const control = await readySocket(channel, state);
+    const controlData: unknown[] = [];
+    control.on("message", (data: unknown, binary?: boolean) => { if (binary) controlData.push(data); });
+    receive(control, { type: "stream-open", streamId: 21, kind: "websocket", attachmentId: "a".repeat(43), path: "/api/events", headers: {}, protocols: [] });
+    await waitFor(() => state.opens.length === 2, "the proxy did not open an independent socket");
+    assert.equal(state.wsCall, undefined);
+    const peer = state.opens[1];
+    const frames: unknown[] = [];
+    peer.on("message", (data: unknown) => frames.push(data));
+    peer.send("thctl-websocket-attached", { binary: false });
+    peer.send(Buffer.from("subscribe"), { binary: false });
+    await waitFor(() => state.inbound.length === 1, "early message was not delivered");
+    assert.deepEqual(state.inbound, ["subscribe"]);
     assert.equal(state.wsCall?.actor.userId, actor.userId);
     assert.equal(state.wsCall?.path, "/api/events");
-    await waitFor(() => framed.some((entry) => entry.control?.type === "stream-opened" && entry.control.streamId === 21), "stream-opened was not sent");
-
-    receive(socket, { type: "stream-pause", streamId: 21 });
-    state.wsSocket.send(JSON.stringify({ type: "subscribe" }));
-    assert.equal(framed.filter((entry) => entry.data?.streamId === 21).length, 0, "paused stream must queue output");
-    receive(socket, { type: "stream-resume", streamId: 21 });
-    await waitFor(() => framed.some((entry) => entry.data?.streamId === 21 && !entry.data.binary), "queued text frame was not flushed");
-
-    state.wsSocket.send(Uint8Array.from([0, 255, 10]), { binary: true });
-    await waitFor(() => framed.some((entry) => entry.data?.streamId === 21 && entry.data.binary), "binary frame was not sent");
-    const binary = framed.find((entry) => entry.data?.streamId === 21 && entry.data.binary)?.data;
-    assert.deepEqual(Array.from(binary?.data ?? []), [0, 255, 10]);
-
-    state.wsSocket.close(4001, "Authorization changed.");
-    await waitFor(() => framed.some((entry) => entry.control?.type === "stream-close" && entry.control.streamId === 21), "stream-close was not sent");
-    assert.equal(framed.find((entry) => entry.control?.type === "stream-close")?.control?.code, 4001);
-    channel.close();
+    const payload = Buffer.alloc(384 * 1024, 0xff);
+    state.wsSocket.send(payload, { binary: true });
+    assert.equal(frames.length, 1);
+    assert.deepEqual(Buffer.from(frames[0] as Uint8Array), payload);
+    assert.deepEqual(controlData, []);
+    let closeCode: unknown;
+    peer.on("close", (code: unknown) => { closeCode = code; });
+    await channel.revoke("instance_one");
+    assert.equal(peer.readyState, 3);
+    assert.equal(closeCode, 1008);
   } finally {
+    channel.close();
     await current.cleanup();
   }
 });

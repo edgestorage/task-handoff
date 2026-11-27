@@ -2,9 +2,9 @@ import { instanceEndpointAccess } from "@task-handoff/core/core/instance-endpoin
 import type { FastifyInstance } from "fastify";
 import WebSocket from "ws";
 import { bridgeWebSockets } from "@task-handoff/protocol/websocket-bridge";
+import { THCTL_INSTANCE_STREAM_MAX_MESSAGE_BYTES, ThctlInstanceWebSocketAttachmentIdSchema } from "@task-handoff/protocol/internal/thctl-instance-cli";
 import {
   THCTL_INSTANCE_CONNECTIONS_CONTROL_PLANE_HEADER,
-  THCTL_INSTANCE_CONNECTIONS_EVENTS_PATH,
   THCTL_INSTANCE_CONNECTIONS_PATH,
   THCTL_INSTANCE_CONNECTIONS_PRIVATE_CHANNEL_PATH,
   THCTL_INSTANCE_CONNECTIONS_USER_HEADER,
@@ -66,10 +66,6 @@ export function thctlInstanceConnectionIdentityHeaders(
 
 function allowedHttpPath(path: string) {
   return path === THCTL_INSTANCE_CONNECTIONS_PATH || path.startsWith(`${THCTL_INSTANCE_CONNECTIONS_PATH}/`);
-}
-
-function allowedWebSocketPath(path: string) {
-  return path === THCTL_INSTANCE_CONNECTIONS_EVENTS_PATH || path === THCTL_INSTANCE_CONNECTIONS_PRIVATE_CHANNEL_PATH;
 }
 
 function normalizedPath(path: string) {
@@ -146,13 +142,13 @@ export function registerThctlInstanceConnectionRoutes(app: FastifyInstance, opti
     const queryIndex = request.url.indexOf("?");
     const query = queryIndex >= 0 ? request.url.slice(queryIndex) : "";
     const path = `/${suffix}`;
-    if (instanceEndpointAccess(`${path}${query}`) !== "thctl-instance-private" || !allowedWebSocketPath(path)) {
+    if (instanceEndpointAccess(`${path}${query}`) !== "thctl-instance-private" || path !== THCTL_INSTANCE_CONNECTIONS_PRIVATE_CHANNEL_PATH) {
       socket.close(1008, "This thctl connection endpoint is not available through the dedicated transport.");
       return;
     }
     const protocols = proxyWebSocketProtocols(request.headers);
-    if (path === THCTL_INSTANCE_CONNECTIONS_PRIVATE_CHANNEL_PATH
-      && (protocols?.length !== 1 || protocols[0] !== THCTL_INSTANCE_CONNECTIONS_WEBSOCKET_SUBPROTOCOL)) {
+    const attachment = ThctlInstanceWebSocketAttachmentIdSchema.safeParse(new URLSearchParams(query).get("attach")).success;
+    if (protocols?.length !== 1 || protocols[0] !== THCTL_INSTANCE_CONNECTIONS_WEBSOCKET_SUBPROTOCOL) {
       socket.close(1002, "The thctl instance channel subprotocol is required.");
       return;
     }
@@ -185,7 +181,7 @@ export function registerThctlInstanceConnectionRoutes(app: FastifyInstance, opti
       upstreamUrl.protocol = upstreamUrl.protocol === "https:" ? "wss:" : "ws:";
       upstream = createWebSocket(upstreamUrl, protocols, {
         perMessageDeflate: false,
-        maxPayload: 256 * 1024,
+        maxPayload: attachment ? THCTL_INSTANCE_STREAM_MAX_MESSAGE_BYTES : 256 * 1024,
         headers: {
           authorization: `Bearer ${options.instanceCredential(id)}`,
           ...identity,
@@ -200,6 +196,7 @@ export function registerThctlInstanceConnectionRoutes(app: FastifyInstance, opti
       bridgeWebSockets(socket as never, upstream, {
         upstreamOpenTimeoutMs: 10_000,
         initialClientFrames: earlyFrames.splice(0),
+        ...(attachment ? { maxTotalBytes: Number.POSITIVE_INFINITY, awaitWrites: true } : {}),
       });
     } catch (error) {
       captureEarly = false;

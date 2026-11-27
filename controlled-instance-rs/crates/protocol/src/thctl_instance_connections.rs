@@ -4,7 +4,6 @@ use std::collections::HashSet;
 
 pub const THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION: &str = "2026-11-26";
 pub const THCTL_INSTANCE_CONNECTIONS_PATH: &str = "/api/thctl-instance-connections";
-pub const THCTL_INSTANCE_CONNECTIONS_EVENTS_PATH: &str = "/api/thctl-instance-connections/events";
 /// Private Control Plane backend channel; never exposed through the generic instance proxy.
 pub const THCTL_INSTANCE_CONNECTIONS_PRIVATE_CHANNEL_PATH: &str =
     "/api/internal/thctl-instance-connection";
@@ -229,6 +228,8 @@ impl ThctlInstanceConnectionSnapshot {
     }
 }
 
+pub const THCTL_INSTANCE_CONNECTIONS_CHANGED_EVENT_TYPE: &str = "thctl.instance-connections.changed";
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ThctlInstanceConnectionsChangedEvent {
@@ -246,7 +247,7 @@ impl ThctlInstanceConnectionsChangedEvent {
         revision: u64,
     ) -> Self {
         Self {
-            event_type: "thctl.instance-connections.changed".to_string(),
+            event_type: THCTL_INSTANCE_CONNECTIONS_CHANGED_EVENT_TYPE.to_string(),
             instance_id: instance_id.into(),
             generation: generation.into(),
             revision,

@@ -7,6 +7,11 @@ import {
   normalizeRemoteDesktopCapabilities,
   type RemoteDesktopCapabilities,
 } from "./remote-desktop.ts";
+import {
+  ThctlInstanceConnectionsCapabilitiesSchema,
+  normalizeThctlInstanceConnectionsCapabilities,
+  type ThctlInstanceConnectionsCapabilities,
+} from "./thctl-instance-connections.ts";
 
 const IdSchema = z.string().trim().min(1).max(120).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/);
 const TimestampSchema = z.string().datetime();
@@ -58,6 +63,12 @@ export const ControlPlaneInstanceDirectoryCapabilitiesSchema = z.object({
   // Compatibility for v0.0.50: older directory producers omit this additive
   // projection. An invalid value disables only remote desktop.
   remoteDesktop: z.preprocess((value) => value === undefined ? undefined : normalizeRemoteDesktopCapabilities(value), RemoteDesktopCapabilitiesSchema.optional()),
+  // Compatibility for v0.0.63: older directory producers omit this additive
+  // projection. A missing or malformed value disables only thctl connections.
+  thctlInstanceConnections: z.preprocess(
+    (value) => value === undefined ? undefined : normalizeThctlInstanceConnectionsCapabilities(value),
+    ThctlInstanceConnectionsCapabilitiesSchema.optional(),
+  ),
 }).passthrough();
 
 export function directoryRemoteDesktopCapabilities(capabilities: unknown): RemoteDesktopCapabilities | undefined {
@@ -98,6 +109,15 @@ export function supportsDirectoryAiSessionAttachmentOnlyMessages(capabilities: u
 export function supportsDirectoryAiSessionSendIdempotency(capabilities: unknown) {
   const parsed = ControlPlaneInstanceDirectoryCapabilitiesSchema.safeParse(capabilities);
   return parsed.success && parsed.data.aiSessionSendIdempotency === true;
+}
+
+export function directoryThctlInstanceConnectionsCapabilities(capabilities: unknown): ThctlInstanceConnectionsCapabilities {
+  const parsed = ControlPlaneInstanceDirectoryCapabilitiesSchema.safeParse(capabilities);
+  return normalizeThctlInstanceConnectionsCapabilities(parsed.success ? parsed.data.thctlInstanceConnections : undefined);
+}
+
+export function supportsDirectoryThctlInstanceConnections(capabilities: unknown) {
+  return directoryThctlInstanceConnectionsCapabilities(capabilities).supported;
 }
 
 export function directoryAiSessionProviderCapability(capabilities: unknown, agent: string) {

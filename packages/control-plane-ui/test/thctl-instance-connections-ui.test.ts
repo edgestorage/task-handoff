@@ -10,7 +10,6 @@ import {
 import {
   dropThctlConnectionSnapshot,
   thctlConnectionInstancesForMode,
-  thctlConnectionChannelsToClose,
 } from "../src/apps/control-plane/action-inbox/thctlInstanceConnectionProjection.ts";
 
 const snapshot: ThctlInstanceConnectionSnapshot = {
@@ -137,15 +136,11 @@ test("the session toolbar owns the bot entry and revokes with the current author
   assert.match(popover, /font-size: 12px/);
 });
 
-test("snapshot recovery drops only the failed instance and instance removal closes only its channel", () => {
+test("snapshot recovery drops only the failed instance", () => {
   const current = { inst_one: snapshot, inst_two: { ...snapshot, instanceId: "inst_two" } };
   const recovered = dropThctlConnectionSnapshot(current, "inst_one");
   assert.equal(recovered.inst_one, undefined);
   assert.equal(recovered.inst_two?.instanceId, "inst_two");
   assert.equal(current.inst_one, snapshot, "the previous snapshot map is not mutated in place");
 
-  assert.deepEqual(
-    thctlConnectionChannelsToClose(["inst_one", "inst_two"], new Set(["inst_two"])),
-    ["inst_one"],
-  );
 });

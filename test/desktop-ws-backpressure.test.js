@@ -44,9 +44,15 @@ test("native write completion pauses production and preserves ordered binary chu
   assert.deepEqual(client.closes, []);
 });
 
-test("only managed fallback routes select long-lived policy; frame and queue limits remain", () => {
+test("managed fallback and thctl attachment routes select long-lived policy; frame and queue limits remain", () => {
   const streaming = managedWebSocketBridgeOptions("/instances/inst_a/remote-desktop/fallback/media?x=1");
   assert.equal(streaming.maxTotalBytes, Infinity);
+  const attachment = managedWebSocketBridgeOptions(
+    "/instances/inst_a/thctl-instance-connections/ws/api/internal/thctl-instance-connection?attach=" + "a".repeat(43),
+  );
+  assert.equal(attachment.maxTotalBytes, Infinity);
+  assert.equal(attachment.maxFrameBytes, undefined, "attachment keeps the 8 MiB protocol frame limit");
+  assert.equal(attachment.awaitWrites, undefined, "CP-side transport sockets do not expose write completion");
   for (const route of ["/events", "/instances/a/proxy/ws/api/foo", "/instances/a/remote-desktop/attach", "/instances/a/remote-desktop/fallback/media/extra"]) {
     assert.deepEqual(managedWebSocketBridgeOptions(route), {});
   }
@@ -54,6 +60,20 @@ test("only managed fallback routes select long-lived policy; frame and queue lim
   bridgeWebSockets(client, upstream, streaming);
   upstream.emit("message", Buffer.alloc(streaming.maxFrameBytes + 1), true);
   assert.equal(client.closes[0].code, 1009);
+});
+
+test("thctl attachment route crosses the ordinary 1 GiB cumulative cap", () => {
+  const options = managedWebSocketBridgeOptions(
+    "/instances/inst_a/thctl-instance-connections/ws/api/internal/thctl-instance-connection?attach=" + "a".repeat(43),
+  );
+  const client = new Socket(), upstream = new Socket();
+  let count = 0;
+  client.send = () => count++;
+  bridgeWebSockets(client, upstream, options);
+  const chunk = Buffer.alloc(8 * 1024 * 1024);
+  for (let n = 0; n < 129; n++) upstream.emit("message", chunk, true);
+  assert.equal(count, 129);
+  assert.deepEqual(client.closes, []);
 });
 
 test("explicit long-lived accounting crosses 1 GiB while ordinary bridges retain their cap", () => {

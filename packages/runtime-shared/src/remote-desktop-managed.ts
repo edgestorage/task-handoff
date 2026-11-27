@@ -1,4 +1,5 @@
 import { STREAMING_WEBSOCKET_BRIDGE_OPTIONS } from "@task-handoff/protocol/websocket-bridge";
+import { THCTL_INSTANCE_CLI_WEBSOCKET_PATH } from "@task-handoff/protocol/internal/thctl-instance-cli";
 /** CP → node-agent → instance private transport. This module is deliberately
  * outside the public protocol entry: callers cannot supply URLs or headers. */
 import { z } from "zod";
@@ -55,9 +56,17 @@ export function desktopManagedEndpoint(operation: DesktopManagedOperation) {
  * never sent over the wire. Keep ordinary proxies' cumulative limits intact. */
 export const DESKTOP_FALLBACK_BRIDGE_OPTIONS = STREAMING_WEBSOCKET_BRIDGE_OPTIONS;
 
+const THCTL_INSTANCE_ATTACHMENT_ROUTE = /^\/instances\/[^/]+\/thctl-instance-connections\/ws(\/.*)$/;
+/** Managed thctl shell/event sessions are long-lived and carry no lifetime quota. */
+const THCTL_INSTANCE_ATTACHMENT_BRIDGE_OPTIONS = {
+  maxTotalBytes: Number.POSITIVE_INFINITY,
+} as const;
+
 export function managedWebSocketBridgeOptions(route: string) {
   const pathname = route.split("?", 1)[0];
-  return /^\/instances\/[^/]+\/remote-desktop\/fallback\/(media|control)$/.test(pathname)
-    ? DESKTOP_FALLBACK_BRIDGE_OPTIONS
+  if (/^\/instances\/[^/]+\/remote-desktop\/fallback\/(media|control)$/.test(pathname)) return DESKTOP_FALLBACK_BRIDGE_OPTIONS;
+  const instanceRoute = THCTL_INSTANCE_ATTACHMENT_ROUTE.exec(pathname);
+  return instanceRoute?.[1] === THCTL_INSTANCE_CLI_WEBSOCKET_PATH
+    ? THCTL_INSTANCE_ATTACHMENT_BRIDGE_OPTIONS
     : {};
 }

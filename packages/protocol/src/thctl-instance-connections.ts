@@ -6,7 +6,6 @@ export const THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION = "2026-11-26";
 /** Dedicated managed transport exposed by a controlled instance. */
 export const THCTL_INSTANCE_CONNECTIONS_PATH = "/api/thctl-instance-connections";
 export const THCTL_INSTANCE_CONNECTIONS_SNAPSHOT_PATH = THCTL_INSTANCE_CONNECTIONS_PATH;
-export const THCTL_INSTANCE_CONNECTIONS_EVENTS_PATH = `${THCTL_INSTANCE_CONNECTIONS_PATH}/events`;
 /** Private Control Plane backend channel; never exposed through the generic instance proxy. */
 export const THCTL_INSTANCE_CONNECTIONS_PRIVATE_CHANNEL_PATH = "/api/internal/thctl-instance-connection";
 export const THCTL_INSTANCE_CONNECTIONS_WEBSOCKET_SUBPROTOCOL = `task-handoff.thctl-instance.${THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION}`;

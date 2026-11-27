@@ -967,9 +967,9 @@ impl AppState {
         });
         ai_session_opencode.set_title_generator(controlled_models.clone());
         let thctl_instance_http_endpoint = Arc::new(OnceLock::new());
-        let thctl_instance_connections = Arc::new(ThctlInstanceConnectionService::new(
-            config.instance_id.clone(),
-        ));
+        let thctl_instance_connections = Arc::new(
+            ThctlInstanceConnectionService::new(config.instance_id.clone()).with_events(events.clone()),
+        );
         let broker_connections = thctl_instance_connections.clone();
         let thctl_instance_http_broker =
             Arc::new(ThctlInstanceHttpBroker::new(Arc::new(move || {

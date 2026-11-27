@@ -2,11 +2,10 @@ import { EventEmitter } from "node:events";
 import {
   THCTL_INSTANCE_CLI_WEBSOCKET_PATH,
   THCTL_INSTANCE_CLI_WEBSOCKET_SUBPROTOCOL,
-  THCTL_INSTANCE_CONTROL_CHANNEL_PATH,
-  THCTL_INSTANCE_CONTROL_CHANNEL_SUBPROTOCOL,
   THCTL_INSTANCE_STREAM_MAX_FRAME_BYTES,
   THCTL_INSTANCE_STREAM_MAX_MESSAGE_BYTES,
   THCTL_INSTANCE_STREAM_MAX_STREAMS,
+  THCTL_INSTANCE_WEBSOCKET_ATTACHED,
   ThctlInstanceControlErrorSchema,
   ThctlInstanceControlFrameSchema,
   ThctlInstanceControlReadySchema,
@@ -132,12 +131,7 @@ type LogicalStream = {
   ready?: Promise<void>;
   bodyChunks: Uint8Array[];
   bodyBytes: number;
-  incomingChunks: Uint8Array[];
-  incomingBytes: number;
-  incomingBinary: boolean;
   paused: boolean;
-  outbound: Array<{ data: Uint8Array; binary: boolean }>;
-  outboundBytes: number;
   requestEnded?: boolean;
   startedAt: number;
 };
@@ -521,14 +515,14 @@ export class ThctlInstanceConnectionChannel {
         closeReason = reason;
       };
       socket.onIncoming = (raw, isBinary) => this.receive(state, socket, raw, isBinary);
-      socket.on("close", (code, reason) => {
+      socket.on("close", (code) => {
         if (state.socket !== socket) return;
         if (state.handshakeTimer) clearTimeout(state.handshakeTimer);
         state.handshakeTimer = undefined;
         state.connecting = false;
         state.socket = undefined;
         state.ready = undefined;
-        this.failAllStreams(state, "The instance connection channel closed.");
+        this.failAllStreams(state, "The instance connection channel closed.", code === 1008 ? 1008 : 1011);
         if (!state.active) return;
         if (closeCode === 1008) {
           void this.invalidateApproval(state.instanceId, channelError(
@@ -641,20 +635,6 @@ export class ThctlInstanceConnectionChannel {
       stream.bodyChunks.push(frame.data);
       return;
     }
-    stream.incomingBinary ||= frame.binary;
-    stream.incomingChunks.push(frame.data);
-    stream.incomingBytes += frame.data.byteLength;
-    if (stream.incomingBytes > THCTL_INSTANCE_STREAM_MAX_MESSAGE_BYTES) {
-      this.failStream(state, stream, "THCTL_INSTANCE_MESSAGE_TOO_LARGE", "The managed thctl WebSocket message is too large.");
-      return;
-    }
-    if (frame.more) return;
-    const payload = Buffer.concat(stream.incomingChunks.map((part) => Buffer.from(part.buffer, part.byteOffset, part.byteLength)));
-    const binary = stream.incomingBinary;
-    stream.incomingChunks = [];
-    stream.incomingBytes = 0;
-    stream.incomingBinary = false;
-    stream.socket?.receive(payload, binary);
   }
 
   private handleStreamControl(state: ChannelState, socket: PrivateSocket, frame: StreamControlFrame) {
@@ -688,7 +668,6 @@ export class ThctlInstanceConnectionChannel {
         return;
       case "stream-resume":
         stream.paused = false;
-        this.flushLogicalStream(state, stream);
         return;
       case "stream-opened":
         return;
@@ -737,12 +716,7 @@ export class ThctlInstanceConnectionChannel {
       abort: new AbortController(),
       bodyChunks: [],
       bodyBytes: 0,
-      incomingChunks: [],
-      incomingBytes: 0,
-      incomingBinary: false,
       paused: false,
-      outbound: [],
-      outboundBytes: 0,
       startedAt: this.now(),
     };
     streams.set(open.streamId, stream);
@@ -752,32 +726,75 @@ export class ThctlInstanceConnectionChannel {
       const actor = await this.currentActor(binding);
       await this.requireAuthorizedInstance(state.instanceId, actor);
       stream.actor = actor;
-      if (!this.streams.get(state.instanceId)?.has(open.streamId)) return;
+      if (state.socket !== socket || this.streams.get(state.instanceId)?.get(open.streamId) !== stream) return;
       if (open.kind === "websocket") {
-        if (!this.executeWebSocket) throw channelError("THCTL_STREAM_UNSUPPORTED", "The Control Plane does not support managed WebSocket streams.");
-        this.sendStreamControl(socket, {
-          type: "stream-opened",
-          streamId: open.streamId,
-          kind: "websocket",
-          protocols: open.protocols,
-        });
-        const logical = new LogicalWebSocket(
-          open.streamId,
-          (streamId, data, binary) => this.sendLogicalStreamPayload(state, stream, streamId, data, binary),
-          (streamId, code, reason) => {
-            this.sendStreamControl(socket, { type: "stream-close", streamId, code, reason });
-            this.finishStream(state, stream);
-          },
-        );
-        stream.socket = logical;
-        void Promise.resolve(this.executeWebSocket(actor, { path: target.path, headers: open.headers, protocols: open.protocols }, logical)).catch((error) => {
-          this.failStream(state, stream, errorCode(error, "THCTL_INSTANCE_WEBSOCKET_FAILED"), errorMessage(error));
-        });
+        await this.attachWebSocket(state, socket, stream, actor, open.attachmentId, open.protocols, binding.userId);
       }
     })().catch((error) => {
       this.failStream(state, stream, errorCode(error, "THCTL_INSTANCE_STREAM_AUTH_FAILED"), errorMessage(error));
     });
     if (open.kind === "http") return;
+  }
+
+  private async attachWebSocket(
+    state: ChannelState, control: PrivateSocket, stream: LogicalStream, actor: ControlPlaneUserAuthorizationContext,
+    attachmentId: string, protocols: string[], userId: string,
+  ) {
+    const execute = this.executeWebSocket;
+    if (!execute) throw channelError("THCTL_STREAM_UNSUPPORTED", "Managed WebSocket streams are not supported.");
+    const dataSocket = new PrivateSocket();
+    const logical = new LogicalWebSocket(stream.streamId,
+      (_streamId, data, binary) => dataSocket.emit("message", data, binary),
+      (_streamId, code, reason) => dataSocket.close(code, reason));
+    stream.socket = logical;
+    logical.on("close", (code, reason) => dataSocket.close(Number(code) || 1000, String(reason ?? "")));
+    const timer = setTimeout(() => dataSocket.close(1011, "The instance WebSocket attachment timed out."), this.connectTimeoutMs);
+    timer.unref?.();
+    dataSocket.on("close", (code, reason) => {
+      clearTimeout(timer);
+      logical.fail(Number(code) || 1011, String(reason ?? ""));
+      this.finishStream(state, stream);
+      if (!attached) this.sendStreamError(control, stream.streamId, "THCTL_INSTANCE_WEBSOCKET_FAILED", "The instance WebSocket attachment failed.");
+    });
+    let attached = false;
+    let initialized = false;
+    let pendingBytes = 0;
+    const pending: Array<{ data: Uint8Array; binary: boolean }> = [];
+    dataSocket.onIncoming = (raw, binary) => {
+      if (!attached) {
+        if (binary || String(raw) !== THCTL_INSTANCE_WEBSOCKET_ATTACHED) {
+          dataSocket.close(1002, "Invalid instance WebSocket attachment.");
+          return;
+        }
+        attached = true;
+        void (async () => {
+          await execute(actor, { path: stream.path, headers: stream.headers, protocols }, logical);
+          if (dataSocket.readyState !== dataSocket.OPEN) return;
+          clearTimeout(timer);
+          for (const frame of pending.splice(0)) logical.receive(frame.data, frame.binary);
+          initialized = true;
+        })().catch(() => dataSocket.close(1011, "The managed WebSocket could not start."));
+        return;
+      }
+      const data = typeof raw === "string" ? Buffer.from(raw) : raw as Uint8Array;
+      if (initialized) logical.receive(data, binary);
+      else if (pending.length >= MAX_PENDING_FRAMES || pendingBytes + data.byteLength > THCTL_INSTANCE_STREAM_MAX_MESSAGE_BYTES) {
+        dataSocket.close(1013, "Too much data queued before the WebSocket opened.");
+      } else {
+        pending.push({ data, binary });
+        pendingBytes += data.byteLength;
+      }
+    };
+    try {
+      await this.service.thctlInstanceConnectionsWebSocket(
+        state.instanceId, dataSocket, `${THCTL_INSTANCE_CLI_WEBSOCKET_PATH}?attach=${attachmentId}`, [THCTL_INSTANCE_CLI_WEBSOCKET_SUBPROTOCOL], {
+          [THCTL_INSTANCE_CONNECTIONS_CONTROL_PLANE_HEADER]: this.service.proxyPrivateStore.controlPlaneId(),
+          [THCTL_INSTANCE_CONNECTIONS_USER_HEADER]: userId,
+        });
+    } catch (error) {
+      dataSocket.close(1011, "The instance WebSocket attachment failed.");
+      throw error;
+    }
   }
 
   private async finishHttpRequest(state: ChannelState, socket: PrivateSocket, stream: LogicalStream) {
@@ -845,34 +862,6 @@ export class ThctlInstanceConnectionChannel {
     this.sendStreamPayload(socket, streamId, payload, true);
   }
 
-  private sendLogicalStreamPayload(state: ChannelState, stream: LogicalStream, streamId: number, payload: Uint8Array, binary: boolean) {
-    if (payload.byteLength > THCTL_INSTANCE_STREAM_MAX_MESSAGE_BYTES) {
-      this.failStream(state, stream, "THCTL_INSTANCE_MESSAGE_TOO_LARGE", "The managed thctl WebSocket message is too large.");
-      return;
-    }
-    if (!stream.paused) {
-      const socket = this.states.get(state.instanceId)?.socket;
-      if (socket) this.sendStreamPayload(socket, streamId, payload, binary);
-      return;
-    }
-    if (stream.outboundBytes + payload.byteLength > THCTL_INSTANCE_STREAM_MAX_MESSAGE_BYTES) {
-      this.failStream(state, stream, "THCTL_INSTANCE_BACKPRESSURE_LIMIT", "The managed thctl WebSocket stream exceeded its queued output limit.");
-      return;
-    }
-    stream.outbound.push({ data: payload, binary });
-    stream.outboundBytes += payload.byteLength;
-  }
-
-  private flushLogicalStream(state: ChannelState, stream: LogicalStream) {
-    if (stream.paused || !this.streams.get(state.instanceId)?.has(stream.streamId)) return;
-    const socket = this.states.get(state.instanceId)?.socket;
-    if (!socket) return;
-    for (const frame of stream.outbound.splice(0)) {
-      this.sendStreamPayload(socket, stream.streamId, frame.data, frame.binary);
-    }
-    stream.outboundBytes = 0;
-  }
-
   private sendStreamPayload(socket: PrivateSocket, streamId: number, payload: Uint8Array, binary: boolean) {
     const chunks = streamChunks(payload);
     const parts = chunks.length
@@ -907,13 +896,13 @@ export class ThctlInstanceConnectionChannel {
     if (streams.size === 0) this.streams.delete(state.instanceId);
   }
 
-  private failAllStreams(state: ChannelState, message: string) {
+  private failAllStreams(state: ChannelState, message: string, code = 1011) {
     const streams = this.streams.get(state.instanceId);
     if (!streams) return;
     this.streams.delete(state.instanceId);
     for (const stream of streams.values()) {
       stream.abort?.abort();
-      stream.socket?.fail(1011, message);
+      stream.socket?.fail(code, message);
     }
   }
 
@@ -991,5 +980,3 @@ export class ThctlInstanceConnectionChannel {
     }
   }
 }
-
-export { THCTL_INSTANCE_CONTROL_CHANNEL_PATH, THCTL_INSTANCE_CONTROL_CHANNEL_SUBPROTOCOL };

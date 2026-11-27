@@ -66,19 +66,91 @@ function createForwarder(base) {
   );
 }
 
-function attachOutput(forwarder, nodeId, tunnel) {
+function attachOutput(forwarder, nodeId, tunnel, options = { expectsTransientSubscription: true }) {
   const frames = [];
   const output = new ForwarderOutput(nodeId, tunnel, frames);
-  forwarder.addOutput(output, { expectsTransientSubscription: true });
-  assert.equal(forwarder.setOutputSubscription(output, {
-    replaySince: REPLAY_SINCE,
-    messageDeltas: { allInstances: true, instanceIds: [] },
-    timelineAllSessions: false,
-    timelineSessions: [],
-  }), true);
+  forwarder.addOutput(output, options);
+  if (options.expectsTransientSubscription) {
+    assert.equal(forwarder.setOutputSubscription(output, {
+      replaySince: REPLAY_SINCE,
+      messageDeltas: { allInstances: true, instanceIds: [] },
+      timelineAllSessions: false,
+      timelineSessions: [],
+    }), true);
+  }
   forwarder.start();
   return { output, frames };
 }
+
+test('thctl approval invalidation crosses the shared instance stream', async () => {
+  await withAttachmentApp(async app => {
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const base = `http://127.0.0.1:${app.server.address().port}`;
+    const bus = new ControlPlaneEventBus();
+    const events = [];
+    bus.on(event => events.push(event));
+    const tunnel = new ControlPlaneNodeAgentTunnelTransport(bus, {
+      validateInstanceScope: (nodeId, instanceId) => nodeId === 'node_owner' && instanceId === INSTANCE_ID,
+    });
+    const forwarder = createForwarder(base);
+    const firstOutput = attachOutput(forwarder, 'node_owner', tunnel);
+    try {
+      await waitFor(() => firstOutput.frames.find(frame => frame.type === 'node-agent.streams.hello'), 'instance stream handshake');
+      const type = 'thctl.instance-connections.changed';
+      const notice = { type, instanceId: INSTANCE_ID, generation: 'generation_one', revision: 2 };
+      capturedBus.publish(type, notice);
+      const received = await waitFor(() => events.find(event => event.type === type && event.payload.generation === notice.generation), 'live thctl notice');
+      assert.deepEqual(received.payload, notice);
+      assert.deepEqual(received.scope, { instanceId: INSTANCE_ID, nodeId: 'node_owner' });
+    } finally {
+      firstOutput.output.close();
+      forwarder.stop();
+    }
+  });
+});
+
+test('thctl approval invalidation reaches legacy and subscribed Control Plane outputs', async () => {
+  await withAttachmentApp(async app => {
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const base = `http://127.0.0.1:${app.server.address().port}`;
+    const legacyEvents = [];
+    const subscribedEvents = [];
+    const legacyBus = new ControlPlaneEventBus();
+    const subscribedBus = new ControlPlaneEventBus();
+    legacyBus.on(event => legacyEvents.push(event));
+    subscribedBus.on(event => subscribedEvents.push(event));
+    const legacyTunnel = new ControlPlaneNodeAgentTunnelTransport(legacyBus, {
+      validateInstanceScope: (nodeId, instanceId) => nodeId === 'node_owner' && instanceId === INSTANCE_ID,
+    });
+    const subscribedTunnel = new ControlPlaneNodeAgentTunnelTransport(subscribedBus, {
+      validateInstanceScope: (nodeId, instanceId) => nodeId === 'node_owner' && instanceId === INSTANCE_ID,
+    });
+    const forwarder = createForwarder(base);
+    const legacy = attachOutput(forwarder, 'node_owner', legacyTunnel, {});
+    const subscribed = attachOutput(forwarder, 'node_owner', subscribedTunnel);
+    try {
+      await Promise.all([
+        waitFor(() => legacy.frames.find(frame => frame.type === 'node-agent.streams.hello'), 'legacy instance stream handshake'),
+        waitFor(() => subscribed.frames.find(frame => frame.type === 'node-agent.streams.hello'), 'subscribed instance stream handshake'),
+      ]);
+      const type = 'thctl.instance-connections.changed';
+      const notice = { type, instanceId: INSTANCE_ID, generation: 'generation_two', revision: 3 };
+      capturedBus.publish(type, notice);
+      const [legacyReceived, subscribedReceived] = await Promise.all([
+        waitFor(() => legacyEvents.find(event => event.type === type && event.payload.generation === notice.generation), 'legacy thctl notice'),
+        waitFor(() => subscribedEvents.find(event => event.type === type && event.payload.generation === notice.generation), 'subscribed thctl notice'),
+      ]);
+      assert.deepEqual(legacyReceived.payload, notice);
+      assert.deepEqual(subscribedReceived.payload, notice);
+      assert.deepEqual(legacyReceived.scope, { instanceId: INSTANCE_ID, nodeId: 'node_owner' });
+      assert.deepEqual(subscribedReceived.scope, { instanceId: INSTANCE_ID, nodeId: 'node_owner' });
+    } finally {
+      legacy.output.close();
+      subscribed.output.close();
+      forwarder.stop();
+    }
+  });
+});
 
 test('U02.2 replayed transient delta crosses forwarder only for the owning node', async () => {
   await withAttachmentApp(async app => {

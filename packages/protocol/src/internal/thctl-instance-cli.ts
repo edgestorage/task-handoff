@@ -1,8 +1,6 @@
 import { z } from "zod";
 import {
-  THCTL_INSTANCE_CONNECTIONS_EVENTS_PATH,
   THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION,
-  THCTL_INSTANCE_CONNECTIONS_WEBSOCKET_SUBPROTOCOL,
   THCTL_INSTANCE_STREAM_TRANSPORT_MAX_FRAME_BYTES,
   THCTL_INSTANCE_STREAM_TRANSPORT_MAX_STREAMS,
   ThctlInstanceStreamTransportCapabilitiesSchema,
@@ -23,8 +21,8 @@ import {
 export const THCTL_INSTANCE_CLI_PROTOCOL_VERSION = "2026-11-26";
 export const THCTL_INSTANCE_CLI_WEBSOCKET_PATH = "/api/internal/thctl-instance-connection";
 export const THCTL_INSTANCE_CLI_WEBSOCKET_SUBPROTOCOL = `task-handoff.thctl-instance.${THCTL_INSTANCE_CLI_PROTOCOL_VERSION}`;
-export const THCTL_INSTANCE_CONTROL_CHANNEL_PATH = THCTL_INSTANCE_CONNECTIONS_EVENTS_PATH;
-export const THCTL_INSTANCE_CONTROL_CHANNEL_SUBPROTOCOL = THCTL_INSTANCE_CONNECTIONS_WEBSOCKET_SUBPROTOCOL;
+export const THCTL_INSTANCE_WEBSOCKET_ATTACHED = "thctl-websocket-attached";
+export const ThctlInstanceWebSocketAttachmentIdSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 export const THCTL_INSTANCE_CLI_ENDPOINT_ENV = "TASK_HANDOFF_THCTL_INSTANCE_ENDPOINT";
 export const THCTL_INSTANCE_CLI_CREDENTIAL_ENV = "TASK_HANDOFF_THCTL_INSTANCE_CREDENTIAL";
 /** Selects one approved Control Plane when more than one connection is available. */
@@ -129,6 +127,7 @@ export const ThctlInstanceStreamHttpOpenSchema = z.object({
 export const ThctlInstanceStreamWebSocketOpenSchema = z.object({
   ...StreamOpenBaseShape,
   kind: z.literal("websocket"),
+  attachmentId: ThctlInstanceWebSocketAttachmentIdSchema,
   protocols: z.array(z.string().trim().min(1).max(128)).max(16).default([]),
 }).strict();
 

@@ -71,7 +71,6 @@ export const sessions = {
     loadFailed: "无法读取实例连接状态。",
     pending: "待审批申请",
     authorized: "已授权控制面",
-    request: "申请",
     requester: "AI 会话",
     requestRevision: "申请 revision",
     expires: "过期时间",

@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { NodeAgentControlPlanePairingIdentityRequestSchema } from "@task-handoff/protocol/control-plane";
 import {
   NodeAgentControlPlaneConnectionCreateSchema,
   NodeAgentPairingCompleteSchema,
@@ -61,6 +62,13 @@ export function registerNodeAgentIdentityRoutes(app: FastifyInstance, options: O
   app.get("/api/node-agent/control-plane-pairings", async (request) => ({
     data: identity.listControlPlanePairings(request.nodeAgentAuthKeyId),
   }));
+
+  app.put("/api/node-agent/pairing/current/identity", async (request) => {
+    const input = NodeAgentControlPlanePairingIdentityRequestSchema.parse(request.body);
+    return {
+      data: identity.bindCurrentControlPlanePairingIdentity(request.nodeAgentAuthKeyId || "", input.controlPlaneId),
+    };
+  });
 
   app.delete("/api/node-agent/control-plane-pairings/:keyId", async (request) => {
     const keyId = StoredIdSchema.parse((request.params as { keyId: string }).keyId);

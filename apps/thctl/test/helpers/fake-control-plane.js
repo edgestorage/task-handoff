@@ -8,6 +8,7 @@ import {
   controlPlaneIdentitySigningInput,
 } from "@task-handoff/protocol/control-plane-access";
 import { INSTANCE_SHELL_PROTOCOL_VERSION } from "@task-handoff/protocol/instance-shell";
+import { THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION } from "@task-handoff/protocol/thctl-instance-connections";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -143,6 +144,19 @@ export function createFakeControlPlane(options = {}) {
           exec: true,
           execTty: true,
         },
+      thctlInstanceConnections: options.thctlInstanceConnectionsCapabilities ?? {
+        supported: true,
+        protocolVersion: THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION,
+        contractVersion: "2",
+        providers: ["codex", "opencode"],
+        authorizationScopes: ["instance"],
+        streamTransport: {
+          supported: true,
+          protocolVersion: THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION,
+          maxFrameBytes: 128 * 1024,
+          maxStreams: 64,
+        },
+      },
     },
     aiSessions: { runningCount: 1, waitingCount: 0, staleCount: 0, idleCount: 0, problemCount: 0, updatedAt: now },
     availableAgents: [],

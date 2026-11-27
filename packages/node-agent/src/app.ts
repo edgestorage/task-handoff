@@ -26,6 +26,7 @@ import {
   supportsAiSessionNextInputSuggestionReasoningEffort,
   supportsAiSessionNextInputSuggestionModelSelection,
   supportsControlledInstanceNodeAgentConnectionUpdate,
+  supportsThctlInstanceConnections,
   UpdateControlledInstanceNodeAgentConnectionSchema,
   type BuildInfo,
   type ControlledInstance,
@@ -111,7 +112,7 @@ import {
 } from "./instances/proxy-routes.ts";
 import { browserControlIdentityHeaders } from "./instances/browser-control-proxy-headers.ts";
 import { registerThctlInstanceConnectionRoutes } from "./instances/thctl-instance-connection-routes.ts";
-import { ThctlManagedAppConvergence } from "./instances/thctl-managed-app-convergence.ts";
+import { THCTL_APP_ID, ThctlManagedAppConvergence } from "./instances/thctl-managed-app-convergence.ts";
 import { nodeLocalInstanceWebBase } from "./instance-target.ts";
 import {
   allocateNodeAgentExternalListener,
@@ -1157,6 +1158,17 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     logger: app.log,
     safetyIntervalMs: Number(process.env.TASK_HANDOFF_EVENT_CONNECTION_SAFETY_INTERVAL_MS) || undefined,
     lifecycleHeartbeatIntervalMs: options.instanceLifecycleHeartbeatIntervalMs,
+    appManagement: {
+      accepts: (instance) => supportsThctlInstanceConnections(instance.capabilities),
+      changed: (instanceId, job) => {
+        if (job && job.appId !== THCTL_APP_ID) return;
+        const instance = state.listInstances().find((candidate) => candidate.id === instanceId);
+        if (!instance || !supportsThctlInstanceConnections(instance.capabilities)) return;
+        void thctlManagedAppConvergence.appManagementChanged(instance, job?.id).catch((error) => {
+          app.log.warn({ error, instanceId }, "managed thctl reconciliation after app management event failed");
+        });
+      },
+    },
   });
   const convergence = new RuntimeConvergenceCoordinator(state.controlledInstances, desiredControlledInstanceVersion, {
     isInstalled: async (instance, desiredVersion) => {
@@ -2204,9 +2216,11 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
       // App convergence follows the authoritative online report and never runs
       // from an execution request. In-flight and cooldown state prevent
       // heartbeat frequency from turning into repeated installs.
-      void thctlManagedAppConvergence.converge(instance).catch((error) => {
-        app.log.warn({ error, instanceId: instance.id }, "managed thctl convergence after report failed");
-      });
+      if (supportsThctlInstanceConnections(instance.capabilities)) {
+        void thctlManagedAppConvergence.converge(instance).catch((error) => {
+          app.log.warn({ error, instanceId: instance.id }, "managed thctl convergence after report failed");
+        });
+      }
       void storyIdleRetention.reconcile();
       void instanceIdleRetention.reconcile();
       if (report === "register") {

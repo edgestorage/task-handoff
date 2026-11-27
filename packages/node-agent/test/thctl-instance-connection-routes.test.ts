@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 import Fastify from "fastify";
@@ -7,7 +7,6 @@ import websocket from "@fastify/websocket";
 import WebSocket from "ws";
 import {
   THCTL_INSTANCE_CONNECTIONS_CONTROL_PLANE_HEADER,
-  THCTL_INSTANCE_CONNECTIONS_EVENTS_PATH,
   THCTL_INSTANCE_CONNECTIONS_PATH,
   THCTL_INSTANCE_CONNECTIONS_PRIVATE_CHANNEL_PATH,
   THCTL_INSTANCE_CONNECTIONS_USER_HEADER,
@@ -181,5 +180,48 @@ test("dedicated websocket transport forwards identity and requires the private s
   } finally {
     client.close();
     await app.close();
+  }
+});
+
+test("dedicated websocket proxy carries an independent attachment and whole binary messages", { timeout: 5000 }, async () => {
+  const instance = Fastify();
+  const node = Fastify();
+  let client: WebSocket | undefined;
+  try {
+    await instance.register(websocket);
+    instance.get(THCTL_INSTANCE_CONNECTIONS_PRIVATE_CHANNEL_PATH, { websocket: true }, (socket, request) => {
+      socket.on("message", (data, binary) => socket.send(data, { binary }));
+      socket.send(JSON.stringify({ query: request.query, identity: request.headers[THCTL_INSTANCE_CONNECTIONS_CONTROL_PLANE_HEADER] }));
+    });
+    const instanceOrigin = await instance.listen({ host: "127.0.0.1", port: 0 });
+    await node.register(websocket);
+    registerThctlInstanceConnectionRoutes(node, {
+      instanceBase: () => instanceOrigin,
+      instanceCredential: () => "instance-registration-token",
+    });
+    const nodeOrigin = await node.listen({ host: "127.0.0.1", port: 0 });
+    const endpoint = new URL(`/api/node-agent/instances/inst_one/thctl-instance-connections/ws${THCTL_INSTANCE_CONNECTIONS_PRIVATE_CHANNEL_PATH}`, nodeOrigin);
+    endpoint.protocol = "ws:";
+    const attachmentId = "a".repeat(43);
+    endpoint.searchParams.set("attach", attachmentId);
+    client = new WebSocket(endpoint, THCTL_INSTANCE_CONNECTIONS_WEBSOCKET_SUBPROTOCOL, {
+      headers: {
+        [THCTL_INSTANCE_CONNECTIONS_CONTROL_PLANE_HEADER]: "cp_one",
+        [THCTL_INSTANCE_CONNECTIONS_USER_HEADER]: "user_one",
+      },
+    });
+    const [hello, helloBinary] = await once(client, "message");
+    assert.equal(helloBinary, false);
+    assert.deepEqual(JSON.parse(String(hello)), { query: { attach: attachmentId }, identity: "cp_one" });
+    const payload = Buffer.alloc(384 * 1024, 0x87);
+    const response = once(client, "message");
+    client.send(payload);
+    const [body, binary] = await response;
+    assert.equal(binary, true);
+    assert.deepEqual(body, payload);
+  } finally {
+    client?.terminate();
+    await node.close();
+    await instance.close();
   }
 });

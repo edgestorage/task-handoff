@@ -424,6 +424,8 @@ const NODE_DERIVED_EVENT_TOPICS = new Set([
 
 function authorizedEvent(client: EventSocket, event: EventEnvelope) {
   const authorization = client.authorization;
+  if (event.type === "thctl.instance-connections.changed"
+    && (!event.scope?.instanceId || !authorization?.permissionIds.includes("instances:interactive"))) return false;
   if (event.type === "operation-approval.changed") {
     return authorization?.permissionIds.includes(OPERATION_APPROVAL_PERMISSION) === true;
   }

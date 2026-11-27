@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import {
   THCTL_INSTANCE_CLI_CREDENTIAL_ENV,
   THCTL_INSTANCE_CLI_ENDPOINT_ENV,
-  THCTL_INSTANCE_STREAM_HIGH_WATER_BYTES,
+  THCTL_INSTANCE_WEBSOCKET_ATTACHED,
   THCTL_INSTANCE_STREAM_MAX_FRAME_BYTES,
   THCTL_INSTANCE_STREAM_MAX_MESSAGE_BYTES,
   THCTL_INSTANCE_STREAM_MAX_STREAMS,
@@ -13,6 +13,7 @@ import {
   type ThctlInstanceBrokerHttpRequest,
   type ThctlInstanceBrokerHttpResponse,
 } from "@task-handoff/protocol/internal/thctl-instance-cli";
+import { bridgeWebSockets, closeWebSocket, type WebSocketLike } from "@task-handoff/protocol/websocket-bridge";
 import {
   ThctlInstanceConnectionError,
   type ThctlConnectionChannelSocket,
@@ -21,7 +22,7 @@ import {
 const DEFAULT_HTTP_TIMEOUT_MS = 120_000;
 const MAX_WS_PATH_BYTES = 4_096;
 const MAX_WS_PENDING_FRAMES = 256;
-const RESUME_CHECK_INTERVAL_MS = 20;
+const ATTACH_TIMEOUT_MS = 15_000;
 
 export type ThctlLocalWebSocket = {
   readyState?: number;
@@ -59,16 +60,13 @@ type LocalWebSocketStream = {
   controlPlaneId: string;
   streamId: number;
   socket: ThctlLocalWebSocket;
-  opened: boolean;
-  closed: boolean;
-  remotePaused: boolean;
+  channel: ThctlConnectionChannelSocket;
+  attachmentId: string;
+  peer?: WebSocketLike;
+  timer: ReturnType<typeof setTimeout>;
   pending: Array<{ data: string | Uint8Array; binary: boolean }>;
   pendingBytes: number;
-  incoming: Uint8Array[];
-  incomingBytes: number;
-  incomingBinary: boolean;
-  pauseSent: boolean;
-  resumeTimer?: ReturnType<typeof setTimeout>;
+  capture: (value: unknown, isBinary?: boolean) => void;
 };
 
 type Options = {
@@ -307,53 +305,43 @@ export class ThctlInstanceHttpBroker {
     }
     const connection = this.selectConnection(input.controlPlaneId);
     const streamId = this.allocateStreamId();
+    const attachmentId = crypto.randomBytes(32).toString("base64url");
     const stream: LocalWebSocketStream = {
       controlPlaneId: connection.controlPlaneId,
       streamId,
       socket,
-      opened: false,
-      closed: false,
-      remotePaused: false,
+      channel: connection.socket!,
+      attachmentId,
+      timer: setTimeout(() => this.closeLocalWebSocket(stream, 1011, "The Control Plane did not attach the WebSocket."), ATTACH_TIMEOUT_MS),
       pending: [],
       pendingBytes: 0,
-      incoming: [],
-      incomingBytes: 0,
-      incomingBinary: false,
-      pauseSent: false,
-    };
-    this.webSockets.set(streamId, stream);
-    const onMessage = (value: unknown, isBinary = false) => {
-      if (stream.closed) return;
-      const data = typeof value === "string" && !isBinary ? value : bytes(value);
-      if (!stream.opened || stream.remotePaused) {
+      capture: (value, isBinary = false) => {
+        const data = typeof value === "string" && !isBinary ? value : bytes(value);
         const size = typeof data === "string" ? Buffer.byteLength(data, "utf8") : data.byteLength;
         if (stream.pending.length >= MAX_WS_PENDING_FRAMES || stream.pendingBytes + size > THCTL_INSTANCE_STREAM_MAX_QUEUED_BYTES) {
-          this.failWebSocket(stream, 1013, "The local WebSocket consumer is too slow.");
+          this.closeLocalWebSocket(stream, 1013, "Too much data queued before the WebSocket attached.");
           return;
         }
         stream.pending.push({ data, binary: Boolean(isBinary) });
         stream.pendingBytes += size;
-        return;
-      }
-      this.sendApplicationData(connection, stream, data, Boolean(isBinary));
+      },
     };
-    const onClose = (code?: unknown, reason?: unknown) => {
-      if (stream.closed) return;
-      stream.closed = true;
-      this.webSockets.delete(streamId);
-      const closeCode = typeof code === "number" && code >= 1000 && code <= 4999 ? code : 1000;
-      const closeReason = Buffer.isBuffer(reason) ? reason.toString("utf8") : typeof reason === "string" ? reason : "";
-      this.trySend(connection, { type: "stream-close", streamId, code: closeCode, reason: closeReason.slice(0, 123) });
+    stream.timer.unref?.();
+    this.webSockets.set(streamId, stream);
+    const stopWaiting = () => {
+      if (stream.peer || !this.webSockets.delete(streamId)) return;
+      clearTimeout(stream.timer);
+      this.trySend(connection, { type: "stream-cancel", streamId });
     };
-    const onError = () => onClose(1011, "Local WebSocket failed.");
-    socket.on("message", onMessage);
-    socket.on("close", onClose);
-    socket.on("error", onError);
+    socket.on("message", stream.capture);
+    socket.on("close", stopWaiting);
+    socket.on("error", stopWaiting);
     try {
       sendControl(connection.socket!, {
         type: "stream-open",
         streamId,
         kind: "websocket",
+        attachmentId,
         path: target.path,
         headers: {},
         protocols: input.protocols,
@@ -361,71 +349,59 @@ export class ThctlInstanceHttpBroker {
       });
     } catch (error) {
       this.webSockets.delete(streamId);
+      clearTimeout(stream.timer);
       throw error;
     }
   }
 
+  attachWebSocket(controlPlaneId: string, attachmentId: string, peer: WebSocketLike) {
+    const stream = [...this.webSockets.values()].find((entry) => entry.attachmentId === attachmentId && entry.controlPlaneId === controlPlaneId);
+    const connection = this.availableConnections().find((entry) => entry.controlPlaneId === controlPlaneId);
+    if (!stream || stream.peer || connection?.socket !== stream.channel) return false;
+    stream.peer = peer;
+    clearTimeout(stream.timer);
+    stream.socket.off?.("message", stream.capture);
+    peer.send(THCTL_INSTANCE_WEBSOCKET_ATTACHED, { binary: false });
+    const release = () => { this.webSockets.delete(stream.streamId); };
+    bridgeWebSockets(stream.socket as WebSocketLike, peer, {
+      initialClientFrames: stream.pending.splice(0).map(({ data, binary }) => ({ data, isBinary: binary })),
+      maxFrameBytes: THCTL_INSTANCE_STREAM_MAX_MESSAGE_BYTES,
+      maxTotalBytes: Number.POSITIVE_INFINITY,
+      maxBufferedBytes: THCTL_INSTANCE_STREAM_MAX_QUEUED_BYTES,
+      awaitWrites: true,
+      onClientClose: release,
+      onClientError: release,
+      onUpstreamClose: release,
+      onUpstreamError: release,
+    });
+    return true;
+  }
+
   receiveControlFrame(controlPlaneId: string, frame: StreamControlFrame) {
-    const stream = this.pendingHttp.get(frame.streamId) ?? this.webSockets.get(frame.streamId);
-    if (!stream || stream.controlPlaneId !== controlPlaneId) return;
+    if (frame.type === "stream-error") {
+      const socket = this.webSockets.get(frame.streamId);
+      if (socket?.controlPlaneId === controlPlaneId) this.closeLocalWebSocket(socket, 1011, frame.error.message);
+    }
+    const pending = this.pendingHttp.get(frame.streamId);
+    if (!pending || pending.controlPlaneId !== controlPlaneId) return;
     switch (frame.type) {
       case "stream-opened":
-        if (frame.kind === "http" && "resolve" in stream) {
-          stream.status = frame.status;
-          stream.headers = frame.headers;
-        } else if (frame.kind === "websocket" && "opened" in stream) {
-          stream.opened = true;
-          this.flushWebSocket(stream);
+        if (frame.kind === "http") {
+          pending.status = frame.status;
+          pending.headers = frame.headers;
         }
         return;
       case "stream-end":
-        if ("resolve" in stream) this.completeHttp(stream);
-        else this.closeLocalWebSocket(stream, 1000, "");
-        return;
-      case "stream-close":
-        if ("reject" in stream) {
-          this.rejectHttp(stream, Object.assign(new Error(frame.reason || "The Control Plane closed the managed thctl stream."), {
-            code: "THCTL_INSTANCE_STREAM_CLOSED",
-            statusCode: 409,
-          }));
-        } else {
-          this.closeLocalWebSocket(stream, frame.code, frame.reason);
-        }
-        return;
-      case "stream-cancel":
-        if ("reject" in stream) {
-          this.rejectHttp(stream, Object.assign(new Error(frame.reason || "The managed thctl stream was cancelled."), {
-            code: "THCTL_INSTANCE_STREAM_CANCELLED",
-            statusCode: 499,
-          }));
-        } else {
-          this.closeLocalWebSocket(stream, 1000, frame.reason || "The Control Plane cancelled the WebSocket stream.");
-        }
+        this.completeHttp(pending);
         return;
       case "stream-error":
-        if ("reject" in stream) {
-          this.rejectHttp(stream, Object.assign(new Error(frame.error.message), {
-            code: frame.error.code,
-            details: frame.error.details,
-          }));
-        } else {
-          this.failWebSocket(stream, 1011, frame.error.message);
-        }
+        pending.reject(Object.assign(new Error(frame.error.message), { code: frame.error.code, details: frame.error.details }));
         return;
-      case "stream-pause":
-        if ("pauseSent" in stream) {
-          stream.remotePaused = true;
-          stream.socket.pause?.();
-        }
+      case "stream-close":
+        pending.reject(new ThctlInstanceConnectionError("THCTL_INSTANCE_STREAM_CLOSED", frame.reason || "The Control Plane closed the managed thctl stream.", 409));
         return;
-      case "stream-resume":
-        if ("pauseSent" in stream) {
-          stream.remotePaused = false;
-          stream.socket.resume?.();
-          this.flushWebSocket(stream);
-        }
-        return;
-      default:
+      case "stream-cancel":
+        pending.reject(new ThctlInstanceConnectionError("THCTL_INSTANCE_STREAM_CANCELLED", frame.reason || "The managed thctl stream was cancelled.", 499));
         return;
     }
   }
@@ -450,34 +426,9 @@ export class ThctlInstanceHttpBroker {
       pending.chunks.push(frame.data);
       return;
     }
-    const stream = this.webSockets.get(frame.streamId);
-    if (!stream || stream.controlPlaneId !== controlPlaneId) return;
-    stream.incomingBinary ||= frame.binary;
-    stream.incoming.push(frame.data);
-    stream.incomingBytes += frame.data.byteLength;
-    if (stream.incomingBytes > THCTL_INSTANCE_STREAM_MAX_MESSAGE_BYTES) {
-      this.failWebSocket(stream, 1013, "The Control Plane response message is too large.");
-      return;
-    }
-    if (frame.more) return;
-    const payload = Buffer.concat(stream.incoming.map((part) => Buffer.from(part.buffer, part.byteOffset, part.byteLength)));
-    stream.incoming = [];
-    stream.incomingBytes = 0;
-    if (!stream.opened) {
-      if (stream.pending.length >= MAX_WS_PENDING_FRAMES || stream.pendingBytes + payload.byteLength > THCTL_INSTANCE_STREAM_MAX_QUEUED_BYTES) {
-        this.failWebSocket(stream, 1013, "The local WebSocket consumer is too slow.");
-        return;
-      }
-      stream.pending.push({ data: payload, binary: stream.incomingBinary });
-      stream.pendingBytes += payload.byteLength;
-    } else {
-      stream.socket.send(payload, { binary: stream.incomingBinary });
-      this.checkLocalBackpressure(stream);
-    }
-    stream.incomingBinary = false;
   }
 
-  channelClosed(controlPlaneId: string) {
+  channelClosed(controlPlaneId: string, code = 1011) {
     const error = new ThctlInstanceConnectionError(
       "THCTL_CONNECTION_DISCONNECTED",
       "The selected Control Plane connection disconnected; the request was not replayed.",
@@ -488,7 +439,7 @@ export class ThctlInstanceHttpBroker {
       if (pending.controlPlaneId === controlPlaneId) pending.reject(error);
     }
     for (const stream of [...this.webSockets.values()]) {
-      if (stream.controlPlaneId === controlPlaneId) this.closeLocalWebSocket(stream, 1011, error.message);
+      if (stream.controlPlaneId === controlPlaneId) this.closeLocalWebSocket(stream, code, error.message);
     }
   }
 
@@ -571,88 +522,12 @@ export class ThctlInstanceHttpBroker {
     pending.reject(error);
   }
 
-  private sendApplicationData(connection: ThctlHttpBrokerConnection, stream: LocalWebSocketStream, data: string | Uint8Array, binary: boolean) {
-    const payload = typeof data === "string" ? Buffer.from(data, "utf8") : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
-    if (payload.byteLength > THCTL_INSTANCE_STREAM_MAX_MESSAGE_BYTES) {
-      this.failWebSocket(stream, 1013, "The local WebSocket message is too large.");
-      return;
-    }
-    try {
-      const parts = chunks(payload, THCTL_INSTANCE_STREAM_MAX_FRAME_BYTES);
-      for (const [index, part] of parts.entries()) {
-        sendData(connection.socket!, stream.streamId, part, binary, index < parts.length - 1);
-      }
-      this.checkLocalBackpressure(stream);
-    } catch (error) {
-      this.failWebSocket(stream, 1011, error instanceof Error ? error.message : String(error));
-    }
-  }
-
-  private checkLocalBackpressure(stream: LocalWebSocketStream) {
-    if (stream.closed) return;
-    const connection = this.connections().find(
-      (entry) => entry.controlPlaneId === stream.controlPlaneId && entry.socket && channelOpen(entry.socket),
-    );
-    if (!connection) return;
-    const buffered = stream.socket.bufferedAmount ?? 0;
-    if (!stream.pauseSent && buffered >= THCTL_INSTANCE_STREAM_HIGH_WATER_BYTES) {
-      stream.pauseSent = true;
-      this.trySend(connection, { type: "stream-pause", streamId: stream.streamId });
-      this.scheduleResumeCheck(stream);
-    } else if (stream.pauseSent && buffered <= THCTL_INSTANCE_STREAM_HIGH_WATER_BYTES / 2) {
-      stream.pauseSent = false;
-      if (stream.resumeTimer) clearTimeout(stream.resumeTimer);
-      stream.resumeTimer = undefined;
-      this.trySend(connection, { type: "stream-resume", streamId: stream.streamId });
-    }
-  }
-
-  private flushWebSocket(stream: LocalWebSocketStream) {
-    if (!stream.opened || stream.closed || stream.remotePaused) return;
-    const connection = this.connections().find((entry) => entry.controlPlaneId === stream.controlPlaneId && entry.socket && channelOpen(entry.socket));
-    if (!connection) return;
-    for (const frame of stream.pending.splice(0)) {
-      stream.pendingBytes -= typeof frame.data === "string" ? Buffer.byteLength(frame.data, "utf8") : frame.data.byteLength;
-      this.sendApplicationData(connection, stream, frame.data, frame.binary);
-    }
-  }
-
   private closeLocalWebSocket(stream: LocalWebSocketStream, code: number, reason: string) {
-    if (stream.closed) return;
-    stream.closed = true;
-    if (stream.resumeTimer) clearTimeout(stream.resumeTimer);
-    stream.resumeTimer = undefined;
-    this.webSockets.delete(stream.streamId);
-    try { stream.socket.close(code, reason.slice(0, 123)); } catch { /* Already closed. */ }
-    stream.pending = [];
-    stream.pendingBytes = 0;
-  }
-
-  private scheduleResumeCheck(stream: LocalWebSocketStream) {
-    if (stream.resumeTimer || stream.closed) return;
-    stream.resumeTimer = setTimeout(() => {
-      stream.resumeTimer = undefined;
-      if (stream.closed || !stream.pauseSent) return;
-      const connection = this.connections().find(
-        (entry) => entry.controlPlaneId === stream.controlPlaneId && entry.socket && channelOpen(entry.socket),
-      );
-      if (!connection) return;
-      if ((stream.socket.bufferedAmount ?? 0) <= THCTL_INSTANCE_STREAM_HIGH_WATER_BYTES / 2) {
-        stream.pauseSent = false;
-        this.trySend(connection, { type: "stream-resume", streamId: stream.streamId });
-        return;
-      }
-      this.scheduleResumeCheck(stream);
-    }, RESUME_CHECK_INTERVAL_MS);
-    stream.resumeTimer.unref?.();
-  }
-
-  private failWebSocket(stream: LocalWebSocketStream, code: number, reason: string) {
-    const connection = this.connections().find((entry) => entry.controlPlaneId === stream.controlPlaneId);
-    if (connection?.socket) {
-      this.trySend(connection, { type: "stream-error", streamId: stream.streamId, error: { code: "THCTL_INSTANCE_WEBSOCKET_FAILED", message: reason } });
-    }
-    this.closeLocalWebSocket(stream, code, reason);
+    if (!this.webSockets.delete(stream.streamId)) return;
+    clearTimeout(stream.timer);
+    stream.socket.off?.("message", stream.capture);
+    closeWebSocket(stream.socket as WebSocketLike, code, reason);
+    if (stream.peer) closeWebSocket(stream.peer, code, reason);
   }
 
   private trySend(connection: ThctlHttpBrokerConnection, value: unknown) {

@@ -2,7 +2,6 @@ use crate::{
     server::{api_error, bearer_token, tokens_match},
     state::AppState,
     thctl_instance_connections::ThctlConnectionError,
-    thctl_instance_http_broker::ThctlWebSocketEvent,
 };
 use axum::{
     body::{to_bytes, Body, Bytes},
@@ -20,10 +19,10 @@ use controlled_instance_protocol::{
         is_thctl_instance_stream_data_frame, ThctlInstanceBrokerHttpRequest,
         ThctlInstanceChannelFrame, ThctlInstanceControlMessage, THCTL_INSTANCE_BROKER_HTTP_PATH,
         THCTL_INSTANCE_BROKER_WEBSOCKET_PATH, THCTL_INSTANCE_CLI_WEBSOCKET_PATH,
+        THCTL_INSTANCE_STREAM_MAX_MESSAGE_BYTES, THCTL_INSTANCE_WEBSOCKET_ATTACHED,
     },
     ApiEnvelope, ThctlInstanceConnectionDecision, ThctlInstanceConnectionRevoke,
-    ThctlInstanceConnectionsChangedEvent, THCTL_INSTANCE_CONNECTIONS_CONTROL_PLANE_HEADER,
-    THCTL_INSTANCE_CONNECTIONS_EVENTS_PATH, THCTL_INSTANCE_CONNECTIONS_PATH,
+    THCTL_INSTANCE_CONNECTIONS_CONTROL_PLANE_HEADER, THCTL_INSTANCE_CONNECTIONS_PATH,
     THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION, THCTL_INSTANCE_CONNECTIONS_USER_HEADER,
 };
 use futures_util::{SinkExt, StreamExt};
@@ -36,6 +35,9 @@ use std::{
 use tokio::sync::{broadcast, mpsc, watch};
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
+const ATTACH_TIMEOUT: Duration = Duration::from_secs(15);
+const ATTACH_MAX_PENDING_FRAMES: usize = 256;
+const ATTACH_MAX_PENDING_BYTES: usize = 4 * 1024 * 1024;
 const DECISION_BODY_LIMIT: usize = 16 * 1024;
 const BROKER_BODY_LIMIT: usize = 32 * 1024 * 1024;
 const OUTBOUND_CAPACITY: usize = 64;
@@ -65,7 +67,6 @@ pub fn routes() -> Router<AppState> {
             &format!("{THCTL_INSTANCE_CONNECTIONS_PATH}/connections/{{control_plane_id}}"),
             delete(revoke),
         )
-        .route(THCTL_INSTANCE_CONNECTIONS_EVENTS_PATH, get(events_socket))
         .route(THCTL_INSTANCE_BROKER_HTTP_PATH, post(broker_http))
         .route(THCTL_INSTANCE_BROKER_WEBSOCKET_PATH, get(broker_websocket))
         .route(
@@ -268,63 +269,6 @@ async fn revoke(
     }
 }
 
-async fn events_socket(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    websocket: WebSocketUpgrade,
-) -> Response {
-    let context = proxy_context(&state, &headers);
-    websocket
-        .on_upgrade(move |socket| async move {
-            let context = match context {
-                Ok(context) => context,
-                Err(response) => {
-                    close_with_reason(socket, 1008, &response_message(&response)).await;
-                    return;
-                }
-            };
-            let _ = context;
-            let mut socket = socket;
-            let mut receiver = state.thctl_instance_connections.subscribe();
-            let current = changed_event(&state, state.thctl_instance_connections.revision());
-            let _ = send_json(&mut socket, &current).await;
-            loop {
-                tokio::select! {
-                    message = socket.recv() => {
-                        match message {
-                            Some(Ok(Message::Close(_))) | None => break,
-                            Some(Ok(Message::Ping(payload))) => {
-                                let _ = socket.send(Message::Pong(payload)).await;
-                            }
-                            Some(Ok(_)) => {}
-                            Some(Err(_)) => break,
-                        }
-                    }
-                    event = receiver.recv() => {
-                        match event {
-                            Ok(event) => {
-                                if send_json(&mut socket, &event).await.is_err() {
-                                    break;
-                                }
-                            }
-                            Err(broadcast::error::RecvError::Lagged(_)) => {
-                                let current = changed_event(
-                                    &state,
-                                    state.thctl_instance_connections.revision(),
-                                );
-                                if send_json(&mut socket, &current).await.is_err() {
-                                    break;
-                                }
-                            }
-                            Err(broadcast::error::RecvError::Closed) => break,
-                        }
-                    }
-                }
-            }
-        })
-        .into_response()
-}
-
 async fn broker_http(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -430,6 +374,8 @@ async fn broker_websocket(
         .unwrap_or_default();
     let broker = state.thctl_instance_http_broker.clone();
     websocket
+        .max_message_size(THCTL_INSTANCE_STREAM_MAX_MESSAGE_BYTES)
+        .max_frame_size(THCTL_INSTANCE_STREAM_MAX_MESSAGE_BYTES)
         .on_upgrade(move |socket| async move {
             let mut bridge = match broker
                 .begin_web_socket(
@@ -447,118 +393,206 @@ async fn broker_websocket(
                     return;
                 }
             };
+            let deadline = tokio::time::sleep(ATTACH_TIMEOUT);
+            tokio::pin!(deadline);
             let mut socket = socket;
-            let mut local_close = (1000_u16, String::new());
-            let stream_id = bridge.stream_id;
-            let control_plane_id = bridge.control_plane_id.clone();
-            let mut remote_closed = false;
-
-            loop {
-                tokio::select! {
-                    event = bridge.events.recv() => {
-                        let Some(event) = event else { break; };
-                        match event {
-                            ThctlWebSocketEvent::Opened => {}
-                            ThctlWebSocketEvent::Message { data, binary } => {
-                                if send_local_websocket_frame(&mut socket, data, binary).await.is_err() {
-                                    break;
-                                }
-                            }
-                            ThctlWebSocketEvent::Pause | ThctlWebSocketEvent::Resume => {}
-                            ThctlWebSocketEvent::Close { code, reason } => {
-                                remote_closed = true;
-                                let _ = socket.send(Message::Close(Some(CloseFrame { code, reason: reason.into() }))).await;
-                                break;
-                            }
-                            ThctlWebSocketEvent::Failed { code, reason } => {
-                                remote_closed = true;
-                                let _ = socket.send(Message::Close(Some(CloseFrame { code, reason: reason.into() }))).await;
-                                break;
-                            }
+            let mut pending = Vec::new();
+            let mut pending_bytes = 0;
+            let peer = loop {
+                let result = tokio::select! {
+                    biased;
+                    close = wait_for_attachment_close(&mut bridge.close) => Err(close),
+                    result = &mut bridge.attached => result.map_err(|_| (1011, "The Control Plane closed the pending WebSocket attachment.".into())),
+                    _ = &mut deadline => Err((1011, "The Control Plane did not attach the WebSocket.".into())),
+                    incoming = socket.recv() => {
+                        let frame = match incoming {
+                            Some(Ok(frame @ (Message::Text(_) | Message::Binary(_)))) => frame,
+                            Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                            _ => break None,
+                        };
+                        pending_bytes += match &frame {
+                            Message::Text(text) => text.len(),
+                            Message::Binary(data) => data.len(),
+                            _ => 0,
+                        };
+                        if pending.len() >= ATTACH_MAX_PENDING_FRAMES || pending_bytes > ATTACH_MAX_PENDING_BYTES {
+                            Err((1013, "Too much data queued before the WebSocket attached.".into()))
+                        } else {
+                            pending.push(frame);
+                            continue;
                         }
                     }
-                    message = socket.recv() => {
-                        let Some(Ok(message)) = message else { break; };
-                        match message {
-                            Message::Text(text) => {
-                                let data = text.as_bytes().to_vec();
-                                if broker.send_web_socket_message(stream_id, &control_plane_id, &data, false).await.is_err() {
-                                    local_close = (1011, "The instance broker connection closed.".to_string());
-                                    break;
-                                }
-                            }
-                            Message::Binary(data) => {
-                                let data = data.to_vec();
-                                if broker.send_web_socket_message(stream_id, &control_plane_id, &data, true).await.is_err() {
-                                    local_close = (1011, "The instance broker connection closed.".to_string());
-                                    break;
-                                }
-                            }
-                            Message::Ping(payload) => {
-                                let _ = socket.send(Message::Pong(payload)).await;
-                            }
-                            Message::Close(frame) => {
-                                if let Some(frame) = frame {
-                                    local_close = (frame.code, frame.reason.to_string());
-                                }
-                                break;
-                            }
-                            Message::Pong(_) => {}
-                        }
+                };
+                break match result {
+                    Ok(peer) => Some((socket, peer)),
+                    Err((code, reason)) => {
+                        close_with_reason(socket, code, &reason).await;
+                        None
                     }
-                }
-                broker
-                    .web_socket_event_drained(&control_plane_id, stream_id)
-                    .await;
+                };
+            };
+            if let Some((local, peer)) = peer {
+                bridge_thctl_websockets(local, peer, pending, &mut bridge.close).await;
             }
-            if !remote_closed {
-                broker
-                    .close_web_socket(stream_id, &control_plane_id, local_close.0, &local_close.1)
-                    .await;
-            }
+            broker.close_web_socket(bridge.stream_id, &bridge.control_plane_id).await;
         })
         .into_response()
 }
 
-async fn send_local_websocket_frame(
-    socket: &mut WebSocket,
-    data: Vec<u8>,
-    binary: bool,
-) -> Result<(), ()> {
-    if binary {
-        socket
-            .send(Message::Binary(data.into()))
-            .await
-            .map_err(|_| ())
-    } else {
-        match String::from_utf8(data) {
-            Ok(text) => socket
-                .send(Message::Text(text.into()))
-                .await
-                .map_err(|_| ()),
-            Err(_) => socket
-                .send(Message::Close(Some(CloseFrame {
-                    code: 1007,
-                    reason: "The Control Plane sent invalid UTF-8 for a text message.".into(),
-                })))
-                .await
-                .map_err(|_| ()),
+async fn wait_for_attachment_close(
+    receiver: &mut watch::Receiver<Option<(u16, String)>>,
+) -> (u16, String) {
+    if receiver.wait_for(Option::is_some).await.is_err() {
+        return (1011, "The Control Plane disconnected.".into());
+    }
+    receiver
+        .borrow()
+        .clone()
+        .unwrap_or((1011, "The Control Plane disconnected.".into()))
+}
+
+async fn bridge_thctl_websockets(
+    local: WebSocket,
+    mut peer: WebSocket,
+    pending: Vec<Message>,
+    close: &mut watch::Receiver<Option<(u16, String)>>,
+) {
+    if peer
+        .send(Message::Text(THCTL_INSTANCE_WEBSOCKET_ATTACHED.into()))
+        .await
+        .is_err()
+    {
+        close_with_reason(
+            local,
+            1011,
+            "The Control Plane could not attach the WebSocket.",
+        )
+        .await;
+        return;
+    }
+    let (mut local_out, local_in) = local.split();
+    let (mut peer_out, peer_in) = peer.split();
+    let local_in = futures_util::stream::iter(pending.into_iter().map(Ok)).chain(local_in);
+    let outcome = tokio::select! {
+        biased;
+        close = wait_for_attachment_close(close) => (None, close),
+        close = forward_websocket_messages(local_in, &mut peer_out) => (Some(true), close),
+        close = forward_websocket_messages(peer_in, &mut local_out) => (Some(false), close),
+    };
+    let (code, reason) = outcome.1;
+    let frame = Message::Close(Some(CloseFrame {
+        code,
+        reason: reason
+            .chars()
+            .scan(0, |len, character| {
+                *len += character.len_utf8();
+                (*len <= 123).then_some(character)
+            })
+            .collect::<String>()
+            .into(),
+    }));
+    let _ = tokio::time::timeout(Duration::from_secs(1), async {
+        if outcome.0 != Some(true) {
+            let _ = local_out.send(frame.clone()).await;
+        }
+        if outcome.0 != Some(false) {
+            let _ = peer_out.send(frame).await;
+        }
+    })
+    .await;
+}
+
+async fn forward_websocket_messages(
+    mut source: impl futures_util::Stream<Item = Result<Message, axum::Error>> + Unpin,
+    destination: &mut futures_util::stream::SplitSink<WebSocket, Message>,
+) -> (u16, String) {
+    while let Some(Ok(message)) = source.next().await {
+        match &message {
+            Message::Close(frame) => {
+                return frame
+                    .as_ref()
+                    .map(|frame| (frame.code, frame.reason.to_string()))
+                    .unwrap_or((1000, String::new()))
+            }
+            Message::Text(text) if text.len() > THCTL_INSTANCE_STREAM_MAX_MESSAGE_BYTES => {
+                return (1009, "WebSocket message is too large.".into())
+            }
+            Message::Binary(bytes) if bytes.len() > THCTL_INSTANCE_STREAM_MAX_MESSAGE_BYTES => {
+                return (1009, "WebSocket message is too large.".into())
+            }
+            Message::Text(_) | Message::Binary(_) => {
+                if destination.send(message).await.is_err() {
+                    return (1011, "The WebSocket transfer failed.".into());
+                }
+            }
+            Message::Ping(_) | Message::Pong(_) => {}
         }
     }
+    (1001, "The WebSocket peer disconnected.".into())
 }
 
 #[allow(clippy::too_many_arguments)]
 async fn private_channel_socket(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Query(query): Query<AttachmentQuery>,
     websocket: WebSocketUpgrade,
 ) -> Response {
     let context = proxy_context(&state, &headers);
+    let websocket = if query.attach.is_some() {
+        websocket
+            .max_message_size(THCTL_INSTANCE_STREAM_MAX_MESSAGE_BYTES)
+            .max_frame_size(THCTL_INSTANCE_STREAM_MAX_MESSAGE_BYTES)
+    } else {
+        websocket
+    };
     websocket
         .on_upgrade(move |socket| async move {
+            if let Some(attachment_id) = query.attach {
+                let Ok(context) = context else {
+                    close_with_reason(
+                        socket,
+                        1008,
+                        "The verified Control Plane context is required.",
+                    )
+                    .await;
+                    return;
+                };
+                if attachment_id.len() != 43
+                    || !attachment_id
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+                {
+                    close_with_reason(
+                        socket,
+                        1008,
+                        "Unknown or expired thctl WebSocket attachment.",
+                    )
+                    .await;
+                    return;
+                }
+                if let Err(socket) = state
+                    .thctl_instance_http_broker
+                    .attach_web_socket(&context.control_plane_id, &attachment_id, socket)
+                    .await
+                {
+                    close_with_reason(
+                        socket,
+                        1008,
+                        "Unknown or expired thctl WebSocket attachment.",
+                    )
+                    .await;
+                }
+                return;
+            }
             handle_private_channel(state, socket, context).await;
         })
         .into_response()
+}
+
+#[derive(Deserialize)]
+struct AttachmentQuery {
+    attach: Option<String>,
 }
 
 async fn handle_private_channel(
@@ -581,6 +615,7 @@ async fn handle_private_channel(
         crate::thctl_instance_connections::ThctlChannelAttachment,
     )> = None;
     let hello_deadline = Instant::now() + HELLO_TIMEOUT;
+    let mut authorization_closed = false;
 
     loop {
         let close_receiver = attachment
@@ -590,7 +625,10 @@ async fn handle_private_channel(
             message = stream.next() => {
                 let Some(Ok(message)) = message else { break; };
                 match message {
-                    Message::Close(_) => break,
+                    Message::Close(frame) => {
+                        authorization_closed = frame.is_some_and(|frame| frame.code == 1008);
+                        break;
+                    }
                     Message::Ping(payload) => {
                         let _ = sink.send(Message::Pong(payload)).await;
                     }
@@ -718,6 +756,7 @@ async fn handle_private_channel(
             }
             close = wait_for_close(close_receiver) => {
                 if let Some(close) = close {
+                    authorization_closed = close.code == 1008;
                     let _ = sink.send(Message::Close(Some(CloseFrame {
                         code: close.code,
                         reason: close.reason.into(),
@@ -736,24 +775,30 @@ async fn handle_private_channel(
     }
 
     if let Some((control_plane_id, attached)) = attachment {
-        let was_current = state
+        let current = state
             .thctl_instance_connections
             .authorized_connections()
-            .iter()
-            .find(|connection| connection.control_plane_id == control_plane_id)
-            .map(|connection| {
-                connection
-                    .channel_id
-                    .is_none_or(|channel_id| channel_id == attached.channel_id)
-            })
-            .unwrap_or(true);
+            .into_iter()
+            .find(|connection| connection.control_plane_id == control_plane_id);
+        let was_current = current.as_ref().is_none_or(|connection| {
+            connection
+                .channel_id
+                .is_none_or(|channel_id| channel_id == attached.channel_id)
+        });
         state
             .thctl_instance_connections
             .detach_channel(&control_plane_id, attached.channel_id);
         if was_current {
             state
                 .thctl_instance_http_broker
-                .channel_closed(&control_plane_id)
+                .channel_closed(
+                    &control_plane_id,
+                    if authorization_closed || current.is_none() {
+                        1008
+                    } else {
+                        1011
+                    },
+                )
                 .await;
         }
     }
@@ -783,28 +828,12 @@ fn frame_type(frame: &ThctlInstanceControlMessage) -> &'static str {
     }
 }
 
-fn changed_event(state: &AppState, revision: u64) -> ThctlInstanceConnectionsChangedEvent {
-    ThctlInstanceConnectionsChangedEvent::new(
-        state.thctl_instance_connections.instance_id(),
-        state.thctl_instance_connections.generation(),
-        revision,
-    )
-}
-
 async fn send_frame(
     sink: &mut futures_util::stream::SplitSink<WebSocket, Message>,
     frame: &ThctlInstanceControlMessage,
 ) -> Result<(), ()> {
     let text = serde_json::to_string(frame).map_err(|_| ())?;
     sink.send(Message::Text(text.into())).await.map_err(|_| ())
-}
-
-async fn send_json(socket: &mut WebSocket, value: &impl serde::Serialize) -> Result<(), ()> {
-    let text = serde_json::to_string(value).map_err(|_| ())?;
-    socket
-        .send(Message::Text(text.into()))
-        .await
-        .map_err(|_| ())
 }
 
 async fn send_json_sink(
@@ -822,6 +851,58 @@ async fn close_with_reason(mut socket: WebSocket, code: u16, reason: &str) {
             reason: reason.to_string().into(),
         })))
         .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::{oneshot, Mutex};
+    use tokio_tungstenite::{connect_async, tungstenite::Message as ClientMessage};
+
+    #[tokio::test]
+    async fn thctl_instance_data_socket_preserves_whole_messages_and_revocation() {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let (local, local_rx) = oneshot::channel();
+            let (peer, peer_rx) = oneshot::channel();
+            let local = std::sync::Arc::new(Mutex::new(Some(local)));
+            let peer = std::sync::Arc::new(Mutex::new(Some(peer)));
+            let app = Router::new()
+                .route("/local", get(move |websocket: WebSocketUpgrade| {
+                    let local = local.clone();
+                    async move { websocket.on_upgrade(move |socket| async move {
+                        local.lock().await.take().unwrap().send(socket).unwrap();
+                    }) }
+                }))
+                .route("/peer", get(move |websocket: WebSocketUpgrade| {
+                    let peer = peer.clone();
+                    async move { websocket.on_upgrade(move |socket| async move {
+                        peer.lock().await.take().unwrap().send(socket).unwrap();
+                    }) }
+                }));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let origin = format!("ws://{}", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move { axum::serve(listener, app).await });
+            let (mut local_client, _) = connect_async(format!("{origin}/local")).await.unwrap();
+            let (mut peer_client, _) = connect_async(format!("{origin}/peer")).await.unwrap();
+            let (close, mut close_rx) = watch::channel(None);
+            let bridge = tokio::spawn(async move {
+                bridge_thctl_websockets(local_rx.await.unwrap(), peer_rx.await.unwrap(), vec![Message::Text("early input".into())], &mut close_rx).await;
+            });
+            assert_eq!(peer_client.next().await.unwrap().unwrap().into_text().unwrap(), THCTL_INSTANCE_WEBSOCKET_ATTACHED);
+            assert_eq!(peer_client.next().await.unwrap().unwrap().into_text().unwrap(), "early input");
+            let payload = vec![0xf7; 384 * 1024];
+            local_client.send(ClientMessage::Binary(payload.clone().into())).await.unwrap();
+            assert_eq!(peer_client.next().await.unwrap().unwrap().into_data(), payload);
+            peer_client.send(ClientMessage::Text("subscribed".into())).await.unwrap();
+            assert_eq!(local_client.next().await.unwrap().unwrap().into_text().unwrap(), "subscribed");
+            close.send_replace(Some((1008, "Authorization changed.".into())));
+            for message in [local_client.next().await.unwrap().unwrap(), peer_client.next().await.unwrap().unwrap()] {
+                assert!(matches!(message, ClientMessage::Close(Some(frame)) if u16::from(frame.code) == 1008));
+            }
+            bridge.await.unwrap();
+            server.abort();
+        }).await.unwrap();
+    }
 }
 
 fn response_message(response: &Response) -> String {

@@ -2072,6 +2072,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     service,
     auth,
     authorizationConnections,
+    events,
     channel: thctlChannel,
   });
 

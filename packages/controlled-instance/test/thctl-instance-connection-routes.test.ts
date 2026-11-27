@@ -1,17 +1,18 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import test from "node:test";
 import Fastify from "fastify";
 import websocket from "@fastify/websocket";
 import WebSocket from "ws";
 import {
   THCTL_INSTANCE_CONNECTIONS_CONTROL_PLANE_HEADER,
-  THCTL_INSTANCE_CONNECTIONS_EVENTS_PATH,
   THCTL_INSTANCE_CONNECTIONS_PATH,
   THCTL_INSTANCE_CONNECTIONS_PRIVATE_CHANNEL_PATH,
   THCTL_INSTANCE_CONNECTIONS_USER_HEADER,
 } from "@task-handoff/protocol/thctl-instance-connections";
 import { ThctlInstanceConnectionService } from "../src/web/thctl-instance-connection-service.ts";
 import { registerThctlInstanceConnectionRoutes } from "../src/web/thctl-instance-connection-routes.ts";
+import { WebEventBus } from "../src/web/events.ts";
 
 const TOKEN = "registration-token-for-thctl-connection-tests";
 
@@ -27,6 +28,12 @@ async function fixture() {
   const service = new ThctlInstanceConnectionService({ instanceId: "instance_one", generation: "generation_one" });
   const app = Fastify();
   await app.register(websocket);
+  const events = new WebEventBus();
+  const unsubscribe = service.subscribe((notice) => events.publish(notice.type, notice));
+  app.addHook("onClose", async () => { unsubscribe(); });
+  app.get("/api/events", { websocket: true }, (socket) => {
+    events.connect(socket);
+  });
   registerThctlInstanceConnectionRoutes({ app, service, registrationToken: TOKEN });
   await app.listen({ host: "127.0.0.1", port: 0 });
   const address = app.server.address();
@@ -54,17 +61,20 @@ test("snapshot, decision, revoke and public events share one revision stream", a
     const unauthenticated = await app.inject({ method: "GET", url: THCTL_INSTANCE_CONNECTIONS_PATH });
     assert.equal(unauthenticated.statusCode, 403);
 
+    const events = new WebSocket(`ws://127.0.0.1:${port}/api/events`, { headers: headers("cp_a") });
+    await once(events, "open");
     const request = service.requestConnection("session_one");
-    const events = new WebSocket(`ws://127.0.0.1:${port}${THCTL_INSTANCE_CONNECTIONS_EVENTS_PATH}`, { headers: headers("cp_a") });
     const initialEvent = await waitForMessage(events, (value) => value.type === "thctl.instance-connections.changed");
-    assert.equal(initialEvent.generation, "generation_one");
+    assert.equal(initialEvent.topic, "instances");
+    assert.deepEqual(Object.keys(initialEvent.payload).sort(), ["generation", "instanceId", "revision", "type"]);
+    assert.equal(initialEvent.payload.generation, "generation_one");
 
     const snapshot = await app.inject({ method: "GET", url: THCTL_INSTANCE_CONNECTIONS_PATH, headers: headers("cp_a") });
     assert.equal(snapshot.statusCode, 200);
     const snapshotData = snapshot.json().data;
     assert.deepEqual(snapshotData.pendingRequests.map((entry: any) => entry.requestRef), [request.requestRef]);
 
-    const changed = waitForMessage(events, (value) => value.type === "thctl.instance-connections.changed" && value.revision > initialEvent.revision);
+    const changed = waitForMessage(events, (value) => value.type === "thctl.instance-connections.changed" && value.payload.revision > initialEvent.payload.revision);
     const decision = await app.inject({
       method: "POST",
       url: `${THCTL_INSTANCE_CONNECTIONS_PATH}/requests/${encodeURIComponent(request.requestRef)}/decision`,
@@ -74,7 +84,7 @@ test("snapshot, decision, revoke and public events share one revision stream", a
     assert.equal(decision.statusCode, 200, decision.body);
     const decisionData = decision.json().data;
     assert.equal(decisionData.decision, "approve");
-    assert.ok((await changed).revision >= decisionData.snapshotRevision);
+    assert.ok((await changed).payload.revision >= decisionData.snapshotRevision);
 
     const afterApproval = await app.inject({ method: "GET", url: THCTL_INSTANCE_CONNECTIONS_PATH, headers: headers("cp_b") });
     assert.equal(afterApproval.json().data.pendingRequests.length, 1, "B still sees its own approval opportunity");

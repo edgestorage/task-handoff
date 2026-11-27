@@ -1,3 +1,4 @@
+use axum::extract::ws::WebSocket;
 use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
     Engine as _,
@@ -15,13 +16,9 @@ use controlled_instance_protocol::{
 };
 use rand::RngCore;
 use serde_json::json;
-use std::{
-    collections::{BTreeMap, VecDeque},
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use subtle::ConstantTimeEq;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use url::Url;
 
 use crate::thctl_instance_connections::{ThctlAuthorizedConnection, ThctlConnectionError};
@@ -32,11 +29,6 @@ const MAX_HTTP_HEADERS: usize = 64;
 const MAX_HTTP_HEADER_VALUE_BYTES: usize = 8_192;
 const MAX_HTTP_PATH_BYTES: usize = 4_096;
 const MAX_HTTP_BODY_BASE64_BYTES: usize = 24 * 1024 * 1024;
-const MAX_WS_EVENTS: usize = 256;
-const MAX_WS_PENDING_FRAMES: usize = 256;
-const MAX_WS_PENDING_BYTES: usize = 4 * 1024 * 1024;
-const WS_PAUSE_AT_CAPACITY: usize = 64;
-const WS_RESUME_AT_CAPACITY: usize = 192;
 
 type PendingHttpResponse = Result<ThctlInstanceBrokerHttpResponse, ThctlConnectionError>;
 
@@ -50,15 +42,11 @@ struct PendingHttp {
 
 struct WebSocketStream {
     control_plane_id: String,
+    channel_id: Option<u64>,
+    attachment_id: String,
     sender: mpsc::Sender<ThctlInstanceChannelFrame>,
-    events: mpsc::Sender<ThctlWebSocketEvent>,
-    opened: bool,
-    paused: bool,
-    pause_sent: bool,
-    pending: VecDeque<(Vec<u8>, bool)>,
-    pending_bytes: usize,
-    incoming: Vec<u8>,
-    incoming_binary: bool,
+    attached: Option<oneshot::Sender<WebSocket>>,
+    close: watch::Sender<Option<(u16, String)>>,
 }
 
 #[derive(Default)]
@@ -69,20 +57,11 @@ struct BrokerState {
 }
 
 #[derive(Debug)]
-pub enum ThctlWebSocketEvent {
-    Opened,
-    Message { data: Vec<u8>, binary: bool },
-    Pause,
-    Resume,
-    Close { code: u16, reason: String },
-    Failed { code: u16, reason: String },
-}
-
-#[derive(Debug)]
 pub struct ThctlWebSocketBridge {
     pub stream_id: u32,
     pub control_plane_id: String,
-    pub events: mpsc::Receiver<ThctlWebSocketEvent>,
+    pub attached: oneshot::Receiver<WebSocket>,
+    pub close: watch::Receiver<Option<(u16, String)>>,
 }
 
 /// Instance-local bridge for ordinary `thctl` HTTP and WebSocket commands. The
@@ -270,7 +249,9 @@ impl ThctlInstanceHttpBroker {
         }
         let connection = self.select_connection(control_plane_id)?;
         let sender = connection.sender.clone().ok_or_else(channel_unavailable)?;
-        let (events, event_rx) = mpsc::channel(MAX_WS_EVENTS);
+        let attachment_id = random_credential();
+        let (attached, attached_rx) = oneshot::channel();
+        let (close, close_rx) = watch::channel(None);
         let stream_id = {
             let mut state = self.state.lock().await;
             let stream_id = allocate_stream_id(&mut state)?;
@@ -278,15 +259,11 @@ impl ThctlInstanceHttpBroker {
                 stream_id,
                 WebSocketStream {
                     control_plane_id: connection.control_plane_id.clone(),
+                    channel_id: connection.channel_id,
+                    attachment_id: attachment_id.clone(),
                     sender: sender.clone(),
-                    events,
-                    opened: false,
-                    paused: false,
-                    pause_sent: false,
-                    pending: VecDeque::new(),
-                    pending_bytes: 0,
-                    incoming: Vec::new(),
-                    incoming_binary: false,
+                    attached: Some(attached),
+                    close,
                 },
             );
             stream_id
@@ -298,6 +275,7 @@ impl ThctlInstanceHttpBroker {
                 target,
                 protocols,
                 (write_confirmed).then_some(true),
+                attachment_id,
             ),
         ) {
             self.state.lock().await.web_sockets.remove(&stream_id);
@@ -306,80 +284,50 @@ impl ThctlInstanceHttpBroker {
         Ok(ThctlWebSocketBridge {
             stream_id,
             control_plane_id: connection.control_plane_id,
-            events: event_rx,
+            attached: attached_rx,
+            close: close_rx,
         })
     }
 
-    pub async fn send_web_socket_message(
+    pub async fn attach_web_socket(
         &self,
-        stream_id: u32,
         control_plane_id: &str,
-        data: &[u8],
-        binary: bool,
-    ) -> Result<(), ThctlConnectionError> {
-        if data.len() > THCTL_INSTANCE_STREAM_MAX_MESSAGE_BYTES {
-            return Err(ThctlConnectionError::new(
-                "THCTL_INSTANCE_MESSAGE_TOO_LARGE",
-                "The local WebSocket message is too large.",
-                413,
-            ));
-        }
+        attachment_id: &str,
+        socket: WebSocket,
+    ) -> Result<(), WebSocket> {
+        let channel_id = self
+            .connection(control_plane_id)
+            .and_then(|connection| connection.channel_id);
         let mut state = self.state.lock().await;
-        let Some(stream) = state
+        let Some(attachment) = state
             .web_sockets
-            .get_mut(&stream_id)
-            .filter(|stream| stream.control_plane_id == control_plane_id)
+            .values_mut()
+            .find(|stream| {
+                stream.control_plane_id == control_plane_id
+                    && channel_id.is_some()
+                    && stream.channel_id == channel_id
+                    && stream.attachment_id == attachment_id
+            })
+            .and_then(|stream| stream.attached.take())
         else {
-            return Err(channel_unavailable());
+            return Err(socket);
         };
-        if !stream.opened || stream.paused {
-            if stream.pending.len() >= MAX_WS_PENDING_FRAMES
-                || stream.pending_bytes + data.len() > MAX_WS_PENDING_BYTES
-            {
-                return Err(ThctlConnectionError::new(
-                    "THCTL_INSTANCE_BACKPRESSURE_LIMIT",
-                    "The local WebSocket producer exceeded the queued message limit.",
-                    429,
-                ));
-            }
-            stream.pending_bytes += data.len();
-            stream.pending.push_back((data.to_vec(), binary));
-            return Ok(());
-        }
-        send_data_chunks(&stream.sender, stream_id, data, binary)
+        attachment.send(socket)
     }
 
-    pub async fn close_web_socket(
-        &self,
-        stream_id: u32,
-        control_plane_id: &str,
-        code: u16,
-        reason: &str,
-    ) {
-        let removed = {
-            let mut state = self.state.lock().await;
-            state
-                .web_sockets
-                .get(&stream_id)
-                .is_some_and(|stream| stream.control_plane_id == control_plane_id)
-                .then(|| state.web_sockets.remove(&stream_id))
-                .flatten()
-        };
-        if removed.is_none() {
-            return;
-        }
-        if let Some(sender) = self
-            .connection(control_plane_id)
-            .and_then(|connection| connection.sender)
+    pub async fn close_web_socket(&self, stream_id: u32, control_plane_id: &str) {
+        let mut state = self.state.lock().await;
+        if state
+            .web_sockets
+            .get(&stream_id)
+            .is_some_and(|stream| stream.control_plane_id == control_plane_id)
         {
-            let _ = send_control(
-                &sender,
-                ThctlInstanceControlMessage::stream_close(
-                    stream_id,
-                    normalized_close_code(code),
-                    truncate_close_reason(reason),
-                ),
-            );
+            if let Some(stream) = state.web_sockets.remove(&stream_id) {
+                let _ = send_control(
+                    &stream.sender,
+                    ThctlInstanceControlMessage::stream_cancel(stream_id, None),
+                );
+            }
         }
     }
 
@@ -409,154 +357,65 @@ impl ThctlInstanceHttpBroker {
                 pending.status = status;
                 pending.headers = headers;
             }
-            ThctlInstanceControlMessage::StreamOpened { .. } => {
-                let flushed = {
-                    let mut state = self.state.lock().await;
-                    state
-                        .web_sockets
-                        .get_mut(&stream_id)
-                        .filter(|stream| stream.control_plane_id == control_plane_id)
-                        .map(|stream| {
-                            stream.opened = true;
-                            flush_web_socket_pending(stream_id, stream)
-                        })
-                        .unwrap_or(Ok(()))
-                };
-                if let Err(error) = flushed {
-                    self.push_web_socket_event(
-                        control_plane_id,
-                        stream_id,
-                        ThctlWebSocketEvent::Failed {
-                            code: 1011,
-                            reason: error.message,
-                        },
-                    )
-                    .await;
-                    return;
-                }
-                self.push_web_socket_event(
-                    control_plane_id,
-                    stream_id,
-                    ThctlWebSocketEvent::Opened,
-                )
-                .await;
-            }
             ThctlInstanceControlMessage::StreamEnd { .. } => {
-                let pending = self.take_pending(control_plane_id, stream_id).await;
-                if let Some(pending) = pending {
+                if let Some(pending) = self.take_pending(control_plane_id, stream_id).await {
                     complete_http(pending);
-                } else {
-                    self.push_web_socket_event(
-                        control_plane_id,
-                        stream_id,
-                        ThctlWebSocketEvent::Close {
-                            code: 1000,
-                            reason: String::new(),
-                        },
-                    )
-                    .await;
-                }
-            }
-            ThctlInstanceControlMessage::StreamClose { code, reason, .. } => {
-                if let Some(pending) = self.take_pending(control_plane_id, stream_id).await {
-                    let _ = pending.respond.send(Err(stream_error(
-                        "THCTL_INSTANCE_STREAM_CLOSED",
-                        if reason.is_empty() {
-                            "The Control Plane closed the managed thctl stream."
-                        } else {
-                            &reason
-                        },
-                        409,
-                    )));
-                } else {
-                    self.push_web_socket_event(
-                        control_plane_id,
-                        stream_id,
-                        ThctlWebSocketEvent::Close { code, reason },
-                    )
-                    .await;
-                }
-            }
-            ThctlInstanceControlMessage::StreamCancel { reason, .. } => {
-                if let Some(pending) = self.take_pending(control_plane_id, stream_id).await {
-                    let _ = pending.respond.send(Err(stream_error(
-                        "THCTL_INSTANCE_STREAM_CANCELLED",
-                        reason
-                            .as_deref()
-                            .unwrap_or("The managed thctl stream was cancelled."),
-                        499,
-                    )));
-                } else {
-                    self.push_web_socket_event(
-                        control_plane_id,
-                        stream_id,
-                        ThctlWebSocketEvent::Close {
-                            code: 1000,
-                            reason: reason.unwrap_or_else(|| {
-                                "The Control Plane cancelled the WebSocket stream.".to_string()
-                            }),
-                        },
-                    )
-                    .await;
                 }
             }
             ThctlInstanceControlMessage::StreamError { error, .. } => {
                 if let Some(pending) = self.take_pending(control_plane_id, stream_id).await {
                     let _ = pending.respond.send(Err(control_error(error)));
                 } else {
-                    self.push_web_socket_event(
-                        control_plane_id,
-                        stream_id,
-                        ThctlWebSocketEvent::Failed {
-                            code: 1011,
-                            reason: error.message,
-                        },
-                    )
-                    .await;
+                    self.close_remote_web_socket(control_plane_id, stream_id, 1011, error.message)
+                        .await;
                 }
             }
-            ThctlInstanceControlMessage::StreamPause { .. } => {
-                if let Some(stream) = self.state.lock().await.web_sockets.get_mut(&stream_id) {
-                    if stream.control_plane_id == control_plane_id {
-                        stream.paused = true;
-                    }
+            ThctlInstanceControlMessage::StreamClose { code, reason, .. } => {
+                if let Some(pending) = self.take_pending(control_plane_id, stream_id).await {
+                    let _ = pending.respond.send(Err(stream_error(
+                        "THCTL_INSTANCE_STREAM_CLOSED",
+                        &reason,
+                        409,
+                    )));
+                } else {
+                    self.close_remote_web_socket(control_plane_id, stream_id, code, reason)
+                        .await;
                 }
-                self.push_web_socket_event(control_plane_id, stream_id, ThctlWebSocketEvent::Pause)
-                    .await;
             }
-            ThctlInstanceControlMessage::StreamResume { .. } => {
-                let flushed = {
-                    let mut state = self.state.lock().await;
-                    state
-                        .web_sockets
-                        .get_mut(&stream_id)
-                        .filter(|stream| stream.control_plane_id == control_plane_id)
-                        .map(|stream| {
-                            stream.paused = false;
-                            flush_web_socket_pending(stream_id, stream)
-                        })
-                        .unwrap_or(Ok(()))
-                };
-                if let Err(error) = flushed {
-                    self.push_web_socket_event(
-                        control_plane_id,
-                        stream_id,
-                        ThctlWebSocketEvent::Failed {
-                            code: 1011,
-                            reason: error.message,
-                        },
-                    )
-                    .await;
-                    return;
+            ThctlInstanceControlMessage::StreamCancel { reason, .. } => {
+                let reason =
+                    reason.unwrap_or_else(|| "The managed thctl stream was cancelled.".into());
+                if let Some(pending) = self.take_pending(control_plane_id, stream_id).await {
+                    let _ = pending.respond.send(Err(stream_error(
+                        "THCTL_INSTANCE_STREAM_CANCELLED",
+                        &reason,
+                        499,
+                    )));
+                } else {
+                    self.close_remote_web_socket(control_plane_id, stream_id, 1000, reason)
+                        .await;
                 }
-                self.push_web_socket_event(
-                    control_plane_id,
-                    stream_id,
-                    ThctlWebSocketEvent::Resume,
-                )
-                .await;
             }
             _ => {}
+        }
+    }
+
+    async fn close_remote_web_socket(
+        &self,
+        control_plane_id: &str,
+        stream_id: u32,
+        code: u16,
+        reason: String,
+    ) {
+        let mut state = self.state.lock().await;
+        if state
+            .web_sockets
+            .get(&stream_id)
+            .is_some_and(|stream| stream.control_plane_id == control_plane_id)
+        {
+            if let Some(stream) = state.web_sockets.remove(&stream_id) {
+                stream.close.send_replace(Some((code, reason)));
+            }
         }
     }
 
@@ -565,64 +424,27 @@ impl ThctlInstanceHttpBroker {
             return;
         };
         let mut state = self.state.lock().await;
-        if let Some(pending) = state
+        let Some(pending) = state
             .pending_http
             .get_mut(&frame.stream_id)
             .filter(|pending| pending.control_plane_id == control_plane_id)
-        {
-            if pending.chunks.len() + frame.data.len() > THCTL_INSTANCE_STREAM_MAX_MESSAGE_BYTES {
-                let pending = state
-                    .pending_http
-                    .remove(&frame.stream_id)
-                    .expect("pending stream exists");
+        else {
+            return;
+        };
+        if pending.chunks.len() + frame.data.len() > THCTL_INSTANCE_STREAM_MAX_MESSAGE_BYTES {
+            if let Some(pending) = state.pending_http.remove(&frame.stream_id) {
                 let _ = pending.respond.send(Err(stream_error(
                     "THCTL_INSTANCE_RESPONSE_TOO_LARGE",
                     "The managed thctl response body is too large.",
                     413,
                 )));
-                return;
             }
+        } else {
             pending.chunks.extend_from_slice(&frame.data);
-            return;
         }
-        let Some(stream) = state
-            .web_sockets
-            .get_mut(&frame.stream_id)
-            .filter(|stream| stream.control_plane_id == control_plane_id)
-        else {
-            return;
-        };
-        stream.incoming_binary |= frame.binary;
-        stream.incoming.extend_from_slice(&frame.data);
-        if stream.incoming.len() > THCTL_INSTANCE_STREAM_MAX_MESSAGE_BYTES {
-            let stream = state
-                .web_sockets
-                .remove(&frame.stream_id)
-                .expect("web socket stream exists");
-            let event = ThctlWebSocketEvent::Failed {
-                code: 1013,
-                reason: "The Control Plane response message is too large.".to_string(),
-            };
-            drop(state);
-            let _ = stream.events.send(event).await;
-            return;
-        }
-        if frame.more {
-            return;
-        }
-        let data = std::mem::take(&mut stream.incoming);
-        let binary = stream.incoming_binary;
-        stream.incoming_binary = false;
-        drop(state);
-        self.push_web_socket_event(
-            control_plane_id,
-            frame.stream_id,
-            ThctlWebSocketEvent::Message { data, binary },
-        )
-        .await;
     }
 
-    pub async fn channel_closed(&self, control_plane_id: &str) {
+    pub async fn channel_closed(&self, control_plane_id: &str, close_code: u16) {
         let (pending, web_sockets) = {
             let mut state = self.state.lock().await;
             let request_ids = state
@@ -657,10 +479,9 @@ impl ThctlInstanceHttpBroker {
             let _ = pending.respond.send(Err(error.clone()));
         }
         for stream in web_sockets {
-            let _ = stream.events.try_send(ThctlWebSocketEvent::Failed {
-                code: 1011,
-                reason: error.message.clone(),
-            });
+            stream
+                .close
+                .send_replace(Some((close_code, error.message.clone())));
         }
     }
 
@@ -681,98 +502,9 @@ impl ThctlInstanceHttpBroker {
             let _ = pending.respond.send(Err(error.clone()));
         }
         for stream in web_sockets.into_values() {
-            let _ = stream.events.try_send(ThctlWebSocketEvent::Close {
-                code: 1001,
-                reason: error.message.clone(),
-            });
-        }
-    }
-
-    pub async fn web_socket_event_drained(&self, control_plane_id: &str, stream_id: u32) {
-        let removed = {
-            let mut state = self.state.lock().await;
-            let Some(stream) = state
-                .web_sockets
-                .get_mut(&stream_id)
-                .filter(|stream| stream.control_plane_id == control_plane_id)
-            else {
-                return;
-            };
-            if !stream.pause_sent || stream.events.capacity() < WS_RESUME_AT_CAPACITY {
-                return;
-            }
-            if send_control(
-                &stream.sender,
-                ThctlInstanceControlMessage::stream_resume(stream_id),
-            )
-            .is_ok()
-            {
-                stream.pause_sent = false;
-                None
-            } else {
-                state.web_sockets.remove(&stream_id)
-            }
-        };
-        if let Some(stream) = removed {
-            let _ = stream.events.try_send(ThctlWebSocketEvent::Failed {
-                code: 1011,
-                reason: "The instance broker connection closed.".to_string(),
-            });
-        }
-    }
-
-    async fn push_web_socket_event(
-        &self,
-        control_plane_id: &str,
-        stream_id: u32,
-        event: ThctlWebSocketEvent,
-    ) {
-        let removed = {
-            let mut state = self.state.lock().await;
-            let Some(stream) = state
-                .web_sockets
-                .get_mut(&stream_id)
-                .filter(|stream| stream.control_plane_id == control_plane_id)
-            else {
-                return;
-            };
-            let sender = stream.sender.clone();
-            let mut remove = false;
-            let mut slow_consumer = false;
-            if !stream.pause_sent && stream.events.capacity() <= WS_PAUSE_AT_CAPACITY {
-                stream.pause_sent = true;
-                remove = send_control(
-                    &stream.sender,
-                    ThctlInstanceControlMessage::stream_pause(stream_id),
-                )
-                .is_err();
-            }
-            if !remove && stream.events.try_send(event).is_err() {
-                remove = true;
-                slow_consumer = true;
-            }
-            if remove {
-                let removed = state.web_sockets.remove(&stream_id);
-                if slow_consumer {
-                    let _ = send_control(
-                        &sender,
-                        ThctlInstanceControlMessage::stream_close(
-                            stream_id,
-                            1013,
-                            truncate_close_reason("The local WebSocket consumer is too slow."),
-                        ),
-                    );
-                }
-                removed
-            } else {
-                None
-            }
-        };
-        if let Some(stream) = removed {
-            let _ = stream.events.try_send(ThctlWebSocketEvent::Failed {
-                code: 1013,
-                reason: "The local WebSocket consumer is too slow.".to_string(),
-            });
+            stream
+                .close
+                .send_replace(Some((1001, error.message.clone())));
         }
     }
 
@@ -910,21 +642,6 @@ fn send_data_chunks(
         sender
             .try_send(ThctlInstanceChannelFrame::Binary(encoded))
             .map_err(|_| channel_unavailable())?;
-    }
-    Ok(())
-}
-
-fn flush_web_socket_pending(
-    stream_id: u32,
-    stream: &mut WebSocketStream,
-) -> Result<(), ThctlConnectionError> {
-    if !stream.opened || stream.paused {
-        return Ok(());
-    }
-    let pending = std::mem::take(&mut stream.pending);
-    stream.pending_bytes = 0;
-    for (data, binary) in pending {
-        send_data_chunks(&stream.sender, stream_id, &data, binary)?;
     }
     Ok(())
 }
@@ -1070,18 +787,6 @@ fn is_shell_target(pathname: &str) -> bool {
         && parts[1] == "controlled-instances"
         && !parts[2].is_empty()
         && parts[3] == "shell"
-}
-
-fn normalized_close_code(code: u16) -> u16 {
-    if (1000..=4999).contains(&code) {
-        code
-    } else {
-        1000
-    }
-}
-
-fn truncate_close_reason(reason: &str) -> String {
-    reason.chars().take(123).collect()
 }
 
 fn invalid_request(message: &str) -> ThctlConnectionError {
@@ -1357,310 +1062,40 @@ mod tests {
         });
         let _ = next_control(&mut harness.receiver).await;
         while harness.receiver.try_recv().is_ok() {}
-        broker.channel_closed("cp_a").await;
+        broker.channel_closed("cp_a", 1011).await;
         let error = task.await.expect("task").expect_err("disconnect");
         assert_eq!(error.code, "THCTL_CONNECTION_DISCONNECTED");
         assert!(harness.receiver.try_recv().is_err());
     }
 
     #[tokio::test]
-    async fn bridges_a_local_websocket_stream_with_text_binary_pause_and_close() {
+    async fn independent_websocket_waits_for_the_selected_control_plane_and_cancels_on_disconnect()
+    {
         let mut harness = harness();
-        let broker = Arc::new(harness.broker);
-        let mut bridge = broker
+        let mut bridge = harness
+            .broker
             .begin_web_socket("instance-secret", "/api/events", Vec::new(), None, false)
             .await
-            .expect("websocket bridge");
-        let open = next_control(&mut harness.receiver).await;
-        assert!(matches!(
-            open,
-            ThctlInstanceControlMessage::StreamOpen {
-                kind: ThctlInstanceStreamKind::Websocket,
-                ..
-            }
-        ));
-        broker
+            .expect("websocket");
+        let frame = next_control(&mut harness.receiver).await;
+        assert!(
+            matches!(frame, ThctlInstanceControlMessage::StreamOpen { attachment_id: Some(id), .. } if id.len() == 43)
+        );
+        harness
+            .broker
             .receive_control_frame(
-                "cp_a",
-                ThctlInstanceControlMessage::StreamOpened {
-                    stream_id: bridge.stream_id,
-                    kind: ThctlInstanceStreamKind::Websocket,
-                    status: None,
-                    headers: None,
-                    protocols: Some(Vec::new()),
-                },
+                "cp_other",
+                ThctlInstanceControlMessage::stream_close(bridge.stream_id, 1008, "not yours"),
             )
             .await;
-        assert!(matches!(
-            bridge.events.recv().await,
-            Some(ThctlWebSocketEvent::Opened)
-        ));
-
-        broker
-            .receive_data_frame(
-                "cp_a",
-                &encode_thctl_instance_stream_data_frame(&ThctlInstanceStreamDataFrame {
-                    stream_id: bridge.stream_id,
-                    data: b"he".to_vec(),
-                    binary: false,
-                    more: true,
-                })
-                .unwrap(),
-            )
-            .await;
-        broker
-            .receive_data_frame(
-                "cp_a",
-                &encode_thctl_instance_stream_data_frame(&ThctlInstanceStreamDataFrame {
-                    stream_id: bridge.stream_id,
-                    data: b"llo".to_vec(),
-                    binary: false,
-                    more: false,
-                })
-                .unwrap(),
-            )
-            .await;
-        let Some(ThctlWebSocketEvent::Message { data, binary }) = bridge.events.recv().await else {
-            panic!("expected text message");
-        };
-        assert_eq!(data, b"hello");
-        assert!(!binary);
-
-        broker
-            .receive_control_frame(
-                "cp_a",
-                ThctlInstanceControlMessage::stream_pause(bridge.stream_id),
-            )
-            .await;
-        assert!(matches!(
-            bridge.events.recv().await,
-            Some(ThctlWebSocketEvent::Pause)
-        ));
-        broker
-            .receive_control_frame(
-                "cp_a",
-                ThctlInstanceControlMessage::stream_resume(bridge.stream_id),
-            )
-            .await;
-        assert!(matches!(
-            bridge.events.recv().await,
-            Some(ThctlWebSocketEvent::Resume)
-        ));
-
-        broker
-            .send_web_socket_message(bridge.stream_id, "cp_a", &[0, 255, 10], true)
-            .await
-            .expect("binary local message");
-        let frame = next_data(&mut harness.receiver).await;
-        assert_eq!(frame.data, vec![0, 255, 10]);
-        assert!(frame.binary);
-        broker
-            .close_web_socket(bridge.stream_id, "cp_a", 4001, "Authorization changed.")
-            .await;
-        assert!(matches!(
-            next_control(&mut harness.receiver).await,
-            ThctlInstanceControlMessage::StreamClose { code: 4001, .. }
-        ));
-        broker
-            .receive_control_frame(
-                "cp_a",
-                ThctlInstanceControlMessage::StreamClose {
-                    stream_id: bridge.stream_id,
-                    code: 4001,
-                    reason: "Authorization changed.".to_string(),
-                },
-            )
-            .await;
-        assert!(bridge.events.recv().await.is_none());
-    }
-
-    #[tokio::test]
-    async fn queues_local_websocket_messages_until_opened_or_resumed() {
-        let mut harness = harness();
-        let broker = Arc::new(harness.broker);
-        let mut bridge = broker
-            .begin_web_socket("instance-secret", "/api/events", Vec::new(), None, false)
-            .await
-            .expect("websocket bridge");
-        let _ = next_control(&mut harness.receiver).await;
-
-        broker
-            .send_web_socket_message(bridge.stream_id, "cp_a", b"before-open", false)
-            .await
-            .expect("queued before open");
-        assert!(harness.receiver.try_recv().is_err());
-
-        broker
-            .receive_control_frame(
-                "cp_a",
-                ThctlInstanceControlMessage::StreamOpened {
-                    stream_id: bridge.stream_id,
-                    kind: ThctlInstanceStreamKind::Websocket,
-                    status: None,
-                    headers: None,
-                    protocols: Some(Vec::new()),
-                },
-            )
-            .await;
-        assert!(matches!(
-            bridge.events.recv().await,
-            Some(ThctlWebSocketEvent::Opened)
-        ));
-        let opened = next_data(&mut harness.receiver).await;
-        assert_eq!(opened.data, b"before-open");
-        assert!(!opened.binary);
-
-        broker
-            .receive_control_frame(
-                "cp_a",
-                ThctlInstanceControlMessage::stream_pause(bridge.stream_id),
-            )
-            .await;
-        assert!(matches!(
-            bridge.events.recv().await,
-            Some(ThctlWebSocketEvent::Pause)
-        ));
-        broker
-            .send_web_socket_message(bridge.stream_id, "cp_a", &[1, 2, 3], true)
-            .await
-            .expect("queued while paused");
-        assert!(harness.receiver.try_recv().is_err());
-
-        broker
-            .receive_control_frame(
-                "cp_a",
-                ThctlInstanceControlMessage::stream_resume(bridge.stream_id),
-            )
-            .await;
-        assert!(matches!(
-            bridge.events.recv().await,
-            Some(ThctlWebSocketEvent::Resume)
-        ));
-        let resumed = next_data(&mut harness.receiver).await;
-        assert_eq!(resumed.data, vec![1, 2, 3]);
-        assert!(resumed.binary);
-    }
-
-    #[tokio::test]
-    async fn closes_remote_websocket_stream_when_event_queue_is_full() {
-        let mut harness = harness();
-        let broker = Arc::new(harness.broker);
-        let mut bridge = broker
-            .begin_web_socket("instance-secret", "/api/events", Vec::new(), None, false)
-            .await
-            .expect("websocket bridge");
-        let _ = next_control(&mut harness.receiver).await;
-        broker
-            .receive_control_frame(
-                "cp_a",
-                ThctlInstanceControlMessage::StreamOpened {
-                    stream_id: bridge.stream_id,
-                    kind: ThctlInstanceStreamKind::Websocket,
-                    status: None,
-                    headers: None,
-                    protocols: Some(Vec::new()),
-                },
-            )
-            .await;
-        assert!(matches!(
-            bridge.events.recv().await,
-            Some(ThctlWebSocketEvent::Opened)
-        ));
-
-        for index in 0..=MAX_WS_EVENTS {
-            broker
-                .receive_data_frame(
-                    "cp_a",
-                    &encode_thctl_instance_stream_data_frame(&ThctlInstanceStreamDataFrame {
-                        stream_id: bridge.stream_id,
-                        data: index.to_string().into_bytes(),
-                        binary: false,
-                        more: false,
-                    })
-                    .unwrap(),
-                )
-                .await;
-        }
-
-        let close = tokio::time::timeout(Duration::from_secs(1), async {
-            loop {
-                match next_control(&mut harness.receiver).await {
-                    ThctlInstanceControlMessage::StreamClose { code, reason, .. } => {
-                        return (code, reason)
-                    }
-                    _ => continue,
-                }
-            }
-        })
-        .await
-        .expect("stream close");
-        assert_eq!(close.0, 1013);
-        assert!(close.1.contains("too slow"));
-    }
-
-    #[tokio::test]
-    async fn pauses_and_resumes_remote_websocket_output_on_event_backpressure() {
-        let mut harness = harness();
-        let broker = Arc::new(harness.broker);
-        let mut bridge = broker
-            .begin_web_socket("instance-secret", "/api/events", Vec::new(), None, false)
-            .await
-            .expect("websocket bridge");
-        let _ = next_control(&mut harness.receiver).await;
-        broker
-            .receive_control_frame(
-                "cp_a",
-                ThctlInstanceControlMessage::StreamOpened {
-                    stream_id: bridge.stream_id,
-                    kind: ThctlInstanceStreamKind::Websocket,
-                    status: None,
-                    headers: None,
-                    protocols: Some(Vec::new()),
-                },
-            )
-            .await;
-        assert!(matches!(
-            bridge.events.recv().await,
-            Some(ThctlWebSocketEvent::Opened)
-        ));
-
-        for index in 0..=MAX_WS_EVENTS - WS_PAUSE_AT_CAPACITY {
-            broker
-                .receive_data_frame(
-                    "cp_a",
-                    &encode_thctl_instance_stream_data_frame(&ThctlInstanceStreamDataFrame {
-                        stream_id: bridge.stream_id,
-                        data: index.to_string().into_bytes(),
-                        binary: false,
-                        more: false,
-                    })
-                    .unwrap(),
-                )
-                .await;
-        }
-        let pause =
-            tokio::time::timeout(Duration::from_secs(1), next_control(&mut harness.receiver))
-                .await
-                .expect("stream pause");
-        assert!(matches!(
-            pause,
-            ThctlInstanceControlMessage::StreamPause { .. }
-        ));
-
-        for _ in 0..=WS_RESUME_AT_CAPACITY - WS_PAUSE_AT_CAPACITY {
-            assert!(bridge.events.recv().await.is_some());
-            broker
-                .web_socket_event_drained("cp_a", bridge.stream_id)
-                .await;
-        }
-        let resume =
-            tokio::time::timeout(Duration::from_secs(1), next_control(&mut harness.receiver))
-                .await
-                .expect("stream resume");
-        assert!(matches!(
-            resume,
-            ThctlInstanceControlMessage::StreamResume { .. }
-        ));
+        assert!(!bridge.close.has_changed().unwrap());
+        harness.broker.channel_closed("cp_a", 1011).await;
+        assert!(bridge.close.changed().await.is_ok());
+        assert_eq!(
+            bridge.close.borrow().as_ref().map(|close| close.0),
+            Some(1011)
+        );
+        assert!(bridge.attached.await.is_err());
     }
 
     #[tokio::test]
@@ -1708,10 +1143,11 @@ mod tests {
             task.await.expect("task").expect_err("closed").code,
             "THCTL_CONNECTION_DISCONNECTED"
         );
-        assert!(matches!(
-            bridge.events.recv().await,
-            Some(ThctlWebSocketEvent::Close { code: 1001, .. })
-        ));
+        assert!(bridge.close.changed().await.is_ok());
+        assert_eq!(
+            bridge.close.borrow().as_ref().map(|close| close.0),
+            Some(1001)
+        );
         assert_eq!(harness.connections.lock().unwrap().len(), 1);
     }
 

@@ -787,6 +787,13 @@ test("app inventory protocol is strict and stored legacy app capability is disca
       pageHosts: [],
       targetCdp: false,
     },
+    // Compatibility for v0.0.63: stored instances without the additive thctl transport normalize it to unsupported.
+    thctlInstanceConnections: {
+      supported: false,
+      providers: [],
+      authorizationScopes: [],
+      streamTransport: { supported: false, maxFrameBytes: 128 * 1024, maxStreams: 64 },
+    },
   } });
   assert.deepEqual(warnings, [{ instanceId: "inst_legacy_apps", field: "capabilities.apps" }]);
 });
@@ -6803,6 +6810,141 @@ test("node agent pairs additional control planes with one-time join tokens", asy
     remoteAddress: "203.0.113.10",
   });
   assert.equal(signedAfterRestart.statusCode, 200);
+});
+
+test("node agent rebinds a historical pairing to its authenticated Control Plane identity", async (t) => {
+  const dataDir = tempDataDir("node-agent-pairing-identity-rebind");
+  const nodeId = "node_pairing_identity_rebind";
+  const app = await createNodeAgentApp({
+    dataDir,
+    logger: false,
+    nodeId,
+    token: "agent-secret",
+  });
+  t.after(() => app.close());
+
+  const invite = await app.inject({
+    method: "POST",
+    url: "/api/node-agent/pairing/invites",
+    headers: { authorization: "Bearer agent-secret" },
+    payload: { controlPlaneName: "Historical Control Plane" },
+    remoteAddress: "127.0.0.1",
+  });
+  const paired = await app.inject({
+    method: "POST",
+    url: "/api/node-agent/pairing/complete",
+    payload: { joinToken: invite.json().data.joinToken },
+    remoteAddress: "203.0.113.20",
+  });
+  assert.equal(paired.statusCode, 201, paired.body);
+  const credential = paired.json().data;
+
+  const before = new NodeAgentIdentityStore(nodeAgentStorePaths(dataDir)).read().controlPlanePairings
+    .find((pairing) => pairing.keyId === credential.keyId);
+  assert.ok(before);
+  assert.notEqual(before.id, "control_plane_historical");
+
+  const bindBody = JSON.stringify({ controlPlaneId: "control_plane_historical" });
+  const sign = (selectedCredential, method, pathWithQuery, body) => createNodeAgentHmacHeaders({
+    nodeId,
+    keyId: selectedCredential.keyId,
+    secret: selectedCredential.secret,
+    method,
+    pathWithQuery,
+    body,
+  });
+  const bound = await app.inject({
+    method: "PUT",
+    url: "/api/node-agent/pairing/current/identity",
+    headers: {
+      "content-type": "application/json",
+      ...sign(credential, "PUT", "/api/node-agent/pairing/current/identity", bindBody),
+    },
+    payload: bindBody,
+    remoteAddress: "203.0.113.20",
+  });
+  assert.equal(bound.statusCode, 200, bound.body);
+  assert.equal(bound.json().data.id, "control_plane_historical");
+  assert.equal(bound.json().data.current, true);
+  assert.equal(bound.json().data.secret, undefined);
+
+  const stored = new NodeAgentIdentityStore(nodeAgentStorePaths(dataDir)).read().controlPlanePairings
+    .find((pairing) => pairing.keyId === credential.keyId);
+  assert.equal(stored.id, "control_plane_historical");
+  assert.equal(stored.secret, credential.secret);
+
+  const signedAfterBind = await app.inject({
+    method: "GET",
+    url: "/api/node-agent/health",
+    headers: sign(credential, "GET", "/api/node-agent/health"),
+    remoteAddress: "203.0.113.20",
+  });
+  assert.equal(signedAfterBind.statusCode, 200);
+
+  const secondInviteBody = JSON.stringify({ controlPlaneName: "Other Control Plane" });
+  const secondInvite = await app.inject({
+    method: "POST",
+    url: "/api/node-agent/pairing/invites",
+    headers: {
+      "content-type": "application/json",
+      ...sign(credential, "POST", "/api/node-agent/pairing/invites", secondInviteBody),
+    },
+    payload: secondInviteBody,
+    remoteAddress: "127.0.0.1",
+  });
+  const secondPaired = await app.inject({
+    method: "POST",
+    url: "/api/node-agent/pairing/complete",
+    payload: {
+      joinToken: secondInvite.json().data.joinToken,
+      controlPlaneId: "control_plane_other",
+    },
+    remoteAddress: "203.0.113.21",
+  });
+  assert.equal(secondPaired.statusCode, 201, secondPaired.body);
+  const secondCredential = secondPaired.json().data;
+  const conflictBody = JSON.stringify({ controlPlaneId: "control_plane_historical" });
+  const conflict = await app.inject({
+    method: "PUT",
+    url: "/api/node-agent/pairing/current/identity",
+    headers: {
+      "content-type": "application/json",
+      ...sign(secondCredential, "PUT", "/api/node-agent/pairing/current/identity", conflictBody),
+    },
+    payload: conflictBody,
+    remoteAddress: "203.0.113.21",
+  });
+  assert.equal(conflict.statusCode, 409);
+  assert.equal(conflict.json().error.code, "NODE_AGENT_PAIRING_IDENTITY_CONFLICT");
+
+  const revokeBody = JSON.stringify({});
+  const revokedSecond = await app.inject({
+    method: "DELETE",
+    url: "/api/node-agent/pairing/current",
+    headers: {
+      "content-type": "application/json",
+      ...sign(secondCredential, "DELETE", "/api/node-agent/pairing/current", revokeBody),
+    },
+    payload: revokeBody,
+    remoteAddress: "203.0.113.21",
+  });
+  assert.equal(revokedSecond.statusCode, 200, revokedSecond.body);
+
+  const rebindAfterRevokeBody = JSON.stringify({ controlPlaneId: "control_plane_other" });
+  const reboundAfterRevoke = await app.inject({
+    method: "PUT",
+    url: "/api/node-agent/pairing/current/identity",
+    headers: {
+      "content-type": "application/json",
+      ...sign(credential, "PUT", "/api/node-agent/pairing/current/identity", rebindAfterRevokeBody),
+    },
+    payload: rebindAfterRevokeBody,
+    remoteAddress: "203.0.113.20",
+  });
+  assert.equal(reboundAfterRevoke.statusCode, 200, reboundAfterRevoke.body);
+  const pairingsAfterRevoke = new NodeAgentIdentityStore(nodeAgentStorePaths(dataDir)).read().controlPlanePairings;
+  assert.equal(pairingsAfterRevoke.filter((pairing) => pairing.id === "control_plane_other").length, 1);
+  assert.equal(pairingsAfterRevoke.find((pairing) => pairing.id === "control_plane_other").keyId, credential.keyId);
 });
 
 test("node agent allows a paired-HMAC credential to revoke only itself through the compensation endpoint", async (t) => {

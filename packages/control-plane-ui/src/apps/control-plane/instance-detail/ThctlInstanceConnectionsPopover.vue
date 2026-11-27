@@ -19,26 +19,30 @@
       :collision-padding="12"
       :side-offset="8"
     >
-      <header class="thctl-connections-head">
-        <span class="thctl-connections-title">
-          <Bot :size="15" aria-hidden="true" />
-          <strong>{{ t("sessions.thctlConnections.title") }}</strong>
-          <small>{{ instanceName }}</small>
-        </span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          class="thctl-connections-refresh"
-          :disabled="loading"
-          :aria-label="t('sessions.thctlConnections.refresh')"
-          :title="t('sessions.thctlConnections.refresh')"
-          @click="refresh"
-        >
-          <RefreshCw :size="14" :class="{ spinning: loading }" />
-        </Button>
-      </header>
-      <p class="thctl-connections-scope">{{ t("sessions.thctlConnections.scopeHint") }}</p>
+      <div class="thctl-connections-summary">
+        <header class="thctl-connections-head">
+          <span class="thctl-connections-title">
+            <Bot :size="15" aria-hidden="true" />
+            <span class="thctl-connections-title-copy">
+              <strong>{{ t("sessions.thctlConnections.title") }}</strong>
+              <small>{{ instanceName }}</small>
+            </span>
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            class="thctl-connections-refresh"
+            :disabled="loading"
+            :aria-label="t('sessions.thctlConnections.refresh')"
+            :title="t('sessions.thctlConnections.refresh')"
+            @click="refresh"
+          >
+            <RefreshCw :size="14" :class="{ spinning: loading }" />
+          </Button>
+        </header>
+        <p class="thctl-connections-scope">{{ t("sessions.thctlConnections.scopeHint") }}</p>
+      </div>
       <div v-if="error" class="thctl-connections-error" role="alert">{{ error }}</div>
       <div v-else-if="loading && !snapshot" class="thctl-connections-state" role="status">
         <LoaderCircle :size="15" class="spinning" />
@@ -56,13 +60,19 @@
               :key="request.requestRef"
               class="thctl-connection-card is-pending"
             >
-              <span class="thctl-connection-state">
-                <LoaderCircle :size="14" />
-                <span>{{ t("sessions.thctlConnections.state.pending") }}</span>
-              </span>
+              <div class="thctl-connection-heading">
+                <span class="thctl-connection-identity">
+                  <strong class="thctl-connection-name" :title="request.requestRef">{{ request.requestRef }}</strong>
+                  <small class="thctl-connection-id" :title="request.requesterSessionId">{{ t("sessions.thctlConnections.requester") }} · {{ request.requesterSessionId }}</small>
+                </span>
+                <span class="thctl-connection-badges">
+                  <Badge variant="outline" class="thctl-connection-state" data-state="pending">
+                    <span class="thctl-connection-state-dot" aria-hidden="true" />
+                    {{ t("sessions.thctlConnections.state.pending") }}
+                  </Badge>
+                </span>
+              </div>
               <dl>
-                <div><dt>{{ t("sessions.thctlConnections.request") }}</dt><dd>{{ request.requestRef }}</dd></div>
-                <div><dt>{{ t("sessions.thctlConnections.requester") }}</dt><dd>{{ request.requesterSessionId }}</dd></div>
                 <div><dt>{{ t("sessions.thctlConnections.requestRevision") }}</dt><dd>{{ request.revision }}</dd></div>
                 <div><dt>{{ t("sessions.thctlConnections.expires") }}</dt><dd>{{ formatDate(request.expiresAt) }}</dd></div>
               </dl>
@@ -80,19 +90,21 @@
               :class="{ 'is-current': connection.controlPlaneId === currentControlPlaneId }"
             >
               <div class="thctl-connection-heading">
-                <span class="thctl-connection-state" :data-state="connection.connection.state">
-                  <ShieldCheck v-if="connection.connection.state === 'connected'" :size="14" />
-                  <LoaderCircle v-else-if="connection.connection.state === 'connecting'" :size="14" />
-                  <CircleAlert v-else :size="14" />
-                  <span>{{ t(`sessions.thctlConnections.state.${connection.connection.state}`) }}</span>
+                <span class="thctl-connection-identity">
+                  <strong class="thctl-connection-name" :title="connection.displayName">{{ connection.displayName }}</strong>
+                  <small class="thctl-connection-id" :title="connection.controlPlaneId">{{ t("sessions.thctlConnections.controlPlane") }} · {{ connection.controlPlaneId }}</small>
                 </span>
-                <span v-if="connection.controlPlaneId === currentControlPlaneId" class="thctl-connection-self">
-                  {{ t("sessions.thctlConnections.thisControlPlane") }}
+                <span class="thctl-connection-badges">
+                  <Badge variant="outline" class="thctl-connection-state" :data-state="connection.connection.state">
+                    <span class="thctl-connection-state-dot" aria-hidden="true" />
+                    {{ t(`sessions.thctlConnections.state.${connection.connection.state}`) }}
+                  </Badge>
+                  <Badge v-if="connection.controlPlaneId === currentControlPlaneId" variant="outline" class="thctl-connection-self">
+                    {{ t("sessions.thctlConnections.thisControlPlane") }}
+                  </Badge>
                 </span>
               </div>
-              <strong class="thctl-connection-name" :title="connection.displayName">{{ connection.displayName }}</strong>
               <dl>
-                <div><dt>{{ t("sessions.thctlConnections.controlPlane") }}</dt><dd>{{ connection.controlPlaneId }}</dd></div>
                 <div><dt>{{ t("sessions.thctlConnections.scope") }}</dt><dd>{{ t("sessions.thctlConnections.instanceScope") }}</dd></div>
                 <div><dt>{{ t("sessions.thctlConnections.authorizationRevision") }}</dt><dd>{{ connection.authorizationRevision }}</dd></div>
                 <div><dt>{{ t("sessions.thctlConnections.granted") }}</dt><dd>{{ formatDate(connection.grantedAt) }}</dd></div>
@@ -107,7 +119,6 @@
                 :disabled="Boolean(revokingControlPlaneId)"
                 @click="revoke(connection)"
               >
-                <Ban :size="13" />
                 <span>{{ revokingControlPlaneId === connection.controlPlaneId ? t("sessions.thctlConnections.revoking") : t("sessions.thctlConnections.revoke") }}</span>
               </Button>
               <p v-else class="thctl-connection-note">{{ t("sessions.thctlConnections.otherControlPlaneHint") }}</p>
@@ -127,9 +138,10 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { Bot, Ban, CircleAlert, LoaderCircle, RefreshCw, ShieldCheck } from "@lucide/vue";
+import { Bot, LoaderCircle, RefreshCw } from "@lucide/vue";
 import { supportsThctlInstanceConnections } from "@task-handoff/protocol/control-plane";
 import type { ThctlInstanceAuthorizedControlPlane } from "@task-handoff/protocol/thctl-instance-connections";
+import { Badge } from "../../../components/ui/badge";
 import { Button } from "../../../components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "../../../components/ui/popover";
 import { ScrollArea } from "../../../components/ui/scroll-area";
@@ -241,11 +253,10 @@ async function revoke(connection: ThctlInstanceAuthorizedControlPlane) {
 }
 
 :global(.thctl-connections-popover) {
-  display: grid;
-  width: min(390px, var(--reka-popover-content-available-width, calc(100vw - 24px)));
+  display: flex;
+  width: min(360px, var(--reka-popover-content-available-width, calc(100vw - 24px)));
   max-height: min(520px, var(--reka-popover-content-available-height, calc(100vh - 24px)));
-  grid-template-rows: auto auto minmax(0, 1fr);
-  gap: 0;
+  flex-direction: column;
   overflow: hidden;
   border-color: var(--line-strong);
   background: var(--surface-overlay);
@@ -253,35 +264,49 @@ async function revoke(connection: ThctlInstanceAuthorizedControlPlane) {
   padding: 0;
 }
 
+.thctl-connections-summary {
+  display: grid;
+  flex: 0 0 auto;
+  gap: 8px;
+  border-bottom: 1px solid var(--line-subtle);
+  padding: 12px;
+}
+
 .thctl-connections-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
-  border-bottom: 1px solid var(--line-subtle);
-  padding: 10px 12px;
 }
 
 .thctl-connections-title {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 2px 7px;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: flex-start;
+  gap: 7px;
   min-width: 0;
 }
 
 .thctl-connections-title svg {
-  grid-row: 1 / 3;
-  color: var(--brand-accent);
+  flex: none;
+  margin-top: 1px;
+  color: var(--text-muted);
+}
+
+.thctl-connections-title-copy {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 1px;
+  min-width: 0;
 }
 
 .thctl-connections-title strong {
   overflow: hidden;
   color: var(--text-strong);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 500;
-  line-height: 18px;
+  line-height: 17px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -302,11 +327,10 @@ async function revoke(connection: ThctlInstanceAuthorizedControlPlane) {
 
 .thctl-connections-scope {
   margin: 0;
-  border-bottom: 1px solid var(--line-subtle);
+  overflow-wrap: anywhere;
   color: var(--text-muted);
   font-size: 12px;
-  line-height: 18px;
-  padding: 8px 12px;
+  line-height: 17px;
 }
 
 .thctl-connections-error,
@@ -328,6 +352,7 @@ async function revoke(connection: ThctlInstanceAuthorizedControlPlane) {
   flex-direction: column;
   justify-content: center;
   min-height: 120px;
+  padding: 24px 12px;
   text-align: center;
 }
 
@@ -339,18 +364,20 @@ async function revoke(connection: ThctlInstanceAuthorizedControlPlane) {
 }
 
 .thctl-connections-scroll {
+  flex: 1 1 auto;
   min-height: 0;
 }
 
 .thctl-connections-body {
   display: grid;
-  gap: 10px;
-  padding: 10px;
 }
 
 .thctl-connections-section {
   display: grid;
-  gap: 6px;
+}
+
+.thctl-connections-section + .thctl-connections-section {
+  border-top: 1px solid var(--line-subtle);
 }
 
 .thctl-connections-section-head {
@@ -360,82 +387,117 @@ async function revoke(connection: ThctlInstanceAuthorizedControlPlane) {
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 400;
-  line-height: 18px;
-  padding: 0 2px;
+  line-height: 16px;
+  padding: 8px 12px 4px;
 }
 
 .thctl-connections-section-head small {
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .thctl-connection-card {
   display: grid;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
-  border: 1px solid var(--line-subtle);
-  border-radius: 7px;
-  background: var(--surface-subtle);
-  padding: 9px 10px;
+  padding: 8px 12px 12px;
 }
 
-.thctl-connection-card.is-current {
-  border-color: color-mix(in srgb, var(--brand-accent) 48%, var(--line));
-}
-
-.thctl-connection-card.is-pending {
-  background: color-mix(in srgb, var(--status-warning) 6%, var(--surface-subtle));
+.thctl-connection-card + .thctl-connection-card {
+  border-top: 1px solid var(--line-subtle);
 }
 
 .thctl-connection-heading {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
 }
 
-.thctl-connection-state {
-  display: inline-flex;
+.thctl-connection-identity {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 1px;
+  min-width: 0;
+}
+
+.thctl-connection-badges {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 5px;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.thctl-connection-state {
+  gap: 4px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 400;
-  line-height: 18px;
+  line-height: 16px;
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+
+.thctl-connection-state-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
 }
 
 .thctl-connection-state[data-state="connected"] {
+  border-color: color-mix(in srgb, var(--status-success) 36%, var(--line));
+  background: var(--status-success-bg);
   color: var(--status-success);
 }
 
-.thctl-connection-state[data-state="connecting"] {
+.thctl-connection-state[data-state="connecting"],
+.thctl-connection-state[data-state="pending"] {
+  border-color: color-mix(in srgb, var(--status-warning) 36%, var(--line));
+  background: color-mix(in srgb, var(--status-warning) 10%, transparent);
   color: var(--status-warning);
 }
 
 .thctl-connection-state[data-state="disconnected"] {
+  border-color: color-mix(in srgb, var(--status-danger) 36%, var(--line));
+  background: var(--status-danger-bg);
   color: var(--status-danger);
-}
-
-.thctl-connection-card.is-pending .thctl-connection-state {
-  color: var(--status-warning);
 }
 
 .thctl-connection-self {
   flex: 0 0 auto;
-  border: 1px solid color-mix(in srgb, var(--brand-accent) 40%, var(--line));
+  border: 0;
   border-radius: 999px;
+  background: var(--brand-accent-soft);
   color: var(--brand-accent);
   font-size: 11px;
+  font-weight: 400;
   line-height: 16px;
-  padding: 0 6px;
+  padding: 1px 6px;
+  white-space: nowrap;
 }
 
 .thctl-connection-name {
   overflow: hidden;
   color: var(--text-strong);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 500;
-  line-height: 18px;
+  line-height: 17px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.thctl-connection-id {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -448,7 +510,7 @@ async function revoke(connection: ThctlInstanceAuthorizedControlPlane) {
 
 .thctl-connection-card dl > div {
   display: grid;
-  grid-template-columns: 88px minmax(0, 1fr);
+  grid-template-columns: 90px minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
 }
@@ -467,14 +529,18 @@ async function revoke(connection: ThctlInstanceAuthorizedControlPlane) {
 }
 
 .thctl-connection-card dd {
-  overflow: hidden;
+  overflow-wrap: anywhere;
   color: var(--text);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .thctl-connection-revoke {
+  height: auto;
+  min-height: 28px;
   justify-self: start;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
 }
 
 .thctl-connection-note {

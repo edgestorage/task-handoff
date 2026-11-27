@@ -68,7 +68,6 @@ export const sessions = {
     loadFailed: "Could not load the instance connection state.",
     pending: "Pending requests",
     authorized: "Authorized Control Planes",
-    request: "Request",
     requester: "AI Session",
     requestRevision: "Request revision",
     expires: "Expires",

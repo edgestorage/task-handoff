@@ -11,8 +11,6 @@ import { THCTL_INSTANCE_CLI_MANAGED_VERSION } from "@task-handoff/protocol/inter
 const THCTL_APP_ID = "thctl";
 const REQUEST_TIMEOUT_MS = 30_000;
 const PREPARE_TIMEOUT_MS = 10 * 60_000;
-const JOB_POLL_INTERVAL_MS = 1_000;
-const JOB_TIMEOUT_MS = 10 * 60_000;
 const FAILURE_COOLDOWN_MS = 5 * 60_000;
 
 type ConvergenceInstance = {
@@ -34,11 +32,8 @@ type Options = {
   fetchImpl?: typeof fetch;
   logger?: Logger;
   now?: () => number;
-  sleep?: (ms: number) => Promise<void>;
   requestTimeoutMs?: number;
   prepareTimeoutMs?: number;
-  jobPollIntervalMs?: number;
-  jobTimeoutMs?: number;
   failureCooldownMs?: number;
 };
 
@@ -51,14 +46,7 @@ export type ThctlManagedAppConvergenceResult =
   | "failed";
 
 function appJob(snapshot: AppManagementSnapshot) {
-  const app = snapshot.apps.find((entry) => entry.id === THCTL_APP_ID);
-  const jobId = app?.activeJobId;
-  if (jobId) {
-    return snapshot.activeJobs.find((job) => job.id === jobId)
-      || snapshot.recentJobs.find((job) => job.id === jobId);
-  }
-  return snapshot.activeJobs.find((job) => job.appId === THCTL_APP_ID)
-    || snapshot.recentJobs.find((job) => job.appId === THCTL_APP_ID && ["queued", "running"].includes(job.state));
+  return snapshot.activeJobs.find((job) => job.appId === THCTL_APP_ID && !terminal(job));
 }
 
 function terminal(job: AppManagementJob) {
@@ -67,7 +55,7 @@ function terminal(job: AppManagementJob) {
 
 /**
  * Converges the exact managed thctl package in an already-running instance.
- * It is called only after register/heartbeat reports, never from an execution
+ * It is driven by instance reports and app-management events, never by an execution
  * request, and it never falls back to the host command or another app id.
  */
 export class ThctlManagedAppConvergence {
@@ -76,13 +64,11 @@ export class ThctlManagedAppConvergence {
   private readonly fetchImpl: typeof fetch;
   private readonly logger?: Logger;
   private readonly now: () => number;
-  private readonly sleep: (ms: number) => Promise<void>;
   private readonly requestTimeoutMs: number;
   private readonly prepareTimeoutMs: number;
-  private readonly jobPollIntervalMs: number;
-  private readonly jobTimeoutMs: number;
   private readonly failureCooldownMs: number;
   private readonly inFlight = new Map<string, Promise<ThctlManagedAppConvergenceResult>>();
+  private readonly waiting = new Map<string, { incarnation?: string; jobId: string; submitted: boolean }>();
   private readonly converged = new Set<string>();
   private readonly failures = new Map<string, { at: number; code: string }>();
 
@@ -92,25 +78,30 @@ export class ThctlManagedAppConvergence {
     this.fetchImpl = options.fetchImpl || fetch;
     this.logger = options.logger;
     this.now = options.now || Date.now;
-    this.sleep = options.sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     this.requestTimeoutMs = options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
     this.prepareTimeoutMs = options.prepareTimeoutMs ?? PREPARE_TIMEOUT_MS;
-    this.jobPollIntervalMs = options.jobPollIntervalMs ?? JOB_POLL_INTERVAL_MS;
-    this.jobTimeoutMs = options.jobTimeoutMs ?? JOB_TIMEOUT_MS;
     this.failureCooldownMs = options.failureCooldownMs ?? FAILURE_COOLDOWN_MS;
   }
 
-  converge(instance: ConvergenceInstance): Promise<ThctlManagedAppConvergenceResult> {
+  async appManagementChanged(instance: ConvergenceInstance, jobId?: string) {
+    await this.inFlight.get(instance.id);
+    const waiting = this.waiting.get(instance.id);
+    if (waiting && waiting.incarnation === instance.processIncarnationId && (!jobId || jobId === waiting.jobId)) {
+      return this.converge(instance, true);
+    }
+  }
+
+  converge(instance: ConvergenceInstance, refreshWaiting = false): Promise<ThctlManagedAppConvergenceResult> {
     const existing = this.inFlight.get(instance.id);
     if (existing) return existing;
-    const promise = this.run(instance).finally(() => {
+    const promise = this.run(instance, refreshWaiting).finally(() => {
       if (this.inFlight.get(instance.id) === promise) this.inFlight.delete(instance.id);
     });
     this.inFlight.set(instance.id, promise);
     return promise;
   }
 
-  private async run(instance: ConvergenceInstance): Promise<ThctlManagedAppConvergenceResult> {
+  private async run(instance: ConvergenceInstance, refreshWaiting: boolean): Promise<ThctlManagedAppConvergenceResult> {
     if ((instance.targetStatus && instance.targetStatus !== "reachable")
       || (instance.status && !["registered", "running", "unhealthy"].includes(instance.status))
       || !instance.registrationToken) {
@@ -120,6 +111,10 @@ export class ThctlManagedAppConvergence {
     if (this.converged.has(convergenceKey)) return "converged";
     const failure = this.failures.get(convergenceKey);
     if (failure && this.now() < failure.at + this.failureCooldownMs) return "deferred";
+    const previous = this.waiting.get(instance.id);
+    const waiting = previous && previous.incarnation === instance.processIncarnationId ? previous : undefined;
+    if (waiting && !refreshWaiting) return "installing";
+    this.waiting.delete(instance.id);
 
     try {
       const base = (await this.resolveInstanceWeb(instance)).replace(/\/+$/, "");
@@ -133,22 +128,14 @@ export class ThctlManagedAppConvergence {
         return "unsupported";
       }
       if (app.state === "installed" && app.version === this.desiredVersion) {
-        this.converged.add(convergenceKey);
-        this.failures.delete(convergenceKey);
-        return "converged";
+        return this.recordConverged(convergenceKey);
       }
 
       const active = appJob(snapshot);
-      if (active && !terminal(active)) {
-        const completed = await this.waitForJob(base, instance.registrationToken, active);
-        if (!completed) return "installing";
-        snapshot = await this.getJson(`${base}/api/apps/management`, instance.registrationToken, AppManagementSnapshotSchema);
-        app = snapshot.apps.find((entry) => entry.id === THCTL_APP_ID);
-        if (app?.state === "installed" && app.version === this.desiredVersion) {
-          this.converged.add(convergenceKey);
-          this.failures.delete(convergenceKey);
-          return "converged";
-        }
+      if (active) return this.waitForNotification(instance, active, waiting?.jobId === active.id && waiting.submitted);
+      const completed = waiting && snapshot.recentJobs.find((job) => job.id === waiting.jobId && job.appId === THCTL_APP_ID);
+      if (completed && (completed.state !== "succeeded" || waiting?.submitted)) {
+        return this.recordIncomplete(convergenceKey, instance.id, completed, app);
       }
 
       if (snapshot.installEnvironment?.node.state !== "private") {
@@ -182,23 +169,13 @@ export class ThctlManagedAppConvergence {
         { requestId },
         AppManagementJobResponseSchema,
       );
-      const completed = await this.waitForJob(base, instance.registrationToken, accepted.job);
-      if (!completed) return "installing";
+      if (!terminal(accepted.job)) return this.waitForNotification(instance, accepted.job, true);
       snapshot = await this.getJson(`${base}/api/apps/management`, instance.registrationToken, AppManagementSnapshotSchema);
       app = snapshot.apps.find((entry) => entry.id === THCTL_APP_ID);
       if (app?.state !== "installed" || app.version !== this.desiredVersion) {
-        return this.fail(
-          convergenceKey,
-          instance.id,
-          "THCTL_INSTALL_INCOMPLETE",
-          `The managed thctl install did not converge to ${this.desiredVersion}.`,
-          app?.version || app?.state,
-        );
+        return this.recordIncomplete(convergenceKey, instance.id, accepted.job, app);
       }
-      this.converged.add(convergenceKey);
-      this.failures.delete(convergenceKey);
-      this.logger?.info?.({ instanceId: instance.id, version: this.desiredVersion }, "managed thctl converged");
-      return "converged";
+      return this.recordConverged(convergenceKey);
     } catch (error) {
       return this.fail(
         convergenceKey,
@@ -209,27 +186,21 @@ export class ThctlManagedAppConvergence {
     }
   }
 
-  private async waitForJob(base: string, token: string, initial: AppManagementJob) {
-    let job = initial;
-    const deadline = this.now() + this.jobTimeoutMs;
-    while (!terminal(job)) {
-      if (this.now() >= deadline) {
-        this.logger?.warn?.({ jobId: job.id, appId: job.appId }, "managed thctl install job is still running");
-        return false;
-      }
-      await this.sleep(this.jobPollIntervalMs);
-      job = (await this.getJson(
-        `${base}/api/apps/jobs/${encodeURIComponent(job.id)}`,
-        token,
-        AppManagementJobResponseSchema,
-      )).job;
-    }
-    if (job.state !== "succeeded") {
-      throw Object.assign(new Error(job.error?.message || `Managed thctl ${job.operation} job ${job.state}.`), {
-        code: job.error?.code || "THCTL_INSTALL_FAILED",
-      });
-    }
-    return true;
+  private waitForNotification(instance: ConvergenceInstance, job: AppManagementJob, submitted: boolean) {
+    this.waiting.set(instance.id, { incarnation: instance.processIncarnationId, jobId: job.id, submitted });
+    return "installing" as const;
+  }
+
+  private recordConverged(key: string) {
+    this.converged.add(key);
+    this.failures.delete(key);
+    return "converged" as const;
+  }
+
+  private recordIncomplete(key: string, instanceId: string, job: AppManagementJob, app: AppManagementSnapshot["apps"][number] | undefined) {
+    return this.fail(key, instanceId, job.error?.code || "THCTL_INSTALL_INCOMPLETE",
+      job.error?.message || `The managed thctl ${job.operation} job ${job.state} without reaching ${this.desiredVersion}.`,
+      app?.version || app?.state);
   }
 
   private async getJson<T>(url: string, token: string, schema: { parse(value: unknown): T }): Promise<T> {

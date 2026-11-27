@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import test from "node:test";
+import WebSocket from "ws";
 import {
   AppManagementSnapshotSchema,
   type AppManagementJob,
   type AppManagementSnapshot,
+  type ControlledInstance,
   type ManagedAppProjection,
 } from "@task-handoff/protocol/control-plane";
 import { THCTL_INSTANCE_CLI_MANAGED_VERSION } from "@task-handoff/protocol/internal/thctl-instance-cli";
 import { ThctlManagedAppConvergence } from "../src/instances/thctl-managed-app-convergence.ts";
+import { NodeAgentInstanceEventForwarder } from "../src/events.ts";
 
 const NOW = Date.parse("2026-11-26T10:00:00.000Z");
 const INSTANCE = {
@@ -96,7 +100,6 @@ function fixture(responses: Array<(url: string, init?: RequestInit) => unknown>)
     resolveInstanceWeb: async () => `http://127.0.0.1:43123/`,
     fetchImpl,
     now: () => NOW,
-    sleep: async () => undefined,
     logger: { info() {}, warn() {} },
   });
   return { calls, convergence };
@@ -257,6 +260,92 @@ test("a fixed operation failure is deferred instead of retried on every heartbea
   assert.equal(await convergence.converge(INSTANCE), "failed");
   assert.equal(await convergence.converge(INSTANCE), "deferred");
   assert.equal(calls.length, 1);
+});
+
+test("completion may arrive before the install response and still verifies the installed version", async () => {
+  const job = successfulJob("install");
+  const { calls, convergence } = fixture([
+    () => snapshot(),
+    () => ({ job: { ...job, state: "queued" } }),
+    () => snapshot({
+      app: { state: "installed", managementSource: "recipe", version: THCTL_INSTANCE_CLI_MANAGED_VERSION },
+      recentJobs: [job],
+    }),
+  ]);
+
+  const started = convergence.converge(INSTANCE);
+  const completion = convergence.appManagementChanged(INSTANCE, job.id);
+  assert.equal(await started, "installing");
+  assert.equal(await completion, "converged");
+  assert.deepEqual(calls.map(({ url }) => new URL(url).pathname), [
+    "/api/apps/management", "/api/apps/thctl/install", "/api/apps/management",
+  ]);
+});
+
+test("a reconnect recovers a missed completion; unrelated events and routine reports do not read jobs", async () => {
+  const job: AppManagementJob = { ...successfulJob("install"), state: "failed", error: { code: "npm_failed", message: "install failed", retryable: true } };
+  const { calls, convergence } = fixture([
+    () => snapshot({ activeJobs: [{ ...job, state: "running" }] }),
+    () => snapshot({ recentJobs: [job] }),
+  ]);
+
+  assert.equal(await convergence.converge(INSTANCE), "installing");
+  assert.equal(await convergence.converge(INSTANCE), "installing");
+  assert.equal(await convergence.appManagementChanged(INSTANCE, "other_job"), undefined);
+  assert.equal(calls.length, 1);
+  assert.equal(await convergence.appManagementChanged(INSTANCE), "failed");
+  assert.equal(await convergence.converge(INSTANCE), "deferred");
+  assert.deepEqual(calls.map(({ url }) => new URL(url).pathname), ["/api/apps/management", "/api/apps/management"]);
+});
+
+test("the existing instance event connection delivers app completion without any control-plane output", async () => {
+  const job = successfulJob("install");
+  const installed = snapshot({ app: { state: "installed", version: THCTL_INSTANCE_CLI_MANAGED_VERSION }, recentJobs: [job] });
+  const { calls, convergence } = fixture([
+    () => snapshot(),
+    () => ({ job: { ...job, state: "queued" } }),
+    () => installed,
+  ]);
+  const input = Object.assign(new EventEmitter(), {
+    readyState: WebSocket.OPEN,
+    send(frame: string) { assert.deepEqual(JSON.parse(frame).topics, ["apps", "thctl.instance-connections.changed"]); },
+    close() {},
+  });
+  const instance = { ...INSTANCE, target: { api: "http://127.0.0.1:43123" } } as ControlledInstance;
+  const notifications: Array<ReturnType<typeof convergence.appManagementChanged>> = [];
+  const forwarder = new NodeAgentInstanceEventForwarder({ listInstances: () => [instance] }, undefined, {
+    createSocket: (url) => {
+      assert.equal(new URL(url).pathname, "/api/events");
+      return input as unknown as WebSocket;
+    },
+    appManagement: {
+      accepts: () => true,
+      changed: (instanceId, changedJob) => {
+        assert.equal(instanceId, INSTANCE.id);
+        notifications.push(convergence.appManagementChanged(instance, changedJob?.id));
+      },
+    },
+  });
+  const emitAppManagement = (sequence: number, payload: object) => input.emit("message", JSON.stringify({
+    v: 1, id: `event_${sequence}`, seq: sequence, type: "app.management", topic: "apps", createdAt: installed.observedAt,
+    payload: { type: "app-management", streamId: "app_stream", sequence, observedAt: installed.observedAt, ...payload },
+  }));
+  try {
+    forwarder.start();
+    input.emit("open");
+    emitAppManagement(1, { snapshot: snapshot() });
+    assert.equal(await notifications[0], undefined);
+    assert.equal(await convergence.converge(instance), "installing");
+    emitAppManagement(2, { job: { ...job, state: "running" } });
+    assert.equal(notifications.length, 1);
+    emitAppManagement(3, { job, snapshot: installed });
+    assert.equal(await notifications[1], "converged");
+    assert.deepEqual(calls.map(({ url }) => new URL(url).pathname), [
+      "/api/apps/management", "/api/apps/thctl/install", "/api/apps/management",
+    ]);
+  } finally {
+    forwarder.stop();
+  }
 });
 
 test("concurrent reports share one convergence pass", async () => {

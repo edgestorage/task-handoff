@@ -183,7 +183,7 @@ pub fn event_topic(event_type: &str) -> &'static str {
     if event_type.starts_with("trigger.") {
         return "triggers";
     }
-    if event_type.starts_with("instance.") {
+    if event_type.starts_with("instance.") || event_type == "thctl.instance-connections.changed" {
         return "instances";
     }
     if event_type.starts_with("node.") {

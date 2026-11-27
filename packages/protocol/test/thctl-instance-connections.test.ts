@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  THCTL_INSTANCE_CONNECTIONS_EVENTS_PATH,
   THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION,
   THCTL_INSTANCE_CONNECTIONS_WEBSOCKET_SUBPROTOCOL,
   ThctlInstanceConnectionDecisionResultSchema,
@@ -18,6 +17,10 @@ import {
 import {
   supportsThctlInstanceConnections as supportsInstanceThctlConnections,
 } from "@task-handoff/protocol/control-plane";
+import {
+  ControlPlaneInstanceDirectoryCapabilitiesSchema,
+  supportsDirectoryThctlInstanceConnections,
+} from "@task-handoff/protocol/control-plane-directory";
 import {
   ThctlInstanceControlChangedSchema,
   ThctlInstanceControlHelloSchema,
@@ -74,6 +77,18 @@ test("capsule capability is additive and a missing, malformed, or future version
   assert.equal(withoutStreams.streamTransport.supported, false);
 });
 
+test("directory projection carries the additive thctl capability without affecting other domains", () => {
+  const parsed = ControlPlaneInstanceDirectoryCapabilitiesSchema.parse({
+    thctlInstanceConnections: capability,
+    browserTunnel: true,
+  });
+  assert.deepEqual(parsed.thctlInstanceConnections, capability);
+  assert.equal(parsed.browserTunnel, true);
+  assert.equal(supportsDirectoryThctlInstanceConnections(parsed), true);
+  assert.equal(ControlPlaneInstanceDirectoryCapabilitiesSchema.parse({}).thctlInstanceConnections, undefined);
+  assert.equal(supportsDirectoryThctlInstanceConnections({ thctlInstanceConnections: { supported: true } }), false);
+});
+
 test("snapshot is the authority and drops duplicate control-plane entries", () => {
   const snapshot = normalizeThctlInstanceConnectionSnapshot({
     protocolVersion: THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION,
@@ -120,7 +135,6 @@ test("snapshot is the authority and drops duplicate control-plane entries", () =
 });
 
 test("decision and revoke guards carry the current generation and per-object revision", () => {
-  assert.equal(THCTL_INSTANCE_CONNECTIONS_EVENTS_PATH, "/api/thctl-instance-connections/events");
   assert.equal(THCTL_INSTANCE_CONNECTIONS_WEBSOCKET_SUBPROTOCOL, "task-handoff.thctl-instance.2026-11-26");
   assert.equal(thctlInstanceConnectionDecisionPath("request/one"), "/api/thctl-instance-connections/requests/request%2Fone/decision");
   assert.equal(thctlInstanceConnectionRevokePath("cp one"), "/api/thctl-instance-connections/connections/cp%20one");

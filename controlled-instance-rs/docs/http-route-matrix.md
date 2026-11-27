@@ -248,7 +248,7 @@ This section freezes 202 explicit Node registrations at tag `v0.0.47`, including
 
 ## Target-current Node extensions after `v0.0.47`
 
-These 53 registrations are outside the pinned `v0.0.47` release snapshot.
+These 52 registrations are outside the pinned `v0.0.47` release snapshot.
 
 | Method | Path | Auth | Transport | Success / notes |
 | --- | --- | --- | --- | --- |
@@ -259,7 +259,6 @@ These 53 registrations are outside the pinned `v0.0.47` release snapshot.
 | `GET` | `/api/thctl-instance-connections` | Thctl instance connection | JSON | 200 |
 | `POST` | `/api/thctl-instance-connections/requests/:requestRef/decision` | Thctl instance connection | JSON | 200 |
 | `DELETE` | `/api/thctl-instance-connections/connections/:controlPlaneId` | Thctl instance connection | JSON | 200 |
-| `GET` | `/api/thctl-instance-connections/events` | Thctl instance connection | WebSocket | 101 then framed |
 | `POST` | `/api/internal/thctl-instance-http` | Thctl instance connection | HTTP proxy | Passthrough |
 | `GET` | `/api/internal/thctl-instance-ws` | Thctl instance connection | WebSocket | 101 then bridged |
 | `GET` | `/api/internal/thctl-instance-connection` | Thctl instance connection | WebSocket | 101 then framed |

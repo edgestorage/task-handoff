@@ -2910,6 +2910,12 @@ export const NodeAgentControlPlanePairingSchema = z
   })
   .passthrough();
 
+export const NodeAgentControlPlanePairingIdentityRequestSchema = z.object({
+  controlPlaneId: IdSchema,
+}).strict();
+
+export type NodeAgentControlPlanePairingIdentityRequest = z.infer<typeof NodeAgentControlPlanePairingIdentityRequestSchema>;
+
 export const NodeAgentPairingSelfRevokeResultSchema = z.object({
   keyId: IdSchema,
   revoked: z.literal(true),

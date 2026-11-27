@@ -5,7 +5,6 @@ import { instanceEndpointAccess } from "../src/core/instance-endpoint-access.ts"
 test("managed thctl endpoints are private to their dedicated transport", () => {
   for (const path of [
     "/api/thctl-instance-connections",
-    "/api/thctl-instance-connections/events",
     "/api/thctl-instance-connections/requests/thcreq_one/decision",
     "/api/thctl-instance-connections/connections/cp_one",
     "/api/internal/thctl-instance-connection",

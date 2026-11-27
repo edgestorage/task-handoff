@@ -18,6 +18,7 @@ import {
   NodeAgentCloudRelayStatusSchema,
   NodeAgentControlPlaneConnectionCreateResultSchema,
   NodeAgentControlPlanePairingSchema,
+  NodeAgentControlPlanePairingIdentityRequestSchema,
   NodeAgentControlPlaneConnectionSchema,
   NodeFolderTreeEntrySchema,
   NodeFolderPlaceSchema,
@@ -385,6 +386,15 @@ export class ControlPlaneNodeAgentGateway {
 
   listControlPlanePairings(node: Node) {
     return this.client.requestSchema(node, "/control-plane-pairings", z.array(NodeAgentControlPlanePairingSchema));
+  }
+
+  bindControlPlanePairingIdentity(node: Node, controlPlaneId: string) {
+    const input = NodeAgentControlPlanePairingIdentityRequestSchema.parse({ controlPlaneId });
+    return this.client.requestSchema(node, "/pairing/current/identity", NodeAgentControlPlanePairingSchema, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    });
   }
 
   listControlPlaneTrust(node: Node) {

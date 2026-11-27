@@ -2,7 +2,6 @@ import crypto from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   THCTL_INSTANCE_CONNECTIONS_CONTROL_PLANE_HEADER,
-  THCTL_INSTANCE_CONNECTIONS_EVENTS_PATH,
   THCTL_INSTANCE_CONNECTIONS_PATH,
   THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION,
   THCTL_INSTANCE_CONNECTIONS_SNAPSHOT_PATH,
@@ -18,6 +17,7 @@ import {
   ThctlInstanceBrokerHttpRequestSchema,
   ThctlInstanceBrokerWebSocketQuerySchema,
   ThctlInstanceStreamControlFrameSchema,
+  ThctlInstanceWebSocketAttachmentIdSchema,
   serializeThctlInstanceStreamTransportCapabilities,
 } from "@task-handoff/protocol/internal/thctl-instance-cli";
 import {
@@ -169,29 +169,6 @@ export function registerThctlInstanceConnectionRoutes(options: RegisterThctlInst
     },
   );
 
-  app.get(THCTL_INSTANCE_CONNECTIONS_EVENTS_PATH, { websocket: true, ...PUBLIC_ROUTE }, (socket, request) => {
-    let unsubscribe: (() => void) | undefined;
-    try {
-      const context = thctlInstanceConnectionProxyContext(request, registrationToken);
-      const channel = socket as unknown as ThctlConnectionChannelSocket;
-      const sendCurrent = () => {
-        sendSocketJson(channel, {
-          type: "thctl.instance-connections.changed",
-          instanceId: service.instanceId,
-          generation: service.generation,
-          revision: service.revision(),
-        });
-      };
-      unsubscribe = service.subscribe(sendCurrent);
-      sendCurrent();
-    } catch (error) {
-      const reason = error instanceof Error ? error.message.slice(0, 123) : "Instance connection authorization failed.";
-      try { socket.close(1008, reason); } catch { /* Already closed. */ }
-    }
-    socket.on("close", () => unsubscribe?.());
-    socket.on("error", () => unsubscribe?.());
-  });
-
   app.post(THCTL_INSTANCE_BROKER_HTTP_PATH, { ...PUBLIC_ROUTE, bodyLimit: 32 * 1024 * 1024 }, async (request, reply) => {
     try {
       if (!broker) {
@@ -282,7 +259,14 @@ export function registerThctlInstanceConnectionRoutes(options: RegisterThctlInst
       try { socket.close(1008, reason); } catch { /* Already closed. */ }
       return;
     }
-    const detach = () => {
+    if (request.query && typeof request.query === "object" && "attach" in request.query) {
+      const id = ThctlInstanceWebSocketAttachmentIdSchema.safeParse(request.query.attach);
+      if (!id.success || !broker?.attachWebSocket(context.controlPlaneId, id.data, socket)) {
+        socket.close(1008, "Unknown or expired thctl WebSocket attachment.");
+      }
+      return;
+    }
+    const detach = (code?: unknown) => {
       if (detached) return;
       detached = true;
       if (helloTimer) clearTimeout(helloTimer);
@@ -292,7 +276,7 @@ export function registerThctlInstanceConnectionRoutes(options: RegisterThctlInst
       const current = service.authorizedConnections().find((entry) => entry.controlPlaneId === controlPlaneId);
       const wasCurrent = !current || current.socket === channel || !current.socket;
       service.detachChannel(controlPlaneId, channel);
-      if (wasCurrent) broker?.channelClosed(controlPlaneId);
+      if (wasCurrent) broker?.channelClosed(controlPlaneId, code === 1008 || !current ? 1008 : 1011);
     };
     socket.on("close", detach);
     socket.on("error", detach);

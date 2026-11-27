@@ -492,13 +492,17 @@ export class ThctlInstanceConnectionService {
     this.revisionValue += 1;
   }
 
-  private emitChanged() {
-    const change: ThctlInstanceConnectionChange = {
+  private changeNotice(): ThctlInstanceConnectionChange {
+    return {
       type: "thctl.instance-connections.changed",
       instanceId: this.instanceId,
       generation: this.generation,
       revision: this.revisionValue,
     };
+  }
+
+  private emitChanged() {
+    const change = this.changeNotice();
     for (const listener of this.listeners) {
       try {
         listener(change);
