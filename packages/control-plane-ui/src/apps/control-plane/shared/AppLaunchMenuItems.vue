@@ -69,7 +69,7 @@
     <DropdownMenuSeparator v-if="apps.length" />
     <DropdownMenuLabel class="app-launch-menu-label">{{ t("sessions.tabs.miniApps") }}</DropdownMenuLabel>
     <DropdownMenuItem
-      v-for="app in miniApps"
+      v-for="app in recentMiniAppItems"
       :key="`mini-app-${app.id}`"
       class="app-launch-menu-item"
       :disabled="launching"
@@ -81,13 +81,25 @@
         <small>{{ app.description || `${t("sessions.tabs.miniAppRevision", { revision: app.revision })} · ${app.id}` }}</small>
       </span>
     </DropdownMenuItem>
+    <DropdownMenuItem
+      v-if="hasMoreMiniAppItems"
+      class="app-launch-menu-item"
+      :disabled="launching"
+      @select="$emit('more-mini-apps')"
+    >
+      <LayoutGrid :size="14" />
+      <span>
+        <strong>{{ t("sessions.tabs.moreMiniApps") }}</strong>
+        <small>{{ t("sessions.tabs.moreMiniAppsDescription", { count: miniApps.length }) }}</small>
+      </span>
+    </DropdownMenuItem>
   </template>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { Boxes, Folder, FolderPlus, Globe2, Search } from "@lucide/vue";
+import { Boxes, Folder, FolderPlus, Globe2, LayoutGrid, Search } from "@lucide/vue";
 import type { AppProfile } from "@task-handoff/protocol/app-profiles";
 import type { MiniAppRecord } from "@task-handoff/protocol/mini-apps";
 import type { InstanceBoardItem, NodeLocalFolder } from "../../../api/types";
@@ -104,6 +116,7 @@ import {
 } from "../../../components/ui/dropdown-menu";
 import type { LaunchableApp } from "../useInstanceSessions";
 import AppLaunchIcon from "./AppLaunchIcon.vue";
+import { hasMoreMiniApps, recentMiniApps } from "./miniAppLaunch";
 import { useBrowserProfiles, usesDefaultProfileName } from "../useBrowserProfiles";
 import { formatBytes } from "../../../i18n/presentation";
 import { useControlPlaneLocale } from "../../../i18n/index";
@@ -125,12 +138,15 @@ const { locale } = useControlPlaneLocale();
 const emit = defineEmits<{
   launch: [appId: string, cwdFolderId?: string, profileId?: string];
   focusSession: [sessionId: string];
+  "more-mini-apps": [];
   "new-project": [];
 }>();
 
 const folderSearch = ref("");
 const cwdFolders = computed(() => selectableInstanceCwdFolders(props.instance, props.folders || []));
 const filteredCwdFolders = computed(() => filterInstanceCwdFolders(cwdFolders.value, folderSearch.value));
+const recentMiniAppItems = computed(() => recentMiniApps(props.miniApps || []));
+const hasMoreMiniAppItems = computed(() => hasMoreMiniApps(props.miniApps || []));
 
 const profileApps = computed(() => props.apps.filter((app) => app.supportsProfiles === true));
 const profilesEnabled = computed(() => profileApps.value.length > 0 && Boolean(props.instance?.id));

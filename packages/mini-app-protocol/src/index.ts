@@ -4,3 +4,4 @@ export * from "./manifest.ts";
 export * from "./method.ts";
 export * from "./executor.ts";
 export * from "./binding.ts";
+export * from "./browser-runtime.ts";

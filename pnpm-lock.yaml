@@ -587,6 +587,9 @@ importers:
       '@task-handoff/core':
         specifier: workspace:*
         version: link:../core
+      '@task-handoff/mini-app-protocol':
+        specifier: workspace:*
+        version: link:../mini-app-protocol
       '@task-handoff/protocol':
         specifier: workspace:*
         version: link:../protocol
@@ -602,6 +605,9 @@ importers:
       node-pty:
         specifier: ^1.1.0
         version: 1.1.0
+      parse5:
+        specifier: 7.3.0
+        version: 7.3.0
       semver:
         specifier: ^7.8.5
         version: 7.8.5
@@ -707,9 +713,6 @@ importers:
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
-      es-module-lexer:
-        specifier: 3.0.5
-        version: 3.0.5
       ky:
         specifier: ^1.14.1
         version: 1.14.3
@@ -4786,9 +4789,6 @@ packages:
   es-iterator-helpers@1.4.0:
     resolution: {integrity: sha512-c/A0P0oxkACDc+cKWw8evLXK83oBKgn0qPOqCYT4x9uolpCIJAcYvJC9QYKNDRPsTeGyCrQ326jrvgZWdCdK5Q==}
     engines: {node: '>= 0.4'}
-
-  es-module-lexer@3.0.5:
-    resolution: {integrity: sha512-RNq2lKJw53c7z9QRHeiKeA6Ez0oikOqiBGdmxQhKDxEiOX1g5QJR4IoFVwicn8uCZcRWNrXC3NZaJihgK7aEbg==}
 
   es-object-atoms@1.1.2:
     resolution: {integrity: sha512-HWcBoN6NileqtSydK2FqHbS/LoDd2pqrnQHLyJzBj4kOp/ky2MWMN694xOfkK8/SnUsW2DH7EfyVlydKCsm1Zw==}
@@ -13095,8 +13095,6 @@ snapshots:
       internal-slot: 1.1.0
       iterator.prototype: 1.1.5
       math-intrinsics: 1.1.0
-
-  es-module-lexer@3.0.5: {}
 
   es-object-atoms@1.1.2:
     dependencies:

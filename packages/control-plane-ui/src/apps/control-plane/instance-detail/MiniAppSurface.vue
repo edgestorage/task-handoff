@@ -27,16 +27,12 @@ import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { CircleAlert, LoaderCircle } from "@lucide/vue";
 import {
-  createMiniAppBridgePortBootstrapScript,
   createMiniAppBridgePortHost,
   MINI_APP_NAVIGATION_CHANNEL,
 } from "@task-handoff/control-plane-client";
 import { Button } from "../../../components/ui/button";
 import { sharedControlPlaneClient } from "../../../api/sharedClient.ts";
 import { createBrowserUuid } from "../../../lib/random-id";
-import { materializeMiniAppPackage } from "./miniAppPackage.ts";
-import { MiniAppFrontendLoadError } from "./miniAppFrontendLoader.ts";
-import { miniAppFrontendLoader } from "./miniAppFrontendRuntime.ts";
 
 const props = defineProps<{
   appId: string;
@@ -51,7 +47,6 @@ const frameSrc = ref("");
 const frameReady = ref(false);
 const error = ref("");
 const frameElement = ref<HTMLIFrameElement>();
-let controller: AbortController | undefined;
 let leaseId = "";
 let leaseTimer: ReturnType<typeof setInterval> | undefined;
 let bridgeSessionId = "";
@@ -59,21 +54,6 @@ let bridgeHost: ReturnType<typeof createMiniAppBridgePortHost> | undefined;
 let loadGeneration = 0;
 let frameLoaded = false;
 const bridgeViewId = `mini-app-view-${createBrowserUuid()}`;
-
-function miniAppFrontendErrorMessage(cause: unknown) {
-  if (cause instanceof MiniAppFrontendLoadError) {
-    if (cause.code === "revision_mismatch" || cause.code === "delivery_incomplete") {
-      return t("sessions.tabs.miniAppRevisionMismatch");
-    }
-    if (cause.code === "entry_missing") return t("sessions.tabs.miniAppEntryMissing");
-    if (cause.code === "file_integrity") {
-      return cause.path
-        ? `${t("sessions.tabs.miniAppFileIntegrityFailed")}: ${cause.path}`
-        : t("sessions.tabs.miniAppFileIntegrityFailed");
-    }
-  }
-  return cause instanceof Error ? cause.message : String(cause);
-}
 
 async function releaseOpening(instanceId: string, appId: string, openingLeaseId: string) {
   if (!openingLeaseId) return;
@@ -87,6 +67,15 @@ async function releaseLease() {
   leaseId = "";
   if (!currentLease) return;
   await releaseOpening(props.instanceId, props.appId, currentLease);
+}
+
+async function abandonLease(openingLeaseId: string) {
+  if (leaseId === openingLeaseId) {
+    if (leaseTimer) clearInterval(leaseTimer);
+    leaseTimer = undefined;
+    leaseId = "";
+  }
+  await releaseOpening(props.instanceId, props.appId, openingLeaseId);
 }
 
 async function closeBridgeSession(sessionId = bridgeSessionId) {
@@ -129,9 +118,6 @@ async function handleFrameDeparture() {
 
 async function load() {
   const generation = ++loadGeneration;
-  controller?.abort();
-  controller = new AbortController();
-  const signal = controller.signal;
   frameSrc.value = "";
   frameReady.value = false;
   frameLoaded = false;
@@ -145,40 +131,25 @@ async function load() {
       frontendDigest: props.frontendDigest,
     });
     if (generation !== loadGeneration) {
-      await releaseOpening(props.instanceId, props.appId, lease.leaseId);
+      await abandonLease(lease.leaseId);
       return;
     }
     leaseId = lease.leaseId;
     leaseTimer = setInterval(() => {
       void sharedControlPlaneClient.miniApps.renewOpening(props.instanceId, props.appId, leaseId).catch(() => undefined);
     }, 60_000);
-    const handshakeNonce = `${createBrowserUuid()}${createBrowserUuid()}`;
-    const bridgePromise = sharedControlPlaneClient.miniApps.createBridgeSession(props.instanceId, props.appId, {
-      viewId: bridgeViewId,
-      expectedRevision: props.appRevision,
-      frontendDigest: props.frontendDigest,
-    }).catch((cause) => {
-      // The frontend package may not request Bridge access. Rendering remains
-      // available while every actual Bridge call is still rejected server-side.
-      console.warn("Mini-app Bridge session is unavailable.", cause);
-      return undefined;
-    });
-    const packagePromise = miniAppFrontendLoader().load({
-      instanceId: props.instanceId,
-      appId: props.appId,
-      revision: props.appRevision,
-      digest: props.frontendDigest,
-    }, signal);
-    const [packageResult, bridgeResult] = await Promise.allSettled([packagePromise, bridgePromise]);
+    const handshakeNonce = lease.app.hasBackend ? `${createBrowserUuid()}${createBrowserUuid()}` : "";
+    const bridgeSession = lease.app.hasBackend
+      ? await sharedControlPlaneClient.miniApps.createBridgeSession(props.instanceId, props.appId, {
+        viewId: bridgeViewId,
+        expectedRevision: props.appRevision,
+        frontendDigest: props.frontendDigest,
+      })
+      : undefined;
     if (generation !== loadGeneration) {
-      const staleBridge = bridgeResult.status === "fulfilled" ? bridgeResult.value : undefined;
-      if (staleBridge) await closeBridgeSession(staleBridge.id);
-      return;
-    }
-    const bridgeSession = bridgeResult.status === "fulfilled" ? bridgeResult.value : undefined;
-    if (packageResult.status === "rejected") {
       if (bridgeSession) await closeBridgeSession(bridgeSession.id);
-      throw packageResult.reason;
+      await abandonLease(lease.leaseId);
+      return;
     }
     if (bridgeSession) {
       bridgeSessionId = bridgeSession.id;
@@ -191,19 +162,21 @@ async function load() {
         api: sharedControlPlaneClient.miniApps,
       });
     }
-    const frontend = packageResult.value;
-    const bridgeScript = bridgeSession
-      ? createMiniAppBridgePortBootstrapScript(bridgeSession.backend, bridgeSession.bridge, handshakeNonce)
-      : undefined;
-    const materialized = await materializeMiniAppPackage(frontend.files, frontend.delivery.entry, { bridgeScript });
+    const entry = await sharedControlPlaneClient.miniApps.authorizeEntryDocument(
+      props.instanceId,
+      props.appId,
+      lease.leaseId,
+      bridgeSession ? { bridgeSessionId: bridgeSession.id, handshakeNonce } : {},
+    );
     if (generation !== loadGeneration) {
       if (bridgeSession) await closeBridgeSession(bridgeSession.id);
+      await abandonLease(lease.leaseId);
       return;
     }
-    frameSrc.value = materialized.entryUrl;
+    frameSrc.value = new URL(entry.entryDocumentUrl, window.location.href).href;
   } catch (cause) {
-    if (signal.aborted || generation !== loadGeneration) return;
-    error.value = miniAppFrontendErrorMessage(cause);
+    if (generation !== loadGeneration) return;
+    error.value = cause instanceof Error ? cause.message : String(cause);
     await closeBridgeSession();
     await releaseLease();
   }
@@ -217,7 +190,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   loadGeneration += 1;
   window.removeEventListener("message", handleBridgeMessage);
-  controller?.abort();
   void closeBridgeSession();
   void releaseLease();
 });

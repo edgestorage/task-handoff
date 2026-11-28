@@ -53,6 +53,10 @@ test("resource identity follows the authoritative owner for each resource kind",
   const secondMiniApp = { ...firstMiniApp, aiSessionId: "ai-b" };
   assert.notEqual(storyResourceKey(firstMiniApp), storyResourceKey(secondMiniApp));
   assert.deepEqual(parseStoryResourceKey(storyResourceKey(firstMiniApp)), firstMiniApp);
+
+  const miniAppCatalog = { kind: "mini-app-catalog", aiSessionId: "ai-a", instanceId: "instance-a" };
+  assert.deepEqual(parseStoryResourceKey(storyResourceKey(miniAppCatalog)), miniAppCatalog);
+  assert.notEqual(storyResourceKey(miniAppCatalog), storyResourceKey(firstMiniApp));
   assert.equal(parseStoryResourceKey("not-json"), undefined);
 });
 test("App resources project every authoritative session from only the current AI Session instance", () => {
@@ -274,17 +278,62 @@ test("only explicit App close routes to the owning instance runtime", async () =
     closeRepository: (resource) => calls.push(["close-repository", resource.instanceId, resource.sessionId, resource.page]),
     closeEmbeddedBrowser: (resource) => calls.push(["close-browser", resource.instanceId, resource.browserTabId]),
     closeMiniApp: (resource) => calls.push(["close-mini-app", resource.instanceId, resource.appId]),
+    closeMiniAppCatalog: (resource) => calls.push(["close-mini-app-catalog", resource.instanceId, resource.aiSessionId]),
   };
   await closeStoryResourceTarget({ kind: "app-session", instanceId: "instance-b", sessionId: "same" }, actions);
   await closeStoryResourceTarget(repositoryResource("ai-a", "instance-a", "ai-session", "same", "worktrees"), actions);
   await closeStoryResourceTarget({ kind: "embedded-browser", aiSessionId: "ai-a", instanceId: "instance-a", browserTabId: "browser-a" }, actions);
   await closeStoryResourceTarget({ kind: "mini-app", aiSessionId: "ai-a", instanceId: "instance-a", appId: "mini-app-a" }, actions);
+  await closeStoryResourceTarget({ kind: "mini-app-catalog", aiSessionId: "ai-a", instanceId: "instance-a" }, actions);
   assert.deepEqual(calls, [
     ["stop", "instance-b", "same"],
     ["close-repository", "instance-a", "same", "worktrees"],
     ["close-browser", "instance-a", "browser-a"],
     ["close-mini-app", "instance-a", "mini-app-a"],
+    ["close-mini-app-catalog", "instance-a", "ai-a"],
   ]);
+});
+
+test("the mini app catalog is one session-scoped Story resource tab", async () => {
+  const storage = localStorageWindow();
+  globalThis.window = storage.window;
+  const aiSessionId = ref("ai-a");
+  const scope = effectScope();
+  const sidebar = scope.run(() => useStoryResourceSidebar({
+    aiSessionId: computed(() => aiSessionId.value),
+    instanceId: computed(() => "instance-a"),
+    instances: computed(() => [instance("instance-a")]),
+  }));
+  assert.ok(sidebar);
+  sidebar.openMiniAppCatalog("instance-a", "ai-a");
+  sidebar.openMiniAppCatalog("instance-a", "ai-a");
+  await nextTick();
+  assert.deepEqual(sidebar.resources.value, [{
+    kind: "mini-app-catalog",
+    aiSessionId: "ai-a",
+    instanceId: "instance-a",
+  }]);
+  assert.equal(sidebar.visible.value, true);
+  const catalogKey = sidebar.activeKey.value;
+
+  sidebar.openMiniApp("instance-a", "mini-app-a");
+  await nextTick();
+  assert.equal(sidebar.resources.value.length, 2);
+  assert.equal(sidebar.activeKey.value, storyResourceKey({ kind: "mini-app", aiSessionId: "ai-a", instanceId: "instance-a", appId: "mini-app-a" }));
+
+  aiSessionId.value = "ai-b";
+  await nextTick();
+  assert.deepEqual(sidebar.resources.value, []);
+  aiSessionId.value = "ai-a";
+  await nextTick();
+  assert.equal(sidebar.resources.value.some((resource) => storyResourceKey(resource) === catalogKey), true);
+
+  const catalog = sidebar.resources.value.find((resource) => resource.kind === "mini-app-catalog");
+  sidebar.removeMiniAppCatalog(catalog);
+  await nextTick();
+  assert.equal(sidebar.resources.value.some((resource) => resource.kind === "mini-app-catalog"), false);
+  scope.stop();
+  delete globalThis.window;
 });
 
 test("mini apps are session-scoped tabs that do not stop an App Session", async () => {

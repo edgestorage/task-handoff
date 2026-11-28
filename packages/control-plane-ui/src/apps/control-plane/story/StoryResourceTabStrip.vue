@@ -33,6 +33,7 @@
               <Globe2 v-else-if="item.kind === 'embedded-browser'" :size="14" class="session-tab-icon" />
               <AppWindow v-else-if="item.kind === 'app'" :size="14" class="session-tab-icon" />
               <Boxes v-else-if="item.kind === 'mini-app'" :size="14" class="session-tab-icon" />
+              <LayoutGrid v-else-if="item.kind === 'mini-app-catalog'" :size="14" class="session-tab-icon" />
               <FolderTree v-else-if="item.kind === 'files'" :size="14" class="session-tab-icon" />
               <FileDiff v-else-if="item.kind === 'changes-review'" :size="14" class="session-tab-icon" />
               <GitBranch v-else :size="14" class="session-tab-icon" />
@@ -92,7 +93,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, type ComponentPublicInstance } from "vue";
 import { useI18n } from "vue-i18n";
-import { AppWindow, Boxes, FileDiff, FolderTree, GitBranch, Globe2, Monitor, Pencil, Terminal, X } from "@lucide/vue";
+import { AppWindow, Boxes, FileDiff, FolderTree, GitBranch, Globe2, LayoutGrid, Monitor, Pencil, Terminal, X } from "@lucide/vue";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "../../../components/ui/context-menu";
 import { translateApiError } from "../../../i18n/apiError";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
@@ -108,7 +109,7 @@ export type StoryResourceTabItem = {
   instanceLabel: string;
   description: string;
   closeLabel: string;
-  kind: "terminal" | "app" | "mini-app" | "remote-desktop" | "embedded-browser" | "files" | "changes-review" | "worktrees";
+  kind: "terminal" | "app" | "mini-app" | "mini-app-catalog" | "remote-desktop" | "embedded-browser" | "files" | "changes-review" | "worktrees";
   status?: string;
   closing?: boolean;
   rename?: "enabled" | "unavailable";
@@ -308,6 +309,7 @@ const dragIcon = computed(() => {
   if (kind === "embedded-browser") return Globe2;
   if (kind === "app") return AppWindow;
   if (kind === "mini-app") return Boxes;
+  if (kind === "mini-app-catalog") return LayoutGrid;
   if (kind === "files") return FolderTree;
   if (kind === "changes-review") return FileDiff;
   return GitBranch;

@@ -256,6 +256,7 @@
         @close-session-split="$emit('closeSessionSplit')"
         @set-session-split-ratio="$emit('setSessionSplitRatio', $event)"
         @open-ai-session-app="(target, session) => $emit('openAiSessionApp', target, session)"
+        @open-mini-apps-catalog="$emit('openMiniAppsCatalog')"
         @open-repository-workspace="$emit('openRepositoryWorkspace', $event)"
         @open-settings="(instanceId, section) => $emit('openSettings', instanceId, section)"
         @open-url="$emit('openUrl', $event)"
@@ -375,6 +376,7 @@ const emit = defineEmits<{
   setSessionSplitRatio: [ratio: number];
   newInstance: [];
   openAiSessionApp: [instance: InstanceBoardItem, session?: AiSessionSummary];
+  openMiniAppsCatalog: [];
   openConfigSync: [direction: ConfigSyncDirection, instance: InstanceBoardItem];
   openRepositoryWorkspace: [target: RepositoryWorkspaceTabTarget];
   openWindow: [instance: InstanceBoardItem];

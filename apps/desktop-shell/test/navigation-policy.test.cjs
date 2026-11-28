@@ -45,15 +45,19 @@ test("embedded browser main frames stay HTTP(S) while challenge subframes allow 
   assert.equal(isAllowedEmbeddedBrowserFrameUrl("data:text/html,hello"), false);
 });
 
-test("mini-app frames can only navigate between host-built blob documents", () => {
-  const entry = "blob:http://127.0.0.1:18081/mini-app-entry";
-  const asset = "blob:http://127.0.0.1:18081/asset";
-  assert.equal(isAllowedMiniAppFrameNavigation(asset, entry, controlPlaneOrigin), true);
-  assert.equal(isAllowedMiniAppFrameNavigation(entry, entry, controlPlaneOrigin), true);
+test("mini-app frames stay on the authorized tokenized entry document", () => {
+  const token = "a".repeat(43);
+  const otherToken = "b".repeat(43);
+  const entry = `http://127.0.0.1:18081/api/mini-app-runtime/${token}/pages/index.html`;
+  assert.equal(isAllowedMiniAppFrameNavigation(entry, "about:blank", controlPlaneOrigin), true);
+  assert.equal(isAllowedMiniAppFrameNavigation(`${entry}?tab=one`, entry, controlPlaneOrigin), true);
+  assert.equal(isAllowedMiniAppFrameNavigation(`${entry}#section`, entry, controlPlaneOrigin), true);
+  assert.equal(isAllowedMiniAppFrameNavigation(`http://127.0.0.1:18081/api/mini-app-runtime/${token}/pages/other.html`, entry, controlPlaneOrigin), false);
+  assert.equal(isAllowedMiniAppFrameNavigation(`http://127.0.0.1:18081/api/mini-app-runtime/${otherToken}/pages/index.html`, entry, controlPlaneOrigin), false);
   assert.equal(isAllowedMiniAppFrameNavigation("https://example.com/leak?secret=1", entry, controlPlaneOrigin), false);
   assert.equal(isAllowedMiniAppFrameNavigation("http://127.0.0.1:18081/story", entry, controlPlaneOrigin), false);
   assert.equal(isAllowedMiniAppFrameNavigation("data:text/html,hello", entry, controlPlaneOrigin), false);
-  assert.equal(isAllowedMiniAppFrameNavigation("blob:http://127.0.0.1:18082/asset", entry, controlPlaneOrigin), false);
+  assert.equal(isAllowedMiniAppFrameNavigation("blob:http://127.0.0.1:18081/asset", entry, controlPlaneOrigin), false);
   assert.equal(isAllowedMiniAppFrameNavigation("https://example.com", "http://127.0.0.1:18081/story", controlPlaneOrigin), undefined);
 });
 

@@ -211,3 +211,14 @@ test("unknown instance proxy API paths fail closed", () => {
     "/instances/instance_a/api/ai-sessions/session_a/repository/directories/../../secrets",
   ]) assert.equal(cloudRelayRouteReachable("GET", path), false, `${path} must not inherit a broad instance grant`);
 });
+
+test("tokenized mini-app runtime resources are relay reachable without a second RBAC grant", () => {
+  const token = "a".repeat(43);
+  for (const method of ["GET", "HEAD"]) {
+    assert.equal(cloudRelayRouteReachable(method, `/api/mini-app-runtime/${token}/index.html`), true);
+    assert.equal(routeAuthorization(method, `/api/mini-app-runtime/${token}/index.html`), undefined);
+  }
+  assert.equal(cloudRelayRouteReachable("POST", `/api/mini-app-runtime/${token}/index.html`), false);
+  assert.equal(cloudRelayRouteReachable("GET", "/api/mini-app-runtime/not-a-token/index.html"), false);
+  assert.equal(cloudRelayRouteReachable("GET", `/api/mini-app-runtime/${token}/`), false);
+});

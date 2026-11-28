@@ -1,20 +1,24 @@
 import crypto from "node:crypto";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
   MiniAppBridgeCancelInputSchema,
   MiniAppBridgeInvokeInputSchema,
   MiniAppBridgeSessionCreateInputSchema,
   MiniAppCreateInputSchema,
+  MiniAppEntryDocumentInputSchema,
   MiniAppFrontendFileExpectationSchema,
   MiniAppOpenInputSchema,
   MiniAppSettingsUpdateInputSchema,
   MiniAppUpdateInputSchema,
 } from "@task-handoff/protocol/mini-apps";
+import { createMiniAppBridgePortBootstrapScript } from "@task-handoff/mini-app-protocol";
 import type { ControlPlaneService } from "../application/service.ts";
 import { assertCan, type ControlPlaneActor } from "../auth/authorization.ts";
 import { assertRequestInstanceVisible } from "./access-projection.ts";
+import { PUBLIC_CONTROL_PLANE_ROUTE } from "./auth-boundary.ts";
 import { controlPlaneRequestActor } from "./request-actor.ts";
+import { createMiniAppEntryDocument, createMiniAppEntryDocumentCsp } from "./mini-app-entry-document.ts";
 
 const MiniAppParamsSchema = z.object({
   id: z.string().trim().min(1).max(160),
@@ -35,6 +39,10 @@ const MiniAppEventsQuerySchema = z.object({
 }).strict();
 const MiniAppBridgeParamsSchema = MiniAppParamsSchema.extend({
   sessionId: z.string().trim().min(1).max(160),
+}).strict();
+const MiniAppRuntimeParamsSchema = z.object({
+  token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  "*": z.string().min(1).max(4_096),
 }).strict();
 
 function miniAppBridgeActorRef(actor: ControlPlaneActor | undefined) {
@@ -58,6 +66,17 @@ function miniAppBridgeActorRef(actor: ControlPlaneActor | undefined) {
     });
   }
   return `actor_${crypto.createHash("sha256").update(identity.join("\0")).digest("hex").slice(0, 48)}`;
+}
+
+function firstHeader(value: string | string[] | undefined) {
+  return (Array.isArray(value) ? value[0] : value)?.split(",")[0]?.trim() || undefined;
+}
+
+function miniAppRuntimeRootUrl(request: FastifyRequest, token: string) {
+  const protocol = firstHeader(request.headers["x-forwarded-proto"]) || request.protocol;
+  const host = firstHeader(request.headers["x-forwarded-host"]) || firstHeader(request.headers.host) || request.host;
+  const origin = new URL(`${protocol}://${host}`).origin;
+  return new URL(`/api/mini-app-runtime/${encodeURIComponent(token)}/`, `${origin}/`).toString();
 }
 
 export function registerMiniAppRoutes(app: FastifyInstance, service: ControlPlaneService) {
@@ -167,12 +186,32 @@ export function registerMiniAppRoutes(app: FastifyInstance, service: ControlPlan
 
   app.post("/api/controlled-instances/:id/mini-apps/:appId/openings", async (request, reply) => {
     const { id, appId } = MiniAppParamsSchema.parse(request.params);
-    return reply.code(201).send({ data: await service.acquireMiniAppOpening(id, appId, MiniAppOpenInputSchema.parse(request.body)) });
+    const lease = await service.acquireMiniAppOpening(id, appId, MiniAppOpenInputSchema.parse(request.body));
+    await service.createMiniAppFrontendRuntimeSession(lease);
+    return reply.code(201).send({ data: lease });
+  });
+
+  app.post("/api/controlled-instances/:id/mini-apps/:appId/openings/:leaseId/entry-document", {
+    preHandler: async (request) => {
+      await authorizeBridge(request);
+    },
+  }, async (request) => {
+    const { id, appId, leaseId } = MiniAppLeaseParamsSchema.parse(request.params);
+    const entry = await service.authorizeMiniAppEntryDocument(
+      id,
+      appId,
+      leaseId,
+      miniAppBridgeActorRef(controlPlaneRequestActor(request)),
+      MiniAppEntryDocumentInputSchema.parse(request.body || {}),
+    );
+    return { data: entry };
   });
 
   app.post("/api/controlled-instances/:id/mini-apps/:appId/openings/:leaseId/renew", async (request) => {
     const { id, appId, leaseId } = MiniAppLeaseParamsSchema.parse(request.params);
-    return { data: await service.renewMiniAppOpening(id, appId, leaseId) };
+    const lease = await service.renewMiniAppOpening(id, appId, leaseId);
+    service.renewMiniAppFrontendRuntimeSessions(leaseId, lease.expiresAt);
+    return { data: lease };
   });
 
   app.delete("/api/controlled-instances/:id/mini-apps/:appId/openings/:leaseId", async (request) => {
@@ -195,6 +234,52 @@ export function registerMiniAppRoutes(app: FastifyInstance, service: ControlPlan
         .header("cache-control", "private, no-store")
         .header("content-type", file.contentType)
         .header("content-security-policy", "sandbox")
+        .header("x-content-type-options", "nosniff")
+        .header("x-mini-app-file-digest", file.digest || "")
+        .send(file.bytes);
+    },
+  );
+
+  app.get<{ Params: { token: string; "*": string } }>(
+    "/api/mini-app-runtime/:token/*",
+    { config: PUBLIC_CONTROL_PLANE_ROUTE },
+    async (request, reply) => {
+      const { token, "*": filePath } = MiniAppRuntimeParamsSchema.parse(request.params);
+      const file = await service.miniAppFrontendRuntimeFile(token, filePath);
+      if (file.entryDocument) {
+        const contentType = file.contentType.toLowerCase().split(";")[0]?.trim();
+        if (contentType !== "text/html" && contentType !== "application/xhtml+xml") {
+          throw Object.assign(new Error("The mini app entry file must be an HTML document."), {
+            statusCode: 502,
+            code: "MINI_APP_ENTRY_NOT_HTML",
+          });
+        }
+        const bridgeScript = file.entryDocument.backend && file.entryDocument.capabilities && file.entryDocument.handshakeNonce
+          ? createMiniAppBridgePortBootstrapScript(
+            file.entryDocument.backend,
+            file.entryDocument.capabilities,
+            file.entryDocument.handshakeNonce,
+          )
+          : undefined;
+        const document = createMiniAppEntryDocument(file.bytes.toString("utf8"), { bridgeScript });
+        return reply
+          .header("access-control-allow-origin", "*")
+          .header("cache-control", "private, no-store")
+          .header("content-type", "text/html; charset=utf-8")
+          .header("content-security-policy", createMiniAppEntryDocumentCsp(miniAppRuntimeRootUrl(request, token)))
+          .header("cross-origin-resource-policy", "cross-origin")
+          .header("referrer-policy", "no-referrer")
+          .header("x-content-type-options", "nosniff")
+          .header("x-mini-app-file-digest", file.digest || "")
+          .send(document);
+      }
+      return reply
+        .header("access-control-allow-origin", "*")
+        .header("cache-control", "private, no-store")
+        .header("content-type", file.contentType)
+        .header("content-security-policy", "default-src 'none'; sandbox")
+        .header("cross-origin-resource-policy", "cross-origin")
+        .header("referrer-policy", "no-referrer")
         .header("x-content-type-options", "nosniff")
         .header("x-mini-app-file-digest", file.digest || "")
         .send(file.bytes);

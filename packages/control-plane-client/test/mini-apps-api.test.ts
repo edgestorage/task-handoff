@@ -58,6 +58,12 @@ function fixture() {
           app: record,
         } });
       }
+      if (path.endsWith("/openings/lease_one/entry-document")) {
+        return schema.parse({ data: {
+          entryDocumentUrl: "/api/mini-app-runtime/runtime_token/index.html",
+          expiresAt: timestamp,
+        } });
+      }
       if (path.endsWith("/openings/lease_one/renew")) {
         return schema.parse({ data: {
           leaseId: "lease_one",
@@ -124,6 +130,10 @@ test("mini-app client keeps instance and App identity in every route", async () 
   });
   await api.renewOpening("cin/one", "app/one", "lease_one");
   await api.releaseOpening("cin/one", "app/one", "lease_one");
+  await api.authorizeEntryDocument("cin/one", "app/one", "lease_one", {
+    bridgeSessionId: "mini_app_bridge_one",
+    handshakeNonce: "n".repeat(32),
+  });
   await api.frontend("cin/one", "app/one");
   const file = await api.frontendFile("cin/one", "app/one", "assets/app.js", { revision: 2, digest });
   const bridge = await api.createBridgeSession("cin/one", "app/one", {
@@ -156,6 +166,7 @@ test("mini-app client keeps instance and App identity in every route", async () 
     ["/api/controlled-instances/cin%2Fone/mini-apps/app%2Fone/openings", "POST"],
     ["/api/controlled-instances/cin%2Fone/mini-apps/app%2Fone/openings/lease_one/renew", "POST"],
     ["/api/controlled-instances/cin%2Fone/mini-apps/app%2Fone/openings/lease_one", "DELETE"],
+    ["/api/controlled-instances/cin%2Fone/mini-apps/app%2Fone/openings/lease_one/entry-document", "POST"],
     ["/api/controlled-instances/cin%2Fone/mini-apps/app%2Fone/frontend", undefined],
     [`/api/controlled-instances/cin%2Fone/mini-apps/app%2Fone/frontend/files/assets/app.js?revision=2&digest=${encodeURIComponent(digest)}`, undefined],
     ["/api/controlled-instances/cin%2Fone/mini-apps/app%2Fone/bridge/sessions", "POST"],

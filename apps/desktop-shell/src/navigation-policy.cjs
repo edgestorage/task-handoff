@@ -34,21 +34,35 @@ function isAllowedEmbeddedBrowserFrameUrl(targetUrl) {
   return target.origin.startsWith("http:") || target.origin.startsWith("https:");
 }
 
-function isTrustedMiniAppFrameUrl(targetUrl, trustedOrigin) {
+const MINI_APP_RUNTIME_PATH = /^\/api\/mini-app-runtime\/([A-Za-z0-9_-]{43})\/(.+)$/;
+
+function miniAppRuntimeDocument(targetUrl, trustedOrigin) {
   const target = parseUrl(targetUrl);
   const trusted = parseUrl(trustedOrigin);
-  if (!target || !trusted || target.protocol !== "blob:" || !WEB_PROTOCOLS.has(trusted.protocol)) return false;
-  return target.origin === trusted.origin;
+  if (!target || !trusted || !WEB_PROTOCOLS.has(target.protocol) || !WEB_PROTOCOLS.has(trusted.protocol)) return undefined;
+  if (target.origin !== trusted.origin) return undefined;
+  const match = MINI_APP_RUNTIME_PATH.exec(target.pathname);
+  if (!match) return undefined;
+  return { token: match[1], pathname: target.pathname };
+}
+
+function isTrustedMiniAppFrameUrl(targetUrl, trustedOrigin) {
+  return Boolean(miniAppRuntimeDocument(targetUrl, trustedOrigin));
 }
 
 /**
  * Returns undefined for frames that are not mini-app documents, true for an
- * allowed package blob navigation, and false when a mini-app frame is trying to
- * leave the host-built package document.
+ * allowed tokenized entry-document navigation, and false when a mini-app frame
+ * is trying to leave its single host-injected entry document.
  */
 function isAllowedMiniAppFrameNavigation(targetUrl, currentFrameUrl, trustedOrigin) {
-  if (!isTrustedMiniAppFrameUrl(currentFrameUrl, trustedOrigin)) return undefined;
-  return isTrustedMiniAppFrameUrl(targetUrl, trustedOrigin);
+  const current = miniAppRuntimeDocument(currentFrameUrl, trustedOrigin);
+  if (current) {
+    const target = miniAppRuntimeDocument(targetUrl, trustedOrigin);
+    return Boolean(target && target.token === current.token && target.pathname === current.pathname);
+  }
+  if (String(currentFrameUrl || "") === "about:blank" && isTrustedMiniAppFrameUrl(targetUrl, trustedOrigin)) return true;
+  return undefined;
 }
 
 function externalNavigationUrl(targetUrl) {

@@ -4,7 +4,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { createMiniAppFrontendCache } = require("../src/mini-app-frontend-cache.cjs");
+const { createMiniAppFrontendCache, cacheKeyId } = require("../src/mini-app-frontend-cache.cjs");
 
 function digest(bytes) {
   return `sha256:${crypto.createHash("sha256").update(bytes).digest("hex")}`;
@@ -30,7 +30,6 @@ function packageData() {
       ref: {
         kind: "frontend",
         digest: key().digest,
-        manifestDigest: `sha256:${"b".repeat(64)}`,
         sizeBytes: files.reduce((total, file) => total + file.bytes.byteLength, 0),
         fileCount: files.length,
       },
@@ -109,5 +108,22 @@ test("desktop frontend cache clear removes every package", async () => {
     await cache.commitWrite(token);
     await cache.clear();
     assert.equal(await cache.read(key()), undefined);
+  });
+});
+
+test("desktop frontend cache removes an incompatible metadata version instead of returning a hit", async () => {
+  await withCache(async (cache, root) => {
+    const data = packageData();
+    const token = await cache.beginWrite(key(), data.delivery);
+    for (const file of data.files) await cache.writeFile(token, file.path, file.bytes);
+    await cache.commitWrite(token);
+
+    const metadataPath = path.join(root, cacheKeyId(key()), "metadata.json");
+    const metadata = JSON.parse(await fs.readFile(metadataPath, "utf8"));
+    metadata.version = 1;
+    await fs.writeFile(metadataPath, JSON.stringify(metadata));
+
+    assert.equal(await cache.read(key()), undefined);
+    await assert.rejects(fs.readFile(metadataPath, "utf8"), { code: "ENOENT" });
   });
 });

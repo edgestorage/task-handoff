@@ -2,7 +2,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
 const METADATA_FILE = "metadata.json";
 const WRITES_DIRECTORY = ".writes";
 const DEFAULT_MAX_BYTES = 1024 * 1024 * 1024;
@@ -40,7 +40,7 @@ function assertDelivery(delivery, key) {
   if (!delivery || typeof delivery !== "object" || !delivery.ref || !Array.isArray(delivery.files)) {
     throw new Error("Mini-app cache delivery is invalid.");
   }
-  if (delivery.ref.kind !== "frontend" || delivery.ref.digest !== key.digest || !DIGEST_PATTERN.test(delivery.ref.manifestDigest || "")) {
+  if (delivery.ref.kind !== "frontend" || delivery.ref.digest !== key.digest) {
     throw new Error("Mini-app cache delivery does not match the cache key.");
   }
   assertSafeRelativePath(delivery.entry);
@@ -108,19 +108,34 @@ function createMiniAppFrontendCache(options) {
     return path.join(directory, METADATA_FILE);
   }
 
+  async function discardPackage(directory) {
+    await fs.rm(directory, { recursive: true, force: true }).catch(() => undefined);
+  }
+
   async function readMetadata(directory, key) {
-    let metadata;
+    let source;
     try {
-      metadata = JSON.parse(await fs.readFile(metadataPath(directory), "utf8"));
+      source = await fs.readFile(metadataPath(directory), "utf8");
     } catch (error) {
       if (error?.code === "ENOENT") return undefined;
       throw error;
     }
-    if (!metadata || metadata.version !== CACHE_VERSION || metadata.id !== cacheKeyId(key)) return undefined;
-    assertKey(metadata.key);
-    if (!sameKey(metadata.key, key)) return undefined;
-    const expectedFiles = assertDelivery(metadata.delivery, key);
-    return { metadata, expectedFiles };
+    let metadata;
+    try {
+      metadata = JSON.parse(source);
+    } catch {
+      await discardPackage(directory);
+      return undefined;
+    }
+    try {
+      if (!metadata || metadata.version !== CACHE_VERSION || metadata.id !== cacheKeyId(key)) throw new Error("incompatible");
+      assertKey(metadata.key);
+      if (!sameKey(metadata.key, key)) throw new Error("incompatible");
+      return { metadata, expectedFiles: assertDelivery(metadata.delivery, key) };
+    } catch {
+      await discardPackage(directory);
+      return undefined;
+    }
   }
 
   async function touch(directory) {

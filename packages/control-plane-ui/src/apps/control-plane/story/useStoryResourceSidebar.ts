@@ -9,6 +9,7 @@ import {
   upsertAiSessionRepositoryResource,
   type StoryRepositoryResourceRef,
   type StoryEmbeddedBrowserResourceRef,
+  type StoryMiniAppCatalogResourceRef,
   type StoryMiniAppResourceRef,
   type StoryResourceRef,
   type StoryRemoteDesktopResourceRef,
@@ -60,6 +61,7 @@ export function useStoryResourceSidebar(input: {
   const repositoryByAiSession = reactive<Record<string, StoryRepositoryResourceRef[]>>({});
   const browserByAiSession = reactive<Record<string, StoryEmbeddedBrowserResourceRef[]>>({});
   const miniAppByAiSession = reactive<Record<string, StoryMiniAppResourceRef[]>>({});
+  const miniAppCatalogByAiSession = reactive<Record<string, StoryMiniAppCatalogResourceRef>>({});
   const browserPageKeyByResource = reactive<Record<string, string>>({});
   const desktopByAiSession = reactive<Record<string, StoryRemoteDesktopResourceRef>>({});
   const activeByAiSession = reactive<Record<string, string>>({});
@@ -80,6 +82,7 @@ export function useStoryResourceSidebar(input: {
     return [
       ...instanceAppResourceRefs(instanceId, input.instances.value),
       ...(miniAppByAiSession[contextKey.value] || []),
+      ...(miniAppCatalogByAiSession[contextKey.value] ? [miniAppCatalogByAiSession[contextKey.value]!] : []),
       ...repositoryResourcesForContext(contextKey.value, repositoryByAiSession),
       ...(browserByAiSession[contextKey.value] || []),
       ...(desktopByAiSession[contextKey.value] ? [desktopByAiSession[contextKey.value]!] : []),
@@ -211,6 +214,18 @@ export function useStoryResourceSidebar(input: {
     const key = storyResourceKey(resource);
     miniAppByAiSession[resourceContextKey] = (miniAppByAiSession[resourceContextKey] || [])
       .filter((candidate) => storyResourceKey(candidate) !== key);
+  }
+
+  function openMiniAppCatalog(instanceId: string, aiSessionId: string) {
+    if (!aiSessionId || aiSessionId !== input.aiSessionId.value || instanceId !== input.instanceId.value) return;
+    const resource: StoryMiniAppCatalogResourceRef = { kind: "mini-app-catalog", instanceId, aiSessionId };
+    miniAppCatalogByAiSession[aiSessionResourceContextKey(instanceId, aiSessionId)] = resource;
+    visible.value = true;
+    select(resource);
+  }
+
+  function removeMiniAppCatalog(resource: StoryMiniAppCatalogResourceRef) {
+    delete miniAppCatalogByAiSession[aiSessionResourceContextKey(resource.instanceId, resource.aiSessionId)];
   }
 
   /**
@@ -361,6 +376,8 @@ export function useStoryResourceSidebar(input: {
     openBrowser,
     openMiniApp,
     removeMiniApp,
+    openMiniAppCatalog,
+    removeMiniAppCatalog,
     openBrowserForAiSession,
     updateBrowser,
     updateBrowserPage,

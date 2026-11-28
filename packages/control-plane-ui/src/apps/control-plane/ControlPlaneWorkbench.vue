@@ -430,6 +430,7 @@
         :visible-instances="boardVisibleInstances"
         :mini-apps-for-instance="miniAppCatalog.apps"
         @open-launch-menu="miniAppCatalog.ensure([$event.id])"
+        @open-mini-apps="openBoardMiniAppsCatalog"
         @open-window="openInstanceWindow"
         @launch-app="launchBoardSelectedApp"
         @run-action="runInstanceAction"
@@ -510,6 +511,7 @@
             @reorder="storyResourceSidebar.reorder"
             @launch-app="launchStoryResourceApp"
             @open-mini-app="openStoryMiniAppResource"
+            @open-mini-apps="openStoryMiniAppsResource"
             @focus-app-session="(instanceId, sessionId) => storyResourceSidebar.focusApp(instanceId, sessionId)"
             @open-repository="openStoryRepositoryResource"
           />
@@ -605,6 +607,7 @@
         @launch-app="launchSelectedApp"
         @new-instance="newInstanceOpen = true"
         @open-ai-session-app="openAiSessionApp"
+        @open-mini-apps-catalog="openActiveMiniAppsCatalog"
         @open-config-sync="openConfigSync"
         @open-repository-workspace="openRepositoryWorkspace"
         @open-settings="openInstanceSettings"
@@ -1914,6 +1917,7 @@ const {
   updateBrowserTab,
   browserPages,
   openBrowserPageTab,
+  openMiniAppsTab,
 } = useActiveInstanceSessions({
   activeInstance: activeInstanceWithAiSessions,
   routeSessionRemoteDesktop: routeStoryRemoteDesktop,
@@ -1936,6 +1940,17 @@ async function launchBoardSelectedApp(instance: InstanceBoardItem, appId: string
     await nextTick();
   }
   await launchSelectedApp(instance, appId, cwdFolderId, options);
+}
+
+async function openBoardMiniAppsCatalog(instance: InstanceBoardItem) {
+  await selectInstance(instance.id);
+  workbenchView.value = "instance";
+  await nextTick();
+  openMiniAppsTab(instance.id);
+}
+
+function openActiveMiniAppsCatalog() {
+  if (activeInstanceId.value) openMiniAppsTab(activeInstanceId.value);
 }
 const remoteDesktopSurfaceCapabilities = computed<Record<string, Record<string, unknown> | undefined>>(() => {
   const capabilities: Record<string, Record<string, unknown> | undefined> = {};
@@ -2900,6 +2915,11 @@ function openStoryMiniAppResource(instanceId: string, appId: string) {
   storyResourceSidebar.openMiniApp(instanceId, appId);
 }
 
+function openStoryMiniAppsResource(instanceId: string, aiSessionId: string) {
+  if (!aiSessionId || instanceId !== storyResourceTargetInstanceId.value || aiSessionId !== storyResourceTargetAiSessionId.value) return;
+  storyResourceSidebar.openMiniAppCatalog(instanceId, aiSessionId);
+}
+
 async function closeStoryResource(key: string) {
   const resource = storyResourceSidebar.resources.value.find((candidate) => storyResourceKey(candidate) === key);
   if (!resource || storyResourceClosingKey.value) return;
@@ -2913,6 +2933,7 @@ async function closeStoryResource(key: string) {
       closeEmbeddedBrowser: storyResourceSidebar.removeBrowser,
       closeRemoteDesktop: storyResourceSidebar.removeRemoteDesktop,
       closeMiniApp: storyResourceSidebar.removeMiniApp,
+      closeMiniAppCatalog: storyResourceSidebar.removeMiniAppCatalog,
     });
   } catch (error) {
     showToast(errorText(error), storyResourceErrorToast);

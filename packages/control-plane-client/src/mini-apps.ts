@@ -9,6 +9,8 @@ import {
   MiniAppBridgeSessionCreateInputSchema,
   MiniAppBridgeSessionSchema,
   MiniAppCreateInputSchema,
+  MiniAppEntryDocumentInputSchema,
+  MiniAppEntryDocumentResultSchema,
   MiniAppEventsPageSchema,
   MiniAppFrontendFileExpectationSchema,
   MiniAppFrontendDeliverySchema,
@@ -24,6 +26,7 @@ import {
   type MiniAppBridgeInvokeInput,
   type MiniAppBridgeSessionCreateInput,
   type MiniAppCreateInput,
+  type MiniAppEntryDocumentInput,
   type MiniAppFrontendFileExpectation,
   type MiniAppOpenInput,
   type MiniAppSettingsUpdateInput,
@@ -108,6 +111,13 @@ export function createControlPlaneMiniAppsApi(transport: ControlPlaneClientTrans
         `${miniAppBase(instanceId)}/${encodeURIComponent(appId)}/openings/${encodeURIComponent(leaseId)}`,
         z.object({ released: z.boolean() }).strict(),
         { method: "DELETE" },
+      );
+    },
+    authorizeEntryDocument(instanceId: string, appId: string, leaseId: string, input: MiniAppEntryDocumentInput = {}) {
+      return requestData(
+        `${miniAppBase(instanceId)}/${encodeURIComponent(appId)}/openings/${encodeURIComponent(leaseId)}/entry-document`,
+        MiniAppEntryDocumentResultSchema,
+        jsonRequest("POST", MiniAppEntryDocumentInputSchema.parse(input)),
       );
     },
     frontend(instanceId: string, appId: string, signal?: AbortSignal) {

@@ -146,6 +146,7 @@ export function useActiveInstanceSessions({
   const browserTabSlots = reactive<Record<string, BrowserTabSlot[]>>({});
   const remoteDesktopSessionTabs = reactive<Record<string, SessionTab[]>>(loadRemoteDesktopSessionTabs(t));
   const miniAppSessionTabs = reactive<Record<string, SessionTab[]>>({});
+  const miniAppCatalogSessionTabs = reactive<Record<string, SessionTab>>({});
   const pendingAiSessionAppSelections = new Map<string, AiSessionSummary>();
 
   const remoteDesktopEnabled = computed(() => Boolean(
@@ -188,6 +189,7 @@ export function useActiveInstanceSessions({
           ...(instanceId ? browserSessionTabs.value[instanceId] || [] : []),
           ...(instanceId && remoteDesktopEnabled.value ? remoteDesktopSessionTabs[instanceId] || [] : []),
           ...(instanceId ? miniAppSessionTabs[instanceId] || [] : []),
+          ...(instanceId && miniAppCatalogSessionTabs[instanceId] ? [miniAppCatalogSessionTabs[instanceId]!] : []),
         ];
   });
   const browserSurfaceState = computed<Record<string, {
@@ -587,6 +589,14 @@ export function useActiveInstanceSessions({
       normalizeSessionLayout();
       return;
     }
+    if (session.kind === "mini-app-catalog") {
+      delete miniAppCatalogSessionTabs[instance.id];
+      if (selectedSessionKeys[instance.id] === session.key) delete selectedSessionKeys[instance.id];
+      if (rightSelectedSessionKeys[instance.id] === session.key) delete rightSelectedSessionKeys[instance.id];
+      delete rightPaneSessionKeys[instance.id]?.[session.key];
+      normalizeSessionLayout();
+      return;
+    }
     if (session.kind === "mini-app") {
       miniAppSessionTabs[instance.id] = (miniAppSessionTabs[instance.id] || []).filter((tab) => tab.key !== session.key);
       if (selectedSessionKeys[instance.id] === session.key) delete selectedSessionKeys[instance.id];
@@ -827,6 +837,30 @@ export function useActiveInstanceSessions({
     normalizeSessionLayout();
   }
 
+  function openMiniAppsTab(instanceId: string) {
+    if (!instanceId) return;
+    const key = `mini-app-catalog:${instanceId}`;
+    const label = t("sessions.tabs.allMiniApps");
+    miniAppCatalogSessionTabs[instanceId] ||= {
+      key,
+      kind: "mini-app-catalog",
+      label,
+      title: label,
+      status: "open",
+    };
+    const pane = focusedSessionPanes[instanceId] === "right" && rightSelectedSessionKeys[instanceId] ? "right" : "left";
+    if (pane === "right") {
+      ensurePaneAssignments(instanceId)[key] = true;
+      rightSelectedSessionKeys[instanceId] = key;
+    } else {
+      selectedSessionKeys[instanceId] = key;
+    }
+    focusedSessionPanes[instanceId] = pane;
+    rememberSessionKey(instanceId, key);
+    appLaunchMenuOpen.value = false;
+    normalizeSessionLayout();
+  }
+
   watch(
     () => Object.keys(miniAppSessionTabs).map((instanceId) => miniAppsForInstance?.(instanceId)),
     () => syncMiniAppTabSources(miniAppSessionTabs, miniAppsForInstance),
@@ -999,6 +1033,7 @@ export function useActiveInstanceSessions({
     openBrowserPageTab,
     openAiSessionApp,
     openBrowserTab,
+    openMiniAppsTab,
     pruneBrowserInstances,
     updateBrowserTab,
     openRepositoryWorkspace,

@@ -6,16 +6,12 @@ const surface = fs.readFileSync(
   new URL("../src/apps/control-plane/instance-detail/MiniAppSurface.vue", import.meta.url),
   "utf8",
 );
-const packageMaterializer = fs.readFileSync(
-  new URL("../src/apps/control-plane/instance-detail/miniAppPackage.ts", import.meta.url),
-  "utf8",
-);
 const frontendLoader = fs.readFileSync(
   new URL("../src/apps/control-plane/instance-detail/miniAppFrontendLoader.ts", import.meta.url),
   "utf8",
 );
 
-test("mini-app Web surface uses a credential-free sandbox, restricted origin and navigation guard", () => {
+test("mini-app Web surface loads the server-injected token document in a credential-free sandbox", () => {
   assert.match(surface, /<iframe[\s\S]*sandbox="allow-scripts"/);
   assert.doesNotMatch(surface, /allow-same-origin|allow-top-navigation|allow-popups/);
   assert.match(surface, /@load="handleFrameLoad"/);
@@ -25,27 +21,29 @@ test("mini-app Web surface uses a credential-free sandbox, restricted origin and
   assert.match(surface, /\.mini-app-frame \{[^}]*background: transparent;[^}]*opacity: 0;/);
   assert.match(surface, /\.mini-app-frame\[data-ready="true"\]/);
   assert.doesNotMatch(surface, /background: #fff/);
-  assert.match(packageMaterializer, /default-src 'none'/);
-  assert.match(packageMaterializer, /connect-src 'none'/);
-  assert.match(packageMaterializer, /frame-src 'none'/);
-  assert.match(packageMaterializer, /script-src data:/);
-  assert.match(packageMaterializer, /createMiniAppNavigationGuardScript\(\)/);
   assert.match(surface, /MINI_APP_NAVIGATION_CHANNEL/);
-  assert.match(surface, /miniAppFrontendLoader\(\)\.load/);
-  assert.match(surface, /materializeMiniAppPackage\(/);
-  assert.match(surface, /generation !== loadGeneration\) \{\s*await releaseOpening\(/);
-  assert.match(packageMaterializer, /type = "importmap"/);
-  assert.match(packageMaterializer, /entryUrl: createFileUrl\(html, "text\/html"\)/);
+  assert.doesNotMatch(surface, /miniAppFrontendLoader|materializeMiniAppPackage/);
+  assert.match(surface, /authorizeEntryDocument\(/);
+  assert.match(surface, /entry\.entryDocumentUrl/);
+  assert.match(surface, /new URL\(entry\.entryDocumentUrl, window\.location\.href\)\.href/);
+  assert.doesNotMatch(surface, /DOMParser|createMiniAppEntryDocument|runtimeEntryUrl|runtimeBaseUrl/);
+  assert.doesNotMatch(surface, /createObjectURL|revokeObjectURL|new Blob/);
+  assert.doesNotMatch(surface, /createMiniAppBridgePortBootstrapScript/);
+  assert.match(surface, /async function abandonLease\(/);
+  assert.match(surface, /generation !== loadGeneration\) \{\s*await abandonLease\(/);
 });
 
 test("mini-app Web bridge uses a frame-owned MessagePort and never posts responses to the frame window", () => {
   assert.match(surface, /event\.source !== source/);
   assert.match(surface, /createMiniAppBridgePortHost/);
-  assert.match(surface, /createMiniAppBridgePortBootstrapScript/);
+  assert.match(surface, /lease\.app\.hasBackend/);
   assert.match(surface, /acceptHandshake\(event\.data, event\.ports\?\.\[0\]\)/);
   assert.doesNotMatch(surface, /source\.postMessage\(response, "\*"\)/);
   assert.doesNotMatch(surface, /bridgeToken/);
-  assert.doesNotMatch(surface, /createObjectURL|revokeObjectURL/);
+  assert.match(surface, /bridgeSession \? \{ bridgeSessionId: bridgeSession\.id, handshakeNonce \} : \{\}/);
+  assert.doesNotMatch(surface, /createEntryUrl:/);
+  assert.doesNotMatch(surface, /createFileUrl:/);
+  assert.doesNotMatch(surface, /data:text\/html/);
   assert.match(frontendLoader, /sha256Hex\(bytes\)/);
   assert.match(frontendLoader, /subtle\.digest\("SHA-256"/);
   assert.doesNotMatch(surface, /canHostSecureMiniAppBridge\(\)/);

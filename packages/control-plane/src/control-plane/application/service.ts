@@ -111,6 +111,7 @@ import {
   MiniAppBridgeSessionCreateInputSchema,
   MiniAppBridgeSessionSchema,
   MiniAppCreateInputSchema,
+  MiniAppEntryDocumentInputSchema,
   MiniAppEventsPageSchema,
   MiniAppFrontendDeliverySchema,
   MiniAppOpenInputSchema,
@@ -122,13 +123,16 @@ import {
   MiniAppUpdateInputSchema,
   assertSafeMiniAppRelativePath,
   type MiniAppCreateInput,
+  type MiniAppEntryDocumentInput,
   type MiniAppBridgeCancelInput,
   type MiniAppBridgeCancelResult,
   type MiniAppBridgeCatalogResult,
   type MiniAppBridgeInvokeInput,
   type MiniAppBridgeInvokeResult,
   type MiniAppBridgeSessionCreateInput,
+  type MiniAppBridgeSession,
   type MiniAppFrontendFileExpectation,
+  type MiniAppOpeningLease,
   type MiniAppUpdateInput,
   type MiniAppSettingsUpdateInput,
   type MiniAppOpenInput,
@@ -143,6 +147,7 @@ import { clientRequestTraceId, type RequestTimingDiagnostics } from "@task-hando
 export { assertAiSessionRuntimePathSupport } from "../sessions/ai-session-actions.ts";
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import writeFileAtomic from "write-file-atomic";
 import { z } from "zod";
 import type { CommandRunner } from "@task-handoff/runtime-shared/process/command-runner";
@@ -353,7 +358,24 @@ export class ControlPlaneService {
   private readonly chatSessionRuntime: ControlPlaneChatSessionRuntime;
   private aiSessionSnapshotProvider: ((options?: { refresh?: boolean }) => Promise<{ updatedAt: string; instances: Array<{ instanceId: string; streamId: string; aiSessions: AiSessionsSnapshot; revision: number; lastEventAt: string }> }>) | undefined;
   private appSessionSnapshotProvider: ((options?: { refresh?: boolean }) => Promise<{ updatedAt: string; instances: Array<{ instanceId: string; streamId: string; appSessions: AppSessionsSnapshot; revision: number; lastEventAt: string }> }>) | undefined;
-  private readonly miniAppBridgeSessions = new Map<string, { instanceId: string; binding: MiniAppBridgeBinding; expiresAtMs: number }>();
+  private readonly miniAppBridgeSessions = new Map<string, {
+    instanceId: string;
+    session: MiniAppBridgeSession;
+    binding: MiniAppBridgeBinding;
+    expiresAtMs: number;
+  }>();
+  private readonly miniAppFrontendRuntimeSessions = new Map<string, {
+    instanceId: string;
+    appId: string;
+    leaseId: string;
+    revision: number;
+    frontendDigest: string;
+    entryPath: string;
+    hasBackend: boolean;
+    entryDocumentAuthorized: boolean;
+    bridge?: { session: MiniAppBridgeSession; handshakeNonce: string };
+    expiresAtMs: number;
+  }>();
 
   constructor(paths: ControlPlaneStorePaths, options: ControlPlaneServiceOptions = {}) {
     if (!options.database || !options.secrets) throw new Error("Control Plane database and secret envelope service are required.");
@@ -1561,6 +1583,7 @@ export class ControlPlaneService {
     if (this.marketCatalogRefreshTimer) clearInterval(this.marketCatalogRefreshTimer);
     this.marketCatalogRefreshTimer = undefined;
     this.miniAppBridgeSessions.clear();
+    this.miniAppFrontendRuntimeSessions.clear();
     this.nodeAgentGateway.dispose();
   }
 
@@ -1701,11 +1724,143 @@ export class ControlPlaneService {
   }
 
   async releaseMiniAppOpening(instanceId: string, appId: string, leaseId: string) {
+    this.releaseMiniAppFrontendRuntimeSessions(leaseId);
     return z.object({ released: z.boolean() }).strict().parse(await this.miniAppRequest(
       instanceId,
       `/${encodeURIComponent(appId)}/openings/${encodeURIComponent(leaseId)}`,
       { method: "DELETE" },
     ));
+  }
+
+  async createMiniAppFrontendRuntimeSession(lease: MiniAppOpeningLease) {
+    const delivery = await this.miniAppFrontendDelivery(lease.instanceId, lease.appId);
+    if (delivery.ref.digest !== lease.frontendDigest) {
+      throw Object.assign(new Error("The frontend package changed while the mini app was opening."), {
+        statusCode: 409,
+        code: "MINI_APP_REVISION_CONFLICT",
+      });
+    }
+    this.releaseMiniAppFrontendRuntimeSessions(lease.leaseId);
+    const token = crypto.randomBytes(32).toString("base64url");
+    this.miniAppFrontendRuntimeSessions.set(token, {
+      instanceId: lease.instanceId,
+      appId: lease.appId,
+      leaseId: lease.leaseId,
+      revision: lease.revision,
+      frontendDigest: lease.frontendDigest,
+      entryPath: delivery.entry,
+      hasBackend: lease.app.hasBackend,
+      entryDocumentAuthorized: false,
+      expiresAtMs: Date.parse(lease.expiresAt),
+    });
+  }
+
+  async authorizeMiniAppEntryDocument(
+    instanceId: string,
+    appId: string,
+    leaseId: string,
+    actorRef: string,
+    input: MiniAppEntryDocumentInput,
+  ) {
+    this.requireMiniAppsEnabled();
+    const parsed = MiniAppEntryDocumentInputSchema.parse(input);
+    const { token, session } = this.requireMiniAppFrontendRuntimeSessionForLease(instanceId, appId, leaseId);
+    if (session.hasBackend) {
+      if (!parsed.bridgeSessionId || !parsed.handshakeNonce) {
+        throw Object.assign(new Error("This mini app requires a Bridge session before its entry document can be authorized."), {
+          statusCode: 409,
+          code: "MINI_APP_BRIDGE_SESSION_REQUIRED",
+        });
+      }
+      const bridge = this.requireMiniAppBridgeSessionRecord(instanceId, appId, parsed.bridgeSessionId, actorRef);
+      if (bridge.session.revision !== session.revision || bridge.binding.frontendDigest !== session.frontendDigest) {
+        throw Object.assign(new Error("The mini app Bridge session does not match the opening revision."), {
+          statusCode: 409,
+          code: "MINI_APP_BRIDGE_SESSION_CONFLICT",
+        });
+      }
+      session.bridge = { session: bridge.session, handshakeNonce: parsed.handshakeNonce };
+    } else if (parsed.bridgeSessionId || parsed.handshakeNonce) {
+      throw Object.assign(new Error("This mini app has no backend and cannot use a Bridge session."), {
+        statusCode: 400,
+        code: "MINI_APP_BRIDGE_NOT_SUPPORTED",
+      });
+    }
+    session.entryDocumentAuthorized = true;
+    return {
+      entryDocumentUrl: `/api/mini-app-runtime/${token}/${session.entryPath.split("/").map(encodeURIComponent).join("/")}`,
+      expiresAt: new Date(session.expiresAtMs).toISOString(),
+    };
+  }
+
+  renewMiniAppFrontendRuntimeSessions(leaseId: string, expiresAt: string) {
+    const expiresAtMs = Date.parse(expiresAt);
+    for (const session of this.miniAppFrontendRuntimeSessions.values()) {
+      if (session.leaseId === leaseId) session.expiresAtMs = expiresAtMs;
+    }
+  }
+
+  async miniAppFrontendRuntimeFile(token: string, filePath: string) {
+    const session = this.requireMiniAppFrontendRuntimeSession(token);
+    const entryDocument = filePath === session.entryPath;
+    if (entryDocument && !session.entryDocumentAuthorized) {
+      throw Object.assign(new Error("The mini app entry document has not been authorized for this opening."), {
+        statusCode: 403,
+        code: "MINI_APP_ENTRY_DOCUMENT_NOT_AUTHORIZED",
+      });
+    }
+    const file = await this.miniAppFrontendFile(session.instanceId, session.appId, filePath, {
+      revision: session.revision,
+      digest: session.frontendDigest,
+    });
+    return {
+      ...file,
+      ...(entryDocument ? {
+        entryDocument: {
+          ...(session.bridge ? {
+            backend: session.bridge.session.backend,
+            capabilities: session.bridge.session.bridge,
+            handshakeNonce: session.bridge.handshakeNonce,
+          } : {}),
+        },
+      } : {}),
+    };
+  }
+
+  private releaseMiniAppFrontendRuntimeSessions(leaseId: string) {
+    for (const [token, session] of this.miniAppFrontendRuntimeSessions) {
+      if (session.leaseId === leaseId) this.miniAppFrontendRuntimeSessions.delete(token);
+    }
+  }
+
+  private requireMiniAppFrontendRuntimeSession(token: string) {
+    this.pruneMiniAppFrontendRuntimeSessions();
+    const session = this.miniAppFrontendRuntimeSessions.get(token);
+    if (!session) {
+      throw Object.assign(new Error("Mini app frontend runtime session was not found."), {
+        statusCode: 404,
+        code: "MINI_APP_RUNTIME_SESSION_NOT_FOUND",
+      });
+    }
+    return session;
+  }
+
+  private requireMiniAppFrontendRuntimeSessionForLease(instanceId: string, appId: string, leaseId: string) {
+    this.pruneMiniAppFrontendRuntimeSessions();
+    for (const [token, session] of this.miniAppFrontendRuntimeSessions) {
+      if (session.instanceId === instanceId && session.appId === appId && session.leaseId === leaseId) return { token, session };
+    }
+    throw Object.assign(new Error("Mini app frontend runtime session was not found."), {
+      statusCode: 404,
+      code: "MINI_APP_RUNTIME_SESSION_NOT_FOUND",
+    });
+  }
+
+  private pruneMiniAppFrontendRuntimeSessions() {
+    const now = Date.now();
+    for (const [token, session] of this.miniAppFrontendRuntimeSessions) {
+      if (session.expiresAtMs <= now) this.miniAppFrontendRuntimeSessions.delete(token);
+    }
   }
 
   async miniAppFrontendDelivery(instanceId: string, appId: string) {
@@ -1716,6 +1871,7 @@ export class ControlPlaneService {
   }
 
   async miniAppFrontendFile(instanceId: string, appId: string, filePath: string, expected: MiniAppFrontendFileExpectation) {
+    this.requireMiniAppsEnabled();
     let safePath: string;
     try {
       safePath = assertSafeMiniAppRelativePath(filePath);
@@ -1776,6 +1932,7 @@ export class ControlPlaneService {
     const binding = MiniAppBridgeBindingSchema.parse(created.binding);
     this.miniAppBridgeSessions.set(session.id, {
       instanceId,
+      session,
       binding,
       expiresAtMs: Date.parse(session.expiresAt),
     });
@@ -1843,6 +2000,11 @@ export class ControlPlaneService {
       "DELETE",
     ));
     this.miniAppBridgeSessions.delete(sessionId);
+    for (const runtime of this.miniAppFrontendRuntimeSessions.values()) {
+      if (runtime.bridge?.session.id !== sessionId) continue;
+      runtime.bridge = undefined;
+      runtime.entryDocumentAuthorized = false;
+    }
     return result;
   }
 
@@ -1857,12 +2019,7 @@ export class ControlPlaneService {
   }
 
   private async miniAppRequest(instanceId: string, suffix: string, init: RequestInit = {}) {
-    if (process.env.TASK_HANDOFF_MINI_APPS_ENABLED !== "1") {
-      throw Object.assign(new Error("Mini apps are disabled for this TaskHandoff deployment."), {
-        statusCode: 403,
-        code: "feature_disabled",
-      });
-    }
+    this.requireMiniAppsEnabled();
     const instance = await this.requireControlledInstance(instanceId, true) as ControlledInstance;
     const node = this.requireNode(instance.nodeId);
     return this.nodeAgentGateway.request(
@@ -1870,6 +2027,15 @@ export class ControlPlaneService {
       miniAppNodeAgentRoute(instanceId, suffix),
       init,
     );
+  }
+
+  private requireMiniAppsEnabled() {
+    if (process.env.TASK_HANDOFF_MINI_APPS_ENABLED !== "1") {
+      throw Object.assign(new Error("Mini apps are disabled for this TaskHandoff deployment."), {
+        statusCode: 403,
+        code: "feature_disabled",
+      });
+    }
   }
 
   private async miniAppBridgeRequest(
@@ -1885,6 +2051,10 @@ export class ControlPlaneService {
   }
 
   private requireMiniAppBridgeSession(instanceId: string, appId: string, sessionId: string, actorRef: string) {
+    return this.requireMiniAppBridgeSessionRecord(instanceId, appId, sessionId, actorRef).binding;
+  }
+
+  private requireMiniAppBridgeSessionRecord(instanceId: string, appId: string, sessionId: string, actorRef: string) {
     this.pruneMiniAppBridgeSessions();
     const stored = this.miniAppBridgeSessions.get(sessionId);
     if (!stored || stored.instanceId !== instanceId || stored.binding.appId !== appId) {
@@ -1899,7 +2069,7 @@ export class ControlPlaneService {
         code: "MINI_APP_BRIDGE_SESSION_FORBIDDEN",
       });
     }
-    return stored.binding;
+    return stored;
   }
 
   private pruneMiniAppBridgeSessions() {

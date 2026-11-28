@@ -183,7 +183,7 @@
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent class="board-launch-menu" align="center" :side-offset="6">
-                    <AppLaunchMenuItems :apps="launchableAppsForInstance(instance, t)" :folders="projectFoldersForInstance(instance)" :instance="instance" :launching="launchingApp" :mini-apps="miniAppsForInstance(instance.id)" submenu-class="board-launch-menu" @launch="(appId, cwdFolderId, profileId) => launchBoardApp(instance, appId, cwdFolderId, profileId)" @focus-session="(sessionId) => $emit('selectBoardSession', instance.id, sessionId)" @new-project="openProjectPicker(instance)" />
+                    <AppLaunchMenuItems :apps="launchableAppsForInstance(instance, t)" :folders="projectFoldersForInstance(instance)" :instance="instance" :launching="launchingApp" :mini-apps="miniAppsForInstance(instance.id)" submenu-class="board-launch-menu" @launch="(appId, cwdFolderId, profileId) => launchBoardApp(instance, appId, cwdFolderId, profileId)" @focus-session="(sessionId) => $emit('selectBoardSession', instance.id, sessionId)" @more-mini-apps="openBoardMiniApps(instance)" @new-project="openProjectPicker(instance)" />
                   </DropdownMenuContent>
                 </DropdownMenu>
                 <span v-else>{{ boardCardDetail(instance) }}</span>
@@ -311,6 +311,7 @@ useAiSessionMessageDeltaDemand(computed(() => ({ instanceIds: props.visibleInsta
 const emit = defineEmits<{
   launchApp: [instance: InstanceBoardItem, appId: string, cwdFolderId?: string, options?: Record<string, unknown>];
   openLaunchMenu: [instance: InstanceBoardItem];
+  openMiniApps: [instance: InstanceBoardItem];
   openWindow: [instance: InstanceWithAiSessions, session?: BoardSessionTab, aiSession?: AiSessionSummary];
   runAction: [action: InstanceAction, instance: InstanceBoardItem];
   selectBoardSession: [instanceId: string, sessionKey: string];
@@ -338,6 +339,11 @@ function boardAiSessionIndex(instance: InstanceWithAiSessions) {
 function launchBoardApp(instance: InstanceBoardItem, appId: string, cwdFolderId?: string, profileId?: string) {
   boardLaunchMenuId.value = "";
   emit("launchApp", instance, appId, cwdFolderId, profileId ? { profileId } : undefined);
+}
+
+function openBoardMiniApps(instance: InstanceBoardItem) {
+  boardLaunchMenuId.value = "";
+  emit("openMiniApps", instance);
 }
 
 function updateBoardLaunchMenu(instance: InstanceBoardItem, open: boolean) {

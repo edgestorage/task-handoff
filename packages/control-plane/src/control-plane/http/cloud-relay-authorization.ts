@@ -28,9 +28,15 @@ const CLOUD_RELAY_ROUTES_WITHOUT_RBAC = new Set([
   "/api/health",
 ]);
 
+const MINI_APP_RUNTIME_PATH_PREFIX = "/api/mini-app-runtime/";
+const MINI_APP_RUNTIME_ROUTE = /^\/api\/mini-app-runtime\/[A-Za-z0-9_-]{43}\/[^/]/;
+
 export function cloudRelayRouteReachable(method: string, url: string) {
-  if (routeAuthorization(method, url)) return true;
   const path = url.split("?")[0] || "/";
+  if (path.startsWith(MINI_APP_RUNTIME_PATH_PREFIX)) {
+    return (method === "GET" || method === "HEAD") && MINI_APP_RUNTIME_ROUTE.test(path);
+  }
+  if (routeAuthorization(method, url)) return true;
   return CLOUD_RELAY_ROUTES_WITHOUT_RBAC.has(path) || cloudOperationApprovalRoute(method, path);
 }
 
@@ -92,6 +98,9 @@ export function routeAuthorization(method: string, url: string): { action: Contr
 function apiRouteAuthorization(method: string, path: string): { action: ControlPlaneAction; resource: ControlPlaneResource } | undefined {
   if (ROUTES_WITHOUT_RBAC.has(path)) return undefined;
   if (path.startsWith("/api/operation-approvals")) return undefined;
+  // The unguessable runtime token is the capability at this boundary. The
+  // handler still binds it to the lease, instance, app, revision and digest.
+  if (MINI_APP_RUNTIME_ROUTE.test(path)) return undefined;
   const action = actionForHttpMethod(method);
   if (path === "/api/control-plane/diagnostic-logs/export") {
     return { action: "manage-settings", resource: { type: "control-plane-settings" } };

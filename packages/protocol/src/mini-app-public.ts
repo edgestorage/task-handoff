@@ -139,6 +139,26 @@ export const MiniAppOpeningLeaseSchema = z
   .strict();
 export type MiniAppOpeningLease = z.infer<typeof MiniAppOpeningLeaseSchema>;
 
+/**
+ * Binds the host-injected entry document to the Bridge session that the shell
+ * will hand a MessagePort to. Static apps authorize without either field.
+ */
+export const MiniAppEntryDocumentInputSchema = z
+  .object({
+    bridgeSessionId: z.string().trim().min(1).max(160).optional(),
+    handshakeNonce: z.string().min(32).max(200).optional(),
+  })
+  .strict();
+export type MiniAppEntryDocumentInput = z.infer<typeof MiniAppEntryDocumentInputSchema>;
+
+export const MiniAppEntryDocumentResultSchema = z
+  .object({
+    entryDocumentUrl: z.string().trim().regex(/^\/(?!\/)/).max(4_096),
+    expiresAt: z.string().datetime({ offset: true }),
+  })
+  .strict();
+export type MiniAppEntryDocumentResult = z.infer<typeof MiniAppEntryDocumentResultSchema>;
+
 export {
   DEFAULT_MINI_APP_SETTINGS,
   MINI_APP_DEFAULT_IDLE_ARCHIVE_AFTER_MS,

@@ -6,8 +6,12 @@ import {
   type MiniAppFrontendDelivery,
 } from "@task-handoff/protocol/mini-apps";
 import { sha256Hex } from "@task-handoff/protocol/crypto";
-import type { MiniAppPackageFile } from "./miniAppPackage.ts";
 import type { MiniAppFrontendCache, MiniAppFrontendCacheKey } from "./miniAppFrontendCache.ts";
+
+export type MiniAppPackageFile = {
+  path: string;
+  bytes: Uint8Array;
+};
 
 export type MiniAppFrontendPackage = {
   delivery: MiniAppFrontendDelivery;

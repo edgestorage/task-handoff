@@ -39,6 +39,7 @@
             :mini-apps="miniApps"
             @launch="launchTargetApp"
             @focus-session="(sessionId) => $emit('focusAppSession', targetInstance?.id || '', sessionId)"
+            @more-mini-apps="openMiniAppsCatalog"
           />
           <DropdownMenuItem v-else class="app-launch-menu-item story-resource-menu-item" disabled>{{ targetInstance && supportsApps(targetInstance) ? t("stories.resources.noApps") : t("stories.resources.appsUnsupported") }}</DropdownMenuItem>
           <DropdownMenuItem v-if="desktopAvailable" class="app-launch-menu-item story-resource-menu-item" @select="openDesktop">
@@ -71,6 +72,7 @@
         >
           <AppLaunchIcon v-if="option.kind === 'app'" :app="option.app" :size="16" />
           <Boxes v-else-if="option.kind === 'mini-app'" :size="16" aria-hidden="true" />
+          <LayoutGrid v-else-if="option.kind === 'mini-app-catalog'" :size="16" aria-hidden="true" />
           <component :is="option.icon" v-else :size="14" aria-hidden="true" />
           <span>{{ option.label }}</span>
         </Button>
@@ -84,6 +86,11 @@
       <CircleAlert :size="28" />
       <strong>{{ t("stories.resources.miniAppUnavailable") }}</strong>
     </div>
+    <MiniAppsCatalog
+      v-else-if="activeResource?.kind === 'mini-app-catalog'"
+      :apps="miniApps"
+      @open="openCatalogMiniApp"
+    />
     <SessionRemoteDesktopSurface
       v-else-if="activeResource?.kind === 'remote-desktop' && canInteractRemoteDesktop"
       :instance-id="activeResource.instanceId"
@@ -101,6 +108,7 @@
       :is-instance-action-busy="notBusy"
       :launchable-apps="[]"
       :launching-app="launching"
+      :mini-apps="miniApps"
       :node-local-folders="nodeLocalFoldersByNodeId[activeInstance.nodeId] || []"
       pane="left"
       :selected-ai-session="noSelectedAiSession"
@@ -114,7 +122,7 @@
 <script setup lang="ts">
 import { computed, type Component } from "vue";
 import { useI18n } from "vue-i18n";
-import { Boxes, CircleAlert, FileDiff, FolderTree, GitBranch, Monitor, PanelRight, Plus, Server } from "@lucide/vue";
+import { Boxes, CircleAlert, FileDiff, FolderTree, GitBranch, LayoutGrid, Monitor, PanelRight, Plus, Server } from "@lucide/vue";
 import { normalizeControlledInstanceCapabilities, supportsBrowserTunnel } from "@task-handoff/protocol/control-plane";
 import { supportsDirectoryBrowserTunnel } from "@task-handoff/protocol/control-plane-directory";
 import type { MiniAppRecord } from "@task-handoff/protocol/mini-apps";
@@ -129,6 +137,8 @@ import { sessionRemoteDesktopLinkFor } from "../instance-detail/sessionRemoteDes
 import SessionPaneContent from "../instance-detail/SessionPaneContent.vue";
 import AppLaunchIcon from "../shared/AppLaunchIcon.vue";
 import AppLaunchMenuItems from "../shared/AppLaunchMenuItems.vue";
+import MiniAppsCatalog from "../shared/MiniAppsCatalog.vue";
+import { hasMoreMiniApps, recentMiniApps } from "../shared/miniAppLaunch";
 import { buildAppSessionTabs, canRenameAppSession, EMBEDDED_BROWSER_APP_ID, launchableAppsForInstance, type LaunchableApp, type RepositoryWorkspaceTabTarget, type SessionTab } from "../useInstanceSessions";
 import { storyResourceKey, type StoryRepositoryPage, type StoryResourceRef } from "./storyResources";
 import StoryResourceTabStrip, { type StoryResourceTabItem } from "./StoryResourceTabStrip.vue";
@@ -154,6 +164,7 @@ const emit = defineEmits<{
   reorder: [sourceKey: string, targetKey: string, placement: StoryResourceDropPlacement];
   launchApp: [instance: InstanceBoardItem, appId: string, cwdFolderId?: string, options?: Record<string, unknown>];
   openMiniApp: [instanceId: string, appId: string];
+  openMiniApps: [instanceId: string, aiSessionId: string];
   focusAppSession: [instanceId: string, sessionId: string];
   openRepository: [instanceId: string, sessionKind: RepositorySessionKind, sessionId: string, page: StoryRepositoryPage, filePath?: string, cwdFolderId?: string];
 }>();
@@ -161,8 +172,9 @@ const { t } = useI18n();
 
 type StoryResourceAppOpenOption = { key: string; kind: "app"; app: LaunchableApp; label: string };
 type StoryResourceMiniAppOpenOption = { key: string; kind: "mini-app"; app: MiniAppRecord; label: string; icon: Component };
+type StoryResourceMiniAppCatalogOpenOption = { key: "mini-app-catalog"; kind: "mini-app-catalog"; label: string; icon: Component };
 type StoryResourceRepositoryOpenOption = { key: string; kind: "repository"; page: StoryRepositoryPage; label: string; icon: Component };
-type StoryResourceOpenOption = StoryResourceAppOpenOption | StoryResourceMiniAppOpenOption | StoryResourceRepositoryOpenOption | { key: "remote-desktop"; kind: "remote-desktop"; label: string; icon: Component };
+type StoryResourceOpenOption = StoryResourceAppOpenOption | StoryResourceMiniAppOpenOption | StoryResourceMiniAppCatalogOpenOption | StoryResourceRepositoryOpenOption | { key: "remote-desktop"; kind: "remote-desktop"; label: string; icon: Component };
 
 const REPOSITORY_OPEN_OPTIONS: readonly { page: StoryRepositoryPage; labelKey: string; icon: Component }[] = [
   { page: "files", labelKey: "stories.resources.files", icon: FolderTree },
@@ -188,7 +200,7 @@ const appOpenOptions = computed<StoryResourceAppOpenOption[]>(() => {
     ? launchableApps(instance).map((app) => ({ key: `app:${app.id}`, kind: "app", app, label: app.label }))
     : [];
 });
-const miniAppOpenOptions = computed<StoryResourceMiniAppOpenOption[]>(() => props.miniApps.map((app) => ({
+const miniAppOpenOptions = computed<StoryResourceMiniAppOpenOption[]>(() => recentMiniApps(props.miniApps).map((app) => ({
   key: `mini-app:${app.id}`,
   kind: "mini-app",
   app,
@@ -199,11 +211,15 @@ const desktopAvailable = computed(() => props.canInteractRemoteDesktop === true 
 const openOptions = computed<StoryResourceOpenOption[]>(() => [
   ...appOpenOptions.value,
   ...miniAppOpenOptions.value,
+  ...(hasMoreMiniApps(props.miniApps) ? [{ key: "mini-app-catalog" as const, kind: "mini-app-catalog" as const, label: t("sessions.tabs.allMiniApps"), icon: LayoutGrid }] : []),
   ...(desktopAvailable.value ? [{ key: "remote-desktop" as const, kind: "remote-desktop" as const, label: t("instances.remoteDesktop.title"), icon: Monitor }] : []),
   ...repositoryOpenOptions.value,
 ]);
 function openDesktop() {
   if (desktopAvailable.value && props.targetInstance && props.targetAiSessionId) emit("openRemoteDesktop", props.targetInstance.id, props.targetAiSessionId);
+}
+function openMiniAppsCatalog() {
+  if (props.targetInstance && props.targetAiSessionId) emit("openMiniApps", props.targetInstance.id, props.targetAiSessionId);
 }
 
 const activeResource = computed(() => props.resources.find((resource) => storyResourceKey(resource) === props.activeKey));
@@ -212,7 +228,7 @@ const activeMiniApp = computed(() => activeResource.value?.kind === "mini-app" ?
 const activeSession = computed<SessionTab | undefined>(() => {
   const resource = activeResource.value;
   const instance = activeInstance.value;
-  if (!resource || !instance || resource.kind === "remote-desktop") return undefined;
+  if (!resource || !instance || resource.kind === "remote-desktop" || resource.kind === "mini-app-catalog") return undefined;
   if (resource.kind === "mini-app") {
     const app = miniAppById(resource.appId);
     if (!app) return undefined;
@@ -265,13 +281,14 @@ const tabItems = computed<StoryResourceTabItem[]>(() => props.resources.map((res
   const instanceLabel = instance?.name || resource.instanceId;
   const label = resource.kind === "repository" ? repositoryLabel(resource.page)
     : resource.kind === "mini-app" ? miniApp?.name || t("sessions.tabs.miniApps")
+    : resource.kind === "mini-app-catalog" ? t("sessions.tabs.allMiniApps")
     : resource.kind === "embedded-browser" ? resource.title || t("sessions.tabs.embeddedBrowser")
     : resource.kind === "remote-desktop" ? t("instances.remoteDesktop.title")
     : app?.title || app?.label || resource.sessionId;
   return {
     key: storyResourceKey(resource), label, instanceLabel, description: `${label} · ${instanceLabel}`,
     closeLabel: resource.kind === "app-session" ? t("stories.resources.stopApp") : t("stories.resources.closeTab"),
-    kind: resource.kind === "repository" ? resource.page : resource.kind === "mini-app" ? "mini-app" : resource.kind === "embedded-browser" || resource.kind === "remote-desktop" ? resource.kind : app?.kind === "terminal" ? "terminal" : "app",
+    kind: resource.kind === "repository" ? resource.page : resource.kind === "mini-app" ? "mini-app" : resource.kind === "mini-app-catalog" ? "mini-app-catalog" : resource.kind === "embedded-browser" || resource.kind === "remote-desktop" ? resource.kind : app?.kind === "terminal" ? "terminal" : "app",
     status: resource.kind === "embedded-browser" ? resource.status : app?.status,
     closing: props.closingKey === storyResourceKey(resource), rename: storyResourceRenameState(resource, instance),
   };
@@ -303,9 +320,14 @@ function optionDisabled(option: StoryResourceOpenOption) {
 function runOpenOption(option: StoryResourceOpenOption) {
   if (optionDisabled(option)) return;
   if (option.kind === "remote-desktop") openDesktop();
+  else if (option.kind === "mini-app-catalog") openMiniAppsCatalog();
   else if (option.kind === "mini-app") emit("openMiniApp", props.targetInstance!.id, option.app.id);
   else if (option.kind === "app") launchTargetApp(option.app.id);
   else openTargetRepository(option.page);
+}
+function openCatalogMiniApp(appId: string) {
+  const resource = activeResource.value;
+  if (resource?.kind === "mini-app-catalog") emit("openMiniApp", resource.instanceId, appId);
 }
 function launchTargetApp(appId: string, _cwdFolderId?: string, profileId?: string) {
   const miniApp = miniAppById(appId);
