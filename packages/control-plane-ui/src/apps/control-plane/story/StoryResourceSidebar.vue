@@ -4,19 +4,23 @@
       <StoryResourceTabStrip
         :items="tabItems"
         :active-key="activeKey"
+        :defer-enter="replacingNewTab"
         :rename-resource="renameAppSessionResource"
         @select="$emit('select', $event)"
         @close="$emit('close', $event)"
         @reorder="(sourceKey, targetKey, placement) => $emit('reorder', sourceKey, targetKey, placement)"
       />
-      <DropdownMenu>
-        <DropdownMenuTrigger as-child>
-          <Button variant="ghost" size="icon" class="story-resource-header-action" :disabled="!targetInstance || !targetAiSessionId" :aria-label="resourceMenuLabel" :title="resourceMenuLabel">
-            <Plus :size="16" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent class="app-launch-menu" align="end" :collision-padding="12" :side-offset="8">
-          <ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll">
+      <StoryResourceAddMenu
+        v-slot="{ cancelHoverClose, scheduleHoverClose }"
+        :disabled="resourceOpenBlocked"
+        :expanded="newTabVisible"
+        :replacing-resource="replacingNewTab"
+        :label="resourceMenuLabel"
+        :close-label="t('stories.resources.closeTab')"
+        :context-key="targetAiSessionId"
+        @home="emit('select', '')"
+        @close-home="closeNewTab"
+      >
             <DropdownMenuLabel class="story-resource-target-label">
               <span class="story-resource-instance-status" :data-state="targetInstance?.connectionStatus" />
               <span class="story-resource-target-instance">
@@ -30,10 +34,10 @@
               </span>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
-            <DropdownMenuLabel>{{ t("stories.resources.apps") }}</DropdownMenuLabel>
+            <DropdownMenuLabel v-if="targetApps.length || desktopAvailable || !miniApps.length">{{ t("stories.resources.apps") }}</DropdownMenuLabel>
             <AppLaunchMenuItems
-              v-if="targetInstance && (launchableApps(targetInstance).length || miniApps.length || desktopAvailable)"
-              :apps="launchableApps(targetInstance)"
+              v-if="targetInstance && (targetApps.length || miniApps.length || desktopAvailable)"
+              :apps="targetApps"
               :cwd-selection="false"
               :has-app-actions="desktopAvailable"
               :instance="targetInstance"
@@ -43,6 +47,8 @@
               @launch="launchTargetApp"
               @focus-session="(sessionId) => $emit('focusAppSession', targetInstance?.id || '', sessionId)"
               @more-mini-apps="openMiniAppsCatalog"
+              @submenu-pointer-enter="cancelHoverClose"
+              @submenu-pointer-leave="scheduleHoverClose"
             >
               <template v-if="desktopAvailable" #app-actions>
                 <DropdownMenuItem class="app-launch-menu-item story-resource-menu-item" @select="openDesktop">
@@ -56,34 +62,79 @@
             <DropdownMenuItem v-for="option in repositoryOpenOptions" :key="option.key" class="app-launch-menu-item story-resource-menu-item" @select="runOpenOption(option)">
               <component :is="option.icon" :size="14" />{{ option.label }}
             </DropdownMenuItem>
-          </ScrollArea>
-        </DropdownMenuContent>
-      </DropdownMenu>
+            <template v-if="browserAvailable">
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>{{ t("sessions.tabs.embeddedBrowser") }}</DropdownMenuLabel>
+              <DropdownMenuItem class="app-launch-menu-item story-resource-menu-item" @select="openTargetBrowser()">
+                <Globe2 :size="14" />{{ t("sessions.browser.newTab") }}
+              </DropdownMenuItem>
+            </template>
+      </StoryResourceAddMenu>
     </header>
 
-    <div v-if="!activeResource" class="story-resource-empty">
-      <PanelRight :size="28" />
-      <strong>{{ t("stories.resources.empty") }}</strong>
-      <span class="story-resource-empty-hint">{{ resourceOpenHint }}</span>
-      <div class="story-resource-empty-actions" role="group" :aria-label="t('stories.resources.quickActions')">
-        <Button
-          v-for="option in openOptions"
-          :key="option.key"
-          class="story-resource-empty-action"
-          :disabled="optionDisabled(option)"
-          :title="resourceOpenBlocked ? t('stories.resources.selectAiSessionFirst') : undefined"
-          type="button"
-          variant="outline"
-          size="sm"
-          @click="runOpenOption(option)"
-        >
-          <AppLaunchIcon v-if="option.kind === 'app'" :app="option.app" :size="16" />
-          <Boxes v-else-if="option.kind === 'mini-app'" :size="16" aria-hidden="true" />
-          <LayoutGrid v-else-if="option.kind === 'mini-app-catalog'" :size="16" aria-hidden="true" />
-          <component :is="option.icon" v-else :size="14" aria-hidden="true" />
-          <span>{{ option.label }}</span>
-        </Button>
+    <ScrollArea v-if="!activeResource && !resourceOpenBlocked" type="auto" :horizontal="false" class="story-resource-home-scroll">
+      <div class="story-resource-home">
+        <StoryBrowserQuickOpen
+          v-if="browserAvailable && targetInstance"
+          :key="targetInstance.id"
+          :instance-id="targetInstance.id"
+          :favorite-urls="websiteUrls"
+          :website-favorites-full="websiteLimitReached"
+          @open="openTargetBrowser"
+          @toggle-favorite="toggleWebsite"
+        />
+        <section v-if="favoriteOptions.length" class="story-resource-favorites" :aria-label="t('stories.resources.favorites')">
+          <h2><Star :size="14" aria-hidden="true" />{{ t("stories.resources.favorites") }}</h2>
+          <TransitionGroup name="favorite-row" tag="ul" class="story-resource-favorites-list" @dragover="previewFavoriteDrop" @drop="commitFavoriteDrag">
+            <StoryResourceHomeRow
+              v-for="(option, index) in favoriteOptions"
+              :key="option.key"
+              :data-favorite-key="option.key"
+              :label="option.label"
+              :disabled="optionDisabled(option)"
+              :reorderable="favoriteOptions.length > 1"
+              :data-dragging="draggingFavoriteKey === option.key || undefined"
+              favorite
+              @open="runOpenOption(option)"
+              @toggle-favorite="toggleFavorite(option)"
+              @move="moveFavoriteBy(index, $event)"
+              @dragstart="startFavoriteDrag($event, option.key)"
+              @dragend="resetFavoriteDrag"
+            >
+              <template #icon>
+                <AppLaunchIcon v-if="option.kind === 'app'" :app="option.app" :size="16" aria-hidden="true" />
+                <component :is="option.icon" v-else :size="16" aria-hidden="true" />
+              </template>
+            </StoryResourceHomeRow>
+          </TransitionGroup>
+        </section>
+        <div class="story-resource-shortcuts" :class="{ 'has-divider': hasHomeLeadingContent }" :aria-label="t('stories.resources.quickActions')" role="group">
+          <section v-for="group in openOptionGroups" :key="group.key" class="story-resource-shortcut-group" :aria-label="group.label">
+            <h2>{{ group.label }}</h2>
+            <ul class="story-resource-shortcut-list">
+              <StoryResourceHomeRow
+                v-for="option in group.options"
+                :key="option.key"
+                :label="option.label"
+                :disabled="optionDisabled(option)"
+                :favorite="isFavorite(option)"
+                @open="runOpenOption(option)"
+                @toggle-favorite="toggleFavorite(option)"
+              >
+                <template #icon>
+                  <AppLaunchIcon v-if="option.kind === 'app'" :app="option.app" :size="16" aria-hidden="true" />
+                  <component :is="option.icon" v-else :size="16" aria-hidden="true" />
+                </template>
+              </StoryResourceHomeRow>
+            </ul>
+          </section>
+        </div>
       </div>
+    </ScrollArea>
+    <div v-else-if="!activeResource" class="story-resource-empty">
+      <PanelRight :size="28" aria-hidden="true" />
+      <strong>{{ t("stories.resources.empty") }}</strong>
+      <span class="story-resource-empty-hint">{{ t("stories.resources.selectAiSessionFirst") }}</span>
     </div>
     <div v-else-if="!activeInstance" class="story-resource-empty story-resource-unavailable">
       <CircleAlert :size="28" />
@@ -127,17 +178,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, type Component } from "vue";
+import { computed, onBeforeUnmount, ref, watch, type Component } from "vue";
 import { useI18n } from "vue-i18n";
-import { Boxes, CircleAlert, FileDiff, FolderTree, GitBranch, LayoutGrid, Monitor, PanelRight, Plus, Server } from "@lucide/vue";
+import { Boxes, CircleAlert, FileDiff, FolderTree, GitBranch, Globe2, LayoutGrid, Monitor, PanelRight, Server, Star } from "@lucide/vue";
 import { normalizeControlledInstanceCapabilities, supportsBrowserTunnel } from "@task-handoff/protocol/control-plane";
 import { supportsDirectoryBrowserTunnel } from "@task-handoff/protocol/control-plane-directory";
 import type { MiniAppRecord } from "@task-handoff/protocol/mini-apps";
 import type { RepositorySessionKind } from "@task-handoff/protocol/repository";
 import type { AiSessionSummary, InstanceBoardItem, InstanceWithAiSessions, NodeLocalFolder } from "../../../api/types";
-import { Button } from "../../../components/ui/button";
 import { canUseDesktopBrowserContext } from "../../../lib/desktopBridge";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "../../../components/ui/dropdown-menu";
+import { DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator } from "../../../components/ui/dropdown-menu";
 import { ScrollArea } from "../../../components/ui/scroll-area";
 import SessionRemoteDesktopSurface from "../../../components/remote-desktop/SessionRemoteDesktopSurface.vue";
 import { remoteDesktopAvailable } from "../remoteDesktopCapability";
@@ -148,9 +198,13 @@ import AppLaunchMenuItems from "../shared/AppLaunchMenuItems.vue";
 import MiniAppsCatalog from "../shared/MiniAppsCatalog.vue";
 import { hasMoreMiniApps, recentMiniApps } from "../shared/miniAppLaunch";
 import { buildAppSessionTabs, canRenameAppSession, EMBEDDED_BROWSER_APP_ID, launchableAppsForInstance, type LaunchableApp, type RepositoryWorkspaceTabTarget, type SessionTab } from "../useInstanceSessions";
+import StoryBrowserQuickOpen from "./StoryBrowserQuickOpen.vue";
+import StoryResourceAddMenu from "./StoryResourceAddMenu.vue";
+import StoryResourceHomeRow from "./StoryResourceHomeRow.vue";
 import { storyResourceKey, type StoryRepositoryPage, type StoryResourceRef } from "./storyResources";
 import StoryResourceTabStrip, { type StoryResourceTabItem } from "./StoryResourceTabStrip.vue";
-import type { StoryResourceDropPlacement } from "./storyResourceOrder.ts";
+import { previewFavoriteOrder, type StoryResourceDropPlacement } from "./storyResourceOrder.ts";
+import { favoriteWebsiteKey, favoriteWebsiteUrl, useStoryResourceFavorites } from "./useStoryResourceFavorites";
 
 const props = defineProps<{
   resources: StoryResourceRef[];
@@ -159,6 +213,7 @@ const props = defineProps<{
   instances: InstanceWithAiSessions[];
   targetInstance?: InstanceWithAiSessions;
   targetAiSessionId?: string;
+  favoriteOwnerId?: string;
   miniApps: MiniAppRecord[];
   launching: boolean;
   closingKey?: string;
@@ -169,10 +224,12 @@ const emit = defineEmits<{
   select: [key: string];
   openRemoteDesktop: [instanceId: string, aiSessionId: string];
   close: [key: string];
+  collapse: [];
   reorder: [sourceKey: string, targetKey: string, placement: StoryResourceDropPlacement];
   launchApp: [instance: InstanceBoardItem, appId: string, cwdFolderId?: string, options?: Record<string, unknown>];
   openMiniApp: [instanceId: string, appId: string];
   openMiniApps: [instanceId: string, aiSessionId: string];
+  openBrowser: [instanceId: string, url?: string];
   focusAppSession: [instanceId: string, sessionId: string];
   openRepository: [instanceId: string, sessionKind: RepositorySessionKind, sessionId: string, page: StoryRepositoryPage, filePath?: string, cwdFolderId?: string];
 }>();
@@ -182,7 +239,8 @@ type StoryResourceAppOpenOption = { key: string; kind: "app"; app: LaunchableApp
 type StoryResourceMiniAppOpenOption = { key: string; kind: "mini-app"; app: MiniAppRecord; label: string; icon: Component };
 type StoryResourceMiniAppCatalogOpenOption = { key: "mini-app-catalog"; kind: "mini-app-catalog"; label: string; icon: Component };
 type StoryResourceRepositoryOpenOption = { key: string; kind: "repository"; page: StoryRepositoryPage; label: string; icon: Component };
-type StoryResourceOpenOption = StoryResourceAppOpenOption | StoryResourceMiniAppOpenOption | StoryResourceMiniAppCatalogOpenOption | StoryResourceRepositoryOpenOption | { key: "remote-desktop"; kind: "remote-desktop"; label: string; icon: Component };
+type StoryResourceWebsiteOpenOption = { key: string; kind: "website"; url: string; label: string; icon: Component };
+type StoryResourceOpenOption = StoryResourceAppOpenOption | StoryResourceMiniAppOpenOption | StoryResourceMiniAppCatalogOpenOption | StoryResourceRepositoryOpenOption | StoryResourceWebsiteOpenOption | { key: "remote-desktop"; kind: "remote-desktop"; label: string; icon: Component };
 
 const REPOSITORY_OPEN_OPTIONS: readonly { page: StoryRepositoryPage; labelKey: string; icon: Component }[] = [
   { page: "files", labelKey: "stories.resources.files", icon: FolderTree },
@@ -190,11 +248,16 @@ const REPOSITORY_OPEN_OPTIONS: readonly { page: StoryRepositoryPage; labelKey: s
   { page: "worktrees", labelKey: "stories.resources.worktrees", icon: GitBranch },
 ];
 
-const resourceMenuLabel = computed(() => props.targetInstance && props.targetAiSessionId ? t("stories.resources.add") : t("stories.resources.selectAiSessionFirst"));
+const resourceMenuLabel = computed(() => resourceOpenBlocked.value ? t("stories.resources.selectAiSessionFirst") : t("sessions.browser.newTab"));
 const targetAiSession = computed(() => props.targetInstance?.aiSessions.sessions.find((session) => session.id === props.targetAiSessionId));
 const miniAppById = (appId: string) => props.miniApps.find((app) => app.id === appId);
 const resourceOpenBlocked = computed(() => !props.targetInstance || !props.targetAiSessionId);
-const resourceOpenHint = computed(() => resourceOpenBlocked.value ? t("stories.resources.selectAiSessionFirst") : t("stories.resources.emptyHint"));
+const targetApps = computed(() => props.targetInstance && supportsApps(props.targetInstance) ? launchableAppsForInstance(props.targetInstance, t) : []);
+const browserAvailable = computed(() => {
+  const capabilities = props.targetInstance?.capabilities;
+  return !!props.targetInstance && canUseDesktopBrowserContext()
+    && (supportsBrowserTunnel(capabilities) || supportsDirectoryBrowserTunnel(capabilities));
+});
 const repositoryOpenOptions = computed<StoryResourceRepositoryOpenOption[]>(() => REPOSITORY_OPEN_OPTIONS.map((option) => ({
   key: `repository:${option.page}`,
   kind: "repository",
@@ -202,27 +265,110 @@ const repositoryOpenOptions = computed<StoryResourceRepositoryOpenOption[]>(() =
   label: t(option.labelKey),
   icon: option.icon,
 })));
-const appOpenOptions = computed<StoryResourceAppOpenOption[]>(() => {
-  const instance = props.targetInstance;
-  return instance
-    ? launchableApps(instance).map((app) => ({ key: `app:${app.id}`, kind: "app", app, label: app.label }))
-    : [];
-});
-const miniAppOpenOptions = computed<StoryResourceMiniAppOpenOption[]>(() => recentMiniApps(props.miniApps).map((app) => ({
-  key: `mini-app:${app.id}`,
-  kind: "mini-app",
-  app,
-  label: app.name,
-  icon: Boxes,
-})));
 const desktopAvailable = computed(() => props.canInteractRemoteDesktop === true && !!props.targetInstance && remoteDesktopAvailable(props.targetInstance));
-const openOptions = computed<StoryResourceOpenOption[]>(() => [
-  ...appOpenOptions.value,
-  ...(desktopAvailable.value ? [{ key: "remote-desktop" as const, kind: "remote-desktop" as const, label: t("instances.remoteDesktop.title"), icon: Monitor }] : []),
-  ...miniAppOpenOptions.value,
-  ...(hasMoreMiniApps(props.miniApps) ? [{ key: "mini-app-catalog" as const, kind: "mini-app-catalog" as const, label: t("sessions.tabs.allMiniApps"), icon: LayoutGrid }] : []),
-  ...repositoryOpenOptions.value,
-]);
+const { shortcutKeys, websites, websiteUrls, websiteLimitReached, orderedFavoriteKeys, setFavoriteOrder, moveFavorite, toggleShortcut, toggleWebsite } = useStoryResourceFavorites(
+  () => props.targetInstance?.id || "", () => props.favoriteOwnerId || "",
+);
+const miniAppCatalogOption = computed<StoryResourceMiniAppCatalogOpenOption>(() => ({ key: "mini-app-catalog", kind: "mini-app-catalog", label: t("sessions.tabs.allMiniApps"), icon: LayoutGrid }));
+function miniAppOption(app: MiniAppRecord): StoryResourceMiniAppOpenOption {
+  return { key: `mini-app:${app.id}`, kind: "mini-app", app, label: app.name, icon: Boxes };
+}
+const openOptionGroups = computed(() => {
+  const apps: StoryResourceOpenOption[] = targetApps.value.map((app) => ({ key: `app:${app.id}`, kind: "app", app, label: app.label }));
+  if (desktopAvailable.value) apps.push({ key: "remote-desktop", kind: "remote-desktop", label: t("instances.remoteDesktop.title"), icon: Monitor });
+  const miniApps: StoryResourceOpenOption[] = recentMiniApps(props.miniApps).map(miniAppOption);
+  if (hasMoreMiniApps(props.miniApps)) miniApps.push(miniAppCatalogOption.value);
+  return [
+    { key: "apps", label: t("stories.resources.apps"), options: apps },
+    { key: "mini-apps", label: t("sessions.tabs.miniApps"), options: miniApps },
+    { key: "repository", label: t("stories.resources.repository"), options: repositoryOpenOptions.value },
+  ].filter((group) => group.options.length);
+});
+const availableShortcuts = computed(() => {
+  const options = [...openOptionGroups.value.flatMap((group) => group.options), ...props.miniApps.map(miniAppOption)];
+  if (props.miniApps.length) options.push(miniAppCatalogOption.value);
+  return new Map(options.map((option) => [option.key, option]));
+});
+function websiteOption(url: string, label: string): StoryResourceWebsiteOpenOption {
+  return { key: favoriteWebsiteKey(url), kind: "website", url, label, icon: Globe2 };
+}
+const draggingFavoriteKey = ref("");
+const favoritePreviewOrder = ref<string[]>([]);
+const favoriteOrder = computed(() => favoritePreviewOrder.value.length ? favoritePreviewOrder.value : orderedFavoriteKeys.value);
+const favoriteOptions = computed(() => {
+  const available = new Map(availableShortcuts.value);
+  if (browserAvailable.value) {
+    for (const item of websites.value) {
+      const option = websiteOption(item.url, item.name);
+      available.set(option.key, option);
+    }
+  }
+  return favoriteOrder.value.flatMap((key) => {
+    const option = available.get(key);
+    return option ? [option] : [];
+  });
+});
+watch(() => [props.targetInstance?.id, props.targetAiSessionId, props.favoriteOwnerId, props.activeKey], resetFavoriteDrag);
+
+function resetFavoriteDrag() {
+  draggingFavoriteKey.value = "";
+  favoritePreviewOrder.value = [];
+}
+function startFavoriteDrag(event: DragEvent, key: string) {
+  if (favoriteOptions.value.length < 2 || !event.dataTransfer) return;
+  draggingFavoriteKey.value = key;
+  event.dataTransfer.effectAllowed = "move";
+  event.dataTransfer.setData("application/x-taskhandoff-favorite", key);
+}
+function previewFavoriteDrop(event: DragEvent) {
+  const sourceKey = draggingFavoriteKey.value;
+  const list = event.currentTarget;
+  if (!sourceKey || !(list instanceof HTMLElement)) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+  const rows = [...list.querySelectorAll<HTMLElement>("[data-favorite-key]")].flatMap((row) => {
+    const key = row.dataset.favoriteKey;
+    if (!key) return [];
+    const bounds = row.getBoundingClientRect();
+    return [{ key, top: bounds.top, bottom: bounds.bottom, left: bounds.left, width: bounds.width }];
+  });
+  const next = previewFavoriteOrder(rows, sourceKey, { x: event.clientX, y: event.clientY });
+  if (next.some((key, index) => key !== favoritePreviewOrder.value[index]) || next.length !== favoritePreviewOrder.value.length) favoritePreviewOrder.value = next;
+}
+function commitFavoriteDrag(event: DragEvent) {
+  if (!draggingFavoriteKey.value || !favoritePreviewOrder.value.length) return;
+  event.preventDefault();
+  setFavoriteOrder(favoritePreviewOrder.value);
+  resetFavoriteDrag();
+}
+function moveFavoriteBy(index: number, direction: -1 | 1) {
+  const source = favoriteOptions.value[index];
+  const target = favoriteOptions.value[index + direction];
+  if (source && target) moveFavorite(source.key, target.key);
+}
+
+const hasHomeLeadingContent = computed(() => favoriteOptions.value.length > 0 || (browserAvailable.value && Boolean(props.targetInstance)));
+function isFavorite(option: StoryResourceOpenOption) {
+  return option.kind === "website" ? websiteUrls.value.has(option.url) : shortcutKeys.value.includes(option.key);
+}
+function toggleFavorite(option: StoryResourceOpenOption) {
+  if (option.kind === "website") toggleWebsite(option.url, option.label);
+  else toggleShortcut(option.key);
+}
+
+function tabFavoriteOption(resource: StoryResourceRef, label: string, appId: unknown) {
+  if (resource.kind === "embedded-browser") {
+    const url = favoriteWebsiteUrl(resource.currentUrl ?? resource.initialUrl);
+    return url && browserAvailable.value ? websiteOption(url, label) : undefined;
+  }
+  if (resource.kind === "mini-app") return availableShortcuts.value.get(`mini-app:${resource.appId}`);
+  if (resource.kind === "repository") return availableShortcuts.value.get(`repository:${resource.page}`);
+  if (resource.kind === "app-session") return typeof appId === "string" ? availableShortcuts.value.get(`app:${appId}`) : undefined;
+  return availableShortcuts.value.get(resource.kind);
+}
+function openTargetBrowser(url?: string) {
+  if (browserAvailable.value && props.targetInstance && props.targetAiSessionId) emit("openBrowser", props.targetInstance.id, url);
+}
 function openDesktop() {
   if (desktopAvailable.value && props.targetInstance && props.targetAiSessionId) emit("openRemoteDesktop", props.targetInstance.id, props.targetAiSessionId);
 }
@@ -231,6 +377,24 @@ function openMiniAppsCatalog() {
 }
 
 const activeResource = computed(() => props.resources.find((resource) => storyResourceKey(resource) === props.activeKey));
+const newTabVisible = computed(() => !resourceOpenBlocked.value && !activeResource.value);
+const replacingNewTab = ref(false);
+let replacingNewTabTimer: ReturnType<typeof setTimeout> | undefined;
+watch(activeResource, (resource, previous) => {
+  if (!resource || previous) return;
+  replacingNewTab.value = true;
+  clearTimeout(replacingNewTabTimer);
+  replacingNewTabTimer = setTimeout(() => {
+    replacingNewTab.value = false;
+    replacingNewTabTimer = undefined;
+  }, 420);
+});
+onBeforeUnmount(() => clearTimeout(replacingNewTabTimer));
+function closeNewTab() {
+  const fallback = props.resources.at(-1);
+  if (fallback) emit("select", storyResourceKey(fallback));
+  else emit("collapse");
+}
 const activeInstance = computed(() => props.instances.find((instance) => instance.id === activeResource.value?.instanceId));
 const activeMiniApp = computed(() => activeResource.value?.kind === "mini-app" ? miniAppById(activeResource.value.appId) : undefined);
 const activeSession = computed<SessionTab | undefined>(() => {
@@ -293,12 +457,18 @@ const tabItems = computed<StoryResourceTabItem[]>(() => props.resources.map((res
     : resource.kind === "embedded-browser" ? resource.title || t("sessions.tabs.embeddedBrowser")
     : resource.kind === "remote-desktop" ? t("instances.remoteDesktop.title")
     : app?.title || app?.label || resource.sessionId;
+  const favorite = tabFavoriteOption(resource, label, app?.source?.appId);
   return {
     key: storyResourceKey(resource), label, instanceLabel, description: `${label} · ${instanceLabel}`,
     closeLabel: resource.kind === "app-session" ? t("stories.resources.stopApp") : t("stories.resources.closeTab"),
     kind: resource.kind === "repository" ? resource.page : resource.kind === "mini-app" ? "mini-app" : resource.kind === "mini-app-catalog" ? "mini-app-catalog" : resource.kind === "embedded-browser" || resource.kind === "remote-desktop" ? resource.kind : app?.kind === "terminal" ? "terminal" : "app",
     status: resource.kind === "embedded-browser" ? resource.status : app?.status,
     closing: props.closingKey === storyResourceKey(resource), rename: storyResourceRenameState(resource, instance),
+    ...(favorite ? { favorite: {
+      selected: isFavorite(favorite),
+      disabled: favorite.kind === "website" && websiteLimitReached.value && !isFavorite(favorite),
+      toggle: () => toggleFavorite(favorite),
+    } } : {}),
   };
 }));
 
@@ -314,20 +484,13 @@ async function renameAppSessionResource(key: string, title: string) {
 }
 
 function supportsApps(instance: InstanceWithAiSessions) { return normalizeControlledInstanceCapabilities(instance.capabilities).features.appRuntime; }
-function launchableApps(instance: InstanceWithAiSessions) {
-  const apps = supportsApps(instance) ? launchableAppsForInstance(instance, t) : [];
-  const browser = canUseDesktopBrowserContext()
-    && (supportsBrowserTunnel(instance.capabilities) || supportsDirectoryBrowserTunnel(instance.capabilities))
-    ? [{ id: EMBEDDED_BROWSER_APP_ID, label: t("sessions.tabs.embeddedBrowser") }]
-    : [];
-  return [...apps, ...browser];
-}
 function optionDisabled(option: StoryResourceOpenOption) {
   return resourceOpenBlocked.value || (option.kind === "app" && props.launching);
 }
 function runOpenOption(option: StoryResourceOpenOption) {
   if (optionDisabled(option)) return;
-  if (option.kind === "remote-desktop") openDesktop();
+  if (option.kind === "website") openTargetBrowser(option.url);
+  else if (option.kind === "remote-desktop") openDesktop();
   else if (option.kind === "mini-app-catalog") openMiniAppsCatalog();
   else if (option.kind === "mini-app") emit("openMiniApp", props.targetInstance!.id, option.app.id);
   else if (option.kind === "app") launchTargetApp(option.app.id);
@@ -368,16 +531,22 @@ const noSelectedAiSession = (_instance: InstanceBoardItem, _sessions?: AiSession
 <style scoped>
 .story-resource-sidebar { display:grid; grid-template-rows:auto minmax(0,1fr); width:100%; height:100%; min-width:0; min-height:0; overflow:hidden; background:var(--terminal-bg); color:var(--terminal-text); }
 .story-resource-header { display:flex; min-width:0; height:40px; align-items:stretch; padding-inline:8px; border-bottom:1px solid var(--line); background:var(--surface-raised); color:var(--text-muted); }
-.story-resource-header-action { width:28px; min-width:28px; height:28px; flex:0 0 28px; align-self:center; margin:0 0 0 4px; border:0; border-radius:7px; background:transparent; color:var(--text-muted); padding:0; }
-.story-resource-header-action:hover, .story-resource-header-action:focus-visible, .story-resource-header-action[data-state="open"] { background:color-mix(in srgb,var(--surface-raised) 92%,var(--white) 4%); color:var(--text-strong); }
 .story-resource-empty { display:grid; place-items:center; align-content:center; gap:8px; min-width:0; min-height:0; overflow:auto; padding:24px; background:var(--terminal-bg); color:var(--text-muted); text-align:center; }
 .story-resource-empty strong { color:var(--text); font-size:13px; font-weight:500; }
 .story-resource-empty-hint { max-width:280px; font-size:12px; }
-.story-resource-empty-actions { display:grid; width:min(280px,100%); min-width:0; gap:4px; margin-top:8px; }
-.story-resource-empty-action { box-sizing:border-box; display:flex; width:100%; height:32px; min-height:32px; align-items:center; justify-content:flex-start; gap:8px; border-color:var(--terminal-selection); background:var(--surface-raised); color:var(--text); font-size:12px; font-weight:500; padding:0 10px; }
-.story-resource-empty-action:hover:not(:disabled), .story-resource-empty-action:focus-visible:not(:disabled) { border-color:var(--brand-accent); background:var(--surface-active); color:var(--text-strong); }
-.story-resource-empty-action > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.story-resource-empty-action > svg { flex:0 0 auto; }
+.story-resource-home-scroll { min-width:0; min-height:0; }
+.story-resource-home { --story-resource-row-inset:8px; box-sizing:border-box; display:grid; width:min(100%,600px); min-width:0; gap:20px; margin-inline:auto; padding:clamp(28px,6%,48px) clamp(14px,4%,28px) 28px; }
+.story-resource-favorites { min-width:0; }
+.story-resource-favorites > h2 { display:flex; align-items:center; gap:6px; margin:0 0 4px; padding-inline:var(--story-resource-row-inset); color:var(--text-muted); font-size:12px; line-height:18px; font-weight:500; }
+.story-resource-favorites-list { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,160px),1fr)); gap:2px 8px; list-style:none; margin:0; padding:0; }
+.story-resource-favorites-list > [data-dragging] { opacity:.55; }
+.story-resource-favorites-list > .favorite-row-move { transition:transform 160ms ease; }
+@media (prefers-reduced-motion: reduce) { .story-resource-favorites-list > .favorite-row-move { transition:none; } }
+.story-resource-shortcuts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr)); align-items:start; min-width:0; gap:16px; }
+.story-resource-shortcuts.has-divider { border-top:1px solid var(--line-subtle); padding-top:14px; }
+.story-resource-shortcut-group { min-width:0; }
+.story-resource-shortcut-group > h2 { margin:0 0 4px; padding-inline:var(--story-resource-row-inset); color:var(--text-muted); font-size:12px; line-height:18px; font-weight:500; }
+.story-resource-shortcut-list { display:grid; gap:2px; list-style:none; margin:0; padding:0; }
 .story-resource-content { min-width:0; min-height:0; }
 :global(.story-resource-target-label) { display:flex; align-items:center; gap:6px; min-width:0; }
 :global(.story-resource-target-instance), :global(.story-resource-target-node) { display:inline-flex; align-items:center; gap:5px; min-width:0; }

@@ -133,6 +133,36 @@ test("active selection falls back only within the current AI Session resource li
   assert.equal(activeStoryResourceKey(storyResourceKey(second), [first, second]), storyResourceKey(second));
   assert.equal(activeStoryResourceKey(storyResourceKey({ kind: "app-session", instanceId: "instance-b", sessionId: "app" }), [first, second]), storyResourceKey(first));
   assert.equal(activeStoryResourceKey("", []), "");
+  assert.equal(activeStoryResourceKey("", [first, second]), "");
+});
+
+test("explicitly opening the resource home preserves tabs and pending arrivals do not steal focus", async (context) => {
+  globalThis.window = localStorageWindow().window;
+  const scope = effectScope();
+  context.after(() => { scope.stop(); delete globalThis.window; });
+  const aiSessionId = ref("ai-a");
+  const instances = ref([instance("instance-a", [{ id: "existing" }])]);
+  const sidebar = scope.run(() => useStoryResourceSidebar({
+    aiSessionId: computed(() => aiSessionId.value),
+    instanceId: computed(() => "instance-a"),
+    instances: computed(() => instances.value),
+  }));
+  const existingKey = sidebar.activeKey.value;
+  sidebar.focusApp("instance-a", "pending");
+  sidebar.activeKey.value = "";
+  instances.value = [instance("instance-a", [{ id: "existing" }, { id: "pending" }])];
+  await nextTick();
+  assert.equal(sidebar.activeResource.value, undefined);
+  assert.equal(sidebar.resources.value.length, 2);
+
+  aiSessionId.value = "ai-b";
+  await nextTick();
+  assert.equal(sidebar.activeKey.value, existingKey);
+  aiSessionId.value = "ai-a";
+  await nextTick();
+  assert.equal(sidebar.activeKey.value, "");
+  sidebar.activeKey.value = existingKey;
+  assert.equal(sidebar.activeResource.value.sessionId, "existing");
 });
 
 test("sidebar width preferences are sanitized", () => {
@@ -269,6 +299,64 @@ test("App focus waits for the authoritative session projection", async () => {
 
   scope.stop();
   delete globalThis.window;
+});
+
+test("closing the last resource returns to the new tab without hiding the sidebar", async (context) => {
+  const storage = localStorageWindow();
+  globalThis.window = storage.window;
+  const scope = effectScope();
+  context.after(() => {
+    scope.stop();
+    delete globalThis.window;
+  });
+  const aiSessionId = ref("ai-a");
+  const instances = ref([instance("instance-a")]);
+  const sidebar = scope.run(() => useStoryResourceSidebar({
+    aiSessionId: computed(() => aiSessionId.value),
+    instanceId: computed(() => "instance-a"),
+    instances: computed(() => instances.value),
+  }));
+
+  sidebar.visible.value = true;
+  await nextTick();
+  assert.equal(sidebar.visible.value, true);
+
+  sidebar.openMiniApp("instance-a", "mini-app-a");
+  sidebar.openBrowser("instance-a");
+  await nextTick();
+  const [miniApp, browser] = sidebar.resources.value;
+  sidebar.activeKey.value = "";
+  await nextTick();
+  assert.equal(sidebar.visible.value, true);
+  assert.equal(sidebar.resources.value.length, 2);
+
+  sidebar.removeMiniApp(miniApp);
+  await nextTick();
+  assert.equal(sidebar.visible.value, true);
+  assert.deepEqual(sidebar.resources.value, [browser]);
+
+  aiSessionId.value = "ai-b";
+  sidebar.visible.value = true;
+  await nextTick();
+  assert.equal(sidebar.visible.value, true);
+  aiSessionId.value = "ai-a";
+  await nextTick();
+  sidebar.removeBrowser(browser);
+  await nextTick();
+  assert.equal(sidebar.visible.value, true);
+  assert.equal(sidebar.activeKey.value, "");
+  assert.deepEqual(sidebar.resources.value, []);
+
+  sidebar.visible.value = true;
+  await nextTick();
+  assert.equal(sidebar.activeKey.value, "");
+  assert.equal(sidebar.visible.value, true);
+  instances.value = [instance("instance-a", [{ id: "app-a" }])];
+  await nextTick();
+  instances.value = [instance("instance-a")];
+  await nextTick();
+  assert.equal(sidebar.visible.value, true);
+  assert.equal(sidebar.activeKey.value, "");
 });
 
 test("only explicit App close routes to the owning instance runtime", async () => {

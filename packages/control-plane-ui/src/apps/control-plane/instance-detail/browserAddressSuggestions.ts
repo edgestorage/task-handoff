@@ -14,7 +14,7 @@ export type BrowserStartPageData = {
   recent: RecentBrowserPage[];
 };
 
-const MAX_PINNED = 6;
+export const MAX_PINNED = 6;
 const MAX_RECENT = 12;
 const MAX_SUGGESTIONS = 8;
 

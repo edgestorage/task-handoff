@@ -42,6 +42,12 @@ test("the composer plus button opens the same command menu as the command trigge
   assert.doesNotMatch(composer, /add-context/);
 });
 
+test("the shared composer menu keeps all corners rounded independently of the input shell", () => {
+  assert.match(composer, /<PopoverContent\s+class="ai-session-mention-popover"\s+data-ai-session-composer-overlay\b/);
+  assert.match(composer, /\.ai-session-mention-popover\[data-ai-session-composer-overlay\]\)\s*\{[^}]*border-radius: 20px;/);
+  assert.doesNotMatch(composer, /getComputedStyle\(composerEl\.value\)\.borderRadius/);
+});
+
 test("command and mention candidates use the shared themed scroll area", () => {
   assert.match(composer, /<ScrollArea[\s\S]*?class="ai-session-mention-popover__list"[\s\S]*?:style="\{ '--ai-session-mention-list-height': `\$\{overlayListHeight\}px` \}"/);
   assert.match(composer, /const overlayListHeight = computed\([\s\S]*group\.candidates\.length \* 36/);

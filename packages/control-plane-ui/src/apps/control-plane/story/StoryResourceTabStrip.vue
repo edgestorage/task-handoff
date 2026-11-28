@@ -1,7 +1,7 @@
 <template>
   <ResourceTabStrip :items="items" :active-key="activeKey" @select="$emit('select', $event)" v-slot="{ onKeydown }">
   <ResourceTabViewport ref="viewport" :active-key="activeKey" :item-count="items.length">
-  <TransitionGroup name="session-tab-reorder" tag="div" class="session-tab-strip-content" role="tablist" :aria-label="t('stories.resources.tabs')" @keydown="onKeydown">
+  <TransitionGroup name="session-tab-reorder" tag="div" class="session-tab-strip-content" :class="{ 'session-tab-enter-deferred': deferEnter }" role="tablist" :aria-label="t('stories.resources.tabs')" @keydown="onKeydown">
     <span
       v-for="item in visibleItems"
       :key="item.key"
@@ -17,7 +17,7 @@
             :close-label="item.closeLabel"
             :close-title="item.closeLabel"
             :data-resource-tab-key="item.key"
-            :tabindex="item.key === activeKey ? 0 : -1"
+            :tabindex="item.key === (activeKey || items[0]?.key) ? 0 : -1"
             @select="handleSelect($event, item.key)"
             @close="$emit('close', item.key)"
             @pointerdown="startPointer($event, item)"
@@ -65,7 +65,11 @@
             <Pencil :size="14" />
             <span>{{ t("sessions.tabs.rename") }}</span>
           </ContextMenuItem>
-          <ContextMenuSeparator v-if="item.rename" />
+          <ContextMenuItem v-if="item.favorite" class="instance-action-item" :disabled="item.favorite.disabled" @select="item.favorite.toggle()">
+            <Star :size="14" aria-hidden="true" />
+            <span>{{ t(item.favorite.disabled ? 'stories.resources.websiteFavoritesFull' : item.favorite.selected ? 'stories.resources.removeFavorite' : 'stories.resources.addFavorite', { label: item.label }) }}</span>
+          </ContextMenuItem>
+          <ContextMenuSeparator v-if="item.rename || item.favorite" />
           <ContextMenuItem class="instance-action-item" :disabled="item.closing" @select="$emit('close', item.key)">
             <X :size="14" />
             <span>{{ item.closeLabel }}</span>
@@ -93,7 +97,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, type ComponentPublicInstance } from "vue";
 import { useI18n } from "vue-i18n";
-import { AppWindow, Boxes, FileDiff, FolderTree, GitBranch, Globe2, LayoutGrid, Monitor, Pencil, Terminal, X } from "@lucide/vue";
+import { AppWindow, Boxes, FileDiff, FolderTree, GitBranch, Globe2, LayoutGrid, Monitor, Pencil, Star, Terminal, X } from "@lucide/vue";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "../../../components/ui/context-menu";
 import { translateApiError } from "../../../i18n/apiError";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
@@ -113,11 +117,13 @@ export type StoryResourceTabItem = {
   status?: string;
   closing?: boolean;
   rename?: "enabled" | "unavailable";
+  favorite?: { selected: boolean; disabled: boolean; toggle: () => void };
 };
 
 const props = defineProps<{
   items: StoryResourceTabItem[];
   activeKey: string;
+  deferEnter?: boolean;
   renameResource?: (key: string, title: string) => Promise<void>;
 }>();
 const emit = defineEmits<{ select: [key: string]; close: [key: string]; reorder: [sourceKey: string, targetKey: string, placement: StoryResourceDropPlacement] }>();
@@ -318,6 +324,10 @@ onBeforeUnmount(() => { cancelPointer(); closeTabDetail(); cancelRename(); });
 </script>
 
 <style scoped>
+:global(.session-tab-strip-content.session-tab-enter-deferred .session-tab-sortable-shell.session-tab-reorder-enter-active) {
+  transition-delay: 140ms;
+}
+
 :global(.instance-action-menu.story-resource-tab-menu) {
   width: 172px;
 }

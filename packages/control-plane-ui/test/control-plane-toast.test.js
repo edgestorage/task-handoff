@@ -23,6 +23,12 @@ test("control-plane toasts support persistent user actions", () => {
   assert.match(toastSurface, /\.task-handoff-toast-action,[\s\S]*?grid-column: 2;/);
 });
 
+test("control-plane toasts remain interactive above modal dialogs", () => {
+  assert.match(toastSurface, /class="task-handoff-toast-layer" @pointerdown\.stop @focusin\.stop/);
+  assert.match(toastSurface, /\.task-handoff-toast-layer\s*\{[\s\S]*?pointer-events:\s*none;/);
+  assert.match(toastSurface, /\.task-handoff-toast\[data-sonner-toast\]\[data-visible="true"\]\s*\{[\s\S]*?pointer-events:\s*auto;/);
+});
+
 test("long-running session actions use a delayed loading toast", () => {
   assert.match(toasts, /CONTROL_PLANE_LOADING_TOAST_DELAY_MS = 800/);
   assert.match(toasts, /toast\.loading\(message, \{ duration: Infinity, closeButton: false \}\)/);

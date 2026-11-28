@@ -117,8 +117,8 @@ test("Story Markdown links open the embedded browser in the resource sidebar", (
   assert.match(message, /if \(isWebHref\(href\)\) \{\s*event\.preventDefault\(\);\s*if \(openStoryBrowser\) \{\s*openStoryBrowser\(props\.instanceId, href\);\s*return;\s*\}\s*void openExternalLink\(href\)/);
   assert.match(storyView, /"open-browser": \[instanceId: string, url: string\]/);
   assert.match(storyView, /provide\(storyBrowserRequestKey, \(instanceId, url\) => emit\("open-browser", instanceId, url\)\)/);
-  assert.match(workbench, /@open-browser="openStoryEmbeddedBrowser"/);
-  assert.match(workbench, /function openStoryEmbeddedBrowser\(instanceId: string, url: string\)[\s\S]*storyResourceTargetAiSessionId\.value[\s\S]*storyResourceTargetInstanceId\.value !== instanceId[\s\S]*storyResourceSidebar\.openBrowser\(instanceId, url\)/);
+  assert.match(workbench, /<StoryView\b[^>]*@open-browser="openStoryEmbeddedBrowser"/);
+  assert.match(workbench, /function openStoryEmbeddedBrowser\(instanceId: string, url\?: string\)[\s\S]*storyResourceTargetAiSessionId\.value[\s\S]*storyResourceTargetInstanceId\.value !== instanceId[\s\S]*storyResourceSidebar\.openBrowser\(instanceId, url\)/);
 });
 
 test("local session content forwards desktop path access to Markdown links", () => {

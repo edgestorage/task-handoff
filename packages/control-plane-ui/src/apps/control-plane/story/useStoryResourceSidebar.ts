@@ -108,21 +108,29 @@ export function useStoryResourceSidebar(input: {
     },
     set(key: string) {
       const resourceContextKey = contextKey.value;
-      if (resourceContextKey && resources.value.some((resource) => storyResourceKey(resource) === key)) activeByAiSession[resourceContextKey] = key;
+      if (!resourceContextKey) return;
+      if (key === "") delete pendingAppByAiSession[resourceContextKey];
+      if (key === "" || resources.value.some((resource) => storyResourceKey(resource) === key)) activeByAiSession[resourceContextKey] = key;
     },
   });
   const activeResource = computed(() => resources.value.find((resource) => storyResourceKey(resource) === activeKey.value));
 
-  watch(resources, (next) => {
-    const resourceContextKey = contextKey.value;
+  function reconcileActiveKey(resourceContextKey: string, next: readonly StoryResourceRef[]) {
+    const previous = activeByAiSession[resourceContextKey];
+    const key = activeStoryResourceKey(previous, next);
+    if (key !== previous) {
+      if (key) activeByAiSession[resourceContextKey] = key;
+      else delete activeByAiSession[resourceContextKey];
+    }
+  }
+
+  watch([contextKey, resources], ([resourceContextKey, next], [previousContextKey, previous]) => {
     if (!resourceContextKey) return;
     const pendingAppKey = pendingAppByAiSession[resourceContextKey];
-    const pendingAppArrived = Boolean(pendingAppKey && next.some((resource) => storyResourceKey(resource) === pendingAppKey));
-    const nextActiveKey = pendingAppArrived
-      ? pendingAppKey
-      : activeStoryResourceKey(activeByAiSession[resourceContextKey], next);
-    if (pendingAppArrived) delete pendingAppByAiSession[resourceContextKey];
-    if (activeByAiSession[resourceContextKey] !== nextActiveKey) activeByAiSession[resourceContextKey] = nextActiveKey;
+    if (pendingAppKey && next.some((resource) => storyResourceKey(resource) === pendingAppKey)) {
+      delete pendingAppByAiSession[resourceContextKey];
+      activeByAiSession[resourceContextKey] = pendingAppKey;
+    } else reconcileActiveKey(resourceContextKey, next);
     const nextOrder = next.map(storyResourceKey);
     const currentOrder = orderByAiSession[resourceContextKey] || [];
     if (nextOrder.length !== currentOrder.length || nextOrder.some((key, index) => key !== currentOrder[index])) {
@@ -159,10 +167,7 @@ export function useStoryResourceSidebar(input: {
     if (resourceContextKey !== contextKey.value) return;
     const key = storyResourceKey(resource);
     repositoryByAiSession[resourceContextKey] = (repositoryByAiSession[resourceContextKey] || []).filter((candidate) => storyResourceKey(candidate) !== key);
-    activeByAiSession[resourceContextKey] = activeStoryResourceKey(
-      activeByAiSession[resourceContextKey],
-      resources.value.filter((candidate) => storyResourceKey(candidate) !== key),
-    );
+    reconcileActiveKey(resourceContextKey, resources.value);
   }
 
   function openBrowserForAiSession(
@@ -310,10 +315,7 @@ export function useStoryResourceSidebar(input: {
     delete browserPageKeyByResource[key];
     browserByAiSession[resourceContextKey] = (browserByAiSession[resourceContextKey] || []).filter((candidate) => storyResourceKey(candidate) !== key);
     if (resourceContextKey === contextKey.value) {
-      activeByAiSession[resourceContextKey] = activeStoryResourceKey(
-        activeByAiSession[resourceContextKey],
-        resources.value.filter((candidate) => storyResourceKey(candidate) !== key),
-      );
+      reconcileActiveKey(resourceContextKey, resources.value);
     }
   }
 

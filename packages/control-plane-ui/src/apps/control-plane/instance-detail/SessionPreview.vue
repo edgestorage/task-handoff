@@ -44,7 +44,7 @@
           </button>
           <span v-if="!compactSessionToolbar && tabGroup.aiTab && previewSessionTabs(tabGroup.id, tabGroup.appTabs).length" class="session-tab-divider" aria-hidden="true" />
           <ResourceTabStrip
-            v-if="!compactSessionToolbar && previewSessionTabs(tabGroup.id, tabGroup.appTabs).length"
+            v-if="!compactSessionToolbar"
             :items="previewSessionTabs(tabGroup.id, tabGroup.appTabs)"
             :active-key="tabGroup.id === 'left' ? leftSessionKey : rightSessionKey"
             @select="$emit('selectSession', $event, tabGroup.id)"

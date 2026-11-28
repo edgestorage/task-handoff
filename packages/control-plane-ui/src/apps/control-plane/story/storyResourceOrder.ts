@@ -18,3 +18,21 @@ export function reorderStoryResourceKeys(order: string[], sourceKey: string, tar
   next.splice(insertionIndex, 0, sourceKey);
   return next.some((key, index) => key !== order[index]) ? next : order;
 }
+
+export type FavoriteRowBounds = { key: string; top: number; bottom: number; left: number; width: number };
+
+export function previewFavoriteOrder(rows: readonly FavoriteRowBounds[], sourceKey: string, pointer: { x: number; y: number }) {
+  const others = rows.filter((row) => row.key !== sourceKey);
+  const visualRows: FavoriteRowBounds[][] = [];
+  for (const row of [...others].sort((left, right) => left.top - right.top || left.left - right.left)) {
+    const current = visualRows.at(-1);
+    if (!current || row.top >= Math.max(...current.map((item) => item.bottom))) visualRows.push([row]);
+    else current.push(row);
+  }
+  const targetRow = visualRows.find((row) => row.some((item) => pointer.y <= item.bottom));
+  const keys = others.map((row) => row.key);
+  const before = targetRow?.find((row) => pointer.x < row.left + row.width / 2);
+  const last = targetRow?.at(-1);
+  const index = !targetRow ? keys.length : before ? keys.indexOf(before.key) : keys.indexOf(last!.key) + 1;
+  return [...keys.slice(0, index), sourceKey, ...keys.slice(index)];
+}

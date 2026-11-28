@@ -17440,6 +17440,17 @@ mod tests {
         test_state_with_control_mode(ControlMode::Controlled)
     }
 
+    fn bind_test_workspace(state: &mut AppState, root: &tempfile::TempDir) -> PathBuf {
+        let workspace = root.path().join("workspace");
+        std::fs::create_dir_all(&workspace).expect("workspace");
+        state.repository_service =
+            controlled_instance_workspace::RepositoryService::new_with_managed_root(
+                vec![workspace.clone()],
+                root.path().join("data/managed-worktrees"),
+            );
+        workspace
+    }
+
     fn enable_mini_apps(state: &mut AppState) {
         let workspace = state
             .repository_service
@@ -17959,7 +17970,8 @@ mod tests {
             }
         }
 
-        let (mut state, _root) = test_state();
+        let (mut state, root) = test_state();
+        let workspace = bind_test_workspace(&mut state, &root);
         enable_mini_apps(&mut state);
         let fixture_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../test/fixtures/mini-app-packages");
@@ -17979,12 +17991,6 @@ mod tests {
             .digest
             .clone();
 
-        let workspace = state
-            .repository_service
-            .workspace_roots()
-            .first()
-            .cloned()
-            .unwrap_or_else(|| state.config.workspace_path.clone());
         let project_source = workspace.join("mini-app-sources/project");
         copy_directory(&fixture_root, &project_source);
         let app = router(state);
@@ -18109,7 +18115,8 @@ mod tests {
 
     #[tokio::test]
     async fn mini_app_bridge_routes_enforce_bindings_and_execute_backend_methods() {
-        let (mut state, _root) = test_state();
+        let (mut state, root) = test_state();
+        let workspace = bind_test_workspace(&mut state, &root);
         let fixture_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../test/fixtures/mini-app-packages");
         let prepared = state
@@ -18127,13 +18134,6 @@ mod tests {
             .reference
             .digest
             .clone();
-        let workspace = state
-            .repository_service
-            .workspace_roots()
-            .first()
-            .cloned()
-            .unwrap_or_else(|| state.config.workspace_path.clone());
-        std::fs::create_dir_all(&workspace).expect("workspace");
         std::fs::write(workspace.join("bridge-route.txt"), "bridge route file")
             .expect("bridge route file");
         enable_mini_apps(&mut state);

@@ -16,7 +16,7 @@ test("narrow desktop windows and mobile keep only AI, launch, and session menu c
   assert.match(preview, /const compactSessionToolbar = useMediaQuery\("\(max-width: 600px\)"\);/);
   assert.match(preview, /const sessionSplitAvailable = useMediaQuery\("\(min-width: 601px\)"\);/);
   assert.match(preview, /v-if="tabGroup\.statusTab && !compactSessionToolbar"/);
-  assert.match(preview, /<ResourceTabStrip\s+[\s\S]*?v-if="!compactSessionToolbar && previewSessionTabs\(tabGroup\.id, tabGroup\.appTabs\)\.length"/);
+  assert.match(preview, /<ResourceTabStrip\s+v-if="!compactSessionToolbar"[\s\S]*?:items="previewSessionTabs\(tabGroup\.id, tabGroup\.appTabs\)"/);
   assert.equal((preview.match(/v-if="compactSessionToolbar \|\| !tabGroup\.statusTab"/g) || []).length, 2);
   assert.match(preview, /<button v-if="sessionSplitAvailable" type="button" class="preview-expand-button"[^>]*closeSessionSplit/);
   assert.match(preview, /watch\(\[sessionSplitAvailable, \(\) => props\.hasSessionSplit\],[\s\S]*if \(!available && split\) emit\("closeSessionSplit"\);/);

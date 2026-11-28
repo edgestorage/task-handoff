@@ -94,6 +94,20 @@ test("all viewport sizes share one compact detail actions menu", () => {
   }
 });
 
+test("conversation width options use one icon row with tooltip-only labels", () => {
+  assert.match(panel, /<ToggleGroup[\s\S]*?class="session-ai-detail-actions-width-mode"[\s\S]*?:model-value="conversationWidth"[\s\S]*?value="full"[\s\S]*?value="bounded"/);
+  assert.match(panel, /<ToggleGroupItem[\s\S]*?value="full"[\s\S]*?:data-selected="conversationWidth === 'full' \? 'true' : undefined"[\s\S]*?<rect[\s\S]*?<\/ToggleGroupItem>/);
+  assert.match(panel, /<ToggleGroupItem[\s\S]*?value="bounded"[\s\S]*?:data-selected="conversationWidth === 'bounded' \? 'true' : undefined"[\s\S]*?<rect[\s\S]*?<\/ToggleGroupItem>/);
+  assert.match(panel, /value="full"[\s\S]*?<TooltipContent[^>]*>\{\{ t\("sessions\.detail\.conversationWidth\.full"\) \}\}/);
+  assert.match(panel, /value="bounded"[\s\S]*?<TooltipContent[^>]*>\{\{ t\("sessions\.detail\.conversationWidth\.bounded"\) \}\}/);
+  assert.match(panel, /<TooltipContent side="top"[^>]*>\{\{ t\("sessions\.detail\.conversationWidth\.full"\) \}\}/);
+  assert.match(panel, /<TooltipContent side="top"[^>]*>\{\{ t\("sessions\.detail\.conversationWidth\.bounded"\) \}\}/);
+  assert.doesNotMatch(panel, /DropdownMenuLabel>\{\{ t\("sessions\.detail\.conversationWidth\.label"\)/);
+  assert.doesNotMatch(panel, /<DropdownMenuRadioItem[^>]*value="(?:full|bounded)"/);
+  assert.match(panelCss, /:global\(\.session-ai-detail-actions-width-mode\) \{[\s\S]*?display: flex;[\s\S]*?height: 28px;[\s\S]*?gap: 2px;/);
+  assert.match(panelCss, /:global\(\.session-ai-detail-actions-width-mode button\[data-selected="true"\]\)/);
+});
+
 test("AI session details render messages without redundant section titles", () => {
   assert.match(panel, /<AiSessionCompactPrompt[\s\S]*?:content="displayedPromptSnapshot\.content"/);
   assert.match(panel, /<AiSessionConversationContent/);

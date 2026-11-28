@@ -2262,6 +2262,38 @@
   color: var(--text-strong);
 }
 
+:global(.session-ai-detail-actions-width-mode) {
+  display: flex;
+  height: 28px;
+  gap: 2px;
+  border: 0;
+  background: transparent;
+  margin: 0;
+  padding: 0;
+}
+
+:global(.session-ai-detail-actions-width-mode button) {
+  flex: 1 1 0;
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  padding: 0;
+}
+
+:global(.session-ai-detail-actions-width-mode button:hover),
+:global(.session-ai-detail-actions-width-mode button:focus-visible) {
+  color: var(--text);
+}
+
+:global(.session-ai-detail-actions-width-mode button[data-selected="true"]) {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+
 :global(.session-ai-detail-actions-menu-item.danger) {
   color: var(--status-danger);
 }

@@ -9,7 +9,7 @@
       :initial-instance-id="instanceDetailRoute?.instanceId"
     />
   </AuthGate>
-  <Toaster position="top-right" rich-colors />
+  <Toaster position="top-right" />
 </template>
 
 <script setup lang="ts">

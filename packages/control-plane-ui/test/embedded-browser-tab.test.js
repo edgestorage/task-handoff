@@ -69,18 +69,11 @@ test("browser navigation keeps about:blank history and dispatches address bar su
   assert.match(browser, /start-page-active.*webview \{ visibility: hidden; \}/);
 });
 
-test("browser address suggestions use local history and accessible keyboard navigation", () => {
+test("embedded browser wires the shared address bar to local history and navigation", () => {
   const browser = source("instance-detail/EmbeddedBrowserTab.vue");
-  assert.match(browser, /role="combobox"/);
-  assert.match(browser, /aria-autocomplete="list"/);
-  assert.match(browser, /browserAddressSuggestions\(pinned\.value, recent\.value, address\.value\)/);
-  assert.match(browser, /sanitizeBrowserStartPageData\(JSON\.parse/);
-  assert.match(browser, /event\.key === "ArrowDown" \|\| event\.key === "ArrowUp"/);
-  assert.match(browser, /event\.key === "Tab" && activeSuggestionIndex\.value >= 0/);
-  assert.match(browser, /@interact-outside="handleSuggestionsInteractOutside"/);
-  assert.match(browser, /addressAnchor\.value\?\.contains\(target\)[\s\S]*?event\.preventDefault\(\)/);
-  assert.match(browser, /function submitAddress\(\)[\s\S]*?navigate\(suggestion\?\.url \|\| address\.value\)/);
-  assert.match(browser, /onDesktopBrowserFocusAddress\(\(\{ webContentsId \}\) => \{[\s\S]*?getWebContentsId\?\.\(\) !== webContentsId[\s\S]*?focusAddress\(\)/);
+  assert.match(browser, /<BrowserAddressBar ref="addressBar" v-model="address" :pinned="pinned" :recent="recent" :inactive="backgroundThrottled" @submit="navigate"/);
+  assert.match(browser, /useBrowserStartPageData\(\(\) => props\.instanceId\)/);
+  assert.match(browser, /onDesktopBrowserFocusAddress\(\(\{ webContentsId \}\) => \{[\s\S]*?getWebContentsId\?\.\(\) !== webContentsId[\s\S]*?addressBar\.value\?\.focusAddress\(\)/);
 });
 
 test("browser address submission writes the completed URL back before navigation", () => {

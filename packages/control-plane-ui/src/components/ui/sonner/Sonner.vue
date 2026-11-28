@@ -47,8 +47,8 @@ onMounted(async () => {
   }
   mutations = new MutationObserver(observeToasts)
   mutations.observe(toaster, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-visible', 'data-state'] })
-  observeToasts()
   window.addEventListener('resize', scheduleMeasure)
+  observeToasts()
 })
 
 onBeforeUnmount(() => {
@@ -61,51 +61,58 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <Sonner
-    class="toaster group"
-    :toast-options="{
-      unstyled: true,
-      classes: {
-        toast: 'task-handoff-toast',
-        title: 'task-handoff-toast-title',
-        description: 'task-handoff-toast-description',
-        icon: 'task-handoff-toast-icon',
-        closeButton: 'task-handoff-toast-close',
-        actionButton: 'task-handoff-toast-action',
-        cancelButton: 'task-handoff-toast-cancel',
-        success: 'is-success',
-        error: 'is-error',
-        warning: 'is-warning',
-        info: 'is-info',
-      },
-    }"
-    v-bind="delegatedProps"
-    :theme="props.theme ?? resolvedTheme"
-  >
-    <template #success-icon>
-      <CircleCheckIcon class="size-4" />
-    </template>
-    <template #info-icon>
-      <InfoIcon class="size-4" />
-    </template>
-    <template #warning-icon>
-      <TriangleAlertIcon class="size-4" />
-    </template>
-    <template #error-icon>
-      <CircleAlertIcon class="size-4" />
-    </template>
-    <template #loading-icon>
-      <div>
-        <Loader2Icon class="size-4 animate-spin" />
-      </div>
-    </template>
-    <template #close-icon>
-      <XIcon class="size-4" />
-    </template>
-  </Sonner>
+  <div class="task-handoff-toast-layer" @pointerdown.stop @focusin.stop>
+    <Sonner
+      class="toaster group"
+      :toast-options="{
+        unstyled: true,
+        classes: {
+          toast: 'task-handoff-toast',
+          title: 'task-handoff-toast-title',
+          description: 'task-handoff-toast-description',
+          icon: 'task-handoff-toast-icon',
+          closeButton: 'task-handoff-toast-close',
+          actionButton: 'task-handoff-toast-action',
+          cancelButton: 'task-handoff-toast-cancel',
+          success: 'is-success',
+          error: 'is-error',
+          warning: 'is-warning',
+          info: 'is-info',
+        },
+      }"
+      v-bind="delegatedProps"
+      :theme="props.theme ?? resolvedTheme"
+      :style="{ '--width': '328px', ...props.style }"
+    >
+      <template #success-icon>
+        <CircleCheckIcon class="size-4" />
+      </template>
+      <template #info-icon>
+        <InfoIcon class="size-4" />
+      </template>
+      <template #warning-icon>
+        <TriangleAlertIcon class="size-4" />
+      </template>
+      <template #error-icon>
+        <CircleAlertIcon class="size-4" />
+      </template>
+      <template #loading-icon>
+        <div>
+          <Loader2Icon class="size-4 animate-spin" />
+        </div>
+      </template>
+      <template #close-icon>
+        <XIcon class="size-3.5" />
+      </template>
+    </Sonner>
+  </div>
 </template>
 
 <style>
+.task-handoff-toast-layer {
+  pointer-events: none;
+}
+
 .toaster[data-sonner-toaster][data-y-position="top"] {
   top: 68px;
 }
@@ -116,68 +123,80 @@ onBeforeUnmount(() => {
 
 .task-handoff-toast[data-sonner-toast] {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: start;
-  gap: 10px;
+  gap: 5px 9px;
   width: 100%;
-  min-height: 48px;
-  border: 1px solid var(--line-strong) !important;
-  border-left: 3px solid var(--brand-accent);
+  min-height: 44px;
+  border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--surface-overlay) !important;
-  color: var(--text-strong) !important;
-  box-shadow: var(--shadow-popover);
+  background: var(--surface-overlay);
+  color: var(--text-strong);
+  box-shadow: var(--shadow-soft);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 400;
   line-height: 1.45;
-  padding: 12px 12px 12px 14px;
+  padding: 9px 9px 9px 11px;
 }
 
-.task-handoff-toast[data-sonner-toast].is-success { border-left: 3px solid var(--status-success) !important; }
-.task-handoff-toast[data-sonner-toast].is-error { border-left: 3px solid var(--status-danger) !important; }
-.task-handoff-toast[data-sonner-toast].is-warning { border-left: 3px solid var(--status-warning) !important; }
+.task-handoff-toast[data-sonner-toast][data-visible="true"] {
+  pointer-events: auto;
+}
 
-.task-handoff-toast-icon { color: var(--brand-accent); margin-top: 1px; }
-.task-handoff-toast [data-content] { grid-column: 2; min-width: 0; }
+.task-handoff-toast-icon {
+  display: grid;
+  min-height: 24px;
+  place-items: center;
+  color: var(--text-muted);
+}
+
+.task-handoff-toast [data-content] {
+  display: grid;
+  grid-column: 2;
+  min-width: 0;
+  min-height: 24px;
+  align-content: center;
+}
+
 .task-handoff-toast.is-success .task-handoff-toast-icon { color: var(--status-success); }
 .task-handoff-toast.is-error .task-handoff-toast-icon { color: var(--status-danger); }
 .task-handoff-toast.is-warning .task-handoff-toast-icon { color: var(--status-warning); }
-.task-handoff-toast-title { color: var(--text-strong) !important; }
-.task-handoff-toast-description { color: var(--text-muted) !important; font-weight: 500; }
-
-.task-handoff-toast-close,
-.task-handoff-toast-action,
-.task-handoff-toast-cancel {
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface-raised);
-  color: var(--text-muted);
-}
+.task-handoff-toast.is-info .task-handoff-toast-icon { color: var(--status-info); }
+.task-handoff-toast-title { color: var(--text-strong); }
+.task-handoff-toast[data-sonner-toast] .task-handoff-toast-description { color: var(--text-muted); }
 
 .task-handoff-toast-close {
   display: grid;
   grid-column: 3;
   grid-row: 1;
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
   padding: 0;
 }
 
 .task-handoff-toast-action,
 .task-handoff-toast-cancel {
   grid-column: 2;
-  font: inherit;
-  font-weight: 500;
   justify-self: start;
-  min-height: 28px;
-  padding: 4px 10px;
+  min-height: 26px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 3px 8px;
 }
 
 .task-handoff-toast-close:hover,
 .task-handoff-toast-action:hover,
 .task-handoff-toast-cancel:hover {
-  border-color: var(--line-strong);
   background: var(--surface-hover);
   color: var(--text-strong);
 }

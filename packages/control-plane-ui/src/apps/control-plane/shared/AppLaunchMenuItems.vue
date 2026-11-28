@@ -9,7 +9,7 @@
         </span>
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent class="app-launch-menu">
-        <ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll">
+        <ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll" @pointerenter="emit('submenuPointerEnter', $event)" @pointerleave="emit('submenuPointerLeave', $event)">
           <DropdownMenuItem v-for="profile in orderedProfiles" :key="profile.id" class="app-launch-menu-item" :disabled="launching" @select="selectProfile(app.id, profile)">
             <Globe2 :size="14" />
             <span>
@@ -40,7 +40,7 @@
         </span>
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent :class="submenuClass || 'app-launch-menu'">
-        <ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll">
+        <ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll" @pointerenter="emit('submenuPointerEnter', $event)" @pointerleave="emit('submenuPointerLeave', $event)">
           <div class="app-launch-project-search" @click.stop @keydown.stop>
             <Search :size="13" />
             <input v-model="folderSearch" type="search" :placeholder="t('sessions.tabs.searchProjects')" :aria-label="t('sessions.tabs.searchProjects')" />
@@ -150,6 +150,8 @@ const emit = defineEmits<{
   focusSession: [sessionId: string];
   "more-mini-apps": [];
   "new-project": [];
+  submenuPointerEnter: [event: PointerEvent];
+  submenuPointerLeave: [event: PointerEvent];
 }>();
 
 const folderSearch = ref("");

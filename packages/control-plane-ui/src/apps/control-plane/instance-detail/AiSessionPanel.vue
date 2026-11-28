@@ -891,11 +891,48 @@
                   </ToggleGroup>
                   <DropdownMenuSeparator />
                 </template>
-                <DropdownMenuLabel>{{ t("sessions.detail.conversationWidth.label") }}</DropdownMenuLabel>
-                <DropdownMenuRadioGroup :model-value="conversationWidth" :aria-label="t('sessions.detail.conversationWidth.label')" @update:model-value="setConversationWidth">
-                  <DropdownMenuRadioItem class="font-medium" value="full">{{ t("sessions.detail.conversationWidth.full") }}</DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem class="font-medium" value="bounded">{{ t("sessions.detail.conversationWidth.bounded") }}</DropdownMenuRadioItem>
-                </DropdownMenuRadioGroup>
+                <TooltipProvider :delay-duration="120">
+                  <ToggleGroup
+                    class="session-ai-detail-actions-width-mode"
+                    type="single"
+                    :model-value="conversationWidth"
+                    :aria-label="t('sessions.detail.conversationWidth.label')"
+                    @update:model-value="setConversationWidth"
+                  >
+                    <Tooltip>
+                      <TooltipTrigger as-child>
+                        <ToggleGroupItem
+                          value="full"
+                          size="sm"
+                          :data-selected="conversationWidth === 'full' ? 'true' : undefined"
+                          :aria-label="t('sessions.detail.conversationWidth.full')"
+                        >
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <rect x="3" y="5" width="18" height="14" rx="2" />
+                            <path d="M7 12h10" />
+                          </svg>
+                        </ToggleGroupItem>
+                      </TooltipTrigger>
+                      <TooltipContent side="top" :side-offset="8">{{ t("sessions.detail.conversationWidth.full") }}</TooltipContent>
+                    </Tooltip>
+                    <Tooltip>
+                      <TooltipTrigger as-child>
+                        <ToggleGroupItem
+                          value="bounded"
+                          size="sm"
+                          :data-selected="conversationWidth === 'bounded' ? 'true' : undefined"
+                          :aria-label="t('sessions.detail.conversationWidth.bounded')"
+                        >
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M2.5 5v14M21.5 5v14" />
+                            <rect x="7" y="7" width="10" height="10" rx="1.5" />
+                          </svg>
+                        </ToggleGroupItem>
+                      </TooltipTrigger>
+                      <TooltipContent side="top" :side-offset="8">{{ t("sessions.detail.conversationWidth.bounded") }}</TooltipContent>
+                    </Tooltip>
+                  </ToggleGroup>
+                </TooltipProvider>
                 <DropdownMenuSeparator />
                 <RepositoryEnvironment
                   v-if="detailHeadActionsInMenu"

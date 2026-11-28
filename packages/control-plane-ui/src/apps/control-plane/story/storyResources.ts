@@ -234,6 +234,7 @@ export function repositoryResource(
 }
 
 export function activeStoryResourceKey(current: string | undefined, resources: readonly StoryResourceRef[]) {
+  if (current === "") return "";
   if (current && resources.some((resource) => storyResourceKey(resource) === current)) return current;
   return resources[0] ? storyResourceKey(resources[0]) : "";
 }

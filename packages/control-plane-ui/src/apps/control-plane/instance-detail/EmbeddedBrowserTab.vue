@@ -11,66 +11,7 @@
         <X v-if="loading" :size="15" />
         <RotateCw v-else :size="15" />
       </Button>
-      <Popover :open="suggestionsOpen" @update:open="handleSuggestionsOpenChange">
-        <PopoverAnchor as-child>
-          <form ref="addressAnchor" class="embedded-browser-address" @submit.prevent="submitAddress">
-            <Globe2 :size="14" />
-            <input
-              ref="addressInput"
-              v-model="address"
-              type="text"
-              inputmode="url"
-              autocomplete="off"
-              autocapitalize="none"
-              spellcheck="false"
-              role="combobox"
-              aria-autocomplete="list"
-              :aria-expanded="suggestionsOpen"
-              :aria-controls="suggestionsOpen ? suggestionsListId : undefined"
-              :aria-activedescendant="activeSuggestionId"
-              :aria-label="t('sessions.browser.address')"
-              @focus="handleAddressFocus"
-              @input="handleAddressInput"
-              @keydown="handleAddressKeydown"
-            />
-          </form>
-        </PopoverAnchor>
-        <PopoverContent
-          v-if="suggestions.length"
-          class="embedded-browser-suggestions"
-          align="start"
-          side="bottom"
-          :side-offset="5"
-          :collision-padding="8"
-          :style="{ width: 'var(--reka-popover-trigger-width)', padding: '4px' }"
-          @open-auto-focus.prevent
-          @close-auto-focus.prevent
-          @interact-outside="handleSuggestionsInteractOutside"
-        >
-          <ScrollArea class="embedded-browser-suggestions-scroll" :horizontal="false">
-            <div :id="suggestionsListId" class="embedded-browser-suggestions-list" role="listbox">
-              <button
-                v-for="(suggestion, index) in suggestions"
-                :id="suggestionOptionId(index)"
-                :key="suggestion.id"
-                type="button"
-                role="option"
-                class="embedded-browser-suggestion"
-                :class="{ 'embedded-browser-suggestion-active': activeSuggestionIndex === index }"
-                :aria-selected="activeSuggestionIndex === index"
-                @pointerdown.prevent
-                @pointerenter="activeSuggestionIndex = index"
-                @click="selectSuggestion(suggestion)"
-              >
-                <Globe2 v-if="suggestion.kind === 'typed'" :size="14" />
-                <Pin v-else-if="suggestion.kind === 'pinned'" :size="14" />
-                <History v-else :size="14" />
-                <span class="embedded-browser-suggestion-copy"><span>{{ suggestion.title }}</span><small>{{ suggestion.url }}</small></span>
-              </button>
-            </div>
-          </ScrollArea>
-        </PopoverContent>
-      </Popover>
+      <BrowserAddressBar ref="addressBar" v-model="address" :pinned="pinned" :recent="recent" :inactive="backgroundThrottled" @submit="navigate" />
       <Popover :open="pagesOpen" @update:open="pagesOpen = $event">
         <PopoverAnchor as-child>
           <Button
@@ -403,7 +344,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, type CSSProperties } from "vue";
 import { useI18n } from "vue-i18n";
-import { ArrowLeft, ArrowRight, Bot, CircleAlert, Globe2, History, Layers, LoaderCircle, Monitor, MonitorSmartphone, Pin, Plus, RotateCcw, RotateCw, X } from "@lucide/vue";
+import { ArrowLeft, ArrowRight, Bot, CircleAlert, Globe2, Layers, LoaderCircle, Monitor, MonitorSmartphone, Plus, RotateCcw, RotateCw, X } from "@lucide/vue";
 import { Badge } from "../../../components/ui/badge";
 import { Button } from "../../../components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
@@ -436,7 +377,9 @@ import {
 import { createBrowserUuid } from "../../../lib/random-id";
 import { browserFailureTarget, browserLoadFailureKey, isBrowserPageLoadFailure } from "./browserLoadFailure";
 import { browserDeviceEmulationParams, browserDevicePreset, browserDevicePresetForMetrics, browserDeviceZoomScale, BROWSER_DEVICE_MAX_DIMENSION, BROWSER_DEVICE_PRESETS, BROWSER_DEVICE_ZOOM_FIT, BROWSER_DEVICE_ZOOM_PERCENTAGES, CUSTOM_BROWSER_DEVICE_ID, DEFAULT_BROWSER_DEVICE_PRESET, normalizeBrowserDeviceDimension, rotateBrowserDeviceMetrics, type BrowserDeviceMetrics } from "./browserDeviceMetrics";
-import { browserAddressSuggestions, normalizeDesktopBrowserUrl, sanitizeBrowserStartPageData, type BrowserAddressSuggestion, type PinnedBrowserShortcut, type RecentBrowserPage } from "./browserAddressSuggestions";
+import BrowserAddressBar from "./BrowserAddressBar.vue";
+import { normalizeDesktopBrowserUrl } from "./browserAddressSuggestions";
+import { useBrowserStartPageData } from "./useBrowserStartPageData";
 import { translateApiError } from "../../../i18n/apiError";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
 
@@ -465,8 +408,7 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const guest = ref<GuestWebView>();
 const deviceStage = ref<HTMLElement>();
-const addressAnchor = ref<HTMLFormElement>();
-const addressInput = ref<HTMLInputElement>();
+const addressBar = ref<InstanceType<typeof BrowserAddressBar>>();
 const context = ref<{ contextId: string; partition: string }>();
 const address = ref("");
 const error = ref("");
@@ -522,14 +464,8 @@ const defaultCreationOffline = computed(() => Boolean(creationContext.value?.def
   && (!defaultCreationPanel.value || !defaultCreationPanel.value.canCreate));
 const currentPageKey = computed(() => props.pageKey || "");
 const loading = ref(false);
-const pinned = ref<PinnedBrowserShortcut[]>([]);
-const recent = ref<RecentBrowserPage[]>([]);
-const suggestionsOpen = ref(false);
-const activeSuggestionIndex = ref(-1);
-const suggestionsListId = `embedded-browser-suggestions-${createBrowserUuid()}`;
+const { pinned, recent, update: updateStartPageData } = useBrowserStartPageData(() => props.instanceId);
 const localSessionKey = props.pageKey?.trim() || `embedded-browser:${createBrowserUuid()}`;
-const suggestions = computed(() => browserAddressSuggestions(pinned.value, recent.value, address.value));
-const activeSuggestionId = computed(() => activeSuggestionIndex.value >= 0 ? suggestionOptionId(activeSuggestionIndex.value) : undefined);
 const deviceScalerStyle = computed(() => deviceMode.value
   ? {
       width: `${deviceMetrics.width * deviceScale.value}px`,
@@ -1003,7 +939,6 @@ async function recoverContext(lostContextId: string) {
 }
 
 onMounted(async () => {
-  loadStartPageData();
   removeDeviceMetricsListener = onDesktopBrowserDeviceMetricsChanged((input) => handleDeviceMetricsChanged(input));
   if (deviceStage.value && typeof ResizeObserver !== "undefined") {
     deviceStageResizeObserver = new ResizeObserver(() => updateDeviceScale());
@@ -1011,7 +946,7 @@ onMounted(async () => {
   }
   stopBrowserFocusAddress = onDesktopBrowserFocusAddress(({ webContentsId }) => {
     if (guest.value?.getWebContentsId?.() !== webContentsId) return;
-    focusAddress();
+    addressBar.value?.focusAddress();
   });
   removeLoadFailureListener = onDesktopBrowserLoadFailure((input) => handleLoadFailure(input));
   removeTabClosedListener = onDesktopBrowserTabClosed(({ tabRef, instanceId }) => {
@@ -1223,18 +1158,8 @@ async function dispatchPendingNavigation(sequence: number) {
   }
 }
 
-const storageKey = () => `taskhandoff.browser.start.${props.instanceId}`;
-function loadStartPageData() {
-  try {
-    const parsed = sanitizeBrowserStartPageData(JSON.parse(window.localStorage.getItem(storageKey()) || "{}"));
-    pinned.value = parsed.pinned;
-    recent.value = parsed.recent;
-  } catch { pinned.value = []; recent.value = []; }
-}
-function persistStartPageData() { try { window.localStorage.setItem(storageKey(), JSON.stringify({ pinned: pinned.value, recent: recent.value })); } catch { /* storage may be unavailable */ } }
 function addRecent(url: string, title: string) {
-  recent.value = [{ url, title, visitedAt: Date.now() }, ...recent.value.filter((item) => item.url !== url)].slice(0, 12);
-  persistStartPageData();
+  updateStartPageData({ recent: [{ url, title, visitedAt: Date.now() }, ...recent.value.filter((item) => item.url !== url)] });
 }
 function addPinned() {
   logDesktopBrowserDiagnostic("browser add pinned clicked", props.instanceId);
@@ -1248,89 +1173,14 @@ function savePinned() {
   const value = pinnedUrl.value.trim();
   if (!name || !value) return;
   try {
-    pinned.value = [...pinned.value, { id: createBrowserUuid(), name: name.slice(0, 40), url: normalizeDesktopBrowserUrl(value) }].slice(0, 6);
-    persistStartPageData();
+    updateStartPageData({ pinned: [...pinned.value, { id: createBrowserUuid(), name, url: normalizeDesktopBrowserUrl(value) }] });
     pinnedDialogOpen.value = false;
   } catch {
     pinnedDialogError.value = t("sessions.browser.invalidUrl");
   }
 }
-function removePinned(id: string) { pinned.value = pinned.value.filter((item) => item.id !== id); persistStartPageData(); }
-function clearRecent() { recent.value = []; persistStartPageData(); }
-
-function handleSuggestionsOpenChange(open: boolean) {
-  suggestionsOpen.value = open && suggestions.value.length > 0;
-  if (!suggestionsOpen.value) activeSuggestionIndex.value = -1;
-}
-
-function handleSuggestionsInteractOutside(event: Event) {
-  const target = event.target;
-  if (target instanceof Node && addressAnchor.value?.contains(target)) event.preventDefault();
-}
-
-function handleAddressFocus(event: FocusEvent) {
-  (event.currentTarget as HTMLInputElement).select();
-  activeSuggestionIndex.value = -1;
-  suggestionsOpen.value = suggestions.value.length > 0;
-}
-
-function handleAddressInput() {
-  activeSuggestionIndex.value = suggestions.value.length ? 0 : -1;
-  suggestionsOpen.value = suggestions.value.length > 0;
-}
-
-function handleAddressKeydown(event: KeyboardEvent) {
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "l") {
-    event.preventDefault();
-    focusAddress();
-    return;
-  }
-  if (event.key === "Escape") {
-    if (!suggestionsOpen.value) return;
-    event.preventDefault();
-    handleSuggestionsOpenChange(false);
-    return;
-  }
-  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-    if (!suggestions.value.length) return;
-    event.preventDefault();
-    suggestionsOpen.value = true;
-    const offset = event.key === "ArrowDown" ? 1 : -1;
-    activeSuggestionIndex.value = activeSuggestionIndex.value < 0
-      ? (offset > 0 ? 0 : suggestions.value.length - 1)
-      : (activeSuggestionIndex.value + offset + suggestions.value.length) % suggestions.value.length;
-    return;
-  }
-  if (event.key === "Tab" && activeSuggestionIndex.value >= 0) {
-    event.preventDefault();
-    address.value = suggestions.value[activeSuggestionIndex.value]?.url || address.value;
-    handleSuggestionsOpenChange(false);
-  }
-}
-
-function submitAddress() {
-  const suggestion = suggestionsOpen.value && activeSuggestionIndex.value >= 0
-    ? suggestions.value[activeSuggestionIndex.value]
-    : undefined;
-  handleSuggestionsOpenChange(false);
-  navigate(suggestion?.url || address.value);
-}
-
-function selectSuggestion(suggestion: BrowserAddressSuggestion) {
-  address.value = suggestion.url;
-  handleSuggestionsOpenChange(false);
-  navigate(suggestion.url);
-}
-
-function focusAddress() {
-  addressInput.value?.focus();
-  addressInput.value?.select();
-  suggestionsOpen.value = suggestions.value.length > 0;
-}
-
-function suggestionOptionId(index: number) {
-  return `${suggestionsListId}-option-${index}`;
-}
+function removePinned(id: string) { updateStartPageData({ pinned: pinned.value.filter((item) => item.id !== id) }); }
+function clearRecent() { updateStartPageData({ recent: [] }); }
 
 function goBack() { clearLoadFailure(); guest.value?.goBack(); }
 function goForward() { clearLoadFailure(); guest.value?.goForward(); }
@@ -1500,7 +1350,6 @@ async function revokeCreationContextForOwnPanel(panel: EmbeddedBrowserCreationPa
 .embedded-browser { display: grid; width: 100%; height: 100%; grid-template-rows: 40px minmax(0, 1fr); min-width: 0; min-height: 0; overflow: hidden; pointer-events: auto; background: var(--surface); }
 .embedded-browser-toolbar { display: flex; align-items: center; gap: 2px; min-width: 0; border-bottom: 1px solid var(--line); padding: 4px 6px; }
 .embedded-browser-toolbar button { width: 30px; height: 30px; flex: 0 0 30px; }
-.embedded-browser-address { display: flex; min-width: 0; height: 30px; flex: 1; align-items: center; gap: 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-inset); padding: 0 9px; color: var(--text-muted); }
 .embedded-browser-pages { position: relative; }
 .embedded-browser-pages-active, .embedded-browser-device-toggle-active, .embedded-browser-agent-access-active { color: var(--text); background: var(--surface-hover); }
 .embedded-browser-pages-count { position: absolute; top: 1px; right: 0; min-width: 13px; height: 13px; border-radius: 999px; background: var(--brand-accent); color: var(--surface); font-size: 9px; font-weight: 500; line-height: 13px; text-align: center; }
@@ -1566,17 +1415,6 @@ async function revokeCreationContextForOwnPanel(panel: EmbeddedBrowserCreationPa
 .embedded-browser-creation-panel-action { height: 28px; padding-inline: 8px; color: var(--text); }
 .embedded-browser-creation-pending { display: grid; gap: 2px; border-left: 2px solid var(--line-strong); padding: 2px 0 2px 8px; color: var(--text); font-size: 12px; }
 .embedded-browser-creation-pending small { overflow: hidden; color: var(--text-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.embedded-browser-address:focus-within { border-color: var(--brand-accent); box-shadow: 0 0 0 2px var(--brand-accent-soft); }
-.embedded-browser-address input { min-width: 0; flex: 1; border: 0; outline: 0; background: transparent; color: var(--text); font-size: 13px; font-weight: 400; }
-.embedded-browser-suggestions { max-height: var(--reka-popover-content-available-height); overflow: hidden; background: var(--surface); }
-.embedded-browser-suggestions-scroll { max-height: min(320px, var(--reka-popover-content-available-height)); }
-.embedded-browser-suggestions-list { display: grid; gap: 2px; }
-.embedded-browser-suggestion { display: grid; width: 100%; min-width: 0; grid-template-columns: 18px minmax(0, 1fr); align-items: center; gap: 7px; border: 0; border-radius: 4px; background: transparent; padding: 7px 8px; color: var(--text-muted); cursor: pointer; text-align: left; }
-.embedded-browser-suggestion-active { background: var(--surface-hover); color: var(--text); }
-.embedded-browser-suggestion-copy { display: grid; min-width: 0; gap: 2px; }
-.embedded-browser-suggestion-copy > span, .embedded-browser-suggestion-copy > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; letter-spacing: 0; }
-.embedded-browser-suggestion-copy > span { color: var(--text); font-size: 13px; }
-.embedded-browser-suggestion-copy > small { color: var(--text-muted); font-size: 12px; }
 .embedded-browser-surface { position: relative; display: flex; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; pointer-events: auto; background: #fff; }
 .embedded-browser-surface webview { display: flex; width: 100%; height: 100%; }
 .embedded-browser.start-page-active .embedded-browser-surface webview { visibility: hidden; }

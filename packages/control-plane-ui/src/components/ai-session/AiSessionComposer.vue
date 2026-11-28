@@ -196,7 +196,6 @@ watch(suggestionBadgeVisible, async (visible) => {
 }, { immediate: true });
 
 onBeforeUnmount(() => stopSuggestionBadgeResize?.());
-const mentionPopoverRadius = ref("20px");
 const mentionKinds = ["plugin", "skill", "file", "directory", "app"] as const;
 const groupedMentionCandidates = computed(() => mentionKinds.map((kind) => ({
   kind,
@@ -798,7 +797,6 @@ function updateOverlayMenu(value = props.modelValue, cursor = textareaElement()?
     commandOpen.value = true;
     commandQuery.value = commandToken.query;
     activeCommandIndex.value = 0;
-    mentionPopoverRadius.value = composerEl.value ? getComputedStyle(composerEl.value).borderRadius : "20px";
     return;
   }
   commandOpen.value = false;
@@ -808,7 +806,6 @@ function updateOverlayMenu(value = props.modelValue, cursor = textareaElement()?
     return;
   }
   if (!mentions.open.value) activeMentionKey.value = "";
-  mentionPopoverRadius.value = composerEl.value ? getComputedStyle(composerEl.value).borderRadius : "20px";
   void mentions.show(token.query);
 }
 
@@ -821,7 +818,6 @@ function openCommandMenu() {
   commandOpen.value = true;
   commandQuery.value = "";
   activeCommandIndex.value = 0;
-  mentionPopoverRadius.value = composerEl.value ? getComputedStyle(composerEl.value).borderRadius : "20px";
   void nextTick(() => {
     const textarea = textareaElement();
     textarea?.focus();
@@ -1061,7 +1057,6 @@ watch(() => props.busy, (busy) => {
         side="top"
         align="start"
         :side-offset="8"
-        :style="{ width: 'var(--reka-popover-trigger-width)', borderRadius: mentionPopoverRadius, padding: '4px' }"
         @open-auto-focus.prevent
         @close-auto-focus.prevent
       >
@@ -1927,9 +1922,12 @@ watch(() => props.busy, (busy) => {
   opacity: 0.55;
 }
 
-:global(.ai-session-mention-popover) {
+:global(.ai-session-mention-popover[data-ai-session-composer-overlay]) {
+  width: var(--reka-popover-trigger-width);
   max-width: calc(100vw - 24px);
   overflow: hidden;
+  border-radius: 20px;
+  padding: 4px;
 }
 
 :global(.ai-session-mention-popover__list) {

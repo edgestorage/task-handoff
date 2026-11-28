@@ -5,6 +5,10 @@ import test from "node:test";
 const workbench = fs.readFileSync(new URL("../src/apps/control-plane/ControlPlaneWorkbench.vue", import.meta.url), "utf8");
 const workbenchStyles = fs.readFileSync(new URL("../src/apps/control-plane/ControlPlaneWorkbench.css", import.meta.url), "utf8");
 const sidebar = fs.readFileSync(new URL("../src/apps/control-plane/story/StoryResourceSidebar.vue", import.meta.url), "utf8");
+const browserQuickOpen = fs.readFileSync(new URL("../src/apps/control-plane/story/StoryBrowserQuickOpen.vue", import.meta.url), "utf8");
+const resourceHomeRow = fs.readFileSync(new URL("../src/apps/control-plane/story/StoryResourceHomeRow.vue", import.meta.url), "utf8");
+const resourceAddMenu = fs.readFileSync(new URL("../src/apps/control-plane/story/StoryResourceAddMenu.vue", import.meta.url), "utf8");
+const browserAddressBar = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/BrowserAddressBar.vue", import.meta.url), "utf8");
 const tabStrip = fs.readFileSync(new URL("../src/apps/control-plane/story/StoryResourceTabStrip.vue", import.meta.url), "utf8");
 const sharedTabStrip = fs.readFileSync(new URL("../src/apps/control-plane/shared/ResourceTabStrip.vue", import.meta.url), "utf8");
 const sharedTabItem = fs.readFileSync(new URL("../src/apps/control-plane/shared/ResourceTabItem.vue", import.meta.url), "utf8");
@@ -60,7 +64,7 @@ test("sidebar exposes keyboard resize and overlay focus semantics", () => {
   assert.match(workbench, /document\.querySelector\("\.story-resource-panel"\)[\s\S]*\.focus\(\)/);
   assert.match(workbench, /document\.querySelector\("\.story-resource-toggle"\)[\s\S]*\.focus\(\)/);
   assert.match(sidebar, /<aside class="story-resource-sidebar" tabindex="-1"/);
-  assert.match(tabStrip, /<ResourceTabItem[\s\S]*:tabindex="item\.key === activeKey \? 0 : -1"/);
+  assert.match(tabStrip, /<ResourceTabItem[\s\S]*:tabindex="item\.key === \(activeKey \|\| items\[0\]\?\.key\) \? 0 : -1"/);
   assert.match(sharedTabItem, /role="tab"[\s\S]*:aria-selected="active"/);
   assert.match(sharedTabStrip, /event\.key === "ArrowLeft"[\s\S]*event\.key === "ArrowRight"[\s\S]*event\.key === "Home"[\s\S]*event\.key === "End"/);
 });
@@ -87,6 +91,28 @@ test("Story tab hover detail reuses the shared instance detail card", () => {
   assert.doesNotMatch(tabStrip, /:title="item\.description"/);
 });
 
+test("Story and instance detail resource tabs expand and collapse with transitionable width", () => {
+  assert.match(sharedTabViewport, /\.session-tab-sortable-shell \{[^}]*min-width:0;[^}]*max-width:190px;[^}]*overflow:hidden;[^}]*transform-origin:left center;/);
+  assert.match(sharedTabViewport, /\.session-tab-reorder-enter-active,\s*\.session-tab-reorder-leave-active \{[\s\S]*?max-width 180ms cubic-bezier\(\.2,\.8,\.2,1\)[\s\S]*?opacity 120ms ease[\s\S]*?transform 180ms cubic-bezier\(\.2,\.8,\.2,1\)/);
+  assert.match(sharedTabViewport, /\.session-tab-reorder-enter-from,\s*\.session-tab-reorder-leave-to \{ max-width:0; opacity:0; transform:translateX\(-4px\) scaleX\(\.94\); \}/);
+  assert.match(sharedTabViewport, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.session-tab-reorder-enter-active,[\s\S]*?\.session-tab-reorder-leave-active \{ transition:none; \}/);
+  assert.match(tabStrip, /<TransitionGroup name="session-tab-reorder"[\s\S]*class="[^"]*session-tab-sortable-shell"/);
+  assert.match(sessionPreview, /<TransitionGroup name="session-tab-reorder"[\s\S]*class="session-tab-sortable-shell"/);
+  assert.match(sessionPreview, /<ResourceTabStrip\s+v-if="!compactSessionToolbar"[\s\S]*:items="previewSessionTabs\(tabGroup\.id, tabGroup\.appTabs\)"/);
+  assert.doesNotMatch(sessionPreview, /<ResourceTabStrip\s+v-if="!compactSessionToolbar && previewSessionTabs\([^"]*\)\.length"/);
+});
+
+test("opening a resource from the new tab finishes its collapse before tab expansion", () => {
+  assert.match(sidebar, /const replacingNewTab = ref\(false\);/);
+  assert.match(sidebar, /watch\(activeResource, \(resource, previous\) => \{[\s\S]*?if \(!resource \|\| previous\) return;[\s\S]*?replacingNewTab\.value = true;[\s\S]*?\}, 420\);/);
+  assert.match(sidebar, /:defer-enter="replacingNewTab"/);
+  assert.match(sidebar, /:replacing-resource="replacingNewTab"/);
+  assert.match(tabStrip, /:class="\{ 'session-tab-enter-deferred': deferEnter \}"/);
+  assert.match(tabStrip, /\.session-tab-enter-deferred \.session-tab-sortable-shell\.session-tab-reorder-enter-active\) \{\s*transition-delay: 140ms;/);
+  assert.match(resourceAddMenu, /:class="\{ 'is-expanded': expanded, 'is-replacing-resource': replacingResource \}"/);
+  assert.match(resourceAddMenu, /\.is-replacing-resource,[\s\S]*?\.is-replacing-resource \.story-resource-add-tab \{ transition-duration:140ms; \}/);
+});
+
 test("inline tab rename keeps the editor focused after its context menu closes", () => {
   assert.match(tabRename, /export async function focusResourceTabTitleInput\(input: Ref<HTMLInputElement \| undefined>\) \{\s*await nextTick\(\);\s*const deadline = performance\.now\(\) \+ FOCUS_RETRY_WINDOW_MS;/);
   assert.match(tabStrip, /await focusResourceTabTitleInput\(renameInput\)/);
@@ -97,7 +123,7 @@ test("inline tab rename keeps the editor focused after its context menu closes",
 
 test("Story tab context menu keeps rename and close on the shared instance action menu chrome", () => {
   assert.match(tabStrip, /<ContextMenuContent class="instance-action-menu story-resource-tab-menu" @close-auto-focus="holdRenameFocus">/);
-  assert.match(tabStrip, /<Pencil :size="14" \/>\s*<span>\{\{ t\("sessions\.tabs\.rename"\) \}\}<\/span>\s*<\/ContextMenuItem>\s*<ContextMenuSeparator v-if="item\.rename" \/>\s*<ContextMenuItem class="instance-action-item" :disabled="item\.closing" @select="\$emit\('close', item\.key\)">\s*<X :size="14" \/>/);
+  assert.match(tabStrip, /<Pencil :size="14" \/>\s*<span>\{\{ t\("sessions\.tabs\.rename"\) \}\}<\/span>[\s\S]*<ContextMenuSeparator v-if="item\.rename \|\| item\.favorite" \/>\s*<ContextMenuItem class="instance-action-item" :disabled="item\.closing" @select="\$emit\('close', item\.key\)">\s*<X :size="14" \/>/);
   assert.match(tabStrip, /:disabled="item\.rename === 'unavailable' \|\| item\.closing"[\s\S]*@select="beginRename\(item\)"/);
   assert.match(tabStrip, /async function beginRename\(item: StoryResourceTabItem\) \{\s*if \(item\.rename !== "enabled" \|\| !props\.renameResource \|\| item\.closing\) return;[\s\S]*await focusResourceTabTitleInput\(renameInput\);/);
   assert.match(tabStrip, /function holdRenameFocus\(event: Event\) \{\s*if \(editingKey\.value\) event\.preventDefault\(\);/);
@@ -130,9 +156,9 @@ test("Story resource panel uses the instance detail surface palette", () => {
   assert.match(sidebar, /\.story-resource-header[^{]*\{[^}]*border-bottom:1px solid var\(--line\);[^}]*background:var\(--surface-raised\);[^}]*color:var\(--text-muted\)/);
   assert.match(sidebar, /\.story-resource-empty[^{]*\{[^}]*background:var\(--terminal-bg\)/);
   assert.doesNotMatch(sidebar, /\.story-resource-empty[^{]*\{[^}]*workspace-grid/);
-  assert.match(sidebar, /\.story-resource-header-action:hover[\s\S]*background:color-mix\(in srgb,var\(--surface-raised\) 92%,var\(--white\) 4%\)/);
-  assert.match(sidebar, /\.story-resource-header-action[^{]*\{[^}]*width:28px;[^}]*height:28px;[^}]*border-radius:7px;[^}]*background:transparent/);
-  assert.doesNotMatch(sidebar, /PanelRightClose|stories\.resources\.collapse|emit\('collapse'\)|collapse: \[\]/);
+  assert.match(resourceAddMenu, /\.story-resource-header-action:hover[\s\S]*background:color-mix\(in srgb,var\(--surface-raised\) 92%,var\(--white\) 4%\)/);
+  assert.match(resourceAddMenu, /\.story-resource-header-action[^{]*\{[^}]*width:28px;[^}]*height:28px;[^}]*border-radius:7px;[^}]*background:transparent/);
+  assert.doesNotMatch(sidebar, /PanelRightClose|stories\.resources\.collapse/);
 });
 
 test("sidebar expand and collapse animate without dropping the exit layout track", () => {
@@ -193,12 +219,12 @@ test("Story terminal uses instance-scoped cache and only mounts for the active r
 
 test("resource menu exposes Apps, mini apps, Files, Review Changes, and Worktrees", () => {
   assert.match(sidebar, /<AppLaunchMenuItems/);
-  assert.match(sidebar, /<DropdownMenuContent class="app-launch-menu" align="end" :collision-padding="12" :side-offset="8">[\s\S]*?<ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll">[\s\S]*?<DropdownMenuLabel class="story-resource-target-label">/);
+  assert.match(resourceAddMenu, /<DropdownMenuContent\s+class="app-launch-menu"\s+align="end"\s+:collision-padding="12"\s+:side-offset="8"[\s\S]*?<ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll"/);
+  assert.match(sidebar, /<StoryResourceAddMenu[\s\S]*?:expanded="newTabVisible"[\s\S]*?@home="emit\('select', ''\)"[\s\S]*?@close-home="closeNewTab"[\s\S]*?>\s*<DropdownMenuLabel class="story-resource-target-label">/);
   assert.match(sidebar, /:mini-apps="miniApps"/);
   assert.match(sidebar, /:has-app-actions="desktopAvailable"[\s\S]*?single-line-apps[\s\S]*?<template v-if="desktopAvailable" #app-actions>[\s\S]*?openDesktop/);
   assert.match(sidebar, /@launch="launchTargetApp"/);
   assert.match(sidebar, /emit\("openMiniApp", props\.targetInstance\.id, miniApp\.id\)/);
-  assert.match(sidebar, /<DropdownMenuContent class="app-launch-menu"/);
   assert.doesNotMatch(sidebar, /submenu-class="story-resource-menu"/);
   assert.match(sidebar, /v-for="option in repositoryOpenOptions"[\s\S]*class="app-launch-menu-item story-resource-menu-item"/);
   assert.match(appLaunchMenuItems, /\.app-launch-menu \.app-launch-menu-item span[\s\S]*display: grid;[\s\S]*min-width: 0;/);
@@ -207,30 +233,135 @@ test("resource menu exposes Apps, mini apps, Files, Review Changes, and Worktree
   assert.match(sidebar, /\{ page: "changes-review", labelKey: "stories\.resources\.reviewChanges", icon: FileDiff \}/);
   assert.match(sidebar, /\{ page: "worktrees", labelKey: "stories\.resources\.worktrees", icon: GitBranch \}/);
   assert.match(sidebar, /:global\(\.app-launch-menu-item\.story-resource-menu-item\)\s*\{\s*min-height:32px;/);
-  assert.match(appLaunchMenuItems, /<ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll">/);
+  assert.match(appLaunchMenuItems, /<ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll" @pointerenter="emit\('submenuPointerEnter', \$event\)" @pointerleave="emit\('submenuPointerLeave', \$event\)"/);
+  assert.match(sidebar, /@submenu-pointer-enter="cancelHoverClose"\s+@submenu-pointer-leave="scheduleHoverClose"/);
   assert.match(workbench, /:mini-apps="miniAppCatalog\.apps\(storyResourceTargetInstanceId\)"/);
   assert.match(workbench, /@open-mini-app="openStoryMiniAppResource"/);
   assert.match(workbench, /storyResourceSidebar\.openMiniApp\(instanceId, appId\)/);
 });
 
-test("empty Story resource sidebar offers the same quick open actions", () => {
-  assert.match(sidebar, /<div v-if="!activeResource" class="story-resource-empty">[\s\S]*class="story-resource-empty-actions"[\s\S]*v-for="option in openOptions"/);
-  assert.match(sidebar, /const openOptions = computed<StoryResourceOpenOption\[\]>\(\(\) => \[[\s\S]*?\.\.\.appOpenOptions\.value,[\s\S]*?desktopAvailable\.value[\s\S]*?\.\.\.miniAppOpenOptions\.value,[\s\S]*?\.\.\.repositoryOpenOptions\.value,?\s*\]\)/);
-  assert.match(sidebar, /launchableApps\(instance\)\.map\(\(app\) => \(\{ key: `app:\$\{app\.id\}`, kind: "app", app, label: app\.label \}\)\)/);
-  assert.match(sidebar, /<AppLaunchIcon v-if="option\.kind === 'app'" :app="option\.app" :size="16"/);
-  assert.match(sidebar, /:disabled="optionDisabled\(option\)"[\s\S]*@click="runOpenOption\(option\)"/);
+test("the new tab action expands the plus into a closeable selected tab", () => {
+  assert.match(sidebar, /const newTabVisible = computed\(\(\) => !resourceOpenBlocked\.value && !activeResource\.value\);/);
+  assert.match(sidebar, /function closeNewTab\(\) \{\s*const fallback = props\.resources\.at\(-1\);\s*if \(fallback\) emit\("select", storyResourceKey\(fallback\)\);\s*else emit\("collapse"\);\s*\}/);
+  assert.doesNotMatch(sidebar, /newTabExpanded/);
+  assert.match(workbench, /@collapse="storyResourceSidebar\.visible\.value = false"/);
+  assert.match(resourceAddMenu, /<span\s+class="session-tab-item story-resource-new-tab story-resource-add-tab active"[\s\S]*?role="tab"[\s\S]*?:aria-selected="expanded"[\s\S]*?class="session-tab-close"[\s\S]*?@click\.stop="closeHome"/);
+  assert.match(resourceAddMenu, /\.story-resource-add-switch \{[^}]*width:28px;[^}]*transition:width 180ms/);
+  assert.match(resourceAddMenu, /\.story-resource-add-switch\.is-expanded \{ width:132px; \}/);
+  assert.match(resourceAddMenu, /\.story-resource-add-tab \{[^}]*box-sizing:border-box;[^}]*width:0;[^}]*opacity:0;[^}]*transition:width 180ms cubic-bezier\(\.2,\.8,\.2,1\), opacity 120ms ease, transform 180ms cubic-bezier\(\.2,\.8,\.2,1\);/);
+  assert.match(resourceAddMenu, /\.story-resource-add-switch\.is-expanded \.story-resource-add-plus \{[^}]*opacity:0;/);
+  assert.match(resourceAddMenu, /\.story-resource-add-switch\.is-expanded \.story-resource-add-tab \{[^}]*width:132px;[^}]*opacity:1;/);
+});
+
+test("Story resource home groups compact shortcut rows into responsive columns", () => {
+  assert.match(sidebar, /<ScrollArea v-if="!activeResource && !resourceOpenBlocked"[\s\S]*<StoryBrowserQuickOpen[\s\S]*v-for="group in openOptionGroups"[\s\S]*v-for="option in group.options"/);
+  assert.doesNotMatch(sidebar, /story-resource-home-title/);
+  assert.match(sidebar, /key: "apps"[^\n]*options: apps[\s\S]*key: "mini-apps"[^\n]*options: miniApps[\s\S]*key: "repository"[^\n]*options: repositoryOpenOptions\.value/);
+  assert.match(sidebar, /targetApps\.value\.map\(\(app\) => \(\{ key: `app:\$\{app\.id\}`, kind: "app", app, label: app\.label \}\)\)/);
+  assert.match(sidebar, /desktopAvailable\.value\) apps\.push/);
+  assert.match(sidebar, /recentMiniApps\(props\.miniApps\)[\s\S]*hasMoreMiniApps\(props\.miniApps\)/);
+  assert.match(sidebar, /class="story-resource-shortcut-list">\s*<StoryResourceHomeRow\s+v-for="option in group\.options"/);
+  assert.match(sidebar, /<AppLaunchIcon v-if="option\.kind === 'app'" :app="option\.app" :size="16" aria-hidden="true"/);
+  assert.match(sidebar, /:disabled="optionDisabled\(option\)"[\s\S]*?@open="runOpenOption\(option\)"/);
   assert.match(sidebar, /function runOpenOption\(option: StoryResourceOpenOption\)[\s\S]*emit\("openMiniApp", props\.targetInstance!\.id, option\.app\.id\)[\s\S]*launchTargetApp\(option\.app\.id\)[\s\S]*openTargetRepository\(option\.page\)/);
-  assert.match(sidebar, /\.story-resource-empty-action \{[^}]*height:32px;[^}]*font-size:12px;[^}]*font-weight:500;/);
-  assert.match(sidebar, /\.story-resource-empty-action:hover:not\(:disabled\), \.story-resource-empty-action:focus-visible:not\(:disabled\) \{ border-color:var\(--brand-accent\); background:var\(--surface-active\); color:var\(--text-strong\); \}/);
-  assert.doesNotMatch(sidebar, /story-resource-empty-action[\s\S]{0,240}brand-accent-foreground/);
-  assert.doesNotMatch(sidebar, /\.story-resource-empty span \{/);
+  assert.match(sidebar, /\.story-resource-shortcuts \{[^}]*grid-template-columns:repeat\(auto-fit,minmax/);
+});
+
+test("Story resource home only shows the favorites section when a favorite can be displayed", () => {
+  assert.match(sidebar, /<section v-if="favoriteOptions\.length" class="story-resource-favorites"[^>]*>\s*<h2[\s\S]*?<StoryResourceHomeRow\s+v-for="\(option, index\) in favoriteOptions"/);
+  assert.doesNotMatch(sidebar, /stories\.resources\.noFavorites/);
+});
+
+test("Story favorites wrap in the sidebar with the same row metric as other groups", () => {
+  assert.match(sidebar, /<section v-if="favoriteOptions\.length"[^>]*>\s*<h2[^\n]*<\/h2>\s*<TransitionGroup[^>]*tag="ul"[^>]*class="story-resource-favorites-list"[^>]*>\s*<StoryResourceHomeRow\s+v-for="\(option, index\) in favoriteOptions"[\s\S]*?\n\s+favorite\b/);
+  assert.match(sidebar, /\.story-resource-favorites-list \{[^}]*display:grid;[^}]*grid-template-columns:repeat\(auto-fill,minmax\(min\(100%,160px\),1fr\)\);/);
+  assert.match(sidebar, /\.story-resource-shortcuts \{[^}]*grid-template-columns:repeat\(auto-fit,minmax\(min\(100%,160px\),1fr\)\);/);
+  assert.match(sidebar, /\.story-resource-favorites > h2 \{[^}]*margin:0 0 4px;/);
+  assert.match(sidebar, /\.story-resource-favorites-list \{[^}]*gap:2px 8px;/);
+  assert.doesNotMatch(sidebar, /story-resource-favorites-list[\s\S]{0,200}--story-resource-row-background/);
+  assert.match(resourceHomeRow, /\.story-resource-home-row-open \{[^}]*height:34px;/);
+  assert.doesNotMatch(resourceHomeRow, /42px|data-multiline|line-clamp/);
+});
+
+test("only the favorites grid enables reordering with drag feedback and keyboard movement", () => {
+  assert.match(sidebar, /<TransitionGroup name="favorite-row" tag="ul" class="story-resource-favorites-list" @dragover="previewFavoriteDrop" @drop="commitFavoriteDrag">/);
+  assert.match(sidebar, /:reorderable="favoriteOptions\.length > 1"[\s\S]*?@dragstart="startFavoriteDrag\(\$event, option\.key\)"\s+@dragend="resetFavoriteDrag"/);
+  assert.match(sidebar, /function previewFavoriteDrop\(event: DragEvent\) \{[\s\S]*?getBoundingClientRect\(\)[\s\S]*?favoritePreviewOrder\.value = next;/);
+  assert.match(sidebar, /function commitFavoriteDrag\(event: DragEvent\) \{[\s\S]*?setFavoriteOrder\(favoritePreviewOrder\.value\);/);
+  assert.match(sidebar, /const favoriteOrder = computed\(\(\) => favoritePreviewOrder\.value\.length \? favoritePreviewOrder\.value : orderedFavoriteKeys\.value\);/);
+  assert.match(sidebar, /\.story-resource-favorites-list > \.favorite-row-move \{ transition:transform 160ms ease; \}/);
+  assert.match(resourceHomeRow, /:draggable="reorderable \|\| undefined"\s+:aria-keyshortcuts="reorderable \? 'Alt\+ArrowUp Alt\+ArrowDown' : undefined"/);
+});
+
+test("Story resource shortcut divider only appears below the browser or favorites", () => {
+  assert.match(sidebar, /const hasHomeLeadingContent = computed\(\(\) => favoriteOptions\.value\.length > 0 \|\| \(browserAvailable\.value && Boolean\(props\.targetInstance\)\)\);/);
+  assert.match(sidebar, /<div class="story-resource-shortcuts" :class="\{ 'has-divider': hasHomeLeadingContent \}"[^>]*role="group">/);
+  assert.match(sidebar, /\.story-resource-shortcuts \{[^}]*gap:16px; \}/);
+  assert.match(sidebar, /\.story-resource-shortcuts\.has-divider \{[^}]*border-top:1px solid var\(--line-subtle\);[^}]*padding-top:14px;/);
+});
+
+test("home rows overlay a color-only favorite icon on the full-width open button", () => {
+  for (const [source, options] of [[sidebar, "(option, index) in favoriteOptions"], [sidebar, "option in group.options"], [browserQuickOpen, "(page, index) in recent"]]) {
+    const row = source.split("<StoryResourceHomeRow").find((section) => section.trimStart().startsWith(`v-for="${options}"`));
+    assert.ok(row);
+    assert.match(row.split("</StoryResourceHomeRow>")[0], /@open="[^"]+"\s+@toggle-favorite="[^"]+"/);
+  }
+  assert.match(resourceHomeRow, /@click="emit\('open'\)"[\s\S]*?<\/Button>\s*<Button\s+type="button"\s+variant="link"[\s\S]*?:aria-label="favoriteLabel"[\s\S]*?@click="emit\('toggleFavorite'\)"\s*>\s*<Star/);
+  assert.match(resourceHomeRow, /\.story-resource-home-row-open \{[^}]*width:100%;/);
+  assert.match(resourceHomeRow, /\.story-resource-home-row-favorite \{[^}]*position:absolute;[^}]*inset-inline-end:var\(--favorite-inset\);[^}]*background:transparent;/);
+  assert.match(resourceHomeRow, /\.story-resource-home-row-favorite:hover, \.story-resource-home-row-favorite:focus-visible \{ color:var\(--text-strong\); \}/);
+});
+
+test("only the visible favorite icon reserves room in the title", () => {
+  assert.match(resourceHomeRow, /\.story-resource-home-row-label \{[^}]*max-inline-size:calc\(100% - var\(--favorite-reserve\)\);[^}]*text-overflow:ellipsis;/);
+  assert.match(resourceHomeRow, /@media \(hover: hover\) \{\s*\.story-resource-home-row:not\(:hover\):not\(:focus-within\) \{ --favorite-reserve:0px; \}/);
+  assert.match(resourceHomeRow, /\.story-resource-home-row-favorite \{ opacity:0; pointer-events:none;/);
+  assert.match(resourceHomeRow, /\.story-resource-home-row:hover \.story-resource-home-row-favorite,\s*\.story-resource-home-row:focus-within \.story-resource-home-row-favorite \{ opacity:1; pointer-events:auto;/);
+  assert.match(resourceHomeRow, /\.story-resource-home-row-label \{ transition:max-inline-size 140ms ease;/);
+  assert.match(resourceHomeRow, /@media \(prefers-reduced-motion: reduce\)/);
+});
+
+test("the new tab address bar uses a fill change rather than a focus ring", () => {
+  const focusStyle = browserAddressBar.match(/\.browser-address-form\[data-home\]:focus-within\s*\{([^}]+)\}/)?.[1] ?? "";
+  assert.match(focusStyle, /background:/);
+  assert.doesNotMatch(focusStyle, /border|box-shadow|outline/);
+  assert.match(browserAddressBar, /\.browser-address-input:focus-visible\s*\{\s*box-shadow:none;/);
+});
+
+test("Story resource home opens typed addresses and history through the current session's embedded browser", () => {
+  assert.match(sidebar, /canUseDesktopBrowserContext\(\)\s*&& \(supportsBrowserTunnel\(capabilities\) \|\| supportsDirectoryBrowserTunnel\(capabilities\)\)/);
+  assert.match(sidebar, /<template v-if="browserAvailable">\s*<DropdownMenuSeparator \/>\s*<DropdownMenuLabel>\{\{ t\("sessions\.tabs\.embeddedBrowser"\) \}\}<\/DropdownMenuLabel>[\s\S]*?@select="openTargetBrowser\(\)"/);
+  assert.match(sidebar, /<StoryBrowserQuickOpen\s+v-if="browserAvailable && targetInstance"\s+:key="targetInstance.id"\s+:instance-id="targetInstance.id"[\s\S]*?@open="openTargetBrowser"/);
+  assert.match(browserQuickOpen, /<BrowserAddressBar\s+v-model="address"\s+home\s+:pinned="pinned"\s+:recent="recent"[\s\S]*?@submit="submitAddress"/);
+  assert.match(browserQuickOpen, /const \{ pinned, recent \} = useBrowserStartPageData\(\(\) => props\.instanceId\)/);
+  assert.match(browserQuickOpen, /normalizeDesktopBrowserUrl\(value\)[\s\S]*?emit\("open", url\)/);
+  assert.match(browserQuickOpen, /v-for="\(page, index\) in recent"[\s\S]*?@open="emit\('open', page.url\)"/);
+  assert.match(workbench, /<StoryResourceSidebar[\s\S]*?@open-browser="openStoryEmbeddedBrowser"/);
+  assert.match(workbench, /function openStoryEmbeddedBrowser\(instanceId: string, url\?: string\)[\s\S]*?storyResourceTargetInstanceId\.value !== instanceId\) return;\s*storyResourceSidebar\.openBrowser\(instanceId, url\)/);
+});
+
+test("the new tab animates history expansion and keeps hidden rows inert", () => {
+  assert.match(browserQuickOpen, /v-if="recent\.length > RECENT_PREVIEW_LIMIT"[\s\S]*?:aria-expanded="showAllRecent"\s+:aria-controls="historyId"\s+@click="showAllRecent = !showAllRecent"/);
+  assert.match(browserQuickOpen, /<div :id="historyId" class="browser-quick-open-history-clip" :style="\{ maxBlockSize: historyHeight \}">\s*<ul ref="historyList"/);
+  assert.match(browserQuickOpen, /:inert="\(!showAllRecent && index >= RECENT_PREVIEW_LIMIT\) \|\| undefined"/);
+  assert.match(browserQuickOpen, /const RECENT_PREVIEW_LIMIT = 3;/);
+  assert.match(browserQuickOpen, /\.browser-quick-open-history-clip \{[^}]*transition:max-block-size/);
+  assert.match(browserQuickOpen, /@media \(prefers-reduced-motion: reduce\)/);
+});
+
+test("Story resource history and shortcut groups share a left inset", () => {
+  assert.match(sidebar, /\.story-resource-home \{[^}]*--story-resource-row-inset:8px/);
+  assert.match(sidebar, /\.story-resource-shortcut-group > h2 \{[^}]*padding-inline:var\(--story-resource-row-inset\)/);
+  assert.match(resourceHomeRow, /\.story-resource-home-row-open \{[^}]*padding:0 var\(--story-resource-row-inset\)/);
+  assert.match(browserQuickOpen, /\.browser-quick-open-recent-header h2 \{[^}]*padding-inline-start:var\(--story-resource-row-inset\)/);
 });
 
 test("resource menu targets the current AI Session instance without an instance picker", () => {
   assert.match(workbench, /storyResourceTargetInstance[\s\S]*selection\?\.kind === "session"[\s\S]*instance\.id === selection\.instanceId/);
   assert.match(workbench, /:target-instance="storyResourceTargetInstance"[\s\S]*:target-ai-session-id="storyResourceTargetAiSessionId"/);
   assert.doesNotMatch(sidebar, /DropdownMenuSub v-for="instance in instances"/);
-  assert.match(sidebar, /:disabled="!targetInstance \|\| !targetAiSessionId"/);
+  assert.match(sidebar, /<StoryResourceAddMenu[^>]*:disabled="resourceOpenBlocked"/);
+  assert.match(sidebar, /resourceOpenBlocked = computed\(\(\) => !props\.targetInstance \|\| !props\.targetAiSessionId\)/);
   assert.match(sidebar, /:cwd-selection="false"/);
   assert.match(sidebar, /targetInstance\?\.aiSessions\.sessions\.find\(\(session\) => session\.id === props\.targetAiSessionId\)/);
   assert.match(sidebar, /emit\("launchApp", props\.targetInstance, appId, undefined, \{ cwd: targetAiSession\.value\.cwd, \.\.\.\(profileId \? \{ profileId \} : \{\}\) \}\)/);
@@ -261,5 +392,4 @@ test("Story embedded browser surfaces use composite keys and hide with the sideb
   assert.match(workbench, /browserLayerActiveInstanceId[\s\S]*activeStoryBrowserResource\.value\?\.instanceId \|\| ""/);
   assert.match(workbench, /:browser-session-tabs="combinedBrowserSessionTabs"/);
   assert.match(workbench, /closeEmbeddedBrowser:\s*storyResourceSidebar\.removeBrowser/);
-  assert.match(sidebar, /supportsBrowserTunnel\(instance\.capabilities\)[\s\S]*supportsDirectoryBrowserTunnel\(instance\.capabilities\)/);
 });

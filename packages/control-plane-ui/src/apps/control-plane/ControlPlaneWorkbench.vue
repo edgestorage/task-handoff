@@ -501,17 +501,20 @@
           :mini-apps="miniAppCatalog.apps(storyResourceTargetInstanceId)"
           :target-instance="storyResourceTargetInstance"
           :target-ai-session-id="storyResourceTargetAiSessionId"
+            :favorite-owner-id="authSession.data.value?.user?.id"
             :launching="storyResourceLaunching"
             :closing-key="storyResourceClosingKey"
             :node-local-folders-by-node-id="nodeLocalFoldersByNodeId"
             :rename-resource="renameStoryResource"
             @select="storyResourceSidebar.activeKey.value = $event"
             @close="closeStoryResource"
+            @collapse="storyResourceSidebar.visible.value = false"
             @open-remote-desktop="(instanceId, sessionId) => routeStoryRemoteDesktop({ instanceId, sessionId })"
             @reorder="storyResourceSidebar.reorder"
             @launch-app="launchStoryResourceApp"
             @open-mini-app="openStoryMiniAppResource"
             @open-mini-apps="openStoryMiniAppsResource"
+            @open-browser="openStoryEmbeddedBrowser"
             @focus-app-session="(instanceId, sessionId) => storyResourceSidebar.focusApp(instanceId, sessionId)"
             @open-repository="openStoryRepositoryResource"
           />
@@ -2880,7 +2883,7 @@ watch(sessionRemoteDesktopLinks, (next, previous) => {
 onMounted(() => window.addEventListener(CLOSE_SESSION_REMOTE_DESKTOP_EVENT, closeStoryRemoteDesktop));
 onBeforeUnmount(() => window.removeEventListener(CLOSE_SESSION_REMOTE_DESKTOP_EVENT, closeStoryRemoteDesktop));
 
-function openStoryEmbeddedBrowser(instanceId: string, url: string) {
+function openStoryEmbeddedBrowser(instanceId: string, url?: string) {
   if (!storyResourceTargetAiSessionId.value || storyResourceTargetInstanceId.value !== instanceId) return;
   storyResourceSidebar.openBrowser(instanceId, url);
 }
