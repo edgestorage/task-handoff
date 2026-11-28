@@ -4,9 +4,9 @@ export function codexThreadConfig(reasoningEffort?: string, storyAgentTools?: Ai
   return {
     ...(reasoningEffort ? { model_reasoning_effort: reasoningEffort } : {}),
     ...(storyAgentTools ? {
-      "mcp_servers.task_handoff_story.enabled": storyAgentTools.length > 0,
+      "mcp_servers.task_handoff.enabled": storyAgentTools.length > 0,
       ...(storyAgentTools.length > 0
-        ? { "mcp_servers.task_handoff_story.enabled_tools": storyAgentTools }
+        ? { "mcp_servers.task_handoff.enabled_tools": storyAgentTools }
         : {}),
     } : {}),
   };

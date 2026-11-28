@@ -50,6 +50,7 @@ test("session preview splits the original tab row into pane-aligned tab groups",
   assert.match(preview, /session\.key === props\.leftSessionKey \|\| session\.key === props\.rightSessionKey/);
   assert.match(preview, /:data-pane="hasSessionSplit \? sessionPaneId\(session\) : undefined"/);
   assert.match(preview, /<div v-if="compactSessionToolbar \|\| !tabGroup\.statusTab" class="app-launcher" :class="\{ open: appLaunchMenuOpen && appLaunchMenuPane === tabGroup\.id \}"/);
+  assert.match(preview, /<DropdownMenuContent class="app-launch-menu" align="start" :side-offset="6">[\s\S]*?<ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll">[\s\S]*?<AppLaunchMenuItems/);
   assert.match(preview, /class="session-tab-add-button"[\s\S]*<Plus :size="16"/);
   assert.doesNotMatch(preview, /\{\{ appLaunchButtonLabel \}\}/);
   assert.match(preview, /:open="sessionMenuOpen && sessionMenuPane === tabGroup\.id"/);

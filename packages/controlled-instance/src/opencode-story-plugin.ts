@@ -6,6 +6,12 @@ import {
   type StoryAgentToolName,
 } from "@task-handoff/protocol/story-agent-tools";
 import {
+  MINI_APP_AGENT_TOOL_DESCRIPTIONS,
+  MINI_APP_AGENT_TOOL_NAMES,
+  MINI_APP_AGENT_TOOL_SCHEMAS,
+  type MiniAppAgentToolName,
+} from "@task-handoff/protocol/mini-app-agent-tools";
+import {
   AGENT_INVOCATION_TOOL_DESCRIPTION,
   AGENT_INVOCATION_TOOL_SCHEMA,
   type AgentInvocationToolName,
@@ -29,7 +35,7 @@ type PluginOptions = {
   fetch?: typeof globalThis.fetch;
 };
 
-async function invoke(options: PluginOptions, tool: StoryAgentToolName | AgentInvocationToolName | BrowserAgentToolName | ThctlInstanceAgentToolName, args: unknown, context: OpenCodeToolContext) {
+async function invoke(options: PluginOptions, tool: StoryAgentToolName | MiniAppAgentToolName | AgentInvocationToolName | BrowserAgentToolName | ThctlInstanceAgentToolName, args: unknown, context: OpenCodeToolContext) {
   const endpoint = options.endpoint?.trim();
   const token = options.token?.trim();
   if (!endpoint || !token) throw new Error("TaskHandoff Story tools are not configured.");
@@ -68,6 +74,11 @@ export function createOpenCodeStoryPlugin(options: PluginOptions = {
       args: inputShape(name),
       execute: (args: unknown, context: OpenCodeToolContext) => invoke(options, name, args, context),
       }] as const),
+      ...MINI_APP_AGENT_TOOL_NAMES.map((name) => [name, {
+        description: MINI_APP_AGENT_TOOL_DESCRIPTIONS[name],
+        args: inputShape(name),
+        execute: (args: unknown, context: OpenCodeToolContext) => invoke(options, name, args, context),
+      }] as const),
       ["agent_run", {
         description: AGENT_INVOCATION_TOOL_DESCRIPTION,
         args: AGENT_INVOCATION_TOOL_SCHEMA.input.shape,
@@ -89,8 +100,10 @@ export function createOpenCodeStoryPlugin(options: PluginOptions = {
   });
 }
 
-function inputShape(name: StoryAgentToolName) {
-  const schema = STORY_AGENT_TOOL_SCHEMAS[name].input;
+function inputShape(name: StoryAgentToolName | MiniAppAgentToolName) {
+  const schema = name.startsWith("mini_app_")
+    ? MINI_APP_AGENT_TOOL_SCHEMAS[name as MiniAppAgentToolName].input
+    : STORY_AGENT_TOOL_SCHEMAS[name as StoryAgentToolName].input;
   if (!(schema instanceof z.ZodObject)) throw new Error(`Story tool ${name} input must be an object schema.`);
   return schema.shape;
 }

@@ -81,7 +81,7 @@ test("Story decision change events carry the authoritative revision and change t
 
 test("story_request_decision is a strict terminal tool in the decisions category", () => {
   assert.equal(StoryAgentToolNameSchema.safeParse("story_request_decision").success, true);
-  const decisionsOnly = { content: false, actions: false, automations: false, aiSessions: false, decisions: true, miniApps: false };
+  const decisionsOnly = { content: false, actions: false, automations: false, aiSessions: false, decisions: true };
   assert.deepEqual(resolveStoryAgentToolNames(decisionsOnly), ["story_request_decision"]);
   assert.deepEqual(resolveStoryAgentToolNames(decisionsOnly, { archived: true }), []);
   assert.equal(StoryAgentDecisionRequestInputSchema.safeParse({ question: "Ship?" }).success, true);

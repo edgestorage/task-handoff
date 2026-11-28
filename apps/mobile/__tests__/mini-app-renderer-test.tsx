@@ -73,8 +73,7 @@ beforeEach(() => {
 test('renders the verified local frontend and releases the opening lease on close', async () => {
   const miniApps = api();
   mockRuntime.mockReturnValue({ api: { miniApps } });
-  const onCancel = jest.fn();
-  const screen = await render(<MiniAppRenderer app={app} instanceId="ins_1" onCancel={onCancel} />);
+  const screen = await render(<MiniAppRenderer app={app} instanceId="ins_1" />);
 
   await waitFor(() => expect(screen.getByTestId('mini-app-webview')).toBeTruthy());
   expect(miniApps.acquireOpening).toHaveBeenCalledWith('ins_1', 'mini_app_1', {
@@ -98,7 +97,7 @@ test('renders the verified local frontend and releases the opening lease on clos
   expect(screen.getByTestId('mini-app-webview').props.allowUniversalAccessFromFileURLs).toBe(false);
   expect(screen.getByTestId('mini-app-webview').props.onShouldStartLoadWithRequest({ url: 'https://example.com' })).toBe(false);
 
-  expect(onCancel).not.toHaveBeenCalled();
+  expect(screen.queryByText('common.cancel')).toBeNull();
   await screen.unmount();
   await waitFor(() => expect(miniApps.releaseOpening).toHaveBeenCalledWith('ins_1', 'mini_app_1', 'lease-1'));
 });
@@ -117,11 +116,12 @@ test('shows an app-level failure and retries with a fresh frontend preparation',
     });
   mockRuntime.mockReturnValue({ api: { miniApps } });
 
-  const screen = await render(<MiniAppRenderer app={app} instanceId="ins_1" onCancel={jest.fn()} />);
+  const screen = await render(<MiniAppRenderer app={app} instanceId="ins_1" />);
   await waitFor(() => expect(screen.getByText('miniApps.openFailed')).toBeTruthy());
   expect(screen.getByText('download interrupted')).toBeTruthy();
   expect(miniApps.releaseOpening).toHaveBeenCalledWith('ins_1', 'mini_app_1', 'lease-1');
   expect(screen.queryByTestId('mini-app-webview')).toBeNull();
+  expect(screen.queryByText('common.cancel')).toBeNull();
 
   await fireEvent.press(screen.getByText('common.retry'));
   await waitFor(() => expect(screen.getByTestId('mini-app-webview')).toBeTruthy());
@@ -130,16 +130,39 @@ test('shows an app-level failure and retries with a fresh frontend preparation',
   await screen.unmount();
 });
 
-test('cancels preparation without creating a partial App surface', async () => {
+test('does not reopen when a snapshot refresh replaces equivalent record objects', async () => {
+  const miniApps = api();
+  mockRuntime.mockReturnValue({ api: { miniApps } });
+
+  const screen = await render(<MiniAppRenderer app={app} instanceId="ins_1" />);
+  await waitFor(() => expect(screen.getByTestId('mini-app-webview')).toBeTruthy());
+
+  await screen.rerender(<MiniAppRenderer
+    app={{
+      ...app,
+      frontend: { ...app.frontend },
+      idleSinceAt: '2026-11-26T00:00:01.000Z',
+      updatedAt: '2026-11-26T00:00:01.000Z',
+    }}
+    instanceId="ins_1"
+  />);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  expect(miniApps.acquireOpening).toHaveBeenCalledTimes(1);
+  expect(miniApps.createBridgeSession).toHaveBeenCalledTimes(1);
+  expect(materializeMiniAppFrontend).toHaveBeenCalledTimes(1);
+  expect(readMiniAppEntry).toHaveBeenCalledTimes(1);
+  expect(screen.getByTestId('mini-app-webview')).toBeTruthy();
+  await screen.unmount();
+});
+
+test('unmounts during preparation without creating a partial App surface', async () => {
   const miniApps = api();
   miniApps.acquireOpening.mockImplementation(() => new Promise(() => undefined));
   mockRuntime.mockReturnValue({ api: { miniApps } });
-  const onCancel = jest.fn();
 
-  const screen = await render(<MiniAppRenderer app={app} instanceId="ins_1" onCancel={onCancel} />);
+  const screen = await render(<MiniAppRenderer app={app} instanceId="ins_1" />);
   expect(screen.queryByTestId('mini-app-webview')).toBeNull();
-  await fireEvent.press(screen.getByText('common.cancel'));
-  expect(onCancel).toHaveBeenCalledTimes(1);
   expect(materializeMiniAppFrontend).not.toHaveBeenCalled();
   await screen.unmount();
 });

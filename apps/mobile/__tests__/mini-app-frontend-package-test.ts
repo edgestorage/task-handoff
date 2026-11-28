@@ -201,9 +201,19 @@ test('injects the host CSP and bridge while removing package-level navigation es
   expect(document).not.toContain('<base');
   expect(document).not.toContain('http-equiv="refresh"');
   expect(document.match(/name="viewport"/g)).toHaveLength(1);
+  expect(document).toContain('content="width=device-width, viewport-fit=cover"');
   expect(document).toContain('Content-Security-Policy');
   expect(document).toContain('data-task-handoff-mini-app-bridge');
   expect(document).toContain('<\\/script>');
+});
+
+test('normalizes an existing viewport so WebView safe-area environment variables are available', () => {
+  const source = '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=contain"></head><body>App</body></html>';
+  const document = createMiniAppHostDocument(source);
+
+  expect(document).toContain('content="width=device-width, initial-scale=1, viewport-fit=cover"');
+  expect(document).not.toContain('viewport-fit=contain');
+  expect(document.match(/name="viewport"/g)).toHaveLength(1);
 });
 
 test('keeps navigation inside the materialized frontend directory', () => {

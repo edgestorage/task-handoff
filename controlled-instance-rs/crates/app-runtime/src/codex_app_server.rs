@@ -180,11 +180,11 @@ pub fn story_mcp_args(environment: &std::collections::BTreeMap<String, String>) 
         (Some(endpoint), Some(_)) => vec![
             "-c".to_string(),
             format!(
-                "mcp_servers.task_handoff_story.url='{}/mcp'",
+                "mcp_servers.task_handoff.url='{}/mcp'",
                 endpoint.trim_end_matches('/')
             ),
             "-c".to_string(),
-            "mcp_servers.task_handoff_story.bearer_token_env_var='TASK_HANDOFF_AGENT_TOOLS_TOKEN'"
+            "mcp_servers.task_handoff.bearer_token_env_var='TASK_HANDOFF_AGENT_TOOLS_TOKEN'"
                 .to_string(),
         ],
         _ => Vec::new(),
@@ -715,9 +715,9 @@ mod tests {
             story_mcp_args(&environment),
             vec![
                 "-c",
-                "mcp_servers.task_handoff_story.url='http://127.0.0.1:7777/mcp'",
+                "mcp_servers.task_handoff.url='http://127.0.0.1:7777/mcp'",
                 "-c",
-                "mcp_servers.task_handoff_story.bearer_token_env_var='TASK_HANDOFF_AGENT_TOOLS_TOKEN'",
+                "mcp_servers.task_handoff.bearer_token_env_var='TASK_HANDOFF_AGENT_TOOLS_TOKEN'",
             ]
         );
     }

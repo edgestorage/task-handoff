@@ -1,0 +1,28 @@
+import { AI_SESSION_AGENT_TOOL_NAMES, type AiSessionAgentToolName } from "@task-handoff/protocol/ai-session-agent-tools";
+import { BROWSER_AGENT_TOOL_NAMES } from "@task-handoff/protocol/browser-agent-tools";
+import { THCTL_INSTANCE_AGENT_TOOL_NAMES } from "@task-handoff/protocol/thctl-instance-agent-tools";
+
+const SCOPED_AGENT_TOOLS_SUPPORTED = new Set(["codex", "opencode"]);
+
+export function uniqueAgentTools(tools: readonly AiSessionAgentToolName[]): AiSessionAgentToolName[] {
+  return [...new Set(tools)];
+}
+
+export function supportsScopedAgentToolVisibility(agent: string): boolean {
+  return SCOPED_AGENT_TOOLS_SUPPORTED.has(agent);
+}
+
+export function fallbackAgentToolSurface(): AiSessionAgentToolName[] {
+  return [...AI_SESSION_AGENT_TOOL_NAMES];
+}
+
+export function resolveGlobalAgentTools(input: {
+  miniAppTools: readonly AiSessionAgentToolName[];
+  thctlInstanceConnectionsReady: boolean;
+}): AiSessionAgentToolName[] {
+  return uniqueAgentTools([
+    ...input.miniAppTools,
+    ...BROWSER_AGENT_TOOL_NAMES,
+    ...(input.thctlInstanceConnectionsReady ? THCTL_INSTANCE_AGENT_TOOL_NAMES : []),
+  ]);
+}

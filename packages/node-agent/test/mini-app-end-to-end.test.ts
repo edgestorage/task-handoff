@@ -235,13 +235,14 @@ test("one mini app crosses Agent creation, both hosts, backend Bridge, cancellat
   const instanceHeaders = { authorization: `Bearer ${registrationToken}` };
   const invokeAgentTool = (tool: string, input: Record<string, unknown>) => nodeApp!.inject({
     method: "POST",
-    url: `/api/node-agent/instances/${instanceId}/ai-sessions/ai_session_story/story-agent-tools/${tool}`,
+    url: `/api/node-agent/instances/${instanceId}/ai-sessions/ai_session_story/mini-app-agent-tools/${tool}`,
     headers: instanceHeaders,
     payload: { input },
   });
 
   const createdResponse = await invokeAgentTool("mini_app_create", {
     projectPath: projectV1,
+    storyId,
   });
   assert.equal(createdResponse.statusCode, 200, createdResponse.body);
   const created = createdResponse.json().data;

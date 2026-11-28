@@ -88,10 +88,9 @@ export class MiniAppService {
     return this.repository.eventsAfter(instanceId, afterRevision, limit);
   }
 
-  async listAgentApps(instanceId: string, storyId?: string) {
+  async listAgentApps(instanceId: string) {
     this.state.requireInstance(instanceId);
-    const apps = await this.repository.list(instanceId);
-    return apps.filter((app) => storyId ? app.storyId === storyId : app.storyId === undefined);
+    return this.repository.list(instanceId);
   }
 
   async get(instanceId: string, appId: string) {
@@ -136,6 +135,12 @@ export class MiniAppService {
       frontend: appRevision.frontend,
       ...(appRevision.backend ? { backend: appRevision.backend } : {}),
     });
+    void this.publishChanged(instanceId, record.id, record.stateRevision);
+    return record;
+  }
+
+  async setAgentStory(instanceId: string, appId: string, expectedStateRevision: number, storyId: string | null) {
+    const record = await this.repository.setStory(instanceId, appId, expectedStateRevision, storyId);
     void this.publishChanged(instanceId, record.id, record.stateRevision);
     return record;
   }

@@ -23,10 +23,14 @@ import {
 
 const LEASE_RENEW_INTERVAL_MS = 60_000;
 
-export function MiniAppRenderer({ app, instanceId, onCancel }: { app: MiniAppRecord; instanceId: string; onCancel(): void }) {
+export function MiniAppRenderer({ app, instanceId }: { app: MiniAppRecord; instanceId: string }) {
   const runtime = useMobileControlPlaneRuntime();
   const { colors } = useMobileTheme();
   const { t } = useI18n();
+  const frontendDigest = app.frontend.digest;
+  const frontendFileCount = app.frontend.fileCount;
+  const frontendKind = app.frontend.kind;
+  const frontendSizeBytes = app.frontend.sizeBytes;
   const webView = useRef<WebView>(null);
   const [document, setDocument] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
@@ -77,7 +81,7 @@ export function MiniAppRenderer({ app, instanceId, onCancel }: { app: MiniAppRec
       const lease = await runtime.api.miniApps.acquireOpening(instanceId, app.id, {
         clientRequestId: `mini-app-open-${Crypto.randomUUID()}`,
         expectedRevision: app.revision,
-        frontendDigest: app.frontend.digest,
+        frontendDigest,
       });
       if (current !== generation.current || signal.aborted) {
         await runtime.api.miniApps.releaseOpening(instanceId, app.id, lease.leaseId).catch(() => undefined);
@@ -96,7 +100,7 @@ export function MiniAppRenderer({ app, instanceId, onCancel }: { app: MiniAppRec
         const session = await runtime.api.miniApps.createBridgeSession(instanceId, app.id, {
           viewId: `mini-app-view-${Crypto.randomUUID()}`,
           expectedRevision: app.revision,
-          frontendDigest: app.frontend.digest,
+          frontendDigest,
         });
         if (current !== generation.current || signal.aborted) {
           await runtime.api.miniApps.closeBridgeSession(instanceId, app.id, session.id).catch(() => undefined);
@@ -120,7 +124,7 @@ export function MiniAppRenderer({ app, instanceId, onCancel }: { app: MiniAppRec
       const frontend = await materializeMiniAppFrontend({
         api: runtime.api.miniApps,
         appId: app.id,
-        expectedRef: app.frontend,
+        expectedRef: { kind: frontendKind, digest: frontendDigest, sizeBytes: frontendSizeBytes, fileCount: frontendFileCount },
         instanceId,
         revision: app.revision,
         signal,
@@ -137,7 +141,7 @@ export function MiniAppRenderer({ app, instanceId, onCancel }: { app: MiniAppRec
       await closeBridgeSession();
       await releaseLease();
     }
-  }, [app.frontend, app.id, app.revision, closeBridgeSession, instanceId, releaseLease, runtime.api, t]);
+  }, [app.id, app.revision, closeBridgeSession, frontendDigest, frontendFileCount, frontendKind, frontendSizeBytes, instanceId, releaseLease, runtime.api, t]);
 
   useEffect(() => {
     void load();
@@ -159,7 +163,7 @@ export function MiniAppRenderer({ app, instanceId, onCancel }: { app: MiniAppRec
     if (response) webView.current?.injectJavaScript(createMiniAppWebViewResponseScript(response));
   }, []);
 
-  return <SafeAreaView edges={['bottom', 'left', 'right']} style={[styles.safeArea, { backgroundColor: colors.background }]}>
+  return <SafeAreaView edges={['left', 'right']} style={[styles.safeArea, { backgroundColor: colors.background }]}>
     {document && !error ? <WebView
       ref={webView}
       allowFileAccess
@@ -197,10 +201,9 @@ export function MiniAppRenderer({ app, instanceId, onCancel }: { app: MiniAppRec
       {error ? <Icon color={colors.error} name="alert-circle-outline" size={28} /> : <ActivityIndicator color={colors.primary} />}
       <Text style={[styles.title, { color: colors.text }]}>{error ? t('miniApps.openFailed') : t('miniApps.opening')}</Text>
       {error ? <Text style={[styles.detail, { color: colors.textMuted }]}>{error}</Text> : null}
-      <View style={styles.actions}>
-        {error ? <Pressable accessibilityRole="button" onPress={() => { void load(); }} style={({ pressed }) => [styles.action, { borderColor: colors.border }, pressed && styles.pressed]}><Text style={[styles.actionText, { color: colors.primary }]}>{t('common.retry')}</Text></Pressable> : null}
-        <Pressable accessibilityRole="button" onPress={onCancel} style={({ pressed }) => [styles.action, { borderColor: colors.border }, pressed && styles.pressed]}><Text style={[styles.actionText, { color: colors.textMuted }]}>{t('common.cancel')}</Text></Pressable>
-      </View>
+      {error ? <View style={styles.actions}>
+        <Pressable accessibilityRole="button" onPress={() => { void load(); }} style={({ pressed }) => [styles.action, { borderColor: colors.border }, pressed && styles.pressed]}><Text style={[styles.actionText, { color: colors.primary }]}>{t('common.retry')}</Text></Pressable>
+      </View> : null}
     </View>}
     {loading && document && !error ? <View pointerEvents="none" style={[styles.overlay, { backgroundColor: colors.background }]}><ActivityIndicator color={colors.primary} /><Text style={[styles.title, { color: colors.text }]}>{t('miniApps.opening')}</Text></View> : null}
   </SafeAreaView>;

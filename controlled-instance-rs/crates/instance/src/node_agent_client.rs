@@ -596,6 +596,28 @@ impl NodeAgentClient {
         response_data(response).await
     }
 
+    pub async fn invoke_mini_app_agent_tool(
+        &self,
+        session_id: &str,
+        tool: &str,
+        input: Value,
+    ) -> Result<Value, NodeAgentClientError> {
+        let instance_id = self.required_instance_id()?;
+        let response = self
+            .request(
+                Method::POST,
+                &format!(
+                    "node-agent/instances/{}/ai-sessions/{}/mini-app-agent-tools/{}",
+                    encode_path(&instance_id),
+                    encode_path(session_id),
+                    encode_path(tool)
+                ),
+                Some(json!({ "input": input })),
+            )
+            .await?;
+        response_data(response).await
+    }
+
     pub async fn invoke_agent_run(
         &self,
         session_id: &str,

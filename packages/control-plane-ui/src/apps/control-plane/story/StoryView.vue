@@ -465,7 +465,6 @@
             <label class="story-agent-tool-option"><Checkbox :model-value="draftAgentToolPolicy.actions" @update:model-value="draftAgentToolPolicy.actions = $event === true" /><span>{{ t("stories.editor.agentToolActions") }}</span></label>
             <label class="story-agent-tool-option"><Checkbox :model-value="draftAgentToolPolicy.automations" @update:model-value="draftAgentToolPolicy.automations = $event === true" /><span>{{ t("stories.editor.agentToolAutomations") }}</span></label>
             <label class="story-agent-tool-option"><Checkbox :model-value="draftAgentToolPolicy.aiSessions" @update:model-value="draftAgentToolPolicy.aiSessions = $event === true" /><span>{{ t("stories.editor.agentToolAiSessions") }}</span></label>
-            <label v-if="draftMiniAppToolSupported" class="story-agent-tool-option"><Checkbox :model-value="draftAgentToolPolicy.miniApps" @update:model-value="draftAgentToolPolicy.miniApps = $event === true" /><span>{{ t("stories.editor.agentToolMiniApps") }}</span></label>
           </template>
         </fieldset>
         <fieldset v-if="storyAgentEntriesState !== 'hidden'" class="story-agent-tool-settings" :disabled="saving || storyAgentEntriesState !== 'ready'">
@@ -1029,10 +1028,6 @@ const decisionToolSupported = computed(() => {
 });
 /** 编辑器内的 决策 选项跟随草稿所属节点：新建时是所选节点，编辑时是 Story 所属节点。 */
 const draftDecisionToolSupported = computed(() => nodeSupportsStoryDecisions(draftNodeId.value));
-const draftMiniAppToolSupported = computed(() => {
-  const node = props.nodes.find((candidate) => candidate.id === draftNodeId.value);
-  return Boolean(node && nodeStoryAgentToolCapabilities(nodeAgentCapabilitiesFromPublicNode(node.capabilities)).miniApps);
-});
 const agentToolSettingsError = ref("");
 const storyAgentEntriesState = ref<StorySettingsState>("hidden");
 const storyAgentEntriesError = ref("");
@@ -2240,7 +2235,7 @@ onBeforeUnmount(() => {
 .story-view-mode-button:hover { color:var(--text-strong); }
 :global(.story-list-options-menu) { display:grid; width:176px; gap:2px; border:1px solid var(--line-strong); border-radius:8px; background:var(--surface-inset); box-shadow:var(--shadow-popover); padding:5px; }
 :global(.story-list-options-label) { color:var(--text-muted); font-size:11px; font-weight:500; line-height:1; padding:7px 8px 5px; }
-:global(.story-list-options-separator) { margin:4px -5px; background:var(--surface-active); }
+:global(.story-list-options-separator) { margin:4px -5px; background:var(--line); }
 :global(.story-list-options-item) { display:flex; align-items:center; gap:7px; width:100%; min-height:30px; border:0; border-radius:6px; background:transparent; color:var(--control-plane-menu-text); cursor:pointer; font-size:12px; font-weight:400; padding:0 8px 0 28px; text-align:left; }
 :global(.story-list-options-item:hover),:global(.story-list-options-item:focus-visible),:global(.story-list-options-item[data-highlighted]) { background:var(--surface-hover); color:var(--control-plane-menu-hover-text); outline:none; }
 :global(.story-list-options-item .absolute) { left:8px; width:12px; height:12px; }

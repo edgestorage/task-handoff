@@ -68,7 +68,7 @@ export type AiSessionCreateCoordinatorOptions = {
   operationStorePath?: string;
   onDiagnostic?: (diagnostic: Record<string, unknown>) => void;
   onTiming?: (timing: AiSessionCreateTiming) => void;
-  resolveStoryAgentTools?: (storyId?: Story["id"]) => Promise<AiSessionAgentToolName[]>;
+  resolveStoryAgentTools?: (storyId: Story["id"] | undefined, agent: AiAgentKind) => Promise<AiSessionAgentToolName[]>;
 };
 
 export class AiSessionCreateCoordinator {
@@ -120,7 +120,7 @@ export class AiSessionCreateCoordinator {
       input.agentTools !== undefined
         ? input.agentTools
         : this.options.resolveStoryAgentTools
-          ? await this.options.resolveStoryAgentTools(input.storyId)
+          ? await this.options.resolveStoryAgentTools(input.storyId, input.agent)
           : undefined
     ));
     const created = await this.measure(input, "provider-create", () => provider.createSession!({

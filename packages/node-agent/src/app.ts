@@ -359,6 +359,7 @@ function isInstanceReportRoute(url: string) {
     || /^\/api\/node-agent\/instances\/[^/]+\/stories\/[^/]+\/context\/resolve$/.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/story-agent-tools$/.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/mini-app-agent-tools$/.test(path)
+    || /^\/api\/node-agent\/instances\/[^/]+\/ai-sessions\/[^/]+\/mini-app-agent-tools\/[^/]+$/.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/ai-sessions\/[^/]+\/story-agent-tools$/.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/ai-sessions\/[^/]+\/story-agent-tools\/[^/]+$/.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/ai-sessions\/[^/]+\/agent-runs$/.test(path)

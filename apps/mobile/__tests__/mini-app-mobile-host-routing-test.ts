@@ -12,7 +12,7 @@ test('the mobile App entry is wired only into the instance detail page', () => {
   const content = read('src/instances/InstanceDetailContent.tsx');
   const nativeContent = read('src/instances/InstanceDetailContent.ios.tsx');
 
-  expect(detail).toContain('supportsControlledInstanceMiniApps');
+  expect(detail).toContain('supportsDirectoryMiniApps');
   expect(detail).toContain('useInstanceMiniApps');
   expect(detail).toContain("'/mini-apps/[instanceId]/[appId]' as never");
   expect(detail).not.toContain('appSessions');
@@ -31,6 +31,8 @@ test('the standalone mini-app route is registered without creating an App Sessio
   const screen = read('src/mini-apps/MiniAppScreen.tsx');
 
   expect(layout).toContain('name="mini-apps/[instanceId]/[appId]"');
+  expect(layout.split('\n').find((line) => line.includes('name="mini-apps/[instanceId]/[appId]"')))
+    .not.toContain('iosTransparentHeaderOptions');
   expect(route).toContain("from '../../../src/mini-apps/MiniAppScreen'");
   expect(route).toContain('<MiniAppScreen');
   expect(screen).not.toMatch(/appSessions|app-sessions|launchAppSession/u);
@@ -43,7 +45,7 @@ test('the mobile renderer is restricted to frontend package delivery', () => {
 
   expect(renderer).toContain('materializeMiniAppFrontend');
   expect(renderer).toContain('createMiniAppWebViewBootstrapScript');
-  expect(renderer).toContain("edges={['bottom', 'left', 'right']}");
+  expect(renderer).toContain("edges={['left', 'right']}");
   expect(frontendPackage).toContain("Pick<ControlPlaneMiniAppsApi, 'frontend' | 'frontendFile'>");
   expect(`${renderer}\n${frontendPackage}`).not.toMatch(/instanceFile|instanceArtifact|readInstancePackage|downloadInstance/u);
   expect(appConfig.expo.orientation).toBe('default');

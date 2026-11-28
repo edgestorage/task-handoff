@@ -22,13 +22,17 @@ import {
 } from "@task-handoff/protocol/stories";
 import { StoryAgentContentSetResultSchema } from "@task-handoff/protocol/story-agent-tools";
 import {
-  sanitizeStoryAgentMiniAppToolResolution,
   sanitizeStoryAgentToolResolution,
   type StoryAgentToolName,
   type StoryAgentToolPolicyInvalidated,
   type StoryAgentToolResolution,
 } from "@task-handoff/protocol/story-agent-tools";
 import { STORY_AGENT_TOOL_SCHEMAS } from "@task-handoff/protocol/story-agent-tools";
+import {
+  MINI_APP_AGENT_TOOL_SCHEMAS,
+  sanitizeMiniAppAgentToolResolution,
+  type MiniAppAgentToolName,
+} from "@task-handoff/protocol/mini-app-agent-tools";
 import { aiSessionAgentToolNames, type AiSessionAgentToolName } from "@task-handoff/protocol/ai-session-agent-tools";
 import { AgentInvocationRequestSchema, AgentInvocationToolInputSchema } from "@task-handoff/protocol/agent-invocation-tools";
 import { AgentRunToolResultSchema } from "@task-handoff/protocol/agent-runs";
@@ -268,6 +272,15 @@ export class NodeAgentRegistrationClient {
     return STORY_AGENT_TOOL_SCHEMAS[tool].output.parse(result);
   }
 
+  async invokeMiniAppAgentTool(sessionId: string, tool: MiniAppAgentToolName, args: unknown) {
+    const input = MINI_APP_AGENT_TOOL_SCHEMAS[tool].input.parse(args ?? {});
+    const result = await this.request(
+      `node-agent/instances/${encodeURIComponent(this.requiredInstanceId())}/ai-sessions/${encodeURIComponent(sessionId)}/mini-app-agent-tools/${encodeURIComponent(tool)}`,
+      { input },
+    );
+    return MINI_APP_AGENT_TOOL_SCHEMAS[tool].output.parse(result);
+  }
+
   async invokeAgentRun(sessionId: string, clientRequestId: string, args: unknown) {
     const request = AgentInvocationRequestSchema.parse({
       clientRequestId,
@@ -342,7 +355,7 @@ export class NodeAgentRegistrationClient {
 
   async resolveMiniAppAgentTools(): Promise<MiniAppAgentToolAccess> {
     try {
-      const resolution = sanitizeStoryAgentMiniAppToolResolution(await this.request(
+      const resolution = sanitizeMiniAppAgentToolResolution(await this.request(
         `node-agent/instances/${encodeURIComponent(this.requiredInstanceId())}/mini-app-agent-tools`,
         {},
         "GET",

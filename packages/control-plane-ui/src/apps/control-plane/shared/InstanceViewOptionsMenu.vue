@@ -110,7 +110,7 @@ defineEmits<{
 
 .instance-view-options-separator {
   margin: 4px -5px;
-  background: var(--surface-active);
+  background: var(--line);
 }
 
 .instance-view-options-item {

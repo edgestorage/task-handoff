@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { AI_SESSION_AGENT_TOOL_NAMES } from "@task-handoff/protocol/ai-session-agent-tools";
+import {
+  fallbackAgentToolSurface,
+  resolveGlobalAgentTools,
+  supportsScopedAgentToolVisibility,
+} from "../src/web/agent-tool-scope.ts";
+
+test("Codex and OpenCode use scoped tool visibility while other Agents receive the full surface", () => {
+  assert.equal(supportsScopedAgentToolVisibility("codex"), true);
+  assert.equal(supportsScopedAgentToolVisibility("opencode"), true);
+  assert.equal(supportsScopedAgentToolVisibility("claude"), false);
+  assert.deepEqual(fallbackAgentToolSurface(), [...AI_SESSION_AGENT_TOOL_NAMES]);
+});
+
+test("standalone global tools retain browser and thctl when mini apps are unavailable", () => {
+  assert.deepEqual(resolveGlobalAgentTools({
+    miniAppTools: [],
+    thctlInstanceConnectionsReady: true,
+  }), ["browser_cdp_access", "thctl_instance_connection"]);
+});
+
+test("global tools merge the mini-app capability without duplicating browser access", () => {
+  assert.deepEqual(resolveGlobalAgentTools({
+    miniAppTools: ["mini_app_list", "mini_app_create", "mini_app_update"],
+    thctlInstanceConnectionsReady: false,
+  }), [
+    "mini_app_list",
+    "mini_app_create",
+    "mini_app_update",
+    "browser_cdp_access",
+  ]);
+});

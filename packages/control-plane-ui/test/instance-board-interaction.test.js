@@ -10,6 +10,7 @@ const board = read("board/InstanceBoardView.vue");
 const appStyles = fs.readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8");
 const boardSessions = read("board/useInstanceBoardSessions.ts");
 const detailSelection = read("instance-detail/instanceDetailSelection.ts");
+const sessionPreview = read("instance-detail/SessionPreview.vue");
 const sessionPreviewStyles = read("instance-detail/SessionPreview.css");
 const appLaunchItems = read("shared/AppLaunchMenuItems.vue");
 const appLaunchIcon = read("shared/AppLaunchIcon.vue");
@@ -136,11 +137,18 @@ test("connecting instances recover only their target board rows", () => {
 
 test("board app launch menus keep parent and project flyout layouts consistent", () => {
   assert.match(board, /<AppLaunchMenuItems[\s\S]*?submenu-class="board-launch-menu"/);
+  assert.match(board, /<DropdownMenuContent class="board-launch-menu"[\s\S]*?<ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll">[\s\S]*?<AppLaunchMenuItems/);
   assert.match(appLaunchItems, /<DropdownMenuSubContent :class="submenuClass \|\| 'app-launch-menu'">/);
   assert.match(appLaunchItems, /selectableInstanceCwdFolders\(props\.instance, props\.folders \|\| \[\]\)/);
   assert.match(board, /:global\(\.board-launch-menu \.app-launch-menu-item\) \{[\s\S]*?grid-template-columns: 18px minmax\(0, 1fr\) 16px;/);
   assert.match(board, /:global\(\.board-launch-menu \.app-launch-menu-item span\) \{[\s\S]*?display: grid;[\s\S]*?gap: 2px;/);
   assert.doesNotMatch(board, /board-launch-menu-item/);
+});
+
+test("app launch menus scroll overflowing content inside the shared menu surface", () => {
+  assert.match(appLaunchItems, /<ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll">/);
+  assert.match(appLaunchItems, /:global\(\.app-launch-menu-scroll\) \{[\s\S]*?min-height: 0;[\s\S]*?max-height: calc\(var\(--reka-dropdown-menu-content-available-height\) - var\(--app-launch-menu-chrome, 12px\)\);/);
+  assert.match(appLaunchItems, /:global\(\.app-launch-menu-scroll > \[data-task-handoff-scroll-viewport\]\) \{[\s\S]*?display: grid;[\s\S]*?gap: 2px;[\s\S]*?height: auto;[\s\S]*?max-height: inherit;/);
 });
 
 test("app launch menu names and paths use the shared menu typography", () => {
@@ -160,6 +168,13 @@ test("app launch menus use product and terminal icons instead of a generic launc
   assert.match(appLaunchIcon, /<Globe2 v-else-if="iconKind === 'browser' \|\| iconKind === 'web'"/);
   assert.match(appLaunchIcon, /<Monitor v-else-if="iconKind === 'desktop'"/);
   assert.match(appLaunchIcon, /<Play v-else/);
+});
+
+test("app launch menus can render native apps as compact single-line rows", () => {
+  assert.match(appLaunchItems, /class="app-launch-menu-item app-launch-menu-app-item"[\s\S]*?v-if="!singleLineApps"/);
+  assert.match(appLaunchItems, /<slot name="app-actions" \/>[\s\S]*?<template v-if="miniApps\?\.length">[\s\S]*?<DropdownMenuSeparator v-if="apps.length \|\| hasAppActions" \/>/);
+  assert.match(appLaunchItems, /:global\(\.app-launch-menu-app-item--single-line\) \{\s*min-height: 32px;/);
+  assert.match(sessionPreview, /<AppLaunchMenuItems[\s\S]*?single-line-apps/);
 });
 
 test("mobile board groups flow directly into a single card column", () => {

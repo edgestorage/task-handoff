@@ -402,7 +402,7 @@ pub struct AiSessionManagedCreateOptions {
 
 #[async_trait::async_trait]
 pub trait AiSessionStoryAgentToolResolver: Send + Sync {
-    async fn resolve(&self, story_id: Option<&str>) -> Vec<String>;
+    async fn resolve(&self, agent: &str, story_id: Option<&str>) -> Vec<String>;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1071,13 +1071,17 @@ impl AiSessionController {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(resolver);
     }
 
-    async fn resolve_story_agent_tools(&self, story_id: Option<&str>) -> Option<Vec<String>> {
+    async fn resolve_story_agent_tools(
+        &self,
+        agent: &str,
+        story_id: Option<&str>,
+    ) -> Option<Vec<String>> {
         let resolver = self
             .story_agent_tool_resolver
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()?;
-        Some(resolver.resolve(story_id).await)
+        Some(resolver.resolve(agent, story_id).await)
     }
 
     fn resolve_model_selection(
@@ -1303,7 +1307,7 @@ impl AiSessionController {
         }
         if options.agent_tools.is_none() {
             options.agent_tools = self
-                .resolve_story_agent_tools(input.story_id.as_deref())
+                .resolve_story_agent_tools(&input.agent, input.story_id.as_deref())
                 .await;
         }
         options.agent_tools = with_browser_agent_tools(options.agent_tools);
@@ -1756,7 +1760,7 @@ impl AiSessionController {
         );
         let saved = self.runtime.save(session)?;
         let story_agent_tools = self
-            .resolve_story_agent_tools(item.story_id.as_deref())
+            .resolve_story_agent_tools(&item.agent, item.story_id.as_deref())
             .await;
         let story_agent_tools = with_browser_agent_tools(story_agent_tools);
         let resumed = match provider
@@ -1889,7 +1893,7 @@ impl AiSessionController {
         let story_agent_tools = match input.story_agent_tools {
             Some(tools) => Some(tools),
             None => {
-                self.resolve_story_agent_tools(source.story_id.as_deref())
+                self.resolve_story_agent_tools(&source.agent, source.story_id.as_deref())
                     .await
             }
         };

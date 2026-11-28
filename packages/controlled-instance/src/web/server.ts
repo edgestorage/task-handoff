@@ -262,8 +262,13 @@ import { ThctlInstanceHttpBroker } from "./thctl-instance-http-broker";
 import { ThctlInstanceAgentTools } from "./thctl-instance-agent-tools";
 import { THCTL_INSTANCE_CONNECTIONS_READY } from "./thctl-instance-connections";
 import type { AiSessionAgentToolName } from "@task-handoff/protocol/ai-session-agent-tools";
-import { BROWSER_AGENT_TOOL_NAMES } from "@task-handoff/protocol/browser-agent-tools";
-import { THCTL_INSTANCE_AGENT_TOOL_NAMES } from "@task-handoff/protocol/thctl-instance-agent-tools";
+import { MiniAppAgentToolService } from "./mini-app-agent-tools";
+import {
+  fallbackAgentToolSurface,
+  resolveGlobalAgentTools as resolveGlobalAgentToolNames,
+  supportsScopedAgentToolVisibility,
+  uniqueAgentTools,
+} from "./agent-tool-scope";
 import { EMBEDDED_BROWSER_ACCESS_WAIT_MS, EMBEDDED_BROWSER_CHANNEL_PROTOCOL_VERSION, EmbeddedBrowserCdpAccessResultSchema } from "@task-handoff/protocol/embedded-browser-control";
 
 const WebSocketClient = require("ws");
@@ -839,15 +844,45 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     events.publish(event.type, event.payload);
     if (event.type === "browser.registry.changed") browserControlRelay.notifyBrowserStateChanged();
   });
-  const withInstanceAgentTools = (tools: readonly AiSessionAgentToolName[]): AiSessionAgentToolName[] => [
-    ...new Set<AiSessionAgentToolName>([
-      ...tools,
-      ...(THCTL_INSTANCE_CONNECTIONS_READY ? THCTL_INSTANCE_AGENT_TOOL_NAMES : []),
-    ]),
-  ];
-  const withBrowserAgentTools = (tools: readonly AiSessionAgentToolName[]): AiSessionAgentToolName[] => [
-    ...new Set<AiSessionAgentToolName>([...withInstanceAgentTools(tools), ...BROWSER_AGENT_TOOL_NAMES]),
-  ];
+  const agentRunMembers = new AgentRunMemberBindingStore(storagePaths.runtimeDir);
+  const resolveGlobalAgentTools = async (): Promise<AiSessionAgentToolName[]> => {
+    const miniAppTools = nodeAgentClient.enabled()
+      ? (await nodeAgentClient.resolveMiniAppAgentTools()).enabledTools
+      : [];
+    return resolveGlobalAgentToolNames({
+      miniAppTools,
+      thctlInstanceConnectionsReady: THCTL_INSTANCE_CONNECTIONS_READY,
+    });
+  };
+  const resolveTaskHandoffAgentToolsForSession = async (
+    session: Pick<AiSessionStatus, "id" | "agent" | "storyId">,
+  ): Promise<AiSessionAgentToolName[]> => {
+    // Unsupported providers expose the full MCP surface and rely on Node Agent
+    // authorization for every call until they gain a session-level allowlist.
+    if (!supportsScopedAgentToolVisibility(session.agent)) return fallbackAgentToolSurface();
+    const globalTools = await resolveGlobalAgentTools();
+    const storyTools = session.storyId
+      ? (await nodeAgentClient.resolveStoryAgentToolsForSession(session.id, session.storyId)).enabledTools
+      : [];
+    const memberTools: AiSessionAgentToolName[] = !session.storyId && agentRunMembers.getBySession(session.id)
+      ? ["agent_run"]
+      : [];
+    return uniqueAgentTools([...globalTools, ...storyTools, ...memberTools]);
+  };
+  const resolveTaskHandoffAgentToolsForStory = async (
+    storyId: string | undefined,
+    agent: string,
+    sessionId?: string,
+  ): Promise<AiSessionAgentToolName[]> => {
+    if (!supportsScopedAgentToolVisibility(agent)) return fallbackAgentToolSurface();
+    const globalTools = await resolveGlobalAgentTools();
+    const storyTools = storyId
+      ? (await (sessionId
+        ? nodeAgentClient.resolveStoryAgentToolsForSession(sessionId, storyId)
+        : nodeAgentClient.resolveStoryAgentToolsForStory(storyId))).enabledTools
+      : [];
+    return uniqueAgentTools([...globalTools, ...storyTools]);
+  };
   const appRuntime = options.appRuntime || new AppRuntimeManager(storagePaths, undefined, { managedAppRoot });
   const app = Fastify({ logger: withSafeLogDestination(options.logger) as FastifyServerOptions["logger"] });
   app.addHook("onClose", async () => unsubscribeBrowserControlEvents());
@@ -950,13 +985,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     onWarning: (warning) => app.log.warn({ warning }, "AI session history entry was sanitized"),
     onRemove: (sessionId) => aiSessionConversationAttachments.releaseSession(sessionId),
   });
-  const aiSessionController = new AiSessionController(aiSessions, async (session) => (
-    session.storyId && nodeAgentClient.enabled()
-      ? withBrowserAgentTools((await nodeAgentClient.resolveStoryAgentToolsForSession(session.id, session.storyId)).enabledTools)
-      : withInstanceAgentTools(nodeAgentClient.enabled()
-        ? (await nodeAgentClient.resolveMiniAppAgentTools()).enabledTools
-        : [])
-  ));
+  const aiSessionController = new AiSessionController(aiSessions, resolveTaskHandoffAgentToolsForSession);
   let aiSessionClose: AiSessionCloseCoordinator | undefined;
   const aiSessionProviderCapabilities = () => aiSessionProviders.capabilities();
   const triggers = new TriggerStore(storagePaths);
@@ -988,14 +1017,15 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       });
     }
   };
-  const agentRunMembers = new AgentRunMemberBindingStore(storagePaths.runtimeDir);
   const storyAgentTools = new StoryAgentToolService(
     nodeAgentClient,
     (sessionId) => agentRunMembers.getBySession(sessionId),
   );
+  const miniAppAgentTools = new MiniAppAgentToolService(nodeAgentClient);
   const bundledOpenCodeStoryPlugin = path.join(__dirname, "opencode-story-plugin.mjs");
   const storyAgentToolBridge = nodeAgentClient.enabled() ? new StoryAgentToolBridge({
     service: storyAgentTools,
+    miniAppService: miniAppAgentTools,
     resolveSession: (provider, providerSessionId) => aiSessions.getByProviderSessionId(provider, providerSessionId),
     endpoint: `${browserCdpHttpEndpoint}/api/internal/agent-tools`,
     pluginPath: fs.existsSync(bundledOpenCodeStoryPlugin) ? bundledOpenCodeStoryPlugin : undefined,
@@ -1631,13 +1661,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
         providerSessionId: item.providerSessionId,
       },
     }),
-    resolveStoryAgentTools: async (item) => (
-      item.storyId && nodeAgentClient.enabled()
-        ? withBrowserAgentTools((await nodeAgentClient.resolveStoryAgentToolsForStory(item.storyId)).enabledTools)
-        : withInstanceAgentTools(nodeAgentClient.enabled()
-          ? (await nodeAgentClient.resolveMiniAppAgentTools()).enabledTools
-          : [])
-    ),
+    resolveStoryAgentTools: resolveTaskHandoffAgentToolsForSession,
     resumeProvider: async (item, storyAgentTools) => {
       return aiSessionProviders.resume(item, storyAgentTools);
     },
@@ -1651,13 +1675,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       await aiSessionProviders.ensureReady(agent);
     },
     resolveModelSelection: (agent, requested) => resolveControlledPrivateModelSelection(privateModelCatalog, agent, requested, { intent: "target" }),
-    resolveStoryAgentTools: async (storyId) => (
-      storyId && nodeAgentClient.enabled()
-        ? withBrowserAgentTools((await nodeAgentClient.resolveStoryAgentToolsForStory(storyId)).enabledTools)
-        : withInstanceAgentTools(nodeAgentClient.enabled()
-          ? (await nodeAgentClient.resolveMiniAppAgentTools()).enabledTools
-          : [])
-    ),
+    resolveStoryAgentTools: resolveTaskHandoffAgentToolsForStory,
     onDiagnostic: (diagnostic) => app.log.warn({ diagnostic }, "AI session create compensation"),
     onTiming: (timing) => app.log.info({ ...timing, traceId: timing.clientRequestId }, "ai-session.create.coordinator"),
   });
@@ -1680,13 +1698,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     prepareManagedWorktree: async (source, clientRequestId) => repositoryAiSessionWorkspace.prepareForkWorktree(source.id, clientRequestId),
     validateManagedWorktree: async (source, worktreeId, cwd) => repositoryAiSessionWorkspace.validateForkWorktree(source.id, worktreeId, cwd),
     removeManagedWorktree: async (source, worktreeId) => repositoryAiSessionWorkspace.removeForkWorktree(source.id, worktreeId),
-    resolveStoryAgentTools: async (source) => (
-      source.storyId && nodeAgentClient.enabled()
-        ? withBrowserAgentTools((await nodeAgentClient.resolveStoryAgentToolsForSession(source.id, source.storyId)).enabledTools)
-        : withInstanceAgentTools(nodeAgentClient.enabled()
-          ? (await nodeAgentClient.resolveMiniAppAgentTools()).enabledTools
-          : [])
-    ),
+    resolveStoryAgentTools: resolveTaskHandoffAgentToolsForSession,
     onDiagnostic: (diagnostic) => app.log.warn({ diagnostic }, "AI session Fork compensation"),
   });
   const aiSessionOpenApp = new AiSessionOpenAppCoordinator({

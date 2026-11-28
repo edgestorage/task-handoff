@@ -11,55 +11,16 @@ import {
 } from "@task-handoff/protocol/stories";
 import type { AiSessionStatus } from "@task-handoff/protocol/ai-sessions";
 import type { NodeAgentRegistrationClient } from "./node-agent-client.ts";
+import { agentToolError as storyToolError, requireWithinWorkspace } from "./agent-tool-workspace.ts";
 import { AgentInvocationToolInputSchema } from "@task-handoff/protocol/agent-invocation-tools";
 import {
   StoryAgentContentGetResultSchema,
   StoryAgentContentListInputSchema,
   StoryAgentContentListResultSchema,
   StoryAgentContentSetResultSchema,
-  StoryAgentMiniAppCreateInputSchema,
-  StoryAgentMiniAppListInputSchema,
-  StoryAgentMiniAppUpdateInputSchema,
   StoryAgentToolNameSchema,
-  isStoryAgentMiniAppToolName,
   storyAgentPagination,
 } from "@task-handoff/protocol/story-agent-tools";
-
-function storyToolError(code: string, message: string, statusCode = 400) {
-  return Object.assign(new Error(message), { code, statusCode });
-}
-
-function workspaceRoot(session: AiSessionStatus) {
-  if (!session.cwd) throw storyToolError("AI_SESSION_WORKSPACE_REQUIRED", "AI Session has no workspace.", 409);
-  const root = fs.realpathSync(session.cwd);
-  if (!fs.lstatSync(root).isDirectory()) throw storyToolError("AI_SESSION_WORKSPACE_INVALID", "AI Session workspace is not a directory.", 409);
-  return root;
-}
-
-function requireWithinWorkspace(session: AiSessionStatus, candidate: string, mustExist = false) {
-  const root = workspaceRoot(session);
-  const lexicalTarget = path.resolve(candidate);
-  let existing = lexicalTarget;
-  while (!fs.existsSync(existing)) {
-    const parent = path.dirname(existing);
-    if (parent === existing) break;
-    existing = parent;
-  }
-  const canonicalBase = fs.realpathSync(existing);
-  const target = mustExist ? fs.realpathSync(lexicalTarget) : path.resolve(canonicalBase, path.relative(existing, lexicalTarget));
-  if (target !== root && !target.startsWith(`${root}${path.sep}`)) {
-    throw storyToolError("STORY_RUNTIME_PATH_OUTSIDE_WORKSPACE", "Story runtime path is outside the AI Session workspace.", 403);
-  }
-  if (fs.existsSync(lexicalTarget) && fs.lstatSync(lexicalTarget).isSymbolicLink()) {
-    throw storyToolError("STORY_RUNTIME_PATH_SYMLINK", "Story runtime path must not be a symbolic link.", 403);
-  }
-  return target;
-}
-
-function requireMiniAppWorkspacePath(session: AiSessionStatus, candidate: string) {
-  const resolved = path.isAbsolute(candidate) ? candidate : path.resolve(workspaceRoot(session), candidate);
-  return requireWithinWorkspace(session, resolved, true);
-}
 
 export class StoryAgentToolService {
   private readonly nodeAgent: NodeAgentRegistrationClient;
@@ -92,25 +53,6 @@ export class StoryAgentToolService {
     }
     if (tool === "story_get_content") return this.get(session, value, signal);
     if (tool === "story_set_content") return this.set(session, value, signal);
-    if (isStoryAgentMiniAppToolName(tool)) {
-      this.requireNodeAgent();
-      if (tool === "mini_app_list") {
-        const input = StoryAgentMiniAppListInputSchema.parse(value ?? {});
-        return this.nodeAgent.invokeStoryAgentTool(session.id, tool, input);
-      }
-      if (tool === "mini_app_create") {
-        const input = StoryAgentMiniAppCreateInputSchema.parse(value ?? {});
-        return this.nodeAgent.invokeStoryAgentTool(session.id, tool, {
-          projectPath: requireMiniAppWorkspacePath(session, input.projectPath),
-        });
-      }
-      const input = StoryAgentMiniAppUpdateInputSchema.parse(value ?? {});
-      return this.nodeAgent.invokeStoryAgentTool(session.id, tool, {
-        appId: input.appId,
-        expectedRevision: input.expectedRevision,
-        projectPath: requireMiniAppWorkspacePath(session, input.projectPath),
-      });
-    }
     const name = StoryAgentToolNameSchema.parse(tool);
     this.requireStory(session);
     return this.nodeAgent.invokeStoryAgentTool(session.id, name, value);

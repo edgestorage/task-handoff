@@ -115,6 +115,7 @@ struct AgentInvocationBudget {
 }
 
 const AGENT_RUN_MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+const SCOPED_AGENT_TOOLS_SUPPORTED: &[&str] = &["codex", "opencode"];
 
 impl AgentInvocationInput {
     fn parse(value: &Value) -> Result<Self, StoryToolError> {
@@ -256,21 +257,61 @@ impl StoryToolService {
     }
 
     pub async fn resolve_story_agent_tools_for_session(&self, session: &AiSession) -> Vec<String> {
+        self.resolve_agent_tools(&session.agent, session.story_id.as_deref())
+            .await
+    }
+
+    pub async fn resolve_agent_tools(&self, agent: &str, story_id: Option<&str>) -> Vec<String> {
+        if !SCOPED_AGENT_TOOLS_SUPPORTED.contains(&agent) {
+            return AI_SESSION_AGENT_TOOL_NAMES
+                .iter()
+                .map(|tool| (*tool).to_string())
+                .collect();
+        }
+        let mut tools = self.resolve_instance_agent_tools().await;
+        if let Some(story_id) = story_id.filter(|story_id| !trim_js_whitespace(story_id).is_empty())
+        {
+            for tool in self
+                .resolve_story_agent_tools_for_story_session(story_id)
+                .await
+            {
+                if !tools.contains(&tool) {
+                    tools.push(tool);
+                }
+            }
+        }
+        tools
+    }
+
+    async fn resolve_instance_agent_tools(&self) -> Vec<String> {
+        let mut tools = self.resolve_mini_app_agent_tools().await;
+        for tool in controlled_instance_protocol::BROWSER_AGENT_TOOL_NAMES {
+            if !tools.iter().any(|value| value == tool) {
+                tools.push((*tool).to_string());
+            }
+        }
+        if controlled_instance_protocol::THCTL_INSTANCE_CONNECTIONS_READY {
+            for tool in controlled_instance_protocol::THCTL_INSTANCE_AGENT_TOOL_NAMES {
+                if !tools.iter().any(|value| value == tool) {
+                    tools.push((*tool).to_string());
+                }
+            }
+        }
+        tools
+    }
+
+    async fn resolve_story_agent_tools_for_story_session(&self, story_id: &str) -> Vec<String> {
         if !self.node_agent.enabled() {
             return Vec::new();
         }
-        if let Some(story_id) = session.story_id.as_deref() {
-            let Ok(value) = self
-                .node_agent
-                .resolve_story_agent_tools_for_session(&session.id)
-                .await
-            else {
-                return Vec::new();
-            };
-            self.remember_policy(story_id, value)
-        } else {
-            self.resolve_mini_app_agent_tools().await
-        }
+        let Ok(value) = self
+            .node_agent
+            .resolve_story_agent_tools_for_story(story_id)
+            .await
+        else {
+            return Vec::new();
+        };
+        self.remember_policy(story_id, value)
     }
 
     pub async fn resolve_mini_app_agent_tools(&self) -> Vec<String> {
@@ -354,13 +395,6 @@ impl StoryToolService {
                 }
             }
         }
-        if controlled_instance_protocol::THCTL_INSTANCE_CONNECTIONS_READY {
-            for tool in ["thctl_instance_connection"] {
-                if !enabled_tools.iter().any(|value| value == tool) {
-                    enabled_tools.push(tool.to_string());
-                }
-            }
-        }
         self.policies
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -423,9 +457,14 @@ impl StoryToolService {
                 409,
             ));
         }
-        if !tool.is_mini_app() {
-            require_story(session)?;
+        if tool.is_mini_app() {
+            return Err(StoryToolError::new(
+                "MINI_APP_TOOL_ROUTE_REQUIRED",
+                "Mini-app tools require the Mini-app tool bridge.",
+                409,
+            ));
         }
+        require_story(session)?;
         self.require_node_agent()?;
         match tool {
             AiSessionAgentToolName::StoryListContent => {
@@ -454,36 +493,62 @@ impl StoryToolService {
                 "Agent invocation requires a provider-owned call identity.",
                 400,
             )),
-            AiSessionAgentToolName::MiniAppCreate => {
-                crate::story_agent_tool_bridge::validate_tool_arguments(tool.as_str(), &arguments)
-                    .map_err(|message| StoryToolError::new("STORY_TOOL_FAILED", message, 400))?;
-                let mut forwarded = arguments;
-                let project_path = forwarded
-                    .get("projectPath")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| {
-                        StoryToolError::new("STORY_TOOL_FAILED", "projectPath is required.", 400)
-                    })?;
-                forwarded["projectPath"] =
-                    Value::String(require_mini_app_workspace_path(session, project_path)?);
-                self.forward_tool(session, tool, forwarded).await
-            }
-            AiSessionAgentToolName::MiniAppUpdate => {
-                crate::story_agent_tool_bridge::validate_tool_arguments(tool.as_str(), &arguments)
-                    .map_err(|message| StoryToolError::new("STORY_TOOL_FAILED", message, 400))?;
-                let mut forwarded = arguments;
-                let project_path = forwarded
-                    .get("projectPath")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| {
-                        StoryToolError::new("STORY_TOOL_FAILED", "projectPath is required.", 400)
-                    })?;
-                forwarded["projectPath"] =
-                    Value::String(require_mini_app_workspace_path(session, project_path)?);
-                self.forward_tool(session, tool, forwarded).await
-            }
+            AiSessionAgentToolName::MiniAppList
+            | AiSessionAgentToolName::MiniAppCreate
+            | AiSessionAgentToolName::MiniAppUpdate => Err(StoryToolError::new(
+                "MINI_APP_TOOL_ROUTE_REQUIRED",
+                "Mini-app tools require the Mini-app tool bridge.",
+                409,
+            )),
             _ => self.forward_tool(session, tool, arguments).await,
         }
+    }
+
+    pub async fn invoke_mini_app_tool(
+        &self,
+        session: &AiSession,
+        tool: AiSessionAgentToolName,
+        arguments: Value,
+    ) -> Result<Value, StoryToolError> {
+        if !tool.is_mini_app() {
+            return Err(StoryToolError::new(
+                "MINI_APP_TOOL_REQUIRED",
+                "The Mini-app tool bridge only accepts mini-app tools.",
+                400,
+            ));
+        }
+        if !self.node_agent.enabled() {
+            return Err(StoryToolError::new(
+                "MINI_APP_NODE_AGENT_REQUIRED",
+                "Mini app tools require a managed controlled instance.",
+                409,
+            ));
+        }
+        let mut forwarded = arguments;
+        match tool {
+            AiSessionAgentToolName::MiniAppList => {}
+            AiSessionAgentToolName::MiniAppCreate | AiSessionAgentToolName::MiniAppUpdate => {
+                crate::story_agent_tool_bridge::validate_tool_arguments(tool.as_str(), &forwarded)
+                    .map_err(|message| StoryToolError::new("STORY_TOOL_FAILED", message, 400))?;
+                let project_path = forwarded
+                    .get("projectPath")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        StoryToolError::new("STORY_TOOL_FAILED", "projectPath is required.", 400)
+                    })?;
+                forwarded["projectPath"] =
+                    Value::String(require_mini_app_workspace_path(session, project_path)?);
+            }
+            _ => unreachable!("mini-app tool name was checked above"),
+        }
+        let value = self
+            .node_agent
+            .invoke_mini_app_agent_tool(&session.id, tool.as_str(), forwarded)
+            .await
+            .map_err(StoryToolError::from)?;
+        crate::story_agent_tool_bridge::validate_tool_output(tool.as_str(), &value)
+            .map_err(|message| StoryToolError::new("STORY_TOOL_FAILED", message, 400))?;
+        Ok(value)
     }
 
     async fn forward_tool(
@@ -739,11 +804,8 @@ impl StoryToolService {
 
 #[async_trait::async_trait]
 impl AiSessionStoryAgentToolResolver for StoryToolService {
-    async fn resolve(&self, story_id: Option<&str>) -> Vec<String> {
-        match story_id.filter(|story_id| !trim_js_whitespace(story_id).is_empty()) {
-            Some(story_id) => self.resolve_story_agent_tools(story_id).await,
-            None => self.resolve_mini_app_agent_tools().await,
-        }
+    async fn resolve(&self, agent: &str, story_id: Option<&str>) -> Vec<String> {
+        self.resolve_agent_tools(agent, story_id).await
     }
 }
 
@@ -1591,10 +1653,17 @@ mod tests {
         let service = disabled_service();
 
         let error = service
-            .invoke_story_tool(&state, AiSessionAgentToolName::MiniAppList, json!({}))
+            .invoke_mini_app_tool(&state, AiSessionAgentToolName::MiniAppList, json!({}))
             .await
             .expect_err("disabled node agent");
-        assert_eq!(error.code, "STORY_NODE_AGENT_REQUIRED");
+        assert_eq!(error.code, "MINI_APP_NODE_AGENT_REQUIRED");
+        assert_eq!(error.status_code, 409);
+
+        let error = service
+            .invoke_story_tool(&state, AiSessionAgentToolName::MiniAppList, json!({}))
+            .await
+            .expect_err("mini-app tools use their own bridge");
+        assert_eq!(error.code, "MINI_APP_TOOL_ROUTE_REQUIRED");
         assert_eq!(error.status_code, 409);
 
         let error = service
@@ -1603,6 +1672,32 @@ mod tests {
             .expect_err("story tool without story");
         assert_eq!(error.code, "STORY_CONTEXT_REQUIRED");
         assert_eq!(error.status_code, 409);
+    }
+
+    #[tokio::test]
+    async fn scoped_agent_tools_keep_global_capabilities_and_fallback_agents_get_the_full_surface()
+    {
+        let service = disabled_service();
+        let codex = service.resolve_agent_tools("codex", None).await;
+        assert!(!codex.iter().any(|tool| tool.starts_with("mini_app_")));
+        assert!(codex.iter().any(|tool| tool == "browser_cdp_access"));
+        assert_eq!(
+            codex.iter().any(|tool| tool == "thctl_instance_connection"),
+            controlled_instance_protocol::THCTL_INSTANCE_CONNECTIONS_READY
+        );
+
+        let opencode = service.resolve_agent_tools("opencode", None).await;
+        assert_eq!(opencode, codex);
+
+        for agent in ["claude", "gemini"] {
+            assert_eq!(
+                service.resolve_agent_tools(agent, Some("story-1")).await,
+                AI_SESSION_AGENT_TOOL_NAMES
+                    .iter()
+                    .map(|tool| (*tool).to_string())
+                    .collect::<Vec<_>>()
+            );
+        }
     }
 
     #[test]

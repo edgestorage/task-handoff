@@ -16,40 +16,47 @@
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent class="app-launch-menu" align="end" :collision-padding="12" :side-offset="8">
-          <DropdownMenuLabel class="story-resource-target-label">
-            <span class="story-resource-instance-status" :data-state="targetInstance?.connectionStatus" />
-            <span class="story-resource-target-instance">
-              <Boxes :size="14" aria-hidden="true" />
-              <strong>{{ targetInstance?.name }}</strong>
-            </span>
-            <span class="story-resource-target-separator" aria-hidden="true">·</span>
-            <span class="story-resource-target-node">
-              <Server :size="14" aria-hidden="true" />
-              <span>{{ targetInstance?.node?.name || targetInstance?.nodeId }}</span>
-            </span>
-          </DropdownMenuLabel>
-          <DropdownMenuSeparator />
-          <DropdownMenuLabel>{{ t("stories.resources.apps") }}</DropdownMenuLabel>
-          <AppLaunchMenuItems
-            v-if="targetInstance && (launchableApps(targetInstance).length || miniApps.length)"
-            :apps="launchableApps(targetInstance)"
-            :cwd-selection="false"
-            :instance="targetInstance"
-            :launching="launching"
-            :mini-apps="miniApps"
-            @launch="launchTargetApp"
-            @focus-session="(sessionId) => $emit('focusAppSession', targetInstance?.id || '', sessionId)"
-            @more-mini-apps="openMiniAppsCatalog"
-          />
-          <DropdownMenuItem v-else class="app-launch-menu-item story-resource-menu-item" disabled>{{ targetInstance && supportsApps(targetInstance) ? t("stories.resources.noApps") : t("stories.resources.appsUnsupported") }}</DropdownMenuItem>
-          <DropdownMenuItem v-if="desktopAvailable" class="app-launch-menu-item story-resource-menu-item" @select="openDesktop">
-            <Monitor :size="14" />{{ t("instances.remoteDesktop.title") }}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuLabel>{{ t("stories.resources.repository") }}</DropdownMenuLabel>
-          <DropdownMenuItem v-for="option in repositoryOpenOptions" :key="option.key" class="app-launch-menu-item story-resource-menu-item" @select="runOpenOption(option)">
-            <component :is="option.icon" :size="14" />{{ option.label }}
-          </DropdownMenuItem>
+          <ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll">
+            <DropdownMenuLabel class="story-resource-target-label">
+              <span class="story-resource-instance-status" :data-state="targetInstance?.connectionStatus" />
+              <span class="story-resource-target-instance">
+                <Boxes :size="14" aria-hidden="true" />
+                <strong>{{ targetInstance?.name }}</strong>
+              </span>
+              <span class="story-resource-target-separator" aria-hidden="true">·</span>
+              <span class="story-resource-target-node">
+                <Server :size="14" aria-hidden="true" />
+                <span>{{ targetInstance?.node?.name || targetInstance?.nodeId }}</span>
+              </span>
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel>{{ t("stories.resources.apps") }}</DropdownMenuLabel>
+            <AppLaunchMenuItems
+              v-if="targetInstance && (launchableApps(targetInstance).length || miniApps.length || desktopAvailable)"
+              :apps="launchableApps(targetInstance)"
+              :cwd-selection="false"
+              :has-app-actions="desktopAvailable"
+              :instance="targetInstance"
+              :launching="launching"
+              :mini-apps="miniApps"
+              single-line-apps
+              @launch="launchTargetApp"
+              @focus-session="(sessionId) => $emit('focusAppSession', targetInstance?.id || '', sessionId)"
+              @more-mini-apps="openMiniAppsCatalog"
+            >
+              <template v-if="desktopAvailable" #app-actions>
+                <DropdownMenuItem class="app-launch-menu-item story-resource-menu-item" @select="openDesktop">
+                  <Monitor :size="14" />{{ t("instances.remoteDesktop.title") }}
+                </DropdownMenuItem>
+              </template>
+            </AppLaunchMenuItems>
+            <DropdownMenuItem v-else class="app-launch-menu-item story-resource-menu-item" disabled>{{ targetInstance && supportsApps(targetInstance) ? t("stories.resources.noApps") : t("stories.resources.appsUnsupported") }}</DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel>{{ t("stories.resources.repository") }}</DropdownMenuLabel>
+            <DropdownMenuItem v-for="option in repositoryOpenOptions" :key="option.key" class="app-launch-menu-item story-resource-menu-item" @select="runOpenOption(option)">
+              <component :is="option.icon" :size="14" />{{ option.label }}
+            </DropdownMenuItem>
+          </ScrollArea>
         </DropdownMenuContent>
       </DropdownMenu>
     </header>
@@ -131,6 +138,7 @@ import type { AiSessionSummary, InstanceBoardItem, InstanceWithAiSessions, NodeL
 import { Button } from "../../../components/ui/button";
 import { canUseDesktopBrowserContext } from "../../../lib/desktopBridge";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "../../../components/ui/dropdown-menu";
+import { ScrollArea } from "../../../components/ui/scroll-area";
 import SessionRemoteDesktopSurface from "../../../components/remote-desktop/SessionRemoteDesktopSurface.vue";
 import { remoteDesktopAvailable } from "../remoteDesktopCapability";
 import { sessionRemoteDesktopLinkFor } from "../instance-detail/sessionRemoteDesktopLinks";
@@ -210,9 +218,9 @@ const miniAppOpenOptions = computed<StoryResourceMiniAppOpenOption[]>(() => rece
 const desktopAvailable = computed(() => props.canInteractRemoteDesktop === true && !!props.targetInstance && remoteDesktopAvailable(props.targetInstance));
 const openOptions = computed<StoryResourceOpenOption[]>(() => [
   ...appOpenOptions.value,
+  ...(desktopAvailable.value ? [{ key: "remote-desktop" as const, kind: "remote-desktop" as const, label: t("instances.remoteDesktop.title"), icon: Monitor }] : []),
   ...miniAppOpenOptions.value,
   ...(hasMoreMiniApps(props.miniApps) ? [{ key: "mini-app-catalog" as const, kind: "mini-app-catalog" as const, label: t("sessions.tabs.allMiniApps"), icon: LayoutGrid }] : []),
-  ...(desktopAvailable.value ? [{ key: "remote-desktop" as const, kind: "remote-desktop" as const, label: t("instances.remoteDesktop.title"), icon: Monitor }] : []),
   ...repositoryOpenOptions.value,
 ]);
 function openDesktop() {

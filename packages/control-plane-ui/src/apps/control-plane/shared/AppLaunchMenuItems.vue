@@ -1,72 +1,77 @@
 <template>
   <template v-for="app in apps" :key="app.id">
     <DropdownMenuSub v-if="app.supportsProfiles">
-      <DropdownMenuSubTrigger class="app-launch-menu-item" :disabled="launching">
+      <DropdownMenuSubTrigger class="app-launch-menu-item app-launch-menu-app-item" :class="{ 'app-launch-menu-app-item--single-line': singleLineApps }" :disabled="launching">
         <AppLaunchIcon :app="app" />
         <span>
           <strong>{{ app.label }}</strong>
-          <small>{{ defaultProfile ? defaultProfileLabel(defaultProfile) : app.id }}</small>
+          <small v-if="!singleLineApps">{{ defaultProfile ? defaultProfileLabel(defaultProfile) : app.id }}</small>
         </span>
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent class="app-launch-menu">
-        <DropdownMenuItem v-for="profile in orderedProfiles" :key="profile.id" class="app-launch-menu-item" :disabled="launching" @select="selectProfile(app.id, profile)">
-          <Globe2 :size="14" />
-          <span>
-            <strong>{{ profileLabel(profile) }}</strong>
-            <small>{{ profileMeta(profile) }}</small>
-          </span>
-          <Badge v-if="profile.isDefault && !usesDefaultProfileName(profile)" variant="secondary">{{ t("sessions.tabs.profileDefault") }}</Badge>
-        </DropdownMenuItem>
-        <p v-if="profilesQuery.isPending.value" class="app-launch-project-empty">{{ t("sessions.tabs.profileLoading") }}</p>
-        <p v-else-if="profilesQuery.isError.value" class="app-launch-project-empty">{{ t("sessions.tabs.profileLoadFailed") }}</p>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem class="app-launch-menu-item" :disabled="launching" @select="$emit('launch', app.id)">
-          <Globe2 :size="14" />
-          <span>
-            <strong>{{ t("sessions.tabs.profileTemporary") }}</strong>
-            <small>{{ t("sessions.tabs.profileTemporaryDescription") }}</small>
-          </span>
-        </DropdownMenuItem>
+        <ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll">
+          <DropdownMenuItem v-for="profile in orderedProfiles" :key="profile.id" class="app-launch-menu-item" :disabled="launching" @select="selectProfile(app.id, profile)">
+            <Globe2 :size="14" />
+            <span>
+              <strong>{{ profileLabel(profile) }}</strong>
+              <small>{{ profileMeta(profile) }}</small>
+            </span>
+            <Badge v-if="profile.isDefault && !usesDefaultProfileName(profile)" variant="secondary">{{ t("sessions.tabs.profileDefault") }}</Badge>
+          </DropdownMenuItem>
+          <p v-if="profilesQuery.isPending.value" class="app-launch-project-empty">{{ t("sessions.tabs.profileLoading") }}</p>
+          <p v-else-if="profilesQuery.isError.value" class="app-launch-project-empty">{{ t("sessions.tabs.profileLoadFailed") }}</p>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem class="app-launch-menu-item" :disabled="launching" @select="$emit('launch', app.id)">
+            <Globe2 :size="14" />
+            <span>
+              <strong>{{ t("sessions.tabs.profileTemporary") }}</strong>
+              <small>{{ t("sessions.tabs.profileTemporaryDescription") }}</small>
+            </span>
+          </DropdownMenuItem>
+        </ScrollArea>
       </DropdownMenuSubContent>
     </DropdownMenuSub>
     <DropdownMenuSub v-else-if="app.supportsCwdSelection && cwdSelection">
-      <DropdownMenuSubTrigger class="app-launch-menu-item" :disabled="launching" @click.prevent.stop="$emit('launch', app.id)">
+      <DropdownMenuSubTrigger class="app-launch-menu-item app-launch-menu-app-item" :class="{ 'app-launch-menu-app-item--single-line': singleLineApps }" :disabled="launching" @click.prevent.stop="$emit('launch', app.id)">
         <AppLaunchIcon :app="app" />
         <span>
           <strong>{{ app.label }}</strong>
-          <small>{{ app.description || app.id }}</small>
+          <small v-if="!singleLineApps">{{ app.description || app.id }}</small>
         </span>
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent :class="submenuClass || 'app-launch-menu'">
-        <div class="app-launch-project-search" @click.stop @keydown.stop>
-          <Search :size="13" />
-          <input v-model="folderSearch" type="search" :placeholder="t('sessions.tabs.searchProjects')" :aria-label="t('sessions.tabs.searchProjects')" />
-        </div>
-        <DropdownMenuItem v-for="folder in filteredCwdFolders" :key="`${app.id}-${folder.id}`" class="app-launch-menu-item" :disabled="launching" @select="$emit('launch', app.id, folder.id)">
-          <Folder :size="14" />
-          <span>
-            <strong>{{ nodeLocalFolderDisplayName(folder, locale) }}</strong>
-            <small>{{ folder.path }}</small>
-          </span>
-        </DropdownMenuItem>
-        <p v-if="!filteredCwdFolders.length" class="app-launch-project-empty">{{ t("sessions.tabs.noProjects") }}</p>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem class="app-launch-menu-item" :disabled="launching" @select="$emit('new-project')">
-          <FolderPlus :size="14" />
-          <span><strong>{{ t("sessions.tabs.newProject") }}</strong><small>{{ t("sessions.tabs.addFolderFromNode") }}</small></span>
-        </DropdownMenuItem>
+        <ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll">
+          <div class="app-launch-project-search" @click.stop @keydown.stop>
+            <Search :size="13" />
+            <input v-model="folderSearch" type="search" :placeholder="t('sessions.tabs.searchProjects')" :aria-label="t('sessions.tabs.searchProjects')" />
+          </div>
+          <DropdownMenuItem v-for="folder in filteredCwdFolders" :key="`${app.id}-${folder.id}`" class="app-launch-menu-item" :disabled="launching" @select="$emit('launch', app.id, folder.id)">
+            <Folder :size="14" />
+            <span>
+              <strong>{{ nodeLocalFolderDisplayName(folder, locale) }}</strong>
+              <small>{{ folder.path }}</small>
+            </span>
+          </DropdownMenuItem>
+          <p v-if="!filteredCwdFolders.length" class="app-launch-project-empty">{{ t("sessions.tabs.noProjects") }}</p>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem class="app-launch-menu-item" :disabled="launching" @select="$emit('new-project')">
+            <FolderPlus :size="14" />
+            <span><strong>{{ t("sessions.tabs.newProject") }}</strong><small>{{ t("sessions.tabs.addFolderFromNode") }}</small></span>
+          </DropdownMenuItem>
+        </ScrollArea>
       </DropdownMenuSubContent>
     </DropdownMenuSub>
-    <DropdownMenuItem v-else class="app-launch-menu-item" :disabled="launching" @select="$emit('launch', app.id)">
+    <DropdownMenuItem v-else class="app-launch-menu-item app-launch-menu-app-item" :class="{ 'app-launch-menu-app-item--single-line': singleLineApps }" :disabled="launching" @select="$emit('launch', app.id)">
       <AppLaunchIcon :app="app" />
       <span>
         <strong>{{ app.label }}</strong>
-        <small>{{ app.description || app.id }}</small>
+        <small v-if="!singleLineApps">{{ app.description || app.id }}</small>
       </span>
     </DropdownMenuItem>
   </template>
+  <slot name="app-actions" />
   <template v-if="miniApps?.length">
-    <DropdownMenuSeparator v-if="apps.length" />
+    <DropdownMenuSeparator v-if="apps.length || hasAppActions" />
     <DropdownMenuLabel class="app-launch-menu-label">{{ t("sessions.tabs.miniApps") }}</DropdownMenuLabel>
     <DropdownMenuItem
       v-for="app in recentMiniAppItems"
@@ -114,6 +119,7 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
 } from "../../../components/ui/dropdown-menu";
+import { ScrollArea } from "../../../components/ui/scroll-area";
 import type { LaunchableApp } from "../useInstanceSessions";
 import AppLaunchIcon from "./AppLaunchIcon.vue";
 import { hasMoreMiniApps, recentMiniApps } from "./miniAppLaunch";
@@ -128,9 +134,13 @@ const props = withDefaults(defineProps<{
   instance: InstanceBoardItem;
   launching: boolean;
   miniApps?: MiniAppRecord[];
+  hasAppActions?: boolean;
+  singleLineApps?: boolean;
   submenuClass?: string;
 }>(), {
   cwdSelection: true,
+  hasAppActions: false,
+  singleLineApps: false,
 });
 const { t } = useI18n();
 const { locale } = useControlPlaneLocale();
@@ -189,7 +199,9 @@ function defaultProfileLabel(profile: AppProfile) {
 
 <style scoped>
 :global(.app-launch-menu) {
-  display: grid;
+  --app-launch-menu-chrome: 12px;
+  display: flex;
+  flex-direction: column;
   width: min(220px, var(--reka-dropdown-menu-content-available-width));
   max-height: var(--reka-dropdown-menu-content-available-height);
   gap: 2px;
@@ -198,6 +210,26 @@ function defaultProfileLabel(profile: AppProfile) {
   background: var(--surface-inset);
   box-shadow: var(--shadow-popover);
   padding: 5px;
+}
+
+:global(.board-launch-menu) {
+  --app-launch-menu-chrome: 12px;
+  display: flex;
+  flex-direction: column;
+  max-height: var(--reka-dropdown-menu-content-available-height);
+}
+
+:global(.app-launch-menu-scroll) {
+  min-height: 0;
+  max-height: calc(var(--reka-dropdown-menu-content-available-height) - var(--app-launch-menu-chrome, 12px));
+}
+
+:global(.app-launch-menu-scroll > [data-task-handoff-scroll-viewport]) {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  height: auto;
+  max-height: inherit;
 }
 
 :global(.app-launch-menu-item) {
@@ -213,6 +245,10 @@ function defaultProfileLabel(profile: AppProfile) {
   cursor: pointer;
   padding: 0 9px;
   text-align: left;
+}
+
+:global(.app-launch-menu-app-item--single-line) {
+  min-height: 32px;
 }
 
 :global(.app-launch-menu-item:hover),

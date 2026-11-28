@@ -40,7 +40,7 @@ function fixture(ownerNodeId = "node_one") {
             } }), { headers: { "content-type": "application/json" } });
           }
           return new Response(JSON.stringify({ data: {
-            policy: { content: true, actions: false, automations: false, aiSessions: false, decisions: false, miniApps: false, future: true },
+            policy: { content: true, actions: false, automations: false, aiSessions: false, decisions: false, future: true },
             revision,
             future: "ignored",
           } }), { headers: { "content-type": "application/json" } });
@@ -58,7 +58,7 @@ test("Control Plane verifies Story ownership and normalizes Agent Tool settings"
 
   assert.equal(response.statusCode, 200);
   assert.deepEqual(response.json(), { data: {
-    policy: { content: true, actions: false, automations: false, aiSessions: false, decisions: false, miniApps: false },
+    policy: { content: true, actions: false, automations: false, aiSessions: false, decisions: false },
     revision,
   } });
   assert.deepEqual(requests.map(({ route }) => route), [
@@ -79,7 +79,7 @@ test("Control Plane rejects mismatched Story node before forwarding settings", a
 
 test("Control Plane forwards strict Agent Tool policy updates", async () => {
   const { app, requests } = fixture();
-  const policy = { content: false, actions: true, automations: true, aiSessions: false, decisions: false, miniApps: false };
+  const policy = { content: false, actions: true, automations: true, aiSessions: false, decisions: false };
   const response = await app.inject({
     method: "PUT",
     url: "/api/stories/story_one/settings/agent-tools",
@@ -134,14 +134,14 @@ test("Control Plane normalizes v0.0.35 Agent Tool reads and strips unsupported d
   const read = await app.inject({ method: "GET", url: "/api/stories/story_one/settings/agent-tools?nodeId=node_one" });
   assert.equal(read.statusCode, 200);
   assert.deepEqual(read.json().data, {
-    policy: { content: true, actions: false, automations: false, aiSessions: false, decisions: false, miniApps: false },
+    policy: { content: true, actions: false, automations: false, aiSessions: false, decisions: false },
     revision: legacyRevision,
   });
 
   const write = await app.inject({
     method: "PUT",
     url: "/api/stories/story_one/settings/agent-tools",
-    payload: { nodeId: "node_one", input: { policy: { content: true, actions: true, automations: false, aiSessions: false, decisions: true, miniApps: true } } },
+    payload: { nodeId: "node_one", input: { policy: { content: true, actions: true, automations: false, aiSessions: false, decisions: true } } },
   });
   assert.equal(write.statusCode, 200);
   const forwarded = requests.find(({ init }) => init.method === "PUT");
@@ -149,7 +149,6 @@ test("Control Plane normalizes v0.0.35 Agent Tool reads and strips unsupported d
     policy: { content: true, actions: true, automations: false, aiSessions: false },
   });
   assert.equal(write.json().data.policy.decisions, false);
-  assert.equal(write.json().data.policy.miniApps, false);
   await app.close();
 });
 

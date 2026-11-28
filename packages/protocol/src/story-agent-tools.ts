@@ -13,16 +13,7 @@ import {
   AgentInvocationToolGrantSchema,
   sanitizeAgentInvocationToolGrant,
 } from "./agent-invocation-tools.ts";
-import {
-  supportsNodeStoryDecisionTools,
-  supportsNodeStoryMiniAppTools,
-} from "./node-agent-capabilities.ts";
-import {
-  MiniAppArtifactDigestSchema,
-  MiniAppIdSchema,
-  MiniAppRecordSchema,
-  MiniAppStatusSchema,
-} from "./mini-app-internal.ts";
+import { supportsNodeStoryDecisionTools } from "./node-agent-capabilities.ts";
 import {
   StoryActionSchema,
   StoryAutomationEffectiveStatusSchema,
@@ -42,7 +33,7 @@ import {
 
 export const STORY_AGENT_TOOL_POLICY_VERSION = "2026-11-26";
 
-export const StoryAgentToolCategorySchema = z.enum(["content", "actions", "automations", "aiSessions", "decisions", "miniApps"]);
+export const StoryAgentToolCategorySchema = z.enum(["content", "actions", "automations", "aiSessions", "decisions"]);
 export type StoryAgentToolCategory = z.infer<typeof StoryAgentToolCategorySchema>;
 
 export const StoryAgentToolPolicySchema = z.object({
@@ -51,9 +42,6 @@ export const StoryAgentToolPolicySchema = z.object({
   automations: z.boolean(),
   aiSessions: z.boolean(),
   decisions: z.boolean(),
-  // Compatibility for v0.0.62: 旧 Control Plane 的严格写模型没有该字段。
-  // 缺省按关闭处理；新写方投影到不支持该域的旧 node-agent 时也必须剥离。
-  miniApps: z.boolean().default(false),
 }).strict();
 export type StoryAgentToolPolicy = z.infer<typeof StoryAgentToolPolicySchema>;
 
@@ -64,7 +52,6 @@ export const DEFAULT_STORY_AGENT_TOOL_POLICY: StoryAgentToolPolicy = Object.free
   automations: false,
   aiSessions: false,
   decisions: true,
-  miniApps: false,
 });
 
 /**
@@ -77,7 +64,6 @@ const UNSUPPORTED_STORY_AGENT_TOOL_POLICY: StoryAgentToolPolicy = Object.freeze(
   automations: false,
   aiSessions: false,
   decisions: false,
-  miniApps: false,
 });
 
 const StoryAgentToolPolicyConsumerSchema = StoryAgentToolPolicySchema.strip().partial();
@@ -92,7 +78,7 @@ export function normalizeStoryAgentToolPolicy(input: unknown): StoryAgentToolPol
 
 export function storyAgentToolPolicyRevisionSource(policy: StoryAgentToolPolicy) {
   const value = StoryAgentToolPolicySchema.parse(policy);
-  return `${STORY_AGENT_TOOL_POLICY_VERSION}:${Number(value.content)}${Number(value.actions)}${Number(value.automations)}${Number(value.aiSessions)}${Number(value.decisions)}${Number(value.miniApps)}`;
+  return `${STORY_AGENT_TOOL_POLICY_VERSION}:${Number(value.content)}${Number(value.actions)}${Number(value.automations)}${Number(value.aiSessions)}${Number(value.decisions)}`;
 }
 
 export const STORY_AGENT_TOOL_NAMES = [
@@ -112,9 +98,6 @@ export const STORY_AGENT_TOOL_NAMES = [
   "story_get_ai_session",
   "story_get_ai_session_turn",
   "story_request_decision",
-  "mini_app_list",
-  "mini_app_create",
-  "mini_app_update",
 ] as const;
 
 export const StoryAgentToolNameSchema = z.enum(STORY_AGENT_TOOL_NAMES);
@@ -133,16 +116,7 @@ export const STORY_AGENT_TOOL_NAMES_BY_CATEGORY = Object.freeze({
   ],
   aiSessions: ["story_list_ai_sessions", "story_get_ai_session", "story_get_ai_session_turn"],
   decisions: ["story_request_decision"],
-  miniApps: ["mini_app_list", "mini_app_create", "mini_app_update"],
 } satisfies Record<StoryAgentToolCategory, readonly StoryAgentToolName[]>);
-
-export const STORY_AGENT_MINI_APP_TOOL_NAMES = ["mini_app_list", "mini_app_create", "mini_app_update"] as const;
-export type StoryAgentMiniAppToolName = typeof STORY_AGENT_MINI_APP_TOOL_NAMES[number];
-export const STORY_AGENT_MINI_APP_TOOL_NAME_SET = new Set<StoryAgentMiniAppToolName>(STORY_AGENT_MINI_APP_TOOL_NAMES);
-
-export function isStoryAgentMiniAppToolName(tool: string): tool is StoryAgentMiniAppToolName {
-  return STORY_AGENT_MINI_APP_TOOL_NAME_SET.has(tool as StoryAgentMiniAppToolName);
-}
 
 export const STORY_AGENT_TOOL_DESCRIPTIONS: Record<StoryAgentToolName, string> = {
   story_list_content: "List indexed documents in the current Story, ordered newest to oldest. Start with page 1 and continue with pagination.nextPage when present.",
@@ -161,9 +135,6 @@ export const STORY_AGENT_TOOL_DESCRIPTIONS: Record<StoryAgentToolName, string> =
   story_get_ai_session: "Read compact session details and Turn summaries for another active root AI Session in the current Story.",
   story_get_ai_session_turn: "Read one Turn's conversation and tool items from another active root AI Session in the current Story.",
   story_request_decision: "Register a Story decision that requires a human ruling. Calling this tool ends the current turn: it returns immediately with a decisionId and the human's response arrives later as a new turn in this same AI Session. Use it when a genuine human judgment is required, not for ordinary questions that can be answered by continuing work.",
-  mini_app_list: "List mini apps in the current authorized scope. A Story session sees Apps owned by its Story; a session without a Story sees only unassigned Apps on the same instance.",
-  mini_app_create: "Create an instance mini app from a project directory containing mini-app.json, frontend/, and an optional backend/ inside the current AI Session workspace. Story sessions bind the App to their current Story.",
-  mini_app_update: "Replace an active mini app from a project directory containing mini-app.json, frontend/, and an optional backend/. expectedRevision must match the current App revision.",
 };
 
 export const STORY_AGENT_TOOL_QUERY_NAMES = new Set<StoryAgentToolName>([
@@ -175,7 +146,6 @@ export const STORY_AGENT_TOOL_QUERY_NAMES = new Set<StoryAgentToolName>([
   "story_list_ai_sessions",
   "story_get_ai_session",
   "story_get_ai_session_turn",
-  "mini_app_list",
 ]);
 
 export function resolveStoryAgentToolNames(policy: StoryAgentToolPolicy, options: { archived?: boolean } = {}) {
@@ -211,7 +181,6 @@ const StoryAgentToolPolicySettingsConsumerSchema = z.object({
     // categories. They remain closed, while the previously published fields
     // stay required so a truncated payload cannot silently disable the policy.
     decisions: z.boolean().default(false),
-    miniApps: z.boolean().default(false),
   }).strip(),
   revision: StoryAgentToolPolicySettingsSchema.shape.revision,
 }).strip();
@@ -243,11 +212,10 @@ export function projectStoryAgentToolPolicyForNodeAgent(
   capabilities: unknown,
 ): Partial<StoryAgentToolPolicy> {
   const parsed = StoryAgentToolPolicySchema.parse(policy);
-  const { decisions, miniApps, ...legacy } = parsed;
+  const { decisions, ...legacy } = parsed;
   return {
     ...legacy,
     ...(supportsNodeStoryDecisionTools(capabilities) ? { decisions } : {}),
-    ...(supportsNodeStoryMiniAppTools(capabilities) ? { miniApps } : {}),
   };
 }
 
@@ -512,54 +480,6 @@ export const StoryAgentDecisionRequestResultSchema = z.object({
 export type StoryAgentDecisionRequestInput = z.infer<typeof StoryAgentDecisionRequestInputSchema>;
 export type StoryAgentDecisionRequestResult = z.infer<typeof StoryAgentDecisionRequestResultSchema>;
 
-export const StoryAgentMiniAppToolNameSchema = z.enum(STORY_AGENT_MINI_APP_TOOL_NAMES);
-const StoryAgentMiniAppToolResolutionConsumerSchema = z.object({
-  enabledTools: z.array(z.string()).max(100),
-}).strip();
-export const StoryAgentMiniAppToolResolutionSchema = z.object({
-  enabledTools: z.array(StoryAgentMiniAppToolNameSchema).max(STORY_AGENT_MINI_APP_TOOL_NAMES.length),
-}).strict();
-export type StoryAgentMiniAppToolResolution = z.infer<typeof StoryAgentMiniAppToolResolutionSchema>;
-
-export function sanitizeStoryAgentMiniAppToolResolution(input: unknown): StoryAgentMiniAppToolResolution {
-  const parsed = StoryAgentMiniAppToolResolutionConsumerSchema.parse(input);
-  return StoryAgentMiniAppToolResolutionSchema.parse({
-    enabledTools: [...new Set(parsed.enabledTools)].filter(
-      (name): name is StoryAgentMiniAppToolName => StoryAgentMiniAppToolNameSchema.safeParse(name).success,
-    ),
-  });
-}
-
-export const StoryAgentMiniAppListInputSchema = StoryAgentPageInputSchema;
-export const StoryAgentMiniAppCreateInputSchema = z.object({
-  projectPath: z.string().trim().min(1).max(4096),
-}).strict();
-export const StoryAgentMiniAppUpdateInputSchema = z.object({
-  appId: MiniAppIdSchema,
-  expectedRevision: z.number().int().positive(),
-  projectPath: z.string().trim().min(1).max(4096),
-}).strict();
-const StoryAgentMiniAppSummaryBaseSchema = z.object({
-  instanceId: z.string().trim().min(1).max(160),
-  appId: MiniAppIdSchema,
-  storyId: z.string().trim().min(1).max(160).optional(),
-  name: MiniAppRecordSchema.shape.name,
-  description: MiniAppRecordSchema.shape.description.optional(),
-  revision: z.number().int().positive(),
-  status: MiniAppStatusSchema,
-  frontendDigest: MiniAppArtifactDigestSchema,
-  backendDigest: MiniAppArtifactDigestSchema.optional(),
-  updatedAt: z.string().datetime({ offset: true }),
-}).strict();
-export const StoryAgentMiniAppSummarySchema = StoryAgentMiniAppSummaryBaseSchema;
-export const StoryAgentMiniAppListResultSchema = z.object({
-  apps: z.array(StoryAgentMiniAppSummarySchema).max(100),
-  pagination: StoryAgentPaginationSchema,
-}).strict();
-export const StoryAgentMiniAppResultSchema = StoryAgentMiniAppSummarySchema;
-export type StoryAgentMiniAppListResult = z.infer<typeof StoryAgentMiniAppListResultSchema>;
-export type StoryAgentMiniAppResult = z.infer<typeof StoryAgentMiniAppResultSchema>;
-
 export const STORY_AGENT_TOOL_SCHEMAS = {
   story_list_content: { input: StoryAgentContentListInputSchema, output: StoryAgentContentListResultSchema },
   story_get_content: { input: StoryContentGetInputSchema, output: StoryAgentContentGetResultSchema },
@@ -577,7 +497,4 @@ export const STORY_AGENT_TOOL_SCHEMAS = {
   story_get_ai_session: { input: StoryAgentAiSessionGetInputSchema, output: StoryAgentAiSessionGetResultSchema },
   story_get_ai_session_turn: { input: StoryAgentAiSessionTurnInputSchema, output: StoryAgentAiSessionTurnResultSchema },
   story_request_decision: { input: StoryAgentDecisionRequestInputSchema, output: StoryAgentDecisionRequestResultSchema },
-  mini_app_list: { input: StoryAgentMiniAppListInputSchema, output: StoryAgentMiniAppListResultSchema },
-  mini_app_create: { input: StoryAgentMiniAppCreateInputSchema, output: StoryAgentMiniAppResultSchema },
-  mini_app_update: { input: StoryAgentMiniAppUpdateInputSchema, output: StoryAgentMiniAppResultSchema },
 } satisfies Record<StoryAgentToolName, { input: z.ZodType; output: z.ZodType }>;

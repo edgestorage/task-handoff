@@ -183,7 +183,9 @@
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent class="board-launch-menu" align="center" :side-offset="6">
-                    <AppLaunchMenuItems :apps="launchableAppsForInstance(instance, t)" :folders="projectFoldersForInstance(instance)" :instance="instance" :launching="launchingApp" :mini-apps="miniAppsForInstance(instance.id)" submenu-class="board-launch-menu" @launch="(appId, cwdFolderId, profileId) => launchBoardApp(instance, appId, cwdFolderId, profileId)" @focus-session="(sessionId) => $emit('selectBoardSession', instance.id, sessionId)" @more-mini-apps="openBoardMiniApps(instance)" @new-project="openProjectPicker(instance)" />
+                    <ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll">
+                      <AppLaunchMenuItems :apps="launchableAppsForInstance(instance, t)" :folders="projectFoldersForInstance(instance)" :instance="instance" :launching="launchingApp" :mini-apps="miniAppsForInstance(instance.id)" submenu-class="board-launch-menu" @launch="(appId, cwdFolderId, profileId) => launchBoardApp(instance, appId, cwdFolderId, profileId)" @focus-session="(sessionId) => $emit('selectBoardSession', instance.id, sessionId)" @more-mini-apps="openBoardMiniApps(instance)" @new-project="openProjectPicker(instance)" />
+                    </ScrollArea>
                   </DropdownMenuContent>
                 </DropdownMenu>
                 <span v-else>{{ boardCardDetail(instance) }}</span>

@@ -2873,7 +2873,7 @@
   },
   {
     "name": "mini_app_list",
-    "description": "List mini apps in the current authorized scope. A Story session sees Apps owned by its Story; a session without a Story sees only unassigned Apps on the same instance.",
+    "description": "List every mini app owned by the current controlled instance, including Apps bound to a Story.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -3000,7 +3000,7 @@
   },
   {
     "name": "mini_app_create",
-    "description": "Create an instance mini app from a project directory containing mini-app.json, frontend/, and an optional backend/ inside the current AI Session workspace. Story sessions bind the App to their current Story.",
+    "description": "Create an instance mini app from a project directory containing mini-app.json, frontend/, and an optional backend/ inside the current AI Session workspace. Pass storyId only when the App should be bound to that Story.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -3009,6 +3009,11 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096
+      },
+      "storyId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 160
         }
       },
       "required": [
@@ -3088,7 +3093,7 @@
   },
   {
     "name": "mini_app_update",
-    "description": "Replace an active mini app from a project directory containing mini-app.json, frontend/, and an optional backend/. expectedRevision must match the current App revision.",
+    "description": "Replace an active mini app from a project directory containing mini-app.json, frontend/, and an optional backend/. expectedRevision must match the current App revision. Pass storyId to bind it, null to detach it, or omit it to keep the current binding.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -3107,6 +3112,14 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096
+      },
+      "storyId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 160
         }
       },
       "required": [

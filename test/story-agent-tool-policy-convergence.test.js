@@ -106,8 +106,8 @@ test("policy updates configure provider sessions, reject stale calls, and refres
   assert.ok(firstFetch >= 0 && firstFetch < firstProviderSetup);
   const codexCreate = events.find((event) => event.agent === "codex" && event.phase === "create");
   assert.deepEqual(codexCreate.projection, {
-    "mcp_servers.task_handoff_story.enabled": true,
-    "mcp_servers.task_handoff_story.enabled_tools": [...enabledTools, "agent_run"],
+    "mcp_servers.task_handoff.enabled": true,
+    "mcp_servers.task_handoff.enabled_tools": [...enabledTools, "agent_run"],
   });
   const openCodeCreate = events.find((event) => event.agent === "opencode" && event.phase === "create");
   assert.equal(openCodeCreate.projection.findLast((rule) => rule.permission === "story_delete_content").action, "allow");

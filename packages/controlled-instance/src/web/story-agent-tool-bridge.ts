@@ -5,6 +5,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import type { AiSessionStatus } from "@task-handoff/protocol/ai-sessions";
 import { z } from "zod";
 import type { StoryAgentToolService } from "./story-tools.ts";
+import type { MiniAppAgentToolService } from "./mini-app-agent-tools.ts";
 import {
   STORY_AGENT_TOOL_DESCRIPTIONS,
   STORY_AGENT_TOOL_NAMES,
@@ -12,6 +13,15 @@ import {
   StoryAgentToolNameSchema,
   type StoryAgentToolName,
 } from "@task-handoff/protocol/story-agent-tools";
+import {
+  MINI_APP_AGENT_READ_ONLY_TOOLS,
+  MINI_APP_AGENT_TOOL_DESCRIPTIONS,
+  MINI_APP_AGENT_TOOL_NAMES,
+  MINI_APP_AGENT_TOOL_SCHEMAS,
+  MiniAppAgentToolNameSchema,
+  isMiniAppAgentToolName,
+  type MiniAppAgentToolName,
+} from "@task-handoff/protocol/mini-app-agent-tools";
 import {
   AGENT_INVOCATION_TOOL_DESCRIPTION,
   AGENT_INVOCATION_TOOL_SCHEMA,
@@ -31,7 +41,7 @@ import type { ThctlInstanceAgentTools } from "./thctl-instance-agent-tools.ts";
 const InvocationSchema = z.object({
   provider: z.literal("opencode"),
   providerSessionId: z.string().min(1).max(240),
-  tool: z.union([StoryAgentToolNameSchema, AgentInvocationToolNameSchema, BrowserAgentToolNameSchema, ThctlInstanceAgentToolNameSchema]),
+  tool: z.union([StoryAgentToolNameSchema, MiniAppAgentToolNameSchema, AgentInvocationToolNameSchema, BrowserAgentToolNameSchema, ThctlInstanceAgentToolNameSchema]),
   arguments: z.unknown().optional(),
   callId: z.string().trim().min(1).max(240).optional(),
 }).strict();
@@ -44,11 +54,11 @@ const STORY_AGENT_READ_ONLY_TOOLS = new Set<StoryAgentToolName>([
   "story_list_ai_sessions",
   "story_get_ai_session",
   "story_get_ai_session_turn",
-  "mini_app_list",
 ]);
 
 type StoryAgentToolBridgeOptions = {
   service: StoryAgentToolService;
+  miniAppService: MiniAppAgentToolService;
   resolveSession(provider: "codex" | "opencode", providerSessionId: string): AiSessionStatus | undefined;
   endpoint: string;
   pluginPath?: string;
@@ -152,7 +162,9 @@ export class StoryAgentToolBridge {
                   THCTL_INSTANCE_AGENT_TOOL_SCHEMAS.thctl_instance_connection.input.parse(input.arguments ?? {}),
                 ),
               )
-            : await this.options.service.invoke(session, input.tool, input.arguments);
+              : isMiniAppAgentToolName(input.tool)
+                ? await this.options.miniAppService.invoke(session, input.tool, input.arguments)
+                : await this.options.service.invoke(session, input.tool, input.arguments);
         return { data };
       } catch (error) {
         const details = errorDetails(error);
@@ -191,7 +203,7 @@ export class StoryAgentToolBridge {
   }
 
   private createMcpServer() {
-    const server = new McpServer({ name: "task-handoff-story", version: "1.0.0" });
+    const server = new McpServer({ name: "task-handoff", version: "1.0.0" });
     const invoke = async (tool: StoryAgentToolName, args: unknown, extra: { _meta?: Record<string, unknown>; signal: AbortSignal }) => {
       const threadId = typeof extra._meta?.threadId === "string" ? extra._meta.threadId : undefined;
       if (!threadId) throw Object.assign(new Error("Codex did not provide a thread identity for the Story tool call."), { code: "AI_SESSION_IDENTITY_REQUIRED", statusCode: 400 });
@@ -210,6 +222,21 @@ export class StoryAgentToolBridge {
         outputSchema: STORY_AGENT_TOOL_SCHEMAS[name].output as z.ZodObject,
         ...(STORY_AGENT_READ_ONLY_TOOLS.has(name) ? { annotations: { readOnlyHint: true } } : {}),
       }, (args, extra) => invoke(name, args, extra));
+    }
+    for (const name of MINI_APP_AGENT_TOOL_NAMES) {
+      server.registerTool(name, {
+        description: MINI_APP_AGENT_TOOL_DESCRIPTIONS[name],
+        inputSchema: MINI_APP_AGENT_TOOL_SCHEMAS[name].input as z.ZodObject,
+        outputSchema: MINI_APP_AGENT_TOOL_SCHEMAS[name].output as z.ZodObject,
+        ...(MINI_APP_AGENT_READ_ONLY_TOOLS.has(name) ? { annotations: { readOnlyHint: true } } : {}),
+      }, async (args, extra) => {
+        const threadId = typeof extra._meta?.threadId === "string" ? extra._meta.threadId : undefined;
+        if (!threadId) throw Object.assign(new Error("Codex did not provide a thread identity for the mini app tool call."), { code: "AI_SESSION_IDENTITY_REQUIRED", statusCode: 400 });
+        const session = this.options.resolveSession("codex", threadId);
+        if (!session) throw Object.assign(new Error("AI Session was not found for the mini app tool call."), { code: "AI_SESSION_NOT_FOUND", statusCode: 404 });
+        const result = MINI_APP_AGENT_TOOL_SCHEMAS[name].output.parse(await this.options.miniAppService.invoke(session, name, args));
+        return { content: [{ type: "text" as const, text: JSON.stringify(result) }], structuredContent: result };
+      });
     }
     for (const name of BROWSER_AGENT_TOOL_NAMES) {
       server.registerTool(name, {

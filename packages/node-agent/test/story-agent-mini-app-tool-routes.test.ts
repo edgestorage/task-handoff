@@ -39,7 +39,7 @@ function createApp(id: string, storyId?: string): FakeApp {
   };
 }
 
-async function fixture(options: { capability?: boolean; enabledTools?: string[]; archived?: boolean } = {}) {
+async function fixture(options: { capability?: boolean; storyEnabledTools?: string[]; archived?: boolean } = {}) {
   const calls: Array<Record<string, unknown>> = [];
   const records = [createApp("mini_app_story", "story_1"), createApp("mini_app_unassigned")];
   const sessions = [
@@ -58,11 +58,11 @@ async function fixture(options: { capability?: boolean; enabledTools?: string[];
     archivedAt: options.archived ? "2026-11-26T01:00:00.000Z" : undefined,
     actions: [],
   };
-  const enabledTools = options.enabledTools ?? ["mini_app_list", "mini_app_create", "mini_app_update"];
+  const storyEnabledTools = options.storyEnabledTools ?? ["story_list_content"];
   const miniApps = {
-    async listAgentApps(instanceId: string, storyId?: string) {
-      calls.push({ operation: "list", instanceId, storyId });
-      return records.filter((record) => storyId ? record.storyId === storyId : record.storyId === undefined);
+    async listAgentApps(instanceId: string) {
+      calls.push({ operation: "list", instanceId });
+      return records;
     },
     async get(instanceId: string, appId: string) {
       calls.push({ operation: "get", instanceId, appId });
@@ -91,6 +91,7 @@ async function fixture(options: { capability?: boolean; enabledTools?: string[];
       const updated = {
         ...current,
         revision: current.revision + 1,
+        stateRevision: current.stateRevision + 1,
         updatedAt: "2026-11-26T02:00:00.000Z",
         ...(input.projectPath ? {
           frontend: { ...current.frontend, digest: digest("c") },
@@ -100,20 +101,38 @@ async function fixture(options: { capability?: boolean; enabledTools?: string[];
       records[index] = updated;
       return updated;
     },
+    async setAgentStory(instanceId: string, appId: string, expectedStateRevision: number, storyId: string | null) {
+      calls.push({ operation: "bindStory", instanceId, appId, expectedStateRevision, storyId });
+      const index = records.findIndex((record) => record.id === appId);
+      assert.notEqual(index, -1);
+      const current = records[index]!;
+      if (current.stateRevision !== expectedStateRevision) {
+        throw Object.assign(new Error("Mini app state changed since the expected revision."), { code: "MINI_APP_STATE_CONFLICT", statusCode: 409 });
+      }
+      const { storyId: _previousStoryId, ...base } = current;
+      const updated = {
+        ...base,
+        ...(storyId ? { storyId } : {}),
+        stateRevision: current.stateRevision + 1,
+        updatedAt: "2026-11-26T03:00:00.000Z",
+      };
+      records[index] = updated;
+      return updated;
+    },
   };
   const toolPolicy = {
     async resolve(storyId: string) {
       return {
         storyId,
-        policy: { content: false, actions: false, automations: false, aiSessions: false, decisions: false, miniApps: true },
+        policy: { content: false, actions: false, automations: false, aiSessions: false, decisions: false },
         revision: "f".repeat(64),
-        enabledTools,
+        enabledTools: storyEnabledTools,
         agentInvocation: { enabledTools: [], allowedTargets: [] },
       };
     },
     async assertEnabled(_storyId: string, tool: string) {
       calls.push({ operation: "authorize", tool });
-      if (!enabledTools.includes(tool)) {
+      if (!storyEnabledTools.includes(tool)) {
         throw Object.assign(new Error("The Story Agent tool is disabled."), { code: "STORY_AGENT_TOOL_DISABLED", statusCode: 403 });
       }
     },
@@ -147,38 +166,22 @@ async function fixture(options: { capability?: boolean; enabledTools?: string[];
 function invoke(app: ReturnType<typeof Fastify>, sessionId: string, tool: string, input: Record<string, unknown>) {
   return app.inject({
     method: "POST",
+    url: `/api/node-agent/instances/instance_1/ai-sessions/${sessionId}/mini-app-agent-tools/${tool}`,
+    headers: { authorization: "Bearer instance_token" },
+    payload: { input },
+  });
+}
+
+function invokeStoryTool(app: ReturnType<typeof Fastify>, sessionId: string, tool: string, input: Record<string, unknown>) {
+  return app.inject({
+    method: "POST",
     url: `/api/node-agent/instances/instance_1/ai-sessions/${sessionId}/story-agent-tools/${tool}`,
     headers: { authorization: "Bearer instance_token" },
     payload: { input },
   });
 }
 
-test("Story sessions bind created Apps to the current Story", async () => {
-  const context = await fixture();
-  try {
-    const resolution = await context.app.inject({
-      method: "GET",
-      url: "/api/node-agent/instances/instance_1/ai-sessions/story_session/story-agent-tools",
-      headers: { authorization: "Bearer instance_token" },
-    });
-    assert.equal(resolution.statusCode, 200, resolution.body);
-    assert.deepEqual(resolution.json().data.enabledTools, ["mini_app_list", "mini_app_create", "mini_app_update"]);
-
-    const created = await invoke(context.app, "story_session", "mini_app_create", {
-      projectPath: "/workspace/app",
-    });
-    assert.equal(created.statusCode, 200, created.body);
-    assert.equal(created.json().data.storyId, "story_1");
-    const call = context.calls.find((entry) => entry.operation === "create");
-    assert.equal((call?.input as Record<string, unknown>).storyId, "story_1");
-    assert.equal((call?.input as Record<string, unknown>).projectPath, "/workspace/app");
-    assert.equal(created.json().data.backendDigest, digest("d"));
-  } finally {
-    await context.close();
-  }
-});
-
-test("sessions without a Story resolve only instance-scope App tools and never bind a Story", async () => {
+test("mini-app listing always returns the whole instance and does not depend on a Story", async () => {
   const context = await fixture();
   try {
     const resolution = await context.app.inject({
@@ -189,70 +192,135 @@ test("sessions without a Story resolve only instance-scope App tools and never b
     assert.equal(resolution.statusCode, 200, resolution.body);
     assert.deepEqual(resolution.json().data.enabledTools, ["mini_app_list", "mini_app_create", "mini_app_update"]);
 
-    const listed = await invoke(context.app, "unassigned_session", "mini_app_list", {});
-    assert.equal(listed.statusCode, 200, listed.body);
-    assert.deepEqual(listed.json().data.apps.map((app: { appId: string }) => app.appId), ["mini_app_unassigned"]);
-    assert.equal(context.calls.find((entry) => entry.operation === "list")?.storyId, undefined);
+    for (const sessionId of ["story_session", "unassigned_session"]) {
+      const listed = await invoke(context.app, sessionId, "mini_app_list", {});
+      assert.equal(listed.statusCode, 200, listed.body);
+      assert.deepEqual(listed.json().data.apps.map((app: { appId: string }) => app.appId), ["mini_app_story", "mini_app_unassigned"]);
+    }
 
-    const created = await invoke(context.app, "unassigned_session", "mini_app_create", {
-      projectPath: "/workspace/app",
-    });
-    assert.equal(created.statusCode, 200, created.body);
-    assert.equal("storyId" in created.json().data, false);
-    const call = [...context.calls].reverse().find((entry) => entry.operation === "create");
-    assert.equal("storyId" in (call?.input as Record<string, unknown>), false);
-    assert.equal(created.json().data.backendDigest, digest("d"));
+    const listCall = context.calls.find((entry) => entry.operation === "list");
+    assert.deepEqual(listCall, { operation: "list", instanceId: "instance_1" });
+    assert.equal(context.calls.some((entry) => entry.operation === "authorize"), false);
   } finally {
     await context.close();
   }
 });
 
-test("App updates stay inside the invoking Story scope and reject empty or stale writes", async () => {
+test("mini-app creation binds a Story only when storyId is explicitly supplied", async () => {
   const context = await fixture();
   try {
-    const crossStory = await invoke(context.app, "story_session", "mini_app_update", {
+    const unassigned = await invoke(context.app, "story_session", "mini_app_create", {
+      projectPath: "/workspace/app",
+    });
+    assert.equal(unassigned.statusCode, 200, unassigned.body);
+    assert.equal("storyId" in unassigned.json().data, false);
+
+    const bound = await invoke(context.app, "unassigned_session", "mini_app_create", {
+      projectPath: "/workspace/app",
+      storyId: "story_1",
+    });
+    assert.equal(bound.statusCode, 200, bound.body);
+    assert.equal(bound.json().data.storyId, "story_1");
+
+    const bindCall = context.calls.find((entry) => entry.operation === "create" && (entry.input as Record<string, unknown>).storyId === "story_1");
+    assert.deepEqual((bindCall?.input as Record<string, unknown>), {
+      projectPath: "/workspace/app",
+      storyId: "story_1",
+    });
+    assert.equal(bound.json().data.backendDigest, digest("d"));
+    assert.equal(context.calls.some((entry) => entry.operation === "authorize"), false);
+  } finally {
+    await context.close();
+  }
+});
+
+test("mini-app updates preserve, bind, or detach Story ownership explicitly", async () => {
+  const context = await fixture();
+  try {
+    const preserved = await invoke(context.app, "story_session", "mini_app_update", {
+      appId: "mini_app_story",
+      expectedRevision: 1,
+      projectPath: "/workspace/app",
+    });
+    assert.equal(preserved.statusCode, 200, preserved.body);
+    assert.equal(preserved.json().data.storyId, "story_1");
+    assert.equal(context.calls.some((entry) => entry.operation === "bindStory"), false);
+
+    const detached = await invoke(context.app, "story_session", "mini_app_update", {
+      appId: "mini_app_story",
+      expectedRevision: 2,
+      projectPath: "/workspace/app",
+      storyId: null,
+    });
+    assert.equal(detached.statusCode, 200, detached.body);
+    assert.equal("storyId" in detached.json().data, false);
+    assert.deepEqual(context.calls.find((entry) => entry.operation === "bindStory"), {
+      operation: "bindStory",
+      instanceId: "instance_1",
+      appId: "mini_app_story",
+      expectedStateRevision: 3,
+      storyId: null,
+    });
+
+    const rebound = await invoke(context.app, "unassigned_session", "mini_app_update", {
       appId: "mini_app_unassigned",
       expectedRevision: 1,
       projectPath: "/workspace/app",
+      storyId: "story_1",
     });
-    assert.equal(crossStory.statusCode, 403, crossStory.body);
-    assert.equal(crossStory.json().error.code, "MINI_APP_AGENT_SCOPE_FORBIDDEN");
-
-    const crossInstanceScope = await invoke(context.app, "unassigned_session", "mini_app_update", {
-      appId: "mini_app_story",
-      expectedRevision: 1,
-      projectPath: "/workspace/app",
-    });
-    assert.equal(crossInstanceScope.statusCode, 403, crossInstanceScope.body);
+    assert.equal(rebound.statusCode, 200, rebound.body);
+    assert.equal(rebound.json().data.storyId, "story_1");
+    assert.equal(context.calls.filter((entry) => entry.operation === "bindStory").at(-1)?.storyId, "story_1");
 
     const missingProject = await invoke(context.app, "story_session", "mini_app_update", {
       appId: "mini_app_story",
-      expectedRevision: 1,
+      expectedRevision: 3,
     });
     assert.equal(missingProject.statusCode, 400, missingProject.body);
 
     const stale = await invoke(context.app, "story_session", "mini_app_update", {
       appId: "mini_app_story",
-      expectedRevision: 2,
+      expectedRevision: 9,
       projectPath: "/workspace/app",
     });
     assert.equal(stale.statusCode, 409, stale.body);
     assert.equal(stale.json().error.code, "MINI_APP_REVISION_CONFLICT");
+    assert.equal(context.calls.some((entry) => entry.operation === "authorize"), false);
   } finally {
     await context.close();
   }
 });
 
-test("archived Stories can list Apps but cannot create or update them", async () => {
-  const context = await fixture({ archived: true, enabledTools: ["mini_app_list"] });
+test("mini-app tools are not controlled by Story policy or Story archive state", async () => {
+  const context = await fixture({ storyEnabledTools: [], archived: true });
   try {
+    const storyResolution = await context.app.inject({
+      method: "GET",
+      url: "/api/node-agent/instances/instance_1/ai-sessions/story_session/story-agent-tools",
+      headers: { authorization: "Bearer instance_token" },
+    });
+    assert.equal(storyResolution.statusCode, 200, storyResolution.body);
+    assert.deepEqual(storyResolution.json().data.enabledTools, []);
+
     const listed = await invoke(context.app, "story_session", "mini_app_list", {});
     assert.equal(listed.statusCode, 200, listed.body);
+
     const created = await invoke(context.app, "story_session", "mini_app_create", {
       projectPath: "/workspace/app",
     });
-    assert.equal(created.statusCode, 403, created.body);
-    assert.equal(created.json().error.code, "STORY_AGENT_TOOL_DISABLED");
+    assert.equal(created.statusCode, 200, created.body);
+    assert.equal(context.calls.some((entry) => entry.operation === "authorize"), false);
+  } finally {
+    await context.close();
+  }
+});
+
+test("the Story tool route rejects mini-app tool names", async () => {
+  const context = await fixture();
+  try {
+    const rejected = await invokeStoryTool(context.app, "story_session", "mini_app_list", {});
+    assert.equal(rejected.statusCode, 400, rejected.body);
+    assert.equal(rejected.json().error.code, "VALIDATION_ERROR");
   } finally {
     await context.close();
   }

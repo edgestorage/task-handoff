@@ -1512,7 +1512,7 @@ watch([() => selectedCard.value?.session.id, messageDraft, messageMentionBinding
 
 .ai-board-options-separator {
   margin: 4px -5px;
-  background: var(--surface-active);
+  background: var(--line);
 }
 
 .ai-board-options-item {

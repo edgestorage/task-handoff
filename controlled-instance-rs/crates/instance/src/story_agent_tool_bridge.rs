@@ -105,6 +105,11 @@ async fn invoke_for_session(
             .story_tools
             .invoke_agent_run(session, arguments, &request_id, member)
             .await
+    } else if tool.is_mini_app() {
+        state
+            .story_tools
+            .invoke_mini_app_tool(session, tool, arguments)
+            .await
     } else {
         state
             .story_tools
@@ -250,12 +255,46 @@ mod tests {
                 .expect("properties");
             assert_eq!(definition["execution"]["taskSupport"], "forbidden");
             assert!(definition["outputSchema"]["properties"].is_object());
-            assert!(!properties.contains_key("storyId"));
+            if !matches!(
+                definition["name"].as_str(),
+                Some("mini_app_create" | "mini_app_update")
+            ) {
+                assert!(!properties.contains_key("storyId"));
+            }
             assert!(!properties.contains_key("providerSessionId"));
             assert!(
                 !properties.contains_key("clientRequestId") || definition["name"] != "agent_run"
             );
         }
+    }
+
+    #[test]
+    fn mini_app_tools_expose_optional_story_binding_metadata() {
+        assert!(validate_tool_arguments(
+            "mini_app_create",
+            &json!({ "projectPath": "/workspace/app", "storyId": "story_1" })
+        )
+        .is_ok());
+        assert!(validate_tool_arguments(
+            "mini_app_update",
+            &json!({
+                "appId": "mini_app_1",
+                "expectedRevision": 1,
+                "projectPath": "/workspace/app",
+                "storyId": null
+            })
+        )
+        .is_ok());
+        assert!(validate_tool_arguments(
+            "mini_app_update",
+            &json!({
+                "appId": "mini_app_1",
+                "expectedRevision": 1,
+                "projectPath": "/workspace/app",
+                "frontendPath": "/workspace/app/frontend"
+            })
+        )
+        .is_err());
     }
 
     #[test]

@@ -8,11 +8,11 @@ import { openCodeSessionPermissionRules } from "../src/opencode/story-tool-permi
 test("Codex Story MCP config is isolated per thread allowlist", () => {
   assert.deepEqual(codexThreadConfig("high", ["story_list_content", "story_list_actions"]), {
     model_reasoning_effort: "high",
-    "mcp_servers.task_handoff_story.enabled": true,
-    "mcp_servers.task_handoff_story.enabled_tools": ["story_list_content", "story_list_actions"],
+    "mcp_servers.task_handoff.enabled": true,
+    "mcp_servers.task_handoff.enabled_tools": ["story_list_content", "story_list_actions"],
   });
   assert.deepEqual(codexThreadConfig(undefined, []), {
-    "mcp_servers.task_handoff_story.enabled": false,
+    "mcp_servers.task_handoff.enabled": false,
   });
 });
 
@@ -50,7 +50,19 @@ test("OpenCode distinguishes omitted Story policy from an explicit empty allowli
 test("Agent invocation is projected into provider thread policy only when granted", () => {
   assert.equal(openCodeSessionPermissionRules(undefined, ["agent_run"]).findLast((rule) => rule.permission === "agent_run")?.action, "allow");
   assert.deepEqual(codexThreadConfig(undefined, ["agent_run"]), {
-    "mcp_servers.task_handoff_story.enabled": true,
-    "mcp_servers.task_handoff_story.enabled_tools": ["agent_run"],
+    "mcp_servers.task_handoff.enabled": true,
+    "mcp_servers.task_handoff.enabled_tools": ["agent_run"],
+  });
+});
+
+test("mini-app tools participate in the same Codex and OpenCode session allowlists", () => {
+  const tools = ["mini_app_list", "mini_app_create", "browser_cdp_access"] as const;
+  const rules = openCodeSessionPermissionRules(undefined, tools);
+  assert.equal(rules.findLast((rule) => rule.permission === "mini_app_list")?.action, "allow");
+  assert.equal(rules.findLast((rule) => rule.permission === "mini_app_update")?.action, "deny");
+  assert.equal(rules.findLast((rule) => rule.permission === "browser_cdp_access")?.action, "allow");
+  assert.deepEqual(codexThreadConfig(undefined, [...tools]), {
+    "mcp_servers.task_handoff.enabled": true,
+    "mcp_servers.task_handoff.enabled_tools": [...tools],
   });
 });

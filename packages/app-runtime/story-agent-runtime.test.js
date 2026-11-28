@@ -15,9 +15,9 @@ test("Codex receives an ephemeral MCP configuration without embedding its token"
 
   assert.deepEqual(args, [
     "-c",
-    "mcp_servers.task_handoff_story.url='http://127.0.0.1:8080/api/internal/agent-tools/mcp'",
+    "mcp_servers.task_handoff.url='http://127.0.0.1:8080/api/internal/agent-tools/mcp'",
     "-c",
-    "mcp_servers.task_handoff_story.bearer_token_env_var='TASK_HANDOFF_AGENT_TOOLS_TOKEN'",
+    "mcp_servers.task_handoff.bearer_token_env_var='TASK_HANDOFF_AGENT_TOOLS_TOKEN'",
   ]);
   assert.equal(args.join(" ").includes("private-token"), false);
   // A win32 `.cmd` shim sends these through cmd.exe, which rewrites any value

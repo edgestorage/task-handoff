@@ -829,9 +829,9 @@ impl CodexAppServerClient {
             .expect("the Codex app-server client is not shared before launch configuration");
         inner.launch_args = vec![
             "-c".to_string(),
-            format!("mcp_servers.task_handoff_story.url='{endpoint}'"),
+            format!("mcp_servers.task_handoff.url='{endpoint}'"),
             "-c".to_string(),
-            "mcp_servers.task_handoff_story.bearer_token_env_var='TASK_HANDOFF_AGENT_TOOLS_TOKEN'"
+            "mcp_servers.task_handoff.bearer_token_env_var='TASK_HANDOFF_AGENT_TOOLS_TOKEN'"
                 .to_string(),
         ];
         *inner
@@ -5563,12 +5563,12 @@ fn thread_config(
     }
     if let Some(tools) = story_agent_tools {
         config.insert(
-            "mcp_servers.task_handoff_story.enabled".to_string(),
+            "mcp_servers.task_handoff.enabled".to_string(),
             json!(!tools.is_empty()),
         );
         if !tools.is_empty() {
             config.insert(
-                "mcp_servers.task_handoff_story.enabled_tools".to_string(),
+                "mcp_servers.task_handoff.enabled_tools".to_string(),
                 json!(tools),
             );
         }
@@ -7675,12 +7675,12 @@ mod tests {
     #[test]
     fn codex_story_tool_config_disables_mcp_when_the_tool_list_is_empty() {
         let empty = thread_config(None, Some(&[]));
-        assert_eq!(empty["mcp_servers.task_handoff_story.enabled"], false);
-        assert!(!empty.contains_key("mcp_servers.task_handoff_story.enabled_tools"));
+        assert_eq!(empty["mcp_servers.task_handoff.enabled"], false);
+        assert!(!empty.contains_key("mcp_servers.task_handoff.enabled_tools"));
 
         let omitted = thread_config(None, None);
-        assert!(!omitted.contains_key("mcp_servers.task_handoff_story.enabled"));
-        assert!(!omitted.contains_key("mcp_servers.task_handoff_story.enabled_tools"));
+        assert!(!omitted.contains_key("mcp_servers.task_handoff.enabled"));
+        assert!(!omitted.contains_key("mcp_servers.task_handoff.enabled_tools"));
     }
 
     #[derive(Default)]

@@ -5,7 +5,6 @@ import {
   normalizeStoryAgentToolPolicy,
   projectStoryAgentToolPolicyForNodeAgent,
   resolveStoryAgentToolNames,
-  sanitizeStoryAgentMiniAppToolResolution,
   sanitizeStoryAgentToolResolution,
   sanitizeStoryAgentToolPolicySettings,
   storyAgentPagination,
@@ -17,7 +16,6 @@ import {
   StoryAgentContentSetResultSchema,
   StoryAgentToolPolicySchema,
   StoryAgentToolPolicyUpdateInputSchema,
-  StoryAgentMiniAppUpdateInputSchema,
   storyAgentToolPolicyRevisionSource,
 } from "../src/story-agent-tools.ts";
 import { nodeAgentCapabilitiesFromPublicNode, nodeStoryAgentToolCapabilities, normalizeNodeAgentCapabilities } from "../src/control-plane.ts";
@@ -32,7 +30,6 @@ test("Story Agent Tool policy is strict on input and tolerant on consumer reads"
     automations: false,
     aiSessions: false,
     decisions: false,
-    miniApps: false,
   });
   // 读方缺失的类别只能归一为“不支持”，不能套用新建 Story 的默认策略。
   assert.deepEqual(normalizeStoryAgentToolPolicy(undefined), {
@@ -41,11 +38,9 @@ test("Story Agent Tool policy is strict on input and tolerant on consumer reads"
     automations: false,
     aiSessions: false,
     decisions: false,
-    miniApps: false,
   });
   assert.equal(DEFAULT_STORY_AGENT_TOOL_POLICY.content, true);
   assert.equal(DEFAULT_STORY_AGENT_TOOL_POLICY.decisions, true);
-  assert.equal(DEFAULT_STORY_AGENT_TOOL_POLICY.miniApps, false);
   assert.equal(DEFAULT_STORY_AGENT_TOOL_POLICY.actions, false);
 });
 
@@ -57,7 +52,7 @@ test("Story Agent Tool policy tolerates old payloads and writers project unsuppo
     revision,
     future: true,
   }), {
-    policy: { content: true, actions: true, automations: false, aiSessions: false, decisions: false, miniApps: false },
+    policy: { content: true, actions: true, automations: false, aiSessions: false, decisions: false },
     revision,
   });
   // baseline 类别仍然必填：缺失即视为 payload 不完整，不能静默关闭整个策略。
@@ -66,11 +61,11 @@ test("Story Agent Tool policy tolerates old payloads and writers project unsuppo
     revision,
   }));
 
-  const policy = { content: true, actions: true, automations: false, aiSessions: false, decisions: true, miniApps: true };
+  const policy = { content: true, actions: true, automations: false, aiSessions: false, decisions: true };
   const legacyCapabilities = { stories: { enabled: true, agentTools: true, agentToolCapabilities: { policy: true } } };
   const decisionCapabilities = { stories: { enabled: true, agentTools: true, agentToolCapabilities: { policy: true, decisions: true } } };
   const currentCapabilities = { stories: { enabled: true, agentTools: true, agentToolCapabilities: { policy: true, decisions: true, miniApps: true } } };
-  // Compatibility for v0.0.35 / v0.0.62: 旧节点 strict 请求模型不认识新类别，写方必须整体剥离。
+  // Compatibility for v0.0.35: 旧节点 strict 请求模型不认识决策类别，写方必须整体剥离。
   assert.deepEqual(projectStoryAgentToolPolicyForNodeAgent(policy, legacyCapabilities), {
     content: true,
     actions: true,
@@ -111,17 +106,6 @@ test("Story Agent Tool categories resolve deterministically and archive removes 
     "story_list_content", "story_get_content", "story_list_actions",
     "story_list_automations", "story_list_automation_runs",
   ]);
-  assert.deepEqual(resolveStoryAgentToolNames({ ...policy, miniApps: true }), [
-    "story_list_content", "story_get_content", "story_set_content", "story_delete_content",
-    "story_list_actions", "story_run_action",
-    "story_list_automations", "story_create_automation", "story_update_automation",
-    "story_delete_automation", "story_run_automation", "story_list_automation_runs",
-    "mini_app_list", "mini_app_create", "mini_app_update",
-  ]);
-  assert.deepEqual(resolveStoryAgentToolNames({ ...policy, miniApps: true }, { archived: true }), [
-    "story_list_content", "story_get_content", "story_list_actions", "story_list_automations",
-    "story_list_automation_runs", "mini_app_list",
-  ]);
 });
 
 test("Story Agent Tool resolution ignores unknown tool names", () => {
@@ -134,35 +118,6 @@ test("Story Agent Tool resolution ignores unknown tool names", () => {
   });
   assert.deepEqual(value.enabledTools, ["story_list_content"]);
   assert.deepEqual(value.agentInvocation, { enabledTools: [], allowedTargets: [] });
-});
-
-test("mini app tool resolution ignores unknown future tools and deduplicates known tools", () => {
-  const value = sanitizeStoryAgentMiniAppToolResolution({
-    enabledTools: ["mini_app_list", "future_tool", "mini_app_update", "mini_app_list"],
-    future: true,
-  });
-  assert.deepEqual(value.enabledTools, ["mini_app_list", "mini_app_update"]);
-  assert.throws(() => sanitizeStoryAgentMiniAppToolResolution({ enabledTools: [1] }));
-});
-
-test("mini app update requires one project path and rejects legacy split package input", () => {
-  assert.equal(StoryAgentMiniAppUpdateInputSchema.safeParse({ appId: "mini_app_1", expectedRevision: 1 }).success, false);
-  assert.equal(StoryAgentMiniAppUpdateInputSchema.safeParse({
-    appId: "mini_app_1",
-    expectedRevision: 1,
-    projectPath: "/workspace/app",
-  }).success, true);
-  assert.equal(StoryAgentMiniAppUpdateInputSchema.safeParse({
-    appId: "mini_app_1",
-    expectedRevision: 1,
-    frontendPath: "/workspace/app/frontend",
-  }).success, false);
-  assert.equal(StoryAgentMiniAppUpdateInputSchema.safeParse({
-    appId: "mini_app_1",
-    expectedRevision: 1,
-    projectPath: "/workspace/app",
-    storyId: "story_1",
-  }).success, false);
 });
 
 test("Automation tool creation only accepts an existing action reference", () => {

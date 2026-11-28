@@ -156,15 +156,17 @@
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent class="app-launch-menu" align="start" :side-offset="6">
-                <AppLaunchMenuItems :apps="launchableApps" :folders="projectFolders" :instance="instance" :launching="launchingApp" :mini-apps="miniApps" @launch="(appId, cwdFolderId, profileId) => launchApp(appId, cwdFolderId, profileId)" @focus-session="(sessionId) => $emit('selectSession', sessionId)" @more-mini-apps="openMiniAppsCatalog" @new-project="openProjectPicker" />
-                <DropdownMenuSeparator />
-                <DropdownMenuItem class="app-launch-menu-item" @select="$emit('openSettings', instance.id, 'apps')">
-                  <Boxes :size="14" />
-                  <span>
-                    <strong>{{ t("sessions.tabs.manageApps") }}</strong>
-                    <small>{{ t("sessions.tabs.manageAppsDescription") }}</small>
-                  </span>
-                </DropdownMenuItem>
+                <ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll">
+                  <AppLaunchMenuItems :apps="launchableApps" :folders="projectFolders" :instance="instance" :launching="launchingApp" :mini-apps="miniApps" single-line-apps @launch="(appId, cwdFolderId, profileId) => launchApp(appId, cwdFolderId, profileId)" @focus-session="(sessionId) => $emit('selectSession', sessionId)" @more-mini-apps="openMiniAppsCatalog" @new-project="openProjectPicker" />
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem class="app-launch-menu-item" @select="$emit('openSettings', instance.id, 'apps')">
+                    <Boxes :size="14" />
+                    <span>
+                      <strong>{{ t("sessions.tabs.manageApps") }}</strong>
+                      <small>{{ t("sessions.tabs.manageAppsDescription") }}</small>
+                    </span>
+                  </DropdownMenuItem>
+                </ScrollArea>
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
@@ -432,6 +434,7 @@ import type { AiSessionSummary, InstanceBoardItem, InstanceResourceMetrics, Inst
 import { Button } from "../../../components/ui/button";
 import { ContextMenu, ContextMenuItem, ContextMenuTrigger } from "../../../components/ui/context-menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../../../components/ui/dropdown-menu";
+import { ScrollArea } from "../../../components/ui/scroll-area";
 import { useControlPlaneLocale, type SupportedLocale } from "../../../i18n/index.ts";
 import { formatBytes, formatPercent, formatTime } from "../../../i18n/presentation.ts";
 import { translateApiError } from "../../../i18n/apiError";

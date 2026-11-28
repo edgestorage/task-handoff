@@ -1244,8 +1244,8 @@ test("Codex app-server lifecycle requests preserve the managed Story MCP transpo
   await client.forkThread({ threadId: "thread-story", storyAgentTools });
 
   assert.deepEqual(requests.map(({ params }) => params.config), Array.from({ length: 3 }, () => ({
-    "mcp_servers.task_handoff_story.enabled": true,
-    "mcp_servers.task_handoff_story.enabled_tools": storyAgentTools,
+    "mcp_servers.task_handoff.enabled": true,
+    "mcp_servers.task_handoff.enabled_tools": storyAgentTools,
   })));
   assert.equal(requests.every(({ params }) => !("mcp_servers" in params.config)), true);
 });

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { MiniAppAgentToolService } from "../src/web/mini-app-agent-tools.ts";
 import { StoryAgentToolService } from "../src/web/story-tools.ts";
 
 const timestamp = "2026-11-26T00:00:00.000Z";
@@ -19,17 +20,17 @@ function session(cwd: string, storyId?: string) {
   } as never;
 }
 
-test("mini-app Agent tools resolve package paths inside the session workspace", async () => {
+test("mini-app Agent tools resolve package paths inside the session workspace without requiring a Story", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-mini-app-tools-"));
   const calls: Array<{ tool: string; args: any }> = [];
   const nodeAgent = {
     enabled: () => true,
-    async invokeStoryAgentTool(_sessionId: string, tool: string, args: unknown) {
+    async invokeMiniAppAgentTool(_sessionId: string, tool: string, args: unknown) {
       calls.push({ tool, args });
       return { ok: true };
     },
   };
-  const service = new StoryAgentToolService(nodeAgent as never);
+  const service = new MiniAppAgentToolService(nodeAgent as never);
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-mini-app-outside-"));
   try {
     fs.mkdirSync(path.join(root, "app"));
@@ -38,19 +39,25 @@ test("mini-app Agent tools resolve package paths inside the session workspace", 
     await service.invoke(current, "mini_app_list", {});
     await service.invoke(current, "mini_app_create", {
       projectPath: "app",
+      storyId: "story_1",
     });
     await service.invoke(current, "mini_app_update", {
       appId: "mini_app_1",
       expectedRevision: 1,
       projectPath: "app",
+      storyId: null,
     });
 
     assert.deepEqual(calls[0], { tool: "mini_app_list", args: { page: 1, pageSize: 20 } });
-    assert.equal(calls[1]?.args.projectPath, fs.realpathSync(path.join(root, "app")));
+    assert.deepEqual(calls[1]?.args, {
+      projectPath: fs.realpathSync(path.join(root, "app")),
+      storyId: "story_1",
+    });
     assert.deepEqual(calls[2]?.args, {
       appId: "mini_app_1",
       expectedRevision: 1,
       projectPath: fs.realpathSync(path.join(root, "app")),
+      storyId: null,
     });
 
     await assert.rejects(
@@ -69,19 +76,25 @@ test("mini-app Agent tools resolve package paths inside the session workspace", 
   }
 });
 
-test("Story-only tools still require a Story while mini-app tools do not", async () => {
+test("mini-app tools fail closed without a managed Node Agent while Story tools still require a Story", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-mini-app-scope-"));
-  const nodeAgent = {
+  const disabledNodeAgent = { enabled: () => false };
+  const miniAppService = new MiniAppAgentToolService(disabledNodeAgent as never);
+  const storyService = new StoryAgentToolService({
     enabled: () => true,
     async invokeStoryAgentTool() { return { ok: true }; },
-  };
-  const service = new StoryAgentToolService(nodeAgent as never);
+    async listStoryContent() { return { documents: [], pagination: { totalItems: 0 } }; },
+  } as never);
   try {
     await assert.rejects(
-      () => service.invoke(session(root), "story_list_content", {}),
+      () => miniAppService.invoke(session(root), "mini_app_list", {}),
+      (error: any) => error.code === "MINI_APP_NODE_AGENT_REQUIRED" && error.statusCode === 409,
+    );
+    await assert.rejects(
+      () => storyService.invoke(session(root), "story_list_content", {}),
       (error: any) => error.code === "STORY_CONTEXT_REQUIRED" && error.statusCode === 409,
     );
-    await service.invoke(session(root, "story_1"), "mini_app_list", {});
+    await storyService.invoke(session(root, "story_1"), "story_list_content", {});
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

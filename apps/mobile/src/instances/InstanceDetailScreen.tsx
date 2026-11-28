@@ -3,8 +3,7 @@ import * as Crypto from 'expo-crypto';
 import { router, Stack } from 'expo-router';
 import { Alert, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { ControlPlaneInstanceAction } from '@task-handoff/protocol/control-plane-directory';
-import { supportsControlledInstanceMiniApps } from '@task-handoff/protocol/control-plane';
-import { supportsDirectoryRemoteDesktop } from '@task-handoff/protocol/control-plane-directory';
+import { supportsDirectoryMiniApps, supportsDirectoryRemoteDesktop } from '@task-handoff/protocol/control-plane-directory';
 
 import { mobileAiSessionStore } from '../ai-sessions/store';
 import { useActiveAiSessions } from '../ai-sessions/use-active-sessions';
@@ -40,7 +39,7 @@ export function InstanceDetailScreen({ embeddedHeader = false, instanceId, pane 
   const [closingAllSessions, setClosingAllSessions] = useState(false);
   const instance = state.instances.find((candidate) => candidate.id === instanceId);
   const node = instance ? state.nodes.find((candidate) => candidate.id === instance.nodeId) : undefined;
-  const miniAppsAvailable = Boolean(isMobileFeatureEnabled('miniApps') && instance && supportsControlledInstanceMiniApps(instance.capabilities));
+  const miniAppsAvailable = Boolean(isMobileFeatureEnabled('miniApps') && instance && supportsDirectoryMiniApps(instance.capabilities));
   const miniApps = useInstanceMiniApps(instanceId, controlPlaneId || 'instance-detail', miniAppsAvailable);
   if (!instance) {
     return <Screen contentContainerStyle={styles.emptyScreen}><EmptyState icon="layers-outline" message={t('instance.notFound')} /></Screen>;

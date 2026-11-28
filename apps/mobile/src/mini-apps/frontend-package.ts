@@ -150,20 +150,40 @@ export function createMiniAppHostDocument(html: string, bridgeScript?: string) {
   const withoutExternalBase = html
     .replace(/<base\b[^>]*>/giu, '')
     .replace(/<meta\b[^>]*http-equiv\s*=\s*(?:"(?:content-security-policy|refresh)"|'(?:content-security-policy|refresh)'|(?:content-security-policy|refresh))[^>]*>/giu, '');
-  const hasViewport = /<meta\b[^>]*name\s*=\s*(?:"viewport"|'viewport')[^>]*>/iu.test(withoutExternalBase);
+  const viewport = normalizeViewportMeta(withoutExternalBase);
   const script = bridgeScript ? `<script data-task-handoff-mini-app-bridge>${bridgeScript.replace(/<\/script/giu, '<\\/script')}</script>` : '';
   const injection = [
     `<meta http-equiv="Content-Security-Policy" content="${CONTENT_SECURITY_POLICY}">`,
-    ...(hasViewport ? [] : ['<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">']),
+    ...(viewport.hasViewport ? [] : ['<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">']),
     script,
   ].join('');
-  if (/<head\b[^>]*>/iu.test(withoutExternalBase)) {
-    return withoutExternalBase.replace(/<head\b[^>]*>/iu, (head) => `${head}${injection}`);
+  if (/<head\b[^>]*>/iu.test(viewport.html)) {
+    return viewport.html.replace(/<head\b[^>]*>/iu, (head) => `${head}${injection}`);
   }
-  if (/<html\b[^>]*>/iu.test(withoutExternalBase)) {
-    return withoutExternalBase.replace(/<html\b[^>]*>/iu, (htmlTag) => `${htmlTag}<head>${injection}</head>`);
+  if (/<html\b[^>]*>/iu.test(viewport.html)) {
+    return viewport.html.replace(/<html\b[^>]*>/iu, (htmlTag) => `${htmlTag}<head>${injection}</head>`);
   }
-  return `<!doctype html><html><head>${injection}</head><body>${withoutExternalBase}</body></html>`;
+  return `<!doctype html><html><head>${injection}</head><body>${viewport.html}</body></html>`;
+}
+
+function normalizeViewportMeta(html: string) {
+  let hasViewport = false;
+  const normalized = html.replace(/<meta\b[^>]*>/giu, (tag) => {
+    if (!/\bname\s*=\s*(?:"viewport"|'viewport'|viewport)(?=[\s/>])/iu.test(tag)) return tag;
+    hasViewport = true;
+    const content = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/iu.exec(tag);
+    if (!content) {
+      return tag.replace(/\s*\/?>$/u, ' content="width=device-width, initial-scale=1, viewport-fit=cover">');
+    }
+    const tokens = (content[1] ?? content[2] ?? content[3] ?? '')
+      .split(',')
+      .map((token) => token.trim())
+      .filter((token) => token && !/^viewport-fit\s*=/iu.test(token));
+    tokens.push('viewport-fit=cover');
+    const quote = content[1] !== undefined ? '"' : content[2] !== undefined ? "'" : '"';
+    return tag.replace(content[0], `content=${quote}${tokens.join(', ')}${quote}`);
+  });
+  return { hasViewport, html: normalized };
 }
 
 export function miniAppNavigationAllowed(url: string, directoryUri: string) {
