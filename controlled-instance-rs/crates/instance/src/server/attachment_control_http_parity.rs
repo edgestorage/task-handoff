@@ -54,6 +54,7 @@ impl AiSessionControlProvider for HttpProvider {
             model_selection: None,
             reasoning_effort: None,
             hierarchy: None,
+            mentions: None,
         }
     }
     async fn start_message(

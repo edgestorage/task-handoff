@@ -285,7 +285,7 @@ import { closeAiSession, editAiSessionQueuedMessage, forkAiSession, interruptAiS
 import { controlPlaneQueryKeys } from "../../../api/queryKeys.ts";
 import { executeAiSessionCommand } from "../../../api/ai-session-commands";
 import { AI_SESSION_DEFAULT_REASONING_EFFORT, type AiSessionCommandInput, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
-import { normalizeAiSessionModelSelectionCapabilities, normalizeAiSessionReasoningEffortCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
+import { hasAiSessionMentions, normalizeAiSessionMentionCapabilities, normalizeAiSessionModelSelectionCapabilities, normalizeAiSessionReasoningEffortCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import { directoryAiSessionProviderCapability } from "@task-handoff/protocol/control-plane-directory";
 import { aiSessionModelSelectionAllowed, deriveAiSessionModelGroups } from "@task-handoff/control-plane-client";
 import { aiSessionApprovalDecisions } from "../action-inbox/aiSessionApprovals";
@@ -413,11 +413,17 @@ const commandTrigger = computed(() => controlPlaneSettings.data.value?.commandTr
 const mentionContext = computed(() => {
   const card = selectedCard.value;
   if (!card?.session.cwd) return undefined;
+  const mentions = normalizeAiSessionMentionCapabilities(
+    directoryAiSessionProviderCapability(card.instance.capabilities?.features, card.session.agent),
+  );
+  if (!hasAiSessionMentions(mentions)) return undefined;
   return {
+    kind: "session" as const,
     instanceId: card.instance.id,
     sessionId: card.session.id,
     provider: card.session.agent,
     cwd: card.session.cwd,
+    mentions,
     runtimeType: card.instance.runtime?.type,
     runtimePathAccess: desktopRuntimePathAccess(card.instance),
   };

@@ -94,7 +94,13 @@ test("codex approval parser preserves the request reason", () => {
 });
 
 test("controlled instance mention routes preserve authoritative context and references", async (t) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-mention-routes-"));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-mention-routes-")));
+  const workspace = path.join(root, "workspace");
+  fs.mkdirSync(path.join(workspace, "src"), { recursive: true });
+  fs.writeFileSync(path.join(workspace, "src", "Exact Name.ts"), "");
+  const claudeSkill = path.join(workspace, ".claude", "skills", "release", "SKILL.md");
+  fs.mkdirSync(path.dirname(claudeSkill), { recursive: true });
+  fs.writeFileSync(claudeSkill, "---\nname: release\ndescription: Release checklist\n---\n");
   const previousAutoStart = process.env.TASK_HANDOFF_CODEX_APP_SERVER;
   process.env.TASK_HANDOFF_CODEX_APP_SERVER = "0";
   t.after(() => {
@@ -102,7 +108,7 @@ test("controlled instance mention routes preserve authoritative context and refe
     else process.env.TASK_HANDOFF_CODEX_APP_SERVER = previousAutoStart;
   });
   const registry = createAiSessionRegistry({ dir: path.join(root, "ai-sessions") });
-  const codex = registry.start({ agent: "codex", creationSource: "ai-session", providerSessionId: "thread_routes", cwd: "/workspace/project", status: "idle", phase: "unknown" });
+  const codex = registry.start({ agent: "codex", creationSource: "ai-session", providerSessionId: "thread_routes", cwd: workspace, status: "idle", phase: "unknown" });
   registry.store.save({ ...codex, actions: { rename: true } });
   const sends = [];
   const bridge = {
@@ -119,7 +125,7 @@ test("controlled instance mention routes preserve authoritative context and refe
         sessionId: session.id,
         providerSessionId: session.providerSessionId,
         cwd: session.cwd,
-        candidates: [{ kind: "skill", name: "Docs / Exact", description: "Keep this name", path: "/workspace/project/.agents/skills/docs/SKILL.md" }],
+        candidates: [{ kind: "skill", name: "Docs / Exact", description: "Keep this name", path: path.join(workspace, ".agents/skills/docs/SKILL.md") }],
         diagnostics: [],
       };
     },
@@ -158,20 +164,27 @@ test("controlled instance mention routes preserve authoritative context and refe
   assert.deepEqual(JSON.parse(catalog.payload).data, {
     sessionId: codex.id,
     providerSessionId: "thread_routes",
-    cwd: "/workspace/project",
-    candidates: [{ kind: "skill", name: "Docs / Exact", description: "Keep this name", path: "/workspace/project/.agents/skills/docs/SKILL.md" }],
+    cwd: workspace,
+    candidates: [{ kind: "skill", name: "Docs / Exact", description: "Keep this name", path: path.join(workspace, ".agents/skills/docs/SKILL.md") }],
     diagnostics: [],
   });
   const files = await app.inject({ method: "POST", url: `/api/ai-sessions/${codex.id}/mentions/files`, payload: { query: "Exact" } });
   assert.equal(files.statusCode, 200);
+  assert.equal(JSON.parse(files.payload).data.requestId, "search_routes");
   assert.equal(JSON.parse(files.payload).data.candidates[0].path, "src/Exact Name.ts");
   const renamed = await app.inject({ method: "POST", url: `/api/ai-sessions/${codex.id}/commands`, payload: { command: "rename", argument: "Exact title" } });
   assert.equal(renamed.statusCode, 200, renamed.body);
   assert.deepEqual(JSON.parse(renamed.payload).data, { command: "rename", value: "Exact title" });
-  const claude = registry.start({ agent: "claude", creationSource: "ai-session", providerSessionId: "claude_routes", cwd: "/workspace/project", status: "idle", phase: "unknown" });
-  const unsupported = await app.inject({ method: "GET", url: `/api/ai-sessions/${claude.id}/mentions` });
-  assert.equal(unsupported.statusCode, 400);
-  assert.equal(JSON.parse(unsupported.payload).error.code, "AI_SESSION_MENTIONS_UNSUPPORTED");
+  const claude = registry.start({ agent: "claude", creationSource: "ai-session", providerSessionId: "claude_routes", cwd: workspace, status: "idle", phase: "unknown" });
+  const claudeCatalog = await app.inject({ method: "GET", url: `/api/ai-sessions/${claude.id}/mentions` });
+  assert.equal(claudeCatalog.statusCode, 200);
+  assert.deepEqual(
+    JSON.parse(claudeCatalog.payload).data.candidates.find((candidate) => candidate.name === "release"),
+    { kind: "skill", name: "release", description: "Release checklist", path: fs.realpathSync(claudeSkill) },
+  );
+  const claudeFiles = await app.inject({ method: "POST", url: `/api/ai-sessions/${claude.id}/mentions/files`, payload: { query: "Exact" } });
+  assert.equal(claudeFiles.statusCode, 200);
+  assert.equal(JSON.parse(claudeFiles.payload).data.candidates[0].path, "src/Exact Name.ts");
   const missing = await app.inject({ method: "GET", url: "/api/ai-sessions/other-session/mentions" });
   assert.equal(missing.statusCode, 404);
 
@@ -6491,6 +6504,48 @@ test("codex mention facade filters catalogs, invalidates cache, searches cwd, an
   );
 });
 
+test("codex projects workspace file and directory references as path text", async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-codex-workspace-references-")));
+  fs.mkdirSync(path.join(root, "src", "nested"), { recursive: true });
+  fs.writeFileSync(path.join(root, "src", "main.ts"), "export {};\n");
+  const registry = createAiSessionRegistry({ dir: path.join(root, "ai-sessions") });
+  class FakeCodexWorkspaceReferencesClient extends EventEmitter {
+    turns = [];
+    catalogCalls = 0;
+    async start() {}
+    stop() {}
+    async listLoadedThreadIds() { return ["thread_workspace_references"]; }
+    async listSkills() { this.catalogCalls += 1; return { data: [] }; }
+    async listPlugins() { this.catalogCalls += 1; return { marketplaces: [] }; }
+    async listApps() { this.catalogCalls += 1; return { data: [] }; }
+    async startTurn(threadId, message, inputs) {
+      this.turns.push({ threadId, message, inputs });
+      return { turnId: "turn_workspace_references" };
+    }
+  }
+  const fake = new FakeCodexWorkspaceReferencesClient();
+  const bridge = new CodexAppServerSessionBridge(registry, fake);
+  const session = registry.start({
+    agent: "codex",
+    providerSessionId: "thread_workspace_references",
+    cwd: root,
+    status: "idle",
+    phase: "unknown",
+  });
+
+  await bridge.startMessage(session, { message: "Review these", references: [
+    { kind: "file", name: "main.ts", path: "src/main.ts" },
+    { kind: "directory", name: "nested", path: "src/nested" },
+  ] });
+
+  assert.equal(fake.catalogCalls, 0);
+  assert.deepEqual(fake.turns[0].inputs, [{
+    type: "text",
+    text: "Review these\n\n文件路径：src/main.ts\n目录路径：src/nested",
+    text_elements: [],
+  }]);
+});
+
 test("codex command facade invokes structured app-server methods", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-codex-commands-"));
   const registry = createAiSessionRegistry({ dir: path.join(root, "ai-sessions") });
@@ -6609,7 +6664,7 @@ test("AI session queue preserves references through steer and retry", async () =
   assert.deepEqual(registry.get(session.id).queue.items, []);
 });
 
-test("AI session controller carries references through immediate and automatic dequeue and rejects non-Codex providers", async () => {
+test("AI session controller carries references through immediate, queued, and non-Codex sends", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-ai-session-reference-control-"));
   const registry = createAiSessionRegistry({ dir: path.join(root, "ai-sessions") });
   const reference = { kind: "skill", name: "Docs", path: "/workspace/docs/SKILL.md" };
@@ -6634,10 +6689,19 @@ test("AI session controller carries references through immediate and automatic d
   assert.deepEqual(calls[1].references, [reference]);
 
   const claude = registry.start({ agent: "claude", status: "idle", phase: "unknown" });
-  await assert.rejects(
-    () => controller.sendMessage(claude.id, { message: "No", references: [reference] }),
-    (error) => error?.code === "AI_SESSION_REFERENCES_UNSUPPORTED",
-  );
+  const claudeCalls = [];
+  controller.register({
+    agent: "claude",
+    async startMessage(current, input) {
+      claudeCalls.push(input);
+      return { session: current, provider: "claude", action: "send", turnId: "turn" };
+    },
+    async interrupt(current) { return { session: current, provider: "claude", action: "interrupt" }; },
+  });
+  await controller.sendMessage(claude.id, { message: "Workspace reference", references: [
+    { kind: "file", name: "main.ts", path: "src/main.ts" },
+  ] });
+  assert.deepEqual(claudeCalls[0].references, [{ kind: "file", name: "main.ts", path: "src/main.ts" }]);
 });
 
 test("codex app server bridge records sent prompt even when provider omits turn id", async () => {

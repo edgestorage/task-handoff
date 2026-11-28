@@ -1,11 +1,15 @@
 import { z } from "zod";
 import {
+  ThctlInstanceConnectionConnectResultSchema,
   ThctlInstanceConnectionDecisionResultSchema,
+  ThctlInstanceConnectionDefaultResultSchema,
   ThctlInstanceConnectionRevokeResultSchema,
   ThctlInstanceConnectionSnapshotSchema,
   thctlInstanceConnectionDecisionPath,
   thctlInstanceConnectionRevokePath,
   type ThctlInstanceConnectionDecision,
+  type ThctlInstanceConnectionConnect,
+  type ThctlInstanceConnectionDefault,
   type ThctlInstanceConnectionRevoke,
 } from "@task-handoff/protocol/thctl-instance-connections";
 import type { ControlPlaneClientTransport } from "./transport.ts";
@@ -43,6 +47,28 @@ export function createControlPlaneThctlInstanceConnectionsApi(transport: Control
           method: "DELETE",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(revocation),
+        },
+      );
+    },
+    setDefault(instanceId: string, selection: ThctlInstanceConnectionDefault) {
+      return requestData(
+        `${instanceRoute(instanceId)}/default`,
+        ThctlInstanceConnectionDefaultResultSchema,
+        {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(selection),
+        },
+      );
+    },
+    connect(instanceId: string, connect: ThctlInstanceConnectionConnect) {
+      return requestData(
+        `${instanceRoute(instanceId)}/connect`,
+        ThctlInstanceConnectionConnectResultSchema,
+        {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(connect),
         },
       );
     },

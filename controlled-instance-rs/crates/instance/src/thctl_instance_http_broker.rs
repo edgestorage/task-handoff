@@ -70,6 +70,7 @@ pub struct ThctlWebSocketBridge {
 /// Plane re-checks each logical stream against the current approver.
 pub struct ThctlInstanceHttpBroker {
     connections: Arc<dyn Fn() -> Vec<ThctlAuthorizedConnection> + Send + Sync>,
+    default_control_plane_id: Arc<dyn Fn() -> Option<String> + Send + Sync>,
     credential: String,
     http_timeout: Duration,
     state: tokio::sync::Mutex<BrokerState>,
@@ -87,6 +88,7 @@ impl ThctlInstanceHttpBroker {
     ) -> Self {
         Self {
             connections,
+            default_control_plane_id: Arc::new(|| None),
             credential: credential.into(),
             http_timeout,
             state: tokio::sync::Mutex::new(BrokerState {
@@ -94,6 +96,14 @@ impl ThctlInstanceHttpBroker {
                 ..BrokerState::default()
             }),
         }
+    }
+
+    pub fn with_default_control_plane(
+        mut self,
+        default_control_plane_id: Arc<dyn Fn() -> Option<String> + Send + Sync>,
+    ) -> Self {
+        self.default_control_plane_id = default_control_plane_id;
+        self
     }
 
     pub fn environment(&self, endpoint: &str) -> BTreeMap<String, String> {
@@ -550,6 +560,31 @@ impl ThctlInstanceHttpBroker {
             )
             .with_details(json!({ "controlPlaneId": control_plane_id })));
         }
+        if let Some(default_control_plane_id) = (self.default_control_plane_id)() {
+            if let Some(selected) = available
+                .iter()
+                .find(|connection| connection.control_plane_id == default_control_plane_id)
+            {
+                return Ok(selected.clone());
+            }
+            return Err(ThctlConnectionError::new(
+                "THCTL_CONNECTION_DEFAULT_UNAVAILABLE",
+                format!(
+                    "The default Control Plane {default_control_plane_id} is not connected to this instance. Reconnect it or choose another default Control Plane; ordinary thctl commands do not fall back to another connection."
+                ),
+                409,
+            )
+            .with_details(json!({
+                "controlPlaneId": default_control_plane_id,
+                "available": available
+                    .iter()
+                    .map(|connection| json!({
+                        "controlPlaneId": connection.control_plane_id,
+                        "displayName": connection.display_name,
+                    }))
+                    .collect::<Vec<_>>(),
+            })));
+        }
         match available.len() {
             1 => Ok(available[0].clone()),
             0 => Err(ThctlConnectionError::new(
@@ -559,7 +594,7 @@ impl ThctlInstanceHttpBroker {
             )),
             _ => Err(ThctlConnectionError::new(
                 "THCTL_CONNECTION_SELECTION_REQUIRED",
-                "Multiple Control Plane connections are available; set TASK_HANDOFF_THCTL_CONTROL_PLANE_ID.",
+                "Multiple Control Plane connections are available; choose a default Control Plane in the instance connection panel, or set TASK_HANDOFF_THCTL_CONTROL_PLANE_ID.",
                 409,
             )
             .with_details(json!({
@@ -1004,6 +1039,54 @@ mod tests {
             .await
             .expect_err("selection required");
         assert_eq!(error.code, "THCTL_CONNECTION_SELECTION_REQUIRED");
+        assert_eq!(error.details["available"].as_array().map(Vec::len), Some(2));
+    }
+
+    #[test]
+    fn default_control_plane_is_used_unless_explicitly_overridden() {
+        let (sender_a, _receiver_a) = mpsc::channel(8);
+        let (sender_b, _receiver_b) = mpsc::channel(8);
+        let connections = vec![connection("cp_a", sender_a), connection("cp_b", sender_b)];
+        let broker = ThctlInstanceHttpBroker::with_options(
+            Arc::new(move || connections.clone()),
+            "instance-secret",
+            Duration::from_secs(2),
+        )
+        .with_default_control_plane(Arc::new(|| Some("cp_b".to_string())));
+
+        assert_eq!(
+            broker
+                .select_connection(None)
+                .expect("default connection")
+                .control_plane_id,
+            "cp_b"
+        );
+        assert_eq!(
+            broker
+                .select_connection(Some("cp_a"))
+                .expect("explicit connection")
+                .control_plane_id,
+            "cp_a"
+        );
+    }
+
+    #[test]
+    fn unavailable_default_connection_does_not_fall_back() {
+        let (sender_b, _receiver_b) = mpsc::channel(8);
+        let (sender_c, _receiver_c) = mpsc::channel(8);
+        let connections = vec![connection("cp_b", sender_b), connection("cp_c", sender_c)];
+        let broker = ThctlInstanceHttpBroker::with_options(
+            Arc::new(move || connections.clone()),
+            "instance-secret",
+            Duration::from_secs(2),
+        )
+        .with_default_control_plane(Arc::new(|| Some("cp_a".to_string())));
+
+        let error = broker
+            .select_connection(None)
+            .expect_err("default connection is unavailable");
+        assert_eq!(error.code, "THCTL_CONNECTION_DEFAULT_UNAVAILABLE");
+        assert_eq!(error.details["controlPlaneId"], "cp_a");
         assert_eq!(error.details["available"].as_array().map(Vec::len), Some(2));
     }
 

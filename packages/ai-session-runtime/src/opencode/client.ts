@@ -9,6 +9,7 @@ import {
   OpenCodeSessionListSchema,
   OpenCodeSessionSchema,
   OpenCodeSessionStatusMapSchema,
+  OpenCodeSkillListSchema,
   type OpenCodeGlobalEvent,
 } from "./wire";
 
@@ -140,6 +141,32 @@ export class OpenCodeClient {
         parts,
         ...(system ? { system } : {}),
         ...(model ? { model: { providerID: model.providerID, modelID: model.modelID }, ...(model.variant ? { variant: model.variant } : {}) } : {}),
+      },
+    });
+  }
+
+  async skills(directory: string) {
+    return this.request("/skill", OpenCodeSkillListSchema, { directory });
+  }
+
+  async command(
+    sessionID: string,
+    directory: string,
+    messageID: string,
+    command: string,
+    args: string,
+    parts: Extract<OpenCodePromptPart, { type: "file" }>[],
+    model?: OpenCodeModelRef,
+  ) {
+    await this.request(`/session/${encodeURIComponent(sessionID)}/command`, undefined, {
+      method: "POST",
+      directory,
+      body: {
+        messageID,
+        command,
+        arguments: args,
+        ...(parts.length ? { parts } : {}),
+        ...(model ? { model: `${model.providerID}/${model.modelID}`, ...(model.variant ? { variant: model.variant } : {}) } : {}),
       },
     });
   }

@@ -802,6 +802,9 @@
               :permission-mode="newSessionPermissionMode"
               :default-permission-mode="instance.config.defaultCodexPermissionMode"
               :max-file-attachment-bytes="instance.config.aiSessionMaxFileAttachmentBytes"
+              :mention-context="newSessionMentionContext"
+              :mention-trigger="mentionTrigger"
+              :command-trigger="commandTrigger"
               :placeholder="t('sessions.panel.promptPlaceholder')"
               @update:permission-mode="updateNewSessionPermissionMode"
               @select-model="selectNewSessionModel"
@@ -1476,8 +1479,8 @@ import {
   flattenAiSessionForest,
 } from "@task-handoff/protocol/ai-session-hierarchy";
 import type { StorySessionPreset } from "@task-handoff/protocol/stories";
-import { normalizeAiSessionModelSelectionCapabilities, normalizeAiSessionReasoningEffortCapabilities, supportsAiSessionHistoryResume } from "@task-handoff/protocol/ai-session-provider-capabilities";
-import type { RepositoryAiSessionWorkspace, RepositoryAiSessionWorkspaceBranch, RepositoryWorktree } from "@task-handoff/protocol/repository";
+import { hasAiSessionMentions, normalizeAiSessionMentionCapabilities, normalizeAiSessionModelSelectionCapabilities, normalizeAiSessionReasoningEffortCapabilities, supportsAiSessionHistoryResume } from "@task-handoff/protocol/ai-session-provider-capabilities";
+import type { AiSessionWorkspaceSelection, RepositoryAiSessionWorkspace, RepositoryAiSessionWorkspaceBranch, RepositoryWorktree } from "@task-handoff/protocol/repository";
 import { directoryAiSessionProviderCapability } from "@task-handoff/protocol/control-plane-directory";
 import { supportsAiSessionAttachmentOnlyMessages, supportsAiSessionQueuePause, supportsAiSessionWorkspaceCheckout } from "@task-handoff/protocol/control-plane";
 import type { AiSessionSummary, InstanceBoardItem, InstanceWithAiSessions, NodeLocalFolder } from "../../../api/types";
@@ -1507,7 +1510,7 @@ import { useAiSessionMessageDeltaDemand, useAiSessionTimelineDemand } from "../u
 import AiSessionTimelineView from "../../../components/ai-session/AiSessionTimelineView.vue";
 import StoryPresetActionDialog from "../story/StoryPresetActionDialog.vue";
 import { referencesForBindings, type AiSessionMentionBinding } from "../../../components/ai-session/mentions";
-import { desktopRuntimePathAccess } from "../../../components/ai-session/useAiSessionMentions";
+import { aiSessionCreationMentionContext, desktopRuntimePathAccess } from "../../../components/ai-session/useAiSessionMentions";
 import AiSessionTurnNavigator from "../../../components/ai-session/AiSessionTurnNavigator.vue";
 import { Button } from "../../../components/ui/button";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../../../components/ui/dropdown-menu";
@@ -2562,14 +2565,43 @@ const commandTrigger = computed(() => controlPlaneSettings.data.value?.commandTr
 const mentionContext = computed(() => {
   const session = selectedSession.value;
   if (!session?.cwd) return undefined;
+  const mentions = normalizeAiSessionMentionCapabilities(
+    directoryAiSessionProviderCapability(props.instance.capabilities?.features, session.agent),
+  );
+  if (!hasAiSessionMentions(mentions)) return undefined;
   return {
+    kind: "session" as const,
     instanceId: props.instance.id,
     sessionId: session.id,
     provider: session.agent,
     cwd: session.cwd,
+    mentions,
     runtimeType: props.instance.runtime?.type,
     runtimePathAccess: desktopRuntimePathAccess(props.instance),
   };
+});
+const newSessionMentionWorkspaceSelection = computed<AiSessionWorkspaceSelection | undefined>(() => {
+  if (newSessionWorkspaceMode.value !== "worktree") return undefined;
+  // New worktrees do not have a runtime cwd until create starts.
+  if (newSessionCreateNewWorktree.value || newSessionManagedWorktreeBranch.value) return undefined;
+  const workspace = newSessionWorkspace.value;
+  if (workspace?.availability !== "available" || !workspace.repositoryContextId || !newSessionWorktreeId.value) return undefined;
+  return { type: "worktree", repositoryContextId: workspace.repositoryContextId, worktreeId: newSessionWorktreeId.value };
+});
+const newSessionMentionContext = computed(() => {
+  const folder = newSessionFolder.value;
+  if (!folder || (newSessionWorkspaceMode.value === "worktree" && !newSessionMentionWorkspaceSelection.value)) return undefined;
+  return aiSessionCreationMentionContext({
+    instanceId: props.instance.id,
+    provider: newSessionApp.value,
+    cwd: folder.path,
+    capabilities: props.instance.capabilities,
+    providerCapability: directoryAiSessionProviderCapability(props.instance.capabilities?.features, newSessionApp.value),
+    ...(folder.cwdFolderId ? { cwdFolderId: folder.cwdFolderId } : {}),
+    ...(newSessionMentionWorkspaceSelection.value ? { workspaceSelection: newSessionMentionWorkspaceSelection.value } : {}),
+    runtimeType: props.instance.runtime?.type,
+    runtimePathAccess: desktopRuntimePathAccess(props.instance),
+  });
 });
 const detailEl = ref<HTMLElement>();
 const composerEl = ref<InstanceType<typeof AiSessionComposer>>();

@@ -4,6 +4,8 @@ use std::collections::HashSet;
 
 pub const THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION: &str = "2026-11-26";
 pub const THCTL_INSTANCE_CONNECTIONS_PATH: &str = "/api/thctl-instance-connections";
+pub const THCTL_INSTANCE_CONNECTIONS_DEFAULT_PATH: &str = "/api/thctl-instance-connections/default";
+pub const THCTL_INSTANCE_CONNECTIONS_CONNECT_PATH: &str = "/api/thctl-instance-connections/connect";
 /// Private Control Plane backend channel; never exposed through the generic instance proxy.
 pub const THCTL_INSTANCE_CONNECTIONS_PRIVATE_CHANNEL_PATH: &str =
     "/api/internal/thctl-instance-connection";
@@ -38,6 +40,10 @@ pub struct ThctlInstanceConnectionsCapabilities {
     pub providers: Vec<String>,
     #[serde(default = "default_instance_scope")]
     pub authorization_scopes: Vec<String>,
+    #[serde(default)]
+    pub default_selection: bool,
+    #[serde(default)]
+    pub active_connect: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stream_transport: Option<ThctlInstanceStreamTransportCapabilities>,
 }
@@ -67,6 +73,8 @@ impl Default for ThctlInstanceConnectionsCapabilities {
             contract_version: None,
             providers: Vec::new(),
             authorization_scopes: Vec::new(),
+            default_selection: false,
+            active_connect: false,
             stream_transport: None,
         }
     }
@@ -80,6 +88,8 @@ impl ThctlInstanceConnectionsCapabilities {
             contract_version: Some(contract_version.into()),
             providers: vec!["codex".to_string(), "opencode".to_string()],
             authorization_scopes: default_instance_scope(),
+            default_selection: true,
+            active_connect: true,
             stream_transport: Some(ThctlInstanceStreamTransportCapabilities::supported()),
         }
     }
@@ -109,6 +119,7 @@ impl ThctlInstanceConnectionsCapabilities {
 pub struct ThctlInstanceConnectionRequestView {
     pub request_ref: String,
     pub revision: u64,
+    /// Display origin only; never used for ownership, selection, or authorization.
     pub requester_session_id: String,
     pub scope: String,
     pub created_at: String,
@@ -137,6 +148,8 @@ pub struct ThctlInstanceConnectionChannelView {
 pub struct ThctlInstanceAuthorizedControlPlane {
     pub control_plane_id: String,
     pub display_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
     pub scope: String,
     pub authorization_revision: u64,
     pub granted_at: String,
@@ -188,12 +201,52 @@ pub struct ThctlInstanceConnectionRevokeResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ThctlInstanceConnectionDefault {
+    pub expected_generation: String,
+    pub expected_default_revision: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ThctlInstanceConnectionDefaultResult {
+    pub generation: String,
+    pub control_plane_id: String,
+    pub default_revision: u64,
+    pub snapshot_revision: u64,
+    pub set_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ThctlInstanceConnectionConnectAuthorize {
+    pub expected_generation: String,
+    pub display_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ThctlInstanceConnectionConnectResult {
+    pub generation: String,
+    pub control_plane_id: String,
+    pub authorization_revision: u64,
+    pub snapshot_revision: u64,
+    pub authorized_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ThctlInstanceConnectionSnapshot {
     pub protocol_version: String,
     pub instance_id: String,
     pub generation: String,
     pub revision: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_control_plane_id: Option<String>,
+    #[serde(default)]
+    pub default_control_plane_revision: u64,
     pub pending_requests: Vec<ThctlInstanceConnectionRequestView>,
     pub connections: Vec<ThctlInstanceAuthorizedControlPlane>,
 }
@@ -224,11 +277,24 @@ impl ThctlInstanceConnectionSnapshot {
                 .cmp(&right.display_name)
                 .then_with(|| left.control_plane_id.cmp(&right.control_plane_id))
         });
+        if self
+            .default_control_plane_id
+            .as_ref()
+            .is_some_and(|default_id| {
+                !self
+                    .connections
+                    .iter()
+                    .any(|connection| &connection.control_plane_id == default_id)
+            })
+        {
+            self.default_control_plane_id = None;
+        }
         Some(self)
     }
 }
 
-pub const THCTL_INSTANCE_CONNECTIONS_CHANGED_EVENT_TYPE: &str = "thctl.instance-connections.changed";
+pub const THCTL_INSTANCE_CONNECTIONS_CHANGED_EVENT_TYPE: &str =
+    "thctl.instance-connections.changed";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -287,7 +353,31 @@ mod tests {
         assert!(!future.sanitized().supported);
         let current = ThctlInstanceConnectionsCapabilities::supported("2").sanitized();
         assert!(current.supported);
+        assert!(current.default_selection);
+        assert!(current.active_connect);
         assert_eq!(current.providers, vec!["codex", "opencode"]);
+    }
+
+    #[test]
+    fn active_connect_contract_is_additive_and_identity_is_server_derived() {
+        assert_eq!(
+            THCTL_INSTANCE_CONNECTIONS_CONNECT_PATH,
+            "/api/thctl-instance-connections/connect"
+        );
+        let request: ThctlInstanceConnectionConnectAuthorize = serde_json::from_value(json!({
+            "expectedGeneration": "generation_one",
+            "displayName": "Alpha"
+        }))
+        .expect("connect request");
+        assert_eq!(request.display_name, "Alpha");
+        assert!(
+            serde_json::from_value::<ThctlInstanceConnectionConnectAuthorize>(json!({
+                "expectedGeneration": "generation_one",
+                "displayName": "Alpha",
+                "controlPlaneId": "must_not_be_client_selected"
+            }))
+            .is_err()
+        );
     }
 
     #[test]
@@ -313,6 +403,8 @@ mod tests {
             "instanceId": "instance_one",
             "generation": "generation_one",
             "revision": 7,
+            "defaultControlPlaneId": "cp_missing",
+            "defaultControlPlaneRevision": 4,
             "pendingRequests": [],
             "connections": [
                 {
@@ -338,5 +430,7 @@ mod tests {
         let snapshot = snapshot.sanitized().expect("current snapshot");
         assert_eq!(snapshot.connections.len(), 1);
         assert_eq!(snapshot.connections[0].display_name, "Alpha");
+        assert_eq!(snapshot.default_control_plane_id, None);
+        assert_eq!(snapshot.default_control_plane_revision, 4);
     }
 }

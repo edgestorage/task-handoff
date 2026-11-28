@@ -20,6 +20,7 @@ const {
   ControlledInstanceCapabilitiesSchema,
   normalizeControlledInstanceCapabilities,
   supportsAiSessionAttachmentOnlyMessages,
+  supportsAiSessionCreationMentions,
   supportsAiSessionPersistenceSettings,
   supportsAiSessionFileSizeLimitSettings,
   supportsAiSessionQueuePause,
@@ -124,7 +125,7 @@ test("instance capabilities are projected from available inventory items", () =>
     liveItemAgents: ["codex"],
     toolActivityAgents: ["codex"],
   }, [
-    { agent: "codex", actions: { create: true, send: true }, timeline: { sessionRead: true, turnRead: true, liveItems: true } },
+    { agent: "codex", actions: { create: true, send: true }, timeline: { sessionRead: true, turnRead: true, liveItems: true }, mentions: { files: true, directories: true, skills: true, plugins: true, apps: true, references: { files: true, directories: true } } },
     { agent: "opencode", actions: { create: true, send: true }, timeline: { sessionRead: true, turnRead: true, liveItems: true } },
   ]);
   assert.equal(capabilities.features.tty, true);
@@ -133,6 +134,8 @@ test("instance capabilities are projected from available inventory items", () =>
   assert.equal(capabilities.features.screenshots, false);
   assert.equal(capabilities.features.aiSessionPersistenceSettings, true);
   assert.equal(supportsAiSessionWorkspaceCheckout(capabilities), true);
+  assert.equal(capabilities.features.aiSessionCreationMentions, true);
+  assert.equal(supportsAiSessionCreationMentions(capabilities), true);
   assert.equal(capabilities.features.codexManagedSettings, true);
   assert.equal(capabilities.features.nodeAgentConnectionUpdate, true);
   assert.deepEqual(capabilities.features.modelRelay, {
@@ -169,6 +172,14 @@ test("instance capabilities are projected from available inventory items", () =>
     toolActivityAgents: ["codex"],
   });
   assert.deepEqual(capabilities.features.aiSessionProviders.map((provider) => provider.agent), ["codex"]);
+  assert.deepEqual(capabilities.features.aiSessionProviders[0].mentions, {
+    files: true,
+    directories: true,
+    skills: true,
+    plugins: true,
+    apps: true,
+    references: { files: true, directories: true },
+  });
   assert.deepEqual(capabilities.features.aiSessionConversationAttachments.uploadAgents, ["codex"]);
   assert.equal(ControlledInstanceCapabilitiesSchema.safeParse(capabilities).success, true);
   assert.equal("protocolVersion" in capabilities, false);
@@ -222,6 +233,7 @@ test("controlled instance capability normalization isolates malformed feature do
   assert.equal(supportsRepositoryWorktreeMoveToMain(normalized), false);
   assert.equal(supportsAiSessionWorkspaceSelection(normalized), true);
   assert.equal(supportsAiSessionWorkspaceCheckout(normalized), true);
+  assert.equal(supportsAiSessionCreationMentions(normalized), false);
   assert.equal(supportsAiSessionPersistenceSettings(normalized), false);
   assert.equal(supportsAiSessionTimelineCapability(normalized, "codex", "session-read"), false);
   assert.equal(supportsControlledInstanceNodeAgentConnectionUpdate(normalized), false);

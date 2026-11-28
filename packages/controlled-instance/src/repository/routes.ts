@@ -7,6 +7,7 @@ import type { AppRuntimeManager } from "@task-handoff/app-runtime/runtime";
 import {
   aiSessionCreateRequestFingerprint,
   assertAiSessionCreateRequestFingerprint,
+  WorkspaceMentionSource,
   type AiSessionCreateCoordinator,
   type AiSessionRegistry,
 } from "@task-handoff/ai-session-runtime";
@@ -36,6 +37,7 @@ import {
   RepositoryAiSessionWorkspaceInspectSchema,
   RepositoryAiSessionWorkspaceCheckoutSchema,
   RepositoryAiSessionWorkspaceSchema,
+  AiSessionWorkspaceMentionFileSearchInputSchema,
   RepositoryWorkspaceAiSessionCreateSchema,
   RepositoryWorkspaceAiSessionCreateRefSchema,
   RepositoryWriteFileRequestSchema,
@@ -59,6 +61,7 @@ type RegisterRepositoryRoutesOptions = {
   resolveStoryCreateAppendedPrompt?: (storyId?: string) => Promise<string | undefined>;
   managedWorktreesRoot: string;
   workspaceRoots: string[];
+  workspaceMentions?: WorkspaceMentionSource;
 };
 
 const EmptyQuerySchema = z.object({}).strict();
@@ -110,6 +113,7 @@ export function registerRepositoryRoutes(app: FastifyInstance, options: Register
     };
   };
   const workspaceLaunches = new Map<string, { fingerprint: string; promise: Promise<AiSessionCreateResult> }>();
+  const workspaceMentions = options.workspaceMentions || new WorkspaceMentionSource();
 
   const createAiSessionWorkspace = async (input: unknown): Promise<AiSessionCreateResult> => {
     const referenced = RepositoryWorkspaceAiSessionCreateRefSchema.safeParse(input || {});
@@ -151,6 +155,16 @@ export function registerRepositoryRoutes(app: FastifyInstance, options: Register
       }
       if (!selected.current) await services.branches.checkoutForAiSession(selected.name);
       return { data: await inspectAiSessionWorkspace(services) };
+    } catch (error) { return sendRepositoryError(reply, error); }
+  });
+
+  app.post<{ Body: unknown }>("/api/repository/ai-session-workspace/mentions/files", async (request, reply) => {
+    try {
+      const body = AiSessionWorkspaceMentionFileSearchInputSchema.parse(request.body || {});
+      const cwd = authorizedWorkspaceCwd(body.cwd.path, options.workspaceRoots);
+      const services = servicesForWorkspace(cwd);
+      const mentionCwd = await creationMentionWorkspaceCwd(services, cwd, body.workspaceSelection);
+      return { data: await workspaceMentions.searchWorkspaceFiles(mentionCwd, body.query) };
     } catch (error) { return sendRepositoryError(reply, error); }
   });
 
@@ -546,6 +560,28 @@ async function inspectAiSessionWorkspace(services: WorkspaceServices) {
   return inspectAiSessionWorkspaceFromState(services, state);
 }
 
+async function creationMentionWorkspaceCwd(
+  services: WorkspaceServices,
+  cwd: string,
+  selection: z.infer<typeof AiSessionWorkspaceMentionFileSearchInputSchema>["workspaceSelection"],
+) {
+  if (!selection || selection.type === "current") return cwd;
+  const source = await requireRepository(services.resolve);
+  const inspected = await inspectAiSessionWorkspaceFromState(services, source);
+  if (inspected.repositoryContextId !== selection.repositoryContextId) {
+    throw new RepositoryOperationError("REPOSITORY_STATE_STALE", "The selected worktree list is stale.", source);
+  }
+  const target = inspected.worktrees.find((worktree) => worktree.id === selection.worktreeId);
+  if (!target) {
+    throw new RepositoryOperationError("REPOSITORY_WORKTREE_NOT_FOUND", "The selected worktree is unavailable.", source);
+  }
+  if (!target.canCreateAiSession) {
+    throw new RepositoryOperationError("REPOSITORY_WORKTREE_UNSAFE", "The selected worktree cannot host a new AI session.", source);
+  }
+  const root = await services.worktrees.resolveWorkspace(selection.repositoryContextId, selection.worktreeId);
+  return workspaceCwd(root, source);
+}
+
 async function inspectAiSessionWorkspaceFromState(services: WorkspaceServices, state: ResolvedRepository) {
   if (state.context.availability !== "available") {
     return RepositoryAiSessionWorkspaceSchema.parse({ availability: state.context.availability });
@@ -784,6 +820,7 @@ function authorizedWorkspaceCwd(cwd: string, workspaceRoots: string[]) {
   let canonicalCwd: string;
   try {
     canonicalCwd = fs.realpathSync(cwd);
+    if (!fs.statSync(canonicalCwd).isDirectory()) throw new Error("Workspace cwd is not a directory.");
   } catch {
     throw new RepositoryOperationError("REPOSITORY_CWD_INACCESSIBLE", "The selected workspace folder is inaccessible.");
   }
@@ -836,6 +873,8 @@ function sendRepositoryError(reply: FastifyReply, error: unknown) {
   if (error instanceof AiSessionLaunchError) {
     return reply.code(error.statusCode).send({ error: { code: error.code, message: error.message, retryable: error.retryable } });
   }
+  const aiSessionError = aiSessionControlFailure(error);
+  if (aiSessionError) return reply.code(aiSessionError.statusCode).send({ error: aiSessionError.error });
   const code = error instanceof RepositoryOperationError || error instanceof RepositoryFileError ? error.code : "REPOSITORY_OPERATION_FAILED";
   const message = error instanceof RepositoryOperationError || error instanceof RepositoryFileError ? error.message : "Repository operation failed.";
   const current = error instanceof RepositoryOperationError ? error.current : undefined;
@@ -845,6 +884,19 @@ function sendRepositoryError(reply: FastifyReply, error: unknown) {
     error: { code, message, retryable: code === "REPOSITORY_STATE_STALE" || code === "REPOSITORY_COMMAND_TIMEOUT", ...(details ? { details } : {}) },
     ...(current ? { current: { context: current.context, changes: current.changes } } : {}),
   });
+}
+
+function aiSessionControlFailure(error: unknown) {
+  const record = error && typeof error === "object" ? error as Record<string, unknown> : {};
+  const code = typeof record.code === "string" ? record.code : "";
+  if (!code.startsWith("AI_SESSION_")) return undefined;
+  return {
+    statusCode: aiSessionLaunchStatusCode(record.statusCode),
+    error: {
+      code,
+      message: error instanceof Error && error.message ? error.message : "AI session operation failed.",
+    },
+  };
 }
 
 function repositoryHttpStatus(code: string) {

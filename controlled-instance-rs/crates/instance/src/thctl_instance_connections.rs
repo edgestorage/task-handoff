@@ -3,20 +3,21 @@ use chrono::{DateTime, Duration as ChronoDuration, SecondsFormat, Utc};
 use controlled_instance_protocol::thctl_instance_control::ThctlInstanceChannelFrame;
 use controlled_instance_protocol::{
     mint_entity_id, ThctlInstanceAuthorizedControlPlane, ThctlInstanceConnectionChannelView,
+    ThctlInstanceConnectionConnectAuthorize, ThctlInstanceConnectionConnectResult,
     ThctlInstanceConnectionDecision, ThctlInstanceConnectionDecisionKind,
-    ThctlInstanceConnectionDecisionResult, ThctlInstanceConnectionRequestView,
+    ThctlInstanceConnectionDecisionResult, ThctlInstanceConnectionDefault,
+    ThctlInstanceConnectionDefaultResult, ThctlInstanceConnectionRequestView,
     ThctlInstanceConnectionRevoke, ThctlInstanceConnectionRevokeResult,
     ThctlInstanceConnectionSnapshot, ThctlInstanceConnectionState,
     ThctlInstanceConnectionsChangedEvent, THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex, MutexGuard},
 };
 use tokio::sync::{broadcast, mpsc, watch};
 
 pub const THCTL_INSTANCE_CONNECTION_REQUEST_TTL: ChronoDuration = ChronoDuration::minutes(5);
-const MAX_PENDING_REQUESTS: usize = 32;
 const MAX_CONNECTIONS: usize = 32;
 
 #[derive(Debug, Clone)]
@@ -68,6 +69,7 @@ struct ChannelRecord {
 struct AuthorizationRecord {
     control_plane_id: String,
     display_name: String,
+    address: Option<String>,
     authorization_revision: u64,
     granted_at: String,
     expires_at: Option<String>,
@@ -95,11 +97,14 @@ struct RequestRecord {
     state: RequestState,
     expires_at_ms: i64,
     decisions: BTreeMap<String, DecisionRecord>,
+    waiters: BTreeSet<String>,
 }
 
 #[derive(Debug, Default)]
 struct ConnectionState {
     revision: u64,
+    default_control_plane_id: Option<String>,
+    default_control_plane_revision: u64,
     next_channel_id: u64,
     requests: BTreeMap<String, RequestRecord>,
     authorizations: BTreeMap<String, AuthorizationRecord>,
@@ -219,6 +224,15 @@ impl ThctlInstanceConnectionService {
         state.revision
     }
 
+    pub fn default_control_plane_id(&self) -> Option<String> {
+        let mut state = self.lock();
+        self.expire_locked(&mut state);
+        state
+            .default_control_plane_id
+            .clone()
+            .filter(|control_plane_id| state.authorizations.contains_key(control_plane_id))
+    }
+
     pub fn authorized_connections(&self) -> Vec<ThctlAuthorizedConnection> {
         let mut state = self.lock();
         self.expire_locked(&mut state);
@@ -240,8 +254,9 @@ impl ThctlInstanceConnectionService {
             .collect()
     }
 
-    /// Each Control Plane sees pending requests it has not decided yet, but
-    /// every authenticated caller sees the same instance-wide connection list.
+    /// Each Control Plane sees pending requests it has not decided yet and does
+    /// not already hold an authorization for. Every authenticated caller sees
+    /// the same instance-wide connection list.
     pub fn snapshot_for(
         &self,
         control_plane_id: &str,
@@ -254,6 +269,7 @@ impl ThctlInstanceConnectionService {
             .values()
             .filter(|record| record.state == RequestState::Pending)
             .filter(|record| !record.decisions.contains_key(&caller))
+            .filter(|_| !state.authorizations.contains_key(&caller))
             .map(|record| record.view.clone())
             .collect::<Vec<_>>();
         pending_requests.sort_by(|left, right| {
@@ -267,6 +283,7 @@ impl ThctlInstanceConnectionService {
             .map(|record| ThctlInstanceAuthorizedControlPlane {
                 control_plane_id: record.control_plane_id.clone(),
                 display_name: record.display_name.clone(),
+                address: record.address.clone(),
                 scope: "instance".to_string(),
                 authorization_revision: record.authorization_revision,
                 granted_at: record.granted_at.clone(),
@@ -288,6 +305,8 @@ impl ThctlInstanceConnectionService {
             instance_id: self.instance_id.clone(),
             generation: self.generation.clone(),
             revision: state.revision,
+            default_control_plane_id: state.default_control_plane_id.clone(),
+            default_control_plane_revision: state.default_control_plane_revision,
             pending_requests,
             connections,
         }
@@ -304,50 +323,24 @@ impl ThctlInstanceConnectionService {
     pub fn request_connection(
         &self,
         requester_session_id: &str,
-        restart: bool,
     ) -> Result<ThctlInstanceConnectionRequestView, ThctlConnectionError> {
         let session_id = required_identity(requester_session_id, "AI Session id")?;
         let now = (self.now)();
         let mut state = self.lock();
         self.expire_locked(&mut state);
-        let existing = state
+        if let Some(record) = state
             .requests
-            .values()
-            .filter(|record| {
-                record.state == RequestState::Pending
-                    && record.view.requester_session_id == session_id
-            })
-            .map(|record| record.view.request_ref.clone())
-            .collect::<Vec<_>>();
-        if let Some(request_ref) = existing.first().cloned() {
-            if !restart {
-                return Ok(state.requests[&request_ref].view.clone());
-            }
-            for request_ref in existing {
-                if let Some(record) = state.requests.get_mut(&request_ref) {
-                    record.state = RequestState::Cancelled;
-                    record.view.revision = record.view.revision.saturating_add(1);
-                }
-            }
-        }
-        if state
-            .requests
-            .values()
-            .filter(|record| record.state == RequestState::Pending)
-            .count()
-            >= MAX_PENDING_REQUESTS
+            .values_mut()
+            .find(|record| record.state == RequestState::Pending)
         {
-            return Err(ThctlConnectionError::new(
-                "THCTL_CONNECTION_REQUEST_LIMIT",
-                "Too many instance connection requests are pending.",
-                429,
-            ));
+            record.waiters.insert(session_id);
+            return Ok(record.view.clone());
         }
         let expires_at = now + self.request_ttl;
         let view = ThctlInstanceConnectionRequestView {
             request_ref: mint_entity_id("thcreq"),
             revision: 0,
-            requester_session_id: session_id,
+            requester_session_id: session_id.clone(),
             scope: "instance".to_string(),
             created_at: rfc3339(now),
             expires_at: rfc3339(expires_at),
@@ -359,6 +352,7 @@ impl ThctlInstanceConnectionService {
                 state: RequestState::Pending,
                 expires_at_ms: expires_at.timestamp_millis(),
                 decisions: BTreeMap::new(),
+                waiters: BTreeSet::from([session_id]),
             },
         );
         self.bump_revision_locked(&mut state);
@@ -384,7 +378,7 @@ impl ThctlInstanceConnectionService {
         state
             .requests
             .values()
-            .filter(|record| record.view.requester_session_id == session_id)
+            .filter(|record| record.waiters.contains(session_id))
             .max_by(|left, right| {
                 left.view
                     .created_at
@@ -450,17 +444,6 @@ impl ThctlInstanceConnectionService {
             }
             record.view.revision
         };
-        let existing = state.authorizations.contains_key(&caller);
-        if decision.decision == ThctlInstanceConnectionDecisionKind::Approve
-            && !existing
-            && state.authorizations.len() >= MAX_CONNECTIONS
-        {
-            return Err(ThctlConnectionError::new(
-                "THCTL_CONNECTION_LIMIT",
-                "Too many Control Planes are authorized for this instance.",
-                429,
-            ));
-        }
         let request_revision = current_request_revision.saturating_add(1);
         let record = state
             .requests
@@ -474,38 +457,7 @@ impl ThctlInstanceConnectionService {
             },
         );
         if decision.decision == ThctlInstanceConnectionDecisionKind::Approve {
-            let next_revision = state
-                .authorization_revisions
-                .get(&caller)
-                .copied()
-                .unwrap_or_default()
-                .saturating_add(1);
-            state
-                .authorization_revisions
-                .insert(caller.clone(), next_revision);
-            state
-                .authorizations
-                .entry(caller.clone())
-                .and_modify(|authorization| {
-                    authorization.display_name = name.clone();
-                    authorization.authorization_revision = next_revision;
-                    authorization.granted_at = rfc3339(now);
-                    authorization.expires_at = None;
-                    if authorization.state != ThctlInstanceConnectionState::Connected {
-                        authorization.state = ThctlInstanceConnectionState::Connecting;
-                    }
-                })
-                .or_insert_with(|| AuthorizationRecord {
-                    control_plane_id: caller.clone(),
-                    display_name: name,
-                    authorization_revision: next_revision,
-                    granted_at: rfc3339(now),
-                    expires_at: None,
-                    state: ThctlInstanceConnectionState::Connecting,
-                    channel_generation: 0,
-                    connected_at: None,
-                    connection: None,
-                });
+            self.grant_authorization(&mut state, &caller, &name, None, now)?;
         }
         let snapshot_revision = self.bump_revision_locked(&mut state);
         Ok(ThctlInstanceConnectionDecisionResult {
@@ -547,6 +499,11 @@ impl ThctlInstanceConnectionService {
             4002,
             "Control Plane revoked its instance connection authorization.",
         );
+        if state.default_control_plane_id.as_deref() == Some(caller.as_str()) {
+            state.default_control_plane_id = None;
+            state.default_control_plane_revision =
+                state.default_control_plane_revision.saturating_add(1);
+        }
         let snapshot_revision = self.bump_revision_locked(&mut state);
         Ok(ThctlInstanceConnectionRevokeResult {
             generation: self.generation.clone(),
@@ -556,14 +513,95 @@ impl ThctlInstanceConnectionService {
         })
     }
 
+    /// Selects the Control Plane ordinary thctl commands use when no explicit
+    /// target is supplied. The default is runtime state and is cleared when the
+    /// selected authorization is revoked.
+    pub fn set_default_control_plane(
+        &self,
+        control_plane_id: &str,
+        selection: &ThctlInstanceConnectionDefault,
+    ) -> Result<ThctlInstanceConnectionDefaultResult, ThctlConnectionError> {
+        let caller = required_identity(control_plane_id, "Control Plane id")?;
+        if selection.expected_generation != self.generation {
+            return Err(self.generation_error());
+        }
+        let now = (self.now)();
+        let mut state = self.lock();
+        self.expire_locked(&mut state);
+        if !state.authorizations.contains_key(&caller) {
+            return Err(ThctlConnectionError::new(
+                "THCTL_CONNECTION_AUTHORIZATION_REQUIRED",
+                "The Control Plane is not authorized to connect to this instance.",
+                403,
+            )
+            .with_details(serde_json::json!({"controlPlaneId": caller})));
+        }
+        if selection.expected_default_revision != state.default_control_plane_revision {
+            return Err(ThctlConnectionError::new(
+                "THCTL_CONNECTION_DEFAULT_STALE",
+                "The default instance connection changed before it was updated.",
+                409,
+            )
+            .with_details(serde_json::json!({
+                "controlPlaneId": caller,
+                "actualDefaultRevision": state.default_control_plane_revision,
+            })));
+        }
+        if state.default_control_plane_id.as_deref() != Some(caller.as_str()) {
+            state.default_control_plane_id = Some(caller.clone());
+            state.default_control_plane_revision =
+                state.default_control_plane_revision.saturating_add(1);
+            self.bump_revision_locked(&mut state);
+        }
+        Ok(ThctlInstanceConnectionDefaultResult {
+            generation: self.generation.clone(),
+            control_plane_id: caller,
+            default_revision: state.default_control_plane_revision,
+            snapshot_revision: state.revision,
+            set_at: rfc3339(now),
+        })
+    }
+
+    /// Authorizes this Control Plane without requiring an AI Session request.
+    /// Repeating the action reuses the durable authorization and only repairs
+    /// the backend channel.
+    pub fn connect(
+        &self,
+        control_plane_id: &str,
+        display_name: &str,
+        request: &ThctlInstanceConnectionConnectAuthorize,
+    ) -> Result<ThctlInstanceConnectionConnectResult, ThctlConnectionError> {
+        let caller = required_identity(control_plane_id, "Control Plane id")?;
+        let name = required_identity(display_name, "Control Plane display name")?;
+        let address = optional_address(request.address.as_deref())?;
+        if request.expected_generation != self.generation {
+            return Err(self.generation_error());
+        }
+        let now = (self.now)();
+        let mut state = self.lock();
+        self.expire_locked(&mut state);
+        let (authorization_revision, authorized_at) =
+            self.grant_authorization(&mut state, &caller, &name, address.as_deref(), now)?;
+        let snapshot_revision = self.bump_revision_locked(&mut state);
+        Ok(ThctlInstanceConnectionConnectResult {
+            generation: self.generation.clone(),
+            control_plane_id: caller,
+            authorization_revision,
+            snapshot_revision,
+            authorized_at,
+        })
+    }
+
     pub fn attach_channel(
         &self,
         control_plane_id: &str,
         display_name: &str,
+        address: Option<&str>,
         sender: mpsc::Sender<ThctlInstanceChannelFrame>,
     ) -> Result<ThctlChannelAttachment, ThctlConnectionError> {
         let caller = required_identity(control_plane_id, "Control Plane id")?;
         let name = required_identity(display_name, "Control Plane display name")?;
+        let address = optional_address(address)?;
         let now = (self.now)();
         let mut state = self.lock();
         self.expire_locked(&mut state);
@@ -594,6 +632,9 @@ impl ThctlInstanceConnectionService {
             }));
         }
         authorization.display_name = name;
+        if address.is_some() {
+            authorization.address = address;
+        }
         authorization.state = ThctlInstanceConnectionState::Connected;
         authorization.channel_generation = channel_generation;
         authorization.connected_at = Some(rfc3339(now));
@@ -638,18 +679,17 @@ impl ThctlInstanceConnectionService {
         }
         let mut state = self.lock();
         self.expire_locked(&mut state);
-        let affected = state
-            .requests
-            .values_mut()
-            .filter(|record| {
-                record.state == RequestState::Pending
-                    && record.view.requester_session_id == session_id
-            })
-            .map(|record| {
+        let mut affected = 0;
+        for record in state.requests.values_mut() {
+            if !record.waiters.remove(session_id) {
+                continue;
+            }
+            if record.state == RequestState::Pending && record.waiters.is_empty() {
                 record.state = RequestState::Cancelled;
                 record.view.revision = record.view.revision.saturating_add(1);
-            })
-            .count();
+                affected += 1;
+            }
+        }
         if affected > 0 {
             self.bump_revision_locked(&mut state);
         }
@@ -746,6 +786,63 @@ impl ThctlInstanceConnectionService {
         )
         .with_details(details)
     }
+
+    fn grant_authorization(
+        &self,
+        state: &mut ConnectionState,
+        caller: &str,
+        name: &str,
+        address: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<(u64, String), ThctlConnectionError> {
+        if let Some(authorization) = state.authorizations.get_mut(caller) {
+            authorization.display_name = name.to_string();
+            if address.is_some() {
+                authorization.address = address.map(str::to_string);
+            }
+            authorization.expires_at = None;
+            if authorization.state != ThctlInstanceConnectionState::Connected {
+                authorization.state = ThctlInstanceConnectionState::Connecting;
+            }
+            return Ok((
+                authorization.authorization_revision,
+                authorization.granted_at.clone(),
+            ));
+        }
+        if state.authorizations.len() >= MAX_CONNECTIONS {
+            return Err(ThctlConnectionError::new(
+                "THCTL_CONNECTION_LIMIT",
+                "Too many Control Planes are authorized for this instance.",
+                429,
+            ));
+        }
+        let next_revision = state
+            .authorization_revisions
+            .get(caller)
+            .copied()
+            .unwrap_or_default()
+            .saturating_add(1);
+        state
+            .authorization_revisions
+            .insert(caller.to_string(), next_revision);
+        let granted_at = rfc3339(now);
+        state.authorizations.insert(
+            caller.to_string(),
+            AuthorizationRecord {
+                control_plane_id: caller.to_string(),
+                display_name: name.to_string(),
+                address: address.map(str::to_string),
+                authorization_revision: next_revision,
+                granted_at: granted_at.clone(),
+                expires_at: None,
+                state: ThctlInstanceConnectionState::Connecting,
+                channel_generation: 0,
+                connected_at: None,
+                connection: None,
+            },
+        );
+        Ok((next_revision, granted_at))
+    }
 }
 
 fn required_identity(value: &str, field: &str) -> Result<String, ThctlConnectionError> {
@@ -758,6 +855,17 @@ fn required_identity(value: &str, field: &str) -> Result<String, ThctlConnection
         ));
     }
     Ok(normalized.to_string())
+}
+
+fn optional_address(value: Option<&str>) -> Result<Option<String>, ThctlConnectionError> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let normalized = value.trim();
+    if normalized.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(normalized.chars().take(255).collect()))
 }
 
 fn rfc3339(value: DateTime<Utc>) -> String {
@@ -834,9 +942,7 @@ mod tests {
         let events = EventBus::default();
         let mut receiver = events.subscribe();
         let service = service.with_events(events);
-        service
-            .request_connection("session_one", false)
-            .expect("request");
+        service.request_connection("session_one").expect("request");
         let event = receiver.try_recv().expect("shared event");
         assert_eq!(event.topic, "instances");
         assert_eq!(event.payload["type"], "thctl.instance-connections.changed");
@@ -871,9 +977,7 @@ mod tests {
     #[test]
     fn pending_requests_stay_visible_per_control_plane() {
         let (service, _) = fixture();
-        let request = service
-            .request_connection("session_x", false)
-            .expect("request");
+        let request = service.request_connection("session_x").expect("request");
         assert_eq!(
             service.snapshot_for("cp_a").unwrap().pending_requests.len(),
             1
@@ -900,9 +1004,7 @@ mod tests {
     #[test]
     fn duplicate_approval_and_stale_generation_are_rejected() {
         let (service, _) = fixture();
-        let request = service
-            .request_connection("session_x", false)
-            .expect("request");
+        let request = service.request_connection("session_x").expect("request");
         approve(&service, "cp_a", "Alpha", &request.request_ref, 0);
         let duplicate = service
             .decide(
@@ -935,9 +1037,7 @@ mod tests {
     #[test]
     fn deny_is_scoped_and_does_not_authorize_that_control_plane() {
         let (service, _) = fixture();
-        let request = service
-            .request_connection("session_x", false)
-            .expect("request");
+        let request = service.request_connection("session_x").expect("request");
         service
             .decide(
                 "cp_a",
@@ -952,13 +1052,13 @@ mod tests {
             .expect("denial");
         approve(&service, "cp_b", "Bravo", &request.request_ref, 1);
 
-        let denied = match service.attach_channel("cp_a", "Alpha", channel_sender()) {
+        let denied = match service.attach_channel("cp_a", "Alpha", None, channel_sender()) {
             Ok(_) => panic!("denied Control Plane must not attach"),
             Err(error) => error,
         };
         assert_eq!(denied.code, "THCTL_CONNECTION_AUTHORIZATION_REQUIRED");
         service
-            .attach_channel("cp_b", "Bravo", channel_sender())
+            .attach_channel("cp_b", "Bravo", None, channel_sender())
             .expect("approved Control Plane attaches");
         let snapshot = service.snapshot_for("cp_b").expect("snapshot");
         assert!(snapshot.pending_requests.is_empty());
@@ -969,15 +1069,13 @@ mod tests {
     #[test]
     fn a_new_channel_replaces_only_the_same_control_planes_previous_channel() {
         let (service, _) = fixture();
-        let request = service
-            .request_connection("session_x", false)
-            .expect("request");
+        let request = service.request_connection("session_x").expect("request");
         approve(&service, "cp_a", "Alpha", &request.request_ref, 0);
         let first = service
-            .attach_channel("cp_a", "Alpha", channel_sender())
+            .attach_channel("cp_a", "Alpha", None, channel_sender())
             .expect("first channel");
         let second = service
-            .attach_channel("cp_a", "Alpha", channel_sender())
+            .attach_channel("cp_a", "Alpha", None, channel_sender())
             .expect("replacement channel");
         assert_eq!(
             first.close.borrow().clone().map(|close| close.code),
@@ -997,13 +1095,11 @@ mod tests {
     #[test]
     fn channel_generation_and_revision_are_authoritative_per_control_plane() {
         let (service, _) = fixture();
-        let request = service
-            .request_connection("session_x", false)
-            .expect("request");
+        let request = service.request_connection("session_x").expect("request");
         approve(&service, "cp_a", "Alpha", &request.request_ref, 0);
         approve(&service, "cp_b", "Bravo", &request.request_ref, 1);
         let attachment_a = service
-            .attach_channel("cp_a", "Alpha", channel_sender())
+            .attach_channel("cp_a", "Alpha", None, channel_sender())
             .expect("attach a");
         assert_eq!(
             service
@@ -1036,16 +1132,14 @@ mod tests {
     #[test]
     fn revoking_one_control_plane_keeps_other_channels() {
         let (service, _) = fixture();
-        let request = service
-            .request_connection("session_x", false)
-            .expect("request");
+        let request = service.request_connection("session_x").expect("request");
         approve(&service, "cp_a", "Alpha", &request.request_ref, 0);
         approve(&service, "cp_b", "Bravo", &request.request_ref, 1);
         let attachment_a = service
-            .attach_channel("cp_a", "Alpha", channel_sender())
+            .attach_channel("cp_a", "Alpha", None, channel_sender())
             .expect("attach a");
         let attachment_b = service
-            .attach_channel("cp_b", "Bravo", channel_sender())
+            .attach_channel("cp_b", "Bravo", None, channel_sender())
             .expect("attach b");
         let authorization = service
             .snapshot_for("cp_a")
@@ -1083,26 +1177,42 @@ mod tests {
     }
 
     #[test]
-    fn requests_expire_and_session_close_cancels_only_that_session() {
-        let (service, now) = fixture();
-        let first = service
-            .request_connection("session_x", false)
-            .expect("first");
-        let second = service
-            .request_connection("session_y", false)
-            .expect("second");
-        assert_eq!(service.cleanup_session("session_x"), 1);
+    fn sessions_share_one_invitation_and_the_last_waiter_close_cancels_it() {
+        let (service, _) = fixture();
+        let first = service.request_connection("session_x").expect("first");
+        let second = service.request_connection("session_y").expect("second");
+        assert_eq!(first.request_ref, second.request_ref);
+        assert_eq!(
+            service.snapshot_for("cp_a").unwrap().pending_requests.len(),
+            1
+        );
+        assert_eq!(
+            service.snapshot_for("cp_a").unwrap().pending_requests[0].requester_session_id,
+            "session_x"
+        );
         assert_eq!(
             service
-                .snapshot_for("cp_a")
+                .latest_request_for_session("session_y")
                 .unwrap()
-                .pending_requests
-                .iter()
-                .map(|request| request.request_ref.as_str())
-                .collect::<Vec<_>>(),
-            vec![second.request_ref.as_str()]
+                .request_ref,
+            first.request_ref
         );
-        *now.lock().unwrap() += THCTL_INSTANCE_CONNECTION_REQUEST_TTL + ChronoDuration::seconds(1);
+
+        assert_eq!(service.cleanup_session("session_x"), 0);
+        assert_eq!(
+            service.snapshot_for("cp_a").unwrap().pending_requests.len(),
+            1
+        );
+        assert!(service.latest_request_for_session("session_x").is_none());
+        assert_eq!(
+            service
+                .latest_request_for_session("session_y")
+                .unwrap()
+                .request_ref,
+            first.request_ref
+        );
+
+        assert_eq!(service.cleanup_session("session_y"), 1);
         assert_eq!(
             service.snapshot_for("cp_a").unwrap().pending_requests.len(),
             0
@@ -1111,9 +1221,138 @@ mod tests {
             service.request_outcome(&first.request_ref).unwrap().state,
             ThctlRequestOutcomeState::Cancelled
         );
+        assert_ne!(
+            service.request_connection("session_x").unwrap().request_ref,
+            first.request_ref
+        );
+    }
+
+    #[test]
+    fn pending_invitation_expires_after_the_approval_window() {
+        let (service, now) = fixture();
+        let request = service.request_connection("session_x").expect("request");
+        *now.lock().unwrap() += THCTL_INSTANCE_CONNECTION_REQUEST_TTL + ChronoDuration::seconds(1);
         assert_eq!(
-            service.request_outcome(&second.request_ref).unwrap().state,
+            service.snapshot_for("cp_a").unwrap().pending_requests.len(),
+            0
+        );
+        assert_eq!(
+            service.request_outcome(&request.request_ref).unwrap().state,
             ThctlRequestOutcomeState::Expired
         );
+    }
+
+    #[test]
+    fn active_connect_reuses_authorization_and_hides_the_invitation() {
+        let (service, _) = fixture();
+        let invitation = service.request_connection("session_x").expect("request");
+        let request = ThctlInstanceConnectionConnectAuthorize {
+            expected_generation: service.generation().to_string(),
+            display_name: "Alpha".to_string(),
+            address: Some("192.168.139.109".to_string()),
+        };
+        let first = service
+            .connect("cp_a", "Alpha", &request)
+            .expect("active connect");
+        assert_eq!(first.authorization_revision, 1);
+        assert_eq!(
+            service.snapshot_for("cp_a").unwrap().connections[0]
+                .address
+                .as_deref(),
+            Some("192.168.139.109")
+        );
+        assert_eq!(
+            service.snapshot_for("cp_a").unwrap().pending_requests.len(),
+            0
+        );
+        assert_eq!(
+            service.snapshot_for("cp_b").unwrap().pending_requests[0].request_ref,
+            invitation.request_ref
+        );
+
+        let repeated = service
+            .connect("cp_a", "Alpha", &request)
+            .expect("repeated active connect");
+        assert_eq!(repeated.authorization_revision, 1);
+        assert_eq!(repeated.authorized_at, first.authorized_at);
+        assert_eq!(service.snapshot_for("cp_a").unwrap().connections.len(), 1);
+    }
+
+    #[test]
+    fn default_control_plane_selection_is_revisioned_and_cleared_on_revoke() {
+        let (service, _) = fixture();
+        let request = service.request_connection("session_x").expect("request");
+        approve(&service, "cp_a", "Alpha", &request.request_ref, 0);
+        approve(&service, "cp_b", "Bravo", &request.request_ref, 1);
+
+        let first = service
+            .set_default_control_plane(
+                "cp_a",
+                &ThctlInstanceConnectionDefault {
+                    expected_generation: service.generation().to_string(),
+                    expected_default_revision: 0,
+                },
+            )
+            .expect("default a");
+        assert_eq!(first.default_revision, 1);
+        assert_eq!(service.default_control_plane_id().as_deref(), Some("cp_a"));
+        let snapshot = service.snapshot_for("cp_b").unwrap();
+        assert_eq!(snapshot.default_control_plane_id.as_deref(), Some("cp_a"));
+        assert_eq!(snapshot.default_control_plane_revision, 1);
+
+        let repeated = service
+            .set_default_control_plane(
+                "cp_a",
+                &ThctlInstanceConnectionDefault {
+                    expected_generation: service.generation().to_string(),
+                    expected_default_revision: 1,
+                },
+            )
+            .expect("idempotent default a");
+        assert_eq!(repeated.default_revision, 1);
+        assert_eq!(repeated.snapshot_revision, snapshot.revision);
+
+        let stale = service
+            .set_default_control_plane(
+                "cp_a",
+                &ThctlInstanceConnectionDefault {
+                    expected_generation: service.generation().to_string(),
+                    expected_default_revision: 0,
+                },
+            )
+            .expect_err("stale default revision");
+        assert_eq!(stale.code, "THCTL_CONNECTION_DEFAULT_STALE");
+
+        let switched = service
+            .set_default_control_plane(
+                "cp_b",
+                &ThctlInstanceConnectionDefault {
+                    expected_generation: service.generation().to_string(),
+                    expected_default_revision: 1,
+                },
+            )
+            .expect("default b");
+        assert_eq!(switched.default_revision, 2);
+
+        let authorization_b = service
+            .snapshot_for("cp_b")
+            .unwrap()
+            .connections
+            .into_iter()
+            .find(|connection| connection.control_plane_id == "cp_b")
+            .expect("authorization b");
+        service
+            .revoke(
+                "cp_b",
+                &ThctlInstanceConnectionRevoke {
+                    expected_generation: service.generation().to_string(),
+                    expected_authorization_revision: authorization_b.authorization_revision,
+                },
+            )
+            .expect("revoke b");
+        let after_revoke = service.snapshot_for("cp_a").unwrap();
+        assert_eq!(after_revoke.default_control_plane_id, None);
+        assert_eq!(after_revoke.default_control_plane_revision, 3);
+        assert_eq!(service.default_control_plane_id(), None);
     }
 }

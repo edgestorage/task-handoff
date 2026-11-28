@@ -17,6 +17,7 @@ const snapshot: ThctlInstanceConnectionSnapshot = {
   instanceId: "inst_one",
   generation: "generation-2",
   revision: 9,
+  defaultControlPlaneRevision: 0,
   pendingRequests: [
     {
       requestRef: "request-b",
@@ -120,7 +121,7 @@ test("approval projections combine all instances in stable request order", () =>
   assert.equal(items[0]?.generation, "generation-2");
 });
 
-test("the session toolbar owns the bot entry and revokes with the current authorization revision", () => {
+test("the session toolbar owns the bot entry, default selection, and internal revisions stay out of the panel", () => {
   const panel = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.vue", import.meta.url), "utf8");
   const popover = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/ThctlInstanceConnectionsPopover.vue", import.meta.url), "utf8");
   const workbench = fs.readFileSync(new URL("../src/apps/control-plane/ControlPlaneWorkbench.vue", import.meta.url), "utf8");
@@ -129,11 +130,22 @@ test("the session toolbar owns the bot entry and revokes with the current author
   assert.match(workbench, /provide\(thctlInstanceConnectionsContextKey, thctlConnections\)/);
   assert.match(popover, /sharedControlPlaneClient\.auth\.identity\(\)/);
   assert.match(popover, /context\.revoke\(props\.instanceId, connection\)/);
-  assert.match(popover, /connection\.authorizationRevision/);
+  assert.doesNotMatch(popover, /authorizationRevision/);
+  assert.doesNotMatch(popover, /requestRevision/);
+  assert.match(popover, /context\.setDefault\(props\.instanceId\)/);
+  assert.match(popover, /supportsThctlInstanceDefaultSelection\(props\.capabilities\)/);
+  assert.match(popover, /snapshot\?\.defaultControlPlaneId/);
+  assert.match(popover, /class="thctl-connections-popover p-0"/);
   assert.match(popover, /PopoverContent[\s\S]*?:collision-padding="12"/);
   assert.match(popover, /var\(--reka-popover-content-available-width/);
   assert.match(popover, /var\(--reka-popover-content-available-height/);
   assert.match(popover, /font-size: 12px/);
+  assert.match(popover, /<Popover v-if="supported && connectionCount > 0"/);
+  assert.match(popover, /<Button[\s\S]*?variant="outline"[\s\S]*?size="sm"[\s\S]*?class="thctl-connections-trigger"/);
+  assert.match(popover, /<span v-if="connectionCount >= 2" class="thctl-connections-count"/);
+  assert.doesNotMatch(popover, /\{\{\s*connection\.controlPlaneId\s*\}\}/);
+  assert.doesNotMatch(popover, /authorizationScopes/);
+  assert.match(popover, /<small v-if="connection.address"[^>]*>\{\{ connection.address \}\}<\/small>/);
 });
 
 test("snapshot recovery drops only the failed instance", () => {

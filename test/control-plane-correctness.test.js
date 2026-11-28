@@ -537,6 +537,42 @@ test("AI session workspace identity is capability-gated for v0.0.21 controlled i
   assert.equal(requests[2].route, "/repository/ai-session-workspace/inspect");
 });
 
+test("creation mention search is capability-gated and forwards the resolved workspace selection", async () => {
+  const requests = [];
+  let instance = { capabilities: { features: { aiSessionWorkspaceSelection: true } }, config: { defaultCodexPermissionMode: "ask" } };
+  const service = new AiSessionActionService({
+    requireInstance: async () => instance,
+    request: async (_instance, route, init) => {
+      requests.push({ route, body: init?.body ? JSON.parse(init.body) : undefined });
+      return {
+        cwd: "/workspace/project",
+        query: "main",
+        requestId: "mention_creation",
+        candidates: [{ kind: "file", name: "main.ts", path: "src/main.ts" }],
+        complete: true,
+      };
+    },
+    requireRuntime: async () => ({ type: "local" }),
+  });
+  const input = {
+    cwd: { type: "runtime-path", path: "/workspace/project" },
+    workspaceSelection: { type: "worktree", repositoryContextId: "repo_context", worktreeId: "wt_feature" },
+    query: "main",
+  };
+
+  await assert.rejects(
+    service.searchCreationMentionFiles("instance-legacy", input),
+    (error) => error.statusCode === 409 && error.code === "AI_SESSION_CREATION_MENTIONS_UNSUPPORTED",
+  );
+  assert.deepEqual(requests, []);
+
+  instance = { capabilities: { features: { aiSessionCreationMentions: true } }, config: { defaultCodexPermissionMode: "ask" } };
+  const result = await service.searchCreationMentionFiles("instance-current", input);
+  assert.deepEqual(requests, [{ route: "/repository/ai-session-workspace/mentions/files", body: input }]);
+  assert.equal(result.requestId, "mention_creation");
+  assert.equal("sessionId" in result, false);
+});
+
 test("node agent startup tolerates a host without a WSL runtime when prefetching the base template", async (t) => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-node-agent-prefetch-"));
   const nodeAgent = await createNodeAgentApp({

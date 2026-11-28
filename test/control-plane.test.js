@@ -792,6 +792,8 @@ test("app inventory protocol is strict and stored legacy app capability is disca
       supported: false,
       providers: [],
       authorizationScopes: [],
+      defaultSelection: false,
+      activeConnect: false,
       streamTransport: { supported: false, maxFrameBytes: 128 * 1024, maxStreams: 64 },
     },
   } });

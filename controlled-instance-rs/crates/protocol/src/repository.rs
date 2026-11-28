@@ -271,6 +271,16 @@ pub enum AiSessionWorkspaceSelection {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiSessionWorkspaceMentionFileSearchInput {
+    pub cwd: RepositoryRuntimePathInput,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace_selection: Option<AiSessionWorkspaceSelection>,
+    #[serde(default)]
+    pub query: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RepositoryStartAiSessionRequest {
     pub agent: String,
     pub workspace_selection: AiSessionWorkspaceSelection,

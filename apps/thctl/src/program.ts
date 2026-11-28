@@ -84,6 +84,15 @@ async function executeLeaf(leaf: CliLeaf, context: CliContext, command: Command)
   if (options.table === true && options.json === true) {
     throw usageError("CLI_OUTPUT_FORMAT_CONFLICT", "`--json` and `--table` cannot be used together.");
   }
+  const direct = options.direct === true;
+  const broker = options.broker === true;
+  if (direct && broker) {
+    throw usageError("CLI_CONNECTION_ROUTE_CONFLICT", "`--direct` and `--broker` cannot be used together.");
+  }
+  if (broker && typeof options.profile === "string" && options.profile.trim()) {
+    throw usageError("CLI_CONNECTION_ROUTE_CONFLICT", "`--broker` cannot be used with `--profile`; choose one connection route.");
+  }
+  context.connectionRoute = broker ? "broker" : direct ? "direct" : undefined;
   context.profile = typeof options.profile === "string" ? options.profile : context.profile;
   context.yes = options.yes === true;
   context.dryRun = options["dry-run"] === true;

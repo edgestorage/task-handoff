@@ -56,7 +56,7 @@ thctl schema --format json
 ```
 
 - 全局输出参数：默认 JSON；`--table` 切换到人读表格，`--json` 保留为显式兼容别名。两者不能同时使用。
-- 其他全局参数：`--profile <label>`、`--yes`、`--dry-run`、`--token-stdin`、`--no-update-check`；需要请求体的命令单独声明 `--config <file>`。
+- 其他全局参数：`--profile <label>`、`--direct`、`--broker`、`--yes`、`--dry-run`、`--token-stdin`、`--no-update-check`；需要请求体的命令单独声明 `--config <file>`。
 - 密钥只从 `--config <file>` 或 `--token-stdin` 进入，位置参数与普通选项不接受 secret；`--dry-run`、stderr 与错误详情中的 secret 统一脱敏为 `***`。
 - 写命令默认要求交互确认；非 TTY 环境必须显式 `--yes`，`--dry-run` 只打印将要发送的请求。
 - 数据写 stdout、诊断写 stderr；默认 JSON 保留服务端 wire 字段名，默认错误也输出结构化 JSON。
@@ -67,7 +67,9 @@ thctl schema --format json
 - 配置目录默认 `~/.config/task-handoff/cli`（遵循 `XDG_CONFIG_HOME`），可用 `TASK_HANDOFF_CLI_CONFIG_DIR` 覆盖。
 - `profiles.json` 只保存 origin、`controlPlaneId`、指纹、协议版本与 capability 快照，不含任何密钥。
 - session token 保存在独立的 `credentials.json`（0600，目录 0700）；后续可替换为系统 keychain 而不影响上层。
-- profile 选择优先级：`--profile` > `TASK_HANDOFF_CLI_PROFILE` > `thctl profile use` 设置的默认 profile；完全没有 profile 时会先尝试检测本机运行的控制面板。
+- 连接路由优先级：显式 `--profile` / `TASK_HANDOFF_CLI_PROFILE` 直连指定 profile，`--direct` 直连默认 profile；默认情况下，受管实例内的 broker 优先于默认 profile，`--broker` 可强制走实例审批连接。`--broker` 不能与 `--profile`、`--direct` 同时使用。
+- 完全没有 profile 且不在受管实例内时，CLI 会先尝试检测本机运行的控制面板。
+- `login` / `logout` 只操作直连 profile；受管实例的 broker 没有用户级 CLI 会话，必须用 `--profile` 或 `--direct` 指定直连目标。
 - 本机桌面 control-plane（`--auth-mode disabled`）无需先 `profile add`：CLI 读取用户级运行态锁验证进程与身份后自动写入受管的 `local` profile，并签发可审计的本地信任会话；远程或已启用用户管理的控制面板仍走 Web/device 授权。
 - 身份变化不会被自动接受，必须用 `thctl profile trust <label> --yes` 显式重新信任。
 

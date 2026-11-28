@@ -54,6 +54,7 @@ import { assertCan, assertCanAccessResolvedResource, cloudAccountAuthorization, 
 import { cloudEventAllowed, cloudRelayRouteReachable, routeAuthorization } from "./cloud-relay-authorization.ts";
 import { resolveRequestResourceScopes } from "../auth/resource-scope.ts";
 import { controlPlaneRequestActor, setControlPlaneRequestActor } from "./request-actor.ts";
+import { controlPlaneAuthSession } from "./auth-session.ts";
 import { THCTL_INTERNAL_ACTOR_HEADER, THCTL_INTERNAL_APPROVAL_OWNER_HEADER } from "./internal-headers.ts";
 import { registerControlPlaneManagementRoutes } from "./management-routes.ts";
 import { registerInstanceProxyRoutes } from "./instance-proxy-routes.ts";
@@ -1173,7 +1174,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     const thctlActor = typeof thctlActorToken === "string" ? thctlInternalActors.get(thctlActorToken) : undefined;
     if (thctlActor) {
       thctlInternalActors.delete(thctlActorToken as string);
-      setControlPlaneRequestActor(request, thctlActor);
+      setControlPlaneRequestActor(request, thctlActor, { source: "managed-instance" });
       await authorizeResolvedActor(thctlActor, request, securityUrl);
       return;
     }
@@ -1710,14 +1711,8 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
   });
 
   app.get("/api/auth/session", { config: PUBLIC_CONTROL_PLANE_ROUTE }, async (request) => {
-    // A relayed cloud account has no local session; report the official account
-    // as the authenticated principal so relay profiles behave like signed-in clients.
-    const actor = controlPlaneRequestActor(request);
-    if (actor?.type === "cloud-account") {
-      return { data: { ...await auth.state(), authenticated: true, authorization: cloudAccountAuthorization(actor) } };
-    }
     const credential = requestSessionCredential(request);
-    return { data: await auth.currentSession(credential.token, credential.clientTypes, { remoteAddress: requestRemoteAddress(request) }) };
+    return { data: await controlPlaneAuthSession(request, auth, credential, requestRemoteAddress(request)) };
   });
   app.post("/api/auth/bootstrap-admin", { config: PUBLIC_CONTROL_PLANE_ROUTE }, async (request, reply) => {
     const user = await auth.bootstrapAdmin(request.body);

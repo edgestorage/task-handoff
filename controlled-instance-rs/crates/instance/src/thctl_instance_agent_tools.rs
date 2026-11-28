@@ -40,6 +40,8 @@ struct ConnectionToolOutput {
     status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     request_ref: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    default_control_plane_id: Option<String>,
     connections: Vec<ConnectionToolConnection>,
     pending_requests: Vec<ConnectionToolPending>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -79,15 +81,7 @@ impl ThctlInstanceAgentTools {
         input: ThctlInstanceConnectionToolInput,
     ) -> Value {
         let retry = input.retry.unwrap_or(false);
-        if self
-            .connections
-            .authorized_connections()
-            .iter()
-            .any(|connection| {
-                connection.state
-                    != controlled_instance_protocol::ThctlInstanceConnectionState::Disconnected
-            })
-        {
+        if !self.connections.authorized_connections().is_empty() {
             return self.connection_output(requester_session_id, None);
         }
 
@@ -117,16 +111,7 @@ impl ThctlInstanceAgentTools {
             return self.connection_output(requester_session_id, None);
         }
 
-        let restart = outcome.as_ref().is_some_and(|outcome| {
-            matches!(
-                outcome.state,
-                ThctlRequestOutcomeState::Pending | ThctlRequestOutcomeState::Decided
-            )
-        });
-        let request = match self
-            .connections
-            .request_connection(requester_session_id, restart)
-        {
+        let request = match self.connections.request_connection(requester_session_id) {
             Ok(request) => request,
             Err(error) => return connection_error_output(error),
         };
@@ -145,6 +130,7 @@ impl ThctlInstanceAgentTools {
             self.connections
                 .latest_request_for_session(requester_session_id)
         });
+        let default_control_plane_id = self.connections.default_control_plane_id();
         let connections = self
             .connections
             .authorized_connections()
@@ -171,15 +157,33 @@ impl ThctlInstanceAgentTools {
                 .iter()
                 .filter(|connection| connection.state == "connected")
                 .count();
+            let default_connection_connected =
+                default_control_plane_id.as_ref().is_some_and(|id| {
+                    connections.iter().any(|connection| {
+                        &connection.control_plane_id == id && connection.state == "connected"
+                    })
+                });
+            let all_disconnected = connections
+                .iter()
+                .all(|connection| connection.state == "disconnected");
             return serde_json::to_value(ConnectionToolOutput {
                 status: "granted",
                 request_ref: outcome.as_ref().map(|outcome| outcome.request_ref.clone()),
+                default_control_plane_id: default_control_plane_id.clone(),
                 connections,
                 pending_requests: Vec::new(),
-                message: Some(if connected == 1 {
+                message: Some(if default_control_plane_id.is_some() {
+                    if default_connection_connected {
+                        "Run ordinary `thctl` commands in this AI Session shell; they use the default Control Plane automatically.".to_string()
+                    } else {
+                        "The default Control Plane is not connected. Reconnect it in the instance connection panel; ordinary `thctl` commands will not fall back to another Control Plane.".to_string()
+                    }
+                } else if connected == 1 {
                     "Run ordinary `thctl` commands in this AI Session shell.".to_string()
                 } else if connected > 1 {
-                    "Set TASK_HANDOFF_THCTL_CONTROL_PLANE_ID to one controlPlaneId, then run ordinary `thctl` commands.".to_string()
+                    "Choose a default Control Plane in the instance connection panel, or set TASK_HANDOFF_THCTL_CONTROL_PLANE_ID for an explicit one-off override.".to_string()
+                } else if all_disconnected {
+                    "An instance connection is already authorized. Reconnect that Control Plane in the instance connection panel; a new approval is not required.".to_string()
                 } else {
                     "The approved Control Plane connection is still being established.".to_string()
                 }),
@@ -198,6 +202,7 @@ impl ThctlInstanceAgentTools {
         serde_json::to_value(ConnectionToolOutput {
             status: if pending { "pending" } else { "unavailable" },
             request_ref: outcome.as_ref().map(|outcome| outcome.request_ref.clone()),
+            default_control_plane_id: None,
             connections: Vec::new(),
             pending_requests: if pending {
                 outcome
@@ -278,6 +283,7 @@ fn definitive_outcome_message(outcome: &ThctlRequestOutcome) -> Option<Connectio
         ThctlRequestOutcomeState::Expired => Some(ConnectionToolOutput {
             status: "expired",
             request_ref: Some(outcome.request_ref.clone()),
+            default_control_plane_id: None,
             connections: Vec::new(),
             pending_requests: Vec::new(),
             message: Some("The instance connection approval expired. Call thctl_instance_connection with retry=true when the user wants to request a new approval.".to_string()),
@@ -285,6 +291,7 @@ fn definitive_outcome_message(outcome: &ThctlRequestOutcome) -> Option<Connectio
         ThctlRequestOutcomeState::Cancelled => Some(ConnectionToolOutput {
             status: "cancelled",
             request_ref: Some(outcome.request_ref.clone()),
+            default_control_plane_id: None,
             connections: Vec::new(),
             pending_requests: Vec::new(),
             message: Some("The AI Session closed before the instance connection was approved. Call thctl_instance_connection with retry=true to request a new approval.".to_string()),
@@ -299,6 +306,7 @@ fn definitive_outcome_message(outcome: &ThctlRequestOutcome) -> Option<Connectio
             Some(ConnectionToolOutput {
                 status: "denied",
                 request_ref: Some(outcome.request_ref.clone()),
+                default_control_plane_id: None,
                 connections: Vec::new(),
                 pending_requests: Vec::new(),
                 message: Some("The available Control Plane denied this instance connection. Call thctl_instance_connection with retry=true only when the user wants to request a new approval.".to_string()),
@@ -312,6 +320,7 @@ fn connection_error_output(error: ThctlConnectionError) -> Value {
     serde_json::to_value(ConnectionToolOutput {
         status: "unavailable",
         request_ref: None,
+        default_control_plane_id: None,
         connections: Vec::new(),
         pending_requests: Vec::new(),
         message: Some(error.message),
@@ -323,4 +332,111 @@ fn parse_timestamp(value: &str) -> i64 {
     chrono::DateTime::parse_from_rfc3339(value)
         .map(|timestamp| timestamp.timestamp_millis())
         .unwrap_or(i64::MIN)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::thctl_instance_connections::ThctlInstanceConnectionService;
+    use controlled_instance_protocol::{
+        ThctlInstanceConnectionDecision, ThctlInstanceConnectionDecisionKind,
+    };
+    use serde_json::json;
+    use std::sync::{Arc, Mutex};
+    use tokio::sync::mpsc;
+
+    fn fixture() -> (Arc<ThctlInstanceConnectionService>, ThctlInstanceAgentTools) {
+        let now = Arc::new(Mutex::new(1_800_000_000_000_i64));
+        let clock = now.clone();
+        let service = Arc::new(ThctlInstanceConnectionService::with_clock(
+            "instance_one",
+            "generation_one",
+            crate::thctl_instance_connections::THCTL_INSTANCE_CONNECTION_REQUEST_TTL,
+            Arc::new(move || {
+                chrono::DateTime::from_timestamp_millis(*clock.lock().unwrap()).unwrap()
+            }),
+        ));
+        let tools = ThctlInstanceAgentTools::with_clock(
+            service.clone(),
+            Arc::new(move || *now.lock().unwrap()),
+            Duration::ZERO,
+        );
+        (service, tools)
+    }
+
+    fn approve(service: &ThctlInstanceConnectionService, request_ref: &str) {
+        service
+            .decide(
+                "cp_a",
+                "Alpha",
+                request_ref,
+                &ThctlInstanceConnectionDecision {
+                    decision: ThctlInstanceConnectionDecisionKind::Approve,
+                    expected_generation: service.generation().to_string(),
+                    expected_request_revision: 0,
+                },
+            )
+            .expect("approval");
+    }
+
+    #[tokio::test]
+    async fn another_session_joins_the_same_pending_invitation() {
+        let (service, tools) = fixture();
+        let first = tools
+            .connection("session_one", ThctlInstanceConnectionToolInput::default())
+            .await;
+        assert_eq!(first["status"], json!("pending"));
+        let request_ref = first["requestRef"].as_str().unwrap().to_string();
+
+        let second = tools
+            .connection("session_two", ThctlInstanceConnectionToolInput::default())
+            .await;
+        assert_eq!(second["status"], json!("pending"));
+        assert_eq!(second["requestRef"], json!(request_ref));
+        assert_eq!(
+            service.snapshot_for("cp_a").unwrap().pending_requests.len(),
+            1
+        );
+        assert_eq!(
+            service.snapshot_for("cp_a").unwrap().pending_requests[0].requester_session_id,
+            "session_one"
+        );
+
+        approve(&service, &request_ref);
+        let (sender, _receiver) = mpsc::channel(8);
+        service
+            .attach_channel("cp_a", "Alpha", None, sender)
+            .expect("attach");
+        let granted = tools
+            .connection("session_two", ThctlInstanceConnectionToolInput::default())
+            .await;
+        assert_eq!(granted["status"], json!("granted"));
+    }
+
+    #[tokio::test]
+    async fn disconnected_authorization_is_reused_without_a_new_request() {
+        let (service, tools) = fixture();
+        let request = service.request_connection("session_one").expect("request");
+        approve(&service, &request.request_ref);
+        let (sender, _receiver) = mpsc::channel(8);
+        let attachment = service
+            .attach_channel("cp_a", "Alpha", None, sender)
+            .expect("attach");
+        assert!(service.detach_channel("cp_a", attachment.channel_id));
+
+        let output = tools
+            .connection("session_two", ThctlInstanceConnectionToolInput::default())
+            .await;
+        assert_eq!(output["status"], json!("granted"));
+        assert_eq!(output["connections"][0]["state"], json!("disconnected"));
+        assert_eq!(output["pendingRequests"], json!([]));
+        assert!(output["message"]
+            .as_str()
+            .unwrap()
+            .contains("Reconnect that Control Plane"));
+        assert_eq!(
+            service.snapshot_for("cp_a").unwrap().pending_requests.len(),
+            0
+        );
+    }
 }

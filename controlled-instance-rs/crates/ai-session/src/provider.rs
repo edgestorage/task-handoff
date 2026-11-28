@@ -1,4 +1,5 @@
 use crate::codex_app_server::CodexSubAgentTracker;
+use crate::references::resolve_references;
 use crate::{
     AiSession, AiSessionAttachmentDraftStreams, AiSessionConversationAttachmentStore,
     AiSessionMessageAttachmentInput, AiSessionRuntime, AiSessionStoreError,
@@ -779,23 +780,17 @@ pub trait AiSessionControlProvider: Send + Sync {
 
     async fn mention_catalog(
         &self,
-        _session: &AiSession,
+        session: &AiSession,
     ) -> Result<AiSessionMentionCatalog, ProviderError> {
-        Err(ProviderError::unsupported(format!(
-            "{} sessions do not expose mention candidates.",
-            self.agent()
-        )))
+        crate::workspace_mentions::workspace_mention_source().catalog(session)
     }
 
     async fn search_mention_files(
         &self,
-        _session: &AiSession,
-        _query: &str,
+        session: &AiSession,
+        query: &str,
     ) -> Result<AiSessionMentionFileSearch, ProviderError> {
-        Err(ProviderError::unsupported(format!(
-            "{} sessions do not expose file mention search.",
-            self.agent()
-        )))
+        crate::workspace_mentions::workspace_mention_source().search_files(session, query)
     }
 
     async fn execute_command(
@@ -2217,16 +2212,6 @@ impl AiSessionController {
                 400,
             ));
         }
-        if !input.message.references.is_empty() && session.agent != "codex" {
-            return Err(ProviderError::new(
-                "AI_SESSION_REFERENCES_UNSUPPORTED",
-                format!(
-                    "{} sessions do not support Codex references.",
-                    session.agent
-                ),
-                400,
-            ));
-        }
         input.message.message = message;
         let staged = self.stage_message(session, &input.message)?;
         if allow_queue {
@@ -2513,35 +2498,41 @@ impl AiSessionController {
         if references.is_empty() {
             return Ok(Vec::new());
         }
-        let catalog = self
-            .provider(&session.agent)?
-            .mention_catalog(session)
-            .await?;
+        let provider = self.provider(&session.agent)?;
+        let mentions = provider.capability().mentions.unwrap_or_default();
+        let allow_structured = mentions.skills || mentions.plugins || mentions.apps;
+        let resolved = resolve_references(session, references, allow_structured)?;
+        if !resolved
+            .all
+            .iter()
+            .any(|reference| matches!(reference.kind.as_str(), "skill" | "app" | "plugin"))
+        {
+            return Ok(resolved.all);
+        }
+        let catalog = provider.mention_catalog(session).await?;
         let available = catalog
             .candidates
             .iter()
             .filter(|candidate| matches!(candidate.kind.as_str(), "skill" | "app" | "plugin"))
             .map(|candidate| format!("{}:{}", candidate.kind.as_str(), candidate.path))
             .collect::<HashSet<_>>();
-        let mut seen = HashSet::new();
-        let mut validated = Vec::new();
-        for reference in references {
+        for reference in &resolved.all {
+            if !matches!(reference.kind.as_str(), "skill" | "app" | "plugin") {
+                continue;
+            }
             let key = format!("{}:{}", reference.kind, reference.path);
             if !available.contains(&key) {
                 return Err(ProviderError::new(
                     "AI_SESSION_REFERENCE_UNAVAILABLE",
                     format!(
-                        "{} reference is not available in the current Codex session: {}",
-                        reference.kind, reference.name
+                        "{} reference is not available in the current {} session: {}",
+                        reference.kind, session.agent, reference.name
                     ),
                     409,
                 ));
             }
-            if seen.insert(key) {
-                validated.push(reference.clone());
-            }
         }
-        Ok(validated)
+        Ok(resolved.all)
     }
 
     pub async fn steer_queued_message(
@@ -4660,6 +4651,7 @@ mod tests {
                     },
                 ),
                 hierarchy: None,
+                mentions: None,
             }
         }
 
@@ -4755,6 +4747,7 @@ mod tests {
                 model_selection: None,
                 reasoning_effort: None,
                 hierarchy: None,
+                mentions: None,
             }
         }
 
@@ -4815,6 +4808,7 @@ mod tests {
                 model_selection: None,
                 reasoning_effort: None,
                 hierarchy: None,
+                mentions: None,
             }
         }
 
@@ -5693,6 +5687,60 @@ mod tests {
         assert!(!actions.create);
         let timeline = AiSessionProviderTimelineCapabilities::default();
         assert!(!timeline.live_items);
+    }
+
+    struct WorkspaceMentionsProvider;
+
+    #[async_trait]
+    impl AiSessionControlProvider for WorkspaceMentionsProvider {
+        fn agent(&self) -> &str {
+            "claude"
+        }
+
+        fn capability(&self) -> AiSessionProviderCapability {
+            AiSessionProviderCapability {
+                agent: "claude".to_string(),
+                actions: AiSessionProviderActions::default(),
+                permission_modes: Vec::new(),
+                timeline: AiSessionProviderTimelineCapabilities::default(),
+                model_selection: None,
+                reasoning_effort: None,
+                hierarchy: None,
+                mentions: Some(
+                    controlled_instance_protocol::AiSessionMentionCapabilities::files_and_directories(),
+                ),
+            }
+        }
+
+        async fn start_message(
+            &self,
+            _session: &AiSession,
+            _input: ProviderMessage,
+        ) -> Result<ProviderAction, ProviderError> {
+            unreachable!("reference validation happens before provider dispatch")
+        }
+    }
+
+    #[tokio::test]
+    async fn structured_references_follow_the_provider_mention_capability() {
+        let (_runtime, controller, _directory) = test_controller();
+        controller.register_provider(Arc::new(WorkspaceMentionsProvider));
+        let mut session = test_session();
+        session.agent = "claude".to_string();
+
+        let error = controller
+            .validate_references(
+                &session,
+                &[AiSessionReference {
+                    kind: "skill".to_string(),
+                    name: "Docs".to_string(),
+                    path: "/workspace/docs/SKILL.md".to_string(),
+                }],
+            )
+            .await
+            .expect_err("Claude does not consume structured references");
+
+        assert_eq!(error.code, "AI_SESSION_REFERENCES_UNSUPPORTED");
     }
 
     #[tokio::test]

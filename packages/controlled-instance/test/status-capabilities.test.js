@@ -19,6 +19,19 @@ test("instance capability reports come from the browser service capabilities", (
   assert.equal((server.match(/browserControl\.capabilities\(\)/g) || []).length, 3);
 });
 
+test("provider capability documents expose only supported structured mention domains", () => {
+  const server = source("server.ts");
+  const start = server.indexOf('agent: "codex"');
+  const claude = server.indexOf('agent: "claude"', start);
+  const openCode = server.indexOf('agent: "opencode"', claude);
+  const acp = server.indexOf("capability: () => ({", openCode);
+
+  assert.match(server.slice(start, claude), /mentions: \{[^}]*files: true,[^}]*directories: true,[^}]*skills: true,[^}]*plugins: true,[^}]*apps: true,/s);
+  assert.match(server.slice(claude, openCode), /mentions: \{[^}]*files: true,[^}]*directories: true,[^}]*skills: true,[^}]*plugins: false,[^}]*apps: false,/s);
+  assert.match(server.slice(openCode, acp), /mentions: \{[^}]*files: true,[^}]*directories: true,[^}]*skills: true,[^}]*plugins: false,[^}]*apps: false,/s);
+  assert.match(server.slice(acp), /mentions: \{[^}]*files: true,[^}]*directories: true,[^}]*skills: false,[^}]*plugins: false,[^}]*apps: false,/s);
+});
+
 test("thctl capability is enabled only after the managed chain is available", () => {
   assert.equal(THCTL_INSTANCE_CONNECTIONS_READY, true);
   assert.deepEqual(thctlInstanceConnectionsCapability(["codex", "opencode", "claude", "codex"]), {
@@ -26,6 +39,8 @@ test("thctl capability is enabled only after the managed chain is available", ()
     protocolVersion: "2026-11-26",
     providers: ["codex", "opencode"],
     authorizationScopes: ["instance"],
+    defaultSelection: true,
+    activeConnect: true,
     streamTransport: {
       supported: true,
       protocolVersion: "2026-11-26",
@@ -45,6 +60,8 @@ test("thctl capability advertises only providers that are actually available whe
     contractVersion: "2",
     providers: ["codex", "opencode"],
     authorizationScopes: ["instance"],
+    defaultSelection: true,
+    activeConnect: true,
     streamTransport: {
       supported: true,
       protocolVersion: "2026-11-26",

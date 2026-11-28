@@ -5,7 +5,9 @@ import Fastify from "fastify";
 import websocket from "@fastify/websocket";
 import WebSocket from "ws";
 import {
+  THCTL_INSTANCE_CONNECTIONS_CONNECT_PATH,
   THCTL_INSTANCE_CONNECTIONS_CONTROL_PLANE_HEADER,
+  THCTL_INSTANCE_CONNECTIONS_DEFAULT_PATH,
   THCTL_INSTANCE_CONNECTIONS_PATH,
   THCTL_INSTANCE_CONNECTIONS_PRIVATE_CHANNEL_PATH,
   THCTL_INSTANCE_CONNECTIONS_USER_HEADER,
@@ -159,6 +161,79 @@ test("private channel requires the verified Control Plane identity and marks dis
     await new Promise((resolve) => setTimeout(resolve, 50));
     const disconnected = await app.inject({ method: "GET", url: THCTL_INSTANCE_CONNECTIONS_PATH, headers: headers("cp_a") });
     assert.equal(disconnected.json().data.connections[0].connection.state, "disconnected");
+  } finally {
+    await app.close();
+  }
+});
+
+test("default Control Plane route updates the authoritative snapshot with stale-write protection", async () => {
+  const { app, service } = await fixture();
+  try {
+    const request = service.requestConnection("session_one");
+    service.decide("cp_a", "Alpha", request.requestRef, {
+      decision: "approve",
+      expectedGeneration: "generation_one",
+      expectedRequestRevision: 0,
+    });
+
+    const unauthorized = await app.inject({
+      method: "PUT",
+      url: THCTL_INSTANCE_CONNECTIONS_DEFAULT_PATH,
+      headers: headers("cp_b"),
+      payload: { expectedGeneration: "generation_one", expectedDefaultRevision: 0 },
+    });
+    assert.equal(unauthorized.statusCode, 403);
+
+    const selected = await app.inject({
+      method: "PUT",
+      url: THCTL_INSTANCE_CONNECTIONS_DEFAULT_PATH,
+      headers: headers("cp_a"),
+      payload: { expectedGeneration: "generation_one", expectedDefaultRevision: 0 },
+    });
+    assert.equal(selected.statusCode, 200, selected.body);
+    assert.equal(selected.json().data.controlPlaneId, "cp_a");
+    assert.equal(selected.json().data.defaultRevision, 1);
+
+    const snapshot = await app.inject({ method: "GET", url: THCTL_INSTANCE_CONNECTIONS_PATH, headers: headers("cp_a") });
+    assert.equal(snapshot.json().data.defaultControlPlaneId, "cp_a");
+    assert.equal(snapshot.json().data.defaultControlPlaneRevision, 1);
+
+    const stale = await app.inject({
+      method: "PUT",
+      url: THCTL_INSTANCE_CONNECTIONS_DEFAULT_PATH,
+      headers: headers("cp_a"),
+      payload: { expectedGeneration: "generation_one", expectedDefaultRevision: 0 },
+    });
+    assert.equal(stale.statusCode, 409);
+    assert.equal(stale.json().error.code, "THCTL_CONNECTION_DEFAULT_STALE");
+  } finally {
+    await app.close();
+  }
+});
+
+test("active connect authorizes the authenticated Control Plane and reuses its authorization", async () => {
+  const { app, service } = await fixture();
+  try {
+    const payload = { expectedGeneration: "generation_one", displayName: "Alpha" };
+    const connected = await app.inject({
+      method: "PUT",
+      url: THCTL_INSTANCE_CONNECTIONS_CONNECT_PATH,
+      headers: headers("cp_a"),
+      payload,
+    });
+    assert.equal(connected.statusCode, 200, connected.body);
+    assert.equal(connected.json().data.controlPlaneId, "cp_a");
+    assert.equal(connected.json().data.authorizationRevision, 1);
+
+    const repeated = await app.inject({
+      method: "PUT",
+      url: THCTL_INSTANCE_CONNECTIONS_CONNECT_PATH,
+      headers: headers("cp_a"),
+      payload,
+    });
+    assert.equal(repeated.statusCode, 200, repeated.body);
+    assert.equal(repeated.json().data.authorizationRevision, 1);
+    assert.equal(service.snapshotFor("cp_a").connections.length, 1);
   } finally {
     await app.close();
   }

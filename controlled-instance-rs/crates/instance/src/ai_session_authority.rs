@@ -38,6 +38,7 @@ pub(crate) fn event_trace_id(prefix: &str) -> String {
 
 pub struct AiSessionAuthority {
     instance_id: String,
+    node_id: Option<String>,
     stream_id: String,
     revision: u64,
     started_at: String,
@@ -58,12 +59,20 @@ impl AiSessionAuthority {
     ) -> Self {
         Self {
             instance_id: instance_id.into(),
+            node_id: None,
             stream_id: stream_id.into(),
             revision: 0,
             started_at,
             last_snapshot: None,
             history: VecDeque::new(),
         }
+    }
+
+    pub fn with_node_id(mut self, node_id: Option<String>) -> Self {
+        self.node_id = node_id
+            .map(|node_id| node_id.trim().to_string())
+            .filter(|node_id| !node_id.is_empty());
+        self
     }
 
     pub fn state(&self, snapshot: AiSessionsSnapshot) -> AiSessionsState {
@@ -160,13 +169,8 @@ impl AiSessionAuthority {
             "generatedAt": generated_at,
             "reason": reason,
         });
-        if let (Some(object), Some(node_id)) = (
-            meta.as_object_mut(),
-            std::env::var("TASK_HANDOFF_NODE_ID")
-                .ok()
-                .filter(|value| !value.trim().is_empty()),
-        ) {
-            object.insert("nodeId".to_string(), Value::String(node_id));
+        if let (Some(object), Some(node_id)) = (meta.as_object_mut(), self.node_id.as_deref()) {
+            object.insert("nodeId".to_string(), json!(node_id));
         }
         if self.revision > 0 {
             meta.as_object_mut().expect("meta object").insert(
@@ -510,5 +514,29 @@ mod tests {
         assert_eq!(delta["syncRequired"], false);
         assert_eq!(delta["events"][0]["type"], "ai-session.patch");
         assert_eq!(authority.delta("other", 1.0)["syncRequired"], true);
+    }
+
+    #[test]
+    fn node_identity_is_explicit_configuration_not_process_environment() {
+        let mut without_node =
+            AiSessionAuthority::new("ins_1", "ais_1", "2026-11-02T00:00:00.000Z".to_string());
+        let event = without_node
+            .prepare(
+                snapshot("2026-11-02T00:00:00.000Z", vec![summary("ses_1", "One")]),
+                "startup",
+            )
+            .expect("snapshot");
+        assert!(event.payload["meta"].get("nodeId").is_none());
+
+        let mut with_node =
+            AiSessionAuthority::new("ins_1", "ais_1", "2026-11-02T00:00:00.000Z".to_string())
+                .with_node_id(Some(" node_configured ".to_string()));
+        let event = with_node
+            .prepare(
+                snapshot("2026-11-02T00:00:00.000Z", vec![summary("ses_1", "One")]),
+                "startup",
+            )
+            .expect("snapshot");
+        assert_eq!(event.payload["meta"]["nodeId"], "node_configured");
     }
 }

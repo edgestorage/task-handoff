@@ -661,3 +661,127 @@ test("workspace worktree routes create an attached or detached worktree for the 
     await app.close();
   }
 });
+
+test("creation mention API searches the selected cwd or existing worktree without a session", async () => {
+  const fixture = createGitFixture();
+  fixture.write("src/current-only.ts", "current\n");
+  fixture.commit("current mention file");
+  const managedRoot = path.join(fixture.base, "managed-worktrees");
+  const app = require("fastify")();
+  registerRepositoryRoutes(app, {
+    appRuntime: { getSession: () => undefined, listSessions: () => [] },
+    aiSessions: { get: () => undefined, boundSnapshot: (sessions) => ({ sessions }) },
+    aiSessionCreate: { completedResult: () => undefined },
+    managedWorktreesRoot: managedRoot,
+    workspaceRoots: [fixture.base],
+  });
+  try {
+    const cwd = { type: "runtime-path", path: fixture.root };
+    const inspect = await app.inject({ method: "POST", url: "/api/repository/ai-session-workspace/inspect", payload: { cwd } });
+    assert.equal(inspect.statusCode, 200, JSON.stringify(inspect.json()));
+    const workspace = inspect.json().data;
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/repository/workspace/worktrees",
+      payload: { cwd, worktree: { mode: "new-branch", branchName: "feature/mentions", startRef: "HEAD", expectedSnapshotId: workspace.snapshotId } },
+    });
+    assert.equal(created.statusCode, 200, JSON.stringify(created.json()));
+    const worktreeId = created.json().data.worktreeId;
+    const worktreePath = managedPath(managedRoot, worktreeId);
+    fs.mkdirSync(path.join(worktreePath, "src"), { recursive: true });
+    fs.writeFileSync(path.join(worktreePath, "src", "worktree-only.ts"), "worktree\n");
+
+    const current = await app.inject({
+      method: "POST",
+      url: "/api/repository/ai-session-workspace/mentions/files",
+      payload: { cwd, query: "current-only" },
+    });
+    assert.equal(current.statusCode, 200, JSON.stringify(current.json()));
+    assert.equal("sessionId" in current.json().data, false);
+    assert.deepEqual(current.json().data.candidates, [{ kind: "file", name: "current-only.ts", path: "src/current-only.ts" }]);
+
+    const worktree = await app.inject({
+      method: "POST",
+      url: "/api/repository/ai-session-workspace/mentions/files",
+      payload: {
+        cwd,
+        workspaceSelection: { type: "worktree", repositoryContextId: workspace.repositoryContextId, worktreeId },
+        query: "  worktree-only  ",
+      },
+    });
+    assert.equal(worktree.statusCode, 200, JSON.stringify(worktree.json()));
+    assert.equal("sessionId" in worktree.json().data, false);
+    assert.equal(worktree.json().data.cwd, fs.realpathSync(worktreePath));
+    assert.deepEqual(worktree.json().data.candidates, [{ kind: "file", name: "worktree-only.ts", path: "src/worktree-only.ts" }]);
+
+    const stale = await app.inject({
+      method: "POST",
+      url: "/api/repository/ai-session-workspace/mentions/files",
+      payload: {
+        cwd,
+        workspaceSelection: { type: "worktree", repositoryContextId: "repo_stale", worktreeId },
+        query: "worktree-only",
+      },
+    });
+    assert.equal(stale.statusCode, 409);
+    assert.equal(stale.json().error.code, "REPOSITORY_STATE_STALE");
+
+    const missing = await app.inject({
+      method: "POST",
+      url: "/api/repository/ai-session-workspace/mentions/files",
+      payload: {
+        cwd,
+        workspaceSelection: { type: "worktree", repositoryContextId: workspace.repositoryContextId, worktreeId: "wt_missing" },
+        query: "worktree-only",
+      },
+    });
+    assert.equal(missing.statusCode, 404);
+    assert.equal(missing.json().error.code, "REPOSITORY_WORKTREE_NOT_FOUND");
+
+    const fileCwd = path.join(fixture.root, "not-a-directory.txt");
+    fs.writeFileSync(fileCwd, "file\n");
+    const invalidCwd = await app.inject({
+      method: "POST",
+      url: "/api/repository/ai-session-workspace/mentions/files",
+      payload: { cwd: { type: "runtime-path", path: fileCwd }, query: "current-only" },
+    });
+    assert.equal(invalidCwd.statusCode, 400);
+    assert.equal(invalidCwd.json().error.code, "REPOSITORY_CWD_INACCESSIBLE");
+  } finally {
+    await app.close();
+  }
+});
+
+test("creation mention API preserves AI session workspace errors", async () => {
+  const fixture = createGitFixture();
+  const app = require("fastify")();
+  registerRepositoryRoutes(app, {
+    appRuntime: { getSession: () => undefined, listSessions: () => [] },
+    aiSessions: { get: () => undefined, boundSnapshot: (sessions) => ({ sessions }) },
+    aiSessionCreate: { completedResult: () => undefined },
+    managedWorktreesRoot: path.join(fixture.base, "managed-worktrees"),
+    workspaceRoots: [fixture.base],
+    workspaceMentions: {
+      async searchWorkspaceFiles() {
+        throw Object.assign(new Error("AI session working directory does not exist."), {
+          code: "AI_SESSION_CWD_NOT_FOUND",
+          statusCode: 409,
+        });
+      },
+    },
+  });
+  try {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/repository/ai-session-workspace/mentions/files",
+      payload: { cwd: { type: "runtime-path", path: fixture.root }, query: "main" },
+    });
+    assert.equal(response.statusCode, 409);
+    assert.deepEqual(response.json().error, {
+      code: "AI_SESSION_CWD_NOT_FOUND",
+      message: "AI session working directory does not exist.",
+    });
+  } finally {
+    await app.close();
+  }
+});

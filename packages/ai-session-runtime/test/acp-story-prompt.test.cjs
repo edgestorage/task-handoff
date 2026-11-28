@@ -1,9 +1,11 @@
 const assert = require("node:assert/strict");
 const { once } = require("node:events");
-const { readFileSync } = require("node:fs");
+const fs = require("node:fs");
+const { readFileSync } = fs;
 const { mkdtemp, rm } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
+const { pathToFileURL } = require("node:url");
 const { setTimeout: delay } = require("node:timers/promises");
 const test = require("node:test");
 const ts = require("typescript");
@@ -78,6 +80,46 @@ test("ACP leaves the first user prompt unchanged and reports the original user m
     assert.ok(!JSON.stringify(prompt.params).includes("Story rules"));
     const { items } = await provider.timeline(registry.get(session.id));
     assert.deepEqual(items.filter((item) => item.type === "user-message").map((item) => item.text), ["hello"]);
+  } finally {
+    await provider.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("ACP projects workspace references as path text and file resource links", { timeout: 15_000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "taskhandoff-acp-references-"));
+  const capture = join(root, "capture.jsonl");
+  const { provider, registry } = providerFor(root, capture);
+  const file = join(root, "src", "main.ts");
+  const directory = join(root, "src", "nested");
+  try {
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(file, "export {};\n");
+    const created = await provider.createSession({ cwd: root });
+    const session = registry.start({ ...created, agent: "gemini" });
+    await provider.startMessage(session, {
+      message: "Review these",
+      references: [
+        { kind: "file", name: "main.ts", path: "src/main.ts" },
+        { kind: "directory", name: "nested", path: "src/nested" },
+      ],
+    });
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      if (captured(capture).some((request) => request.method === "session/prompt")) break;
+      await delay(20);
+    }
+
+    const prompt = captured(capture).find((request) => request.method === "session/prompt");
+    assert.deepEqual(prompt.params.prompt[0], {
+      type: "text",
+      text: "Review these\n\n文件路径：src/main.ts\n目录路径：src/nested",
+    });
+    assert.deepEqual(prompt.params.prompt[1], {
+      type: "resource_link",
+      name: "main.ts",
+      uri: pathToFileURL(fs.realpathSync(file)).href,
+    });
+    assert.equal(prompt.params.prompt.length, 2);
   } finally {
     await provider.close();
     await rm(root, { recursive: true, force: true });

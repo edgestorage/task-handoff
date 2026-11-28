@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION,
+  THCTL_INSTANCE_CONNECTIONS_CONNECT_PATH,
+  THCTL_INSTANCE_CONNECTIONS_DEFAULT_PATH,
   THCTL_INSTANCE_CONNECTIONS_WEBSOCKET_SUBPROTOCOL,
+  ThctlInstanceConnectionDefaultResultSchema,
+  ThctlInstanceConnectionDefaultSchema,
+  ThctlInstanceConnectionConnectAuthorizeSchema,
+  ThctlInstanceConnectionConnectResultSchema,
   ThctlInstanceConnectionDecisionResultSchema,
   ThctlInstanceConnectionDecisionSchema,
   ThctlInstanceConnectionRevokeResultSchema,
@@ -12,6 +18,8 @@ import {
   normalizeThctlInstanceConnectionsCapabilities,
   thctlInstanceConnectionDecisionPath,
   thctlInstanceConnectionRevokePath,
+  supportsThctlInstanceActiveConnect,
+  supportsThctlInstanceDefaultSelection,
   supportsThctlInstanceConnections,
 } from "@task-handoff/protocol/thctl-instance-connections";
 import {
@@ -21,6 +29,7 @@ import {
   ControlPlaneInstanceDirectoryCapabilitiesSchema,
   supportsDirectoryThctlInstanceConnections,
 } from "@task-handoff/protocol/control-plane-directory";
+import { eventTopic } from "../src/events.ts";
 import {
   ThctlInstanceControlChangedSchema,
   ThctlInstanceControlHelloSchema,
@@ -49,12 +58,18 @@ const capability = {
   contractVersion: "2",
   providers: ["codex", "opencode"],
   authorizationScopes: ["instance"],
+  defaultSelection: true,
+  activeConnect: true,
   streamTransport,
 };
 
 test("capsule capability is additive and a missing, malformed, or future version closes only this domain", () => {
   assert.equal(normalizeThctlInstanceConnectionsCapabilities(capability).supported, true);
   assert.equal(supportsThctlInstanceConnections(capability), true);
+  assert.equal(supportsThctlInstanceDefaultSelection(capability), true);
+  assert.equal(supportsThctlInstanceDefaultSelection({ ...capability, defaultSelection: undefined }), false);
+  assert.equal(supportsThctlInstanceActiveConnect(capability), true);
+  assert.equal(supportsThctlInstanceActiveConnect({ ...capability, activeConnect: undefined }), false);
   assert.equal(supportsInstanceThctlConnections({ features: { thctlInstanceConnections: capability } }), true);
   assert.equal(supportsInstanceThctlConnections({ features: {} }), false);
   assert.deepEqual(normalizeThctlInstanceConnectionsCapabilities({
@@ -89,12 +104,18 @@ test("directory projection carries the additive thctl capability without affecti
   assert.equal(supportsDirectoryThctlInstanceConnections({ thctlInstanceConnections: { supported: true } }), false);
 });
 
+test("instance connection changes use the instance event topic consumed by approval clients", () => {
+  assert.equal(eventTopic("thctl.instance-connections.changed"), "instances");
+});
+
 test("snapshot is the authority and drops duplicate control-plane entries", () => {
   const snapshot = normalizeThctlInstanceConnectionSnapshot({
     protocolVersion: THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION,
     instanceId: "instance_one",
     generation: "generation_one",
     revision: 7,
+    defaultControlPlaneId: "cp_b",
+    defaultControlPlaneRevision: 4,
     pendingRequests: [{
       requestRef: "request_one",
       revision: 2,
@@ -130,14 +151,24 @@ test("snapshot is the authority and drops duplicate control-plane entries", () =
   });
   assert.ok(snapshot);
   assert.deepEqual(snapshot.connections.map((entry) => entry.controlPlaneId), ["cp_a", "cp_b"]);
+  assert.equal(snapshot.defaultControlPlaneId, "cp_b");
+  assert.equal(snapshot.defaultControlPlaneRevision, 4);
   assert.equal(snapshot.pendingRequests[0]?.requestRef, "request_one");
   assert.equal(ThctlInstanceConnectionSnapshotSchema.safeParse({ ...snapshot, revision: -1 }).success, false);
+  const staleDefault = normalizeThctlInstanceConnectionSnapshot({
+    ...snapshot,
+    defaultControlPlaneId: "cp_missing",
+  });
+  assert.ok(staleDefault);
+  assert.equal(staleDefault.defaultControlPlaneId, undefined);
 });
 
 test("decision and revoke guards carry the current generation and per-object revision", () => {
   assert.equal(THCTL_INSTANCE_CONNECTIONS_WEBSOCKET_SUBPROTOCOL, "task-handoff.thctl-instance.2026-11-26");
   assert.equal(thctlInstanceConnectionDecisionPath("request/one"), "/api/thctl-instance-connections/requests/request%2Fone/decision");
   assert.equal(thctlInstanceConnectionRevokePath("cp one"), "/api/thctl-instance-connections/connections/cp%20one");
+  assert.equal(THCTL_INSTANCE_CONNECTIONS_DEFAULT_PATH, "/api/thctl-instance-connections/default");
+  assert.equal(THCTL_INSTANCE_CONNECTIONS_CONNECT_PATH, "/api/thctl-instance-connections/connect");
   assert.deepEqual(ThctlInstanceConnectionDecisionSchema.parse({
     decision: "approve",
     expectedGeneration: "generation_one",
@@ -168,6 +199,42 @@ test("decision and revoke guards carry the current generation and per-object rev
     controlPlaneId: "cp_a",
     snapshotRevision: 7,
     revokedAt: "2026-11-26T01:00:00.000Z",
+  }).success, true);
+  assert.deepEqual(ThctlInstanceConnectionDefaultSchema.parse({
+    expectedGeneration: "generation_one",
+    expectedDefaultRevision: 3,
+  }), {
+    expectedGeneration: "generation_one",
+    expectedDefaultRevision: 3,
+  });
+  assert.equal(ThctlInstanceConnectionDefaultSchema.safeParse({
+    expectedGeneration: "generation_one",
+    expectedDefaultRevision: 3,
+    controlPlaneId: "must_not_be_client_selected",
+  }).success, false);
+  assert.equal(ThctlInstanceConnectionDefaultResultSchema.safeParse({
+    generation: "generation_one",
+    controlPlaneId: "cp_a",
+    defaultRevision: 4,
+    snapshotRevision: 8,
+    setAt: "2026-11-26T01:00:00.000Z",
+  }).success, true);
+  assert.deepEqual(ThctlInstanceConnectionConnectAuthorizeSchema.parse({
+    expectedGeneration: "generation_one",
+    displayName: "Alpha",
+  }), {
+    expectedGeneration: "generation_one",
+    displayName: "Alpha",
+  });
+  assert.equal(ThctlInstanceConnectionConnectAuthorizeSchema.safeParse({
+    expectedGeneration: "generation_one",
+  }).success, false);
+  assert.equal(ThctlInstanceConnectionConnectResultSchema.safeParse({
+    generation: "generation_one",
+    controlPlaneId: "cp_a",
+    authorizationRevision: 2,
+    snapshotRevision: 8,
+    authorizedAt: "2026-11-26T01:00:00.000Z",
   }).success, true);
 });
 

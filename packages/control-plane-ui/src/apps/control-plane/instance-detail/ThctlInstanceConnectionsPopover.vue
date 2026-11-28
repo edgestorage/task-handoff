@@ -1,20 +1,20 @@
 <template>
-  <Popover v-if="supported" :open="open" @update:open="setOpen">
+  <Popover v-if="supported && connectionCount > 0" :open="open" @update:open="setOpen">
     <PopoverTrigger as-child>
-      <button
+      <Button
         type="button"
+        variant="outline"
+        size="sm"
         class="thctl-connections-trigger"
-        :class="{ 'has-pending': pendingCount > 0 }"
         :aria-label="triggerLabel"
         :title="triggerLabel"
       >
         <Bot :size="16" />
-        <span v-if="connectionCount" class="thctl-connections-count" aria-hidden="true">{{ connectionCount }}</span>
-        <span v-else-if="pendingCount" class="thctl-connections-pending-dot" aria-hidden="true" />
-      </button>
+        <span v-if="connectionCount >= 2" class="thctl-connections-count" aria-hidden="true">{{ connectionCount }}</span>
+      </Button>
     </PopoverTrigger>
     <PopoverContent
-      class="thctl-connections-popover"
+      class="thctl-connections-popover p-0"
       align="end"
       :collision-padding="12"
       :side-offset="8"
@@ -73,7 +73,6 @@
                 </span>
               </div>
               <dl>
-                <div><dt>{{ t("sessions.thctlConnections.requestRevision") }}</dt><dd>{{ request.revision }}</dd></div>
                 <div><dt>{{ t("sessions.thctlConnections.expires") }}</dt><dd>{{ formatDate(request.expiresAt) }}</dd></div>
               </dl>
             </article>
@@ -92,12 +91,15 @@
               <div class="thctl-connection-heading">
                 <span class="thctl-connection-identity">
                   <strong class="thctl-connection-name" :title="connection.displayName">{{ connection.displayName }}</strong>
-                  <small class="thctl-connection-id" :title="connection.controlPlaneId">{{ t("sessions.thctlConnections.controlPlane") }} · {{ connection.controlPlaneId }}</small>
+                  <small v-if="connection.address" class="thctl-connection-id" :title="connection.address">{{ connection.address }}</small>
                 </span>
                 <span class="thctl-connection-badges">
                   <Badge variant="outline" class="thctl-connection-state" :data-state="connection.connection.state">
                     <span class="thctl-connection-state-dot" aria-hidden="true" />
                     {{ t(`sessions.thctlConnections.state.${connection.connection.state}`) }}
+                  </Badge>
+                  <Badge v-if="connection.controlPlaneId === snapshot?.defaultControlPlaneId" variant="outline" class="thctl-connection-default">
+                    {{ t("sessions.thctlConnections.default") }}
                   </Badge>
                   <Badge v-if="connection.controlPlaneId === currentControlPlaneId" variant="outline" class="thctl-connection-self">
                     {{ t("sessions.thctlConnections.thisControlPlane") }}
@@ -105,22 +107,32 @@
                 </span>
               </div>
               <dl>
-                <div><dt>{{ t("sessions.thctlConnections.scope") }}</dt><dd>{{ t("sessions.thctlConnections.instanceScope") }}</dd></div>
-                <div><dt>{{ t("sessions.thctlConnections.authorizationRevision") }}</dt><dd>{{ connection.authorizationRevision }}</dd></div>
                 <div><dt>{{ t("sessions.thctlConnections.granted") }}</dt><dd>{{ formatDate(connection.grantedAt) }}</dd></div>
                 <div v-if="connection.expiresAt"><dt>{{ t("sessions.thctlConnections.expires") }}</dt><dd>{{ formatDate(connection.expiresAt) }}</dd></div>
               </dl>
-              <Button
-                v-if="connection.controlPlaneId === currentControlPlaneId"
-                type="button"
-                variant="outline"
-                size="sm"
-                class="thctl-connection-revoke"
-                :disabled="Boolean(revokingControlPlaneId)"
-                @click="revoke(connection)"
-              >
-                <span>{{ revokingControlPlaneId === connection.controlPlaneId ? t("sessions.thctlConnections.revoking") : t("sessions.thctlConnections.revoke") }}</span>
-              </Button>
+              <div v-if="connection.controlPlaneId === currentControlPlaneId" class="thctl-connection-actions">
+                <Button
+                  v-if="defaultSelectionSupported && connection.controlPlaneId !== snapshot?.defaultControlPlaneId"
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  class="thctl-connection-action"
+                  :disabled="Boolean(revokingControlPlaneId) || Boolean(settingDefaultControlPlaneId)"
+                  @click="setAsDefault(connection)"
+                >
+                  <span>{{ settingDefaultControlPlaneId === connection.controlPlaneId ? t("sessions.thctlConnections.settingDefault") : t("sessions.thctlConnections.setDefault") }}</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  class="thctl-connection-action thctl-connection-revoke"
+                  :disabled="Boolean(revokingControlPlaneId) || Boolean(settingDefaultControlPlaneId)"
+                  @click="revoke(connection)"
+                >
+                  <span>{{ revokingControlPlaneId === connection.controlPlaneId ? t("sessions.thctlConnections.revoking") : t("sessions.thctlConnections.revoke") }}</span>
+                </Button>
+              </div>
               <p v-else class="thctl-connection-note">{{ t("sessions.thctlConnections.otherControlPlaneHint") }}</p>
             </article>
           </section>
@@ -131,6 +143,19 @@
           </div>
         </div>
       </ScrollArea>
+      <div v-if="canConnect" class="thctl-connections-footer">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          class="thctl-connection-connect"
+          :disabled="connecting || currentConnection?.connection.state === 'connecting'"
+          @click="connect"
+        >
+          <LoaderCircle v-if="connecting || currentConnection?.connection.state === 'connecting'" :size="14" class="spinning" />
+          <span>{{ connectLabel }}</span>
+        </Button>
+      </div>
     </PopoverContent>
   </Popover>
 </template>
@@ -139,7 +164,11 @@
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { Bot, LoaderCircle, RefreshCw } from "@lucide/vue";
-import { supportsThctlInstanceConnections } from "@task-handoff/protocol/control-plane";
+import {
+  supportsThctlInstanceConnections,
+  supportsThctlInstanceActiveConnect,
+  supportsThctlInstanceDefaultSelection,
+} from "@task-handoff/protocol/control-plane";
 import type { ThctlInstanceAuthorizedControlPlane } from "@task-handoff/protocol/thctl-instance-connections";
 import { Badge } from "../../../components/ui/badge";
 import { Button } from "../../../components/ui/button";
@@ -164,11 +193,25 @@ const loading = ref(false);
 const error = ref("");
 const currentControlPlaneId = ref("");
 const revokingControlPlaneId = ref("");
+const settingDefaultControlPlaneId = ref("");
+const connecting = ref(false);
 
 const supported = computed(() => Boolean(context && supportsThctlInstanceConnections(props.capabilities)));
+const defaultSelectionSupported = computed(() => Boolean(context && supportsThctlInstanceDefaultSelection(props.capabilities)));
+const activeConnectSupported = computed(() => Boolean(context && supportsThctlInstanceActiveConnect(props.capabilities)));
 const snapshot = computed(() => context?.snapshots.value[props.instanceId]);
 const connectionCount = computed(() => snapshot.value?.connections.length || 0);
 const pendingCount = computed(() => snapshot.value?.pendingRequests.length || 0);
+const currentConnection = computed(() => snapshot.value?.connections.find(
+  (connection) => connection.controlPlaneId === currentControlPlaneId.value,
+));
+const canConnect = computed(() => activeConnectSupported.value
+  && Boolean(currentControlPlaneId.value)
+  && (!currentConnection.value || currentConnection.value.connection.state !== "connected"));
+const connectLabel = computed(() => {
+  if (connecting.value || currentConnection.value?.connection.state === "connecting") return t("sessions.thctlConnections.connecting");
+  return currentConnection.value ? t("sessions.thctlConnections.reconnect") : t("sessions.thctlConnections.activeConnect");
+});
 const triggerLabel = computed(() => pendingCount.value
   ? t("sessions.thctlConnections.triggerPending", { count: connectionCount.value, pending: pendingCount.value })
   : t("sessions.thctlConnections.trigger", { count: connectionCount.value }));
@@ -214,6 +257,34 @@ async function revoke(connection: ThctlInstanceAuthorizedControlPlane) {
     revokingControlPlaneId.value = "";
   }
 }
+
+async function setAsDefault(connection: ThctlInstanceAuthorizedControlPlane) {
+  if (!context || settingDefaultControlPlaneId.value || revokingControlPlaneId.value) return;
+  settingDefaultControlPlaneId.value = connection.controlPlaneId;
+  error.value = "";
+  try {
+    await context.setDefault(props.instanceId);
+  } catch (caught) {
+    error.value = translateApiError(caught, t, t("sessions.thctlConnections.setDefaultFailed"));
+    await context.refresh(props.instanceId).catch(() => undefined);
+  } finally {
+    settingDefaultControlPlaneId.value = "";
+  }
+}
+
+async function connect() {
+  if (!context || connecting.value) return;
+  connecting.value = true;
+  error.value = "";
+  try {
+    await context.connect(props.instanceId);
+  } catch (caught) {
+    error.value = translateApiError(caught, t, t("sessions.thctlConnections.connectFailed"));
+    await context.refresh(props.instanceId).catch(() => undefined);
+  } finally {
+    connecting.value = false;
+  }
+}
 </script>
 
 <style scoped>
@@ -239,17 +310,6 @@ async function revoke(connection: ThctlInstanceAuthorizedControlPlane) {
   font-weight: 500;
   line-height: 1;
   padding: 0 3px;
-}
-
-.thctl-connections-pending-dot {
-  position: absolute;
-  top: 1px;
-  right: 1px;
-  width: 6px;
-  height: 6px;
-  border: 1px solid var(--surface-subtle);
-  border-radius: 50%;
-  background: var(--status-warning);
 }
 
 :global(.thctl-connections-popover) {
@@ -368,6 +428,16 @@ async function revoke(connection: ThctlInstanceAuthorizedControlPlane) {
   min-height: 0;
 }
 
+.thctl-connections-footer {
+  flex: 0 0 auto;
+  border-top: 1px solid var(--line-subtle);
+  padding: 12px;
+}
+
+.thctl-connection-connect {
+  width: 100%;
+}
+
 .thctl-connections-body {
   display: grid;
 }
@@ -482,6 +552,19 @@ async function revoke(connection: ThctlInstanceAuthorizedControlPlane) {
   white-space: nowrap;
 }
 
+.thctl-connection-default {
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 999px;
+  background: var(--line-subtle);
+  color: var(--text-strong);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 16px;
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+
 .thctl-connection-name {
   overflow: hidden;
   color: var(--text-strong);
@@ -533,6 +616,13 @@ async function revoke(connection: ThctlInstanceAuthorizedControlPlane) {
   color: var(--text);
 }
 
+.thctl-connection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.thctl-connection-action,
 .thctl-connection-revoke {
   height: auto;
   min-height: 28px;

@@ -1,10 +1,14 @@
+use crate::references::{append_reference_paths, resolve_references};
+use crate::skill_mentions::{
+    append_skill_invocations, claude_skill_catalog, skill_invocation_names,
+};
 use crate::{AiSession, AiSessionControlProvider, ProviderAction, ProviderError, ProviderMessage};
 use async_trait::async_trait;
 use controlled_instance_core::local_ipc::{connect as connect_local_ipc, LocalIpcEndpoint};
 use controlled_instance_protocol::{
-    AiSessionAttachmentKind, AiSessionHierarchyCapabilities, AiSessionModelSelectionCapabilities,
-    AiSessionProviderActions, AiSessionProviderCapability, AiSessionProviderTimelineCapabilities,
-    AiSessionReasoningEffortCapabilities,
+    AiSessionAttachmentKind, AiSessionHierarchyCapabilities, AiSessionMentionCapabilities,
+    AiSessionModelSelectionCapabilities, AiSessionProviderActions, AiSessionProviderCapability,
+    AiSessionProviderTimelineCapabilities, AiSessionReasoningEffortCapabilities,
 };
 use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
@@ -385,7 +389,15 @@ impl AiSessionControlProvider for ClaudeControlSockProvider {
                 subagents: false,
                 next_input_suggestion: false,
             }),
+            mentions: Some(AiSessionMentionCapabilities::workspace_and_skills()),
         }
+    }
+
+    async fn mention_catalog(
+        &self,
+        session: &AiSession,
+    ) -> Result<controlled_instance_protocol::AiSessionMentionCatalog, ProviderError> {
+        claude_skill_catalog(session)
     }
 
     async fn start_message(
@@ -395,7 +407,7 @@ impl AiSessionControlProvider for ClaudeControlSockProvider {
     ) -> Result<ProviderAction, ProviderError> {
         let short = claude_short(session)?;
         let socket_path = claude_socket_for_session(session);
-        let message = claude_message_text(&input)?;
+        let message = claude_message_text(session, &input)?;
         let response = self
             .client
             .reply(short, &message, &socket_path)
@@ -516,7 +528,53 @@ fn claude_socket_for_session(session: &AiSession) -> PathBuf {
         .unwrap_or_else(claude_control_socket_path_from_env)
 }
 
-fn claude_message_text(input: &ProviderMessage) -> Result<String, ProviderError> {
+fn claude_message_text(
+    session: &AiSession,
+    input: &ProviderMessage,
+) -> Result<String, ProviderError> {
+    let references = resolve_references(session, &input.references, true)?;
+    if references
+        .all
+        .iter()
+        .any(|reference| matches!(reference.kind.as_str(), "app" | "plugin"))
+    {
+        return Err(ProviderError::new(
+            "AI_SESSION_REFERENCES_UNSUPPORTED",
+            "Claude sessions only support skill, file, and directory references.",
+            400,
+        ));
+    }
+    let skill_names = if references
+        .all
+        .iter()
+        .any(|reference| reference.kind == "skill")
+    {
+        let catalog = claude_skill_catalog(session)?;
+        let available = catalog
+            .candidates
+            .iter()
+            .map(|candidate| candidate.path.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        for reference in references
+            .all
+            .iter()
+            .filter(|reference| reference.kind == "skill")
+        {
+            if !available.contains(reference.path.as_str()) {
+                return Err(ProviderError::new(
+                    "AI_SESSION_REFERENCE_UNAVAILABLE",
+                    format!(
+                        "skill reference is not available in the current Claude session: {}",
+                        reference.name
+                    ),
+                    409,
+                ));
+            }
+        }
+        skill_invocation_names(&catalog, &references.all)
+    } else {
+        Vec::new()
+    };
     let mut image_count = 0usize;
     let mut file_count = 0usize;
     for attachment in &input.attachments {
@@ -572,7 +630,8 @@ fn claude_message_text(input: &ProviderMessage) -> Result<String, ProviderError>
             attachment.path.display()
         ));
     }
-    let mut message = input.message.clone();
+    let mut message = append_reference_paths(&input.message, &references.workspace);
+    message = append_skill_invocations(&message, &skill_names);
     if !paths.is_empty() {
         message = message.trim().to_string();
         if !message.is_empty() {
@@ -623,11 +682,12 @@ fn send_error(error: ClaudeControlError) -> ProviderError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::AiSessionReference;
     use controlled_instance_core::local_ipc::bind as bind_local_ipc;
     use controlled_instance_protocol::{
         AiSessionMessageAttachmentMeta, AiSessionMessageAttachmentSourceType,
     };
-    use std::collections::BTreeMap;
+    use std::{collections::BTreeMap, fs};
     use tempfile::TempDir;
 
     fn session(short: &str, socket: &Path) -> AiSession {
@@ -674,6 +734,77 @@ mod tests {
             unread: false,
             next_input_suggestion: None,
             next_input_suggestion_error: None,
+        }
+    }
+
+    #[test]
+    fn capability_advertises_skills_but_not_plugins_or_apps() {
+        let provider = ClaudeControlSockProvider::new(ClaudeControlClient::new());
+        assert_eq!(
+            provider.capability().mentions,
+            Some(AiSessionMentionCapabilities::workspace_and_skills())
+        );
+    }
+
+    #[test]
+    fn skill_references_project_to_slash_invocations_without_truncating_plain_messages() {
+        let root = TempDir::new().expect("tempdir");
+        let skill = root.path().join(".claude/skills/docs");
+        fs::create_dir_all(&skill).expect("skill directory");
+        fs::write(
+            skill.join("SKILL.md"),
+            "---\nname: docs\ndescription: Read docs\n---\n",
+        )
+        .expect("skill");
+        let mut current = session("a1b2c3d4", &root.path().join("socket"));
+        current.cwd = Some(root.path().display().to_string());
+        let skill_path = fs::canonicalize(skill.join("SKILL.md"))
+            .expect("canonical skill")
+            .display()
+            .to_string();
+        let input = |message: &str, references: Vec<AiSessionReference>| ProviderMessage {
+            message: message.to_string(),
+            attachments: Vec::new(),
+            references,
+            permission_mode: None,
+            message_id: None,
+            user_message_attachments: Vec::new(),
+            story_agent_tools: None,
+        };
+
+        assert_eq!(
+            claude_message_text(
+                &current,
+                &input(
+                    "Review this",
+                    vec![AiSessionReference {
+                        kind: "skill".to_string(),
+                        name: "docs".to_string(),
+                        path: skill_path.clone(),
+                    }],
+                ),
+            )
+            .expect("skill message"),
+            "/docs\n\nReview this\n"
+        );
+        assert_eq!(
+            claude_message_text(&current, &input("  plain  ", Vec::new())).expect("plain message"),
+            "  plain  \n"
+        );
+        for (kind, path) in [("plugin", "plugin://docs"), ("app", "app://docs")] {
+            let error = claude_message_text(
+                &current,
+                &input(
+                    "Unsupported",
+                    vec![AiSessionReference {
+                        kind: kind.to_string(),
+                        name: "docs".to_string(),
+                        path: path.to_string(),
+                    }],
+                ),
+            )
+            .expect_err("unsupported reference");
+            assert_eq!(error.code, "AI_SESSION_REFERENCES_UNSUPPORTED");
         }
     }
 
@@ -797,7 +928,8 @@ mod tests {
                 .expect("expected")
                 .replace("/attachment.txt", &path.display().to_string());
             assert_eq!(
-                claude_message_text(&input).expect("message"),
+                claude_message_text(&session("a1b2c3d4", &root.path().join("socket")), &input)
+                    .expect("message"),
                 expected,
                 "{}",
                 fixture["name"]
@@ -847,6 +979,41 @@ mod tests {
                 "subscribe {short:?}"
             );
         }
+    }
+
+    #[test]
+    fn workspace_references_are_projected_into_the_daemon_reply() {
+        let root = TempDir::new().expect("tempdir");
+        let cwd = root.path().join("workspace");
+        std::fs::create_dir_all(cwd.join("src").join("nested")).expect("directory");
+        std::fs::write(cwd.join("src").join("main.ts"), "export {};\n").expect("file");
+        let mut session = session("a1b2c3d4", &root.path().join("socket"));
+        session.cwd = Some(cwd.to_string_lossy().into_owned());
+        let input = ProviderMessage {
+            message: "Review these".to_string(),
+            attachments: Vec::new(),
+            references: vec![
+                AiSessionReference {
+                    kind: "file".to_string(),
+                    name: "main.ts".to_string(),
+                    path: "src/main.ts".to_string(),
+                },
+                AiSessionReference {
+                    kind: "directory".to_string(),
+                    name: "nested".to_string(),
+                    path: "src/nested".to_string(),
+                },
+            ],
+            permission_mode: None,
+            message_id: None,
+            user_message_attachments: Vec::new(),
+            story_agent_tools: None,
+        };
+
+        assert_eq!(
+            claude_message_text(&session, &input).expect("message"),
+            "Review these\n\n文件路径：src/main.ts\n目录路径：src/nested\n"
+        );
     }
 
     #[tokio::test]

@@ -1032,6 +1032,14 @@ export function searchAiSessionMentionFiles(instanceId: string, sessionId: strin
   return sharedAiSessionsApi.searchMentionFiles(instanceId, sessionId, query, signal);
 }
 
+export function searchAiSessionCreationMentionFiles(
+  instanceId: string,
+  input: import("@task-handoff/protocol/repository").AiSessionCreationMentionFileSearchInput,
+  signal?: AbortSignal,
+) {
+  return sharedAiSessionsApi.creationMentionFiles(instanceId, input, signal);
+}
+
 export function steerAiSessionQueuedMessage(instanceId: string, sessionId: string, queueId: string) {
   return sharedAiSessionsApi.steerQueue(instanceId, sessionId, queueId);
 }

@@ -1,3 +1,4 @@
+use crate::references::{append_reference_paths, resolve_references};
 use crate::{
     provider::default_provider_actions, AiSession, AiSessionControlProvider,
     AiSessionModelSelection, AiSessionPermissionMode, AiSessionTimelineStore, ProviderAction,
@@ -10,12 +11,13 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use controlled_instance_protocol::{
     codex_model_provider_id, AiSessionAttachmentKind, AiSessionCommandInput, AiSessionCommandName,
     AiSessionCommandResult, AiSessionGoal, AiSessionGoalStatus, AiSessionHierarchyCapabilities,
-    AiSessionMentionCandidate, AiSessionMentionCatalog, AiSessionMentionDiagnostic,
-    AiSessionMentionDiagnosticCategory, AiSessionMentionFileSearch, AiSessionMentionKind,
-    AiSessionModelSelectionCapabilities, AiSessionProviderActions, AiSessionProviderCapability,
-    AiSessionProviderTimelineCapabilities, AiSessionReasoningEffortCapabilities, AiSessionTimeline,
-    AiSessionTimelineActivityStatus, AiSessionTimelineItem, AiSessionTurnTimeline,
-    AI_SESSION_MAX_INLINE_FILE_BYTES, AI_SESSION_MENTION_DESCRIPTION_MAX_LENGTH,
+    AiSessionMentionCandidate, AiSessionMentionCapabilities, AiSessionMentionCatalog,
+    AiSessionMentionDiagnostic, AiSessionMentionDiagnosticCategory, AiSessionMentionFileSearch,
+    AiSessionMentionKind, AiSessionModelSelectionCapabilities, AiSessionProviderActions,
+    AiSessionProviderCapability, AiSessionProviderTimelineCapabilities,
+    AiSessionReasoningEffortCapabilities, AiSessionTimeline, AiSessionTimelineActivityStatus,
+    AiSessionTimelineItem, AiSessionTurnTimeline, AI_SESSION_MAX_INLINE_FILE_BYTES,
+    AI_SESSION_MENTION_DESCRIPTION_MAX_LENGTH,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Map, Value};
@@ -1977,7 +1979,7 @@ impl CodexAppServerClient {
         input: &ProviderMessage,
     ) -> Result<ProviderAction, ProviderError> {
         let provider_session_id = require_provider_session(session)?;
-        let (_message, codex_inputs) = prepare_inputs(input)?;
+        let (_message, codex_inputs) = prepare_inputs(session, input)?;
         let mut params = Map::new();
         params.insert("threadId".to_string(), json!(provider_session_id));
         params.insert("input".to_string(), Value::Array(codex_inputs));
@@ -2006,7 +2008,7 @@ impl CodexAppServerClient {
                 "AI session has no active turn to steer.",
             )
         })?;
-        let (_, codex_inputs) = prepare_inputs(input)?;
+        let (_, codex_inputs) = prepare_inputs(session, input)?;
         let result = match self
             .request(
                 "turn/steer",
@@ -2998,6 +3000,7 @@ impl AiSessionControlProvider for CodexAppServerProvider {
                 subagents: true,
                 next_input_suggestion: true,
             }),
+            mentions: Some(AiSessionMentionCapabilities::all()),
         }
     }
 
@@ -5588,8 +5591,12 @@ fn apply_permissions(
     params.insert("permissions".to_string(), json!(permissions));
 }
 
-fn prepare_inputs(input: &ProviderMessage) -> Result<(String, Vec<Value>), ProviderError> {
-    let mut message = input.message.trim().to_string();
+fn prepare_inputs(
+    session: &AiSession,
+    input: &ProviderMessage,
+) -> Result<(String, Vec<Value>), ProviderError> {
+    let references = resolve_references(session, &input.references, true)?;
+    let mut message = append_reference_paths(input.message.trim(), &references.workspace);
     let mut inputs = Vec::new();
     let mut file_paths = Vec::new();
     for attachment in &input.attachments {
@@ -5668,7 +5675,10 @@ fn prepare_inputs(input: &ProviderMessage) -> Result<(String, Vec<Value>), Provi
             }),
         );
     }
-    for reference in &input.references {
+    for reference in &references.all {
+        if matches!(reference.kind.as_str(), "file" | "directory") {
+            continue;
+        }
         inputs.push(if reference.kind == "skill" {
             json!({ "type": "skill", "name": reference.name, "path": reference.path })
         } else {
@@ -6252,7 +6262,15 @@ mod tests {
             user_message_attachments: Vec::new(),
             story_agent_tools: None,
         };
-        let (_, inputs) = prepare_inputs(&input).expect("attachment-only inputs");
+        let session: AiSession = serde_json::from_value(json!({
+            "id": "session_attachment_only",
+            "agent": "codex",
+            "cwd": std::env::temp_dir().display().to_string(),
+            "status": "idle",
+            "phase": "unknown"
+        }))
+        .expect("session");
+        let (_, inputs) = prepare_inputs(&session, &input).expect("attachment-only inputs");
         assert_eq!(
             inputs,
             vec![json!({
@@ -7630,6 +7648,10 @@ mod tests {
         assert!(capability.timeline.session_read);
         assert!(capability.timeline.turn_read);
         assert!(capability.timeline.live_items);
+        assert_eq!(
+            capability.mentions,
+            Some(controlled_instance_protocol::AiSessionMentionCapabilities::all())
+        );
         let timeline = provider.timeline_capabilities();
         assert!(!timeline.session_read);
         assert!(!timeline.turn_read);

@@ -12,8 +12,11 @@ mod persistence;
 mod persistence_settings;
 mod provider;
 mod provider_snapshot;
+mod references;
+mod skill_mentions;
 mod timeline;
 mod title;
+mod workspace_mentions;
 
 pub use acp::{AcpLaunch, AcpSessionHome, AcpSessionProvider};
 
@@ -97,6 +100,7 @@ pub use title::{
     AiSessionTitleGenerator, AiSessionTitleInput, AI_SESSION_TITLE_MAX_CHARS,
     AI_SESSION_TITLE_PROMPT_MAX_BYTES,
 };
+pub use workspace_mentions::{workspace_mention_source, WorkspaceMentionSource};
 
 #[derive(Debug, Error)]
 pub enum AiSessionStoreError {

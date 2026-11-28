@@ -185,7 +185,7 @@ function MobileApprovalCenterStateProvider({
     if (!controller || !runtime.coordinator) return;
     return runtime.coordinator.register({
       key: 'mobile-approval-center',
-      topics: ['device-trust', 'node.control-plane-trust.changed', 'nodes', 'operation.approvals', 'stories'],
+      topics: ['device-trust', 'instances', 'node.control-plane-trust.changed', 'nodes', 'operation.approvals', 'stories'],
       background: true,
       start: (signal) => controller.start(signal),
       stop: () => controller.stop(),

@@ -45,6 +45,8 @@ import {
   AiSessionDiscoveryCoordinator,
   AiSessionHistoryLifecycle,
   AiSessionHistoryStore,
+  AiSessionMentionService,
+  WorkspaceMentionSource,
   AiSessionNextInputSuggestionCoordinator,
   AiSessionNextInputGenerationError,
   AiSessionResumeCoordinator,
@@ -56,6 +58,7 @@ import {
   ClaudeControlSockSessionBridge,
   CodexAppServerSessionBridge,
   OpenCodeSessionBridge,
+  claudeSkillMentionSource,
   createAiSessionRegistry,
   aiSessionConversationTurns,
   aiSessionDetailRevision,
@@ -830,6 +833,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   });
   const thctlInstanceHttpBroker = new ThctlInstanceHttpBroker({
     connections: () => thctlInstanceConnections.authorizedConnections(),
+    defaultControlPlaneId: () => thctlInstanceConnections.defaultControlPlaneId(),
   });
   appRuntime.replaceRuntimeEnvironment(thctlInstanceHttpBroker.environment(thctlInstanceEndpoint()));
   const thctlInstanceAgentTools = new ThctlInstanceAgentTools({
@@ -1161,6 +1165,14 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     },
     onSuccessfulTurn: (sessionId, providerTurnId) => aiSessionNextInputSuggestions?.observeSuccessfulTurn(sessionId, providerTurnId),
   });
+  const workspaceMentions = new WorkspaceMentionSource();
+  const aiSessionMentions = new AiSessionMentionService(workspaceMentions);
+  const claudeSkillMentions = claudeSkillMentionSource();
+  aiSessionMentions.register("claude", claudeSkillMentions);
+  aiSessionMentions.register("codex", {
+    catalog: (session) => codexAppServer.mentionCatalog(session),
+    searchFiles: (session, query) => codexAppServer.searchMentionFiles(session, query),
+  });
   const openCode = new OpenCodeSessionBridge(aiSessions, {
     instructionSnapshotPath: path.join(storagePaths.dataDir, "opencode-story-instructions.json"),
     resolveModelSelection: (selection) => {
@@ -1238,6 +1250,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       }
     },
   });
+  aiSessionMentions.register("opencode", { catalog: (session) => openCode.mentionCatalog(session) });
   aiSessionNextInputSuggestions = new AiSessionNextInputSuggestionCoordinator({
     registry: aiSessions,
     isEnabled: () => aiSessionNextInputSuggestionEnabled,
@@ -1357,7 +1370,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       reasoningEffort: aiSessionNextInputSuggestionReasoningEffort,
     } };
   });
-  const claudeControlSock = new ClaudeControlSockSessionBridge(aiSessions);
+  const claudeControlSock = new ClaudeControlSockSessionBridge(aiSessions, undefined, { skillMentions: claudeSkillMentions });
   aiSessionProviders.register({
     agent: "codex",
     controlProvider: codexAppServer,
@@ -1386,6 +1399,14 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
         updateDuringSession: codexAppServer.supportsThreadSettingsUpdate(),
       },
       hierarchy: { subagents: true, nextInputSuggestion: true },
+      mentions: {
+        files: true,
+        directories: true,
+        skills: true,
+        plugins: true,
+        apps: true,
+        references: { files: true, directories: true },
+      },
     }),
   });
   aiSessionProviders.register({
@@ -1411,6 +1432,14 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       },
       reasoningEffort: { selectAtCreate: false, updateDuringSession: false },
       hierarchy: { subagents: false, nextInputSuggestion: false },
+      mentions: {
+        files: true,
+        directories: true,
+        skills: true,
+        plugins: false,
+        apps: false,
+        references: { files: true, directories: true },
+      },
     },
   });
   // Keep the provider registered independently of executable availability so a
@@ -1446,6 +1475,14 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       },
       reasoningEffort: { selectAtCreate: true, updateDuringSession: true },
       hierarchy: { subagents: true, nextInputSuggestion: true },
+      mentions: {
+        files: true,
+        directories: true,
+        skills: true,
+        plugins: false,
+        apps: false,
+        references: { files: true, directories: true },
+      },
     },
   });
   for (const { id, acpArgs, loadSession } of managedAcpAgents) {
@@ -1503,6 +1540,14 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
         reasoningEffort: id === "gemini"
           ? { selectAtCreate: false, updateDuringSession: false }
           : { selectAtCreate: true, updateDuringSession: true },
+        mentions: {
+          files: true,
+          directories: true,
+          skills: false,
+          plugins: false,
+          apps: false,
+          references: { files: true, directories: true },
+        },
       }),
     });
   }
@@ -1590,6 +1635,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     resolveStoryCreateAppendedPrompt,
     managedWorktreesRoot: process.env.TASK_HANDOFF_MANAGED_WORKTREES_ROOT || path.join(storagePaths.dataDir, "managed-worktrees"),
     workspaceRoots: repositoryWorkspaceRootsFromEnv(),
+    workspaceMentions,
   });
   const aiSessionFork = new AiSessionForkCoordinator({
     registry: aiSessions,
@@ -3159,7 +3205,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     const session = aiSessions.get(request.params.id);
     if (!session) return reply.code(404).send({ error: { code: "AI_SESSION_NOT_FOUND", message: "AI session not found." } });
     try {
-      return { data: await codexAppServer.mentionCatalog(session) };
+      return { data: await aiSessionMentions.catalog(session) };
     } catch (error: unknown) {
       return sendAiSessionControlError(reply, error);
     }
@@ -3170,7 +3216,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     if (!session) return reply.code(404).send({ error: { code: "AI_SESSION_NOT_FOUND", message: "AI session not found." } });
     try {
       const input = AiSessionMentionFileSearchInputSchema.parse(request.body || {});
-      return { data: await codexAppServer.searchMentionFiles(session, input.query) };
+      return { data: await aiSessionMentions.searchFiles(session, input.query) };
     } catch (error: unknown) {
       return sendAiSessionControlError(reply, error);
     }

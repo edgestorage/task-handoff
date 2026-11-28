@@ -21,7 +21,8 @@ const mockControllers: MockController[] = [];
 let mockControlPlaneId = 'cp_a';
 let mockInitialItems: ApprovalCenterItem[] = [];
 const mockRuntimeApi = {};
-const mockCoordinator = { register: () => () => undefined };
+const mockRegister = jest.fn(() => () => undefined);
+const mockCoordinator = { register: mockRegister };
 
 const mockIsScreenReaderEnabled = jest.fn(async () => false);
 const mockAnnounceForAccessibility = jest.fn();
@@ -159,6 +160,7 @@ beforeEach(() => {
   jest.useFakeTimers();
   mockIsScreenReaderEnabled.mockReset().mockResolvedValue(false);
   mockAnnounceForAccessibility.mockReset();
+  mockRegister.mockClear();
   mockControllers.length = 0;
   mockControlPlaneId = 'cp_a';
   mockInitialItems = [item];
@@ -184,6 +186,15 @@ test('zero pending removes all presentation state and the next pending item appe
   await waitFor(() => expect(screen.getByTestId('pending')).toHaveTextContent('1'));
   expect(screen.getByTestId('expanded')).toHaveTextContent('false');
   expect(screen.getByTestId('preferred')).toHaveTextContent('false');
+});
+
+test('subscribes to instance events so thctl connection approvals arrive over the shared event stream', async () => {
+  await render(tree());
+
+  expect(mockRegister).toHaveBeenCalledWith(expect.objectContaining({
+    key: 'mobile-approval-center',
+    topics: expect.arrayContaining(['instances']),
+  }));
 });
 
 test('switching Control Plane cancels the prior interaction state and starts the next profile collapsed', async () => {

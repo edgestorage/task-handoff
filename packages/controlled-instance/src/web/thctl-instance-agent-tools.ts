@@ -34,7 +34,7 @@ export class ThctlInstanceAgentTools {
     input: ThctlInstanceConnectionToolInput = {},
     signal?: AbortSignal,
   ): Promise<ThctlInstanceConnectionToolOutput> {
-    if (this.connections.authorizedConnections().some((connection) => connection.state !== "disconnected")) {
+    if (this.connections.authorizedConnections().length > 0) {
       return this.connectionOutput(requesterSessionId);
     }
 
@@ -47,9 +47,7 @@ export class ThctlInstanceAgentTools {
       return this.connectionOutput(requesterSessionId);
     }
 
-    const request = this.connections.requestConnection(requesterSessionId, {
-      restart: outcome?.state === "pending" || outcome?.state === "decided",
-    });
+    const request = this.connections.requestConnection(requesterSessionId);
     await this.waitForAuthorization(requesterSessionId, request.expiresAt, signal);
     outcome = this.connections.requestOutcome(request.requestRef);
     return this.connectionOutput(requesterSessionId, outcome);
@@ -59,6 +57,7 @@ export class ThctlInstanceAgentTools {
     requesterSessionId: string,
     outcome = this.connections.latestRequestForSession(requesterSessionId),
   ): ThctlInstanceConnectionToolOutput {
+    const defaultControlPlaneId = this.connections.defaultControlPlaneId();
     const connections = this.connections.authorizedConnections().map((connection) => ({
       controlPlaneId: connection.controlPlaneId,
       displayName: connection.displayName,
@@ -67,14 +66,24 @@ export class ThctlInstanceAgentTools {
     }));
     if (connections.length > 0) {
       const connected = connections.filter((connection) => connection.state === "connected");
-      const select = connected.length === 1
-        ? "Run ordinary `thctl` commands in this AI Session shell."
-        : connected.length > 1
-          ? "Set TASK_HANDOFF_THCTL_CONTROL_PLANE_ID to one controlPlaneId, then run ordinary `thctl` commands."
-          : "The approved Control Plane connection is still being established.";
+      const defaultConnection = defaultControlPlaneId
+        ? connections.find((connection) => connection.controlPlaneId === defaultControlPlaneId)
+        : undefined;
+      const select = defaultControlPlaneId
+        ? defaultConnection?.state === "connected"
+          ? "Run ordinary `thctl` commands in this AI Session shell; they use the default Control Plane automatically."
+          : "The default Control Plane is not connected. Reconnect it in the instance connection panel; ordinary `thctl` commands will not fall back to another Control Plane."
+        : connected.length === 1
+          ? "Run ordinary `thctl` commands in this AI Session shell."
+          : connected.length > 1
+            ? "Choose a default Control Plane in the instance connection panel, or set TASK_HANDOFF_THCTL_CONTROL_PLANE_ID for an explicit one-off override."
+            : connections.every((connection) => connection.state === "disconnected")
+              ? "An instance connection is already authorized. Reconnect that Control Plane in the instance connection panel; a new approval is not required."
+              : "The approved Control Plane connection is still being established.";
       return {
         status: "granted",
         ...(outcome ? { requestRef: outcome.requestRef } : {}),
+        ...(defaultControlPlaneId ? { defaultControlPlaneId } : {}),
         connections,
         pendingRequests: [],
         message: select,

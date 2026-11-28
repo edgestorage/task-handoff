@@ -13,6 +13,7 @@ const panel = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail
 const board = fs.readFileSync(new URL("../src/apps/control-plane/ai-board/AiSessionBoardView.vue", import.meta.url), "utf8");
 const settings = fs.readFileSync(new URL("../src/apps/control-plane/settings/SettingsModal.vue", import.meta.url), "utf8");
 const appearance = fs.readFileSync(new URL("../src/apps/control-plane/settings/AppearanceSettingsSection.vue", import.meta.url), "utf8");
+const mentionLoader = fs.readFileSync(new URL("../src/components/ai-session/useAiSessionMentions.ts", import.meta.url), "utf8");
 
 test("command menu only opens at the beginning of the composer", () => {
   assert.deepEqual(commandTokenAt("/re", 3, "/"), { start: 0, end: 3, query: "re" });
@@ -52,7 +53,44 @@ test("composer arrow keys are only consumed by a menu with selectable items", ()
   assert.doesNotMatch(composer, /@keydown\.(?:up|down)(?:\.[^=\s]+)*=/);
   assert.match(composer, /if \(event\.key === "ArrowDown" \|\| event\.key === "ArrowUp"\) \{[\s\S]*const moved = moveActiveMention[\s\S]*if \(moved\) \{[\s\S]*event\.preventDefault\(\);[\s\S]*event\.stopPropagation\(\);/);
   assert.match(composer, /if \(commandOpen\.value\) \{[\s\S]*const length = commandCandidates\.value\.length;[\s\S]*if \(!length\) return false;/);
-  assert.match(composer, /if \(!mentions\.open\.value\) return false;[\s\S]*const length = mentions\.candidates\.value\.length;[\s\S]*if \(!length\) return false;/);
+  assert.match(composer, /if \(!mentions\.open\.value\) return false;[\s\S]*const candidates = mentions\.candidates\.value;[\s\S]*const length = candidates\.length;[\s\S]*if \(!length\) return false;/);
+});
+
+test("typing preserves the active mention and reloads candidate data silently", () => {
+  assert.match(composer, /const activeMentionKey = ref\(""\);/);
+  assert.match(composer, /const activeMentionIndex = computed\(\(\) => mentionCandidateIndex\(mentions\.candidates\.value, activeMentionKey\.value\)\);/);
+  assert.match(composer, /if \(!mentions\.open\.value\) activeMentionKey\.value = "";/);
+  assert.match(mentionLoader, /if \(!current \|\| \(current\.kind === "session" && !current\.cwd\) \|\| !hasAiSessionMentions\(current\.mentions\)\) \{/);
+  assert.doesNotMatch(mentionLoader, /current\.provider !== "codex"/);
+  const scheduleStart = mentionLoader.indexOf("function scheduleFileSearch");
+  const scheduleEnd = mentionLoader.indexOf("function close", scheduleStart);
+  assert.ok(scheduleStart >= 0 && scheduleEnd > scheduleStart);
+  assert.doesNotMatch(mentionLoader.slice(scheduleStart, scheduleEnd), /fileCandidates\.value = \[\]/);
+  assert.match(mentionLoader, /const reusingCatalog = catalogSignature === signature && Boolean\(catalog\.value\);/);
+  assert.match(mentionLoader, /if \(filesEnabled\) \{\s*scheduleFileSearch\(requestRevision, signature, nextQuery\);/);
+});
+
+test("mentions are enabled only by the provider capability document", () => {
+  assert.match(mentionLoader, /supportsAiSessionMentionKind\(current\.mentions, candidate\.kind\)/);
+  assert.match(mentionLoader, /const catalogEnabled = Boolean\(sessionContext[\s\S]*sessionContext\.mentions\.skills \|\| sessionContext\.mentions\.plugins \|\| sessionContext\.mentions\.apps\)\);/);
+  assert.match(mentionLoader, /const filesEnabled = current\.mentions\.files \|\| current\.mentions\.directories;/);
+  assert.match(panel, /const mentions = normalizeAiSessionMentionCapabilities\([\s\S]*directoryAiSessionProviderCapability\(props\.instance\.capabilities\?\.features, session\.agent\)/);
+  assert.match(board, /const mentions = normalizeAiSessionMentionCapabilities\([\s\S]*directoryAiSessionProviderCapability\(card\.instance\.capabilities\?\.features, card\.session\.agent\)/);
+  assert.match(mentionLoader, /if \(!supportsAiSessionCreationMentions\(input\.capabilities\)\) return undefined;/);
+  assert.match(mentionLoader, /searchAiSessionCreationMentionFiles\(current\.instanceId/);
+  assert.match(panel, /const newSessionMentionContext = computed\(\(\) => \{[\s\S]*aiSessionCreationMentionContext\(\{[\s\S]*capabilities: props\.instance\.capabilities/);
+  assert.match(panel, /:mention-context="newSessionMentionContext"/);
+  assert.match(panel, /if \(newSessionCreateNewWorktree\.value \|\| newSessionManagedWorktreeBranch\.value\) return undefined;/);
+  assert.doesNotMatch(mentionLoader, /provider\s*===?\s*["']codex["']/);
+  assert.doesNotMatch(mentionLoader, /provider\s*!==?\s*["']codex["']/);
+});
+
+test("structured mention groups are capability-driven and creation stays workspace-only", () => {
+  assert.match(composer, /const mentionKinds = \["plugin", "skill", "file", "directory", "app"\] as const;/);
+  assert.match(composer, /candidates: mentions\.candidates\.value\.filter\(\(candidate\) => candidate\.kind === kind\)/);
+  assert.match(mentionLoader, /\.filter\(\(candidate\) => supportsAiSessionMentionKind\(current\.mentions, candidate\.kind\)\)/);
+  assert.match(mentionLoader, /skills: false,[\s\S]*plugins: false,[\s\S]*apps: false,/);
+  assert.doesNotMatch(mentionLoader, /current\.provider\s*[!=]==?\s*["']codex["']/);
 });
 
 test("the composer offers steer while the session is running and no action request is in flight", () => {

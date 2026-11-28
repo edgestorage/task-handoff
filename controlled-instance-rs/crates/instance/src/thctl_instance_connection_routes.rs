@@ -11,7 +11,7 @@ use axum::{
     },
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
     Json, Router,
 };
 use controlled_instance_protocol::{
@@ -21,8 +21,10 @@ use controlled_instance_protocol::{
         THCTL_INSTANCE_BROKER_WEBSOCKET_PATH, THCTL_INSTANCE_CLI_WEBSOCKET_PATH,
         THCTL_INSTANCE_STREAM_MAX_MESSAGE_BYTES, THCTL_INSTANCE_WEBSOCKET_ATTACHED,
     },
-    ApiEnvelope, ThctlInstanceConnectionDecision, ThctlInstanceConnectionRevoke,
-    THCTL_INSTANCE_CONNECTIONS_CONTROL_PLANE_HEADER, THCTL_INSTANCE_CONNECTIONS_PATH,
+    ApiEnvelope, ThctlInstanceConnectionConnectAuthorize, ThctlInstanceConnectionDecision,
+    ThctlInstanceConnectionDefault, ThctlInstanceConnectionRevoke,
+    THCTL_INSTANCE_CONNECTIONS_CONNECT_PATH, THCTL_INSTANCE_CONNECTIONS_CONTROL_PLANE_HEADER,
+    THCTL_INSTANCE_CONNECTIONS_DEFAULT_PATH, THCTL_INSTANCE_CONNECTIONS_PATH,
     THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION, THCTL_INSTANCE_CONNECTIONS_USER_HEADER,
 };
 use futures_util::{SinkExt, StreamExt};
@@ -67,6 +69,8 @@ pub fn routes() -> Router<AppState> {
             &format!("{THCTL_INSTANCE_CONNECTIONS_PATH}/connections/{{control_plane_id}}"),
             delete(revoke),
         )
+        .route(THCTL_INSTANCE_CONNECTIONS_DEFAULT_PATH, put(set_default))
+        .route(THCTL_INSTANCE_CONNECTIONS_CONNECT_PATH, put(connect))
         .route(THCTL_INSTANCE_BROKER_HTTP_PATH, post(broker_http))
         .route(THCTL_INSTANCE_BROKER_WEBSOCKET_PATH, get(broker_websocket))
         .route(
@@ -263,6 +267,69 @@ async fn revoke(
             expected_generation,
             expected_authorization_revision,
         },
+    ) {
+        Ok(result) => Json(ApiEnvelope { data: result }).into_response(),
+        Err(error) => connection_error(error),
+    }
+}
+
+async fn set_default(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    let context = match proxy_context(&state, &headers) {
+        Ok(context) => context,
+        Err(response) => return response,
+    };
+    if body.len() > DECISION_BODY_LIMIT {
+        return api_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "FST_ERR_CTP_BODY_TOO_LARGE",
+            "Request body is too large.",
+        );
+    }
+    let selection: ThctlInstanceConnectionDefault = match serde_json::from_slice(&body) {
+        Ok(selection) => selection,
+        Err(error) => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "THCTL_CONNECTION_REQUEST_INVALID",
+                &format!("The default-control-plane body is invalid: {error}"),
+            );
+        }
+    };
+    match state
+        .thctl_instance_connections
+        .set_default_control_plane(&context.control_plane_id, &selection)
+    {
+        Ok(result) => Json(ApiEnvelope { data: result }).into_response(),
+        Err(error) => connection_error(error),
+    }
+}
+
+async fn connect(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    let context = match proxy_context(&state, &headers) {
+        Ok(context) => context,
+        Err(response) => return response,
+    };
+    if body.len() > DECISION_BODY_LIMIT {
+        return api_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "FST_ERR_CTP_BODY_TOO_LARGE",
+            "Request body is too large.",
+        );
+    }
+    let connect: ThctlInstanceConnectionConnectAuthorize = match serde_json::from_slice(&body) {
+        Ok(connect) => connect,
+        Err(error) => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "THCTL_CONNECTION_REQUEST_INVALID",
+                &format!("The active-connect body is invalid: {error}"),
+            );
+        }
+    };
+    match state.thctl_instance_connections.connect(
+        &context.control_plane_id,
+        &connect.display_name,
+        &connect,
     ) {
         Ok(result) => Json(ApiEnvelope { data: result }).into_response(),
         Err(error) => connection_error(error),
@@ -656,7 +723,7 @@ async fn handle_private_channel(
                             continue;
                         };
                         match frame {
-                            ThctlInstanceControlMessage::Hello { protocol_version, control_plane_id, display_name, .. } => {
+                            ThctlInstanceControlMessage::Hello { protocol_version, control_plane_id, display_name, address, .. } => {
                                 if attachment.is_some() {
                                     let _ = send_frame(&mut sink, &ThctlInstanceControlMessage::error(
                                         "THCTL_CONNECTION_ALREADY_READY",
@@ -676,6 +743,7 @@ async fn handle_private_channel(
                                 match state.thctl_instance_connections.attach_channel(
                                     &control_plane_id,
                                     &display_name,
+                                    address.as_deref(),
                                     outbound.clone(),
                                 ) {
                                     Ok(attached) => {

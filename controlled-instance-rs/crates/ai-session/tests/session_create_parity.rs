@@ -74,6 +74,7 @@ impl AiSessionControlProvider for MockProvider {
                 }
             }),
             hierarchy: None,
+            mentions: None,
         }
     }
     async fn create_session(
@@ -302,6 +303,7 @@ impl AiSessionControlProvider for LifecycleProvider {
             model_selection: None,
             reasoning_effort: None,
             hierarchy: None,
+            mentions: None,
         }
     }
     async fn create_session(
@@ -625,6 +627,7 @@ impl AiSessionControlProvider for SendLifecycleProvider {
             model_selection: None,
             reasoning_effort: None,
             hierarchy: None,
+            mentions: None,
         }
     }
     async fn start_message(

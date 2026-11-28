@@ -95,6 +95,7 @@ import {
   RepositoryMoveWorktreeResultSchema,
   RepositoryRemoveWorktreeResultSchema,
   RepositoryWorktreesSchema,
+  type AiSessionCreationMentionFileSearchInput,
   type RepositoryAiSessionGitSelection,
   type RepositoryCreateWorktreeRequest,
   type RepositoryMoveWorktreePreflightRequest,
@@ -2110,6 +2111,16 @@ export class ControlPlaneService {
     const instance = await this.requireControlledInstance(instanceId, true) as ControlledInstance;
     const cwd = { type: "runtime-path" as const, path: await this.workspaceRuntimeCwd(instance, cwdFolderId) };
     return this.aiSessionActionService.inspectWorkspace(instanceId, cwd);
+  }
+
+  async searchAiSessionCreationMentionFiles(instanceId: string, input: AiSessionCreationMentionFileSearchInput) {
+    const instance = await this.requireControlledInstance(instanceId, true) as ControlledInstance;
+    const cwd = { type: "runtime-path" as const, path: await this.workspaceRuntimeCwd(instance, input.cwdFolderId) };
+    return this.aiSessionActionService.searchCreationMentionFiles(instanceId, {
+      cwd,
+      ...(input.workspaceSelection ? { workspaceSelection: input.workspaceSelection } : {}),
+      query: input.query,
+    });
   }
 
   async checkoutAiSessionWorkspaceBranch(instanceId: string, branch: string, cwdFolderId?: string) {

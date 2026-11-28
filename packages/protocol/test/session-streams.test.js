@@ -381,11 +381,16 @@ test("AI session mention schemas enforce canonical references and safe file resu
     { kind: "skill", name: "Docs", path: "/workspace/.agents/skills/docs/SKILL.md" },
     { kind: "app", name: "GitHub", path: "app://github" },
     { kind: "plugin", name: "Review", path: "plugin://review@curated" },
+    { kind: "file", name: "index.ts", path: "src/index.ts" },
+    { kind: "directory", name: "src", path: "src" },
   ];
   assert.deepEqual(AiSessionMessageInputSchema.parse({ message: "Use mentions" }).references, []);
   assert.deepEqual(AiSessionMessageRefInputSchema.parse({ message: "Use mentions", references }).references, references);
   assert.equal(AiSessionReferenceSchema.safeParse({ kind: "app", name: "GitHub", path: "plugin://github" }).success, false);
   assert.equal(AiSessionReferenceSchema.safeParse({ kind: "skill", name: "Docs", path: "relative/SKILL.md" }).success, false);
+  assert.equal(AiSessionReferenceSchema.safeParse({ kind: "file", name: "secret", path: "../secret" }).success, false);
+  assert.equal(AiSessionReferenceSchema.safeParse({ kind: "directory", name: "src", path: "/workspace/src" }).success, false);
+  assert.equal(AiSessionReferenceSchema.safeParse({ kind: "file", name: "main", path: "src\\main.ts" }).success, false);
   assert.equal(AiSessionReferenceSchema.safeParse({ ...references[0], extra: true }).success, false);
   assert.equal(AiSessionMessageInputSchema.safeParse({ message: "Too many", references: Array.from({ length: 21 }, (_, index) => ({ kind: "app", name: `App ${index}`, path: `app://app-${index}` })) }).success, false);
 

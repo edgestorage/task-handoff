@@ -386,6 +386,19 @@ export const AiSessionWorkspaceSelectionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("current") }).strict(),
   z.object({ type: z.literal("worktree"), repositoryContextId: IdSchema, worktreeId: IdSchema }).strict(),
 ]);
+const AiSessionMentionFileSearchQuerySchema = z.object({
+  query: z.string().trim().max(240).default(""),
+}).strict();
+export const AiSessionCreationMentionFileSearchInputSchema = z.object({
+  cwdFolderId: z.string().trim().min(1).max(120).optional(),
+  workspaceSelection: AiSessionWorkspaceSelectionSchema.optional(),
+  ...AiSessionMentionFileSearchQuerySchema.shape,
+}).strict();
+export const AiSessionWorkspaceMentionFileSearchInputSchema = z.object({
+  cwd: AiSessionRuntimePathSchema,
+  workspaceSelection: AiSessionWorkspaceSelectionSchema.optional(),
+  ...AiSessionMentionFileSearchQuerySchema.shape,
+}).strict();
 export const RepositoryStartAiSessionRequestSchema = z.object({
   agent: z.enum(["codex", "claude", "opencode"]),
   workspaceSelection: AiSessionWorkspaceSelectionSchema,
@@ -490,6 +503,8 @@ export type RepositoryCreateWorktreeResult = z.infer<typeof RepositoryCreateWork
 export type RepositoryRemoveWorktreeRequest = z.infer<typeof RepositoryRemoveWorktreeRequestSchema>;
 export type RepositoryError = z.infer<typeof RepositoryErrorSchema>;
 export type AiSessionWorkspaceSelection = z.infer<typeof AiSessionWorkspaceSelectionSchema>;
+export type AiSessionCreationMentionFileSearchInput = z.infer<typeof AiSessionCreationMentionFileSearchInputSchema>;
+export type AiSessionWorkspaceMentionFileSearchInput = z.infer<typeof AiSessionWorkspaceMentionFileSearchInputSchema>;
 export type RepositoryStartAiSessionRequest = z.infer<typeof RepositoryStartAiSessionRequestSchema>;
 export type RepositoryCreateWorktreeAiSessionRequest = z.infer<typeof RepositoryCreateWorktreeAiSessionRequestSchema>;
 export type RepositoryAiSessionLaunchResult = z.infer<typeof RepositoryAiSessionLaunchResultSchema>;

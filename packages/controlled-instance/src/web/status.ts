@@ -229,6 +229,7 @@ export function controlledInstanceCapabilities(
       screenshots: available.some((item) => item.kind === "gui") && Boolean(executablePath("import")),
       logs: true,
       aiSessionWorkspaceSelection: true,
+      aiSessionCreationMentions: true,
       aiSessionWorkspaceCheckout: true,
       aiSessionPersistenceSettings: true,
       aiSessionNextInputSuggestion: true,

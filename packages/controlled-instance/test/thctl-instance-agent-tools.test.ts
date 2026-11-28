@@ -58,7 +58,28 @@ test("a denied or expired request is reported as such instead of remaining pendi
   assert.notEqual(retried.requestRef, expired.requestRef);
 });
 
-test("a disconnected authorization does not suppress a fresh approval request", async () => {
+test("another AI Session joins the same pending invitation", async () => {
+  const { connections, tools, immediateTools } = fixture();
+  const first = tools.connection("session_one");
+  const request = connections.snapshotFor("cp_one").pendingRequests[0];
+  assert.ok(request);
+
+  const joined = await immediateTools.connection("session_two");
+  assert.equal(joined.status, "pending");
+  assert.equal(joined.requestRef, request.requestRef);
+  assert.equal(connections.snapshotFor("cp_one").pendingRequests.length, 1);
+  assert.equal(connections.snapshotFor("cp_one").pendingRequests[0]?.requesterSessionId, "session_one");
+
+  connections.decide("cp_one", "Control Plane One", request.requestRef, {
+    decision: "approve",
+    expectedGeneration: connections.generation,
+    expectedRequestRevision: request.revision,
+  });
+  connections.attachChannel("cp_one", { readyState: 1, send: () => {}, close: () => {} }, "Control Plane One");
+  assert.equal((await first).status, "granted");
+});
+
+test("a disconnected authorization reuses its channel without a fresh approval request", async () => {
   const { connections, immediateTools } = fixture();
   const first = connections.requestConnection("session_one");
   connections.decide("cp_one", "Control Plane One", first.requestRef, {
@@ -73,5 +94,33 @@ test("a disconnected authorization does not suppress a fresh approval request", 
   const output = await immediateTools.connection("session_one");
   assert.equal(output.status, "granted");
   assert.equal(output.connections[0]?.state, "disconnected");
-  assert.equal(connections.snapshotFor("cp_one").pendingRequests.length, 1, "a new approval opportunity is visible");
+  assert.deepEqual(output.pendingRequests, []);
+  assert.match(output.message ?? "", /Reconnect that Control Plane/);
+  assert.equal(connections.snapshotFor("cp_one").pendingRequests.length, 0, "no new approval is created");
+});
+
+test("tool output exposes the default Control Plane and tells the session to use it automatically", async () => {
+  const { connections, immediateTools } = fixture();
+  const request = connections.requestConnection("session_one");
+  connections.decide("cp_one", "Control Plane One", request.requestRef, {
+    decision: "approve",
+    expectedGeneration: connections.generation,
+    expectedRequestRevision: 0,
+  });
+  connections.decide("cp_two", "Control Plane Two", request.requestRef, {
+    decision: "approve",
+    expectedGeneration: connections.generation,
+    expectedRequestRevision: 1,
+  });
+  connections.attachChannel("cp_one", { readyState: 1, send: () => {}, close: () => {} }, "Control Plane One");
+  connections.attachChannel("cp_two", { readyState: 1, send: () => {}, close: () => {} }, "Control Plane Two");
+  connections.setDefault("cp_two", {
+    expectedGeneration: connections.generation,
+    expectedDefaultRevision: 0,
+  });
+
+  const output = await immediateTools.connection("session_one");
+  assert.equal(output.status, "granted");
+  assert.equal(output.defaultControlPlaneId, "cp_two");
+  assert.match(output.message ?? "", /use the default Control Plane automatically/);
 });

@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import os from "node:os";
 import {
   THCTL_INSTANCE_CLI_WEBSOCKET_PATH,
   THCTL_INSTANCE_CLI_WEBSOCKET_SUBPROTOCOL,
@@ -322,6 +323,14 @@ export class ThctlInstanceConnectionChannel {
     return this.approvals.get(instanceId);
   }
 
+  displayName() {
+    return this.controlPlaneDisplayName();
+  }
+
+  address() {
+    return this.controlPlaneAddress();
+  }
+
   async init() {
     const records = await this.approvalStore.list();
     for (const record of records) {
@@ -549,6 +558,7 @@ export class ThctlInstanceConnectionChannel {
           protocolVersion: "2026-11-26",
           controlPlaneId: this.service.proxyPrivateStore.controlPlaneId(),
           displayName: this.controlPlaneDisplayName(),
+          ...(this.controlPlaneAddress() ? { address: this.controlPlaneAddress() } : {}),
           streamTransport: serializeThctlInstanceStreamTransportCapabilities(),
         });
       } catch (error) {
@@ -973,10 +983,16 @@ export class ThctlInstanceConnectionChannel {
   }
 
   private controlPlaneDisplayName() {
+    return os.hostname().trim().slice(0, 160) || "TaskHandoff Control Plane";
+  }
+
+  private controlPlaneAddress() {
     try {
-      return new URL(this.service.getSettings().publicBaseUrl || "http://Control%20Plane").hostname;
+      const configured = this.service.getSettings().publicBaseUrl?.trim();
+      if (!configured) return undefined;
+      return new URL(configured.includes("://") ? configured : `http://${configured}`).hostname || undefined;
     } catch {
-      return "TaskHandoff Control Plane";
+      return undefined;
     }
   }
 }

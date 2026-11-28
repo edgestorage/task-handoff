@@ -73,6 +73,7 @@ export const ThctlInstanceControlHelloSchema = z.object({
   protocolVersion: z.literal(THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION),
   controlPlaneId: z.string().trim().min(1).max(160),
   displayName: z.string().trim().min(1).max(160),
+  address: z.string().trim().min(1).max(255).optional(),
   streamTransport: ThctlInstanceStreamTransportCapabilitiesSchema.optional(),
 }).strict();
 

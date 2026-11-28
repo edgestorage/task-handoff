@@ -14,6 +14,16 @@ export type AiSessionMentionToken = {
   query: string;
 };
 
+export function mentionCandidateKey(candidate: AiSessionMentionCandidate) {
+  return `${candidate.kind}\u0000${candidate.path}`;
+}
+
+export function mentionCandidateIndex(candidates: AiSessionMentionCandidate[], activeKey: string) {
+  if (!activeKey) return 0;
+  const index = candidates.findIndex((candidate) => mentionCandidateKey(candidate) === activeKey);
+  return index >= 0 ? index : 0;
+}
+
 const STRUCTURED_KINDS = new Set(["plugin", "skill", "app"]);
 const KIND_ORDER = new Map([
   ["plugin", 0],
@@ -61,10 +71,11 @@ export function replaceMentionToken(input: {
   trigger: string;
   candidate: AiSessionMentionCandidate;
   bindings: AiSessionMentionBinding[];
+  bindReference?: boolean;
 }) {
   const active = mentionTokenAt(input.value, input.cursor, input.trigger);
   if (!active) return undefined;
-  const structured = STRUCTURED_KINDS.has(input.candidate.kind);
+  const structured = STRUCTURED_KINDS.has(input.candidate.kind) || input.bindReference === true;
   const token = structured ? `${input.trigger}${mentionLabel(input.candidate.name)}` : input.candidate.path;
   const needsSpace = active.end >= input.value.length || !/\s/.test(input.value[active.end] || "");
   const inserted = `${token}${needsSpace ? " " : ""}`;

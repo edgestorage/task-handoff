@@ -420,7 +420,17 @@ export const AiSessionRenameResultSchema = z.object({
   title: TrimmedTextSchema.max(120),
 }).strict();
 
-export const AiSessionReferenceKindSchema = z.enum(["skill", "app", "plugin"]);
+export const AiSessionReferenceKindSchema = z.enum(["skill", "app", "plugin", "file", "directory"]);
+
+export function isAiSessionWorkspaceReferencePath(value: string) {
+  if (!value || value.includes("\\") || value.includes("\0")) return false;
+  if (value.startsWith("/") || /^[A-Za-z]:/.test(value)) return false;
+  return value.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..");
+}
+
+const AiSessionWorkspaceReferencePathSchema = NonEmptyTrimmedTextSchema
+  .max(4096)
+  .refine(isAiSessionWorkspaceReferencePath, "File and directory paths must be relative to the session cwd.");
 
 const AiSessionReferenceBaseSchema = z.object({
   name: NonEmptyTrimmedTextSchema.max(240),
@@ -439,6 +449,14 @@ export const AiSessionReferenceSchema = z.discriminatedUnion("kind", [
   AiSessionReferenceBaseSchema.extend({
     kind: z.literal("plugin"),
     path: TrimmedTextSchema.min(10).max(4096).regex(/^plugin:\/\/[^\s/]+$/, "Plugin paths must use plugin://<id>."),
+  }).strict(),
+  AiSessionReferenceBaseSchema.extend({
+    kind: z.literal("file"),
+    path: AiSessionWorkspaceReferencePathSchema,
+  }).strict(),
+  AiSessionReferenceBaseSchema.extend({
+    kind: z.literal("directory"),
+    path: AiSessionWorkspaceReferencePathSchema,
   }).strict(),
 ]);
 
@@ -463,7 +481,7 @@ export const AiSessionMentionCandidateSchema = z.object({
   if (candidate.kind === "plugin" && !/^plugin:\/\/[^\s/]+$/.test(candidate.path)) {
     context.addIssue({ code: "custom", path: ["path"], message: "Plugin paths must use plugin://<id>." });
   }
-  if ((candidate.kind === "file" || candidate.kind === "directory") && (candidate.path.startsWith("/") || candidate.path.split(/[\\/]+/).includes(".."))) {
+  if ((candidate.kind === "file" || candidate.kind === "directory") && !isAiSessionWorkspaceReferencePath(candidate.path)) {
     context.addIssue({ code: "custom", path: ["path"], message: "File and directory paths must be relative to the session cwd." });
   }
 });
@@ -488,6 +506,16 @@ export const AiSessionMentionFileSearchInputSchema = z.object({
 
 export const AiSessionMentionFileSearchSchema = z.object({
   sessionId: NonEmptyTrimmedTextSchema.max(120),
+  cwd: NonEmptyTrimmedTextSchema.max(4096),
+  query: TrimmedTextSchema.max(240),
+  requestId: NonEmptyTrimmedTextSchema.max(160),
+  candidates: z.array(AiSessionMentionCandidateSchema.refine((candidate) => candidate.kind === "file" || candidate.kind === "directory", "File search only returns files and directories.")).max(200).default([]),
+  complete: z.boolean().default(false),
+}).strict();
+
+// Creation-scoped mention search has no AI Session yet. Keep it independent from
+// the session catalog/search models so callers never need a synthetic session id.
+export const AiSessionCreationMentionFileSearchSchema = z.object({
   cwd: NonEmptyTrimmedTextSchema.max(4096),
   query: TrimmedTextSchema.max(240),
   requestId: NonEmptyTrimmedTextSchema.max(160),
@@ -1889,6 +1917,7 @@ export type AiSessionMentionDiagnostic = z.infer<typeof AiSessionMentionDiagnost
 export type AiSessionMentionCatalog = z.infer<typeof AiSessionMentionCatalogSchema>;
 export type AiSessionMentionFileSearchInput = z.infer<typeof AiSessionMentionFileSearchInputSchema>;
 export type AiSessionMentionFileSearch = z.infer<typeof AiSessionMentionFileSearchSchema>;
+export type AiSessionCreationMentionFileSearch = z.infer<typeof AiSessionCreationMentionFileSearchSchema>;
 export type AiSessionMessageInput = z.infer<typeof AiSessionMessageInputSchema>;
 export type AiSessionMessageRefInput = z.infer<typeof AiSessionMessageRefInputSchema>;
 export type AiSessionRuntimePath = z.infer<typeof AiSessionRuntimePathSchema>;

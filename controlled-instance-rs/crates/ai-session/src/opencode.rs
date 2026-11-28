@@ -1,3 +1,5 @@
+use crate::references::{append_reference_paths, resolve_references, ResolvedReferences};
+use crate::skill_mentions::{normalize_opencode_skill_candidates, skill_invocation_names};
 use crate::{
     ai_session_title_output_schema, ai_session_title_prompt, parse_ai_session_title, AiSession,
     AiSessionControlProvider, AiSessionModelSelection, AiSessionModelSelectionIntent,
@@ -12,10 +14,11 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use controlled_instance_core::text::{truncate_utf16, utf16_len};
 use controlled_instance_protocol::{
     AiSessionAttachmentKind, AiSessionConversationAttachment, AiSessionHierarchyCapabilities,
-    AiSessionModelSelectionCapabilities, AiSessionProviderActions, AiSessionProviderCapability,
-    AiSessionProviderTimelineCapabilities, AiSessionReasoningEffortCapabilities, AiSessionTimeline,
-    AiSessionTimelineActivityStatus, AiSessionTimelineItem, AiSessionTurnTimeline,
-    AI_SESSION_AGENT_TOOL_NAMES,
+    AiSessionMentionCapabilities, AiSessionMentionCatalog, AiSessionMentionDiagnosticCategory,
+    AiSessionMentionKind, AiSessionModelSelectionCapabilities, AiSessionProviderActions,
+    AiSessionProviderCapability, AiSessionProviderTimelineCapabilities,
+    AiSessionReasoningEffortCapabilities, AiSessionTimeline, AiSessionTimelineActivityStatus,
+    AiSessionTimelineItem, AiSessionTurnTimeline, AI_SESSION_AGENT_TOOL_NAMES,
 };
 use futures_util::StreamExt;
 use reqwest::{Client, Method, StatusCode, Url};
@@ -325,6 +328,55 @@ impl OpenCodeClient {
         self.request(
             Method::POST,
             &format!("/session/{}/prompt_async", encode_path(session_id)),
+            Some(directory),
+            &[],
+            Some(Value::Object(body)),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    async fn skills(&self, directory: &str) -> Result<Vec<Value>, ProviderError> {
+        let value = self
+            .request(Method::GET, "/skill", Some(directory), &[], None)
+            .await?;
+        value.as_array().cloned().ok_or_else(|| {
+            ProviderError::bad_gateway(
+                "OPENCODE_SKILL_CATALOG_INVALID",
+                "OpenCode returned an invalid skill catalog.",
+            )
+        })
+    }
+
+    async fn command(
+        &self,
+        session_id: &str,
+        directory: &str,
+        message_id: &str,
+        command: &str,
+        arguments: &str,
+        parts: Vec<Value>,
+        model: Option<&OpenCodeModelRef>,
+    ) -> Result<(), ProviderError> {
+        let mut body = Map::new();
+        body.insert("messageID".to_string(), json!(message_id));
+        body.insert("command".to_string(), json!(command));
+        body.insert("arguments".to_string(), json!(arguments));
+        if !parts.is_empty() {
+            body.insert("parts".to_string(), Value::Array(parts));
+        }
+        if let Some(model) = model {
+            body.insert(
+                "model".to_string(),
+                json!(format!("{}/{}", model.provider_id, model.model_id)),
+            );
+            if let Some(variant) = model.variant.as_deref() {
+                body.insert("variant".to_string(), json!(variant));
+            }
+        }
+        self.request(
+            Method::POST,
+            &format!("/session/{}/command", encode_path(session_id)),
             Some(directory),
             &[],
             Some(Value::Object(body)),
@@ -1917,10 +1969,46 @@ impl OpenCodeSessionProvider {
         })
     }
 
+    async fn mention_catalog(
+        &self,
+        session: &AiSession,
+    ) -> Result<AiSessionMentionCatalog, ProviderError> {
+        let cwd = session.cwd.clone().ok_or_else(|| {
+            ProviderError::new(
+                "AI_SESSION_CWD_NOT_FOUND",
+                "AI session has no accessible working directory.",
+                409,
+            )
+        })?;
+        let mut diagnostics = Vec::new();
+        let values = match self.client.skills(&cwd).await {
+            Ok(values) => values,
+            Err(error) => {
+                diagnostics.push(controlled_instance_protocol::AiSessionMentionDiagnostic {
+                    category: AiSessionMentionDiagnosticCategory::Skills,
+                    code: "CATALOG_QUERY_FAILED".to_string(),
+                    message: error.message.chars().take(2000).collect(),
+                });
+                Vec::new()
+            }
+        };
+        Ok(AiSessionMentionCatalog {
+            session_id: session.id.clone(),
+            provider_session_id: session
+                .provider_session_id
+                .clone()
+                .unwrap_or_else(|| session.id.clone()),
+            cwd,
+            candidates: normalize_opencode_skill_candidates(&values),
+            diagnostics,
+        })
+    }
+
     async fn prompt_parts(
         &self,
         session: &AiSession,
         input: &ProviderMessage,
+        references: &ResolvedReferences,
     ) -> Result<Vec<Value>, ProviderError> {
         let cwd = session.cwd.as_deref().map(PathBuf::from).ok_or_else(|| {
             ProviderError::new(
@@ -2044,15 +2132,68 @@ impl OpenCodeSessionProvider {
                 )
             })
             .collect::<Vec<_>>();
-        let text = [input.message.trim().to_string(), lines.join("\n")]
+        let referenced_message = append_reference_paths(&input.message, &references.workspace);
+        let text = [referenced_message, lines.join("\n")]
             .into_iter()
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join("\n\n");
-        if !text.is_empty() {
+        if !text.trim().is_empty() {
             parts.insert(0, json!({ "type": "text", "text": text }));
         }
         Ok(parts)
+    }
+
+    fn append_opencode_skill_instructions(
+        mut parts: Vec<Value>,
+        catalog: &AiSessionMentionCatalog,
+        references: &ResolvedReferences,
+    ) -> Vec<Value> {
+        let candidates = catalog
+            .candidates
+            .iter()
+            .filter(|candidate| candidate.kind == AiSessionMentionKind::Skill)
+            .map(|candidate| (candidate.path.as_str(), candidate))
+            .collect::<HashMap<_, _>>();
+        let instructions = references
+            .all
+            .iter()
+            .filter(|reference| reference.kind == "skill")
+            .filter_map(|reference| candidates.get(reference.path.as_str()))
+            .filter_map(|candidate| {
+                let content = std::fs::read_to_string(&candidate.path).ok()?;
+                let content = content.trim();
+                if content.is_empty() {
+                    return None;
+                }
+                let base = Path::new(&candidate.path)
+                    .parent()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_default();
+                Some(format!(
+                    "<skill_content name=\"{}\">\n{}\n\nBase directory for this skill: {}\nRelative paths in this skill are relative to this base directory.\n</skill_content>",
+                    candidate.name, content, base
+                ))
+            })
+            .collect::<Vec<_>>();
+        if instructions.is_empty() {
+            return parts;
+        }
+        let skill_text = instructions.join("\n\n");
+        if let Some(part) = parts
+            .iter_mut()
+            .find(|part| part.get("type").and_then(Value::as_str) == Some("text"))
+        {
+            let text = part
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            part["text"] = json!(format!("{skill_text}\n\n{text}"));
+        } else {
+            parts.insert(0, json!({ "type": "text", "text": skill_text }));
+        }
+        parts
     }
 
     async fn submit_message(
@@ -2081,7 +2222,53 @@ impl OpenCodeSessionProvider {
                 409,
             )
         })?;
-        let parts = self.prompt_parts(session, &input).await?;
+        let references = resolve_references(session, &input.references, true)?;
+        if references
+            .all
+            .iter()
+            .any(|reference| matches!(reference.kind.as_str(), "app" | "plugin"))
+        {
+            return Err(ProviderError::new(
+                "AI_SESSION_REFERENCES_UNSUPPORTED",
+                "OpenCode sessions only support skill, file, and directory references.",
+                400,
+            ));
+        }
+        let skill_references = references
+            .all
+            .iter()
+            .filter(|reference| reference.kind == "skill")
+            .collect::<Vec<_>>();
+        let skill_catalog = if skill_references.is_empty() {
+            None
+        } else {
+            Some(self.mention_catalog(session).await?)
+        };
+        if let Some(catalog) = skill_catalog.as_ref() {
+            let available = catalog
+                .candidates
+                .iter()
+                .filter(|candidate| candidate.kind == AiSessionMentionKind::Skill)
+                .map(|candidate| candidate.path.as_str())
+                .collect::<HashSet<_>>();
+            for reference in &skill_references {
+                if !available.contains(reference.path.as_str()) {
+                    return Err(ProviderError::new(
+                        "AI_SESSION_REFERENCE_UNAVAILABLE",
+                        format!(
+                            "skill reference is not available in the current OpenCode session: {}",
+                            reference.name
+                        ),
+                        409,
+                    ));
+                }
+            }
+        }
+        let skill_names = skill_catalog
+            .as_ref()
+            .map(|catalog| skill_invocation_names(catalog, &references.all))
+            .unwrap_or_default();
+        let mut parts = self.prompt_parts(session, &input, &references).await?;
         if input.permission_mode.is_some() || input.story_agent_tools.is_some() {
             let current = self
                 .client
@@ -2120,16 +2307,46 @@ impl OpenCodeSessionProvider {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(provider_session_id)
             .cloned();
-        self.client
-            .prompt_async(
-                provider_session_id,
-                &directory,
-                &message_id,
-                parts,
-                model.as_ref(),
-                story_instruction.as_deref(),
-            )
-            .await?;
+        if skill_names.len() == 1 && story_instruction.is_none() {
+            let text = parts
+                .iter()
+                .find(|part| part.get("type").and_then(Value::as_str) == Some("text"))
+                .and_then(|part| part.get("text"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let file_parts = parts
+                .into_iter()
+                .filter(|part| part.get("type").and_then(Value::as_str) == Some("file"))
+                .collect::<Vec<_>>();
+            self.client
+                .command(
+                    provider_session_id,
+                    &directory,
+                    &message_id,
+                    &skill_names[0],
+                    &text,
+                    file_parts,
+                    model.as_ref(),
+                )
+                .await?;
+        } else {
+            if let Some(catalog) = skill_catalog.as_ref() {
+                if !skill_names.is_empty() {
+                    parts = Self::append_opencode_skill_instructions(parts, catalog, &references);
+                }
+            }
+            self.client
+                .prompt_async(
+                    provider_session_id,
+                    &directory,
+                    &message_id,
+                    parts,
+                    model.as_ref(),
+                    story_instruction.as_deref(),
+                )
+                .await?;
+        }
         let _ = self
             .reconcile_tx
             .send((provider_session_id.to_string(), directory.to_string()));
@@ -2190,7 +2407,15 @@ impl AiSessionControlProvider for OpenCodeSessionProvider {
                 subagents: true,
                 next_input_suggestion: true,
             }),
+            mentions: Some(AiSessionMentionCapabilities::workspace_and_skills()),
         }
+    }
+
+    async fn mention_catalog(
+        &self,
+        session: &AiSession,
+    ) -> Result<AiSessionMentionCatalog, ProviderError> {
+        OpenCodeSessionProvider::mention_catalog(self, session).await
     }
 
     fn close_detaches_provider_session(&self) -> bool {
@@ -4156,7 +4381,7 @@ fn iso_from_millis(value: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ProviderAttachment;
+    use crate::{AiSessionReference, ProviderAttachment};
     use axum::{
         body::{to_bytes, Body},
         extract::State,
@@ -4228,9 +4453,180 @@ mod tests {
         assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
     }
 
+    #[tokio::test]
+    async fn workspace_references_are_projected_into_the_prompt_text_part() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("src").join("nested")).unwrap();
+        std::fs::write(root.path().join("src").join("main.ts"), "export {};\n").unwrap();
+        let session: AiSession = serde_json::from_value(json!({
+            "id": "session_references",
+            "agent": "opencode",
+            "providerSessionId": "provider_references",
+            "cwd": root.path().to_string_lossy(),
+            "status": "idle",
+            "phase": "unknown"
+        }))
+        .unwrap();
+        let provider = OpenCodeSessionProvider::new(Arc::new(TestConnection {
+            endpoint: "http://127.0.0.1:1".to_string(),
+            roots: vec![root.path().to_path_buf()],
+        }));
+        let input = ProviderMessage {
+            message: "Review these".to_string(),
+            attachments: Vec::new(),
+            references: vec![
+                AiSessionReference {
+                    kind: "file".to_string(),
+                    name: "main.ts".to_string(),
+                    path: "src/main.ts".to_string(),
+                },
+                AiSessionReference {
+                    kind: "directory".to_string(),
+                    name: "nested".to_string(),
+                    path: "src/nested".to_string(),
+                },
+            ],
+            permission_mode: None,
+            message_id: None,
+            user_message_attachments: Vec::new(),
+            story_agent_tools: None,
+        };
+        let references = resolve_references(&session, &input.references, true).unwrap();
+        let parts = provider
+            .prompt_parts(&session, &input, &references)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            parts,
+            vec![json!({
+                "type": "text",
+                "text": "Review these\n\n文件路径：src/main.ts\n目录路径：src/nested"
+            })]
+        );
+    }
+
+    #[tokio::test]
+    async fn skill_references_use_command_for_one_skill_and_prompt_content_for_many() {
+        let root = tempfile::tempdir().unwrap();
+        let docs_dir = root.path().join("skills/docs");
+        let audit_dir = root.path().join("skills/audit");
+        std::fs::create_dir_all(&docs_dir).unwrap();
+        std::fs::create_dir_all(&audit_dir).unwrap();
+        fs::write(
+            docs_dir.join("SKILL.md"),
+            "---\nname: docs\ndescription: Read docs\n---\nUse the docs workflow.\n",
+        )
+        .unwrap();
+        fs::write(
+            audit_dir.join("SKILL.md"),
+            "---\nname: audit\ndescription: Audit\n---\nAudit every change.\n",
+        )
+        .unwrap();
+        let docs = fs::canonicalize(docs_dir.join("SKILL.md")).unwrap();
+        let audit = fs::canonicalize(audit_dir.join("SKILL.md")).unwrap();
+        let mut fake = fixture();
+        fake.skills = json!([
+            { "name": "docs", "description": "Read docs", "location": docs.display().to_string() },
+            { "name": "audit", "description": "Audit", "location": audit.display().to_string() },
+            { "name": "bad name", "location": root.path().join("bad/SKILL.md").display().to_string() }
+        ]);
+        let requests = fake.requests.clone();
+        let endpoint = start_fake(fake).await;
+        let provider = OpenCodeSessionProvider::new(Arc::new(TestConnection {
+            endpoint,
+            roots: vec![root.path().to_path_buf()],
+        }));
+        let session = opencode_session("s1", &root.path().to_string_lossy());
+        let input = |message: &str, message_id: &str, references: Vec<AiSessionReference>| {
+            ProviderMessage {
+                message: message.to_string(),
+                attachments: Vec::new(),
+                references,
+                permission_mode: None,
+                message_id: Some(message_id.to_string()),
+                user_message_attachments: Vec::new(),
+                story_agent_tools: None,
+            }
+        };
+
+        provider
+            .submit_message(
+                &session,
+                input(
+                    "Review this",
+                    "msg_single_skill",
+                    vec![AiSessionReference {
+                        kind: "skill".to_string(),
+                        name: "docs".to_string(),
+                        path: docs.display().to_string(),
+                    }],
+                ),
+            )
+            .await
+            .expect("single skill");
+        {
+            let captured = requests.lock().unwrap();
+            let command = captured
+                .iter()
+                .find(|request| request.path == "/session/s1/command")
+                .expect("command request");
+            assert_eq!(command.body["command"], "docs");
+            assert_eq!(command.body["arguments"], "Review this");
+            assert!(!captured
+                .iter()
+                .any(|request| request.path == "/session/s1/prompt_async"));
+        }
+        requests.lock().unwrap().clear();
+
+        provider
+            .submit_message(
+                &session,
+                input(
+                    "Review both",
+                    "msg_multiple_skills",
+                    vec![
+                        AiSessionReference {
+                            kind: "skill".to_string(),
+                            name: "docs".to_string(),
+                            path: docs.display().to_string(),
+                        },
+                        AiSessionReference {
+                            kind: "skill".to_string(),
+                            name: "audit".to_string(),
+                            path: audit.display().to_string(),
+                        },
+                    ],
+                ),
+            )
+            .await
+            .expect("multiple skills");
+        let captured = requests.lock().unwrap();
+        let prompt = captured
+            .iter()
+            .find(|request| request.path == "/session/s1/prompt_async")
+            .expect("prompt request");
+        let text = prompt.body["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|part| part["type"] == "text")
+            .and_then(|part| part["text"].as_str())
+            .expect("skill text");
+        assert!(text.contains("<skill_content name=\"docs\">"));
+        assert!(text.contains("Use the docs workflow."));
+        assert!(text.contains("<skill_content name=\"audit\">"));
+        assert!(text.contains("Audit every change."));
+        assert!(text.ends_with("Review both"));
+        assert!(!captured
+            .iter()
+            .any(|request| request.path == "/session/s1/command"));
+    }
+
     #[derive(Clone)]
     struct FakeOpenCode {
         session: Value,
+        skills: Value,
         global_sessions: Vec<Value>,
         project_sessions: Vec<Value>,
         global_discovery_fails: bool,
@@ -4307,6 +4703,7 @@ mod tests {
             ("GET", "/session/status") => state.status.clone(),
             ("GET", "/session/s1/message") => state.messages.clone(),
             ("GET", "/permission") => state.permissions.clone(),
+            ("GET", "/skill") => state.skills.clone(),
             ("DELETE", "/session/s1") if state.delete_missing => {
                 return (StatusCode::NOT_FOUND, "session not found").into_response()
             }
@@ -4315,6 +4712,7 @@ mod tests {
             | ("PATCH", "/session/forked")
             | ("POST", "/session/s1/fork")
             | ("POST", "/session/s1/prompt_async")
+            | ("POST", "/session/s1/command")
             | ("POST", "/session/s1/abort")
             | ("POST", "/permission/p1/reply") => state.response.clone(),
             ("GET", "/global/event") => {
@@ -4363,6 +4761,7 @@ mod tests {
                 },
                 "time": { "created": 1, "updated": 10 }
             }),
+            skills: json!([]),
             global_sessions: Vec::new(),
             project_sessions: Vec::new(),
             global_discovery_fails: false,
@@ -5380,8 +5779,9 @@ mod tests {
             story_agent_tools: None,
         };
 
+        let references = resolve_references(&session, &input.references, true).unwrap();
         let parts = provider
-            .prompt_parts(&session, &input)
+            .prompt_parts(&session, &input, &references)
             .await
             .expect("attachment-only parts");
         assert_eq!(parts.len(), 1);

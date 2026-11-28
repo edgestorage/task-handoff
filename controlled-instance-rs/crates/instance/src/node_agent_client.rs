@@ -1469,6 +1469,7 @@ mod tests {
                     model_selection: None,
                     reasoning_effort: None,
                     hierarchy: None,
+                    mentions: None,
                 }];
         }
         client.wake();

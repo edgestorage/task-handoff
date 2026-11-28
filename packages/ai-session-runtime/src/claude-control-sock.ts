@@ -8,6 +8,15 @@ import { aiSessionControlError } from "./ai-session-control";
 import { withAttachmentPathFallback } from "./ai-session-attachments";
 import type { AiSessionDiscoveryContext, AiSessionDiscoveryProvider } from "./ai-session-discovery";
 import type { AiSessionRegistry } from "./ai-session-registry";
+import type { AiSessionStructuredMentionSource } from "./ai-session-mentions";
+import {
+  appendAiSessionReferencePaths,
+  assertStructuredReferenceKinds,
+  assertStructuredReferencesAvailable,
+  resolveAiSessionReferences,
+  structuredAiSessionReferences,
+} from "./ai-session-references";
+import { appendSkillInvocations, claudeSkillMentionSource, skillInvocationNames } from "./ai-session-skills";
 
 type ClaudeAppSession = {
   id?: unknown;
@@ -58,6 +67,7 @@ export class ClaudeControlSockSessionBridge implements AiSessionControlProvider,
   readonly id = "claude-control-sock";
   readonly agent = "claude";
   private readonly subscriptions = new Map<string, () => void>();
+  private readonly skillMentions: AiSessionStructuredMentionSource;
 
   constructor(
     private readonly registry: AiSessionRegistry,
@@ -67,7 +77,10 @@ export class ClaudeControlSockSessionBridge implements AiSessionControlProvider,
       kill: killClaudeDaemonJob,
       subscribe: subscribeClaudeDaemonJob,
     },
-  ) {}
+    options: { skillMentions?: AiSessionStructuredMentionSource } = {},
+  ) {
+    this.skillMentions = options.skillMentions || claudeSkillMentionSource();
+  }
 
   async refresh(context: AiSessionDiscoveryContext) {
     if (!envFlag("TASK_HANDOFF_AI_SESSION_SCAN", true) || !envFlag("TASK_HANDOFF_CLAUDE_CONTROL_SCAN", true)) {
@@ -118,9 +131,17 @@ export class ClaudeControlSockSessionBridge implements AiSessionControlProvider,
 
   async startMessage(session: AiSessionStatus, input: AiSessionSendInput): Promise<AiSessionActionResult> {
     const short = this.requireShort(session);
-    const response = await withAttachmentPathFallback(input.message, input.attachments, session.cwd, (providerMessage) => this.client.reply(
+    const references = resolveAiSessionReferences(session, input.references, { allowStructured: true });
+    assertStructuredReferenceKinds(this.agent, references, new Set(["skill"]));
+    let providerMessage = appendAiSessionReferencePaths(input.message, references);
+    if (structuredAiSessionReferences(references).length) {
+      const catalog = await this.skillMentions.catalog(session);
+      assertStructuredReferencesAvailable(this.agent, references, catalog);
+      providerMessage = appendSkillInvocations(providerMessage, skillInvocationNames(references, catalog));
+    }
+    const response = await withAttachmentPathFallback(providerMessage, input.attachments, session.cwd, (messageWithAttachments) => this.client.reply(
       short,
-      providerMessage.endsWith("\n") ? providerMessage : `${providerMessage}\n`,
+      messageWithAttachments.endsWith("\n") ? messageWithAttachments : `${messageWithAttachments}\n`,
       {
         sockPath: this.controlSockForSession(session),
         timeoutMs: Number(process.env.TASK_HANDOFF_CLAUDE_CONTROL_TIMEOUT_MS) || 5000,

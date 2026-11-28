@@ -158,6 +158,8 @@ pub struct FeatureCapabilities {
     pub logs: bool,
     pub ai_session_workspace_selection: bool,
     pub ai_session_workspace_checkout: bool,
+    #[serde(default)]
+    pub ai_session_creation_mentions: bool,
     pub ai_session_persistence_settings: bool,
     #[serde(default)]
     pub ai_session_next_input_suggestion: bool,
@@ -250,6 +252,22 @@ pub struct AiSessionProviderCapability {
     pub reasoning_effort: Option<AiSessionReasoningEffortCapabilities>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hierarchy: Option<AiSessionHierarchyCapabilities>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_ai_session_mentions"
+    )]
+    pub mentions: Option<AiSessionMentionCapabilities>,
+}
+
+fn deserialize_ai_session_mentions<'de, D>(
+    deserializer: D,
+) -> Result<Option<AiSessionMentionCapabilities>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -275,6 +293,81 @@ pub struct AiSessionProviderTimelineCapabilities {
     pub session_read: bool,
     pub turn_read: bool,
     pub live_items: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AiSessionMentionCapabilities {
+    pub files: bool,
+    pub directories: bool,
+    pub skills: bool,
+    pub plugins: bool,
+    pub apps: bool,
+    #[serde(deserialize_with = "deserialize_mention_references")]
+    pub references: AiSessionMentionReferenceCapabilities,
+}
+
+impl AiSessionMentionCapabilities {
+    pub const fn files_and_directories() -> Self {
+        Self {
+            files: true,
+            directories: true,
+            skills: false,
+            plugins: false,
+            apps: false,
+            references: AiSessionMentionReferenceCapabilities {
+                files: true,
+                directories: true,
+            },
+        }
+    }
+
+    pub const fn workspace_and_skills() -> Self {
+        Self {
+            files: true,
+            directories: true,
+            skills: true,
+            plugins: false,
+            apps: false,
+            references: AiSessionMentionReferenceCapabilities {
+                files: true,
+                directories: true,
+            },
+        }
+    }
+
+    pub const fn all() -> Self {
+        Self {
+            files: true,
+            directories: true,
+            skills: true,
+            plugins: true,
+            apps: true,
+            references: AiSessionMentionReferenceCapabilities {
+                files: true,
+                directories: true,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AiSessionMentionReferenceCapabilities {
+    pub files: bool,
+    pub directories: bool,
+}
+
+fn deserialize_mention_references<'de, D>(
+    deserializer: D,
+) -> Result<AiSessionMentionReferenceCapabilities, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<Value>::deserialize(deserializer)?;
+    Ok(value
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -330,11 +423,30 @@ mod tests {
         let value =
             serde_json::to_value(ControlledInstanceCapabilities::default()).expect("serializes");
         assert_eq!(value["features"]["appRuntime"], false);
+        assert_eq!(value["features"]["aiSessionCreationMentions"], false);
         assert_eq!(
             value["features"]["instanceShell"]["protocolVersion"],
             crate::INSTANCE_SHELL_PROTOCOL_VERSION
         );
         assert!(value["features"].get("aiSessionTimeline").is_some());
+    }
+
+    #[test]
+    fn creation_mentions_capability_is_additive_and_opt_in() {
+        let mut legacy_value = serde_json::to_value(ControlledInstanceCapabilities::default())
+            .expect("default capabilities");
+        legacy_value["features"]["aiSessionWorkspaceSelection"] = serde_json::json!(true);
+        let legacy: ControlledInstanceCapabilities =
+            serde_json::from_value(legacy_value).expect("legacy capabilities");
+        assert!(!legacy.features.ai_session_creation_mentions);
+
+        let mut current_value = serde_json::to_value(ControlledInstanceCapabilities::default())
+            .expect("default capabilities");
+        current_value["features"]["aiSessionWorkspaceSelection"] = serde_json::json!(true);
+        current_value["features"]["aiSessionCreationMentions"] = serde_json::json!(true);
+        let current: ControlledInstanceCapabilities =
+            serde_json::from_value(current_value).expect("current capabilities");
+        assert!(current.features.ai_session_creation_mentions);
     }
 
     #[test]
@@ -420,5 +532,131 @@ mod tests {
         let serialized = serde_json::to_value(parsed).expect("reserializes");
         assert!(serialized["features"].get("futureFeature").is_none());
         assert!(serialized.get("futureRoot").is_none());
+    }
+
+    #[test]
+    fn provider_mention_capabilities_are_additive_and_optional() {
+        let legacy: AiSessionProviderCapability = serde_json::from_value(serde_json::json!({
+            "agent": "codex",
+            "actions": {
+                "create": true,
+                "send": true,
+                "queue": true,
+                "steer": true,
+                "interrupt": true,
+                "archive": true,
+                "delete": true,
+                "fork": true,
+                "rename": true,
+                "approvalDecisions": []
+            },
+            "permissionModes": [],
+            "timeline": { "sessionRead": true, "turnRead": true, "liveItems": true }
+        }))
+        .expect("legacy provider");
+        assert!(legacy.mentions.is_none());
+
+        let current: AiSessionProviderCapability = serde_json::from_value(serde_json::json!({
+            "agent": "codex",
+            "actions": {
+                "create": true,
+                "send": true,
+                "queue": true,
+                "steer": true,
+                "interrupt": true,
+                "archive": true,
+                "delete": true,
+                "fork": true,
+                "rename": true,
+                "approvalDecisions": []
+            },
+            "permissionModes": [],
+            "timeline": { "sessionRead": true, "turnRead": true, "liveItems": true },
+            "mentions": {
+                "files": true,
+                "directories": true,
+                "skills": true,
+                "plugins": true,
+                "apps": true,
+                "references": { "files": true, "directories": true, "future": true },
+                "future": true
+            }
+        }))
+        .expect("current provider");
+        assert_eq!(current.mentions, Some(AiSessionMentionCapabilities::all()));
+
+        let serialized = serde_json::to_value(current).expect("serializes");
+        assert_eq!(serialized["mentions"]["files"], true);
+        assert_eq!(serialized["mentions"]["directories"], true);
+        assert_eq!(serialized["mentions"]["skills"], true);
+        assert_eq!(serialized["mentions"]["plugins"], true);
+        assert_eq!(serialized["mentions"]["apps"], true);
+        assert_eq!(serialized["mentions"]["references"]["files"], true);
+        assert_eq!(serialized["mentions"]["references"]["directories"], true);
+        assert!(serialized["mentions"]["references"].get("future").is_none());
+        assert!(serialized["mentions"].get("future").is_none());
+    }
+
+    #[test]
+    fn malformed_provider_mentions_disable_only_the_mention_domain() {
+        let provider: AiSessionProviderCapability = serde_json::from_value(serde_json::json!({
+            "agent": "future-agent",
+            "actions": {
+                "create": true,
+                "send": true,
+                "queue": true,
+                "steer": true,
+                "interrupt": true,
+                "archive": true,
+                "historyResume": true,
+                "delete": true,
+                "fork": true,
+                "rename": true,
+                "approvalDecisions": ["allow", "deny"]
+            },
+            "permissionModes": ["default"],
+            "timeline": { "sessionRead": true, "turnRead": true, "liveItems": true },
+            "mentions": { "files": "yes", "skills": true }
+        }))
+        .expect("malformed mentions do not reject the provider");
+
+        assert!(provider.mentions.is_none());
+        assert!(provider.actions.create);
+        assert_eq!(provider.actions.history_resume, Some(true));
+        assert_eq!(provider.permission_modes, vec!["default"]);
+        assert!(provider.timeline.live_items);
+    }
+
+    #[test]
+    fn malformed_provider_mention_references_disable_only_reference_binding() {
+        let provider: AiSessionProviderCapability = serde_json::from_value(serde_json::json!({
+            "agent": "claude",
+            "actions": {
+                "create": true,
+                "send": true,
+                "queue": true,
+                "steer": true,
+                "interrupt": true,
+                "archive": true,
+                "delete": true,
+                "fork": true,
+                "rename": true,
+                "approvalDecisions": []
+            },
+            "permissionModes": [],
+            "timeline": { "sessionRead": true, "turnRead": false, "liveItems": false },
+            "mentions": {
+                "files": true,
+                "directories": true,
+                "references": { "files": "yes", "directories": true }
+            }
+        }))
+        .expect("malformed references do not reject mentions");
+
+        let mentions = provider.mentions.expect("mentions");
+        assert!(mentions.files);
+        assert!(mentions.directories);
+        assert!(!mentions.references.files);
+        assert!(!mentions.references.directories);
     }
 }

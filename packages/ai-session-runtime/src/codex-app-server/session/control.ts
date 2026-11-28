@@ -3,6 +3,12 @@ import type { AiSessionActionResult, AiSessionSendInput } from "../../ai-session
 import { aiSessionControlError } from "../../ai-session-control";
 import { prepareCodexAiSessionAttachments, type CodexAttachmentInput } from "../../ai-session-attachments";
 import type { AiSessionRegistry } from "../../ai-session-registry";
+import {
+  appendAiSessionReferencePaths,
+  resolveAiSessionReferences,
+  structuredAiSessionReferences,
+  type AiSessionResolvedReference,
+} from "../../ai-session-references";
 import type { CodexAppServerClientLike, CodexTurnPermissionOverrides } from "../client/contract";
 import type { CodexUserInput } from "../protocol/types";
 import { activeTurnMismatchFoundId, isNoActiveTurnError } from "../protocol/turn-control";
@@ -10,7 +16,7 @@ import { activeTurnMismatchFoundId, isNoActiveTurnError } from "../protocol/turn
 type SessionControlOptions = {
   registry: AiSessionRegistry;
   readyThreadClient: (threadId: string) => Promise<CodexAppServerClientLike>;
-  validateReferences?: (session: AiSessionStatus, references: AiSessionReference[]) => Promise<AiSessionReference[]>;
+  validateReferences?: (session: AiSessionStatus, references: AiSessionReference[]) => Promise<AiSessionResolvedReference[]>;
 };
 
 export class CodexAppServerSessionControl {
@@ -20,7 +26,7 @@ export class CodexAppServerSessionControl {
     const threadId = this.requireThreadId(session);
     const client = await this.options.readyThreadClient(threadId);
     const references = await this.validateReferences(session, input.references || []);
-    const prepared = prepareCodexAiSessionAttachments(input.message, input.attachments, session.cwd);
+    const prepared = prepareCodexAiSessionAttachments(appendAiSessionReferencePaths(input.message, references), input.attachments, session.cwd);
     const result = await this.steerOrStartTurnForCompatibility(client, threadId, session, prepared.message, references, input.permissionMode, prepared.inputs);
     const updated = this.options.registry.applyRealtimeEvent(session.id, {
       kind: result.started ? "send-ack" : "user-message",
@@ -37,7 +43,7 @@ export class CodexAppServerSessionControl {
     const threadId = this.requireThreadId(session);
     const client = await this.options.readyThreadClient(threadId);
     const references = await this.validateReferences(session, input.references || []);
-    const prepared = prepareCodexAiSessionAttachments(input.message, input.attachments, session.cwd);
+    const prepared = prepareCodexAiSessionAttachments(appendAiSessionReferencePaths(input.message, references), input.attachments, session.cwd);
     const result = await this.startTurn(client, threadId, prepared.message, references, input.permissionMode, prepared.inputs);
     const updated = this.options.registry.applyRealtimeEvent(session.id, {
       kind: "send-ack",
@@ -54,7 +60,7 @@ export class CodexAppServerSessionControl {
     const threadId = this.requireThreadId(session);
     const client = await this.options.readyThreadClient(threadId);
     const references = await this.validateReferences(session, input.references || []);
-    const prepared = prepareCodexAiSessionAttachments(input.message, input.attachments, session.cwd);
+    const prepared = prepareCodexAiSessionAttachments(appendAiSessionReferencePaths(input.message, references), input.attachments, session.cwd);
     const result = await this.steerTurn(client, threadId, session, prepared.message, references, prepared.inputs);
     const updated = this.options.registry.applyRealtimeEvent(session.id, {
       kind: "user-message",
@@ -117,7 +123,7 @@ export class CodexAppServerSessionControl {
     }, { persistence: "strict" }) || session;
   }
 
-  private async steerTurn(client: CodexAppServerClientLike, threadId: string, session: AiSessionStatus, message: string, references: AiSessionReference[] = [], attachmentInputs: CodexAttachmentInput[] = []) {
+  private async steerTurn(client: CodexAppServerClientLike, threadId: string, session: AiSessionStatus, message: string, references: AiSessionResolvedReference[] = [], attachmentInputs: CodexAttachmentInput[] = []) {
     if (!session.activeTurnId) {
       throw aiSessionControlError("AI_SESSION_NO_ACTIVE_TURN", "AI session has no active turn to steer.", 409);
     }
@@ -135,7 +141,7 @@ export class CodexAppServerSessionControl {
     }
   }
 
-  private async steerOrStartTurnForCompatibility(client: CodexAppServerClientLike, threadId: string, session: AiSessionStatus, message: string, references: AiSessionReference[], permissionMode?: AiSessionPermissionMode, attachmentInputs: CodexAttachmentInput[] = []) {
+  private async steerOrStartTurnForCompatibility(client: CodexAppServerClientLike, threadId: string, session: AiSessionStatus, message: string, references: AiSessionResolvedReference[], permissionMode?: AiSessionPermissionMode, attachmentInputs: CodexAttachmentInput[] = []) {
     const shouldSteer = Boolean(session.activeTurnId && (session.status === "running" || session.status === "waiting"));
     if (!shouldSteer) {
       return this.startTurn(client, threadId, message, references, permissionMode, attachmentInputs);
@@ -150,7 +156,7 @@ export class CodexAppServerSessionControl {
     }
   }
 
-  private async startTurn(client: CodexAppServerClientLike, threadId: string, message: string, references: AiSessionReference[] = [], permissionMode?: AiSessionPermissionMode, attachmentInputs: CodexAttachmentInput[] = []) {
+  private async startTurn(client: CodexAppServerClientLike, threadId: string, message: string, references: AiSessionResolvedReference[] = [], permissionMode?: AiSessionPermissionMode, attachmentInputs: CodexAttachmentInput[] = []) {
     if (!client.startTurn) {
       throw aiSessionControlError("AI_SESSION_SEND_UNSUPPORTED", "Codex app-server client does not support starting turns.");
     }
@@ -164,7 +170,9 @@ export class CodexAppServerSessionControl {
   }
 
   private validateReferences(session: AiSessionStatus, references: AiSessionReference[]) {
-    return this.options.validateReferences ? this.options.validateReferences(session, references) : Promise.resolve(references);
+    return this.options.validateReferences
+      ? this.options.validateReferences(session, references)
+      : Promise.resolve(resolveAiSessionReferences(session, references, { allowStructured: true }));
   }
 
   private requireThreadId(session: AiSessionStatus) {
@@ -188,12 +196,12 @@ export function codexPermissionOverrides(mode?: AiSessionPermissionMode): CodexT
   return undefined;
 }
 
-function codexInputs(message: string, references: AiSessionReference[], attachmentInputs: CodexAttachmentInput[] = []): CodexUserInput[] {
+function codexInputs(message: string, references: AiSessionResolvedReference[], attachmentInputs: CodexAttachmentInput[] = []): CodexUserInput[] {
   const textInput: CodexUserInput = { type: "text", text: message, text_elements: [] };
   return [
     ...(message.trim() ? [textInput] : []),
     ...attachmentInputs,
-    ...references.map((reference): CodexUserInput => reference.kind === "skill"
+    ...structuredAiSessionReferences(references).map((reference): CodexUserInput => reference.kind === "skill"
       ? { type: "skill", name: reference.name, path: reference.path }
       : { type: "mention", name: reference.name, path: reference.path }),
   ];

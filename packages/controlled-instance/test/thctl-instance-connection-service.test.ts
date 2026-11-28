@@ -172,14 +172,45 @@ test("requests expire after the approval window and expired requests cannot be a
   );
 });
 
-test("closing one AI Session cancels only that session's pending request", () => {
+test("AI Sessions share one instance invitation and waiters control cancellation", () => {
   const { instance } = service();
   const first = instance.requestConnection("session_x");
   const second = instance.requestConnection("session_y");
-  assert.equal(instance.cleanupSession("session_x"), 1);
-  assert.deepEqual(instance.snapshotFor("cp_a").pendingRequests.map((entry) => entry.requestRef), [second.requestRef]);
-  assert.equal(instance.snapshotFor("cp_a").pendingRequests[0]?.requesterSessionId, "session_y");
-  assert.equal(instance.requestConnection("session_x").requestRef !== first.requestRef, true);
+  assert.equal(second.requestRef, first.requestRef);
+  assert.equal(instance.snapshotFor("cp_a").pendingRequests.length, 1);
+  assert.equal(instance.snapshotFor("cp_a").pendingRequests[0]?.requesterSessionId, "session_x");
+  assert.equal(instance.latestRequestForSession("session_x")?.requestRef, first.requestRef);
+  assert.equal(instance.latestRequestForSession("session_y")?.requestRef, first.requestRef);
+
+  assert.equal(instance.cleanupSession("session_x"), 0);
+  assert.equal(instance.snapshotFor("cp_a").pendingRequests[0]?.requestRef, first.requestRef);
+  assert.equal(instance.latestRequestForSession("session_x"), undefined);
+  assert.equal(instance.latestRequestForSession("session_y")?.requestRef, first.requestRef);
+
+  assert.equal(instance.cleanupSession("session_y"), 1);
+  assert.equal(instance.snapshotFor("cp_a").pendingRequests.length, 0);
+  assert.equal(instance.requestOutcome(first.requestRef)?.state, "cancelled");
+  assert.notEqual(instance.requestConnection("session_x").requestRef, first.requestRef);
+});
+
+test("active connect reuses an existing authorization and hides the invitation for that Control Plane", () => {
+  const { instance } = service();
+  const invitation = instance.requestConnection("session_x");
+  const first = instance.connect("cp_a", "Alpha", {
+    expectedGeneration: instance.generation,
+    displayName: "Alpha",
+  });
+  assert.equal(first.authorizationRevision, 1);
+  assert.equal(instance.snapshotFor("cp_a").pendingRequests.length, 0);
+  assert.equal(instance.snapshotFor("cp_b").pendingRequests[0]?.requestRef, invitation.requestRef);
+
+  const repeated = instance.connect("cp_a", "Alpha", {
+    expectedGeneration: instance.generation,
+    displayName: "Alpha",
+  });
+  assert.equal(repeated.authorizationRevision, 1, "reconnecting reuses the durable authorization");
+  assert.equal(repeated.authorizedAt, first.authorizedAt);
+  assert.equal(instance.snapshotFor("cp_a").connections.length, 1);
 });
 
 test("snapshot keeps protocol version and monotonic revision across reconnect", () => {
@@ -190,4 +221,78 @@ test("snapshot keeps protocol version and monotonic revision across reconnect", 
   instance.requestConnection("session_x");
   const after = instance.snapshotFor("cp_a");
   assert.ok(after.revision > before.revision);
+});
+
+test("default Control Plane selection is instance-authoritative, revisioned, and idempotent", () => {
+  const { instance } = service();
+  const request = instance.requestConnection("session_x");
+  instance.decide("cp_a", "Alpha", request.requestRef, {
+    decision: "approve",
+    expectedGeneration: instance.generation,
+    expectedRequestRevision: 0,
+  });
+  assert.equal(instance.snapshotFor("cp_a").defaultControlPlaneId, undefined);
+  assert.equal(instance.snapshotFor("cp_a").defaultControlPlaneRevision, 0);
+
+  const selected = instance.setDefault("cp_a", {
+    expectedGeneration: instance.generation,
+    expectedDefaultRevision: 0,
+  });
+  assert.equal(selected.controlPlaneId, "cp_a");
+  assert.equal(selected.defaultRevision, 1);
+  const snapshot = instance.snapshotFor("cp_a");
+  assert.equal(snapshot.defaultControlPlaneId, "cp_a");
+  assert.equal(snapshot.defaultControlPlaneRevision, 1);
+  assert.equal(instance.defaultControlPlaneId(), "cp_a");
+
+  const repeated = instance.setDefault("cp_a", {
+    expectedGeneration: instance.generation,
+    expectedDefaultRevision: 1,
+  });
+  assert.equal(repeated.defaultRevision, 1);
+  assert.equal(repeated.snapshotRevision, snapshot.revision, "repeating the same default does not churn revisions");
+
+  assert.throws(
+    () => instance.setDefault("cp_a", {
+      expectedGeneration: instance.generation,
+      expectedDefaultRevision: 0,
+    }),
+    (error: unknown) => error instanceof ThctlInstanceConnectionError && error.code === "THCTL_CONNECTION_DEFAULT_STALE",
+  );
+  assert.throws(
+    () => instance.setDefault("cp_b", {
+      expectedGeneration: instance.generation,
+      expectedDefaultRevision: 1,
+    }),
+    (error: unknown) => error instanceof ThctlInstanceConnectionError && error.code === "THCTL_CONNECTION_AUTHORIZATION_REQUIRED",
+  );
+});
+
+test("switching and revoking the default Control Plane advances the default revision", () => {
+  const { instance } = service();
+  const request = instance.requestConnection("session_x");
+  instance.decide("cp_a", "Alpha", request.requestRef, {
+    decision: "approve",
+    expectedGeneration: instance.generation,
+    expectedRequestRevision: 0,
+  });
+  instance.decide("cp_b", "Bravo", request.requestRef, {
+    decision: "approve",
+    expectedGeneration: instance.generation,
+    expectedRequestRevision: 1,
+  });
+  instance.setDefault("cp_a", { expectedGeneration: instance.generation, expectedDefaultRevision: 0 });
+  const switched = instance.setDefault("cp_b", { expectedGeneration: instance.generation, expectedDefaultRevision: 1 });
+  assert.equal(switched.defaultRevision, 2);
+  assert.equal(instance.snapshotFor("cp_a").defaultControlPlaneId, "cp_b");
+
+  const authorizationB = instance.snapshotFor("cp_b").connections.find((entry) => entry.controlPlaneId === "cp_b")!;
+  instance.revoke("cp_b", {
+    expectedGeneration: instance.generation,
+    expectedAuthorizationRevision: authorizationB.authorizationRevision,
+  });
+  const afterRevoke = instance.snapshotFor("cp_a");
+  assert.equal(afterRevoke.defaultControlPlaneId, undefined);
+  assert.equal(afterRevoke.defaultControlPlaneRevision, 3);
+  assert.equal(instance.defaultControlPlaneId(), undefined);
 });

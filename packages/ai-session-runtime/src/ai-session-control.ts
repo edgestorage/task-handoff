@@ -383,9 +383,6 @@ export class AiSessionController {
     this.assertNoSettingsUpdate(session.id);
     const message = input.message.trim();
     this.assertMessageContent({ ...input, message });
-    if (input.references?.length && session.agent !== "codex") {
-      throw aiSessionControlError("AI_SESSION_REFERENCES_UNSUPPORTED", `${session.agent} sessions do not support Codex references.`, 400);
-    }
     const mode = input.mode || "auto";
     const prepared = this.prepareMessage(session, { ...input, message });
     if (mode === "queue" || (mode === "auto" && isSessionBusy(session))) {

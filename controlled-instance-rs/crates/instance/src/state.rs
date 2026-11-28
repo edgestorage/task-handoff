@@ -17,8 +17,8 @@ use controlled_instance_protocol::{
     project_ai_sessions_snapshot_for_consumer, AiSessionConsumerProjection, AiSessionHistoryItem,
     AiSessionsSnapshot, AiSessionsState, AppCounts, AppManagementOperation,
     ControlledInstanceCapabilities, EmbeddedBrowserTargetDetachParams, EventEnvelope,
-    InstanceStatusSnapshot, ThctlInstanceConnectionsCapabilities, WorkspaceGitStatus, WorkspaceStatus,
-    WorkspaceStorageStatus, SESSION_STREAM_PROTOCOL_VERSION,
+    InstanceStatusSnapshot, ThctlInstanceConnectionsCapabilities, WorkspaceGitStatus,
+    WorkspaceStatus, WorkspaceStorageStatus, SESSION_STREAM_PROTOCOL_VERSION,
 };
 use controlled_instance_workspace::{
     triggers::{local_instance_id, TriggerExecutor, TriggerManager, TriggerStore},
@@ -746,17 +746,19 @@ impl AppState {
                 trigger_events.publish(event_type, payload);
             }),
         );
-        let ai_session_authority = Arc::new(Mutex::new(AiSessionAuthority::new(
-            &config.instance_id,
-            ai_sessions.stream_id(),
-            started_at.clone(),
-        )));
+        let ai_session_authority = Arc::new(Mutex::new(
+            AiSessionAuthority::new(
+                &config.instance_id,
+                ai_sessions.stream_id(),
+                started_at.clone(),
+            )
+            .with_node_id(config.node_id.clone()),
+        ));
         let app_stream_id = format!("aps_{}_{}", config.instance_id, uuid::Uuid::new_v4());
-        let app_session_authority = Arc::new(Mutex::new(AppSessionAuthority::new(
-            &config.instance_id,
-            app_stream_id,
-            started_at.clone(),
-        )));
+        let app_session_authority = Arc::new(Mutex::new(
+            AppSessionAuthority::new(&config.instance_id, app_stream_id, started_at.clone())
+                .with_node_id(config.node_id.clone()),
+        ));
         let app_management_events = events.clone();
         let app_management_sessions = app_runtime.clone();
         let app_management_runtime = app_runtime.clone();
@@ -968,13 +970,19 @@ impl AppState {
         ai_session_opencode.set_title_generator(controlled_models.clone());
         let thctl_instance_http_endpoint = Arc::new(OnceLock::new());
         let thctl_instance_connections = Arc::new(
-            ThctlInstanceConnectionService::new(config.instance_id.clone()).with_events(events.clone()),
+            ThctlInstanceConnectionService::new(config.instance_id.clone())
+                .with_events(events.clone()),
         );
         let broker_connections = thctl_instance_connections.clone();
-        let thctl_instance_http_broker =
-            Arc::new(ThctlInstanceHttpBroker::new(Arc::new(move || {
+        let broker_default = thctl_instance_connections.clone();
+        let thctl_instance_http_broker = Arc::new(
+            ThctlInstanceHttpBroker::new(Arc::new(move || {
                 broker_connections.authorized_connections()
-            })));
+            }))
+            .with_default_control_plane(Arc::new(move || {
+                broker_default.default_control_plane_id()
+            })),
+        );
         let thctl_endpoint = match config.host.trim() {
             "" | "0.0.0.0" | "::" | "[::]" => "127.0.0.1",
             host => host,
@@ -3038,6 +3046,7 @@ fn controlled_instance_capabilities(
     capabilities.features.logs = true;
     capabilities.features.ai_session_workspace_selection = true;
     capabilities.features.ai_session_workspace_checkout = true;
+    capabilities.features.ai_session_creation_mentions = true;
     capabilities.features.ai_session_persistence_settings = true;
     capabilities.features.ai_session_next_input_suggestion = true;
     capabilities
@@ -3148,6 +3157,8 @@ fn controlled_instance_capabilities(
                 contract_version: None,
                 providers: thctl_providers,
                 authorization_scopes: vec!["instance".to_string()],
+                default_selection: true,
+                active_connect: true,
                 stream_transport: Some(
                     controlled_instance_protocol::thctl_instance_control::ThctlInstanceStreamTransportCapabilities::supported(),
                 ),

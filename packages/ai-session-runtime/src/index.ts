@@ -7,6 +7,8 @@ export * from "./ai-session-fork.ts";
 export * from "./ai-session-close.ts";
 export * from "./ai-session-discovery.ts";
 export * from "./ai-session-history-lifecycle.ts";
+export * from "./ai-session-mentions.ts";
+export * from "./ai-session-skills.ts";
 export * from "./ai-session-persistence-settings.ts";
 export * from "./ai-session-provider-registry.ts";
 export * from "./ai-session-history-store.ts";

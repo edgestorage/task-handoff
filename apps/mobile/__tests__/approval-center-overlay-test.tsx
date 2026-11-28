@@ -116,6 +116,24 @@ const nodeTrustItem = {
   },
 };
 
+const thctlItem = {
+  type: 'thctl-instance-connection' as const,
+  key: 'cp_a:thctl-instance-connection:ins_a:thcr_a',
+  controlPlaneId: 'cp_a',
+  instanceId: 'ins_a',
+  instanceName: 'Instance A',
+  generation: 'thctl_generation_a',
+  sessionTitle: 'Fix tests',
+  request: {
+    requestRef: 'thcr_a',
+    revision: 1,
+    requesterSessionId: 'ses_a',
+    scope: 'instance' as const,
+    createdAt: '2026-10-31T00:40:00.000Z',
+    expiresAt: '2026-10-31T01:10:00.000Z',
+  },
+};
+
 function center(overrides: Partial<MobileApprovalCenterContextValue> = {}): MobileApprovalCenterContextValue {
   const items = overrides.items ?? [item];
   return {
@@ -148,6 +166,7 @@ function center(overrides: Partial<MobileApprovalCenterContextValue> = {}): Mobi
       'operation-approval': { items, health: { source: 'operation-approval', phase: 'ready', pendingCount: items.length, retryable: true } },
       'device-trust': { items: [], health: { source: 'device-trust', phase: 'ready', pendingCount: 0, retryable: true } },
       'node-control-plane-trust': { items: [], health: { source: 'node-control-plane-trust', phase: 'ready', pendingCount: 0, retryable: true } },
+      'thctl-instance-connection': { items: [], health: { source: 'thctl-instance-connection', phase: 'ready', pendingCount: 0, retryable: true } },
     },
     verticalRatio: 1,
     ...overrides,
@@ -276,6 +295,18 @@ test('uses desktop-style business titles, source identity and localized operatio
   expect(screen.queryByText('instance.delete')).toBeNull();
 });
 
+test('renders thctl instance connection invitations with their instance and session context', async () => {
+  const decide = jest.fn();
+  const screen = await render(tree(center({ expanded: true, items: [thctlItem], pendingCount: 1, decide })));
+
+  expect(screen.getByText('thctl instance connection')).toBeTruthy();
+  expect(screen.getByText('Instance A')).toBeTruthy();
+  expect(screen.getByText('Fix tests')).toBeTruthy();
+
+  await fireEvent.press(screen.getByTestId(`approval-action-${thctlItem.key}-approve`));
+  expect(decide).toHaveBeenCalledWith(thctlItem, { decision: 'approve' });
+});
+
 test('opens full detail from the shared approval row', async () => {
   const selectItem = jest.fn();
   const setDetailItem = jest.fn();
@@ -332,6 +363,7 @@ test('uses the desktop shield language for the FAB and approval sources', () => 
   expect(sourceIcon('operation-approval')).toBe('shield-checkmark-outline');
   expect(sourceIcon('device-trust')).toBe('shield-checkmark-outline');
   expect(sourceIcon('node-control-plane-trust')).toBe('shield-checkmark-outline');
+  expect(sourceIcon('thctl-instance-connection')).toBe('terminal-outline');
 });
 
 test('renders approval actions as compact neutral outline buttons', async () => {

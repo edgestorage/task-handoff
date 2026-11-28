@@ -18,6 +18,7 @@ struct RetainedAppEvent {
 #[derive(Debug)]
 pub struct AppSessionAuthority {
     instance_id: String,
+    node_id: Option<String>,
     stream_id: String,
     revision: u64,
     started_at: String,
@@ -38,12 +39,20 @@ impl AppSessionAuthority {
     ) -> Self {
         Self {
             instance_id: instance_id.into(),
+            node_id: None,
             stream_id: stream_id.into(),
             revision: 0,
             started_at,
             last_snapshot: None,
             history: VecDeque::new(),
         }
+    }
+
+    pub fn with_node_id(mut self, node_id: Option<String>) -> Self {
+        self.node_id = node_id
+            .map(|node_id| node_id.trim().to_string())
+            .filter(|node_id| !node_id.is_empty());
+        self
     }
 
     pub fn stream_id(&self) -> &str {
@@ -149,13 +158,8 @@ impl AppSessionAuthority {
                 json!(self.revision.saturating_sub(1)),
             );
         }
-        if let (Some(object), Some(node_id)) = (
-            meta.as_object_mut(),
-            std::env::var("TASK_HANDOFF_NODE_ID")
-                .ok()
-                .filter(|value| !value.trim().is_empty()),
-        ) {
-            object.insert("nodeId".to_string(), Value::String(node_id));
+        if let (Some(object), Some(node_id)) = (meta.as_object_mut(), self.node_id.as_deref()) {
+            object.insert("nodeId".to_string(), json!(node_id));
         }
         let (event_type, payload) = match (had_previous, changes.as_slice()) {
             (false, _) => (
@@ -518,5 +522,35 @@ mod tests {
                 .len(),
             2
         );
+    }
+
+    #[test]
+    fn node_identity_is_explicit_configuration_not_process_environment() {
+        let mut without_node =
+            AppSessionAuthority::new("ins_1", "aps_1", "2026-11-02T00:00:00.000Z".to_string());
+        let event = without_node
+            .prepare(
+                snapshot(
+                    "2026-11-02T00:00:00.000Z",
+                    vec![session("app-1", "running", "Terminal")],
+                ),
+                "startup",
+            )
+            .expect("snapshot");
+        assert!(event.payload["meta"].get("nodeId").is_none());
+
+        let mut with_node =
+            AppSessionAuthority::new("ins_1", "aps_1", "2026-11-02T00:00:00.000Z".to_string())
+                .with_node_id(Some(" node_configured ".to_string()));
+        let event = with_node
+            .prepare(
+                snapshot(
+                    "2026-11-02T00:00:00.000Z",
+                    vec![session("app-1", "running", "Terminal")],
+                ),
+                "startup",
+            )
+            .expect("snapshot");
+        assert_eq!(event.payload["meta"]["nodeId"], "node_configured");
     }
 }

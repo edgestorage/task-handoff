@@ -25,11 +25,15 @@ export function thctlInstanceConnectionRevokePath(controlPlaneId: string) {
   return `${THCTL_INSTANCE_CONNECTIONS_PATH}/connections/${encodeURIComponent(controlPlaneId)}`;
 }
 
+export const THCTL_INSTANCE_CONNECTIONS_DEFAULT_PATH = `${THCTL_INSTANCE_CONNECTIONS_PATH}/default`;
+export const THCTL_INSTANCE_CONNECTIONS_CONNECT_PATH = `${THCTL_INSTANCE_CONNECTIONS_PATH}/connect`;
+
 const ProtocolVersionSchema = z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/);
 const IdSchema = z.string().trim().min(1).max(160);
 const RequestRefSchema = z.string().trim().min(1).max(240);
 const TimestampSchema = z.string().datetime();
 const RevisionSchema = z.number().int().nonnegative();
+const ControlPlaneAddressSchema = z.string().trim().min(1).max(255);
 
 export const ThctlInstanceStreamTransportCapabilitiesSchema = z.object({
   supported: z.boolean().default(false),
@@ -79,6 +83,8 @@ export const ThctlInstanceConnectionsCapabilitiesSchema = z.object({
   contractVersion: z.string().trim().min(1).max(64).optional(),
   providers: z.array(WireProviderSchema).max(32).default([]),
   authorizationScopes: z.array(WireScopeSchema).max(8).default(["instance"]),
+  defaultSelection: z.boolean().default(false),
+  activeConnect: z.boolean().default(false),
   streamTransport: ThctlInstanceStreamTransportCapabilitiesSchema.optional(),
 }).strip();
 
@@ -101,6 +107,8 @@ export function unsupportedThctlInstanceConnectionsCapabilities(): ThctlInstance
     supported: false,
     providers: [],
     authorizationScopes: [],
+    defaultSelection: false,
+    activeConnect: false,
     streamTransport: unsupportedThctlInstanceStreamTransportCapabilities(),
   };
 }
@@ -134,9 +142,18 @@ export function supportsThctlInstanceStreamTransport(capabilities: unknown) {
   return normalizeThctlInstanceConnectionsCapabilities(capabilities).streamTransport.supported;
 }
 
+export function supportsThctlInstanceDefaultSelection(capabilities: unknown) {
+  return normalizeThctlInstanceConnectionsCapabilities(capabilities).defaultSelection;
+}
+
+export function supportsThctlInstanceActiveConnect(capabilities: unknown) {
+  return normalizeThctlInstanceConnectionsCapabilities(capabilities).activeConnect;
+}
+
 export const ThctlInstanceConnectionRequestViewSchema = z.object({
   requestRef: RequestRefSchema,
   revision: RevisionSchema,
+  /** Display origin only; never used for ownership, selection, or authorization. */
   requesterSessionId: IdSchema,
   scope: z.literal("instance"),
   createdAt: TimestampSchema,
@@ -155,6 +172,8 @@ export type ThctlInstanceConnectionState = z.infer<typeof ThctlInstanceConnectio
 export const ThctlInstanceAuthorizedControlPlaneSchema = z.object({
   controlPlaneId: IdSchema,
   displayName: z.string().trim().min(1).max(160),
+  /** Optional display address reported by the Control Plane; never used for routing. */
+  address: ControlPlaneAddressSchema.optional(),
   scope: z.literal("instance"),
   authorizationRevision: RevisionSchema,
   grantedAt: TimestampSchema,
@@ -179,6 +198,8 @@ export const ThctlInstanceConnectionSnapshotSchema = z.object({
   instanceId: IdSchema,
   generation: IdSchema,
   revision: RevisionSchema,
+  defaultControlPlaneId: IdSchema.optional(),
+  defaultControlPlaneRevision: RevisionSchema.default(0),
   pendingRequests: z.array(ThctlInstanceConnectionRequestViewSchema).max(32),
   connections: z.array(ThctlInstanceAuthorizedControlPlaneSchema).max(32),
 }).strip();
@@ -194,8 +215,13 @@ export function normalizeThctlInstanceConnectionSnapshot(snapshot: unknown) {
     seenControlPlanes.add(connection.controlPlaneId);
     return true;
   });
+  const defaultControlPlaneId = parsed.data.defaultControlPlaneId
+    && connections.some((connection) => connection.controlPlaneId === parsed.data.defaultControlPlaneId)
+    ? parsed.data.defaultControlPlaneId
+    : undefined;
   return ThctlInstanceConnectionSnapshotSchema.parse({
     ...parsed.data,
+    ...(defaultControlPlaneId ? { defaultControlPlaneId } : { defaultControlPlaneId: undefined }),
     pendingRequests: [...parsed.data.pendingRequests].sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.requestRef.localeCompare(right.requestRef)),
     connections: connections.sort((left, right) => left.displayName.localeCompare(right.displayName) || left.controlPlaneId.localeCompare(right.controlPlaneId)),
   });
@@ -235,6 +261,47 @@ export const ThctlInstanceConnectionRevokeResultSchema = z.object({
 }).strip();
 
 export type ThctlInstanceConnectionRevokeResult = z.infer<typeof ThctlInstanceConnectionRevokeResultSchema>;
+
+export const ThctlInstanceConnectionDefaultSchema = z.object({
+  expectedGeneration: IdSchema,
+  expectedDefaultRevision: RevisionSchema,
+}).strict();
+
+export type ThctlInstanceConnectionDefault = z.infer<typeof ThctlInstanceConnectionDefaultSchema>;
+
+export const ThctlInstanceConnectionConnectSchema = z.object({
+  expectedGeneration: IdSchema,
+}).strict();
+
+export type ThctlInstanceConnectionConnect = z.infer<typeof ThctlInstanceConnectionConnectSchema>;
+
+export const ThctlInstanceConnectionConnectAuthorizeSchema = z.object({
+  expectedGeneration: IdSchema,
+  displayName: z.string().trim().min(1).max(160),
+  address: ControlPlaneAddressSchema.optional(),
+}).strict();
+
+export type ThctlInstanceConnectionConnectAuthorize = z.infer<typeof ThctlInstanceConnectionConnectAuthorizeSchema>;
+
+export const ThctlInstanceConnectionConnectResultSchema = z.object({
+  generation: IdSchema,
+  controlPlaneId: IdSchema,
+  authorizationRevision: RevisionSchema,
+  snapshotRevision: RevisionSchema,
+  authorizedAt: TimestampSchema,
+}).strip();
+
+export type ThctlInstanceConnectionConnectResult = z.infer<typeof ThctlInstanceConnectionConnectResultSchema>;
+
+export const ThctlInstanceConnectionDefaultResultSchema = z.object({
+  generation: IdSchema,
+  controlPlaneId: IdSchema,
+  defaultRevision: RevisionSchema,
+  snapshotRevision: RevisionSchema,
+  setAt: TimestampSchema,
+}).strip();
+
+export type ThctlInstanceConnectionDefaultResult = z.infer<typeof ThctlInstanceConnectionDefaultResultSchema>;
 
 /** WebSocket payload is an invalidation notice, never an authoritative state copy. */
 export const ThctlInstanceConnectionsChangedEventSchema = z.object({

@@ -58,6 +58,7 @@ const SOURCE_ORDER: readonly ApprovalCenterSource[] = [
   'operation-approval',
   'device-trust',
   'node-control-plane-trust',
+  'thctl-instance-connection',
 ];
 
 const PRESS_SUPPRESSION_AFTER_DRAG_MS = 120;
@@ -71,6 +72,7 @@ export function sourceIcon(source: ApprovalCenterSource): IconName {
     case 'operation-approval': return 'shield-checkmark-outline';
     case 'device-trust': return 'shield-checkmark-outline';
     case 'node-control-plane-trust': return 'shield-checkmark-outline';
+    case 'thctl-instance-connection': return 'terminal-outline';
   }
 }
 

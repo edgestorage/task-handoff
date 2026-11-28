@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { AiSessionMentionKind } from "./ai-sessions.ts";
 
 const AiSessionCapabilityAgentSchema = z.string().trim().min(1).max(120);
 
@@ -37,6 +38,34 @@ export const AiSessionHierarchyCapabilitiesSchema = z.object({
   nextInputSuggestion: z.boolean().default(false),
 }).strip().default({ subagents: false, nextInputSuggestion: false });
 
+function emptyMentionCapabilities() {
+  return {
+    files: false,
+    directories: false,
+    skills: false,
+    plugins: false,
+    apps: false,
+    references: { files: false, directories: false },
+  };
+}
+
+export const AiSessionMentionReferenceCapabilitiesSchema = z.object({
+  files: z.boolean().default(false),
+  directories: z.boolean().default(false),
+}).strip().default({ files: false, directories: false });
+
+export const AiSessionMentionCapabilitiesSchema = z.object({
+  files: z.boolean().default(false),
+  directories: z.boolean().default(false),
+  skills: z.boolean().default(false),
+  plugins: z.boolean().default(false),
+  apps: z.boolean().default(false),
+  // Compatibility for newly added workspace references: instances that only
+  // advertise mention candidates still expect file and directory selections as
+  // plain path text. Malformed values disable only reference binding.
+  references: AiSessionMentionReferenceCapabilitiesSchema.catch({ files: false, directories: false }),
+}).strip().default(emptyMentionCapabilities);
+
 export const AiSessionProviderCapabilitySchema = z.object({
   agent: AiSessionCapabilityAgentSchema,
   actions: z.object({
@@ -66,6 +95,15 @@ export const AiSessionProviderCapabilitySchema = z.object({
   reasoningEffort: AiSessionReasoningEffortCapabilitiesSchema.optional(),
   // Compatibility for v0.0.28: absence means this provider only exposes a flat Session list.
   hierarchy: AiSessionHierarchyCapabilitiesSchema.optional(),
+  // Compatibility for v0.0.63: absence or a malformed value disables only mention UI/actions.
+  mentions: z.preprocess(
+    (value) => {
+      if (value === undefined) return undefined;
+      const parsed = AiSessionMentionCapabilitiesSchema.safeParse(value);
+      return parsed.success ? parsed.data : undefined;
+    },
+    AiSessionMentionCapabilitiesSchema.optional(),
+  ),
 }).passthrough();
 
 export const AiSessionProviderCapabilitiesSchema = z.array(AiSessionProviderCapabilitySchema).max(100).default([]);
@@ -74,6 +112,8 @@ export type AiSessionProviderCapability = z.infer<typeof AiSessionProviderCapabi
 export type AiSessionModelSelectionCapabilities = z.infer<typeof AiSessionModelSelectionCapabilitiesSchema>;
 export type AiSessionReasoningEffortCapabilities = z.infer<typeof AiSessionReasoningEffortCapabilitiesSchema>;
 export type AiSessionHierarchyCapabilities = z.infer<typeof AiSessionHierarchyCapabilitiesSchema>;
+export type AiSessionMentionCapabilities = z.infer<typeof AiSessionMentionCapabilitiesSchema>;
+export type AiSessionMentionReferenceCapabilities = z.infer<typeof AiSessionMentionReferenceCapabilitiesSchema>;
 
 export function normalizeAiSessionModelSelectionCapabilities(
   capability: unknown,
@@ -100,6 +140,45 @@ export function normalizeAiSessionHierarchyCapabilities(
   return AiSessionHierarchyCapabilitiesSchema.parse(
     parsed.success ? parsed.data.hierarchy : undefined,
   );
+}
+
+export function normalizeAiSessionMentionCapabilities(
+  capability: unknown,
+): AiSessionMentionCapabilities {
+  const parsed = AiSessionProviderCapabilitySchema.safeParse(capability);
+  return AiSessionMentionCapabilitiesSchema.parse(
+    parsed.success ? parsed.data.mentions : undefined,
+  );
+}
+
+export function hasAiSessionMentions(capabilities: AiSessionMentionCapabilities) {
+  return capabilities.files
+    || capabilities.directories
+    || capabilities.skills
+    || capabilities.plugins
+    || capabilities.apps;
+}
+
+export function supportsAiSessionMentionKind(
+  capabilities: AiSessionMentionCapabilities,
+  kind: AiSessionMentionKind,
+) {
+  if (kind === "file") return capabilities.files;
+  if (kind === "directory") return capabilities.directories;
+  if (kind === "skill") return capabilities.skills;
+  if (kind === "plugin") return capabilities.plugins;
+  return capabilities.apps;
+}
+
+export function supportsAiSessionMentionReferenceKind(
+  capabilities: AiSessionMentionCapabilities,
+  kind: AiSessionMentionKind,
+) {
+  if (kind === "file") return capabilities.references.files;
+  if (kind === "directory") return capabilities.references.directories;
+  // Skill, plugin, and app references predate the additive workspace-reference
+  // capability, so their existing mention support remains authoritative.
+  return supportsAiSessionMentionKind(capabilities, kind);
 }
 
 export function supportsAiSessionSubagentHierarchy(capability: unknown) {

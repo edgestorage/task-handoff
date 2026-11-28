@@ -8,6 +8,7 @@ import type {
   AiSessionTurnTimeline,
   AiSessionMentionCandidate,
   AiSessionMentionCatalog,
+  AiSessionCreationMentionFileSearch,
   AiSessionMentionDiagnostic,
   AiSessionMentionFileSearch,
   AiSessionReference,
@@ -69,7 +70,7 @@ import type {
   ControlPlaneAuthSession as SharedControlPlaneAuthSession,
 } from "@task-handoff/control-plane-client";
 
-export type { AiSessionCloseResult, AiSessionCreateResult, AiSessionForkResult, AiSessionHistoryDetail, AiSessionHistoryItem, AiSessionHistoryList, AiSessionMentionCandidate, AiSessionMentionCatalog, AiSessionMentionDiagnostic, AiSessionMentionFileSearch, AiSessionOpenAppResult, AiSessionReference, AiSessionResumeResult, AiSessionTimeline, AiSessionToolActivityWindow, AiSessionTurnTimeline };
+export type { AiSessionCloseResult, AiSessionCreateResult, AiSessionCreationMentionFileSearch, AiSessionForkResult, AiSessionHistoryDetail, AiSessionHistoryItem, AiSessionHistoryList, AiSessionMentionCandidate, AiSessionMentionCatalog, AiSessionMentionDiagnostic, AiSessionMentionFileSearch, AiSessionOpenAppResult, AiSessionReference, AiSessionResumeResult, AiSessionTimeline, AiSessionToolActivityWindow, AiSessionTurnTimeline };
 
 export type HealthResponse = {
   ok: boolean;

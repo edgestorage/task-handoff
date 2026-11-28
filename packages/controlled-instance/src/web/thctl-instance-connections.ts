@@ -24,6 +24,8 @@ export function thctlInstanceConnectionsCapability(
       supported: false,
       providers: [],
       authorizationScopes: [],
+      defaultSelection: false,
+      activeConnect: false,
       streamTransport: serializeThctlInstanceStreamTransportCapabilities(),
     };
   }
@@ -36,6 +38,8 @@ export function thctlInstanceConnectionsCapability(
     ...(options.contractVersion ? { contractVersion: options.contractVersion } : {}),
     providers,
     authorizationScopes: ["instance"],
+    defaultSelection: true,
+    activeConnect: true,
     streamTransport: serializeThctlInstanceStreamTransportCapabilities(),
   };
 }

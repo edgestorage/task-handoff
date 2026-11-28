@@ -6,6 +6,7 @@ import {
   nodeControlPlaneTrustApprovalItems,
   operationApprovalItems,
   storyDecisionApprovalItems,
+  thctlInstanceConnectionApprovalItems,
   type ApprovalCenterItem,
   type ApprovalCenterSource,
   type ApprovalCenterSourceHealth,
@@ -28,11 +29,19 @@ import {
   type StoryDecision,
 } from '@task-handoff/protocol/stories';
 import {
+  ThctlInstanceConnectionsChangedEventSchema,
+  type ThctlInstanceConnectionDecisionResult,
+  type ThctlInstanceConnectionSnapshot,
+} from '@task-handoff/protocol/thctl-instance-connections';
+import {
   nodeAgentCapabilitiesFromPublicNode,
   nodeStoryAgentToolCapabilities,
   supportsNodeControlPlaneTrust,
 } from '@task-handoff/protocol/node-agent-capabilities';
-import type { ControlPlaneNodeDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
+import {
+  supportsDirectoryThctlInstanceConnections,
+  type ControlPlaneNodeDirectoryEntry,
+} from '@task-handoff/protocol/control-plane-directory';
 import type { MobileAiSessionProfileState } from '../ai-sessions/store';
 import type { MobileStoryListController } from '../stories/list-controller';
 import { isStoryDecisionResumePending } from '../stories/story-decision';
@@ -44,6 +53,7 @@ import { mobileMetrics } from '../observability/mobile-metrics';
 
 const STORY_REFRESH_DEBOUNCE_MS = 100;
 const NODE_TRUST_REFRESH_DEBOUNCE_MS = 100;
+const THCTL_REFRESH_DEBOUNCE_MS = 100;
 const OPERATION_GENERATION_RECOVERY_RETRIES = 1;
 
 export type ApprovalCenterActionState = {
@@ -85,6 +95,7 @@ const SOURCES: readonly ApprovalCenterSource[] = [
   'operation-approval',
   'device-trust',
   'node-control-plane-trust',
+  'thctl-instance-connection',
 ];
 
 export class MobileApprovalCenterController {
@@ -94,6 +105,7 @@ export class MobileApprovalCenterController {
   private readonly actionStates = new Map<string, ApprovalCenterActionState>();
   private readonly storyEntries = new Map<string, StoryDecisionSourceEntry>();
   private readonly nodeSnapshots = new Map<string, NodeControlPlaneTrustSnapshot>();
+  private readonly thctlSnapshots = new Map<string, ThctlInstanceConnectionSnapshot>();
   private operationRequests = new Map<string, ApprovalRequest>();
   private operationGeneration = '';
   private operationRevision = -1;
@@ -104,11 +116,15 @@ export class MobileApprovalCenterController {
   private epoch = 0;
   private storyRefreshTimer?: ReturnType<typeof setTimeout>;
   private nodeRefreshTimer?: ReturnType<typeof setTimeout>;
+  private thctlRefreshTimer?: ReturnType<typeof setTimeout>;
   private readonly pendingStoryRefreshIds = new Set<string>();
   private readonly pendingNodeRefreshIds = new Set<string>();
+  private readonly pendingThctlRefreshIds = new Set<string>();
   private pendingStoryRefreshAll = false;
   private pendingNodeRefreshAll = false;
+  private pendingThctlRefreshAll = false;
   private nodeDirectoryOnlineKey = '';
+  private thctlDirectoryKey = '';
   private snapshotValue: MobileApprovalCenterState;
   private storyListUnsubscribe?: () => void;
   private storyRefreshInFlight?: Promise<void>;
@@ -171,6 +187,7 @@ export class MobileApprovalCenterController {
       if (this.options.supportsStories) tasks.push(traceDiagnosticTask('approval.source.load', { epoch, source: 'stories' }, () => this.refreshStories(epoch, abort.signal), abort.signal));
       tasks.push(traceDiagnosticTask('approval.source.load', { epoch, source: 'operations' }, () => this.refreshOperationApprovals(epoch, abort.signal), abort.signal));
       tasks.push(traceDiagnosticTask('approval.source.load', { epoch, source: 'device-trust' }, () => this.refreshDeviceTrust(epoch, abort.signal), abort.signal));
+      tasks.push(traceDiagnosticTask('approval.source.load', { epoch, source: 'thctl-connections' }, () => this.refreshThctlConnections(epoch, abort.signal), abort.signal));
       if (this.options.supportsNodes) tasks.push(traceDiagnosticTask('approval.source.load', { epoch, source: 'node-trust' }, () => this.refreshNodeTrust(epoch, abort.signal), abort.signal));
       await Promise.allSettled(tasks);
     } finally {
@@ -221,6 +238,11 @@ export class MobileApprovalCenterController {
       const phase = current?.phase === 'stale' || current?.phase === 'unavailable' ? current.phase : 'ready';
       this.updateNodeItems(phase, current?.diagnostic);
     }
+    const thctlDirectoryKey = this.thctlEligibleInstances().map((instance) => instance.id).sort().join('\n');
+    if (thctlDirectoryKey !== this.thctlDirectoryKey) {
+      this.thctlDirectoryKey = thctlDirectoryKey;
+      this.scheduleThctlRefresh();
+    }
     if (this.options.supportsNodes) {
       const onlineKey = this.options.directory().nodes
         .filter((node) => node.status === 'online')
@@ -238,6 +260,7 @@ export class MobileApprovalCenterController {
     const source: ApprovalCenterSource = 'ai-session-approval';
     if (!this.options.supportsAiSessions) {
       this.setSource(source, [], 'idle', false);
+      this.syncThctlPresentation();
       return;
     }
     const ai = this.options.aiSessions();
@@ -259,6 +282,7 @@ export class MobileApprovalCenterController {
       true,
       { loadedAt: hasSnapshot ? ai.sync.lastSyncedAt : undefined },
     );
+    this.syncThctlPresentation();
   }
 
   applyEvent(event: MobileControlPlaneEvent) {
@@ -285,6 +309,15 @@ export class MobileApprovalCenterController {
       if (parsed.success && parsed.data.revision > (this.deviceSnapshot?.revision ?? -1)) {
         void this.refreshDeviceTrust(this.epoch, this.abortController?.signal);
       }
+      return;
+    }
+    if (event.type === 'thctl.instance-connections.changed') {
+      const parsed = ThctlInstanceConnectionsChangedEventSchema.safeParse(event.payload);
+      if (!parsed.success) return;
+      if (event.scope?.instanceId && event.scope.instanceId !== parsed.data.instanceId) return;
+      const current = this.thctlSnapshots.get(parsed.data.instanceId);
+      if (current && current.generation === parsed.data.generation && parsed.data.revision <= current.revision) return;
+      this.scheduleThctlRefresh(parsed.data.instanceId);
       return;
     }
     if (event.type === 'story.decision.changed') {
@@ -323,11 +356,13 @@ export class MobileApprovalCenterController {
     else if (source === 'operation-approval') await this.refreshOperationApprovals(epoch, signal);
     else if (source === 'device-trust') await this.refreshDeviceTrust(epoch, signal);
     else if (source === 'node-control-plane-trust') await this.refreshNodeTrust(epoch, signal);
+    else if (source === 'thctl-instance-connection') await this.refreshThctlConnections(epoch, signal);
     else await Promise.allSettled([
       this.refreshStories(epoch, signal),
       this.refreshOperationApprovals(epoch, signal),
       this.refreshDeviceTrust(epoch, signal),
       this.refreshNodeTrust(epoch, signal),
+      this.refreshThctlConnections(epoch, signal),
     ]);
   }
 
@@ -425,6 +460,17 @@ export class MobileApprovalCenterController {
           expectedRevision: request.revision,
         });
         this.applyNodeSnapshot(item.nodeId, snapshot);
+        return false;
+      }
+      case 'thctl-instance-connection': {
+        if (input.decision !== 'approve' && input.decision !== 'deny') throw new Error('Unsupported thctl instance connection decision.');
+        const result = await this.client.thctlConnections.decide(item.instanceId, item.request.requestRef, {
+          decision: input.decision,
+          expectedGeneration: item.generation,
+          expectedRequestRevision: item.request.revision,
+        });
+        this.applyThctlDecision(item.instanceId, result);
+        void this.refreshThctlConnections(this.epoch, this.abortController?.signal, item.instanceId);
         return false;
       }
     }
@@ -588,6 +634,36 @@ export class MobileApprovalCenterController {
     }
   }
 
+  private async refreshThctlConnections(epoch: number, signal?: AbortSignal, onlyInstanceId?: string) {
+    const eligible = this.thctlEligibleInstances();
+    this.thctlDirectoryKey = eligible.map((instance) => instance.id).sort().join('\n');
+    const eligibleIds = new Set(eligible.map((instance) => instance.id));
+    for (const instanceId of this.thctlSnapshots.keys()) {
+      if (!eligibleIds.has(instanceId)) this.thctlSnapshots.delete(instanceId);
+    }
+    const targets = onlyInstanceId
+      ? eligible.filter((instance) => instance.id === onlyInstanceId)
+      : eligible;
+    if (!targets.length) {
+      this.updateThctlItems('ready');
+      return;
+    }
+    const reads = await Promise.allSettled(targets.map(async (instance) => ({
+      instanceId: instance.id,
+      snapshot: await this.client.thctlConnections.snapshot(instance.id, signal),
+    })));
+    if (!this.live(epoch, signal)) return;
+    let partial = false;
+    reads.forEach((read) => {
+      if (read.status === 'rejected') {
+        partial = true;
+        return;
+      }
+      this.applyThctlSnapshot(read.value.instanceId, read.value.snapshot);
+    });
+    this.updateThctlItems(partial ? 'stale' : 'ready', partial ? 'SOURCE_PARTIAL' : undefined);
+  }
+
   private async refreshNodeTrust(epoch: number, signal?: AbortSignal, onlyNodeId?: string) {
     const source: ApprovalCenterSource = 'node-control-plane-trust';
     if (!this.options.supportsNodes) {
@@ -644,6 +720,34 @@ export class MobileApprovalCenterController {
     );
   }
 
+  private syncThctlPresentation() {
+    if (!this.thctlSnapshots.size) return;
+    const current = this.sourceHealth.get('thctl-instance-connection');
+    const phase = current?.phase === 'stale' || current?.phase === 'unavailable' || current?.phase === 'loading'
+      ? current.phase
+      : 'ready';
+    this.updateThctlItems(phase, current?.diagnostic);
+  }
+
+  private applyThctlSnapshot(instanceId: string, snapshot: ThctlInstanceConnectionSnapshot) {
+    const current = this.thctlSnapshots.get(instanceId);
+    if (current && current.generation === snapshot.generation && snapshot.revision < current.revision) return;
+    this.thctlSnapshots.set(instanceId, snapshot);
+  }
+
+  private applyThctlDecision(instanceId: string, result: ThctlInstanceConnectionDecisionResult) {
+    const current = this.thctlSnapshots.get(instanceId);
+    if (!current || current.generation !== result.generation) return;
+    this.thctlSnapshots.set(instanceId, {
+      ...current,
+      revision: Math.max(current.revision, result.snapshotRevision),
+      pendingRequests: current.pendingRequests.filter((request) => request.requestRef !== result.requestRef),
+    });
+    const health = this.sourceHealth.get('thctl-instance-connection');
+    const phase = health?.phase === 'stale' || health?.phase === 'unavailable' ? health.phase : 'ready';
+    this.updateThctlItems(phase, health?.diagnostic);
+  }
+
   private applyNodeSnapshot(nodeId: string, snapshot: NodeControlPlaneTrustSnapshot) {
     this.nodeSnapshots.set(nodeId, snapshot);
     const current = this.sourceHealth.get('node-control-plane-trust');
@@ -687,10 +791,39 @@ export class MobileApprovalCenterController {
     );
   }
 
+  private updateThctlItems(phase: ApprovalCenterSourcePhase, diagnostic?: string) {
+    const directory = this.options.directory();
+    const ai = this.options.aiSessions();
+    const entries = [...this.thctlSnapshots.entries()].flatMap(([instanceId, snapshot]) => {
+      const instance = directory.instances.find((candidate) => candidate.id === instanceId);
+      if (!instance) return [];
+      const aiSessions = ai.snapshot?.instances.find((candidate) => candidate.instanceId === instanceId)?.aiSessions.sessions;
+      return [{
+        instanceId,
+        instanceName: instance.name,
+        snapshot,
+        ...(aiSessions ? { sessions: aiSessions } : {}),
+      }];
+    });
+    this.setSource(
+      'thctl-instance-connection',
+      thctlInstanceConnectionApprovalItems(this.controlPlaneId, entries),
+      phase,
+      true,
+      { loadedAt: new Date().toISOString(), diagnostic },
+    );
+  }
+
   private approvalTargetName(targetId: string) {
     const directory = this.options.directory();
     return directory.nodes.find((node) => node.id === targetId)?.name
       ?? directory.instances.find((instance) => instance.id === targetId)?.name;
+  }
+
+  private thctlEligibleInstances() {
+    return this.options.directory().instances.filter((instance) => (
+      supportsDirectoryThctlInstanceConnections(instance.capabilities)
+    ));
   }
 
   private applyStoryDecisionEvent(storyId: string, decision: StoryDecision) {
@@ -745,6 +878,22 @@ export class MobileApprovalCenterController {
       const signal = this.abortController?.signal;
       void this.refreshNodeTrust(epoch, signal, !refreshAll && nodeIds.length === 1 ? nodeIds[0] : undefined);
     }, NODE_TRUST_REFRESH_DEBOUNCE_MS);
+  }
+
+  private scheduleThctlRefresh(instanceId?: string) {
+    if (instanceId) this.pendingThctlRefreshIds.add(instanceId);
+    else this.pendingThctlRefreshAll = true;
+    if (this.thctlRefreshTimer) clearTimeout(this.thctlRefreshTimer);
+    this.thctlRefreshTimer = setTimeout(() => {
+      this.thctlRefreshTimer = undefined;
+      const instanceIds = [...this.pendingThctlRefreshIds];
+      const refreshAll = this.pendingThctlRefreshAll;
+      this.pendingThctlRefreshIds.clear();
+      this.pendingThctlRefreshAll = false;
+      const epoch = this.epoch;
+      const signal = this.abortController?.signal;
+      void this.refreshThctlConnections(epoch, signal, !refreshAll && instanceIds.length === 1 ? instanceIds[0] : undefined);
+    }, THCTL_REFRESH_DEBOUNCE_MS);
   }
 
   private markUnavailable(source: ApprovalCenterSource, _cause: unknown) {
@@ -824,12 +973,16 @@ export class MobileApprovalCenterController {
   private clearRefreshTimers() {
     if (this.storyRefreshTimer) clearTimeout(this.storyRefreshTimer);
     if (this.nodeRefreshTimer) clearTimeout(this.nodeRefreshTimer);
+    if (this.thctlRefreshTimer) clearTimeout(this.thctlRefreshTimer);
     this.storyRefreshTimer = undefined;
     this.nodeRefreshTimer = undefined;
+    this.thctlRefreshTimer = undefined;
     this.pendingStoryRefreshIds.clear();
     this.pendingNodeRefreshIds.clear();
+    this.pendingThctlRefreshIds.clear();
     this.pendingStoryRefreshAll = false;
     this.pendingNodeRefreshAll = false;
+    this.pendingThctlRefreshAll = false;
   }
 
   private buildSnapshot(): MobileApprovalCenterState {

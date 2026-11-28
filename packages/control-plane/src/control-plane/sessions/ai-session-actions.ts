@@ -17,6 +17,7 @@ import {
   AiSessionTurnTimelineReadSchema,
   AiSessionMentionCatalogSchema,
   AiSessionMentionFileSearchSchema,
+  AiSessionCreationMentionFileSearchSchema,
   AiSessionQueueSchema,
   AiSessionQueueEditInputSchema,
   AiSessionQueuePauseInputSchema,
@@ -41,6 +42,7 @@ import {
   type AiSessionCommandResult,
   type AiSessionQueueEditInput,
   type AiSessionCreateWorkspaceSelection,
+  type AiSessionCreationMentionFileSearch,
   type AiSessionCreateResult,
   type AiSessionForkInput,
   type AiSessionForkResult,
@@ -73,6 +75,7 @@ import {
   aiSessionTimelineCapabilityAgents,
   modelSelectionForInstance,
   supportsAiSessionQueuePause,
+  supportsAiSessionCreationMentions,
   supportsAiSessionSendIdempotency,
   supportsAiSessionWorkspaceCheckout,
   supportsAiSessionWorkspaceSelection,
@@ -84,6 +87,7 @@ import { parseResponse } from "@task-handoff/protocol/response-validation";
 import { clientRequestTraceId, TRACE_ID_HEADER, type RequestTimingDiagnostics } from "@task-handoff/runtime-shared/http/server-timing";
 import {
   RepositoryAiSessionWorkspaceSchema,
+  type AiSessionWorkspaceMentionFileSearchInput,
   type RepositoryAiSessionGitSelection,
   type RepositoryAiSessionWorkspace,
 } from "@task-handoff/protocol/repository";
@@ -588,6 +592,21 @@ export class AiSessionActionService {
 
   async searchMentionFiles(instanceId: string, sessionId: string, query: string) {
     return parseResponse(AiSessionMentionFileSearchSchema, await this.post(instanceId, sessionRoute(sessionId, "mentions/files"), { query }));
+  }
+
+  async searchCreationMentionFiles(instanceId: string, input: AiSessionWorkspaceMentionFileSearchInput): Promise<AiSessionCreationMentionFileSearch> {
+    const instance = await this.options.requireInstance(instanceId);
+    if (!supportsAiSessionCreationMentions(instance.capabilities)) {
+      throw Object.assign(new Error("This controlled instance does not support mentions while creating an AI Session."), {
+        statusCode: 409,
+        code: "AI_SESSION_CREATION_MENTIONS_UNSUPPORTED",
+      });
+    }
+    return parseResponse(AiSessionCreationMentionFileSearchSchema, await this.options.request(instance, "/repository/ai-session-workspace/mentions/files", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    }));
   }
 
   async executeCommand(instanceId: string, sessionId: string, input: AiSessionCommandInput): Promise<AiSessionCommandResult> {

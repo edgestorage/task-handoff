@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { supportsAiSessionMentionReferenceKind } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import { formatBytes, formatNumber } from "../../i18n/presentation";
 import type { SupportedLocale } from "../../i18n/locale";
 import { AppWindow, ArrowUp, Box, Check, Copy, CornerDownRight, File, FileText, Folder, Hand, LoaderCircle, Minimize2, Pencil, Plus, Puzzle, ScanSearch, ShieldAlert, ShieldCheck, Square, Target, TriangleAlert, WandSparkles, X } from "@lucide/vue";
@@ -15,7 +16,7 @@ import { Popover, PopoverContent } from "../ui/popover";
 import { Textarea } from "../ui/textarea";
 import { ScrollArea } from "../ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
-import { mentionTokenAt, reconcileMentionBindings, replaceMentionToken, type AiSessionMentionBinding } from "./mentions";
+import { mentionCandidateIndex, mentionCandidateKey, mentionTokenAt, reconcileMentionBindings, replaceMentionToken, type AiSessionMentionBinding } from "./mentions";
 import { commandTokenAt, matchingCommands, parseAiSessionCommand, replaceCommandToken, type AiSessionCommandCandidate } from "./commands";
 import { useAiSessionMentions, type AiSessionMentionContext } from "./useAiSessionMentions";
 import { useAiSessionPermissionMode } from "../../apps/control-plane/useAiSessionPermissionMode";
@@ -116,7 +117,8 @@ const mentionBindings = computed(() => props.mentionBindings || []);
 const mentionTrigger = computed(() => props.mentionTrigger || "@");
 const commandTrigger = computed(() => props.commandTrigger || "/");
 const mentions = useAiSessionMentions(() => props.mentionContext, t);
-const activeMentionIndex = ref(0);
+const activeMentionKey = ref("");
+const activeMentionIndex = computed(() => mentionCandidateIndex(mentions.candidates.value, activeMentionKey.value));
 const commandOpen = ref(false);
 const commandQuery = ref("");
 const activeCommandIndex = ref(0);
@@ -135,7 +137,8 @@ function rememberConsumedSuggestion(key: string) {
     if (consumedSuggestions.size <= 1_500) break;
   }
 }
-const suggestionIdentity = computed(() => props.suggestionKey || props.mentionContext?.sessionId || "");
+const suggestionIdentity = computed(() => props.suggestionKey
+  || (props.mentionContext?.kind === "session" ? props.mentionContext.sessionId : ""));
 const nextInputSuggestionKey = computed(() => props.nextInputSuggestion
   ? `${suggestionIdentity.value}\u0000${props.nextInputSuggestion.turnId}`
   : "");
@@ -230,7 +233,7 @@ const actionTitle = computed(() => {
 const commandLauncherDisabled = computed(() => Boolean(editing.value || props.busy || props.modelValue.length || props.mentionContext?.provider !== "codex"));
 const permissionProvider = computed(() => props.provider || props.mentionContext?.provider);
 const storedPermissionMode = useAiSessionPermissionMode(
-  () => props.permissionKey || props.mentionContext?.sessionId || "",
+  () => props.permissionKey || (props.mentionContext?.kind === "session" ? props.mentionContext.sessionId : ""),
   () => props.defaultPermissionMode || "ask",
 );
 const permissionMode = computed<AiSessionPermissionMode>({
@@ -761,9 +764,11 @@ function moveActiveMention(direction: 1 | -1) {
     return true;
   }
   if (!mentions.open.value) return false;
-  const length = mentions.candidates.value.length;
+  const candidates = mentions.candidates.value;
+  const length = candidates.length;
   if (!length) return false;
-  activeMentionIndex.value = (activeMentionIndex.value + direction + length) % length;
+  const nextIndex = (activeMentionIndex.value + direction + length) % length;
+  activeMentionKey.value = mentionCandidateKey(candidates[nextIndex]!);
   void nextTick(() => document.querySelector(".ai-session-mention-popover__item--active")?.scrollIntoView({ block: "nearest" }));
   return true;
 }
@@ -802,7 +807,7 @@ function updateOverlayMenu(value = props.modelValue, cursor = textareaElement()?
     mentions.close();
     return;
   }
-  activeMentionIndex.value = 0;
+  if (!mentions.open.value) activeMentionKey.value = "";
   mentionPopoverRadius.value = composerEl.value ? getComputedStyle(composerEl.value).borderRadius : "20px";
   void mentions.show(token.query);
 }
@@ -859,6 +864,9 @@ function selectMention(candidate: AiSessionMentionCandidate, event?: Event) {
     trigger: mentionTrigger.value,
     candidate,
     bindings: mentionBindings.value,
+    bindReference: props.mentionContext
+      ? supportsAiSessionMentionReferenceKind(props.mentionContext.mentions, candidate.kind)
+      : false,
   });
   if (!result) return;
   emit("update:modelValue", result.value);
@@ -883,18 +891,13 @@ function mentionIcon(candidate: AiSessionMentionCandidate) {
 
 function activateMentionCandidate(candidate: AiSessionMentionCandidate) {
   const index = mentions.candidates.value.findIndex((item) => item.kind === candidate.kind && item.path === candidate.path);
-  if (index >= 0) activeMentionIndex.value = index;
+  if (index >= 0) activeMentionKey.value = mentionCandidateKey(candidate);
 }
 
 function isActiveMention(candidate: AiSessionMentionCandidate) {
   const active = mentions.candidates.value[activeMentionIndex.value];
   return active?.kind === candidate.kind && active.path === candidate.path;
 }
-
-watch(() => mentions.candidates.value.length, (length) => {
-  if (!length) activeMentionIndex.value = 0;
-  else activeMentionIndex.value = Math.min(activeMentionIndex.value, length - 1);
-});
 
 watch(mentionTrigger, () => mentions.close());
 watch(commandTrigger, () => { commandOpen.value = false; });

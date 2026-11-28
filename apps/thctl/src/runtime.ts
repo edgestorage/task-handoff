@@ -1,7 +1,7 @@
 import readline from "node:readline/promises";
 import { CLI_PROFILE_ENV, CliProfileStore, type CliProfile } from "./config.ts";
 import { connectToControlPlane, type ThctlConnection } from "./control-plane.ts";
-import { ThctlError, CLI_EXIT_CODES } from "./errors.ts";
+import { ThctlError, CLI_EXIT_CODES, usageError } from "./errors.ts";
 import type { CliEventSocketFactory, CliWebSocketFactory } from "./event-socket.ts";
 import { discoverLocalControlPlane, ensureLocalProfile, localControlPlaneLockPath } from "./local-control-plane.ts";
 import type { CliOutput } from "./output.ts";
@@ -54,7 +54,9 @@ export type CliContext = {
   createEventSocket?: CliEventSocketFactory;
   /** 原始流命令的通用 WebSocket 工厂；未注入时使用同一个 `ws` 实现。 */
   createWebSocket?: CliWebSocketFactory;
-  /** Instance-managed commands use one broker-backed connection and never select a profile. */
+  /** 显式连接路由；不设置时按 profile 选择结果和实例 broker 的默认规则决定。 */
+  connectionRoute?: "direct" | "broker";
+  /** Internal commands can inject a broker-backed connection without profile selection. */
   connectionOverride?: ThctlConnection;
   /** Lazily opens the instance-managed connection without affecting local-only commands. */
   connectionProvider?: () => Promise<ThctlConnection>;
@@ -110,25 +112,72 @@ export function persistProfileSnapshot(store: CliProfileStore, profile: CliProfi
   return store.save(profile);
 }
 
-export async function openConnection(context: CliContext, options: { profile?: CliProfile; withSession?: boolean } = {}): Promise<ThctlConnection> {
-  if (context.connectionOverride) return context.connectionOverride;
-  if (context.connectionProvider) return await context.connectionProvider();
-  let profile = options.profile ?? await resolveProfile(context);
+function explicitProfileLabel(context: CliContext) {
+  return context.profile?.trim() || context.env[CLI_PROFILE_ENV]?.trim();
+}
+
+/** 实例 broker 没有用户级 CLI 会话，登录/注销必须明确指向一个直连 profile。 */
+export function requireDirectProfileConnection(context: CliContext, commandId: string) {
+  const brokerSelected = context.connectionRoute === "broker"
+    || (context.connectionRoute !== "direct" && !explicitProfileLabel(context) && Boolean(context.connectionProvider));
+  if (!brokerSelected) return;
+  throw usageError(
+    "CLI_BROKER_COMMAND_UNSUPPORTED",
+    `\`${commandId}\` requires a direct Control Plane profile and cannot use the instance connection broker. Pass --profile <label> to choose a profile, or --direct to use the default profile.`,
+    { command: commandId },
+  );
+}
+
+async function openBrokerConnection(context: CliContext) {
+  if (!context.connectionProvider) {
+    throw usageError(
+      "CLI_BROKER_UNAVAILABLE",
+      "The instance connection broker is not available in this environment. Remove --broker or run the command inside a managed controlled instance.",
+    );
+  }
+  return await context.connectionProvider();
+}
+
+async function openProfileConnection(
+  context: CliContext,
+  selectedProfile: CliProfile | undefined,
+  withSession: boolean | undefined,
+) {
+  let profile = selectedProfile ?? await resolveProfile(context);
   let connection: ThctlConnection;
   try {
-    connection = await connectProfile(context, profile, options.withSession);
+    connection = await connectProfile(context, profile, withSession);
   } catch (error) {
     // 桌面控制面板换了端口时受管 profile 会失效：重新发现并收敛，其余错误原样抛出。
     const rebound = await rebindManagedLocalProfile(context, profile, error);
     if (!rebound) throw error;
     profile = rebound;
-    connection = await connectProfile(context, profile, options.withSession);
+    connection = await connectProfile(context, profile, withSession);
   }
   persistProfileSnapshot(context.store, connection.profile);
-  if (options.withSession !== false) {
+  if (withSession !== false) {
     await renewSessionWhenExpiring(context, connection);
   }
   return connection;
+}
+
+export async function openConnection(context: CliContext, options: { profile?: CliProfile; withSession?: boolean } = {}): Promise<ThctlConnection> {
+  if (context.connectionOverride) return context.connectionOverride;
+  if (context.connectionRoute === "broker") {
+    if (options.profile || context.profile?.trim()) {
+      throw usageError("CLI_CONNECTION_ROUTE_CONFLICT", "`--broker` cannot be combined with a direct profile selection.");
+    }
+    return await openBrokerConnection(context);
+  }
+  // 显式 profile 优先于实例 broker：受管实例内的用户仍然可以直连远程或已登录的 profile。
+  if (options.profile || explicitProfileLabel(context)) {
+    return await openProfileConnection(context, options.profile, options.withSession);
+  }
+  if (context.connectionRoute === "direct") {
+    return await openProfileConnection(context, undefined, options.withSession);
+  }
+  if (context.connectionProvider) return await openBrokerConnection(context);
+  return await openProfileConnection(context, undefined, options.withSession);
 }
 
 function connectProfile(context: CliContext, profile: CliProfile, withSession?: boolean) {

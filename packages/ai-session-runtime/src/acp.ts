@@ -8,6 +8,7 @@ import type { AiSessionModelSelection, AiSessionPermissionMode, AiSessionReasoni
 import { connectAcp, type AcpLaunch } from "./acp-connection";
 import { mergeAcpToolSnapshot, projectAcpToolActivity, type AcpToolSnapshot } from "./acp-timeline";
 import { appendAttachmentPaths, materializeAiSessionAttachments } from "./ai-session-attachments";
+import { appendAiSessionReferencePaths, resolveAiSessionReferences, workspaceAiSessionReferences } from "./ai-session-references";
 import {
   acpModelOption, acpModelValue, acpModelValueSelectable, acpPermissionModeForId, acpPermissionModeId,
   acpReasoningEffortValue, normalizeAcpSessionConfiguration, normalizeAcpSessionModes,
@@ -513,10 +514,19 @@ export class AcpSessionProvider implements AiSessionControlProvider {
 
   private prompt(input: AiSessionSendInput, cwd: string, imageSupported: boolean) {
     const files = materializeAiSessionAttachments(input.attachments || [], cwd);
+    const references = workspaceAiSessionReferences(resolveAiSessionReferences({ agent: this.agent, cwd }, input.references, { allowStructured: false }));
     const pathReferences: typeof files = [];
     const content: ContentBlock[] = [];
-    const text = input.message.trim();
+    const text = appendAiSessionReferencePaths(input.message, references).trim();
     if (text) content.push({ type: "text", text });
+    for (const reference of references) {
+      if (reference.kind !== "file") continue;
+      content.push({
+        type: "resource_link",
+        name: reference.name,
+        uri: pathToFileURL(reference.absolutePath).href,
+      });
+    }
     for (const [index, file] of files.entries()) {
       const attachment = input.attachments![index];
       if (attachment.kind === "image" && imageSupported) {

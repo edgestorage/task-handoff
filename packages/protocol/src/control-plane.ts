@@ -170,6 +170,7 @@ function defaultControlledInstanceFeatures() {
     screenshots: false,
     logs: false,
     aiSessionWorkspaceSelection: false,
+    aiSessionCreationMentions: false,
     aiSessionWorkspaceCheckout: false,
     aiSessionPersistenceSettings: false,
     aiSessionNextInputSuggestion: false,
@@ -347,6 +348,8 @@ export const ControlledInstanceFeatureCapabilitiesSchema = z.object({
   screenshots: z.boolean().default(false),
   logs: z.boolean().default(false),
   aiSessionWorkspaceSelection: z.boolean().default(false),
+  // Additive capability: absence keeps creation mentions disabled without affecting sessions.
+  aiSessionCreationMentions: z.boolean().optional(),
   // Compatibility for v0.0.31: absence disables pre-session current-folder checkout.
   aiSessionWorkspaceCheckout: z.boolean().optional(),
   aiSessionPersistenceSettings: z.boolean().default(false),
@@ -484,6 +487,7 @@ export function normalizeControlledInstanceCapabilities(capabilities: unknown): 
     "screenshots",
     "logs",
     "aiSessionWorkspaceSelection",
+    "aiSessionCreationMentions",
     "aiSessionWorkspaceCheckout",
     "aiSessionPersistenceSettings",
     "aiSessionNextInputSuggestion",
@@ -548,6 +552,16 @@ export function supportsThctlInstanceStreamTransport(capabilities: unknown) {
   return connection.supported && connection.streamTransport.supported;
 }
 
+export function supportsThctlInstanceDefaultSelection(capabilities: unknown) {
+  const connection = controlledInstanceThctlInstanceConnectionsCapabilities(capabilities);
+  return connection.supported && connection.defaultSelection;
+}
+
+export function supportsThctlInstanceActiveConnect(capabilities: unknown) {
+  const connection = controlledInstanceThctlInstanceConnectionsCapabilities(capabilities);
+  return connection.supported && connection.activeConnect;
+}
+
 export function supportsControlledInstanceShell(capabilities: unknown) {
   const shell = controlledInstanceShellCapabilities(capabilities);
   return shell.protocolVersion === INSTANCE_SHELL_PROTOCOL_VERSION
@@ -560,6 +574,10 @@ export function supportsAiSessionWorkspaceSelection(capabilities: unknown) {
 
 export function supportsAiSessionWorkspaceCheckout(capabilities: unknown) {
   return normalizeControlledInstanceCapabilities(capabilities).features.aiSessionWorkspaceCheckout;
+}
+
+export function supportsAiSessionCreationMentions(capabilities: unknown) {
+  return normalizeControlledInstanceCapabilities(capabilities).features.aiSessionCreationMentions === true;
 }
 
 export function supportsAiSessionPersistenceSettings(capabilities: unknown) {

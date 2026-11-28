@@ -8,6 +8,7 @@ import type { ApprovalRequest } from "@task-handoff/protocol/operation-approvals
 import type { CloudDeviceTrustRequest, CloudDeviceTrustRoleOption, CloudDeviceTrustSnapshot } from "@task-handoff/protocol/device-trust";
 import type { NodeAgentControlPlaneTrustRequest, NodeAgentControlPlaneTrustSnapshot } from "@task-handoff/protocol/node-agent-control-plane-trust";
 import type { Story, StoryDecision } from "@task-handoff/protocol/stories";
+import type { ThctlInstanceConnectionRequestView, ThctlInstanceConnectionSnapshot } from "@task-handoff/protocol/thctl-instance-connections";
 import {
   nodeAgentCapabilitiesFromPublicNode,
   nodeStoryAgentToolCapabilities,
@@ -19,7 +20,8 @@ export type ApprovalCenterSource =
   | "story-decision"
   | "operation-approval"
   | "device-trust"
-  | "node-control-plane-trust";
+  | "node-control-plane-trust"
+  | "thctl-instance-connection";
 
 export type AiSessionApprovalDecision = "allow" | "deny" | "skip";
 
@@ -75,12 +77,26 @@ export type NodeControlPlaneTrustApprovalItem = {
   nodeName?: string;
 };
 
+export type ThctlInstanceConnectionApprovalItem = {
+  type: "thctl-instance-connection";
+  key: string;
+  controlPlaneId: string;
+  instanceId: string;
+  instanceName: string;
+  /** Instance process generation; decisions must be fenced to this snapshot. */
+  generation: string;
+  request: ThctlInstanceConnectionRequestView;
+  /** Display-only title from the AI Session snapshot when available. */
+  sessionTitle?: string;
+};
+
 export type ApprovalCenterItem =
   | AiSessionApprovalItem
   | StoryDecisionApprovalItem
   | OperationApprovalItem
   | DeviceTrustApprovalItem
-  | NodeControlPlaneTrustApprovalItem;
+  | NodeControlPlaneTrustApprovalItem
+  | ThctlInstanceConnectionApprovalItem;
 
 export type ApprovalCenterSourcePhase = "idle" | "loading" | "ready" | "stale" | "unavailable";
 
@@ -108,6 +124,14 @@ export type NodeControlPlaneTrustSourceEntry = {
   snapshot: NodeAgentControlPlaneTrustSnapshot;
 };
 
+export type ThctlInstanceConnectionSourceEntry = {
+  instanceId: string;
+  instanceName: string;
+  snapshot: ThctlInstanceConnectionSnapshot;
+  /** Display-only session metadata owned by the existing AI Session snapshot. */
+  sessions?: readonly Pick<ControlPlaneAiSessionSummary, "id" | "title">[];
+};
+
 function scopedKey(controlPlaneId: string, key: string) {
   return controlPlaneId ? `${controlPlaneId}:${key}` : key;
 }
@@ -119,6 +143,7 @@ export function approvalCenterItemTimestamp(item: ApprovalCenterItem) {
     case "operation-approval": return item.request.createdAt;
     case "device-trust": return item.request.requestedAt;
     case "node-control-plane-trust": return item.request.requestedAt;
+    case "thctl-instance-connection": return item.request.createdAt;
   }
 }
 
@@ -228,6 +253,28 @@ export function nodeControlPlaneTrustApprovalItems(
       nodeId,
       request,
     })))) as NodeControlPlaneTrustApprovalItem[];
+}
+
+/** Pending requests from the authoritative managed-instance connection snapshot. */
+export function thctlInstanceConnectionApprovalItems(
+  controlPlaneId: string,
+  entries: readonly ThctlInstanceConnectionSourceEntry[],
+): ThctlInstanceConnectionApprovalItem[] {
+  return mergeApprovalCenterItems(entries.flatMap(({ instanceId, instanceName, snapshot, sessions = [] }) => (
+    snapshot.pendingRequests.map((request) => {
+      const sessionTitle = sessions.find((session) => session.id === request.requesterSessionId)?.title;
+      return {
+        type: "thctl-instance-connection" as const,
+        key: scopedKey(controlPlaneId, `thctl-instance-connection:${instanceId}:${request.requestRef}`),
+        controlPlaneId,
+        instanceId,
+        instanceName,
+        generation: snapshot.generation,
+        request,
+        ...(sessionTitle ? { sessionTitle } : {}),
+      };
+    })
+  ))) as ThctlInstanceConnectionApprovalItem[];
 }
 
 export function applyApprovalCenterStoryDecision(

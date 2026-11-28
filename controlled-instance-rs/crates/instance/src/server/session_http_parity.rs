@@ -30,6 +30,7 @@ impl controlled_instance_ai_session::AiSessionControlProvider for SessionHttpPro
             model_selection: None,
             reasoning_effort: None,
             hierarchy: None,
+            mentions: None,
         }
     }
 

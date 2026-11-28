@@ -4,7 +4,6 @@ import {
   AI_SESSION_MENTION_DESCRIPTION_MAX_LENGTH,
   AiSessionMentionCatalogSchema,
   AiSessionMentionFileSearchSchema,
-  AiSessionReferenceSchema,
   type AiSessionMentionCandidate,
   type AiSessionMentionCatalog,
   type AiSessionMentionDiagnostic,
@@ -13,6 +12,7 @@ import {
   type AiSessionStatus,
 } from "@task-handoff/protocol/ai-sessions";
 import { aiSessionControlError } from "../ai-session-control";
+import { resolveAiSessionReferences, structuredAiSessionReferences } from "../ai-session-references";
 import type { CodexAppServerClientLike } from "./client/contract";
 import type { JsonValue } from "./protocol/types";
 
@@ -69,21 +69,20 @@ export class CodexAppServerMentions {
   }
 
   async validateReferences(session: AiSessionStatus, references: AiSessionReference[]) {
-    const parsed = references.map((reference) => AiSessionReferenceSchema.parse(reference));
-    if (!parsed.length) return [];
+    const resolved = resolveAiSessionReferences(session, references, { allowStructured: true });
+    const structured = structuredAiSessionReferences(resolved);
+    if (!structured.length) return resolved;
     const catalog = await this.catalog(session);
     const available = new Set(catalog.candidates
       .filter((candidate) => candidate.kind === "skill" || candidate.kind === "app" || candidate.kind === "plugin")
       .map((candidate) => `${candidate.kind}:${candidate.path}`));
-    const unique = new Map<string, AiSessionReference>();
-    for (const reference of parsed) {
+    for (const reference of structured) {
       const key = `${reference.kind}:${reference.path}`;
       if (!available.has(key)) {
         throw aiSessionControlError("AI_SESSION_REFERENCE_UNAVAILABLE", `${reference.kind} reference is not available in the current Codex session: ${reference.name}`, 409);
       }
-      if (!unique.has(key)) unique.set(key, reference);
     }
-    return [...unique.values()];
+    return resolved;
   }
 
   async searchFiles(session: AiSessionStatus, query: string): Promise<AiSessionMentionFileSearch> {

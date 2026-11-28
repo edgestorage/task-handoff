@@ -2,11 +2,15 @@ import crypto from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   THCTL_INSTANCE_CONNECTIONS_CONTROL_PLANE_HEADER,
+  THCTL_INSTANCE_CONNECTIONS_CONNECT_PATH,
+  THCTL_INSTANCE_CONNECTIONS_DEFAULT_PATH,
   THCTL_INSTANCE_CONNECTIONS_PATH,
   THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION,
   THCTL_INSTANCE_CONNECTIONS_SNAPSHOT_PATH,
   THCTL_INSTANCE_CONNECTIONS_USER_HEADER,
   ThctlInstanceConnectionDecisionSchema,
+  ThctlInstanceConnectionConnectAuthorizeSchema,
+  ThctlInstanceConnectionDefaultSchema,
   ThctlInstanceConnectionRevokeSchema,
 } from "@task-handoff/protocol/thctl-instance-connections";
 import {
@@ -169,6 +173,34 @@ export function registerThctlInstanceConnectionRoutes(options: RegisterThctlInst
     },
   );
 
+  app.put(
+    THCTL_INSTANCE_CONNECTIONS_DEFAULT_PATH,
+    { ...PUBLIC_ROUTE, bodyLimit: 16 * 1024 },
+    async (request, reply) => {
+      try {
+        const context = thctlInstanceConnectionProxyContext(request, registrationToken);
+        const selection = ThctlInstanceConnectionDefaultSchema.parse(request.body ?? {});
+        return { data: service.setDefault(context.controlPlaneId, selection) };
+      } catch (error) {
+        return sendError(reply, error);
+      }
+    },
+  );
+
+  app.put(
+    THCTL_INSTANCE_CONNECTIONS_CONNECT_PATH,
+    { ...PUBLIC_ROUTE, bodyLimit: 16 * 1024 },
+    async (request, reply) => {
+      try {
+        const context = thctlInstanceConnectionProxyContext(request, registrationToken);
+        const connect = ThctlInstanceConnectionConnectAuthorizeSchema.parse(request.body ?? {});
+        return { data: service.connect(context.controlPlaneId, connect.displayName, connect) };
+      } catch (error) {
+        return sendError(reply, error);
+      }
+    },
+  );
+
   app.post(THCTL_INSTANCE_BROKER_HTTP_PATH, { ...PUBLIC_ROUTE, bodyLimit: 32 * 1024 * 1024 }, async (request, reply) => {
     try {
       if (!broker) {
@@ -311,7 +343,7 @@ export function registerThctlInstanceConnectionRoutes(options: RegisterThctlInst
             return;
           }
           try {
-            const attached = service.attachChannel(hello.data.controlPlaneId, channel, hello.data.displayName);
+            const attached = service.attachChannel(hello.data.controlPlaneId, channel, hello.data.displayName, hello.data.address);
             attachedControlPlaneId = hello.data.controlPlaneId;
             if (helloTimer) clearTimeout(helloTimer);
             helloTimer = undefined;

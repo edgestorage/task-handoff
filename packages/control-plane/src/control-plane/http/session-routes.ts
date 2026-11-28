@@ -26,6 +26,7 @@ import { nodeJson } from "./node-agent-request.ts";
 import { errorDiagnostic } from "../common/helpers.ts";
 import { parseResponse } from "@task-handoff/protocol/response-validation";
 import { STORY_TEXT_PREVIEW_MAX_BYTES, StoryContentListSchema, StoryContentPreviewSchema } from "@task-handoff/protocol/stories";
+import { AiSessionCreationMentionFileSearchInputSchema } from "@task-handoff/protocol/repository";
 
 const AiSessionWorkspaceQuerySchema = z.object({ cwdFolderId: z.string().trim().min(1).max(120).optional() }).strict();
 const AiSessionProjectionQuerySchema = z.object({ revision: z.string().trim().min(1).max(64).optional() }).strict();
@@ -588,6 +589,11 @@ export function registerSessionRoutes({
     const params = IdParamsSchema.parse(request.params);
     const input = AiSessionWorkspaceCheckoutInputSchema.parse(request.body || {});
     return { data: await service.checkoutAiSessionWorkspaceBranch(params.id, input.branch, input.cwdFolderId) };
+  });
+  app.post("/api/controlled-instances/:id/ai-sessions/workspace/mentions/files", async (request) => {
+    const params = IdParamsSchema.parse(request.params);
+    const input = AiSessionCreationMentionFileSearchInputSchema.parse(request.body || {});
+    return { data: await service.searchAiSessionCreationMentionFiles(params.id, input) };
   });
   app.post("/api/controlled-instances/:id/ai-sessions", async (request, reply) => {
     const startedAt = performance.now();

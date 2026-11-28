@@ -1,7 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import type { AiSessionLineage, AiSessionStatus, AiSessionTimelineItem } from "@task-handoff/protocol/ai-sessions";
+import {
+  AI_SESSION_MENTION_DESCRIPTION_MAX_LENGTH,
+  AiSessionMentionCatalogSchema,
+  type AiSessionLineage,
+  type AiSessionMentionCandidate,
+  type AiSessionMentionCatalog,
+  type AiSessionStatus,
+  type AiSessionTimelineItem,
+} from "@task-handoff/protocol/ai-sessions";
 import {
   aiSessionControlError,
   type AiSessionActionResult,
@@ -18,6 +26,16 @@ import type { AiSessionAgentToolName } from "@task-handoff/protocol/ai-session-a
 import type { AiSessionDiscoveryContext, AiSessionDiscoveryProvider } from "./ai-session-discovery";
 import type { AiSessionApplyOptions, AiSessionRegistry } from "./ai-session-registry";
 import { appendAttachmentPaths, isRetainedAiSessionAttachment, materializeAiSessionAttachments } from "./ai-session-attachments";
+import {
+  appendAiSessionReferencePaths,
+  assertStructuredReferenceKinds,
+  assertStructuredReferencesAvailable,
+  resolveAiSessionReferences,
+  structuredAiSessionReferences,
+  structuredReferenceKey,
+  type AiSessionResolvedReference,
+} from "./ai-session-references";
+import { isSkillInvocationName, skillInvocationNames } from "./ai-session-skills";
 import { AI_SESSION_TITLE_OUTPUT_SCHEMA, aiSessionTitlePrompt, parseAiSessionTitle } from "./ai-session-title";
 import { OpenCodeClient, type OpenCodeConnection, type OpenCodePermissionRule, type OpenCodePromptPart } from "./opencode/client";
 import { openCodeSessionPermissionRules } from "./opencode/story-tool-permissions.ts";
@@ -32,6 +50,7 @@ import {
 import {
   OpenCodeSessionErrorEventPropertiesSchema,
   OpenCodeSessionStatusEventPropertiesSchema,
+  OpenCodeSkillSchema,
   type OpenCodeGlobalEvent,
   type OpenCodeMessage,
   type OpenCodeSession,
@@ -112,6 +131,30 @@ export class OpenCodeSessionBridge implements AiSessionControlProvider, AiSessio
   async ensureReady() {
     await this.client.health();
     this.startEventStream();
+  }
+
+  async mentionCatalog(session: AiSessionStatus): Promise<AiSessionMentionCatalog> {
+    if (!session.cwd || !path.isAbsolute(session.cwd)) {
+      throw aiSessionControlError("AI_SESSION_CWD_NOT_FOUND", "AI session has no accessible working directory.", 409);
+    }
+    const diagnostics: AiSessionMentionCatalog["diagnostics"] = [];
+    let raw: unknown[] = [];
+    try {
+      raw = await this.client.skills(session.cwd);
+    } catch (error) {
+      diagnostics.push({
+        category: "skills",
+        code: "CATALOG_QUERY_FAILED",
+        message: errorText(error).slice(0, 2000),
+      });
+    }
+    return AiSessionMentionCatalogSchema.parse({
+      sessionId: session.id,
+      providerSessionId: session.providerSessionId || session.id,
+      cwd: session.cwd,
+      candidates: normalizeOpenCodeSkillCandidates(raw),
+      diagnostics,
+    });
   }
 
   async refresh(_context: AiSessionDiscoveryContext) {
@@ -344,7 +387,12 @@ export class OpenCodeSessionBridge implements AiSessionControlProvider, AiSessio
     if (!session.providerSessionId || !session.cwd || !input.messageId) {
       throw aiSessionControlError("AI_SESSION_SEND_INVALID", "OpenCode session, cwd, and message identity are required.", 409);
     }
-    const parts = await promptParts(session.cwd, input);
+    const references = resolveAiSessionReferences(session, input.references, { allowStructured: true });
+    assertStructuredReferenceKinds(this.agent, references, new Set(["skill"]));
+    const structured = structuredAiSessionReferences(references);
+    const skillCatalog = structured.length ? await this.mentionCatalog(session) : undefined;
+    if (skillCatalog) assertStructuredReferencesAvailable(this.agent, references, skillCatalog);
+    let parts = await promptParts(session.cwd, input, references);
     if (input.permissionMode !== undefined || input.storyAgentTools !== undefined) {
       const current = input.permissionMode === undefined
         ? await this.client.getSession(session.providerSessionId, session.cwd)
@@ -358,16 +406,33 @@ export class OpenCodeSessionBridge implements AiSessionControlProvider, AiSessio
     const pending = this.pendingSettingsBySession.get(session.providerSessionId);
     const selection = pending?.modelSelection || session.modelSelection;
     const model = selection ? this.modelRef(selection, pending?.reasoningEffort || session.reasoningEffort) : undefined;
-    // Compatibility for OpenCode v1.18.21: prompt_async persists prompts
-    // submitted during an active run and promotes them in its next loop step.
-    await this.client.promptAsync(
-      session.providerSessionId,
-      session.cwd,
-      input.messageId,
-      parts,
-      model,
-      this.instructionBySession.get(session.providerSessionId),
-    );
+    const storyInstruction = this.instructionBySession.get(session.providerSessionId);
+    const skillNames = skillCatalog ? skillInvocationNames(references, skillCatalog) : [];
+    if (skillNames.length === 1 && !storyInstruction) {
+      const text = parts.find((part) => part.type === "text")?.text || "";
+      const fileParts = parts.filter((part): part is Extract<OpenCodePromptPart, { type: "file" }> => part.type === "file");
+      await this.client.command(
+        session.providerSessionId,
+        session.cwd,
+        input.messageId,
+        skillNames[0]!,
+        text,
+        fileParts,
+        model,
+      );
+    } else {
+      if (skillNames.length) parts = appendOpenCodeSkillInstructions(parts, skillCatalog!, references);
+      // Compatibility for OpenCode v1.18.21: prompt_async persists prompts
+      // submitted during an active run and promotes them in its next loop step.
+      await this.client.promptAsync(
+        session.providerSessionId,
+        session.cwd,
+        input.messageId,
+        parts,
+        model,
+        storyInstruction,
+      );
+    }
     this.armedSuggestionSessions.add(session.providerSessionId);
     this.unsuggestableTurnBySession.delete(session.providerSessionId);
     this.scheduleReconcile(session.providerSessionId, session.cwd);
@@ -938,7 +1003,69 @@ function supportsOpenCodeFilePart(mime: string) {
   return OPEN_CODE_FILE_PART_MIME.test(mime) || mime === "application/pdf";
 }
 
-async function promptParts(cwd: string, input: AiSessionSendInput): Promise<OpenCodePromptPart[]> {
+function normalizeOpenCodeSkillCandidates(values: unknown[]) {
+  const byName = new Map<string, AiSessionMentionCandidate>();
+  for (const value of values) {
+    const parsed = OpenCodeSkillSchema.safeParse(value);
+    if (!parsed.success) continue;
+    const skill = parsed.data;
+    if (!path.isAbsolute(skill.location) || !isSkillInvocationName(skill.name) || byName.has(skill.name)) continue;
+    const description = skill.description?.trim();
+    byName.set(skill.name, {
+      kind: "skill",
+      name: skill.name,
+      ...(description ? { description: truncateMentionDescription(description) } : {}),
+      path: skill.location,
+    });
+  }
+  return [...byName.values()].sort((left, right) => left.name.localeCompare(right.name));
+}
+
+function truncateMentionDescription(description: string) {
+  if (description.length <= AI_SESSION_MENTION_DESCRIPTION_MAX_LENGTH) return description;
+  return description.slice(0, AI_SESSION_MENTION_DESCRIPTION_MAX_LENGTH)
+    .replace(/[\uD800-\uDBFF]$/u, "")
+    .trimEnd();
+}
+
+function appendOpenCodeSkillInstructions(
+  parts: OpenCodePromptPart[],
+  catalog: AiSessionMentionCatalog,
+  references: readonly AiSessionResolvedReference[],
+): OpenCodePromptPart[] {
+  const candidates = new Map(catalog.candidates
+    .filter((candidate) => candidate.kind === "skill")
+    .map((candidate) => [structuredReferenceKey(candidate), candidate]));
+  const instructions = references
+    .filter((reference) => reference.kind === "skill")
+    .flatMap((reference) => {
+      const candidate = candidates.get(structuredReferenceKey(reference));
+      if (!candidate) return [];
+      try {
+        const content = fs.readFileSync(candidate.path, "utf8").trim();
+        if (!content) return [];
+        return [
+          `<skill_content name="${candidate.name}">`,
+          content,
+          "",
+          `Base directory for this skill: ${path.dirname(candidate.path)}`,
+          "Relative paths in this skill are relative to this base directory.",
+          "</skill_content>",
+        ].join("\n");
+      } catch {
+        return [];
+      }
+    });
+  if (!instructions.length) return parts;
+  const skillText = instructions.join("\n\n");
+  const textIndex = parts.findIndex((part) => part.type === "text");
+  if (textIndex < 0) return [{ type: "text", text: skillText }, ...parts];
+  return parts.map((part, index) => index === textIndex && part.type === "text"
+    ? { ...part, text: `${skillText}\n\n${part.text}` }
+    : part);
+}
+
+async function promptParts(cwd: string, input: AiSessionSendInput, references: AiSessionResolvedReference[]): Promise<OpenCodePromptPart[]> {
   const parts: OpenCodePromptPart[] = [];
   const pathReferences: ReturnType<typeof materializeAiSessionAttachments> = [];
   for (const attachment of input.attachments || []) {
@@ -964,7 +1091,8 @@ async function promptParts(cwd: string, input: AiSessionSendInput): Promise<Open
     }
     parts.push({ type: "file", mime: attachment.mime, filename: attachment.name, url: pathToFileURL(attachment.source.path).href });
   }
-  const text = pathReferences.length ? appendAttachmentPaths(input.message, pathReferences) : input.message;
+  const referencedMessage = appendAiSessionReferencePaths(input.message, references);
+  const text = pathReferences.length ? appendAttachmentPaths(referencedMessage, pathReferences) : referencedMessage;
   return text.trim() ? [{ type: "text", text }, ...parts] : parts;
 }
 

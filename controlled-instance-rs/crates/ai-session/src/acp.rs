@@ -9,6 +9,7 @@ use crate::provider::{
     ProviderApprovalUpdate, ProviderCreateInput, ProviderCreateResult, ProviderError,
     ProviderEvent, ProviderMessage, ProviderResumeResult,
 };
+use crate::references::{append_reference_paths, resolve_references};
 use crate::{
     acp_connection::AcpConnection, AiSession, AiSessionPermissionMode, AiSessionTimelineStore,
 };
@@ -24,10 +25,10 @@ use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use controlled_instance_core::fs_permissions::restrict_path;
 use controlled_instance_protocol::{
-    AiSessionAttachmentKind, AiSessionConversationAttachment, AiSessionModelSelectionCapabilities,
-    AiSessionProviderActions, AiSessionProviderCapability, AiSessionProviderTimelineCapabilities,
-    AiSessionReasoningEffortCapabilities, AiSessionTimeline, AiSessionTimelineItem,
-    AiSessionTurnTimeline,
+    AiSessionAttachmentKind, AiSessionConversationAttachment, AiSessionMentionCapabilities,
+    AiSessionModelSelectionCapabilities, AiSessionProviderActions, AiSessionProviderCapability,
+    AiSessionProviderTimelineCapabilities, AiSessionReasoningEffortCapabilities, AiSessionTimeline,
+    AiSessionTimelineItem, AiSessionTurnTimeline,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -801,14 +802,36 @@ async fn cleanup_launch_dir(directory: &Arc<Mutex<Option<PathBuf>>>) {
 }
 
 fn prepare_prompt_content(
+    session: &AiSession,
     input: &ProviderMessage,
     image_supported: bool,
 ) -> Result<Vec<ContentBlock>, ProviderError> {
+    let references = resolve_references(session, &input.references, false)?;
     let mut content = Vec::new();
     let mut path_references: Vec<(AiSessionAttachmentKind, String)> = Vec::new();
-    let text = input.message.trim();
+    let text = append_reference_paths(input.message.trim(), &references.workspace);
     if !text.is_empty() {
-        content.push(ContentBlock::Text(TextContent::new(text)));
+        content.push(ContentBlock::Text(TextContent::new(text.clone())));
+    }
+    for reference in references
+        .workspace
+        .iter()
+        .filter(|reference| reference.reference.kind == "file")
+    {
+        let uri = Url::from_file_path(&reference.absolute_path).map_err(|_| {
+            ProviderError::new(
+                "AI_SESSION_REFERENCE_INVALID_PATH",
+                format!(
+                    "Reference path cannot be represented as a file URI: {}",
+                    reference.reference.path
+                ),
+                400,
+            )
+        })?;
+        content.push(ContentBlock::ResourceLink(ResourceLink::new(
+            reference.reference.name.clone(),
+            uri,
+        )));
     }
     for attachment in &input.attachments {
         let uri = Url::from_file_path(&attachment.path)
@@ -874,7 +897,7 @@ fn prepare_prompt_content(
             })
             .collect::<Vec<_>>()
             .join("\n");
-        let prompt_text = [text, lines.as_str()]
+        let prompt_text = [text.as_str(), lines.as_str()]
             .into_iter()
             .filter(|value| !value.is_empty())
             .collect::<Vec<_>>()
@@ -948,6 +971,7 @@ impl AiSessionControlProvider for AcpSessionProvider {
                 update_during_session: self.agent != "gemini",
             }),
             hierarchy: None,
+            mentions: Some(AiSessionMentionCapabilities::files_and_directories()),
         }
     }
 
@@ -1075,7 +1099,8 @@ impl AiSessionControlProvider for AcpSessionProvider {
         session: &AiSession,
         input: ProviderMessage,
     ) -> Result<ProviderAction, ProviderError> {
-        let prompt = prepare_prompt_content(&input, self.image_prompt.load(Ordering::Relaxed))?;
+        let prompt =
+            prepare_prompt_content(session, &input, self.image_prompt.load(Ordering::Relaxed))?;
         let permission_mode = input.permission_mode;
         let remote_id = session
             .provider_session_id
@@ -1847,7 +1872,7 @@ fn unsupported_approval() -> ProviderError {
 #[cfg(test)]
 mod story_prompt_tests {
     use super::*;
-    use crate::{ProviderCreateInput, ProviderMessage};
+    use crate::{AiSessionReference, ProviderCreateInput, ProviderMessage};
 
     fn fixture() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -1967,6 +1992,54 @@ mod story_prompt_tests {
             next_input_suggestion_error: None,
             unread: false,
         }
+    }
+
+    #[test]
+    fn workspace_references_are_projected_as_text_and_file_resource_links() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("src").join("nested")).unwrap();
+        std::fs::write(root.path().join("src").join("main.ts"), "export {};\n").unwrap();
+        let input = ProviderMessage {
+            message: "Review these".to_string(),
+            attachments: Vec::new(),
+            references: vec![
+                AiSessionReference {
+                    kind: "file".to_string(),
+                    name: "main.ts".to_string(),
+                    path: "src/main.ts".to_string(),
+                },
+                AiSessionReference {
+                    kind: "directory".to_string(),
+                    name: "nested".to_string(),
+                    path: "src/nested".to_string(),
+                },
+            ],
+            permission_mode: None,
+            message_id: None,
+            user_message_attachments: Vec::new(),
+            story_agent_tools: None,
+        };
+
+        let content = prepare_prompt_content(
+            &session("provider-acp".to_string(), root.path()),
+            &input,
+            false,
+        )
+        .expect("prompt");
+        assert_eq!(
+            serde_json::to_value(content).unwrap(),
+            json!([
+                {
+                    "type": "text",
+                    "text": "Review these\n\n文件路径：src/main.ts\n目录路径：src/nested"
+                },
+                {
+                    "type": "resource_link",
+                    "name": "main.ts",
+                    "uri": Url::from_file_path(root.path().canonicalize().unwrap().join("src").join("main.ts")).unwrap().to_string()
+                }
+            ])
+        );
     }
 
     #[tokio::test]

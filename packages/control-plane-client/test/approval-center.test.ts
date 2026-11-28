@@ -11,6 +11,7 @@ import {
   nodeControlPlaneTrustApprovalItems,
   operationApprovalItems,
   storyDecisionApprovalItems,
+  thctlInstanceConnectionApprovalItems,
   type ApprovalCenterItem,
 } from "../src/approval-center.ts";
 
@@ -120,7 +121,16 @@ const nodeRequest = {
   revision: 1,
 };
 
-test("approval-center projections combine all five sources and use one stable order", () => {
+const thctlConnectionRequest = {
+  requestRef: "thcr_a",
+  revision: 2,
+  requesterSessionId: "ses_a",
+  scope: "instance",
+  createdAt: ts(6),
+  expiresAt: "2026-10-31T01:00:00.000Z",
+};
+
+test("approval-center projections combine all six sources and use one stable order", () => {
   const items: ApprovalCenterItem[] = [
     ...aiSessionApprovalItems("cp_a", [instance("codex", ["allow", "deny"])]),
     ...storyDecisionApprovalItems("cp_a", [{ story: story() as never, decisions: [storyDecision() as never] }]),
@@ -139,22 +149,55 @@ test("approval-center projections combine all five sources and use one stable or
         pins: [],
       } as never,
     }]),
+    ...thctlInstanceConnectionApprovalItems("cp_a", [{
+      instanceId: "ins_a",
+      instanceName: "Instance A",
+      snapshot: {
+        protocolVersion: "2026-11-26",
+        instanceId: "ins_a",
+        generation: "thctl_generation_a",
+        revision: 3,
+        defaultControlPlaneRevision: 0,
+        pendingRequests: [thctlConnectionRequest],
+        connections: [],
+      } as never,
+      sessions: [{ id: "ses_a", title: "Build the feature" }],
+    }]),
   ];
   const merged = mergeApprovalCenterItems(items);
 
   assert.deepEqual(merged.map((item) => item.type), [
+    "thctl-instance-connection",
     "node-control-plane-trust",
     "device-trust",
     "operation-approval",
     "story-decision",
     "ai-session-approval",
   ]);
-  assert.equal(approvalCenterPendingCount(merged), 5);
+  assert.equal(approvalCenterPendingCount(merged), 6);
   assert.deepEqual(merged, mergeApprovalCenterItems([...merged].reverse()));
   assert.deepEqual(
     merged.find((item) => item.type === "device-trust")?.roles.map((role) => role.name),
     ["Operator"],
   );
+  assert.equal(merged.find((item) => item.type === "thctl-instance-connection")?.key, "cp_a:thctl-instance-connection:ins_a:thcr_a");
+  assert.equal(merged.find((item) => item.type === "thctl-instance-connection")?.sessionTitle, "Build the feature");
+});
+
+test("thctl connection projection keeps the snapshot generation with each pending request", () => {
+  const items = thctlInstanceConnectionApprovalItems("cp_a", [{
+    instanceId: "ins_a",
+    instanceName: "Instance A",
+    snapshot: {
+      generation: "thctl_generation_a",
+      pendingRequests: [thctlConnectionRequest],
+    } as never,
+  }]);
+
+  assert.equal(items.length, 1);
+  assert.equal(items[0]?.generation, "thctl_generation_a");
+  assert.equal(items[0]?.request.requestRef, "thcr_a");
+  assert.equal(items[0]?.sessionTitle, undefined);
 });
 
 test("equal timestamps use the stable business key instead of input order", () => {

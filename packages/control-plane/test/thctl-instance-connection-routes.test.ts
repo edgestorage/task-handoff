@@ -43,6 +43,8 @@ async function fixture() {
               protocolVersion: "2026-11-26",
               providers: ["codex", "opencode"],
               authorizationScopes: ["instance"],
+              defaultSelection: true,
+              activeConnect: true,
             },
           },
         },
@@ -55,6 +57,24 @@ async function fixture() {
         method: init.method || "GET",
         ...(init.body ? { body: JSON.parse(String(init.body)) } : {}),
       });
+      if (init.method === "PUT" && path.endsWith("/connect")) {
+        return {
+          generation: "generation_one",
+          controlPlaneId: "control_plane_one",
+          authorizationRevision: 3,
+          snapshotRevision: 5,
+          authorizedAt: timestamp,
+        };
+      }
+      if (init.method === "PUT") {
+        return {
+          generation: "generation_one",
+          controlPlaneId: "control_plane_one",
+          defaultRevision: 2,
+          snapshotRevision: 4,
+          setAt: timestamp,
+        };
+      }
       if (init.method === "POST") {
         return {
           generation: "generation_one",
@@ -85,6 +105,12 @@ async function fixture() {
     },
   };
   const channel = {
+    displayName() {
+      return "Control Plane One";
+    },
+    address() {
+      return "http://192.168.139.109:33009";
+    },
     async activate(instanceId: string) {
       activations.push(instanceId);
     },
@@ -198,6 +224,56 @@ test("managed thctl revoke route rejects another Control Plane before forwarding
   assert.equal(response.statusCode, 403);
   assert.equal(current.requests.length, 0);
   assert.deepEqual(current.revocations, []);
+  await current.app.close();
+});
+
+test("managed thctl default route forwards only the CAS body for the authenticated Control Plane", async () => {
+  const current = await fixture();
+  const payload = { expectedGeneration: "generation_one", expectedDefaultRevision: 1 };
+  const response = await current.app.inject({
+    method: "PUT",
+    url: "/api/controlled-instances/instance_one/thctl-instance-connections/default",
+    payload,
+  });
+
+  assert.equal(response.statusCode, 200, response.body);
+  assert.deepEqual(current.requests, [{
+    path: "/api/thctl-instance-connections/default",
+    method: "PUT",
+    body: payload,
+  }]);
+  assert.equal(response.json().data.controlPlaneId, "control_plane_one");
+  assert.deepEqual(current.audits.map(({ action, targetId }) => ({ action, targetId })), [{
+    action: "thctl-instance.default",
+    targetId: "control_plane_one",
+  }]);
+  await current.app.close();
+});
+
+test("managed thctl active connect forwards the instance generation and activates the channel", async () => {
+  const current = await fixture();
+  const response = await current.app.inject({
+    method: "PUT",
+    url: "/api/controlled-instances/instance_one/thctl-instance-connections/connect",
+    payload: { expectedGeneration: "generation_one" },
+  });
+
+  assert.equal(response.statusCode, 200, response.body);
+  assert.deepEqual(current.requests, [{
+    path: "/api/thctl-instance-connections/connect",
+    method: "PUT",
+    body: {
+      expectedGeneration: "generation_one",
+      displayName: "Control Plane One",
+      address: "http://192.168.139.109:33009",
+    },
+  }]);
+  assert.deepEqual(current.activations, ["instance_one"]);
+  assert.equal(response.json().data.authorizationRevision, 3);
+  assert.deepEqual(current.audits.map(({ action, targetId }) => ({ action, targetId })), [{
+    action: "thctl-instance.connect",
+    targetId: "control_plane_one",
+  }]);
   await current.app.close();
 });
 

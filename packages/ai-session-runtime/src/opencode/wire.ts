@@ -190,6 +190,13 @@ export const OpenCodePermissionSchema = z.object({
   source: permission.source || (permission.tool ? { type: "tool" as const, ...permission.tool } : undefined),
 }));
 
+export const OpenCodeSkillSchema = z.object({
+  name: z.string().trim().min(1).max(240),
+  description: z.string().max(1000).optional(),
+  location: z.string().trim().min(1).max(4096),
+  content: z.string().optional(),
+}).passthrough();
+
 export const OpenCodeGlobalEventSchema = z.object({
   directory: z.string().max(4096).default(""),
   payload: z.object({
@@ -202,6 +209,7 @@ export const OpenCodeSessionListSchema = z.array(OpenCodeSessionSchema);
 export const OpenCodeGlobalSessionListSchema = z.array(OpenCodeGlobalSessionSchema);
 export const OpenCodeMessageListSchema = z.array(OpenCodeMessageSchema);
 export const OpenCodePermissionListSchema = z.array(OpenCodePermissionSchema);
+export const OpenCodeSkillListSchema = z.array(z.unknown());
 export const OpenCodeBooleanSchema = z.boolean();
 
 export type OpenCodeSession = z.infer<typeof OpenCodeSessionSchema>;
@@ -209,4 +217,5 @@ export type OpenCodeSessionStatus = z.infer<typeof OpenCodeSessionStatusSchema>;
 export type OpenCodeMessage = z.infer<typeof OpenCodeMessageSchema>;
 export type OpenCodePart = z.infer<typeof OpenCodePartSchema>;
 export type OpenCodePermission = z.infer<typeof OpenCodePermissionSchema>;
+export type OpenCodeSkill = z.infer<typeof OpenCodeSkillSchema>;
 export type OpenCodeGlobalEvent = z.infer<typeof OpenCodeGlobalEventSchema>;

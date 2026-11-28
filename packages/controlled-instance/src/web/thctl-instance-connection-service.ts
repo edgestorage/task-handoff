@@ -3,6 +3,10 @@ import { createEntityId } from "@task-handoff/protocol/control-plane";
 import {
   THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION,
   normalizeThctlInstanceConnectionSnapshot,
+  type ThctlInstanceConnectionConnectAuthorize,
+  type ThctlInstanceConnectionConnectResult,
+  type ThctlInstanceConnectionDefault,
+  type ThctlInstanceConnectionDefaultResult,
   type ThctlInstanceConnectionDecision,
   type ThctlInstanceConnectionDecisionResult,
   type ThctlInstanceConnectionRequestView,
@@ -13,7 +17,6 @@ import {
 } from "@task-handoff/protocol/thctl-instance-connections";
 
 export const THCTL_INSTANCE_CONNECTION_REQUEST_TTL_MS = 5 * 60_000;
-const MAX_PENDING_REQUESTS = 32;
 const MAX_CONNECTIONS = 32;
 
 export type ThctlConnectionChannelSocket = {
@@ -47,6 +50,7 @@ type RequestRecord = {
   state: "pending" | "expired" | "cancelled";
   expiresAtMs: number;
   decisions: Map<string, DecisionRecord>;
+  waiters: Set<string>;
 };
 
 type ChannelRecord = {
@@ -58,6 +62,7 @@ type ChannelRecord = {
 type AuthorizationRecord = {
   controlPlaneId: string;
   displayName: string;
+  address?: string;
   authorizationRevision: number;
   grantedAt: string;
   expiresAt?: string;
@@ -106,6 +111,12 @@ function trimmedIdentity(value: string, field: string) {
   return normalized;
 }
 
+function trimmedOptionalAddress(value: string | undefined) {
+  const normalized = value?.trim();
+  if (!normalized) return undefined;
+  return normalized.slice(0, 255);
+}
+
 /**
  * Instance-authoritative in-memory state for managed thctl connections.
  *
@@ -120,6 +131,8 @@ export class ThctlInstanceConnectionService {
   private readonly now: () => number;
   private readonly requestTtlMs: number;
   private revisionValue = 0;
+  private defaultControlPlaneIdValue: string | undefined;
+  private defaultControlPlaneRevisionValue = 0;
   private readonly requests = new Map<string, RequestRecord>();
   private readonly authorizations = new Map<string, AuthorizationRecord>();
   private readonly authorizationRevisions = new Map<string, number>();
@@ -142,6 +155,12 @@ export class ThctlInstanceConnectionService {
     return () => this.listeners.delete(listener);
   }
 
+  defaultControlPlaneId() {
+    this.expire();
+    const controlPlaneId = this.defaultControlPlaneIdValue;
+    return controlPlaneId && this.authorizations.has(controlPlaneId) ? controlPlaneId : undefined;
+  }
+
   /**
    * Internal execution broker projection. Sockets never leave the instance
    * boundary; Control Plane routes and MCP execution share this authoritative
@@ -152,6 +171,7 @@ export class ThctlInstanceConnectionService {
     return [...this.authorizations.values()].map((record) => ({
       controlPlaneId: record.controlPlaneId,
       displayName: record.displayName,
+      ...(record.address ? { address: record.address } : {}),
       authorizationRevision: record.authorizationRevision,
       expiresAt: record.expiresAt,
       state: record.connection.state,
@@ -161,20 +181,22 @@ export class ThctlInstanceConnectionService {
 
   /**
    * Snapshot projected for one authenticated Control Plane. Requests already
-   * decided by this Control Plane are removed, but approvals by another
-   * Control Plane never consume this caller's approval opportunity.
+   * decided by this Control Plane, or irrelevant because it already holds an
+   * authorization, are removed. Approvals by another Control Plane never
+   * consume this caller's approval opportunity.
    */
   snapshotFor(controlPlaneId: string): ThctlInstanceConnectionSnapshot {
     const caller = trimmedIdentity(controlPlaneId, "Control Plane id");
     this.expire();
     const pendingRequests = [...this.requests.values()]
-      .filter((record) => record.state === "pending" && !record.decisions.has(caller))
+      .filter((record) => record.state === "pending" && !record.decisions.has(caller) && !this.authorizations.has(caller))
       .map((record) => ({ ...record.view }))
       .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.requestRef.localeCompare(right.requestRef));
     const connections = [...this.authorizations.values()]
       .map((record) => ({
         controlPlaneId: record.controlPlaneId,
         displayName: record.displayName,
+        ...(record.address ? { address: record.address } : {}),
         scope: "instance" as const,
         authorizationRevision: record.authorizationRevision,
         grantedAt: record.grantedAt,
@@ -191,6 +213,8 @@ export class ThctlInstanceConnectionService {
       instanceId: this.instanceId,
       generation: this.generation,
       revision: this.revisionValue,
+      ...(this.defaultControlPlaneIdValue ? { defaultControlPlaneId: this.defaultControlPlaneIdValue } : {}),
+      defaultControlPlaneRevision: this.defaultControlPlaneRevisionValue,
       pendingRequests,
       connections,
     });
@@ -205,24 +229,19 @@ export class ThctlInstanceConnectionService {
   }
 
   /**
-   * Create or reuse the pending request owned by one AI Session. The caller
-   * never supplies requester identity; the runtime resolved it from MCP.
+   * Join the instance-wide pending request or create it when none exists.
+   * `requesterSessionId` is the display origin for the invitation; ownership
+   * and lifecycle are instance-wide, and every waiting Session is tracked
+   * separately. The caller never supplies requester identity; the runtime
+   * resolved it from MCP.
    */
-  requestConnection(requesterSessionId: string, options: { restart?: boolean } = {}): ThctlInstanceConnectionRequestView {
+  requestConnection(requesterSessionId: string): ThctlInstanceConnectionRequestView {
     const sessionId = trimmedIdentity(requesterSessionId, "AI Session id");
     this.expire();
     for (const record of this.requests.values()) {
-      if (record.state !== "pending" || record.view.requesterSessionId !== sessionId) continue;
-      if (!options.restart) return { ...record.view };
-      record.state = "cancelled";
-      record.view = { ...record.view, revision: record.view.revision + 1 };
-    }
-    if (this.pendingRequestCount() >= MAX_PENDING_REQUESTS) {
-      throw new ThctlInstanceConnectionError(
-        "THCTL_CONNECTION_REQUEST_LIMIT",
-        "Too many instance connection requests are pending.",
-        429,
-      );
+      if (record.state !== "pending") continue;
+      record.waiters.add(sessionId);
+      return { ...record.view };
     }
     const now = this.now();
     const view: ThctlInstanceConnectionRequestView = {
@@ -238,6 +257,7 @@ export class ThctlInstanceConnectionService {
       state: "pending",
       expiresAtMs: now + this.requestTtlMs,
       decisions: new Map(),
+      waiters: new Set([sessionId]),
     });
     this.bumpRevision();
     this.emitChanged();
@@ -270,7 +290,7 @@ export class ThctlInstanceConnectionService {
     this.expire();
     let latest: RequestRecord | undefined;
     for (const record of this.requests.values()) {
-      if (record.view.requesterSessionId !== sessionId) continue;
+      if (!record.waiters.has(sessionId)) continue;
       if (!latest || record.view.createdAt.localeCompare(latest.view.createdAt) > 0) latest = record;
     }
     return latest ? this.requestOutcome(latest.view.requestRef) : undefined;
@@ -311,14 +331,6 @@ export class ThctlInstanceConnectionService {
         { requestRef, actualRevision: record.view.revision },
       );
     }
-    const existing = this.authorizations.get(caller);
-    if (decision.decision === "approve" && !existing && this.authorizations.size >= MAX_CONNECTIONS) {
-      throw new ThctlInstanceConnectionError(
-        "THCTL_CONNECTION_LIMIT",
-        "Too many Control Planes are authorized for this instance.",
-        429,
-      );
-    }
     const now = this.now();
     record.view = { ...record.view, revision: record.view.revision + 1 };
     record.decisions.set(caller, {
@@ -327,23 +339,7 @@ export class ThctlInstanceConnectionService {
       revision: record.view.revision,
     });
     if (decision.decision === "approve") {
-      const nextAuthorizationRevision = (this.authorizationRevisions.get(caller) || 0) + 1;
-      this.authorizationRevisions.set(caller, nextAuthorizationRevision);
-      if (existing) {
-        existing.displayName = name;
-        existing.authorizationRevision = nextAuthorizationRevision;
-        existing.grantedAt = rfc3339(now);
-        if (existing.connection.state !== "connected") existing.connection.state = "connecting";
-        existing.expiresAt = undefined;
-      } else {
-        this.authorizations.set(caller, {
-          controlPlaneId: caller,
-          displayName: name,
-          authorizationRevision: nextAuthorizationRevision,
-          grantedAt: rfc3339(now),
-          connection: { state: "connecting", generation: 0 },
-        });
-      }
+      this.grantAuthorization(caller, name, now);
     }
     this.bumpRevision();
     this.emitChanged();
@@ -377,6 +373,10 @@ export class ThctlInstanceConnectionService {
     }
     this.closeSocket(authorization, 4002, "Control Plane revoked its instance connection authorization.");
     this.authorizations.delete(caller);
+    if (this.defaultControlPlaneIdValue === caller) {
+      this.defaultControlPlaneIdValue = undefined;
+      this.defaultControlPlaneRevisionValue += 1;
+    }
     this.bumpRevision();
     this.emitChanged();
     return {
@@ -388,10 +388,87 @@ export class ThctlInstanceConnectionService {
   }
 
   /**
+   * Select the Control Plane that ordinary thctl commands use when the caller
+   * does not provide an explicit Control Plane id. The default is runtime
+   * state owned by this instance and is cleared when that authorization is
+   * revoked.
+   */
+  setDefault(
+    controlPlaneId: string,
+    selection: ThctlInstanceConnectionDefault,
+  ): ThctlInstanceConnectionDefaultResult {
+    const caller = trimmedIdentity(controlPlaneId, "Control Plane id");
+    this.assertGeneration(selection.expectedGeneration);
+    this.expire();
+    if (!this.authorizations.has(caller)) {
+      throw new ThctlInstanceConnectionError(
+        "THCTL_CONNECTION_AUTHORIZATION_REQUIRED",
+        "The Control Plane is not authorized to connect to this instance.",
+        403,
+        { controlPlaneId: caller },
+      );
+    }
+    if (selection.expectedDefaultRevision !== this.defaultControlPlaneRevisionValue) {
+      throw new ThctlInstanceConnectionError(
+        "THCTL_CONNECTION_DEFAULT_STALE",
+        "The default instance connection changed before it was updated.",
+        409,
+        {
+          controlPlaneId: caller,
+          actualDefaultRevision: this.defaultControlPlaneRevisionValue,
+        },
+      );
+    }
+    const now = this.now();
+    if (this.defaultControlPlaneIdValue !== caller) {
+      this.defaultControlPlaneIdValue = caller;
+      this.defaultControlPlaneRevisionValue += 1;
+      this.bumpRevision();
+      this.emitChanged();
+    }
+    return {
+      generation: this.generation,
+      controlPlaneId: caller,
+      defaultRevision: this.defaultControlPlaneRevisionValue,
+      snapshotRevision: this.revisionValue,
+      setAt: rfc3339(now),
+    };
+  }
+
+  /**
+   * Authorize this Control Plane without waiting for an AI Session request.
+   * The caller is already an authenticated Control Plane user viewing this
+   * instance, so an explicit connect action is itself the approval. Repeating
+   * the action reuses the durable authorization and only repairs the channel.
+   */
+  connect(
+    controlPlaneId: string,
+    displayName: string,
+    request: ThctlInstanceConnectionConnectAuthorize,
+  ): ThctlInstanceConnectionConnectResult {
+    const caller = trimmedIdentity(controlPlaneId, "Control Plane id");
+    const name = trimmedIdentity(displayName, "Control Plane display name");
+    const address = trimmedOptionalAddress(request.address);
+    this.assertGeneration(request.expectedGeneration);
+    this.expire();
+    const now = this.now();
+    const authorization = this.grantAuthorization(caller, name, now, address);
+    this.bumpRevision();
+    this.emitChanged();
+    return {
+      generation: this.generation,
+      controlPlaneId: caller,
+      authorizationRevision: authorization.authorizationRevision,
+      snapshotRevision: this.revisionValue,
+      authorizedAt: authorization.grantedAt,
+    };
+  }
+
+  /**
    * Attach the private Control Plane backend channel. A channel cannot be
    * opened for a Control Plane that has not been approved by the instance.
    */
-  attachChannel(controlPlaneId: string, socket: ThctlConnectionChannelSocket, displayName?: string) {
+  attachChannel(controlPlaneId: string, socket: ThctlConnectionChannelSocket, displayName?: string, address?: string) {
     const caller = trimmedIdentity(controlPlaneId, "Control Plane id");
     const authorization = this.authorizations.get(caller);
     if (!authorization) {
@@ -406,6 +483,8 @@ export class ThctlInstanceConnectionService {
       this.closeSocket(authorization, 4001, "A newer instance connection channel replaced this one.");
     }
     if (displayName) authorization.displayName = trimmedIdentity(displayName, "Control Plane display name");
+    const normalizedAddress = trimmedOptionalAddress(address);
+    if (normalizedAddress) authorization.address = normalizedAddress;
     authorization.socket = socket;
     authorization.connection = {
       state: "connected",
@@ -436,7 +515,8 @@ export class ThctlInstanceConnectionService {
     this.expire();
     let cancelled = 0;
     for (const record of this.requests.values()) {
-      if (record.state !== "pending" || record.view.requesterSessionId !== sessionId) continue;
+      if (!record.waiters.delete(sessionId)) continue;
+      if (record.state !== "pending" || record.waiters.size > 0) continue;
       record.state = "cancelled";
       record.view = { ...record.view, revision: record.view.revision + 1 };
       cancelled += 1;
@@ -471,10 +551,34 @@ export class ThctlInstanceConnectionService {
     }
   }
 
-  private pendingRequestCount() {
-    let count = 0;
-    for (const record of this.requests.values()) if (record.state === "pending") count += 1;
-    return count;
+  private grantAuthorization(caller: string, name: string, now: number, address?: string) {
+    const existing = this.authorizations.get(caller);
+    if (existing) {
+      existing.displayName = name;
+      if (address) existing.address = address;
+      existing.expiresAt = undefined;
+      if (existing.connection.state !== "connected") existing.connection.state = "connecting";
+      return existing;
+    }
+    if (this.authorizations.size >= MAX_CONNECTIONS) {
+      throw new ThctlInstanceConnectionError(
+        "THCTL_CONNECTION_LIMIT",
+        "Too many Control Planes are authorized for this instance.",
+        429,
+      );
+    }
+    const authorizationRevision = (this.authorizationRevisions.get(caller) || 0) + 1;
+    this.authorizationRevisions.set(caller, authorizationRevision);
+    const authorization: AuthorizationRecord = {
+      controlPlaneId: caller,
+      displayName: name,
+      ...(address ? { address } : {}),
+      authorizationRevision,
+      grantedAt: rfc3339(now),
+      connection: { state: "connecting", generation: 0 },
+    };
+    this.authorizations.set(caller, authorization);
+    return authorization;
   }
 
   private assertGeneration(expected: string) {

@@ -1,8 +1,9 @@
 import { loginToProfile } from "../login.ts";
 import { CLI_EXIT_CODES, ThctlError } from "../errors.ts";
-import { openConnection, resolveProfile, type CliContext, type CliInvocation } from "../runtime.ts";
+import { openConnection, requireDirectProfileConnection, resolveProfile, type CliContext, type CliInvocation } from "../runtime.ts";
 
 export async function loginCommand(context: CliContext, invocation: CliInvocation) {
+  requireDirectProfileConnection(context, "login");
   const profile = await resolveProfile(context);
   const mode = invocation.options.device ? "device" : "browser";
   const result = await loginToProfile({
@@ -21,6 +22,7 @@ export async function loginCommand(context: CliContext, invocation: CliInvocatio
 }
 
 export async function logoutCommand(context: CliContext) {
+  requireDirectProfileConnection(context, "logout");
   const profile = await resolveProfile(context);
   const credential = context.store.secrets().read(profile.label);
   if (!credential) {
@@ -44,8 +46,8 @@ export async function logoutCommand(context: CliContext) {
 }
 
 export async function whoamiCommand(context: CliContext) {
-  const profile = await resolveProfile(context);
-  const connection = await openConnection(context, { profile });
+  const connection = await openConnection(context);
+  const profile = connection.profile;
   const credential = context.store.secrets().read(profile.label);
   const session = await connection.client.auth.session();
   if (!session.authenticated || !session.user) {
@@ -56,9 +58,14 @@ export async function whoamiCommand(context: CliContext) {
     origin: profile.origin,
     controlPlaneId: connection.identity.payload.controlPlaneId,
     protocolVersion: connection.identity.payload.protocolVersion,
+    connectionRoute: connection.managed ? "instance-broker" : "profile",
     user: session.user,
     authorization: session.authorization,
-    ...(credential?.mode ? { sessionMode: credential.mode } : {}),
+    ...(credential?.mode
+      ? { sessionMode: credential.mode }
+      : connection.managed
+        ? { sessionMode: "instance-connection" }
+        : {}),
     ...(credential?.sessionId ? { sessionId: credential.sessionId } : {}),
     ...(credential?.expiresAt ? { sessionExpiresAt: credential.expiresAt } : {}),
   };
@@ -69,10 +76,13 @@ export async function whoamiCommand(context: CliContext) {
       { key: "profile", header: "profile" },
       { key: "origin", header: "origin" },
       { key: "controlPlaneId", header: "controlPlaneId" },
+      { key: "connectionRoute", header: "route" },
       { key: "sessionExpiresAt", header: "expires" },
     ],
-    message: localTrust
-      ? `Connected to the local Control Plane at ${profile.origin} as ${session.user.displayName} (local trust session).`
-      : `Signed in to ${profile.origin} as ${session.user.primaryUsername || session.user.displayName}.`,
+    message: connection.managed
+      ? `Connected through the approved instance connection as ${session.user.primaryUsername || session.user.displayName}.`
+      : localTrust
+        ? `Connected to the local Control Plane at ${profile.origin} as ${session.user.displayName} (local trust session).`
+        : `Signed in to ${profile.origin} as ${session.user.primaryUsername || session.user.displayName}.`,
   };
 }

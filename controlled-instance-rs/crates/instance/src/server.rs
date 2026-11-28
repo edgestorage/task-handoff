@@ -22,18 +22,19 @@ use controlled_instance_protocol::{
     project_ai_sessions_snapshot_for_consumer, AgentRunError, AgentRunMemberInstanceCloseResult,
     AgentRunMemberInstanceCreateResult, AgentRunMemberInstanceStatus, AgentRunResult,
     AiSessionConsumerProjection, AiSessionConversationAttachment, AiSessionTransientSubscription,
-    AiSessionWorkspaceSelection, ApiEnvelope, ApiError, ApiErrorEnvelope, AppDisplayOptions,
-    AppInstallEnvironmentPrepareRequest, AppInstallSourceUpdate, AppLaunchRequest,
-    AppManagementOperation, AppManagementOperationRequest, ConfigSyncDirection, ConfigSyncPreset,
-    ConfigSyncRequest, ManagedModelEnvironment, RepositoryAiSessionLaunchResult,
-    RepositoryAiSessionWorkspace, RepositoryAiSessionWorkspaceBranch,
-    RepositoryAiSessionWorkspaceBranchKind, RepositoryAiSessionWorkspaceCheckout,
-    RepositoryAiSessionWorkspaceCheckoutRequest, RepositoryAiSessionWorkspaceInspectRequest,
-    RepositoryAvailability, RepositoryChangeScope, RepositoryCheckoutBranchRequest,
-    RepositoryCommitRequest, RepositoryCreateBranchRequest, RepositoryCreateFileRequest,
-    RepositoryCreateTrackingBranchRequest, RepositoryCreateWorktreeAiSessionRequest,
-    RepositoryCreateWorktreeRequest, RepositoryDeleteBranchRequest, RepositoryDeleteFileRequest,
-    RepositoryFetchRequest, RepositoryMoveWorktreePreflightRequest, RepositoryMoveWorktreeRequest,
+    AiSessionWorkspaceMentionFileSearchInput, AiSessionWorkspaceSelection, ApiEnvelope, ApiError,
+    ApiErrorEnvelope, AppDisplayOptions, AppInstallEnvironmentPrepareRequest,
+    AppInstallSourceUpdate, AppLaunchRequest, AppManagementOperation,
+    AppManagementOperationRequest, ConfigSyncDirection, ConfigSyncPreset, ConfigSyncRequest,
+    ManagedModelEnvironment, RepositoryAiSessionLaunchResult, RepositoryAiSessionWorkspace,
+    RepositoryAiSessionWorkspaceBranch, RepositoryAiSessionWorkspaceBranchKind,
+    RepositoryAiSessionWorkspaceCheckout, RepositoryAiSessionWorkspaceCheckoutRequest,
+    RepositoryAiSessionWorkspaceInspectRequest, RepositoryAvailability, RepositoryChangeScope,
+    RepositoryCheckoutBranchRequest, RepositoryCommitRequest, RepositoryCreateBranchRequest,
+    RepositoryCreateFileRequest, RepositoryCreateTrackingBranchRequest,
+    RepositoryCreateWorktreeAiSessionRequest, RepositoryCreateWorktreeRequest,
+    RepositoryDeleteBranchRequest, RepositoryDeleteFileRequest, RepositoryFetchRequest,
+    RepositoryMoveWorktreePreflightRequest, RepositoryMoveWorktreeRequest,
     RepositoryPublishRequest, RepositoryPullRequest, RepositoryPushRequest,
     RepositoryRemoveWorktreeRequest, RepositoryRenameFileRequest, RepositoryRuntimePathInput,
     RepositorySessionKind, RepositoryStartAiSessionRequest, RepositoryWriteFileRequest,
@@ -612,6 +613,10 @@ pub fn router(state: AppState) -> Router {
             post(repository_ai_session_workspace_checkout),
         )
         .route(
+            "/api/repository/ai-session-workspace/mentions/files",
+            post(repository_ai_session_workspace_mention_files),
+        )
+        .route(
             "/api/ai-sessions/{id}/repository/ai-sessions",
             post(repository_start_ai_session),
         )
@@ -1079,6 +1084,59 @@ async fn inspect_ai_session_workspace(
     })
 }
 
+async fn creation_mention_workspace_cwd(
+    state: &AppState,
+    cwd: &std::path::Path,
+    selection: Option<AiSessionWorkspaceSelection>,
+) -> Result<std::path::PathBuf, RepositoryOperationError> {
+    let (repository_context_id, worktree_id) = match selection {
+        None | Some(AiSessionWorkspaceSelection::Current) => return Ok(cwd.to_path_buf()),
+        Some(AiSessionWorkspaceSelection::Worktree {
+            repository_context_id,
+            worktree_id,
+        }) => (repository_context_id, worktree_id),
+    };
+    let source_target = workspace_repository_target(cwd);
+    let source = require_repository(state.repository_service.resolve(&source_target).await)?;
+    let inspected = inspect_ai_session_workspace(state, cwd).await?;
+    if inspected.repository_context_id.as_deref() != Some(&repository_context_id) {
+        return Err(RepositoryOperationError::with_current(
+            "REPOSITORY_STATE_STALE",
+            "The selected worktree list is stale.",
+            &source,
+        ));
+    }
+    let target = inspected
+        .worktrees
+        .iter()
+        .find(|item| item.summary.id == worktree_id)
+        .ok_or_else(|| {
+            RepositoryOperationError::with_current(
+                "REPOSITORY_WORKTREE_NOT_FOUND",
+                "The selected worktree is unavailable.",
+                &source,
+            )
+        })?;
+    if !target.can_create_ai_session {
+        return Err(RepositoryOperationError::with_current(
+            "REPOSITORY_WORKTREE_UNSAFE",
+            "The selected worktree cannot host a new AI session.",
+            &source,
+        ));
+    }
+    let sessions = repository_session_inventory(state);
+    let root = state
+        .repository_service
+        .resolve_worktree_workspace(
+            &source_target,
+            &sessions,
+            &repository_context_id,
+            &worktree_id,
+        )
+        .await?;
+    Ok(workspace_cwd(&root, &source))
+}
+
 async fn repository_worktrees(
     State(state): State<AppState>,
     OriginalUri(uri): OriginalUri,
@@ -1411,6 +1469,43 @@ async fn repository_ai_session_workspace_checkout(
     match inspect_ai_session_workspace(&state, &cwd).await {
         Ok(workspace) => repository_data(workspace),
         Err(error) => repository_error(error),
+    }
+}
+
+async fn repository_ai_session_workspace_mention_files(
+    State(state): State<AppState>,
+    payload: Result<JsonValueBody, JsonRejection>,
+) -> Response {
+    let JsonValueBody(value) = match payload {
+        Ok(payload) => payload,
+        Err(error) => return repository_body_error(error),
+    };
+    let body: AiSessionWorkspaceMentionFileSearchInput =
+        match parse_repository_body(value, validate_repository_workspace_mention_files) {
+            Ok(body) => body,
+            Err(response) => return response,
+        };
+    let cwd = match authorized_workspace_cwd(&state, &body.cwd) {
+        Ok(cwd) => cwd,
+        Err(error) => return repository_error(error),
+    };
+    let mention_cwd =
+        match creation_mention_workspace_cwd(&state, &cwd, body.workspace_selection).await {
+            Ok(cwd) => cwd,
+            Err(error) => return repository_error(error),
+        };
+    let query = body.query.trim();
+    if query.chars().count() > 240 {
+        return repository_error(RepositoryOperationError::new(
+            "REPOSITORY_REQUEST_INVALID",
+            "query must be at most 240 characters.",
+        ));
+    }
+    match controlled_instance_ai_session::workspace_mention_source()
+        .search_workspace_files(&mention_cwd, query)
+    {
+        Ok(search) => repository_data(search),
+        Err(error) => ai_session_provider_error(error),
     }
 }
 
@@ -2947,6 +3042,26 @@ fn validate_repository_workspace_checkout(body: &mut Value) -> Result<(), Vec<Zo
         repository_runtime_path_field(object, "cwd", &[], issues);
         repository_branch_field(object, "branch", &[], issues);
         zod_unknown_object_keys(object, &["cwd", "branch"], Vec::new(), issues);
+    })
+}
+
+fn validate_repository_workspace_mention_files(body: &mut Value) -> Result<(), Vec<ZodIssue>> {
+    repository_validate_object(body, |object, issues| {
+        repository_runtime_path_field(object, "cwd", &[], issues);
+        if object.contains_key("workspaceSelection") {
+            validate_repository_workspace_selection(object, "workspaceSelection", issues);
+        }
+        if object.contains_key("query") {
+            repository_string_field(object, "query", 0, 240, true, &[], issues);
+        } else {
+            object.insert("query".to_string(), json!(""));
+        }
+        zod_unknown_object_keys(
+            object,
+            &["cwd", "workspaceSelection", "query"],
+            Vec::new(),
+            issues,
+        );
     })
 }
 
@@ -17036,6 +17151,7 @@ mod tests {
                 model_selection: None,
                 reasoning_effort: None,
                 hierarchy: None,
+                mentions: None,
             }
         }
 
@@ -17181,6 +17297,7 @@ mod tests {
                 model_selection: None,
                 reasoning_effort: None,
                 hierarchy: None,
+                mentions: None,
             }
         }
 
@@ -17239,6 +17356,7 @@ mod tests {
                 model_selection: None,
                 reasoning_effort: None,
                 hierarchy: None,
+                mentions: None,
             }
         }
 
@@ -17276,6 +17394,7 @@ mod tests {
                 model_selection: None,
                 reasoning_effort: None,
                 hierarchy: None,
+                mentions: None,
             }
         }
 
@@ -17385,6 +17504,26 @@ mod tests {
                 status_features["aiSessionTimeline"],
                 features["aiSessionTimeline"]
             );
+            let providers = features["aiSessionProviders"]
+                .as_array()
+                .expect("providers");
+            if action == "install" {
+                assert!(providers
+                    .iter()
+                    .any(|provider| provider["agent"] == "opencode"));
+            }
+            for provider in providers {
+                assert_eq!(
+                    provider["mentions"]["files"], true,
+                    "provider {} must advertise file mentions",
+                    provider["agent"]
+                );
+                assert_eq!(
+                    provider["mentions"]["directories"], true,
+                    "provider {} must advertise directory mentions",
+                    provider["agent"]
+                );
+            }
             let item = status["data"]["appInventory"]["items"]
                 .as_array()
                 .expect("inventory")
@@ -21742,9 +21881,15 @@ mod tests {
 
     #[tokio::test]
     async fn ai_session_mentions_commands_story_and_story_content_follow_the_node_contract() {
-        let (state, root) = test_state_standalone();
+        let (mut state, root) = test_state_standalone();
         let workspace = root.path().join("workspace");
-        std::fs::create_dir_all(&workspace).expect("workspace");
+        std::fs::create_dir_all(workspace.join("src")).expect("workspace");
+        std::fs::write(workspace.join("src/main.rs"), "fn main() {}\n").expect("mention file");
+        state.repository_service =
+            controlled_instance_workspace::RepositoryService::new_with_managed_root(
+                vec![workspace.clone()],
+                root.path().join("data/managed-worktrees"),
+            );
         let mut session = ai_session_record("ses_0000000000009", "aps_0000000000009");
         session.cwd = Some(workspace.display().to_string());
         state.ai_sessions.save(session).expect("save");
@@ -21789,6 +21934,24 @@ mod tests {
         let search = body_json(search).await;
         assert_eq!(search["data"]["query"], "main");
         assert_eq!(search["data"]["complete"], true);
+
+        let creation = post_json(
+            &app,
+            "/api/repository/ai-session-workspace/mentions/files",
+            json!({
+                "cwd": {"type": "runtime-path", "path": workspace},
+                "query": "  main  ",
+            }),
+        )
+        .await;
+        assert_eq!(creation.status(), StatusCode::OK);
+        let creation = body_json(creation).await;
+        assert_eq!(creation["data"]["query"], "main");
+        assert_eq!(
+            creation["data"]["candidates"][0]["path"], "src/main.rs",
+            "{creation}"
+        );
+        assert!(creation["data"].get("sessionId").is_none());
 
         let command = app
             .clone()
@@ -23312,6 +23475,150 @@ mod tests {
             .expect("branches")
             .iter()
             .any(|branch| branch["name"] == "feature/rust" && branch["current"] == true));
+    }
+
+    #[tokio::test]
+    async fn creation_mentions_resolve_current_and_existing_worktree_without_a_session() {
+        let (mut state, _root) = test_state();
+        let repository = git_repository();
+        let managed = tempfile::tempdir().expect("managed root");
+        state.repository_service =
+            controlled_instance_workspace::RepositoryService::new_with_managed_root(
+                vec![repository.path().to_path_buf()],
+                managed.path(),
+            );
+        std::fs::create_dir_all(repository.path().join("src")).expect("src");
+        std::fs::write(repository.path().join("src/current-only.rs"), "")
+            .expect("current mention file");
+        let app = router(state);
+        let cwd = json!({"type": "runtime-path", "path": repository.path()});
+
+        let capabilities = get_json(&app, "/api/instance/capabilities").await;
+        assert_eq!(capabilities.status(), StatusCode::OK);
+        assert_eq!(
+            body_json(capabilities).await["data"]["features"]["aiSessionCreationMentions"],
+            true
+        );
+
+        let inspected = post_json(
+            &app,
+            "/api/repository/ai-session-workspace/inspect",
+            json!({"cwd": cwd.clone()}),
+        )
+        .await;
+        assert_eq!(inspected.status(), StatusCode::OK);
+        let inspected = body_json(inspected).await;
+        let repository_context_id = inspected["data"]["repositoryContextId"]
+            .as_str()
+            .expect("repository context")
+            .to_string();
+        let created = post_json(
+            &app,
+            "/api/repository/workspace/worktrees",
+            json!({
+                "cwd": cwd.clone(),
+                "worktree": {
+                    "mode": "new-branch",
+                    "branchName": "feature/creation-mentions",
+                    "startRef": "HEAD",
+                    "expectedSnapshotId": inspected["data"]["snapshotId"],
+                },
+            }),
+        )
+        .await;
+        assert_eq!(created.status(), StatusCode::OK);
+        let created = body_json(created).await;
+        let worktree_id = created["data"]["worktreeId"]
+            .as_str()
+            .expect("worktree id")
+            .to_string();
+        let worktree_path = managed_worktree_path(managed.path(), &worktree_id);
+        std::fs::create_dir_all(worktree_path.join("src")).expect("worktree src");
+        std::fs::write(worktree_path.join("src/worktree-only.rs"), "")
+            .expect("worktree mention file");
+
+        let current = post_json(
+            &app,
+            "/api/repository/ai-session-workspace/mentions/files",
+            json!({"cwd": cwd.clone(), "query": "current-only"}),
+        )
+        .await;
+        assert_eq!(current.status(), StatusCode::OK);
+        let current = body_json(current).await;
+        assert_eq!(
+            current["data"]["candidates"][0]["path"],
+            "src/current-only.rs"
+        );
+        assert!(current["data"].get("sessionId").is_none());
+
+        let worktree = post_json(
+            &app,
+            "/api/repository/ai-session-workspace/mentions/files",
+            json!({
+                "cwd": cwd.clone(),
+                "workspaceSelection": {
+                    "type": "worktree",
+                    "repositoryContextId": repository_context_id,
+                    "worktreeId": worktree_id,
+                },
+                "query": "  worktree-only  ",
+            }),
+        )
+        .await;
+        assert_eq!(worktree.status(), StatusCode::OK);
+        let worktree = body_json(worktree).await;
+        assert_eq!(worktree["data"]["query"], "worktree-only");
+        assert_eq!(
+            worktree["data"]["candidates"][0]["path"],
+            "src/worktree-only.rs"
+        );
+        assert_eq!(
+            worktree["data"]["cwd"],
+            std::fs::canonicalize(&worktree_path)
+                .expect("canonical worktree")
+                .display()
+                .to_string()
+        );
+
+        let stale = post_json(
+            &app,
+            "/api/repository/ai-session-workspace/mentions/files",
+            json!({
+                "cwd": cwd.clone(),
+                "workspaceSelection": {
+                    "type": "worktree",
+                    "repositoryContextId": "repo_stale",
+                    "worktreeId": worktree_id,
+                },
+                "query": "worktree-only",
+            }),
+        )
+        .await;
+        assert_eq!(stale.status(), StatusCode::CONFLICT);
+        assert_eq!(
+            body_json(stale).await["error"]["code"],
+            "REPOSITORY_STATE_STALE"
+        );
+
+        let missing = post_json(
+            &app,
+            "/api/repository/ai-session-workspace/mentions/files",
+            json!({
+                "cwd": cwd,
+                "workspaceSelection": {
+                    "type": "worktree",
+                    "repositoryContextId": repository_context_id,
+                    "worktreeId": "wt_missing",
+                },
+                "query": "worktree-only",
+            }),
+        )
+        .await;
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            body_json(missing).await["error"]["code"],
+            "REPOSITORY_WORKTREE_NOT_FOUND"
+        );
     }
 
     #[tokio::test]

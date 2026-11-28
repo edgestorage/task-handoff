@@ -225,6 +225,50 @@ test("uses an explicitly selected Control Plane and ignores responses from anoth
   assert.equal((await pending).status, 204);
 });
 
+test("uses the instance default Control Plane unless an explicit target overrides it", async () => {
+  const primary = new FakeChannel();
+  const secondary = new FakeChannel();
+  const broker = new ThctlInstanceHttpBroker({
+    connections: () => [connection(primary, "cp_a"), connection(secondary, "cp_b")],
+    defaultControlPlaneId: () => "cp_b",
+    credential: "instance-secret",
+    httpTimeoutMs: 2_000,
+  });
+
+  const defaultPending = broker.forwardHttp("instance-secret", request);
+  const defaultOpen = secondary.controls().find((frame) => frame.type === "stream-open");
+  assert.ok(defaultOpen);
+  assert.equal(primary.sent.length, 0, "the non-default Control Plane is not used");
+  respondHttp(broker, defaultOpen.streamId, { controlPlaneId: "cp_b", status: 204 });
+  assert.equal((await defaultPending).status, 204);
+
+  const explicitPending = broker.forwardHttp("instance-secret", { ...request, controlPlaneId: "cp_a" });
+  const explicitOpen = primary.controls().find((frame) => frame.type === "stream-open");
+  assert.ok(explicitOpen);
+  respondHttp(broker, explicitOpen.streamId, { controlPlaneId: "cp_a", status: 206 });
+  assert.equal((await explicitPending).status, 206);
+});
+
+test("a disconnected default Control Plane fails instead of falling back to another connection", async () => {
+  const secondary = new FakeChannel();
+  const tertiary = new FakeChannel();
+  const broker = new ThctlInstanceHttpBroker({
+    connections: () => [connection(secondary, "cp_b"), connection(tertiary, "cp_c")],
+    defaultControlPlaneId: () => "cp_a",
+    credential: "instance-secret",
+    httpTimeoutMs: 2_000,
+  });
+
+  await assert.rejects(broker.forwardHttp("instance-secret", request), (error: any) => {
+    assert.equal(error.code, "THCTL_CONNECTION_DEFAULT_UNAVAILABLE");
+    assert.equal(error.details.controlPlaneId, "cp_a");
+    assert.deepEqual(error.details.available.map((entry: any) => entry.controlPlaneId), ["cp_b", "cp_c"]);
+    return true;
+  });
+  assert.equal(secondary.sent.length, 0);
+  assert.equal(tertiary.sent.length, 0);
+});
+
 test("concurrent streams are independent and cancellations close only their own stream", async () => {
   const { broker, channel } = fixture();
   const first = broker.forwardHttp("instance-secret", request);

@@ -422,6 +422,21 @@ pub struct AiSessionMentionFileSearch {
     pub complete: bool,
 }
 
+/// File and directory suggestions for creating an AI Session before any
+/// session id exists. This stays separate from the session-scoped wire model
+/// so creation never depends on a synthetic session.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiSessionCreationMentionFileSearch {
+    pub cwd: String,
+    pub query: String,
+    pub request_id: String,
+    #[serde(default)]
+    pub candidates: Vec<AiSessionMentionCandidate>,
+    #[serde(default)]
+    pub complete: bool,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum AiSessionCommandName {
@@ -610,6 +625,23 @@ mod tests {
         }))
         .expect("catalog");
         assert_eq!(catalog.candidates[0].kind, AiSessionMentionKind::File);
+        let creation: AiSessionCreationMentionFileSearch =
+            serde_json::from_value(serde_json::json!({
+                "cwd": "/workspace",
+                "query": "main",
+                "requestId": "mention_creation",
+                "candidates": [{
+                    "kind": "directory",
+                    "name": "src",
+                    "path": "src"
+                }],
+                "complete": true
+            }))
+            .expect("creation search");
+        assert_eq!(creation.candidates[0].kind, AiSessionMentionKind::Directory);
+        let creation = serde_json::to_value(creation).expect("creation serializes");
+        assert_eq!(creation["requestId"], "mention_creation");
+        assert!(creation.get("sessionId").is_none());
         let command = serde_json::to_value(AiSessionCommandInput {
             command: AiSessionCommandName::Compact,
             argument: None,

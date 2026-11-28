@@ -71,6 +71,7 @@ type LocalWebSocketStream = {
 
 type Options = {
   connections: () => ThctlHttpBrokerConnection[];
+  defaultControlPlaneId?: () => string | undefined;
   credential?: string;
   httpTimeoutMs?: number;
 };
@@ -164,6 +165,7 @@ function chunks(data: Uint8Array, maxBytes: number): Uint8Array[] {
  */
 export class ThctlInstanceHttpBroker {
   private readonly connections: () => ThctlHttpBrokerConnection[];
+  private readonly defaultControlPlaneId?: () => string | undefined;
   private readonly credential: string;
   private readonly httpTimeoutMs: number;
   private readonly pendingHttp = new Map<number, PendingHttp>();
@@ -172,6 +174,7 @@ export class ThctlInstanceHttpBroker {
 
   constructor(options: Options) {
     this.connections = options.connections;
+    this.defaultControlPlaneId = options.defaultControlPlaneId;
     this.credential = options.credential?.trim() || crypto.randomBytes(32).toString("base64url");
     this.httpTimeoutMs = options.httpTimeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
   }
@@ -465,6 +468,23 @@ export class ThctlInstanceHttpBroker {
         { controlPlaneId },
       );
     }
+    const defaultControlPlaneId = this.defaultControlPlaneId?.()?.trim();
+    if (defaultControlPlaneId) {
+      const selected = available.find((connection) => connection.controlPlaneId === defaultControlPlaneId);
+      if (selected) return selected;
+      throw new ThctlInstanceConnectionError(
+        "THCTL_CONNECTION_DEFAULT_UNAVAILABLE",
+        `The default Control Plane ${defaultControlPlaneId} is not connected to this instance. Reconnect it or choose another default Control Plane; ordinary thctl commands do not fall back to another connection.`,
+        409,
+        {
+          controlPlaneId: defaultControlPlaneId,
+          available: available.map((connection) => ({
+            controlPlaneId: connection.controlPlaneId,
+            displayName: connection.displayName,
+          })),
+        },
+      );
+    }
     if (available.length === 1) return available[0]!;
     if (available.length === 0) {
       throw new ThctlInstanceConnectionError(
@@ -475,7 +495,7 @@ export class ThctlInstanceHttpBroker {
     }
     throw new ThctlInstanceConnectionError(
       "THCTL_CONNECTION_SELECTION_REQUIRED",
-      "Multiple Control Plane connections are available; set TASK_HANDOFF_THCTL_CONTROL_PLANE_ID.",
+      "Multiple Control Plane connections are available; choose a default Control Plane in the instance connection panel, or set TASK_HANDOFF_THCTL_CONTROL_PLANE_ID.",
       409,
       {
         available: available.map((connection) => ({

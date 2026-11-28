@@ -20,6 +20,7 @@ import {
   AiSessionTurnTimelineReadSchema,
   AiSessionMentionCatalogSchema,
   AiSessionMentionFileSearchSchema,
+  AiSessionCreationMentionFileSearchSchema,
   AiSessionMessageRefInputSchema,
   AiSessionModelSelectionActionResponseSchema,
   AiSessionModelSelectionInputSchema,
@@ -65,7 +66,11 @@ import {
   type AiSessionSendMode,
 } from "@task-handoff/protocol/ai-sessions";
 import type { ControlPlaneClientTransport } from "./transport.ts";
-import { RepositoryAiSessionWorkspaceSchema } from "@task-handoff/protocol/repository";
+import {
+  AiSessionCreationMentionFileSearchInputSchema,
+  RepositoryAiSessionWorkspaceSchema,
+  type AiSessionCreationMentionFileSearchInput,
+} from "@task-handoff/protocol/repository";
 import { StoryContentListSchema, StoryContentPreviewSchema } from "@task-handoff/protocol/stories";
 import { jsonRequest } from "./json-request.ts";
 import { binaryUnsupported } from "./errors.ts";
@@ -228,6 +233,14 @@ export function createControlPlaneAiSessionsApi(transport: ControlPlaneClientTra
     checkoutWorkspaceBranch(instanceId: string, input: { cwdFolderId?: string; branch: string }) {
       const body = AiSessionWorkspaceCheckoutInputSchema.parse(input);
       return requestData(`/api/controlled-instances/${encodeURIComponent(instanceId)}/ai-sessions/workspace/checkout`, RepositoryAiSessionWorkspaceSchema, jsonRequest("POST", body));
+    },
+    creationMentionFiles(instanceId: string, input: AiSessionCreationMentionFileSearchInput, signal?: AbortSignal) {
+      const body = AiSessionCreationMentionFileSearchInputSchema.parse(input);
+      return requestData(
+        `/api/controlled-instances/${encodeURIComponent(instanceId)}/ai-sessions/workspace/mentions/files`,
+        AiSessionCreationMentionFileSearchSchema,
+        jsonRequest("POST", body, signal),
+      );
     },
     openApp(instanceId: string, aiSessionId: string, clientRequestId: string) {
       return requestData(`${sessionRoute(instanceId, aiSessionId)}/open-app`, AiSessionOpenAppResultSchema, jsonRequest("POST", AiSessionOpenAppInputSchema.parse({ clientRequestId })));

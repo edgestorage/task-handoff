@@ -40,6 +40,7 @@ export function sourceLabel(source: ApprovalCenterSource, t: ApprovalTranslate) 
     case 'operation-approval': return t('approvalCenter.source.operation');
     case 'device-trust': return t('approvalCenter.source.deviceTrust');
     case 'node-control-plane-trust': return t('approvalCenter.source.nodeTrust');
+    case 'thctl-instance-connection': return t('approvalCenter.source.thctlConnection');
   }
 }
 
@@ -54,6 +55,7 @@ export function itemTitle(item: ApprovalCenterItem, t: ApprovalTranslate) {
     case 'operation-approval': return t(OPERATION_LABEL_KEYS[item.request.operation]);
     case 'device-trust': return t((`deviceTrust.reason.${item.request.reason}`) as MessageKey);
     case 'node-control-plane-trust': return nodeTrustTitle(item.request.reason, t);
+    case 'thctl-instance-connection': return item.sessionTitle || item.request.requesterSessionId;
   }
 }
 
@@ -64,6 +66,7 @@ export function itemSourceDetail(item: ApprovalCenterItem) {
     case 'operation-approval': return item.targetName || item.request.targetId;
     case 'device-trust': return item.request.device.name;
     case 'node-control-plane-trust': return item.nodeName || item.request.nodeHandle || item.nodeId;
+    case 'thctl-instance-connection': return item.instanceName;
   }
 }
 
@@ -85,6 +88,9 @@ export function itemContextLines(item: ApprovalCenterItem, t: ApprovalTranslate)
     }
     case 'node-control-plane-trust': return [
       `${t('approvalCenter.field.comparisonCode')}: ${item.request.comparisonCode}`,
+      formatExpiryRelative(item.request.expiresAt, t),
+    ].filter(Boolean);
+    case 'thctl-instance-connection': return [
       formatExpiryRelative(item.request.expiresAt, t),
     ].filter(Boolean);
   }
@@ -130,6 +136,10 @@ export function approvalActions(item: ApprovalCenterItem, t: ApprovalTranslate):
       { key: 'approve', decision: 'approve', label: t('approvalCenter.approve') },
       { key: 'reject', decision: 'reject', label: t('approvalCenter.reject'), danger: true },
     ];
+    case 'thctl-instance-connection': return [
+      { key: 'approve', decision: 'approve', label: t('approvalCenter.approve') },
+      { key: 'deny', decision: 'deny', label: t('approvalCenter.deny'), danger: true },
+    ];
   }
 }
 
@@ -168,6 +178,11 @@ export function approvalDetailFields(item: ApprovalCenterItem, t: ApprovalTransl
     ['comparisonCode', t('approvalCenter.field.comparisonCode'), item.request.comparisonCode],
     ['fingerprint', t('approvalCenter.field.fingerprint'), item.request.fingerprint],
     ['revision', t('approvalCenter.field.revision'), String(item.request.revision)],
+    ['expires', t('approvalCenter.field.expires'), item.request.expiresAt],
+  ] : item.type === 'thctl-instance-connection' ? [
+    ['instance', t('approvalCenter.field.instance'), item.instanceName],
+    ['session', t('approvalCenter.field.session'), item.sessionTitle ? `${item.sessionTitle} (${item.request.requesterSessionId})` : item.request.requesterSessionId],
+    ['requested', t('approvalCenter.field.requestedAt'), item.request.createdAt],
     ['expires', t('approvalCenter.field.expires'), item.request.expiresAt],
   ] : [
     ['node', t('approvalCenter.field.node'), item.nodeName ? `${item.nodeName} (${item.nodeId})` : item.nodeId],

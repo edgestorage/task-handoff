@@ -146,6 +146,8 @@ pub enum ThctlInstanceControlMessage {
         control_plane_id: String,
         display_name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        address: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         stream_transport: Option<ThctlInstanceStreamTransportCapabilities>,
     },
     #[serde(rename = "ready", rename_all = "camelCase")]
@@ -228,6 +230,7 @@ impl ThctlInstanceControlMessage {
             protocol_version: THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION.to_string(),
             control_plane_id: control_plane_id.into(),
             display_name: display_name.into(),
+            address: None,
             stream_transport: Some(ThctlInstanceStreamTransportCapabilities::supported()),
         }
     }

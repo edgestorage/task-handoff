@@ -12,7 +12,7 @@ const IdSchema = z.string().trim().min(1).max(160);
 const TimestampSchema = z.string().datetime();
 
 export const THCTL_INSTANCE_CONNECTION_DESCRIPTION =
-  "Request or inspect TaskHandoff Control Plane connections for this controlled instance. The runtime resolves the current AI Session; do not provide a session, control-plane URL, profile, port, or credential. The user approves each Control Plane independently in its approval center. Once a connection is granted, run ordinary `thctl` commands in this AI Session's shell; the instance connection is applied automatically. If several Control Planes are connected, set TASK_HANDOFF_THCTL_CONTROL_PLANE_ID to one returned controlPlaneId. If a previous approval was denied or expired, call again with retry=true only when the user wants to request a new approval.";
+  "Request or inspect TaskHandoff Control Plane connections for this controlled instance. The runtime resolves the current AI Session; do not provide a session, control-plane URL, profile, port, or credential. The user approves each Control Plane independently in its approval center. Once a connection is granted, run ordinary `thctl` commands in this AI Session's shell; the instance connection is applied automatically and uses the instance's default Control Plane when one is selected. If no default is selected and several Control Planes are connected, ask the user to choose a default in the instance connection panel, or set TASK_HANDOFF_THCTL_CONTROL_PLANE_ID as an explicit one-off override. If a previous approval was denied or expired, call again with retry=true only when the user wants to request a new approval.";
 
 export const THCTL_INSTANCE_AGENT_TOOL_DESCRIPTIONS: Record<ThctlInstanceAgentToolName, string> = {
   thctl_instance_connection: THCTL_INSTANCE_CONNECTION_DESCRIPTION,
@@ -40,6 +40,7 @@ export const ThctlInstanceConnectionToolPendingSchema = z.object({
 export const ThctlInstanceConnectionToolOutputSchema = z.object({
   status: z.enum(["granted", "pending", "denied", "expired", "cancelled", "unavailable"]),
   requestRef: IdSchema.optional(),
+  defaultControlPlaneId: IdSchema.optional(),
   connections: z.array(ThctlInstanceConnectionToolConnectionSchema).max(32),
   pendingRequests: z.array(ThctlInstanceConnectionToolPendingSchema).max(32),
   message: z.string().max(2_000).optional(),

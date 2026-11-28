@@ -1,10 +1,16 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import {
   THCTL_INSTANCE_CONNECTIONS_CONTROL_PLANE_HEADER,
+  THCTL_INSTANCE_CONNECTIONS_CONNECT_PATH,
+  THCTL_INSTANCE_CONNECTIONS_DEFAULT_PATH,
   THCTL_INSTANCE_CONNECTIONS_SNAPSHOT_PATH,
   THCTL_INSTANCE_CONNECTIONS_USER_HEADER,
   ThctlInstanceConnectionDecisionSchema,
   ThctlInstanceConnectionDecisionResultSchema,
+  ThctlInstanceConnectionConnectResultSchema,
+  ThctlInstanceConnectionConnectSchema,
+  ThctlInstanceConnectionDefaultResultSchema,
+  ThctlInstanceConnectionDefaultSchema,
   ThctlInstanceConnectionRevokeResultSchema,
   ThctlInstanceConnectionRevokeSchema,
   ThctlInstanceConnectionSnapshotSchema,
@@ -12,7 +18,11 @@ import {
   thctlInstanceConnectionDecisionPath,
   thctlInstanceConnectionRevokePath,
 } from "@task-handoff/protocol/thctl-instance-connections";
-import { supportsThctlInstanceConnections } from "@task-handoff/protocol/control-plane";
+import {
+  supportsThctlInstanceConnections,
+  supportsThctlInstanceActiveConnect,
+  supportsThctlInstanceDefaultSelection,
+} from "@task-handoff/protocol/control-plane";
 import { createId } from "@task-handoff/runtime-shared/persistence/store";
 import type { ControlPlaneService } from "../application/service.ts";
 import type { ControlPlaneAuth } from "../auth/service.ts";
@@ -101,7 +111,7 @@ async function auditConnection(
   auth: ControlPlaneAuth,
   app: FastifyInstance,
   input: {
-    action: "approve" | "deny" | "revoke";
+    action: "approve" | "deny" | "revoke" | "default" | "connect";
     actorUserId: string;
     instanceId: string;
     targetId: string;
@@ -233,6 +243,91 @@ export function registerThctlInstanceConnectionRoutes(options: RegisterThctlInst
         details: { controlPlaneId },
       });
       return { data: ThctlInstanceConnectionRevokeResultSchema.parse(result) };
+    },
+  );
+
+  app.put<{ Params: { id: string } }>(
+    "/api/controlled-instances/:id/thctl-instance-connections/default",
+    { bodyLimit: 16 * 1024 },
+    async (request) => {
+      const { id } = IdParamsSchema.parse(request.params);
+      const actor = requireUserActor(request);
+      const instance = await authorizeInstance(actor, id);
+      if (!supportsThctlInstanceDefaultSelection(instance.capabilities)) {
+        throw Object.assign(new Error("This instance does not support default Control Plane selection."), {
+          statusCode: 409,
+          code: "THCTL_CONNECTION_DEFAULT_UNSUPPORTED",
+        });
+      }
+      const selection = ThctlInstanceConnectionDefaultSchema.parse(request.body ?? {});
+      const result = await service.thctlInstanceConnectionsRequest(id, THCTL_INSTANCE_CONNECTIONS_DEFAULT_PATH, {
+        method: "PUT",
+        headers: instanceHeaders(service, actor, true),
+        body: JSON.stringify(selection),
+      });
+      const parsedResult = ThctlInstanceConnectionDefaultResultSchema.parse(result);
+      await auditConnection(auth, app, {
+        action: "default",
+        actorUserId: actor.userId,
+        instanceId: id,
+        targetId: parsedResult.controlPlaneId,
+        details: {
+          controlPlaneId: parsedResult.controlPlaneId,
+          defaultRevision: parsedResult.defaultRevision,
+        },
+      });
+      return { data: parsedResult };
+    },
+  );
+
+  app.put<{ Params: { id: string } }>(
+    "/api/controlled-instances/:id/thctl-instance-connections/connect",
+    { bodyLimit: 16 * 1024 },
+    async (request) => {
+      const { id } = IdParamsSchema.parse(request.params);
+      const actor = requireUserActor(request);
+      const instance = await authorizeInstance(actor, id);
+      if (!supportsThctlInstanceActiveConnect(instance.capabilities)) {
+        throw Object.assign(new Error("This instance does not support Control Plane initiated connections."), {
+          statusCode: 409,
+          code: "THCTL_CONNECTION_ACTIVE_CONNECT_UNSUPPORTED",
+        });
+      }
+      if (!channel) {
+        throw Object.assign(new Error("The managed instance connection channel is unavailable."), {
+          statusCode: 503,
+          code: "THCTL_CONNECTION_UNAVAILABLE",
+        });
+      }
+      const connect = ThctlInstanceConnectionConnectSchema.parse(request.body ?? {});
+      const result = await service.thctlInstanceConnectionsRequest(id, THCTL_INSTANCE_CONNECTIONS_CONNECT_PATH, {
+        method: "PUT",
+        headers: instanceHeaders(service, actor, true),
+        body: JSON.stringify({
+          expectedGeneration: connect.expectedGeneration,
+          displayName: channel.displayName(),
+          ...(channel.address() ? { address: channel.address() } : {}),
+        }),
+      });
+      const parsedResult = ThctlInstanceConnectionConnectResultSchema.parse(result);
+      if (parsedResult.controlPlaneId !== service.proxyPrivateStore.controlPlaneId()) {
+        throw Object.assign(new Error("The instance authorized a different Control Plane."), {
+          statusCode: 502,
+          code: "THCTL_CONNECTION_IDENTITY_MISMATCH",
+        });
+      }
+      await channel.activate(id, actor);
+      await auditConnection(auth, app, {
+        action: "connect",
+        actorUserId: actor.userId,
+        instanceId: id,
+        targetId: parsedResult.controlPlaneId,
+        details: {
+          controlPlaneId: parsedResult.controlPlaneId,
+          authorizationRevision: parsedResult.authorizationRevision,
+        },
+      });
+      return { data: parsedResult };
     },
   );
 

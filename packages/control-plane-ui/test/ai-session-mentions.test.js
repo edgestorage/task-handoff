@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  mentionCandidateIndex,
+  mentionCandidateKey,
   mentionTokenAt,
   reconcileMentionBindings,
   referencesForBindings,
@@ -17,21 +19,36 @@ test("mentionTokenAt recognizes a token at the cursor and rejects embedded trigg
   assert.equal(mentionTokenAt("mail@example.com", 8, "@"), undefined);
 });
 
-test("candidate replacement binds structured references and inserts paths as plain text", () => {
+test("candidate replacement binds supported references and falls back to plain paths", () => {
   const structured = replaceMentionToken({ value: "ask @do", cursor: 7, trigger: "@", candidate: docs, bindings: [] });
   assert.equal(structured.value, "ask @Docs ");
   assert.equal(structured.bindings.length, 1);
   assert.deepEqual(referencesForBindings(structured.value, structured.bindings), [docs]);
 
   const file = replaceMentionToken({
+    value: "ask @Docs open @sr now",
+    cursor: 18,
+    trigger: "@",
+    candidate: { kind: "file", name: "server.ts", path: "src/server.ts" },
+    bindings: structured.bindings,
+    bindReference: true,
+  });
+  assert.equal(file.value, "ask @Docs open @server.ts now");
+  assert.deepEqual(referencesForBindings(file.value, file.bindings), [
+    docs,
+    { kind: "file", name: "server.ts", path: "src/server.ts" },
+  ]);
+
+  const legacyFile = replaceMentionToken({
     value: "open @sr now",
     cursor: 8,
     trigger: "@",
     candidate: { kind: "file", name: "server.ts", path: "src/server.ts" },
-    bindings: structured.bindings,
+    bindings: [],
+    bindReference: false,
   });
-  assert.equal(file.value, "open src/server.ts now");
-  assert.deepEqual(file.bindings, []);
+  assert.equal(legacyFile.value, "open src/server.ts now");
+  assert.deepEqual(legacyFile.bindings, []);
 });
 
 test("bindings follow paste shifts and disappear after token deletion", () => {
@@ -56,4 +73,20 @@ test("candidate ordering follows the popup category order", () => {
     { kind: "plugin", name: "Plugin", path: "plugin://plugin" },
   ];
   assert.deepEqual(sortMentionCandidates(candidates, "").map((item) => item.kind), ["plugin", "skill", "file", "app"]);
+});
+
+test("active mention selection follows candidate identity when filtering reorders the list", () => {
+  const candidates = sortMentionCandidates([
+    { kind: "app", name: "App", path: "app://app" },
+    { kind: "file", name: "index.ts", path: "src/index.ts" },
+    { kind: "skill", name: "Docs", path: "/workspace/docs/SKILL.md" },
+    { kind: "plugin", name: "Docs", path: "plugin://docs" },
+  ], "");
+  const selected = candidates[1];
+  const activeKey = mentionCandidateKey(selected);
+  assert.equal(mentionCandidateIndex(candidates, activeKey), 1);
+
+  const filtered = sortMentionCandidates(candidates, "docs");
+  assert.equal(filtered[mentionCandidateIndex(filtered, activeKey)], selected);
+  assert.equal(mentionCandidateIndex(filtered, "missing\u0000candidate"), 0);
 });

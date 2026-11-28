@@ -8,9 +8,11 @@ import type { MobileAiSessionProfileState } from '../src/ai-sessions/store';
 const now = '2026-10-31T00:10:00.000Z';
 const fingerprint = `sha256:${'a'.repeat(43)}`;
 const operationGeneration = 'approval_generation_a';
+const thctlGeneration = 'thctl_generation_a';
 
 const aiSession = {
   id: 'ses_a',
+  title: 'Fix tests',
   agent: 'codex',
   cwd: '/workspace',
   startedAt: now,
@@ -89,6 +91,15 @@ const nodeRequest = {
   revision: 1,
 };
 
+const thctlConnectionRequest = {
+  requestRef: 'thcr_a',
+  revision: 1,
+  requesterSessionId: 'ses_a',
+  scope: 'instance',
+  createdAt: now,
+  expiresAt: '2026-10-31T01:10:00.000Z',
+};
+
 function aiState(): MobileAiSessionProfileState {
   return {
     controlPlaneId: 'cp_a',
@@ -119,7 +130,14 @@ function directory(): any {
     instances: [{
       id: 'ins_a',
       name: 'Instance A',
-      capabilities: { aiSessionProviders: [{ agent: 'codex', actions: { approvalDecisions: ['allow', 'deny'] } }] },
+      capabilities: {
+        aiSessionProviders: [{ agent: 'codex', actions: { approvalDecisions: ['allow', 'deny'] }, timeline: {} }],
+        thctlInstanceConnections: {
+          supported: true,
+          protocolVersion: '2026-11-26',
+          providers: ['codex'],
+        },
+      },
     }],
   };
 }
@@ -160,6 +178,25 @@ function client(overrides: Record<string, any> = {}) {
       listControlPlaneTrust: jest.fn(async () => ({ nodeId: 'nod_a', requests: [nodeRequest], pins: [] })),
       decideControlPlaneTrust: jest.fn(async () => ({ nodeId: 'nod_a', requests: [], pins: [] })),
     },
+    thctlConnections: {
+      snapshot: jest.fn(async (instanceId: string) => ({
+        protocolVersion: '2026-11-26',
+        instanceId,
+        generation: thctlGeneration,
+        revision: 1,
+        defaultControlPlaneRevision: 0,
+        pendingRequests: [thctlConnectionRequest],
+        connections: [],
+      })),
+      decide: jest.fn(async (instanceId: string) => ({
+        generation: thctlGeneration,
+        requestRef: thctlConnectionRequest.requestRef,
+        decision: 'approve',
+        requestRevision: 2,
+        snapshotRevision: 2,
+        decidedAt: now,
+      })),
+    },
     ...overrides,
   } as unknown as ControlPlaneClient;
 }
@@ -185,13 +222,14 @@ test('loads every authoritative source and keeps stable keys scoped to the Contr
   await controller.start(new AbortController().signal);
 
   const state = controller.snapshot();
-  expect(state.items).toHaveLength(5);
+  expect(state.items).toHaveLength(6);
   expect(new Set(state.items.map((item) => item.type))).toEqual(new Set([
     'ai-session-approval',
     'story-decision',
     'operation-approval',
     'device-trust',
     'node-control-plane-trust',
+    'thctl-instance-connection',
   ]));
   expect(state.items.every((item) => item.key.startsWith('cp_a:'))).toBe(true);
   expect(state.items.find((item) => item.type === 'device-trust')).toMatchObject({
@@ -200,6 +238,12 @@ test('loads every authoritative source and keeps stable keys scoped to the Contr
   expect(Object.values(state.sources).every((source) => source.health.phase === 'ready')).toBe(true);
   expect(state.items.find((item) => item.type === 'operation-approval')).toMatchObject({ targetName: 'Instance A' });
   expect(state.items.find((item) => item.type === 'node-control-plane-trust')).toMatchObject({ nodeName: 'Node A' });
+  expect(state.items.find((item) => item.type === 'thctl-instance-connection')).toMatchObject({
+    instanceName: 'Instance A',
+    generation: thctlGeneration,
+    sessionTitle: 'Fix tests',
+    request: { requestRef: 'thcr_a' },
+  });
 });
 
 test('offline nodes do not mark accessible Story decisions as unavailable', async () => {
@@ -339,6 +383,123 @@ test('node control-plane trust events refresh the pending request without restar
   });
 });
 
+test('managed thctl approvals load from capable instances and recover from connection events', async () => {
+  const api = client();
+  let pending = true;
+  (api.thctlConnections.snapshot as jest.Mock).mockImplementation(async (instanceId: string) => ({
+    protocolVersion: '2026-11-26',
+    instanceId,
+    generation: thctlGeneration,
+    revision: pending ? 1 : 2,
+    defaultControlPlaneRevision: 0,
+    pendingRequests: pending ? [thctlConnectionRequest] : [],
+    connections: [],
+  }));
+  const controller = createController(api);
+  await controller.start(new AbortController().signal);
+
+  expect(api.thctlConnections.snapshot).toHaveBeenCalledWith('ins_a', expect.any(AbortSignal));
+  expect(controller.snapshot().items.find((item) => item.type === 'thctl-instance-connection')).toMatchObject({
+    instanceId: 'ins_a',
+    instanceName: 'Instance A',
+    sessionTitle: 'Fix tests',
+  });
+
+  pending = false;
+  controller.applyEvent({
+    type: 'thctl.instance-connections.changed',
+    topic: 'instances',
+    payload: { type: 'thctl.instance-connections.changed', instanceId: 'ins_a', generation: thctlGeneration, revision: 2 },
+    scope: { instanceId: 'ins_a' },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 150));
+
+  expect(api.thctlConnections.snapshot).toHaveBeenCalledTimes(2);
+  expect(controller.snapshot().items.some((item) => item.type === 'thctl-instance-connection')).toBe(false);
+  expect(controller.snapshot().sources['thctl-instance-connection'].health).toMatchObject({
+    phase: 'ready',
+    pendingCount: 0,
+  });
+});
+
+test('thctl approvals load only after a capable instance appears in the directory', async () => {
+  const api = client();
+  let currentDirectory: any = { nodes: [], instances: [] };
+  const controller = new MobileApprovalCenterController('cp_a', api, {
+    stories: new MobileStoryListController(api),
+    aiSessions: aiState,
+    directory: () => currentDirectory,
+    supportsAiSessions: true,
+    supportsStories: true,
+    supportsNodes: true,
+  });
+  await controller.start(new AbortController().signal);
+  expect(api.thctlConnections.snapshot).not.toHaveBeenCalled();
+
+  currentDirectory = {
+    nodes: [],
+    instances: [{ ...directory().instances[0], capabilities: {} }],
+  };
+  controller.syncDirectory();
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  expect(api.thctlConnections.snapshot).not.toHaveBeenCalled();
+
+  currentDirectory = directory();
+  controller.syncDirectory();
+  await new Promise((resolve) => setTimeout(resolve, 150));
+
+  expect(api.thctlConnections.snapshot).toHaveBeenCalledTimes(1);
+  expect(controller.snapshot().items.find((item) => item.type === 'thctl-instance-connection')).toMatchObject({
+    instanceName: 'Instance A',
+    generation: thctlGeneration,
+  });
+});
+
+test('thctl decisions preserve the snapshot generation and request revision', async () => {
+  const api = client();
+  let pending = true;
+  (api.thctlConnections.snapshot as jest.Mock).mockImplementation(async (instanceId: string) => ({
+    protocolVersion: '2026-11-26',
+    instanceId,
+    generation: thctlGeneration,
+    revision: pending ? 1 : 2,
+    defaultControlPlaneRevision: 0,
+    pendingRequests: pending ? [thctlConnectionRequest] : [],
+    connections: [],
+  }));
+  const controller = createController(api);
+  await controller.start(new AbortController().signal);
+  const item = controller.snapshot().items.find((candidate) => candidate.type === 'thctl-instance-connection')!;
+
+  pending = false;
+  await controller.decide(item, { decision: 'approve' });
+
+  expect(api.thctlConnections.decide).toHaveBeenCalledWith('ins_a', 'thcr_a', {
+    decision: 'approve',
+    expectedGeneration: thctlGeneration,
+    expectedRequestRevision: 1,
+  });
+  expect(controller.snapshot().items.some((candidate) => candidate.key === item.key)).toBe(false);
+  expect(controller.actionState(item.key).phase).toBe('idle');
+});
+
+test('thctl snapshot failures retain loaded requests and mark the source stale', async () => {
+  const api = client();
+  const controller = createController(api);
+  await controller.start(new AbortController().signal);
+  expect(controller.snapshot().items.some((item) => item.type === 'thctl-instance-connection')).toBe(true);
+
+  (api.thctlConnections.snapshot as jest.Mock).mockRejectedValueOnce(new Error('instance temporarily unavailable'));
+  await controller.retry('thctl-instance-connection');
+
+  expect(controller.snapshot().items.some((item) => item.type === 'thctl-instance-connection')).toBe(true);
+  expect(controller.snapshot().sources['thctl-instance-connection'].health).toMatchObject({
+    phase: 'stale',
+    pendingCount: 1,
+    diagnostic: 'SOURCE_PARTIAL',
+  });
+});
+
 test('a failed source keeps its loaded pending projection and reports a sanitized stale diagnosis', async () => {
   const api = client();
   const controller = createController(api);
@@ -350,7 +511,7 @@ test('a failed source keeps its loaded pending projection and reports a sanitize
   const state = controller.snapshot();
   const device = state.sources['device-trust'];
   expect(state.items.some((item) => item.type === 'device-trust')).toBe(true);
-  expect(state.items).toHaveLength(5);
+  expect(state.items).toHaveLength(6);
   expect(device.health.phase).toBe('stale');
   expect(device.health.pendingCount).toBe(1);
   expect(device.health.diagnostic).toBe('SOURCE_STALE');

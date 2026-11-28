@@ -23,6 +23,8 @@ export type ThctlInstanceConnectionsContext = {
     instanceId: string,
     connection: Pick<ThctlInstanceAuthorizedControlPlane, "controlPlaneId" | "authorizationRevision">,
   ) => Promise<void>;
+  setDefault: (instanceId: string) => Promise<void>;
+  connect: (instanceId: string) => Promise<void>;
 };
 
 export const thctlInstanceConnectionsContextKey: InjectionKey<ThctlInstanceConnectionsContext> = Symbol(
@@ -120,6 +122,29 @@ export function useThctlInstanceConnections(instances: () => readonly ThctlConne
     await refresh(instanceId);
   }
 
+  async function setDefault(instanceId: string) {
+    const snapshot = snapshots.value[instanceId];
+    if (!snapshot) {
+      throw new Error("The instance connection snapshot is unavailable.");
+    }
+    await sharedControlPlaneClient.thctlConnections.setDefault(instanceId, {
+      expectedGeneration: snapshot.generation,
+      expectedDefaultRevision: snapshot.defaultControlPlaneRevision,
+    });
+    await refresh(instanceId);
+  }
+
+  async function connect(instanceId: string) {
+    const snapshot = snapshots.value[instanceId];
+    if (!snapshot) {
+      throw new Error("The instance connection snapshot is unavailable.");
+    }
+    await sharedControlPlaneClient.thctlConnections.connect(instanceId, {
+      expectedGeneration: snapshot.generation,
+    });
+    await refresh(instanceId);
+  }
+
   onMounted(reconcile);
   onBeforeUnmount(() => {
     stopped = true;
@@ -129,7 +154,7 @@ export function useThctlInstanceConnections(instances: () => readonly ThctlConne
     () => instances().map((instance) => `${instance.id}:${supportsThctlConnectionInstance(instance) ? "1" : "0"}`).sort().join("|"),
     reconcile,
   );
-  return { snapshots, items, refresh, approve, deny, revoke, applyEvent, recoverOpen };
+  return { snapshots, items, refresh, approve, deny, revoke, setDefault, connect, applyEvent, recoverOpen };
 }
 
 export function useThctlInstanceConnectionsContext() {
