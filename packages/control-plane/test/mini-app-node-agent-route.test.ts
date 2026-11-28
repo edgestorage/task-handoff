@@ -17,4 +17,9 @@ test("mini-app node-agent routes carry exactly one /api/node-agent prefix", asyn
   assert.deepEqual(requested, [
     "http://node.example:8091/api/node-agent/instances/instance_one/mini-apps/mini_app_one/bridge/sessions",
   ]);
+
+  const bridge = miniAppNodeAgentRoute("instance_one", "/mini_app_one/bridge/sessions/session_one/backend/invoke");
+  assert.equal(bridge, "/instances/instance_one/mini-apps/mini_app_one/bridge/sessions/session_one/backend/invoke");
+  await fetchDirectNodeAgentEndpoint(fetchImpl, "http://node.example:8091/", bridge);
+  assert.equal(requested.at(-1), "http://node.example:8091/api/node-agent/instances/instance_one/mini-apps/mini_app_one/bridge/sessions/session_one/backend/invoke");
 });

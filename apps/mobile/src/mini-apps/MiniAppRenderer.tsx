@@ -8,7 +8,7 @@ import {
   createMiniAppWebViewBootstrapScript,
   createMiniAppWebViewResponseScript,
 } from '@task-handoff/control-plane-client';
-import type { MiniAppRecord } from '@task-handoff/protocol/mini-apps';
+import type { MiniAppBackendStatus, MiniAppRecord } from '@task-handoff/protocol/mini-apps';
 
 import { Icon } from '../components/Icon';
 import { useMobileTheme } from '../components/theme';
@@ -90,7 +90,8 @@ export function MiniAppRenderer({ app, instanceId, onCancel }: { app: MiniAppRec
       }, LEASE_RENEW_INTERVAL_MS);
 
       const token = `${Crypto.randomUUID()}${Crypto.randomUUID()}`;
-      let capabilities = { fileRead: false, aiSessionRead: false, aiSessionCreate: false, scriptExecute: false };
+      let bridgeCapabilities = { invoke: false, cancel: false, catalog: false };
+      let backendCatalog: MiniAppBackendStatus = { available: false, methods: [], capabilities: [] };
       try {
         const session = await runtime.api.miniApps.createBridgeSession(instanceId, app.id, {
           viewId: `mini-app-view-${Crypto.randomUUID()}`,
@@ -102,13 +103,14 @@ export function MiniAppRenderer({ app, instanceId, onCancel }: { app: MiniAppRec
           return;
         }
         bridgeSessionId.current = session.id;
-        capabilities = session.capabilities;
+        bridgeCapabilities = session.bridge;
+        backendCatalog = session.backend;
         bridgeHost.current = createMiniAppBridgeHost({
           instanceId,
           appId: app.id,
           sessionId: session.id,
           token,
-          capabilities: session.capabilities,
+          capabilities: session.bridge,
           api: runtime.api.miniApps,
         });
       } catch {
@@ -127,7 +129,7 @@ export function MiniAppRenderer({ app, instanceId, onCancel }: { app: MiniAppRec
       if (current !== generation.current || signal.aborted) return;
       directoryUri.current = frontend.directory.uri;
       setBaseUrl(frontend.baseUrl);
-      setDocument(createMiniAppHostDocument(html, createMiniAppWebViewBootstrapScript(capabilities, token)));
+      setDocument(createMiniAppHostDocument(html, createMiniAppWebViewBootstrapScript(backendCatalog, bridgeCapabilities, token)));
     } catch (cause) {
       if (current !== generation.current || signal.aborted) return;
       setError(cause instanceof Error ? cause.message : String(cause));

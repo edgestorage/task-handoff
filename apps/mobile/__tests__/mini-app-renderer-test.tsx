@@ -36,10 +36,10 @@ const app: MiniAppRecord = {
   revision: 3,
   stateRevision: 4,
   status: 'active',
+  hasBackend: false,
   frontend: {
     kind: 'frontend',
     digest: `sha256:${'a'.repeat(64)}`,
-    manifestDigest: `sha256:${'b'.repeat(64)}`,
     sizeBytes: 10,
     fileCount: 1,
   },

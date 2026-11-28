@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import test from "node:test";
+import { gzipSync } from "node:zlib";
 import ky from "ky";
 import { createControlPlaneClient } from "@task-handoff/control-plane-client";
 import { ApiError } from "../src/api/client.ts";
@@ -41,7 +42,26 @@ test("Web transport downloads non-JSON frontend files with response metadata", a
     assert.equal(downloaded.contentType, "text/javascript; charset=utf-8");
     assert.equal(downloaded.digest, `sha256:${"a".repeat(64)}`);
     assert.match(requestHeaders.accept, /application\/octet-stream/);
-    assert.equal(requestHeaders["accept-encoding"], "identity");
+  });
+});
+
+test("Web transport accepts compressed frontend files and returns the uncompressed bytes", async () => {
+  const bytes = new TextEncoder().encode("console.log('compressed frontend');");
+  await withServer((_request, response) => {
+    response.writeHead(200, {
+      "content-type": "text/javascript; charset=utf-8",
+      "content-encoding": "gzip",
+    });
+    response.end(gzipSync(bytes));
+  }, async (origin) => {
+    const transport = createWebControlPlaneTransport(ky.create({ prefixUrl: `${origin}/api` }));
+    const downloaded = await createControlPlaneClient(transport).miniApps.frontendFile(
+      "ins_1",
+      "app_1",
+      "assets/app.js",
+      { revision: 7, digest: `sha256:${"a".repeat(64)}` },
+    );
+    assert.deepEqual([...downloaded.body], [...bytes]);
   });
 });
 

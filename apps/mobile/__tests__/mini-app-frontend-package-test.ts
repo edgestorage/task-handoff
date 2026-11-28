@@ -136,7 +136,6 @@ const files = [artifact('index.html', htmlBytes), artifact('assets/app.js', scri
 const ref: MiniAppFrontendArtifactRef = {
   kind: 'frontend',
   digest: `sha256:${'a'.repeat(64)}`,
-  manifestDigest: `sha256:${'b'.repeat(64)}`,
   sizeBytes: files.reduce((total, file) => total + file.sizeBytes, 0),
   fileCount: files.length,
 };

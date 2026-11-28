@@ -76,6 +76,7 @@ export const stories = {
     worktrees: "Worktrees",
     noApps: "No apps available",
     appsUnsupported: "Story apps are not supported by this instance",
+    miniAppUnavailable: "This mini app was archived or removed",
     noRepositorySessions: "No repository sessions",
     noInstances: "No accessible instances",
     empty: "No resources open",

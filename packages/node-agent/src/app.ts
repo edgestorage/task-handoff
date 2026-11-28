@@ -1181,6 +1181,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     resolveInstanceWeb,
     publish: createMiniAppEventPublisher(eventForwarder),
   });
+  const miniAppsEnabled = process.env.TASK_HANDOFF_MINI_APPS_ENABLED === "1";
   const convergence = new RuntimeConvergenceCoordinator(state.controlledInstances, desiredControlledInstanceVersion, {
     isInstalled: async (instance, desiredVersion) => {
       const artifact = await resolveArtifactForInstance(instance, desiredVersion);
@@ -1459,8 +1460,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     storyDecisions,
     (records) => {
       for (const record of records) {
-        const event = { type: "mini-app.changed", instanceId: record.instanceId, appId: record.id, stateRevision: record.stateRevision };
-        eventForwarder.publish(event.type, event, { instanceId: record.instanceId });
+        void miniApps.publishCurrentState(record.instanceId, record.id, record.stateRevision);
       }
     },
   );
@@ -1983,7 +1983,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     stories: {
       enabled: true,
       agentTools: true,
-      agentToolCapabilities: { policy: true, actions: true, automations: true, aiSessionRead: true, decisions: true, miniApps: true },
+      agentToolCapabilities: { policy: true, actions: true, automations: true, aiSessionRead: true, decisions: true, miniApps: miniAppsEnabled },
       contextSettings: { settings: true, projects: true, sessionPrompting: true },
       sessionRetention: true,
       maxFileBytes: 32 * 1024 * 1024,
@@ -2153,7 +2153,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     contextResolution: storyContextResolution,
     decisions: storyDecisions,
     agentRuns,
-    miniApps,
+    ...(miniAppsEnabled ? { miniApps } : {}),
     onToolPolicyInvalidated: (event) => storyToolPolicyInvalidation.notify(event),
   });
 
@@ -2340,10 +2340,11 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     },
   });
 
-  registerMiniAppRoutes(app, miniApps);
+  registerMiniAppRoutes(app, miniApps, { enabled: miniAppsEnabled });
 
   let miniAppRetentionRunning = false;
   const reconcileMiniAppRetention = () => {
+    if (!miniAppsEnabled) return;
     if (miniAppRetentionRunning) return;
     miniAppRetentionRunning = true;
     void miniApps.reconcileRetention().catch((error) => {
@@ -2356,7 +2357,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
   miniAppRetentionTimer.unref();
   app.addHook("onClose", () => clearInterval(miniAppRetentionTimer));
   reconcileMiniAppRetention();
-  void miniApps.collectGarbageAll();
+  if (miniAppsEnabled) void miniApps.collectGarbageAll();
 
   registerInstanceProxyRoutes(app, {
     fetchImpl,

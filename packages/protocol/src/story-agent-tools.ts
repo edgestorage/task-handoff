@@ -22,7 +22,7 @@ import {
   MiniAppIdSchema,
   MiniAppRecordSchema,
   MiniAppStatusSchema,
-} from "./mini-apps.ts";
+} from "./mini-app-internal.ts";
 import {
   StoryActionSchema,
   StoryAutomationEffectiveStatusSchema,
@@ -162,8 +162,8 @@ export const STORY_AGENT_TOOL_DESCRIPTIONS: Record<StoryAgentToolName, string> =
   story_get_ai_session_turn: "Read one Turn's conversation and tool items from another active root AI Session in the current Story.",
   story_request_decision: "Register a Story decision that requires a human ruling. Calling this tool ends the current turn: it returns immediately with a decisionId and the human's response arrives later as a new turn in this same AI Session. Use it when a genuine human judgment is required, not for ordinary questions that can be answered by continuing work.",
   mini_app_list: "List mini apps in the current authorized scope. A Story session sees Apps owned by its Story; a session without a Story sees only unassigned Apps on the same instance.",
-  mini_app_create: "Create an instance mini app from a built frontend package directory and an optional instance script package directory inside the current AI Session workspace. Story sessions bind the App to their current Story.",
-  mini_app_update: "Replace one or both package sources of an active mini app in the current authorized scope. expectedRevision must match the current App revision.",
+  mini_app_create: "Create an instance mini app from a project directory containing mini-app.json, frontend/, and an optional backend/ inside the current AI Session workspace. Story sessions bind the App to their current Story.",
+  mini_app_update: "Replace an active mini app from a project directory containing mini-app.json, frontend/, and an optional backend/. expectedRevision must match the current App revision.",
 };
 
 export const STORY_AGENT_TOOL_QUERY_NAMES = new Set<StoryAgentToolName>([
@@ -532,21 +532,13 @@ export function sanitizeStoryAgentMiniAppToolResolution(input: unknown): StoryAg
 
 export const StoryAgentMiniAppListInputSchema = StoryAgentPageInputSchema;
 export const StoryAgentMiniAppCreateInputSchema = z.object({
-  name: MiniAppRecordSchema.shape.name,
-  description: MiniAppRecordSchema.shape.description.optional(),
-  frontendPath: z.string().trim().min(1).max(4096),
-  instancePath: z.string().trim().min(1).max(4096).optional(),
+  projectPath: z.string().trim().min(1).max(4096),
 }).strict();
 export const StoryAgentMiniAppUpdateInputSchema = z.object({
   appId: MiniAppIdSchema,
   expectedRevision: z.number().int().positive(),
-  frontendPath: z.string().trim().min(1).max(4096).optional(),
-  instancePath: z.string().trim().min(1).max(4096).nullable().optional(),
+  projectPath: z.string().trim().min(1).max(4096),
 }).strict();
-
-export function storyAgentMiniAppUpdateHasSource(input: z.infer<typeof StoryAgentMiniAppUpdateInputSchema>) {
-  return input.frontendPath !== undefined || input.instancePath !== undefined;
-}
 const StoryAgentMiniAppSummaryBaseSchema = z.object({
   instanceId: z.string().trim().min(1).max(160),
   appId: MiniAppIdSchema,
@@ -556,7 +548,7 @@ const StoryAgentMiniAppSummaryBaseSchema = z.object({
   revision: z.number().int().positive(),
   status: MiniAppStatusSchema,
   frontendDigest: MiniAppArtifactDigestSchema,
-  instanceDigest: MiniAppArtifactDigestSchema.optional(),
+  backendDigest: MiniAppArtifactDigestSchema.optional(),
   updatedAt: z.string().datetime({ offset: true }),
 }).strict();
 export const StoryAgentMiniAppSummarySchema = StoryAgentMiniAppSummaryBaseSchema;

@@ -640,6 +640,47 @@ const storyAgentMiniAppTools = `
 ALTER TABLE na_stories ADD COLUMN agent_tools_mini_apps INTEGER NOT NULL DEFAULT 0 CHECK(agent_tools_mini_apps IN (0, 1));
 `;
 
+const miniAppBackendPackages = `
+ALTER TABLE na_mini_app_revisions RENAME COLUMN instance_digest TO backend_digest;
+ALTER TABLE na_mini_app_revisions RENAME COLUMN instance_manifest_digest TO backend_manifest_digest;
+ALTER TABLE na_mini_app_revisions RENAME COLUMN instance_size_bytes TO backend_size_bytes;
+ALTER TABLE na_mini_app_revisions RENAME COLUMN instance_file_count TO backend_file_count;
+`;
+
+const miniAppUnifiedManifest = `
+ALTER TABLE na_mini_app_revisions ADD COLUMN manifest_digest TEXT;
+UPDATE na_mini_app_revisions
+SET manifest_digest = frontend_manifest_digest
+WHERE manifest_digest IS NULL;
+`;
+
+const miniAppSingleManifestRevision = `
+CREATE TABLE na_mini_app_revisions_next (
+  app_id TEXT NOT NULL REFERENCES na_mini_apps(id) ON DELETE CASCADE ON UPDATE CASCADE,
+  revision INTEGER NOT NULL CHECK(revision > 0),
+  manifest_digest TEXT NOT NULL,
+  frontend_digest TEXT NOT NULL,
+  frontend_size_bytes INTEGER NOT NULL CHECK(frontend_size_bytes >= 0),
+  frontend_file_count INTEGER NOT NULL CHECK(frontend_file_count > 0),
+  backend_digest TEXT,
+  backend_size_bytes INTEGER CHECK(backend_size_bytes IS NULL OR backend_size_bytes >= 0),
+  backend_file_count INTEGER CHECK(backend_file_count IS NULL OR backend_file_count > 0),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY(app_id, revision),
+  CHECK((backend_digest IS NULL AND backend_size_bytes IS NULL AND backend_file_count IS NULL)
+    OR (backend_digest IS NOT NULL AND backend_size_bytes IS NOT NULL AND backend_file_count IS NOT NULL))
+);
+INSERT INTO na_mini_app_revisions_next
+  (app_id, revision, manifest_digest, frontend_digest, frontend_size_bytes, frontend_file_count,
+   backend_digest, backend_size_bytes, backend_file_count, created_at)
+SELECT app_id, revision, COALESCE(manifest_digest, frontend_manifest_digest, backend_manifest_digest),
+  frontend_digest, frontend_size_bytes, frontend_file_count,
+  backend_digest, backend_size_bytes, backend_file_count, created_at
+FROM na_mini_app_revisions;
+DROP TABLE na_mini_app_revisions;
+ALTER TABLE na_mini_app_revisions_next RENAME TO na_mini_app_revisions;
+`;
+
 // All Node Agent domains share this immutable migration sequence.
 export const nodeAgentMigrations = [
   migration("0001_story_domain", initialStoryDomain),
@@ -665,7 +706,12 @@ export const nodeAgentMigrations = [
   migration("0020_cloud_relay_origin_mode", cloudRelayOriginMode),
   migration("0021_model_provider_capabilities", modelProviderCapabilities),
   migration("0022_story_context_domain", storyContextDomain),
-  migration("0023_mini_app_domain", miniAppDomain),
-  migration("0024_mini_app_lifecycle_domain", miniAppLifecycleDomain),
-  migration("0025_story_agent_mini_app_tools", storyAgentMiniAppTools),
+  // Compatibility: these IDs were already applied by the test runtime before the
+  // full-stack package change; keep the historical identifiers immutable.
+  migration("0022_mini_app_domain", miniAppDomain),
+  migration("0023_mini_app_lifecycle_domain", miniAppLifecycleDomain),
+  migration("0024_story_agent_mini_app_tools", storyAgentMiniAppTools),
+  migration("0025_mini_app_backend_packages", miniAppBackendPackages),
+  migration("0026_mini_app_unified_manifest", miniAppUnifiedManifest),
+  migration("0027_mini_app_single_manifest_revision", miniAppSingleManifestRevision, { foreignKeysOff: true }),
 ] as const;

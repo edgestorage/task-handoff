@@ -2949,7 +2949,7 @@
                 "type": "string",
                 "pattern": "^sha256:[a-f0-9]{64}$"
               },
-              "instanceDigest": {
+              "backendDigest": {
                 "type": "string",
                 "pattern": "^sha256:[a-f0-9]{64}$"
               },
@@ -3000,34 +3000,19 @@
   },
   {
     "name": "mini_app_create",
-    "description": "Create an instance mini app from a built frontend package directory and an optional instance script package directory inside the current AI Session workspace. Story sessions bind the App to their current Story.",
+    "description": "Create an instance mini app from a project directory containing mini-app.json, frontend/, and an optional backend/ inside the current AI Session workspace. Story sessions bind the App to their current Story.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
       "properties": {
-        "name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 120
-        },
-        "description": {
-          "type": "string",
-          "maxLength": 500
-        },
-        "frontendPath": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 4096
-        },
-        "instancePath": {
+        "projectPath": {
           "type": "string",
           "minLength": 1,
           "maxLength": 4096
         }
       },
       "required": [
-        "name",
-        "frontendPath"
+        "projectPath"
       ],
       "additionalProperties": false
     },
@@ -3079,7 +3064,7 @@
           "type": "string",
           "pattern": "^sha256:[a-f0-9]{64}$"
         },
-        "instanceDigest": {
+        "backendDigest": {
           "type": "string",
           "pattern": "^sha256:[a-f0-9]{64}$"
         },
@@ -3103,7 +3088,7 @@
   },
   {
     "name": "mini_app_update",
-    "description": "Replace one or both package sources of an active mini app in the current authorized scope. expectedRevision must match the current App revision.",
+    "description": "Replace an active mini app from a project directory containing mini-app.json, frontend/, and an optional backend/. expectedRevision must match the current App revision.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -3118,27 +3103,16 @@
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991
         },
-        "frontendPath": {
+        "projectPath": {
           "type": "string",
           "minLength": 1,
           "maxLength": 4096
-        },
-        "instancePath": {
-          "anyOf": [
-            {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 4096
-            },
-            {
-              "type": "null"
-            }
-          ]
         }
       },
       "required": [
         "appId",
-        "expectedRevision"
+        "expectedRevision",
+        "projectPath"
       ],
       "additionalProperties": false
     },
@@ -3190,7 +3164,7 @@
           "type": "string",
           "pattern": "^sha256:[a-f0-9]{64}$"
         },
-        "instanceDigest": {
+        "backendDigest": {
           "type": "string",
           "pattern": "^sha256:[a-f0-9]{64}$"
         },

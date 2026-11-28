@@ -65,10 +65,10 @@ test("mini-app navigation guard blocks external anchors, forms and popups", () =
   assert.equal(guard.windowObject.__taskHandoffMiniAppNavigationGuard.version, MINI_APP_NAVIGATION_GUARD_VERSION);
 });
 
-test("mini-app navigation guard allows package blob navigation and reports departure", () => {
+test("mini-app navigation guard allows package data navigation and reports departure", () => {
   const guard = runGuard();
   let prevented = false;
-  const anchor = { href: "blob:http://127.0.0.1:8080/package-page#details", closest: () => anchor };
+  const anchor = { href: "data:text/html,package-page#details", closest: () => anchor };
   guard.listeners.get("document:click")?.[0]?.({ target: anchor, preventDefault: () => { prevented = true; } });
   assert.equal(prevented, false);
 

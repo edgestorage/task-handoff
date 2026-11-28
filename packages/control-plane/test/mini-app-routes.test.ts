@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import Fastify from "fastify";
 import { registerMiniAppRoutes } from "../src/control-plane/http/mini-app-routes.ts";
+import { MiniAppRecordSchema } from "@task-handoff/protocol/mini-apps";
 
 const digest = `sha256:${"b".repeat(64)}`;
 const timestamp = "2026-11-26T00:00:00.000Z";
@@ -13,6 +14,7 @@ const record = {
   stateRevision: 5,
   status: "active" as const,
   frontend: { kind: "frontend" as const, digest, manifestDigest: digest, sizeBytes: 10, fileCount: 1 },
+  hasBackend: true,
   idleSinceAt: timestamp,
   createdAt: timestamp,
   updatedAt: timestamp,
@@ -52,6 +54,12 @@ test("mini-app Control Plane routes proxy node-agent state without a second inde
   const snapshot = await app.inject({ method: "GET", url: "/api/controlled-instances/instance_one/mini-apps" });
   assert.equal(snapshot.statusCode, 200, snapshot.body);
   assert.equal(snapshot.json().data.apps[0].id, record.id);
+  assert.equal(snapshot.json().data.apps[0].hasBackend, true);
+  assert.equal("backend" in snapshot.json().data.apps[0], false);
+  assert.throws(() => MiniAppRecordSchema.parse({
+    ...record,
+    backend: { kind: "backend", digest, manifestDigest: digest, sizeBytes: 10, fileCount: 1 },
+  }));
 
   const events = await app.inject({ method: "GET", url: "/api/controlled-instances/instance_one/mini-apps/events?after=4&limit=25" });
   assert.equal(events.statusCode, 200);

@@ -42,6 +42,7 @@ picomatch-rs = "0.1"
 rand = "0.9"
 regex = "1.11"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+semver = "1"
 serde = { version = "1.0", features = ["derive"] }
 # Provider arguments/output are also rendered as JSON text, matching Node's
 # JSON.parse/stringify order. Identity hashes must canonicalize explicitly.

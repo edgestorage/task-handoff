@@ -9,21 +9,17 @@ use axum::{
     routing::{delete, get, post},
     Json, Router,
 };
-use serde::{de::DeserializeOwned, Deserialize};
+use serde::Deserialize;
 use serde_json::json;
 
 use crate::{
     mini_app_bridge::MiniAppBridgeError,
-    mini_apps::{
-        MiniAppPackageError, MiniAppPackageErrorCode, MiniAppPackageGcInput, MiniAppPackageSource,
-    },
+    mini_apps::{MiniAppPackageError, MiniAppPackageErrorCode, MiniAppPackageGcInput},
     state::AppState,
 };
 use controlled_instance_protocol::{
-    MiniAppBridgeAiSessionCreateInput, MiniAppBridgeAiSessionListInput,
-    MiniAppBridgeAiSessionReadInput, MiniAppBridgeAiSessionTurnReadInput, MiniAppBridgeBinding,
-    MiniAppBridgeErrorCode, MiniAppBridgeFileReadInput, MiniAppBridgeScriptExecuteInput,
-    MiniAppBridgeScriptRunInput,
+    MiniAppBridgeBinding, MiniAppBridgeCancelInput, MiniAppBridgeErrorCode,
+    MiniAppBridgeInvokeInput,
 };
 
 pub(crate) fn routes() -> Router<AppState> {
@@ -37,11 +33,11 @@ pub(crate) fn routes() -> Router<AppState> {
             post(collect_garbage),
         )
         .route(
-            "/api/internal/node-agent/mini-apps/frontends/{digest}",
+            "/api/internal/node-agent/mini-apps/manifests/{manifest_digest}/frontends/{digest}",
             get(frontend_delivery),
         )
         .route(
-            "/api/internal/node-agent/mini-apps/frontends/{digest}/files/{*path}",
+            "/api/internal/node-agent/mini-apps/manifests/{manifest_digest}/frontends/{digest}/files/{*path}",
             get(frontend_file),
         )
         .route(
@@ -49,41 +45,38 @@ pub(crate) fn routes() -> Router<AppState> {
             post(start_bridge_session),
         )
         .route(
-            "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{session_id}/files/read",
-            post(read_bridge_file),
+            "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{session_id}/backend/invoke",
+            post(invoke_bridge_backend),
         )
         .route(
-            "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{session_id}/ai-sessions/list",
-            post(list_bridge_ai_sessions),
+            "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{session_id}/backend/cancel",
+            post(cancel_bridge_backend),
         )
         .route(
-            "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{session_id}/ai-sessions/read",
-            post(read_bridge_ai_session),
-        )
-        .route(
-            "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{session_id}/ai-sessions/turns/read",
-            post(read_bridge_ai_session_turn),
-        )
-        .route(
-            "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{session_id}/ai-sessions/create",
-            post(create_bridge_ai_session),
-        )
-        .route(
-            "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{session_id}/scripts/execute",
-            post(execute_bridge_script),
-        )
-        .route(
-            "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{session_id}/scripts/runs/read",
-            post(read_bridge_script_run),
-        )
-        .route(
-            "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{session_id}/scripts/runs/cancel",
-            post(cancel_bridge_script_run),
+            "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{session_id}/backend/catalog",
+            post(read_bridge_catalog),
         )
         .route(
             "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{session_id}",
             delete(close_bridge_session),
         )
+}
+
+fn feature_disabled_response() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(json!({
+            "error": {
+                "code": "feature_disabled",
+                "message": "Mini apps are disabled for this TaskHandoff deployment."
+            }
+        })),
+    )
+        .into_response()
+}
+
+fn require_enabled(state: &AppState) -> Option<Response> {
+    (!state.mini_app_bridge.enabled()).then(feature_disabled_response)
 }
 
 #[derive(Debug, Deserialize)]
@@ -95,7 +88,7 @@ struct BridgeRequest<T> {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct BridgeCloseRequest {
+struct BridgeBindingRequest {
     binding: MiniAppBridgeBinding,
 }
 
@@ -103,21 +96,10 @@ struct BridgeCloseRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PrepareRevisionRequest {
     revision: u64,
-    #[serde(default)]
-    frontend_path: Option<String>,
-    #[serde(default)]
-    frontend_digest: Option<String>,
-    #[serde(default)]
-    instance_path: Option<String>,
-    #[serde(default)]
-    instance_digest: Option<String>,
+    project_path: String,
 }
 
 fn package_error(error: MiniAppPackageError) -> Response {
-    let status = match error.code {
-        MiniAppPackageErrorCode::MissingEntry => StatusCode::NOT_FOUND,
-        _ => StatusCode::BAD_REQUEST,
-    };
     let mut payload = json!({
         "code": error.code.as_str(),
         "message": error.message,
@@ -125,7 +107,7 @@ fn package_error(error: MiniAppPackageError) -> Response {
     if let Some(path) = error.path {
         payload["path"] = json!(path);
     }
-    (status, Json(json!({ "error": payload }))).into_response()
+    (StatusCode::BAD_REQUEST, Json(json!({ "error": payload }))).into_response()
 }
 
 fn invalid_request(message: impl Into<String>) -> Response {
@@ -161,7 +143,10 @@ fn bridge_error(error: MiniAppBridgeError) -> Response {
     (status, Json(json!({ "error": payload }))).into_response()
 }
 
-fn parse_bridge_body<T: DeserializeOwned>(body: serde_json::Value) -> Result<T, Response> {
+fn parse_bridge_body<T>(body: serde_json::Value) -> Result<T, Response>
+where
+    T: serde::de::DeserializeOwned,
+{
     serde_json::from_value(body).map_err(|error| invalid_bridge_request(error.to_string()))
 }
 
@@ -173,25 +158,10 @@ fn assert_bridge_path(
     if binding.app_id != app_id || binding.session_id != session_id {
         return Err(bridge_error(MiniAppBridgeError::new(
             MiniAppBridgeErrorCode::BridgeSessionNotFound,
-            "Bridge session was not found.",
+            "Bridge session identity does not match the requested route.",
         )));
     }
     Ok(())
-}
-
-fn optional_package_field(value: Option<String>, field: &str) -> Result<Option<String>, Response> {
-    value
-        .map(|value| {
-            let value = value.trim().to_string();
-            if value.is_empty() {
-                Err(invalid_request(format!(
-                    "{field} must be a non-empty string."
-                )))
-            } else {
-                Ok(value)
-            }
-        })
-        .transpose()
 }
 
 fn is_within_root(candidate: &FsPath, root: &FsPath) -> bool {
@@ -244,26 +214,22 @@ async fn prepare_revision(
     State(state): State<AppState>,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
+    if let Some(response) = require_enabled(&state) {
+        return response;
+    }
     let input: PrepareRevisionRequest = match serde_json::from_value(body) {
         Ok(input) => input,
         Err(error) => return invalid_request(error.to_string()),
     };
-    let frontend_path = match optional_package_field(input.frontend_path, "frontendPath") {
-        Ok(value) => value,
-        Err(response) => return response,
-    };
-    let frontend_digest = match optional_package_field(input.frontend_digest, "frontendDigest") {
-        Ok(value) => value,
-        Err(response) => return response,
-    };
-    let instance_path = match optional_package_field(input.instance_path, "instancePath") {
-        Ok(value) => value,
-        Err(response) => return response,
-    };
-    let instance_digest = match optional_package_field(input.instance_digest, "instanceDigest") {
-        Ok(value) => value,
-        Err(response) => return response,
-    };
+    if input.revision == 0 {
+        return invalid_request("revision must be a positive integer.");
+    }
+    let project_path = input.project_path.trim().to_string();
+    if project_path.is_empty() || project_path.len() > 4_096 {
+        return invalid_request(
+            "projectPath must be a non-empty string no longer than 4096 characters.",
+        );
+    }
     let workspace_roots = {
         let configured = state.repository_service.workspace_roots();
         if configured.is_empty() {
@@ -272,39 +238,23 @@ async fn prepare_revision(
             configured.to_vec()
         }
     };
-    let frontend_directory = match frontend_path {
-        Some(path) => match authorized_package_directory(&path, &workspace_roots) {
-            Ok(path) => Some(path),
-            Err(error) => return package_error(error),
-        },
-        None => None,
-    };
-    let instance_directory = match instance_path {
-        Some(path) => match authorized_package_directory(&path, &workspace_roots) {
-            Ok(path) => Some(path),
-            Err(error) => return package_error(error),
-        },
-        None => None,
-    };
-    let frontend_source = if let Some(directory) = frontend_directory.as_deref() {
-        MiniAppPackageSource::Directory(directory)
-    } else if let Some(digest) = frontend_digest.as_deref() {
-        MiniAppPackageSource::Digest(digest)
-    } else {
-        return invalid_request("A frontend package directory or digest is required.");
-    };
-    let instance_source = if let Some(directory) = instance_directory.as_deref() {
-        Some(MiniAppPackageSource::Directory(directory))
-    } else {
-        instance_digest.as_deref().map(MiniAppPackageSource::Digest)
+    let project_directory = match authorized_package_directory(&project_path, &workspace_roots) {
+        Ok(path) => path,
+        Err(error) => return package_error(error),
     };
     let result = state
         .mini_apps
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .prepare_revision_from_sources(input.revision, frontend_source, instance_source);
+        .prepare_revision(input.revision, project_directory);
     match result {
-        Ok(prepared) => Json(json!({ "data": prepared.app_revision })).into_response(),
+        Ok(prepared) => Json(json!({
+            "data": {
+                "appRevision": prepared.app_revision,
+                "manifest": prepared.manifest,
+            }
+        }))
+        .into_response(),
         Err(error) => package_error(error),
     }
 }
@@ -313,6 +263,9 @@ async fn collect_garbage(
     State(state): State<AppState>,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
+    if let Some(response) = require_enabled(&state) {
+        return response;
+    }
     let input: MiniAppPackageGcInput = match serde_json::from_value(body) {
         Ok(input) => input,
         Err(error) => return invalid_request(error.to_string()),
@@ -328,12 +281,18 @@ async fn collect_garbage(
     }
 }
 
-async fn frontend_delivery(State(state): State<AppState>, Path(digest): Path<String>) -> Response {
+async fn frontend_delivery(
+    State(state): State<AppState>,
+    Path((manifest_digest, digest)): Path<(String, String)>,
+) -> Response {
+    if let Some(response) = require_enabled(&state) {
+        return response;
+    }
     let result = state
         .mini_apps
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .read_frontend_delivery(&digest);
+        .read_frontend_delivery(&manifest_digest, &digest);
     match result {
         Ok(delivery) => Json(json!({ "data": delivery })).into_response(),
         Err(error) => package_error(error),
@@ -342,75 +301,47 @@ async fn frontend_delivery(State(state): State<AppState>, Path(digest): Path<Str
 
 async fn frontend_file(
     State(state): State<AppState>,
-    Path((digest, path)): Path<(String, String)>,
+    Path((manifest_digest, digest, path)): Path<(String, String, String)>,
 ) -> Response {
+    if let Some(response) = require_enabled(&state) {
+        return response;
+    }
     let result = state
         .mini_apps
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .read_frontend_file(&digest, &path);
+        .read_frontend_file(&manifest_digest, &digest, &path);
     let file = match result {
         Ok(file) => file,
         Err(error) => return package_error(error),
     };
     let Ok(content_type) = HeaderValue::from_str(&file.content_type) else {
-        return package_error(MiniAppPackageError {
-            code: MiniAppPackageErrorCode::InvalidPackage,
-            message: "Frontend file has an invalid content type.".to_string(),
-            path: Some(file.path),
-        });
+        return invalid_request("The frontend content type is invalid.");
     };
-    let content_length = file.bytes.len();
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, content_type)
-        .header(header::CONTENT_LENGTH, content_length)
-        .header(header::CACHE_CONTROL, "private, no-store")
-        .header("Content-Security-Policy", "sandbox")
-        .header("X-Content-Type-Options", "nosniff")
-        .header("X-Mini-App-Frontend-Digest", file.reference.digest)
-        .body(Body::from(file.bytes))
-        .expect("valid mini-app frontend response")
-}
-
-fn valid_text(value: &str, max_chars: usize) -> bool {
-    !value.trim().is_empty() && value.chars().count() <= max_chars
-}
-
-fn valid_artifact_digest(value: &str) -> bool {
-    value
-        .strip_prefix("sha256:")
-        .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
-}
-
-fn validate_bridge_binding(binding: &MiniAppBridgeBinding) -> Result<(), Response> {
-    if !valid_text(&binding.session_id, 160)
-        || !valid_text(&binding.actor_ref, 160)
-        || !valid_text(&binding.app_id, 160)
-        || !valid_text(&binding.view_id, 160)
-        || binding.revision == 0
-        || !valid_artifact_digest(&binding.frontend_digest)
-        || binding
-            .instance_digest
-            .as_deref()
-            .is_some_and(|digest| !valid_artifact_digest(digest))
-        || binding
-            .story_id
-            .as_deref()
-            .is_some_and(|story_id| !valid_text(story_id, 160))
-    {
-        return Err(invalid_bridge_request("Bridge binding is invalid."));
-    }
-    Ok(())
-}
-
-fn validate_page(page: u64, page_size: u64) -> Result<(), Response> {
-    if !(1..=500).contains(&page) || !(1..=100).contains(&page_size) {
-        return Err(invalid_bridge_request(
-            "page must be between 1 and 500, and pageSize between 1 and 100.",
-        ));
-    }
-    Ok(())
+    let Some(cache_control) = HeaderValue::from_str("private, no-store").ok() else {
+        return invalid_request("The frontend cache policy is invalid.");
+    };
+    let Some(content_security_policy) = HeaderValue::from_str("sandbox").ok() else {
+        return invalid_request("The frontend content security policy is invalid.");
+    };
+    let Some(nosniff) = HeaderValue::from_str("nosniff").ok() else {
+        return invalid_request("The frontend content type policy is invalid.");
+    };
+    let Ok(digest_header) = HeaderValue::from_str(&file.reference.digest) else {
+        return invalid_request("The frontend digest is invalid.");
+    };
+    let Ok(manifest_header) = HeaderValue::from_str(&manifest_digest) else {
+        return invalid_request("The frontend manifest digest is invalid.");
+    };
+    let mut response = Body::from(file.bytes).into_response();
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, content_type);
+    headers.insert(header::CACHE_CONTROL, cache_control);
+    headers.insert(header::CONTENT_SECURITY_POLICY, content_security_policy);
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, nosniff);
+    headers.insert("x-mini-app-manifest-digest", manifest_header);
+    headers.insert("x-mini-app-frontend-digest", digest_header);
+    response
 }
 
 async fn start_bridge_session(
@@ -418,6 +349,9 @@ async fn start_bridge_session(
     Path(app_id): Path<String>,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
+    if let Some(response) = require_enabled(&state) {
+        return response;
+    }
     let binding: MiniAppBridgeBinding = match parse_bridge_body(body) {
         Ok(binding) => binding,
         Err(response) => return response,
@@ -427,9 +361,6 @@ async fn start_bridge_session(
             MiniAppBridgeErrorCode::BridgeSessionNotFound,
             "Bridge session App does not match the requested App.",
         ));
-    }
-    if let Err(response) = validate_bridge_binding(&binding) {
-        return response;
     }
     let result = {
         let mut store = state
@@ -444,99 +375,24 @@ async fn start_bridge_session(
     }
 }
 
-async fn read_bridge_file(
+async fn invoke_bridge_backend(
     State(state): State<AppState>,
     Path((app_id, session_id)): Path<(String, String)>,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
-    let body: BridgeRequest<MiniAppBridgeFileReadInput> = match parse_bridge_body(body) {
+    if let Some(response) = require_enabled(&state) {
+        return response;
+    }
+    let body: BridgeRequest<MiniAppBridgeInvokeInput> = match parse_bridge_body(body) {
         Ok(body) => body,
         Err(response) => return response,
     };
     if let Err(response) = assert_bridge_path(&app_id, &session_id, &body.binding) {
-        return response;
-    }
-    if !valid_text(&body.input.path, 4_096) {
-        return invalid_bridge_request("Workspace path is invalid.");
-    }
-    match state.mini_app_bridge.read_file(&body.binding, &body.input) {
-        Ok(result) => Json(json!({ "data": result })).into_response(),
-        Err(error) => bridge_error(error),
-    }
-}
-
-async fn list_bridge_ai_sessions(
-    State(state): State<AppState>,
-    Path((app_id, session_id)): Path<(String, String)>,
-    Json(body): Json<serde_json::Value>,
-) -> Response {
-    let body: BridgeRequest<MiniAppBridgeAiSessionListInput> = match parse_bridge_body(body) {
-        Ok(body) => body,
-        Err(response) => return response,
-    };
-    if let Err(response) = assert_bridge_path(&app_id, &session_id, &body.binding) {
-        return response;
-    }
-    if let Err(response) = validate_page(body.input.page, body.input.page_size) {
         return response;
     }
     match state
         .mini_app_bridge
-        .list_ai_sessions(&body.binding, &body.input)
-    {
-        Ok(result) => Json(json!({ "data": result })).into_response(),
-        Err(error) => bridge_error(error),
-    }
-}
-
-async fn read_bridge_ai_session(
-    State(state): State<AppState>,
-    Path((app_id, session_id)): Path<(String, String)>,
-    Json(body): Json<serde_json::Value>,
-) -> Response {
-    let body: BridgeRequest<MiniAppBridgeAiSessionReadInput> = match parse_bridge_body(body) {
-        Ok(body) => body,
-        Err(response) => return response,
-    };
-    if let Err(response) = assert_bridge_path(&app_id, &session_id, &body.binding) {
-        return response;
-    }
-    if !valid_text(&body.input.session_id, 120) {
-        return invalid_bridge_request("AI Session ID is invalid.");
-    }
-    match state
-        .mini_app_bridge
-        .read_ai_session(&body.binding, &body.input)
-    {
-        Ok(result) => Json(json!({ "data": result })).into_response(),
-        Err(error) => bridge_error(error),
-    }
-}
-
-async fn read_bridge_ai_session_turn(
-    State(state): State<AppState>,
-    Path((app_id, session_id)): Path<(String, String)>,
-    Json(body): Json<serde_json::Value>,
-) -> Response {
-    let body: BridgeRequest<MiniAppBridgeAiSessionTurnReadInput> = match parse_bridge_body(body) {
-        Ok(body) => body,
-        Err(response) => return response,
-    };
-    if let Err(response) = assert_bridge_path(&app_id, &session_id, &body.binding) {
-        return response;
-    }
-    if !valid_text(&body.input.session_id, 120) || !valid_text(&body.input.turn_id, 240) {
-        return invalid_bridge_request("AI Session turn is invalid.");
-    }
-    if let Err(response) = validate_page(body.input.page, body.input.page_size) {
-        return response;
-    }
-    if !(256..=32_000).contains(&body.input.max_text_chars) {
-        return invalid_bridge_request("maxTextChars must be between 256 and 32000.");
-    }
-    match state
-        .mini_app_bridge
-        .read_ai_session_turn(&body.binding, &body.input)
+        .invoke(&body.binding, body.input)
         .await
     {
         Ok(result) => Json(json!({ "data": result })).into_response(),
@@ -544,116 +400,43 @@ async fn read_bridge_ai_session_turn(
     }
 }
 
-async fn create_bridge_ai_session(
+async fn cancel_bridge_backend(
     State(state): State<AppState>,
     Path((app_id, session_id)): Path<(String, String)>,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
-    let body: BridgeRequest<MiniAppBridgeAiSessionCreateInput> = match parse_bridge_body(body) {
+    if let Some(response) = require_enabled(&state) {
+        return response;
+    }
+    let body: BridgeRequest<MiniAppBridgeCancelInput> = match parse_bridge_body(body) {
         Ok(body) => body,
         Err(response) => return response,
     };
     if let Err(response) = assert_bridge_path(&app_id, &session_id, &body.binding) {
         return response;
     }
-    let input = body.input;
-    if !valid_text(&input.client_request_id, 160)
-        || input.message.trim().is_empty()
-        || input.message.chars().count() > 20_000
-        || !valid_text(&input.agent, 80)
-        || input.model_selection.as_ref().is_some_and(|selection| {
-            !valid_text(&selection.model_entity_id, 120)
-                || !valid_text(&selection.model_name, 240)
-                || selection
-                    .model_upstream_name
-                    .as_deref()
-                    .is_some_and(|name| !valid_text(name, 240))
-        })
-    {
-        return invalid_bridge_request("AI Session create input is invalid.");
-    }
-    match state
-        .mini_app_bridge
-        .create_ai_session(&body.binding, input)
-        .await
-    {
+    match state.mini_app_bridge.cancel(&body.binding, &body.input) {
         Ok(result) => Json(json!({ "data": result })).into_response(),
         Err(error) => bridge_error(error),
     }
 }
 
-async fn execute_bridge_script(
+async fn read_bridge_catalog(
     State(state): State<AppState>,
     Path((app_id, session_id)): Path<(String, String)>,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
-    let body: BridgeRequest<MiniAppBridgeScriptExecuteInput> = match parse_bridge_body(body) {
+    if let Some(response) = require_enabled(&state) {
+        return response;
+    }
+    let body: BridgeBindingRequest = match parse_bridge_body(body) {
         Ok(body) => body,
         Err(response) => return response,
     };
     if let Err(response) = assert_bridge_path(&app_id, &session_id, &body.binding) {
         return response;
     }
-    if !valid_text(&body.input.client_request_id, 160) || !valid_text(&body.input.script_id, 80) {
-        return invalid_bridge_request("Script execution input is invalid.");
-    }
-    let mut store = state
-        .mini_apps
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    match state
-        .mini_app_bridge
-        .execute_script(&mut store, &body.binding, body.input)
-    {
-        Ok(result) => Json(json!({ "data": result })).into_response(),
-        Err(error) => bridge_error(error),
-    }
-}
-
-async fn read_bridge_script_run(
-    State(state): State<AppState>,
-    Path((app_id, session_id)): Path<(String, String)>,
-    Json(body): Json<serde_json::Value>,
-) -> Response {
-    let body: BridgeRequest<MiniAppBridgeScriptRunInput> = match parse_bridge_body(body) {
-        Ok(body) => body,
-        Err(response) => return response,
-    };
-    if let Err(response) = assert_bridge_path(&app_id, &session_id, &body.binding) {
-        return response;
-    }
-    if !valid_text(&body.input.run_id, 160) {
-        return invalid_bridge_request("Script run ID is invalid.");
-    }
-    match state
-        .mini_app_bridge
-        .read_script_run(&body.binding, &body.input)
-    {
-        Ok(result) => Json(json!({ "data": result })).into_response(),
-        Err(error) => bridge_error(error),
-    }
-}
-
-async fn cancel_bridge_script_run(
-    State(state): State<AppState>,
-    Path((app_id, session_id)): Path<(String, String)>,
-    Json(body): Json<serde_json::Value>,
-) -> Response {
-    let body: BridgeRequest<MiniAppBridgeScriptRunInput> = match parse_bridge_body(body) {
-        Ok(body) => body,
-        Err(response) => return response,
-    };
-    if let Err(response) = assert_bridge_path(&app_id, &session_id, &body.binding) {
-        return response;
-    }
-    if !valid_text(&body.input.run_id, 160) {
-        return invalid_bridge_request("Script run ID is invalid.");
-    }
-    match state
-        .mini_app_bridge
-        .cancel_script_run(&body.binding, &body.input)
-        .await
-    {
+    match state.mini_app_bridge.catalog(&body.binding) {
         Ok(result) => Json(json!({ "data": result })).into_response(),
         Err(error) => bridge_error(error),
     }
@@ -662,9 +445,13 @@ async fn cancel_bridge_script_run(
 async fn close_bridge_session(
     State(state): State<AppState>,
     Path((app_id, session_id)): Path<(String, String)>,
-    Json(body): Json<serde_json::Value>,
+    body: Option<Json<serde_json::Value>>,
 ) -> Response {
-    let body: BridgeCloseRequest = match parse_bridge_body(body) {
+    if let Some(response) = require_enabled(&state) {
+        return response;
+    }
+    let body = body.map(|Json(value)| value).unwrap_or_else(|| json!({}));
+    let body: BridgeBindingRequest = match parse_bridge_body(body) {
         Ok(body) => body,
         Err(response) => return response,
     };

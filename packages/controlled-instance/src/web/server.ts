@@ -80,7 +80,14 @@ import { projectAgentRunMemberStatus } from "./agent-run-member-status";
 import { nodeAgentApiRoute, publicApiRoute, registerAuth, resolveWebAuth } from "./auth";
 import { registerMiniAppRoutes } from "./mini-app-routes";
 import { MiniAppPackageStore } from "../mini-apps/package-store";
-import { MiniAppScriptExecutor } from "../mini-apps/script-executor";
+import { MiniAppBridgeController } from "../mini-apps/bridge";
+import {
+  FileMiniAppStorage,
+  LocalExecutionProvider,
+  MiniAppProviderRegistry,
+  MiniAppRuntime,
+  NodeExecutorAdapter,
+} from "@task-handoff/mini-app-runtime";
 import { InstanceShellRuntime, registerInstanceShellRoute } from "./instance-shell";
 import { AiSessionMessageDeltaCoalescer } from "./ai-session-message-delta-coalescer";
 import { projectAiSessionAuthorityChange } from "./ai-session-authority-events";
@@ -776,8 +783,22 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   const startedAt = new Date().toISOString();
   const storagePaths = resolveStoragePaths();
   const managedAppRoot = process.env.TASK_HANDOFF_MANAGED_APP_ROOT || path.join(storagePaths.dataDir, "managed-apps");
-  const miniAppPackageStore = new MiniAppPackageStore(process.env.TASK_HANDOFF_MINI_APP_ROOT || path.join(storagePaths.dataDir, "mini-apps"));
-  const miniAppScriptExecution = await MiniAppScriptExecutor.create();
+  const miniAppRoot = process.env.TASK_HANDOFF_MINI_APP_ROOT || path.join(storagePaths.dataDir, "mini-apps");
+  const miniAppPackageStore = new MiniAppPackageStore(miniAppRoot);
+  const miniAppsEnabled = process.env.TASK_HANDOFF_MINI_APPS_ENABLED === "1";
+  let miniAppRuntime: MiniAppRuntime | undefined;
+  let miniAppBridge: MiniAppBridgeController | undefined;
+  let miniAppEngineCapabilities: Awaited<ReturnType<MiniAppRuntime["probeProvider"]>>["engines"] | undefined;
+  if (miniAppsEnabled) {
+    const nodeExecutor = await NodeExecutorAdapter.create({
+      nodeExecutable: process.env.TASK_HANDOFF_MINI_APP_NODE_EXECUTABLE?.trim() || process.execPath,
+    });
+    const providers = new MiniAppProviderRegistry()
+      .register(new LocalExecutionProvider({ executors: [nodeExecutor] }));
+    miniAppRuntime = new MiniAppRuntime({ providers });
+    const probe = await miniAppRuntime.probeProvider("local").catch(() => undefined);
+    miniAppEngineCapabilities = probe?.engines;
+  }
   let nodeAgentClient!: NodeAgentRegistrationClient;
   const gitCredentialBroker = new GitCredentialBroker({ nodeAgentClient: () => nodeAgentClient });
   await gitCredentialBroker.start();
@@ -952,7 +973,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     installEnvironment,
     desktopService.status(),
     browserControl.capabilities(),
-    miniAppScriptExecution.available,
+    miniAppEngineCapabilities,
   ));
   const resolveStoryCreateAppendedPrompt = async (storyId?: string) => {
     if (!storyId || !nodeAgentClient.enabled() || !(await nodeAgentClient.supportsStoryContextPrompting())) return undefined;
@@ -2157,18 +2178,29 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     message: "Instance registration token is required.",
     requireControlled: true,
   });
-  registerMiniAppRoutes(app, miniAppPackageStore, {
-    workspaceRoots: repositoryWorkspaceRootsFromEnv().length
-      ? repositoryWorkspaceRootsFromEnv()
-      : [process.env.TASK_HANDOFF_WORKSPACE || process.cwd()],
-    bridge: {
+  const miniAppWorkspaceRoots = repositoryWorkspaceRootsFromEnv().length
+    ? repositoryWorkspaceRootsFromEnv()
+    : [process.env.TASK_HANDOFF_WORKSPACE || process.cwd()];
+  if (miniAppsEnabled && miniAppRuntime) {
+    miniAppBridge = new MiniAppBridgeController({
       instanceId,
-      workspaceRoot: repositoryWorkspaceRootsFromEnv()[0] || process.env.TASK_HANDOFF_WORKSPACE || process.cwd(),
+      store: miniAppPackageStore,
+      runtime: miniAppRuntime,
+      workspaceRoot: miniAppWorkspaceRoots[0],
+      dataRoot: path.join(miniAppRoot, "data"),
+      storage: new FileMiniAppStorage(path.join(miniAppRoot, "storage")),
       aiSessions,
       aiSessionCreate,
       aiSessionTimeline: aiSessionController,
-      scriptExecution: miniAppScriptExecution,
-    },
+    });
+  }
+  registerMiniAppRoutes(app, miniAppPackageStore, {
+    enabled: miniAppsEnabled,
+    workspaceRoots: miniAppWorkspaceRoots,
+    ...(miniAppBridge ? { bridge: miniAppBridge } : {}),
+  });
+  app.addHook("onClose", async () => {
+    await miniAppRuntime?.dispose();
   });
   app.get("/api/internal/node-agent/process-identity", nodeAgentProcessRoute, async () => ({
     data: {
@@ -2547,7 +2579,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       installEnvironment,
       desktopService.status(),
       browserControl.capabilities(),
-      miniAppScriptExecution.available,
+      miniAppEngineCapabilities,
     );
     return {
       data: {
@@ -2560,7 +2592,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   });
 
   app.get("/api/instance/capabilities", async () => ({
-    data: controlledInstanceCapabilities(appRuntime, aiSessionController.timelineCapabilities(), aiSessionProviderCapabilities(), gitCredentialBrokerInstalled, installEnvironment, desktopService.status(), browserControl.capabilities(), miniAppScriptExecution.available),
+    data: controlledInstanceCapabilities(appRuntime, aiSessionController.timelineCapabilities(), aiSessionProviderCapabilities(), gitCredentialBrokerInstalled, installEnvironment, desktopService.status(), browserControl.capabilities(), miniAppEngineCapabilities),
   }));
 
   app.get("/api/workspace/status", async () => ({

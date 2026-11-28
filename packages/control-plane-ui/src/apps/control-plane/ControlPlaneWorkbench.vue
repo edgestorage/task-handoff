@@ -497,6 +497,7 @@
           :can-interact-remote-desktop="canInteractRemoteDesktop"
           :active-key="storyResourceSidebar.activeKey.value"
           :instances="boardInstancesWithAiSessions"
+          :mini-apps="miniAppCatalog.apps(storyResourceTargetInstanceId)"
           :target-instance="storyResourceTargetInstance"
           :target-ai-session-id="storyResourceTargetAiSessionId"
             :launching="storyResourceLaunching"
@@ -508,6 +509,7 @@
             @open-remote-desktop="(instanceId, sessionId) => routeStoryRemoteDesktop({ instanceId, sessionId })"
             @reorder="storyResourceSidebar.reorder"
             @launch-app="launchStoryResourceApp"
+            @open-mini-app="openStoryMiniAppResource"
             @focus-app-session="(instanceId, sessionId) => storyResourceSidebar.focusApp(instanceId, sessionId)"
             @open-repository="openStoryRepositoryResource"
           />
@@ -699,7 +701,13 @@
       :manage-app="manageInstanceApp"
       :check-app-update="runInstanceAppUpdateCheck"
       :update-instance="updateInstanceSettings"
+      :mini-app-snapshot="instanceSettingsId ? miniAppCatalog.snapshots[instanceSettingsId] : undefined"
+      :mini-app-loading="Boolean(instanceSettingsId && miniAppCatalog.loading[instanceSettingsId])"
+      :mini-app-error="instanceSettingsId ? miniAppCatalog.errors[instanceSettingsId] || '' : ''"
+      :refresh-mini-apps="miniAppCatalog.refresh"
+      :update-mini-app-settings="miniAppCatalog.updateSettings"
       @open-app-session="focusAppSessionById"
+      @open-mini-app="openMiniAppFromSettings"
       @open-model-settings="openControlPlaneModelSettings"
     />
 
@@ -717,6 +725,7 @@ import { useEventListener } from "@vueuse/core";
 import { BookOpen, Bot, Boxes, Check, ChevronDown, CircleAlert, ClipboardCheck, Container, Download, House, Laptop, LayoutGrid, LoaderCircle, LogOut, Maximize2, Minus, PanelRight, Pause, RefreshCw, Settings, UserRound, X } from "@lucide/vue";
 import "@xterm/xterm/css/xterm.css";
 import { cancelStoryDecision, checkInstanceAppUpdate, controlPlaneQueryKeys, decideNodeControlPlaneTrust, decideStoryDecision, fetchInstanceBoardPayload, getInstanceAppManagement, getInstanceResourceMetrics, installInstanceApp, instanceBoardQueryOptions, launchAppSession, listNodeControlPlaneTrust, logoutControlPlane, nodeLocalFoldersQueryOptions, renameAppSession, resolveAiSessionApproval, saveEnvironmentTemplate, stopAppSession, uninstallInstanceApp, updateControlledInstance, updateInstanceApp, useAuthSessionQuery, useCloudAccountNodesQuery, useControlPlaneAiSessionsQuery, useControlPlaneAppSessionsQuery, useControlPlaneSettingsQuery, useControlPlaneStatusQuery, useCurrentAccessQuery, useInstanceBoardQuery, useInstanceDirectoryQuery, useModelsQuery, useNodesQuery, useServerUpdateCheckQuery } from "../../api/queries";
+import { clearMiniAppFrontendCache } from "./instance-detail/miniAppFrontendRuntime.ts";
 import { sharedControlPlaneClient } from "../../api/sharedClient";
 import { authorizationCacheEpoch as currentAccessEpoch, authorizationCacheEpochChanged as authorizationEpochChanged, preserveAcrossAuthorizationChange, signedOutAuthSession } from "../../api/authorizationCache";
 import type { ControlPlaneInstanceResourceEntry } from "@task-handoff/control-plane-client";
@@ -1068,7 +1077,7 @@ const configSyncDialogOpen = computed({
   },
 });
 const instanceSettingsId = ref("");
-const instanceSettingsSection = ref<"general" | "ai" | "browser" | "codex" | "models" | "git-credentials" | "remote-desktop" | "apps">("general");
+const instanceSettingsSection = ref<"general" | "ai" | "browser" | "codex" | "models" | "git-credentials" | "remote-desktop" | "apps" | "mini-apps">("general");
 const instanceSettingsOpen = computed({
   get: () => Boolean(instanceSettingsId.value),
   set: (open: boolean) => {
@@ -1492,6 +1501,14 @@ const storyResourceTargetInstance = computed(() => {
     ? boardInstancesWithAiSessions.value.find((instance) => instance.id === selection.instanceId)
     : undefined;
 });
+watch(
+  () => {
+    const instance = storyResourceTargetInstance.value;
+    return instance && supportsControlledInstanceMiniApps(instance.capabilities) ? [instance.id] : [];
+  },
+  (instanceIds) => { void miniAppCatalog.ensure(instanceIds); },
+  { immediate: true },
+);
 const storyResourceSidebar = useStoryResourceSidebar({
   aiSessionId: storyResourceTargetAiSessionId,
   instanceId: storyResourceTargetInstanceId,
@@ -2642,11 +2659,19 @@ async function runInstanceAppUpdateCheck(instanceId: string, appId: string) {
   instanceAppManagement.applyUpdateCheck(instanceId, response.check);
 }
 
-function openInstanceSettings(instanceId: string, section: "general" | "ai" | "browser" | "codex" | "models" | "git-credentials" | "remote-desktop" | "apps" = "general") {
+function openInstanceSettings(instanceId: string, section: "general" | "ai" | "browser" | "codex" | "models" | "git-credentials" | "remote-desktop" | "apps" | "mini-apps" = "general") {
   if (!boardInstancesWithAppSessions.value.some((instance) => instance.id === instanceId)) return;
   instanceSettingsSection.value = section;
   instanceSettingsId.value = instanceId;
   closeFloatingLayers();
+}
+
+async function openMiniAppFromSettings(instanceId: string, appId: string) {
+  const instance = boardInstancesWithAppSessions.value.find((candidate) => candidate.id === instanceId);
+  if (!instance) return;
+  instanceSettingsOpen.value = false;
+  await nextTick();
+  await launchBoardSelectedApp(instance, appId);
 }
 
 // Profile 运行会话的唯一权威入口：切换实例视图并聚焦该会话，不发起新的启动请求。
@@ -2869,6 +2894,12 @@ function openStoryRepositoryResource(
   storyResourceSidebar.openRepository(repositoryResource(aiSessionId, instanceId, sessionKind, sessionId, page, filePath, cwdFolderId));
 }
 
+function openStoryMiniAppResource(instanceId: string, appId: string) {
+  const aiSessionId = storyResourceTargetAiSessionId.value;
+  if (!aiSessionId || storyResourceTargetInstanceId.value !== instanceId || !miniAppCatalog.app(instanceId, appId)) return;
+  storyResourceSidebar.openMiniApp(instanceId, appId);
+}
+
 async function closeStoryResource(key: string) {
   const resource = storyResourceSidebar.resources.value.find((candidate) => storyResourceKey(candidate) === key);
   if (!resource || storyResourceClosingKey.value) return;
@@ -2881,6 +2912,7 @@ async function closeStoryResource(key: string) {
       closeRepository: storyResourceSidebar.removeRepository,
       closeEmbeddedBrowser: storyResourceSidebar.removeBrowser,
       closeRemoteDesktop: storyResourceSidebar.removeRemoteDesktop,
+      closeMiniApp: storyResourceSidebar.removeMiniApp,
     });
   } catch (error) {
     showToast(errorText(error), storyResourceErrorToast);
@@ -2916,6 +2948,7 @@ async function signOut() {
   try {
     const currentSession = authSession.data.value;
     await logoutControlPlane();
+    await clearMiniAppFrontendCache().catch(() => undefined);
     await queryClient.cancelQueries();
     queryClient.removeQueries({ predicate: (query) => String(query.queryKey[0] || "") !== "auth-session" });
     if (currentSession) {

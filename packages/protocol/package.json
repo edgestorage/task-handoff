@@ -70,6 +70,10 @@
       "types": "./src/client-request-id.ts",
       "default": "./src/client-request-id.ts"
     },
+    "./crypto": {
+      "types": "./src/crypto.ts",
+      "default": "./src/crypto.ts"
+    },
     "./ai-session-hierarchy": {
       "types": "./src/ai-session-hierarchy.ts",
       "default": "./src/ai-session-hierarchy.ts"
@@ -119,8 +123,8 @@
       "default": "./src/mini-app-public.ts"
     },
     "./mini-app-internal": {
-      "types": "./src/mini-apps.ts",
-      "default": "./src/mini-apps.ts"
+      "types": "./src/mini-app-internal.ts",
+      "default": "./src/mini-app-internal.ts"
     },
     "./browser-tunnel": {
       "types": "./src/browser-tunnel.ts",
@@ -217,6 +221,7 @@
   },
   "dependencies": {
     "@noble/hashes": "1.8.0",
+    "@task-handoff/mini-app-protocol": "workspace:*",
     "zod": "^4.6.7"
   }
 }

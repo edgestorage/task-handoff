@@ -447,6 +447,7 @@ dependencies = [
  "regex",
  "remote-desktop-protocol",
  "reqwest",
+ "semver",
  "serde",
  "serde_json",
  "sha2",

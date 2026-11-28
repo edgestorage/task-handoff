@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "kind": "mini-app",
+  "name": "Workspace panel",
+  "description": "Read workspace state",
+  "frontend": {
+    "entry": "index.html",
+    "renderer": "web"
+  },
+  "backend": {
+    "runtime": {
+      "engine": "node",
+      "abiVersion": 1,
+      "entry": "index.js",
+      "node": {
+        "versionRange": ">=24.0.0",
+        "dependencies": []
+      }
+    },
+    "methods": [
+      {
+        "id": "workspace.read",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": ["path"]
+        },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "content": {
+              "type": "string"
+            }
+          },
+          "required": ["path", "content"]
+        },
+        "effect": "read",
+        "capabilities": ["workspace.read"],
+        "idempotent": true,
+        "timeoutMs": 30000,
+        "maxOutputBytes": 1048576
+      }
+    ]
+  }
+}

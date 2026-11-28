@@ -304,19 +304,14 @@ These 66 registrations are outside the pinned `v0.0.47` release snapshot.
 | `POST` | `/api/internal/remote-desktop/stop` | Node Agent | JSON | 200 |
 | `POST` | `/api/internal/remote-desktop/takeover` | Node Agent | JSON | 200 |
 | `PUT` | `/api/internal/remote-desktop/settings` | Node Agent | JSON | 200 |
-| `POST` | `/api/internal/node-agent/mini-apps/prepare` | Node Agent | JSON | 201 |
+| `POST` | `/api/internal/node-agent/mini-apps/prepare` | Node Agent | JSON | 200 |
 | `POST` | `/api/internal/node-agent/mini-apps/gc` | Node Agent | JSON | 200 |
-| `GET` | `/api/internal/node-agent/mini-apps/frontends/:digest` | Node Agent | JSON | 200 |
-| `GET` | `/api/internal/node-agent/mini-apps/frontends/:digest/files/*` | Node Agent | File | 200 |
+| `GET` | `/api/internal/node-agent/mini-apps/manifests/:manifestDigest/frontends/:digest` | Node Agent | JSON | 200 |
+| `GET` | `/api/internal/node-agent/mini-apps/manifests/:manifestDigest/frontends/:digest/files/*` | Node Agent | File | 200 |
 | `POST` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions` | Node Agent | JSON | 201 |
-| `POST` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/files/read` | Node Agent | JSON | 200 |
-| `POST` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/list` | Node Agent | JSON | 200 |
-| `POST` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/read` | Node Agent | JSON | 200 |
-| `POST` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/turns/read` | Node Agent | JSON | 200 |
-| `POST` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/create` | Node Agent | JSON | 200 |
-| `POST` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/scripts/execute` | Node Agent | JSON | 200 |
-| `POST` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/scripts/runs/read` | Node Agent | JSON | 200 |
-| `POST` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/scripts/runs/cancel` | Node Agent | JSON | 200 |
+| `POST` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/backend/invoke` | Node Agent | JSON | 200 |
+| `POST` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/backend/cancel` | Node Agent | JSON | 200 |
+| `POST` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/backend/catalog` | Node Agent | JSON | 200 |
 | `DELETE` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId` | Node Agent | JSON | 200 |
 
 ## Additional contract families

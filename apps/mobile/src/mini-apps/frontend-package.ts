@@ -20,7 +20,6 @@ export type MaterializedMiniAppFrontend = {
 
 export function assertMiniAppDeliveryMatchesRef(delivery: MiniAppFrontendDelivery, ref: MiniAppFrontendArtifactRef) {
   if (delivery.ref.digest !== ref.digest
-    || delivery.ref.manifestDigest !== ref.manifestDigest
     || delivery.ref.sizeBytes !== ref.sizeBytes
     || delivery.ref.fileCount !== ref.fileCount) {
     throw new Error('The frontend package does not match the active App revision.');

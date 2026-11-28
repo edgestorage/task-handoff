@@ -127,7 +127,7 @@ export function isTrustedMobileCloudRelayUrl(url: URL) {
 const configuredScheme = Array.isArray(Constants.expoConfig?.scheme) ? Constants.expoConfig.scheme[0] : Constants.expoConfig?.scheme;
 export const mobileAppScheme = typeof configuredScheme === 'string' && configuredScheme.length > 0 ? configuredScheme : 'taskhandoff';
 
-export type MobileFeatureFlag = 'officialAccount';
+export type MobileFeatureFlag = 'officialAccount' | 'miniApps';
 
 export function isMobileFeatureEnabled(flag: MobileFeatureFlag) {
   const flags = Constants.expoConfig?.extra?.featureFlags;

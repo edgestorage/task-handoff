@@ -22,22 +22,13 @@ require.extensions[".ts"] = (module, filename) => {
 
 const { normalizeControlledInstanceCapabilities, supportsControlledInstanceMiniApps } = require("@task-handoff/protocol/control-plane");
 const {
-  MINI_APP_BRIDGE_CAPABILITY,
-  MINI_APP_BRIDGE_FILE_MAX_BYTES,
   MINI_APP_BRIDGE_SESSION_TTL_MS,
   MINI_APP_OPENING_LEASE_TTL_MS,
-  MINI_APP_SCRIPT_DEFAULT_MAX_OUTPUT_BYTES,
-  MINI_APP_SCRIPT_DEFAULT_TIMEOUT_MS,
-  MINI_APP_SCRIPT_MAX_CONCURRENT_RUNS,
-  MINI_APP_SCRIPT_MAX_OUTPUT_BYTES,
-  MINI_APP_SCRIPT_MAX_TIMEOUT_MS,
-  MINI_APP_SCRIPT_RUN_RETENTION_MS,
+  MiniAppBridgeCapabilitiesSchema,
   MiniAppChangeTypeSchema,
   MiniAppEventType,
   MiniAppPackageErrorCodeSchema,
   MiniAppSnapshotChangedEventSchema,
-  MiniAppScriptRunErrorCodeSchema,
-  MiniAppScriptRunStatusSchema,
   unsupportedMiniAppCapabilities,
 } = require("@task-handoff/protocol/mini-app-internal");
 const { eventTopic, normalizeEventEnvelope } = require("@task-handoff/protocol/events");
@@ -67,9 +58,13 @@ function sourceRoutes(relativePath) {
   return routes.sort();
 }
 
-test("private mini-app route surfaces match the shared contract", () => {
+test("private mini-app route surfaces match the backend-only Bridge contract", () => {
+  const nodeAgentPrivateRoutes = [
+    ...sourceRoutes("packages/node-agent/src/mini-apps/routes.ts"),
+    ...sourceRoutes("packages/node-agent/src/stories/routes.ts").filter((route) => route.includes("mini-app")),
+  ].sort();
   assert.deepEqual(
-    sourceRoutes("packages/node-agent/src/mini-apps/routes.ts"),
+    nodeAgentPrivateRoutes,
     [...contract.routes.nodeAgentPrivate].sort(),
   );
   assert.deepEqual(
@@ -82,29 +77,32 @@ test("private mini-app route surfaces match the shared contract", () => {
   );
 });
 
-test("controlled-instance package storage keeps both artifacts private and content addressed", (t) => {
+test("controlled-instance package storage keeps frontend and backend artifacts private and content addressed", (t) => {
   const storageRoot = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-mini-app-contract-"));
   t.after(() => fs.rmSync(storageRoot, { recursive: true, force: true }));
   const store = new MiniAppPackageStore(storageRoot);
   const fixtureRoot = path.join(__dirname, "fixtures/mini-app-packages");
   const prepared = store.prepareRevision({
     revision: 1,
-    frontendDir: path.join(fixtureRoot, "frontend"),
-    instanceDir: path.join(fixtureRoot, "instance"),
+    projectDir: fixtureRoot,
   });
+  const manifestHash = prepared.manifestDigest.slice("sha256:".length);
   const frontendHash = prepared.frontend.ref.digest.slice("sha256:".length);
-  const instanceHash = prepared.instance.ref.digest.slice("sha256:".length);
+  const backendHash = prepared.backend.ref.digest.slice("sha256:".length);
   const expectedPaths = [
+    path.join(storageRoot, contract.storage.manifests.replace("<sha256-hex>", manifestHash)),
+    path.join(storageRoot, contract.storage.manifestIndex.replace("<sha256-hex>", manifestHash)),
     path.join(storageRoot, contract.storage.frontend.replace("<sha256-hex>", frontendHash)),
-    path.join(storageRoot, contract.storage.instance.replace("<sha256-hex>", instanceHash)),
+    path.join(storageRoot, contract.storage.backend.replace("<sha256-hex>", backendHash)),
     path.join(storageRoot, contract.storage.frontendIndex.replace("<sha256-hex>", frontendHash)),
-    path.join(storageRoot, contract.storage.instanceIndex.replace("<sha256-hex>", instanceHash)),
+    path.join(storageRoot, contract.storage.backendIndex.replace("<sha256-hex>", backendHash)),
     path.join(storageRoot, contract.storage.staging),
   ];
   for (const expected of expectedPaths) assert.equal(fs.existsSync(expected), true, expected);
   assert.equal(JSON.stringify(prepared.appRevision).includes(storageRoot), false);
-  assert.equal(fs.existsSync(path.join(storageRoot, "instance", frontendHash)), false);
-  assert.equal(fs.existsSync(path.join(storageRoot, "frontend", instanceHash)), false);
+  assert.equal(fs.existsSync(path.join(storageRoot, "backend", frontendHash)), false);
+  assert.equal(fs.existsSync(path.join(storageRoot, "frontend", backendHash)), false);
+  assert.deepEqual(prepared.appRevision.backend, prepared.backend.ref);
 });
 
 test("v0.0.62 compatibility contract preserves unrelated capability and migration behavior", () => {
@@ -122,18 +120,14 @@ test("v0.0.62 compatibility contract preserves unrelated capability and migratio
   assert.deepEqual(miniAppMigrations, contract.compatibility.nodeAgentMigrations);
 });
 
-test("Bridge limits, opening leases, and event semantics stay frozen by the contract", () => {
+test("Bridge limits, execution binding, opening leases, and event semantics stay frozen by the contract", () => {
   assert.equal(contract.bridge.sessionTtlMs, MINI_APP_BRIDGE_SESSION_TTL_MS);
-  assert.equal(contract.bridge.fileMaxBytes, MINI_APP_BRIDGE_FILE_MAX_BYTES);
-  assert.equal(contract.scripts.capability, MINI_APP_BRIDGE_CAPABILITY.ScriptExecute);
-  assert.equal(contract.scripts.defaultTimeoutMs, MINI_APP_SCRIPT_DEFAULT_TIMEOUT_MS);
-  assert.equal(contract.scripts.maxTimeoutMs, MINI_APP_SCRIPT_MAX_TIMEOUT_MS);
-  assert.equal(contract.scripts.defaultMaxOutputBytes, MINI_APP_SCRIPT_DEFAULT_MAX_OUTPUT_BYTES);
-  assert.equal(contract.scripts.maxOutputBytes, MINI_APP_SCRIPT_MAX_OUTPUT_BYTES);
-  assert.equal(contract.scripts.maxConcurrentRuns, MINI_APP_SCRIPT_MAX_CONCURRENT_RUNS);
-  assert.equal(contract.scripts.runRetentionMs, MINI_APP_SCRIPT_RUN_RETENTION_MS);
-  assert.deepEqual(contract.scripts.statuses, MiniAppScriptRunStatusSchema.options);
-  assert.deepEqual(contract.scripts.errorCodes, MiniAppScriptRunErrorCodeSchema.options);
+  assert.deepEqual(contract.bridge.capabilities, MiniAppBridgeCapabilitiesSchema.keyof().options);
+  assert.equal(contract.bridge.backend.methodApi, "invoke(method, input)");
+  assert.equal(contract.bridge.backend.artifactExposure, "none");
+  assert.equal(contract.bridge.backend.providerResolution, "server-side");
+  assert.equal(contract.bridge.backend.frontendFileAccess, "worker capability only");
+  assert.deepEqual(contract.authorization.executionBinding, ["appId", "revision", "backendDigest", "providerId", "providerRef"]);
   assert.equal(contract.concurrency.openingLeaseTtlMs, MINI_APP_OPENING_LEASE_TTL_MS);
   assert.equal(contract.notifications.changeEvent, MiniAppEventType.Changed);
   assert.deepEqual([...contract.errors.package].sort(), [...MiniAppPackageErrorCodeSchema.options].sort());
@@ -152,4 +146,22 @@ test("Bridge limits, opening leases, and event semantics stay frozen by the cont
       revision: 7,
     },
   );
+});
+
+test("Bridge authorization cases cover only actor, revision, and session boundaries", () => {
+  const expectedIds = [
+    "actor-changed",
+    "view-changed",
+    "revision-changed",
+    "frontend-digest-changed",
+    "backend-digest-changed",
+    "app-changed",
+    "session-rebind",
+    "session-expired",
+  ];
+  assert.deepEqual(contract.bridge.authorizationCases.map((entry) => entry.id), expectedIds);
+  for (const entry of contract.bridge.authorizationCases) {
+    assert.equal("filePath" in entry, false);
+    assert.equal("aiSessionId" in entry, false);
+  }
 });

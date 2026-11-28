@@ -643,6 +643,9 @@ importers:
 
   packages/control-plane-client:
     dependencies:
+      '@task-handoff/mini-app-protocol':
+        specifier: workspace:*
+        version: link:../mini-app-protocol
       '@task-handoff/protocol':
         specifier: workspace:*
         version: link:../protocol
@@ -738,6 +741,9 @@ importers:
       autoprefixer:
         specifier: ^10.4.23
         version: 10.5.0(postcss@8.5.15)
+      fake-indexeddb:
+        specifier: ^6.2.8
+        version: 6.2.8
       jsdom:
         specifier: 20.0.3
         version: 20.0.3
@@ -783,6 +789,12 @@ importers:
       '@task-handoff/core':
         specifier: workspace:*
         version: link:../core
+      '@task-handoff/mini-app-protocol':
+        specifier: workspace:*
+        version: link:../mini-app-protocol
+      '@task-handoff/mini-app-runtime':
+        specifier: workspace:*
+        version: link:../mini-app-runtime
       '@task-handoff/protocol':
         specifier: workspace:*
         version: link:../protocol
@@ -912,6 +924,48 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  packages/mini-app-protocol:
+    dependencies:
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+
+  packages/mini-app-runtime:
+    dependencies:
+      '@task-handoff/mini-app-protocol':
+        specifier: workspace:*
+        version: link:../mini-app-protocol
+      semver:
+        specifier: ^7.8.5
+        version: 7.8.5
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@types/semver':
+        specifier: ^7.7.1
+        version: 7.7.1
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+
+  packages/mini-app-sdk:
+    dependencies:
+      '@task-handoff/mini-app-protocol':
+        specifier: workspace:*
+        version: link:../mini-app-protocol
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+
   packages/node-agent:
     dependencies:
       '@fastify/websocket':
@@ -963,6 +1017,9 @@ importers:
       '@noble/hashes':
         specifier: 1.8.0
         version: 1.8.0
+      '@task-handoff/mini-app-protocol':
+        specifier: workspace:*
+        version: link:../mini-app-protocol
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -5193,6 +5250,10 @@ packages:
 
   extend@3.0.2:
     resolution: {integrity: sha512-fjquC59cD7CyW6urNXK0FBufkZcoiGG80wTuPujX590cB5Ttln20E2UB4S/WARVqhXffZl2LNgS+gQdPIIim/g==}
+
+  fake-indexeddb@6.2.8:
+    resolution: {integrity: sha512-mpVW/HLUqwKXJ6F/s0hMgdK1eQfM4ncTHDioNGHWL0WKV3VcZCoZq1NKgboBbAge07aRCO7L48yziKssL59XEQ==}
+    engines: {node: '>=18'}
 
   fast-decode-uri-component@1.0.1:
     resolution: {integrity: sha512-WKgKWg5eUxvRZGwW8FvfbaH7AXSh2cL+3j5fMGzUMCxWBJ3dV3a7Wz8y2f/uQ0e3B6WmodD3oS54jTQ9HVTIIg==}
@@ -13675,6 +13736,8 @@ snapshots:
       - supports-color
 
   extend@3.0.2: {}
+
+  fake-indexeddb@6.2.8: {}
 
   fast-decode-uri-component@1.0.1: {}
 

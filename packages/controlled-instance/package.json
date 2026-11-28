@@ -32,6 +32,8 @@
     "@task-handoff/ai-session-runtime": "workspace:*",
     "@task-handoff/app-runtime": "workspace:*",
     "@task-handoff/core": "workspace:*",
+    "@task-handoff/mini-app-protocol": "workspace:*",
+    "@task-handoff/mini-app-runtime": "workspace:*",
     "@task-handoff/protocol": "workspace:*",
     "chokidar": "^5.0.0",
     "cron-parser": "^5.7.0",

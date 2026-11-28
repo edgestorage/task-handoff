@@ -22,6 +22,7 @@ import { InstanceDetailContent } from './InstanceDetailContent';
 import { instanceLifecycleActionLabel } from './instance-lifecycle';
 import { RESOURCE_NAME_MAX_LENGTH, validateResourceName } from './resource-name';
 import { useInstanceMiniApps } from '../mini-apps/use-instance-mini-apps';
+import { isMobileFeatureEnabled } from '../platform/build-variant';
 
 type RenameTarget = 'instance' | 'node';
 
@@ -39,7 +40,7 @@ export function InstanceDetailScreen({ embeddedHeader = false, instanceId, pane 
   const [closingAllSessions, setClosingAllSessions] = useState(false);
   const instance = state.instances.find((candidate) => candidate.id === instanceId);
   const node = instance ? state.nodes.find((candidate) => candidate.id === instance.nodeId) : undefined;
-  const miniAppsAvailable = Boolean(instance && supportsControlledInstanceMiniApps(instance.capabilities));
+  const miniAppsAvailable = Boolean(isMobileFeatureEnabled('miniApps') && instance && supportsControlledInstanceMiniApps(instance.capabilities));
   const miniApps = useInstanceMiniApps(instanceId, controlPlaneId || 'instance-detail', miniAppsAvailable);
   if (!instance) {
     return <Screen contentContainerStyle={styles.emptyScreen}><EmptyState icon="layers-outline" message={t('instance.notFound')} /></Screen>;

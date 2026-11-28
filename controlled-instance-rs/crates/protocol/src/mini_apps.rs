@@ -1,32 +1,146 @@
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-pub const MINI_APP_PROTOCOL_VERSION: &str = "2026-11-26";
+pub const MINI_APP_PROTOCOL_VERSION: &str = "2026-11-28";
+pub const MINI_APP_BACKEND_ABI_VERSION: u64 = 1;
 pub const MINI_APP_BRIDGE_SESSION_TTL_MS: u64 = 30 * 60 * 1_000;
-pub const MINI_APP_BRIDGE_FILE_MAX_BYTES: u64 = 1024 * 1024;
-pub const MINI_APP_SCRIPT_DEFAULT_TIMEOUT_MS: u64 = 30_000;
-pub const MINI_APP_SCRIPT_MAX_TIMEOUT_MS: u64 = 15 * 60_000;
-pub const MINI_APP_SCRIPT_DEFAULT_MAX_OUTPUT_BYTES: u64 = 1024 * 1024;
-pub const MINI_APP_SCRIPT_MAX_OUTPUT_BYTES: u64 = 16 * 1024 * 1024;
-pub const MINI_APP_SCRIPT_MAX_CONCURRENT_RUNS: usize = 2;
-pub const MINI_APP_SCRIPT_RUN_RETENTION_MS: u64 = 60 * 60 * 1_000;
+pub const MINI_APP_DEFAULT_TIMEOUT_MS: u64 = 30_000;
+pub const MINI_APP_MAX_TIMEOUT_MS: u64 = 5 * 60_000;
+pub const MINI_APP_DEFAULT_MAX_OUTPUT_BYTES: u64 = 1024 * 1024;
+pub const MINI_APP_MAX_OUTPUT_BYTES: u64 = 16 * 1024 * 1024;
+pub const MINI_APP_MAX_METHODS: usize = 128;
+pub const MINI_APP_MAX_FRONTEND_PAGES: usize = 128;
 
-pub const MINI_APP_BRIDGE_CAPABILITY_FILE_READ: &str = "workspace.file.read";
-pub const MINI_APP_BRIDGE_CAPABILITY_AI_SESSION_READ: &str = "ai-session.read";
-pub const MINI_APP_BRIDGE_CAPABILITY_AI_SESSION_CREATE: &str = "ai-session.create";
-pub const MINI_APP_BRIDGE_CAPABILITY_SCRIPT_EXECUTE: &str = "script.execute";
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+pub enum MiniAppCapability {
+    #[serde(rename = "storage")]
+    Storage,
+    #[serde(rename = "workspace.read")]
+    WorkspaceRead,
+    #[serde(rename = "workspace.write")]
+    WorkspaceWrite,
+    #[serde(rename = "http.fetch")]
+    HttpFetch,
+    #[serde(rename = "ai")]
+    Ai,
+}
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+impl MiniAppCapability {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Storage => "storage",
+            Self::WorkspaceRead => "workspace.read",
+            Self::WorkspaceWrite => "workspace.write",
+            Self::HttpFetch => "http.fetch",
+            Self::Ai => "ai",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum MiniAppMethodEffect {
+    Read,
+    Write,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MiniAppMethodDescriptor {
+    pub id: String,
+    pub input_schema: Map<String, Value>,
+    pub output_schema: Map<String, Value>,
+    pub effect: MiniAppMethodEffect,
+    #[serde(default)]
+    pub capabilities: Vec<MiniAppCapability>,
+    #[serde(default)]
+    pub idempotent: bool,
+    #[serde(default = "default_method_timeout_ms")]
+    pub timeout_ms: u64,
+    #[serde(default = "default_method_max_output_bytes")]
+    pub max_output_bytes: u64,
+}
+
+fn default_method_timeout_ms() -> u64 {
+    MINI_APP_DEFAULT_TIMEOUT_MS
+}
+
+fn default_method_max_output_bytes() -> u64 {
+    MINI_APP_DEFAULT_MAX_OUTPUT_BYTES
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MiniAppCapabilityStatus {
+    pub capability: MiniAppCapability,
+    pub available: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MiniAppBackendStatus {
+    pub available: bool,
+    pub methods: Vec<MiniAppMethodDescriptor>,
+    pub capabilities: Vec<MiniAppCapabilityStatus>,
+}
+
+impl Default for MiniAppBackendStatus {
+    fn default() -> Self {
+        Self {
+            available: false,
+            methods: Vec::new(),
+            capabilities: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MiniAppBridgeCapabilities {
     #[serde(default)]
-    pub file_read: bool,
+    pub invoke: bool,
     #[serde(default)]
-    pub ai_session_read: bool,
+    pub cancel: bool,
     #[serde(default)]
-    pub ai_session_create: bool,
-    #[serde(default)]
-    pub script_execute: bool,
+    pub catalog: bool,
+}
+
+impl Default for MiniAppBridgeCapabilities {
+    fn default() -> Self {
+        Self {
+            invoke: false,
+            cancel: false,
+            catalog: false,
+        }
+    }
+}
+
+impl MiniAppBridgeCapabilities {
+    pub fn supported() -> Self {
+        Self {
+            invoke: true,
+            cancel: true,
+            catalog: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MiniAppExecutorIsolation {
+    pub available: bool,
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MiniAppEngineCapability {
+    pub engine: String,
+    pub available: bool,
+    pub abi_versions: Vec<u64>,
+    pub isolation: MiniAppExecutorIsolation,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -35,6 +149,8 @@ pub struct MiniAppCapabilities {
     pub protocol_version: String,
     #[serde(default)]
     pub renderers: Vec<String>,
+    #[serde(default)]
+    pub engines: Vec<MiniAppEngineCapability>,
     #[serde(default)]
     pub bridge: MiniAppBridgeCapabilities,
 }
@@ -50,24 +166,17 @@ impl MiniAppCapabilities {
         Self {
             protocol_version: MINI_APP_PROTOCOL_VERSION.to_string(),
             renderers: Vec::new(),
+            engines: Vec::new(),
             bridge: MiniAppBridgeCapabilities::default(),
         }
     }
 
-    pub fn supported() -> Self {
-        Self::supported_with_scripts(false)
-    }
-
-    pub fn supported_with_scripts(script_execute: bool) -> Self {
+    pub fn supported(engines: Vec<MiniAppEngineCapability>) -> Self {
         Self {
             protocol_version: MINI_APP_PROTOCOL_VERSION.to_string(),
             renderers: vec!["web".to_string()],
-            bridge: MiniAppBridgeCapabilities {
-                file_read: true,
-                ai_session_read: true,
-                ai_session_create: true,
-                script_execute,
-            },
+            engines,
+            bridge: MiniAppBridgeCapabilities::supported(),
         }
     }
 }
@@ -81,21 +190,8 @@ pub enum MiniAppBridgeErrorCode {
     BridgeCapabilityDenied,
     BridgeRevisionMismatch,
     BridgePackageMismatch,
-    BridgeWorkspaceUnavailable,
-    BridgePathForbidden,
-    BridgeFileNotFound,
-    BridgeFileNotRegular,
-    BridgeFileTooLarge,
-    BridgeFileNotUtf8,
-    BridgeAiSessionNotFound,
-    BridgeAiSessionForbidden,
-    BridgeAiSessionCreateFailed,
-    BridgeScriptNotFound,
-    BridgeScriptInputInvalid,
-    BridgeScriptBusy,
-    BridgeScriptRunNotFound,
-    BridgeScriptRunConflict,
-    BridgeScriptUnavailable,
+    BridgeFeatureDisabled,
+    BridgeExecutionFailed,
 }
 
 impl MiniAppBridgeErrorCode {
@@ -107,23 +203,154 @@ impl MiniAppBridgeErrorCode {
             Self::BridgeCapabilityDenied => "bridge_capability_denied",
             Self::BridgeRevisionMismatch => "bridge_revision_mismatch",
             Self::BridgePackageMismatch => "bridge_package_mismatch",
-            Self::BridgeWorkspaceUnavailable => "bridge_workspace_unavailable",
-            Self::BridgePathForbidden => "bridge_path_forbidden",
-            Self::BridgeFileNotFound => "bridge_file_not_found",
-            Self::BridgeFileNotRegular => "bridge_file_not_regular",
-            Self::BridgeFileTooLarge => "bridge_file_too_large",
-            Self::BridgeFileNotUtf8 => "bridge_file_not_utf8",
-            Self::BridgeAiSessionNotFound => "bridge_ai_session_not_found",
-            Self::BridgeAiSessionForbidden => "bridge_ai_session_forbidden",
-            Self::BridgeAiSessionCreateFailed => "bridge_ai_session_create_failed",
-            Self::BridgeScriptNotFound => "bridge_script_not_found",
-            Self::BridgeScriptInputInvalid => "bridge_script_input_invalid",
-            Self::BridgeScriptBusy => "bridge_script_busy",
-            Self::BridgeScriptRunNotFound => "bridge_script_run_not_found",
-            Self::BridgeScriptRunConflict => "bridge_script_run_conflict",
-            Self::BridgeScriptUnavailable => "bridge_script_unavailable",
+            Self::BridgeFeatureDisabled => "bridge_feature_disabled",
+            Self::BridgeExecutionFailed => "bridge_execution_failed",
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MiniAppErrorCode {
+    MethodNotFound,
+    InputInvalid,
+    OutputInvalid,
+    CapabilityUnavailable,
+    CapabilityDenied,
+    ProviderUnavailable,
+    ProviderFailed,
+    BackendFailed,
+    Timeout,
+    Cancelled,
+    LimitExceeded,
+    ExecutorCrashed,
+    BackendInvalid,
+    BackendMissingDependency,
+    EngineUnavailable,
+    VersionMismatch,
+    IdempotencyConflict,
+    TransportUnavailable,
+    FeatureDisabled,
+    BridgeRequestFailed,
+}
+
+impl MiniAppErrorCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::MethodNotFound => "method_not_found",
+            Self::InputInvalid => "input_invalid",
+            Self::OutputInvalid => "output_invalid",
+            Self::CapabilityUnavailable => "capability_unavailable",
+            Self::CapabilityDenied => "capability_denied",
+            Self::ProviderUnavailable => "provider_unavailable",
+            Self::ProviderFailed => "provider_failed",
+            Self::BackendFailed => "backend_failed",
+            Self::Timeout => "timeout",
+            Self::Cancelled => "cancelled",
+            Self::LimitExceeded => "limit_exceeded",
+            Self::ExecutorCrashed => "executor_crashed",
+            Self::BackendInvalid => "backend_invalid",
+            Self::BackendMissingDependency => "backend_missing_dependency",
+            Self::EngineUnavailable => "engine_unavailable",
+            Self::VersionMismatch => "version_mismatch",
+            Self::IdempotencyConflict => "idempotency_conflict",
+            Self::TransportUnavailable => "transport_unavailable",
+            Self::FeatureDisabled => "feature_disabled",
+            Self::BridgeRequestFailed => "bridge_request_failed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MiniAppError {
+    pub code: MiniAppErrorCode,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub retryable: bool,
+}
+
+impl MiniAppError {
+    pub fn new(code: MiniAppErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            path: None,
+            retryable: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MiniAppInvokeOptions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_request_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MiniAppBridgeInvokeInput {
+    pub request_id: String,
+    pub method: String,
+    pub input: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<MiniAppInvokeOptions>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MiniAppBridgeInvokeResult {
+    pub ok: bool,
+    pub request_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<MiniAppError>,
+    #[serde(default)]
+    pub replayed: bool,
+}
+
+impl MiniAppBridgeInvokeResult {
+    pub fn success(request_id: String, method: String, result: Value) -> Self {
+        Self {
+            ok: true,
+            request_id,
+            method: Some(method),
+            result: Some(result),
+            error: None,
+            replayed: false,
+        }
+    }
+
+    pub fn failure(request_id: String, method: Option<String>, error: MiniAppError) -> Self {
+        Self {
+            ok: false,
+            request_id,
+            method,
+            result: None,
+            error: Some(error),
+            replayed: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MiniAppBridgeCancelInput {
+    pub request_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MiniAppBridgeCancelResult {
+    pub cancelled: bool,
 }
 
 /// Private binding shared by Control Plane, node-agent, and this instance.
@@ -135,14 +362,15 @@ pub struct MiniAppBridgeBinding {
     pub app_id: String,
     pub view_id: String,
     pub revision: u64,
+    pub manifest_digest: String,
     pub frontend_digest: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub instance_digest: Option<String>,
+    pub backend_digest: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub story_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MiniAppBridgeSession {
     pub id: String,
@@ -152,11 +380,9 @@ pub struct MiniAppBridgeSession {
     pub revision: u64,
     pub frontend_digest: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub instance_digest: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub story_id: Option<String>,
-    pub capabilities: MiniAppBridgeCapabilities,
-    pub workspace_id: String,
+    pub bridge: MiniAppBridgeCapabilities,
+    pub backend: MiniAppBackendStatus,
     pub expires_at: String,
 }
 
@@ -164,313 +390,6 @@ pub struct MiniAppBridgeSession {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MiniAppBridgeCloseResult {
     pub closed: bool,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum MiniAppBridgeFileEncoding {
-    #[default]
-    Utf8,
-    Base64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MiniAppBridgeFileReadInput {
-    pub path: String,
-    #[serde(default)]
-    pub encoding: MiniAppBridgeFileEncoding,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MiniAppBridgeFileReadResult {
-    pub path: String,
-    pub encoding: MiniAppBridgeFileEncoding,
-    pub content: String,
-    pub size_bytes: u64,
-    pub digest: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MiniAppBridgePagination {
-    pub page: u64,
-    pub page_size: u64,
-    pub total_items: u64,
-    pub total_pages: u64,
-    pub has_more: bool,
-}
-
-fn default_page() -> u64 {
-    1
-}
-
-fn default_page_size() -> u64 {
-    20
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MiniAppBridgeAiSessionListInput {
-    #[serde(default = "default_page")]
-    pub page: u64,
-    #[serde(default = "default_page_size")]
-    pub page_size: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MiniAppBridgeAiSessionSummary {
-    pub id: String,
-    pub agent: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    pub status: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub story_id: Option<String>,
-    pub updated_at: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MiniAppBridgeAiSessionListResult {
-    pub sessions: Vec<MiniAppBridgeAiSessionSummary>,
-    pub pagination: MiniAppBridgePagination,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MiniAppBridgeAiSessionReadInput {
-    pub session_id: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MiniAppBridgeAiSessionTurn {
-    pub id: String,
-    pub status: String,
-    pub phase: String,
-    pub started_at: String,
-    pub updated_at: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub completed_at: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MiniAppBridgeAiSessionReadResult {
-    pub session: MiniAppBridgeAiSessionSummary,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cwd: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reasoning_effort: Option<String>,
-    pub turns: Vec<MiniAppBridgeAiSessionTurn>,
-}
-
-fn default_turn_page_size() -> u64 {
-    50
-}
-
-fn default_max_text_chars() -> u64 {
-    8_000
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MiniAppBridgeAiSessionTurnReadInput {
-    pub session_id: String,
-    pub turn_id: String,
-    #[serde(default = "default_page")]
-    pub page: u64,
-    #[serde(default = "default_turn_page_size")]
-    pub page_size: u64,
-    #[serde(default = "default_max_text_chars")]
-    pub max_text_chars: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct MiniAppBridgeAiSessionItem {
-    pub id: String,
-    #[serde(rename = "type")]
-    pub item_type: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub text: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub activity_kind: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub status: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub summary: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub input: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MiniAppBridgeAiSessionTurnReadResult {
-    pub session_id: String,
-    pub turn_id: String,
-    pub items: Vec<MiniAppBridgeAiSessionItem>,
-    pub pagination: MiniAppBridgePagination,
-}
-
-fn default_create_agent() -> String {
-    "codex".to_string()
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(rename_all = "kebab-case")]
-pub enum MiniAppBridgePermissionMode {
-    #[default]
-    Ask,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum MiniAppBridgeReasoningEffort {
-    #[serde(rename = "none")]
-    NoEffort,
-    Minimal,
-    Low,
-    Medium,
-    High,
-    Xhigh,
-    Max,
-    Ultra,
-}
-
-impl MiniAppBridgeReasoningEffort {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::NoEffort => "none",
-            Self::Minimal => "minimal",
-            Self::Low => "low",
-            Self::Medium => "medium",
-            Self::High => "high",
-            Self::Xhigh => "xhigh",
-            Self::Max => "max",
-            Self::Ultra => "ultra",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MiniAppBridgeModelSelection {
-    pub model_entity_id: String,
-    pub model_name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model_upstream_name: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MiniAppBridgeAiSessionCreateInput {
-    pub client_request_id: String,
-    pub message: String,
-    #[serde(default = "default_create_agent")]
-    pub agent: String,
-    #[serde(default)]
-    pub permission_mode: MiniAppBridgePermissionMode,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model_selection: Option<MiniAppBridgeModelSelection>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reasoning_effort: Option<MiniAppBridgeReasoningEffort>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MiniAppBridgeAiSessionCreateResult {
-    pub disposition: String,
-    pub ai_session_id: String,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-pub enum MiniAppScriptRunStatus {
-    Running,
-    Succeeded,
-    Failed,
-    TimedOut,
-    Cancelled,
-    OutputTooLarge,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum MiniAppScriptRunErrorCode {
-    ScriptFailed,
-    ScriptOutputInvalid,
-    ScriptTimeout,
-    ScriptOutputTooLarge,
-    ScriptCancelled,
-    ScriptIsolationUnavailable,
-}
-
-impl MiniAppScriptRunErrorCode {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::ScriptFailed => "script_failed",
-            Self::ScriptOutputInvalid => "script_output_invalid",
-            Self::ScriptTimeout => "script_timeout",
-            Self::ScriptOutputTooLarge => "script_output_too_large",
-            Self::ScriptCancelled => "script_cancelled",
-            Self::ScriptIsolationUnavailable => "script_isolation_unavailable",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MiniAppScriptRunError {
-    pub code: MiniAppScriptRunErrorCode,
-    pub message: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MiniAppBridgeScriptExecuteInput {
-    pub client_request_id: String,
-    pub script_id: String,
-    pub input: Value,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MiniAppBridgeScriptRunInput {
-    pub run_id: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MiniAppScriptRun {
-    pub run_id: String,
-    pub client_request_id: String,
-    pub app_id: String,
-    pub revision: u64,
-    pub frontend_digest: String,
-    pub instance_digest: String,
-    pub script_id: String,
-    pub status: MiniAppScriptRunStatus,
-    pub started_at: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub completed_at: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<MiniAppScriptRunError>,
-    pub stdout: String,
-    pub stderr: String,
-    pub output_bytes: u64,
-    pub output_truncated: bool,
 }
 
 /// Additive parsing must not invalidate the surrounding capability document.
@@ -493,6 +412,7 @@ fn normalize_mini_app_capabilities(value: Value) -> MiniAppCapabilities {
             .renderers
             .iter()
             .any(|renderer| renderer != "web")
+        || capabilities.engines.len() > 32
     {
         return MiniAppCapabilities::unsupported();
     }
@@ -520,7 +440,7 @@ mod tests {
             .expect("default serializes");
         value["features"]["tty"] = serde_json::json!(true);
         value["features"]["miniApps"] = serde_json::json!({
-            "protocolVersion": "2026-11-26",
+            "protocolVersion": MINI_APP_PROTOCOL_VERSION,
             "renderers": "web"
         });
         let document: crate::ControlledInstanceCapabilities =
@@ -531,19 +451,27 @@ mod tests {
         let supported: MiniAppCapabilities = serde_json::from_value(serde_json::json!({
             "protocolVersion": MINI_APP_PROTOCOL_VERSION,
             "renderers": ["web"],
+            "engines": [{
+                "engine": "node",
+                "available": true,
+                "abiVersions": [1],
+                "isolation": { "available": true, "kind": "unshare" }
+            }],
+            "bridge": { "invoke": true, "cancel": true, "catalog": true },
             "future": true
         }))
         .expect("current parse");
         assert_eq!(supported.renderers, vec!["web"]);
-        assert!(!supported.bridge.script_execute);
+        assert!(supported.bridge.invoke);
+        assert_eq!(supported.engines[0].engine, "node");
     }
 
     #[test]
     fn mini_app_capability_matches_node_sanitization() {
         for mini_apps in [
             serde_json::json!({ "protocolVersion": "not-a-date", "renderers": ["web"] }),
-            serde_json::json!({ "protocolVersion": "2026-11-26", "renderers": ["native"] }),
-            serde_json::json!({ "protocolVersion": "2026-11-26", "renderers": ["web", "native"] }),
+            serde_json::json!({ "protocolVersion": "2026-11-28", "renderers": ["native"] }),
+            serde_json::json!({ "protocolVersion": "2026-11-28", "renderers": ["web", "native"] }),
         ] {
             let mut value = serde_json::to_value(crate::ControlledInstanceCapabilities::default())
                 .expect("default serializes");
@@ -557,20 +485,5 @@ mod tests {
                 MiniAppCapabilities::unsupported()
             );
         }
-
-        let mut value = serde_json::to_value(crate::ControlledInstanceCapabilities::default())
-            .expect("default serializes");
-        value["features"]["miniApps"] = serde_json::json!({
-            "protocolVersion": MINI_APP_PROTOCOL_VERSION,
-            "renderers": ["web"],
-            "bridge": { "fileRead": true, "futureBridge": true },
-            "future": true
-        });
-        let document: crate::ControlledInstanceCapabilities =
-            serde_json::from_value(value).expect("additive capability parses");
-        assert_eq!(document.features.mini_apps.renderers, vec!["web"]);
-        assert!(document.features.mini_apps.bridge.file_read);
-        assert!(!document.features.mini_apps.bridge.ai_session_read);
-        assert!(!document.features.mini_apps.bridge.script_execute);
     }
 }

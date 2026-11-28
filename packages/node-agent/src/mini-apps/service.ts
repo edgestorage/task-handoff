@@ -2,35 +2,30 @@ import crypto from "node:crypto";
 import path from "node:path";
 import {
   MiniAppAppRevisionSchema,
-  MiniAppBridgeAiSessionCreateResultSchema,
-  MiniAppBridgeAiSessionListResultSchema,
-  MiniAppBridgeAiSessionReadResultSchema,
-  MiniAppBridgeAiSessionTurnReadResultSchema,
   MiniAppBridgeBindingSchema,
+  MiniAppBridgeCancelResultSchema,
+  MiniAppBridgeCatalogResultSchema,
   MiniAppBridgeCloseResultSchema,
-  MiniAppBridgeFileReadResultSchema,
-  MiniAppBridgeScriptExecuteInputSchema,
-  MiniAppBridgeScriptRunInputSchema,
-  MiniAppScriptRunSchema,
+  MiniAppBridgeInvokeResultSchema,
+  MiniAppBridgeSessionCreatedSchema,
   MiniAppBridgeSessionSchema,
   MiniAppCreateInputSchema,
   MiniAppFrontendDeliverySchema,
   MiniAppPackageGcInputSchema,
   MiniAppPackageGcResultSchema,
+  MiniAppPreparedRevisionSchema,
   MiniAppSettingsUpdateInputSchema,
   MiniAppUpdateInputSchema,
   type MiniAppCreateInput,
   type MiniAppCreateInput as MiniAppCreateWireInput,
-  type MiniAppBridgeAiSessionCreateInput,
-  type MiniAppBridgeAiSessionListInput,
-  type MiniAppBridgeAiSessionReadInput,
-  type MiniAppBridgeAiSessionTurnReadInput,
   type MiniAppBridgeBinding,
-  type MiniAppBridgeFileReadInput,
-  type MiniAppBridgeScriptExecuteInput,
-  type MiniAppBridgeScriptRunInput,
+  type MiniAppBridgeCancelInput,
+  type MiniAppBridgeCancelResult,
+  type MiniAppBridgeCatalogResult,
+  type MiniAppBridgeInvokeInput,
+  type MiniAppBridgeInvokeResult,
   type MiniAppBridgeSession,
-  type MiniAppScriptRun,
+  type MiniAppBridgeSessionCreated,
   type MiniAppFrontendDelivery,
   type MiniAppFrontendFileExpectation,
   type MiniAppSettingsUpdateInput,
@@ -38,6 +33,7 @@ import {
 } from "@task-handoff/protocol/mini-app-internal";
 import type { ControlledInstance } from "@task-handoff/protocol/control-plane";
 import type { NodeAgentState } from "../state.ts";
+import { projectMiniAppEvent } from "./project.ts";
 import type { MiniAppRepository } from "./store.ts";
 
 type MiniAppServiceOptions = {
@@ -106,14 +102,15 @@ export class MiniAppService {
   async create(instanceId: string, input: MiniAppCreateWireInput) {
     const parsed = MiniAppCreateInputSchema.parse(input);
     const instance = this.requireInstance(instanceId);
-    const appRevision = await this.prepare(instance, 1, parsed);
+    const { appRevision, manifest } = await this.prepare(instance, 1, parsed.projectPath);
     const record = await this.repository.create({
       instanceId,
       ...(parsed.storyId ? { storyId: parsed.storyId } : {}),
-      name: parsed.name,
-      ...(parsed.description ? { description: parsed.description } : {}),
+      name: manifest.name,
+      ...(manifest.description ? { description: manifest.description } : {}),
+      manifestDigest: appRevision.manifestDigest,
       frontend: appRevision.frontend,
-      ...(appRevision.instance ? { instance: appRevision.instance } : {}),
+      ...(appRevision.backend ? { backend: appRevision.backend } : {}),
     });
     void this.publishChanged(instanceId, record.id, record.stateRevision);
     return record;
@@ -121,9 +118,6 @@ export class MiniAppService {
 
   async update(instanceId: string, appId: string, input: MiniAppUpdateInput) {
     const parsed = MiniAppUpdateInputSchema.parse(input);
-    if (!parsed.frontendPath && parsed.instancePath === undefined) {
-      throw serviceError("MINI_APP_UPDATE_EMPTY", "At least one package source must be provided.", 400);
-    }
     const instance = this.requireInstance(instanceId);
     const current = await this.repository.get(instanceId, appId);
     if (!current) throw serviceError("MINI_APP_NOT_FOUND", "Mini app was not found.", 404);
@@ -134,23 +128,13 @@ export class MiniAppService {
         currentRevision: current.revision,
       });
     }
-    const prepared = await this.prepare(instance, current.revision + 1, {
-      ...(parsed.frontendPath ? { frontendPath: parsed.frontendPath } : { frontendDigest: current.frontend.digest }),
-      ...(parsed.instancePath === null
-        ? { instanceDigest: null }
-        : parsed.instancePath
-          ? { instancePath: parsed.instancePath }
-          : current.instance
-            ? { instanceDigest: current.instance.digest }
-            : {}),
-    });
+    const { appRevision, manifest } = await this.prepare(instance, current.revision + 1, parsed.projectPath);
     const record = await this.repository.commitRevision(instanceId, appId, parsed.expectedRevision, {
-      ...(parsed.frontendPath ? { frontend: prepared.frontend } : {}),
-      ...(parsed.instancePath === null
-        ? { instance: null }
-        : parsed.instancePath
-          ? { instance: prepared.instance! }
-          : {}),
+      manifestDigest: appRevision.manifestDigest,
+      name: manifest.name,
+      ...(manifest.description ? { description: manifest.description } : {}),
+      frontend: appRevision.frontend,
+      ...(appRevision.backend ? { backend: appRevision.backend } : {}),
     });
     void this.publishChanged(instanceId, record.id, record.stateRevision);
     return record;
@@ -196,8 +180,9 @@ export class MiniAppService {
       {
         method: "POST",
         body: MiniAppPackageGcInputSchema.parse({
+          liveManifestDigests: live.manifestDigests,
           liveFrontendDigests: live.frontendDigests,
-          liveInstanceDigests: live.instanceDigests,
+          liveBackendDigests: live.backendDigests,
         }),
       },
     ));
@@ -214,6 +199,10 @@ export class MiniAppService {
     return records;
   }
 
+  async publishCurrentState(instanceId: string, appId: string, stateRevision: number) {
+    await this.publishChanged(instanceId, appId, stateRevision);
+  }
+
   async reconcileRetention() {
     const archived = await this.repository.reconcileRetention();
     for (const record of archived) void this.publishChanged(record.instanceId, record.id, record.stateRevision);
@@ -225,11 +214,13 @@ export class MiniAppService {
     const record = await this.repository.get(instanceId, appId);
     if (!record) throw serviceError("MINI_APP_NOT_FOUND", "Mini app was not found.", 404);
     if (record.status !== "active") throw serviceError("MINI_APP_ARCHIVED", "Archived mini apps cannot be opened.", 409);
-    const delivery = await this.instanceRequest(instance, `/api/internal/node-agent/mini-apps/frontends/${encodeURIComponent(record.frontend.digest)}`);
+    const delivery = await this.instanceRequest(
+      instance,
+      `/api/internal/node-agent/mini-apps/manifests/${encodeURIComponent(record.manifestDigest)}/frontends/${encodeURIComponent(record.frontend.digest)}`,
+    );
     const parsed = MiniAppFrontendDeliverySchema.parse(delivery);
     if (
       parsed.ref.digest !== record.frontend.digest
-      || parsed.ref.manifestDigest !== record.frontend.manifestDigest
       || parsed.ref.sizeBytes !== record.frontend.sizeBytes
       || parsed.ref.fileCount !== record.frontend.fileCount
     ) {
@@ -245,7 +236,7 @@ export class MiniAppService {
     if (record.status !== "active") throw serviceError("MINI_APP_ARCHIVED", "Archived mini apps cannot be opened.", 409);
     this.assertFrontendFileExpectation(record, expected);
     const base = await this.resolveInstanceWeb(instance);
-    const url = `${base}/api/internal/node-agent/mini-apps/frontends/${encodeURIComponent(expected.digest)}/files/${filePath.split("/").map(encodeURIComponent).join("/")}`;
+    const url = `${base}/api/internal/node-agent/mini-apps/manifests/${encodeURIComponent(record.manifestDigest)}/frontends/${encodeURIComponent(expected.digest)}/files/${filePath.split("/").map(encodeURIComponent).join("/")}`;
     let response: Response;
     try {
       response = await this.fetchImpl(url, {
@@ -272,11 +263,10 @@ export class MiniAppService {
     this.assertFrontendFileExpectation(current, expected);
     const delivery = MiniAppFrontendDeliverySchema.parse(await this.instanceRequest(
       instance,
-      `/api/internal/node-agent/mini-apps/frontends/${encodeURIComponent(expected.digest)}`,
+      `/api/internal/node-agent/mini-apps/manifests/${encodeURIComponent(current.manifestDigest)}/frontends/${encodeURIComponent(expected.digest)}`,
     ));
     if (
       delivery.ref.digest !== current.frontend.digest
-      || delivery.ref.manifestDigest !== current.frontend.manifestDigest
       || delivery.ref.sizeBytes !== current.frontend.sizeBytes
       || delivery.ref.fileCount !== current.frontend.fileCount
     ) {
@@ -306,7 +296,7 @@ export class MiniAppService {
     });
   }
 
-  async createBridgeSession(instanceId: string, appId: string, input: MiniAppBridgeStartRequest): Promise<MiniAppBridgeSession> {
+  async createBridgeSession(instanceId: string, appId: string, input: MiniAppBridgeStartRequest): Promise<MiniAppBridgeSessionCreated> {
     const instance = this.requireInstance(instanceId);
     const record = await this.repository.get(instanceId, appId);
     if (!record) throw serviceError("MINI_APP_NOT_FOUND", "Mini app was not found.", 404);
@@ -326,89 +316,43 @@ export class MiniAppService {
       appId: record.id,
       viewId: input.viewId,
       revision: record.revision,
+      manifestDigest: record.manifestDigest,
       frontendDigest: record.frontend.digest,
-      ...(record.instance ? { instanceDigest: record.instance.digest } : {}),
+      ...(record.backend ? { backendDigest: record.backend.digest } : {}),
       ...(record.storyId ? { storyId: record.storyId } : {}),
     });
-    return MiniAppBridgeSessionSchema.parse(await this.instanceRequest(
+    const session = MiniAppBridgeSessionSchema.parse(await this.instanceRequest(
       instance,
       `/api/internal/node-agent/mini-apps/${encodeURIComponent(record.id)}/bridge/sessions`,
       { method: "POST", body: binding },
     ));
+    return MiniAppBridgeSessionCreatedSchema.parse({ session, binding });
   }
 
-  async readBridgeFile(instanceId: string, appId: string, binding: MiniAppBridgeBinding, input: MiniAppBridgeFileReadInput) {
+  async invokeBridge(instanceId: string, appId: string, binding: MiniAppBridgeBinding, input: MiniAppBridgeInvokeInput): Promise<MiniAppBridgeInvokeResult> {
     const authoritative = await this.authoritativeBridgeBinding(instanceId, appId, binding);
-    return MiniAppBridgeFileReadResultSchema.parse(await this.instanceRequest(
+    return MiniAppBridgeInvokeResultSchema.parse(await this.instanceRequest(
       this.requireInstance(instanceId),
-      this.bridgeRoute(appId, binding.sessionId, "files/read"),
+      this.bridgeRoute(appId, binding.sessionId, "backend/invoke"),
       { method: "POST", body: { binding: authoritative, input } },
     ));
   }
 
-  async listBridgeAiSessions(instanceId: string, appId: string, binding: MiniAppBridgeBinding, input: MiniAppBridgeAiSessionListInput) {
+  async cancelBridge(instanceId: string, appId: string, binding: MiniAppBridgeBinding, input: MiniAppBridgeCancelInput): Promise<MiniAppBridgeCancelResult> {
     const authoritative = await this.authoritativeBridgeBinding(instanceId, appId, binding);
-    return MiniAppBridgeAiSessionListResultSchema.parse(await this.instanceRequest(
+    return MiniAppBridgeCancelResultSchema.parse(await this.instanceRequest(
       this.requireInstance(instanceId),
-      this.bridgeRoute(appId, binding.sessionId, "ai-sessions/list"),
+      this.bridgeRoute(appId, binding.sessionId, "backend/cancel"),
       { method: "POST", body: { binding: authoritative, input } },
     ));
   }
 
-  async readBridgeAiSession(instanceId: string, appId: string, binding: MiniAppBridgeBinding, input: MiniAppBridgeAiSessionReadInput) {
+  async catalogBridge(instanceId: string, appId: string, binding: MiniAppBridgeBinding): Promise<MiniAppBridgeCatalogResult> {
     const authoritative = await this.authoritativeBridgeBinding(instanceId, appId, binding);
-    return MiniAppBridgeAiSessionReadResultSchema.parse(await this.instanceRequest(
+    return MiniAppBridgeCatalogResultSchema.parse(await this.instanceRequest(
       this.requireInstance(instanceId),
-      this.bridgeRoute(appId, binding.sessionId, "ai-sessions/read"),
-      { method: "POST", body: { binding: authoritative, input } },
-    ));
-  }
-
-  async readBridgeAiSessionTurn(instanceId: string, appId: string, binding: MiniAppBridgeBinding, input: MiniAppBridgeAiSessionTurnReadInput) {
-    const authoritative = await this.authoritativeBridgeBinding(instanceId, appId, binding);
-    return MiniAppBridgeAiSessionTurnReadResultSchema.parse(await this.instanceRequest(
-      this.requireInstance(instanceId),
-      this.bridgeRoute(appId, binding.sessionId, "ai-sessions/turns/read"),
-      { method: "POST", body: { binding: authoritative, input } },
-    ));
-  }
-
-  async createBridgeAiSession(instanceId: string, appId: string, binding: MiniAppBridgeBinding, input: MiniAppBridgeAiSessionCreateInput) {
-    const authoritative = await this.authoritativeBridgeBinding(instanceId, appId, binding);
-    return MiniAppBridgeAiSessionCreateResultSchema.parse(await this.instanceRequest(
-      this.requireInstance(instanceId),
-      this.bridgeRoute(appId, binding.sessionId, "ai-sessions/create"),
-      { method: "POST", body: { binding: authoritative, input } },
-    ));
-  }
-
-  async executeBridgeScript(instanceId: string, appId: string, binding: MiniAppBridgeBinding, input: MiniAppBridgeScriptExecuteInput): Promise<MiniAppScriptRun> {
-    const authoritative = await this.authoritativeBridgeBinding(instanceId, appId, binding);
-    const parsedInput = MiniAppBridgeScriptExecuteInputSchema.parse(input);
-    return MiniAppScriptRunSchema.parse(await this.instanceRequest(
-      this.requireInstance(instanceId),
-      this.bridgeRoute(appId, binding.sessionId, "scripts/execute"),
-      { method: "POST", body: { binding: authoritative, input: parsedInput } },
-    ));
-  }
-
-  async readBridgeScriptRun(instanceId: string, appId: string, binding: MiniAppBridgeBinding, input: MiniAppBridgeScriptRunInput): Promise<MiniAppScriptRun> {
-    const authoritative = await this.authoritativeBridgeBinding(instanceId, appId, binding);
-    const parsedInput = MiniAppBridgeScriptRunInputSchema.parse(input);
-    return MiniAppScriptRunSchema.parse(await this.instanceRequest(
-      this.requireInstance(instanceId),
-      this.bridgeRoute(appId, binding.sessionId, "scripts/runs/read"),
-      { method: "POST", body: { binding: authoritative, input: parsedInput } },
-    ));
-  }
-
-  async cancelBridgeScriptRun(instanceId: string, appId: string, binding: MiniAppBridgeBinding, input: MiniAppBridgeScriptRunInput): Promise<MiniAppScriptRun> {
-    const authoritative = await this.authoritativeBridgeBinding(instanceId, appId, binding);
-    const parsedInput = MiniAppBridgeScriptRunInputSchema.parse(input);
-    return MiniAppScriptRunSchema.parse(await this.instanceRequest(
-      this.requireInstance(instanceId),
-      this.bridgeRoute(appId, binding.sessionId, "scripts/runs/cancel"),
-      { method: "POST", body: { binding: authoritative, input: parsedInput } },
+      this.bridgeRoute(appId, binding.sessionId, "backend/catalog"),
+      { method: "POST", body: { binding: authoritative } },
     ));
   }
 
@@ -447,11 +391,16 @@ export class MiniAppService {
     if (!record) throw serviceError("MINI_APP_NOT_FOUND", "Mini app was not found.", 404);
     if (record.status !== "active") throw serviceError("MINI_APP_ARCHIVED", "Archived mini apps cannot be opened.", 409);
     const parsed = MiniAppBridgeBindingSchema.parse(binding);
-    if (parsed.appId !== record.id || parsed.revision !== record.revision || parsed.frontendDigest !== record.frontend.digest
-      || parsed.instanceDigest !== record.instance?.digest || parsed.storyId !== record.storyId) {
+    if (parsed.appId !== record.id || parsed.revision !== record.revision || parsed.manifestDigest !== record.manifestDigest
+      || parsed.frontendDigest !== record.frontend.digest
+      || (parsed.backendDigest !== undefined && parsed.backendDigest !== record.backend?.digest) || parsed.storyId !== record.storyId) {
       throw serviceError("MINI_APP_BRIDGE_BINDING_STALE", "The Bridge session no longer matches the authoritative App revision.", 409);
     }
-    return parsed;
+    const { backendDigest: _backendDigest, ...authoritative } = parsed;
+    return MiniAppBridgeBindingSchema.parse({
+      ...authoritative,
+      ...(record.backend ? { backendDigest: record.backend.digest } : {}),
+    });
   }
 
   private bridgeRoute(appId: string, sessionId: string, suffix: string) {
@@ -459,31 +408,16 @@ export class MiniAppService {
     return suffix ? `${base}/${suffix}` : base;
   }
 
-  private async prepare(instance: ControlledInstance, revision: number, source: {
-    frontendPath?: string;
-    frontendDigest?: string;
-    instancePath?: string;
-    instanceDigest?: string | null;
-  }) {
-    const frontendPath = source.frontendPath
-      ? requireRuntimePath(source.frontendPath, "frontendPath")
-      : undefined;
-    const instancePath = source.instancePath
-      ? requireRuntimePath(source.instancePath, "instancePath")
-      : undefined;
-    if (!frontendPath && !source.frontendDigest) {
-      throw serviceError("MINI_APP_UPDATE_EMPTY", "At least one package source must be provided.", 400);
-    }
+  private async prepare(instance: ControlledInstance, revision: number, rawProjectPath: string) {
+    const projectPath = requireRuntimePath(rawProjectPath, "projectPath");
     const prepared = await this.instanceRequest(instance, "/api/internal/node-agent/mini-apps/prepare", {
       method: "POST",
       body: {
         revision,
-        ...(frontendPath ? { frontendPath } : { frontendDigest: source.frontendDigest }),
-        ...(instancePath ? { instancePath } : {}),
-        ...(source.instanceDigest !== undefined ? { instanceDigest: source.instanceDigest } : {}),
+        projectPath,
       },
     });
-    return MiniAppAppRevisionSchema.parse(prepared);
+    return MiniAppPreparedRevisionSchema.parse(prepared);
   }
 
   private async instanceRequest(instance: ControlledInstance, route: string, options: { method?: string; body?: unknown } = {}) {
@@ -524,6 +458,6 @@ export class MiniAppService {
 
   private async publishChanged(instanceId: string, appId: string, stateRevision: number) {
     const event = await this.repository.eventForStateRevision(instanceId, appId, stateRevision);
-    if (event) this.publish({ type: "mini-app.changed", event });
+    if (event) this.publish({ type: "mini-app.changed", event: projectMiniAppEvent(event) });
   }
 }

@@ -4,27 +4,29 @@ import { MiniAppService } from "../src/mini-apps/service.ts";
 
 const timestamp = "2026-11-26T00:00:00.000Z";
 const frontendDigest = `sha256:${"1".repeat(64)}`;
-const instanceDigest = `sha256:${"2".repeat(64)}`;
+const backendDigest = `sha256:${"2".repeat(64)}`;
 const actorRef = "actor_0000000000000001";
-
-function scriptRun(overrides: Record<string, unknown> = {}) {
-  return {
-    runId: "mini_app_run_0000000000001",
-    clientRequestId: "execute_one",
-    appId: "mini_app_one",
-    revision: 3,
-    frontendDigest,
-    instanceDigest,
-    scriptId: "summarize",
-    status: "running",
-    startedAt: timestamp,
-    stdout: "",
-    stderr: "",
-    outputBytes: 0,
-    outputTruncated: false,
-    ...overrides,
-  };
-}
+const method = {
+  id: "workspace.read",
+  inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+  outputSchema: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] },
+  effect: "read",
+  capabilities: ["workspace.read"],
+  idempotent: true,
+  timeoutMs: 30_000,
+  maxOutputBytes: 1_048_576,
+};
+const catalog = {
+  available: true,
+  methods: [method],
+  capabilities: [
+    { capability: "storage", available: true },
+    { capability: "workspace.read", available: true },
+    { capability: "workspace.write", available: true },
+    { capability: "http.fetch", available: false },
+    { capability: "ai", available: false },
+  ],
+};
 
 function record(overrides: Record<string, unknown> = {}) {
   return {
@@ -35,8 +37,9 @@ function record(overrides: Record<string, unknown> = {}) {
     revision: 3,
     stateRevision: 7,
     status: "active",
-    frontend: { kind: "frontend", digest: frontendDigest, manifestDigest: `sha256:${"3".repeat(64)}`, sizeBytes: 10, fileCount: 1 },
-    instance: { kind: "instance", digest: instanceDigest, manifestDigest: `sha256:${"4".repeat(64)}`, sizeBytes: 10, fileCount: 1 },
+    manifestDigest: `sha256:${"3".repeat(64)}`,
+    frontend: { kind: "frontend", digest: frontendDigest, sizeBytes: 10, fileCount: 1 },
+    backend: { kind: "backend", digest: backendDigest, sizeBytes: 10, fileCount: 1 },
     idleSinceAt: timestamp,
     createdAt: timestamp,
     updatedAt: timestamp,
@@ -70,26 +73,24 @@ function fixture(initialRecord = record()) {
           viewId: body.viewId,
           revision: body.revision,
           frontendDigest: body.frontendDigest,
-          instanceDigest: body.instanceDigest,
           storyId: body.storyId,
-          capabilities: { fileRead: true, aiSessionRead: true, aiSessionCreate: true, scriptExecute: false },
-          workspaceId: "primary",
+          bridge: { invoke: true, cancel: true, catalog: true },
+          backend: catalog,
           expiresAt: timestamp,
         } });
       }
-      if (url.endsWith("/files/read")) {
-        return Response.json({ data: { path: "README.md", encoding: "utf8", content: "hello", sizeBytes: 5, digest: frontendDigest } });
+      if (url.endsWith("/backend/invoke")) {
+        const body = JSON.parse(String(init?.body));
+        return Response.json({ data: {
+          ok: true,
+          requestId: body.input.requestId,
+          method: body.input.method,
+          result: { path: body.input.input.path, content: "hello" },
+          replayed: false,
+        } });
       }
-      if (url.endsWith("/ai-sessions/create")) {
-        return Response.json({ data: { disposition: "created", aiSessionId: "ai_created_one" } });
-      }
-      if (url.endsWith("/scripts/execute")) return Response.json({ data: scriptRun() });
-      if (url.endsWith("/scripts/runs/read")) {
-        return Response.json({ data: scriptRun({ status: "succeeded", completedAt: timestamp, output: { summary: "ok" } }) });
-      }
-      if (url.endsWith("/scripts/runs/cancel")) {
-        return Response.json({ data: scriptRun({ status: "cancelled", completedAt: timestamp }) });
-      }
+      if (url.endsWith("/backend/cancel")) return Response.json({ data: { cancelled: true } });
+      if (url.endsWith("/backend/catalog")) return Response.json({ data: catalog });
       if (init?.method === "DELETE") return Response.json({ data: { closed: true } });
       return Response.json({ data: {} });
     },
@@ -99,127 +100,113 @@ function fixture(initialRecord = record()) {
   return { service, requests, setRecord(next: Record<string, unknown>) { currentRecord = next; } };
 }
 
+function binding() {
+  return {
+    sessionId: "bridge_one",
+    actorRef,
+    appId: "mini_app_one",
+    viewId: "view_one",
+    revision: 3,
+    manifestDigest: record().manifestDigest,
+    frontendDigest,
+    backendDigest,
+    storyId: "story_one",
+  };
+}
+
 test("node-agent derives every Bridge binding from the authoritative App revision", async () => {
-  const { service, requests, setRecord } = fixture();
-  const session = await service.createBridgeSession("instance_one", "mini_app_one", {
+  const { service, requests } = fixture();
+  const created = await service.createBridgeSession("instance_one", "mini_app_one", {
     sessionId: "bridge_one",
     actorRef,
     viewId: "view_one",
     expectedRevision: 3,
     frontendDigest,
   });
-  assert.equal(session.id, "bridge_one");
-  assert.equal(session.storyId, "story_one");
-  assert.equal(session.instanceDigest, instanceDigest);
+  assert.equal(created.session.id, "bridge_one");
+  assert.equal(created.session.storyId, "story_one");
+  assert.deepEqual(created.session.bridge, { invoke: true, cancel: true, catalog: true });
+  assert.equal(created.session.backend.available, true);
+  assert.equal(JSON.stringify(created.session).includes(backendDigest), false);
+  assert.equal(created.binding.manifestDigest, record().manifestDigest);
   assert.equal(requests[0]?.url, "http://instance.test/api/internal/node-agent/mini-apps/mini_app_one/bridge/sessions");
   const createBody = JSON.parse(String(requests[0]?.init?.body));
-  assert.equal(createBody.actorRef, actorRef);
-  assert.equal(createBody.revision, 3);
-  assert.equal(createBody.frontendDigest, frontendDigest);
-  assert.equal(createBody.instanceDigest, instanceDigest);
-  assert.equal(createBody.storyId, "story_one");
-
-  const binding = {
-    sessionId: "bridge_one",
-    actorRef,
-    appId: "mini_app_one",
-    viewId: "view_one",
-    revision: 3,
-    frontendDigest,
-    instanceDigest,
-    storyId: "story_one",
-  };
-  const file = await service.readBridgeFile("instance_one", "mini_app_one", binding, { path: "README.md" });
-  assert.equal(file.content, "hello");
-  assert.equal(requests[1]?.url, "http://instance.test/api/internal/node-agent/mini-apps/mini_app_one/bridge/sessions/bridge_one/files/read");
-  assert.deepEqual(JSON.parse(String(requests[1]?.init?.body)).binding, binding);
-
-  setRecord(record({ revision: 4 }));
-  await assert.rejects(
-    () => service.readBridgeFile("instance_one", "mini_app_one", binding, { path: "README.md" }),
-    (error: any) => error.code === "MINI_APP_BRIDGE_BINDING_STALE" && error.statusCode === 409,
-  );
-
-  setRecord(record({ status: "archived" }));
-  await assert.rejects(
-    () => service.readBridgeFile("instance_one", "mini_app_one", binding, { path: "README.md" }),
-    (error: any) => error.code === "MINI_APP_ARCHIVED" && error.statusCode === 409,
-  );
-
-  setRecord(record());
-  const created = await service.createBridgeAiSession("instance_one", "mini_app_one", binding,
-    { clientRequestId: "create_one", message: "hello", agent: "codex", permissionMode: "ask" });
-  assert.deepEqual(created, { disposition: "created", aiSessionId: "ai_created_one" });
+  assert.deepEqual(createBody, binding());
 });
 
-test("node-agent proxies script runs with authoritative bindings and structured inputs", async () => {
+test("node-agent proxies backend invoke, cancel, and catalog with authoritative bindings", async () => {
   const { service, requests, setRecord } = fixture();
-  const binding = {
-    sessionId: "bridge_one",
-    actorRef,
-    appId: "mini_app_one",
-    viewId: "view_one",
-    revision: 3,
-    frontendDigest,
-    instanceDigest,
-    storyId: "story_one",
-  };
+  const input = binding();
 
-  const started = await service.executeBridgeScript("instance_one", "mini_app_one", binding, {
-    clientRequestId: "execute_one",
-    scriptId: "summarize",
-    input: { text: "hello" },
+  const outcome = await service.invokeBridge("instance_one", "mini_app_one", input, {
+    requestId: "req_invoke",
+    method: "workspace.read",
+    input: { path: "/workspace/hello.txt" },
   });
-  assert.equal(started.status, "running");
-  assert.equal(requests[0]?.url, "http://instance.test/api/internal/node-agent/mini-apps/mini_app_one/bridge/sessions/bridge_one/scripts/execute");
+  assert.equal(outcome.ok, true);
+  assert.deepEqual(outcome.result, { path: "/workspace/hello.txt", content: "hello" });
+  assert.equal(requests[0]?.url, "http://instance.test/api/internal/node-agent/mini-apps/mini_app_one/bridge/sessions/bridge_one/backend/invoke");
   assert.deepEqual(JSON.parse(String(requests[0]?.init?.body)), {
-    binding,
-    input: { clientRequestId: "execute_one", scriptId: "summarize", input: { text: "hello" } },
+    binding: input,
+    input: { requestId: "req_invoke", method: "workspace.read", input: { path: "/workspace/hello.txt" } },
   });
 
-  const completed = await service.readBridgeScriptRun("instance_one", "mini_app_one", binding, { runId: started.runId });
-  assert.equal(completed.status, "succeeded");
-  assert.deepEqual(completed.output, { summary: "ok" });
-  assert.equal(requests[1]?.url, "http://instance.test/api/internal/node-agent/mini-apps/mini_app_one/bridge/sessions/bridge_one/scripts/runs/read");
-  assert.deepEqual(JSON.parse(String(requests[1]?.init?.body)), { binding, input: { runId: started.runId } });
+  const cancelled = await service.cancelBridge("instance_one", "mini_app_one", input, { requestId: "req_invoke" });
+  assert.deepEqual(cancelled, { cancelled: true });
+  assert.equal(requests[1]?.url, "http://instance.test/api/internal/node-agent/mini-apps/mini_app_one/bridge/sessions/bridge_one/backend/cancel");
+  assert.deepEqual(JSON.parse(String(requests[1]?.init?.body)), { binding: input, input: { requestId: "req_invoke" } });
 
-  const cancelled = await service.cancelBridgeScriptRun("instance_one", "mini_app_one", binding, { runId: started.runId });
-  assert.equal(cancelled.status, "cancelled");
-  assert.equal(requests[2]?.url, "http://instance.test/api/internal/node-agent/mini-apps/mini_app_one/bridge/sessions/bridge_one/scripts/runs/cancel");
-  assert.deepEqual(JSON.parse(String(requests[2]?.init?.body)), { binding, input: { runId: started.runId } });
+  const status = await service.catalogBridge("instance_one", "mini_app_one", input);
+  assert.deepEqual(status, catalog);
+  assert.equal(requests[2]?.url, "http://instance.test/api/internal/node-agent/mini-apps/mini_app_one/bridge/sessions/bridge_one/backend/catalog");
+  assert.deepEqual(JSON.parse(String(requests[2]?.init?.body)), { binding: input });
 
   setRecord(record({ revision: 4 }));
   await assert.rejects(
-    () => service.executeBridgeScript("instance_one", "mini_app_one", binding, {
-      clientRequestId: "execute_stale",
-      scriptId: "summarize",
-      input: {},
+    () => service.invokeBridge("instance_one", "mini_app_one", input, {
+      requestId: "req_stale",
+      method: "workspace.read",
+      input: { path: "/workspace/hello.txt" },
     }),
     (error: any) => error.code === "MINI_APP_BRIDGE_BINDING_STALE" && error.statusCode === 409,
   );
   assert.equal(requests.length, 3);
+
+  setRecord(record({ status: "archived" }));
+  await assert.rejects(
+    () => service.catalogBridge("instance_one", "mini_app_one", input),
+    (error: any) => error.code === "MINI_APP_ARCHIVED" && error.statusCode === 409,
+  );
+  assert.equal(requests.length, 3);
+});
+
+test("node-agent rejects a backend digest that does not match the authoritative revision", async () => {
+  const { service, requests } = fixture();
+  await assert.rejects(
+    () => service.invokeBridge("instance_one", "mini_app_one", {
+      ...binding(),
+      backendDigest: `sha256:${"9".repeat(64)}`,
+    }, {
+      requestId: "req_wrong_backend",
+      method: "workspace.read",
+      input: { path: "/workspace/hello.txt" },
+    }),
+    (error: any) => error.code === "MINI_APP_BRIDGE_BINDING_STALE" && error.statusCode === 409,
+  );
+  assert.equal(requests.length, 0);
 });
 
 test("node-agent closes a stale view without requiring the old App revision to remain current", async () => {
   const { service, requests, setRecord } = fixture();
-  const binding = {
-    sessionId: "bridge_one",
-    actorRef,
-    appId: "mini_app_one",
-    viewId: "view_one",
-    revision: 3,
-    frontendDigest,
-    instanceDigest,
-    storyId: "story_one",
-  };
+  const input = binding();
 
   setRecord(record({ revision: 4, status: "archived" }));
-  assert.deepEqual(await service.closeBridgeSession("instance_one", "mini_app_one", binding), { closed: true });
+  assert.deepEqual(await service.closeBridgeSession("instance_one", "mini_app_one", input), { closed: true });
   assert.equal(requests[0]?.url, "http://instance.test/api/internal/node-agent/mini-apps/mini_app_one/bridge/sessions/bridge_one");
-  assert.deepEqual(JSON.parse(String(requests[0]?.init?.body)), { binding });
+  assert.deepEqual(JSON.parse(String(requests[0]?.init?.body)), { binding: input });
 
   await assert.rejects(
-    () => service.closeBridgeSession("instance_one", "other_app", binding),
+    () => service.closeBridgeSession("instance_one", "other_app", input),
     (error: any) => error.code === "MINI_APP_BRIDGE_SESSION_MISMATCH" && error.statusCode === 404,
   );
   assert.equal(requests.length, 1);

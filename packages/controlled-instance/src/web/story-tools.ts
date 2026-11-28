@@ -23,7 +23,6 @@ import {
   StoryAgentToolNameSchema,
   isStoryAgentMiniAppToolName,
   storyAgentPagination,
-  storyAgentMiniAppUpdateHasSource,
 } from "@task-handoff/protocol/story-agent-tools";
 
 function storyToolError(code: string, message: string, statusCode = 400) {
@@ -102,22 +101,14 @@ export class StoryAgentToolService {
       if (tool === "mini_app_create") {
         const input = StoryAgentMiniAppCreateInputSchema.parse(value ?? {});
         return this.nodeAgent.invokeStoryAgentTool(session.id, tool, {
-          ...input,
-          frontendPath: requireMiniAppWorkspacePath(session, input.frontendPath),
-          ...(input.instancePath ? { instancePath: requireMiniAppWorkspacePath(session, input.instancePath) } : {}),
+          projectPath: requireMiniAppWorkspacePath(session, input.projectPath),
         });
       }
       const input = StoryAgentMiniAppUpdateInputSchema.parse(value ?? {});
-      if (!storyAgentMiniAppUpdateHasSource(input)) {
-        throw storyToolError("MINI_APP_UPDATE_EMPTY", "At least one package source must be provided.");
-      }
       return this.nodeAgent.invokeStoryAgentTool(session.id, tool, {
         appId: input.appId,
         expectedRevision: input.expectedRevision,
-        ...(input.frontendPath !== undefined ? { frontendPath: requireMiniAppWorkspacePath(session, input.frontendPath) } : {}),
-        ...(input.instancePath !== undefined
-          ? { instancePath: input.instancePath === null ? null : requireMiniAppWorkspacePath(session, input.instancePath) }
-          : {}),
+        projectPath: requireMiniAppWorkspacePath(session, input.projectPath),
       });
     }
     const name = StoryAgentToolNameSchema.parse(tool);

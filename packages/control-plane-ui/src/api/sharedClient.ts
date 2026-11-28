@@ -29,7 +29,6 @@ export function createWebControlPlaneTransport(client: typeof api = api): Contro
     async requestBinary(path, init = {}) {
       const headers = new Headers(init.headers);
       if (!headers.has("accept")) headers.set("accept", "application/octet-stream, */*");
-      headers.set("accept-encoding", "identity");
       const response = await withApiError(client(apiRoute(path), { ...init, headers }));
       const filename = contentDispositionFilename(response.headers.get("content-disposition"));
       const contentType = response.headers.get("content-type") || undefined;

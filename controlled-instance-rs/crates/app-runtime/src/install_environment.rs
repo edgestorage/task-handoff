@@ -1780,8 +1780,11 @@ mod tests {
         std::fs::create_dir_all(&bin).expect("fake host bin");
         for (name, version) in [("node", "v24.15.0"), ("npm", "11.12.1")] {
             let executable = bin.join(name);
-            std::fs::write(&executable, format!("#!/bin/sh\nprintf '%s\\n' '{version}'\n"))
-                .expect("fake executable");
+            std::fs::write(
+                &executable,
+                format!("#!/bin/sh\nprintf '%s\\n' '{version}'\n"),
+            )
+            .expect("fake executable");
             let mut permissions = std::fs::metadata(&executable)
                 .expect("metadata")
                 .permissions();
@@ -1792,10 +1795,7 @@ mod tests {
             temporary.path().join("data"),
             temporary.path().join("state"),
         );
-        options.env = BTreeMap::from([(
-            "PATH".to_string(),
-            bin.to_string_lossy().into_owned(),
-        )]);
+        options.env = BTreeMap::from([("PATH".to_string(), bin.to_string_lossy().into_owned())]);
         let environment = AppInstallEnvironmentManager::with_options(options);
 
         let host = environment

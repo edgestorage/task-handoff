@@ -12,7 +12,6 @@ import { createMiniAppSync } from "../src/apps/control-plane/miniAppSync.ts";
 const frontend = {
   kind: "frontend",
   digest: `sha256:${"a".repeat(64)}`,
-  manifestDigest: `sha256:${"b".repeat(64)}`,
   sizeBytes: 100,
   fileCount: 2,
 };
@@ -26,6 +25,7 @@ function app(id, overrides = {}) {
     stateRevision: 1,
     status: "active",
     frontend,
+    hasBackend: false,
     idleSinceAt: "2026-11-26T00:00:00.000Z",
     createdAt: "2026-11-26T00:00:00.000Z",
     updatedAt: "2026-11-26T00:00:00.000Z",

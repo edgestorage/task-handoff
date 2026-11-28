@@ -435,11 +435,11 @@ mod tests {
             serde_json::json!({
                 "protocolVersion": crate::MINI_APP_PROTOCOL_VERSION,
                 "renderers": [],
+                "engines": [],
                 "bridge": {
-                    "fileRead": false,
-                    "aiSessionRead": false,
-                    "aiSessionCreate": false,
-                    "scriptExecute": false
+                    "invoke": false,
+                    "cancel": false,
+                    "catalog": false
                 }
             })
         );

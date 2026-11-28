@@ -21,20 +21,22 @@ function frontend(digit: string) {
   return {
     kind: "frontend" as const,
     digest: `sha256:${digit.repeat(64)}`,
-    manifestDigest: `sha256:${(Number(digit) + 1).toString().repeat(64)}`,
     sizeBytes: 100,
     fileCount: 4,
   };
 }
 
-function instance(digit: string) {
+function backend(digit: string) {
   return {
-    kind: "instance" as const,
+    kind: "backend" as const,
     digest: `sha256:${digit.repeat(64)}`,
-    manifestDigest: `sha256:${(Number(digit) + 1).toString().repeat(64)}`,
     sizeBytes: 50,
     fileCount: 2,
   };
+}
+
+function manifestDigest(digit: string) {
+  return `sha256:${digit.repeat(64)}`;
 }
 
 function seedInstance(client: import("node:sqlite").DatabaseSync, id = "ins_0000000000000") {
@@ -52,7 +54,7 @@ function seedInstance(client: import("node:sqlite").DatabaseSync, id = "ins_0000
   return id;
 }
 
-test("mini-app index atomically binds one App revision to both package digests", async () => {
+test("mini-app index atomically binds one App revision to one manifest and both package digests", async () => {
   const fixture = await createStoryDatabaseFixture("task-handoff-mini-app-index-");
   try {
     const instanceId = seedInstance(fixture.database.client);
@@ -60,31 +62,46 @@ test("mini-app index atomically binds one App revision to both package digests",
       instanceId,
       name: "Workspace panel",
       description: "Read workspace state",
+      manifestDigest: manifestDigest("9"),
       frontend: frontend("1"),
-      instance: instance("2"),
+      backend: backend("2"),
     });
     assert.match(created.id, /^mini_app_[a-z0-9]{13}$/);
     assert.equal(created.revision, 1);
     assert.equal(created.stateRevision, 1);
+    assert.equal(created.manifestDigest, manifestDigest("9"));
     assert.deepEqual((await fixture.repository.miniApps.getRevision(created.id, 1))?.frontend, frontend("1"));
 
-    const instanceOnly = await fixture.repository.miniApps.commitRevision(instanceId, created.id, 1, {
-      instance: instance("3"),
+    const updated = await fixture.repository.miniApps.commitRevision(instanceId, created.id, 1, {
+      manifestDigest: manifestDigest("8"),
+      name: "Workspace panel v2",
+      description: "Updated metadata",
+      frontend: frontend("1"),
+      backend: backend("3"),
     });
-    assert.equal(instanceOnly.revision, 2);
-    assert.deepEqual(instanceOnly.frontend, frontend("1"));
-    assert.deepEqual(instanceOnly.instance, instance("3"));
+    assert.equal(updated.revision, 2);
+    assert.equal(updated.name, "Workspace panel v2");
+    assert.equal(updated.description, "Updated metadata");
+    assert.equal(updated.manifestDigest, manifestDigest("8"));
+    assert.deepEqual(updated.frontend, frontend("1"));
+    assert.deepEqual(updated.backend, backend("3"));
 
     await assert.rejects(
-      () => fixture.repository.miniApps.commitRevision(instanceId, created.id, 1, { frontend: frontend("4") }),
+      () => fixture.repository.miniApps.commitRevision(instanceId, created.id, 1, {
+        manifestDigest: manifestDigest("7"),
+        name: "Stale",
+        frontend: frontend("4"),
+      }),
       (error: any) => error.code === "MINI_APP_REVISION_CONFLICT" && error.details?.currentRevision === 2,
     );
     const frontendOnly = await fixture.repository.miniApps.commitRevision(instanceId, created.id, 2, {
+      manifestDigest: manifestDigest("7"),
+      name: "Workspace panel v3",
       frontend: frontend("4"),
     });
     assert.equal(frontendOnly.revision, 3);
     assert.deepEqual(frontendOnly.frontend, frontend("4"));
-    assert.deepEqual(frontendOnly.instance, instance("3"));
+    assert.equal(frontendOnly.backend, undefined);
 
     const revisions = fixture.database.client.prepare(
       "SELECT revision FROM na_mini_app_revisions WHERE app_id = ? ORDER BY revision",
@@ -109,7 +126,7 @@ test("Compatibility for v0.0.62: mini-app migrations preserve existing instance 
       id TEXT PRIMARY KEY NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL, details TEXT NOT NULL
     )`);
     const insertMigration = legacy.prepare("INSERT INTO na_migration_ledger (id, checksum, applied_at, details) VALUES (?, ?, ?, ?)");
-    const miniAppMigrationIndex = nodeAgentMigrations.findIndex((migration) => migration.id === "0023_mini_app_domain");
+    const miniAppMigrationIndex = nodeAgentMigrations.findIndex((migration) => migration.id === "0022_mini_app_domain");
     assert.ok(miniAppMigrationIndex > 0);
     for (const migration of nodeAgentMigrations.slice(0, miniAppMigrationIndex)) {
       legacy.exec(migration.sql);
@@ -141,11 +158,73 @@ test("Compatibility for v0.0.62: mini-app migrations preserve existing instance 
         activeAppCount: 0,
       });
       const applied = database.client.prepare("SELECT id FROM na_migration_ledger ORDER BY id").all().map((row) => row.id);
-      assert.ok(applied.includes("0023_mini_app_domain"));
-      assert.ok(applied.includes("0024_mini_app_lifecycle_domain"));
-      assert.ok(applied.includes("0025_story_agent_mini_app_tools"));
+      assert.ok(applied.includes("0022_mini_app_domain"));
+      assert.ok(applied.includes("0023_mini_app_lifecycle_domain"));
+      assert.ok(applied.includes("0024_story_agent_mini_app_tools"));
+      assert.ok(applied.includes("0025_mini_app_backend_packages"));
+      assert.ok(applied.includes("0027_mini_app_single_manifest_revision"));
     } finally {
       await repository.close();
+    }
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("Compatibility for deployed mini-app ledgers: backend-package migration preserves existing Apps", async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-deployed-mini-app-upgrade-"));
+  const paths = nodeAgentStorePaths(dataDir);
+  const instanceId = "ins_0000000000002";
+  const appId = "mini_app_legacy";
+  try {
+    fs.mkdirSync(path.dirname(paths.databasePath), { recursive: true });
+    const legacy = new DatabaseSync(paths.databasePath);
+    legacy.exec(`CREATE TABLE na_migration_ledger (
+      id TEXT PRIMARY KEY NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL, details TEXT NOT NULL
+    )`);
+    const insertMigration = legacy.prepare("INSERT INTO na_migration_ledger (id, checksum, applied_at, details) VALUES (?, ?, ?, ?)");
+    const backendMigrationIndex = nodeAgentMigrations.findIndex((migration) => migration.id === "0025_mini_app_backend_packages");
+    assert.ok(backendMigrationIndex > 0);
+    for (const migration of nodeAgentMigrations.slice(0, backendMigrationIndex)) {
+      legacy.exec(migration.sql);
+      insertMigration.run(migration.id, migration.checksum, timestamp, JSON.stringify({ release: "deployed-test-runtime" }));
+    }
+    seedInstance(legacy, instanceId);
+    legacy.prepare(`INSERT INTO na_mini_apps
+      (id, instance_id, story_id, name, description, revision, state_revision, status,
+       idle_since_at, last_opened_at, archived_at, created_at, updated_at)
+      VALUES (?, ?, NULL, 'Legacy App', NULL, 1, 1, 'active', ?, NULL, NULL, ?, ?)`)
+      .run(appId, instanceId, timestamp, timestamp, timestamp);
+    legacy.prepare(`INSERT INTO na_mini_app_revisions
+      (app_id, revision, frontend_digest, frontend_manifest_digest, frontend_size_bytes, frontend_file_count,
+       instance_digest, instance_manifest_digest, instance_size_bytes, instance_file_count, created_at)
+      VALUES (?, 1, ?, ?, 100, 4, ?, ?, 50, 2, ?)`)
+      .run(appId, frontend("1").digest, manifestDigest("1"), backend("2").digest, manifestDigest("2"), timestamp);
+    legacy.close();
+
+    const database = await openNodeAgentDatabase(paths);
+    try {
+      const columns = database.client.prepare("PRAGMA table_info(na_mini_app_revisions)").all().map((row: any) => row.name);
+      assert.ok(columns.includes("backend_digest"));
+      assert.ok(columns.includes("backend_size_bytes"));
+      assert.ok(columns.includes("backend_file_count"));
+      assert.ok(columns.includes("manifest_digest"));
+      assert.equal(columns.includes("frontend_manifest_digest"), false);
+      assert.equal(columns.includes("backend_manifest_digest"), false);
+      assert.equal(columns.includes("instance_digest"), false);
+      const revision = database.client.prepare("SELECT manifest_digest, backend_digest, backend_size_bytes, backend_file_count FROM na_mini_app_revisions WHERE app_id = ?").get(appId) as {
+        manifest_digest: string;
+        backend_digest: string;
+        backend_size_bytes: number;
+        backend_file_count: number;
+      };
+      assert.equal(revision.manifest_digest, manifestDigest("1"));
+      assert.equal(revision.backend_digest, backend("2").digest);
+      assert.equal(revision.backend_size_bytes, 50);
+      assert.equal(revision.backend_file_count, 2);
+      assert.equal(database.client.prepare("SELECT name FROM na_mini_apps WHERE id = ?").get(appId)?.name, "Legacy App");
+    } finally {
+      await database.close();
     }
   } finally {
     fs.rmSync(dataDir, { recursive: true, force: true });
@@ -165,8 +244,9 @@ test("mini-app archive, restore, Story binding, and deletion keep one authoritat
       instanceId,
       storyId: "story_live",
       name: "Workspace panel",
+      manifestDigest: manifestDigest("4"),
       frontend: frontend("5"),
-      instance: instance("6"),
+      backend: backend("6"),
     });
 
     await assert.rejects(
@@ -211,8 +291,9 @@ test("mini-app retention protects opening leases and converges active limits by 
     const first = await fixture.repository.miniApps.create({
       instanceId,
       name: "First",
+      manifestDigest: manifestDigest("3"),
       frontend: frontend("1"),
-      instance: instance("2"),
+      backend: backend("2"),
     });
     const lease = await fixture.repository.miniApps.acquireOpening(instanceId, first.id, {
       clientRequestId: "open-first",
@@ -223,7 +304,7 @@ test("mini-app retention protects opening leases and converges active limits by 
     assert.ok(lease.app.lastOpenedAt);
 
     await assert.rejects(
-      () => fixture.repository.miniApps.create({ instanceId, name: "Second", frontend: frontend("3") }),
+      () => fixture.repository.miniApps.create({ instanceId, name: "Second", manifestDigest: manifestDigest("4"), frontend: frontend("3") }),
       (error: any) => error.code === "MINI_APP_ACTIVE_LIMIT_REACHED",
     );
     assert.equal((await fixture.repository.miniApps.get(instanceId, first.id))?.status, "active");
@@ -232,8 +313,9 @@ test("mini-app retention protects opening leases and converges active limits by 
     const second = await fixture.repository.miniApps.create({
       instanceId,
       name: "Second",
+      manifestDigest: manifestDigest("5"),
       frontend: frontend("4"),
-      instance: instance("5"),
+      backend: backend("5"),
     });
     assert.equal((await fixture.repository.miniApps.get(instanceId, second.id))?.status, "active");
     assert.equal((await fixture.repository.miniApps.get(instanceId, first.id))?.status, "archived");
@@ -241,7 +323,7 @@ test("mini-app retention protects opening leases and converges active limits by 
     const widened = await fixture.repository.miniApps.updateSettings(instanceId, { maxActiveApps: 2, idleArchiveAfterMs: null });
     assert.deepEqual(widened, { maxActiveApps: 2, idleArchiveAfterMs: null });
     assert.deepEqual(await fixture.repository.miniApps.settings(instanceId), { maxActiveApps: 2, idleArchiveAfterMs: null });
-    const third = await fixture.repository.miniApps.create({ instanceId, name: "Third", frontend: frontend("6") });
+    const third = await fixture.repository.miniApps.create({ instanceId, name: "Third", manifestDigest: manifestDigest("6"), frontend: frontend("6") });
     const afterThird = await fixture.repository.miniApps.list(instanceId);
     assert.equal(afterThird.filter((app) => app.status === "active").length, 2, JSON.stringify(afterThird));
 
@@ -270,8 +352,9 @@ test("mini-app opening, conflict, and event semantics match the shared contract"
     const first = await fixture.repository.miniApps.create({
       instanceId,
       name: "First",
+      manifestDigest: manifestDigest("3"),
       frontend: frontend("1"),
-      instance: instance("2"),
+      backend: backend("2"),
     });
     const opening = {
       clientRequestId: "contract-open",
@@ -282,7 +365,7 @@ test("mini-app opening, conflict, and event semantics match the shared contract"
     const repeated = await fixture.repository.miniApps.acquireOpening(instanceId, first.id, opening);
     assert.equal(repeated.leaseId, lease.leaseId);
     await assert.rejects(
-      () => fixture.repository.miniApps.create({ instanceId, name: "Second", frontend: frontend("3") }),
+      () => fixture.repository.miniApps.create({ instanceId, name: "Second", manifestDigest: manifestDigest("4"), frontend: frontend("3") }),
       (error: any) => error.code === contract.concurrency.activeLimitCode,
     );
     await assert.rejects(
@@ -316,8 +399,9 @@ test("mini-app Story de-ownership emits a new state revision without deleting th
       instanceId,
       storyId: "story_detach",
       name: "Story panel",
+      manifestDigest: manifestDigest("7"),
       frontend: frontend("7"),
-      instance: instance("8"),
+      backend: backend("8"),
     });
     const [detached] = await fixture.repository.miniApps.detachStory("story_detach");
     assert.equal(detached?.id, created.id);
@@ -340,24 +424,29 @@ test("mini-app live artifact references include every revision of surviving Apps
     const deleted = await fixture.repository.miniApps.create({
       instanceId,
       name: "Deleted",
+      manifestDigest: manifestDigest("1"),
       frontend: frontend("1"),
-      instance: instance("2"),
+      backend: backend("2"),
     });
     const surviving = await fixture.repository.miniApps.create({
       instanceId,
       name: "Surviving",
+      manifestDigest: manifestDigest("3"),
       frontend: frontend("3"),
-      instance: instance("4"),
+      backend: backend("4"),
     });
     await fixture.repository.miniApps.commitRevision(instanceId, surviving.id, surviving.revision, {
+      manifestDigest: manifestDigest("5"),
+      name: "Surviving",
       frontend: frontend("5"),
-      instance: instance("6"),
+      backend: backend("6"),
     });
     await fixture.repository.miniApps.delete(instanceId, deleted.id);
 
     assert.deepEqual(await fixture.repository.miniApps.liveArtifactDigests(instanceId), {
+      manifestDigests: [manifestDigest("3"), manifestDigest("5")].sort(),
       frontendDigests: [frontend("3").digest, frontend("5").digest].sort(),
-      instanceDigests: [instance("4").digest, instance("6").digest].sort(),
+      backendDigests: [backend("4").digest, backend("6").digest].sort(),
     });
     assert.equal(
       fixture.database.client.prepare("SELECT COUNT(*) AS count FROM na_mini_app_revisions WHERE app_id = ?").get(deleted.id)?.count,
@@ -385,8 +474,9 @@ test("mini-app openings, archive state, and events survive a node-agent restart"
       instanceId,
       storyId: "story_restart",
       name: "Open panel",
+      manifestDigest: manifestDigest("1"),
       frontend: frontend("1"),
-      instance: instance("2"),
+      backend: backend("2"),
     });
     const lease = await first.miniApps.acquireOpening(instanceId, opened.id, {
       clientRequestId: "restart-open",
@@ -396,8 +486,9 @@ test("mini-app openings, archive state, and events survive a node-agent restart"
     const archived = await first.miniApps.create({
       instanceId,
       name: "Archived panel",
+      manifestDigest: manifestDigest("3"),
       frontend: frontend("3"),
-      instance: instance("4"),
+      backend: backend("4"),
     });
     await first.miniApps.archive(instanceId, archived.id);
     firstDatabase.client.prepare("UPDATE na_mini_apps SET idle_since_at = ? WHERE id = ?")
@@ -434,8 +525,9 @@ test("concurrent mini-app create and restore never exceed the active limit", asy
     const apps = await Promise.all([1, 2, 3].map((digit) => fixture.repository.miniApps.create({
       instanceId,
       name: `App ${digit}`,
+      manifestDigest: manifestDigest(String(digit)),
       frontend: frontend(String(digit)),
-      instance: instance(String(digit + 3)),
+      backend: backend(String(digit + 3)),
     })));
     for (const app of apps) await fixture.repository.miniApps.archive(instanceId, app.id);
     await fixture.repository.miniApps.updateSettings(instanceId, { maxActiveApps: 1 });
@@ -454,8 +546,9 @@ test("concurrent mini-app create and restore never exceed the active limit", asy
     const created = await Promise.allSettled([4, 5].map((digit) => fixture.repository.miniApps.create({
       instanceId,
       name: `Concurrent ${digit}`,
+      manifestDigest: manifestDigest(String(digit)),
       frontend: frontend(String(digit)),
-      instance: instance(String(digit + 2)),
+      backend: backend(String(digit + 2)),
     })));
     assert.equal(created.filter((result) => result.status === "fulfilled").length, 0);
     assert.equal(created.every((result) => result.status === "rejected" && result.reason.code === "MINI_APP_ACTIVE_LIMIT_REACHED"), true);

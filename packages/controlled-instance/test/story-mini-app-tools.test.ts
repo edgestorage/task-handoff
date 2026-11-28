@@ -32,37 +32,34 @@ test("mini-app Agent tools resolve package paths inside the session workspace", 
   const service = new StoryAgentToolService(nodeAgent as never);
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-mini-app-outside-"));
   try {
-    fs.mkdirSync(path.join(root, "frontend"));
-    fs.mkdirSync(path.join(root, "instance"));
+    fs.mkdirSync(path.join(root, "app"));
     const current = session(root);
 
     await service.invoke(current, "mini_app_list", {});
     await service.invoke(current, "mini_app_create", {
-      name: "Panel",
-      frontendPath: "frontend",
-      instancePath: "instance",
+      projectPath: "app",
     });
     await service.invoke(current, "mini_app_update", {
       appId: "mini_app_1",
       expectedRevision: 1,
-      frontendPath: "frontend",
-      instancePath: null,
+      projectPath: "app",
     });
 
     assert.deepEqual(calls[0], { tool: "mini_app_list", args: { page: 1, pageSize: 20 } });
-    assert.equal(calls[1]?.args.frontendPath, fs.realpathSync(path.join(root, "frontend")));
-    assert.equal(calls[1]?.args.instancePath, fs.realpathSync(path.join(root, "instance")));
-    assert.equal(calls[2]?.args.frontendPath, fs.realpathSync(path.join(root, "frontend")));
-    assert.equal(calls[2]?.args.instancePath, null);
+    assert.equal(calls[1]?.args.projectPath, fs.realpathSync(path.join(root, "app")));
+    assert.deepEqual(calls[2]?.args, {
+      appId: "mini_app_1",
+      expectedRevision: 1,
+      projectPath: fs.realpathSync(path.join(root, "app")),
+    });
 
     await assert.rejects(
       () => service.invoke(current, "mini_app_update", { appId: "mini_app_1", expectedRevision: 1 }),
-      (error: any) => error.code === "MINI_APP_UPDATE_EMPTY" && error.statusCode === 400,
+      (error: any) => error.name === "ZodError",
     );
     await assert.rejects(
       () => service.invoke(current, "mini_app_create", {
-        name: "Escape",
-        frontendPath: outside,
+        projectPath: outside,
       }),
       (error: any) => error.code === "STORY_RUNTIME_PATH_OUTSIDE_WORKSPACE" && error.statusCode === 403,
     );

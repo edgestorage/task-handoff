@@ -7,7 +7,7 @@ import {
   MiniAppEventsPageSchema,
   MiniAppFrontendArtifactRefSchema,
   MiniAppIdSchema,
-  MiniAppInstanceArtifactRefSchema,
+  MiniAppBackendArtifactRefSchema,
   MiniAppOpeningLeaseSchema,
   MiniAppRecordSchema,
   MiniAppSettingsSchema,
@@ -17,7 +17,7 @@ import {
   type MiniAppChangeEvent,
   type MiniAppChangeType,
   type MiniAppFrontendArtifactRef,
-  type MiniAppInstanceArtifactRef,
+  type MiniAppBackendArtifactRef,
   type MiniAppOpeningLease,
   type MiniAppRecord,
   type MiniAppSettings,
@@ -32,8 +32,8 @@ type Mutate = <T>(operation: () => Promise<T>) => Promise<T>;
 const appSelect = `
   SELECT a.id, a.instance_id, a.story_id, a.name, a.description, a.revision, a.state_revision,
     a.status, a.idle_since_at, a.last_opened_at, a.archived_at, a.created_at, a.updated_at,
-    r.frontend_digest, r.frontend_manifest_digest, r.frontend_size_bytes, r.frontend_file_count,
-    r.instance_digest, r.instance_manifest_digest, r.instance_size_bytes, r.instance_file_count
+    r.manifest_digest, r.frontend_digest, r.frontend_size_bytes, r.frontend_file_count,
+    r.backend_digest, r.backend_size_bytes, r.backend_file_count
   FROM na_mini_apps a
   JOIN na_mini_app_revisions r ON r.app_id = a.id AND r.revision = a.revision
 `;
@@ -43,14 +43,17 @@ export type MiniAppCreateInput = {
   storyId?: string;
   name: string;
   description?: string;
+  manifestDigest: string;
   frontend: MiniAppFrontendArtifactRef;
-  instance?: MiniAppInstanceArtifactRef;
+  backend?: MiniAppBackendArtifactRef;
 };
 
 export type MiniAppCommitInput = {
-  frontend?: MiniAppFrontendArtifactRef;
-  /** undefined retains the current instance package; null removes it. */
-  instance?: MiniAppInstanceArtifactRef | null;
+  manifestDigest: string;
+  name: string;
+  description?: string;
+  frontend: MiniAppFrontendArtifactRef;
+  backend?: MiniAppBackendArtifactRef;
 };
 
 export type MiniAppStoredEvent = {
@@ -82,7 +85,7 @@ function runImmediate<T>(client: DatabaseSync, operation: () => T): T {
   }
 }
 
-function artifactRefsEqual(left: MiniAppFrontendArtifactRef | MiniAppInstanceArtifactRef | undefined, right: MiniAppFrontendArtifactRef | MiniAppInstanceArtifactRef | undefined) {
+function artifactRefsEqual(left: MiniAppFrontendArtifactRef | MiniAppBackendArtifactRef | undefined, right: MiniAppFrontendArtifactRef | MiniAppBackendArtifactRef | undefined) {
   return JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
 }
 
@@ -94,22 +97,21 @@ function recordFromRow(row: Row): MiniAppRecord {
     name: String(row.name),
     ...(row.description ? { description: String(row.description) } : {}),
     revision: Number(row.revision),
+    manifestDigest: String(row.manifest_digest),
     stateRevision: Number(row.state_revision),
     status: String(row.status),
     frontend: {
       kind: "frontend",
       digest: String(row.frontend_digest),
-      manifestDigest: String(row.frontend_manifest_digest),
       sizeBytes: Number(row.frontend_size_bytes),
       fileCount: Number(row.frontend_file_count),
     },
-    ...(row.instance_digest ? {
-      instance: {
-        kind: "instance",
-        digest: String(row.instance_digest),
-        manifestDigest: String(row.instance_manifest_digest),
-        sizeBytes: Number(row.instance_size_bytes),
-        fileCount: Number(row.instance_file_count),
+    ...(row.backend_digest ? {
+      backend: {
+        kind: "backend",
+        digest: String(row.backend_digest),
+        sizeBytes: Number(row.backend_size_bytes),
+        fileCount: Number(row.backend_file_count),
       },
     } : {}),
     ...(row.last_opened_at ? { lastOpenedAt: String(row.last_opened_at) } : {}),
@@ -173,14 +175,21 @@ export function createMiniAppRepository(client: DatabaseSync, read: Read, mutate
     return instanceRevision(instanceId);
   };
 
-  const insertRevision = (appId: string, revision: number, frontend: MiniAppFrontendArtifactRef, instance: MiniAppInstanceArtifactRef | undefined, timestamp: string) => {
+  const insertRevision = (
+    appId: string,
+    revision: number,
+    manifestDigest: string,
+    frontend: MiniAppFrontendArtifactRef,
+    backend: MiniAppBackendArtifactRef | undefined,
+    timestamp: string,
+  ) => {
     client.prepare(`INSERT INTO na_mini_app_revisions
-      (app_id, revision, frontend_digest, frontend_manifest_digest, frontend_size_bytes, frontend_file_count,
-       instance_digest, instance_manifest_digest, instance_size_bytes, instance_file_count, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      (app_id, revision, manifest_digest, frontend_digest, frontend_size_bytes, frontend_file_count,
+       backend_digest, backend_size_bytes, backend_file_count, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(
-        appId, revision, frontend.digest, frontend.manifestDigest, frontend.sizeBytes, frontend.fileCount,
-        instance?.digest ?? null, instance?.manifestDigest ?? null, instance?.sizeBytes ?? null, instance?.fileCount ?? null,
+        appId, revision, manifestDigest, frontend.digest, frontend.sizeBytes, frontend.fileCount,
+        backend?.digest ?? null, backend?.sizeBytes ?? null, backend?.fileCount ?? null,
         timestamp,
       );
   };
@@ -276,20 +285,19 @@ export function createMiniAppRepository(client: DatabaseSync, read: Read, mutate
         if (!row) return undefined;
         return {
           revision: Number(row.revision),
+          manifestDigest: String(row.manifest_digest),
           frontend: MiniAppFrontendArtifactRefSchema.parse({
             kind: "frontend",
             digest: String(row.frontend_digest),
-            manifestDigest: String(row.frontend_manifest_digest),
             sizeBytes: Number(row.frontend_size_bytes),
             fileCount: Number(row.frontend_file_count),
           }),
-          ...(row.instance_digest ? {
-            instance: MiniAppInstanceArtifactRefSchema.parse({
-              kind: "instance",
-              digest: String(row.instance_digest),
-              manifestDigest: String(row.instance_manifest_digest),
-              sizeBytes: Number(row.instance_size_bytes),
-              fileCount: Number(row.instance_file_count),
+          ...(row.backend_digest ? {
+            backend: MiniAppBackendArtifactRefSchema.parse({
+              kind: "backend",
+              digest: String(row.backend_digest),
+              sizeBytes: Number(row.backend_size_bytes),
+              fileCount: Number(row.backend_file_count),
             }),
           } : {}),
         };
@@ -345,8 +353,9 @@ export function createMiniAppRepository(client: DatabaseSync, read: Read, mutate
         const instanceId = MiniAppIdSchema.parse(input.instanceId);
         const name = MiniAppRecordSchema.shape.name.parse(input.name);
         const description = input.description?.trim() ? MiniAppRecordSchema.shape.description.parse(input.description) : undefined;
+        const manifestDigest = MiniAppRecordSchema.shape.manifestDigest.parse(input.manifestDigest);
         const frontend = MiniAppFrontendArtifactRefSchema.parse(input.frontend);
-        const instance = input.instance ? MiniAppInstanceArtifactRefSchema.parse(input.instance) : undefined;
+        const backend = input.backend ? MiniAppBackendArtifactRefSchema.parse(input.backend) : undefined;
         requireInstance(instanceId);
         const storyId = requireStory(input.storyId);
         const timestamp = new Date().toISOString();
@@ -357,7 +366,7 @@ export function createMiniAppRepository(client: DatabaseSync, read: Read, mutate
            idle_since_at, last_opened_at, archived_at, created_at, updated_at)
           VALUES (?, ?, ?, ?, ?, 1, 1, 'active', ?, NULL, NULL, ?, ?)`)
           .run(id, instanceId, storyId ?? null, name, description ?? null, timestamp, timestamp, timestamp);
-        insertRevision(id, 1, frontend, instance, timestamp);
+        insertRevision(id, 1, manifestDigest, frontend, backend, timestamp);
         const record = readRecord(instanceId, id)!;
         insertEvent("created", record, 1, timestamp);
         return record;
@@ -374,19 +383,24 @@ export function createMiniAppRepository(client: DatabaseSync, read: Read, mutate
             currentRevision: current.revision,
           });
         }
-        const frontend = input.frontend ? MiniAppFrontendArtifactRefSchema.parse(input.frontend) : current.frontend;
-        const instance = input.instance === null
+        const manifestDigest = MiniAppRecordSchema.shape.manifestDigest.parse(input.manifestDigest);
+        const name = MiniAppRecordSchema.shape.name.parse(input.name);
+        const description = input.description === undefined
           ? undefined
-          : input.instance
-            ? MiniAppInstanceArtifactRefSchema.parse(input.instance)
-            : current.instance;
-        if (artifactRefsEqual(frontend, current.frontend) && artifactRefsEqual(instance, current.instance)) return current;
+          : MiniAppRecordSchema.shape.description.parse(input.description);
+        const frontend = MiniAppFrontendArtifactRefSchema.parse(input.frontend);
+        const backend = input.backend ? MiniAppBackendArtifactRefSchema.parse(input.backend) : undefined;
+        if (
+          manifestDigest === current.manifestDigest
+          && artifactRefsEqual(frontend, current.frontend)
+          && artifactRefsEqual(backend, current.backend)
+        ) return current;
         const revision = current.revision + 1;
         const stateRevision = current.stateRevision + 1;
         const timestamp = new Date().toISOString();
-        insertRevision(current.id, revision, frontend, instance, timestamp);
-        client.prepare("UPDATE na_mini_apps SET revision = ?, state_revision = ?, updated_at = ? WHERE id = ? AND instance_id = ?")
-          .run(revision, stateRevision, timestamp, current.id, current.instanceId);
+        insertRevision(current.id, revision, manifestDigest, frontend, backend, timestamp);
+        client.prepare("UPDATE na_mini_apps SET name = ?, description = ?, revision = ?, state_revision = ?, updated_at = ? WHERE id = ? AND instance_id = ?")
+          .run(name, description ?? null, revision, stateRevision, timestamp, current.id, current.instanceId);
         const record = readRecord(current.instanceId, current.id)!;
         insertEvent("updated", record, stateRevision, timestamp);
         return record;
@@ -602,19 +616,22 @@ export function createMiniAppRepository(client: DatabaseSync, read: Read, mutate
 
     liveArtifactDigests(instanceId: string) {
       return read(async () => {
-        const rows = client.prepare(`SELECT DISTINCT r.frontend_digest, r.instance_digest
+        const rows = client.prepare(`SELECT DISTINCT r.manifest_digest, r.frontend_digest, r.backend_digest
           FROM na_mini_app_revisions r
           JOIN na_mini_apps a ON a.id = r.app_id
           WHERE a.instance_id = ?`).all(instanceId) as Row[];
+        const manifests = new Set<string>();
         const frontend = new Set<string>();
-        const instance = new Set<string>();
+        const backend = new Set<string>();
         for (const row of rows) {
+          manifests.add(String(row.manifest_digest));
           frontend.add(String(row.frontend_digest));
-          if (row.instance_digest !== null && row.instance_digest !== undefined) instance.add(String(row.instance_digest));
+          if (row.backend_digest !== null && row.backend_digest !== undefined) backend.add(String(row.backend_digest));
         }
         return {
+          manifestDigests: [...manifests].sort(),
           frontendDigests: [...frontend].sort(),
-          instanceDigests: [...instance].sort(),
+          backendDigests: [...backend].sort(),
         };
       });
     },

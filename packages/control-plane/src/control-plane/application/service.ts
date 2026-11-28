@@ -104,16 +104,10 @@ import {
 } from "@task-handoff/protocol/repository";
 import { StorySchema } from "@task-handoff/protocol/stories";
 import {
-  MiniAppBridgeAiSessionCreateResultSchema,
-  MiniAppBridgeAiSessionListResultSchema,
-  MiniAppBridgeAiSessionReadResultSchema,
-  MiniAppBridgeAiSessionTurnReadResultSchema,
-  MiniAppBridgeBindingSchema,
+  MiniAppBridgeCancelResultSchema,
+  MiniAppBridgeCatalogResultSchema,
   MiniAppBridgeCloseResultSchema,
-  MiniAppBridgeFileReadResultSchema,
-  MiniAppBridgeScriptExecuteInputSchema,
-  MiniAppBridgeScriptRunInputSchema,
-  MiniAppScriptRunSchema,
+  MiniAppBridgeInvokeResultSchema,
   MiniAppBridgeSessionCreateInputSchema,
   MiniAppBridgeSessionSchema,
   MiniAppCreateInputSchema,
@@ -128,20 +122,21 @@ import {
   MiniAppUpdateInputSchema,
   assertSafeMiniAppRelativePath,
   type MiniAppCreateInput,
-  type MiniAppBridgeAiSessionCreateInput,
-  type MiniAppBridgeAiSessionListInput,
-  type MiniAppBridgeAiSessionReadInput,
-  type MiniAppBridgeAiSessionTurnReadInput,
-  type MiniAppBridgeBinding,
-  type MiniAppBridgeFileReadInput,
-  type MiniAppBridgeScriptExecuteInput,
-  type MiniAppBridgeScriptRunInput,
+  type MiniAppBridgeCancelInput,
+  type MiniAppBridgeCancelResult,
+  type MiniAppBridgeCatalogResult,
+  type MiniAppBridgeInvokeInput,
+  type MiniAppBridgeInvokeResult,
   type MiniAppBridgeSessionCreateInput,
-  type MiniAppScriptRun,
   type MiniAppFrontendFileExpectation,
   type MiniAppUpdateInput,
   type MiniAppSettingsUpdateInput,
   type MiniAppOpenInput,
+} from "@task-handoff/protocol/mini-apps";
+import {
+  MiniAppBridgeBindingSchema,
+  MiniAppBridgeSessionCreatedSchema,
+  type MiniAppBridgeBinding,
 } from "@task-handoff/protocol/mini-app-internal";
 import { AiSessionActionService } from "../sessions/ai-session-actions.ts";
 import { clientRequestTraceId, type RequestTimingDiagnostics } from "@task-handoff/runtime-shared/http/server-timing";
@@ -1759,7 +1754,7 @@ export class ControlPlaneService {
   async createMiniAppBridgeSession(instanceId: string, appId: string, actorRef: string, input: MiniAppBridgeSessionCreateInput) {
     const parsed = MiniAppBridgeSessionCreateInputSchema.parse(input);
     const sessionId = createId("mini_app_bridge");
-    const session = MiniAppBridgeSessionSchema.parse(await this.miniAppRequest(
+    const created = MiniAppBridgeSessionCreatedSchema.parse(await this.miniAppRequest(
       instanceId,
       `/${encodeURIComponent(appId)}/bridge/sessions`,
       jsonRequestInit("POST", {
@@ -1770,6 +1765,7 @@ export class ControlPlaneService {
         frontendDigest: parsed.frontendDigest,
       }),
     ));
+    const session = created.session;
     if (session.id !== sessionId || session.appId !== appId || session.viewId !== parsed.viewId
       || session.revision !== parsed.expectedRevision || session.frontendDigest !== parsed.frontendDigest) {
       throw Object.assign(new Error("The node agent returned a Bridge session that does not match the request."), {
@@ -1777,16 +1773,7 @@ export class ControlPlaneService {
         code: "MINI_APP_BRIDGE_RESPONSE_MISMATCH",
       });
     }
-    const binding = MiniAppBridgeBindingSchema.parse({
-      sessionId: session.id,
-      actorRef,
-      appId: session.appId,
-      viewId: session.viewId,
-      revision: session.revision,
-      frontendDigest: session.frontendDigest,
-      ...(session.instanceDigest ? { instanceDigest: session.instanceDigest } : {}),
-      ...(session.storyId ? { storyId: session.storyId } : {}),
-    });
+    const binding = MiniAppBridgeBindingSchema.parse(created.binding);
     this.miniAppBridgeSessions.set(session.id, {
       instanceId,
       binding,
@@ -1795,94 +1782,53 @@ export class ControlPlaneService {
     return session;
   }
 
-  async readMiniAppBridgeFile(instanceId: string, appId: string, sessionId: string, actorRef: string, input: MiniAppBridgeFileReadInput) {
+  async invokeMiniAppBridge(
+    instanceId: string,
+    appId: string,
+    sessionId: string,
+    actorRef: string,
+    input: MiniAppBridgeInvokeInput,
+  ): Promise<MiniAppBridgeInvokeResult> {
     const binding = this.requireMiniAppBridgeSession(instanceId, appId, sessionId, actorRef);
-    return MiniAppBridgeFileReadResultSchema.parse(await this.miniAppBridgeRequest(
+    return MiniAppBridgeInvokeResultSchema.parse(await this.miniAppBridgeRequest(
       instanceId,
       appId,
       sessionId,
-      "files/read",
+      "backend/invoke",
       { binding, input },
     ));
   }
 
-  async listMiniAppBridgeAiSessions(instanceId: string, appId: string, sessionId: string, actorRef: string, input: MiniAppBridgeAiSessionListInput) {
+  async cancelMiniAppBridge(
+    instanceId: string,
+    appId: string,
+    sessionId: string,
+    actorRef: string,
+    input: MiniAppBridgeCancelInput,
+  ): Promise<MiniAppBridgeCancelResult> {
     const binding = this.requireMiniAppBridgeSession(instanceId, appId, sessionId, actorRef);
-    return MiniAppBridgeAiSessionListResultSchema.parse(await this.miniAppBridgeRequest(
+    return MiniAppBridgeCancelResultSchema.parse(await this.miniAppBridgeRequest(
       instanceId,
       appId,
       sessionId,
-      "ai-sessions/list",
+      "backend/cancel",
       { binding, input },
     ));
   }
 
-  async readMiniAppBridgeAiSession(instanceId: string, appId: string, sessionId: string, actorRef: string, input: MiniAppBridgeAiSessionReadInput) {
+  async catalogMiniAppBridge(
+    instanceId: string,
+    appId: string,
+    sessionId: string,
+    actorRef: string,
+  ): Promise<MiniAppBridgeCatalogResult> {
     const binding = this.requireMiniAppBridgeSession(instanceId, appId, sessionId, actorRef);
-    return MiniAppBridgeAiSessionReadResultSchema.parse(await this.miniAppBridgeRequest(
+    return MiniAppBridgeCatalogResultSchema.parse(await this.miniAppBridgeRequest(
       instanceId,
       appId,
       sessionId,
-      "ai-sessions/read",
-      { binding, input },
-    ));
-  }
-
-  async readMiniAppBridgeAiSessionTurn(instanceId: string, appId: string, sessionId: string, actorRef: string, input: MiniAppBridgeAiSessionTurnReadInput) {
-    const binding = this.requireMiniAppBridgeSession(instanceId, appId, sessionId, actorRef);
-    return MiniAppBridgeAiSessionTurnReadResultSchema.parse(await this.miniAppBridgeRequest(
-      instanceId,
-      appId,
-      sessionId,
-      "ai-sessions/turns/read",
-      { binding, input },
-    ));
-  }
-
-  async createMiniAppBridgeAiSession(instanceId: string, appId: string, sessionId: string, actorRef: string, input: MiniAppBridgeAiSessionCreateInput) {
-    const binding = this.requireMiniAppBridgeSession(instanceId, appId, sessionId, actorRef);
-    return MiniAppBridgeAiSessionCreateResultSchema.parse(await this.miniAppBridgeRequest(
-      instanceId,
-      appId,
-      sessionId,
-      "ai-sessions/create",
-      { binding, input },
-    ));
-  }
-
-  async executeMiniAppBridgeScript(instanceId: string, appId: string, sessionId: string, actorRef: string, input: MiniAppBridgeScriptExecuteInput): Promise<MiniAppScriptRun> {
-    const binding = this.requireMiniAppBridgeSession(instanceId, appId, sessionId, actorRef);
-    const parsedInput = MiniAppBridgeScriptExecuteInputSchema.parse(input);
-    return MiniAppScriptRunSchema.parse(await this.miniAppBridgeRequest(
-      instanceId,
-      appId,
-      sessionId,
-      "scripts/execute",
-      { binding, input: parsedInput },
-    ));
-  }
-
-  async readMiniAppBridgeScriptRun(instanceId: string, appId: string, sessionId: string, actorRef: string, input: MiniAppBridgeScriptRunInput): Promise<MiniAppScriptRun> {
-    const binding = this.requireMiniAppBridgeSession(instanceId, appId, sessionId, actorRef);
-    const parsedInput = MiniAppBridgeScriptRunInputSchema.parse(input);
-    return MiniAppScriptRunSchema.parse(await this.miniAppBridgeRequest(
-      instanceId,
-      appId,
-      sessionId,
-      "scripts/runs/read",
-      { binding, input: parsedInput },
-    ));
-  }
-
-  async cancelMiniAppBridgeScriptRun(instanceId: string, appId: string, sessionId: string, actorRef: string, input: MiniAppBridgeScriptRunInput): Promise<MiniAppScriptRun> {
-    const binding = this.requireMiniAppBridgeSession(instanceId, appId, sessionId, actorRef);
-    const parsedInput = MiniAppBridgeScriptRunInputSchema.parse(input);
-    return MiniAppScriptRunSchema.parse(await this.miniAppBridgeRequest(
-      instanceId,
-      appId,
-      sessionId,
-      "scripts/runs/cancel",
-      { binding, input: parsedInput },
+      "backend/catalog",
+      { binding },
     ));
   }
 
@@ -1911,6 +1857,12 @@ export class ControlPlaneService {
   }
 
   private async miniAppRequest(instanceId: string, suffix: string, init: RequestInit = {}) {
+    if (process.env.TASK_HANDOFF_MINI_APPS_ENABLED !== "1") {
+      throw Object.assign(new Error("Mini apps are disabled for this TaskHandoff deployment."), {
+        statusCode: 403,
+        code: "feature_disabled",
+      });
+    }
     const instance = await this.requireControlledInstance(instanceId, true) as ControlledInstance;
     const node = this.requireNode(instance.nodeId);
     return this.nodeAgentGateway.request(

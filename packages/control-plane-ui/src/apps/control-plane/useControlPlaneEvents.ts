@@ -312,7 +312,9 @@ export function useControlPlaneEvents(input: {
       return true;
     }
     if (event.type?.startsWith("mini-app.")) {
-      return input.miniApps?.applyEvent(event.payload) ?? false;
+      const handled = input.miniApps?.applyEvent(event.payload) ?? false;
+      if (!handled) void input.miniApps?.recoverOpen();
+      return handled;
     }
     if (event.type === "node.control-plane-trust.changed") {
       queueDomainInvalidation("cloudNodeRelay");

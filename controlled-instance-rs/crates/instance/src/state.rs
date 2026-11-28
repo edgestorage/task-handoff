@@ -17,8 +17,8 @@ use controlled_instance_protocol::{
     project_ai_sessions_snapshot_for_consumer, AiSessionConsumerProjection, AiSessionHistoryItem,
     AiSessionsSnapshot, AiSessionsState, AppCounts, AppManagementOperation,
     ControlledInstanceCapabilities, EmbeddedBrowserTargetDetachParams, EventEnvelope,
-    InstanceStatusSnapshot, ThctlInstanceConnectionsCapabilities, WorkspaceGitStatus,
-    WorkspaceStatus, WorkspaceStorageStatus, SESSION_STREAM_PROTOCOL_VERSION,
+    InstanceStatusSnapshot, MiniAppCapabilities, ThctlInstanceConnectionsCapabilities,
+    WorkspaceGitStatus, WorkspaceStatus, WorkspaceStorageStatus, SESSION_STREAM_PROTOCOL_VERSION,
 };
 use controlled_instance_workspace::{
     triggers::{local_instance_id, TriggerExecutor, TriggerManager, TriggerStore},
@@ -63,7 +63,6 @@ use crate::{
     events::{EventBus, EventClientSubscription},
     instance_shell::InstanceShellRuntime,
     mini_app_bridge::MiniAppBridgeController,
-    mini_app_script_executor::{MiniAppScriptExecutor, MiniAppScriptRunner},
     mini_apps::MiniAppPackageStore,
     node_agent_client::NodeAgentClient,
     private_model::{
@@ -1004,8 +1003,6 @@ impl AppState {
         let thctl_instance_agent_tools = Arc::new(ThctlInstanceAgentTools::new(
             thctl_instance_connections.clone(),
         ));
-        let mini_app_script_execution: Arc<dyn MiniAppScriptRunner> =
-            Arc::new(MiniAppScriptExecutor::discover());
         let mini_app_bridge = Arc::new(MiniAppBridgeController::new(
             config.instance_id.clone(),
             repository_service
@@ -1013,9 +1010,10 @@ impl AppState {
                 .first()
                 .cloned()
                 .unwrap_or_else(|| config.workspace_path.clone()),
+            mini_app_root.join("data"),
+            mini_app_root.join("storage"),
             ai_sessions.clone(),
             ai_session_controller.clone(),
-            mini_app_script_execution,
         ));
         Ok(Self {
             config: Arc::new(config),
@@ -1167,7 +1165,7 @@ impl AppState {
         let install_environment = self.install_environment.clone();
         let desktop = self.desktop_service.clone();
         let browser_control = self.browser_control.clone();
-        let mini_app_script_execute = self.mini_app_bridge.script_execution_available();
+        let mini_apps = self.mini_app_bridge.capabilities();
         self.node_agent_client.start(move || {
             let mut snapshot = build_status_snapshot(
                 &config,
@@ -1177,7 +1175,7 @@ impl AppState {
                 trigger_store.snapshot().ok(),
                 git_credential_broker_installed.load(Ordering::SeqCst),
                 Some(&install_environment),
-                mini_app_script_execute,
+                mini_apps.clone(),
             );
             snapshot.capabilities.features.remote_desktop = Some(desktop.status());
             snapshot.capabilities.features.embedded_browser_channel =
@@ -1217,7 +1215,7 @@ impl AppState {
             &self.ai_session_controller,
             self.git_credential_broker_installed.load(Ordering::SeqCst),
             Some(&self.install_environment),
-            self.mini_app_bridge.script_execution_available(),
+            self.mini_app_bridge.capabilities(),
         );
         capabilities.features.remote_desktop = Some(self.desktop_service.status());
         capabilities.features.embedded_browser_channel = Some(self.browser_control.capabilities());
@@ -2163,7 +2161,7 @@ impl AppState {
             self.trigger_store.snapshot().ok(),
             self.git_credential_broker_installed.load(Ordering::SeqCst),
             Some(&self.install_environment),
-            self.mini_app_bridge.script_execution_available(),
+            self.mini_app_bridge.capabilities(),
         );
         snapshot.capabilities.features.remote_desktop = Some(self.desktop_service.status());
         snapshot.capabilities.features.embedded_browser_channel =
@@ -3004,7 +3002,7 @@ fn build_status_snapshot(
     triggers: Option<controlled_instance_protocol::TriggerSnapshot>,
     git_credential_broker_installed: bool,
     install_environment: Option<&AppInstallEnvironmentManager>,
-    mini_app_script_execute: bool,
+    mini_apps: MiniAppCapabilities,
 ) -> InstanceStatusSnapshot {
     let running_app_session_ids = app_runtime
         .list_sessions()
@@ -3017,7 +3015,7 @@ fn build_status_snapshot(
         ai_session_controller,
         git_credential_broker_installed,
         install_environment,
-        mini_app_script_execute,
+        mini_apps,
     );
     InstanceStatusSnapshot {
         // Node reports the controlled-instance lifecycle status independently
@@ -3048,7 +3046,7 @@ fn controlled_instance_capabilities(
     ai_session_controller: &AiSessionController,
     git_credential_broker_installed: bool,
     install_environment: Option<&AppInstallEnvironmentManager>,
-    mini_app_script_execute: bool,
+    mini_apps: MiniAppCapabilities,
 ) -> ControlledInstanceCapabilities {
     let mut capabilities = ControlledInstanceCapabilities::default();
     let inventory = app_runtime.app_inventory();
@@ -3198,10 +3196,7 @@ fn controlled_instance_capabilities(
         } else {
             ThctlInstanceConnectionsCapabilities::default()
         };
-    capabilities.features.mini_apps =
-        controlled_instance_protocol::MiniAppCapabilities::supported_with_scripts(
-            mini_app_script_execute,
-        );
+    capabilities.features.mini_apps = mini_apps;
     capabilities
 }
 

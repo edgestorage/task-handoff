@@ -2,12 +2,15 @@ import { reactive } from "vue";
 import { useQueryClient } from "@tanstack/vue-query";
 import type { MiniAppRecord, MiniAppSnapshot } from "@task-handoff/protocol/mini-apps";
 import { sharedControlPlaneClient } from "../../api/sharedClient.ts";
+import { isFeatureEnabled } from "../../lib/featureFlags";
 import { createMiniAppSync } from "./miniAppSync.ts";
 
 export function useMiniAppCatalog() {
+  const enabled = isFeatureEnabled("miniApps");
   const queryClient = useQueryClient();
   const snapshots = reactive<Record<string, MiniAppSnapshot>>({});
   const loading = reactive<Record<string, boolean>>({});
+  const errors = reactive<Record<string, string>>({});
   const sync = createMiniAppSync({
     queryClient,
     api: sharedControlPlaneClient.miniApps,
@@ -19,15 +22,18 @@ export function useMiniAppCatalog() {
   });
 
   async function ensure(instanceIds: readonly string[]) {
+    if (!enabled) return;
     await Promise.all([...new Set(instanceIds.filter(Boolean))].map(async (instanceId) => {
       if (snapshots[instanceId] || loading[instanceId]) return;
       loading[instanceId] = true;
+      errors[instanceId] = "";
       try {
         snapshots[instanceId] = await sync.load(instanceId);
       } catch (error) {
+        errors[instanceId] = error instanceof Error ? error.message : String(error);
         console.warn("MINI_APP_SNAPSHOT_LOAD_FAILED", {
           instanceId,
-          error: error instanceof Error ? error.message : String(error),
+          error: errors[instanceId],
         });
       } finally {
         loading[instanceId] = false;
@@ -35,8 +41,23 @@ export function useMiniAppCatalog() {
     }));
   }
 
+  async function refresh(instanceId: string) {
+    if (!enabled || !instanceId) return undefined;
+    loading[instanceId] = true;
+    errors[instanceId] = "";
+    try {
+      return await sync.refresh(instanceId);
+    } catch (error) {
+      errors[instanceId] = error instanceof Error ? error.message : String(error);
+      throw error;
+    } finally {
+      loading[instanceId] = false;
+    }
+  }
+
   /** Reconnect recovery: every loaded catalog must restart from an HTTP snapshot. */
   async function recoverOpen() {
+    if (!enabled) return;
     const instanceIds = Object.keys(snapshots).filter((instanceId) => Boolean(snapshots[instanceId]));
     await Promise.all(instanceIds.map(async (instanceId) => {
       try {
@@ -48,7 +69,7 @@ export function useMiniAppCatalog() {
   }
 
   function apps(instanceId: string | undefined): MiniAppRecord[] {
-    if (!instanceId) return [];
+    if (!enabled || !instanceId) return [];
     return (snapshots[instanceId]?.apps || []).filter((app) => app.status === "active");
   }
 
@@ -60,10 +81,12 @@ export function useMiniAppCatalog() {
   return {
     apps,
     app,
-    applyEvent: sync.applyEvent,
+    applyEvent: enabled ? sync.applyEvent : () => false,
     ensure,
+    errors,
     loading,
     recoverOpen,
+    refresh,
     snapshots,
     updateSettings: sync.updateSettings,
   };

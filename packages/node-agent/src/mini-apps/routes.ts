@@ -1,14 +1,9 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import {
-  MiniAppBridgeAiSessionCreateInputSchema,
-  MiniAppBridgeAiSessionListInputSchema,
-  MiniAppBridgeAiSessionReadInputSchema,
-  MiniAppBridgeAiSessionTurnReadInputSchema,
   MiniAppBridgeBindingSchema,
-  MiniAppBridgeFileReadInputSchema,
-  MiniAppBridgeScriptExecuteInputSchema,
-  MiniAppBridgeScriptRunInputSchema,
+  MiniAppBridgeCancelInputSchema,
+  MiniAppBridgeInvokeInputSchema,
   MiniAppCreateInputSchema,
   MiniAppFrontendFileExpectationSchema,
   MiniAppOpenInputSchema,
@@ -16,6 +11,12 @@ import {
   MiniAppUpdateInputSchema,
 } from "@task-handoff/protocol/mini-app-internal";
 import type { MiniAppService } from "./service.ts";
+import {
+  projectMiniAppEventsPage,
+  projectMiniAppOpeningLease,
+  projectMiniAppRecord,
+  projectMiniAppSnapshot,
+} from "./project.ts";
 
 const InstanceParamsSchema = z.object({ id: z.string().trim().min(1).max(160) }).strict();
 const AppParamsSchema = z.object({
@@ -43,13 +44,8 @@ const BridgeStartSchema = MiniAppBridgeBindingSchema.pick({
   frontendDigest: z.string().trim().min(1).max(128),
 }).strict();
 const BridgeRequestSchema = <T extends z.ZodType>(input: T) => z.object({ binding: MiniAppBridgeBindingSchema, input }).strict();
-const BridgeFileReadRequestSchema = BridgeRequestSchema(MiniAppBridgeFileReadInputSchema);
-const BridgeAiSessionListRequestSchema = BridgeRequestSchema(MiniAppBridgeAiSessionListInputSchema);
-const BridgeAiSessionReadRequestSchema = BridgeRequestSchema(MiniAppBridgeAiSessionReadInputSchema);
-const BridgeAiSessionTurnReadRequestSchema = BridgeRequestSchema(MiniAppBridgeAiSessionTurnReadInputSchema);
-const BridgeAiSessionCreateRequestSchema = BridgeRequestSchema(MiniAppBridgeAiSessionCreateInputSchema);
-const BridgeScriptExecuteRequestSchema = BridgeRequestSchema(MiniAppBridgeScriptExecuteInputSchema);
-const BridgeScriptRunRequestSchema = BridgeRequestSchema(MiniAppBridgeScriptRunInputSchema);
+const BridgeInvokeRequestSchema = BridgeRequestSchema(MiniAppBridgeInvokeInputSchema);
+const BridgeCancelRequestSchema = BridgeRequestSchema(MiniAppBridgeCancelInputSchema);
 const BridgeCloseRequestSchema = z.object({ binding: MiniAppBridgeBindingSchema }).strict();
 
 function sendFrontendError(reply: FastifyReply, error: unknown) {
@@ -63,16 +59,24 @@ function sendFrontendError(reply: FastifyReply, error: unknown) {
   });
 }
 
-export function registerMiniAppRoutes(app: FastifyInstance, miniApps: MiniAppService) {
+export function registerMiniAppRoutes(app: FastifyInstance, miniApps: MiniAppService, options: { enabled: boolean }) {
+  if (!options.enabled) {
+    const featureDisabled = async () => ({
+      error: { code: "feature_disabled", message: "Mini apps are disabled for this TaskHandoff deployment." },
+    });
+    app.all("/api/node-agent/instances/:id/mini-apps", async (_request, reply) => reply.code(403).send(await featureDisabled()));
+    app.all("/api/node-agent/instances/:id/mini-apps/*", async (_request, reply) => reply.code(403).send(await featureDisabled()));
+    return;
+  }
   app.get("/api/node-agent/instances/:id/mini-apps", async (request) => {
     const { id } = InstanceParamsSchema.parse(request.params);
-    return { data: await miniApps.snapshot(id) };
+    return { data: projectMiniAppSnapshot(await miniApps.snapshot(id)) };
   });
 
   app.get("/api/node-agent/instances/:id/mini-apps/events", async (request) => {
     const { id } = InstanceParamsSchema.parse(request.params);
     const { after, limit } = EventsQuerySchema.parse(request.query || {});
-    return { data: await miniApps.eventsAfter(id, after, limit) };
+    return { data: projectMiniAppEventsPage(await miniApps.eventsAfter(id, after, limit)) };
   });
 
   app.get("/api/node-agent/instances/:id/mini-apps/settings", async (request) => {
@@ -88,22 +92,22 @@ export function registerMiniAppRoutes(app: FastifyInstance, miniApps: MiniAppSer
   app.post("/api/node-agent/instances/:id/mini-apps", async (request, reply) => {
     const { id } = InstanceParamsSchema.parse(request.params);
     const record = await miniApps.create(id, MiniAppCreateInputSchema.parse(request.body));
-    return reply.code(201).send({ data: record });
+    return reply.code(201).send({ data: projectMiniAppRecord(record) });
   });
 
   app.patch("/api/node-agent/instances/:id/mini-apps/:appId", async (request) => {
     const { id, appId } = AppParamsSchema.parse(request.params);
-    return { data: await miniApps.update(id, appId, MiniAppUpdateInputSchema.parse(request.body)) };
+    return { data: projectMiniAppRecord(await miniApps.update(id, appId, MiniAppUpdateInputSchema.parse(request.body))) };
   });
 
   app.post("/api/node-agent/instances/:id/mini-apps/:appId/archive", async (request) => {
     const { id, appId } = AppParamsSchema.parse(request.params);
-    return { data: await miniApps.archive(id, appId) };
+    return { data: projectMiniAppRecord(await miniApps.archive(id, appId)) };
   });
 
   app.post("/api/node-agent/instances/:id/mini-apps/:appId/restore", async (request) => {
     const { id, appId } = AppParamsSchema.parse(request.params);
-    return { data: await miniApps.restore(id, appId) };
+    return { data: projectMiniAppRecord(await miniApps.restore(id, appId)) };
   });
 
   app.delete("/api/node-agent/instances/:id/mini-apps/:appId", async (request) => {
@@ -120,60 +124,25 @@ export function registerMiniAppRoutes(app: FastifyInstance, miniApps: MiniAppSer
     });
   });
 
-  app.post("/api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/files/read", async (request) => {
+  app.post("/api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/backend/invoke", async (request) => {
     const { id, appId, sessionId } = BridgeParamsSchema.parse(request.params);
-    const { binding, input } = BridgeFileReadRequestSchema.parse(request.body);
+    const { binding, input } = BridgeInvokeRequestSchema.parse(request.body);
     assertBridgePath(appId, sessionId, binding);
-    return { data: await miniApps.readBridgeFile(id, appId, binding, input) };
+    return { data: await miniApps.invokeBridge(id, appId, binding, input) };
   });
 
-  app.post("/api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/list", async (request) => {
+  app.post("/api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/backend/cancel", async (request) => {
     const { id, appId, sessionId } = BridgeParamsSchema.parse(request.params);
-    const { binding, input } = BridgeAiSessionListRequestSchema.parse(request.body);
+    const { binding, input } = BridgeCancelRequestSchema.parse(request.body);
     assertBridgePath(appId, sessionId, binding);
-    return { data: await miniApps.listBridgeAiSessions(id, appId, binding, input) };
+    return { data: await miniApps.cancelBridge(id, appId, binding, input) };
   });
 
-  app.post("/api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/read", async (request) => {
+  app.post("/api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/backend/catalog", async (request) => {
     const { id, appId, sessionId } = BridgeParamsSchema.parse(request.params);
-    const { binding, input } = BridgeAiSessionReadRequestSchema.parse(request.body);
+    const { binding } = BridgeCloseRequestSchema.parse(request.body);
     assertBridgePath(appId, sessionId, binding);
-    return { data: await miniApps.readBridgeAiSession(id, appId, binding, input) };
-  });
-
-  app.post("/api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/turns/read", async (request) => {
-    const { id, appId, sessionId } = BridgeParamsSchema.parse(request.params);
-    const { binding, input } = BridgeAiSessionTurnReadRequestSchema.parse(request.body);
-    assertBridgePath(appId, sessionId, binding);
-    return { data: await miniApps.readBridgeAiSessionTurn(id, appId, binding, input) };
-  });
-
-  app.post("/api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/create", async (request) => {
-    const { id, appId, sessionId } = BridgeParamsSchema.parse(request.params);
-    const { binding, input } = BridgeAiSessionCreateRequestSchema.parse(request.body);
-    assertBridgePath(appId, sessionId, binding);
-    return { data: await miniApps.createBridgeAiSession(id, appId, binding, input) };
-  });
-
-  app.post("/api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/scripts/execute", async (request) => {
-    const { id, appId, sessionId } = BridgeParamsSchema.parse(request.params);
-    const { binding, input } = BridgeScriptExecuteRequestSchema.parse(request.body);
-    assertBridgePath(appId, sessionId, binding);
-    return { data: await miniApps.executeBridgeScript(id, appId, binding, input) };
-  });
-
-  app.post("/api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/scripts/runs/read", async (request) => {
-    const { id, appId, sessionId } = BridgeParamsSchema.parse(request.params);
-    const { binding, input } = BridgeScriptRunRequestSchema.parse(request.body);
-    assertBridgePath(appId, sessionId, binding);
-    return { data: await miniApps.readBridgeScriptRun(id, appId, binding, input) };
-  });
-
-  app.post("/api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/scripts/runs/cancel", async (request) => {
-    const { id, appId, sessionId } = BridgeParamsSchema.parse(request.params);
-    const { binding, input } = BridgeScriptRunRequestSchema.parse(request.body);
-    assertBridgePath(appId, sessionId, binding);
-    return { data: await miniApps.cancelBridgeScriptRun(id, appId, binding, input) };
+    return { data: await miniApps.catalogBridge(id, appId, binding) };
   });
 
   app.delete("/api/node-agent/instances/:id/mini-apps/:appId/bridge/sessions/:sessionId", async (request) => {
@@ -186,12 +155,12 @@ export function registerMiniAppRoutes(app: FastifyInstance, miniApps: MiniAppSer
   app.post("/api/node-agent/instances/:id/mini-apps/:appId/openings", async (request, reply) => {
     const { id, appId } = AppParamsSchema.parse(request.params);
     const lease = await miniApps.acquireOpening(id, appId, MiniAppOpenInputSchema.parse(request.body));
-    return reply.code(201).send({ data: lease });
+    return reply.code(201).send({ data: projectMiniAppOpeningLease(lease) });
   });
 
   app.post("/api/node-agent/instances/:id/mini-apps/:appId/openings/:leaseId/renew", async (request) => {
     const { id, appId, leaseId } = LeaseParamsSchema.parse(request.params);
-    return { data: await miniApps.renewOpening(id, appId, leaseId) };
+    return { data: projectMiniAppOpeningLease(await miniApps.renewOpening(id, appId, leaseId)) };
   });
 
   app.delete("/api/node-agent/instances/:id/mini-apps/:appId/openings/:leaseId", async (request) => {

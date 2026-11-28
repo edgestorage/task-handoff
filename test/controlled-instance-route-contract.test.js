@@ -15,7 +15,11 @@ const matrixPath = path.join(root, "controlled-instance-rs", "docs", "http-route
 const BASELINE_HEADING = "## `v0.0.47` compatibility baseline";
 const TARGET_HEADING = "## Target-current Node extensions after `v0.0.47`";
 const BASELINE_ROUTE_COUNT = 202;
-const TARGET_ROUTE_COUNT = 268;
+const TARGET_ROUTE_COUNT = 263;
+const FEATURE_DISABLED_FALLBACKS = new Set([
+  "ANY /api/internal/node-agent/mini-apps",
+  "ANY /api/internal/node-agent/mini-apps/*",
+]);
 const POST_BASELINE_ROUTES = new Set([
   "DELETE /api/browser-control/access",
   "DELETE /api/browser-control/creation-context",
@@ -75,14 +79,9 @@ const POST_BASELINE_ROUTES = new Set([
   "POST /api/internal/node-agent/mini-apps/gc",
   "POST /api/internal/node-agent/mini-apps/prepare",
   "POST /api/internal/node-agent/mini-apps/{}/bridge/sessions",
-  "POST /api/internal/node-agent/mini-apps/{}/bridge/sessions/{}/ai-sessions/create",
-  "POST /api/internal/node-agent/mini-apps/{}/bridge/sessions/{}/ai-sessions/list",
-  "POST /api/internal/node-agent/mini-apps/{}/bridge/sessions/{}/ai-sessions/read",
-  "POST /api/internal/node-agent/mini-apps/{}/bridge/sessions/{}/ai-sessions/turns/read",
-  "POST /api/internal/node-agent/mini-apps/{}/bridge/sessions/{}/files/read",
-  "POST /api/internal/node-agent/mini-apps/{}/bridge/sessions/{}/scripts/execute",
-  "POST /api/internal/node-agent/mini-apps/{}/bridge/sessions/{}/scripts/runs/cancel",
-  "POST /api/internal/node-agent/mini-apps/{}/bridge/sessions/{}/scripts/runs/read",
+  "POST /api/internal/node-agent/mini-apps/{}/bridge/sessions/{}/backend/cancel",
+  "POST /api/internal/node-agent/mini-apps/{}/bridge/sessions/{}/backend/catalog",
+  "POST /api/internal/node-agent/mini-apps/{}/bridge/sessions/{}/backend/invoke",
 ]);
 const WEB_PROXY_METHODS = ["DELETE", "GET", "OPTIONS", "PATCH", "POST", "PUT"];
 const WEB_PROXY_ALIAS_PATH = "/api/apps/sessions/{}/web/";
@@ -361,7 +360,9 @@ test("Node registrations define the baseline and target-current matrix", () => {
   const documented = new Set(matrix.map(({ method, path: routePath }) => `${method} ${routePath}`));
   const baselineKeys = new Set(baseline.map(({ method, path: routePath }) => `${method} ${routePath}`));
   const targetKeys = new Set(targetCurrent.map(({ method, path: routePath }) => `${method} ${routePath}`));
-  const nodeKeys = new Set(node.routes.keys());
+  const nodeKeys = new Set(
+    [...node.routes.keys()].filter((route) => !FEATURE_DISABLED_FALLBACKS.has(route)),
+  );
   const matrixWebSocket = new Set(
     matrix.filter((route) => route.websocket).map(({ method, path: routePath }) => `${method} ${routePath}`),
   );
@@ -388,7 +389,9 @@ test("Node registrations define the baseline and target-current matrix", () => {
 test("Rust production router exactly matches the Node route contract", () => {
   const node = nodeRouteSurface(root);
   const rust = rustRouteSurface();
-  const nodeKeys = new Set(node.routes.keys());
+  const nodeKeys = new Set(
+    [...node.routes.keys()].filter((route) => !FEATURE_DISABLED_FALLBACKS.has(route)),
+  );
   const actual = new Map();
   const aliases = new Set();
   const sentinels = new Set();

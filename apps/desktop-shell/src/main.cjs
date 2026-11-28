@@ -71,6 +71,7 @@ const {
   isAllowedMiniAppFrameNavigation,
 } = require("./navigation-policy.cjs");
 const { createDesktopClipboardBridge } = require("./desktop-clipboard.cjs");
+const { createMiniAppFrontendCache } = require("./mini-app-frontend-cache.cjs");
 
 let mainWindow;
 let controlPlaneProcess;
@@ -88,6 +89,7 @@ let desktopBrowserRegistry;
 let desktopBrowserChannelManager;
 let desktopBrowserPageHostState;
 let desktopBrowserPopups;
+let desktopMiniAppFrontendCache;
 let lastActiveControlPlaneWindow;
 const desktopServiceSupervisor = createDesktopServiceSupervisor();
 const controlPlaneWindows = createControlPlaneWindowRegistry();
@@ -720,6 +722,13 @@ function trustedControlPlaneSenderUrl(sender) {
     throw new Error("Browser context requests require the active Control Plane origin.");
   }
   return senderUrl.toString();
+}
+
+function miniAppFrontendCache() {
+  desktopMiniAppFrontendCache ||= createMiniAppFrontendCache({
+    root: path.join(app.getPath("userData"), "mini-app-frontend-cache"),
+  });
+  return desktopMiniAppFrontendCache;
 }
 
 function browserControlError(code, message = code) {
@@ -1439,6 +1448,39 @@ ipcMain.handle("task-handoff:clipboard-write-text", (event, value) => {
 ipcMain.handle("task-handoff:open-app-window", (_event, url) => {
   createAppWindow(url);
   return { ok: true };
+});
+
+ipcMain.handle("task-handoff:mini-app-frontend-cache-read", (event, key) => {
+  trustedControlPlaneSenderUrl(event.sender);
+  return miniAppFrontendCache().read(key);
+});
+ipcMain.handle("task-handoff:mini-app-frontend-cache-read-file", (event, key, filePath) => {
+  trustedControlPlaneSenderUrl(event.sender);
+  return miniAppFrontendCache().readFile(key, filePath);
+});
+ipcMain.handle("task-handoff:mini-app-frontend-cache-begin-write", (event, key, delivery) => {
+  trustedControlPlaneSenderUrl(event.sender);
+  return miniAppFrontendCache().beginWrite(key, delivery);
+});
+ipcMain.handle("task-handoff:mini-app-frontend-cache-write-file", (event, token, filePath, bytes) => {
+  trustedControlPlaneSenderUrl(event.sender);
+  return miniAppFrontendCache().writeFile(token, filePath, bytes);
+});
+ipcMain.handle("task-handoff:mini-app-frontend-cache-commit-write", (event, token) => {
+  trustedControlPlaneSenderUrl(event.sender);
+  return miniAppFrontendCache().commitWrite(token);
+});
+ipcMain.handle("task-handoff:mini-app-frontend-cache-abort-write", (event, token) => {
+  trustedControlPlaneSenderUrl(event.sender);
+  return miniAppFrontendCache().abortWrite(token);
+});
+ipcMain.handle("task-handoff:mini-app-frontend-cache-remove", (event, key) => {
+  trustedControlPlaneSenderUrl(event.sender);
+  return miniAppFrontendCache().remove(key);
+});
+ipcMain.handle("task-handoff:mini-app-frontend-cache-clear", (event) => {
+  trustedControlPlaneSenderUrl(event.sender);
+  return miniAppFrontendCache().clear();
 });
 
 async function ensureDesktopBrowserAgentControl(event, instanceId, senderUrl) {

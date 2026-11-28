@@ -11,6 +11,12 @@ import {
 
 const encoder = new TextEncoder();
 
+function decodeDataUrl(url) {
+  const match = /^data:([^;,]+);base64,(.*)$/s.exec(url);
+  assert.ok(match, `Expected a base64 data URL, received ${url.slice(0, 80)}`);
+  return { type: match[1], text: Buffer.from(match[2], "base64").toString("utf8") };
+}
+
 test("mini-app package paths reject origins and normalize nested references", () => {
   assert.equal(resolveMiniAppPackagePath("./chunks/app.js?x=1", "assets"), "assets/chunks/app.js");
   assert.equal(resolveMiniAppPackagePath("../assets/style.css", "assets"), "assets/style.css");
@@ -147,17 +153,9 @@ test("mini-app package materialization injects a complete module map before pack
       ["assets/font.woff2", new Uint8Array([0x77, 0x4f, 0x46, 0x32])],
       ["mini-app.json", "{}"],
     ].map(([path, content]) => ({ path, bytes: typeof content === "string" ? encoder.encode(content) : content }));
-    const blobs = new Map();
-    let nextUrl = 0;
-    const materialized = await materializeMiniAppPackage(files, "index.html", {
-      createObjectUrl: (blob) => {
-        const url = `blob:test-${++nextUrl}`;
-        blobs.set(url, blob);
-        return url;
-      },
-    });
+    const materialized = await materializeMiniAppPackage(files, "index.html");
 
-    const html = await blobs.get(materialized.entryUrl).text();
+    const html = decodeDataUrl(materialized.entryUrl).text;
     const document = new JSDOM(html).window.document;
     const importMapScript = document.querySelector('script[type="importmap"]');
     const moduleScript = document.querySelector('script[type="module"]');
@@ -171,21 +169,23 @@ test("mini-app package materialization injects a complete module map before pack
 
     const importMap = JSON.parse(importMapScript.textContent).imports;
     for (const path of ["chunks/app.js", "chunks/value.js", "chunks/lazy.js", "chunks/loop-a.js", "chunks/loop-b.js", "styles.css"]) {
-      assert.match(importMap[miniAppModuleSpecifier(path)], /^blob:test-/);
+      assert.match(importMap[miniAppModuleSpecifier(path)], /^data:/);
     }
-    const appSource = await blobs.get(importMap[miniAppModuleSpecifier("chunks/app.js")]).text();
+    const appSource = decodeDataUrl(importMap[miniAppModuleSpecifier("chunks/app.js")]).text;
     assert.match(appSource, /from "mini-app-package\/chunks\/value\.js"/);
     assert.match(appSource, /import\("mini-app-package\/chunks\/lazy\.js"\)/);
-    const loopSource = await blobs.get(importMap[miniAppModuleSpecifier("chunks/loop-a.js")]).text();
+    const loopSource = decodeDataUrl(importMap[miniAppModuleSpecifier("chunks/loop-a.js")]).text;
     assert.match(loopSource, /mini-app-package\/chunks\/loop-b\.js/);
 
     const stylesheet = document.querySelector('link[rel="stylesheet"]');
-    assert.match(stylesheet.getAttribute("href"), /^blob:test-/);
-    const stylesheetSource = await blobs.get(stylesheet.getAttribute("href")).text();
-    assert.match(stylesheetSource, /@import "blob:test-\d+" screen;/);
-    assert.match(stylesheetSource, /url\("blob:test-\d+"\)/);
+    assert.match(stylesheet.getAttribute("href"), /^data:text\/css;base64,/);
+    const stylesheetSource = decodeDataUrl(stylesheet.getAttribute("href")).text;
+    assert.match(stylesheetSource, /@import "data:text\/css;base64,/);
+    assert.match(stylesheetSource, /url\("data:image\/png;base64,/);
     const image = document.querySelector("img");
-    assert.match(image.getAttribute("src"), /^blob:test-/);
+    assert.match(image.getAttribute("src"), /^data:image\/png;base64,/);
+    assert.ok([...document.querySelectorAll("[src], [href]")].every((element) => !/^blob:/.test(element.getAttribute("src") || element.getAttribute("href") || "")));
+    assert.match(document.querySelector('meta[http-equiv="Content-Security-Policy"]').content, /script-src data:/);
   } finally {
     globalThis.DOMParser = originalDomParser;
   }

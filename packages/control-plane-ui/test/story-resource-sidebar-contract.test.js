@@ -191,8 +191,11 @@ test("Story terminal uses instance-scoped cache and only mounts for the active r
   assert.match(workbench, /<StoryResourceSidebar[\s\S]*v-if="storyResourceSidebar\.visible\.value"/);
 });
 
-test("resource menu exposes Apps, Files, Review Changes, and Worktrees", () => {
+test("resource menu exposes Apps, mini apps, Files, Review Changes, and Worktrees", () => {
   assert.match(sidebar, /<AppLaunchMenuItems/);
+  assert.match(sidebar, /:mini-apps="miniApps"/);
+  assert.match(sidebar, /@launch="launchTargetApp"/);
+  assert.match(sidebar, /emit\("openMiniApp", props\.targetInstance\.id, miniApp\.id\)/);
   assert.match(sidebar, /<DropdownMenuContent class="app-launch-menu"/);
   assert.doesNotMatch(sidebar, /submenu-class="story-resource-menu"/);
   assert.match(sidebar, /v-for="option in repositoryOpenOptions"[\s\S]*class="app-launch-menu-item story-resource-menu-item"/);
@@ -202,15 +205,18 @@ test("resource menu exposes Apps, Files, Review Changes, and Worktrees", () => {
   assert.match(sidebar, /\{ page: "changes-review", labelKey: "stories\.resources\.reviewChanges", icon: FileDiff \}/);
   assert.match(sidebar, /\{ page: "worktrees", labelKey: "stories\.resources\.worktrees", icon: GitBranch \}/);
   assert.match(sidebar, /:global\(\.app-launch-menu-item\.story-resource-menu-item\)\s*\{\s*min-height:32px;/);
+  assert.match(workbench, /:mini-apps="miniAppCatalog\.apps\(storyResourceTargetInstanceId\)"/);
+  assert.match(workbench, /@open-mini-app="openStoryMiniAppResource"/);
+  assert.match(workbench, /storyResourceSidebar\.openMiniApp\(instanceId, appId\)/);
 });
 
 test("empty Story resource sidebar offers the same quick open actions", () => {
   assert.match(sidebar, /<div v-if="!activeResource" class="story-resource-empty">[\s\S]*class="story-resource-empty-actions"[\s\S]*v-for="option in openOptions"/);
-  assert.match(sidebar, /const openOptions = computed<StoryResourceOpenOption\[\]>\(\(\) => \[[\s\S]*?\.\.\.appOpenOptions\.value,[\s\S]*?\.\.\.repositoryOpenOptions\.value,?\s*\]\)/);
+  assert.match(sidebar, /const openOptions = computed<StoryResourceOpenOption\[\]>\(\(\) => \[[\s\S]*?\.\.\.appOpenOptions\.value,[\s\S]*?\.\.\.miniAppOpenOptions\.value,[\s\S]*?\.\.\.repositoryOpenOptions\.value,?\s*\]\)/);
   assert.match(sidebar, /launchableApps\(instance\)\.map\(\(app\) => \(\{ key: `app:\$\{app\.id\}`, kind: "app", app, label: app\.label \}\)\)/);
   assert.match(sidebar, /<AppLaunchIcon v-if="option\.kind === 'app'" :app="option\.app" :size="16"/);
   assert.match(sidebar, /:disabled="optionDisabled\(option\)"[\s\S]*@click="runOpenOption\(option\)"/);
-  assert.match(sidebar, /function runOpenOption\(option: StoryResourceOpenOption\)[\s\S]*launchTargetApp\(option\.app\.id\)[\s\S]*openTargetRepository\(option\.page\)/);
+  assert.match(sidebar, /function runOpenOption\(option: StoryResourceOpenOption\)[\s\S]*emit\("openMiniApp", props\.targetInstance!\.id, option\.app\.id\)[\s\S]*launchTargetApp\(option\.app\.id\)[\s\S]*openTargetRepository\(option\.page\)/);
   assert.match(sidebar, /\.story-resource-empty-action \{[^}]*height:32px;[^}]*font-size:12px;[^}]*font-weight:500;/);
   assert.match(sidebar, /\.story-resource-empty-action:hover:not\(:disabled\), \.story-resource-empty-action:focus-visible:not\(:disabled\) \{ border-color:var\(--brand-accent\); background:var\(--surface-active\); color:var\(--text-strong\); \}/);
   assert.doesNotMatch(sidebar, /story-resource-empty-action[\s\S]{0,240}brand-accent-foreground/);

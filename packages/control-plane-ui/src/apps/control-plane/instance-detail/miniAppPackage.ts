@@ -1,5 +1,6 @@
 import { init as initModuleLexer, parse as parseModule } from "es-module-lexer/js";
 import { createMiniAppNavigationGuardScript } from "@task-handoff/control-plane-client";
+import { base64Encode } from "@task-handoff/protocol/crypto";
 
 export interface MiniAppPackageFile {
   path: string;
@@ -8,7 +9,7 @@ export interface MiniAppPackageFile {
 
 export interface MaterializeMiniAppPackageOptions {
   bridgeScript?: string;
-  createObjectUrl?: (blob: Blob) => string;
+  createFileUrl?: (content: string | Uint8Array, type: string) => string;
 }
 
 const MODULE_SPECIFIER_PREFIX = "mini-app-package";
@@ -344,7 +345,7 @@ export async function rewriteMiniAppHtml(
   }
   const policy = document.createElement("meta");
   policy.httpEquiv = "Content-Security-Policy";
-  policy.content = "default-src 'none'; script-src blob: 'unsafe-inline'; style-src blob: 'unsafe-inline'; img-src blob: data:; font-src blob: data:; media-src blob: data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+  policy.content = "default-src 'none'; script-src data: 'unsafe-inline'; style-src data: 'unsafe-inline'; img-src data:; font-src data:; media-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
   document.head.prepend(policy);
   const navigationGuard = document.createElement("script");
   navigationGuard.textContent = createMiniAppNavigationGuardScript();
@@ -376,24 +377,22 @@ export async function materializeMiniAppPackage(
   if (!entryFile) throw new Error(`Mini-app frontend entry was not found: ${entry}`);
   const validPaths = new Set(fileMap.keys());
   const urls = new Map<string, string>();
-  const createObjectUrl = options.createObjectUrl || ((blob: Blob) => URL.createObjectURL(blob));
-  const createBlobUrl = (content: string | Uint8Array, type: string) => {
-    const part = typeof content === "string" ? content : new Uint8Array(content as Uint8Array).slice().buffer;
-    const url = createObjectUrl(new Blob([part], { type }));
-    return url;
-  };
+  const createFileUrl = options.createFileUrl || ((content: string | Uint8Array, type: string) => {
+    const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
+    return `data:${type};base64,${base64Encode(bytes)}`;
+  });
 
   for (const file of files) {
     if (isCssPath(file.path) || isHtmlPath(file.path)) continue;
     const extension = extensionOf(file.path);
     if (extension === "js" || extension === "mjs") continue;
-    urls.set(file.path, createBlobUrl(file.bytes, miniAppContentType(file.path)));
+    urls.set(file.path, createFileUrl(file.bytes, miniAppContentType(file.path)));
   }
 
   for (const file of files) {
     if (!["js", "mjs"].includes(extensionOf(file.path))) continue;
     const source = await rewriteMiniAppJavaScriptModules(decoder.decode(file.bytes), file.path, validPaths);
-    urls.set(file.path, createBlobUrl(source, miniAppContentType(file.path)));
+    urls.set(file.path, createFileUrl(source, miniAppContentType(file.path)));
   }
 
   const cssUrls = new Map<string, string>();
@@ -417,7 +416,7 @@ export async function materializeMiniAppPackage(
       },
     );
     visiting.delete(path);
-    const url = createBlobUrl(css, "text/css");
+    const url = createFileUrl(css, "text/css");
     cssUrls.set(path, url);
     urls.set(path, url);
     return url;
@@ -436,7 +435,7 @@ export async function materializeMiniAppPackage(
     options.bridgeScript,
   );
   return {
-    entryUrl: createBlobUrl(html, "text/html"),
+    entryUrl: createFileUrl(html, "text/html"),
     importMap,
   };
 }

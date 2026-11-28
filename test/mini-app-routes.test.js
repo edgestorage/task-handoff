@@ -17,10 +17,16 @@ require.extensions[".ts"] = (module, filename) => {
 };
 
 const { MiniAppPackageStore } = require("../packages/controlled-instance/src/mini-apps/package-store.ts");
+const { MiniAppBridgeController } = require("../packages/controlled-instance/src/mini-apps/bridge.ts");
 const { registerMiniAppRoutes } = require("../packages/controlled-instance/src/web/mini-app-routes.ts");
 const { controlledInstanceCapabilities } = require("../packages/controlled-instance/src/web/status.ts");
+const {
+  MiniAppProviderRegistry,
+  MiniAppRuntime,
+} = require("../packages/mini-app-runtime/src/index.ts");
+const { TestingExecutionProvider } = require("../packages/mini-app-runtime/src/testing.ts");
 
-test("private mini-app routes deliver only the verified frontend package", async (t) => {
+function withRegistrationToken(t) {
   const previousMode = process.env.TASK_HANDOFF_CONTROL_MODE;
   const previousToken = process.env.TASK_HANDOFF_REGISTRATION_TOKEN;
   process.env.TASK_HANDOFF_CONTROL_MODE = "controlled";
@@ -31,26 +37,35 @@ test("private mini-app routes deliver only the verified frontend package", async
     if (previousToken === undefined) delete process.env.TASK_HANDOFF_REGISTRATION_TOKEN;
     else process.env.TASK_HANDOFF_REGISTRATION_TOKEN = previousToken;
   });
+}
 
+test("private mini-app routes deliver frontend files and prepare frontend plus backend packages", async (t) => {
+  withRegistrationToken(t);
   const fixtureRoot = path.join(__dirname, "fixtures/mini-app-packages");
+  const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-mini-app-workspace-"));
+  const projectRoot = path.join(workspaceRoot, "app");
+  fs.cpSync(fixtureRoot, projectRoot, { recursive: true });
   const storeRoot = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-mini-app-routes-"));
   const store = new MiniAppPackageStore(storeRoot);
   const prepared = store.prepareRevision({
     revision: 13,
-    frontendDir: path.join(fixtureRoot, "frontend"),
-    instanceDir: path.join(fixtureRoot, "instance"),
+    projectDir: projectRoot,
   });
   const app = Fastify();
-  registerMiniAppRoutes(app, store, { workspaceRoots: [fixtureRoot] });
-  t.after(() => app.close());
+  registerMiniAppRoutes(app, store, { enabled: true, workspaceRoots: [workspaceRoot] });
+  t.after(() => {
+    fs.rmSync(workspaceRoot, { recursive: true, force: true });
+    return app.close();
+  });
   const authorization = { authorization: "Bearer test-registration-token" };
 
-  const denied = await app.inject({ method: "GET", url: `/api/internal/node-agent/mini-apps/frontends/${prepared.frontend.ref.digest}` });
+  const deliveryUrl = `/api/internal/node-agent/mini-apps/manifests/${prepared.manifestDigest}/frontends/${prepared.frontend.ref.digest}`;
+  const denied = await app.inject({ method: "GET", url: deliveryUrl });
   assert.equal(denied.statusCode, 403);
 
   const delivery = await app.inject({
     method: "GET",
-    url: `/api/internal/node-agent/mini-apps/frontends/${prepared.frontend.ref.digest}`,
+    url: deliveryUrl,
     headers: authorization,
   });
   assert.equal(delivery.statusCode, 200);
@@ -58,13 +73,12 @@ test("private mini-app routes deliver only the verified frontend package", async
     "assets/app.js",
     "assets/style.css",
     "index.html",
-    "mini-app.json",
   ]);
   assert.equal(delivery.json().data.entry, "index.html");
 
   const html = await app.inject({
     method: "GET",
-    url: `/api/internal/node-agent/mini-apps/frontends/${prepared.frontend.ref.digest}/files/index.html`,
+    url: `${deliveryUrl}/files/index.html`,
     headers: authorization,
   });
   assert.equal(html.statusCode, 200);
@@ -72,15 +86,16 @@ test("private mini-app routes deliver only the verified frontend package", async
   assert.equal(html.headers["content-security-policy"], "sandbox");
   assert.equal(html.headers["x-content-type-options"], "nosniff");
   assert.equal(html.headers["x-mini-app-frontend-digest"], prepared.frontend.ref.digest);
+  assert.equal(html.headers["x-mini-app-manifest-digest"], prepared.manifestDigest);
   assert.match(html.body, /<!doctype html>/);
 
-  const instance = await app.inject({
+  const backendAsFrontend = await app.inject({
     method: "GET",
-    url: `/api/internal/node-agent/mini-apps/frontends/${prepared.instance.ref.digest}/files/scripts/run-checks.js`,
+    url: `/api/internal/node-agent/mini-apps/manifests/${prepared.manifestDigest}/frontends/${prepared.backend.ref.digest}/files/index.js`,
     headers: authorization,
   });
-  assert.equal(instance.statusCode, 400);
-  assert.equal(instance.json().error.code, "invalid_package");
+  assert.equal(backendAsFrontend.statusCode, 400);
+  assert.equal(backendAsFrontend.json().error.code, "invalid_package");
 
   const preparedByRoute = await app.inject({
     method: "POST",
@@ -88,14 +103,14 @@ test("private mini-app routes deliver only the verified frontend package", async
     headers: authorization,
     payload: {
       revision: 14,
-      frontendPath: path.join(fixtureRoot, "frontend"),
-      instancePath: path.join(fixtureRoot, "instance"),
+      projectPath: projectRoot,
     },
   });
   assert.equal(preparedByRoute.statusCode, 200, preparedByRoute.body);
-  assert.equal(preparedByRoute.json().data.revision, 14);
-  assert.equal(preparedByRoute.json().data.frontend.digest, prepared.frontend.ref.digest);
-  assert.equal(preparedByRoute.json().data.instance.digest, prepared.instance.ref.digest);
+  assert.equal(preparedByRoute.json().data.appRevision.revision, 14);
+  assert.equal(preparedByRoute.json().data.appRevision.manifestDigest, prepared.manifestDigest);
+  assert.equal(preparedByRoute.json().data.appRevision.frontend.digest, prepared.frontend.ref.digest);
+  assert.equal(preparedByRoute.json().data.appRevision.backend.digest, prepared.backend.ref.digest);
 
   const reused = await app.inject({
     method: "POST",
@@ -103,35 +118,51 @@ test("private mini-app routes deliver only the verified frontend package", async
     headers: authorization,
     payload: {
       revision: 15,
-      frontendDigest: prepared.frontend.ref.digest,
-      instanceDigest: prepared.instance.ref.digest,
+      projectPath: projectRoot,
     },
   });
   assert.equal(reused.statusCode, 200, reused.body);
-  assert.equal(reused.json().data.frontend.digest, prepared.frontend.ref.digest);
-  assert.equal(reused.json().data.instance.digest, prepared.instance.ref.digest);
+  assert.equal(reused.json().data.appRevision.frontend.digest, prepared.frontend.ref.digest);
+  assert.equal(reused.json().data.appRevision.backend.digest, prepared.backend.ref.digest);
+
+  const staticProject = fs.mkdtempSync(path.join(workspaceRoot, "static-"));
+  fs.cpSync(path.join(fixtureRoot, "frontend"), path.join(staticProject, "frontend"), { recursive: true });
+  const staticManifest = JSON.parse(fs.readFileSync(path.join(fixtureRoot, "mini-app.json"), "utf8"));
+  delete staticManifest.backend;
+  fs.writeFileSync(path.join(staticProject, "mini-app.json"), JSON.stringify(staticManifest));
+  const removedBackend = await app.inject({
+    method: "POST",
+    url: "/api/internal/node-agent/mini-apps/prepare",
+    headers: authorization,
+    payload: { revision: 16, projectPath: staticProject },
+  });
+  assert.equal(removedBackend.statusCode, 200, removedBackend.body);
+  assert.equal("backend" in removedBackend.json().data.appRevision, false);
 
   const outside = await app.inject({
     method: "POST",
     url: "/api/internal/node-agent/mini-apps/prepare",
     headers: authorization,
-    payload: { revision: 16, frontendPath: os.tmpdir() },
+    payload: { revision: 17, projectPath: os.tmpdir() },
   });
   assert.equal(outside.statusCode, 400);
   assert.equal(outside.json().error.code, "unsafe_path");
 
   const orphanSource = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-mini-app-orphan-"));
-  fs.cpSync(path.join(fixtureRoot, "frontend"), orphanSource, { recursive: true });
-  fs.appendFileSync(path.join(orphanSource, "index.html"), "<div>orphan</div>");
-  const orphan = store.importDirectory("frontend", orphanSource);
-  const orphanIndex = path.join(storeRoot, "index", "frontend", `${orphan.ref.digest.slice("sha256:".length)}.json`);
+  fs.cpSync(fixtureRoot, orphanSource, { recursive: true });
+  fs.appendFileSync(path.join(orphanSource, "frontend", "index.html"), "<div>orphan</div>");
+  const orphanManifest = JSON.parse(fs.readFileSync(path.join(orphanSource, "mini-app.json"), "utf8"));
+  orphanManifest.name = "Orphan panel";
+  fs.writeFileSync(path.join(orphanSource, "mini-app.json"), JSON.stringify(orphanManifest));
+  const orphan = store.importProject(orphanSource);
+  const orphanIndex = path.join(storeRoot, "index", `frontend-${orphan.frontend.ref.digest.slice("sha256:".length)}.json`);
   const orphanMetadata = JSON.parse(fs.readFileSync(orphanIndex, "utf8"));
   orphanMetadata.storedAt = "2026-11-20T00:00:00.000Z";
   fs.writeFileSync(orphanIndex, JSON.stringify(orphanMetadata));
   const deniedGc = await app.inject({
     method: "POST",
     url: "/api/internal/node-agent/mini-apps/gc",
-    payload: { liveFrontendDigests: [], liveInstanceDigests: [] },
+    payload: { liveManifestDigests: [], liveFrontendDigests: [], liveBackendDigests: [] },
   });
   assert.equal(deniedGc.statusCode, 403);
   const gc = await app.inject({
@@ -139,159 +170,210 @@ test("private mini-app routes deliver only the verified frontend package", async
     url: "/api/internal/node-agent/mini-apps/gc",
     headers: authorization,
     payload: {
+      liveManifestDigests: [prepared.manifestDigest],
       liveFrontendDigests: [prepared.frontend.ref.digest],
-      liveInstanceDigests: [prepared.instance.ref.digest],
+      liveBackendDigests: [prepared.backend.ref.digest],
       minimumAgeMs: 0,
     },
   });
   assert.equal(gc.statusCode, 200, gc.body);
   assert.deepEqual(gc.json().data, {
-    removedFrontendDigests: [orphan.ref.digest],
-    removedInstanceDigests: [],
+    removedManifestDigests: [orphan.manifestDigest, removedBackend.json().data.appRevision.manifestDigest].sort(),
+    removedFrontendDigests: [orphan.frontend.ref.digest],
+    removedBackendDigests: [],
     skippedRecent: 0,
   });
 });
 
-test("private mini-app Bridge routes enforce path identity and server-side capabilities", async (t) => {
-  const previousMode = process.env.TASK_HANDOFF_CONTROL_MODE;
-  const previousToken = process.env.TASK_HANDOFF_REGISTRATION_TOKEN;
-  process.env.TASK_HANDOFF_CONTROL_MODE = "controlled";
-  process.env.TASK_HANDOFF_REGISTRATION_TOKEN = "test-registration-token";
-  t.after(() => {
-    if (previousMode === undefined) delete process.env.TASK_HANDOFF_CONTROL_MODE;
-    else process.env.TASK_HANDOFF_CONTROL_MODE = previousMode;
-    if (previousToken === undefined) delete process.env.TASK_HANDOFF_REGISTRATION_TOKEN;
-    else process.env.TASK_HANDOFF_REGISTRATION_TOKEN = previousToken;
-  });
-
+test("private mini-app Bridge routes enforce path identity and proxy only backend invoke, cancel, and catalog", async (t) => {
+  withRegistrationToken(t);
   const fixtureRoot = path.join(__dirname, "fixtures/mini-app-packages");
-  const storeRoot = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-mini-app-bridge-routes-"));
-  const store = new MiniAppPackageStore(storeRoot);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-mini-app-bridge-routes-"));
+  const store = new MiniAppPackageStore(path.join(root, "store"));
   const prepared = store.prepareRevision({
     revision: 3,
-    frontendDir: path.join(fixtureRoot, "frontend"),
-    instanceDir: path.join(fixtureRoot, "instance"),
+    projectDir: fixtureRoot,
   });
-  const app = Fastify();
-  registerMiniAppRoutes(app, store, {
-    workspaceRoots: [fixtureRoot],
-    bridge: {
-      instanceId: "instance_one",
-      workspaceRoot: fixtureRoot,
-      aiSessions: { list: () => [], get: () => undefined },
-      aiSessionCreate: { create: async () => ({ disposition: "created", aiSessionId: "ai_one" }) },
-      scriptExecution: {
-        available: true,
-        async run(request) {
-          await new Promise((resolve) => setTimeout(resolve, 20));
-          if (request.signal?.aborted) {
-            return { status: "cancelled", error: { code: "script_cancelled", message: "The script run was cancelled." }, stdout: "", stderr: "", outputBytes: 0, outputTruncated: false };
-          }
-          return { status: "succeeded", output: { ok: request.input.profile === "strict" }, stdout: "", stderr: "", outputBytes: 0, outputTruncated: false };
-        },
-      },
+  let release;
+  let started;
+  const pendingStarted = new Promise((resolve) => { started = resolve; });
+  const provider = new TestingExecutionProvider({
+    id: "local",
+    handler: (request) => {
+      if (request.input.path !== "/workspace/slow.txt") {
+        return { ok: true, result: { path: request.input.path, content: "from backend" } };
+      }
+      started();
+      return new Promise((resolve) => {
+        release = () => resolve({ ok: true, result: { path: request.input.path, content: "released" } });
+      });
     },
   });
-  t.after(() => app.close());
+  const runtime = new MiniAppRuntime({ providers: new MiniAppProviderRegistry().register(provider) });
+  const controller = new MiniAppBridgeController({
+    instanceId: "instance_one",
+    store,
+    runtime,
+    workspaceRoot: fixtureRoot,
+    dataRoot: path.join(root, "data"),
+  });
+  const app = Fastify();
+  registerMiniAppRoutes(app, store, { enabled: true, workspaceRoots: [fixtureRoot], bridge: controller });
+  t.after(async () => {
+    await app.close();
+    await runtime.dispose();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
   const headers = { authorization: "Bearer test-registration-token" };
   const binding = {
     sessionId: "bridge_one",
     actorRef: "actor_0000000000000001",
-    appId: "mini_app_one",
+    appId: "mini_app_0000000000001",
     viewId: "view_one",
     revision: 3,
+    manifestDigest: prepared.manifestDigest,
     frontendDigest: prepared.frontend.ref.digest,
-    instanceDigest: prepared.instance.ref.digest,
+    backendDigest: prepared.backend.ref.digest,
+    storyId: "story_one",
   };
 
   const denied = await app.inject({
     method: "POST",
-    url: "/api/internal/node-agent/mini-apps/mini_app_one/bridge/sessions",
+    url: `/api/internal/node-agent/mini-apps/${binding.appId}/bridge/sessions`,
     payload: binding,
   });
   assert.equal(denied.statusCode, 403);
 
   const created = await app.inject({
     method: "POST",
-    url: "/api/internal/node-agent/mini-apps/mini_app_one/bridge/sessions",
+    url: `/api/internal/node-agent/mini-apps/${binding.appId}/bridge/sessions`,
     headers,
     payload: binding,
   });
   assert.equal(created.statusCode, 201, created.body);
-  assert.equal(created.json().data.workspaceId, "primary");
-  assert.equal(created.json().data.capabilities.fileRead, true);
-  assert.equal(created.json().data.capabilities.scriptExecute, true);
+  assert.deepEqual(created.json().data.bridge, { invoke: true, cancel: true, catalog: true });
+  assert.equal(created.json().data.backend.available, true);
+  assert.deepEqual(created.json().data.backend.methods.map((method) => method.id), ["workspace.read"]);
   assert.equal(JSON.stringify(created.json()).includes(fixtureRoot), false);
+  assert.equal(JSON.stringify(created.json()).includes(prepared.backend.ref.digest), false);
 
-  const file = await app.inject({
+  const catalog = await app.inject({
     method: "POST",
-    url: "/api/internal/node-agent/mini-apps/mini_app_one/bridge/sessions/bridge_one/files/read",
+    url: `/api/internal/node-agent/mini-apps/${binding.appId}/bridge/sessions/${binding.sessionId}/backend/catalog`,
     headers,
-    payload: { binding, input: { path: "frontend/index.html" } },
+    payload: { binding },
   });
-  assert.equal(file.statusCode, 200, file.body);
-  assert.match(file.json().data.content, /<!doctype html>/i);
+  assert.equal(catalog.statusCode, 200, catalog.body);
+  assert.deepEqual(catalog.json().data, created.json().data.backend);
+
+  const invoked = await app.inject({
+    method: "POST",
+    url: `/api/internal/node-agent/mini-apps/${binding.appId}/bridge/sessions/${binding.sessionId}/backend/invoke`,
+    headers,
+    payload: {
+      binding,
+      input: { requestId: "route_invoke", method: "workspace.read", input: { path: "/workspace/hello.txt" } },
+    },
+  });
+  assert.equal(invoked.statusCode, 200, invoked.body);
+  assert.equal(invoked.json().data.ok, true);
+  assert.deepEqual(invoked.json().data.result, { path: "/workspace/hello.txt", content: "from backend" });
+  assert.equal(JSON.stringify(invoked.json()).includes(prepared.backend.ref.digest), false);
 
   const wrongPathApp = await app.inject({
     method: "POST",
-    url: "/api/internal/node-agent/mini-apps/other_app/bridge/sessions/bridge_one/files/read",
+    url: `/api/internal/node-agent/mini-apps/${binding.appId}/bridge/sessions/other_session/backend/catalog`,
     headers,
-    payload: { binding, input: { path: "frontend/index.html" } },
+    payload: { binding },
   });
   assert.equal(wrongPathApp.statusCode, 404, wrongPathApp.body);
 
   const wrongBodyApp = await app.inject({
     method: "POST",
-    url: "/api/internal/node-agent/mini-apps/mini_app_one/bridge/sessions/bridge_one/files/read",
+    url: `/api/internal/node-agent/mini-apps/${binding.appId}/bridge/sessions/${binding.sessionId}/backend/catalog`,
     headers,
-    payload: { binding: { ...binding, appId: "other_app" }, input: { path: "frontend/index.html" } },
+    payload: { binding: { ...binding, appId: "mini_app_0000000000002" } },
   });
   assert.equal(wrongBodyApp.statusCode, 404, wrongBodyApp.body);
 
   const otherActor = await app.inject({
     method: "POST",
-    url: "/api/internal/node-agent/mini-apps/mini_app_one/bridge/sessions/bridge_one/files/read",
+    url: `/api/internal/node-agent/mini-apps/${binding.appId}/bridge/sessions/${binding.sessionId}/backend/catalog`,
     headers,
-    payload: { binding: { ...binding, actorRef: "actor_0000000000000002" }, input: { path: "frontend/index.html" } },
+    payload: { binding: { ...binding, actorRef: "actor_0000000000000002" } },
   });
   assert.equal(otherActor.statusCode, 403, otherActor.body);
   assert.equal(otherActor.json().error.code, "bridge_capability_denied");
 
-  const executed = await app.inject({
+  const wrongRevision = await app.inject({
     method: "POST",
-    url: "/api/internal/node-agent/mini-apps/mini_app_one/bridge/sessions/bridge_one/scripts/execute",
+    url: `/api/internal/node-agent/mini-apps/${binding.appId}/bridge/sessions/${binding.sessionId}/backend/catalog`,
     headers,
-    payload: { binding, input: { clientRequestId: "route_run", scriptId: "run-checks", input: { profile: "strict" } } },
+    payload: { binding: { ...binding, revision: 4 } },
   });
-  assert.equal(executed.statusCode, 200, executed.body);
-  assert.equal(executed.json().data.status, "running");
-  assert.match(executed.json().data.runId, /^mini_app_run_/);
-  const runId = executed.json().data.runId;
-  await new Promise((resolve) => setTimeout(resolve, 30));
-  const readRun = await app.inject({
+  assert.equal(wrongRevision.statusCode, 409, wrongRevision.body);
+  assert.equal(wrongRevision.json().error.code, "bridge_revision_mismatch");
+
+  const pending = app.inject({
     method: "POST",
-    url: "/api/internal/node-agent/mini-apps/mini_app_one/bridge/sessions/bridge_one/scripts/runs/read",
+    url: `/api/internal/node-agent/mini-apps/${binding.appId}/bridge/sessions/${binding.sessionId}/backend/invoke`,
     headers,
-    payload: { binding, input: { runId } },
+    payload: {
+      binding,
+      input: { requestId: "route_cancel", method: "workspace.read", input: { path: "/workspace/slow.txt" } },
+    },
   });
-  assert.equal(readRun.statusCode, 200, readRun.body);
-  assert.deepEqual(readRun.json().data.output, { ok: true });
+  await pendingStarted;
   const cancelled = await app.inject({
     method: "POST",
-    url: "/api/internal/node-agent/mini-apps/mini_app_one/bridge/sessions/bridge_one/scripts/runs/cancel",
+    url: `/api/internal/node-agent/mini-apps/${binding.appId}/bridge/sessions/${binding.sessionId}/backend/cancel`,
     headers,
-    payload: { binding, input: { runId } },
+    payload: { binding, input: { requestId: "route_cancel" } },
   });
   assert.equal(cancelled.statusCode, 200, cancelled.body);
-  assert.equal(cancelled.json().data.status, "succeeded");
+  assert.deepEqual(cancelled.json().data, { cancelled: true });
+  const cancelledOutcome = await pending;
+  assert.equal(cancelledOutcome.statusCode, 200, cancelledOutcome.body);
+  assert.equal(cancelledOutcome.json().data.ok, false);
+  assert.equal(cancelledOutcome.json().data.error.code, "cancelled");
+  release?.();
+
+  const closed = await app.inject({
+    method: "DELETE",
+    url: `/api/internal/node-agent/mini-apps/${binding.appId}/bridge/sessions/${binding.sessionId}`,
+    headers,
+    payload: { binding },
+  });
+  assert.equal(closed.statusCode, 200, closed.body);
+  assert.deepEqual(closed.json().data, { closed: true });
 });
 
-test("instance capability advertises script execution only when the isolation gate passes", () => {
+test("mini-app routes and instance capabilities stay disabled unless the feature gate is enabled", async (t) => {
+  withRegistrationToken(t);
+  const app = Fastify();
+  registerMiniAppRoutes(app, new MiniAppPackageStore(fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-mini-app-disabled-"))), {
+    enabled: false,
+    workspaceRoots: [],
+  });
+  t.after(() => app.close());
+  const response = await app.inject({
+    method: "GET",
+    url: "/api/internal/node-agent/mini-apps",
+    headers: { authorization: "Bearer test-registration-token" },
+  });
+  assert.equal(response.statusCode, 403);
+  assert.equal(response.json().error.code, "feature_disabled");
+
   const appRuntime = { appInventory: () => ({ items: [] }) };
   const timeline = { sessionReadAgents: [], turnReadAgents: [], liveItemAgents: [], toolActivityAgents: [] };
-  const blocked = controlledInstanceCapabilities(appRuntime, timeline, [], false, undefined, undefined, undefined, false);
-  assert.equal(blocked.features.miniApps.bridge.fileRead, true);
-  assert.equal(blocked.features.miniApps.bridge.scriptExecute, false);
-  const available = controlledInstanceCapabilities(appRuntime, timeline, [], false, undefined, undefined, undefined, true);
-  assert.equal(available.features.miniApps.bridge.scriptExecute, true);
+  const blocked = controlledInstanceCapabilities(appRuntime, timeline, [], false, undefined, undefined, undefined, undefined);
+  assert.deepEqual(blocked.features.miniApps.bridge, { invoke: false, cancel: false, catalog: false });
+  const available = controlledInstanceCapabilities(appRuntime, timeline, [], false, undefined, undefined, undefined, [{
+    engine: "node",
+    available: true,
+    abiVersions: [1],
+    isolation: { available: true, kind: "test" },
+  }]);
+  assert.deepEqual(available.features.miniApps.bridge, { invoke: true, cancel: true, catalog: true });
+  assert.deepEqual(available.features.miniApps.engines.map((engine) => engine.engine), ["node"]);
 });

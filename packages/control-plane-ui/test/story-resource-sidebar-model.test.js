@@ -48,6 +48,11 @@ test("resource identity follows the authoritative owner for each resource kind",
   const secondBrowser = { ...firstBrowser, aiSessionId: "ai-b" };
   assert.notEqual(storyResourceKey(firstBrowser), storyResourceKey(secondBrowser));
   assert.deepEqual(parseStoryResourceKey(storyResourceKey(firstBrowser)), firstBrowser);
+
+  const firstMiniApp = { kind: "mini-app", aiSessionId: "ai-a", instanceId: "instance-a", appId: "mini-app-a" };
+  const secondMiniApp = { ...firstMiniApp, aiSessionId: "ai-b" };
+  assert.notEqual(storyResourceKey(firstMiniApp), storyResourceKey(secondMiniApp));
+  assert.deepEqual(parseStoryResourceKey(storyResourceKey(firstMiniApp)), firstMiniApp);
   assert.equal(parseStoryResourceKey("not-json"), undefined);
 });
 test("App resources project every authoritative session from only the current AI Session instance", () => {
@@ -268,15 +273,59 @@ test("only explicit App close routes to the owning instance runtime", async () =
     stopAppSession: async (instanceId, sessionId) => calls.push(["stop", instanceId, sessionId]),
     closeRepository: (resource) => calls.push(["close-repository", resource.instanceId, resource.sessionId, resource.page]),
     closeEmbeddedBrowser: (resource) => calls.push(["close-browser", resource.instanceId, resource.browserTabId]),
+    closeMiniApp: (resource) => calls.push(["close-mini-app", resource.instanceId, resource.appId]),
   };
   await closeStoryResourceTarget({ kind: "app-session", instanceId: "instance-b", sessionId: "same" }, actions);
   await closeStoryResourceTarget(repositoryResource("ai-a", "instance-a", "ai-session", "same", "worktrees"), actions);
   await closeStoryResourceTarget({ kind: "embedded-browser", aiSessionId: "ai-a", instanceId: "instance-a", browserTabId: "browser-a" }, actions);
+  await closeStoryResourceTarget({ kind: "mini-app", aiSessionId: "ai-a", instanceId: "instance-a", appId: "mini-app-a" }, actions);
   assert.deepEqual(calls, [
     ["stop", "instance-b", "same"],
     ["close-repository", "instance-a", "same", "worktrees"],
     ["close-browser", "instance-a", "browser-a"],
+    ["close-mini-app", "instance-a", "mini-app-a"],
   ]);
+});
+
+test("mini apps are session-scoped tabs that do not stop an App Session", async () => {
+  const storage = localStorageWindow();
+  globalThis.window = storage.window;
+  const aiSessionId = ref("ai-a");
+  const scope = effectScope();
+  const sidebar = scope.run(() => useStoryResourceSidebar({
+    aiSessionId: computed(() => aiSessionId.value),
+    instanceId: computed(() => "instance-a"),
+    instances: computed(() => [instance("instance-a")]),
+  }));
+  assert.ok(sidebar);
+  sidebar.openMiniApp("instance-a", "mini-app-a");
+  sidebar.openMiniApp("instance-a", "mini-app-a");
+  await nextTick();
+  assert.deepEqual(sidebar.resources.value, [{
+    kind: "mini-app",
+    aiSessionId: "ai-a",
+    instanceId: "instance-a",
+    appId: "mini-app-a",
+  }]);
+  assert.equal(sidebar.visible.value, true);
+
+  aiSessionId.value = "ai-b";
+  await nextTick();
+  assert.deepEqual(sidebar.resources.value, []);
+  aiSessionId.value = "ai-a";
+  await nextTick();
+  assert.equal(sidebar.resources.value.length, 1);
+
+  const calls = [];
+  await closeStoryResourceTarget(sidebar.resources.value[0], {
+    stopAppSession: () => assert.fail("closing a mini app must not stop an app session"),
+    closeMiniApp: (resource) => { calls.push(resource.appId); sidebar.removeMiniApp(resource); },
+  });
+  await nextTick();
+  assert.deepEqual(calls, ["mini-app-a"]);
+  assert.deepEqual(sidebar.resources.value, []);
+  scope.stop();
+  delete globalThis.window;
 });
 
 test("browser resources survive AI Session switches and remain session scoped", async () => {

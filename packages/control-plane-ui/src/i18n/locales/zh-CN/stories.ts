@@ -79,6 +79,7 @@ export const stories = {
     worktrees: "Worktree 管理",
     noApps: "暂无可用 App",
     appsUnsupported: "此实例不支持 Story App",
+    miniAppUnavailable: "此小程序已被归档或移除",
     noRepositorySessions: "暂无仓库会话",
     noInstances: "暂无可访问实例",
     empty: "暂无打开的资源",

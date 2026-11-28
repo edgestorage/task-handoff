@@ -458,53 +458,28 @@ impl StoryToolService {
                 crate::story_agent_tool_bridge::validate_tool_arguments(tool.as_str(), &arguments)
                     .map_err(|message| StoryToolError::new("STORY_TOOL_FAILED", message, 400))?;
                 let mut forwarded = arguments;
-                let frontend_path = forwarded
-                    .get("frontendPath")
+                let project_path = forwarded
+                    .get("projectPath")
                     .and_then(Value::as_str)
                     .ok_or_else(|| {
-                        StoryToolError::new("STORY_TOOL_FAILED", "frontendPath is required.", 400)
+                        StoryToolError::new("STORY_TOOL_FAILED", "projectPath is required.", 400)
                     })?;
-                let frontend_path = require_mini_app_workspace_path(session, frontend_path)?;
-                forwarded["frontendPath"] = Value::String(frontend_path);
-                if let Some(instance_path) = forwarded
-                    .get("instancePath")
-                    .and_then(Value::as_str)
-                    .map(ToString::to_string)
-                {
-                    forwarded["instancePath"] =
-                        Value::String(require_mini_app_workspace_path(session, &instance_path)?);
-                }
+                forwarded["projectPath"] =
+                    Value::String(require_mini_app_workspace_path(session, project_path)?);
                 self.forward_tool(session, tool, forwarded).await
             }
             AiSessionAgentToolName::MiniAppUpdate => {
                 crate::story_agent_tool_bridge::validate_tool_arguments(tool.as_str(), &arguments)
                     .map_err(|message| StoryToolError::new("STORY_TOOL_FAILED", message, 400))?;
-                let has_source = arguments.get("frontendPath").is_some()
-                    || arguments.get("instancePath").is_some();
-                if !has_source {
-                    return Err(StoryToolError::new(
-                        "MINI_APP_UPDATE_EMPTY",
-                        "At least one package source must be provided.",
-                        400,
-                    ));
-                }
                 let mut forwarded = arguments;
-                if let Some(frontend_path) = forwarded
-                    .get("frontendPath")
+                let project_path = forwarded
+                    .get("projectPath")
                     .and_then(Value::as_str)
-                    .map(ToString::to_string)
-                {
-                    forwarded["frontendPath"] =
-                        Value::String(require_mini_app_workspace_path(session, &frontend_path)?);
-                }
-                if let Some(instance_path) = forwarded
-                    .get("instancePath")
-                    .and_then(Value::as_str)
-                    .map(ToString::to_string)
-                {
-                    forwarded["instancePath"] =
-                        Value::String(require_mini_app_workspace_path(session, &instance_path)?);
-                }
+                    .ok_or_else(|| {
+                        StoryToolError::new("STORY_TOOL_FAILED", "projectPath is required.", 400)
+                    })?;
+                forwarded["projectPath"] =
+                    Value::String(require_mini_app_workspace_path(session, project_path)?);
                 self.forward_tool(session, tool, forwarded).await
             }
             _ => self.forward_tool(session, tool, arguments).await,

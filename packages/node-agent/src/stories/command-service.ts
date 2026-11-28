@@ -8,7 +8,7 @@ import type { StoryScheduler } from "./scheduler.ts";
 import type { NodeStoryStore } from "./store.ts";
 import type { StoryAiSessionCloser } from "./ai-session-close-service.ts";
 import type { StoryDecisionCommandService } from "./decision-service.ts";
-import type { MiniAppRecord } from "@task-handoff/protocol/mini-apps";
+import type { MiniAppRecord } from "@task-handoff/protocol/mini-app-internal";
 
 export class StoryCommandService {
   private readonly state: NodeAgentState;

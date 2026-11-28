@@ -66,7 +66,7 @@
     </DropdownMenuItem>
   </template>
   <template v-if="miniApps?.length">
-    <DropdownMenuSeparator />
+    <DropdownMenuSeparator v-if="apps.length" />
     <DropdownMenuLabel class="app-launch-menu-label">{{ t("sessions.tabs.miniApps") }}</DropdownMenuLabel>
     <DropdownMenuItem
       v-for="app in miniApps"

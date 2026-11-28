@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import Fastify, { type FastifyInstance } from "fastify";
-import { supportedMiniAppCapabilities } from "@task-handoff/protocol/mini-apps";
+import { MiniAppChangeEventSchema, supportedMiniAppCapabilities } from "@task-handoff/protocol/mini-apps";
 import { registerMiniAppRoutes } from "../src/mini-apps/routes.ts";
 import { MiniAppService } from "../src/mini-apps/service.ts";
 import { registerNodeStoryRoutes } from "../src/stories/routes.ts";
@@ -18,8 +18,12 @@ const { createMiniAppInstanceApp } = require("../../../test/fixtures/mini-app-in
     instanceId: string;
     workspaceRoot: string;
     packageRoot: string;
+    dataRoot: string;
     bridge: Record<string, unknown>;
-  }): { app: FastifyInstance };
+  }): Promise<{
+    app: FastifyInstance;
+    runtime: { dispose(): Promise<void> };
+  }>;
 };
 
 const timestamp = "2026-11-26T00:00:00.000Z";
@@ -28,9 +32,7 @@ const storyId = "story_0000000000000";
 const actorRef = "actor_0000000000000001";
 const registrationToken = "mini-app-e2e-token";
 
-type InstanceApp = FastifyInstance;
-
-function fixtureRoot() {
+function sourceRoot() {
   return path.resolve(import.meta.dirname, "../../../test/fixtures/mini-app-packages");
 }
 
@@ -43,7 +45,7 @@ function responseHeaders(headers: Record<string, string | string[] | number | un
   return result;
 }
 
-function dispatchFetch(target: InstanceApp): typeof fetch {
+function dispatchFetch(target: FastifyInstance): typeof fetch {
   return (async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(String(input));
     const headers = new Headers(init.headers);
@@ -78,60 +80,66 @@ function seedDatabase(client: import("node:sqlite").DatabaseSync) {
     .run(storyId, timestamp, timestamp);
 }
 
-function bindingFrom(session: {
-  id: string;
-  appId: string;
-  viewId: string;
-  revision: number;
-  frontendDigest: string;
-  instanceDigest?: string;
-  storyId?: string;
-}, operator: string) {
-  return {
-    sessionId: session.id,
-    actorRef: operator,
-    appId: session.appId,
-    viewId: session.viewId,
-    revision: session.revision,
-    frontendDigest: session.frontendDigest,
-    ...(session.instanceDigest ? { instanceDigest: session.instanceDigest } : {}),
-    ...(session.storyId ? { storyId: session.storyId } : {}),
-  };
-}
-
 async function waitForPublishedEvent(
   published: Array<Record<string, any>>,
   appId: string,
   type: string,
+  predicate: (event: Record<string, any>) => boolean = () => true,
 ) {
   const deadline = Date.now() + 2_000;
   while (Date.now() < deadline) {
-    const event = published.find((entry) => entry.type === "mini-app.changed" && entry.event?.appId === appId && entry.event?.type === type);
+    const event = published.find((entry) => entry.type === "mini-app.changed"
+      && entry.event?.appId === appId
+      && entry.event?.type === type
+      && predicate(entry.event));
     if (event) return event.event;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   assert.fail(`Timed out waiting for ${type} event for ${appId}`);
 }
 
-test("one mini app crosses Agent creation, both hosts, Bridge, scripts, revision update, archive, and restore", async (t) => {
+function addWaitMethod(projectRoot: string) {
+  const manifestPath = path.join(projectRoot, "mini-app.json");
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  manifest.backend.methods.push({
+    id: "test.wait",
+    inputSchema: { type: "object", properties: {}, required: [], additionalProperties: false },
+    outputSchema: { type: "object", properties: { done: { type: "boolean" } }, required: ["done"], additionalProperties: false },
+    effect: "read",
+    capabilities: [],
+    idempotent: false,
+    timeoutMs: 30_000,
+    maxOutputBytes: 1_048_576,
+  });
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+  fs.appendFileSync(path.join(projectRoot, "backend", "index.js"), String.raw`
+methods["test.wait"] = async () => {
+  while (true) {}
+};
+`);
+}
+
+test("one mini app crosses Agent creation, both hosts, backend Bridge, cancellation, revision update, archive, and restore", async (t) => {
   const previousMode = process.env.TASK_HANDOFF_CONTROL_MODE;
   const previousToken = process.env.TASK_HANDOFF_REGISTRATION_TOKEN;
   process.env.TASK_HANDOFF_CONTROL_MODE = "controlled";
   process.env.TASK_HANDOFF_REGISTRATION_TOKEN = registrationToken;
 
-  const fixture = await createStoryDatabaseFixture("task-handoff-mini-app-end-to-end-");
-  const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-mini-app-e2e-workspace-"));
-  const packageRoot = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-mini-app-e2e-packages-"));
-  const sourceRoot = fixtureRoot();
-  let instanceApp: InstanceApp | undefined;
-  let nodeApp: InstanceApp | undefined;
-
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-mini-app-e2e-"));
+  const workspaceRoot = path.join(root, "workspace");
+  const packageRoot = path.join(root, "instance-packages");
+  const dataRoot = path.join(root, "instance-data");
+  fs.mkdirSync(workspaceRoot, { recursive: true });
+  const fixture = await createStoryDatabaseFixture("task-handoff-mini-app-e2e-db-");
+  let nodeApp: FastifyInstance | undefined;
+  let instanceApp: FastifyInstance | undefined;
+  let instanceRuntime: { dispose(): Promise<void> } | undefined;
   t.after(async () => {
     if (nodeApp) await nodeApp.close();
     if (instanceApp) await instanceApp.close();
+    await instanceRuntime?.dispose();
     await fixture.close();
-    fs.rmSync(workspaceRoot, { recursive: true, force: true });
-    fs.rmSync(packageRoot, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
     if (previousMode === undefined) delete process.env.TASK_HANDOFF_CONTROL_MODE;
     else process.env.TASK_HANDOFF_CONTROL_MODE = previousMode;
     if (previousToken === undefined) delete process.env.TASK_HANDOFF_REGISTRATION_TOKEN;
@@ -139,63 +147,59 @@ test("one mini app crosses Agent creation, both hosts, Bridge, scripts, revision
   });
 
   seedDatabase(fixture.database.client);
-  fs.cpSync(path.join(sourceRoot, "frontend"), path.join(workspaceRoot, "frontend-v1"), { recursive: true });
-  fs.cpSync(path.join(sourceRoot, "frontend"), path.join(workspaceRoot, "frontend-v2"), { recursive: true });
-  fs.cpSync(path.join(sourceRoot, "instance"), path.join(workspaceRoot, "instance"), { recursive: true });
+  const source = sourceRoot();
+  const projectV1 = path.join(workspaceRoot, "app-v1");
+  const projectV2 = path.join(workspaceRoot, "app-v2");
+  fs.cpSync(source, projectV1, { recursive: true });
+  addWaitMethod(projectV1);
+  fs.cpSync(projectV1, projectV2, { recursive: true });
+  const projectV2ManifestPath = path.join(projectV2, "mini-app.json");
+  const projectV2Manifest = JSON.parse(fs.readFileSync(projectV2ManifestPath, "utf8"));
+  projectV2Manifest.name = "Workspace panel v2";
+  projectV2Manifest.description = "Read workspace state v2";
+  fs.writeFileSync(projectV2ManifestPath, JSON.stringify(projectV2Manifest));
   fs.writeFileSync(path.join(workspaceRoot, "README.md"), "workspace evidence\n");
   fs.writeFileSync(
-    path.join(workspaceRoot, "frontend-v2", "index.html"),
-    fs.readFileSync(path.join(workspaceRoot, "frontend-v2", "index.html"), "utf8").replace("<title>Workspace panel</title>", "<title>Workspace panel v2</title>"),
+    path.join(projectV2, "frontend", "index.html"),
+    fs.readFileSync(path.join(projectV2, "frontend", "index.html"), "utf8")
+      .replace("<title>Workspace panel</title>", "<title>Workspace panel v2</title>"),
   );
 
-  const instanceSessions = [{
-    id: "ai_session_story",
-    agent: "codex",
-    title: "Story session",
-    storyId,
-    cwd: fs.realpathSync(workspaceRoot),
-    status: "idle",
-    startedAt: timestamp,
-    updatedAt: timestamp,
-    turns: [],
-  }];
-  const aiSessionCreates: Array<Record<string, any>> = [];
-  const scriptRuns: Array<Record<string, any>> = [];
-  instanceApp = createMiniAppInstanceApp({
+  const createdInstanceApp = await createMiniAppInstanceApp({
     instanceId,
     workspaceRoot,
     packageRoot,
-    bridge: {
-      aiSessions: {
-        list: () => instanceSessions,
-        get: (id: string) => instanceSessions.find((session) => session.id === id),
-      },
-      aiSessionCreate: {
-        async create(input: Record<string, any>) {
-          aiSessionCreates.push(input);
-          return { disposition: "created", aiSessionId: `ai_created_${aiSessionCreates.length}` };
-        },
-      },
-      scriptExecution: {
-        available: true,
-        async run(request) {
-          scriptRuns.push(request);
-          assert.equal(fs.existsSync(request.entryPath), true);
-          assert.match(fs.readFileSync(request.entryPath, "utf8"), /export async function run/);
-          return {
-            status: "succeeded",
-            output: { ok: request.input.profile === "strict" },
-            stdout: "prepared script executed\n",
-            stderr: "",
-            outputBytes: 26,
-            outputTruncated: false,
-          } as const;
-        },
-      },
-    },
-  }).app;
+    dataRoot,
+    bridge: {},
+  });
+  instanceApp = createdInstanceApp.app;
+  instanceRuntime = createdInstanceApp.runtime;
 
   const published: Array<Record<string, any>> = [];
+  const instance = {
+    id: instanceId,
+    nodeId: "node_test",
+    registrationToken,
+    capabilities: {
+      features: {
+        miniApps: supportedMiniAppCapabilities({ engines: [{
+          engine: "node",
+          available: true,
+          abiVersions: [1],
+          isolation: { available: true, kind: "test" },
+        }] }),
+      },
+    },
+    aiSessions: { sessions: [{
+      id: "ai_session_story",
+      agent: "codex",
+      storyId,
+      status: "idle",
+      startedAt: timestamp,
+      updatedAt: timestamp,
+      turns: [],
+    }] },
+  };
   const state = {
     node: { id: "node_test" },
     authenticateInstance(id: string, token?: string) {
@@ -208,13 +212,6 @@ test("one mini app crosses Agent creation, both hosts, Bridge, scripts, revision
       return instance;
     },
     listInstances: () => [instance],
-  };
-  const instance = {
-    id: instanceId,
-    nodeId: "node_test",
-    registrationToken,
-    capabilities: { features: { miniApps: supportedMiniAppCapabilities({ scriptExecute: true }) } },
-    aiSessions: { sessions: instanceSessions },
   };
   const miniApps = new MiniAppService({
     state: state as never,
@@ -229,7 +226,7 @@ test("one mini app crosses Agent creation, both hosts, Bridge, scripts, revision
   nodeApp.setErrorHandler((error: any, _request, reply) => reply.code(error.statusCode || 500).send({
     error: { code: error.code || "TEST_ERROR", message: error.message },
   }));
-  registerMiniAppRoutes(nodeApp, miniApps);
+  registerMiniAppRoutes(nodeApp, miniApps, { enabled: true });
   registerNodeStoryRoutes(nodeApp, state as never, storyStore, {
     toolPolicy: { async assertEnabled() {} } as never,
     miniApps,
@@ -244,10 +241,7 @@ test("one mini app crosses Agent creation, both hosts, Bridge, scripts, revision
   });
 
   const createdResponse = await invokeAgentTool("mini_app_create", {
-    name: "Workspace evidence",
-    description: "One App through every host boundary",
-    frontendPath: path.join(workspaceRoot, "frontend-v1"),
-    instancePath: path.join(workspaceRoot, "instance"),
+    projectPath: projectV1,
   });
   assert.equal(createdResponse.statusCode, 200, createdResponse.body);
   const created = createdResponse.json().data;
@@ -256,11 +250,14 @@ test("one mini app crosses Agent creation, both hosts, Bridge, scripts, revision
   assert.equal(created.storyId, storyId);
   assert.equal(created.revision, 1);
   assert.match(created.frontendDigest, /^sha256:[a-f0-9]{64}$/);
-  assert.match(created.instanceDigest, /^sha256:[a-f0-9]{64}$/);
+  assert.match(created.backendDigest, /^sha256:[a-f0-9]{64}$/);
 
   const createdEvent = await waitForPublishedEvent(published, created.appId, "created");
   assert.equal(createdEvent.app.storyId, storyId);
   assert.equal(createdEvent.app.revision, 1);
+  const publicCreatedEvent = MiniAppChangeEventSchema.parse(createdEvent);
+  assert.equal(publicCreatedEvent.app?.hasBackend, true);
+  assert.equal("backend" in (publicCreatedEvent.app || {}), false);
 
   const snapshotResponse = await nodeApp.inject({ method: "GET", url: `/api/node-agent/instances/${instanceId}/mini-apps` });
   assert.equal(snapshotResponse.statusCode, 200, snapshotResponse.body);
@@ -269,7 +266,9 @@ test("one mini app crosses Agent creation, both hosts, Bridge, scripts, revision
   assert.equal(snapshotApp.storyId, storyId);
   assert.equal(snapshotApp.revision, 1);
   assert.equal(snapshotApp.frontend.digest, created.frontendDigest);
-  assert.equal(snapshotApp.instance.digest, created.instanceDigest);
+  assert.equal(snapshotApp.hasBackend, true);
+  assert.equal("backend" in snapshotApp, false);
+  assert.equal("instance" in snapshotApp, false);
 
   const deliveryResponse = await nodeApp.inject({
     method: "GET",
@@ -283,15 +282,8 @@ test("one mini app crosses Agent creation, both hosts, Bridge, scripts, revision
     "assets/app.js",
     "assets/style.css",
     "index.html",
-    "mini-app.json",
   ]);
-  assert.equal(delivery.files.some((file: { path: string }) => file.path.includes("run-checks")), false);
-
-  const deniedInstanceFile = await nodeApp.inject({
-    method: "GET",
-    url: `/api/node-agent/instances/${instanceId}/mini-apps/${created.appId}/frontend/files/scripts/run-checks.js?revision=1&digest=${encodeURIComponent(created.frontendDigest)}`,
-  });
-  assert.equal(deniedInstanceFile.statusCode, 400, deniedInstanceFile.body);
+  assert.equal(delivery.files.some((file: { path: string }) => file.path.includes("index.js")), false);
 
   const openWebResponse = await nodeApp.inject({
     method: "POST",
@@ -312,10 +304,17 @@ test("one mini app crosses Agent creation, both hosts, Bridge, scripts, revision
     },
   });
   assert.equal(webBridgeResponse.statusCode, 201, webBridgeResponse.body);
-  const webBridge = webBridgeResponse.json().data;
-  const webBinding = bindingFrom(webBridge, actorRef);
+  const webBridgeCreated = webBridgeResponse.json().data;
+  const webBridge = webBridgeCreated.session;
+  const webBinding = webBridgeCreated.binding;
   assert.equal(webBinding.storyId, storyId);
-  assert.equal(webBinding.instanceDigest, created.instanceDigest);
+  assert.equal(webBinding.actorRef, actorRef);
+  assert.match(webBinding.manifestDigest, /^sha256:[a-f0-9]{64}$/);
+  assert.deepEqual(webBridge.bridge, { invoke: true, cancel: true, catalog: true });
+  assert.equal(webBridge.backend.available, true);
+  assert.deepEqual(webBridge.backend.methods.map((method: { id: string }) => method.id), ["workspace.read", "test.wait"]);
+  assert.equal(JSON.stringify(webBridge).includes(created.backendDigest), false);
+  assert.equal(webBinding.backendDigest, created.backendDigest);
 
   const openMobileResponse = await nodeApp.inject({
     method: "POST",
@@ -336,102 +335,70 @@ test("one mini app crosses Agent creation, both hosts, Bridge, scripts, revision
     },
   });
   assert.equal(mobileBridgeResponse.statusCode, 201, mobileBridgeResponse.body);
-  const mobileBridge = mobileBridgeResponse.json().data;
-  const mobileBinding = bindingFrom(mobileBridge, actorRef);
+  const mobileBinding = mobileBridgeResponse.json().data.binding;
   assert.equal(webLease.appId, mobileLease.appId);
   assert.equal(webLease.revision, mobileLease.revision);
   assert.equal(webLease.frontendDigest, mobileLease.frontendDigest);
 
-  const fileResponse = await nodeApp.inject({
+  const catalogResponse = await nodeApp.inject({
     method: "POST",
-    url: `/api/node-agent/instances/${instanceId}/mini-apps/${created.appId}/bridge/sessions/bridge_web/files/read`,
-    payload: { binding: webBinding, input: { path: "README.md", encoding: "utf8" } },
+    url: `/api/node-agent/instances/${instanceId}/mini-apps/${created.appId}/bridge/sessions/bridge_web/backend/catalog`,
+    payload: { binding: webBinding },
   });
-  assert.equal(fileResponse.statusCode, 200, fileResponse.body);
-  assert.equal(fileResponse.json().data.content, "workspace evidence\n");
+  assert.equal(catalogResponse.statusCode, 200, catalogResponse.body);
+  assert.deepEqual(catalogResponse.json().data.methods.map((method: { id: string }) => method.id), ["workspace.read", "test.wait"]);
+  assert.equal(JSON.stringify(catalogResponse.json()).includes(created.backendDigest), false);
 
-  const listResponse = await nodeApp.inject({
+  const invokeResponse = await nodeApp.inject({
     method: "POST",
-    url: `/api/node-agent/instances/${instanceId}/mini-apps/${created.appId}/bridge/sessions/bridge_web/ai-sessions/list`,
-    payload: { binding: webBinding, input: { page: 1, pageSize: 20 } },
-  });
-  assert.equal(listResponse.statusCode, 200, listResponse.body);
-  assert.deepEqual(listResponse.json().data.sessions.map((session: { id: string }) => session.id), ["ai_session_story"]);
-
-  const readSessionResponse = await nodeApp.inject({
-    method: "POST",
-    url: `/api/node-agent/instances/${instanceId}/mini-apps/${created.appId}/bridge/sessions/bridge_web/ai-sessions/read`,
-    payload: { binding: webBinding, input: { sessionId: "ai_session_story" } },
-  });
-  assert.equal(readSessionResponse.statusCode, 200, readSessionResponse.body);
-  assert.equal(readSessionResponse.json().data.session.storyId, storyId);
-  assert.equal(readSessionResponse.json().data.cwd, ".");
-
-  for (const [sessionId, binding, clientRequestId] of [
-    ["bridge_web", webBinding, "create-from-web"],
-    ["bridge_mobile", mobileBinding, "create-from-mobile"],
-  ] as const) {
-    const createSessionResponse = await nodeApp.inject({
-      method: "POST",
-      url: `/api/node-agent/instances/${instanceId}/mini-apps/${created.appId}/bridge/sessions/${sessionId}/ai-sessions/create`,
-      payload: {
-        binding,
-        input: { clientRequestId, message: "Review the workspace", agent: "codex" },
-      },
-    });
-    assert.equal(createSessionResponse.statusCode, 200, createSessionResponse.body);
-    assert.equal(createSessionResponse.json().data.disposition, "created");
-  }
-  assert.equal(aiSessionCreates.length, 2);
-  assert.ok(aiSessionCreates.every((input) => input.storyId === storyId));
-  assert.ok(aiSessionCreates.every((input) => input.cwd === fs.realpathSync(workspaceRoot)));
-
-  const executeResponse = await nodeApp.inject({
-    method: "POST",
-    url: `/api/node-agent/instances/${instanceId}/mini-apps/${created.appId}/bridge/sessions/bridge_web/scripts/execute`,
+    url: `/api/node-agent/instances/${instanceId}/mini-apps/${created.appId}/bridge/sessions/bridge_web/backend/invoke`,
     payload: {
       binding: webBinding,
-      input: { clientRequestId: "run-checks-once", scriptId: "run-checks", input: { profile: "strict" } },
+      input: { requestId: "e2e-read", method: "workspace.read", input: { path: "/workspace/README.md" } },
     },
   });
-  assert.equal(executeResponse.statusCode, 200, executeResponse.body);
-  const startedRun = executeResponse.json().data;
-  assert.match(startedRun.runId, /^mini_app_run_[a-z0-9]{13}$/);
-  assert.equal(startedRun.appId, created.appId);
-  assert.equal(startedRun.revision, 1);
-  assert.equal(startedRun.frontendDigest, created.frontendDigest);
-  assert.equal(startedRun.instanceDigest, created.instanceDigest);
-  assert.equal(scriptRuns.length, 1);
-  assert.deepEqual(scriptRuns[0]?.input, { profile: "strict" });
+  assert.equal(invokeResponse.statusCode, 200, invokeResponse.body);
+  assert.equal(invokeResponse.json().data.ok, true);
+  assert.deepEqual(invokeResponse.json().data.result, { path: "/workspace/README.md", content: "workspace evidence\n" });
+  assert.equal(JSON.stringify(invokeResponse.json()).includes(created.backendDigest), false);
 
-  let completedRun = startedRun;
-  for (let attempt = 0; attempt < 100 && completedRun.status === "running"; attempt += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    const runResponse = await nodeApp.inject({
-      method: "POST",
-      url: `/api/node-agent/instances/${instanceId}/mini-apps/${created.appId}/bridge/sessions/bridge_web/scripts/runs/read`,
-      payload: { binding: webBinding, input: { runId: startedRun.runId } },
-    });
-    assert.equal(runResponse.statusCode, 200, runResponse.body);
-    completedRun = runResponse.json().data;
-  }
-  assert.equal(completedRun.status, "succeeded", JSON.stringify(completedRun));
-  assert.deepEqual(completedRun.output, { ok: true });
-  assert.equal(completedRun.runId, startedRun.runId);
+  const pendingInvoke = nodeApp.inject({
+    method: "POST",
+    url: `/api/node-agent/instances/${instanceId}/mini-apps/${created.appId}/bridge/sessions/bridge_mobile/backend/invoke`,
+    payload: {
+      binding: mobileBinding,
+      input: { requestId: "e2e-cancel", method: "test.wait", input: {} },
+    },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const cancelResponse = await nodeApp.inject({
+    method: "POST",
+    url: `/api/node-agent/instances/${instanceId}/mini-apps/${created.appId}/bridge/sessions/bridge_mobile/backend/cancel`,
+    payload: { binding: mobileBinding, input: { requestId: "e2e-cancel" } },
+  });
+  assert.equal(cancelResponse.statusCode, 200, cancelResponse.body);
+  assert.deepEqual(cancelResponse.json().data, { cancelled: true });
+  const cancelledOutcome = await pendingInvoke;
+  assert.equal(cancelledOutcome.statusCode, 200, cancelledOutcome.body);
+  assert.equal(cancelledOutcome.json().data.ok, false);
+  assert.equal(cancelledOutcome.json().data.error.code, "cancelled");
 
   const updatedResponse = await invokeAgentTool("mini_app_update", {
     appId: created.appId,
     expectedRevision: 1,
-    frontendPath: path.join(workspaceRoot, "frontend-v2"),
+    projectPath: projectV2,
   });
   assert.equal(updatedResponse.statusCode, 200, updatedResponse.body);
   const updated = updatedResponse.json().data;
   assert.equal(updated.appId, created.appId);
   assert.equal(updated.storyId, storyId);
   assert.equal(updated.revision, 2);
+  assert.equal(updated.name, "Workspace panel v2");
+  assert.equal(updated.description, "Read workspace state v2");
   assert.notEqual(updated.frontendDigest, created.frontendDigest);
-  assert.equal(updated.instanceDigest, created.instanceDigest);
-  await waitForPublishedEvent(published, created.appId, "updated");
+  assert.equal(updated.backendDigest, created.backendDigest);
+  const updatedEvent = await waitForPublishedEvent(published, created.appId, "updated", (event) => event.app?.revision === 2);
+  assert.equal(MiniAppChangeEventSchema.parse(updatedEvent).app?.revision, 2);
 
   const staleHtml = await nodeApp.inject({
     method: "GET",
@@ -448,8 +415,7 @@ test("one mini app crosses Agent creation, both hosts, Bridge, scripts, revision
   assert.equal(v2Html.statusCode, 200, v2Html.body);
   assert.match(v2Html.body, /Workspace panel v2/);
 
-  for (const sessionId of ["bridge_web", "bridge_mobile"]) {
-    const binding = sessionId === "bridge_web" ? webBinding : mobileBinding;
+  for (const [sessionId, binding] of [["bridge_web", webBinding], ["bridge_mobile", mobileBinding]] as const) {
     const closeResponse = await nodeApp.inject({
       method: "DELETE",
       url: `/api/node-agent/instances/${instanceId}/mini-apps/${created.appId}/bridge/sessions/${sessionId}`,
@@ -491,43 +457,21 @@ test("one mini app crosses Agent creation, both hosts, Bridge, scripts, revision
   assert.equal(restored.storyId, storyId);
   assert.equal(restored.revision, 2);
   assert.equal(restored.frontend.digest, updated.frontendDigest);
-  assert.equal(restored.instance.digest, created.instanceDigest);
+  assert.equal(restored.hasBackend, true);
+  assert.equal("backend" in restored, false);
   assert.ok(restored.lastOpenedAt);
   await waitForPublishedEvent(published, created.appId, "restored");
-
-  const restoredOpen = await nodeApp.inject({
-    method: "POST",
-    url: `/api/node-agent/instances/${instanceId}/mini-apps/${created.appId}/openings`,
-    payload: { clientRequestId: "open-restored", expectedRevision: 2, frontendDigest: restored.frontend.digest },
-  });
-  assert.equal(restoredOpen.statusCode, 201, restoredOpen.body);
-  assert.equal(restoredOpen.json().data.revision, 2);
-  assert.equal(restoredOpen.json().data.frontendDigest, updated.frontendDigest);
-  const restoredLease = restoredOpen.json().data;
-  await nodeApp.inject({
-    method: "DELETE",
-    url: `/api/node-agent/instances/${instanceId}/mini-apps/${created.appId}/openings/${restoredLease.leaseId}`,
-  });
-
-  const eventsResponse = await nodeApp.inject({
-    method: "GET",
-    url: `/api/node-agent/instances/${instanceId}/mini-apps/events?after=0`,
-  });
-  assert.equal(eventsResponse.statusCode, 200, eventsResponse.body);
-  const appEvents = eventsResponse.json().data.events.filter((event: { appId: string }) => event.appId === created.appId);
-  assert.ok(appEvents.some((event: { type: string }) => event.type === "created"));
-  assert.ok(appEvents.some((event: { type: string }) => event.type === "updated" && event.app?.revision === 2));
-  assert.ok(appEvents.some((event: { type: string }) => event.type === "archived"));
-  assert.ok(appEvents.some((event: { type: string }) => event.type === "restored" && event.app?.revision === 2));
-  assert.ok(appEvents.every((event: { appId: string }) => event.appId === created.appId));
 
   const finalSnapshotResponse = await nodeApp.inject({ method: "GET", url: `/api/node-agent/instances/${instanceId}/mini-apps` });
   const finalSnapshot = finalSnapshotResponse.json().data;
   const finalApp = finalSnapshot.apps.find((app: { id: string }) => app.id === created.appId);
   assert.equal(finalApp.status, "active");
   assert.equal(finalApp.revision, 2);
+  assert.equal(finalApp.name, "Workspace panel v2");
+  assert.equal(finalApp.description, "Read workspace state v2");
   assert.equal(finalApp.frontend.digest, updated.frontendDigest);
-  assert.equal(finalApp.instance.digest, created.instanceDigest);
+  assert.equal(finalApp.hasBackend, true);
+  assert.equal("backend" in finalApp, false);
 
   t.diagnostic(`mini-app-e2e ${JSON.stringify({
     instanceId,
@@ -535,8 +479,7 @@ test("one mini app crosses Agent creation, both hosts, Bridge, scripts, revision
     storyId,
     appRevision: finalApp.revision,
     frontendDigest: finalApp.frontend.digest,
-    instanceDigest: finalApp.instance.digest,
-    runId: completedRun.runId,
+    hasBackend: finalApp.hasBackend,
     snapshotRevision: finalSnapshot.revision,
     webBridgeSessionId: webBinding.sessionId,
     mobileBridgeSessionId: mobileBinding.sessionId,

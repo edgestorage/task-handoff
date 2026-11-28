@@ -4,42 +4,31 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import {
   MiniAppAppRevisionSchema,
-  MiniAppBridgeAiSessionCreateInputSchema,
-  MiniAppBridgeAiSessionListInputSchema,
-  MiniAppBridgeAiSessionReadInputSchema,
-  MiniAppBridgeAiSessionTurnReadInputSchema,
   MiniAppBridgeBindingSchema,
+  MiniAppBridgeCancelInputSchema,
+  MiniAppBridgeCancelResultSchema,
+  MiniAppBridgeCatalogResultSchema,
   MiniAppBridgeCloseResultSchema,
-  MiniAppBridgeFileReadInputSchema,
-  MiniAppBridgeScriptExecuteInputSchema,
-  MiniAppBridgeScriptRunInputSchema,
-  MiniAppScriptRunSchema,
+  MiniAppBridgeInvokeInputSchema,
+  MiniAppBridgeInvokeResultSchema,
+  MiniAppPreparedRevisionSchema,
   MiniAppPackageGcInputSchema,
   MiniAppPackageGcResultSchema,
 } from "@task-handoff/protocol/mini-app-internal";
-import type { AiSessionCreateCoordinator, AiSessionRegistry } from "@task-handoff/ai-session-runtime";
-import type { AiSessionTimelineItem } from "@task-handoff/protocol/ai-sessions";
+import { MiniAppProtocolError } from "@task-handoff/mini-app-protocol";
 import { nodeAgentApiRoute } from "./auth";
 import { MiniAppPackageError, type MiniAppPackageStore } from "../mini-apps/package-store";
-import { MiniAppBridgeController, MiniAppBridgeError } from "../mini-apps/bridge";
-import type { MiniAppScriptRunner } from "../mini-apps/script-executor";
+import { MiniAppBridgeError, type MiniAppBridgeController } from "../mini-apps/bridge";
 
-const MiniAppPrepareInputSchema = z.object({
-  revision: z.number().int().positive(),
-  frontendPath: z.string().trim().min(1).max(4_096).optional(),
-  frontendDigest: z.string().trim().min(1).max(128).optional(),
-  instancePath: z.string().trim().min(1).max(4_096).optional(),
-  instanceDigest: z.string().trim().min(1).max(128).nullable().optional(),
-}).strict();
+const MiniAppPrepareInputSchema = z
+  .object({
+    revision: z.number().int().positive(),
+    projectPath: z.string().trim().min(1).max(4_096),
+  })
+  .strict();
 
-const MiniAppBridgeStartInputSchema = MiniAppBridgeBindingSchema;
-const MiniAppBridgeFileReadRequestSchema = z.object({ binding: MiniAppBridgeBindingSchema, input: MiniAppBridgeFileReadInputSchema }).strict();
-const MiniAppBridgeAiSessionListRequestSchema = z.object({ binding: MiniAppBridgeBindingSchema, input: MiniAppBridgeAiSessionListInputSchema }).strict();
-const MiniAppBridgeAiSessionReadRequestSchema = z.object({ binding: MiniAppBridgeBindingSchema, input: MiniAppBridgeAiSessionReadInputSchema }).strict();
-const MiniAppBridgeAiSessionTurnReadRequestSchema = z.object({ binding: MiniAppBridgeBindingSchema, input: MiniAppBridgeAiSessionTurnReadInputSchema }).strict();
-const MiniAppBridgeAiSessionCreateRequestSchema = z.object({ binding: MiniAppBridgeBindingSchema, input: MiniAppBridgeAiSessionCreateInputSchema }).strict();
-const MiniAppBridgeScriptExecuteRequestSchema = z.object({ binding: MiniAppBridgeBindingSchema, input: MiniAppBridgeScriptExecuteInputSchema }).strict();
-const MiniAppBridgeScriptRunRequestSchema = z.object({ binding: MiniAppBridgeBindingSchema, input: MiniAppBridgeScriptRunInputSchema }).strict();
+const MiniAppBridgeRequestSchema = <T extends z.ZodType>(input: T) => z.object({ binding: MiniAppBridgeBindingSchema, input }).strict();
+const MiniAppBridgeCatalogRequestSchema = z.object({ binding: MiniAppBridgeBindingSchema }).strict();
 const MiniAppBridgeCloseRequestSchema = z.object({ binding: MiniAppBridgeBindingSchema }).strict();
 
 function isWithinRoot(candidate: string, root: string) {
@@ -64,291 +53,162 @@ function authorizedPackageDirectory(input: string, workspaceRoots: string[]) {
 }
 
 function sendMiniAppError(reply: FastifyReply, error: unknown) {
-  if (error instanceof MiniAppBridgeError) {
-    return reply.code(error.statusCode).send({
-      error: {
-        code: error.code,
-        message: error.message,
-        ...(error.path ? { path: error.path } : {}),
-      },
-    });
+  if (error instanceof MiniAppBridgeError || error instanceof MiniAppPackageError) {
+    return reply.code(error.statusCode).send({ error: { code: error.code, message: error.message, ...(error.path ? { path: error.path } : {}) } });
   }
-  if (error instanceof MiniAppPackageError) {
-    return reply.code(error.statusCode).send({
-      error: {
-        code: error.code,
-        message: error.message,
-        ...(error.path ? { path: error.path } : {}),
-      },
+  if (error instanceof MiniAppProtocolError) {
+    return reply.code(error.code === "capability_denied" ? 403 : 400).send({
+      error: { code: error.code, message: error.message, ...(error.path ? { path: error.path } : {}) },
     });
   }
   if (error instanceof z.ZodError) {
     return reply.code(400).send({
-      error: {
-        code: "invalid_package",
-        message: error.issues.map((issue) => `${issue.path.join(".") || "request"}: ${issue.message}`).join("; "),
-      },
+      error: { code: "invalid_package", message: error.issues.map((issue) => `${issue.path.join(".") || "request"}: ${issue.message}`).join("; ") },
     });
   }
-  return reply.code(400).send({
-    error: { code: "invalid_package", message: error instanceof Error ? error.message : String(error) },
-  });
+  return reply.code(400).send({ error: { code: "invalid_package", message: error instanceof Error ? error.message : String(error) } });
 }
 
 export function registerMiniAppRoutes(
   app: FastifyInstance,
   store: MiniAppPackageStore,
   options: {
+    enabled: boolean;
     workspaceRoots: string[];
-    bridge?: {
-      instanceId: string;
-      workspaceRoot?: string;
-      aiSessions?: Pick<AiSessionRegistry, "get" | "list">;
-      aiSessionCreate?: Pick<AiSessionCreateCoordinator, "create">;
-      aiSessionTimeline?: { turnTimeline(sessionId: string, turnId: string): Promise<{ items: AiSessionTimelineItem[] }> };
-      scriptExecution?: MiniAppScriptRunner;
-    };
+    bridge?: MiniAppBridgeController;
   },
 ) {
   const route = nodeAgentApiRoute({
-    code: "MANAGED_INSTANCE_CONTROL_FORBIDDEN",
+    code: "MINI_APP_AUTH_REQUIRED",
     message: "Instance registration token is required.",
-    requireControlled: true,
   });
-  const bridge = options.bridge
-    ? new MiniAppBridgeController({
-        instanceId: options.bridge.instanceId,
-        store,
-        workspaceRoot: options.bridge.workspaceRoot,
-        aiSessions: options.bridge.aiSessions,
-        aiSessionCreate: options.bridge.aiSessionCreate,
-        aiSessionTimeline: options.bridge.aiSessionTimeline,
-        scriptExecution: options.bridge.scriptExecution,
-      })
-    : undefined;
-
+  if (!options.enabled) {
+    const featureDisabled = async () => ({
+      error: { code: "feature_disabled", message: "Mini apps are disabled for this TaskHandoff deployment." },
+    });
+    app.all("/api/internal/node-agent/mini-apps", route, async (_request, reply) => reply.code(403).send(await featureDisabled()));
+    app.all("/api/internal/node-agent/mini-apps/*", route, async (_request, reply) => reply.code(403).send(await featureDisabled()));
+    return;
+  }
   const requireBridge = () => {
-    if (!bridge) {
-      throw new MiniAppBridgeError("bridge_capability_denied", "Mini-app Bridge is unavailable.", { statusCode: 503 });
+    if (!options.bridge) {
+      throw new MiniAppBridgeError("bridge_capability_denied", "Mini-app backend execution is unavailable.", { statusCode: 503 });
     }
-    return bridge;
+    return options.bridge;
   };
 
-  app.get<{ Params: { digest: string } }>(
-    "/api/internal/node-agent/mini-apps/frontends/:digest",
+  app.get<{ Params: { manifestDigest: string; frontendDigest: string } }>(
+    "/api/internal/node-agent/mini-apps/manifests/:manifestDigest/frontends/:frontendDigest",
     route,
     async (request, reply) => {
-      try {
-        return { data: store.readFrontendDelivery(request.params.digest) };
-      } catch (error) {
-        return sendMiniAppError(reply, error);
-      }
+    try {
+      return { data: store.readFrontendDelivery(request.params.manifestDigest, request.params.frontendDigest) };
+    } catch (error) {
+      return sendMiniAppError(reply, error);
+    }
     },
   );
 
-  app.get<{ Params: { digest: string; "*": string } }>(
-    "/api/internal/node-agent/mini-apps/frontends/:digest/files/*",
+  app.get<{ Params: { manifestDigest: string; frontendDigest: string; "*": string } }>(
+    "/api/internal/node-agent/mini-apps/manifests/:manifestDigest/frontends/:frontendDigest/files/*",
     route,
     async (request, reply) => {
-      try {
-        const file = store.readFrontendFile(request.params.digest, request.params["*"]);
-        return reply
-          .header("Cache-Control", "private, no-store")
-          .header("Content-Type", file.contentType)
-          .header("Content-Security-Policy", "sandbox")
-          .header("X-Content-Type-Options", "nosniff")
-          .header("X-Mini-App-Frontend-Digest", file.artifact.digest)
-          .send(file.bytes);
-      } catch (error) {
-        return sendMiniAppError(reply, error);
-      }
+    try {
+      const file = store.readFrontendFile(request.params.manifestDigest, request.params.frontendDigest, request.params["*"]);
+      return reply
+        .header("Cache-Control", "private, no-store")
+        .header("Content-Type", file.contentType)
+        .header("Content-Security-Policy", "sandbox")
+        .header("X-Content-Type-Options", "nosniff")
+        .header("X-Mini-App-Manifest-Digest", request.params.manifestDigest)
+        .header("X-Mini-App-Frontend-Digest", file.artifact.digest)
+        .send(file.bytes);
+    } catch (error) {
+      return sendMiniAppError(reply, error);
+    }
     },
   );
 
-  app.post<{ Body: unknown }>(
-    "/api/internal/node-agent/mini-apps/prepare",
-    route,
-    async (request, reply) => {
-      try {
-        const input = MiniAppPrepareInputSchema.parse(request.body);
-        const frontendDir = input.frontendPath
-          ? authorizedPackageDirectory(input.frontendPath, options.workspaceRoots)
-          : undefined;
-        const instanceDir = input.instancePath
-          ? authorizedPackageDirectory(input.instancePath, options.workspaceRoots)
-          : undefined;
-        const prepared = store.prepareRevision({
-          revision: input.revision,
-          ...(frontendDir ? { frontendDir } : {}),
-          ...(input.frontendDigest ? { frontendDigest: input.frontendDigest } : {}),
-          ...(instanceDir ? { instanceDir } : {}),
-          ...(input.instanceDigest !== undefined ? { instanceDigest: input.instanceDigest } : {}),
-        });
-        return { data: MiniAppAppRevisionSchema.parse(prepared.appRevision) };
-      } catch (error) {
-        return sendMiniAppError(reply, error);
-      }
-    },
-  );
+  app.post<{ Body: unknown }>("/api/internal/node-agent/mini-apps/prepare", route, async (request, reply) => {
+    try {
+      const input = MiniAppPrepareInputSchema.parse(request.body);
+      const projectDir = authorizedPackageDirectory(input.projectPath, options.workspaceRoots);
+      const prepared = store.prepareRevision({
+        revision: input.revision,
+        projectDir,
+      });
+      return {
+        data: MiniAppPreparedRevisionSchema.parse({
+          appRevision: MiniAppAppRevisionSchema.parse(prepared.appRevision),
+          manifest: prepared.manifest,
+        }),
+      };
+    } catch (error) {
+      return sendMiniAppError(reply, error);
+    }
+  });
 
-  app.post<{ Body: unknown }>(
-    "/api/internal/node-agent/mini-apps/gc",
-    route,
-    async (request, reply) => {
-      try {
-        return { data: MiniAppPackageGcResultSchema.parse(store.collectGarbage(MiniAppPackageGcInputSchema.parse(request.body))) };
-      } catch (error) {
-        return sendMiniAppError(reply, error);
-      }
-    },
-  );
+  app.post<{ Body: unknown }>("/api/internal/node-agent/mini-apps/gc", route, async (request, reply) => {
+    try {
+      return { data: MiniAppPackageGcResultSchema.parse(store.collectGarbage(MiniAppPackageGcInputSchema.parse(request.body))) };
+    } catch (error) {
+      return sendMiniAppError(reply, error);
+    }
+  });
 
-  app.post<{ Params: { appId: string }; Body: unknown }>(
-    "/api/internal/node-agent/mini-apps/:appId/bridge/sessions",
-    route,
-    async (request, reply) => {
-      try {
-        const binding = MiniAppBridgeStartInputSchema.parse(request.body);
-        if (binding.appId !== request.params.appId) throw new MiniAppBridgeError("bridge_session_not_found", "Bridge session App does not match the requested App.");
-        return reply.code(201).send({ data: requireBridge().start({ ...binding, appId: request.params.appId }) });
-      } catch (error) {
-        return sendMiniAppError(reply, error);
-      }
-    },
-  );
+  app.post<{ Params: { appId: string }; Body: unknown }>("/api/internal/node-agent/mini-apps/:appId/bridge/sessions", route, async (request, reply) => {
+    try {
+      const binding = MiniAppBridgeBindingSchema.parse(request.body);
+      if (binding.appId !== request.params.appId) throw new MiniAppBridgeError("bridge_session_not_found", "Bridge session App does not match the requested App.");
+      return reply.code(201).send({ data: await requireBridge().start(binding) });
+    } catch (error) {
+      return sendMiniAppError(reply, error);
+    }
+  });
 
-  app.post<{ Params: { appId: string; sessionId: string }; Body: unknown }>(
-    "/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/files/read",
-    route,
-    async (request, reply) => {
-      try {
-        const body = MiniAppBridgeFileReadRequestSchema.parse(request.body);
-        if (body.binding.sessionId !== request.params.sessionId) throw new MiniAppBridgeError("bridge_session_not_found", "Bridge session was not found.");
-        if (body.binding.appId !== request.params.appId) throw new MiniAppBridgeError("bridge_session_not_found", "Bridge session App does not match the requested App.");
-        return { data: requireBridge().readFile(body.binding, body.input) };
-      } catch (error) {
-        return sendMiniAppError(reply, error);
-      }
-    },
-  );
+  app.post<{ Params: { appId: string; sessionId: string }; Body: unknown }>("/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/backend/invoke", route, async (request, reply) => {
+    try {
+      const body = MiniAppBridgeRequestSchema(MiniAppBridgeInvokeInputSchema).parse(request.body);
+      assertBridgePath(request.params.appId, request.params.sessionId, body.binding);
+      return { data: MiniAppBridgeInvokeResultSchema.parse(await requireBridge().invoke(body.binding, body.input)) };
+    } catch (error) {
+      return sendMiniAppError(reply, error);
+    }
+  });
 
-  app.post<{ Params: { appId: string; sessionId: string }; Body: unknown }>(
-    "/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/list",
-    route,
-    async (request, reply) => {
-      try {
-        const body = MiniAppBridgeAiSessionListRequestSchema.parse(request.body);
-        if (body.binding.sessionId !== request.params.sessionId) throw new MiniAppBridgeError("bridge_session_not_found", "Bridge session was not found.");
-        if (body.binding.appId !== request.params.appId) throw new MiniAppBridgeError("bridge_session_not_found", "Bridge session App does not match the requested App.");
-        return { data: requireBridge().listAiSessions(body.binding, body.input) };
-      } catch (error) {
-        return sendMiniAppError(reply, error);
-      }
-    },
-  );
+  app.post<{ Params: { appId: string; sessionId: string }; Body: unknown }>("/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/backend/cancel", route, async (request, reply) => {
+    try {
+      const body = MiniAppBridgeRequestSchema(MiniAppBridgeCancelInputSchema).parse(request.body);
+      assertBridgePath(request.params.appId, request.params.sessionId, body.binding);
+      return { data: MiniAppBridgeCancelResultSchema.parse(requireBridge().cancel(body.binding, body.input)) };
+    } catch (error) {
+      return sendMiniAppError(reply, error);
+    }
+  });
 
-  app.post<{ Params: { appId: string; sessionId: string }; Body: unknown }>(
-    "/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/read",
-    route,
-    async (request, reply) => {
-      try {
-        const body = MiniAppBridgeAiSessionReadRequestSchema.parse(request.body);
-        if (body.binding.sessionId !== request.params.sessionId) throw new MiniAppBridgeError("bridge_session_not_found", "Bridge session was not found.");
-        if (body.binding.appId !== request.params.appId) throw new MiniAppBridgeError("bridge_session_not_found", "Bridge session App does not match the requested App.");
-        return { data: requireBridge().readAiSession(body.binding, body.input) };
-      } catch (error) {
-        return sendMiniAppError(reply, error);
-      }
-    },
-  );
+  app.post<{ Params: { appId: string; sessionId: string }; Body: unknown }>("/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/backend/catalog", route, async (request, reply) => {
+    try {
+      const body = MiniAppBridgeCatalogRequestSchema.parse(request.body);
+      assertBridgePath(request.params.appId, request.params.sessionId, body.binding);
+      return { data: MiniAppBridgeCatalogResultSchema.parse(requireBridge().catalog(body.binding)) };
+    } catch (error) {
+      return sendMiniAppError(reply, error);
+    }
+  });
 
-  app.post<{ Params: { appId: string; sessionId: string }; Body: unknown }>(
-    "/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/turns/read",
-    route,
-    async (request, reply) => {
-      try {
-        const body = MiniAppBridgeAiSessionTurnReadRequestSchema.parse(request.body);
-        if (body.binding.sessionId !== request.params.sessionId) throw new MiniAppBridgeError("bridge_session_not_found", "Bridge session was not found.");
-        if (body.binding.appId !== request.params.appId) throw new MiniAppBridgeError("bridge_session_not_found", "Bridge session App does not match the requested App.");
-        return { data: await requireBridge().readAiSessionTurn(body.binding, body.input) };
-      } catch (error) {
-        return sendMiniAppError(reply, error);
-      }
-    },
-  );
+  app.delete<{ Params: { appId: string; sessionId: string }; Body: unknown }>("/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId", route, async (request, reply) => {
+    try {
+      const body = MiniAppBridgeCloseRequestSchema.parse(request.body || {});
+      assertBridgePath(request.params.appId, request.params.sessionId, body.binding);
+      return { data: MiniAppBridgeCloseResultSchema.parse({ closed: requireBridge().close(body.binding) }) };
+    } catch (error) {
+      return sendMiniAppError(reply, error);
+    }
+  });
+}
 
-  app.post<{ Params: { appId: string; sessionId: string }; Body: unknown }>(
-    "/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/create",
-    route,
-    async (request, reply) => {
-      try {
-        const body = MiniAppBridgeAiSessionCreateRequestSchema.parse(request.body);
-        if (body.binding.sessionId !== request.params.sessionId) throw new MiniAppBridgeError("bridge_session_not_found", "Bridge session was not found.");
-        if (body.binding.appId !== request.params.appId) throw new MiniAppBridgeError("bridge_session_not_found", "Bridge session App does not match the requested App.");
-        return { data: await requireBridge().createAiSession(body.binding, body.input) };
-      } catch (error) {
-        return sendMiniAppError(reply, error);
-      }
-    },
-  );
-
-  app.post<{ Params: { appId: string; sessionId: string }; Body: unknown }>(
-    "/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/scripts/execute",
-    route,
-    async (request, reply) => {
-      try {
-        const body = MiniAppBridgeScriptExecuteRequestSchema.parse(request.body);
-        if (body.binding.sessionId !== request.params.sessionId) throw new MiniAppBridgeError("bridge_session_not_found", "Bridge session was not found.");
-        if (body.binding.appId !== request.params.appId) throw new MiniAppBridgeError("bridge_session_not_found", "Bridge session App does not match the requested App.");
-        return { data: MiniAppScriptRunSchema.parse(await requireBridge().executeScript(body.binding, body.input)) };
-      } catch (error) {
-        return sendMiniAppError(reply, error);
-      }
-    },
-  );
-
-  app.post<{ Params: { appId: string; sessionId: string }; Body: unknown }>(
-    "/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/scripts/runs/read",
-    route,
-    async (request, reply) => {
-      try {
-        const body = MiniAppBridgeScriptRunRequestSchema.parse(request.body);
-        if (body.binding.sessionId !== request.params.sessionId) throw new MiniAppBridgeError("bridge_session_not_found", "Bridge session was not found.");
-        if (body.binding.appId !== request.params.appId) throw new MiniAppBridgeError("bridge_session_not_found", "Bridge session App does not match the requested App.");
-        return { data: MiniAppScriptRunSchema.parse(await requireBridge().readScriptRun(body.binding, body.input)) };
-      } catch (error) {
-        return sendMiniAppError(reply, error);
-      }
-    },
-  );
-
-  app.post<{ Params: { appId: string; sessionId: string }; Body: unknown }>(
-    "/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/scripts/runs/cancel",
-    route,
-    async (request, reply) => {
-      try {
-        const body = MiniAppBridgeScriptRunRequestSchema.parse(request.body);
-        if (body.binding.sessionId !== request.params.sessionId) throw new MiniAppBridgeError("bridge_session_not_found", "Bridge session was not found.");
-        if (body.binding.appId !== request.params.appId) throw new MiniAppBridgeError("bridge_session_not_found", "Bridge session App does not match the requested App.");
-        return { data: MiniAppScriptRunSchema.parse(await requireBridge().cancelScriptRun(body.binding, body.input)) };
-      } catch (error) {
-        return sendMiniAppError(reply, error);
-      }
-    },
-  );
-
-  app.delete<{ Params: { appId: string; sessionId: string }; Body: unknown }>(
-    "/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId",
-    route,
-    async (request, reply) => {
-      try {
-        const body = MiniAppBridgeCloseRequestSchema.parse(request.body || {});
-        if (body.binding.sessionId !== request.params.sessionId) throw new MiniAppBridgeError("bridge_session_not_found", "Bridge session was not found.");
-        if (body.binding.appId !== request.params.appId) throw new MiniAppBridgeError("bridge_session_not_found", "Bridge session App does not match the requested App.");
-        return { data: MiniAppBridgeCloseResultSchema.parse({ closed: requireBridge().close(body.binding) }) };
-      } catch (error) {
-        return sendMiniAppError(reply, error);
-      }
-    },
-  );
+function assertBridgePath(appId: string, sessionId: string, binding: { appId: string; sessionId: string }) {
+  if (binding.appId !== appId || binding.sessionId !== sessionId) {
+    throw new MiniAppBridgeError("bridge_session_not_found", "Bridge session identity does not match the requested route.");
+  }
 }

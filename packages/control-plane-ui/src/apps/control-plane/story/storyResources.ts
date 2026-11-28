@@ -19,6 +19,11 @@ export const StoryAppResourceRefSchema = InstanceResourceIdentitySchema.extend({
   sessionId: z.string().trim().min(1).max(160),
 }).strict();
 
+export const StoryMiniAppResourceRefSchema = AiSessionResourceIdentitySchema.extend({
+  kind: z.literal("mini-app"),
+  appId: z.string().trim().min(1).max(160),
+}).strict();
+
 export const StoryRepositoryResourceRefSchema = AiSessionResourceIdentitySchema.extend({
   kind: z.literal("repository"),
   sessionKind: z.enum(["ai-session", "app-session"]),
@@ -46,12 +51,14 @@ export type StoryRemoteDesktopResourceRef = z.infer<typeof StoryRemoteDesktopRes
 
 export const StoryResourceRefSchema = z.discriminatedUnion("kind", [
   StoryAppResourceRefSchema,
+  StoryMiniAppResourceRefSchema,
   StoryRepositoryResourceRefSchema,
   StoryEmbeddedBrowserResourceRefSchema,
   StoryRemoteDesktopResourceRefSchema,
 ]);
 
 export type StoryAppResourceRef = z.infer<typeof StoryAppResourceRefSchema>;
+export type StoryMiniAppResourceRef = z.infer<typeof StoryMiniAppResourceRefSchema>;
 export type StoryRepositoryResourceRef = z.infer<typeof StoryRepositoryResourceRefSchema>;
 export type StoryEmbeddedBrowserResourceRef = z.infer<typeof StoryEmbeddedBrowserResourceRefSchema>;
 export type StoryResourceRef = z.infer<typeof StoryResourceRefSchema>;
@@ -116,6 +123,8 @@ function parseRepositoryResourceKey(value: readonly unknown[]) {
 export function storyResourceKey(resource: StoryResourceRef) {
   return JSON.stringify(resource.kind === "app-session"
     ? [resource.instanceId, resource.kind, resource.sessionId]
+    : resource.kind === "mini-app"
+      ? [resource.aiSessionId, resource.instanceId, resource.kind, resource.appId]
     : resource.kind === "remote-desktop"
       ? [resource.aiSessionId, resource.instanceId, resource.kind]
     : resource.kind === "embedded-browser"
@@ -128,6 +137,15 @@ export function parseStoryResourceKey(key: string): StoryResourceRef | undefined
     if (!Array.isArray(value)) return undefined;
     if (value[1] === "app-session") {
       const parsed = StoryAppResourceRefSchema.safeParse({ instanceId: value[0], kind: value[1], sessionId: value[2] });
+      return parsed.success ? parsed.data : undefined;
+    }
+    if (value[2] === "mini-app") {
+      const parsed = StoryMiniAppResourceRefSchema.safeParse({
+        aiSessionId: value[0],
+        instanceId: value[1],
+        kind: value[2],
+        appId: value[3],
+      });
       return parsed.success ? parsed.data : undefined;
     }
     if (value[2] === "remote-desktop") {
@@ -215,8 +233,13 @@ export async function closeStoryResourceTarget(
     closeRepository: (resource: StoryRepositoryResourceRef) => void;
     closeEmbeddedBrowser: (resource: StoryEmbeddedBrowserResourceRef) => void;
     closeRemoteDesktop: (resource: StoryRemoteDesktopResourceRef) => void;
+    closeMiniApp: (resource: StoryMiniAppResourceRef) => void;
   },
 ) {
+  if (resource.kind === "mini-app") {
+    actions.closeMiniApp(resource);
+    return;
+  }
   if (resource.kind === "remote-desktop") {
     actions.closeRemoteDesktop(resource);
     return;

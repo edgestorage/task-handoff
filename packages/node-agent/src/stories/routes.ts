@@ -60,7 +60,6 @@ import {
   StoryAgentToolNameSchema,
   isStoryAgentMiniAppToolName,
   storyAgentPagination,
-  storyAgentMiniAppUpdateHasSource,
 } from "@task-handoff/protocol/story-agent-tools";
 import type { NodeAgentState } from "../state.ts";
 import { NodeStoryStore } from "./store.ts";
@@ -83,7 +82,7 @@ import {
 import type { StoryContextSettingsService } from "./context-settings-service.ts";
 import type { StoryContextResolutionService } from "./story-context-resolution-service.ts";
 import type { MiniAppService } from "../mini-apps/service.ts";
-import type { MiniAppRecord } from "@task-handoff/protocol/mini-apps";
+import type { MiniAppRecord } from "@task-handoff/protocol/mini-app-internal";
 import { supportsControlledInstanceMiniApps } from "@task-handoff/protocol/control-plane";
 
 type NodeStoryRouteOptions = {
@@ -150,7 +149,7 @@ function projectMiniApp(record: MiniAppRecord) {
     revision: record.revision,
     status: record.status,
     frontendDigest: record.frontend.digest,
-    ...(record.instance ? { instanceDigest: record.instance.digest } : {}),
+    ...(record.backend ? { backendDigest: record.backend.digest } : {}),
     updatedAt: record.updatedAt,
   });
 }
@@ -524,9 +523,6 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
         return { data: StoryAgentMiniAppResultSchema.parse(projectMiniApp(record)) };
       }
       const updateInput = StoryAgentMiniAppUpdateInputSchema.parse(body.input ?? {});
-      if (!storyAgentMiniAppUpdateHasSource(updateInput)) {
-        throw Object.assign(new Error("At least one package source must be provided."), { code: "MINI_APP_UPDATE_EMPTY", statusCode: 400 });
-      }
       const current = await options.miniApps.get(id, updateInput.appId);
       if (!current) throw Object.assign(new Error("Mini app was not found."), { code: "MINI_APP_NOT_FOUND", statusCode: 404 });
       if (current.storyId !== session.storyId) {
@@ -534,8 +530,7 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
       }
       const record = await options.miniApps.update(id, updateInput.appId, {
         expectedRevision: updateInput.expectedRevision,
-        ...(updateInput.frontendPath !== undefined ? { frontendPath: updateInput.frontendPath } : {}),
-        ...(updateInput.instancePath !== undefined ? { instancePath: updateInput.instancePath } : {}),
+        projectPath: updateInput.projectPath,
       });
       return { data: StoryAgentMiniAppResultSchema.parse(projectMiniApp(record)) };
     }

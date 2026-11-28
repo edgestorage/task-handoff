@@ -15,8 +15,8 @@ type FakeApp = {
   revision: number;
   stateRevision: number;
   status: "active" | "archived";
-  frontend: { kind: "frontend"; digest: string; manifestDigest: string; sizeBytes: number; fileCount: number };
-  instance?: { kind: "instance"; digest: string; manifestDigest: string; sizeBytes: number; fileCount: number };
+  frontend: { kind: "frontend"; digest: string; sizeBytes: number; fileCount: number };
+  backend?: { kind: "backend"; digest: string; sizeBytes: number; fileCount: number };
   idleSinceAt: string;
   createdAt: string;
   updatedAt: string;
@@ -31,7 +31,8 @@ function createApp(id: string, storyId?: string): FakeApp {
     revision: 1,
     stateRevision: 1,
     status: "active",
-    frontend: { kind: "frontend", digest: digest("a"), manifestDigest: digest("b"), sizeBytes: 10, fileCount: 1 },
+    frontend: { kind: "frontend", digest: digest("a"), sizeBytes: 10, fileCount: 1 },
+    backend: { kind: "backend", digest: digest("c"), sizeBytes: 10, fileCount: 1 },
     idleSinceAt: timestamp,
     createdAt: timestamp,
     updatedAt: timestamp,
@@ -71,7 +72,10 @@ async function fixture(options: { capability?: boolean; enabledTools?: string[];
       calls.push({ operation: "create", instanceId, input });
       const record = {
         ...createApp(`mini_app_${records.length + 1}`, input.storyId as string | undefined),
-        name: String(input.name),
+        name: "Story panel",
+        ...(input.projectPath
+          ? { backend: { kind: "backend" as const, digest: digest("d"), sizeBytes: 10, fileCount: 1 } }
+          : {}),
       };
       records.push(record);
       return record;
@@ -88,7 +92,10 @@ async function fixture(options: { capability?: boolean; enabledTools?: string[];
         ...current,
         revision: current.revision + 1,
         updatedAt: "2026-11-26T02:00:00.000Z",
-        ...(input.frontendPath ? { frontend: { ...current.frontend, digest: digest("c") } } : {}),
+        ...(input.projectPath ? {
+          frontend: { ...current.frontend, digest: digest("c") },
+          backend: { kind: "backend" as const, digest: digest("e"), sizeBytes: 10, fileCount: 1 },
+        } : {}),
       };
       records[index] = updated;
       return updated;
@@ -127,8 +134,8 @@ async function fixture(options: { capability?: boolean; enabledTools?: string[];
   };
   const store = { async get(id: string) { return id === story.id ? story : undefined; } };
   const app = Fastify({ logger: false });
-  app.setErrorHandler((error: any, _request, reply) => reply.code(error.statusCode || 500).send({
-    error: { code: error.code || "TEST_ERROR", message: error.message },
+  app.setErrorHandler((error: any, _request, reply) => reply.code(error.statusCode || (error?.name === "ZodError" ? 400 : 500)).send({
+    error: { code: error.code || (error?.name === "ZodError" ? "VALIDATION_ERROR" : "TEST_ERROR"), message: error.message },
   }));
   registerNodeStoryRoutes(app, state as never, store as never, {
     toolPolicy: toolPolicy as never,
@@ -158,13 +165,14 @@ test("Story sessions bind created Apps to the current Story", async () => {
     assert.deepEqual(resolution.json().data.enabledTools, ["mini_app_list", "mini_app_create", "mini_app_update"]);
 
     const created = await invoke(context.app, "story_session", "mini_app_create", {
-      name: "Story panel",
-      frontendPath: "/workspace/app/frontend",
+      projectPath: "/workspace/app",
     });
     assert.equal(created.statusCode, 200, created.body);
     assert.equal(created.json().data.storyId, "story_1");
     const call = context.calls.find((entry) => entry.operation === "create");
     assert.equal((call?.input as Record<string, unknown>).storyId, "story_1");
+    assert.equal((call?.input as Record<string, unknown>).projectPath, "/workspace/app");
+    assert.equal(created.json().data.backendDigest, digest("d"));
   } finally {
     await context.close();
   }
@@ -187,13 +195,13 @@ test("sessions without a Story resolve only instance-scope App tools and never b
     assert.equal(context.calls.find((entry) => entry.operation === "list")?.storyId, undefined);
 
     const created = await invoke(context.app, "unassigned_session", "mini_app_create", {
-      name: "Instance panel",
-      frontendPath: "/workspace/app/frontend",
+      projectPath: "/workspace/app",
     });
     assert.equal(created.statusCode, 200, created.body);
     assert.equal("storyId" in created.json().data, false);
     const call = [...context.calls].reverse().find((entry) => entry.operation === "create");
     assert.equal("storyId" in (call?.input as Record<string, unknown>), false);
+    assert.equal(created.json().data.backendDigest, digest("d"));
   } finally {
     await context.close();
   }
@@ -205,7 +213,7 @@ test("App updates stay inside the invoking Story scope and reject empty or stale
     const crossStory = await invoke(context.app, "story_session", "mini_app_update", {
       appId: "mini_app_unassigned",
       expectedRevision: 1,
-      frontendPath: "/workspace/app/frontend",
+      projectPath: "/workspace/app",
     });
     assert.equal(crossStory.statusCode, 403, crossStory.body);
     assert.equal(crossStory.json().error.code, "MINI_APP_AGENT_SCOPE_FORBIDDEN");
@@ -213,21 +221,20 @@ test("App updates stay inside the invoking Story scope and reject empty or stale
     const crossInstanceScope = await invoke(context.app, "unassigned_session", "mini_app_update", {
       appId: "mini_app_story",
       expectedRevision: 1,
-      frontendPath: "/workspace/app/frontend",
+      projectPath: "/workspace/app",
     });
     assert.equal(crossInstanceScope.statusCode, 403, crossInstanceScope.body);
 
-    const empty = await invoke(context.app, "story_session", "mini_app_update", {
+    const missingProject = await invoke(context.app, "story_session", "mini_app_update", {
       appId: "mini_app_story",
       expectedRevision: 1,
     });
-    assert.equal(empty.statusCode, 400, empty.body);
-    assert.equal(empty.json().error.code, "MINI_APP_UPDATE_EMPTY");
+    assert.equal(missingProject.statusCode, 400, missingProject.body);
 
     const stale = await invoke(context.app, "story_session", "mini_app_update", {
       appId: "mini_app_story",
       expectedRevision: 2,
-      frontendPath: "/workspace/app/frontend",
+      projectPath: "/workspace/app",
     });
     assert.equal(stale.statusCode, 409, stale.body);
     assert.equal(stale.json().error.code, "MINI_APP_REVISION_CONFLICT");
@@ -242,8 +249,7 @@ test("archived Stories can list Apps but cannot create or update them", async ()
     const listed = await invoke(context.app, "story_session", "mini_app_list", {});
     assert.equal(listed.statusCode, 200, listed.body);
     const created = await invoke(context.app, "story_session", "mini_app_create", {
-      name: "Archived",
-      frontendPath: "/workspace/app/frontend",
+      projectPath: "/workspace/app",
     });
     assert.equal(created.statusCode, 403, created.body);
     assert.equal(created.json().error.code, "STORY_AGENT_TOOL_DISABLED");

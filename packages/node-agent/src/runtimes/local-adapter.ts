@@ -30,6 +30,7 @@ import {
 } from "./local-process-supervisor.ts";
 import { desiredControlledInstanceVersion } from "../runtime-version-state.ts";
 import { localRuntimeCapabilities } from "../state.ts";
+import { localMiniAppRuntimeEnvironment, miniAppsRuntimeEnvironment } from "./runtime-feature-environment.ts";
 
 function localWorkspacePath(instance: ControlledInstance) {
   if (instance.source.type !== "local-folder") {
@@ -179,6 +180,8 @@ export class LocalhostRuntimeAdapter implements RuntimeAdapter {
       stdio: ["ignore", out, err],
       env: {
         ...process.env,
+        ...miniAppsRuntimeEnvironment(),
+        ...localMiniAppRuntimeEnvironment(),
         TASK_HANDOFF_CONTROL_MODE: "controlled",
         TASK_HANDOFF_RUNTIME_KIND: "local",
         TASK_HANDOFF_CONTROLLED_INSTANCE_VERSION: desiredControlledInstanceVersion(),

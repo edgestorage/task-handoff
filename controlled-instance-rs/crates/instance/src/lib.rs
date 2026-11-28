@@ -23,7 +23,7 @@ pub mod git_credentials;
 pub mod git_provisioning;
 mod instance_shell;
 mod mini_app_bridge;
-mod mini_app_script_executor;
+mod mini_app_executor;
 pub mod mini_apps;
 mod mini_apps_routes;
 pub mod node_agent_client;
@@ -64,11 +64,11 @@ pub use git_provisioning::{
 };
 pub use instance_shell::InstanceShellRuntime;
 pub use mini_apps::{
-    bind_mini_app_revision, canonical_mini_app_json, mini_app_script_contract_issues,
-    MiniAppAppRevision, MiniAppArtifactFile, MiniAppArtifactKind, MiniAppArtifactRef,
-    MiniAppFrontendManifest, MiniAppInstanceManifest, MiniAppInstanceScript, MiniAppPackageError,
-    MiniAppPackageErrorCode, MiniAppPackageLimits, MiniAppPreparedRevision, MiniAppScriptContract,
-    MiniAppStoredArtifact,
+    bind_mini_app_revision, canonical_mini_app_json, MiniAppAppRevision, MiniAppArtifactFile,
+    MiniAppArtifactKind, MiniAppArtifactRef, MiniAppBackendConfig, MiniAppBackendPackage,
+    MiniAppBackendRuntime, MiniAppFrontendConfig, MiniAppHostRequirements, MiniAppManifest,
+    MiniAppNodeDependency, MiniAppNodeRuntime, MiniAppPackageError, MiniAppPackageErrorCode,
+    MiniAppPackageLimits, MiniAppPreparedRevision, MiniAppStoredArtifact,
 };
 pub use node_agent_client::{NodeAgentClient, NodeAgentClientConfig, NodeAgentClientError};
 pub use private_model::{

@@ -20,10 +20,10 @@ function app(id: string, name: string): MiniAppRecord {
     revision: 1,
     stateRevision: 1,
     status: 'active',
+    hasBackend: false,
     frontend: {
       kind: 'frontend',
       digest: `sha256:${'a'.repeat(64)}`,
-      manifestDigest: `sha256:${'b'.repeat(64)}`,
       sizeBytes: 10,
       fileCount: 1,
     },

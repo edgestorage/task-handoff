@@ -19,7 +19,6 @@ import {
   StoryAgentToolPolicyUpdateInputSchema,
   StoryAgentMiniAppUpdateInputSchema,
   storyAgentToolPolicyRevisionSource,
-  storyAgentMiniAppUpdateHasSource,
 } from "../src/story-agent-tools.ts";
 import { nodeAgentCapabilitiesFromPublicNode, nodeStoryAgentToolCapabilities, normalizeNodeAgentCapabilities } from "../src/control-plane.ts";
 import { supportsNodeStoryDecisionTools, supportsNodeStoryMiniAppTools } from "../src/node-agent-capabilities.ts";
@@ -146,14 +145,22 @@ test("mini app tool resolution ignores unknown future tools and deduplicates kno
   assert.throws(() => sanitizeStoryAgentMiniAppToolResolution({ enabledTools: [1] }));
 });
 
-test("mini app update keeps an object input shape and validates source presence at execution", () => {
-  assert.equal(StoryAgentMiniAppUpdateInputSchema.safeParse({ appId: "mini_app_1", expectedRevision: 1 }).success, true);
-  const input = StoryAgentMiniAppUpdateInputSchema.parse({ appId: "mini_app_1", expectedRevision: 1 });
-  assert.equal(storyAgentMiniAppUpdateHasSource(input), false);
-  assert.equal(storyAgentMiniAppUpdateHasSource({ ...input, instancePath: null }), true);
+test("mini app update requires one project path and rejects legacy split package input", () => {
+  assert.equal(StoryAgentMiniAppUpdateInputSchema.safeParse({ appId: "mini_app_1", expectedRevision: 1 }).success, false);
   assert.equal(StoryAgentMiniAppUpdateInputSchema.safeParse({
     appId: "mini_app_1",
     expectedRevision: 1,
+    projectPath: "/workspace/app",
+  }).success, true);
+  assert.equal(StoryAgentMiniAppUpdateInputSchema.safeParse({
+    appId: "mini_app_1",
+    expectedRevision: 1,
+    frontendPath: "/workspace/app/frontend",
+  }).success, false);
+  assert.equal(StoryAgentMiniAppUpdateInputSchema.safeParse({
+    appId: "mini_app_1",
+    expectedRevision: 1,
+    projectPath: "/workspace/app",
     storyId: "story_1",
   }).success, false);
 });

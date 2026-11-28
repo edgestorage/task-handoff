@@ -1,9 +1,13 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use chrono::{SecondsFormat, Utc};
 use controlled_instance_core::atomic::write_json_atomic;
+use controlled_instance_protocol::{
+    MiniAppCapability, MiniAppMethodDescriptor, MINI_APP_MAX_FRONTEND_PAGES, MINI_APP_MAX_METHODS,
+    MINI_APP_MAX_OUTPUT_BYTES, MINI_APP_MAX_TIMEOUT_MS,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -17,32 +21,14 @@ pub const MINI_APP_PACKAGE_SCHEMA_VERSION: u32 = 1;
 #[serde(rename_all = "lowercase")]
 pub enum MiniAppArtifactKind {
     Frontend,
-    Instance,
+    Backend,
 }
 
 impl MiniAppArtifactKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Frontend => "frontend",
-            Self::Instance => "instance",
-        }
-    }
-}
-
-impl MiniAppPackageErrorCode {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::InvalidPackage => "invalid_package",
-            Self::InvalidManifest => "invalid_manifest",
-            Self::WrongPackageKind => "wrong_package_kind",
-            Self::UnsafePath => "unsafe_path",
-            Self::Symlink => "symlink",
-            Self::NonRegularFile => "non_regular_file",
-            Self::MissingEntry => "missing_entry",
-            Self::TooManyFiles => "too_many_files",
-            Self::FileTooLarge => "file_too_large",
-            Self::PackageTooLarge => "package_too_large",
-            Self::ContractMismatch => "contract_mismatch",
+            Self::Backend => "backend",
         }
     }
 }
@@ -52,6 +38,7 @@ impl MiniAppPackageErrorCode {
 pub enum MiniAppPackageErrorCode {
     InvalidPackage,
     InvalidManifest,
+    InvalidSchema,
     WrongPackageKind,
     UnsafePath,
     Symlink,
@@ -60,7 +47,34 @@ pub enum MiniAppPackageErrorCode {
     TooManyFiles,
     FileTooLarge,
     PackageTooLarge,
-    ContractMismatch,
+    DuplicateMethod,
+    MissingDependency,
+    UnsupportedEngine,
+    UnsupportedAbi,
+    RuntimeIncompatible,
+}
+
+impl MiniAppPackageErrorCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::InvalidPackage => "invalid_package",
+            Self::InvalidManifest => "invalid_manifest",
+            Self::InvalidSchema => "invalid_schema",
+            Self::WrongPackageKind => "wrong_package_kind",
+            Self::UnsafePath => "unsafe_path",
+            Self::Symlink => "symlink",
+            Self::NonRegularFile => "non_regular_file",
+            Self::MissingEntry => "missing_entry",
+            Self::TooManyFiles => "too_many_files",
+            Self::FileTooLarge => "file_too_large",
+            Self::PackageTooLarge => "package_too_large",
+            Self::DuplicateMethod => "duplicate_method",
+            Self::MissingDependency => "missing_dependency",
+            Self::UnsupportedEngine => "unsupported_engine",
+            Self::UnsupportedAbi => "unsupported_abi",
+            Self::RuntimeIncompatible => "runtime_incompatible",
+        }
+    }
 }
 
 #[derive(Debug, Error)]
@@ -93,66 +107,79 @@ impl MiniAppPackageError {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MiniAppScriptContract {
-    pub id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub input_schema: Option<Map<String, Value>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub output_schema: Option<Map<String, Value>>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MiniAppInstanceScript {
-    pub id: String,
-    pub entry: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub input_schema: Option<Map<String, Value>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub output_schema: Option<Map<String, Value>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub timeout_ms: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_output_bytes: Option<u64>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MiniAppHostRequirements {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub safe_area: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_width: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_height: Option<u64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MiniAppFrontendManifest {
-    pub schema_version: u32,
-    pub kind: MiniAppArtifactKind,
-    pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
+pub struct MiniAppFrontendPage {
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MiniAppFrontendConfig {
     pub entry: String,
     pub renderer: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<MiniAppHostRequirements>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub capabilities: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub scripts: Option<Vec<MiniAppScriptContract>>,
+    /// Reserved navigation catalog for a future host-managed multi-page frontend.
+    /// The current runtime still loads only `entry`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pages: Option<Vec<MiniAppFrontendPage>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MiniAppNodeDependency {
+    pub specifier: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MiniAppNodeRuntime {
+    pub version_range: String,
+    #[serde(default)]
+    pub dependencies: Vec<MiniAppNodeDependency>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MiniAppBackendRuntime {
+    pub engine: String,
+    pub abi_version: u64,
+    pub entry: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<MiniAppNodeRuntime>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct MiniAppInstanceManifest {
+pub struct MiniAppBackendConfig {
+    pub runtime: MiniAppBackendRuntime,
+    pub methods: Vec<MiniAppMethodDescriptor>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MiniAppManifest {
     pub schema_version: u32,
-    pub kind: MiniAppArtifactKind,
-    pub scripts: Vec<MiniAppInstanceScript>,
+    pub kind: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub frontend: MiniAppFrontendConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<MiniAppBackendConfig>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -160,7 +187,6 @@ pub struct MiniAppInstanceManifest {
 pub struct MiniAppArtifactRef {
     pub kind: MiniAppArtifactKind,
     pub digest: String,
-    pub manifest_digest: String,
     pub size_bytes: u64,
     pub file_count: u64,
 }
@@ -169,35 +195,14 @@ pub struct MiniAppArtifactRef {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MiniAppAppRevision {
     pub revision: u64,
+    pub manifest_digest: String,
     pub frontend: MiniAppArtifactRef,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub instance: Option<MiniAppArtifactRef>,
-}
-
-#[derive(Debug, Clone)]
-pub enum MiniAppPackageManifest {
-    Frontend(MiniAppFrontendManifest),
-    Instance(MiniAppInstanceManifest),
-}
-
-impl MiniAppPackageManifest {
-    pub fn as_frontend(&self) -> Option<&MiniAppFrontendManifest> {
-        match self {
-            Self::Frontend(manifest) => Some(manifest),
-            Self::Instance(_) => None,
-        }
-    }
-
-    pub fn as_instance(&self) -> Option<&MiniAppInstanceManifest> {
-        match self {
-            Self::Frontend(_) => None,
-            Self::Instance(manifest) => Some(manifest),
-        }
-    }
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<MiniAppArtifactRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MiniAppArtifactFile {
     pub path: String,
     pub size_bytes: u64,
@@ -207,7 +212,6 @@ pub struct MiniAppArtifactFile {
 #[derive(Debug, Clone)]
 pub struct MiniAppStoredArtifact {
     pub reference: MiniAppArtifactRef,
-    pub manifest: MiniAppPackageManifest,
     pub files: Vec<MiniAppArtifactFile>,
     pub stored_at: String,
     /// Absolute private directory. Never expose this through a public API.
@@ -215,24 +219,20 @@ pub struct MiniAppStoredArtifact {
 }
 
 #[derive(Debug, Clone)]
-pub struct MiniAppPreparedRevision {
-    pub revision: u64,
-    pub frontend: MiniAppStoredArtifact,
-    pub instance: Option<MiniAppStoredArtifact>,
-    pub app_revision: MiniAppAppRevision,
-}
-
-#[derive(Debug, Clone)]
-pub struct MiniAppInstanceScriptSource {
+pub struct MiniAppBackendPackage {
     pub artifact: MiniAppStoredArtifact,
-    pub script: MiniAppInstanceScript,
+    pub manifest: MiniAppBackendConfig,
     pub entry_path: PathBuf,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub enum MiniAppPackageSource<'a> {
-    Directory(&'a Path),
-    Digest(&'a str),
+#[derive(Debug, Clone)]
+pub struct MiniAppPreparedRevision {
+    pub revision: u64,
+    pub manifest: MiniAppManifest,
+    pub manifest_digest: String,
+    pub frontend: MiniAppStoredArtifact,
+    pub backend: Option<MiniAppStoredArtifact>,
+    pub app_revision: MiniAppAppRevision,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -259,8 +259,12 @@ const MINI_APP_GC_MAX_DIGESTS: usize = 100_000;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MiniAppPackageGcInput {
+    #[serde(default)]
+    pub live_manifest_digests: Vec<String>,
+    #[serde(default)]
     pub live_frontend_digests: Vec<String>,
-    pub live_instance_digests: Vec<String>,
+    #[serde(default)]
+    pub live_backend_digests: Vec<String>,
     #[serde(default = "default_gc_minimum_age_ms")]
     pub minimum_age_ms: u64,
 }
@@ -272,8 +276,9 @@ fn default_gc_minimum_age_ms() -> u64 {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MiniAppPackageGcResult {
+    pub removed_manifest_digests: Vec<String>,
     pub removed_frontend_digests: Vec<String>,
-    pub removed_instance_digests: Vec<String>,
+    pub removed_backend_digests: Vec<String>,
     pub skipped_recent: u64,
 }
 
@@ -301,8 +306,15 @@ impl Default for MiniAppPackageLimits {
 struct StoredArtifactIndex {
     schema_version: u32,
     artifact: MiniAppArtifactRef,
-    manifest: Value,
     files: Vec<MiniAppArtifactFile>,
+    stored_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredManifestIndex {
+    schema_version: u32,
+    digest: String,
     stored_at: String,
 }
 
@@ -356,18 +368,49 @@ fn valid_digest(value: &str) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn valid_script_id(value: &str) -> bool {
+fn valid_relative_entry(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 1_024
+        && !value.contains('\0')
+        && !value.contains('\\')
+        && !value.starts_with('/')
+        && !value
+            .split('/')
+            .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+        && !(value.as_bytes().get(1) == Some(&b':'))
+}
+
+fn valid_method_id(value: &str) -> bool {
     let mut chars = value.chars();
     let Some(first) = chars.next() else {
         return false;
     };
-    value.len() <= 80
-        && (first.is_ascii_lowercase() || first.is_ascii_digit())
+    value.len() <= 120
+        && first.is_ascii_lowercase()
         && chars.all(|character| {
             character.is_ascii_lowercase()
                 || character.is_ascii_digit()
                 || matches!(character, '.' | '_' | '-')
         })
+        && !(value.ends_with('.') || value.ends_with('_') || value.ends_with('-'))
+}
+
+fn is_html_entry(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    lower.ends_with(".html") || lower.ends_with(".htm") || lower.ends_with(".xhtml")
+}
+
+fn sorted_entries(directory: &Path) -> Result<Vec<fs::DirEntry>, MiniAppPackageError> {
+    let mut entries = fs::read_dir(directory)
+        .map_err(|error| {
+            MiniAppPackageError::new(MiniAppPackageErrorCode::InvalidPackage, error.to_string())
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| {
+            MiniAppPackageError::new(MiniAppPackageErrorCode::InvalidPackage, error.to_string())
+        })?;
+    entries.sort_by_key(|entry| entry.file_name());
+    Ok(entries)
 }
 
 fn safe_relative_path(
@@ -405,10 +448,10 @@ fn safe_relative_path(
         parts.push(value);
     }
     let value = parts.join("/");
-    if value.is_empty() || value.len() > limits.max_path_length {
+    if value.is_empty() || value.len() > limits.max_path_length || !valid_relative_entry(&value) {
         return Err(MiniAppPackageError::new(
             MiniAppPackageErrorCode::UnsafePath,
-            "Package path is empty or too long.",
+            "Package path is empty, too long, or unsafe.",
         ));
     }
     Ok(value)
@@ -441,17 +484,33 @@ fn assert_source_directory(source: &Path) -> Result<PathBuf, MiniAppPackageError
     })
 }
 
-fn sorted_entries(directory: &Path) -> Result<Vec<fs::DirEntry>, MiniAppPackageError> {
-    let mut entries = fs::read_dir(directory)
-        .map_err(|error| {
-            MiniAppPackageError::new(MiniAppPackageErrorCode::InvalidPackage, error.to_string())
-        })?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| {
-            MiniAppPackageError::new(MiniAppPackageErrorCode::InvalidPackage, error.to_string())
-        })?;
-    entries.sort_by_key(|entry| entry.file_name());
-    Ok(entries)
+fn project_entry(
+    root: &Path,
+    name: &str,
+    required: bool,
+) -> Result<Option<PathBuf>, MiniAppPackageError> {
+    let candidate = root.join(name);
+    let metadata = match fs::symlink_metadata(&candidate) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && !required => {
+            return Ok(None);
+        }
+        Err(error) => {
+            return Err(MiniAppPackageError::at(
+                MiniAppPackageErrorCode::InvalidPackage,
+                format!("Project {name}/ directory is unavailable: {error}"),
+                name,
+            ));
+        }
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(MiniAppPackageError::at(
+            MiniAppPackageErrorCode::InvalidPackage,
+            format!("{name}/ must be a real directory."),
+            name,
+        ));
+    }
+    Ok(Some(candidate))
 }
 
 fn copy_tree(
@@ -656,83 +715,263 @@ fn inspect_tree(
     Ok((files, total_bytes, digest))
 }
 
-fn parse_frontend_manifest(value: Value) -> Result<MiniAppFrontendManifest, MiniAppPackageError> {
-    let manifest: MiniAppFrontendManifest = serde_json::from_value(value).map_err(|error| {
+fn validate_json_schema(
+    schema: &Map<String, Value>,
+    field: &str,
+) -> Result<(), MiniAppPackageError> {
+    jsonschema::validator_for(&Value::Object(schema.clone())).map_err(|error| {
         MiniAppPackageError::at(
-            MiniAppPackageErrorCode::InvalidManifest,
-            error.to_string(),
-            MINI_APP_PACKAGE_MANIFEST_FILE,
+            MiniAppPackageErrorCode::InvalidSchema,
+            format!("Invalid JSON Schema: {error}"),
+            field,
         )
     })?;
-    if manifest.schema_version != MINI_APP_PACKAGE_SCHEMA_VERSION
-        || manifest.kind != MiniAppArtifactKind::Frontend
-    {
-        return Err(MiniAppPackageError::at(
-            MiniAppPackageErrorCode::WrongPackageKind,
-            "Expected a frontend package manifest.",
-            MINI_APP_PACKAGE_MANIFEST_FILE,
-        ));
-    }
-    if manifest.renderer != "web" || manifest.name.trim().is_empty() || manifest.name.len() > 120 {
-        return Err(MiniAppPackageError::at(
-            MiniAppPackageErrorCode::InvalidManifest,
-            "Frontend manifest has an invalid renderer or name.",
-            MINI_APP_PACKAGE_MANIFEST_FILE,
-        ));
-    }
-    Ok(manifest)
+    Ok(())
 }
 
-fn parse_instance_manifest(value: Value) -> Result<MiniAppInstanceManifest, MiniAppPackageError> {
-    let manifest: MiniAppInstanceManifest = serde_json::from_value(value).map_err(|error| {
-        MiniAppPackageError::at(
-            MiniAppPackageErrorCode::InvalidManifest,
-            error.to_string(),
-            MINI_APP_PACKAGE_MANIFEST_FILE,
-        )
-    })?;
-    if manifest.schema_version != MINI_APP_PACKAGE_SCHEMA_VERSION
-        || manifest.kind != MiniAppArtifactKind::Instance
-    {
+fn validate_frontend_config(manifest: &MiniAppFrontendConfig) -> Result<(), MiniAppPackageError> {
+    if manifest.renderer != "web" || !valid_relative_entry(&manifest.entry) {
         return Err(MiniAppPackageError::at(
-            MiniAppPackageErrorCode::WrongPackageKind,
-            "Expected an instance package manifest.",
+            MiniAppPackageErrorCode::InvalidManifest,
+            "Frontend configuration has an invalid entry or renderer.",
             MINI_APP_PACKAGE_MANIFEST_FILE,
         ));
     }
-    let mut ids = HashSet::new();
-    for script in &manifest.scripts {
-        if !valid_script_id(&script.id) || !ids.insert(script.id.clone()) {
+    if let Some(pages) = manifest.pages.as_ref() {
+        if pages.is_empty() || pages.len() > MINI_APP_MAX_FRONTEND_PAGES {
             return Err(MiniAppPackageError::at(
                 MiniAppPackageErrorCode::InvalidManifest,
-                format!("Invalid or duplicate instance script ID {}.", script.id),
+                format!(
+                    "Frontend page catalog must contain between 1 and {MINI_APP_MAX_FRONTEND_PAGES} pages."
+                ),
+                MINI_APP_PACKAGE_MANIFEST_FILE,
+            ));
+        }
+        let mut paths = HashSet::new();
+        for page in pages {
+            if !valid_relative_entry(&page.path) || !is_html_entry(&page.path) {
+                return Err(MiniAppPackageError::at(
+                    MiniAppPackageErrorCode::InvalidManifest,
+                    "Frontend pages must use safe package-relative HTML paths.",
+                    &page.path,
+                ));
+            }
+            if !paths.insert(page.path.as_str()) {
+                return Err(MiniAppPackageError::at(
+                    MiniAppPackageErrorCode::InvalidManifest,
+                    format!(
+                        "Frontend page path {} is declared more than once.",
+                        page.path
+                    ),
+                    &page.path,
+                ));
+            }
+        }
+        if !paths.contains(manifest.entry.as_str()) {
+            return Err(MiniAppPackageError::at(
+                MiniAppPackageErrorCode::InvalidManifest,
+                "The frontend entry must be included in the page catalog.",
                 MINI_APP_PACKAGE_MANIFEST_FILE,
             ));
         }
     }
-    Ok(manifest)
+    Ok(())
 }
 
-fn read_manifest(
-    root: &Path,
-    kind: MiniAppArtifactKind,
-) -> Result<MiniAppPackageManifest, MiniAppPackageError> {
-    let manifest_path = root.join(MINI_APP_PACKAGE_MANIFEST_FILE);
-    let metadata = fs::symlink_metadata(&manifest_path).map_err(|_| {
+#[cfg(test)]
+fn parse_frontend_config(value: Value) -> Result<MiniAppFrontendConfig, MiniAppPackageError> {
+    let manifest: MiniAppFrontendConfig = serde_json::from_value(value).map_err(|error| {
         MiniAppPackageError::at(
             MiniAppPackageErrorCode::InvalidManifest,
-            format!("Package must contain a regular {MINI_APP_PACKAGE_MANIFEST_FILE}."),
+            error.to_string(),
             MINI_APP_PACKAGE_MANIFEST_FILE,
         )
     })?;
-    if metadata.file_type().is_symlink() || !metadata.is_file() {
-        return Err(MiniAppPackageError::at(
+    validate_frontend_config(&manifest)?;
+    Ok(manifest)
+}
+
+#[cfg(test)]
+fn parse_backend_config(value: Value) -> Result<MiniAppBackendConfig, MiniAppPackageError> {
+    let manifest: MiniAppBackendConfig = serde_json::from_value(value).map_err(|error| {
+        MiniAppPackageError::at(
             MiniAppPackageErrorCode::InvalidManifest,
-            format!("Package must contain a regular {MINI_APP_PACKAGE_MANIFEST_FILE}."),
+            error.to_string(),
+            MINI_APP_PACKAGE_MANIFEST_FILE,
+        )
+    })?;
+    validate_backend_config(&manifest)?;
+    Ok(manifest)
+}
+
+fn validate_backend_config(manifest: &MiniAppBackendConfig) -> Result<(), MiniAppPackageError> {
+    if !valid_relative_entry(&manifest.runtime.entry) {
+        return Err(MiniAppPackageError::at(
+            MiniAppPackageErrorCode::UnsafePath,
+            "Backend entry must be a safe package-relative path.",
+            &manifest.runtime.entry,
+        ));
+    }
+    if manifest.runtime.engine != "node" {
+        return Err(MiniAppPackageError::at(
+            MiniAppPackageErrorCode::UnsupportedEngine,
+            format!(
+                "Backend engine {} is not supported.",
+                manifest.runtime.engine
+            ),
             MINI_APP_PACKAGE_MANIFEST_FILE,
         ));
     }
-    let bytes = fs::read(&manifest_path).map_err(|error| {
+    if manifest.runtime.abi_version == 0 || manifest.runtime.abi_version != 1 {
+        return Err(MiniAppPackageError::at(
+            MiniAppPackageErrorCode::UnsupportedAbi,
+            "Backend ABI version is not supported.",
+            MINI_APP_PACKAGE_MANIFEST_FILE,
+        ));
+    }
+    if !matches!(
+        manifest.runtime.entry.rsplit('.').next(),
+        Some("js" | "mjs" | "cjs")
+    ) {
+        return Err(MiniAppPackageError::at(
+            MiniAppPackageErrorCode::InvalidManifest,
+            "Node backend entry must be a JavaScript module.",
+            &manifest.runtime.entry,
+        ));
+    }
+    let node = manifest.runtime.node.as_ref().ok_or_else(|| {
+        MiniAppPackageError::at(
+            MiniAppPackageErrorCode::InvalidManifest,
+            "Node backends must declare a Node runtime range.",
+            MINI_APP_PACKAGE_MANIFEST_FILE,
+        )
+    })?;
+    if node.version_range.trim().is_empty() || node.version_range.len() > 240 {
+        return Err(MiniAppPackageError::at(
+            MiniAppPackageErrorCode::InvalidManifest,
+            "Node runtime version range is invalid.",
+            MINI_APP_PACKAGE_MANIFEST_FILE,
+        ));
+    }
+    if node.dependencies.len() > 512 {
+        return Err(MiniAppPackageError::at(
+            MiniAppPackageErrorCode::InvalidManifest,
+            "Backend declares too many Node dependencies.",
+            MINI_APP_PACKAGE_MANIFEST_FILE,
+        ));
+    }
+    let mut dependency_paths = HashSet::new();
+    for dependency in &node.dependencies {
+        if dependency.specifier.trim().is_empty()
+            || dependency.specifier.len() > 240
+            || !valid_relative_entry(&dependency.path)
+            || !dependency_paths.insert(dependency.path.clone())
+        {
+            return Err(MiniAppPackageError::at(
+                MiniAppPackageErrorCode::InvalidManifest,
+                "Backend Node dependencies are invalid or duplicated.",
+                &dependency.path,
+            ));
+        }
+    }
+    if manifest.methods.len() > MINI_APP_MAX_METHODS {
+        return Err(MiniAppPackageError::at(
+            MiniAppPackageErrorCode::InvalidManifest,
+            format!("Backend declares more than {MINI_APP_MAX_METHODS} methods."),
+            MINI_APP_PACKAGE_MANIFEST_FILE,
+        ));
+    }
+    let mut ids = HashSet::new();
+    for (index, method) in manifest.methods.iter().enumerate() {
+        if !valid_method_id(&method.id) || !ids.insert(method.id.clone()) {
+            return Err(MiniAppPackageError::at(
+                MiniAppPackageErrorCode::DuplicateMethod,
+                format!("Backend method ID {} is invalid or duplicated.", method.id),
+                format!("methods[{index}].id"),
+            ));
+        }
+        if method.timeout_ms == 0 || method.timeout_ms > MINI_APP_MAX_TIMEOUT_MS {
+            return Err(MiniAppPackageError::at(
+                MiniAppPackageErrorCode::InvalidManifest,
+                "Backend method timeout is outside the supported range.",
+                format!("methods[{index}].timeoutMs"),
+            ));
+        }
+        if method.max_output_bytes == 0 || method.max_output_bytes > MINI_APP_MAX_OUTPUT_BYTES {
+            return Err(MiniAppPackageError::at(
+                MiniAppPackageErrorCode::InvalidManifest,
+                "Backend method output limit is outside the supported range.",
+                format!("methods[{index}].maxOutputBytes"),
+            ));
+        }
+        let mut capabilities = HashSet::new();
+        for capability in &method.capabilities {
+            if !capabilities.insert(*capability) {
+                return Err(MiniAppPackageError::at(
+                    MiniAppPackageErrorCode::InvalidManifest,
+                    format!(
+                        "Capability {} is declared more than once.",
+                        capability.as_str()
+                    ),
+                    format!("methods[{index}].capabilities"),
+                ));
+            }
+        }
+        if capabilities.contains(&MiniAppCapability::WorkspaceWrite)
+            && !capabilities.contains(&MiniAppCapability::WorkspaceRead)
+        {
+            return Err(MiniAppPackageError::at(
+                MiniAppPackageErrorCode::InvalidManifest,
+                "workspace.write requires workspace.read.",
+                format!("methods[{index}].capabilities"),
+            ));
+        }
+        validate_json_schema(
+            &method.input_schema,
+            &format!("methods[{index}].inputSchema"),
+        )?;
+        validate_json_schema(
+            &method.output_schema,
+            &format!("methods[{index}].outputSchema"),
+        )?;
+        let _ = method.effect;
+    }
+    Ok(())
+}
+
+fn parse_manifest(value: Value) -> Result<MiniAppManifest, MiniAppPackageError> {
+    let manifest: MiniAppManifest = serde_json::from_value(value).map_err(|error| {
+        MiniAppPackageError::at(
+            MiniAppPackageErrorCode::InvalidManifest,
+            error.to_string(),
+            MINI_APP_PACKAGE_MANIFEST_FILE,
+        )
+    })?;
+    if manifest.schema_version != MINI_APP_PACKAGE_SCHEMA_VERSION
+        || manifest.kind != "mini-app"
+        || manifest.name.trim().is_empty()
+        || manifest.name.chars().count() > 120
+        || manifest
+            .description
+            .as_deref()
+            .is_some_and(|value| value.chars().count() > 500)
+    {
+        return Err(MiniAppPackageError::at(
+            MiniAppPackageErrorCode::InvalidManifest,
+            "The mini-app manifest has an invalid schema, kind, name, or description.",
+            MINI_APP_PACKAGE_MANIFEST_FILE,
+        ));
+    }
+    validate_frontend_config(&manifest.frontend)?;
+    if let Some(backend) = manifest.backend.as_ref() {
+        validate_backend_config(backend)?;
+    }
+    Ok(manifest)
+}
+
+fn read_project_manifest(root: &Path) -> Result<(MiniAppManifest, String), MiniAppPackageError> {
+    let path = root.join(MINI_APP_PACKAGE_MANIFEST_FILE);
+    let bytes = fs::read(&path).map_err(|error| {
         MiniAppPackageError::at(
             MiniAppPackageErrorCode::InvalidManifest,
             error.to_string(),
@@ -742,215 +981,108 @@ fn read_manifest(
     let value: Value = serde_json::from_slice(&bytes).map_err(|error| {
         MiniAppPackageError::at(
             MiniAppPackageErrorCode::InvalidManifest,
-            error.to_string(),
+            format!("Package manifest is not valid JSON: {error}"),
             MINI_APP_PACKAGE_MANIFEST_FILE,
         )
     })?;
-    let observed_kind = value.get("kind").and_then(Value::as_str);
-    if observed_kind != Some(kind.as_str()) {
-        return Err(MiniAppPackageError::at(
-            MiniAppPackageErrorCode::WrongPackageKind,
-            format!(
-                "Expected a {} package, received {}.",
-                kind.as_str(),
-                observed_kind.unwrap_or("unknown")
-            ),
-            MINI_APP_PACKAGE_MANIFEST_FILE,
-        ));
-    }
-    match kind {
-        MiniAppArtifactKind::Frontend => Ok(MiniAppPackageManifest::Frontend(
-            parse_frontend_manifest(value)?,
-        )),
-        MiniAppArtifactKind::Instance => Ok(MiniAppPackageManifest::Instance(
-            parse_instance_manifest(value)?,
-        )),
-    }
+    Ok((parse_manifest(value)?, sha256_bytes(&bytes)))
 }
 
 fn require_entry(
     files: &[MiniAppArtifactFile],
     entry: &str,
     kind: MiniAppArtifactKind,
-    label: &str,
 ) -> Result<(), MiniAppPackageError> {
-    if !files.iter().any(|file| file.path == entry) {
+    if files.iter().any(|file| file.path == entry) {
+        return Ok(());
+    }
+    Err(MiniAppPackageError::at(
+        MiniAppPackageErrorCode::MissingEntry,
+        format!("{} entry {entry} is missing.", kind.as_str()),
+        entry,
+    ))
+}
+
+fn inspect_frontend_package(
+    manifest: &MiniAppFrontendConfig,
+    root: &Path,
+    limits: MiniAppPackageLimits,
+) -> Result<(Vec<MiniAppArtifactFile>, u64, String), MiniAppPackageError> {
+    let (files, size_bytes, digest) = inspect_tree(root, limits)?;
+    if !is_html_entry(&manifest.entry) {
         return Err(MiniAppPackageError::at(
-            MiniAppPackageErrorCode::MissingEntry,
-            format!(
-                "{label} entry {entry} is missing from the {} package.",
-                kind.as_str()
-            ),
-            entry,
+            MiniAppPackageErrorCode::InvalidManifest,
+            "Frontend entry must be an HTML document.",
+            &manifest.entry,
         ));
     }
-    Ok(())
+    require_entry(&files, &manifest.entry, MiniAppArtifactKind::Frontend)?;
+    for page in manifest.pages.as_deref().unwrap_or_default() {
+        require_entry(&files, &page.path, MiniAppArtifactKind::Frontend)?;
+    }
+    Ok((files, size_bytes, digest))
 }
 
-fn valid_relative_entry(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 1_024
-        && !value.contains('\0')
-        && !value.contains('\\')
-        && !value.starts_with('/')
-        && !value
-            .split('/')
-            .any(|segment| segment.is_empty() || segment == "." || segment == "..")
-        && !value.as_bytes().get(1).is_some_and(|byte| *byte == b':')
-}
-
-fn inspect_package(
+fn inspect_backend_package(
+    manifest: &MiniAppBackendConfig,
     root: &Path,
-    kind: MiniAppArtifactKind,
     limits: MiniAppPackageLimits,
-) -> Result<
-    (
-        MiniAppPackageManifest,
-        Vec<MiniAppArtifactFile>,
-        u64,
-        String,
-        String,
-    ),
-    MiniAppPackageError,
-> {
-    let manifest = read_manifest(root, kind)?;
+) -> Result<(Vec<MiniAppArtifactFile>, u64, String), MiniAppPackageError> {
     let (files, size_bytes, digest) = inspect_tree(root, limits)?;
-    match &manifest {
-        MiniAppPackageManifest::Frontend(frontend) => {
-            if !valid_relative_entry(&frontend.entry)
-                || !frontend.entry.to_ascii_lowercase().ends_with(".html")
-                    && !frontend.entry.to_ascii_lowercase().ends_with(".htm")
-                    && !frontend.entry.to_ascii_lowercase().ends_with(".xhtml")
-            {
-                return Err(MiniAppPackageError::at(
-                    MiniAppPackageErrorCode::InvalidManifest,
-                    "Frontend entry must be an HTML document.",
-                    &frontend.entry,
-                ));
-            }
-            require_entry(&files, &frontend.entry, kind, "Frontend")?;
-        }
-        MiniAppPackageManifest::Instance(instance) => {
-            for script in &instance.scripts {
-                if !valid_relative_entry(&script.entry) {
-                    return Err(MiniAppPackageError::at(
-                        MiniAppPackageErrorCode::UnsafePath,
-                        "Script entry must be a safe package-relative path.",
-                        &script.entry,
-                    ));
-                }
-                require_entry(
-                    &files,
-                    &script.entry,
-                    kind,
-                    &format!("Script {}", script.id),
-                )?;
-            }
-        }
-    }
-    let manifest_value = match &manifest {
-        MiniAppPackageManifest::Frontend(value) => serde_json::to_value(value),
-        MiniAppPackageManifest::Instance(value) => serde_json::to_value(value),
-    }
-    .map_err(|error| {
-        MiniAppPackageError::new(MiniAppPackageErrorCode::InvalidManifest, error.to_string())
-    })?;
-    let manifest_digest = sha256_bytes(canonical_mini_app_json(&manifest_value).as_bytes());
-    Ok((manifest, files, size_bytes, digest, manifest_digest))
-}
-
-fn contract_value(value: &Option<Map<String, Value>>) -> Option<String> {
-    value
+    require_entry(
+        &files,
+        &manifest.runtime.entry,
+        MiniAppArtifactKind::Backend,
+    )?;
+    for dependency in manifest
+        .runtime
+        .node
         .as_ref()
-        .map(|value| canonical_mini_app_json(&Value::Object(value.clone())))
-}
-
-pub fn mini_app_script_contract_issues(
-    frontend: &MiniAppFrontendManifest,
-    instance: Option<&MiniAppInstanceManifest>,
-) -> Vec<MiniAppPackageError> {
-    let mut issues = Vec::new();
-    let mut declared = HashSet::new();
-    let implemented: BTreeMap<_, _> = instance
-        .map(|manifest| {
-            manifest
-                .scripts
-                .iter()
-                .map(|script| (script.id.as_str(), script))
-                .collect()
-        })
-        .unwrap_or_default();
-    for script in frontend.scripts.as_deref().unwrap_or(&[]) {
-        if !declared.insert(script.id.as_str()) {
-            issues.push(MiniAppPackageError::at(
-                MiniAppPackageErrorCode::ContractMismatch,
-                format!("Frontend declares script {} more than once.", script.id),
-                MINI_APP_PACKAGE_MANIFEST_FILE,
-            ));
-            continue;
-        }
-        let Some(target) = implemented.get(script.id.as_str()) else {
-            issues.push(MiniAppPackageError::at(
-                MiniAppPackageErrorCode::ContractMismatch,
-                format!(
-                    "Frontend declares script {}, but the instance package does not implement it.",
-                    script.id
-                ),
-                MINI_APP_PACKAGE_MANIFEST_FILE,
-            ));
-            continue;
-        };
-        if contract_value(&script.input_schema) != contract_value(&target.input_schema)
-            || contract_value(&script.output_schema) != contract_value(&target.output_schema)
+        .map(|node| node.dependencies.as_slice())
+        .unwrap_or_default()
+    {
+        let prefix = format!("{}/", dependency.path);
+        if !files
+            .iter()
+            .any(|file| file.path == dependency.path || file.path.starts_with(&prefix))
         {
-            issues.push(MiniAppPackageError::at(
-                MiniAppPackageErrorCode::ContractMismatch,
+            return Err(MiniAppPackageError::at(
+                MiniAppPackageErrorCode::MissingDependency,
                 format!(
-                    "Frontend and instance contracts differ for script {}.",
-                    script.id
+                    "Declared Node dependency {} is missing from the package.",
+                    dependency.specifier
                 ),
-                MINI_APP_PACKAGE_MANIFEST_FILE,
+                &dependency.path,
             ));
         }
     }
-    issues
-}
-
-pub fn assert_mini_app_script_contracts(
-    frontend: &MiniAppFrontendManifest,
-    instance: Option<&MiniAppInstanceManifest>,
-) -> Result<(), MiniAppPackageError> {
-    let issues = mini_app_script_contract_issues(frontend, instance);
-    if let Some(first) = issues.into_iter().next() {
-        return Err(first);
-    }
-    Ok(())
+    Ok((files, size_bytes, digest))
 }
 
 pub fn bind_mini_app_revision(
     revision: u64,
+    manifest_digest: &str,
     frontend: MiniAppArtifactRef,
-    instance: Option<MiniAppArtifactRef>,
+    backend: Option<MiniAppArtifactRef>,
 ) -> Result<MiniAppAppRevision, MiniAppPackageError> {
     if revision == 0
+        || !valid_digest(manifest_digest)
         || frontend.kind != MiniAppArtifactKind::Frontend
         || !valid_digest(&frontend.digest)
-        || !valid_digest(&frontend.manifest_digest)
-        || instance.as_ref().is_some_and(|value| {
-            value.kind != MiniAppArtifactKind::Instance
-                || !valid_digest(&value.digest)
-                || !valid_digest(&value.manifest_digest)
+        || backend.as_ref().is_some_and(|value| {
+            value.kind != MiniAppArtifactKind::Backend || !valid_digest(&value.digest)
         })
     {
         return Err(MiniAppPackageError::new(
             MiniAppPackageErrorCode::InvalidPackage,
-            "App revision must bind a frontend artifact and an optional instance artifact with valid digests.",
+            "App revision must bind a manifest, a frontend artifact, and an optional backend artifact with valid digests.",
         ));
     }
     Ok(MiniAppAppRevision {
         revision,
+        manifest_digest: manifest_digest.to_string(),
         frontend,
-        instance,
+        backend,
     })
 }
 
@@ -1001,9 +1133,12 @@ impl MiniAppPackageStore {
         for directory in [
             self.root.clone(),
             self.root.join("frontend"),
-            self.root.join("instance"),
+            self.root.join("backend"),
+            self.root.join("manifests"),
+            self.root.join("index"),
             self.root.join("index").join("frontend"),
-            self.root.join("index").join("instance"),
+            self.root.join("index").join("backend"),
+            self.root.join("index").join("manifests"),
             self.root.join("staging"),
         ] {
             fs::create_dir_all(&directory).map_err(|error| {
@@ -1011,8 +1146,7 @@ impl MiniAppPackageStore {
             })?;
             restrict_path(&directory, 0o700)?;
         }
-        let staging = self.root.join("staging");
-        for entry in fs::read_dir(&staging).map_err(|error| {
+        for entry in fs::read_dir(self.root.join("staging")).map_err(|error| {
             MiniAppPackageError::new(MiniAppPackageErrorCode::InvalidPackage, error.to_string())
         })? {
             let entry = entry.map_err(|error| {
@@ -1037,18 +1171,107 @@ impl MiniAppPackageStore {
             .join(format!("{}.json", digest.trim_start_matches("sha256:")))
     }
 
-    fn write_index(&self, artifact: &MiniAppStoredArtifact) -> Result<(), MiniAppPackageError> {
-        let manifest = match &artifact.manifest {
-            MiniAppPackageManifest::Frontend(value) => serde_json::to_value(value),
-            MiniAppPackageManifest::Instance(value) => serde_json::to_value(value),
-        }
+    fn manifest_dir(&self, digest: &str) -> PathBuf {
+        self.root
+            .join("manifests")
+            .join(digest.trim_start_matches("sha256:"))
+    }
+
+    fn manifest_file(&self, digest: &str) -> PathBuf {
+        self.manifest_dir(digest)
+            .join(MINI_APP_PACKAGE_MANIFEST_FILE)
+    }
+
+    fn manifest_index_file(&self, digest: &str) -> PathBuf {
+        self.root
+            .join("index")
+            .join("manifests")
+            .join(format!("{}.json", digest.trim_start_matches("sha256:")))
+    }
+
+    fn write_manifest_index(&self, digest: &str) -> Result<(), MiniAppPackageError> {
+        write_json_atomic(
+            &self.manifest_index_file(digest),
+            &StoredManifestIndex {
+                schema_version: ARTIFACT_INDEX_SCHEMA_VERSION,
+                digest: digest.to_string(),
+                stored_at: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+            },
+            Some(0o600),
+        )
         .map_err(|error| {
             MiniAppPackageError::new(MiniAppPackageErrorCode::InvalidPackage, error.to_string())
+        })
+    }
+
+    fn store_manifest(
+        &mut self,
+        source: &Path,
+        digest: &str,
+    ) -> Result<MiniAppManifest, MiniAppPackageError> {
+        let target = self.manifest_file(digest);
+        if target.exists() {
+            return self.read_manifest(digest).map(|value| value.0);
+        }
+        let directory = self.manifest_dir(digest);
+        fs::create_dir_all(&directory).map_err(|error| {
+            MiniAppPackageError::new(MiniAppPackageErrorCode::InvalidPackage, error.to_string())
         })?;
+        restrict_path(&directory, 0o700)?;
+        fs::copy(source, &target).map_err(|error| {
+            MiniAppPackageError::new(MiniAppPackageErrorCode::InvalidPackage, error.to_string())
+        })?;
+        restrict_path(&target, 0o600)?;
+        self.write_manifest_index(digest)?;
+        self.read_manifest(digest).map(|value| value.0)
+    }
+
+    pub fn read_manifest(
+        &mut self,
+        digest: &str,
+    ) -> Result<(MiniAppManifest, String), MiniAppPackageError> {
+        self.init()?;
+        if !valid_digest(digest) {
+            return Err(MiniAppPackageError::at(
+                MiniAppPackageErrorCode::InvalidManifest,
+                "Manifest digest is invalid.",
+                digest,
+            ));
+        }
+        let path = self.manifest_file(digest);
+        let bytes = fs::read(&path).map_err(|error| {
+            MiniAppPackageError::at(
+                MiniAppPackageErrorCode::InvalidManifest,
+                error.to_string(),
+                MINI_APP_PACKAGE_MANIFEST_FILE,
+            )
+        })?;
+        if sha256_bytes(&bytes) != digest {
+            return Err(MiniAppPackageError::at(
+                MiniAppPackageErrorCode::InvalidPackage,
+                "Stored mini-app manifest no longer matches its digest.",
+                MINI_APP_PACKAGE_MANIFEST_FILE,
+            ));
+        }
+        let value: Value = serde_json::from_slice(&bytes).map_err(|error| {
+            MiniAppPackageError::at(
+                MiniAppPackageErrorCode::InvalidManifest,
+                format!("Stored mini-app manifest is not valid JSON: {error}"),
+                MINI_APP_PACKAGE_MANIFEST_FILE,
+            )
+        })?;
+        let stored_at = fs::read(self.manifest_index_file(digest))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<StoredManifestIndex>(&bytes).ok())
+            .map(|index| index.stored_at)
+            .unwrap_or_else(|| Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true));
+        Ok((parse_manifest(value)?, stored_at))
+    }
+
+    fn write_index(&self, artifact: &MiniAppStoredArtifact) -> Result<(), MiniAppPackageError> {
         let index = StoredArtifactIndex {
             schema_version: ARTIFACT_INDEX_SCHEMA_VERSION,
             artifact: artifact.reference.clone(),
-            manifest,
             files: artifact.files.clone(),
             stored_at: artifact.stored_at.clone(),
         };
@@ -1062,58 +1285,122 @@ impl MiniAppPackageStore {
         })
     }
 
-    pub fn import_directory(
+    fn store_tree(
         &mut self,
         kind: MiniAppArtifactKind,
-        source: impl AsRef<Path>,
+        source: PathBuf,
+        digest: String,
+        size_bytes: u64,
+        files: Vec<MiniAppArtifactFile>,
     ) -> Result<MiniAppStoredArtifact, MiniAppPackageError> {
+        let reference = MiniAppArtifactRef {
+            kind,
+            digest,
+            size_bytes,
+            file_count: files.len() as u64,
+        };
+        let target = self.package_dir(kind, &reference.digest);
+        if target.exists() {
+            return self.read_artifact(kind, &reference.digest, true);
+        }
+        fs::create_dir_all(target.parent().expect("artifact parent")).map_err(|error| {
+            MiniAppPackageError::new(MiniAppPackageErrorCode::InvalidPackage, error.to_string())
+        })?;
+        fs::rename(&source, &target).map_err(|error| {
+            MiniAppPackageError::new(MiniAppPackageErrorCode::InvalidPackage, error.to_string())
+        })?;
+        let artifact = self.stored_artifact(target, reference, files);
+        self.write_index(&artifact)?;
+        Ok(artifact)
+    }
+
+    pub fn import_project(
+        &mut self,
+        source: impl AsRef<Path>,
+    ) -> Result<MiniAppPreparedRevision, MiniAppPackageError> {
         self.init()?;
         let source = assert_source_directory(source.as_ref())?;
         let staging = self
             .root
             .join("staging")
-            .join(format!("import-{}", Uuid::new_v4()));
+            .join(format!("project-{}", Uuid::new_v4()));
         fs::create_dir_all(&staging).map_err(|error| {
             MiniAppPackageError::new(MiniAppPackageErrorCode::InvalidPackage, error.to_string())
         })?;
         let result = (|| {
             copy_tree(&source, &staging, self.limits)?;
-            let (manifest, files, size_bytes, digest, manifest_digest) =
-                inspect_package(&staging, kind, self.limits)?;
-            let reference = MiniAppArtifactRef {
-                kind,
-                digest,
-                manifest_digest,
-                size_bytes,
-                file_count: files.len() as u64,
-            };
-            let destination = self.package_dir(kind, &reference.digest);
-            if destination.exists() {
-                fs::remove_dir_all(&staging).ok();
-                return self.verify_artifact(kind, &reference.digest);
+            let (manifest, manifest_digest) = read_project_manifest(&staging)?;
+            let frontend_root =
+                project_entry(&staging, "frontend", true)?.expect("required frontend directory");
+            let frontend_source = staging.join(format!("frontend-{}", Uuid::new_v4()));
+            fs::rename(&frontend_root, &frontend_source).map_err(|error| {
+                MiniAppPackageError::new(MiniAppPackageErrorCode::InvalidPackage, error.to_string())
+            })?;
+            let (frontend_files, frontend_size, frontend_digest) =
+                inspect_frontend_package(&manifest.frontend, &frontend_source, self.limits)?;
+            let backend_root = project_entry(&staging, "backend", manifest.backend.is_some())?;
+            if manifest.backend.is_none() && backend_root.is_some() {
+                return Err(MiniAppPackageError::at(
+                    MiniAppPackageErrorCode::InvalidManifest,
+                    "The project contains backend/ but mini-app.json does not declare a backend.",
+                    "backend",
+                ));
             }
-            fs::create_dir_all(destination.parent().unwrap_or(&self.root)).map_err(|error| {
-                MiniAppPackageError::new(MiniAppPackageErrorCode::InvalidPackage, error.to_string())
-            })?;
-            fs::rename(&staging, &destination).map_err(|error| {
-                MiniAppPackageError::new(MiniAppPackageErrorCode::InvalidPackage, error.to_string())
-            })?;
-            let artifact = MiniAppStoredArtifact {
-                reference,
+            let backend_source = backend_root
+                .map(|root| {
+                    let source = staging.join(format!("backend-{}", Uuid::new_v4()));
+                    fs::rename(&root, &source).map(|_| source).map_err(|error| {
+                        MiniAppPackageError::new(
+                            MiniAppPackageErrorCode::InvalidPackage,
+                            error.to_string(),
+                        )
+                    })
+                })
+                .transpose()?;
+            let backend_package = match (manifest.backend.as_ref(), backend_source.as_deref()) {
+                (Some(config), Some(root)) => {
+                    let (files, size, digest) = inspect_backend_package(config, root, self.limits)?;
+                    Some((root.to_path_buf(), files, size, digest))
+                }
+                (None, None) => None,
+                _ => {
+                    return Err(MiniAppPackageError::at(
+                        MiniAppPackageErrorCode::InvalidManifest,
+                        "The backend package does not match mini-app.json.",
+                        "backend",
+                    ));
+                }
+            };
+            let manifest_source = staging.join(MINI_APP_PACKAGE_MANIFEST_FILE);
+            self.store_manifest(&manifest_source, &manifest_digest)?;
+            let frontend = self.store_tree(
+                MiniAppArtifactKind::Frontend,
+                frontend_source,
+                frontend_digest,
+                frontend_size,
+                frontend_files,
+            )?;
+            let backend = backend_package
+                .map(|(root, files, size, digest)| {
+                    self.store_tree(MiniAppArtifactKind::Backend, root, digest, size, files)
+                })
+                .transpose()?;
+            let app_revision = bind_mini_app_revision(
+                1,
+                &manifest_digest,
+                frontend.reference.clone(),
+                backend.as_ref().map(|artifact| artifact.reference.clone()),
+            )?;
+            Ok(MiniAppPreparedRevision {
+                revision: 1,
                 manifest,
-                files,
-                stored_at: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
-                root: destination.clone(),
-            };
-            if let Err(error) = self.write_index(&artifact) {
-                fs::remove_dir_all(&destination).ok();
-                return Err(error);
-            }
-            Ok(artifact)
+                manifest_digest,
+                frontend,
+                backend,
+                app_revision,
+            })
         })();
-        if result.is_err() {
-            fs::remove_dir_all(&staging).ok();
-        }
+        let _ = fs::remove_dir_all(&staging);
         result
     }
 
@@ -1125,99 +1412,87 @@ impl MiniAppPackageStore {
     ) -> Result<MiniAppStoredArtifact, MiniAppPackageError> {
         self.init()?;
         if !valid_digest(digest) {
-            return Err(MiniAppPackageError::new(
+            return Err(MiniAppPackageError::at(
                 MiniAppPackageErrorCode::InvalidPackage,
-                "Artifact digest is invalid.",
+                "Package digest is invalid.",
+                digest,
             ));
         }
-        let expected_digest = digest;
-        let root = self.package_dir(kind, expected_digest);
+        let root = self.package_dir(kind, digest);
         if !root.exists() {
-            return Err(MiniAppPackageError::new(
+            return Err(MiniAppPackageError::at(
                 MiniAppPackageErrorCode::InvalidPackage,
-                format!("Package {expected_digest} does not exist."),
+                format!("Package {digest} does not exist."),
+                digest,
             ));
         }
-        let index_file = self.index_file(kind, expected_digest);
-        let mut artifact = None;
-        if index_file.exists() {
-            let raw = fs::read(&index_file).map_err(|error| {
-                MiniAppPackageError::new(MiniAppPackageErrorCode::InvalidPackage, error.to_string())
-            })?;
-            let index: StoredArtifactIndex = serde_json::from_slice(&raw).map_err(|error| {
-                MiniAppPackageError::new(
-                    MiniAppPackageErrorCode::InvalidPackage,
-                    format!("Stored package metadata is invalid: {error}"),
-                )
-            })?;
+        let index_file = self.index_file(kind, digest);
+        let mut artifact = if index_file.exists() {
+            let index: StoredArtifactIndex =
+                serde_json::from_slice(&fs::read(&index_file).map_err(|error| {
+                    MiniAppPackageError::at(
+                        MiniAppPackageErrorCode::InvalidPackage,
+                        error.to_string(),
+                        digest,
+                    )
+                })?)
+                .map_err(|error| {
+                    MiniAppPackageError::at(
+                        MiniAppPackageErrorCode::InvalidPackage,
+                        format!("Stored package metadata is invalid: {error}"),
+                        digest,
+                    )
+                })?;
             if index.schema_version != ARTIFACT_INDEX_SCHEMA_VERSION
                 || index.artifact.kind != kind
-                || index.artifact.digest != expected_digest
+                || index.artifact.digest != digest
             {
-                return Err(MiniAppPackageError::new(
+                return Err(MiniAppPackageError::at(
                     MiniAppPackageErrorCode::InvalidPackage,
-                    "Artifact index does not match its path.",
+                    "Stored package metadata is inconsistent.",
+                    digest,
                 ));
             }
-            let manifest = match kind {
-                MiniAppArtifactKind::Frontend => {
-                    MiniAppPackageManifest::Frontend(parse_frontend_manifest(index.manifest)?)
-                }
-                MiniAppArtifactKind::Instance => {
-                    MiniAppPackageManifest::Instance(parse_instance_manifest(index.manifest)?)
-                }
-            };
-            artifact = Some(MiniAppStoredArtifact {
+            MiniAppStoredArtifact {
                 reference: index.artifact,
-                manifest,
                 files: index.files,
                 stored_at: index.stored_at,
                 root: root.clone(),
-            });
-        }
-        let mut artifact = match artifact {
-            Some(artifact) => artifact,
-            None => {
-                let (manifest, files, size_bytes, computed_digest, manifest_digest) =
-                    inspect_package(&root, kind, self.limits)?;
-                let reference = MiniAppArtifactRef {
+            }
+        } else {
+            let (files, size_bytes, computed_digest) = inspect_tree(&root, self.limits)?;
+            if computed_digest != digest {
+                return Err(MiniAppPackageError::at(
+                    MiniAppPackageErrorCode::InvalidPackage,
+                    "Stored package contents do not match their digest.",
+                    digest,
+                ));
+            }
+            let artifact = self.stored_artifact(
+                root.clone(),
+                MiniAppArtifactRef {
                     kind,
                     digest: computed_digest,
-                    manifest_digest,
                     size_bytes,
                     file_count: files.len() as u64,
-                };
-                if reference.digest != expected_digest {
-                    return Err(MiniAppPackageError::new(
-                        MiniAppPackageErrorCode::InvalidPackage,
-                        "Stored package contents do not match their digest.",
-                    ));
-                }
-                let artifact = MiniAppStoredArtifact {
-                    reference,
-                    manifest,
-                    files,
-                    stored_at: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
-                    root: root.clone(),
-                };
-                self.write_index(&artifact)?;
-                artifact
-            }
+                },
+                files,
+            );
+            self.write_index(&artifact)?;
+            artifact
         };
         if verify {
-            let (manifest, files, size_bytes, digest, manifest_digest) =
-                inspect_package(&root, kind, self.limits)?;
-            if digest != artifact.reference.digest
-                || manifest_digest != artifact.reference.manifest_digest
+            let (files, size_bytes, computed_digest) = inspect_tree(&root, self.limits)?;
+            if computed_digest != artifact.reference.digest
                 || size_bytes != artifact.reference.size_bytes
                 || files.len() as u64 != artifact.reference.file_count
             {
-                return Err(MiniAppPackageError::new(
+                return Err(MiniAppPackageError::at(
                     MiniAppPackageErrorCode::InvalidPackage,
                     "Stored package contents do not match their recorded artifact.",
+                    digest,
                 ));
             }
-            artifact.manifest = manifest;
             artifact.files = files;
         }
         Ok(artifact)
@@ -1233,24 +1508,29 @@ impl MiniAppPackageStore {
 
     pub fn read_frontend_delivery(
         &mut self,
+        manifest_digest: &str,
         digest: &str,
     ) -> Result<MiniAppFrontendDelivery, MiniAppPackageError> {
+        let (manifest, _) = self.read_manifest(manifest_digest)?;
         let artifact = self.verify_artifact(MiniAppArtifactKind::Frontend, digest)?;
-        let frontend = artifact.manifest.as_frontend().ok_or_else(|| {
-            MiniAppPackageError::new(
-                MiniAppPackageErrorCode::InvalidManifest,
-                "Artifact is not a frontend package.",
-            )
-        })?;
+        require_entry(
+            &artifact.files,
+            &manifest.frontend.entry,
+            MiniAppArtifactKind::Frontend,
+        )?;
+        for page in manifest.frontend.pages.as_deref().unwrap_or_default() {
+            require_entry(&artifact.files, &page.path, MiniAppArtifactKind::Frontend)?;
+        }
         Ok(MiniAppFrontendDelivery {
             reference: artifact.reference,
-            entry: frontend.entry.clone(),
+            entry: manifest.frontend.entry,
             files: artifact.files,
         })
     }
 
     pub fn read_frontend_file(
         &mut self,
+        manifest_digest: &str,
         digest: &str,
         relative_path: &str,
     ) -> Result<MiniAppFrontendFile, MiniAppPackageError> {
@@ -1261,7 +1541,16 @@ impl MiniAppPackageStore {
                 relative_path,
             ));
         }
+        let (manifest, _) = self.read_manifest(manifest_digest)?;
         let artifact = self.verify_artifact(MiniAppArtifactKind::Frontend, digest)?;
+        require_entry(
+            &artifact.files,
+            &manifest.frontend.entry,
+            MiniAppArtifactKind::Frontend,
+        )?;
+        for page in manifest.frontend.pages.as_deref().unwrap_or_default() {
+            require_entry(&artifact.files, &page.path, MiniAppArtifactKind::Frontend)?;
+        }
         let file = artifact
             .files
             .iter()
@@ -1273,7 +1562,9 @@ impl MiniAppPackageStore {
                     relative_path,
                 )
             })?;
-        let absolute = artifact.root.join(relative_path);
+        let absolute = artifact
+            .root
+            .join(relative_path.split('/').collect::<PathBuf>());
         let metadata = fs::symlink_metadata(&absolute).map_err(|error| {
             MiniAppPackageError::at(
                 MiniAppPackageErrorCode::MissingEntry,
@@ -1324,46 +1615,37 @@ impl MiniAppPackageStore {
         })
     }
 
-    pub fn read_instance_script(
+    pub fn read_backend_package(
         &mut self,
+        manifest_digest: &str,
         digest: &str,
-        script_id: &str,
-    ) -> Result<MiniAppInstanceScriptSource, MiniAppPackageError> {
-        let artifact = self.verify_artifact(MiniAppArtifactKind::Instance, digest)?;
-        let instance = artifact.manifest.as_instance().ok_or_else(|| {
+    ) -> Result<MiniAppBackendPackage, MiniAppPackageError> {
+        let (manifest, _) = self.read_manifest(manifest_digest)?;
+        let manifest = manifest.backend.ok_or_else(|| {
             MiniAppPackageError::new(
                 MiniAppPackageErrorCode::InvalidManifest,
-                "Artifact is not an instance package.",
+                "The mini-app manifest does not declare a backend.",
             )
         })?;
-        let script = instance
-            .scripts
-            .iter()
-            .find(|script| script.id == script_id)
-            .cloned()
-            .ok_or_else(|| {
-                MiniAppPackageError::at(
-                    MiniAppPackageErrorCode::MissingEntry,
-                    format!("Instance package does not declare script {script_id}."),
-                    script_id,
-                )
-            })?;
-        let entry_path = script
-            .entry
-            .split('/')
-            .fold(artifact.root.clone(), |path, segment| path.join(segment));
+        let artifact = self.verify_artifact(MiniAppArtifactKind::Backend, digest)?;
+        let entry_path = artifact
+            .root
+            .join(manifest.runtime.entry.split('/').collect::<PathBuf>());
         if !entry_path.starts_with(&artifact.root)
-            || !artifact.files.iter().any(|file| file.path == script.entry)
+            || !artifact
+                .files
+                .iter()
+                .any(|file| file.path == manifest.runtime.entry)
         {
             return Err(MiniAppPackageError::at(
                 MiniAppPackageErrorCode::MissingEntry,
-                format!("Instance script {script_id} entry is missing."),
-                &script.entry,
+                "Backend entry is missing.",
+                &manifest.runtime.entry,
             ));
         }
-        Ok(MiniAppInstanceScriptSource {
+        Ok(MiniAppBackendPackage {
             artifact,
-            script,
+            manifest,
             entry_path,
         })
     }
@@ -1375,8 +1657,9 @@ impl MiniAppPackageStore {
         &mut self,
         input: MiniAppPackageGcInput,
     ) -> Result<MiniAppPackageGcResult, MiniAppPackageError> {
-        if input.live_frontend_digests.len() > MINI_APP_GC_MAX_DIGESTS
-            || input.live_instance_digests.len() > MINI_APP_GC_MAX_DIGESTS
+        if input.live_manifest_digests.len() > MINI_APP_GC_MAX_DIGESTS
+            || input.live_frontend_digests.len() > MINI_APP_GC_MAX_DIGESTS
+            || input.live_backend_digests.len() > MINI_APP_GC_MAX_DIGESTS
         {
             return Err(MiniAppPackageError::new(
                 MiniAppPackageErrorCode::InvalidPackage,
@@ -1390,9 +1673,10 @@ impl MiniAppPackageStore {
             ));
         }
         if input
-            .live_frontend_digests
+            .live_manifest_digests
             .iter()
-            .chain(input.live_instance_digests.iter())
+            .chain(input.live_frontend_digests.iter())
+            .chain(input.live_backend_digests.iter())
             .any(|digest| !valid_digest(digest))
         {
             return Err(MiniAppPackageError::new(
@@ -1402,17 +1686,19 @@ impl MiniAppPackageStore {
         }
         self.init()?;
         let now_ms = Utc::now().timestamp_millis();
-        let collect = |kind: MiniAppArtifactKind,
-                       live_digests: &[String]|
-         -> Result<(Vec<String>, u64), MiniAppPackageError> {
+        fn collect(
+            directory: &Path,
+            index_file: &dyn Fn(&str) -> PathBuf,
+            live_digests: &[String],
+            minimum_age_ms: u64,
+            now_ms: i64,
+        ) -> Result<(Vec<String>, u64), MiniAppPackageError> {
             let live: HashSet<&str> = live_digests.iter().map(String::as_str).collect();
-            let root = self.root.join(kind.as_str());
             let mut removed = Vec::new();
             let mut skipped_recent = 0_u64;
-            let entries = fs::read_dir(&root).map_err(|error| {
+            for entry in fs::read_dir(directory).map_err(|error| {
                 MiniAppPackageError::new(MiniAppPackageErrorCode::InvalidPackage, error.to_string())
-            })?;
-            for entry in entries {
+            })? {
                 let entry = entry.map_err(|error| {
                     MiniAppPackageError::new(
                         MiniAppPackageErrorCode::InvalidPackage,
@@ -1441,12 +1727,17 @@ impl MiniAppPackageStore {
                     continue;
                 }
                 let directory = entry.path();
-                let index = self.index_file(kind, &digest);
+                let index = index_file(&digest);
                 let stored_at_ms = fs::read(&index)
                     .ok()
-                    .and_then(|bytes| serde_json::from_slice::<StoredArtifactIndex>(&bytes).ok())
-                    .and_then(|index| chrono::DateTime::parse_from_rfc3339(&index.stored_at).ok())
-                    .map(|value| value.timestamp_millis())
+                    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                    .and_then(|index| {
+                        index
+                            .get("storedAt")
+                            .and_then(Value::as_str)
+                            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+                            .map(|value| value.timestamp_millis())
+                    })
                     .or_else(|| {
                         fs::metadata(&directory)
                             .and_then(|metadata| metadata.modified())
@@ -1460,7 +1751,7 @@ impl MiniAppPackageStore {
                     skipped_recent += 1;
                     continue;
                 };
-                if now_ms.saturating_sub(stored_at_ms) < input.minimum_age_ms as i64 {
+                if now_ms.saturating_sub(stored_at_ms) < minimum_age_ms as i64 {
                     skipped_recent += 1;
                     continue;
                 }
@@ -1475,81 +1766,92 @@ impl MiniAppPackageStore {
             }
             removed.sort();
             Ok((removed, skipped_recent))
-        };
-        let (removed_frontend_digests, frontend_skipped) =
-            collect(MiniAppArtifactKind::Frontend, &input.live_frontend_digests)?;
-        let (removed_instance_digests, instance_skipped) =
-            collect(MiniAppArtifactKind::Instance, &input.live_instance_digests)?;
+        }
+        let (removed_manifest_digests, manifest_skipped) = collect(
+            &self.root.join("manifests"),
+            &|digest| self.manifest_index_file(digest),
+            &input.live_manifest_digests,
+            input.minimum_age_ms,
+            now_ms,
+        )?;
+        let (removed_frontend_digests, frontend_skipped) = collect(
+            &self.root.join("frontend"),
+            &|digest| self.index_file(MiniAppArtifactKind::Frontend, digest),
+            &input.live_frontend_digests,
+            input.minimum_age_ms,
+            now_ms,
+        )?;
+        let (removed_backend_digests, backend_skipped) = collect(
+            &self.root.join("backend"),
+            &|digest| self.index_file(MiniAppArtifactKind::Backend, digest),
+            &input.live_backend_digests,
+            input.minimum_age_ms,
+            now_ms,
+        )?;
         Ok(MiniAppPackageGcResult {
+            removed_manifest_digests,
             removed_frontend_digests,
-            removed_instance_digests,
-            skipped_recent: frontend_skipped.saturating_add(instance_skipped),
+            removed_backend_digests,
+            skipped_recent: manifest_skipped
+                .saturating_add(frontend_skipped)
+                .saturating_add(backend_skipped),
         })
     }
 
-    /// Store both artifacts and validate the cross-package script contract. The
-    /// caller still owns the authoritative revision transaction in node-agent.
     pub fn prepare_revision(
         &mut self,
         revision: u64,
-        frontend_dir: impl AsRef<Path>,
-        instance_dir: Option<&Path>,
+        project_directory: impl AsRef<Path>,
     ) -> Result<MiniAppPreparedRevision, MiniAppPackageError> {
-        self.prepare_revision_from_sources(
-            revision,
-            MiniAppPackageSource::Directory(frontend_dir.as_ref()),
-            instance_dir.map(MiniAppPackageSource::Directory),
-        )
-    }
-
-    pub fn prepare_revision_from_sources(
-        &mut self,
-        revision: u64,
-        frontend_source: MiniAppPackageSource<'_>,
-        instance_source: Option<MiniAppPackageSource<'_>>,
-    ) -> Result<MiniAppPreparedRevision, MiniAppPackageError> {
-        let frontend = match frontend_source {
-            MiniAppPackageSource::Directory(directory) => {
-                self.import_directory(MiniAppArtifactKind::Frontend, directory)?
-            }
-            MiniAppPackageSource::Digest(digest) => {
-                self.read_artifact(MiniAppArtifactKind::Frontend, digest, true)?
-            }
-        };
-        let instance = match instance_source {
-            Some(MiniAppPackageSource::Directory(directory)) => {
-                Some(self.import_directory(MiniAppArtifactKind::Instance, directory)?)
-            }
-            Some(MiniAppPackageSource::Digest(digest)) => {
-                Some(self.read_artifact(MiniAppArtifactKind::Instance, digest, true)?)
-            }
-            None => None,
-        };
-        let frontend_manifest = frontend
-            .manifest
-            .as_frontend()
-            .expect("frontend import returns frontend manifest");
-        let instance_manifest = instance
-            .as_ref()
-            .and_then(|artifact| artifact.manifest.as_instance());
-        assert_mini_app_script_contracts(frontend_manifest, instance_manifest)?;
+        let imported = self.import_project(project_directory)?;
         let app_revision = bind_mini_app_revision(
             revision,
-            frontend.reference.clone(),
-            instance.as_ref().map(|artifact| artifact.reference.clone()),
+            &imported.manifest_digest,
+            imported.frontend.reference.clone(),
+            imported
+                .backend
+                .as_ref()
+                .map(|artifact| artifact.reference.clone()),
         )?;
         Ok(MiniAppPreparedRevision {
             revision,
-            frontend,
-            instance,
+            manifest: imported.manifest,
+            manifest_digest: imported.manifest_digest,
+            frontend: imported.frontend,
+            backend: imported.backend,
             app_revision,
         })
     }
+
+    fn stored_artifact(
+        &self,
+        root: PathBuf,
+        reference: MiniAppArtifactRef,
+        files: Vec<MiniAppArtifactFile>,
+    ) -> MiniAppStoredArtifact {
+        MiniAppStoredArtifact {
+            reference,
+            files,
+            stored_at: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+            root,
+        }
+    }
+}
+
+pub fn backend_method<'a>(
+    manifest: &'a MiniAppBackendConfig,
+    method_id: &str,
+) -> Option<&'a MiniAppMethodDescriptor> {
+    manifest
+        .methods
+        .iter()
+        .find(|method| method.id == method_id)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn write_file(root: &Path, relative: &str, value: &str) {
         let file = root.join(relative);
@@ -1557,536 +1859,183 @@ mod tests {
         fs::write(file, value).expect("write file");
     }
 
-    fn frontend_source(root: &Path, scripts: Value) -> PathBuf {
-        let manifest = serde_json::json!({
-            "schemaVersion": 1,
-            "kind": "frontend",
-            "name": "Workspace panel",
+    fn project_source(root: &Path) -> PathBuf {
+        write_file(root, "frontend/index.html", "<html></html>");
+        write_file(root, "backend/index.js", "export const methods = {};");
+        write_file(
+            root,
+            MINI_APP_PACKAGE_MANIFEST_FILE,
+            &json!({
+                "schemaVersion": 1,
+                "kind": "mini-app",
+                "name": "Panel",
+                "description": "Test panel",
+                "frontend": {
+                    "entry": "index.html",
+                    "renderer": "web"
+                },
+                "backend": json!({
+                    "runtime": {
+                        "engine": "node",
+                        "abiVersion": 1,
+                        "entry": "index.js",
+                        "node": { "versionRange": ">=24.0.0", "dependencies": [] }
+                    },
+                    "methods": [{
+                        "id": "items.list",
+                        "inputSchema": { "type": "object" },
+                        "outputSchema": { "type": "array" },
+                        "effect": "read",
+                        "capabilities": [],
+                        "idempotent": true,
+                        "timeoutMs": 30000,
+                        "maxOutputBytes": 1048576
+                    }]
+                })
+            })
+            .to_string(),
+        );
+        root.to_path_buf()
+    }
+
+    fn backend_config() -> Value {
+        json!({
+            "runtime": {
+                "engine": "node",
+                "abiVersion": 1,
+                "entry": "index.js",
+                "node": { "versionRange": ">=24.0.0", "dependencies": [] }
+            },
+            "methods": [{
+                "id": "items.list",
+                "inputSchema": { "type": "object" },
+                "outputSchema": { "type": "array" },
+                "effect": "read",
+                "capabilities": [],
+                "idempotent": true,
+                "timeoutMs": 30000,
+                "maxOutputBytes": 1048576
+            }]
+        })
+    }
+
+    #[test]
+    fn prepares_frontend_and_backend_atomically() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let project = tempfile::tempdir().expect("project");
+        project_source(project.path());
+        let mut store = MiniAppPackageStore::new(root.path().join("store"));
+        let prepared = store.prepare_revision(1, project.path()).expect("prepared");
+        assert_eq!(prepared.app_revision.revision, 1);
+        assert_eq!(prepared.manifest.name, "Panel");
+        assert_eq!(
+            prepared.manifest_digest,
+            prepared.app_revision.manifest_digest
+        );
+        assert_eq!(
+            prepared.app_revision.frontend.kind,
+            MiniAppArtifactKind::Frontend
+        );
+        assert_eq!(
+            prepared
+                .app_revision
+                .backend
+                .as_ref()
+                .map(|value| value.kind),
+            Some(MiniAppArtifactKind::Backend)
+        );
+    }
+
+    #[test]
+    fn rejects_unsafe_backend_entries_and_duplicate_methods() {
+        let root = tempfile::tempdir().expect("backend");
+        write_file(root.path(), "index.js", "export const methods = {};");
+        let mut manifest = backend_config();
+        manifest["runtime"]["entry"] = json!("../index.js");
+        let error = parse_backend_config(manifest).expect_err("unsafe entry");
+        assert_eq!(error.code, MiniAppPackageErrorCode::UnsafePath);
+
+        let mut manifest = backend_config();
+        let method = manifest["methods"][0].clone();
+        manifest["methods"] = json!([method.clone(), method]);
+        let error = parse_backend_config(manifest).expect_err("duplicate method");
+        assert_eq!(error.code, MiniAppPackageErrorCode::DuplicateMethod);
+    }
+
+    #[test]
+    fn frontend_page_catalog_is_reserved_without_changing_the_entry_contract() {
+        let mut config = json!({
             "entry": "index.html",
             "renderer": "web",
-            "scripts": scripts,
-        });
-        write_file(
-            root,
-            MINI_APP_PACKAGE_MANIFEST_FILE,
-            &serde_json::to_string(&manifest).unwrap(),
-        );
-        write_file(root, "index.html", "<!doctype html><div id=\"app\"></div>");
-        write_file(
-            root,
-            "assets/app.js",
-            "document.querySelector('#app').textContent = 'workspace';",
-        );
-        write_file(root, "assets/style.css", "#app { color: #111; }");
-        root.to_path_buf()
-    }
-
-    fn instance_source(root: &Path, scripts: Value) -> PathBuf {
-        let manifest = serde_json::json!({
-            "schemaVersion": 1,
-            "kind": "instance",
-            "scripts": scripts,
-        });
-        write_file(
-            root,
-            MINI_APP_PACKAGE_MANIFEST_FILE,
-            &serde_json::to_string(&manifest).unwrap(),
-        );
-        write_file(
-            root,
-            "scripts/run-checks.js",
-            "export async function run(input) { return { ok: Boolean(input.profile) }; }",
-        );
-        root.to_path_buf()
-    }
-
-    fn script_contract() -> Value {
-        serde_json::json!({
-            "id": "run-checks",
-            "inputSchema": { "type": "object", "properties": { "profile": { "type": "string" } }, "required": ["profile"] },
-            "outputSchema": { "type": "object", "properties": { "ok": { "type": "boolean" } }, "required": ["ok"] },
-        })
-    }
-
-    fn instance_script_contract() -> Value {
-        serde_json::json!({
-            "id": "run-checks",
-            "entry": "scripts/run-checks.js",
-            "inputSchema": { "type": "object", "properties": { "profile": { "type": "string" } }, "required": ["profile"] },
-            "outputSchema": { "type": "object", "properties": { "ok": { "type": "boolean" } }, "required": ["ok"] },
-        })
-    }
-
-    #[test]
-    fn packages_are_stored_and_verified_independently() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let frontend_dir = temp.path().join("frontend-src");
-        let instance_dir = temp.path().join("instance-src");
-        frontend_source(&frontend_dir, serde_json::json!([script_contract()]));
-        instance_source(
-            &instance_dir,
-            serde_json::json!([instance_script_contract()]),
-        );
-        let mut store = MiniAppPackageStore::new(temp.path().join("store"));
-        let frontend = store
-            .import_directory(MiniAppArtifactKind::Frontend, &frontend_dir)
-            .expect("frontend");
-        let instance = store
-            .import_directory(MiniAppArtifactKind::Instance, &instance_dir)
-            .expect("instance");
-        assert_eq!(frontend.reference.kind, MiniAppArtifactKind::Frontend);
-        assert_eq!(instance.reference.kind, MiniAppArtifactKind::Instance);
-        assert!(frontend.reference.digest.starts_with("sha256:"));
-        assert_ne!(frontend.reference.digest, instance.reference.digest);
-        assert_eq!(
-            store
-                .verify_artifact(MiniAppArtifactKind::Frontend, &frontend.reference.digest)
-                .expect("verify frontend")
-                .reference
-                .digest,
-            frontend.reference.digest
-        );
-        assert_eq!(
-            store
-                .verify_artifact(MiniAppArtifactKind::Instance, &instance.reference.digest)
-                .expect("verify instance")
-                .reference
-                .digest,
-            instance.reference.digest
-        );
-    }
-
-    #[test]
-    fn prepare_revision_binds_two_artifacts_and_rejects_contract_mismatch() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let frontend_dir = temp.path().join("frontend-src");
-        let instance_dir = temp.path().join("instance-src");
-        frontend_source(&frontend_dir, serde_json::json!([script_contract()]));
-        instance_source(
-            &instance_dir,
-            serde_json::json!([instance_script_contract()]),
-        );
-        let mut store = MiniAppPackageStore::new(temp.path().join("store"));
-        let prepared = store
-            .prepare_revision(7, &frontend_dir, Some(&instance_dir))
-            .expect("prepared");
-        assert_eq!(prepared.app_revision.revision, 7);
-        assert_eq!(
-            prepared.app_revision.frontend.digest,
-            prepared.frontend.reference.digest
-        );
-        assert_eq!(
-            prepared.app_revision.instance.expect("instance").digest,
-            prepared.instance.expect("instance").reference.digest
-        );
-
-        let mismatch_dir = temp.path().join("instance-mismatch");
-        instance_source(
-            &mismatch_dir,
-            serde_json::json!([{ "id": "other", "entry": "scripts/run-checks.js" }]),
-        );
-        let error = store
-            .prepare_revision(8, &frontend_dir, Some(&mismatch_dir))
-            .expect_err("contract mismatch");
-        assert_eq!(error.code, MiniAppPackageErrorCode::ContractMismatch);
-    }
-
-    #[test]
-    fn explicit_none_instance_source_removes_the_instance_artifact() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let frontend_dir = temp.path().join("frontend-src");
-        frontend_source(&frontend_dir, serde_json::json!([]));
-        let mut store = MiniAppPackageStore::new(temp.path().join("store"));
-        let prepared = store
-            .prepare_revision_from_sources(2, MiniAppPackageSource::Directory(&frontend_dir), None)
-            .expect("prepared without an instance artifact");
-        assert!(prepared.instance.is_none());
-        assert!(prepared.app_revision.instance.is_none());
-    }
-
-    #[test]
-    fn tampering_and_symlinks_are_rejected() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let source = frontend_source(&temp.path().join("frontend-src"), serde_json::json!([]));
-        let mut store = MiniAppPackageStore::new(temp.path().join("store"));
-        let stored = store
-            .import_directory(MiniAppArtifactKind::Frontend, &source)
-            .expect("import");
-        fs::write(stored.root.join("assets/app.js"), "tampered").expect("tamper");
-        let error = store
-            .verify_artifact(MiniAppArtifactKind::Frontend, &stored.reference.digest)
-            .expect_err("tamper");
-        assert_eq!(error.code, MiniAppPackageErrorCode::InvalidPackage);
-
-        #[cfg(unix)]
-        {
-            let symlink_dir = temp.path().join("symlink-src");
-            frontend_source(&symlink_dir, serde_json::json!([]));
-            std::os::unix::fs::symlink(
-                symlink_dir.join("index.html"),
-                symlink_dir.join("linked.html"),
-            )
-            .expect("symlink");
-            let error = store
-                .import_directory(MiniAppArtifactKind::Frontend, &symlink_dir)
-                .expect_err("symlink");
-            assert_eq!(error.code, MiniAppPackageErrorCode::Symlink);
-        }
-    }
-
-    #[test]
-    fn limits_and_wrong_kind_are_rejected() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let source = frontend_source(&temp.path().join("frontend-src"), serde_json::json!([]));
-        let mut store = MiniAppPackageStore::with_limits(
-            temp.path().join("store"),
-            MiniAppPackageLimits {
-                max_files: 1,
-                ..MiniAppPackageLimits::default()
-            },
-        );
-        let error = store
-            .import_directory(MiniAppArtifactKind::Frontend, &source)
-            .expect_err("limit");
-        assert_eq!(error.code, MiniAppPackageErrorCode::TooManyFiles);
-
-        let mut store = MiniAppPackageStore::new(temp.path().join("store-2"));
-        let error = store
-            .import_directory(MiniAppArtifactKind::Instance, &source)
-            .expect_err("wrong kind");
-        assert_eq!(error.code, MiniAppPackageErrorCode::WrongPackageKind);
-    }
-
-    #[test]
-    fn shared_fixtures_match_the_node_artifact_references() {
-        let fixture_root =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../test/fixtures/mini-app-packages");
-        let temp = tempfile::tempdir().expect("tempdir");
-        let mut store = MiniAppPackageStore::new(temp.path().join("store"));
-        let prepared = store
-            .prepare_revision(
-                11,
-                fixture_root.join("frontend"),
-                Some(&fixture_root.join("instance")),
-            )
-            .expect("prepared fixture revision");
-
-        assert_eq!(
-            prepared.frontend.reference.digest,
-            "sha256:07e23bdfabd21762fbee8b1fcb236fa32981e897543672846b24146faba51590"
-        );
-        assert_eq!(
-            prepared.frontend.reference.manifest_digest,
-            "sha256:0c3689c7d64774db808545efac8625a163e4af4026d195e145700b822c199aba"
-        );
-        assert_eq!(prepared.frontend.reference.size_bytes, 1010);
-        assert_eq!(prepared.frontend.reference.file_count, 4);
-        assert_eq!(
-            prepared
-                .instance
-                .as_ref()
-                .expect("instance")
-                .reference
-                .digest,
-            "sha256:503f6c2c7ec33982357b709231bfbb55c11bf024218fcf0aef7ca9e4a1fcaa03"
-        );
-        assert_eq!(
-            prepared
-                .instance
-                .as_ref()
-                .expect("instance")
-                .reference
-                .manifest_digest,
-            "sha256:2d36ad962bfff765653e4344877eb28ef588451818c072f9133cb9eaaa1679e9"
-        );
-        assert_eq!(
-            prepared
-                .instance
-                .as_ref()
-                .expect("instance")
-                .reference
-                .size_bytes,
-            592
-        );
-        assert_eq!(
-            prepared
-                .instance
-                .as_ref()
-                .expect("instance")
-                .reference
-                .file_count,
-            2
-        );
-        assert_eq!(prepared.app_revision.revision, 11);
-    }
-
-    #[test]
-    fn private_storage_layout_and_error_codes_match_the_shared_contract() {
-        let contract: Value = serde_json::from_str(include_str!(
-            "../../../../test/fixtures/mini-app-contracts/private-boundary.json"
-        ))
-        .expect("shared mini-app contract");
-        let fixture_root =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../test/fixtures/mini-app-packages");
-        let temp = tempfile::tempdir().expect("tempdir");
-        let storage_root = temp
-            .path()
-            .join(contract["storage"]["root"].as_str().expect("storage root"));
-        let mut store = MiniAppPackageStore::new(&storage_root);
-        let prepared = store
-            .prepare_revision(
-                1,
-                fixture_root.join("frontend"),
-                Some(&fixture_root.join("instance")),
-            )
-            .expect("prepared fixture revision");
-        let frontend_hash = prepared
-            .frontend
-            .reference
-            .digest
-            .trim_start_matches("sha256:");
-        let instance_hash = prepared
-            .instance
-            .as_ref()
-            .expect("instance package")
-            .reference
-            .digest
-            .trim_start_matches("sha256:");
-        for (key, hash) in [
-            ("frontend", frontend_hash),
-            ("instance", instance_hash),
-            ("frontendIndex", frontend_hash),
-            ("instanceIndex", instance_hash),
-        ] {
-            let relative = contract["storage"][key]
-                .as_str()
-                .expect("storage template")
-                .replace("<sha256-hex>", hash);
-            assert!(storage_root.join(relative).exists(), "{key}");
-        }
-        let staging = contract["storage"]["staging"].as_str().expect("staging");
-        assert!(storage_root.join(staging).exists());
-        assert!(!serde_json::to_string(&prepared.app_revision)
-            .expect("serialize App revision")
-            .contains(storage_root.to_str().expect("storage path")));
-        assert!(!storage_root.join("instance").join(frontend_hash).exists());
-        assert!(!storage_root.join("frontend").join(instance_hash).exists());
-
-        let mut rust_codes = vec![
-            MiniAppPackageErrorCode::InvalidPackage,
-            MiniAppPackageErrorCode::InvalidManifest,
-            MiniAppPackageErrorCode::WrongPackageKind,
-            MiniAppPackageErrorCode::UnsafePath,
-            MiniAppPackageErrorCode::Symlink,
-            MiniAppPackageErrorCode::NonRegularFile,
-            MiniAppPackageErrorCode::MissingEntry,
-            MiniAppPackageErrorCode::TooManyFiles,
-            MiniAppPackageErrorCode::FileTooLarge,
-            MiniAppPackageErrorCode::PackageTooLarge,
-            MiniAppPackageErrorCode::ContractMismatch,
-        ]
-        .into_iter()
-        .map(MiniAppPackageErrorCode::as_str)
-        .collect::<Vec<_>>();
-        rust_codes.sort_unstable();
-        let mut contract_codes = contract["errors"]["package"]
-            .as_array()
-            .expect("package error codes")
-            .iter()
-            .map(|code| code.as_str().expect("error code"))
-            .collect::<Vec<_>>();
-        contract_codes.sort_unstable();
-        assert_eq!(rust_codes, contract_codes);
-    }
-
-    #[test]
-    fn frontend_delivery_exposes_only_verified_regular_frontend_files() {
-        let fixture_root =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../test/fixtures/mini-app-packages");
-        let temp = tempfile::tempdir().expect("tempdir");
-        let mut store = MiniAppPackageStore::new(temp.path().join("store"));
-        let prepared = store
-            .prepare_revision(
-                12,
-                fixture_root.join("frontend"),
-                Some(&fixture_root.join("instance")),
-            )
-            .expect("prepared fixture revision");
-
-        let delivery = store
-            .read_frontend_delivery(&prepared.frontend.reference.digest)
-            .expect("delivery");
-        assert_eq!(delivery.entry, "index.html");
-        assert_eq!(
-            delivery
-                .files
-                .iter()
-                .map(|file| file.path.as_str())
-                .collect::<Vec<_>>(),
-            vec![
-                "assets/app.js",
-                "assets/style.css",
-                "index.html",
-                "mini-app.json"
+            "pages": [
+                { "path": "index.html" },
+                { "path": "settings/index.html" }
             ]
-        );
-        let html = store
-            .read_frontend_file(&prepared.frontend.reference.digest, "index.html")
-            .expect("html");
-        assert_eq!(html.content_type, "text/html");
-        assert!(String::from_utf8_lossy(&html.bytes).starts_with("<!doctype html>"));
-        assert_eq!(html.reference.digest, prepared.frontend.reference.digest);
+        });
+        let parsed = parse_frontend_config(config.clone()).expect("pages");
         assert_eq!(
-            store
-                .read_frontend_file(
-                    &prepared.frontend.reference.digest,
-                    "../instance/scripts/run-checks.js"
-                )
-                .expect_err("unsafe path")
-                .code,
-            MiniAppPackageErrorCode::UnsafePath
-        );
-        assert_eq!(
-            store
-                .read_frontend_file(&prepared.frontend.reference.digest, "missing.js")
-                .expect_err("missing")
-                .code,
-            MiniAppPackageErrorCode::MissingEntry
-        );
-        assert_eq!(
-            store
-                .read_frontend_file(
-                    prepared
-                        .instance
-                        .as_ref()
-                        .expect("instance")
-                        .reference
-                        .digest
-                        .as_str(),
-                    "scripts/run-checks.js"
-                )
-                .expect_err("instance is not frontend delivery")
-                .code,
-            MiniAppPackageErrorCode::InvalidPackage
+            parsed.pages.expect("reserved pages")[1].path,
+            "settings/index.html"
         );
 
-        fs::write(prepared.frontend.root.join("index.html"), "tampered").expect("tamper");
+        let mut duplicate = config.clone();
+        duplicate["pages"] = json!([
+            { "path": "index.html" },
+            { "path": "index.html" }
+        ]);
         assert_eq!(
-            store
-                .read_frontend_file(&prepared.frontend.reference.digest, "index.html")
-                .expect_err("tampered")
+            parse_frontend_config(duplicate)
+                .expect_err("duplicate path")
                 .code,
-            MiniAppPackageErrorCode::InvalidPackage
+            MiniAppPackageErrorCode::InvalidManifest
         );
-    }
 
-    fn set_stored_at(root: &Path, kind: MiniAppArtifactKind, digest: &str, stored_at: &str) {
-        let index = root
-            .join("index")
-            .join(kind.as_str())
-            .join(format!("{}.json", digest.trim_start_matches("sha256:")));
-        let mut value: Value =
-            serde_json::from_slice(&fs::read(&index).expect("read index")).expect("parse index");
-        value["storedAt"] = serde_json::json!(stored_at);
-        fs::write(index, serde_json::to_vec(&value).expect("serialize index"))
-            .expect("write index");
+        config["pages"] = json!([{ "path": "settings/index.html" }]);
+        assert_eq!(
+            parse_frontend_config(config)
+                .expect_err("missing entry page")
+                .code,
+            MiniAppPackageErrorCode::InvalidManifest
+        );
     }
 
     #[test]
-    fn garbage_collection_keeps_live_references_and_removes_only_aged_orphans() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let mut store = MiniAppPackageStore::new(temp.path().join("store"));
+    fn parses_the_shared_full_stack_fixture() {
+        let source =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../test/fixtures/mini-app-packages");
+        let root = tempfile::tempdir().expect("tempdir");
+        let mut store = MiniAppPackageStore::new(root.path().join("store"));
+        let prepared = store.prepare_revision(4, &source).expect("shared fixture");
+        let manifest = prepared.manifest.backend.expect("backend manifest");
+        assert_eq!(manifest.methods.len(), 1);
+        assert_eq!(manifest.methods[0].id, "workspace.read");
+        let backend = prepared.backend.expect("backend");
+        let package = store
+            .read_backend_package(&prepared.manifest_digest, &backend.reference.digest)
+            .expect("backend package");
+        assert!(package.entry_path.ends_with("index.js"));
+    }
 
-        let live_frontend_dir = temp.path().join("live-frontend");
-        frontend_source(&live_frontend_dir, serde_json::json!([]));
-        let live_frontend = store
-            .import_directory(MiniAppArtifactKind::Frontend, &live_frontend_dir)
-            .expect("live frontend");
-        let live_instance_dir = temp.path().join("live-instance");
-        instance_source(&live_instance_dir, serde_json::json!([]));
-        let live_instance = store
-            .import_directory(MiniAppArtifactKind::Instance, &live_instance_dir)
-            .expect("live instance");
-
-        let old_frontend_dir = temp.path().join("old-frontend");
-        frontend_source(&old_frontend_dir, serde_json::json!([]));
-        write_file(
-            &old_frontend_dir,
-            "index.html",
-            "<!doctype html><div>old</div>",
-        );
-        let old_frontend = store
-            .import_directory(MiniAppArtifactKind::Frontend, &old_frontend_dir)
-            .expect("old frontend");
-        let old_instance_dir = temp.path().join("old-instance");
-        instance_source(&old_instance_dir, serde_json::json!([]));
-        write_file(
-            &old_instance_dir,
-            "scripts/old.js",
-            "export const old = true;",
-        );
-        let old_instance = store
-            .import_directory(MiniAppArtifactKind::Instance, &old_instance_dir)
-            .expect("old instance");
-
-        let recent_frontend_dir = temp.path().join("recent-frontend");
-        frontend_source(&recent_frontend_dir, serde_json::json!([]));
-        write_file(
-            &recent_frontend_dir,
-            "index.html",
-            "<!doctype html><div>recent</div>",
-        );
-        let recent_frontend = store
-            .import_directory(MiniAppArtifactKind::Frontend, &recent_frontend_dir)
-            .expect("recent frontend");
-
-        for artifact in [&live_frontend, &live_instance, &old_frontend, &old_instance] {
-            set_stored_at(
-                &store.root,
-                artifact.reference.kind,
-                &artifact.reference.digest,
-                "2026-11-20T00:00:00.000Z",
-            );
-        }
-
-        let result = store
-            .collect_garbage(MiniAppPackageGcInput {
-                live_frontend_digests: vec![live_frontend.reference.digest.clone()],
-                live_instance_digests: vec![live_instance.reference.digest.clone()],
-                minimum_age_ms: 10 * 60_000,
-            })
-            .expect("collect garbage");
+    #[test]
+    fn default_limits_match_the_shared_contract() {
+        let limits = MiniAppPackageLimits::default();
+        assert_eq!(limits.max_files, 10_000);
+        assert_eq!(limits.max_file_bytes, 64 * 1024 * 1024);
+        assert_eq!(limits.max_total_bytes, 512 * 1024 * 1024);
+        let descriptor: MiniAppMethodDescriptor = serde_json::from_value(json!({
+            "id": "defaults.check",
+            "inputSchema": { "type": "object" },
+            "outputSchema": { "type": "object" },
+            "effect": "read"
+        }))
+        .expect("descriptor defaults");
         assert_eq!(
-            result,
-            MiniAppPackageGcResult {
-                removed_frontend_digests: vec![old_frontend.reference.digest.clone()],
-                removed_instance_digests: vec![old_instance.reference.digest.clone()],
-                skipped_recent: 1,
-            }
+            descriptor.timeout_ms,
+            controlled_instance_protocol::MINI_APP_DEFAULT_TIMEOUT_MS
         );
-        assert!(store
-            .verify_artifact(
-                MiniAppArtifactKind::Frontend,
-                &live_frontend.reference.digest
-            )
-            .is_ok());
-        assert!(store
-            .verify_artifact(
-                MiniAppArtifactKind::Instance,
-                &live_instance.reference.digest
-            )
-            .is_ok());
-        assert!(store
-            .verify_artifact(
-                MiniAppArtifactKind::Frontend,
-                &recent_frontend.reference.digest
-            )
-            .is_ok());
-        for artifact in [&old_frontend, &old_instance] {
-            assert!(!artifact.root.exists());
-            assert!(!store
-                .index_file(artifact.reference.kind, &artifact.reference.digest)
-                .exists());
-        }
+        assert_eq!(
+            descriptor.max_output_bytes,
+            controlled_instance_protocol::MINI_APP_DEFAULT_MAX_OUTPUT_BYTES
+        );
     }
 }

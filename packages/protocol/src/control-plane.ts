@@ -31,7 +31,7 @@ import { ControlPlaneProxyErrorSchema, ProxyTargetStateSchema } from "./control-
 import { GitCredentialRetentionSchema } from "./managed-git-credentials.ts";
 import { NodeAgentCapabilitiesSchema } from "./node-agent-capabilities.ts";
 import { InstanceShellCapabilitiesSchema, INSTANCE_SHELL_PROTOCOL_VERSION, unsupportedInstanceShellCapabilities, type InstanceShellCapabilities } from "./instance-shell.ts";
-import { MINI_APP_PROTOCOL_VERSION, MiniAppCapabilitiesSchema, unsupportedMiniAppCapabilities, type MiniAppCapabilities } from "./mini-apps.ts";
+import { MINI_APP_PROTOCOL_VERSION, MiniAppCapabilitiesSchema, unsupportedMiniAppCapabilities, type MiniAppCapabilities } from "./mini-app-internal.ts";
 import { base64Decode, base64Encode, randomBytes, sha256Bytes, sha256Hex } from "./crypto.ts";
 export * from "./node-agent-capabilities.ts";
 import { ModelProtocolSchema, type ModelProtocol } from "./model-protocol.ts";

@@ -6,6 +6,7 @@ import { EmptyState } from '../components/EmptyState';
 import { useMobileTheme } from '../components/theme';
 import { useActiveDirectories } from '../directories/use-directories';
 import { useI18n } from '../i18n';
+import { isMobileFeatureEnabled } from '../platform/build-variant';
 import { MiniAppRenderer } from './MiniAppRenderer';
 import { useInstanceMiniApps } from './use-instance-mini-apps';
 
@@ -14,7 +15,7 @@ export function MiniAppScreen({ appId, instanceId }: { appId: string; instanceId
   const { t } = useI18n();
   const { state } = useActiveDirectories();
   const instance = state.instances.find((candidate) => candidate.id === instanceId);
-  const supported = Boolean(instance && supportsControlledInstanceMiniApps(instance.capabilities));
+  const supported = Boolean(isMobileFeatureEnabled('miniApps') && instance && supportsControlledInstanceMiniApps(instance.capabilities));
   const miniApps = useInstanceMiniApps(instanceId, `open:${appId}`, supported);
   const app = miniApps.snapshot?.apps.find((candidate) => candidate.id === appId);
 

@@ -2,13 +2,8 @@ import crypto from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import {
-  MiniAppBridgeAiSessionCreateInputSchema,
-  MiniAppBridgeAiSessionListInputSchema,
-  MiniAppBridgeAiSessionReadInputSchema,
-  MiniAppBridgeAiSessionTurnReadInputSchema,
-  MiniAppBridgeFileReadInputSchema,
-  MiniAppBridgeScriptExecuteInputSchema,
-  MiniAppBridgeScriptRunInputSchema,
+  MiniAppBridgeCancelInputSchema,
+  MiniAppBridgeInvokeInputSchema,
   MiniAppBridgeSessionCreateInputSchema,
   MiniAppCreateInputSchema,
   MiniAppFrontendFileExpectationSchema,
@@ -98,8 +93,7 @@ export function registerMiniAppRoutes(app: FastifyInstance, service: ControlPlan
 
   app.post("/api/controlled-instances/:id/mini-apps", async (request, reply) => {
     const { id } = MiniAppParamsSchema.pick({ id: true }).parse(request.params);
-    const record = await service.createMiniApp(id, MiniAppCreateInputSchema.parse(request.body));
-    return reply.code(201).send({ data: record });
+    return reply.code(201).send({ data: await service.createMiniApp(id, MiniAppCreateInputSchema.parse(request.body)) });
   });
 
   app.patch("/api/controlled-instances/:id/mini-apps/:appId", async (request) => {
@@ -122,10 +116,58 @@ export function registerMiniAppRoutes(app: FastifyInstance, service: ControlPlan
     return { data: await service.deleteMiniApp(id, appId) };
   });
 
+  app.post("/api/controlled-instances/:id/mini-apps/:appId/bridge/sessions", {
+    preHandler: async (request) => {
+      await authorizeBridge(request);
+    },
+  }, async (request, reply) => {
+    const { id, appId } = MiniAppParamsSchema.parse(request.params);
+    const actorRef = miniAppBridgeActorRef(controlPlaneRequestActor(request));
+    const input = MiniAppBridgeSessionCreateInputSchema.parse(request.body || {});
+    return reply.code(201).send({ data: await service.createMiniAppBridgeSession(id, appId, actorRef, input) });
+  });
+
+  app.post("/api/controlled-instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/backend/invoke", {
+    preHandler: async (request) => {
+      await authorizeBridge(request);
+    },
+  }, async (request) => {
+    const { id, appId, sessionId } = MiniAppBridgeParamsSchema.parse(request.params);
+    const input = MiniAppBridgeInvokeInputSchema.parse(request.body || {});
+    return { data: await service.invokeMiniAppBridge(id, appId, sessionId, miniAppBridgeActorRef(controlPlaneRequestActor(request)), input) };
+  });
+
+  app.post("/api/controlled-instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/backend/cancel", {
+    preHandler: async (request) => {
+      await authorizeBridge(request);
+    },
+  }, async (request) => {
+    const { id, appId, sessionId } = MiniAppBridgeParamsSchema.parse(request.params);
+    const input = MiniAppBridgeCancelInputSchema.parse(request.body || {});
+    return { data: await service.cancelMiniAppBridge(id, appId, sessionId, miniAppBridgeActorRef(controlPlaneRequestActor(request)), input) };
+  });
+
+  app.post("/api/controlled-instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/backend/catalog", {
+    preHandler: async (request) => {
+      await authorizeBridge(request);
+    },
+  }, async (request) => {
+    const { id, appId, sessionId } = MiniAppBridgeParamsSchema.parse(request.params);
+    return { data: await service.catalogMiniAppBridge(id, appId, sessionId, miniAppBridgeActorRef(controlPlaneRequestActor(request))) };
+  });
+
+  app.delete("/api/controlled-instances/:id/mini-apps/:appId/bridge/sessions/:sessionId", {
+    preHandler: async (request) => {
+      await authorizeBridge(request);
+    },
+  }, async (request) => {
+    const { id, appId, sessionId } = MiniAppBridgeParamsSchema.parse(request.params);
+    return { data: await service.closeMiniAppBridgeSession(id, appId, sessionId, miniAppBridgeActorRef(controlPlaneRequestActor(request))) };
+  });
+
   app.post("/api/controlled-instances/:id/mini-apps/:appId/openings", async (request, reply) => {
     const { id, appId } = MiniAppParamsSchema.parse(request.params);
-    const lease = await service.acquireMiniAppOpening(id, appId, MiniAppOpenInputSchema.parse(request.body));
-    return reply.code(201).send({ data: lease });
+    return reply.code(201).send({ data: await service.acquireMiniAppOpening(id, appId, MiniAppOpenInputSchema.parse(request.body)) });
   });
 
   app.post("/api/controlled-instances/:id/mini-apps/:appId/openings/:leaseId/renew", async (request) => {
@@ -158,104 +200,4 @@ export function registerMiniAppRoutes(app: FastifyInstance, service: ControlPlan
         .send(file.bytes);
     },
   );
-
-  app.post("/api/controlled-instances/:id/mini-apps/:appId/bridge/sessions", {
-    preHandler: async (request) => {
-      await authorizeBridge(request);
-    },
-  }, async (request, reply) => {
-    const { id, appId } = MiniAppParamsSchema.parse(request.params);
-    const input = MiniAppBridgeSessionCreateInputSchema.parse(request.body || {});
-    const actorRef = miniAppBridgeActorRef(controlPlaneRequestActor(request));
-    return reply.code(201).send({ data: await service.createMiniAppBridgeSession(id, appId, actorRef, input) });
-  });
-
-  app.post("/api/controlled-instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/files/read", {
-    preHandler: async (request) => {
-      await authorizeBridge(request);
-    },
-  }, async (request) => {
-    const { id, appId, sessionId } = MiniAppBridgeParamsSchema.parse(request.params);
-    const input = MiniAppBridgeFileReadInputSchema.parse(request.body || {});
-    return { data: await service.readMiniAppBridgeFile(id, appId, sessionId, miniAppBridgeActorRef(controlPlaneRequestActor(request)), input) };
-  });
-
-  app.post("/api/controlled-instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/list", {
-    preHandler: async (request) => {
-      await authorizeBridge(request);
-    },
-  }, async (request) => {
-    const { id, appId, sessionId } = MiniAppBridgeParamsSchema.parse(request.params);
-    const input = MiniAppBridgeAiSessionListInputSchema.parse(request.body || {});
-    return { data: await service.listMiniAppBridgeAiSessions(id, appId, sessionId, miniAppBridgeActorRef(controlPlaneRequestActor(request)), input) };
-  });
-
-  app.post("/api/controlled-instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/read", {
-    preHandler: async (request) => {
-      await authorizeBridge(request);
-    },
-  }, async (request) => {
-    const { id, appId, sessionId } = MiniAppBridgeParamsSchema.parse(request.params);
-    const input = MiniAppBridgeAiSessionReadInputSchema.parse(request.body || {});
-    return { data: await service.readMiniAppBridgeAiSession(id, appId, sessionId, miniAppBridgeActorRef(controlPlaneRequestActor(request)), input) };
-  });
-
-  app.post("/api/controlled-instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/turns/read", {
-    preHandler: async (request) => {
-      await authorizeBridge(request);
-    },
-  }, async (request) => {
-    const { id, appId, sessionId } = MiniAppBridgeParamsSchema.parse(request.params);
-    const input = MiniAppBridgeAiSessionTurnReadInputSchema.parse(request.body || {});
-    return { data: await service.readMiniAppBridgeAiSessionTurn(id, appId, sessionId, miniAppBridgeActorRef(controlPlaneRequestActor(request)), input) };
-  });
-
-  app.post("/api/controlled-instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/ai-sessions/create", {
-    preHandler: async (request) => {
-      await authorizeBridge(request);
-    },
-  }, async (request) => {
-    const { id, appId, sessionId } = MiniAppBridgeParamsSchema.parse(request.params);
-    const input = MiniAppBridgeAiSessionCreateInputSchema.parse(request.body || {});
-    return { data: await service.createMiniAppBridgeAiSession(id, appId, sessionId, miniAppBridgeActorRef(controlPlaneRequestActor(request)), input) };
-  });
-
-  app.post("/api/controlled-instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/scripts/execute", {
-    preHandler: async (request) => {
-      await authorizeBridge(request);
-    },
-  }, async (request) => {
-    const { id, appId, sessionId } = MiniAppBridgeParamsSchema.parse(request.params);
-    const input = MiniAppBridgeScriptExecuteInputSchema.parse(request.body || {});
-    return { data: await service.executeMiniAppBridgeScript(id, appId, sessionId, miniAppBridgeActorRef(controlPlaneRequestActor(request)), input) };
-  });
-
-  app.post("/api/controlled-instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/scripts/runs/read", {
-    preHandler: async (request) => {
-      await authorizeBridge(request);
-    },
-  }, async (request) => {
-    const { id, appId, sessionId } = MiniAppBridgeParamsSchema.parse(request.params);
-    const input = MiniAppBridgeScriptRunInputSchema.parse(request.body || {});
-    return { data: await service.readMiniAppBridgeScriptRun(id, appId, sessionId, miniAppBridgeActorRef(controlPlaneRequestActor(request)), input) };
-  });
-
-  app.post("/api/controlled-instances/:id/mini-apps/:appId/bridge/sessions/:sessionId/scripts/runs/cancel", {
-    preHandler: async (request) => {
-      await authorizeBridge(request);
-    },
-  }, async (request) => {
-    const { id, appId, sessionId } = MiniAppBridgeParamsSchema.parse(request.params);
-    const input = MiniAppBridgeScriptRunInputSchema.parse(request.body || {});
-    return { data: await service.cancelMiniAppBridgeScriptRun(id, appId, sessionId, miniAppBridgeActorRef(controlPlaneRequestActor(request)), input) };
-  });
-
-  app.delete("/api/controlled-instances/:id/mini-apps/:appId/bridge/sessions/:sessionId", {
-    preHandler: async (request) => {
-      await authorizeBridge(request);
-    },
-  }, async (request) => {
-    const { id, appId, sessionId } = MiniAppBridgeParamsSchema.parse(request.params);
-    return { data: await service.closeMiniAppBridgeSession(id, appId, sessionId, miniAppBridgeActorRef(controlPlaneRequestActor(request))) };
-  });
 }

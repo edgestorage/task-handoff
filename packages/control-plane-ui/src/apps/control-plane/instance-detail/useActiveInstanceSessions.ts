@@ -27,6 +27,7 @@ import { ApiError } from "../../../api/client";
 import { remoteDesktopAvailable } from "../remoteDesktopCapability";
 import { CLOSE_SESSION_REMOTE_DESKTOP_EVENT, OPEN_SESSION_REMOTE_DESKTOP_EVENT, type CloseSessionRemoteDesktopDetail, type OpenSessionRemoteDesktopDetail } from "./sessionRemoteDesktopEvents";
 import { ensureBrowserPageSlot, type BrowserPageSurface, type BrowserTabSlot } from "./browserPageTabs";
+import { miniAppTabSource, syncMiniAppTabSources } from "./miniAppTabs";
 export type { BrowserPageSurface } from "./browserPageTabs";
 import {
   removeSessionRemoteDesktopLink,
@@ -799,13 +800,7 @@ export function useActiveInstanceSessions({
   function openMiniAppTab(instanceId: string, app: MiniAppRecord) {
     const key = `mini-app:${instanceId}:${app.id}`;
     const tabs = miniAppSessionTabs[instanceId] ||= reactive<SessionTab[]>([]);
-    const source = {
-      appId: app.id,
-      appRevision: app.revision,
-      frontendDigest: app.frontend.digest,
-      ...(app.instance ? { instanceDigest: app.instance.digest } : {}),
-      ...(app.storyId ? { storyId: app.storyId } : {}),
-    };
+    const source = miniAppTabSource(app);
     const existing = tabs.find((tab) => tab.key === key);
     if (existing) {
       existing.title = app.name;
@@ -831,6 +826,12 @@ export function useActiveInstanceSessions({
     rememberSessionKey(instanceId, key);
     normalizeSessionLayout();
   }
+
+  watch(
+    () => Object.keys(miniAppSessionTabs).map((instanceId) => miniAppsForInstance?.(instanceId)),
+    () => syncMiniAppTabSources(miniAppSessionTabs, miniAppsForInstance),
+    { immediate: true },
+  );
 
   function browserPageKeyOf(session: SessionTab) {
     return typeof session.source?.pageKey === "string" ? session.source.pageKey : "";

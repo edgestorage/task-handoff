@@ -36,6 +36,7 @@
                 <span class="instance-settings-nav-group-title">{{ t("instances.settings.sectionGroups.provisioning") }}</span>
                 <TabsTrigger v-if="remoteDesktopVisible" value="remote-desktop"><Monitor :size="14" />{{ t("instances.settings.remoteDesktopPage.title") }}</TabsTrigger>
                 <TabsTrigger value="apps"><Boxes :size="14" />{{ t("instances.settings.apps") }}</TabsTrigger>
+                <TabsTrigger v-if="miniAppsVisible" value="mini-apps"><AppWindow :size="14" />{{ t("instances.settings.miniApps") }}</TabsTrigger>
                 <TabsTrigger value="git-credentials"><KeyRound :size="14" />{{ t("instances.settings.gitCredentials") }}</TabsTrigger>
               </div>
             </TabsList>
@@ -463,6 +464,18 @@
             </section>
 
           </TabsContent>
+
+          <TabsContent v-if="miniAppsVisible" value="mini-apps" class="instance-settings-section">
+            <InstanceMiniAppsSettingsSection
+              :instance="instance"
+              :snapshot="miniAppSnapshot"
+              :loading="miniAppLoading"
+              :error="miniAppError"
+              :refresh="refreshMiniApps"
+              :update-settings="updateMiniAppSettings"
+              @open-app="emit('open-mini-app', instance.id, $event)"
+            />
+          </TabsContent>
         </ScrollArea>
       </Tabs>
 
@@ -498,9 +511,10 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { Accessibility, Bot, Boxes, ChevronDown, ChevronRight, Clock3, Cpu, Globe2, KeyRound, LoaderCircle, Monitor, MoreHorizontal, RefreshCw, SlidersHorizontal, TerminalSquare, X } from "@lucide/vue";
+import { Accessibility, AppWindow, Bot, Boxes, ChevronDown, ChevronRight, Clock3, Cpu, Globe2, KeyRound, LoaderCircle, Monitor, MoreHorizontal, RefreshCw, SlidersHorizontal, TerminalSquare, X } from "@lucide/vue";
 import { AI_SESSION_ATTACHMENT_RETENTION_MAX_DAYS, AI_SESSION_HISTORY_MAX_LIMIT, AI_SESSION_MAX_CONFIGURABLE_FILE_ATTACHMENT_BYTES, AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT, type AiSessionModelSelection, type AiSessionNextInputSuggestionReasoningEffort, type AiSessionPermissionMode, type AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
-import { controlledInstanceAppInstallEnvironmentCapabilities, supportsAiSessionFileSizeLimitSettings, supportsAiSessionNextInputSuggestion, supportsAiSessionNextInputSuggestionModelSelection, supportsAiSessionNextInputSuggestionReasoningEffort, supportsControlledInstanceAppInstallEnvironment, supportsControlledInstanceCodexManagedSettings, supportsGitCredentialProxy, supportsNodeAiSessionFileAttachmentLimit, supportsNodeAiSessionNextInputSuggestion, supportsNodeAiSessionNextInputSuggestionModelSelection, supportsNodeAiSessionNextInputSuggestionReasoningEffort, supportsNodeCodexManagedSettings } from "@task-handoff/protocol/control-plane";
+import { controlledInstanceAppInstallEnvironmentCapabilities, supportsAiSessionFileSizeLimitSettings, supportsAiSessionNextInputSuggestion, supportsAiSessionNextInputSuggestionModelSelection, supportsAiSessionNextInputSuggestionReasoningEffort, supportsControlledInstanceAppInstallEnvironment, supportsControlledInstanceCodexManagedSettings, supportsControlledInstanceMiniApps, supportsGitCredentialProxy, supportsNodeAiSessionFileAttachmentLimit, supportsNodeAiSessionNextInputSuggestion, supportsNodeAiSessionNextInputSuggestionModelSelection, supportsNodeAiSessionNextInputSuggestionReasoningEffort, supportsNodeCodexManagedSettings } from "@task-handoff/protocol/control-plane";
+import type { MiniAppSettings, MiniAppSettingsUpdateInput, MiniAppSnapshot } from "@task-handoff/protocol/mini-apps";
 import { resolveGitCredential, type GitCredentialPublic } from "@task-handoff/protocol/managed-git-credentials";
 import type { AppManagementJob, AppManagementOperation, AppManagementSnapshot, CodexInstanceSettings, InstanceBoardItem, ManagedAppProjection, ModelConfig, ModelSelection, UpdateControlledInstanceInput } from "../../../api/types";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../../components/ui/alert-dialog";
@@ -523,6 +537,7 @@ import ControlPlaneSelectItem from "../shared/ControlPlaneSelectItem.vue";
 import BrowserProfilesSection from "./BrowserProfilesSection.vue";
 import AppInstallEnvironmentCard from "./AppInstallEnvironmentCard.vue";
 import AppManagementTasks from "./AppManagementTasks.vue";
+import InstanceMiniAppsSettingsSection from "./InstanceMiniAppsSettingsSection.vue";
 import { appTaskGroups, appTaskStatusKey, retryableAppTask } from "./appTaskPresentation";
 import ModelEntitySelection from "../../../components/models/ModelEntitySelection.vue";
 import { connectionStatusKeys, translateStatus } from "../../../i18n/status";
@@ -534,11 +549,12 @@ import { instanceStatusBadgeLabel } from "../useInstanceStatus";
 import { remoteDesktopCapabilities, remoteDesktopVisibleForPlatform } from "../remoteDesktopCapability";
 import { getRemoteDesktopPermissions, getRemoteDesktopSettings, requestRemoteDesktopPermission as postRemoteDesktopPermission, updateRemoteDesktopSettings, type RemoteDesktopSettings } from "../../../api/remoteDesktop";
 import type { DesktopNativePermissionKind, DesktopNativePermissionStatus, DesktopNativePermissions } from "@task-handoff/protocol/remote-desktop";
+import { isFeatureEnabled } from "../../../lib/featureFlags";
 
 const { t } = useI18n();
 const connectionStatusLabel = (status: string) => translateStatus(connectionStatusKeys, status, t);
 
-type InstanceSettingsSection = "general" | "ai" | "browser" | "codex" | "models" | "git-credentials" | "remote-desktop" | "apps";
+type InstanceSettingsSection = "general" | "ai" | "browser" | "codex" | "models" | "git-credentials" | "remote-desktop" | "apps" | "mini-apps";
 type AppFilter = "all" | "available" | "installed";
 
 const props = defineProps<{
@@ -553,10 +569,16 @@ const props = defineProps<{
   manageApp: (instanceId: string, appId: string, operation: AppManagementOperation) => Promise<void>;
   checkAppUpdate: (instanceId: string, appId: string) => Promise<void>;
   updateInstance: (instance: InstanceBoardItem, input: UpdateControlledInstanceInput) => Promise<void>;
+  miniAppSnapshot?: MiniAppSnapshot;
+  miniAppLoading: boolean;
+  miniAppError: string;
+  refreshMiniApps: (instanceId: string) => Promise<unknown>;
+  updateMiniAppSettings: (instanceId: string, input: MiniAppSettingsUpdateInput) => Promise<MiniAppSettings>;
 }>();
 
 const emit = defineEmits<{
   "open-app-session": [instanceId: string, sessionId: string];
+  "open-mini-app": [instanceId: string, appId: string];
   "open-model-settings": [];
   "update:open": [open: boolean];
 }>();
@@ -570,6 +592,7 @@ const sectionLabelKeys: Record<InstanceSettingsSection, string> = {
   "git-credentials": "instances.settings.gitCredentials",
   "remote-desktop": "instances.settings.remoteDesktopPage.title",
   apps: "instances.settings.apps",
+  "mini-apps": "instances.settings.miniApps",
 };
 const activeSectionLabel = computed(() => t(sectionLabelKeys[section.value]));
 const instanceName = ref("");
@@ -1086,6 +1109,7 @@ const remoteDesktopInstalled = computed(() => remoteDesktopApp.value?.state === 
 const remoteDesktopActiveJob = computed(() => remoteDesktopApp.value ? activeJob(remoteDesktopApp.value) : undefined);
 const remoteDesktopMac = computed(() => props.appManagement?.capabilities.platform === "darwin");
 const remoteDesktopPermissionsVisible = computed(() => remoteDesktopInstalled.value && remoteDesktopMac.value && !remoteDesktopActiveJob.value);
+const miniAppsVisible = computed(() => isFeatureEnabled("miniApps") && supportsControlledInstanceMiniApps(props.instance?.capabilities));
 
 watch(
   [() => props.open, () => props.instance?.id, () => props.initialSection],
@@ -1129,6 +1153,16 @@ watch(
   ([open, instanceId, activeSection]) => {
     if (open && instanceId && (activeSection === "apps" || activeSection === "browser" || activeSection === "codex" || activeSection === "remote-desktop")) {
       void props.refreshAppManagement(instanceId);
+    }
+  },
+  { immediate: true },
+);
+
+watch(
+  [() => props.open, () => props.instance?.id, () => section.value, miniAppsVisible],
+  ([open, instanceId, activeSection, visible]) => {
+    if (open && instanceId && activeSection === "mini-apps" && visible) {
+      void props.refreshMiniApps(instanceId).catch(() => undefined);
     }
   },
   { immediate: true },

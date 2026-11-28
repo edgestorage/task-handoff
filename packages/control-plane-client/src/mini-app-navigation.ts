@@ -5,8 +5,9 @@ export const MINI_APP_NAVIGATION_GUARD_VERSION = 1;
  * Installs the Web iframe navigation guard before package scripts run.
  *
  * Browser sandboxing prevents top navigation and popups but cannot synchronously
- * cancel every location.href assignment. Electron additionally blocks subframe
- * navigation in the main process before exposing the Bridge.
+ * cancel every location.href assignment. This guard is best-effort; Bridge data
+ * is confined to a frame-owned MessagePort so navigation cannot transfer it to
+ * the replacement document.
  */
 export function createMiniAppNavigationGuardScript() {
   return `(() => {
@@ -23,7 +24,7 @@ export function createMiniAppNavigationGuardScript() {
   };
   const navigationAllowed = (value) => {
     try {
-      return new URL(String(value), documentUrl).protocol === "blob:";
+      return ["blob:", "data:"].includes(new URL(String(value), documentUrl).protocol);
     } catch (_) {
       return false;
     }

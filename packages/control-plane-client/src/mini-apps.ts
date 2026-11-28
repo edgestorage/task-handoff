@@ -1,21 +1,13 @@
 import { z } from "zod";
 import {
-  MiniAppBridgeAiSessionCreateInputSchema,
-  MiniAppBridgeAiSessionCreateResultSchema,
-  MiniAppBridgeAiSessionListInputSchema,
-  MiniAppBridgeAiSessionListResultSchema,
-  MiniAppBridgeAiSessionReadInputSchema,
-  MiniAppBridgeAiSessionReadResultSchema,
-  MiniAppBridgeAiSessionTurnReadInputSchema,
-  MiniAppBridgeAiSessionTurnReadResultSchema,
+  MiniAppBridgeCancelInputSchema,
+  MiniAppBridgeCancelResultSchema,
+  MiniAppBridgeCatalogResultSchema,
   MiniAppBridgeCloseResultSchema,
-  MiniAppBridgeFileReadInputSchema,
-  MiniAppBridgeFileReadResultSchema,
+  MiniAppBridgeInvokeInputSchema,
+  MiniAppBridgeInvokeResultSchema,
   MiniAppBridgeSessionCreateInputSchema,
   MiniAppBridgeSessionSchema,
-  MiniAppBridgeScriptExecuteInputSchema,
-  MiniAppBridgeScriptRunInputSchema,
-  MiniAppScriptRunSchema,
   MiniAppCreateInputSchema,
   MiniAppEventsPageSchema,
   MiniAppFrontendFileExpectationSchema,
@@ -28,15 +20,10 @@ import {
   MiniAppSnapshotSchema,
   MiniAppUpdateInputSchema,
   assertSafeMiniAppRelativePath,
-  type MiniAppCreateInput,
-  type MiniAppBridgeAiSessionCreateInput,
-  type MiniAppBridgeAiSessionListInput,
-  type MiniAppBridgeAiSessionReadInput,
-  type MiniAppBridgeAiSessionTurnReadInput,
-  type MiniAppBridgeFileReadInput,
+  type MiniAppBridgeCancelInput,
+  type MiniAppBridgeInvokeInput,
   type MiniAppBridgeSessionCreateInput,
-  type MiniAppBridgeScriptExecuteInput,
-  type MiniAppBridgeScriptRunInput,
+  type MiniAppCreateInput,
   type MiniAppFrontendFileExpectation,
   type MiniAppOpenInput,
   type MiniAppSettingsUpdateInput,
@@ -147,60 +134,25 @@ export function createControlPlaneMiniAppsApi(transport: ControlPlaneClientTrans
         jsonRequest("POST", MiniAppBridgeSessionCreateInputSchema.parse(input)),
       );
     },
-    readBridgeFile(instanceId: string, appId: string, sessionId: string, input: MiniAppBridgeFileReadInput) {
+    invokeBridge(instanceId: string, appId: string, sessionId: string, input: MiniAppBridgeInvokeInput) {
       return requestData(
-        `${bridgeBase(instanceId, appId, sessionId)}/files/read`,
-        MiniAppBridgeFileReadResultSchema,
-        jsonRequest("POST", MiniAppBridgeFileReadInputSchema.parse(input)),
+        `${bridgeBase(instanceId, appId, sessionId)}/backend/invoke`,
+        MiniAppBridgeInvokeResultSchema,
+        jsonRequest("POST", MiniAppBridgeInvokeInputSchema.parse(input)),
       );
     },
-    listBridgeAiSessions(instanceId: string, appId: string, sessionId: string, input: MiniAppBridgeAiSessionListInput = { page: 1, pageSize: 20 }) {
+    cancelBridge(instanceId: string, appId: string, sessionId: string, input: MiniAppBridgeCancelInput) {
       return requestData(
-        `${bridgeBase(instanceId, appId, sessionId)}/ai-sessions/list`,
-        MiniAppBridgeAiSessionListResultSchema,
-        jsonRequest("POST", MiniAppBridgeAiSessionListInputSchema.parse(input)),
+        `${bridgeBase(instanceId, appId, sessionId)}/backend/cancel`,
+        MiniAppBridgeCancelResultSchema,
+        jsonRequest("POST", MiniAppBridgeCancelInputSchema.parse(input)),
       );
     },
-    readBridgeAiSession(instanceId: string, appId: string, sessionId: string, input: MiniAppBridgeAiSessionReadInput) {
+    catalogBridge(instanceId: string, appId: string, sessionId: string) {
       return requestData(
-        `${bridgeBase(instanceId, appId, sessionId)}/ai-sessions/read`,
-        MiniAppBridgeAiSessionReadResultSchema,
-        jsonRequest("POST", MiniAppBridgeAiSessionReadInputSchema.parse(input)),
-      );
-    },
-    readBridgeAiSessionTurn(instanceId: string, appId: string, sessionId: string, input: MiniAppBridgeAiSessionTurnReadInput) {
-      return requestData(
-        `${bridgeBase(instanceId, appId, sessionId)}/ai-sessions/turns/read`,
-        MiniAppBridgeAiSessionTurnReadResultSchema,
-        jsonRequest("POST", MiniAppBridgeAiSessionTurnReadInputSchema.parse(input)),
-      );
-    },
-    createBridgeAiSession(instanceId: string, appId: string, sessionId: string, input: MiniAppBridgeAiSessionCreateInput) {
-      return requestData(
-        `${bridgeBase(instanceId, appId, sessionId)}/ai-sessions/create`,
-        MiniAppBridgeAiSessionCreateResultSchema,
-        jsonRequest("POST", MiniAppBridgeAiSessionCreateInputSchema.parse(input)),
-      );
-    },
-    executeBridgeScript(instanceId: string, appId: string, sessionId: string, input: MiniAppBridgeScriptExecuteInput) {
-      return requestData(
-        `${bridgeBase(instanceId, appId, sessionId)}/scripts/execute`,
-        MiniAppScriptRunSchema,
-        jsonRequest("POST", MiniAppBridgeScriptExecuteInputSchema.parse(input)),
-      );
-    },
-    readBridgeScriptRun(instanceId: string, appId: string, sessionId: string, input: MiniAppBridgeScriptRunInput) {
-      return requestData(
-        `${bridgeBase(instanceId, appId, sessionId)}/scripts/runs/read`,
-        MiniAppScriptRunSchema,
-        jsonRequest("POST", MiniAppBridgeScriptRunInputSchema.parse(input)),
-      );
-    },
-    cancelBridgeScriptRun(instanceId: string, appId: string, sessionId: string, input: MiniAppBridgeScriptRunInput) {
-      return requestData(
-        `${bridgeBase(instanceId, appId, sessionId)}/scripts/runs/cancel`,
-        MiniAppScriptRunSchema,
-        jsonRequest("POST", MiniAppBridgeScriptRunInputSchema.parse(input)),
+        `${bridgeBase(instanceId, appId, sessionId)}/backend/catalog`,
+        MiniAppBridgeCatalogResultSchema,
+        jsonRequest("POST", {}),
       );
     },
     closeBridgeSession(instanceId: string, appId: string, sessionId: string) {

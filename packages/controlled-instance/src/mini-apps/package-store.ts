@@ -3,27 +3,31 @@ import fs from "node:fs";
 import path from "node:path";
 import { atomicWriteJsonSync } from "@task-handoff/core/storage/atomic-write";
 import {
-  MINI_APP_PACKAGE_MANIFEST_FILE,
-  MiniAppArtifactDigestSchema,
-  MiniAppArtifactKindSchema,
-  MiniAppArtifactRefSchema,
+  MINI_APP_MANIFEST_FILE,
+  MiniAppArtifactFileSchema,
+  MiniAppBackendArtifactRefSchema,
+  MiniAppDigestSchema,
   MiniAppFrontendArtifactRefSchema,
-  MiniAppInstanceArtifactRefSchema,
+  MiniAppPackagePathSchema,
+  parseMiniAppManifest,
+  type MiniAppArtifactFile,
+  type MiniAppBackendArtifactRef,
+  type MiniAppBackendConfig,
+  type MiniAppFrontendArtifactRef,
+  type MiniAppManifest,
+} from "@task-handoff/mini-app-protocol";
+import {
+  MiniAppAppRevisionSchema,
+  MiniAppFrontendDeliverySchema,
+  MiniAppPackageErrorCodeSchema,
   MiniAppPackageGcInputSchema,
   MiniAppPackageGcResultSchema,
-  assertMiniAppScriptContracts,
   bindMiniAppRevision,
-  canonicalMiniAppJson,
-  parseMiniAppFrontendManifest,
-  parseMiniAppInstanceManifest,
   type MiniAppAppRevision,
-  type MiniAppArtifactKind,
-  type MiniAppArtifactRef,
-  type MiniAppFrontendManifest,
-  type MiniAppInstanceManifest,
+  type MiniAppFrontendDelivery,
+  type MiniAppPackageErrorCode,
   type MiniAppPackageGcInput,
   type MiniAppPackageGcResult,
-  type MiniAppPackageErrorCode,
 } from "@task-handoff/protocol/mini-app-internal";
 
 const ARTIFACT_INDEX_SCHEMA_VERSION = 1;
@@ -36,47 +40,51 @@ export const DEFAULT_MINI_APP_PACKAGE_LIMITS = {
 } as const;
 
 export type MiniAppPackageLimits = typeof DEFAULT_MINI_APP_PACKAGE_LIMITS;
+export type MiniAppArtifactKind = "frontend" | "backend";
+export type MiniAppArtifactRef = MiniAppFrontendArtifactRef | MiniAppBackendArtifactRef;
 
-export type MiniAppArtifactFile = {
-  path: string;
-  sizeBytes: number;
-  digest: string;
-};
-
-export type MiniAppStoredArtifact = {
-  ref: MiniAppArtifactRef;
-  manifest: MiniAppFrontendManifest | MiniAppInstanceManifest;
+export type MiniAppStoredArtifact<TKind extends MiniAppArtifactKind = MiniAppArtifactKind> = {
+  ref: TKind extends "frontend" ? MiniAppFrontendArtifactRef : MiniAppBackendArtifactRef;
   files: MiniAppArtifactFile[];
   storedAt: string;
   /** Absolute private directory. Never expose this through a public API. */
   root: string;
 };
 
+export type MiniAppStoredManifest = {
+  digest: string;
+  manifest: MiniAppManifest;
+  storedAt: string;
+};
+
 export type MiniAppPreparedRevision = {
   revision: number;
-  frontend: MiniAppStoredArtifact;
-  instance?: MiniAppStoredArtifact;
+  manifestDigest: string;
+  manifest: MiniAppManifest;
+  frontend: MiniAppStoredArtifact<"frontend">;
+  backend?: MiniAppStoredArtifact<"backend">;
   appRevision: MiniAppAppRevision;
 };
 
-export type MiniAppFrontendDelivery = {
-  ref: MiniAppArtifactRef;
-  entry: string;
-  files: MiniAppArtifactFile[];
-};
+export type { MiniAppFrontendDelivery };
 
 export type MiniAppFrontendFile = {
   path: string;
   contentType: string;
   bytes: Buffer;
-  artifact: MiniAppArtifactRef;
+  artifact: MiniAppFrontendArtifactRef;
 };
 
 type StoredArtifactIndex = {
   schemaVersion: 1;
   artifact: MiniAppArtifactRef;
-  manifest: unknown;
   files: MiniAppArtifactFile[];
+  storedAt: string;
+};
+
+type StoredManifestIndex = {
+  schemaVersion: 1;
+  digest: string;
   storedAt: string;
 };
 
@@ -88,26 +96,24 @@ export class MiniAppPackageError extends Error {
   constructor(code: MiniAppPackageErrorCode, message: string, artifactPath?: string) {
     super(message);
     this.name = "MiniAppPackageError";
-    this.code = code;
+    this.code = MiniAppPackageErrorCodeSchema.parse(code);
     if (artifactPath !== undefined) this.path = artifactPath;
   }
 }
 
-function digestOfBytes(value: Buffer) {
+function digestOfBytes(value: Buffer | string) {
   return `sha256:${crypto.createHash("sha256").update(value).digest("hex")}`;
 }
 
 function packageDigest(files: readonly MiniAppArtifactFile[]) {
   const hash = crypto.createHash("sha256");
   hash.update("task-handoff:mini-app-package:v1\0");
-  for (const file of files) {
-    hash.update(`${file.path}\0${file.sizeBytes}\0${file.digest}\n`);
-  }
+  for (const file of files) hash.update(`${file.path}\0${file.sizeBytes}\0${file.digest}\n`);
   return `sha256:${hash.digest("hex")}`;
 }
 
-function artifactDirectoryName(digest: string) {
-  return digest.slice("sha256:".length);
+function digestDirectoryName(digest: string) {
+  return MiniAppDigestSchema.parse(digest).slice("sha256:".length);
 }
 
 const CONTENT_TYPES = new Map([
@@ -151,20 +157,39 @@ function safeRelativePath(relative: string, limits: MiniAppPackageLimits) {
   if (value.split("/").some((segment) => !segment || segment === "." || segment === "..")) {
     throw new MiniAppPackageError("unsafe_path", "Package path contains an empty, current, or parent segment.", value);
   }
-  return value;
+  return MiniAppPackagePathSchema.parse(value);
 }
 
 function assertSourceDirectory(sourceDir: string) {
   const resolved = path.resolve(sourceDir);
   const stat = fs.lstatSync(resolved, { throwIfNoEntry: false });
-  if (!stat) throw new MiniAppPackageError("invalid_package", "Package source must be a directory.");
-  if (!stat.isDirectory()) throw new MiniAppPackageError("invalid_package", "Package source must be a directory.");
-  if (stat.isSymbolicLink()) throw new MiniAppPackageError("symlink", "Package source must not be a symbolic link.");
+  if (!stat) throw new MiniAppPackageError("invalid_package", "Package source must be an accessible directory.", sourceDir);
+  if (stat.isSymbolicLink()) throw new MiniAppPackageError("symlink", "Package source must not be a symbolic link.", sourceDir);
+  if (!stat.isDirectory()) throw new MiniAppPackageError("invalid_package", "Package source must be a directory.", sourceDir);
   return fs.realpathSync(resolved);
 }
 
 function sortedDirectoryEntries(directory: string) {
-  return fs.readdirSync(directory, { withFileTypes: true }).sort((left, right) => Buffer.compare(Buffer.from(left.name), Buffer.from(right.name)));
+  return fs.readdirSync(directory, { withFileTypes: true })
+    .sort((left, right) => Buffer.compare(Buffer.from(left.name), Buffer.from(right.name)));
+}
+
+function copyFileIntoPackage(source: string, destination: string) {
+  const input = fs.openSync(source, "r");
+  const output = fs.openSync(destination, "wx", 0o600);
+  try {
+    const buffer = Buffer.allocUnsafe(1024 * 1024);
+    while (true) {
+      const bytesRead = fs.readSync(input, buffer, 0, buffer.length, null);
+      if (bytesRead === 0) break;
+      let written = 0;
+      while (written < bytesRead) written += fs.writeSync(output, buffer, written, bytesRead - written);
+    }
+  } finally {
+    fs.closeSync(input);
+    fs.closeSync(output);
+  }
+  fs.chmodSync(destination, 0o600);
 }
 
 function copyTree(root: string, target: string, limits: MiniAppPackageLimits) {
@@ -180,9 +205,7 @@ function copyTree(root: string, target: string, limits: MiniAppPackageLimits) {
         throw new MiniAppPackageError("unsafe_path", "Package entry escapes its staging root.", relative);
       }
       const stat = fs.lstatSync(source);
-      if (stat.isSymbolicLink()) {
-        throw new MiniAppPackageError("symlink", "Packages must not contain symbolic links.", relative);
-      }
+      if (stat.isSymbolicLink()) throw new MiniAppPackageError("symlink", "Packages must not contain symbolic links.", relative);
       if (stat.isDirectory()) {
         fs.mkdirSync(destination, { recursive: true, mode: 0o700 });
         fs.chmodSync(destination, 0o700);
@@ -193,9 +216,7 @@ function copyTree(root: string, target: string, limits: MiniAppPackageLimits) {
         throw new MiniAppPackageError("non_regular_file", "Packages may contain only regular files and directories without hard links.", relative);
       }
       fileCount += 1;
-      if (fileCount > limits.maxFiles) {
-        throw new MiniAppPackageError("too_many_files", `Package contains more than ${limits.maxFiles} files.`);
-      }
+      if (fileCount > limits.maxFiles) throw new MiniAppPackageError("too_many_files", `Package contains more than ${limits.maxFiles} files.`);
       if (stat.size > limits.maxFileBytes) {
         throw new MiniAppPackageError("file_too_large", `Package file exceeds ${limits.maxFileBytes} bytes.`, relative);
       }
@@ -203,8 +224,7 @@ function copyTree(root: string, target: string, limits: MiniAppPackageLimits) {
       if (totalBytes > limits.maxTotalBytes) {
         throw new MiniAppPackageError("package_too_large", `Package exceeds ${limits.maxTotalBytes} bytes.`, relative);
       }
-      fs.copyFileSync(source, destination, fs.constants.COPYFILE_EXCL);
-      fs.chmodSync(destination, 0o600);
+      copyFileIntoPackage(source, destination);
     }
   };
 
@@ -220,9 +240,7 @@ function inspectTree(root: string, limits: MiniAppPackageLimits) {
       const absolute = path.join(directory, entry.name);
       const relative = safeRelativePath(path.relative(root, absolute), limits);
       const stat = fs.lstatSync(absolute);
-      if (stat.isSymbolicLink()) {
-        throw new MiniAppPackageError("symlink", "Packages must not contain symbolic links.", relative);
-      }
+      if (stat.isSymbolicLink()) throw new MiniAppPackageError("symlink", "Packages must not contain symbolic links.", relative);
       if (stat.isDirectory()) {
         visit(absolute);
         continue;
@@ -240,69 +258,96 @@ function inspectTree(root: string, limits: MiniAppPackageLimits) {
       if (totalBytes > limits.maxTotalBytes) {
         throw new MiniAppPackageError("package_too_large", `Package exceeds ${limits.maxTotalBytes} bytes.`, relative);
       }
-      files.push({ path: relative, sizeBytes: stat.size, digest: digestOfBytes(fs.readFileSync(absolute)) });
+      files.push(MiniAppArtifactFileSchema.parse({
+        path: relative,
+        sizeBytes: stat.size,
+        digest: digestOfBytes(fs.readFileSync(absolute)),
+      }));
     }
   };
 
   visit(root);
   files.sort((left, right) => Buffer.compare(Buffer.from(left.path), Buffer.from(right.path)));
-  return { files, totalBytes, digest: packageDigest(files) };
+  return { files, totalBytes };
 }
 
-function readPackageManifest(kind: MiniAppArtifactKind, root: string) {
-  const manifestPath = path.join(root, MINI_APP_PACKAGE_MANIFEST_FILE);
-  const stat = fs.lstatSync(manifestPath, { throwIfNoEntry: false });
-  if (!stat || !stat.isFile() || stat.isSymbolicLink()) {
-    throw new MiniAppPackageError("invalid_manifest", `Package must contain a regular ${MINI_APP_PACKAGE_MANIFEST_FILE}.`, MINI_APP_PACKAGE_MANIFEST_FILE);
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-  } catch {
-    throw new MiniAppPackageError("invalid_manifest", `${MINI_APP_PACKAGE_MANIFEST_FILE} is not valid JSON.`, MINI_APP_PACKAGE_MANIFEST_FILE);
-  }
-  const envelope = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
-  if (envelope.kind !== kind) {
-    throw new MiniAppPackageError("wrong_package_kind", `Expected a ${kind} package, received ${String(envelope.kind)}.`, MINI_APP_PACKAGE_MANIFEST_FILE);
-  }
-  try {
-    if (kind === "frontend") return parseMiniAppFrontendManifest(parsed);
-    return parseMiniAppInstanceManifest(parsed);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new MiniAppPackageError("invalid_manifest", message, MINI_APP_PACKAGE_MANIFEST_FILE);
-  }
+function inspectArtifactRef(kind: "frontend", files: readonly MiniAppArtifactFile[], totalBytes: number): MiniAppFrontendArtifactRef;
+function inspectArtifactRef(kind: "backend", files: readonly MiniAppArtifactFile[], totalBytes: number): MiniAppBackendArtifactRef;
+function inspectArtifactRef(kind: MiniAppArtifactKind, files: readonly MiniAppArtifactFile[], totalBytes: number): MiniAppArtifactRef {
+  const value = { kind, digest: packageDigest(files), sizeBytes: totalBytes, fileCount: files.length };
+  return kind === "frontend"
+    ? MiniAppFrontendArtifactRefSchema.parse(value)
+    : MiniAppBackendArtifactRefSchema.parse(value);
 }
 
-function requirePackageEntry(files: readonly MiniAppArtifactFile[], entry: string, kind: MiniAppArtifactKind, label: string) {
+function assertFrontendFiles(manifest: MiniAppManifest, files: readonly MiniAppArtifactFile[]) {
+  const { entry, pages } = manifest.frontend;
   if (!files.some((file) => file.path === entry)) {
-    throw new MiniAppPackageError("missing_entry", `${label} entry ${entry} is missing from the ${kind} package.`, entry);
+    throw new MiniAppPackageError("missing_entry", `Frontend entry ${entry} is missing.`, entry);
+  }
+  if (!/\.(?:html?|xhtml)$/i.test(entry)) {
+    throw new MiniAppPackageError("invalid_manifest", "Frontend entry must be an HTML document.", entry);
+  }
+  for (const page of pages || []) {
+    if (!files.some((file) => file.path === page.path)) {
+      throw new MiniAppPackageError("missing_entry", `Frontend page ${page.path} is missing.`, page.path);
+    }
   }
 }
 
-function inspectPackage(kind: MiniAppArtifactKind, root: string, limits: MiniAppPackageLimits) {
-  const manifest = readPackageManifest(kind, root);
-  if (manifest.kind !== kind) {
-    throw new MiniAppPackageError("wrong_package_kind", `Expected a ${kind} package, received ${manifest.kind}.`, MINI_APP_PACKAGE_MANIFEST_FILE);
+function assertBackendFiles(backend: MiniAppBackendConfig, files: readonly MiniAppArtifactFile[]) {
+  if (!files.some((file) => file.path === backend.runtime.entry)) {
+    throw new MiniAppPackageError("missing_entry", `Backend entry ${backend.runtime.entry} is missing.`, backend.runtime.entry);
   }
-  const tree = inspectTree(root, limits);
-  if (kind === "frontend") {
-    const frontend = manifest as MiniAppFrontendManifest;
-    requirePackageEntry(tree.files, frontend.entry, kind, "Frontend");
-    if (!/\.(?:html?|xhtml)$/i.test(frontend.entry)) {
-      throw new MiniAppPackageError("invalid_manifest", "Frontend entry must be an HTML document.", frontend.entry);
+  if (!/\.(?:mjs|cjs|js)$/i.test(backend.runtime.entry)) {
+    throw new MiniAppPackageError("invalid_manifest", "Node backend entry must be a JavaScript module.", backend.runtime.entry);
+  }
+  for (const dependency of backend.runtime.node?.dependencies || []) {
+    const prefix = `${dependency.path}/`;
+    if (!files.some((file) => file.path === dependency.path || file.path.startsWith(prefix))) {
+      throw new MiniAppPackageError(
+        "missing_dependency",
+        `Declared Node dependency ${dependency.specifier} is missing from the package.`,
+        dependency.path,
+      );
     }
-  } else {
-    const instance = manifest as MiniAppInstanceManifest;
-    for (const script of instance.scripts) requirePackageEntry(tree.files, script.entry, kind, `Script ${script.id}`);
   }
-  return {
-    manifest,
-    files: tree.files,
-    sizeBytes: tree.totalBytes,
-    digest: tree.digest,
-    manifestDigest: digestOfBytes(Buffer.from(canonicalMiniAppJson(manifest), "utf8")),
-  };
+}
+
+function packageEntry(projectRoot: string, name: string, required: boolean) {
+  const candidate = path.join(projectRoot, name);
+  const stat = fs.lstatSync(candidate, { throwIfNoEntry: false });
+  if (!stat) {
+    if (required) throw new MiniAppPackageError("invalid_package", `Project is missing the ${name}/ directory.`, name);
+    return undefined;
+  }
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    throw new MiniAppPackageError("invalid_package", `${name}/ must be a real directory.`, name);
+  }
+  return candidate;
+}
+
+function readProjectManifest(projectRoot: string, limits: MiniAppPackageLimits) {
+  const manifestPath = path.join(projectRoot, MINI_APP_MANIFEST_FILE);
+  const stat = fs.lstatSync(manifestPath, { throwIfNoEntry: false });
+  if (!stat || stat.isSymbolicLink() || !stat.isFile() || stat.nlink > 1) {
+    throw new MiniAppPackageError("invalid_manifest", "Project must contain a regular mini-app.json.", MINI_APP_MANIFEST_FILE);
+  }
+  if (stat.size > limits.maxFileBytes) {
+    throw new MiniAppPackageError("file_too_large", "Project manifest exceeds the package file limit.", MINI_APP_MANIFEST_FILE);
+  }
+  const bytes = fs.readFileSync(manifestPath);
+  let raw: unknown;
+  try {
+    raw = JSON.parse(bytes.toString("utf8"));
+  } catch (error) {
+    throw new MiniAppPackageError("invalid_manifest", `Project manifest is not valid JSON: ${error instanceof Error ? error.message : String(error)}`, MINI_APP_MANIFEST_FILE);
+  }
+  try {
+    return { bytes, digest: digestOfBytes(bytes), manifest: parseMiniAppManifest(raw) };
+  } catch (error) {
+    throw new MiniAppPackageError("invalid_manifest", error instanceof Error ? error.message : String(error), MINI_APP_MANIFEST_FILE);
+  }
 }
 
 export class MiniAppPackageStore {
@@ -317,200 +362,241 @@ export class MiniAppPackageStore {
     this.now = options.now || (() => new Date().toISOString());
   }
 
-  init() {
+  private init() {
     if (this.initialized) return;
     for (const directory of [
       this.rootDir,
       path.join(this.rootDir, "frontend"),
-      path.join(this.rootDir, "instance"),
-      path.join(this.rootDir, "index", "frontend"),
-      path.join(this.rootDir, "index", "instance"),
+      path.join(this.rootDir, "backend"),
+      path.join(this.rootDir, "manifests"),
       path.join(this.rootDir, "staging"),
+      path.join(this.rootDir, "index"),
     ]) {
       fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
       fs.chmodSync(directory, 0o700);
-    }
-    for (const entry of fs.readdirSync(path.join(this.rootDir, "staging"), { withFileTypes: true })) {
-      fs.rmSync(path.join(this.rootDir, "staging", entry.name), { recursive: true, force: true });
     }
     this.initialized = true;
   }
 
   private packageDir(kind: MiniAppArtifactKind, digest: string) {
-    return path.join(this.rootDir, kind, artifactDirectoryName(digest));
+    return path.join(this.rootDir, kind, digestDirectoryName(digest));
   }
 
-  private indexFile(kind: MiniAppArtifactKind, digest: string) {
-    return path.join(this.rootDir, "index", kind, `${artifactDirectoryName(digest)}.json`);
+  private artifactIndexFile(kind: MiniAppArtifactKind, digest: string) {
+    return path.join(this.rootDir, "index", `${kind}-${digestDirectoryName(digest)}.json`);
   }
 
-  private storedArtifact(root: string, ref: MiniAppArtifactRef, manifest: MiniAppFrontendManifest | MiniAppInstanceManifest, files: MiniAppArtifactFile[], storedAt: string): MiniAppStoredArtifact {
-    return { ref, manifest, files, storedAt, root };
+  private manifestDir(digest: string) {
+    return path.join(this.rootDir, "manifests", digestDirectoryName(digest));
   }
 
-  private writeIndex(artifact: MiniAppStoredArtifact) {
+  private manifestFile(digest: string) {
+    return path.join(this.manifestDir(digest), MINI_APP_MANIFEST_FILE);
+  }
+
+  private manifestIndexFile(digest: string) {
+    return path.join(this.rootDir, "index", `manifest-${digestDirectoryName(digest)}.json`);
+  }
+
+  private storedArtifact(root: string, ref: MiniAppArtifactRef, files: MiniAppArtifactFile[], storedAt: string): MiniAppStoredArtifact {
+    return { ref, files, storedAt, root };
+  }
+
+  private writeArtifactIndex(artifact: MiniAppStoredArtifact) {
     const index: StoredArtifactIndex = {
       schemaVersion: ARTIFACT_INDEX_SCHEMA_VERSION,
       artifact: artifact.ref,
-      manifest: artifact.manifest,
       files: artifact.files,
       storedAt: artifact.storedAt,
     };
-    atomicWriteJsonSync(this.indexFile(artifact.ref.kind, artifact.ref.digest), index);
-    fs.chmodSync(this.indexFile(artifact.ref.kind, artifact.ref.digest), 0o600);
+    atomicWriteJsonSync(this.artifactIndexFile(artifact.ref.kind, artifact.ref.digest), index);
   }
 
-  importDirectory(kindInput: MiniAppArtifactKind, sourceDir: string): MiniAppStoredArtifact {
-    const kind = MiniAppArtifactKindSchema.parse(kindInput);
+  private writeManifestIndex(digest: string, storedAt: string) {
+    const index: StoredManifestIndex = { schemaVersion: ARTIFACT_INDEX_SCHEMA_VERSION, digest, storedAt };
+    atomicWriteJsonSync(this.manifestIndexFile(digest), index);
+  }
+
+  private storeManifest(source: string, digest: string) {
+    const target = this.manifestFile(digest);
+    if (fs.existsSync(target)) return this.readManifest(digest);
+    const directory = this.manifestDir(digest);
+    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+    fs.chmodSync(directory, 0o700);
+    const temporary = path.join(directory, `${MINI_APP_MANIFEST_FILE}.${process.pid}.${crypto.randomUUID()}.tmp`);
+    fs.writeFileSync(temporary, fs.readFileSync(source), { mode: 0o600, flag: "wx" });
+    fs.renameSync(temporary, target);
+    this.writeManifestIndex(digest, this.now());
+    return this.readManifest(digest);
+  }
+
+  private storeTree(kind: "frontend", source: string, ref: MiniAppFrontendArtifactRef, files: MiniAppArtifactFile[]): MiniAppStoredArtifact<"frontend">;
+  private storeTree(kind: "backend", source: string, ref: MiniAppBackendArtifactRef, files: MiniAppArtifactFile[]): MiniAppStoredArtifact<"backend">;
+  private storeTree(kind: MiniAppArtifactKind, source: string, ref: MiniAppArtifactRef, files: MiniAppArtifactFile[]): MiniAppStoredArtifact {
+    const target = this.packageDir(kind, ref.digest);
+    if (fs.existsSync(target)) return this.readArtifact(kind, ref.digest, { verify: true });
+    fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+    fs.renameSync(source, target);
+    const artifact = this.storedArtifact(target, ref, files, this.now());
+    this.writeArtifactIndex(artifact);
+    return artifact;
+  }
+
+  importProject(projectDir: string): MiniAppPreparedRevision {
     this.init();
-    const source = assertSourceDirectory(sourceDir);
-    const staging = path.join(this.rootDir, "staging", `import-${crypto.randomUUID()}`);
+    const source = assertSourceDirectory(projectDir);
+    const staging = path.join(this.rootDir, "staging", `project-${process.pid}-${crypto.randomUUID()}`);
     fs.mkdirSync(staging, { recursive: true, mode: 0o700 });
     try {
       copyTree(source, staging, this.limits);
-      const inspected = inspectPackage(kind, staging, this.limits);
-      const ref = MiniAppArtifactRefSchema.parse({
-        kind,
-        digest: inspected.digest,
-        manifestDigest: inspected.manifestDigest,
-        sizeBytes: inspected.sizeBytes,
-        fileCount: inspected.files.length,
-      });
-      const destination = this.packageDir(kind, ref.digest);
-      if (fs.existsSync(destination)) {
-        fs.rmSync(staging, { recursive: true, force: true });
-        return this.verifyArtifact(kind, ref.digest);
+      const inspectedManifest = readProjectManifest(staging, this.limits);
+      const frontendRoot = packageEntry(staging, "frontend", true)!;
+      const frontendTree = inspectTree(frontendRoot, this.limits);
+      assertFrontendFiles(inspectedManifest.manifest, frontendTree.files);
+      const frontendRef = inspectArtifactRef("frontend", frontendTree.files, frontendTree.totalBytes);
+
+      const backendRoot = packageEntry(staging, "backend", Boolean(inspectedManifest.manifest.backend));
+      if (!inspectedManifest.manifest.backend && backendRoot) {
+        throw new MiniAppPackageError("invalid_manifest", "The project contains backend/ but mini-app.json does not declare a backend.", "backend");
       }
-      fs.mkdirSync(path.dirname(destination), { recursive: true, mode: 0o700 });
-      fs.renameSync(staging, destination);
-      const artifact = this.storedArtifact(destination, ref, inspected.manifest, inspected.files, this.now());
-      this.writeIndex(artifact);
-      return artifact;
-    } catch (error) {
+      const backendTree = backendRoot ? inspectTree(backendRoot, this.limits) : undefined;
+      if (inspectedManifest.manifest.backend && backendTree) {
+        assertBackendFiles(inspectedManifest.manifest.backend, backendTree.files);
+      }
+      const backendRef = backendTree
+        ? inspectArtifactRef("backend", backendTree.files, backendTree.totalBytes)
+        : undefined;
+
+      const manifest = this.storeManifest(path.join(staging, MINI_APP_MANIFEST_FILE), inspectedManifest.digest);
+      const frontend = this.storeTree("frontend", frontendRoot, frontendRef, frontendTree.files);
+      const backend = backendRoot && backendRef && backendTree
+        ? this.storeTree("backend", backendRoot, backendRef, backendTree.files)
+        : undefined;
+      return {
+        revision: 0,
+        manifestDigest: manifest.digest,
+        manifest: manifest.manifest,
+        frontend,
+        ...(backend ? { backend } : {}),
+        appRevision: MiniAppAppRevisionSchema.parse(bindMiniAppRevision({
+          revision: 1,
+          manifestDigest: manifest.digest,
+          frontend: frontend.ref,
+          ...(backend ? { backend: backend.ref } : {}),
+        })),
+      };
+    } finally {
       fs.rmSync(staging, { recursive: true, force: true });
-      if (error instanceof MiniAppPackageError) throw error;
-      throw new MiniAppPackageError("invalid_package", error instanceof Error ? error.message : String(error));
     }
   }
 
-  readArtifact(kindInput: MiniAppArtifactKind, digestInput: string, options: { verify?: boolean } = {}): MiniAppStoredArtifact {
-    const kind = MiniAppArtifactKindSchema.parse(kindInput);
-    const digest = MiniAppArtifactDigestSchema.parse(digestInput);
-    const root = this.packageDir(kind, digest);
-    if (!fs.existsSync(root)) {
-      throw new MiniAppPackageError("invalid_package", `Package ${digest} does not exist.`, digest);
+  prepareRevision(input: { revision: number; projectDir: string }): MiniAppPreparedRevision {
+    const imported = this.importProject(input.projectDir);
+    const appRevision = MiniAppAppRevisionSchema.parse(bindMiniAppRevision({
+      revision: input.revision,
+      manifestDigest: imported.manifestDigest,
+      frontend: imported.frontend.ref,
+      ...(imported.backend ? { backend: imported.backend.ref } : {}),
+    }));
+    return { ...imported, revision: input.revision, appRevision };
+  }
+
+  readManifest(digestInput: string): MiniAppStoredManifest {
+    this.init();
+    const digest = MiniAppDigestSchema.parse(digestInput);
+    const file = this.manifestFile(digest);
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!stat || stat.isSymbolicLink() || !stat.isFile() || stat.nlink > 1) {
+      throw new MiniAppPackageError("invalid_manifest", "Stored mini-app manifest does not exist.", MINI_APP_MANIFEST_FILE);
     }
-    const indexFile = this.indexFile(kind, digest);
+    const bytes = fs.readFileSync(file);
+    if (digestOfBytes(bytes) !== digest) {
+      throw new MiniAppPackageError("invalid_package", "Stored mini-app manifest no longer matches its digest.", MINI_APP_MANIFEST_FILE);
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(bytes.toString("utf8"));
+    } catch (error) {
+      throw new MiniAppPackageError("invalid_manifest", error instanceof Error ? error.message : String(error), MINI_APP_MANIFEST_FILE);
+    }
+    const manifest = parseMiniAppManifest(raw);
+    let storedAt = "";
+    try {
+      const index = JSON.parse(fs.readFileSync(this.manifestIndexFile(digest), "utf8")) as Partial<StoredManifestIndex>;
+      if (index.digest === digest) storedAt = String(index.storedAt || "");
+    } catch {
+      storedAt = "";
+    }
+    return { digest, manifest, storedAt: storedAt || stat.mtime.toISOString() };
+  }
+
+  readArtifact(kindInput: "frontend", digestInput: string, options?: { verify?: boolean }): MiniAppStoredArtifact<"frontend">;
+  readArtifact(kindInput: "backend", digestInput: string, options?: { verify?: boolean }): MiniAppStoredArtifact<"backend">;
+  readArtifact(kindInput: MiniAppArtifactKind, digestInput: string, options?: { verify?: boolean }): MiniAppStoredArtifact;
+  readArtifact(kindInput: MiniAppArtifactKind, digestInput: string, options: { verify?: boolean } = {}): MiniAppStoredArtifact {
+    this.init();
+    const kind = kindInput === "frontend" || kindInput === "backend"
+      ? kindInput
+      : (() => { throw new MiniAppPackageError("wrong_package_kind", "Artifact kind must be frontend or backend."); })();
+    const digest = MiniAppDigestSchema.parse(digestInput);
+    const root = this.packageDir(kind, digest);
+    const indexFile = this.artifactIndexFile(kind, digest);
+    if (!fs.existsSync(root)) throw new MiniAppPackageError("invalid_package", `Package ${digest} does not exist.`, digest);
     let artifact: MiniAppStoredArtifact | undefined;
     if (fs.existsSync(indexFile)) {
       try {
         const raw = JSON.parse(fs.readFileSync(indexFile, "utf8")) as Partial<StoredArtifactIndex>;
-        if (raw.schemaVersion !== ARTIFACT_INDEX_SCHEMA_VERSION) throw new Error("Unsupported artifact index version.");
-        const ref = MiniAppArtifactRefSchema.parse(raw.artifact);
-        if (ref.kind !== kind || ref.digest !== digest) throw new Error("Artifact index does not match its path.");
-        const manifest = kind === "frontend"
-          ? parseMiniAppFrontendManifest(raw.manifest)
-          : parseMiniAppInstanceManifest(raw.manifest);
-        const files = Array.isArray(raw.files) ? raw.files.map((file) => {
-          if (!file || typeof file !== "object") throw new Error("Invalid artifact file entry.");
-          return {
-            path: String((file as MiniAppArtifactFile).path),
-            sizeBytes: Number((file as MiniAppArtifactFile).sizeBytes),
-            digest: String((file as MiniAppArtifactFile).digest),
-          };
-        }) : [];
-        artifact = this.storedArtifact(root, ref, manifest, files, String(raw.storedAt || ""));
+        if (raw.schemaVersion !== ARTIFACT_INDEX_SCHEMA_VERSION) throw new Error("Unsupported package index version.");
+        const ref = kind === "frontend" ? MiniAppFrontendArtifactRefSchema.parse(raw.artifact) : MiniAppBackendArtifactRefSchema.parse(raw.artifact);
+        const files = (raw.files || []).map((file) => MiniAppArtifactFileSchema.parse(file));
+        artifact = this.storedArtifact(root, ref, files, String(raw.storedAt || ""));
       } catch (error) {
         throw new MiniAppPackageError("invalid_package", `Stored package metadata is invalid: ${error instanceof Error ? error.message : String(error)}`, digest);
       }
+    } else {
+      const inspected = inspectTree(root, this.limits);
+      const ref = kind === "frontend"
+        ? inspectArtifactRef("frontend", inspected.files, inspected.totalBytes)
+        : inspectArtifactRef("backend", inspected.files, inspected.totalBytes);
+      if (ref.digest !== digest) throw new MiniAppPackageError("invalid_package", "Stored package contents do not match their digest.", digest);
+      artifact = this.storedArtifact(root, ref, inspected.files, this.now());
+      this.writeArtifactIndex(artifact);
     }
-    if (!artifact) {
-      const inspected = inspectPackage(kind, root, this.limits);
-      const ref = MiniAppArtifactRefSchema.parse({
-        kind,
-        digest: inspected.digest,
-        manifestDigest: inspected.manifestDigest,
-        sizeBytes: inspected.sizeBytes,
-        fileCount: inspected.files.length,
-      });
-      if (ref.digest !== digest) {
-        throw new MiniAppPackageError("invalid_package", "Stored package contents do not match their digest.", digest);
-      }
-      artifact = this.storedArtifact(root, ref, inspected.manifest, inspected.files, this.now());
-      this.writeIndex(artifact);
+    if (artifact.ref.digest !== digest || artifact.ref.kind !== kind) {
+      throw new MiniAppPackageError("wrong_package_kind", `Stored artifact ${digest} has different metadata.`, digest);
     }
     if (options.verify) {
-      const inspected = inspectPackage(kind, root, this.limits);
-      if (
-        inspected.digest !== artifact.ref.digest
-        || inspected.manifestDigest !== artifact.ref.manifestDigest
-        || inspected.sizeBytes !== artifact.ref.sizeBytes
-        || inspected.files.length !== artifact.ref.fileCount
-      ) {
+      const inspected = inspectTree(root, this.limits);
+      const ref = kind === "frontend"
+        ? inspectArtifactRef("frontend", inspected.files, inspected.totalBytes)
+        : inspectArtifactRef("backend", inspected.files, inspected.totalBytes);
+      if (ref.digest !== artifact.ref.digest || ref.sizeBytes !== artifact.ref.sizeBytes || ref.fileCount !== artifact.ref.fileCount) {
         throw new MiniAppPackageError("invalid_package", "Stored package contents do not match their recorded artifact.", digest);
       }
-      artifact = this.storedArtifact(root, artifact.ref, inspected.manifest, inspected.files, artifact.storedAt);
+      artifact = this.storedArtifact(root, ref, inspected.files, artifact.storedAt);
     }
     return artifact;
   }
 
-  verifyArtifact(kind: MiniAppArtifactKind, digest: string) {
-    return this.readArtifact(kind, digest, { verify: true });
+  readFrontendDelivery(manifestDigestInput: string, frontendDigestInput: string): MiniAppFrontendDelivery {
+    const manifest = this.readManifest(manifestDigestInput).manifest;
+    const artifact = this.readArtifact("frontend", frontendDigestInput, { verify: true });
+    assertFrontendFiles(manifest, artifact.files);
+    return MiniAppFrontendDeliverySchema.parse({
+      ref: artifact.ref,
+      entry: manifest.frontend.entry,
+      files: artifact.files.map((file) => ({ ...file })),
+    });
   }
 
-  readFrontendManifest(digest: string): MiniAppFrontendManifest {
-    const artifact = this.verifyArtifact("frontend", digest);
-    if (artifact.manifest.kind !== "frontend") {
-      throw new MiniAppPackageError("wrong_package_kind", "Artifact is not a frontend package.", digest);
-    }
-    return artifact.manifest;
-  }
-
-  readInstanceManifest(digest: string): MiniAppInstanceManifest {
-    const artifact = this.verifyArtifact("instance", digest);
-    if (artifact.manifest.kind !== "instance") {
-      throw new MiniAppPackageError("wrong_package_kind", "Artifact is not an instance package.", digest);
-    }
-    return artifact.manifest;
-  }
-
-  readInstanceScript(digest: string, scriptId: string): {
-    artifact: MiniAppStoredArtifact;
-    script: MiniAppInstanceManifest["scripts"][number];
-    entryPath: string;
-  } {
-    const artifact = this.verifyArtifact("instance", digest);
-    if (artifact.manifest.kind !== "instance") {
-      throw new MiniAppPackageError("wrong_package_kind", "Artifact is not an instance package.", digest);
-    }
-    const script = artifact.manifest.scripts.find((candidate) => candidate.id === scriptId);
-    if (!script) {
-      throw new MiniAppPackageError("missing_entry", `Instance package does not declare script ${scriptId}.`, scriptId);
-    }
-    const entryPath = path.join(artifact.root, ...script.entry.split("/"));
-    if (!isInside(artifact.root, entryPath) || !artifact.files.some((file) => file.path === script.entry)) {
-      throw new MiniAppPackageError("missing_entry", `Instance script ${scriptId} entry is missing.`, script.entry);
-    }
-    return { artifact, script, entryPath };
-  }
-
-  readFrontendDelivery(digest: string): MiniAppFrontendDelivery {
-    const artifact = this.verifyArtifact("frontend", digest);
-    const manifest = artifact.manifest as MiniAppFrontendManifest;
-    return { ref: artifact.ref, entry: manifest.entry, files: artifact.files.map((file) => ({ ...file })) };
-  }
-
-  readFrontendFile(digest: string, relativePath: string): MiniAppFrontendFile {
+  readFrontendFile(manifestDigest: string, frontendDigest: string, relativePath: string): MiniAppFrontendFile {
     const normalized = safeRelativePath(relativePath.split("/").join(path.sep), this.limits);
-    const artifact = this.verifyArtifact("frontend", digest);
+    const delivery = this.readFrontendDelivery(manifestDigest, frontendDigest);
+    const artifact = this.readArtifact("frontend", frontendDigest, { verify: true });
     const file = artifact.files.find((entry) => entry.path === normalized);
-    if (!file) {
-      throw new MiniAppPackageError("missing_entry", `Frontend file ${normalized} does not exist.`, normalized);
-    }
+    if (!file) throw new MiniAppPackageError("missing_entry", `Frontend file ${normalized} does not exist.`, normalized);
     const absolute = path.join(artifact.root, ...normalized.split("/"));
-    if (!isInside(artifact.root, absolute)) {
-      throw new MiniAppPackageError("unsafe_path", "Frontend file escapes its artifact root.", normalized);
-    }
+    if (!isInside(artifact.root, absolute)) throw new MiniAppPackageError("unsafe_path", "Frontend file escapes its artifact root.", normalized);
     const stat = fs.lstatSync(absolute);
     if (stat.isSymbolicLink() || !stat.isFile() || stat.nlink > 1) {
       throw new MiniAppPackageError("non_regular_file", "Frontend delivery only serves regular files.", normalized);
@@ -519,87 +605,60 @@ export class MiniAppPackageStore {
     if (bytes.length !== file.sizeBytes || digestOfBytes(bytes) !== file.digest) {
       throw new MiniAppPackageError("invalid_package", "Frontend file changed after artifact verification.", normalized);
     }
-    return { path: normalized, contentType: contentTypeForPath(normalized), bytes, artifact: artifact.ref };
+    return {
+      path: normalized,
+      contentType: contentTypeForPath(normalized),
+      bytes,
+      artifact: delivery.ref as MiniAppFrontendArtifactRef,
+    };
   }
 
-  /** Removes unreferenced content-addressed packages after a safety grace
-   * period. Staging directories and live node-agent references are untouched. */
+  /** Removes unreferenced content-addressed packages after a safety grace period. */
   collectGarbage(input: MiniAppPackageGcInput): MiniAppPackageGcResult {
     const parsed = MiniAppPackageGcInputSchema.parse(input);
     this.init();
     const nowMs = Date.parse(this.now());
-    const collect = (kind: MiniAppArtifactKind, liveDigests: readonly string[]) => {
+    const collect = (directoryName: "frontend" | "backend" | "manifests", liveDigests: readonly string[]) => {
       const live = new Set(liveDigests);
-      const root = path.join(this.rootDir, kind);
       const removed: string[] = [];
       let skippedRecent = 0;
-      for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+      const directory = path.join(this.rootDir, directoryName);
+      for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
         if (!entry.isDirectory() || !/^[a-f0-9]{64}$/.test(entry.name)) continue;
         const digest = `sha256:${entry.name}`;
         if (live.has(digest)) continue;
-        const directory = path.join(root, entry.name);
-        const index = this.indexFile(kind, digest);
+        const target = path.join(directory, entry.name);
+        const indexFile = directoryName === "manifests"
+          ? this.manifestIndexFile(digest)
+          : this.artifactIndexFile(directoryName, digest);
         let storedAtMs = Number.NaN;
         try {
-          const indexValue = JSON.parse(fs.readFileSync(index, "utf8")) as { storedAt?: unknown };
-          if (typeof indexValue.storedAt === "string") storedAtMs = Date.parse(indexValue.storedAt);
+          const raw = JSON.parse(fs.readFileSync(indexFile, "utf8")) as { storedAt?: unknown };
+          if (typeof raw.storedAt === "string") storedAtMs = Date.parse(raw.storedAt);
         } catch {
           // Missing or malformed indexes fall back to the directory mtime.
         }
-        if (!Number.isFinite(storedAtMs)) storedAtMs = fs.statSync(directory).mtimeMs;
+        if (!Number.isFinite(storedAtMs)) storedAtMs = fs.statSync(target).mtimeMs;
         if (nowMs - storedAtMs < parsed.minimumAgeMs) {
           skippedRecent += 1;
           continue;
         }
-        fs.rmSync(directory, { recursive: true, force: true });
-        fs.rmSync(index, { force: true });
+        fs.rmSync(target, { recursive: true, force: true });
+        fs.rmSync(indexFile, { force: true });
         removed.push(digest);
       }
       return { removed: removed.sort(), skippedRecent };
     };
+    const manifests = collect("manifests", parsed.liveManifestDigests);
     const frontend = collect("frontend", parsed.liveFrontendDigests);
-    const instance = collect("instance", parsed.liveInstanceDigests);
+    const backend = collect("backend", parsed.liveBackendDigests);
     return MiniAppPackageGcResultSchema.parse({
+      removedManifestDigests: manifests.removed,
       removedFrontendDigests: frontend.removed,
-      removedInstanceDigests: instance.removed,
-      skippedRecent: frontend.skippedRecent + instance.skippedRecent,
+      removedBackendDigests: backend.removed,
+      skippedRecent: manifests.skippedRecent + frontend.skippedRecent + backend.skippedRecent,
     });
-  }
-
-  /** Store both artifacts and validate the cross-package script contract. The
-   * caller still owns the authoritative revision transaction in node-agent. */
-  prepareRevision(input: {
-    revision: number;
-    frontendDir?: string;
-    frontendDigest?: string;
-    instanceDir?: string;
-    /** undefined retains the current instance package by digest; null removes it. */
-    instanceDigest?: string | null;
-  }): MiniAppPreparedRevision {
-    const frontend = input.frontendDir
-      ? this.importDirectory("frontend", input.frontendDir)
-      : input.frontendDigest
-        ? this.readArtifact("frontend", input.frontendDigest, { verify: true })
-        : undefined;
-    if (!frontend) throw new MiniAppPackageError("invalid_package", "A frontend package directory or digest is required.", "frontend");
-    const instance = input.instanceDir
-      ? this.importDirectory("instance", input.instanceDir)
-      : input.instanceDigest
-        ? this.readArtifact("instance", input.instanceDigest, { verify: true })
-        : input.instanceDigest === null
-          ? undefined
-          : undefined;
-    try {
-      assertMiniAppScriptContracts(frontend.manifest as MiniAppFrontendManifest, instance?.manifest as MiniAppInstanceManifest | undefined);
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      throw new MiniAppPackageError("contract_mismatch", detail, MINI_APP_PACKAGE_MANIFEST_FILE);
-    }
-    const appRevision = bindMiniAppRevision({
-      revision: input.revision,
-      frontend: MiniAppFrontendArtifactRefSchema.parse(frontend.ref),
-      ...(instance ? { instance: MiniAppInstanceArtifactRefSchema.parse(instance.ref) } : {}),
-    });
-    return { revision: input.revision, frontend, ...(instance ? { instance } : {}), appRevision };
   }
 }
+
+export type { MiniAppBackendConfig };

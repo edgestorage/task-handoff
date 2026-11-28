@@ -4,6 +4,24 @@ type OpenLocalPathResult = {
   error?: string;
 };
 
+export type DesktopMiniAppFrontendCacheKey = {
+  instanceId: string;
+  appId: string;
+  revision: number;
+  digest: string;
+};
+
+export type DesktopMiniAppFrontendCacheBridge = {
+  read: (key: DesktopMiniAppFrontendCacheKey) => Promise<unknown>;
+  readFile: (key: DesktopMiniAppFrontendCacheKey, path: string) => Promise<Uint8Array | undefined>;
+  beginWrite: (key: DesktopMiniAppFrontendCacheKey, delivery: unknown) => Promise<string>;
+  writeFile: (token: string, path: string, bytes: Uint8Array) => Promise<void>;
+  commitWrite: (token: string) => Promise<void>;
+  abortWrite: (token: string) => Promise<void>;
+  remove: (key: DesktopMiniAppFrontendCacheKey) => Promise<void>;
+  clear: () => Promise<void>;
+};
+
 export type DesktopBrowserAgentControl = { ok: boolean; code?: string; sourceRef?: string; ready?: boolean };
 
 export type DesktopBrowserContextResult = { ok: boolean; code?: string; message?: string; contextId?: string; partition?: string; agentControl?: DesktopBrowserAgentControl };
@@ -74,6 +92,7 @@ export type DesktopBrowserCaptureSurface = {
 
 type DesktopBridge = {
   miniAppFrameNavigationGuard?: boolean;
+  miniAppFrontendCache?: DesktopMiniAppFrontendCacheBridge;
   openLocalPath?: (path: string) => Promise<OpenLocalPathResult>;
   revealLocalPath?: (path: string) => Promise<OpenLocalPathResult>;
   openExternalUrl?: (url: string) => Promise<OpenLocalPathResult>;
@@ -105,11 +124,12 @@ type DesktopBridge = {
 };
 
 function desktopBridge() {
+  if (typeof window === "undefined") return undefined;
   return (window as Window & { taskHandoffDesktop?: DesktopBridge }).taskHandoffDesktop;
 }
 
-export function canHostSecureMiniAppBridge() {
-  return desktopBridge()?.miniAppFrameNavigationGuard === true;
+export function desktopMiniAppFrontendCacheBridge() {
+  return desktopBridge()?.miniAppFrontendCache;
 }
 
 export function canOpenDesktopLocalPath() {
