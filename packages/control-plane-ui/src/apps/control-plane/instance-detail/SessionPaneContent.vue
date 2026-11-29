@@ -119,8 +119,11 @@
       v-else-if="session?.kind === 'mini-app'"
       :app-id="String(session.source?.appId || '')"
       :app-revision="Number(session.source?.appRevision || 0)"
+      :debug-request-ref="String(session.source?.debugRequestRef || '')"
+      :debug-session-ref="String(session.source?.debugSessionRef || '')"
       :frontend-digest="String(session.source?.frontendDigest || '')"
       :instance-id="instance.id"
+      :render-mode="session.renderMode || 'iframe'"
       :title="session.title || session.label"
     />
     <div

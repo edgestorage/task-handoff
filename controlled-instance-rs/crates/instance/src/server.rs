@@ -226,9 +226,9 @@ use crate::{
     },
     state::AppState,
     story_agent_tool_bridge::{
-        invoke_for_provider_session, optional_call_id, required_thread_id_for, tool_definitions,
-        validate_tool_arguments, validate_tool_output, AgentToolInvocationInput,
-        StoryToolInvocation,
+        invoke_for_provider_session, optional_call_id, required_thread_id_for,
+        tool_definitions_for, validate_tool_arguments, validate_tool_output,
+        AgentToolInvocationInput, StoryToolInvocation,
     },
 };
 
@@ -11481,7 +11481,9 @@ async fn process_mcp_request(state: &AppState, request: Value) -> Option<Value> 
             }))
         }
         "ping" => Some(json!({})),
-        "tools/list" => Some(json!({"tools": tool_definitions()})),
+        "tools/list" => Some(json!({
+            "tools": tool_definitions_for(state.mini_app_bridge.debug_enabled())
+        })),
         "tools/call" => match call_mcp_tool(state, params).await {
             Ok(result) => Some(result),
             Err((code, message)) => {
@@ -18282,6 +18284,57 @@ mod tests {
         );
         assert_eq!(invoked["data"]["result"]["content"], "bridge route file");
         assert!(!invoked.to_string().contains(&backend_digest));
+
+        let debug_invoked = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!(
+                        "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{bridge_session_id}/backend/debug-invoke"
+                    ))
+                    .header(header::AUTHORIZATION, "Bearer test-registration-token")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "binding": binding,
+                            "input": {
+                                "requestId": "req_route_debug",
+                                "method": "workspace.read",
+                                "input": { "path": "/workspace/bridge-route.txt" }
+                            }
+                        })
+                        .to_string(),
+                    ))
+                    .expect("debug invoke request"),
+            )
+            .await
+            .expect("debug invoke response");
+        assert_eq!(debug_invoked.status(), StatusCode::OK);
+        let debug_invoked = body_json(debug_invoked).await;
+        assert_eq!(
+            debug_invoked["data"]["outcome"]["ok"], true,
+            "{debug_invoked}"
+        );
+        assert_eq!(
+            debug_invoked["data"]["outcome"]["result"]["content"],
+            "bridge route file"
+        );
+        assert_eq!(debug_invoked["data"]["trace"]["hostCallsTruncated"], false);
+        assert_eq!(debug_invoked["data"]["trace"]["stderrTruncated"], false);
+        assert_eq!(
+            debug_invoked["data"]["trace"]["hostCalls"][0]["operation"],
+            "fs.readFile"
+        );
+        assert_eq!(
+            debug_invoked["data"]["trace"]["hostCalls"][0]["capability"],
+            "workspace.read"
+        );
+        assert_eq!(
+            debug_invoked["data"]["trace"]["hostCalls"][0]["outcome"],
+            "allowed"
+        );
+        assert!(!debug_invoked.to_string().contains(&backend_digest));
 
         let replayed = app
             .clone()

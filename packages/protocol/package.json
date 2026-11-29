@@ -166,6 +166,10 @@
       "types": "./src/mini-app-agent-tools.ts",
       "default": "./src/mini-app-agent-tools.ts"
     },
+    "./mini-app-debug": {
+      "types": "./src/mini-app-debug.ts",
+      "default": "./src/mini-app-debug.ts"
+    },
     "./story-agent-authorization": {
       "types": "./src/story-agent-authorization.ts",
       "default": "./src/story-agent-authorization.ts"

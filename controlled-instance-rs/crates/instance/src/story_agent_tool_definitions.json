@@ -3200,6 +3200,124 @@
     }
   },
   {
+    "name": "mini_app_debug_access",
+    "description": "Open or reuse the current mini app in an Electron debugging webview and return a controlled CDP WebSocket access for that exact App revision. Start with appId and expectedRevision, or pass requestRef from a pending response to check the same request. Calls fail explicitly when no capable Electron host is available; they never fall back to iframe or browser debugging. The ready result contains requestRef, debugSessionRef, targetRef, appId, revision, cdpWebSocketUrl, token, expiresAt, protocolVersion, and profile. Pending returns requestRef, expiresAt, and message; failures return status, code, message, and optional requestRef/retryable.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "appId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "requestRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        }
+      },
+      "anyOf": [
+        {
+          "required": ["requestRef"],
+          "not": {
+            "anyOf": [
+              { "required": ["appId"] },
+              { "required": ["expectedRevision"] }
+            ]
+          }
+        },
+        {
+          "required": ["appId", "expectedRevision"],
+          "not": { "required": ["requestRef"] }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "annotations": null,
+    "execution": {
+      "taskSupport": "forbidden"
+    },
+    "outputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["ready", "pending", "unsupported", "denied", "expired", "failed"]
+        },
+        "requestRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "debugSessionRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "targetRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "appId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "revision": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "cdpWebSocketUrl": {
+          "type": "string",
+          "format": "uri",
+          "maxLength": 4096
+        },
+        "token": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "protocolVersion": {
+          "type": "string",
+          "enum": ["2026-11-29"]
+        },
+        "profile": {
+          "type": "string",
+          "enum": ["mini-app-cdp@1"]
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "retryable": {
+          "type": "boolean"
+        }
+      },
+      "required": ["status"],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "agent_run",
     "description": "Run an Agent authorized for this Story and wait for its bounded final result.",
     "inputSchema": {

@@ -64,6 +64,10 @@ import {
   MiniAppAgentToolResolutionSchema,
   MiniAppAgentUpdateInputSchema,
 } from "@task-handoff/protocol/mini-app-agent-tools";
+import {
+  MiniAppDebugAccessInputSchema,
+  MiniAppDebugAccessResultSchema,
+} from "@task-handoff/protocol/mini-app-debug";
 import type { NodeAgentState } from "../state.ts";
 import { NodeStoryStore } from "./store.ts";
 import type { StoryCommandService } from "./command-service.ts";
@@ -85,8 +89,12 @@ import {
 import type { StoryContextSettingsService } from "./context-settings-service.ts";
 import type { StoryContextResolutionService } from "./story-context-resolution-service.ts";
 import type { MiniAppService } from "../mini-apps/service.ts";
+import type { MiniAppDebugService } from "../mini-apps/debug-service.ts";
 import type { MiniAppRecord } from "@task-handoff/protocol/mini-app-internal";
-import { supportsControlledInstanceMiniApps } from "@task-handoff/protocol/control-plane";
+import {
+  supportsControlledInstanceMiniAppDebug,
+  supportsControlledInstanceMiniApps,
+} from "@task-handoff/protocol/control-plane";
 
 type NodeStoryRouteOptions = {
   fetchImpl?: typeof fetch;
@@ -103,6 +111,7 @@ type NodeStoryRouteOptions = {
   contextSettings?: StoryContextSettingsService;
   contextResolution?: StoryContextResolutionService;
   miniApps?: MiniAppService;
+  miniAppDebug?: MiniAppDebugService;
 };
 
 const StoryParamsSchema = z.object({ storyId: StoryIdSchema }).strict();
@@ -454,9 +463,14 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
     const { id } = z.object({ id: z.string().trim().min(1).max(120) }).strict().parse(request.params);
     const instance = state.authenticateInstance(id, bearerToken(request.headers));
     const available = Boolean(options.miniApps) && supportsControlledInstanceMiniApps(instance.capabilities);
+    const debugAvailable = available
+      && Boolean(options.miniAppDebug)
+      && supportsControlledInstanceMiniAppDebug(instance.capabilities);
     return {
       data: MiniAppAgentToolResolutionSchema.parse({
-        enabledTools: available ? MINI_APP_AGENT_TOOL_NAMES : [],
+        enabledTools: available
+          ? MINI_APP_AGENT_TOOL_NAMES.filter((name) => name !== "mini_app_debug_access" || debugAvailable)
+          : [],
       }),
     };
   });
@@ -513,6 +527,19 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
       const input = MiniAppAgentCreateInputSchema.parse(body.input ?? {});
       const record = await options.miniApps.create(id, input);
       return { data: MiniAppAgentResultSchema.parse(projectMiniApp(record)) };
+    }
+    if (tool === "mini_app_debug_access") {
+      if (!options.miniAppDebug || !supportsControlledInstanceMiniAppDebug(instance.capabilities)) {
+        return {
+          data: MiniAppDebugAccessResultSchema.parse({
+            status: "unsupported",
+            code: "MINI_APP_DEBUG_UNSUPPORTED",
+            message: "Mini app debugging is unavailable for this controlled instance.",
+          }),
+        };
+      }
+      const input = MiniAppDebugAccessInputSchema.parse(body.input ?? {});
+      return { data: await options.miniAppDebug.access(id, sessionId, input) };
     }
     const input = MiniAppAgentUpdateInputSchema.parse(body.input ?? {});
     const updated = await options.miniApps.update(id, input.appId, {

@@ -142,6 +142,17 @@ import {
   MiniAppBridgeSessionCreatedSchema,
   type MiniAppBridgeBinding,
 } from "@task-handoff/protocol/mini-app-internal";
+import {
+  MiniAppDebugClaimInputSchema,
+  MiniAppDebugClaimResultSchema,
+  MiniAppDebugDenyResultSchema,
+  MiniAppDebugHostRequestInputSchema,
+  MiniAppDebugRequestSnapshotSchema,
+  MiniAppDebugRequestSchema,
+  MiniAppDebugSessionActivateInputSchema,
+  MiniAppDebugSessionReadySchema,
+  MINI_APP_DEBUG_CONTROL_PLANE_HEADER,
+} from "@task-handoff/protocol/mini-app-debug";
 import { AiSessionActionService } from "../sessions/ai-session-actions.ts";
 import { clientRequestTraceId, type RequestTimingDiagnostics } from "@task-handoff/runtime-shared/http/server-timing";
 export { assertAiSessionRuntimePathSupport } from "../sessions/ai-session-actions.ts";
@@ -374,6 +385,7 @@ export class ControlPlaneService {
     hasBackend: boolean;
     entryDocumentAuthorized: boolean;
     bridge?: { session: MiniAppBridgeSession; handshakeNonce: string };
+    bridgeTransport: "message-port" | "electron-debug";
     expiresAtMs: number;
   }>();
 
@@ -1707,6 +1719,119 @@ export class ControlPlaneService {
     );
   }
 
+  async claimMiniAppDebug(
+    instanceId: string,
+    appId: string,
+    requestRef: string,
+    input: unknown,
+    actorRef: string,
+  ) {
+    const body = MiniAppDebugClaimInputSchema.parse({ ...(input as Record<string, unknown>), requestRef });
+    return MiniAppDebugClaimResultSchema.parse(await this.miniAppRequest(
+      instanceId,
+      `/${encodeURIComponent(appId)}/debug/requests/${encodeURIComponent(requestRef)}/claim`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-task-handoff-debug-actor-ref": actorRef,
+          [MINI_APP_DEBUG_CONTROL_PLANE_HEADER]: this.proxyPrivateStore.controlPlaneId(),
+        },
+        body: JSON.stringify({ hostRef: body.hostRef }),
+      },
+    ));
+  }
+
+  async createMiniAppDebugRequest(
+    instanceId: string,
+    appId: string,
+    input: unknown,
+    actorRef: string,
+  ) {
+    const body = MiniAppDebugHostRequestInputSchema.parse(input);
+    return MiniAppDebugRequestSchema.parse(await this.miniAppRequest(
+      instanceId,
+      `/${encodeURIComponent(appId)}/debug/requests`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-task-handoff-debug-actor-ref": actorRef,
+        },
+        body: JSON.stringify(body),
+      },
+    ));
+  }
+
+  async miniAppDebugRequests(instanceId: string) {
+    return MiniAppDebugRequestSnapshotSchema.parse(
+      await this.miniAppRequest(instanceId, "/debug/requests", {
+        headers: { [MINI_APP_DEBUG_CONTROL_PLANE_HEADER]: this.proxyPrivateStore.controlPlaneId() },
+      }),
+    );
+  }
+
+  async denyMiniAppDebug(instanceId: string, appId: string, requestRef: string) {
+    return MiniAppDebugDenyResultSchema.parse(await this.miniAppRequest(
+      instanceId,
+      `/${encodeURIComponent(appId)}/debug/requests/${encodeURIComponent(requestRef)}/deny`,
+      {
+        method: "POST",
+        headers: { [MINI_APP_DEBUG_CONTROL_PLANE_HEADER]: this.proxyPrivateStore.controlPlaneId() },
+      },
+    ));
+  }
+
+  async activateMiniAppDebug(
+    instanceId: string,
+    appId: string,
+    requestRef: string,
+    input: unknown,
+    actorRef: string,
+    publicOrigin: string,
+  ) {
+    const body = MiniAppDebugSessionActivateInputSchema.parse({ ...(input as Record<string, unknown>), requestRef });
+    return MiniAppDebugSessionReadySchema.parse(await this.miniAppRequest(
+      instanceId,
+      `/${encodeURIComponent(appId)}/debug/requests/${encodeURIComponent(requestRef)}/activate`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-task-handoff-debug-actor-ref": actorRef,
+          "x-task-handoff-debug-public-origin": publicOrigin,
+          [MINI_APP_DEBUG_CONTROL_PLANE_HEADER]: this.proxyPrivateStore.controlPlaneId(),
+        },
+        body: JSON.stringify({
+          debugSessionRef: body.debugSessionRef,
+          targetRef: body.targetRef,
+          viewId: body.viewId,
+          bridgeSessionId: body.bridgeSessionId,
+          openingLeaseId: body.openingLeaseId,
+        }),
+      },
+    ));
+  }
+
+  async closeMiniAppDebugSession(
+    instanceId: string,
+    appId: string,
+    debugSessionRef: string,
+    actorRef: string,
+  ) {
+    return z.object({ closed: z.boolean() }).strict().parse(await this.miniAppRequest(
+      instanceId,
+      `/${encodeURIComponent(appId)}/debug/sessions/${encodeURIComponent(debugSessionRef)}`,
+      {
+        method: "DELETE",
+        headers: {
+          "x-task-handoff-debug-actor-ref": actorRef,
+          [MINI_APP_DEBUG_CONTROL_PLANE_HEADER]: this.proxyPrivateStore.controlPlaneId(),
+        },
+      },
+    ));
+  }
+
   async acquireMiniAppOpening(instanceId: string, appId: string, input: MiniAppOpenInput) {
     return MiniAppOpeningLeaseSchema.parse(await this.miniAppRequest(instanceId, `/${encodeURIComponent(appId)}/openings`, {
       method: "POST",
@@ -1751,6 +1876,7 @@ export class ControlPlaneService {
       entryPath: delivery.entry,
       hasBackend: lease.app.hasBackend,
       entryDocumentAuthorized: false,
+      bridgeTransport: "message-port",
       expiresAtMs: Date.parse(lease.expiresAt),
     });
   }
@@ -1765,7 +1891,8 @@ export class ControlPlaneService {
     this.requireMiniAppsEnabled();
     const parsed = MiniAppEntryDocumentInputSchema.parse(input);
     const { token, session } = this.requireMiniAppFrontendRuntimeSessionForLease(instanceId, appId, leaseId);
-    if (session.hasBackend) {
+    const debugTransport = parsed.bridgeTransport === "electron-debug";
+    if (session.hasBackend || debugTransport) {
       if (!parsed.bridgeSessionId || !parsed.handshakeNonce) {
         throw Object.assign(new Error("This mini app requires a Bridge session before its entry document can be authorized."), {
           statusCode: 409,
@@ -1780,6 +1907,7 @@ export class ControlPlaneService {
         });
       }
       session.bridge = { session: bridge.session, handshakeNonce: parsed.handshakeNonce };
+      session.bridgeTransport = parsed.bridgeTransport || "message-port";
     } else if (parsed.bridgeSessionId || parsed.handshakeNonce) {
       throw Object.assign(new Error("This mini app has no backend and cannot use a Bridge session."), {
         statusCode: 400,
@@ -1822,6 +1950,7 @@ export class ControlPlaneService {
             capabilities: session.bridge.session.bridge,
             handshakeNonce: session.bridge.handshakeNonce,
           } : {}),
+          bridgeTransport: session.bridgeTransport,
         },
       } : {}),
     };
@@ -3041,6 +3170,18 @@ export class ControlPlaneService {
   async proxyInstanceWebSocket(instanceId: string, socket: NodeAgentWebSocket, path: string, protocols?: string | string[], headers: Record<string, string> = {}) {
     const instance = await this.requireControlledInstance(instanceId, true) as ControlledInstance;
     this.controlledInstanceGateway.proxyWebSocket(instance, socket, path, protocols, headers);
+  }
+
+  async proxyNodeAgentWebSocket(instanceId: string, socket: NodeAgentWebSocket, route: string, protocols?: string | string[]) {
+    const instance = await this.requireControlledInstance(instanceId, true) as ControlledInstance;
+    if (!instance.target.web || (instance.connectionStatus !== "online" && instance.agentStatus !== "online")) {
+      throw Object.assign(new Error(`Instance ${instance.name} is not reachable.`), {
+        statusCode: 409,
+        code: "INSTANCE_UNREACHABLE",
+      });
+    }
+    const node = this.requireNode(instance.nodeId);
+    this.resolveNodeAgentTransport(node).proxyWebSocket(node, socket, route, protocols);
   }
 
   async instanceConfigSyncState(instanceId: string) {

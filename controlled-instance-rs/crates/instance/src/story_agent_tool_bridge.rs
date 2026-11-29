@@ -173,8 +173,20 @@ pub fn optional_call_id(meta: Option<&Value>) -> Option<&str> {
         .filter(|value| !value.is_empty())
 }
 
+#[cfg(test)]
 pub fn tool_definitions() -> Vec<Value> {
-    TOOL_DEFINITIONS.clone()
+    tool_definitions_for(true)
+}
+
+pub fn tool_definitions_for(mini_app_debug_enabled: bool) -> Vec<Value> {
+    TOOL_DEFINITIONS
+        .iter()
+        .filter(|definition| {
+            mini_app_debug_enabled
+                || definition.get("name").and_then(Value::as_str) != Some("mini_app_debug_access")
+        })
+        .cloned()
+        .collect()
 }
 
 pub fn validate_tool_arguments(name: &str, arguments: &Value) -> Result<(), String> {
@@ -269,6 +281,20 @@ mod tests {
     }
 
     #[test]
+    fn mini_app_debug_tool_is_removed_when_the_debug_domain_is_disabled() {
+        let hidden = tool_definitions_for(false);
+        assert!(hidden
+            .iter()
+            .all(|definition| definition["name"] != "mini_app_debug_access"));
+        assert_eq!(hidden.len(), AiSessionAgentToolName::ALL.len() - 1);
+        let shown = tool_definitions_for(true);
+        assert!(shown
+            .iter()
+            .any(|definition| definition["name"] == "mini_app_debug_access"));
+        assert_eq!(shown.len(), AiSessionAgentToolName::ALL.len());
+    }
+
+    #[test]
     fn mini_app_tools_expose_optional_story_binding_metadata() {
         assert!(validate_tool_arguments(
             "mini_app_create",
@@ -295,6 +321,61 @@ mod tests {
             })
         )
         .is_err());
+    }
+
+    #[test]
+    fn mini_app_debug_tool_uses_only_model_owned_request_fields() {
+        assert!(validate_tool_arguments(
+            "mini_app_debug_access",
+            &json!({ "appId": "mini_app_1", "expectedRevision": 3 })
+        )
+        .is_ok());
+        assert!(validate_tool_arguments(
+            "mini_app_debug_access",
+            &json!({ "requestRef": "debug_request_1" })
+        )
+        .is_ok());
+        for forged in [
+            json!({ "instanceId": "instance_1" }),
+            json!({
+                "appId": "mini_app_1",
+                "expectedRevision": 3,
+                "providerSessionId": "session_1"
+            }),
+            json!({ "requestRef": "debug_request_1", "appId": "mini_app_1" }),
+        ] {
+            assert!(
+                validate_tool_arguments("mini_app_debug_access", &forged).is_err(),
+                "{forged}"
+            );
+        }
+        assert!(validate_tool_output(
+            "mini_app_debug_access",
+            &json!({
+                "status": "ready",
+                "requestRef": "debug_request_1",
+                "debugSessionRef": "debug_session_1",
+                "targetRef": "debug_target_1",
+                "appId": "mini_app_1",
+                "revision": 3,
+                "cdpWebSocketUrl": "wss://control-plane.example.com/debug/cdp/target_1",
+                "token": "cdp_token_1",
+                "expiresAt": "2026-11-29T12:10:00.000Z",
+                "protocolVersion": "2026-11-29",
+                "profile": "mini-app-cdp@1"
+            })
+        )
+        .is_ok());
+        assert!(validate_tool_output(
+            "mini_app_debug_access",
+            &json!({
+                "status": "pending",
+                "requestRef": "debug_request_1",
+                "expiresAt": "2026-11-29T12:01:00.000Z",
+                "message": "Waiting for an Electron debug host."
+            })
+        )
+        .is_ok());
     }
 
     #[test]

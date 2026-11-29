@@ -12,6 +12,7 @@ export * from "./agent-run-instance.ts";
 export * from "./ai-session-agent-tools.ts";
 export * from "./browser-agent-tools.ts";
 export * from "./mini-app-agent-tools.ts";
+export * from "./mini-app-debug.ts";
 export * from "./story-agent-tools.ts";
 export * from "./story-agent-authorization.ts";
 export * from "./app-sessions.ts";

@@ -24,6 +24,7 @@ import { MiniAppCapabilityBroker, type MiniAppCapabilityEnvironment } from "./ca
 import type { MiniAppLoadedBackendPackage } from "./package.ts";
 import type { MiniAppProviderProbe } from "@task-handoff/mini-app-protocol";
 import type { MiniAppProviderRegistry } from "./provider.ts";
+import type { MiniAppInvocationDiagnostics } from "./debug-trace.ts";
 
 export type MiniAppRuntimeCapabilityOptions = Omit<
   MiniAppCapabilityEnvironment,
@@ -44,6 +45,7 @@ export type MiniAppRuntimeInvokeInput = {
   timeoutMs?: number;
   signal?: AbortSignal;
   capabilities: MiniAppRuntimeCapabilityOptions;
+  diagnostics?: MiniAppInvocationDiagnostics;
 };
 
 export type MiniAppRuntimeOptions = {
@@ -228,6 +230,7 @@ export class MiniAppRuntime {
         timeoutMs,
         signal: controller.signal,
         broker,
+        ...(input.diagnostics ? { diagnostics: input.diagnostics } : {}),
       }).finally(() => {
         input.signal?.removeEventListener("abort", abort);
         this.activeInvocations = Math.max(0, this.activeInvocations - 1);
@@ -304,6 +307,7 @@ export class MiniAppRuntime {
     timeoutMs: number;
     signal: AbortSignal;
     broker: MiniAppCapabilityBroker;
+    diagnostics?: MiniAppInvocationDiagnostics;
   }): Promise<MiniAppInvokeOutcome> {
     let provider: ReturnType<MiniAppProviderRegistry["get"]>;
     try {
@@ -354,6 +358,7 @@ export class MiniAppRuntime {
       timeoutMs: number;
       signal: AbortSignal;
       broker: MiniAppCapabilityBroker;
+      diagnostics?: MiniAppInvocationDiagnostics;
     },
   ) {
     let timedOut = false;
@@ -376,6 +381,7 @@ export class MiniAppRuntime {
       timeoutMs: input.timeoutMs,
       maxOutputBytes: input.method.maxOutputBytes,
       signal: controller.signal,
+      ...(input.diagnostics?.stderr ? { stderr: input.diagnostics.stderr } : {}),
       hostCall: async (call: MiniAppHostCallFrame) => input.broker.call(call),
     });
     const deadline = new Promise<never>((_resolve, reject) => {

@@ -329,7 +329,7 @@
       v-if="!standaloneMode"
       :items="actionInboxItems"
       :collapsed="actionInboxCollapsed"
-      :busy-key="aiApprovalBusyKey || operationApprovalBusyKey || storyDecisionBusyKey || deviceTrustBusyKey || nodeControlPlaneTrustBusyKey || browserAccessBusyKey || thctlConnectionBusyKey"
+      :busy-key="aiApprovalBusyKey || operationApprovalBusyKey || storyDecisionBusyKey || deviceTrustBusyKey || nodeControlPlaneTrustBusyKey || browserAccessBusyKey || thctlConnectionBusyKey || miniAppDebugBusyKey"
       :error="actionInboxError"
       @collapse="actionInboxCollapsed = true"
       @resolve="resolveActionInboxApproval"
@@ -338,6 +338,7 @@
       @decide-node-control-plane="decideActionInboxNodeControlPlaneTrust"
       @decide-browser-access="decideActionInboxBrowserAccess"
       @decide-thctl-connection="decideActionInboxThctlConnection"
+      @decide-mini-app-debug="decideActionInboxMiniAppDebug"
       @decide-story="decideActionInboxStoryDecision"
       @cancel-story="cancelActionInboxStoryDecision"
       @open-story="openActionInboxStory"
@@ -757,6 +758,7 @@ import { useDeviceTrustStore } from "./action-inbox/useDeviceTrustStore";
 import { useNodeControlPlaneTrustInbox } from "./action-inbox/useNodeControlPlaneTrustInbox";
 import { useStoryDecisionInbox } from "./action-inbox/useStoryDecisionInbox";
 import { useBrowserAccessRequests } from "./action-inbox/useBrowserAccessRequests";
+import { useMiniAppDebugRequests } from "./action-inbox/useMiniAppDebugRequests";
 import { thctlInstanceConnectionsContextKey, useThctlInstanceConnections } from "./action-inbox/useThctlInstanceConnections";
 import { thctlConnectionInstancesForMode } from "./action-inbox/thctlInstanceConnectionProjection";
 import AgentView from "./agent/AgentView.vue";
@@ -795,6 +797,7 @@ import SettingsModal from "./settings/SettingsModal.vue";
 import { buildSettingsSections, findSettingsSectionGroup, type SettingsSection } from "./settings/settingsSections";
 import { type NodeJoinedEvent } from "@task-handoff/protocol/control-plane";
 import { supportsControlledInstanceMiniApps } from "@task-handoff/protocol/control-plane";
+import { MiniAppDebugSessionChangedEventSchema } from "@task-handoff/protocol/mini-app-debug";
 import type { RepositorySessionKind } from "@task-handoff/protocol/repository";
 import type { Story, StoryAction, StoryDecision } from "@task-handoff/protocol/stories";
 import { useActiveInstanceSessions, type BrowserPageSurface } from "./instance-detail/useActiveInstanceSessions";
@@ -818,6 +821,7 @@ import { buildInstanceDetailPath, openInstanceDetailWindow, switchDesktopInstanc
 import { consumeInstanceDetailSelection, instanceDetailSelectionStorageKey, persistInstanceDetailSelection, type InstanceDetailSelection } from "./instance-detail/instanceDetailSelection";
 import { createWebInstanceWindowCoordinator } from "./instance-detail/instanceWindowCoordinator";
 import { canUseNativeProjectFolderPicker } from "./nodePath";
+import { canUseDesktopMiniAppDebug } from "../../lib/desktopBridge";
 import WorkbenchLayoutContextMenu from "./shared/WorkbenchLayoutContextMenu.vue";
 import { closeAiSessionBatch } from "./closeAiSessionBatch";
 import type { InstanceContextMenuCommandEvent } from "./shared/instanceContextMenu";
@@ -1271,6 +1275,10 @@ watch(() => [authSession.data.value?.user?.id, operationApprovalsAccessible.valu
 }, { immediate: true });
 const storyDecisionInbox = useStoryDecisionInbox(() => !standaloneMode.value);
 const browserAccessRequests = useBrowserAccessRequests(() => boardInstancesWithAiSessions.value, () => !standaloneMode.value);
+const miniAppDebugRequests = useMiniAppDebugRequests(
+  () => boardInstancesWithAiSessions.value,
+  () => !standaloneMode.value && canUseDesktopMiniAppDebug(),
+);
 const browserAccessRequestItems = computed(() => browserAccessRequests.items.value.map((item) => {
   const instance = boardInstancesWithAiSessions.value.find((entry) => entry.id === item.instanceId);
   const session = instance?.aiSessions.sessions.find((entry) => entry.id === item.request.requesterSessionRef);
@@ -1279,6 +1287,10 @@ const browserAccessRequestItems = computed(() => browserAccessRequests.items.val
     ...(instance?.name ? { instanceName: instance.name } : {}),
     ...(session?.title ? { sessionTitle: session.title } : {}),
   };
+}));
+const miniAppDebugRequestItems = computed(() => miniAppDebugRequests.items.value.map((item) => {
+  const appName = miniAppCatalog.app(item.instanceId, item.request.binding.appId)?.name;
+  return appName ? { ...item, appName } : item;
 }));
 const thctlConnectionInstances = computed(() => thctlConnectionInstancesForMode(
   boardInstancesWithAiSessions.value,
@@ -1296,6 +1308,7 @@ const actionInboxItems = computed<ActionInboxItem[]>(() => mergeActionInboxItems
   managedNodeControlPlaneTrust.trust.value,
   browserAccessRequestItems.value,
   thctlConnections.items.value,
+  miniAppDebugRequestItems.value,
 ));
 const actionInboxCollapsed = ref(false);
 const actionInboxError = ref("");
@@ -1305,6 +1318,7 @@ const deviceTrustBusyKey = ref("");
 const nodeControlPlaneTrustBusyKey = ref("");
 const browserAccessBusyKey = ref("");
 const thctlConnectionBusyKey = ref("");
+const miniAppDebugBusyKey = ref("");
 
 function actionInboxPreview(item: ActionInboxItem) {
   if (item.type === "ai-session-approval") return `${item.instanceName} · ${item.session.title || item.session.id}`;
@@ -1313,6 +1327,7 @@ function actionInboxPreview(item: ActionInboxItem) {
   if (item.type === "node-control-plane-trust") return `${t("navigation.nodeControlPlaneTrust.title")} · ${item.trust.displayName || item.trust.nodeHandle}`;
   if (item.type === "browser-access-request") return `${t("navigation.browserAccessRequest.title")} · ${item.instanceName}`;
   if (item.type === "thctl-instance-connection-request") return `${t("navigation.thctlInstanceConnection.title")} · ${item.instanceName}`;
+  if (item.type === "mini-app-debug-request") return `${t("navigation.miniAppDebugRequest.title")} · ${item.instanceName}`;
   return `${t("navigation.operationApproval")} · ${item.request.targetId}`;
 }
 
@@ -1422,6 +1437,45 @@ async function decideActionInboxThctlConnection(
     await thctlConnections.refresh(item.instanceId).catch(() => undefined);
   } finally {
     thctlConnectionBusyKey.value = "";
+  }
+}
+
+async function decideActionInboxMiniAppDebug(
+  item: Extract<ActionInboxItem, { type: "mini-app-debug-request" }>,
+  decision: "approve" | "deny",
+) {
+  if (miniAppDebugBusyKey.value) return;
+  actionInboxError.value = "";
+  miniAppDebugBusyKey.value = item.key;
+  try {
+    if (decision === "deny") {
+      await miniAppDebugRequests.deny(item);
+      return;
+    }
+    if (!canUseDesktopMiniAppDebug()) throw new Error(t("sessions.tabs.miniAppDebugUnavailable"));
+    await miniAppCatalog.ensure([item.instanceId]);
+    const app = miniAppCatalog.app(item.instanceId, item.request.binding.appId);
+    if (!app) throw new Error(t("sessions.tabs.miniAppLoadFailed"));
+    const claim = await sharedControlPlaneClient.miniApps.claimDebugRequest(
+      item.instanceId,
+      item.request.binding.appId,
+      {
+        requestRef: item.request.requestRef,
+        hostRef: miniAppDebugHostRef,
+      },
+    );
+    miniAppDebugRequests.remove(item);
+    openMiniAppTab(item.instanceId, app, "electron-debug", {
+      requestRef: claim.requestRef,
+      debugSessionRef: claim.debugSessionRef,
+      revision: claim.binding.revision,
+      frontendDigest: claim.binding.frontendDigest,
+    });
+  } catch (error) {
+    actionInboxError.value = errorText(error);
+    await miniAppDebugRequests.refresh(item.instanceId).catch(() => undefined);
+  } finally {
+    miniAppDebugBusyKey.value = "";
   }
 }
 
@@ -1813,6 +1867,23 @@ const topbarNodeName = computed(() => {
 const showManualRefresh = false;
 const refreshing = computed(() => board.isFetching.value || controlPlane.isFetching.value);
 const lastNodeJoinedEvent = ref<NodeJoinedEvent>();
+const miniAppDebugHostRef = `desktop_host_${createBrowserUuid()}`;
+
+function handleMiniAppDebugRequest(payload: unknown) {
+  if (miniAppDebugRequests.applyEvent(payload)) return true;
+  const sessionEvent = MiniAppDebugSessionChangedEventSchema.safeParse(payload);
+  if (!sessionEvent.success) return false;
+  const event = sessionEvent.data;
+  if (event.status === "revoked" || event.status === "expired" || event.status === "failed" || event.status === "closed") {
+    closeMiniAppTab(event.instanceId, event.appId, event.debugSessionRef);
+  }
+  return true;
+}
+
+async function recoverMiniAppDebugRequests() {
+  await miniAppDebugRequests.recover();
+}
+
 useControlPlaneEvents({
   instanceId: sessionQueryInstanceId,
   resourceMetricInstanceIds: resourceMetricEventInstanceIds,
@@ -1849,6 +1920,7 @@ useControlPlaneEvents({
     recoverOpen: () => canManageSettings.value ? deviceTrustStore.recover() : undefined,
   },
   miniApps: miniAppCatalog,
+  miniAppDebug: { applyEvent: handleMiniAppDebugRequest, recoverOpen: recoverMiniAppDebugRequests },
   onAuthoritativeState(authoritative) {
     if (!authoritative) {
       deviceTrustStore.reset();
@@ -1921,6 +1993,8 @@ const {
   browserPages,
   openBrowserPageTab,
   openMiniAppsTab,
+  openMiniAppTab,
+  closeMiniAppTab,
 } = useActiveInstanceSessions({
   activeInstance: activeInstanceWithAiSessions,
   routeSessionRemoteDesktop: routeStoryRemoteDesktop,

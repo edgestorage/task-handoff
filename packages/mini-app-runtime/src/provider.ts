@@ -21,6 +21,7 @@ export type MiniAppProviderInvokeRequest = {
   capabilities: readonly MiniAppCapability[];
   timeoutMs: number;
   maxOutputBytes: number;
+  stderr?(line: string): void;
   signal?: AbortSignal;
   hostCall(call: MiniAppHostCallFrame, signal?: AbortSignal): Promise<unknown>;
 };
@@ -109,6 +110,7 @@ export class LocalExecutionProvider implements BackendExecutionProvider {
           maxOutputBytes: request.maxOutputBytes,
           maxInputBytes: 1024 * 1024,
         },
+        ...(request.stderr ? { stderr: request.stderr } : {}),
         ...(request.signal ? { signal: request.signal } : {}),
         hostCall: request.hostCall,
       });

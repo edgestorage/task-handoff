@@ -363,6 +363,26 @@ ${anchorNavigationSource()}
 })();`;
 }
 
+/** Electron debug webview bootstrap. The guest preload only forwards the
+ * authenticated SDK envelope over a fixed, stateful host channel. */
+export function createMiniAppElectronDebugBootstrapScript(
+  catalog: MiniAppBackendStatus,
+  capabilities: MiniAppBrowserBridgeCapabilities,
+  token: string,
+) {
+  return `(() => {
+  "use strict";
+  const transport = window.taskHandoffMiniAppDebugBridge;
+  if (!transport || typeof transport.send !== "function" || typeof transport.onMessage !== "function") return;
+  const token = ${safeJson(token)};
+  function sendBridgeRequest(message) { transport.send({ token, request: message }); }
+  function closeBridgeTransport() {}
+${miniAppSdkFacadeSource(catalog, capabilities)}
+  transport.onMessage((message) => receiveBridgeResponse(message));
+${anchorNavigationSource()}
+})();`;
+}
+
 export function createMiniAppWebViewResponseScript(response: MiniAppSdkResponse) {
   const payload = JSON.stringify(MiniAppSdkResponseSchema.parse(response))
     .replace(/</g, "\\u003c")

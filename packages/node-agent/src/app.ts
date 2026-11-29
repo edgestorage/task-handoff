@@ -74,6 +74,8 @@ import { registerNodeStoryRoutes } from "./stories/routes.ts";
 import { MiniAppService } from "./mini-apps/service.ts";
 import { registerMiniAppRoutes } from "./mini-apps/routes.ts";
 import { createMiniAppEventPublisher } from "./mini-apps/events.ts";
+import { MiniAppDebugService } from "./mini-apps/debug-service.ts";
+import { miniAppDebugFeatureEnabled } from "./runtimes/runtime-feature-environment.ts";
 import { registerNodeAgentDefinitionRoutes, registerNodeAgentOrchestrationRoutes, registerNodeAgentRunRoutes, registerNodeStoryAgentEntryRoutes } from "./agents/routes.ts";
 import { AgentDefinitionService } from "./agents/service.ts";
 import { AgentOrchestrationService } from "./agents/orchestration-service.ts";
@@ -1159,6 +1161,9 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
   app.decorate("nodeAgentIdentityService", identity);
   app.decorate("nodeAgentResolveInstanceNodeAgentUrl", resolveNodeAgentUrlForInstance);
   await app.register(websocket, { options: TASK_HANDOFF_WEBSOCKET_SERVER_OPTIONS });
+  const miniAppsEnabled = process.env.TASK_HANDOFF_MINI_APPS_ENABLED === "1";
+  const miniAppDebugEnabled = miniAppsEnabled && miniAppDebugFeatureEnabled(process.env);
+  let miniAppDebug: MiniAppDebugService | undefined;
   const eventForwarder = new NodeAgentInstanceEventForwarder(state, token, {
     logger: app.log,
     safetyIntervalMs: Number(process.env.TASK_HANDOFF_EVENT_CONNECTION_SAFETY_INTERVAL_MS) || undefined,
@@ -1174,15 +1179,42 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
         });
       },
     },
+    aiSessionRemoval: {
+      removed: (instanceId, sessionIds) => miniAppDebug?.revokeAiSessions(instanceId, sessionIds),
+      snapshot: (instanceId, sessionIds) => miniAppDebug?.reconcileAiSessions(instanceId, sessionIds),
+    },
+    instanceEventDemand: {
+      wants: (instance) => miniAppDebug?.wantsInstanceEvents(instance.id) === true,
+    },
   });
+  const publishMiniAppEvent = createMiniAppEventPublisher(eventForwarder);
   const miniApps = new MiniAppService({
     state,
     repository: storyRepository.miniApps,
     fetchImpl,
     resolveInstanceWeb,
-    publish: createMiniAppEventPublisher(eventForwarder),
+    publish: publishMiniAppEvent,
+    onAppChanged: (instanceId, appId) => {
+      miniApps.revokeBridgeSessionsForApp(instanceId, appId);
+      miniAppDebug?.revokeApp(instanceId, appId);
+    },
   });
-  const miniAppsEnabled = process.env.TASK_HANDOFF_MINI_APPS_ENABLED === "1";
+  if (miniAppDebugEnabled) {
+    miniAppDebug = new MiniAppDebugService({
+      state,
+      repository: storyRepository.miniApps,
+      bridgeSessions: miniApps,
+      bridgeOperations: {
+        invoke: (instanceId, appId, binding, input) => miniApps.invokeBridge(instanceId, appId, binding, input as never),
+        invokeDebug: (instanceId, appId, binding, input) => miniApps.invokeBridgeDebug(instanceId, appId, binding, input as never),
+        cancel: (instanceId, appId, binding, input) => miniApps.cancelBridge(instanceId, appId, binding, input as never),
+        catalog: (instanceId, appId, binding) => miniApps.catalogBridge(instanceId, appId, binding),
+      },
+      publish: publishMiniAppEvent,
+      closeBridge: ({ instanceId, appId, binding }) => miniApps.closeBridgeSession(instanceId, appId, binding).then(() => undefined),
+      onInstanceEventDemandChanged: () => eventForwarder.syncNow(),
+    });
+  }
   const convergence = new RuntimeConvergenceCoordinator(state.controlledInstances, desiredControlledInstanceVersion, {
     isInstalled: async (instance, desiredVersion) => {
       const artifact = await resolveArtifactForInstance(instance, desiredVersion);
@@ -2154,7 +2186,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     contextResolution: storyContextResolution,
     decisions: storyDecisions,
     agentRuns,
-    ...(miniAppsEnabled ? { miniApps } : {}),
+    ...(miniAppsEnabled ? { miniApps, ...(miniAppDebug ? { miniAppDebug } : {}) } : {}),
     onToolPolicyInvalidated: (event) => storyToolPolicyInvalidation.notify(event),
   });
 
@@ -2327,6 +2359,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     retireInstanceData: (id) => {
       persistenceMaintenance.retire(id);
     },
+    revokeDebug: (id) => miniAppDebug?.revokeInstance(id),
     releaseEnvironmentImage: (imageId) => environmentTemplates.releaseUnusedImage(imageId),
     diagnostic: logDiagnostic,
   }, instanceOperations);
@@ -2341,7 +2374,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     },
   });
 
-  registerMiniAppRoutes(app, miniApps, { enabled: miniAppsEnabled });
+  registerMiniAppRoutes(app, miniApps, { enabled: miniAppsEnabled, ...(miniAppDebug ? { debug: miniAppDebug } : {}) });
 
   let miniAppRetentionRunning = false;
   const reconcileMiniAppRetention = () => {

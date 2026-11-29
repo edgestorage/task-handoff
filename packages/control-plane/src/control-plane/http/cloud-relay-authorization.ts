@@ -178,7 +178,7 @@ function apiRouteAuthorization(method: string, path: string): { action: ControlP
   }
   if (path.startsWith("/api/controlled-instances")) {
     if (/^\/api\/controlled-instances\/[^/]+\/mini-apps(?:\/|$)/.test(path)) {
-      const interactive = /\/openings(?:\/|$)|\/frontend(?:\/|$)|\/bridge(?:\/|$)/.test(path);
+      const interactive = /\/openings(?:\/|$)|\/frontend(?:\/|$)|\/bridge(?:\/|$)|\/debug(?:\/|$)/.test(path);
       return { action: interactive ? "interactive-access" : action, resource: { type: "instance" } };
     }
     const repository = /^\/api\/controlled-instances\/([^/]+)\/repository(?:\/(?:context|directories|files|changes|diff|worktrees|worktrees\/remove|worktrees\/move-to-main|worktrees\/move-to-main\/preflight|branches))?$/.exec(path);

@@ -791,6 +791,8 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   const miniAppRoot = process.env.TASK_HANDOFF_MINI_APP_ROOT || path.join(storagePaths.dataDir, "mini-apps");
   const miniAppPackageStore = new MiniAppPackageStore(miniAppRoot);
   const miniAppsEnabled = process.env.TASK_HANDOFF_MINI_APPS_ENABLED === "1";
+  const miniAppDebugDisabled = ["0", "false", "off", "no"].includes((process.env.TASK_HANDOFF_MINI_APP_DEBUG_ENABLED || "").trim().toLowerCase());
+  const miniAppDebugEnabled = miniAppsEnabled && !miniAppDebugDisabled;
   let miniAppRuntime: MiniAppRuntime | undefined;
   let miniAppBridge: MiniAppBridgeController | undefined;
   let miniAppEngineCapabilities: Awaited<ReturnType<MiniAppRuntime["probeProvider"]>>["engines"] | undefined;
@@ -1003,6 +1005,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     desktopService.status(),
     browserControl.capabilities(),
     miniAppEngineCapabilities,
+    miniAppDebugEnabled,
   ));
   const resolveStoryCreateAppendedPrompt = async (storyId?: string) => {
     if (!storyId || !nodeAgentClient.enabled() || !(await nodeAgentClient.supportsStoryContextPrompting())) return undefined;
@@ -2592,6 +2595,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       desktopService.status(),
       browserControl.capabilities(),
       miniAppEngineCapabilities,
+      miniAppDebugEnabled,
     );
     return {
       data: {
@@ -2604,7 +2608,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   });
 
   app.get("/api/instance/capabilities", async () => ({
-    data: controlledInstanceCapabilities(appRuntime, aiSessionController.timelineCapabilities(), aiSessionProviderCapabilities(), gitCredentialBrokerInstalled, installEnvironment, desktopService.status(), browserControl.capabilities(), miniAppEngineCapabilities),
+    data: controlledInstanceCapabilities(appRuntime, aiSessionController.timelineCapabilities(), aiSessionProviderCapabilities(), gitCredentialBrokerInstalled, installEnvironment, desktopService.status(), browserControl.capabilities(), miniAppEngineCapabilities, miniAppDebugEnabled),
   }));
 
   app.get("/api/workspace/status", async () => ({

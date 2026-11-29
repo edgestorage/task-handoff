@@ -36,6 +36,10 @@ const record = {
 
 function fixture() {
   const requests: Array<{ path: string; init?: RequestInit }> = [];
+  const pathInstanceId = (path: string) => {
+    const match = path.match(/^\/api\/controlled-instances\/([^/]+)\/mini-apps/);
+    return match ? decodeURIComponent(match[1]!) : record.instanceId;
+  };
   const transport: ControlPlaneClientTransport = {
     async request(path, schema, init) {
       requests.push({ path, init });
@@ -99,6 +103,83 @@ function fixture() {
       }
       if (path.endsWith("/backend/cancel")) return schema.parse({ data: { cancelled: true } });
       if (path.endsWith("/backend/catalog")) return schema.parse({ data: backend });
+      if (path.endsWith("/debug/requests") && init?.method !== "POST") {
+        return schema.parse({ data: {
+          instanceId: pathInstanceId(path),
+          requests: [{
+            requestRef: "mini_app_debug_request_one",
+            binding: {
+              instanceId: record.instanceId,
+              appId: record.id,
+              revision: record.revision,
+              frontendDigest: digest,
+            },
+            state: "pending",
+            createdAt: timestamp,
+            updatedAt: timestamp,
+            expiresAt: timestamp,
+            debugSessionRef: "mini_app_debug_session_one",
+          }],
+        } });
+      }
+      if (path.endsWith("/debug/requests") && init?.method === "POST") {
+        return schema.parse({ data: {
+          requestRef: "mini_app_debug_request_one",
+          binding: {
+            instanceId: record.instanceId,
+            appId: record.id,
+            revision: record.revision,
+            frontendDigest: digest,
+          },
+          state: "pending",
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          expiresAt: timestamp,
+          debugSessionRef: "mini_app_debug_session_one",
+        } });
+      }
+      if (path.endsWith("/debug/requests/mini_app_debug_request_one/claim")) {
+        return schema.parse({ data: {
+          requestRef: "mini_app_debug_request_one",
+          debugSessionRef: "mini_app_debug_session_one",
+          binding: {
+            instanceId: record.instanceId,
+            appId: record.id,
+            revision: record.revision,
+            frontendDigest: digest,
+          },
+          expiresAt: timestamp,
+        } });
+      }
+      if (path.endsWith("/debug/requests/mini_app_debug_request_one/deny")) {
+        return schema.parse({ data: { requestRef: "mini_app_debug_request_one", denied: true } });
+      }
+      if (path.endsWith("/debug/requests/mini_app_debug_request_one/activate")) {
+        return schema.parse({ data: {
+          debugSession: {
+            debugSessionRef: "mini_app_debug_session_one",
+            targetRef: "mini_app_debug_target_one",
+            binding: {
+              instanceId: record.instanceId,
+              appId: record.id,
+              revision: record.revision,
+              frontendDigest: digest,
+              viewId: "view_one",
+              bridgeSessionId: "mini_app_bridge_one",
+              openingLeaseId: "lease_one",
+              actorRef: "actor_one",
+            },
+            status: "opening",
+            createdAt: timestamp,
+            updatedAt: timestamp,
+            expiresAt: timestamp,
+          },
+          host: { hostToken: "host_token", hostRelayPath: "/debug/host/target", expiresAt: timestamp },
+          cdpWebSocketUrl: "wss://control-plane.test/debug/cdp/target",
+          cdpToken: "cdp_token",
+        } });
+      }
+      if (init?.method === "DELETE" && path.includes("/debug/sessions/")) return schema.parse({ data: { closed: true } });
       if (init?.method === "DELETE" && path.includes("/bridge/sessions/")) return schema.parse({ data: { closed: true } });
       if (init?.method === "DELETE" && path.includes("/openings/")) return schema.parse({ data: { released: true } });
       if (init?.method === "DELETE") return schema.parse({ data: { deleted: true } });
@@ -150,9 +231,28 @@ test("mini-app client keeps instance and App identity in every route", async () 
   await api.cancelBridge("cin/one", "app/one", bridge.id, { requestId: "sdk_request_one" });
   await api.catalogBridge("cin/one", "app/one", bridge.id);
   await api.closeBridgeSession("cin/one", "app/one", bridge.id);
+  const debugRequests = await api.debugRequests("cin/one");
+  const debugRequest = await api.createDebugRequest("cin/one", "app/one", { expectedRevision: 2 });
+  const claim = await api.claimDebugRequest("cin/one", "app/one", {
+    requestRef: debugRequest.requestRef,
+    hostRef: "desktop_host_one",
+  });
+  const denied = await api.denyDebugRequest("cin/one", "app/one", debugRequest.requestRef);
+  const debugSession = await api.activateDebugSession("cin/one", "app/one", {
+    requestRef: claim.requestRef,
+    debugSessionRef: claim.debugSessionRef,
+    targetRef: "mini_app_debug_target_one",
+    viewId: "view_one",
+    bridgeSessionId: bridge.id,
+    openingLeaseId: "lease_one",
+  });
+  await api.closeDebugSession("cin/one", "app/one", debugSession.debugSession.debugSessionRef);
 
   assert.deepEqual(file.body, new Uint8Array([1, 2, 3]));
   assert.equal(file.contentType, "text/html");
+  assert.equal(debugRequests.instanceId, "cin/one");
+  assert.equal(debugRequests.requests[0]?.requestRef, "mini_app_debug_request_one");
+  assert.deepEqual(denied, { requestRef: "mini_app_debug_request_one", denied: true });
   assert.deepEqual(requests.map(({ path, init }) => [path, init?.method]), [
     ["/api/controlled-instances/cin%2Fone/mini-apps", undefined],
     ["/api/controlled-instances/cin%2Fone/mini-apps/events?after=7&limit=50", undefined],
@@ -174,5 +274,11 @@ test("mini-app client keeps instance and App identity in every route", async () 
     ["/api/controlled-instances/cin%2Fone/mini-apps/app%2Fone/bridge/sessions/mini_app_bridge_one/backend/cancel", "POST"],
     ["/api/controlled-instances/cin%2Fone/mini-apps/app%2Fone/bridge/sessions/mini_app_bridge_one/backend/catalog", "POST"],
     ["/api/controlled-instances/cin%2Fone/mini-apps/app%2Fone/bridge/sessions/mini_app_bridge_one", "DELETE"],
+    ["/api/controlled-instances/cin%2Fone/mini-apps/debug/requests", undefined],
+    ["/api/controlled-instances/cin%2Fone/mini-apps/app%2Fone/debug/requests", "POST"],
+    ["/api/controlled-instances/cin%2Fone/mini-apps/app%2Fone/debug/requests/mini_app_debug_request_one/claim", "POST"],
+    ["/api/controlled-instances/cin%2Fone/mini-apps/app%2Fone/debug/requests/mini_app_debug_request_one/deny", "POST"],
+    ["/api/controlled-instances/cin%2Fone/mini-apps/app%2Fone/debug/requests/mini_app_debug_request_one/activate", "POST"],
+    ["/api/controlled-instances/cin%2Fone/mini-apps/app%2Fone/debug/sessions/mini_app_debug_session_one", "DELETE"],
   ]);
 });

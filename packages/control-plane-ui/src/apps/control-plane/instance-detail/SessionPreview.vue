@@ -157,7 +157,7 @@
               </DropdownMenuTrigger>
               <DropdownMenuContent class="app-launch-menu" align="start" :side-offset="6">
                 <ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll">
-                  <AppLaunchMenuItems :apps="launchableApps" :folders="projectFolders" :instance="instance" :launching="launchingApp" :mini-apps="miniApps" single-line-apps @launch="(appId, cwdFolderId, profileId) => launchApp(appId, cwdFolderId, profileId)" @focus-session="(sessionId) => $emit('selectSession', sessionId)" @more-mini-apps="openMiniAppsCatalog" @new-project="openProjectPicker" />
+                  <AppLaunchMenuItems :apps="launchableApps" :folders="projectFolders" :instance="instance" :launching="launchingApp" :mini-apps="miniApps" single-line-apps @launch="(appId, cwdFolderId, profileId) => launchApp(appId, cwdFolderId, profileId)" @debug-launch="launchMiniAppDebug" @focus-session="(sessionId) => $emit('selectSession', sessionId)" @more-mini-apps="openMiniAppsCatalog" @new-project="openProjectPicker" />
                   <DropdownMenuSeparator />
                   <DropdownMenuItem class="app-launch-menu-item" @select="$emit('openSettings', instance.id, 'apps')">
                     <Boxes :size="14" />
@@ -855,6 +855,11 @@ async function commitSessionRename(session: SessionTab) {
 function launchApp(appId: string, cwdFolderId?: string, profileId?: string) {
   emit("update:appLaunchMenuOpen", false);
   emit("launchApp", props.instance, appId, cwdFolderId, profileId ? { profileId } : undefined);
+}
+
+function launchMiniAppDebug(appId: string) {
+  emit("update:appLaunchMenuOpen", false);
+  emit("launchApp", props.instance, appId, undefined, { renderMode: "electron-debug" });
 }
 
 function openMiniAppsCatalog() {

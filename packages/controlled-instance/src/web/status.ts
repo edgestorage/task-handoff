@@ -21,6 +21,11 @@ import { thctlInstanceConnectionsCapability } from "./thctl-instance-connections
 import { workspaceGitEnvironmentValue } from "@task-handoff/protocol/workspace-git";
 import { INSTANCE_SHELL_PROTOCOL_VERSION } from "@task-handoff/protocol/instance-shell";
 import { supportedMiniAppCapabilities, unsupportedMiniAppCapabilities } from "@task-handoff/protocol/mini-apps";
+import {
+  MINI_APP_DEBUG_MCP_TOOL,
+  MINI_APP_DEBUG_PROFILE,
+  MINI_APP_DEBUG_PROTOCOL_VERSION,
+} from "@task-handoff/protocol/mini-app-debug";
 import type { MiniAppEngineCapability } from "@task-handoff/mini-app-protocol";
 import { TriggerStore } from "../triggers/store";
 
@@ -208,6 +213,7 @@ export function controlledInstanceCapabilities(
   remoteDesktop?: RemoteDesktopCapabilities,
   embeddedBrowserChannel?: EmbeddedBrowserChannelCapabilities,
   miniAppEngines?: readonly MiniAppEngineCapability[],
+  miniAppDebugEnabled = true,
 ): ControlledInstanceCapabilities {
   const inventory = appRuntime.appInventory();
   const available = inventory.items.filter((item) => item.availability === "available");
@@ -277,6 +283,15 @@ export function controlledInstanceCapabilities(
       miniApps: miniAppEngines === undefined
         ? unsupportedMiniAppCapabilities()
         : supportedMiniAppCapabilities({ engines: miniAppEngines }),
+      ...(miniAppEngines === undefined ? {} : {
+        miniAppDebug: {
+          protocolVersion: MINI_APP_DEBUG_PROTOCOL_VERSION,
+          supported: miniAppDebugEnabled,
+          transports: ["cdp-websocket", "mcp"],
+          profiles: [MINI_APP_DEBUG_PROFILE],
+          mcpTool: MINI_APP_DEBUG_MCP_TOOL,
+        },
+      }),
       aiSessionConversationAttachments: {
         metadataAgents: availableProviders.filter((provider) => provider.actions.send).map((provider) => provider.agent),
         contentAgents: availableProviders.filter((provider) => provider.actions.send).map((provider) => provider.agent),
@@ -316,6 +331,7 @@ export async function controlledInstanceSnapshot(
   remoteDesktop?: RemoteDesktopCapabilities,
   embeddedBrowserChannel?: EmbeddedBrowserChannelCapabilities,
   miniAppEngines?: readonly MiniAppEngineCapability[],
+  miniAppDebugEnabled = true,
 ) {
   const appSessions = appRuntime.listSessions();
   return {
@@ -325,7 +341,7 @@ export async function controlledInstanceSnapshot(
     protocolVersion: CONTROL_PLANE_PROTOCOL_VERSION,
     build: buildInfo(),
     controlMode: (controlledMode() ? "controlled" : "standalone") as "standalone" | "controlled",
-    capabilities: controlledInstanceCapabilities(appRuntime, aiSessionTimeline, aiSessionProviders, gitCredentialBrokerInstalled, installEnvironment, remoteDesktop, embeddedBrowserChannel, miniAppEngines),
+    capabilities: controlledInstanceCapabilities(appRuntime, aiSessionTimeline, aiSessionProviders, gitCredentialBrokerInstalled, installEnvironment, remoteDesktop, embeddedBrowserChannel, miniAppEngines, miniAppDebugEnabled),
     appInventory: appRuntime.appInventory(),
     apps: {
       runningCount: appRuntime.runningSessionCount(),

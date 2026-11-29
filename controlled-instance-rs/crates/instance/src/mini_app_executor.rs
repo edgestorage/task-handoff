@@ -25,6 +25,8 @@ use tokio::{
 };
 use uuid::Uuid;
 
+use crate::mini_app_debug_trace::SharedMiniAppDebugTrace;
+
 const MACOS_SANDBOX_PROFILE: &str = "(version 1) (allow default) (deny network*)";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 const STREAM_LIMIT_BYTES: usize = 64 * 1024;
@@ -233,6 +235,7 @@ pub(crate) struct MiniAppExecutionRequest {
     pub max_output_bytes: u64,
     pub cancelled: Arc<AtomicBool>,
     pub host_call: MiniAppHostCallHandler,
+    pub debug_trace: Option<SharedMiniAppDebugTrace>,
 }
 
 #[derive(Debug, Clone)]
@@ -381,8 +384,9 @@ impl MiniAppNodeExecutor {
         })?;
         let stderr = child.stderr.take();
         let stderr_bytes = Arc::new(AtomicUsize::new(0));
-        if let Some(stderr) = stderr {
+        let stderr_task = stderr.map(|stderr| {
             let total = stderr_bytes.clone();
+            let trace = request.debug_trace.clone();
             tokio::spawn(async move {
                 let mut reader = BufReader::new(stderr);
                 let mut line = String::new();
@@ -392,14 +396,17 @@ impl MiniAppNodeExecutor {
                         Ok(0) | Err(_) => break,
                         Ok(read) => {
                             let previous = total.fetch_add(read, Ordering::SeqCst);
+                            if let Some(trace) = trace.as_deref() {
+                                trace.stderr(line.trim_end_matches(['\r', '\n']));
+                            }
                             if previous.saturating_add(read) > STREAM_LIMIT_BYTES {
                                 break;
                             }
                         }
                     }
                 }
-            });
-        }
+            })
+        });
 
         let invoke = serde_json::json!({
             "type": "invoke",
@@ -595,6 +602,9 @@ impl MiniAppNodeExecutor {
         terminate(pid);
         let _ = child.wait().await;
         let _ = stdin.shutdown().await;
+        if let Some(task) = stderr_task {
+            let _ = task.await;
+        }
         outcome
     }
 }

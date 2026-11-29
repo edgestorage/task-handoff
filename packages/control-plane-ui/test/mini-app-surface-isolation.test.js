@@ -6,46 +6,61 @@ const surface = fs.readFileSync(
   new URL("../src/apps/control-plane/instance-detail/MiniAppSurface.vue", import.meta.url),
   "utf8",
 );
+const iframeHost = fs.readFileSync(
+  new URL("../src/apps/control-plane/instance-detail/MiniAppIframeHost.vue", import.meta.url),
+  "utf8",
+);
+const controller = fs.readFileSync(
+  new URL("../src/apps/control-plane/instance-detail/miniAppSurfaceController.ts", import.meta.url),
+  "utf8",
+);
 const frontendLoader = fs.readFileSync(
   new URL("../src/apps/control-plane/instance-detail/miniAppFrontendLoader.ts", import.meta.url),
   "utf8",
 );
 
 test("mini-app Web surface loads the server-injected token document in a credential-free sandbox", () => {
-  assert.match(surface, /<iframe[\s\S]*sandbox="allow-scripts"/);
-  assert.doesNotMatch(surface, /allow-same-origin|allow-top-navigation|allow-popups/);
-  assert.match(surface, /@load="handleFrameLoad"/);
-  assert.match(surface, /v-if="!frameSrc \|\| !frameReady"/);
-  assert.match(surface, /:data-ready="frameReady"/);
-  assert.match(surface, /frameReady\.value = true/);
-  assert.match(surface, /\.mini-app-frame \{[^}]*background: transparent;[^}]*opacity: 0;/);
-  assert.match(surface, /\.mini-app-frame\[data-ready="true"\]/);
-  assert.doesNotMatch(surface, /background: #fff/);
-  assert.match(surface, /MINI_APP_NAVIGATION_CHANNEL/);
-  assert.doesNotMatch(surface, /miniAppFrontendLoader|materializeMiniAppPackage/);
-  assert.match(surface, /authorizeEntryDocument\(/);
-  assert.match(surface, /entry\.entryDocumentUrl/);
-  assert.match(surface, /new URL\(entry\.entryDocumentUrl, window\.location\.href\)\.href/);
-  assert.doesNotMatch(surface, /DOMParser|createMiniAppEntryDocument|runtimeEntryUrl|runtimeBaseUrl/);
-  assert.doesNotMatch(surface, /createObjectURL|revokeObjectURL|new Blob/);
-  assert.doesNotMatch(surface, /createMiniAppBridgePortBootstrapScript/);
-  assert.match(surface, /async function abandonLease\(/);
-  assert.match(surface, /generation !== loadGeneration\) \{\s*await abandonLease\(/);
+  assert.match(iframeHost, /<iframe[\s\S]*sandbox="allow-scripts"/);
+  assert.doesNotMatch(iframeHost, /allow-same-origin|allow-top-navigation|allow-popups/);
+  assert.match(iframeHost, /@load="\$emit\('frameLoad'\)"/);
+  assert.match(iframeHost, /v-if="!entryDocumentUrl \|\| !frameReady"/);
+  assert.match(iframeHost, /:data-ready="frameReady"/);
+  assert.match(iframeHost, /\.mini-app-frame \{[^}]*background: transparent;[^}]*opacity: 0;/);
+  assert.match(iframeHost, /\.mini-app-frame\[data-ready="true"\]/);
+  assert.doesNotMatch(iframeHost, /background: #fff/);
+  assert.match(iframeHost, /MINI_APP_NAVIGATION_CHANNEL/);
+  assert.doesNotMatch(controller, /miniAppFrontendLoader|materializeMiniAppPackage/);
+  assert.match(controller, /authorizeEntryDocument\(/);
+  assert.match(controller, /entry\.entryDocumentUrl/);
+  assert.match(surface, /new URL\(url, window\.location\.href\)\.href/);
+  assert.doesNotMatch(controller, /DOMParser|createMiniAppEntryDocument|runtimeEntryUrl|runtimeBaseUrl/);
+  assert.doesNotMatch(controller, /createObjectURL|revokeObjectURL|new Blob/);
+  assert.doesNotMatch(controller, /createMiniAppBridgePortBootstrapScript/);
+  assert.match(controller, /async function abandonLease\(/);
+  assert.match(controller, /generation !== loadGeneration\) \{\s*await abandonLease\(/);
 });
 
 test("mini-app Web bridge uses a frame-owned MessagePort and never posts responses to the frame window", () => {
-  assert.match(surface, /event\.source !== source/);
-  assert.match(surface, /createMiniAppBridgePortHost/);
-  assert.match(surface, /lease\.app\.hasBackend/);
-  assert.match(surface, /acceptHandshake\(event\.data, event\.ports\?\.\[0\]\)/);
-  assert.doesNotMatch(surface, /source\.postMessage\(response, "\*"\)/);
-  assert.doesNotMatch(surface, /bridgeToken/);
-  assert.match(surface, /bridgeSession \? \{ bridgeSessionId: bridgeSession\.id, handshakeNonce \} : \{\}/);
-  assert.doesNotMatch(surface, /createEntryUrl:/);
-  assert.doesNotMatch(surface, /createFileUrl:/);
-  assert.doesNotMatch(surface, /data:text\/html/);
+  assert.match(iframeHost, /event\.source !== source/);
+  assert.match(controller, /createMiniAppBridgePortHost/);
+  assert.match(controller, /lease\.app\.hasBackend/);
+  assert.match(iframeHost, /event\.ports\?\.\[0\]/);
+  assert.doesNotMatch(iframeHost, /source\.postMessage\(response, "\*"\)/);
+  assert.doesNotMatch(controller, /bridgeToken/);
+  assert.match(controller, /const needsBridgeSession = lease\.app\.hasBackend \|\| debugMode\(\)[\s\S]*?bridgeSessionId: bridgeSession\.id, handshakeNonce/);
+  assert.doesNotMatch(controller, /createEntryUrl:/);
+  assert.doesNotMatch(controller, /createFileUrl:/);
+  assert.doesNotMatch(controller, /data:text\/html/);
   assert.match(frontendLoader, /sha256Hex\(bytes\)/);
   assert.match(frontendLoader, /subtle\.digest\("SHA-256"/);
-  assert.doesNotMatch(surface, /canHostSecureMiniAppBridge\(\)/);
-  assert.doesNotMatch(surface, /instanceFile|instanceArtifact|readInstancePackage/);
+  assert.doesNotMatch(controller, /canHostSecureMiniAppBridge\(\)/);
+  assert.doesNotMatch(controller, /instanceFile|instanceArtifact|readInstancePackage/);
+});
+
+test("backend traces are scoped to the active debug surface and cleared when that surface changes", () => {
+  assert.match(surface, /backendTraces\.value = \[\];/);
+  assert.match(surface, /input\.surfaceRef !== surface\.surfaceRef/);
+  assert.match(surface, /input\.targetRef !== surface\.targetRef/);
+  assert.match(surface, /input\.debugSessionRef !== surface\.debugSessionRef/);
+  assert.match(surface, /applyMiniAppDebugTrace\(backendTraces\.value, input\.trace\)/);
 });

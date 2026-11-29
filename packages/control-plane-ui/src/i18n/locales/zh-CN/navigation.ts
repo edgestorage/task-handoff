@@ -76,6 +76,14 @@ export const navigation = {
     approve: "允许连接",
     deny: "拒绝",
   },
+  miniAppDebugRequest: {
+    title: "小程序调试申请",
+    hint: "批准后当前控制面会占用此调试目标并在 Electron 调试视图中打开；在任一控制面批准前，其他控制面仍可独立批准。",
+    instance: "实例",
+    expires: "申请过期",
+    approve: "批准并调试",
+    deny: "拒绝",
+  },
   trustApproval: {
     showDetails: "详情",
     hideDetails: "收起详情",

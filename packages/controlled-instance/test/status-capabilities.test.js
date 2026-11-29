@@ -19,6 +19,16 @@ test("instance capability reports come from the browser service capabilities", (
   assert.equal((server.match(/browserControl\.capabilities\(\)/g) || []).length, 3);
 });
 
+test("mini-app debug capability is independently feature-gated", () => {
+  const status = source("status.ts");
+  const server = source("server.ts");
+
+  assert.match(status, /miniAppDebugEnabled = true/);
+  assert.match(status, /supported: miniAppDebugEnabled/);
+  assert.match(server, /TASK_HANDOFF_MINI_APP_DEBUG_ENABLED/);
+  assert.match(server, /miniAppDebugEnabled/);
+});
+
 test("provider capability documents expose only supported structured mention domains", () => {
   const server = source("server.ts");
   const start = server.indexOf('agent: "codex"');

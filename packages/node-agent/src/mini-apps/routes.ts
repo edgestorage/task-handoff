@@ -11,6 +11,11 @@ import {
   MiniAppUpdateInputSchema,
 } from "@task-handoff/protocol/mini-app-internal";
 import type { MiniAppService } from "./service.ts";
+import type { MiniAppDebugService } from "./debug-service.ts";
+import {
+  MINI_APP_DEBUG_CONTROL_PLANE_HEADER,
+  MiniAppDebugHostRequestInputSchema,
+} from "@task-handoff/protocol/mini-app-debug";
 import {
   projectMiniAppEventsPage,
   projectMiniAppOpeningLease,
@@ -31,6 +36,13 @@ const FrontendFileQuerySchema = MiniAppFrontendFileExpectationSchema.extend({
 }).strict();
 const LeaseParamsSchema = AppParamsSchema.extend({ leaseId: z.string().trim().min(1).max(160) }).strict();
 const BridgeParamsSchema = AppParamsSchema.extend({ sessionId: z.string().trim().min(1).max(160) }).strict();
+const DebugRequestParamsSchema = AppParamsSchema.extend({ requestRef: z.string().trim().min(1).max(240) }).strict();
+const DebugSessionParamsSchema = AppParamsSchema.extend({ debugSessionRef: z.string().trim().min(1).max(240) }).strict();
+const DebugTargetParamsSchema = AppParamsSchema.extend({ targetRef: z.string().trim().min(1).max(240) }).strict();
+const DebugSocketQuerySchema = z.object({ token: z.string().trim().min(1).max(512) }).strict();
+const DebugRequestSchema = z.object({}).passthrough();
+const TrustedDebugActorSchema = z.string().trim().min(1).max(240);
+const TrustedDebugOriginSchema = z.string().url().max(4_096);
 const EventsQuerySchema = z.object({
   after: z.coerce.number().int().nonnegative().default(0),
   limit: z.coerce.number().int().positive().max(1_000).optional(),
@@ -59,7 +71,11 @@ function sendFrontendError(reply: FastifyReply, error: unknown) {
   });
 }
 
-export function registerMiniAppRoutes(app: FastifyInstance, miniApps: MiniAppService, options: { enabled: boolean }) {
+export function registerMiniAppRoutes(
+  app: FastifyInstance,
+  miniApps: MiniAppService,
+  options: { enabled: boolean; debug?: MiniAppDebugService },
+) {
   if (!options.enabled) {
     const featureDisabled = async () => ({
       error: { code: "feature_disabled", message: "Mini apps are disabled for this TaskHandoff deployment." },
@@ -168,6 +184,95 @@ export function registerMiniAppRoutes(app: FastifyInstance, miniApps: MiniAppSer
     return { data: { released: await miniApps.releaseOpening(id, appId, leaseId) } };
   });
 
+  if (options.debug) {
+    const debug = options.debug;
+    app.post("/api/node-agent/instances/:id/mini-apps/:appId/debug/requests", async (request, reply) => {
+      const { id, appId } = AppParamsSchema.parse(request.params);
+      const input = MiniAppDebugHostRequestInputSchema.parse(request.body || {});
+      const debugRequest = await debug.requestHost(id, appId, input, trustedDebugActor(request));
+      return reply.code(201).send({ data: debugRequest });
+    });
+
+    app.get("/api/node-agent/instances/:id/mini-apps/debug/requests", async (request) => {
+      const { id } = InstanceParamsSchema.parse(request.params);
+      return { data: debug.requestSnapshot(id, trustedDebugControlPlane(request)) };
+    });
+
+    app.post("/api/node-agent/instances/:id/mini-apps/:appId/debug/requests/:requestRef/claim", async (request) => {
+      const { id, appId, requestRef } = DebugRequestParamsSchema.parse(request.params);
+      return {
+        data: debug.claim(
+          id,
+          appId,
+          { ...DebugRequestSchema.parse(request.body || {}), requestRef },
+          trustedDebugActor(request),
+          trustedDebugControlPlane(request),
+        ),
+      };
+    });
+
+    app.post("/api/node-agent/instances/:id/mini-apps/:appId/debug/requests/:requestRef/deny", async (request) => {
+      const { id, appId, requestRef } = DebugRequestParamsSchema.parse(request.params);
+      return { data: debug.deny(id, appId, requestRef, trustedDebugControlPlane(request)) };
+    });
+
+    app.post("/api/node-agent/instances/:id/mini-apps/:appId/debug/requests/:requestRef/activate", async (request) => {
+      const { id, appId, requestRef } = DebugRequestParamsSchema.parse(request.params);
+      const body = DebugRequestSchema.parse(request.body || {});
+      return {
+        data: await debug.activate(
+          id,
+          appId,
+          { ...body, requestRef },
+          trustedDebugActor(request),
+          trustedDebugOrigin(request),
+          trustedDebugControlPlane(request),
+        ),
+      };
+    });
+
+    app.delete("/api/node-agent/instances/:id/mini-apps/:appId/debug/sessions/:debugSessionRef", async (request) => {
+      const { id, appId, debugSessionRef } = DebugSessionParamsSchema.parse(request.params);
+      const session = debug.session(debugSessionRef);
+      if (!session || session.binding.instanceId !== id || session.binding.appId !== appId) {
+        throw Object.assign(new Error("The mini app debug session was not found."), {
+          code: "MINI_APP_DEBUG_SESSION_NOT_FOUND",
+          statusCode: 404,
+        });
+      }
+      return {
+        data: {
+          closed: debug.closeSession(
+            debugSessionRef,
+            "closed",
+            trustedDebugActor(request),
+            trustedDebugControlPlane(request),
+          ),
+        },
+      };
+    });
+
+    app.get("/api/node-agent/instances/:id/mini-apps/:appId/debug/host/:targetRef", { websocket: true }, (socket, request) => {
+      try {
+        const { id, appId, targetRef } = DebugTargetParamsSchema.parse(request.params);
+        const { token } = DebugSocketQuerySchema.parse(request.query || {});
+        debug.attachHostSocket({ instanceId: id, appId, targetRef, token, socket });
+      } catch (error) {
+        socket.close(4001, error instanceof Error ? error.message.slice(0, 120) : "Mini app debug host rejected.");
+      }
+    });
+
+    app.get("/api/node-agent/instances/:id/mini-apps/:appId/debug/cdp/:targetRef", { websocket: true }, (socket, request) => {
+      try {
+        const { id, appId, targetRef } = DebugTargetParamsSchema.parse(request.params);
+        const { token } = DebugSocketQuerySchema.parse(request.query || {});
+        debug.attachCdpSocket({ instanceId: id, appId, targetRef, token, socket });
+      } catch (error) {
+        socket.close(4001, error instanceof Error ? error.message.slice(0, 120) : "Mini app CDP target rejected.");
+      }
+    });
+  }
+
   app.get("/api/node-agent/instances/:id/mini-apps/:appId/frontend", async (request, reply) => {
     const { id, appId } = AppParamsSchema.parse(request.params);
     try {
@@ -205,4 +310,16 @@ function assertBridgePath(appId: string, sessionId: string, binding: { appId: st
       statusCode: 404,
     });
   }
+}
+
+function trustedDebugActor(request: { headers: Record<string, unknown> }) {
+  return TrustedDebugActorSchema.parse(request.headers["x-task-handoff-debug-actor-ref"]);
+}
+
+function trustedDebugOrigin(request: { headers: Record<string, unknown> }) {
+  return TrustedDebugOriginSchema.parse(request.headers["x-task-handoff-debug-public-origin"]);
+}
+
+function trustedDebugControlPlane(request: { headers: Record<string, unknown> }) {
+  return TrustedDebugActorSchema.parse(request.headers[MINI_APP_DEBUG_CONTROL_PLANE_HEADER]);
 }

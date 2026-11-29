@@ -500,14 +500,28 @@ export class NodeExecutorAdapter implements MiniAppExecutorAdapter {
       let stdoutBuffer = "";
       let stdoutBytes = 0;
       let stderrBytes = 0;
+      let stderrLineBuffer = "";
       let timedOut = false;
       let cancelled = false;
       let limitExceeded = false;
       const seenCalls = new Set<string>();
       let child: ChildProcessWithoutNullStreams;
+      const emitStderrLines = (chunk: string, flushPartial = false) => {
+        if (!request.stderr) return;
+        stderrLineBuffer += chunk;
+        const lines = stderrLineBuffer.split(/\r?\n/);
+        stderrLineBuffer = lines.pop() || "";
+        for (const line of lines) request.stderr(line);
+        if (flushPartial && stderrLineBuffer) {
+          request.stderr(stderrLineBuffer);
+          stderrLineBuffer = "";
+        }
+        if (stderrLineBuffer.length > 4_096) stderrLineBuffer = stderrLineBuffer.slice(-4_096);
+      };
       const settle = (value: MiniAppExecutorInvokeResult) => {
         if (settled) return;
         settled = true;
+        emitStderrLines("", true);
         clearTimeout(timer);
         request.signal?.removeEventListener("abort", abort);
         if (child.exitCode === null && child.signalCode === null) terminate(child);
@@ -563,6 +577,7 @@ export class NodeExecutorAdapter implements MiniAppExecutorAdapter {
       child.stdin.on("error", () => undefined);
       child.stderr.on("data", (chunk: Buffer) => {
         stderrBytes += chunk.length;
+        emitStderrLines(chunk.toString("utf8"));
         if (stderrBytes > STREAM_LIMIT_BYTES) {
           limitExceeded = true;
           terminate(child);

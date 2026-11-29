@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import test from "node:test";
 import Fastify from "fastify";
+import websocket from "@fastify/websocket";
+import type { WebSocket as WebSocketClient } from "ws";
 import { registerMiniAppRoutes } from "../src/control-plane/http/mini-app-routes.ts";
 import { routeAuthorization } from "../src/control-plane/http/cloud-relay-authorization.ts";
 import { setControlPlaneRequestActor } from "../src/control-plane/http/request-actor.ts";
@@ -201,4 +204,67 @@ test("Bridge routes require interactive access for local and cloud-relayed calle
       resource: { type: "instance" },
     });
   }
+});
+
+test("Mini App debug routes require interactive access for local and cloud-relayed callers", () => {
+  for (const [method, url] of [
+    ["GET", "/api/controlled-instances/instance_one/mini-apps/debug/requests"],
+    ["POST", "/api/controlled-instances/instance_one/mini-apps/mini_app_one/debug/requests"],
+    ["POST", "/api/controlled-instances/instance_one/mini-apps/mini_app_one/debug/requests/request_one/claim"],
+    ["POST", "/api/controlled-instances/instance_one/mini-apps/mini_app_one/debug/requests/request_one/activate"],
+    ["DELETE", "/api/controlled-instances/instance_one/mini-apps/mini_app_one/debug/sessions/debug_one"],
+  ]) {
+    assert.deepEqual(routeAuthorization(method, url), {
+      action: "interactive-access",
+      resource: { type: "instance" },
+    });
+  }
+});
+
+test("Mini App debug WebSocket routes forward opaque target tokens and close fail-closed", async (t) => {
+  const app = Fastify({ logger: false });
+  await app.register(websocket);
+  const routes: string[] = [];
+  let proxyFailure: Error | undefined;
+  const service = {
+    async proxyNodeAgentWebSocket(_instanceId: string, _socket: unknown, route: string) {
+      routes.push(route);
+      if (proxyFailure) throw proxyFailure;
+    },
+  };
+  registerMiniAppRoutes(app, service as never);
+  await app.ready();
+  t.after(async () => {
+    for (const socket of (app as unknown as { websocketServer: { clients: Set<WebSocketClient> } }).websocketServer.clients) {
+      socket.terminate();
+    }
+    await app.close();
+  });
+  const injectWS = (app as unknown as {
+    injectWS: (url: string) => Promise<WebSocketClient>;
+  }).injectWS.bind(app);
+
+  const host = await injectWS("/api/controlled-instances/instance_one/mini-apps/mini_app_one/debug/host/target_one?token=host_token");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(routes.at(-1), "/instances/instance_one/mini-apps/mini_app_one/debug/host/target_one?token=host_token");
+  host.terminate();
+
+  const cdp = await injectWS("/api/controlled-instances/instance_one/mini-apps/mini_app_one/debug/cdp/target_one?token=cdp_token");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(routes.at(-1), "/instances/instance_one/mini-apps/mini_app_one/debug/cdp/target_one?token=cdp_token");
+  cdp.terminate();
+
+  const missingToken = await injectWS("/api/controlled-instances/instance_one/mini-apps/mini_app_one/debug/cdp/target_one");
+  const [missingCode, missingReason] = await once(missingToken, "close");
+  assert.equal(missingCode, 1008);
+  assert.match(String(missingReason), /CDP target is unavailable/);
+
+  proxyFailure = Object.assign(new Error("Instance is unreachable."), {
+    statusCode: 409,
+    code: "INSTANCE_UNREACHABLE",
+  });
+  const failed = await injectWS("/api/controlled-instances/instance_one/mini-apps/mini_app_one/debug/cdp/target_one?token=cdp_token");
+  const [failedCode, failedReason] = await once(failed, "close");
+  assert.equal(failedCode, 1008);
+  assert.match(String(failedReason), /CDP target is unavailable/);
 });

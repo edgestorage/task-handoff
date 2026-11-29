@@ -19,9 +19,11 @@ import {
   type MiniAppCreateInput,
   type MiniAppCreateInput as MiniAppCreateWireInput,
   type MiniAppBridgeBinding,
+  type MiniAppBridgeCapabilities,
   type MiniAppBridgeCancelInput,
   type MiniAppBridgeCancelResult,
   type MiniAppBridgeCatalogResult,
+  type MiniAppBridgeDebugInvokeResult,
   type MiniAppBridgeInvokeInput,
   type MiniAppBridgeInvokeResult,
   type MiniAppBridgeSession,
@@ -31,6 +33,7 @@ import {
   type MiniAppSettingsUpdateInput,
   type MiniAppUpdateInput,
 } from "@task-handoff/protocol/mini-app-internal";
+import { parseMiniAppBridgeDebugInvokeResult } from "@task-handoff/protocol/mini-app-internal";
 import type { ControlledInstance } from "@task-handoff/protocol/control-plane";
 import type { NodeAgentState } from "../state.ts";
 import { projectMiniAppEvent } from "./project.ts";
@@ -42,6 +45,7 @@ type MiniAppServiceOptions = {
   fetchImpl: typeof fetch;
   resolveInstanceWeb: (instance: ControlledInstance) => Promise<string>;
   publish: (event: unknown) => void;
+  onAppChanged?: (instanceId: string, appId: string) => void;
 };
 
 type MiniAppBridgeStartRequest = {
@@ -69,6 +73,14 @@ export class MiniAppService {
   private readonly fetchImpl: typeof fetch;
   private readonly resolveInstanceWeb: (instance: ControlledInstance) => Promise<string>;
   private readonly publish: MiniAppServiceOptions["publish"];
+  private readonly onAppChanged: MiniAppServiceOptions["onAppChanged"];
+  private readonly bridgeSessions = new Map<string, {
+    instanceId: string;
+    appId: string;
+    binding: MiniAppBridgeBinding;
+    capabilities: MiniAppBridgeCapabilities;
+    expiresAtMs: number;
+  }>();
 
   constructor(options: MiniAppServiceOptions) {
     this.state = options.state;
@@ -76,6 +88,7 @@ export class MiniAppService {
     this.fetchImpl = options.fetchImpl;
     this.resolveInstanceWeb = options.resolveInstanceWeb;
     this.publish = options.publish;
+    this.onAppChanged = options.onAppChanged;
   }
 
   snapshot(instanceId: string) {
@@ -112,6 +125,7 @@ export class MiniAppService {
       ...(appRevision.backend ? { backend: appRevision.backend } : {}),
     });
     void this.publishChanged(instanceId, record.id, record.stateRevision);
+    this.onAppChanged?.(instanceId, record.id);
     return record;
   }
 
@@ -136,12 +150,14 @@ export class MiniAppService {
       ...(appRevision.backend ? { backend: appRevision.backend } : {}),
     });
     void this.publishChanged(instanceId, record.id, record.stateRevision);
+    this.onAppChanged?.(instanceId, record.id);
     return record;
   }
 
   async setAgentStory(instanceId: string, appId: string, expectedStateRevision: number, storyId: string | null) {
     const record = await this.repository.setStory(instanceId, appId, expectedStateRevision, storyId);
     void this.publishChanged(instanceId, record.id, record.stateRevision);
+    this.onAppChanged?.(instanceId, record.id);
     return record;
   }
 
@@ -160,18 +176,21 @@ export class MiniAppService {
   async archive(instanceId: string, appId: string) {
     const record = await this.repository.archive(instanceId, appId);
     void this.publishChanged(instanceId, record.id, record.stateRevision);
+    this.onAppChanged?.(instanceId, record.id);
     return record;
   }
 
   async restore(instanceId: string, appId: string) {
     const record = await this.repository.restore(instanceId, appId);
     void this.publishChanged(instanceId, record.id, record.stateRevision);
+    this.onAppChanged?.(instanceId, record.id);
     return record;
   }
 
   async remove(instanceId: string, appId: string) {
     const record = await this.repository.delete(instanceId, appId);
     void this.publishChanged(instanceId, record.id, record.stateRevision + 1);
+    this.onAppChanged?.(instanceId, record.id);
     void this.collectGarbage(instanceId).catch(() => undefined);
     return record;
   }
@@ -331,6 +350,13 @@ export class MiniAppService {
       `/api/internal/node-agent/mini-apps/${encodeURIComponent(record.id)}/bridge/sessions`,
       { method: "POST", body: binding },
     ));
+    this.bridgeSessions.set(session.id, {
+      instanceId,
+      appId: record.id,
+      binding,
+      capabilities: session.bridge,
+      expiresAtMs: Date.parse(session.expiresAt),
+    });
     return MiniAppBridgeSessionCreatedSchema.parse({ session, binding });
   }
 
@@ -339,6 +365,15 @@ export class MiniAppService {
     return MiniAppBridgeInvokeResultSchema.parse(await this.instanceRequest(
       this.requireInstance(instanceId),
       this.bridgeRoute(appId, binding.sessionId, "backend/invoke"),
+      { method: "POST", body: { binding: authoritative, input } },
+    ));
+  }
+
+  async invokeBridgeDebug(instanceId: string, appId: string, binding: MiniAppBridgeBinding, input: MiniAppBridgeInvokeInput): Promise<MiniAppBridgeDebugInvokeResult> {
+    const authoritative = await this.authoritativeBridgeBinding(instanceId, appId, binding);
+    return parseMiniAppBridgeDebugInvokeResult(await this.instanceRequest(
+      this.requireInstance(instanceId),
+      this.bridgeRoute(appId, binding.sessionId, "backend/debug-invoke"),
       { method: "POST", body: { binding: authoritative, input } },
     ));
   }
@@ -366,11 +401,44 @@ export class MiniAppService {
     if (parsed.appId !== appId) {
       throw serviceError("MINI_APP_BRIDGE_SESSION_MISMATCH", "Bridge session identity does not match the requested App.", 404);
     }
-    return MiniAppBridgeCloseResultSchema.parse(await this.instanceRequest(
+    const result = MiniAppBridgeCloseResultSchema.parse(await this.instanceRequest(
       this.requireInstance(instanceId),
       this.bridgeRoute(appId, binding.sessionId, ""),
       { method: "DELETE", body: { binding: parsed } },
     ));
+    this.bridgeSessions.delete(binding.sessionId);
+    return result;
+  }
+
+  assertBridgeSessionBinding(input: {
+    instanceId: string;
+    appId: string;
+    sessionId: string;
+    viewId: string;
+    revision: number;
+    frontendDigest: string;
+    actorRef: string;
+  }): { binding: MiniAppBridgeBinding; capabilities: MiniAppBridgeCapabilities } {
+    this.pruneBridgeSessions();
+    const stored = this.bridgeSessions.get(input.sessionId);
+    if (!stored || stored.instanceId !== input.instanceId || stored.appId !== input.appId) {
+      throw serviceError("MINI_APP_BRIDGE_SESSION_NOT_FOUND", "The debug Bridge session was not found.", 404);
+    }
+    if (
+      stored.binding.actorRef !== input.actorRef
+      || stored.binding.viewId !== input.viewId
+      || stored.binding.revision !== input.revision
+      || stored.binding.frontendDigest !== input.frontendDigest
+    ) {
+      throw serviceError("MINI_APP_DEBUG_BINDING_MISMATCH", "The debug Bridge session does not match the requested App view.", 409);
+    }
+    return { binding: stored.binding, capabilities: stored.capabilities };
+  }
+
+  revokeBridgeSessionsForApp(instanceId: string, appId: string) {
+    for (const [sessionId, stored] of this.bridgeSessions) {
+      if (stored.instanceId === instanceId && stored.appId === appId) this.bridgeSessions.delete(sessionId);
+    }
   }
 
   async acquireOpening(instanceId: string, appId: string, input: Parameters<MiniAppRepository["acquireOpening"]>[2]) {
@@ -464,5 +532,12 @@ export class MiniAppService {
   private async publishChanged(instanceId: string, appId: string, stateRevision: number) {
     const event = await this.repository.eventForStateRevision(instanceId, appId, stateRevision);
     if (event) this.publish({ type: "mini-app.changed", event: projectMiniAppEvent(event) });
+  }
+
+  private pruneBridgeSessions() {
+    const now = Date.now();
+    for (const [sessionId, stored] of this.bridgeSessions) {
+      if (stored.expiresAtMs <= now) this.bridgeSessions.delete(sessionId);
+    }
   }
 }

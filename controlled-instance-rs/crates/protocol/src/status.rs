@@ -4,7 +4,7 @@ use serde_json::Value;
 use crate::{
     AiSessionsSnapshot, ControlledInstanceAppInstallEnvironmentCapabilities,
     EmbeddedBrowserChannelCapabilities, InstanceShellCapabilities, MiniAppCapabilities,
-    ThctlInstanceConnectionsCapabilities, CONTROL_PLANE_PROTOCOL_VERSION,
+    MiniAppDebugCapabilities, ThctlInstanceConnectionsCapabilities, CONTROL_PLANE_PROTOCOL_VERSION,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -189,6 +189,12 @@ pub struct FeatureCapabilities {
     pub instance_shell: InstanceShellCapabilities,
     #[serde(default, deserialize_with = "crate::deserialize_mini_app_capabilities")]
     pub mini_apps: MiniAppCapabilities,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::deserialize_mini_app_debug_capabilities"
+    )]
+    pub mini_app_debug: Option<MiniAppDebugCapabilities>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -444,6 +450,7 @@ mod tests {
             })
         );
         assert!(value["features"].get("aiSessionTimeline").is_some());
+        assert!(value["features"].get("miniAppDebug").is_none());
     }
 
     #[test]
@@ -462,6 +469,18 @@ mod tests {
         let current: ControlledInstanceCapabilities =
             serde_json::from_value(current_value).expect("current capabilities");
         assert!(current.features.ai_session_creation_mentions);
+    }
+
+    #[test]
+    fn malformed_mini_app_debug_capability_disables_only_its_domain() {
+        let mut value = serde_json::to_value(ControlledInstanceCapabilities::default())
+            .expect("default serializes");
+        value["features"]["tty"] = serde_json::json!(true);
+        value["features"]["miniAppDebug"] = serde_json::json!({ "protocolVersion": "not-a-date" });
+        let document: ControlledInstanceCapabilities =
+            serde_json::from_value(value).expect("malformed additive domain is ignored");
+        assert!(document.features.tty);
+        assert_eq!(document.features.mini_app_debug, None);
     }
 
     #[test]

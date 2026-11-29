@@ -9,6 +9,7 @@ import {
   MiniAppBridgeCancelResultSchema,
   MiniAppBridgeCatalogResultSchema,
   MiniAppBridgeCloseResultSchema,
+  parseMiniAppBridgeDebugInvokeResult,
   MiniAppBridgeInvokeInputSchema,
   MiniAppBridgeInvokeResultSchema,
   MiniAppPreparedRevisionSchema,
@@ -171,6 +172,16 @@ export function registerMiniAppRoutes(
       const body = MiniAppBridgeRequestSchema(MiniAppBridgeInvokeInputSchema).parse(request.body);
       assertBridgePath(request.params.appId, request.params.sessionId, body.binding);
       return { data: MiniAppBridgeInvokeResultSchema.parse(await requireBridge().invoke(body.binding, body.input)) };
+    } catch (error) {
+      return sendMiniAppError(reply, error);
+    }
+  });
+
+  app.post<{ Params: { appId: string; sessionId: string }; Body: unknown }>("/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/backend/debug-invoke", route, async (request, reply) => {
+    try {
+      const body = MiniAppBridgeRequestSchema(MiniAppBridgeInvokeInputSchema).parse(request.body);
+      assertBridgePath(request.params.appId, request.params.sessionId, body.binding);
+      return { data: parseMiniAppBridgeDebugInvokeResult(await requireBridge().invokeDebug(body.binding, body.input)) };
     } catch (error) {
       return sendMiniAppError(reply, error);
     }

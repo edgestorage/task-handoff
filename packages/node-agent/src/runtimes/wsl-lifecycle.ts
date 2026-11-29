@@ -26,7 +26,7 @@ import {
   WSL_BOOTSTRAP_ROOT,
   wslJavaScriptRuntimeCommand,
 } from "./wsl-bootstrap.ts";
-import { miniAppsRuntimeEnvironment } from "./runtime-feature-environment.ts";
+import { miniAppDebugRuntimeEnvironment, miniAppsRuntimeEnvironment } from "./runtime-feature-environment.ts";
 
 /**
  * WSL 实例生命周期（openspec change add-wsl-runtime，Phase 5）。
@@ -174,6 +174,7 @@ export function buildWslRuntimeEnvironment(
   const imageSelection = context.instance.imageSelection;
   const runtimeEnv: Record<string, string> = {
     ...miniAppsRuntimeEnvironment(),
+    ...miniAppDebugRuntimeEnvironment(),
     TASK_HANDOFF_CONTROL_MODE: "controlled",
     TASK_HANDOFF_NODE_AGENT_URL: options.nodeAgentUrl,
     TASK_HANDOFF_INSTANCE_ID: context.instance.id,

@@ -23,6 +23,21 @@ const record = {
   createdAt: timestamp,
   updatedAt: timestamp,
 };
+const requestBinding = {
+  instanceId: "instance_one",
+  appId: "mini_app_one",
+  revision: record.revision,
+  frontendDigest: digest,
+};
+const debugRequest = {
+  requestRef: "mini_app_debug_request_one",
+  binding: requestBinding,
+  state: "pending" as const,
+  createdAt: timestamp,
+  updatedAt: timestamp,
+  expiresAt: "2026-11-26T00:01:00.000Z",
+  debugSessionRef: "mini_app_debug_session_one",
+};
 
 function createFixture() {
   const calls: Array<{ method: string; args: unknown[] }> = [];
@@ -59,6 +74,52 @@ function createFixture() {
         entryDocumentUrl: `/api/mini-app-runtime/${token}/index.html`,
         expiresAt: timestamp,
       };
+    },
+    async miniAppDebugRequests(instanceId: string) {
+      calls.push({ method: "debug-requests", args: [instanceId] });
+      return { instanceId, requests: [debugRequest] };
+    },
+    async createMiniAppDebugRequest(instanceId: string, appId: string, input: unknown, actorRef: string) {
+      calls.push({ method: "debug-create", args: [instanceId, appId, input, actorRef] });
+      return debugRequest;
+    },
+    async claimMiniAppDebug(instanceId: string, appId: string, requestRef: string, input: unknown, actorRef: string) {
+      calls.push({ method: "debug-claim", args: [instanceId, appId, requestRef, input, actorRef] });
+      return {
+        requestRef,
+        debugSessionRef: debugRequest.debugSessionRef,
+        binding: requestBinding,
+        expiresAt: debugRequest.expiresAt,
+      };
+    },
+    async denyMiniAppDebug(instanceId: string, appId: string, requestRef: string) {
+      calls.push({ method: "debug-deny", args: [instanceId, appId, requestRef] });
+      return { requestRef, denied: true };
+    },
+    async activateMiniAppDebug(instanceId: string, appId: string, requestRef: string, input: unknown, actorRef: string, origin: string) {
+      calls.push({ method: "debug-activate", args: [instanceId, appId, requestRef, input, actorRef, origin] });
+      return {
+        debugSession: {
+          debugSessionRef: debugRequest.debugSessionRef,
+          targetRef: "mini_app_debug_target_one",
+          binding: { ...requestBinding, viewId: "view_one", bridgeSessionId: "bridge_one", openingLeaseId: "lease_one", actorRef },
+          status: "opening",
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          expiresAt: "2026-11-26T00:10:00.000Z",
+        },
+        host: {
+          hostToken: "host_token_one",
+          hostRelayPath: "/api/controlled-instances/instance_one/mini-apps/mini_app_one/debug/host/mini_app_debug_target_one",
+          expiresAt: "2026-11-26T00:10:00.000Z",
+        },
+        cdpWebSocketUrl: "wss://control.example/api/controlled-instances/instance_one/mini-apps/mini_app_one/debug/cdp/mini_app_debug_target_one",
+        cdpToken: "cdp_token_one",
+      };
+    },
+    async closeMiniAppDebugSession(instanceId: string, appId: string, debugSessionRef: string, actorRef: string) {
+      calls.push({ method: "debug-close", args: [instanceId, appId, debugSessionRef, actorRef] });
+      return { closed: true };
     },
     async miniAppFrontendRuntimeFile(runtimeToken: string, path: string) {
       calls.push({ method: "runtime-file", args: [runtimeToken, path] });
@@ -169,5 +230,88 @@ test("mini-app entry authorization cannot be bypassed by a direct token document
   const response = await app.inject({ method: "GET", url: `/api/mini-app-runtime/${token}/locked.html` });
   assert.equal(response.statusCode, 403);
   assert.match(response.body, /not been authorized/);
+  await app.close();
+});
+
+test("Mini App debug routes project opaque requests and bind host actor and origin server-side", async () => {
+  const { app, calls } = createFixture();
+
+  const requests = await app.inject({
+    method: "GET",
+    url: "/api/controlled-instances/instance_one/mini-apps/debug/requests",
+  });
+  assert.equal(requests.statusCode, 200, requests.body);
+  assert.deepEqual(requests.json().data, { instanceId: "instance_one", requests: [debugRequest] });
+
+  const created = await app.inject({
+    method: "POST",
+    url: "/api/controlled-instances/instance_one/mini-apps/mini_app_one/debug/requests",
+    payload: { expectedRevision: record.revision },
+  });
+  assert.equal(created.statusCode, 201, created.body);
+  assert.equal(created.json().data.requestRef, debugRequest.requestRef);
+
+  const claimed = await app.inject({
+    method: "POST",
+    url: `/api/controlled-instances/instance_one/mini-apps/mini_app_one/debug/requests/${debugRequest.requestRef}/claim`,
+    payload: { hostRef: "desktop_host_one" },
+  });
+  assert.equal(claimed.statusCode, 200, claimed.body);
+  assert.equal(claimed.json().data.debugSessionRef, debugRequest.debugSessionRef);
+
+  const denied = await app.inject({
+    method: "POST",
+    url: `/api/controlled-instances/instance_one/mini-apps/mini_app_one/debug/requests/${debugRequest.requestRef}/deny`,
+  });
+  assert.equal(denied.statusCode, 200, denied.body);
+  assert.deepEqual(denied.json().data, { requestRef: debugRequest.requestRef, denied: true });
+
+  const activated = await app.inject({
+    method: "POST",
+    url: `/api/controlled-instances/instance_one/mini-apps/mini_app_one/debug/requests/${debugRequest.requestRef}/activate`,
+    headers: { host: "control.example", "x-forwarded-proto": "https" },
+    payload: {
+      debugSessionRef: debugRequest.debugSessionRef,
+      targetRef: "mini_app_debug_target_one",
+      viewId: "view_one",
+      bridgeSessionId: "bridge_one",
+      openingLeaseId: "lease_one",
+    },
+  });
+  assert.equal(activated.statusCode, 200, activated.body);
+  assert.equal(activated.json().data.host.hostToken, "host_token_one");
+  assert.equal(activated.json().data.cdpToken, "cdp_token_one");
+
+  const closed = await app.inject({
+    method: "DELETE",
+    url: `/api/controlled-instances/instance_one/mini-apps/mini_app_one/debug/sessions/${debugRequest.debugSessionRef}`,
+  });
+  assert.equal(closed.statusCode, 200, closed.body);
+  assert.deepEqual(closed.json().data, { closed: true });
+
+  assert.deepEqual(calls.slice(-6), [
+    { method: "debug-requests", args: ["instance_one"] },
+    { method: "debug-create", args: ["instance_one", "mini_app_one", { expectedRevision: record.revision }, actorRef] },
+    { method: "debug-claim", args: ["instance_one", "mini_app_one", debugRequest.requestRef, { hostRef: "desktop_host_one" }, actorRef] },
+    { method: "debug-deny", args: ["instance_one", "mini_app_one", debugRequest.requestRef] },
+    {
+      method: "debug-activate",
+      args: [
+        "instance_one",
+        "mini_app_one",
+        debugRequest.requestRef,
+        {
+          debugSessionRef: debugRequest.debugSessionRef,
+          targetRef: "mini_app_debug_target_one",
+          viewId: "view_one",
+          bridgeSessionId: "bridge_one",
+          openingLeaseId: "lease_one",
+        },
+        actorRef,
+        "https://control.example",
+      ],
+    },
+    { method: "debug-close", args: ["instance_one", "mini_app_one", debugRequest.debugSessionRef, actorRef] },
+  ]);
   await app.close();
 });

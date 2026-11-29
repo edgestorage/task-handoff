@@ -4,6 +4,19 @@ export function miniAppsRuntimeEnvironment(environment: NodeJS.ProcessEnv = proc
   };
 }
 
+/** Mini App debugging is enabled by default, but can be rolled back without
+ * disabling the normal iframe, Bridge, or backend feature. */
+export function miniAppDebugFeatureEnabled(environment: NodeJS.ProcessEnv = process.env) {
+  const value = environment.TASK_HANDOFF_MINI_APP_DEBUG_ENABLED?.trim().toLowerCase();
+  return value !== "0" && value !== "false" && value !== "off" && value !== "no";
+}
+
+export function miniAppDebugRuntimeEnvironment(environment: NodeJS.ProcessEnv = process.env) {
+  return {
+    TASK_HANDOFF_MINI_APP_DEBUG_ENABLED: miniAppDebugFeatureEnabled(environment) ? "1" : "0",
+  };
+}
+
 /**
  * Pin local mini-app backends to the Node Agent's Node executable instead of
  * inheriting whatever runtime launched the controlled instance.

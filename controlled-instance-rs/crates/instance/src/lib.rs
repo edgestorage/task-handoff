@@ -23,6 +23,7 @@ pub mod git_credentials;
 pub mod git_provisioning;
 mod instance_shell;
 mod mini_app_bridge;
+mod mini_app_debug_trace;
 mod mini_app_executor;
 pub mod mini_apps;
 mod mini_apps_routes;

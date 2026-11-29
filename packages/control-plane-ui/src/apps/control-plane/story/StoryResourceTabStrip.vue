@@ -1,7 +1,7 @@
 <template>
   <ResourceTabStrip :items="items" :active-key="activeKey" @select="$emit('select', $event)" v-slot="{ onKeydown }">
   <ResourceTabViewport ref="viewport" :active-key="activeKey" :item-count="items.length">
-  <TransitionGroup name="session-tab-reorder" tag="div" class="session-tab-strip-content" :class="{ 'session-tab-enter-deferred': deferEnter }" role="tablist" :aria-label="t('stories.resources.tabs')" @keydown="onKeydown">
+  <TransitionGroup name="session-tab-reorder" tag="div" class="session-tab-strip-content" role="tablist" :aria-label="t('stories.resources.tabs')" @keydown="onKeydown">
     <span
       v-for="item in visibleItems"
       :key="item.key"
@@ -123,7 +123,6 @@ export type StoryResourceTabItem = {
 const props = defineProps<{
   items: StoryResourceTabItem[];
   activeKey: string;
-  deferEnter?: boolean;
   renameResource?: (key: string, title: string) => Promise<void>;
 }>();
 const emit = defineEmits<{ select: [key: string]; close: [key: string]; reorder: [sourceKey: string, targetKey: string, placement: StoryResourceDropPlacement] }>();
@@ -324,10 +323,6 @@ onBeforeUnmount(() => { cancelPointer(); closeTabDetail(); cancelRename(); });
 </script>
 
 <style scoped>
-:global(.session-tab-strip-content.session-tab-enter-deferred .session-tab-sortable-shell.session-tab-reorder-enter-active) {
-  transition-delay: 140ms;
-}
-
 :global(.instance-action-menu.story-resource-tab-menu) {
   width: 172px;
 }

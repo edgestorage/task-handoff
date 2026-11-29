@@ -102,15 +102,15 @@ test("Story and instance detail resource tabs expand and collapse with transitio
   assert.doesNotMatch(sessionPreview, /<ResourceTabStrip\s+v-if="!compactSessionToolbar && previewSessionTabs\([^"]*\)\.length"/);
 });
 
-test("opening a resource from the new tab finishes its collapse before tab expansion", () => {
-  assert.match(sidebar, /const replacingNewTab = ref\(false\);/);
-  assert.match(sidebar, /watch\(activeResource, \(resource, previous\) => \{[\s\S]*?if \(!resource \|\| previous\) return;[\s\S]*?replacingNewTab\.value = true;[\s\S]*?\}, 420\);/);
-  assert.match(sidebar, /:defer-enter="replacingNewTab"/);
-  assert.match(sidebar, /:replacing-resource="replacingNewTab"/);
-  assert.match(tabStrip, /:class="\{ 'session-tab-enter-deferred': deferEnter \}"/);
-  assert.match(tabStrip, /\.session-tab-enter-deferred \.session-tab-sortable-shell\.session-tab-reorder-enter-active\) \{\s*transition-delay: 140ms;/);
-  assert.match(resourceAddMenu, /:class="\{ 'is-expanded': expanded, 'is-replacing-resource': replacingResource \}"/);
-  assert.match(resourceAddMenu, /\.is-replacing-resource,[\s\S]*?\.is-replacing-resource \.story-resource-add-tab \{ transition-duration:140ms; \}/);
+test("snapping the new tab is limited to a resource tab inserted in the same update", () => {
+  assert.match(sidebar, /const resourceKeys = computed\(\(\) => props\.resources\.map\(storyResourceKey\)\);/);
+  assert.match(sidebar, /const instantNewTabCollapse = ref\(false\);/);
+  assert.match(sidebar, /watch\(\[resourceKeys, activeResource\], \(\[keys, resource\], \[previousKeys, previousResource\]\) => \{[\s\S]*?!previousKeys\.includes\(key\)/);
+  assert.doesNotMatch(sidebar, /instantNewTabCollapseTimer/);
+  assert.match(sidebar, /:instant-collapse="instantNewTabCollapse"/);
+  assert.match(resourceAddMenu, /:class="\{ 'is-expanded': expanded, 'is-instant-collapse': instantCollapse, 'has-leading-tabs': hasLeadingTabs \}"/);
+  assert.match(resourceAddMenu, /\.is-instant-collapse,[\s\S]*?\.is-instant-collapse \.story-resource-add-tab \{ transition:none; \}/);
+  assert.doesNotMatch(tabStrip, /deferEnter|session-tab-enter-deferred/);
 });
 
 test("inline tab rename keeps the editor focused after its context menu closes", () => {
@@ -244,10 +244,14 @@ test("the new tab action expands the plus into a closeable selected tab", () => 
   assert.match(sidebar, /const newTabVisible = computed\(\(\) => !resourceOpenBlocked\.value && !activeResource\.value\);/);
   assert.match(sidebar, /function closeNewTab\(\) \{\s*const fallback = props\.resources\.at\(-1\);\s*if \(fallback\) emit\("select", storyResourceKey\(fallback\)\);\s*else emit\("collapse"\);\s*\}/);
   assert.doesNotMatch(sidebar, /newTabExpanded/);
+  assert.match(sidebar, /:has-leading-tabs="tabItems\.length > 0"/);
   assert.match(workbench, /@collapse="storyResourceSidebar\.visible\.value = false"/);
   assert.match(resourceAddMenu, /<span\s+class="session-tab-item story-resource-new-tab story-resource-add-tab active"[\s\S]*?role="tab"[\s\S]*?:aria-selected="expanded"[\s\S]*?class="session-tab-close"[\s\S]*?@click\.stop="closeHome"/);
-  assert.match(resourceAddMenu, /\.story-resource-add-switch \{[^}]*width:28px;[^}]*transition:width 180ms/);
-  assert.match(resourceAddMenu, /\.story-resource-add-switch\.is-expanded \{ width:132px; \}/);
+  assert.match(resourceAddMenu, /\.story-resource-add-switch \{[^}]*width:28px;[^}]*margin-left:4px;[^}]*transition:width 180ms[^;]*?, margin-left 180ms/);
+  assert.match(resourceAddMenu, /\.story-resource-add-switch\.is-expanded \{ width:132px; margin-left:0; \}/);
+  assert.match(resourceAddMenu, /\.story-resource-add-switch\.is-expanded\.has-leading-tabs \{ margin-left:4px; \}/);
+  assert.match(resourceAddMenu, /\.story-resource-new-tab \.session-tab-button \{ min-width:0; \}/);
+  assert.doesNotMatch(resourceAddMenu, /\.story-resource-new-tab \{[^}]*box-shadow:/);
   assert.match(resourceAddMenu, /\.story-resource-add-tab \{[^}]*box-sizing:border-box;[^}]*width:0;[^}]*opacity:0;[^}]*transition:width 180ms cubic-bezier\(\.2,\.8,\.2,1\), opacity 120ms ease, transform 180ms cubic-bezier\(\.2,\.8,\.2,1\);/);
   assert.match(resourceAddMenu, /\.story-resource-add-switch\.is-expanded \.story-resource-add-plus \{[^}]*opacity:0;/);
   assert.match(resourceAddMenu, /\.story-resource-add-switch\.is-expanded \.story-resource-add-tab \{[^}]*width:132px;[^}]*opacity:1;/);
@@ -286,7 +290,10 @@ test("Story favorites wrap in the sidebar with the same row metric as other grou
 test("only the favorites grid enables reordering with drag feedback and keyboard movement", () => {
   assert.match(sidebar, /<TransitionGroup name="favorite-row" tag="ul" class="story-resource-favorites-list" @dragover="previewFavoriteDrop" @drop="commitFavoriteDrag">/);
   assert.match(sidebar, /:reorderable="favoriteOptions\.length > 1"[\s\S]*?@dragstart="startFavoriteDrag\(\$event, option\.key\)"\s+@dragend="resetFavoriteDrag"/);
-  assert.match(sidebar, /function previewFavoriteDrop\(event: DragEvent\) \{[\s\S]*?getBoundingClientRect\(\)[\s\S]*?favoritePreviewOrder\.value = next;/);
+  assert.match(sidebar, /function startFavoriteDrag\(event: DragEvent, key: string\) \{[\s\S]*?favoriteDragRows\.value = \[\.\.\.list\.querySelectorAll<HTMLElement>\("\[data-favorite-key\]"\)\]\.flatMap[\s\S]*?getBoundingClientRect\(\)[\s\S]*?\];/);
+  assert.match(sidebar, /function previewFavoriteDrop\(event: DragEvent\) \{[\s\S]*?previewFavoriteOrder\(favoriteDragRows\.value, sourceKey, \{ x: event\.clientX, y: event\.clientY \}\)[\s\S]*?favoritePreviewOrder\.value = next;/);
+  assert.doesNotMatch(sidebar, /function previewFavoriteDrop\(event: DragEvent\) \{[\s\S]*?getBoundingClientRect\(\)/);
+  assert.match(sidebar, /function resetFavoriteDrag\(\) \{[\s\S]*?favoriteDragRows\.value = \[\];/);
   assert.match(sidebar, /function commitFavoriteDrag\(event: DragEvent\) \{[\s\S]*?setFavoriteOrder\(favoritePreviewOrder\.value\);/);
   assert.match(sidebar, /const favoriteOrder = computed\(\(\) => favoritePreviewOrder\.value\.length \? favoritePreviewOrder\.value : orderedFavoriteKeys\.value\);/);
   assert.match(sidebar, /\.story-resource-favorites-list > \.favorite-row-move \{ transition:transform 160ms ease; \}/);

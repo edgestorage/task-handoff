@@ -17,11 +17,12 @@ use controlled_instance_ai_session::{
 };
 use controlled_instance_protocol::{
     MiniAppBackendStatus, MiniAppBridgeBinding, MiniAppBridgeCancelInput,
-    MiniAppBridgeCancelResult, MiniAppBridgeCapabilities, MiniAppBridgeErrorCode,
-    MiniAppBridgeInvokeInput, MiniAppBridgeInvokeResult, MiniAppBridgeSession, MiniAppCapability,
-    MiniAppCapabilityStatus, MiniAppEngineCapability, MiniAppError, MiniAppErrorCode,
-    MiniAppInvokeOptions, MiniAppMethodDescriptor, MINI_APP_BRIDGE_SESSION_TTL_MS,
-    MINI_APP_MAX_OUTPUT_BYTES, MINI_APP_MAX_TIMEOUT_MS,
+    MiniAppBridgeCancelResult, MiniAppBridgeCapabilities, MiniAppBridgeDebugInvokeResult,
+    MiniAppBridgeErrorCode, MiniAppBridgeInvokeInput, MiniAppBridgeInvokeResult,
+    MiniAppBridgeSession, MiniAppCapability, MiniAppCapabilityStatus, MiniAppDebugHostCallOutcome,
+    MiniAppEngineCapability, MiniAppError, MiniAppErrorCode, MiniAppInvokeOptions,
+    MiniAppMethodDescriptor, MINI_APP_BRIDGE_SESSION_TTL_MS, MINI_APP_MAX_OUTPUT_BYTES,
+    MINI_APP_MAX_TIMEOUT_MS,
 };
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -29,6 +30,7 @@ use thiserror::Error;
 use tokio::sync::watch;
 
 use crate::{
+    mini_app_debug_trace::{MiniAppDebugTraceCollector, SharedMiniAppDebugTrace},
     mini_app_executor::{MiniAppExecutionRequest, MiniAppHostCallHandler, MiniAppNodeExecutor},
     mini_apps::{MiniAppBackendPackage, MiniAppPackageStore},
 };
@@ -122,6 +124,7 @@ pub struct MiniAppBridgeController {
     ai_session_controller: Arc<AiSessionController>,
     executor: MiniAppNodeExecutor,
     enabled: bool,
+    debug_enabled: bool,
     ttl: Duration,
     sessions: Mutex<HashMap<String, StoredBridgeSession>>,
     active: Mutex<HashMap<String, ActiveInvocation>>,
@@ -150,6 +153,14 @@ impl MiniAppBridgeController {
             ai_session_controller,
             executor: MiniAppNodeExecutor::discover(),
             enabled: std::env::var("TASK_HANDOFF_MINI_APPS_ENABLED").as_deref() == Ok("1"),
+            debug_enabled: !matches!(
+                std::env::var("TASK_HANDOFF_MINI_APP_DEBUG_ENABLED")
+                    .unwrap_or_default()
+                    .trim()
+                    .to_ascii_lowercase()
+                    .as_str(),
+                "0" | "false" | "no" | "off"
+            ),
             ttl: Duration::from_millis(MINI_APP_BRIDGE_SESSION_TTL_MS),
             sessions: Mutex::new(HashMap::new()),
             active: Mutex::new(HashMap::new()),
@@ -166,6 +177,10 @@ impl MiniAppBridgeController {
 
     pub fn enabled(&self) -> bool {
         self.enabled
+    }
+
+    pub fn debug_enabled(&self) -> bool {
+        self.debug_enabled
     }
 
     pub fn engine_capabilities(&self) -> Vec<MiniAppEngineCapability> {
@@ -335,6 +350,30 @@ impl MiniAppBridgeController {
         binding: &MiniAppBridgeBinding,
         input: MiniAppBridgeInvokeInput,
     ) -> Result<MiniAppBridgeInvokeResult, MiniAppBridgeError> {
+        self.invoke_observed(binding, input, None).await
+    }
+
+    pub async fn invoke_debug(
+        self: &Arc<Self>,
+        binding: &MiniAppBridgeBinding,
+        input: MiniAppBridgeInvokeInput,
+    ) -> Result<MiniAppBridgeDebugInvokeResult, MiniAppBridgeError> {
+        let trace: SharedMiniAppDebugTrace = Arc::new(MiniAppDebugTraceCollector::default());
+        let outcome = self
+            .invoke_observed(binding, input, Some(trace.clone()))
+            .await?;
+        Ok(MiniAppBridgeDebugInvokeResult {
+            outcome,
+            trace: trace.snapshot(),
+        })
+    }
+
+    async fn invoke_observed(
+        self: &Arc<Self>,
+        binding: &MiniAppBridgeBinding,
+        input: MiniAppBridgeInvokeInput,
+        trace: Option<SharedMiniAppDebugTrace>,
+    ) -> Result<MiniAppBridgeInvokeResult, MiniAppBridgeError> {
         self.require_enabled()?;
         let session = self.require_session(binding, |value| value.invoke)?;
         let Some(backend) = session.backend.clone() else {
@@ -374,10 +413,13 @@ impl MiniAppBridgeController {
             .map(ToString::to_string);
         let outcome = match idempotency_key {
             Some(client_request_id) => {
-                self.invoke_idempotent(&session, &backend, method, input, &client_request_id)
+                self.invoke_idempotent(&session, &backend, method, input, &client_request_id, trace)
                     .await
             }
-            None => self.invoke_inner(&session, &backend, method, input).await,
+            None => {
+                self.invoke_inner(&session, &backend, method, input, trace)
+                    .await
+            }
         };
         Ok(match outcome {
             Ok(result) => MiniAppBridgeInvokeResult::success(request_id, method_id, result),
@@ -392,6 +434,7 @@ impl MiniAppBridgeController {
         method: MiniAppMethodDescriptor,
         input: MiniAppBridgeInvokeInput,
         client_request_id: &str,
+        trace: Option<SharedMiniAppDebugTrace>,
     ) -> Result<Value, MiniAppError> {
         let key = format!(
             "{}\0{}\0{}\0{}",
@@ -446,7 +489,9 @@ impl MiniAppBridgeController {
                 }
             }
         }
-        let result = self.invoke_inner(session, backend, method, input).await;
+        let result = self
+            .invoke_inner(session, backend, method, input, trace)
+            .await;
         entry.sender.send_replace(Some(result.clone()));
         result
     }
@@ -457,6 +502,7 @@ impl MiniAppBridgeController {
         backend: &MiniAppBackendPackage,
         method: MiniAppMethodDescriptor,
         input: MiniAppBridgeInvokeInput,
+        trace: Option<SharedMiniAppDebugTrace>,
     ) -> Result<Value, MiniAppError> {
         let options = input.options.unwrap_or(MiniAppInvokeOptions {
             client_request_id: None,
@@ -552,11 +598,17 @@ impl MiniAppBridgeController {
         let allowed = method.capabilities.clone();
         let host_self = self.clone();
         let host_session = session.clone();
+        let host_trace = trace.clone();
         let host: MiniAppHostCallHandler = Arc::new(move |call| {
             let bridge = host_self.clone();
             let session = host_session.clone();
             let allowed = allowed.clone();
-            Box::pin(async move { bridge.handle_host_call(&session, &allowed, call).await })
+            let trace = host_trace.clone();
+            Box::pin(async move {
+                bridge
+                    .handle_host_call(&session, &allowed, trace.as_deref(), call)
+                    .await
+            })
         });
         let request = MiniAppExecutionRequest {
             request_id: input.request_id.clone(),
@@ -571,6 +623,7 @@ impl MiniAppBridgeController {
             max_output_bytes,
             cancelled,
             host_call: host,
+            debug_trace: trace,
         };
         let result = self.executor.invoke(request).await;
         self.active
@@ -662,6 +715,7 @@ impl MiniAppBridgeController {
         &self,
         session: &StoredBridgeSession,
         allowed: &[MiniAppCapability],
+        trace: Option<&MiniAppDebugTraceCollector>,
         call: Value,
     ) -> Result<Value, MiniAppError> {
         let operation = call
@@ -685,6 +739,9 @@ impl MiniAppBridgeController {
         let input = call.get("input").cloned().unwrap_or(Value::Null);
         let required = required_capability(operation, &input)?;
         if declared != required.as_str() {
+            if let Some(trace) = trace {
+                trace.record_host_call(declared, operation, MiniAppDebugHostCallOutcome::Denied);
+            }
             return Err(mini_app_error(
                 MiniAppErrorCode::CapabilityDenied,
                 "The host call capability does not match its operation.",
@@ -692,6 +749,13 @@ impl MiniAppBridgeController {
         }
         if let HostCapability::Grant(grant) = required {
             if !allowed.contains(&grant) {
+                if let Some(trace) = trace {
+                    trace.record_host_call(
+                        declared,
+                        operation,
+                        MiniAppDebugHostCallOutcome::Denied,
+                    );
+                }
                 return Err(mini_app_error(
                     MiniAppErrorCode::CapabilityDenied,
                     format!(
@@ -701,7 +765,10 @@ impl MiniAppBridgeController {
                 ));
             }
         }
-        match operation {
+        if let Some(trace) = trace {
+            trace.record_host_call(declared, operation, MiniAppDebugHostCallOutcome::Allowed);
+        }
+        let result = match operation {
             "fs.readFile" | "fs.writeFile" | "fs.readdir" | "fs.stat" | "fs.remove"
             | "fs.mkdir" | "fs.rename" => self.file_operation(session, operation, input),
             "storage.get" | "storage.set" | "storage.delete" | "storage.keys" => {
@@ -719,7 +786,13 @@ impl MiniAppBridgeController {
                 MiniAppErrorCode::CapabilityDenied,
                 "The host operation is not supported.",
             )),
+        };
+        if result.is_err() {
+            if let Some(trace) = trace {
+                trace.record_host_call(declared, operation, MiniAppDebugHostCallOutcome::Failed);
+            }
         }
+        result
     }
 
     fn file_operation(

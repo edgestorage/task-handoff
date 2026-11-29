@@ -12,7 +12,10 @@ import {
   MiniAppSettingsUpdateInputSchema,
   MiniAppUpdateInputSchema,
 } from "@task-handoff/protocol/mini-apps";
-import { createMiniAppBridgePortBootstrapScript } from "@task-handoff/mini-app-protocol";
+import {
+  createMiniAppBridgePortBootstrapScript,
+  createMiniAppElectronDebugBootstrapScript,
+} from "@task-handoff/mini-app-protocol";
 import type { ControlPlaneService } from "../application/service.ts";
 import { assertCan, type ControlPlaneActor } from "../auth/authorization.ts";
 import { assertRequestInstanceVisible } from "./access-projection.ts";
@@ -43,6 +46,18 @@ const MiniAppBridgeParamsSchema = MiniAppParamsSchema.extend({
 const MiniAppRuntimeParamsSchema = z.object({
   token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
   "*": z.string().min(1).max(4_096),
+}).strict();
+const MiniAppDebugRequestParamsSchema = MiniAppParamsSchema.extend({
+  requestRef: z.string().trim().min(1).max(240),
+}).strict();
+const MiniAppDebugSessionParamsSchema = MiniAppParamsSchema.extend({
+  debugSessionRef: z.string().trim().min(1).max(240),
+}).strict();
+const MiniAppDebugSocketParamsSchema = MiniAppParamsSchema.extend({
+  targetRef: z.string().trim().min(1).max(240),
+}).strict();
+const MiniAppDebugSocketQuerySchema = z.object({
+  token: z.string().trim().min(1).max(512),
 }).strict();
 
 function miniAppBridgeActorRef(actor: ControlPlaneActor | undefined) {
@@ -77,6 +92,12 @@ function miniAppRuntimeRootUrl(request: FastifyRequest, token: string) {
   const host = firstHeader(request.headers["x-forwarded-host"]) || firstHeader(request.headers.host) || request.host;
   const origin = new URL(`${protocol}://${host}`).origin;
   return new URL(`/api/mini-app-runtime/${encodeURIComponent(token)}/`, `${origin}/`).toString();
+}
+
+function requestPublicOrigin(request: FastifyRequest) {
+  const protocol = firstHeader(request.headers["x-forwarded-proto"]) || request.protocol;
+  const host = firstHeader(request.headers["x-forwarded-host"]) || firstHeader(request.headers.host) || request.host;
+  return new URL(`${protocol}://${host}`).origin;
 }
 
 export function registerMiniAppRoutes(app: FastifyInstance, service: ControlPlaneService) {
@@ -207,6 +228,127 @@ export function registerMiniAppRoutes(app: FastifyInstance, service: ControlPlan
     return { data: entry };
   });
 
+  app.post("/api/controlled-instances/:id/mini-apps/:appId/debug/requests/:requestRef/claim", {
+    preHandler: async (request) => {
+      await authorizeBridge(request);
+    },
+  }, async (request) => {
+    const { id, appId, requestRef } = MiniAppDebugRequestParamsSchema.parse(request.params);
+    return {
+      data: await service.claimMiniAppDebug(
+        id,
+        appId,
+        requestRef,
+        request.body || {},
+        miniAppBridgeActorRef(controlPlaneRequestActor(request)),
+      ),
+    };
+  });
+
+  app.post("/api/controlled-instances/:id/mini-apps/:appId/debug/requests/:requestRef/deny", {
+    preHandler: async (request) => {
+      await authorizeBridge(request);
+    },
+  }, async (request) => {
+    const { id, appId, requestRef } = MiniAppDebugRequestParamsSchema.parse(request.params);
+    return { data: await service.denyMiniAppDebug(id, appId, requestRef) };
+  });
+
+  app.post("/api/controlled-instances/:id/mini-apps/:appId/debug/requests", {
+    preHandler: async (request) => {
+      await authorizeBridge(request);
+    },
+  }, async (request, reply) => {
+    const { id, appId } = MiniAppParamsSchema.parse(request.params);
+    return reply.code(201).send({
+      data: await service.createMiniAppDebugRequest(
+        id,
+        appId,
+        request.body || {},
+        miniAppBridgeActorRef(controlPlaneRequestActor(request)),
+      ),
+    });
+  });
+
+  app.get("/api/controlled-instances/:id/mini-apps/debug/requests", {
+    preHandler: async (request) => {
+      await authorizeBridge(request);
+    },
+  }, async (request) => {
+    const { id } = z.object({ id: z.string().trim().min(1).max(160) }).strict().parse(request.params);
+    return { data: await service.miniAppDebugRequests(id) };
+  });
+
+  app.post("/api/controlled-instances/:id/mini-apps/:appId/debug/requests/:requestRef/activate", {
+    preHandler: async (request) => {
+      await authorizeBridge(request);
+    },
+  }, async (request) => {
+    const { id, appId, requestRef } = MiniAppDebugRequestParamsSchema.parse(request.params);
+    return {
+      data: await service.activateMiniAppDebug(
+        id,
+        appId,
+        requestRef,
+        request.body || {},
+        miniAppBridgeActorRef(controlPlaneRequestActor(request)),
+        requestPublicOrigin(request),
+      ),
+    };
+  });
+
+  app.delete("/api/controlled-instances/:id/mini-apps/:appId/debug/sessions/:debugSessionRef", {
+    preHandler: async (request) => {
+      await authorizeBridge(request);
+    },
+  }, async (request) => {
+    const { id, appId, debugSessionRef } = MiniAppDebugSessionParamsSchema.parse(request.params);
+    return {
+      data: await service.closeMiniAppDebugSession(
+        id,
+        appId,
+        debugSessionRef,
+        miniAppBridgeActorRef(controlPlaneRequestActor(request)),
+      ),
+    };
+  });
+
+  app.get("/api/controlled-instances/:id/mini-apps/:appId/debug/host/:targetRef", {
+    websocket: true,
+    config: PUBLIC_CONTROL_PLANE_ROUTE,
+  }, async (socket, request) => {
+    try {
+      const { id, appId, targetRef } = MiniAppDebugSocketParamsSchema.parse(request.params);
+      const { token } = MiniAppDebugSocketQuerySchema.parse(request.query || {});
+      const query = new URLSearchParams({ token });
+      await service.proxyNodeAgentWebSocket(
+        id,
+        socket as never,
+        `/instances/${encodeURIComponent(id)}/mini-apps/${encodeURIComponent(appId)}/debug/host/${encodeURIComponent(targetRef)}?${query}`,
+      );
+    } catch {
+      socket.close(1008, "Mini app debug host is unavailable.");
+    }
+  });
+
+  app.get("/api/controlled-instances/:id/mini-apps/:appId/debug/cdp/:targetRef", {
+    websocket: true,
+    config: PUBLIC_CONTROL_PLANE_ROUTE,
+  }, async (socket, request) => {
+    try {
+      const { id, appId, targetRef } = MiniAppDebugSocketParamsSchema.parse(request.params);
+      const { token } = MiniAppDebugSocketQuerySchema.parse(request.query || {});
+      const query = new URLSearchParams({ token });
+      await service.proxyNodeAgentWebSocket(
+        id,
+        socket as never,
+        `/instances/${encodeURIComponent(id)}/mini-apps/${encodeURIComponent(appId)}/debug/cdp/${encodeURIComponent(targetRef)}?${query}`,
+      );
+    } catch {
+      socket.close(1008, "Mini app CDP target is unavailable.");
+    }
+  });
+
   app.post("/api/controlled-instances/:id/mini-apps/:appId/openings/:leaseId/renew", async (request) => {
     const { id, appId, leaseId } = MiniAppLeaseParamsSchema.parse(request.params);
     const lease = await service.renewMiniAppOpening(id, appId, leaseId);
@@ -255,11 +397,17 @@ export function registerMiniAppRoutes(app: FastifyInstance, service: ControlPlan
           });
         }
         const bridgeScript = file.entryDocument.backend && file.entryDocument.capabilities && file.entryDocument.handshakeNonce
-          ? createMiniAppBridgePortBootstrapScript(
-            file.entryDocument.backend,
-            file.entryDocument.capabilities,
-            file.entryDocument.handshakeNonce,
-          )
+          ? file.entryDocument.bridgeTransport === "electron-debug"
+            ? createMiniAppElectronDebugBootstrapScript(
+              file.entryDocument.backend,
+              file.entryDocument.capabilities,
+              file.entryDocument.handshakeNonce,
+            )
+            : createMiniAppBridgePortBootstrapScript(
+              file.entryDocument.backend,
+              file.entryDocument.capabilities,
+              file.entryDocument.handshakeNonce,
+            )
           : undefined;
         const document = createMiniAppEntryDocument(file.bytes.toString("utf8"), { bridgeScript });
         return reply

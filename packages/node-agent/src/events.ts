@@ -64,6 +64,15 @@ type AppManagementObserver = {
   changed: (instanceId: string, job?: AppManagementJob) => void;
 };
 
+type AiSessionRemovalObserver = {
+  removed(instanceId: string, sessionIds: readonly string[]): void;
+  snapshot?(instanceId: string, sessionIds: readonly string[]): void;
+};
+
+type InternalInstanceEventDemand = {
+  wants(instance: ControlledInstance): boolean;
+};
+
 type ForwardedInstanceEvent = EventEnvelope & {
   replay?: boolean;
   scope?: {
@@ -168,8 +177,10 @@ export class NodeAgentInstanceEventForwarder {
   private readonly setTimeoutFn: typeof setTimeout;
   private readonly clearTimeoutFn: typeof clearTimeout;
   private readonly appManagement?: AppManagementObserver;
+  private readonly aiSessionRemoval?: AiSessionRemovalObserver;
+  private readonly instanceEventDemand?: InternalInstanceEventDemand;
 
-  constructor(state: NodeAgentInstanceEventState, token?: string, options: { logger?: Logger; safetyIntervalMs?: number; lifecycleHeartbeatIntervalMs?: number; now?: () => number; createSocket?: NodeAgentInstanceEventForwarder["createSocket"]; setIntervalFn?: typeof setInterval; clearIntervalFn?: typeof clearInterval; setTimeoutFn?: typeof setTimeout; clearTimeoutFn?: typeof clearTimeout; appManagement?: AppManagementObserver } = {}) {
+  constructor(state: NodeAgentInstanceEventState, token?: string, options: { logger?: Logger; safetyIntervalMs?: number; lifecycleHeartbeatIntervalMs?: number; now?: () => number; createSocket?: NodeAgentInstanceEventForwarder["createSocket"]; setIntervalFn?: typeof setInterval; clearIntervalFn?: typeof clearInterval; setTimeoutFn?: typeof setTimeout; clearTimeoutFn?: typeof clearTimeout; appManagement?: AppManagementObserver; aiSessionRemoval?: AiSessionRemovalObserver; instanceEventDemand?: InternalInstanceEventDemand } = {}) {
     this.state = state;
     this.token = token;
     this.logger = options.logger;
@@ -184,6 +195,8 @@ export class NodeAgentInstanceEventForwarder {
     this.setTimeoutFn = options.setTimeoutFn || setTimeout;
     this.clearTimeoutFn = options.clearTimeoutFn || clearTimeout;
     this.appManagement = options.appManagement;
+    this.aiSessionRemoval = options.aiSessionRemoval;
+    this.instanceEventDemand = options.instanceEventDemand;
   }
 
   start() {
@@ -740,7 +753,9 @@ export class NodeAgentInstanceEventForwarder {
   }
 
   private wantsInstanceEvents(instance: ControlledInstance) {
-    return this.outputs.size > 0 || this.appManagement?.accepts(instance) === true;
+    return this.outputs.size > 0
+      || this.appManagement?.accepts(instance) === true
+      || this.instanceEventDemand?.wants(instance) === true;
   }
 
   private connect(instanceId: string, url: string) {
@@ -817,7 +832,18 @@ export class NodeAgentInstanceEventForwarder {
   private sendInstanceSubscription(instanceId: string, socket: WebSocket) {
     if (socket.readyState !== WebSocket.OPEN) return;
     if (!this.outputs.size) {
-      this.sendInstanceSubscriptionFrame(socket, JSON.stringify({ v: 1, type: "subscribe", eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION, topics: ["apps", "thctl.instance-connections.changed"] }));
+      const instance = this.state.listInstances().find((candidate) => candidate.id === instanceId);
+      const needsAiSessionAuthority = instance ? this.instanceEventDemand?.wants(instance) === true : false;
+      this.sendInstanceSubscriptionFrame(socket, JSON.stringify({
+        v: 1,
+        type: "subscribe",
+        eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION,
+        topics: [
+          ...(needsAiSessionAuthority ? [AiSessionEventTopic] : []),
+          "apps",
+          "thctl.instance-connections.changed",
+        ],
+      }));
       return;
     }
     const subscriptions = [...this.outputs].map((output) => this.outputSubscriptions.get(output));
@@ -894,9 +920,34 @@ export class NodeAgentInstanceEventForwarder {
     }
     const authorityEvent = parseAiSessionAuthorityEvent(event);
     if (authorityEvent) {
+      const previousSessionIds = this.aiSessionProjectionByInstance.get(instanceId)?.snapshot.sessions.map((session) => session.id) ?? [];
       const applied = applyAiSessionStreamEvent(this.aiSessionProjectionByInstance.get(instanceId), authorityEvent);
       if (applied.kind === "applied" || applied.kind === "duplicate" || applied.kind === "stale") {
         this.aiSessionProjectionByInstance.set(instanceId, applied.projection);
+      }
+      const removed = authorityEvent.type === AiSessionEventType.Patch
+        ? authorityEvent.payload.removed
+        : authorityEvent.type === AiSessionEventType.Removed
+          ? authorityEvent.payload.sessionIds
+          : applied.kind === "applied" && authorityEvent.type === AiSessionEventType.Snapshot
+            ? previousSessionIds.filter((sessionId) => !authorityEvent.payload.snapshot.sessions.some((session) => session.id === sessionId))
+            : [];
+      if (removed.length) {
+        try {
+          this.aiSessionRemoval?.removed(instanceId, removed);
+        } catch (error) {
+          this.logger?.warn?.({ instanceId, error: error instanceof Error ? error.message : String(error) }, "ai-session removal observer failed");
+        }
+      }
+      if (authorityEvent.type === AiSessionEventType.Snapshot && applied.kind === "applied") {
+        try {
+          this.aiSessionRemoval?.snapshot?.(
+            instanceId,
+            authorityEvent.payload.snapshot.sessions.map((session) => session.id),
+          );
+        } catch (error) {
+          this.logger?.warn?.({ instanceId, error: error instanceof Error ? error.message : String(error) }, "ai-session snapshot observer failed");
+        }
       }
     }
     const meta = eventPayloadMeta(event.payload);

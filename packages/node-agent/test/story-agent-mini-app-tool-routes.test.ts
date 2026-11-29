@@ -2,6 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import Fastify from "fastify";
 import { supportedMiniAppCapabilities } from "@task-handoff/protocol/mini-apps";
+import {
+  MINI_APP_DEBUG_MCP_TOOL,
+  MINI_APP_DEBUG_PROFILE,
+  MINI_APP_DEBUG_PROTOCOL_VERSION,
+} from "@task-handoff/protocol/mini-app-debug";
 import { registerNodeStoryRoutes } from "../src/stories/routes.ts";
 
 const timestamp = "2026-11-26T00:00:00.000Z";
@@ -39,7 +44,13 @@ function createApp(id: string, storyId?: string): FakeApp {
   };
 }
 
-async function fixture(options: { capability?: boolean; storyEnabledTools?: string[]; archived?: boolean } = {}) {
+async function fixture(options: {
+  capability?: boolean;
+  storyEnabledTools?: string[];
+  archived?: boolean;
+  debug?: boolean;
+  debugCapability?: boolean;
+} = {}) {
   const calls: Array<Record<string, unknown>> = [];
   const records = [createApp("mini_app_story", "story_1"), createApp("mini_app_unassigned")];
   const sessions = [
@@ -50,7 +61,20 @@ async function fixture(options: { capability?: boolean; storyEnabledTools?: stri
     id: "instance_1",
     nodeId: "node_1",
     registrationToken: "instance_token",
-    capabilities: options.capability === false ? { features: {} } : { features: { miniApps: supportedMiniAppCapabilities() } },
+    capabilities: options.capability === false ? { features: {} } : {
+      features: {
+        miniApps: supportedMiniAppCapabilities(),
+        ...((options.debugCapability ?? options.debug) ? {
+          miniAppDebug: {
+            protocolVersion: MINI_APP_DEBUG_PROTOCOL_VERSION,
+            supported: true,
+            transports: ["cdp-websocket", "mcp"],
+            profiles: [MINI_APP_DEBUG_PROFILE],
+            mcpTool: MINI_APP_DEBUG_MCP_TOOL,
+          },
+        } : {}),
+      },
+    },
     aiSessions: { sessions },
   };
   const story = {
@@ -137,6 +161,24 @@ async function fixture(options: { capability?: boolean; storyEnabledTools?: stri
       }
     },
   };
+  const miniAppDebug = options.debug ? {
+    async access(instanceId: string, sessionId: string, input: Record<string, unknown>) {
+      calls.push({ operation: "debugAccess", instanceId, sessionId, input });
+      return {
+        status: "ready" as const,
+        requestRef: "debug_request_one",
+        debugSessionRef: "debug_session_one",
+        targetRef: "debug_target_one",
+        appId: "mini_app_story",
+        revision: 1,
+        cdpWebSocketUrl: "wss://control-plane.test/api/controlled-instances/instance_1/mini-apps/mini_app_story/debug/cdp/debug_target_one",
+        token: "debug_token_one",
+        expiresAt: "2026-11-26T00:10:00.000Z",
+        protocolVersion: "2026-11-29",
+        profile: "mini-app-cdp@1" as const,
+      };
+    },
+  } : undefined;
   const state = {
     node: { id: "node_1" },
     authenticateInstance(id: string, token?: string) {
@@ -159,6 +201,7 @@ async function fixture(options: { capability?: boolean; storyEnabledTools?: stri
   registerNodeStoryRoutes(app, state as never, store as never, {
     toolPolicy: toolPolicy as never,
     miniApps: miniApps as never,
+    ...(miniAppDebug ? { miniAppDebug: miniAppDebug as never } : {}),
   });
   return { app, calls, records, close: () => app.close() };
 }
@@ -229,6 +272,81 @@ test("mini-app creation binds a Story only when storyId is explicitly supplied",
     });
     assert.equal(bound.json().data.backendDigest, digest("d"));
     assert.equal(context.calls.some((entry) => entry.operation === "authorize"), false);
+  } finally {
+    await context.close();
+  }
+});
+
+test("mini-app debug access derives AI Session identity from the route and exposes one target", async () => {
+  const context = await fixture({ debug: true });
+  try {
+    const started = await invoke(context.app, "story_session", "mini_app_debug_access", {
+      appId: "mini_app_story",
+      expectedRevision: 1,
+    });
+    assert.equal(started.statusCode, 200, started.body);
+    assert.equal(started.json().data.status, "ready");
+    assert.equal(started.json().data.targetRef, "debug_target_one");
+    assert.deepEqual(context.calls.find((entry) => entry.operation === "debugAccess"), {
+      operation: "debugAccess",
+      instanceId: "instance_1",
+      sessionId: "story_session",
+      input: { appId: "mini_app_story", expectedRevision: 1 },
+    });
+
+    const continued = await invoke(context.app, "story_session", "mini_app_debug_access", {
+      requestRef: "debug_request_one",
+    });
+    assert.equal(continued.statusCode, 200, continued.body);
+    assert.equal(continued.json().data.requestRef, "debug_request_one");
+
+    const forged = await invoke(context.app, "story_session", "mini_app_debug_access", {
+      appId: "mini_app_story",
+      expectedRevision: 1,
+      instanceId: "instance_2",
+    });
+    assert.equal(forged.statusCode, 400, forged.body);
+  } finally {
+    await context.close();
+  }
+});
+
+test("missing debug support returns a structured unsupported result without exposing a fake target", async () => {
+  const context = await fixture();
+  try {
+    const result = await invoke(context.app, "story_session", "mini_app_debug_access", {
+      appId: "mini_app_story",
+      expectedRevision: 1,
+    });
+    assert.equal(result.statusCode, 200, result.body);
+    assert.deepEqual(result.json().data, {
+      status: "unsupported",
+      code: "MINI_APP_DEBUG_UNSUPPORTED",
+      message: "Mini app debugging is unavailable for this controlled instance.",
+    });
+  } finally {
+    await context.close();
+  }
+});
+
+test("debug access stays hidden when the instance capability is unavailable", async () => {
+  const context = await fixture({ debug: true, debugCapability: false });
+  try {
+    const resolution = await context.app.inject({
+      method: "GET",
+      url: "/api/node-agent/instances/instance_1/mini-app-agent-tools",
+      headers: { authorization: "Bearer instance_token" },
+    });
+    assert.equal(resolution.statusCode, 200, resolution.body);
+    assert.deepEqual(resolution.json().data.enabledTools, ["mini_app_list", "mini_app_create", "mini_app_update"]);
+
+    const result = await invoke(context.app, "story_session", "mini_app_debug_access", {
+      appId: "mini_app_story",
+      expectedRevision: 1,
+    });
+    assert.equal(result.statusCode, 200, result.body);
+    assert.equal(result.json().data.status, "unsupported");
+    assert.equal(context.calls.some((entry) => entry.operation === "debugAccess"), false);
   } finally {
     await context.close();
   }
@@ -342,5 +460,39 @@ test("instances without the mini-app capability expose no tools and reject direc
     assert.equal(listed.json().error.code, "MINI_APP_AGENT_TOOLS_UNAVAILABLE");
   } finally {
     await context.close();
+  }
+});
+
+test("mini-app tool catalog hides debug access while the debug feature is disabled", async () => {
+  const hidden = await fixture();
+  const shown = await fixture({ debug: true });
+  try {
+    const hiddenResolution = await hidden.app.inject({
+      method: "GET",
+      url: "/api/node-agent/instances/instance_1/mini-app-agent-tools",
+      headers: { authorization: "Bearer instance_token" },
+    });
+    assert.equal(hiddenResolution.statusCode, 200, hiddenResolution.body);
+    assert.deepEqual(hiddenResolution.json().data.enabledTools, [
+      "mini_app_list",
+      "mini_app_create",
+      "mini_app_update",
+    ]);
+
+    const shownResolution = await shown.app.inject({
+      method: "GET",
+      url: "/api/node-agent/instances/instance_1/mini-app-agent-tools",
+      headers: { authorization: "Bearer instance_token" },
+    });
+    assert.equal(shownResolution.statusCode, 200, shownResolution.body);
+    assert.deepEqual(shownResolution.json().data.enabledTools, [
+      "mini_app_list",
+      "mini_app_create",
+      "mini_app_update",
+      "mini_app_debug_access",
+    ]);
+  } finally {
+    await hidden.close();
+    await shown.close();
   }
 });

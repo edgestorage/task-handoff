@@ -89,6 +89,24 @@ function fixture(initialRecord = record()) {
           replayed: false,
         } });
       }
+      if (url.endsWith("/backend/debug-invoke")) {
+        const body = JSON.parse(String(init?.body));
+        return Response.json({ data: {
+          outcome: {
+            ok: true,
+            requestId: body.input.requestId,
+            method: body.input.method,
+            result: { path: body.input.input.path, content: "hello" },
+            replayed: false,
+          },
+          trace: {
+            hostCalls: [{ at: timestamp, operation: "fs.readFile", capability: "workspace.read", outcome: "allowed" }],
+            stderr: [],
+            hostCallsTruncated: false,
+            stderrTruncated: false,
+          },
+        } });
+      }
       if (url.endsWith("/backend/cancel")) return Response.json({ data: { cancelled: true } });
       if (url.endsWith("/backend/catalog")) return Response.json({ data: catalog });
       if (init?.method === "DELETE") return Response.json({ data: { closed: true } });
@@ -178,6 +196,25 @@ test("node-agent proxies backend invoke, cancel, and catalog with authoritative 
     (error: any) => error.code === "MINI_APP_ARCHIVED" && error.statusCode === 409,
   );
   assert.equal(requests.length, 3);
+});
+
+test("node-agent proxies debug invoke with the same authoritative binding and trace contract", async () => {
+  const { service, requests } = fixture();
+  const input = binding();
+  const result = await service.invokeBridgeDebug("instance_one", "mini_app_one", input, {
+    requestId: "req_debug_invoke",
+    method: "workspace.read",
+    input: { path: "/workspace/hello.txt" },
+  });
+  assert.equal(result.outcome.ok, true);
+  assert.deepEqual(result.outcome.result, { path: "/workspace/hello.txt", content: "hello" });
+  assert.equal(result.trace.hostCalls[0]?.operation, "fs.readFile");
+  assert.equal(result.trace.hostCalls[0]?.outcome, "allowed");
+  assert.equal(requests[0]?.url, "http://instance.test/api/internal/node-agent/mini-apps/mini_app_one/bridge/sessions/bridge_one/backend/debug-invoke");
+  assert.deepEqual(JSON.parse(String(requests[0]?.init?.body)), {
+    binding: input,
+    input: { requestId: "req_debug_invoke", method: "workspace.read", input: { path: "/workspace/hello.txt" } },
+  });
 });
 
 test("node-agent rejects a backend digest that does not match the authoritative revision", async () => {

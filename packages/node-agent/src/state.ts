@@ -65,7 +65,7 @@ import { nowIso as now } from "@task-handoff/core/core/time";
 import type { GitWorkspaceProvisioningInput } from "@task-handoff/protocol/managed-git-credentials";
 import { resolveGitCredential } from "@task-handoff/protocol/managed-git-credentials";
 import { normalizeWslRuntimeCapabilities } from "@task-handoff/protocol/control-plane";
-import { miniAppsRuntimeEnvironment } from "./runtimes/runtime-feature-environment.ts";
+import { miniAppDebugRuntimeEnvironment, miniAppsRuntimeEnvironment } from "./runtimes/runtime-feature-environment.ts";
 import {
   DEFAULT_WORKSPACE_INSTANCE_INITIALIZATION_KEY,
   defaultWorkspaceInstanceName,
@@ -682,6 +682,7 @@ export class NodeAgentState {
       {
         ...modelEnvironment,
         ...miniAppsRuntimeEnvironment(),
+        ...miniAppDebugRuntimeEnvironment(),
         TASK_HANDOFF_RUNTIME_KIND: this.requireRuntime(instance.runtimeId).type,
       },
       this.modelRegistry.privateCatalog(instance.id),

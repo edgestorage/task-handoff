@@ -117,3 +117,12 @@ test("Markdown links use a readable semantic color in both themes", () => {
     }
   }
 });
+
+test("body uses a stable CJK fallback after the system Latin font", () => {
+  const body = theme.match(/body\s*\{([^}]+)\}/s)?.[1] ?? "";
+  const family = body.match(/font-family:\s*([^;]+);/s)?.[1]?.replace(/\s+/g, " ").trim() ?? "";
+
+  assert.match(family, /Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",/);
+  assert.match(family, /"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif/);
+  assert.ok(family.indexOf("system-ui") < family.indexOf('"PingFang SC"'));
+});

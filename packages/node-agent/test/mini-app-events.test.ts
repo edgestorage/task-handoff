@@ -89,3 +89,119 @@ test("an unknown future event still reaches the shared system topic without bloc
   assert.equal(output.frames[1].event.payload.revision, 7);
   forwarder.stop();
 });
+
+test("an AI Session removal event revokes debug state without an extra snapshot poll", () => {
+  const removed: Array<{ instanceId: string; sessionIds: readonly string[] }> = [];
+  const input = Object.assign(new EventEmitter(), {
+    readyState: WebSocket.OPEN,
+    send() {},
+    close() {},
+  });
+  const instance = {
+    id: instanceId,
+    registrationToken: "instance-token",
+    target: { api: "http://127.0.0.1:43123" },
+  };
+  const forwarder = new NodeAgentInstanceEventForwarder({ listInstances: () => [instance] } as never, undefined, {
+    createSocket: () => input as unknown as WebSocket,
+    aiSessionRemoval: {
+      removed(removedInstanceId, sessionIds) {
+        removed.push({ instanceId: removedInstanceId, sessionIds });
+      },
+    },
+  });
+  const output = new OutputSocket();
+  forwarder.addOutput(output as unknown as WebSocket);
+  try {
+    forwarder.start();
+    input.emit("open");
+    input.emit("message", JSON.stringify({
+      v: 1,
+      id: "event_ai_session_removed",
+      seq: 1,
+      type: "ai-session.patch",
+      topic: "ai.sessions",
+      createdAt: "2026-11-29T00:00:00.000Z",
+      payload: {
+        meta: {
+          streamId: "ai_stream",
+          instanceId,
+          revision: 2,
+          traceId: "trace_removed",
+          generatedAt: "2026-11-29T00:00:00.000Z",
+          reason: "control-action",
+        },
+        upserted: [],
+        removed: ["ai_session_closed"],
+      },
+    }));
+    assert.deepEqual(removed, [{ instanceId, sessionIds: ["ai_session_closed"] }]);
+  } finally {
+    forwarder.stop();
+  }
+});
+
+test("debug demand opens the instance event stream without a Control Plane output", () => {
+  const removed: Array<{ instanceId: string; sessionIds: readonly string[] }> = [];
+  const subscriptions: Array<Record<string, any>> = [];
+  let demand = false;
+  let connections = 0;
+  const input = Object.assign(new EventEmitter(), {
+    readyState: WebSocket.OPEN,
+    send(value: string) {
+      subscriptions.push(JSON.parse(value));
+    },
+    close() {},
+  });
+  const instance = {
+    id: instanceId,
+    registrationToken: "instance-token",
+    target: { api: "http://127.0.0.1:43123" },
+  };
+  const forwarder = new NodeAgentInstanceEventForwarder({ listInstances: () => [instance] } as never, undefined, {
+    createSocket: () => {
+      connections += 1;
+      return input as unknown as WebSocket;
+    },
+    instanceEventDemand: { wants: (candidate) => candidate.id === instanceId && demand },
+    aiSessionRemoval: {
+      removed(removedInstanceId, sessionIds) {
+        removed.push({ instanceId: removedInstanceId, sessionIds });
+      },
+    },
+  });
+  try {
+    forwarder.start();
+    assert.equal(connections, 0);
+
+    demand = true;
+    forwarder.syncNow();
+    assert.equal(connections, 1);
+    input.emit("open");
+    assert.deepEqual(subscriptions[0]?.topics, ["ai.sessions", "apps", "thctl.instance-connections.changed"]);
+
+    input.emit("message", JSON.stringify({
+      v: 1,
+      id: "event_ai_session_removed_without_output",
+      seq: 2,
+      type: "ai-session.patch",
+      topic: "ai.sessions",
+      createdAt: "2026-11-29T00:00:00.000Z",
+      payload: {
+        meta: {
+          streamId: "ai_stream",
+          instanceId,
+          revision: 3,
+          traceId: "trace_removed_without_output",
+          generatedAt: "2026-11-29T00:00:00.000Z",
+          reason: "control-action",
+        },
+        upserted: [],
+        removed: ["ai_session_closed"],
+      },
+    }));
+    assert.deepEqual(removed, [{ instanceId, sessionIds: ["ai_session_closed"] }]);
+  } finally {
+    forwarder.stop();
+  }
+});

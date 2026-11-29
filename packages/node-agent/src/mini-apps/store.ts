@@ -545,6 +545,15 @@ export function createMiniAppRepository(client: DatabaseSync, read: Read, mutate
       }));
     },
 
+    opening(instanceId: string, appId: string, leaseId: string) {
+      return read(async () => {
+        const row = client.prepare("SELECT * FROM na_mini_app_openings WHERE lease_id = ? AND instance_id = ? AND app_id = ?")
+          .get(leaseId, instanceId, appId) as Row | undefined;
+        if (!row || String(row.expires_at) <= new Date().toISOString()) return undefined;
+        return recordLease(row, requireRecord(instanceId, appId));
+      });
+    },
+
     reconcileRetention(now = new Date().toISOString()) {
       return mutate(async () => runImmediate(client, () => {
         const archived: MiniAppRecord[] = [];

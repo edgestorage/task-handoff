@@ -50,6 +50,7 @@ type Hooks = {
   completeSuppressedRecovery(id: string): void;
   deleteMetadata(id: string): void;
   retireInstanceData(id: string): void;
+  revokeDebug?(id: string): void;
   releaseEnvironmentImage?(imageId: string): Promise<unknown>;
   diagnostic(data: Record<string, unknown>, message: string): void;
 };
@@ -142,6 +143,7 @@ export function registerInstanceLifecycleRoutes(
     return operations.run(id, async () => {
       const baseline = state.requireInstance(id);
       state.applyLifecycle(id, { type: "stop-requested" });
+      hooks.revokeDebug?.(id);
       try {
         await hooks.suppressRecovery(id);
         const cancellationOutcome = await cancellation;
@@ -229,6 +231,7 @@ export function registerInstanceLifecycleRoutes(
     return operations.run(id, async () => {
       const current = state.requireInstance(id);
       if (current.status !== "deleting") state.applyLifecycle(id, { type: "stop-requested" });
+      hooks.revokeDebug?.(id);
       try {
         await hooks.suppressRecovery(id);
         const cancellationOutcome = await cancellation;

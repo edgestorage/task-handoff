@@ -49,6 +49,10 @@ pub(crate) fn routes() -> Router<AppState> {
             post(invoke_bridge_backend),
         )
         .route(
+            "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{session_id}/backend/debug-invoke",
+            post(debug_invoke_bridge_backend),
+        )
+        .route(
             "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{session_id}/backend/cancel",
             post(cancel_bridge_backend),
         )
@@ -77,6 +81,21 @@ fn feature_disabled_response() -> Response {
 
 fn require_enabled(state: &AppState) -> Option<Response> {
     (!state.mini_app_bridge.enabled()).then(feature_disabled_response)
+}
+
+fn require_debug_enabled(state: &AppState) -> Option<Response> {
+    (!state.mini_app_bridge.debug_enabled()).then(|| {
+        (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": {
+                    "code": "mini_app_debug_disabled",
+                    "message": "Mini app debugging is disabled for this controlled instance."
+                }
+            })),
+        )
+            .into_response()
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -393,6 +412,34 @@ async fn invoke_bridge_backend(
     match state
         .mini_app_bridge
         .invoke(&body.binding, body.input)
+        .await
+    {
+        Ok(result) => Json(json!({ "data": result })).into_response(),
+        Err(error) => bridge_error(error),
+    }
+}
+
+async fn debug_invoke_bridge_backend(
+    State(state): State<AppState>,
+    Path((app_id, session_id)): Path<(String, String)>,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    if let Some(response) = require_enabled(&state) {
+        return response;
+    }
+    if let Some(response) = require_debug_enabled(&state) {
+        return response;
+    }
+    let body: BridgeRequest<MiniAppBridgeInvokeInput> = match parse_bridge_body(body) {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    if let Err(response) = assert_bridge_path(&app_id, &session_id, &body.binding) {
+        return response;
+    }
+    match state
+        .mini_app_bridge
+        .invoke_debug(&body.binding, body.input)
         .await
     {
         Ok(result) => Json(json!({ "data": result })).into_response(),

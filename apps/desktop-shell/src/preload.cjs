@@ -5,6 +5,9 @@ const windowChromeMode = process.platform === "darwin"
   : process.platform === "win32"
     ? "windows-overlay"
     : "custom";
+const miniAppDebugEnabled = !["0", "false", "off", "no"].includes(
+  String(process.env?.TASK_HANDOFF_MINI_APP_DEBUG_ENABLED || "").trim().toLowerCase(),
+);
 
 contextBridge.exposeInMainWorld("taskHandoffDesktop", {
   windowChrome: {
@@ -12,6 +15,38 @@ contextBridge.exposeInMainWorld("taskHandoffDesktop", {
     supportsDensity: true,
   },
   miniAppFrameNavigationGuard: true,
+  miniAppDebug: {
+    protocolVersion: "2026-11-29",
+    supported: miniAppDebugEnabled,
+    webview: miniAppDebugEnabled,
+    devtools: miniAppDebugEnabled,
+    cdpWebSocket: miniAppDebugEnabled,
+    ...(miniAppDebugEnabled ? { mcpTool: "mini_app_debug_access", profile: "mini-app-cdp@1" } : {}),
+  },
+  prepareMiniAppDebugSurface: (input) => ipcRenderer.invoke("task-handoff:mini-app-debug-prepare", input),
+  registerMiniAppDebugTarget: (input) => ipcRenderer.invoke("task-handoff:mini-app-debug-register", input),
+  releaseMiniAppDebugSurface: (surfaceRef) => ipcRenderer.invoke("task-handoff:mini-app-debug-release", surfaceRef),
+  openMiniAppDebugDevTools: (surfaceRef) => ipcRenderer.invoke("task-handoff:mini-app-debug-devtools", surfaceRef),
+  onMiniAppDebugGuestAttached: (listener) => {
+    const handler = (_event, input) => listener(input);
+    ipcRenderer.on("task-handoff:mini-app-debug-guest-attached", handler);
+    return () => ipcRenderer.removeListener("task-handoff:mini-app-debug-guest-attached", handler);
+  },
+  onMiniAppDebugReady: (listener) => {
+    const handler = (_event, input) => listener(input);
+    ipcRenderer.on("task-handoff:mini-app-debug-ready", handler);
+    return () => ipcRenderer.removeListener("task-handoff:mini-app-debug-ready", handler);
+  },
+  onMiniAppDebugTrace: (listener) => {
+    const handler = (_event, input) => listener(input);
+    ipcRenderer.on("task-handoff:mini-app-debug-trace", handler);
+    return () => ipcRenderer.removeListener("task-handoff:mini-app-debug-trace", handler);
+  },
+  onMiniAppDebugRevoked: (listener) => {
+    const handler = (_event, input) => listener(input);
+    ipcRenderer.on("task-handoff:mini-app-debug-revoked", handler);
+    return () => ipcRenderer.removeListener("task-handoff:mini-app-debug-revoked", handler);
+  },
   miniAppFrontendCache: {
     read: (key) => ipcRenderer.invoke("task-handoff:mini-app-frontend-cache-read", key),
     readFile: (key, filePath) => ipcRenderer.invoke("task-handoff:mini-app-frontend-cache-read-file", key, filePath),

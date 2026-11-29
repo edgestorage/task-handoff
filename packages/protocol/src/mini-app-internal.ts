@@ -4,6 +4,7 @@ import {
   MiniAppArtifactFileSchema,
   MiniAppBackendArtifactRefSchema,
   MiniAppBackendStatusSchema,
+  MiniAppCapabilitySchema,
   MiniAppClientInvokeInputSchema,
   MiniAppDigestSchema,
   MiniAppEngineCapabilitySchema,
@@ -370,6 +371,48 @@ export type MiniAppBridgeInvokeInput = z.infer<typeof MiniAppBridgeInvokeInputSc
 
 export const MiniAppBridgeInvokeResultSchema = MiniAppInvokeOutcomeSchema;
 export type MiniAppBridgeInvokeResult = MiniAppInvokeOutcome;
+
+export const MiniAppBridgeDebugHostCallSchema = z
+  .object({
+    at: z.string().datetime(),
+    operation: z.string().trim().min(1).max(120),
+    capability: z.union([MiniAppCapabilitySchema, z.literal("app")]),
+    outcome: z.enum(["allowed", "denied", "failed"]),
+  })
+  .strict();
+export type MiniAppBridgeDebugHostCall = z.infer<typeof MiniAppBridgeDebugHostCallSchema>;
+
+export const MiniAppBridgeDebugStderrSchema = z
+  .object({
+    at: z.string().datetime(),
+    line: z.string().max(2_000),
+  })
+  .strict();
+export type MiniAppBridgeDebugStderr = z.infer<typeof MiniAppBridgeDebugStderrSchema>;
+
+export const MiniAppBridgeDebugTraceSchema = z
+  .object({
+    hostCalls: z.array(MiniAppBridgeDebugHostCallSchema).max(100),
+    stderr: z.array(MiniAppBridgeDebugStderrSchema).max(80),
+    hostCallsTruncated: z.boolean(),
+    stderrTruncated: z.boolean(),
+  })
+  .strict();
+export type MiniAppBridgeDebugTrace = z.infer<typeof MiniAppBridgeDebugTraceSchema>;
+
+export const MiniAppBridgeDebugInvokeResultSchema = z
+  .object({
+    outcome: MiniAppInvokeOutcomeSchema,
+    trace: MiniAppBridgeDebugTraceSchema,
+  })
+  .strict();
+export type MiniAppBridgeDebugInvokeResult = {
+  outcome: MiniAppInvokeOutcome;
+  trace: MiniAppBridgeDebugTrace;
+};
+export function parseMiniAppBridgeDebugInvokeResult(input: unknown): MiniAppBridgeDebugInvokeResult {
+  return MiniAppBridgeDebugInvokeResultSchema.parse(input) as MiniAppBridgeDebugInvokeResult;
+}
 
 export const MiniAppBridgeCancelInputSchema = z.object({ requestId: z.string().trim().min(1).max(160) }).strict();
 export type MiniAppBridgeCancelInput = z.infer<typeof MiniAppBridgeCancelInputSchema>;

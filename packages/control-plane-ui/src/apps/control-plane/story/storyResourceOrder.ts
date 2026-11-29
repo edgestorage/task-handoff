@@ -21,17 +21,41 @@ export function reorderStoryResourceKeys(order: string[], sourceKey: string, tar
 
 export type FavoriteRowBounds = { key: string; top: number; bottom: number; left: number; width: number };
 
-export function previewFavoriteOrder(rows: readonly FavoriteRowBounds[], sourceKey: string, pointer: { x: number; y: number }) {
-  const others = rows.filter((row) => row.key !== sourceKey);
+function favoriteVisualRows(rows: readonly FavoriteRowBounds[]) {
   const visualRows: FavoriteRowBounds[][] = [];
-  for (const row of [...others].sort((left, right) => left.top - right.top || left.left - right.left)) {
+  for (const row of [...rows].sort((left, right) => left.top - right.top || left.left - right.left)) {
     const current = visualRows.at(-1);
     if (!current || row.top >= Math.max(...current.map((item) => item.bottom))) visualRows.push([row]);
     else current.push(row);
   }
-  const targetRow = visualRows.find((row) => row.some((item) => pointer.y <= item.bottom));
+  return visualRows;
+}
+
+export function previewFavoriteOrder(rows: readonly FavoriteRowBounds[], sourceKey: string, pointer: { x: number; y: number }) {
+  const visualRows = favoriteVisualRows(rows);
+  if (visualRows.some((row) => row.length > 1)) {
+    const targetRow = visualRows.find((row) => row.some((item) => pointer.y <= item.bottom));
+    const target = targetRow?.find((row) => pointer.x <= row.left + row.width) ?? targetRow?.at(-1);
+    if (target) {
+      const order = rows.map((row) => row.key);
+      const sourceIndex = order.indexOf(sourceKey);
+      const targetIndex = order.indexOf(target.key);
+      const placement = sourceIndex < targetIndex ? "after" : "before";
+      return reorderStoryResourceKeys(order, sourceKey, target.key, placement);
+    }
+  }
+
+  const others = rows.filter((row) => row.key !== sourceKey);
+  const otherVisualRows = favoriteVisualRows(others);
+  const targetRow = otherVisualRows.find((row) => row.some((item) => pointer.y <= item.bottom));
   const keys = others.map((row) => row.key);
-  const before = targetRow?.find((row) => pointer.x < row.left + row.width / 2);
+  let before: FavoriteRowBounds | undefined;
+  if (targetRow?.length === 1) {
+    const row = targetRow[0];
+    if (pointer.y < row.top + (row.bottom - row.top) / 2) before = row;
+  } else {
+    before = targetRow?.find((row) => pointer.x < row.left + row.width / 2);
+  }
   const last = targetRow?.at(-1);
   const index = !targetRow ? keys.length : before ? keys.indexOf(before.key) : keys.indexOf(last!.key) + 1;
   return [...keys.slice(0, index), sourceKey, ...keys.slice(index)];

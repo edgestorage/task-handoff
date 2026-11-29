@@ -147,6 +147,7 @@ export const MiniAppEntryDocumentInputSchema = z
   .object({
     bridgeSessionId: z.string().trim().min(1).max(160).optional(),
     handshakeNonce: z.string().min(32).max(200).optional(),
+    bridgeTransport: z.enum(["message-port", "electron-debug"]).optional(),
   })
   .strict();
 export type MiniAppEntryDocumentInput = z.infer<typeof MiniAppEntryDocumentInputSchema>;

@@ -171,6 +171,25 @@
                   <Button size="sm" variant="outline" :disabled="Boolean(busyKey)" @click="emit('decide-thctl-connection', item, 'deny')">{{ t('navigation.thctlInstanceConnection.deny') }}</Button>
                 </div>
               </template>
+              <template v-else-if="item.type === 'mini-app-debug-request'">
+                <header class="action-inbox-head">
+                  <span class="action-inbox-kind">
+                    <Bug :size="13" aria-hidden="true" />
+                    {{ t('navigation.miniAppDebugRequest.title') }}
+                  </span>
+                  <span class="action-inbox-source" :title="item.instanceName">{{ item.instanceName }}</span>
+                </header>
+                <div class="action-inbox-title" :title="item.appName || item.request.binding.appId">
+                  {{ item.appName || item.request.binding.appId }}
+                </div>
+                <div class="action-inbox-context">{{ t('navigation.miniAppDebugRequest.hint') }}</div>
+                <div class="action-inbox-context action-inbox-detail">{{ t('navigation.miniAppDebugRequest.instance') }}: {{ item.instanceName }}</div>
+                <div class="action-inbox-context">{{ t('navigation.miniAppDebugRequest.expires') }}: {{ formatExpiryRelative(item.request.expiresAt) }}</div>
+                <div class="action-inbox-actions">
+                  <Button size="sm" variant="outline" :disabled="Boolean(busyKey)" @click="emit('decide-mini-app-debug', item, 'approve')">{{ t('navigation.miniAppDebugRequest.approve') }}</Button>
+                  <Button size="sm" variant="outline" :disabled="Boolean(busyKey)" @click="emit('decide-mini-app-debug', item, 'deny')">{{ t('navigation.miniAppDebugRequest.deny') }}</Button>
+                </div>
+              </template>
               <template v-else>
                 <header class="action-inbox-head">
                   <span class="action-inbox-kind">
@@ -201,7 +220,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { ApprovalOperation } from "@task-handoff/protocol/operation-approvals";
 import { useI18n } from "vue-i18n";
-import { BookOpen, Bot, ChevronDown, ChevronUp, ExternalLink, InfoIcon, ShieldCheck, ShieldQuestion } from "@lucide/vue";
+import { BookOpen, Bot, Bug, ChevronDown, ChevronUp, ExternalLink, InfoIcon, ShieldCheck, ShieldQuestion } from "@lucide/vue";
 import { Button } from "../../../components/ui/button";
 import { ScrollArea } from "../../../components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../../components/ui/tooltip";
@@ -224,6 +243,7 @@ const emit = defineEmits<{
   "decide-node-control-plane": [item: Extract<Item, { type: "node-control-plane-trust" }>, decision: "approve" | "reject"];
   "decide-browser-access": [item: Extract<Item, { type: "browser-access-request" }>, decision: "approve" | "deny"];
   "decide-thctl-connection": [item: Extract<Item, { type: "thctl-instance-connection-request" }>, decision: "approve" | "deny"];
+  "decide-mini-app-debug": [item: Extract<Item, { type: "mini-app-debug-request" }>, decision: "approve" | "deny"];
   "decide-story": [item: StoryDecisionItem, input: { optionId?: string; response?: string }];
   "cancel-story": [item: StoryDecisionItem];
   "open-story": [item: StoryDecisionItem];

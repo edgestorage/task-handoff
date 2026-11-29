@@ -4,7 +4,6 @@
       <StoryResourceTabStrip
         :items="tabItems"
         :active-key="activeKey"
-        :defer-enter="replacingNewTab"
         :rename-resource="renameAppSessionResource"
         @select="$emit('select', $event)"
         @close="$emit('close', $event)"
@@ -14,7 +13,8 @@
         v-slot="{ cancelHoverClose, scheduleHoverClose }"
         :disabled="resourceOpenBlocked"
         :expanded="newTabVisible"
-        :replacing-resource="replacingNewTab"
+        :instant-collapse="instantNewTabCollapse"
+        :has-leading-tabs="tabItems.length > 0"
         :label="resourceMenuLabel"
         :close-label="t('stories.resources.closeTab')"
         :context-key="targetAiSessionId"
@@ -178,7 +178,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch, type Component } from "vue";
+import { computed, ref, watch, type Component } from "vue";
 import { useI18n } from "vue-i18n";
 import { Boxes, CircleAlert, FileDiff, FolderTree, GitBranch, Globe2, LayoutGrid, Monitor, PanelRight, Server, Star } from "@lucide/vue";
 import { normalizeControlledInstanceCapabilities, supportsBrowserTunnel } from "@task-handoff/protocol/control-plane";
@@ -203,7 +203,7 @@ import StoryResourceAddMenu from "./StoryResourceAddMenu.vue";
 import StoryResourceHomeRow from "./StoryResourceHomeRow.vue";
 import { storyResourceKey, type StoryRepositoryPage, type StoryResourceRef } from "./storyResources";
 import StoryResourceTabStrip, { type StoryResourceTabItem } from "./StoryResourceTabStrip.vue";
-import { previewFavoriteOrder, type StoryResourceDropPlacement } from "./storyResourceOrder.ts";
+import { previewFavoriteOrder, type FavoriteRowBounds, type StoryResourceDropPlacement } from "./storyResourceOrder.ts";
 import { favoriteWebsiteKey, favoriteWebsiteUrl, useStoryResourceFavorites } from "./useStoryResourceFavorites";
 
 const props = defineProps<{
@@ -293,6 +293,7 @@ function websiteOption(url: string, label: string): StoryResourceWebsiteOpenOpti
   return { key: favoriteWebsiteKey(url), kind: "website", url, label, icon: Globe2 };
 }
 const draggingFavoriteKey = ref("");
+const favoriteDragRows = ref<FavoriteRowBounds[]>([]);
 const favoritePreviewOrder = ref<string[]>([]);
 const favoriteOrder = computed(() => favoritePreviewOrder.value.length ? favoritePreviewOrder.value : orderedFavoriteKeys.value);
 const favoriteOptions = computed(() => {
@@ -312,27 +313,31 @@ watch(() => [props.targetInstance?.id, props.targetAiSessionId, props.favoriteOw
 
 function resetFavoriteDrag() {
   draggingFavoriteKey.value = "";
+  favoriteDragRows.value = [];
   favoritePreviewOrder.value = [];
 }
 function startFavoriteDrag(event: DragEvent, key: string) {
   if (favoriteOptions.value.length < 2 || !event.dataTransfer) return;
+  const target = event.currentTarget instanceof Element ? event.currentTarget : undefined;
+  const list = target?.closest<HTMLElement>(".story-resource-favorites-list");
+  if (!list) return;
   draggingFavoriteKey.value = key;
+  favoriteDragRows.value = [...list.querySelectorAll<HTMLElement>("[data-favorite-key]")].flatMap((row) => {
+    const rowKey = row.dataset.favoriteKey;
+    if (!rowKey) return [];
+    const bounds = row.getBoundingClientRect();
+    return [{ key: rowKey, top: bounds.top, bottom: bounds.bottom, left: bounds.left, width: bounds.width }];
+  });
   event.dataTransfer.effectAllowed = "move";
   event.dataTransfer.setData("application/x-taskhandoff-favorite", key);
 }
 function previewFavoriteDrop(event: DragEvent) {
   const sourceKey = draggingFavoriteKey.value;
   const list = event.currentTarget;
-  if (!sourceKey || !(list instanceof HTMLElement)) return;
+  if (!sourceKey || !favoriteDragRows.value.length || !(list instanceof HTMLElement)) return;
   event.preventDefault();
   if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
-  const rows = [...list.querySelectorAll<HTMLElement>("[data-favorite-key]")].flatMap((row) => {
-    const key = row.dataset.favoriteKey;
-    if (!key) return [];
-    const bounds = row.getBoundingClientRect();
-    return [{ key, top: bounds.top, bottom: bounds.bottom, left: bounds.left, width: bounds.width }];
-  });
-  const next = previewFavoriteOrder(rows, sourceKey, { x: event.clientX, y: event.clientY });
+  const next = previewFavoriteOrder(favoriteDragRows.value, sourceKey, { x: event.clientX, y: event.clientY });
   if (next.some((key, index) => key !== favoritePreviewOrder.value[index]) || next.length !== favoritePreviewOrder.value.length) favoritePreviewOrder.value = next;
 }
 function commitFavoriteDrag(event: DragEvent) {
@@ -378,18 +383,12 @@ function openMiniAppsCatalog() {
 
 const activeResource = computed(() => props.resources.find((resource) => storyResourceKey(resource) === props.activeKey));
 const newTabVisible = computed(() => !resourceOpenBlocked.value && !activeResource.value);
-const replacingNewTab = ref(false);
-let replacingNewTabTimer: ReturnType<typeof setTimeout> | undefined;
-watch(activeResource, (resource, previous) => {
-  if (!resource || previous) return;
-  replacingNewTab.value = true;
-  clearTimeout(replacingNewTabTimer);
-  replacingNewTabTimer = setTimeout(() => {
-    replacingNewTab.value = false;
-    replacingNewTabTimer = undefined;
-  }, 420);
+const resourceKeys = computed(() => props.resources.map(storyResourceKey));
+const instantNewTabCollapse = ref(false);
+watch([resourceKeys, activeResource], ([keys, resource], [previousKeys, previousResource]) => {
+  const key = resource ? storyResourceKey(resource) : "";
+  instantNewTabCollapse.value = Boolean(resource && !previousResource && key && keys.includes(key) && !previousKeys.includes(key));
 });
-onBeforeUnmount(() => clearTimeout(replacingNewTabTimer));
 function closeNewTab() {
   const fallback = props.resources.at(-1);
   if (fallback) emit("select", storyResourceKey(fallback));

@@ -495,7 +495,8 @@ impl StoryToolService {
             )),
             AiSessionAgentToolName::MiniAppList
             | AiSessionAgentToolName::MiniAppCreate
-            | AiSessionAgentToolName::MiniAppUpdate => Err(StoryToolError::new(
+            | AiSessionAgentToolName::MiniAppUpdate
+            | AiSessionAgentToolName::MiniAppDebugAccess => Err(StoryToolError::new(
                 "MINI_APP_TOOL_ROUTE_REQUIRED",
                 "Mini-app tools require the Mini-app tool bridge.",
                 409,
@@ -527,6 +528,10 @@ impl StoryToolService {
         let mut forwarded = arguments;
         match tool {
             AiSessionAgentToolName::MiniAppList => {}
+            AiSessionAgentToolName::MiniAppDebugAccess => {
+                crate::story_agent_tool_bridge::validate_tool_arguments(tool.as_str(), &forwarded)
+                    .map_err(|message| StoryToolError::new("STORY_TOOL_FAILED", message, 400))?;
+            }
             AiSessionAgentToolName::MiniAppCreate | AiSessionAgentToolName::MiniAppUpdate => {
                 crate::story_agent_tool_bridge::validate_tool_arguments(tool.as_str(), &forwarded)
                     .map_err(|message| StoryToolError::new("STORY_TOOL_FAILED", message, 400))?;

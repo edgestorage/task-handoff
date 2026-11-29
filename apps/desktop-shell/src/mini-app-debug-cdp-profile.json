@@ -1,0 +1,28 @@
+{
+  "profile": "mini-app-cdp@1",
+  "maxMessageBytes": 2097152,
+  "allowedDomains": [
+    "Accessibility",
+    "CSS",
+    "Console",
+    "DOM",
+    "DOMSnapshot",
+    "DOMStorage",
+    "Debugger",
+    "Emulation",
+    "Input",
+    "Inspector",
+    "Log",
+    "MiniAppDebug",
+    "Network",
+    "Overlay",
+    "Page",
+    "Performance",
+    "Profiler",
+    "Runtime",
+    "Schema"
+  ],
+  "deniedMethods": [
+    "Page.navigate"
+  ]
+}

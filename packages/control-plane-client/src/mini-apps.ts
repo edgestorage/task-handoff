@@ -35,6 +35,19 @@ import {
 import type { ControlPlaneClientTransport } from "./transport.ts";
 import { jsonRequest } from "./json-request.ts";
 import { binaryUnsupported } from "./errors.ts";
+import {
+  MiniAppDebugClaimInputSchema,
+  MiniAppDebugClaimResultSchema,
+  MiniAppDebugDenyResultSchema,
+  MiniAppDebugHostRequestInputSchema,
+  MiniAppDebugRequestSnapshotSchema,
+  MiniAppDebugRequestSchema,
+  MiniAppDebugSessionActivateInputSchema,
+  MiniAppDebugSessionReadySchema,
+  type MiniAppDebugClaimInput,
+  type MiniAppDebugHostRequestInput,
+  type MiniAppDebugSessionActivateInput,
+} from "@task-handoff/protocol/mini-app-debug";
 
 const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema }).strict();
 
@@ -45,6 +58,14 @@ function miniAppBase(instanceId: string) {
 function bridgeBase(instanceId: string, appId: string, sessionId?: string) {
   const base = `${miniAppBase(instanceId)}/${encodeURIComponent(appId)}/bridge/sessions`;
   return sessionId ? `${base}/${encodeURIComponent(sessionId)}` : base;
+}
+
+function debugBase(instanceId: string, appId: string) {
+  return `${miniAppBase(instanceId)}/${encodeURIComponent(appId)}/debug`;
+}
+
+function instanceDebugBase(instanceId: string) {
+  return `${miniAppBase(instanceId)}/debug`;
 }
 
 export function createControlPlaneMiniAppsApi(transport: ControlPlaneClientTransport) {
@@ -169,6 +190,57 @@ export function createControlPlaneMiniAppsApi(transport: ControlPlaneClientTrans
       return requestData(
         bridgeBase(instanceId, appId, sessionId),
         MiniAppBridgeCloseResultSchema,
+        { method: "DELETE" },
+      );
+    },
+    createDebugRequest(instanceId: string, appId: string, input: MiniAppDebugHostRequestInput) {
+      const parsed = MiniAppDebugHostRequestInputSchema.parse(input);
+      return requestData(
+        `${debugBase(instanceId, appId)}/requests`,
+        MiniAppDebugRequestSchema,
+        jsonRequest("POST", parsed),
+      );
+    },
+    debugRequests(instanceId: string, signal?: AbortSignal) {
+      return requestData(
+        `${instanceDebugBase(instanceId)}/requests`,
+        MiniAppDebugRequestSnapshotSchema,
+        { signal },
+      );
+    },
+    claimDebugRequest(instanceId: string, appId: string, input: MiniAppDebugClaimInput) {
+      const parsed = MiniAppDebugClaimInputSchema.parse(input);
+      return requestData(
+        `${debugBase(instanceId, appId)}/requests/${encodeURIComponent(parsed.requestRef)}/claim`,
+        MiniAppDebugClaimResultSchema,
+        jsonRequest("POST", { hostRef: parsed.hostRef }),
+      );
+    },
+    denyDebugRequest(instanceId: string, appId: string, requestRef: string) {
+      return requestData(
+        `${debugBase(instanceId, appId)}/requests/${encodeURIComponent(requestRef)}/deny`,
+        MiniAppDebugDenyResultSchema,
+        jsonRequest("POST"),
+      );
+    },
+    activateDebugSession(instanceId: string, appId: string, input: MiniAppDebugSessionActivateInput) {
+      const parsed = MiniAppDebugSessionActivateInputSchema.parse(input);
+      return requestData(
+        `${debugBase(instanceId, appId)}/requests/${encodeURIComponent(parsed.requestRef)}/activate`,
+        MiniAppDebugSessionReadySchema,
+        jsonRequest("POST", {
+          debugSessionRef: parsed.debugSessionRef,
+          targetRef: parsed.targetRef,
+          viewId: parsed.viewId,
+          bridgeSessionId: parsed.bridgeSessionId,
+          openingLeaseId: parsed.openingLeaseId,
+        }),
+      );
+    },
+    closeDebugSession(instanceId: string, appId: string, debugSessionRef: string) {
+      return requestData(
+        `${debugBase(instanceId, appId)}/sessions/${encodeURIComponent(debugSessionRef)}`,
+        z.object({ closed: z.boolean() }).strict(),
         { method: "DELETE" },
       );
     },

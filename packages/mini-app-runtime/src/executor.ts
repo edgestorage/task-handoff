@@ -16,6 +16,7 @@ export type MiniAppExecutorInvokeRequest = {
   input: unknown;
   capabilities: readonly MiniAppCapability[];
   limits: MiniAppExecutorLimits;
+  stderr?(line: string): void;
   signal?: AbortSignal;
   hostCall(call: MiniAppHostCallFrame, signal?: AbortSignal): Promise<unknown>;
 };

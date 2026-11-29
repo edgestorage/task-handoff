@@ -1,3 +1,10 @@
+import {
+  queryDesktopMiniAppDebugCapabilities,
+  sanitizeDesktopMiniAppDebugCapabilities,
+  type DesktopMiniAppDebugCapabilities,
+  type MiniAppDebugInvocationTrace,
+} from "@task-handoff/protocol/mini-app-debug";
+
 type OpenLocalPathResult = {
   ok: boolean;
   code?: string;
@@ -92,6 +99,15 @@ export type DesktopBrowserCaptureSurface = {
 
 type DesktopBridge = {
   miniAppFrameNavigationGuard?: boolean;
+  miniAppDebug?: unknown;
+  prepareMiniAppDebugSurface?: (input: { instanceId: string; appId: string; entryDocumentUrl: string }) => Promise<DesktopMiniAppDebugSurfaceResult>;
+  registerMiniAppDebugTarget?: (input: DesktopMiniAppDebugTargetInput) => Promise<DesktopMiniAppDebugResult>;
+  releaseMiniAppDebugSurface?: (surfaceRef: string) => Promise<DesktopMiniAppDebugResult>;
+  openMiniAppDebugDevTools?: (surfaceRef: string) => Promise<DesktopMiniAppDebugResult>;
+  onMiniAppDebugGuestAttached?: (listener: (input: { surfaceRef: string; instanceId?: string; appId?: string }) => void) => () => void;
+  onMiniAppDebugReady?: (listener: (input: { surfaceRef: string; targetRef?: string; debugSessionRef?: string }) => void) => () => void;
+  onMiniAppDebugTrace?: (listener: (input: { surfaceRef: string; targetRef?: string; debugSessionRef?: string; trace: MiniAppDebugInvocationTrace }) => void) => () => void;
+  onMiniAppDebugRevoked?: (listener: (input: { surfaceRef: string; targetRef?: string; debugSessionRef?: string; code?: string; message?: string }) => void) => () => void;
   miniAppFrontendCache?: DesktopMiniAppFrontendCacheBridge;
   openLocalPath?: (path: string) => Promise<OpenLocalPathResult>;
   revealLocalPath?: (path: string) => Promise<OpenLocalPathResult>;
@@ -123,6 +139,24 @@ type DesktopBridge = {
   clipboard?: DesktopClipboardBridge;
 };
 
+export type DesktopMiniAppDebugSurfaceResult = {
+  ok: boolean;
+  code?: string;
+  message?: string;
+  surfaceRef?: string;
+  partition?: string;
+};
+
+export type DesktopMiniAppDebugTargetInput = {
+  surfaceRef: string;
+  debugSessionRef: string;
+  targetRef: string;
+  hostRelayPath: string;
+  handshakeNonce: string;
+};
+
+export type DesktopMiniAppDebugResult = { ok: boolean; code?: string; message?: string };
+
 function desktopBridge() {
   if (typeof window === "undefined") return undefined;
   return (window as Window & { taskHandoffDesktop?: DesktopBridge }).taskHandoffDesktop;
@@ -130,6 +164,54 @@ function desktopBridge() {
 
 export function desktopMiniAppFrontendCacheBridge() {
   return desktopBridge()?.miniAppFrontendCache;
+}
+
+export function desktopMiniAppDebugCapability(): DesktopMiniAppDebugCapabilities | undefined {
+  return sanitizeDesktopMiniAppDebugCapabilities(desktopBridge()?.miniAppDebug);
+}
+
+export function canUseDesktopMiniAppDebug() {
+  return queryDesktopMiniAppDebugCapabilities(desktopBridge()?.miniAppDebug).supported;
+}
+
+export async function prepareDesktopMiniAppDebugSurface(input: { instanceId: string; appId: string; entryDocumentUrl: string }) {
+  const prepare = desktopBridge()?.prepareMiniAppDebugSurface;
+  if (!prepare) return { ok: false, code: "desktop-bridge-unavailable" } satisfies DesktopMiniAppDebugSurfaceResult;
+  return prepare(input);
+}
+
+export async function registerDesktopMiniAppDebugTarget(input: DesktopMiniAppDebugTargetInput) {
+  const register = desktopBridge()?.registerMiniAppDebugTarget;
+  if (!register) return { ok: false, code: "desktop-bridge-unavailable" } satisfies DesktopMiniAppDebugResult;
+  return register(input);
+}
+
+export async function releaseDesktopMiniAppDebugSurface(surfaceRef: string) {
+  const release = desktopBridge()?.releaseMiniAppDebugSurface;
+  if (!release) return { ok: true } satisfies DesktopMiniAppDebugResult;
+  return release(surfaceRef);
+}
+
+export async function openDesktopMiniAppDebugDevTools(surfaceRef: string) {
+  const open = desktopBridge()?.openMiniAppDebugDevTools;
+  if (!open) return { ok: false, code: "desktop-bridge-unavailable" } satisfies DesktopMiniAppDebugResult;
+  return open(surfaceRef);
+}
+
+export function onDesktopMiniAppDebugGuestAttached(listener: (input: { surfaceRef: string; instanceId?: string; appId?: string }) => void) {
+  return desktopBridge()?.onMiniAppDebugGuestAttached?.(listener);
+}
+
+export function onDesktopMiniAppDebugReady(listener: (input: { surfaceRef: string; targetRef?: string; debugSessionRef?: string }) => void) {
+  return desktopBridge()?.onMiniAppDebugReady?.(listener);
+}
+
+export function onDesktopMiniAppDebugTrace(listener: (input: { surfaceRef: string; targetRef?: string; debugSessionRef?: string; trace: MiniAppDebugInvocationTrace }) => void) {
+  return desktopBridge()?.onMiniAppDebugTrace?.(listener);
+}
+
+export function onDesktopMiniAppDebugRevoked(listener: (input: { surfaceRef: string; targetRef?: string; debugSessionRef?: string; code?: string; message?: string }) => void) {
+  return desktopBridge()?.onMiniAppDebugRevoked?.(listener);
 }
 
 export function canOpenDesktopLocalPath() {

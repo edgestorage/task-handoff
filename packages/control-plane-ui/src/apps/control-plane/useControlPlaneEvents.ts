@@ -120,6 +120,10 @@ export function useControlPlaneEvents(input: {
     applyEvent: (payload: unknown) => boolean;
     recoverOpen: () => void | Promise<void>;
   };
+  miniAppDebug?: {
+    applyEvent: (payload: unknown) => boolean;
+    recoverOpen: () => void | Promise<void>;
+  };
   onAuthoritativeState?: (authoritative: boolean) => void;
 }) {
   const queryClient = useQueryClient();
@@ -249,6 +253,7 @@ export function useControlPlaneEvents(input: {
         void input.operationApprovals?.recoverOpen();
         void input.deviceTrust?.recoverOpen();
         void input.thctlConnections?.recoverOpen();
+        void input.miniAppDebug?.recoverOpen();
         // Browser creation context is per instance and has no global store.
         // Every mounted browser surface refetches its authoritative snapshot.
         dispatchBrowserCreationEvent(BROWSER_CREATION_CONTEXT_CHANGED_EVENT, {});
@@ -310,6 +315,9 @@ export function useControlPlaneEvents(input: {
     if (event.type === "device-trust.changed") {
       input.deviceTrust?.applyEvent(event.payload);
       return true;
+    }
+    if (event.type === "mini-app.debug.request.changed" || event.type === "mini-app.debug.session.changed") {
+      return input.miniAppDebug?.applyEvent(event.payload) ?? false;
     }
     if (event.type?.startsWith("mini-app.")) {
       const handled = input.miniApps?.applyEvent(event.payload) ?? false;

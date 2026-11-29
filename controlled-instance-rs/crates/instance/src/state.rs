@@ -17,8 +17,9 @@ use controlled_instance_protocol::{
     project_ai_sessions_snapshot_for_consumer, AiSessionConsumerProjection, AiSessionHistoryItem,
     AiSessionsSnapshot, AiSessionsState, AppCounts, AppManagementOperation,
     ControlledInstanceCapabilities, EmbeddedBrowserTargetDetachParams, EventEnvelope,
-    InstanceStatusSnapshot, MiniAppCapabilities, ThctlInstanceConnectionsCapabilities,
-    WorkspaceGitStatus, WorkspaceStatus, WorkspaceStorageStatus, SESSION_STREAM_PROTOCOL_VERSION,
+    InstanceStatusSnapshot, MiniAppCapabilities, MiniAppDebugCapabilities,
+    ThctlInstanceConnectionsCapabilities, WorkspaceGitStatus, WorkspaceStatus,
+    WorkspaceStorageStatus, SESSION_STREAM_PROTOCOL_VERSION,
 };
 use controlled_instance_workspace::{
     triggers::{local_instance_id, TriggerExecutor, TriggerManager, TriggerStore},
@@ -1166,6 +1167,7 @@ impl AppState {
         let desktop = self.desktop_service.clone();
         let browser_control = self.browser_control.clone();
         let mini_apps = self.mini_app_bridge.capabilities();
+        let mini_app_debug_enabled = self.mini_app_bridge.debug_enabled();
         self.node_agent_client.start(move || {
             let mut snapshot = build_status_snapshot(
                 &config,
@@ -1176,6 +1178,7 @@ impl AppState {
                 git_credential_broker_installed.load(Ordering::SeqCst),
                 Some(&install_environment),
                 mini_apps.clone(),
+                mini_app_debug_enabled,
             );
             snapshot.capabilities.features.remote_desktop = Some(desktop.status());
             snapshot.capabilities.features.embedded_browser_channel =
@@ -1216,6 +1219,7 @@ impl AppState {
             self.git_credential_broker_installed.load(Ordering::SeqCst),
             Some(&self.install_environment),
             self.mini_app_bridge.capabilities(),
+            self.mini_app_bridge.debug_enabled(),
         );
         capabilities.features.remote_desktop = Some(self.desktop_service.status());
         capabilities.features.embedded_browser_channel = Some(self.browser_control.capabilities());
@@ -2162,6 +2166,7 @@ impl AppState {
             self.git_credential_broker_installed.load(Ordering::SeqCst),
             Some(&self.install_environment),
             self.mini_app_bridge.capabilities(),
+            self.mini_app_bridge.debug_enabled(),
         );
         snapshot.capabilities.features.remote_desktop = Some(self.desktop_service.status());
         snapshot.capabilities.features.embedded_browser_channel =
@@ -3003,6 +3008,7 @@ fn build_status_snapshot(
     git_credential_broker_installed: bool,
     install_environment: Option<&AppInstallEnvironmentManager>,
     mini_apps: MiniAppCapabilities,
+    mini_app_debug_enabled: bool,
 ) -> InstanceStatusSnapshot {
     let running_app_session_ids = app_runtime
         .list_sessions()
@@ -3016,6 +3022,7 @@ fn build_status_snapshot(
         git_credential_broker_installed,
         install_environment,
         mini_apps,
+        mini_app_debug_enabled,
     );
     InstanceStatusSnapshot {
         // Node reports the controlled-instance lifecycle status independently
@@ -3047,6 +3054,7 @@ fn controlled_instance_capabilities(
     git_credential_broker_installed: bool,
     install_environment: Option<&AppInstallEnvironmentManager>,
     mini_apps: MiniAppCapabilities,
+    debug_enabled: bool,
 ) -> ControlledInstanceCapabilities {
     let mut capabilities = ControlledInstanceCapabilities::default();
     let inventory = app_runtime.app_inventory();
@@ -3196,7 +3204,20 @@ fn controlled_instance_capabilities(
         } else {
             ThctlInstanceConnectionsCapabilities::default()
         };
+    let mini_app_debug_supported = mini_apps.protocol_version
+        == controlled_instance_protocol::MINI_APP_PROTOCOL_VERSION
+        && mini_apps.renderers.iter().any(|renderer| renderer == "web")
+        && debug_enabled;
     capabilities.features.mini_apps = mini_apps;
+    capabilities.features.mini_app_debug =
+        mini_app_debug_supported.then(|| MiniAppDebugCapabilities {
+            protocol_version: controlled_instance_protocol::MINI_APP_DEBUG_PROTOCOL_VERSION
+                .to_string(),
+            supported: true,
+            transports: vec!["cdp-websocket".to_string(), "mcp".to_string()],
+            profiles: vec![controlled_instance_protocol::MINI_APP_DEBUG_PROFILE.to_string()],
+            mcp_tool: Some(controlled_instance_protocol::MINI_APP_DEBUG_MCP_TOOL.to_string()),
+        });
     capabilities
 }
 

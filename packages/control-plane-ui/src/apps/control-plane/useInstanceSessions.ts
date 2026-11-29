@@ -33,9 +33,12 @@ export type SessionTab = {
   title?: string;
   status: string;
   kind: "terminal" | "browser" | "embedded-browser" | "logs" | "app" | "ai" | "status" | "repository" | "remote-desktop" | "mini-app" | "mini-app-catalog";
+  renderMode?: MiniAppRenderMode;
   source?: Record<string, unknown>;
   aiSessions?: AiSessionSummary[];
 };
+
+export type MiniAppRenderMode = "iframe" | "electron-debug";
 
 export const EMBEDDED_BROWSER_APP_ID = "embedded-browser";
 export const REMOTE_DESKTOP_APP_ID = "remote-desktop";

@@ -1,5 +1,6 @@
 export * from "./audit.ts";
 export * from "./capabilities.ts";
+export * from "./debug-trace.ts";
 export * from "./executor.ts";
 export * from "./filesystem.ts";
 export * from "./node-executor.ts";

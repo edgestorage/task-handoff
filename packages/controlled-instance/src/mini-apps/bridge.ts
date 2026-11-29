@@ -5,13 +5,14 @@ import type { AiSessionCreateCoordinator, AiSessionRegistry } from "@task-handof
 import type { AiSessionStatus, AiSessionTimelineItem, AiSessionTurn } from "@task-handoff/protocol/ai-sessions";
 import { MINI_APP_CAPABILITIES, MiniAppBackendStatusSchema, MiniAppProtocolError, type MiniAppCapability } from "@task-handoff/mini-app-protocol";
 import type { MiniAppAiProvider, MiniAppHttpProvider, MiniAppRuntime, MiniAppRuntimeCapabilityOptions } from "@task-handoff/mini-app-runtime";
-import { loadMiniAppBackendPackage, type MiniAppLoadedBackendPackage } from "@task-handoff/mini-app-runtime";
+import { MiniAppDebugTraceCollector, loadMiniAppBackendPackage, type MiniAppLoadedBackendPackage } from "@task-handoff/mini-app-runtime";
 import {
   MINI_APP_BRIDGE_SESSION_TTL_MS,
   MiniAppBridgeBindingSchema,
   MiniAppBridgeCancelInputSchema,
   MiniAppBridgeCancelResultSchema,
   MiniAppBridgeCatalogResultSchema,
+  parseMiniAppBridgeDebugInvokeResult,
   MiniAppBridgeInvokeInputSchema,
   MiniAppBridgeInvokeResultSchema,
   MiniAppBridgeSessionCreateInputSchema,
@@ -20,6 +21,7 @@ import {
   type MiniAppBridgeCancelInput,
   type MiniAppBridgeCancelResult,
   type MiniAppBridgeCatalogResult,
+  type MiniAppBridgeDebugInvokeResult,
   type MiniAppBridgeErrorCode,
   type MiniAppBridgeInvokeInput,
   type MiniAppBridgeInvokeResult,
@@ -260,6 +262,20 @@ export class MiniAppBridgeController {
   }
 
   async invoke(binding: MiniAppBridgeBinding, rawInput: MiniAppBridgeInvokeInput): Promise<MiniAppBridgeInvokeResult> {
+    return this.invokeInternal(binding, rawInput);
+  }
+
+  async invokeDebug(binding: MiniAppBridgeBinding, rawInput: MiniAppBridgeInvokeInput): Promise<MiniAppBridgeDebugInvokeResult> {
+    const trace = new MiniAppDebugTraceCollector();
+    const outcome = await this.invokeInternal(binding, rawInput, trace);
+    return parseMiniAppBridgeDebugInvokeResult({ outcome, trace: trace.snapshot() });
+  }
+
+  private async invokeInternal(
+    binding: MiniAppBridgeBinding,
+    rawInput: MiniAppBridgeInvokeInput,
+    trace?: MiniAppDebugTraceCollector,
+  ): Promise<MiniAppBridgeInvokeResult> {
     const input = MiniAppBridgeInvokeInputSchema.parse(rawInput);
     const stored = this.requireSession(binding, "invoke");
     if (!stored.backend) {
@@ -286,7 +302,8 @@ export class MiniAppBridgeController {
       input: input.input,
       ...(input.options?.clientRequestId ? { clientRequestId: input.options.clientRequestId } : {}),
       ...(input.options?.timeoutMs ? { timeoutMs: input.options.timeoutMs } : {}),
-      capabilities: this.capabilityOptions(stored),
+      capabilities: this.capabilityOptions(stored, trace),
+      ...(trace ? { diagnostics: { stderr: (line: string) => trace.stderr(line) } } : {}),
     }));
   }
 
@@ -312,13 +329,14 @@ export class MiniAppBridgeController {
     });
   }
 
-  private capabilityOptions(stored: MiniAppBridgeScope): MiniAppRuntimeCapabilityOptions {
+  private capabilityOptions(stored: MiniAppBridgeScope, audit?: MiniAppDebugTraceCollector): MiniAppRuntimeCapabilityOptions {
     return {
       dataRoot: stored.appDataRoot,
       ...(this.storage ? { storage: this.storage } : {}),
       ...(this.http ? { http: this.http } : {}),
       ...(stored.workspaceRoot ? { workspaceRoot: stored.workspaceRoot, workspaceWritable: true } : {}),
       ...(this.aiSessions ? { ai: this.aiProvider(stored) } : {}),
+      ...(audit ? { audit } : {}),
     };
   }
 
