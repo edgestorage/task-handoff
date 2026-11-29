@@ -54,7 +54,7 @@
             :active-key="tabGroup.id === 'left' ? leftSessionKey : rightSessionKey"
             :item-count="previewSessionTabs(tabGroup.id, tabGroup.appTabs).length"
           >
-              <TransitionGroup name="session-tab-reorder" tag="div" class="session-tab-strip-content" role="tablist" :aria-label="hasSessionSplit ? t('sessions.tabs.paneTabs', { pane: tabGroup.id }) : t('sessions.tabs.views')" @keydown="onKeydown">
+              <TransitionGroup name="session-tab-reorder" tag="div" class="session-tab-strip-content" role="tablist" :aria-label="hasSessionSplit ? t('sessions.tabs.paneTabs', { pane: tabGroup.id }) : t('sessions.tabs.views')" @keydown="onKeydown" @enter="animateResourceTabEnter">
                 <span
                   v-for="session in previewSessionTabs(tabGroup.id, tabGroup.appTabs)"
                   :key="session.key"
@@ -445,6 +445,7 @@ import RepositoryEnvironment from "./RepositoryEnvironment.vue";
 import WorkbenchLayoutContextMenu from "../shared/WorkbenchLayoutContextMenu.vue";
 import ResourceTabItem from "../shared/ResourceTabItem.vue";
 import { focusResourceTabTitleInput } from "../shared/resourceTabRename.ts";
+import { animateResourceTabEnter } from "../shared/resourceTabEnter.ts";
 import ResourceTabStrip from "../shared/ResourceTabStrip.vue";
 import ResourceTabViewport from "../shared/ResourceTabViewport.vue";
 import { showControlPlaneToast } from "../useControlPlaneToasts";

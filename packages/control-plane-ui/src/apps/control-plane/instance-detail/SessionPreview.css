@@ -143,7 +143,7 @@
 }
 
 .session-tab-dot[data-state="running"] {
-  background: var(--brand-accent);
+  background: var(--brand-accent-fill);
   box-shadow: 0 0 0 2px var(--brand-accent-soft);
 }
 
@@ -741,7 +741,7 @@
 .session-preview-launch-button[data-state="open"] {
   border-color: var(--brand-accent);
   background: var(--surface-active);
-  color: var(--brand-accent-foreground);
+  color: var(--brand-accent);
 }
 
 .session-preview-launch-button span {

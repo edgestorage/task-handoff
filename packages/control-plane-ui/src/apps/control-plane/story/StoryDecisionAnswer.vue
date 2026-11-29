@@ -114,7 +114,7 @@ function submit() {
 .story-decision-choice[aria-checked="true"] { border-color:color-mix(in srgb,var(--brand-accent) 55%,var(--line)); background:var(--brand-accent-soft); color:var(--text-strong); }
 .story-decision-choice:disabled { cursor:default; opacity:.55; }
 .story-decision-choice-index { display:grid; flex:0 0 auto; width:20px; height:20px; place-items:center; border-radius:6px; background:var(--surface-active); color:var(--text-muted); font-size:11px; font-variant-numeric:tabular-nums; }
-.story-decision-choice[aria-checked="true"] .story-decision-choice-index { background:var(--brand-accent); color:var(--brand-accent-foreground); }
+.story-decision-choice[aria-checked="true"] .story-decision-choice-index { background:var(--brand-accent-fill); color:var(--brand-accent-fill-foreground); }
 .story-decision-choice-label { min-width:0; overflow-wrap:anywhere; }
 .story-decision-reply { margin:2px 0 2px 30px; }
 .story-decision-buttons { display:flex; gap:8px; }

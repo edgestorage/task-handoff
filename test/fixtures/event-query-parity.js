@@ -53,41 +53,47 @@ function lineFor(snapshot, providerSessionId) {
   return session.lineage ?? null;
 }
 
-async function observeNodeEventQuery(scenario) {
+async function observeNodeEventQueries(scenarios) {
   return withAttachmentApp(async app => {
     await app.listen({ host: '127.0.0.1', port: 0 });
     assert.ok(capturedBus, 'controlled instance WebEventBus must be captured');
     await waitForStartupSnapshot();
-    const base = `ws://127.0.0.1:${app.server.address().port}/api/events${scenario.query ? `?${scenario.query}` : ''}`;
-    const client = await connect(base);
-    try {
-      const hello = await client.next();
-      assert.equal(hello.type, 'streams.hello');
-      capturedBus.publish('ai-session.message-delta', {
-        instanceId: 'instance-query', sessionId: 'session-query', providerSessionId: 'provider-root',
-        turnId: 'turn-query', itemId: 'item-query', delta: 'query-flag', generatedAt: '2026-11-20T00:00:02.000Z',
-      });
-      capturedBus.publish('parity.query-barrier', { scenario: scenario.name });
-
-      const observed = [];
-      for (;;) {
-        const event = await client.next();
-        if (event.type === 'parity.query-barrier') break;
-        if (event.type === 'ai-session.snapshot' || event.type === 'ai-session.message-delta') {
-          observed.push(event);
-        }
-      }
-      const snapshot = observed.find(event => event.type === 'ai-session.snapshot');
-      return {
-        snapshotPresent: Boolean(snapshot),
-        rootLineage: lineFor(snapshot, 'provider-root'),
-        childLineage: lineFor(snapshot, 'provider-child'),
-        transientDeltaDelivered: observed.some(event => event.type === 'ai-session.message-delta'),
-      };
-    } finally {
-      await client.close();
-    }
+    const results = [];
+    for (const scenario of scenarios) results.push(await observeScenario(app, scenario));
+    return results;
   }, seedSessions);
 }
 
-module.exports = { observeNodeEventQuery };
+async function observeScenario(app, scenario) {
+  const base = `ws://127.0.0.1:${app.server.address().port}/api/events${scenario.query ? `?${scenario.query}` : ''}`;
+  const client = await connect(base);
+  try {
+    const hello = await client.next();
+    assert.equal(hello.type, 'streams.hello');
+    capturedBus.publish('ai-session.message-delta', {
+      instanceId: 'instance-query', sessionId: 'session-query', providerSessionId: 'provider-root',
+      turnId: 'turn-query', itemId: 'item-query', delta: 'query-flag', generatedAt: '2026-11-20T00:00:02.000Z',
+    });
+    capturedBus.publish('parity.query-barrier', { scenario: scenario.name });
+
+    const observed = [];
+    for (;;) {
+      const event = await client.next();
+      if (event.type === 'parity.query-barrier') break;
+      if (event.type === 'ai-session.snapshot' || event.type === 'ai-session.message-delta') {
+        observed.push(event);
+      }
+    }
+    const snapshot = observed.find(event => event.type === 'ai-session.snapshot');
+    return {
+      snapshotPresent: Boolean(snapshot),
+      rootLineage: lineFor(snapshot, 'provider-root'),
+      childLineage: lineFor(snapshot, 'provider-child'),
+      transientDeltaDelivered: observed.some(event => event.type === 'ai-session.message-delta'),
+    };
+  } finally {
+    await client.close();
+  }
+}
+
+module.exports = { observeNodeEventQueries };

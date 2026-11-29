@@ -3,16 +3,25 @@ use tokio_tungstenite::tungstenite::Message as TungsteniteMessage;
 
 type Client = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-async fn next_event(client: &mut Client) -> Value {
+async fn next_message(client: &mut Client) -> TungsteniteMessage {
     let message = tokio::time::timeout(std::time::Duration::from_secs(3), client.next())
         .await
         .expect("event timeout")
         .expect("event stream ended")
         .expect("event frame");
-    let TungsteniteMessage::Text(text) = message else {
-        panic!("expected event text frame, got {message:?}");
-    };
-    serde_json::from_str(&text).expect("event json")
+    message
+}
+
+async fn next_event(client: &mut Client) -> Value {
+    loop {
+        match next_message(client).await {
+            TungsteniteMessage::Text(text) => {
+                return serde_json::from_str(&text).expect("event json");
+            }
+            TungsteniteMessage::Ping(_) | TungsteniteMessage::Pong(_) => {}
+            message => panic!("expected event text frame, got {message:?}"),
+        }
+    }
 }
 
 fn project_replay(event: &Value) -> Value {
@@ -67,13 +76,35 @@ async fn observe_rust_transient_replay(scenario: &Value) -> Value {
         .send(TungsteniteMessage::Text(subscribe.to_string().into()))
         .await
         .expect("send subscribe");
-    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    // WebSocket frames are processed in order. Waiting for this pong proves the
+    // subscription was applied and its replay frames were queued before the
+    // barrier is published, avoiding a load-sensitive fixed sleep.
+    client
+        .send(TungsteniteMessage::Ping(b"subscription-ready".to_vec().into()))
+        .await
+        .expect("send subscription barrier");
+    let mut replayed = Vec::new();
+    loop {
+        match next_message(&mut client).await {
+            TungsteniteMessage::Text(text) => {
+                let event: Value = serde_json::from_str(&text).expect("event json");
+                if event["replay"] == true {
+                    replayed.push(project_replay(&event));
+                }
+            }
+            TungsteniteMessage::Pong(payload) => {
+                assert_eq!(payload.as_ref(), b"subscription-ready");
+                break;
+            }
+            TungsteniteMessage::Ping(_) => {}
+            message => panic!("unexpected frame while subscribing: {message:?}"),
+        }
+    }
     state.events.publish(
         "ai-session.replay-barrier",
         json!({"scenario": scenario["name"]}),
     );
 
-    let mut replayed = Vec::new();
     loop {
         let event = next_event(&mut client).await;
         if event["type"] == "ai-session.replay-barrier" {

@@ -743,8 +743,8 @@ async function reapplyOnboarding() {
 
 .cloud-node-onboarding-choice-list :deep(.cloud-node-onboarding-choice[data-state="on"] .cloud-node-onboarding-choice-indicator) {
   border-color: var(--brand-accent);
-  background: var(--brand-accent);
-  color: var(--brand-accent-foreground);
+  background: var(--brand-accent-fill);
+  color: var(--brand-accent-fill-foreground);
 }
 
 .cloud-node-onboarding-choice strong,

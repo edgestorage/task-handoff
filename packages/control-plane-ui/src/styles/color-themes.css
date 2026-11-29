@@ -1,0 +1,137 @@
+/*
+ * A color scheme owns the complete neutral palette and emphasis color.
+ * Light/dark mode still owns the mode switch; each scheme has two variants.
+ *
+ * Graphite keeps the current control-plane palette. Ink reuses the historical
+ * #101012 dark palette. Its light variant inverts that hierarchy: a white
+ * canvas with low-contrast gray titlebar and raised surfaces.
+ */
+:root {
+  --theme-swatch-graphite: #151619;
+  --theme-swatch-ink: #101012;
+
+  --theme-accent: #2a2925;
+  --theme-accent-fill: #2a2925;
+  --theme-accent-fill-foreground: #fdfcf9;
+  --theme-accent-soft: rgb(38 36 31 / 6%);
+  --theme-accent-muted: #2a2925;
+  --theme-focus-ring: rgb(42 41 37 / 32%);
+  --theme-primary: 48 6.3% 15.5%;
+  --theme-primary-foreground: 45 50% 98.4%;
+}
+
+:root.dark,
+:root[data-theme="dark"] {
+  --theme-accent: #53575e;
+  --theme-accent-fill: #53575e;
+  --theme-accent-fill-foreground: #ffffff;
+  --theme-accent-soft: #26292e;
+  --theme-accent-muted: #9ca2a9;
+  --theme-focus-ring: rgb(146 152 161 / 46%);
+  --theme-primary: 218.2 6.2% 34.7%;
+  --theme-primary-foreground: 0 0% 100%;
+}
+
+:root:not(.dark):not([data-theme="dark"])[data-color-theme="ink"],
+:root[data-theme="light"][data-color-theme="ink"] {
+  --background: 0 0% 100%;
+  --foreground: 240 8% 10%;
+  --card: 240 9% 98%;
+  --card-foreground: 240 8% 10%;
+  --popover: 240 9% 98%;
+  --popover-foreground: 240 8% 10%;
+  --secondary: 240 8% 96%;
+  --secondary-foreground: 240 8% 10%;
+  --muted: 240 9% 98%;
+  --muted-foreground: 240 4% 37%;
+  --accent: 240 7% 94%;
+  --accent-foreground: 240 8% 10%;
+  --border: 240 6% 92%;
+  --input: 240 6% 88%;
+
+  --surface: #fafafb;
+  --surface-raised: #fafafb;
+  --surface-subtle: #f4f4f6;
+  --surface-inset: #ffffff;
+  --surface-overlay: #fafafb;
+  --surface-hover: #f1f1f4;
+  --surface-active: #e9e9ed;
+  --titlebar-overflow-fade: #f4f4f6;
+  --text: #19191b;
+  --text-strong: #101012;
+  --text-muted: #56565d;
+  --text-subtle: #85858c;
+  --line: #e9e9ed;
+  --line-subtle: #ececef;
+  --line-strong: #d8d8dd;
+  --workspace-bg: #ffffff;
+  --workspace-grid: rgb(16 16 18 / 3%);
+  --terminal-bg: #fafafb;
+  --terminal-surface: #fafafb;
+  --terminal-text: #19191b;
+  --terminal-selection: #e9e9ed;
+  --workbench-view-switcher-bg: var(--surface-hover);
+  --sidebar-row-hover-bg: var(--surface-hover);
+  --sidebar-row-selected-bg: var(--surface-active);
+  --ai-session-user-message-bg: var(--surface-active);
+
+  --theme-accent: #3c3f46;
+  --theme-accent-fill: #3c3f46;
+  --theme-accent-fill-foreground: #fbfbfc;
+  --theme-accent-soft: rgb(60 63 70 / 8%);
+  --theme-accent-muted: #3c3f46;
+  --theme-focus-ring: rgb(60 63 70 / 30%);
+  --theme-primary: 220 7.1% 25.5%;
+  --theme-primary-foreground: 0 0% 100%;
+}
+
+:root.dark[data-color-theme="ink"],
+:root[data-theme="dark"][data-color-theme="ink"] {
+  --background: 240 5.9% 6.7%;
+  --foreground: 240 23.8% 95.9%;
+  --card: 228 9.8% 10%;
+  --card-foreground: 240 23.8% 95.9%;
+  --popover: 228 9.8% 10%;
+  --popover-foreground: 240 23.8% 95.9%;
+  --secondary: 222.9 9.1% 15.1%;
+  --secondary-foreground: 240 23.8% 95.9%;
+  --muted: 228 9.8% 10%;
+  --muted-foreground: 240 2.5% 69%;
+  --accent: 222.9 9.1% 15.1%;
+  --accent-foreground: 240 23.8% 95.9%;
+  --border: 225 8.7% 18%;
+  --input: 225 8.7% 18%;
+
+  --surface: #17181c;
+  --surface-raised: #17181c;
+  --surface-subtle: #17181c;
+  --surface-inset: #101012;
+  --surface-overlay: #17181c;
+  --surface-hover: #23252a;
+  --surface-active: #23252a;
+  --titlebar-overflow-fade: #17181c;
+  --text: #f2f2f7;
+  --text-strong: var(--text);
+  --text-muted: #aeaeb2;
+  --text-subtle: #8e8e93;
+  --line: #2a2c32;
+  --line-subtle: #23252a;
+  --line-strong: #2a2c32;
+  --workspace-bg: #101012;
+  --workspace-grid: rgb(242 242 247 / 3%);
+  --terminal-bg: #17181c;
+  --terminal-surface: #17181c;
+  --terminal-text: #f2f2f7;
+  --terminal-selection: #23252a;
+  --scrollbar-thumb: rgb(174 174 178 / 42%);
+  --scrollbar-thumb-hover: rgb(242 242 247 / 54%);
+
+  --theme-accent: #484d51;
+  --theme-accent-fill: #484d51;
+  --theme-accent-fill-foreground: #ffffff;
+  --theme-accent-soft: #292d30;
+  --theme-accent-muted: #8f979d;
+  --theme-focus-ring: rgb(72 77 81 / 64%);
+  --theme-primary: 206.7 5.9% 30%;
+  --theme-primary-foreground: 0 0% 100%;
+}

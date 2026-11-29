@@ -971,10 +971,10 @@ pub fn detect_managed_app_with_managed_root_for_target(
     target: ManagedAppRecipeTarget,
 ) -> ManagedAppDetectionResult {
     let Some(root) = managed_root else {
-        return detect_managed_app(definition);
+        return detect_managed_app_with_version(definition);
     };
     let Some(launcher) = managed_app_launcher_path(root, definition, platform, arch, target) else {
-        return detect_managed_app(definition);
+        return detect_managed_app_with_version(definition);
     };
     let mut scoped = definition.clone();
     let directory = launcher
@@ -995,7 +995,7 @@ pub fn detect_managed_app_with_managed_root_for_target(
             .collect::<Vec<_>>()
             .join(if cfg!(windows) { ";" } else { ":" }),
     );
-    detect_managed_app_inner(&scoped, false)
+    detect_managed_app_inner(&scoped, true)
 }
 
 pub fn managed_app_launcher_path(
@@ -1109,7 +1109,13 @@ fn little_version(
     if !output.status.success() {
         return None;
     }
-    let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let value = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+    .trim()
+    .to_string();
     (!value.is_empty()).then(|| truncate_utf16(&value, 120))
 }
 
@@ -2156,6 +2162,89 @@ mod tests {
             version_args: vec!["--version".to_string()],
         };
         assert_eq!(little_version(&rule, &launcher).as_deref(), Some("1.2.3"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn managed_root_detection_includes_the_installed_version() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().expect("tempdir");
+        let launcher = root.path().join("app/bin/managed-version");
+        std::fs::create_dir_all(launcher.parent().expect("launcher parent")).expect("bin");
+        std::fs::write(
+            &launcher,
+            "#!/bin/sh\nprintf '1.2.3\\n'\nprintf 'build 7\\n' >&2\n",
+        )
+        .expect("launcher");
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755))
+            .expect("executable");
+        let definition = ManagedAppDefinition {
+            launcher: serde_json::from_value(serde_json::json!({
+                "id": "managed-version",
+                "name": "Managed Version",
+                "kind": "tty",
+                "command": "bin/managed-version"
+            }))
+            .expect("launcher"),
+            launchable: true,
+            hidden_from_app_management: false,
+            detection: launcher_detection(),
+            recipes: vec![InstallRecipe::Archive {
+                platforms: vec![FinalComputerPlatform::Linux],
+                arches: Some(vec![FinalComputerArch::X64]),
+                privilege: Some(AppInstallPrivilege::User),
+                url: "https://example.invalid/managed-version.tar.gz".to_string(),
+                sha256: "0".repeat(64),
+                format: "tar.gz".to_string(),
+                install_root: "app".to_string(),
+            }],
+        };
+
+        let detection = detect_managed_app_with_managed_root_for_target(
+            &definition,
+            Some(root.path()),
+            FinalComputerPlatform::Linux,
+            FinalComputerArch::X64,
+            ManagedAppRecipeTarget { libc: None },
+        );
+
+        assert_eq!(detection.state, ManagedAppState::Installed);
+        assert_eq!(detection.version.as_deref(), Some("1.2.3\nbuild 7"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn managed_root_falls_back_to_version_for_bundled_apps() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().expect("tempdir");
+        let launcher = root.path().join("bundled-version");
+        std::fs::write(&launcher, "#!/bin/sh\nprintf '4.5.6\\n'\n").expect("launcher");
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755))
+            .expect("executable");
+        let definition = ManagedAppDefinition {
+            launcher: serde_json::from_value(serde_json::json!({
+                "id": "bundled-version",
+                "name": "Bundled Version",
+                "kind": "tty",
+                "command": launcher.display().to_string()
+            }))
+            .expect("launcher"),
+            launchable: true,
+            hidden_from_app_management: false,
+            detection: launcher_detection(),
+            recipes: vec![bundled_recipe()],
+        };
+
+        let detection = detect_managed_app_with_managed_root_for_target(
+            &definition,
+            Some(root.path()),
+            FinalComputerPlatform::Linux,
+            FinalComputerArch::X64,
+            ManagedAppRecipeTarget { libc: None },
+        );
+
+        assert_eq!(detection.state, ManagedAppState::Installed);
+        assert_eq!(detection.version.as_deref(), Some("4.5.6"));
     }
 
     fn capabilities(privilege: AppInstallPrivilege) -> FinalComputerCapabilities {

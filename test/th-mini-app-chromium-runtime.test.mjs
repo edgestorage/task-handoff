@@ -64,33 +64,131 @@ function findChromium() {
   });
 }
 
-function runChromium(chromium, args) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(chromium, args, { stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      child.kill("SIGKILL");
-      reject(new Error(`Chromium timed out. stderr:\n${stderr}`));
-    }, 20_000);
-    child.stdout.on("data", (chunk) => { stdout += chunk; });
-    child.stderr.on("data", (chunk) => { stderr += chunk; });
-    child.on("error", (error) => {
-      if (settled) return;
-      settled = true;
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitForPageTarget(port, origin) {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const response = await fetch(`http://127.0.0.1:${port}/json/list`).catch(() => undefined);
+    if (response?.ok) {
+      const targets = await response.json();
+      const target = targets.find((candidate) => candidate.type === "page" && String(candidate.url).startsWith(origin));
+      if (target?.webSocketDebuggerUrl) return target;
+    }
+    await delay(100);
+  }
+  throw new Error("Chromium did not expose the test page through the DevTools protocol.");
+}
+
+async function connectCdp(url) {
+  const socket = new WebSocket(url);
+  await new Promise((resolve, reject) => {
+    socket.addEventListener("open", resolve, { once: true });
+    socket.addEventListener("error", () => reject(new Error("Chromium DevTools WebSocket failed to open.")), { once: true });
+  });
+  let sequence = 0;
+  const pending = new Map();
+  socket.addEventListener("message", (event) => {
+    let message;
+    try {
+      message = JSON.parse(String(event.data));
+    } catch {
+      return;
+    }
+    const request = pending.get(message.id);
+    if (!request) return;
+    pending.delete(message.id);
+    if (message.error) request.reject(new Error(message.error.message || "Chromium DevTools request failed."));
+    else request.resolve(message.result);
+  });
+  socket.addEventListener("close", () => {
+    for (const request of pending.values()) request.reject(new Error("Chromium DevTools connection closed."));
+    pending.clear();
+  });
+  return {
+    send(method, params = {}) {
+      const id = ++sequence;
+      return new Promise((resolve, reject) => {
+        pending.set(id, { resolve, reject });
+        socket.send(JSON.stringify({ id, method, params }));
+      });
+    },
+    close() {
+      socket.close();
+    },
+  };
+}
+
+async function launchChromium(chromium, url, profile) {
+  const child = spawn(chromium, [
+    "--headless=new",
+    "--disable-gpu",
+    "--no-sandbox",
+    "--disable-dev-shm-usage",
+    "--remote-allow-origins=*",
+    "--remote-debugging-port=0",
+    `--user-data-dir=${profile}`,
+    url,
+  ], { stdio: ["ignore", "ignore", "pipe"] });
+  let stderr = "";
+  const debuggerUrl = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`Chromium did not expose a DevTools endpoint. stderr:\n${stderr}`)), 10_000);
+    const fail = (error) => {
       clearTimeout(timer);
       reject(error);
-    });
-    child.on("close", (status, signal) => {
-      if (settled) return;
-      settled = true;
+    };
+    child.on("error", fail);
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+      const match = stderr.match(/DevTools listening on (ws:\/\/\S+)/);
+      if (!match) return;
       clearTimeout(timer);
-      resolve({ status, signal, stdout, stderr });
+      resolve(match[1]);
     });
   });
+  const close = async () => {
+    child.kill("SIGKILL");
+    if (child.exitCode === null && child.signalCode === null) {
+      await new Promise((resolve) => child.once("close", resolve));
+    }
+  };
+  try {
+    const browserWebSocketUrl = await debuggerUrl;
+    const port = new URL(browserWebSocketUrl).port;
+    const target = await waitForPageTarget(port, new URL(url).origin);
+    const cdp = await connectCdp(target.webSocketDebuggerUrl);
+    return { cdp, close: async () => { cdp.close(); await close(); }, stderr: () => stderr };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+async function waitForChromiumResult(cdp, timeoutMs = 20_000) {
+  const deadline = Date.now() + timeoutMs;
+  let lastValue = "";
+  let lastError;
+  while (Date.now() < deadline) {
+    try {
+      const evaluated = await cdp.send("Runtime.evaluate", {
+        expression: 'document.getElementById("result")?.textContent ?? ""',
+        returnByValue: true,
+      });
+      const value = evaluated?.result?.value;
+      if (typeof value === "string") {
+        lastValue = value;
+        if (value.startsWith("js=")) return value;
+        if (value.startsWith("error=")) throw new Error(value);
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith("error=")) throw error;
+      lastError = error;
+    }
+    await delay(100);
+  }
+  throw new Error(`Chromium did not report the entry runtime result. Last value: ${JSON.stringify(lastValue)}${lastError ? `; last error: ${lastError.message}` : ""}`);
 }
 
 test("server entry shell loads unmodified relative JS, fetch, CSS and images in Chromium", async (t) => {
@@ -146,6 +244,7 @@ test("server entry shell loads unmodified relative JS, fetch, CSS and images in 
   let origin = "";
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-th-mini-app-chromium-"));
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  let session;
   try {
     const address = server.address();
     assert.ok(address && typeof address === "object");
@@ -159,22 +258,14 @@ test("server entry shell loads unmodified relative JS, fetch, CSS and images in 
         if (event.data && event.data.type === "th-mini-app-test-result") result.textContent = event.data.status;
       });
       document.body.append(frame);
-      setTimeout(() => { if (result.textContent === "pending") result.textContent = "timeout"; }, 8000);
     </script></body></html>`;
 
-    const result = await runChromium(chromium, [
-      "--headless=new",
-      "--disable-gpu",
-      "--no-sandbox",
-      "--disable-dev-shm-usage",
-      `--user-data-dir=${profile}`,
-      "--virtual-time-budget=15000",
-      "--dump-dom",
-      `${origin}/`,
-    ]);
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /id="result">js=42,lazy=7,fetch=9,dynamic=11,location=13,import=17,css=rgb\(12, 34, 56\),image=true,entry=true,base=true</);
+    session = await launchChromium(chromium, `${origin}/`, profile);
+    await session.cdp.send("Runtime.enable");
+    const result = await waitForChromiumResult(session.cdp);
+    assert.match(result, /^js=42,lazy=7,fetch=9,dynamic=11,location=13,import=17,css=rgb\(12, 34, 56\),image=true,entry=true,base=true$/);
   } finally {
+    await session?.close();
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     fs.rmSync(profile, { recursive: true, force: true });
   }

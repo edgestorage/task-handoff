@@ -76,19 +76,17 @@ defineExpose({ scrollAtPointer });
 .session-tab-strip[data-overflow-start="true"][data-overflow-end="true"] { -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 28px,#000 calc(100% - 28px),transparent 100%); mask-image:linear-gradient(90deg,transparent 0,#000 28px,#000 calc(100% - 28px),transparent 100%); }
 .session-tab-strip-content { display:flex; align-items:center; gap:2px; height:100%; min-width:max-content; padding:0; }
 .session-tab-sortable-shell { display:inline-flex; flex:0 0 auto; min-width:0; max-width:190px; overflow:hidden; transform-origin:left center; }
-.session-tab-reorder-enter-active,
+/* Enter animates the tab item's own width (resourceTabEnter.ts); only leave shrinks the shell. */
 .session-tab-reorder-leave-active {
   overflow:hidden;
   transition:
     max-width 180ms cubic-bezier(.2,.8,.2,1),
     opacity 120ms ease,
     transform 180ms cubic-bezier(.2,.8,.2,1);
+  pointer-events:none;
 }
-.session-tab-reorder-leave-active { pointer-events:none; }
-.session-tab-reorder-enter-from,
 .session-tab-reorder-leave-to { max-width:0; opacity:0; transform:translateX(-4px) scaleX(.94); }
 @media (prefers-reduced-motion: reduce) {
-  .session-tab-reorder-enter-active,
   .session-tab-reorder-leave-active { transition:none; }
 }
 .session-tab-reorder-move { transition:transform 160ms cubic-bezier(.2,.8,.2,1); }

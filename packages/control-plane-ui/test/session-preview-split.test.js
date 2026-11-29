@@ -120,7 +120,8 @@ test("session tab dragging follows the pointer, reorders live, and accepts pane 
   assert.doesNotMatch(preview, /draggable="true"|setDragImage|@dragstart/);
   assert.match(state, /isPinnedLeft\(sourceSession\)/);
   assert.match(state, /if \(!targetKey\)[\s\S]*targetPaneKeys[\s\S]*reorderSessionTabKeys\(currentOrder, sourceKey, "", placement, targetPaneKeys\)/);
-  assert.match(sharedItem, /\.session-tab-item\.drag-placeholder[\s\S]*border: 1px dashed/);
+  assert.match(sharedItem, /\.session-tab-item\.drag-placeholder \{[\s\S]*?border: 0;/);
+  assert.match(sharedItem, /\.session-tab-item\.drag-placeholder::after \{[\s\S]*?position: absolute;[\s\S]*?inset: 0;[\s\S]*?border: 1px dashed/);
   assert.match(sharedViewport, /\.session-tab-reorder-move[\s\S]*transition:transform 160ms/);
   assert.match(sharedItem, /\.session-tab-pointer-overlay[\s\S]*will-change: transform/);
   assert.match(sharedItem, /body\.session-tab-pointer-dragging iframe[\s\S]*pointer-events: none/);

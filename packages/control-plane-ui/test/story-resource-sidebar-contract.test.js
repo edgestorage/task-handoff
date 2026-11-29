@@ -13,6 +13,7 @@ const tabStrip = fs.readFileSync(new URL("../src/apps/control-plane/story/StoryR
 const sharedTabStrip = fs.readFileSync(new URL("../src/apps/control-plane/shared/ResourceTabStrip.vue", import.meta.url), "utf8");
 const sharedTabItem = fs.readFileSync(new URL("../src/apps/control-plane/shared/ResourceTabItem.vue", import.meta.url), "utf8");
 const sharedTabViewport = fs.readFileSync(new URL("../src/apps/control-plane/shared/ResourceTabViewport.vue", import.meta.url), "utf8");
+const resourceTabEnter = fs.readFileSync(new URL("../src/apps/control-plane/shared/resourceTabEnter.ts", import.meta.url), "utf8");
 const appLaunchMenuItems = fs.readFileSync(new URL("../src/apps/control-plane/shared/AppLaunchMenuItems.vue", import.meta.url), "utf8");
 const sessionPreview = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/SessionPreview.vue", import.meta.url), "utf8");
 const sessionPreviewStyles = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/SessionPreview.css", import.meta.url), "utf8");
@@ -93,24 +94,41 @@ test("Story tab hover detail reuses the shared instance detail card", () => {
 
 test("Story and instance detail resource tabs expand and collapse with transitionable width", () => {
   assert.match(sharedTabViewport, /\.session-tab-sortable-shell \{[^}]*min-width:0;[^}]*max-width:190px;[^}]*overflow:hidden;[^}]*transform-origin:left center;/);
-  assert.match(sharedTabViewport, /\.session-tab-reorder-enter-active,\s*\.session-tab-reorder-leave-active \{[\s\S]*?max-width 180ms cubic-bezier\(\.2,\.8,\.2,1\)[\s\S]*?opacity 120ms ease[\s\S]*?transform 180ms cubic-bezier\(\.2,\.8,\.2,1\)/);
-  assert.match(sharedTabViewport, /\.session-tab-reorder-enter-from,\s*\.session-tab-reorder-leave-to \{ max-width:0; opacity:0; transform:translateX\(-4px\) scaleX\(\.94\); \}/);
-  assert.match(sharedTabViewport, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.session-tab-reorder-enter-active,[\s\S]*?\.session-tab-reorder-leave-active \{ transition:none; \}/);
-  assert.match(tabStrip, /<TransitionGroup name="session-tab-reorder"[\s\S]*class="[^"]*session-tab-sortable-shell"/);
-  assert.match(sessionPreview, /<TransitionGroup name="session-tab-reorder"[\s\S]*class="session-tab-sortable-shell"/);
+  assert.match(sharedTabViewport, /\.session-tab-reorder-leave-active \{[\s\S]*?max-width 180ms cubic-bezier\(\.2,\.8,\.2,1\)[\s\S]*?opacity 120ms ease[\s\S]*?transform 180ms cubic-bezier\(\.2,\.8,\.2,1\);/);
+  assert.match(sharedTabViewport, /\.session-tab-reorder-leave-to \{ max-width:0; opacity:0; transform:translateX\(-4px\) scaleX\(\.94\); \}/);
+  assert.doesNotMatch(sharedTabViewport, /session-tab-reorder-enter-(?:from|active|to)/);
+  assert.match(sharedTabViewport, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.session-tab-reorder-leave-active \{ transition:none; \}/);
+  assert.match(resourceTabEnter, /element\.querySelector<HTMLElement>\("\.session-tab-item"\)/);
+  assert.match(resourceTabEnter, /const width = tab\.offsetWidth;/);
+  assert.match(resourceTabEnter, /width: "0px",[\s\S]*?minWidth: "0px",[\s\S]*?transform: "translateX\(-4px\) scaleX\(\.94\)"/);
+  assert.match(resourceTabEnter, /width: `\$\{width\}px`,[\s\S]*?minWidth: "0px",[\s\S]*?transform: "none"/);
+  assert.match(resourceTabEnter, /paddingInlineStart: "0px",[\s\S]*?paddingInlineEnd: "0px"/);
+  assert.match(resourceTabEnter, /paddingInlineStart: style\.paddingInlineStart,[\s\S]*?paddingInlineEnd: style\.paddingInlineEnd/);
+  assert.match(resourceTabEnter, /const TAB_ENTER_GAP_PX = 2;/);
+  assert.match(resourceTabEnter, /marginInlineStart: `-\$\{TAB_ENTER_GAP_PX\}px`/);
+  assert.match(resourceTabEnter, /marginInlineStart: "0px"/);
+  assert.match(resourceTabEnter, /prefers-reduced-motion: reduce/);
+  assert.match(tabStrip, /<TransitionGroup name="session-tab-reorder"[\s\S]*@enter="animateResourceTabEnter"[\s\S]*class="[^"]*session-tab-sortable-shell"/);
+  assert.match(sessionPreview, /<TransitionGroup name="session-tab-reorder"[\s\S]*@enter="animateResourceTabEnter"[\s\S]*class="session-tab-sortable-shell"/);
   assert.match(sessionPreview, /<ResourceTabStrip\s+v-if="!compactSessionToolbar"[\s\S]*:items="previewSessionTabs\(tabGroup\.id, tabGroup\.appTabs\)"/);
   assert.doesNotMatch(sessionPreview, /<ResourceTabStrip\s+v-if="!compactSessionToolbar && previewSessionTabs\([^"]*\)\.length"/);
 });
 
-test("snapping the new tab is limited to a resource tab inserted in the same update", () => {
+test("the new tab collapses before a newly inserted resource tab is mounted", () => {
   assert.match(sidebar, /const resourceKeys = computed\(\(\) => props\.resources\.map\(storyResourceKey\)\);/);
-  assert.match(sidebar, /const instantNewTabCollapse = ref\(false\);/);
-  assert.match(sidebar, /watch\(\[resourceKeys, activeResource\], \(\[keys, resource\], \[previousKeys, previousResource\]\) => \{[\s\S]*?!previousKeys\.includes\(key\)/);
-  assert.doesNotMatch(sidebar, /instantNewTabCollapseTimer/);
-  assert.match(sidebar, /:instant-collapse="instantNewTabCollapse"/);
-  assert.match(resourceAddMenu, /:class="\{ 'is-expanded': expanded, 'is-instant-collapse': instantCollapse, 'has-leading-tabs': hasLeadingTabs \}"/);
-  assert.match(resourceAddMenu, /\.is-instant-collapse,[\s\S]*?\.is-instant-collapse \.story-resource-add-tab \{ transition:none; \}/);
-  assert.doesNotMatch(tabStrip, /deferEnter|session-tab-enter-deferred/);
+  assert.match(sidebar, /const deferResourceTabEnter = ref\(false\);/);
+  assert.match(sidebar, /watch\(\[resourceKeys, activeResource\], \(\[keys, resource\], \[previousKeys, previousResource\]\) => \{[\s\S]*?previousKeys\.includes\(key\)[\s\S]*?deferResourceTabEnter\.value = true;[\s\S]*?setTimeout\(\(\) => \{[\s\S]*?deferResourceTabEnter\.value = false;[\s\S]*?\}, RESOURCE_TAB_REPLACE_SEQUENCE_MS\);/);
+  assert.match(sidebar, /onBeforeUnmount\(clearDeferResourceTabEnterTimer\)/);
+  assert.match(sidebar, /:defer-enter="deferResourceTabEnter"/);
+  assert.match(sidebar, /:expanded="newTabVisible"/);
+  assert.doesNotMatch(sidebar, /instantNewTabCollapse/);
+  assert.doesNotMatch(resourceAddMenu, /instant-collapse|instantCollapse/);
+  assert.match(resourceAddMenu, /:class="\{ 'is-expanded': expanded, 'has-leading-tabs': hasLeadingTabs \}"/);
+  assert.match(tabStrip, /const DEFER_ENTER_DELAY_MS = 180;/);
+  assert.match(tabStrip, /const renderedItems = computed\(\(\) => deferredEnterKey\.value\s*\? props\.items\.filter\(\(item\) => item\.key !== deferredEnterKey\.value\)\s*: props\.items\);/);
+  assert.match(tabStrip, /deferredEnterKey\.value = key;[\s\S]*?setTimeout\(\(\) => \{\s*deferredEnterKey\.value = "";/);
+  assert.match(tabStrip, /<ResourceTabStrip :items="renderedItems"/);
+  assert.doesNotMatch(tabStrip, /animateResourceTabEnterAfter/);
 });
 
 test("inline tab rename keeps the editor focused after its context menu closes", () => {

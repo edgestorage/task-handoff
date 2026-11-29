@@ -13,24 +13,32 @@
         } catch {}
         document.documentElement.dataset.theme = theme;
         document.documentElement.classList.toggle("dark", theme === "dark");
+        let colorTheme = "graphite";
+        try {
+          const storedColorTheme = window.localStorage.getItem("task-handoff.color-theme");
+          if (["graphite", "ink"].includes(storedColorTheme)) colorTheme = storedColorTheme;
+        } catch {}
+        document.documentElement.dataset.colorTheme = colorTheme;
       })();
     </script>
     <style>
-      /* --workspace-bg is the authority once the theme CSS loads; the literal values below
-         only cover the pre-CSS first paint and must match the web-theme token. */
+      /* --workspace-bg is the authority once the theme CSS loads. The fallback follows the
+         persisted color scheme so the pre-CSS first paint cannot flash the wrong background. */
+      html[data-theme="dark"][data-color-theme="ink"] { --initial-workspace-bg: #101012; }
+      html[data-theme="light"][data-color-theme="ink"] { --initial-workspace-bg: #ffffff; }
       html,
       body,
       #app {
         min-height: 100%;
         margin: 0;
-        background: var(--workspace-bg, hsl(195 45% 5%));
+        background: var(--workspace-bg, var(--initial-workspace-bg, #151619));
         color-scheme: dark;
       }
 
       html[data-theme="light"],
       html[data-theme="light"] body,
       html[data-theme="light"] #app {
-        background: var(--workspace-bg, hsl(190 24% 95%));
+        background: var(--workspace-bg, var(--initial-workspace-bg, #f8f8fa));
         color-scheme: light;
       }
     </style>

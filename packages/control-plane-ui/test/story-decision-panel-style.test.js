@@ -66,7 +66,7 @@ test("the shared answer block renders numbered options and reveals the reply fie
   assert.match(answer, /class="story-decision-choice-index" aria-hidden="true">\{\{ decision\.options\.length \+ 1 \}\}/);
   assert.doesNotMatch(answer, /Check/);
   assert.match(answer, /\.story-decision-choice\[aria-checked="true"\]\s*\{[^}]*background:\s*var\(--brand-accent-soft\);/);
-  assert.match(answer, /\.story-decision-choice\[aria-checked="true"\] \.story-decision-choice-index\s*\{[^}]*background:\s*var\(--brand-accent\);[^}]*color:\s*var\(--brand-accent-foreground\);/);
+  assert.match(answer, /\.story-decision-choice\[aria-checked="true"\] \.story-decision-choice-index\s*\{[^}]*background:\s*var\(--brand-accent-fill\);[^}]*color:\s*var\(--brand-accent-fill-foreground\);/);
   assert.match(answer, /\.story-decision-choice-index\s*\{[^}]*border-radius:\s*6px;[^}]*font-variant-numeric:\s*tabular-nums;/);
 
   // The free-text reply is one more option: its field only appears once that row is picked.

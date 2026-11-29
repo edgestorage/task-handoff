@@ -133,14 +133,29 @@ export function StoryEditor({ storyId, nodeId, onSaved }: { storyId?: string; no
     return () => { cancelled = true; };
   }, [directory.nodes, nodeId, runtime.api, storyId]);
 
+  const applyStoryContextSettings = (settings: StoryContextSettings) => {
+    setContextRevision(settings.revision);
+    setContextRevisionLoaded(true);
+    setProjectFolderIds([...settings.projectFolderIds]);
+    setSavedProjectFolderIds([...settings.projectFolderIds]);
+    setStoryContextPrompt(settings.appendedPrompt);
+    setSavedStoryContextPrompt(settings.appendedPrompt);
+    setContextLoadedKey(`${settings.storyId}\u0000${selectedOwnerNodeId}`);
+    setContextState('ready');
+    setContextError(undefined);
+  };
+
   useEffect(() => {
     if (!runtime.api || !selectedOwnerNodeId) return;
     if (storyId && contextLoadedKey === contextKey && contextState === 'ready') return;
     const api = runtime.api;
     const controller = new AbortController();
     let cancelled = false;
-    setContextState('loading');
-    setContextError(undefined);
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setContextState('loading');
+      setContextError(undefined);
+    });
     void Promise.all([
       api.resources.node(selectedOwnerNodeId),
       api.resources.nodeLocalFolders(selectedOwnerNodeId, controller.signal),
@@ -185,18 +200,6 @@ export function StoryEditor({ storyId, nodeId, onSaved }: { storyId?: string; no
 
   const setAgentTool = (category: keyof StoryAgentToolPolicy, value: boolean) => {
     setAgentToolPolicy((current) => ({ ...current, [category]: value }));
-  };
-
-  const applyStoryContextSettings = (settings: StoryContextSettings) => {
-    setContextRevision(settings.revision);
-    setContextRevisionLoaded(true);
-    setProjectFolderIds([...settings.projectFolderIds]);
-    setSavedProjectFolderIds([...settings.projectFolderIds]);
-    setStoryContextPrompt(settings.appendedPrompt);
-    setSavedStoryContextPrompt(settings.appendedPrompt);
-    setContextLoadedKey(`${settings.storyId}\u0000${selectedOwnerNodeId}`);
-    setContextState('ready');
-    setContextError(undefined);
   };
 
   const addProject = (folderId: string) => {

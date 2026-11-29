@@ -852,7 +852,7 @@ function canLaunchBoardApp(instance: InstanceBoardItem) {
 .board-launch-button[data-state="open"] {
   border-color: var(--brand-accent);
   background: var(--surface-active);
-  color: var(--instance-board-accent-text, var(--brand-accent-foreground));
+  color: var(--instance-board-accent-text, var(--brand-accent-muted));
 }
 
 .board-launch-button span {

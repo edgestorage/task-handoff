@@ -361,7 +361,7 @@ defineEmits<{
 
 .project-model-picker label:has(input:checked)::before {
   border-color: var(--brand-accent);
-  background: var(--brand-accent);
+  background: var(--brand-accent-fill);
   color: var(--surface-inset);
   content: "✓";
 }

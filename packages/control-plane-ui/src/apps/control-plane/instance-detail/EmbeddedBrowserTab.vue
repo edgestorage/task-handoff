@@ -1352,7 +1352,7 @@ async function revokeCreationContextForOwnPanel(panel: EmbeddedBrowserCreationPa
 .embedded-browser-toolbar button { width: 30px; height: 30px; flex: 0 0 30px; }
 .embedded-browser-pages { position: relative; }
 .embedded-browser-pages-active, .embedded-browser-device-toggle-active, .embedded-browser-agent-access-active { color: var(--text); background: var(--surface-hover); }
-.embedded-browser-pages-count { position: absolute; top: 1px; right: 0; min-width: 13px; height: 13px; border-radius: 999px; background: var(--brand-accent); color: var(--surface); font-size: 9px; font-weight: 500; line-height: 13px; text-align: center; }
+.embedded-browser-pages-count { position: absolute; top: 1px; right: 0; min-width: 13px; height: 13px; border-radius: 999px; background: var(--brand-accent-fill); color: var(--brand-accent-fill-foreground); font-size: 9px; font-weight: 500; line-height: 13px; text-align: center; }
 .embedded-browser-pages-menu { display: flex; width: min(360px, var(--reka-popover-content-available-width)); max-height: min(480px, var(--reka-popover-content-available-height)); flex-direction: column; overflow: hidden; }
 .embedded-browser-pages-context { display: grid; flex: 0 0 auto; gap: 2px; padding-bottom: 5px; }
 .embedded-browser-pages-section { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; border-top: 1px solid var(--line); }
@@ -1376,7 +1376,7 @@ async function revokeCreationContextForOwnPanel(panel: EmbeddedBrowserCreationPa
 .embedded-browser-context-compact-list { display: grid; gap: 2px; padding: 0 5px; }
 .embedded-browser-context-compact { display: flex; min-height: 44px; min-width: 0; align-items: center; gap: 9px; border-radius: 6px; padding: 6px 8px; }
 .embedded-browser-context-dot { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 999px; background: var(--text-muted); opacity: .45; }
-.embedded-browser-context-dot.default { background: var(--brand-accent); opacity: 1; }
+.embedded-browser-context-dot.default { background: var(--brand-accent-fill); opacity: 1; }
 .embedded-browser-context-badge { flex: 0 0 auto; border-radius: 999px; background: var(--surface-hover); color: var(--text-muted); font-size: 11px; font-weight: 400; padding: 1px 6px; }
 .embedded-browser-context-badge.default { background: var(--brand-accent-soft); color: var(--brand-accent); }
 .embedded-browser-context-badge.offline { background: var(--status-danger-bg); color: var(--status-danger); }

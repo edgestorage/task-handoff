@@ -300,8 +300,8 @@
   --ai-composer-bg: var(--surface);
   --ai-composer-text: var(--text);
   --ai-composer-muted: var(--text-muted);
-  --ai-composer-primary-bg: var(--brand-accent);
-  --ai-composer-primary-text: var(--brand-accent-foreground, #fff);
+  --ai-composer-primary-bg: var(--brand-accent-fill);
+  --ai-composer-primary-text: var(--brand-accent-fill-foreground);
   --ai-composer-shadow: none;
   --ai-composer-radius: 0 0 20px 20px;
 }

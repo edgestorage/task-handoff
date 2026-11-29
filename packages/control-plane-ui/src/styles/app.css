@@ -1,5 +1,4 @@
 @import "@task-handoff/web-theme/index.css";
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -32,9 +31,9 @@
   --accent-foreground: 240 6% 10%;
   --border: 240 6% 85%;
   --input: 240 6% 81%;
-  --primary: 48 6.3% 15.5%;
-  --primary-foreground: 45 50% 98.4%;
-  --ring: 48 6.3% 15.5%;
+  --primary: var(--theme-primary);
+  --primary-foreground: var(--theme-primary-foreground);
+  --ring: var(--theme-primary);
 
   --surface: #ffffff;
   --surface-raised: #ffffff;
@@ -53,11 +52,12 @@
   --line-strong: #c6c6c8;
   --workspace-bg: #f8f8fa;
   --workspace-grid: rgb(28 28 30 / 4%);
-  --brand-accent: #2a2925;
-  --brand-accent-soft: rgb(38 36 31 / 6%);
-  --brand-accent-foreground: #fdfcf9;
-  --brand-accent-muted: #2a2925;
-  --focus-ring: rgb(42 41 37 / 32%);
+  --brand-accent: var(--theme-accent);
+  --brand-accent-fill: var(--theme-accent-fill);
+  --brand-accent-soft: var(--theme-accent-soft);
+  --brand-accent-foreground: var(--theme-accent-fill-foreground);
+  --brand-accent-muted: var(--theme-accent-muted);
+  --focus-ring: var(--theme-focus-ring);
   --terminal-bg: #ffffff;
   --terminal-surface: #f8f8fa;
   --terminal-text: #1c1c1e;
@@ -119,8 +119,8 @@
   --card-foreground: 240 14.3% 95.9%;
   --popover: 230 9.1% 12.9%;
   --popover-foreground: 240 14.3% 95.9%;
-  --primary: 218.2 6.2% 34.7%;
-  --primary-foreground: 0 0% 100%;
+  --primary: var(--theme-primary);
+  --primary-foreground: var(--theme-primary-foreground);
   --secondary: 222.9 9.3% 14.7%;
   --secondary-foreground: 240 14.3% 95.9%;
   --muted: 222.9 9.3% 14.7%;
@@ -131,7 +131,7 @@
   --destructive-foreground: 0 0% 100%;
   --border: 225 7% 22.4%;
   --input: 225 7% 22.4%;
-  --ring: 218.2 6.2% 34.7%;
+  --ring: var(--theme-primary);
 
   --surface: #1e1f24;
   --surface-raised: #1d1f23;
@@ -154,10 +154,11 @@
   --terminal-surface: #1e1f24;
   --terminal-text: #f3f3f6;
   --terminal-selection: #2e3036;
-  --brand-accent: #53575e;
-  --brand-accent-soft: #26292e;
-  --brand-accent-foreground: #ffffff;
-  --brand-accent-muted: #9ca2a9;
+  --brand-accent: var(--theme-accent);
+  --brand-accent-fill: var(--theme-accent-fill);
+  --brand-accent-soft: var(--theme-accent-soft);
+  --brand-accent-foreground: var(--theme-accent-fill-foreground);
+  --brand-accent-muted: var(--theme-accent-muted);
   --status-success: #2dd4bf;
   --status-success-bg: #123b38;
   --status-warning: #f59e0b;
@@ -171,7 +172,7 @@
   --shadow-soft: 0 6px 18px rgb(0 0 0 / 24%);
   --shadow-color: rgb(0 0 0 / 42%);
   --overlay-backdrop: rgb(0 0 0 / 72%);
-  --focus-ring: rgb(146 152 161 / 46%);
+  --focus-ring: var(--theme-focus-ring);
   --scrollbar-thumb: rgb(178 179 186 / 42%);
   --scrollbar-thumb-hover: rgb(243 243 246 / 54%);
 
@@ -184,7 +185,7 @@
   --control-plane-pill-bg: var(--surface-raised);
   --control-plane-pill-border: var(--line);
   --control-plane-status-online: var(--status-success);
-  --control-plane-status-online-shadow: 0 0 14px rgb(45 212 191 / 58%);
+  --control-plane-status-online-shadow: 0 0 14px color-mix(in srgb, var(--status-success) 58%, transparent);
   --control-plane-status-offline: var(--status-warning);
   --control-plane-status-danger: var(--status-danger);
   --control-plane-settings-background: var(--workspace-bg);
@@ -203,13 +204,13 @@
   --ai-board-chip-border: var(--line);
   --ai-board-chip-bg: var(--surface-raised);
   --ai-board-chip-text: var(--text);
-  --ai-board-active-border: rgb(10 132 255 / 42%);
+  --ai-board-active-border: color-mix(in srgb, var(--brand-accent) 42%, transparent);
   --ai-board-active-text: var(--brand-accent-muted);
   --ai-board-waiting-border: rgb(245 158 11 / 42%);
   --ai-board-waiting-text: var(--status-warning);
   --ai-board-stale-border: rgb(255 105 97 / 42%);
   --ai-board-stale-text: var(--status-danger);
-  --ai-board-online-border: rgb(45 212 191 / 38%);
+  --ai-board-online-border: color-mix(in srgb, var(--status-success) 38%, transparent);
   --ai-board-online-text: var(--status-success);
   --ai-board-column-border: var(--line);
   --ai-board-column-waiting-border: rgb(245 158 11 / 38%);
@@ -223,13 +224,13 @@
   --ai-board-column-waiting-count-bg: var(--status-warning-bg);
   --ai-board-column-problem-count-bg: var(--status-danger-bg);
   --ai-board-card-bg: var(--surface-raised);
-  --ai-board-card-active-border: rgb(45 212 191 / 58%);
+  --ai-board-card-active-border: color-mix(in srgb, var(--brand-accent) 58%, transparent);
   --ai-board-card-waiting-border: rgb(245 158 11 / 58%);
   --ai-board-card-idle-border: rgb(148 163 184 / 34%);
   --ai-board-card-failed-border: rgb(255 105 97 / 58%);
   --ai-board-card-stale-border: rgb(255 105 97 / 42%);
   --ai-board-dot-active: var(--status-success);
-  --ai-board-dot-active-shadow: 0 0 0 3px rgb(45 212 191 / 12%);
+  --ai-board-dot-active-shadow: 0 0 0 3px color-mix(in srgb, var(--status-success) 12%, transparent);
   --ai-board-dot-waiting: var(--status-warning);
   --ai-board-dot-waiting-shadow: 0 0 0 3px rgb(245 158 11 / 14%);
   --ai-board-dot-failed: var(--status-danger);
@@ -237,10 +238,10 @@
   --ai-board-dot-idle: #94a3b8;
   --ai-board-dot-idle-shadow: 0 0 0 3px rgb(148 163 184 / 11%);
   --ai-board-assistant-bg: var(--surface-inset);
-  --ai-board-preview-pill-border: rgb(45 212 191 / 24%);
+  --ai-board-preview-pill-border: color-mix(in srgb, var(--brand-accent) 24%, transparent);
   --ai-board-preview-pill-bg: var(--surface-raised);
   --ai-board-preview-pill-text: var(--status-success);
-  --ai-board-assistant-pill-border: rgb(10 132 255 / 28%);
+  --ai-board-assistant-pill-border: color-mix(in srgb, var(--brand-accent) 28%, transparent);
   --ai-board-assistant-pill-bg: var(--brand-accent-soft);
   --ai-board-assistant-pill-text: var(--brand-accent-muted);
   --ai-board-message: var(--text-muted);
@@ -249,10 +250,10 @@
   --ai-board-floating-border: rgb(174 174 178 / 24%);
   --ai-board-floating-bg: rgb(174 174 178 / 8%);
   --ai-board-floating-text: var(--text-muted);
-  --ai-board-floating-hover-border: rgb(10 132 255 / 46%);
+  --ai-board-floating-hover-border: color-mix(in srgb, var(--brand-accent) 46%, transparent);
   --ai-board-floating-hover-text: var(--text);
   --ai-board-turn-bg: var(--surface-inset);
-  --ai-board-turn-hover-bg: rgb(10 132 255 / 12%);
+  --ai-board-turn-hover-bg: color-mix(in srgb, var(--brand-accent) 12%, transparent);
   --ai-board-expanded-bg: var(--surface-raised);
   --ai-board-empty-border: var(--line);
   --ai-board-empty-bg: var(--surface-inset);
@@ -300,9 +301,9 @@
   --settings-console-button-text: var(--text);
   --settings-console-button-hover-bg: var(--surface-hover);
   --settings-console-primary-border: var(--brand-accent);
-  --settings-console-primary-bg: var(--brand-accent);
+  --settings-console-primary-bg: var(--brand-accent-fill);
   --settings-console-primary-text: var(--brand-accent-foreground);
-  --settings-console-primary-hover-bg: color-mix(in srgb, var(--brand-accent) 88%, white);
+  --settings-console-primary-hover-bg: color-mix(in srgb, var(--brand-accent-fill) 88%, white);
 
   --ai-session-row-border: rgb(174 174 178 / 20%);
   --ai-session-row-bg: var(--surface-inset);
@@ -312,14 +313,14 @@
   --ai-session-row-waiting-border: rgb(245 158 11 / 55%);
   --ai-session-row-idle-border: rgb(148 163 184 / 34%);
   --ai-session-row-failed-border: rgb(255 105 97 / 55%);
-  --ai-session-focus-outline: rgb(10 132 255 / 55%);
+  --ai-session-focus-outline: var(--focus-ring);
   --ai-session-detail-border: rgb(174 174 178 / 18%);
   --ai-session-rule: rgb(174 174 178 / 16%);
   --ai-session-assistant-bg: var(--surface-inset);
-  --ai-session-preview-pill-border: rgb(45 212 191 / 24%);
+  --ai-session-preview-pill-border: color-mix(in srgb, var(--brand-accent) 24%, transparent);
   --ai-session-preview-pill-bg: var(--surface-raised);
   --ai-session-preview-pill-text: var(--status-success);
-  --ai-session-assistant-pill-border: rgb(10 132 255 / 28%);
+  --ai-session-assistant-pill-border: color-mix(in srgb, var(--brand-accent) 28%, transparent);
   --ai-session-assistant-pill-bg: var(--brand-accent-soft);
   --ai-session-assistant-pill-text: var(--brand-accent-muted);
   --ai-session-title: var(--text-strong);
@@ -330,7 +331,7 @@
   --ai-session-dot-failed: var(--status-danger);
   --ai-session-chip-border: rgb(174 174 178 / 24%);
   --ai-session-chip-bg: rgb(174 174 178 / 8%);
-  --ai-session-chip-active-border: rgb(45 212 191 / 42%);
+  --ai-session-chip-active-border: color-mix(in srgb, var(--status-success) 42%, transparent);
   --ai-session-chip-active-text: var(--status-success);
   --ai-session-chip-waiting-border: rgb(245 158 11 / 48%);
   --ai-session-chip-waiting-text: var(--status-warning);
@@ -345,16 +346,16 @@
   --ai-session-floating-border: rgb(174 174 178 / 22%);
   --ai-session-floating-bg: rgb(174 174 178 / 8%);
   --ai-session-floating-text: var(--text-muted);
-  --ai-session-floating-hover-border: rgb(10 132 255 / 46%);
+  --ai-session-floating-hover-border: color-mix(in srgb, var(--brand-accent) 46%, transparent);
   --ai-session-floating-hover-text: var(--text);
   --ai-session-turn-bg: var(--surface-inset);
-  --ai-session-turn-hover-bg: rgb(10 132 255 / 12%);
+  --ai-session-turn-hover-bg: color-mix(in srgb, var(--brand-accent) 12%, transparent);
   --ai-session-expanded-bg: var(--surface-raised);
   --ai-session-expanded-text: var(--text);
   --ai-session-muted: var(--text-muted);
   --ai-session-detail-heading: var(--text-strong);
-  --ai-session-detail-open-border: rgb(10 132 255 / 36%);
-  --ai-session-detail-open-bg: rgb(10 132 255 / 10%);
+  --ai-session-detail-open-border: color-mix(in srgb, var(--brand-accent) 36%, transparent);
+  --ai-session-detail-open-bg: color-mix(in srgb, var(--brand-accent) 10%, transparent);
   --ai-session-detail-open-text: var(--brand-accent-muted);
 
   --workbench-view-switcher-bg: var(--control-plane-pill-bg);

@@ -103,6 +103,6 @@ function selectOrchestration(value: unknown) {
 :global(.agent-view-switcher-menu .agent-view-switcher-item) { width:100%; min-width:0; gap:8px; cursor:pointer; font-size:13px; }
 :global(.agent-view-switcher-menu .agent-view-switcher-name) { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 :global(.agent-view-switcher-menu .agent-view-switcher-note) { flex:0 0 auto; color:var(--text-muted); font-size:12px; font-weight:400; }
-:global(.agent-view-switcher-menu .agent-view-switcher-pending) { flex:0 0 auto; width:6px; height:6px; border-radius:999px; background:var(--brand-accent); }
+:global(.agent-view-switcher-menu .agent-view-switcher-pending) { flex:0 0 auto; width:6px; height:6px; border-radius:999px; background:var(--brand-accent-fill); }
 :global(.agent-view-switcher-menu .agent-view-switcher-empty) { margin:0; padding:12px; color:var(--text-muted); font-size:12px; text-align:center; }
 </style>

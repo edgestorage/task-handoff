@@ -304,7 +304,7 @@ async function connect() {
   box-sizing: border-box;
   border: 1px solid var(--surface-subtle);
   border-radius: 999px;
-  background: var(--brand-accent);
+  background: var(--brand-accent-fill);
   color: var(--white);
   font-size: 9px;
   font-weight: 500;

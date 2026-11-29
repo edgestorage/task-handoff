@@ -117,7 +117,7 @@ test("light-theme board accents use the readable primary tone", () => {
   assert.match(appStyles, /--instance-board-accent-text: hsl\(var\(--primary\)\);/);
   assert.match(board, /\.board-group-label \{[\s\S]*?color: var\(--instance-board-accent-text, var\(--brand-accent-muted\)\);/);
   assert.match(board, /\.board-launch-button \{[\s\S]*?color: var\(--instance-board-accent-text, var\(--brand-accent-muted\)\);/);
-  assert.match(board, /\.board-launch-button:hover,[\s\S]*?color: var\(--instance-board-accent-text, var\(--brand-accent-foreground\)\);/);
+  assert.match(board, /\.board-launch-button:hover,[\s\S]*?color: var\(--instance-board-accent-text, var\(--brand-accent-muted\)\);/);
 });
 
 test("instance directory renders independent node loading states", () => {

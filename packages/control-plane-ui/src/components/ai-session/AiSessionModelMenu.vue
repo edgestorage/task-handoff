@@ -289,7 +289,7 @@ function modelGroupSubtitle(group: AiSessionModelGroup) {
 
 :global(.ai-session-model-menu__item--selected .ai-session-model-menu__icon),
 :global(.ai-session-model-menu__item--selected .ai-session-model-menu__check) {
-  color: hsl(var(--primary));
+  color: var(--brand-accent-muted);
 }
 
 :global(.ai-session-model-menu__item:is(:focus, [data-highlighted])),

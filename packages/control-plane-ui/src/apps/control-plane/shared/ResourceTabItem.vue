@@ -58,6 +58,7 @@ defineEmits<{
 
 <style>
 .session-tab-item {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 1px;
@@ -81,10 +82,19 @@ defineEmits<{
 }
 
 .session-tab-item.drag-placeholder {
-  border: 1px dashed color-mix(in srgb, var(--brand-accent) 58%, var(--line));
+  border: 0;
   background: color-mix(in srgb, var(--brand-accent) 10%, transparent);
   color: transparent;
   opacity: 0.72;
+  pointer-events: none;
+}
+
+.session-tab-item.drag-placeholder::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px dashed color-mix(in srgb, var(--brand-accent) 58%, var(--line));
+  border-radius: inherit;
   pointer-events: none;
 }
 

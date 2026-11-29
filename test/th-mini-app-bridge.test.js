@@ -19,10 +19,8 @@ const { ThMiniAppPackageStore } = require("../packages/controlled-instance/src/t
 const { ThMiniAppBridgeController } = require("../packages/controlled-instance/src/th-mini-apps/bridge.ts");
 const {
   InMemoryThMiniAppStorage,
-  LocalExecutionProvider,
   ThMiniAppProviderRegistry,
   ThMiniAppRuntime,
-  NodeExecutorAdapter,
 } = require("../packages/th-mini-app-runtime/src/index.ts");
 const { TestingExecutionProvider } = require("../packages/th-mini-app-runtime/src/testing.ts");
 
@@ -32,6 +30,37 @@ const appId = "th_mini_app_0000000000001";
 
 function bridgeCode(code) {
   return (error) => error && error.code === code;
+}
+
+function workspaceReadProvider() {
+  return new TestingExecutionProvider({
+    id: "local",
+    handler: async (request) => {
+      try {
+        const result = await request.hostCall({
+          type: "host-call",
+          abiVersion: 1,
+          requestId: request.requestId,
+          callId: "workspace-read",
+          capability: "workspace.read",
+          operation: "fs.readFile",
+          input: request.input,
+        });
+        return {
+          ok: true,
+          result: { path: request.input.path, content: result.content },
+        };
+      } catch (error) {
+        return {
+          ok: false,
+          error: {
+            code: error && error.code === "capability_denied" ? "capability_denied" : "provider_failed",
+            message: error instanceof Error ? error.message : String(error),
+          },
+        };
+      }
+    },
+  });
 }
 
 async function fixture(t, options = {}) {
@@ -61,9 +90,7 @@ async function fixture(t, options = {}) {
     projectDir,
   });
 
-  const provider = options.provider || new LocalExecutionProvider({
-    executors: [await NodeExecutorAdapter.create({ nodeExecutable: process.execPath })],
-  });
+  const provider = options.provider || workspaceReadProvider();
   const runtime = new ThMiniAppRuntime({
     providers: new ThMiniAppProviderRegistry().register(provider),
     ...(options.requestIdFactory ? { requestIdFactory: options.requestIdFactory } : {}),

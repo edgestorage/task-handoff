@@ -3,7 +3,7 @@
     <DropdownMenuTrigger as-child :disabled="disabled">
       <span
         class="story-resource-add-switch"
-        :class="{ 'is-expanded': expanded, 'is-instant-collapse': instantCollapse, 'has-leading-tabs': hasLeadingTabs }"
+        :class="{ 'is-expanded': expanded, 'has-leading-tabs': hasLeadingTabs }"
         @contextmenu.prevent="setOpen(true)"
       >
         <Button
@@ -67,7 +67,7 @@ import { Button } from "../../../components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "../../../components/ui/dropdown-menu";
 import { ScrollArea } from "../../../components/ui/scroll-area";
 
-const props = defineProps<{ disabled: boolean; label: string; closeLabel: string; contextKey?: string; expanded?: boolean; instantCollapse?: boolean; hasLeadingTabs?: boolean }>();
+const props = defineProps<{ disabled: boolean; label: string; closeLabel: string; contextKey?: string; expanded?: boolean; hasLeadingTabs?: boolean }>();
 const emit = defineEmits<{ home: []; closeHome: [] }>();
 const HOVER_OPEN_DELAY_MS = 1000;
 const HOVER_CLOSE_DELAY_MS = 220;
@@ -153,8 +153,5 @@ onBeforeUnmount(clearTimer);
 .story-resource-new-tab .session-tab-text { flex:1 1 auto; }
 .story-resource-add-switch.is-expanded .story-resource-add-plus { opacity:0; transform:translateX(4px) scale(.9); pointer-events:none; }
 .story-resource-add-switch.is-expanded .story-resource-add-tab { width:132px; opacity:1; transform:none; pointer-events:auto; }
-.story-resource-add-switch.is-instant-collapse,
-.story-resource-add-switch.is-instant-collapse .story-resource-add-plus,
-.story-resource-add-switch.is-instant-collapse .story-resource-add-tab { transition:none; }
 @media (prefers-reduced-motion: reduce) { .story-resource-add-switch, .story-resource-add-plus, .story-resource-add-tab { transition:none; } }
 </style>

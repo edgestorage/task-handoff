@@ -1,7 +1,7 @@
 <template>
-  <ResourceTabStrip :items="items" :active-key="activeKey" @select="$emit('select', $event)" v-slot="{ onKeydown }">
-  <ResourceTabViewport ref="viewport" :active-key="activeKey" :item-count="items.length">
-  <TransitionGroup name="session-tab-reorder" tag="div" class="session-tab-strip-content" role="tablist" :aria-label="t('stories.resources.tabs')" @keydown="onKeydown">
+  <ResourceTabStrip :items="renderedItems" :active-key="activeKey" @select="$emit('select', $event)" v-slot="{ onKeydown }">
+  <ResourceTabViewport ref="viewport" :active-key="activeKey" :item-count="renderedItems.length">
+  <TransitionGroup name="session-tab-reorder" tag="div" class="session-tab-strip-content" role="tablist" :aria-label="t('stories.resources.tabs')" @keydown="onKeydown" @enter="animateResourceTabEnter">
     <span
       v-for="item in visibleItems"
       :key="item.key"
@@ -95,7 +95,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, type ComponentPublicInstance } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from "vue";
 import { useI18n } from "vue-i18n";
 import { AppWindow, Boxes, FileDiff, FolderTree, GitBranch, Globe2, LayoutGrid, Monitor, Pencil, Star, Terminal, X } from "@lucide/vue";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "../../../components/ui/context-menu";
@@ -103,6 +103,7 @@ import { translateApiError } from "../../../i18n/apiError";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
 import ResourceTabItem from "../shared/ResourceTabItem.vue";
 import { focusResourceTabTitleInput } from "../shared/resourceTabRename.ts";
+import { animateResourceTabEnter } from "../shared/resourceTabEnter.ts";
 import ResourceTabStrip from "../shared/ResourceTabStrip.vue";
 import ResourceTabViewport from "../shared/ResourceTabViewport.vue";
 import { reorderStoryResourceKeys, storyResourceDropTargetAt, type StoryResourceDropPlacement, type StoryResourceDropTarget } from "./storyResourceOrder.ts";
@@ -123,6 +124,7 @@ export type StoryResourceTabItem = {
 const props = defineProps<{
   items: StoryResourceTabItem[];
   activeKey: string;
+  deferEnter?: boolean;
   renameResource?: (key: string, title: string) => Promise<void>;
 }>();
 const emit = defineEmits<{ select: [key: string]; close: [key: string]; reorder: [sourceKey: string, targetKey: string, placement: StoryResourceDropPlacement] }>();
@@ -132,6 +134,26 @@ const draggingKey = ref("");
 const dropTarget = ref<StoryResourceDropTarget>();
 const suppressClickUntil = ref(0);
 const pointerDrag = ref<{ item: StoryResourceTabItem; x: number; y: number; width: number; height: number }>();
+const DEFER_ENTER_DELAY_MS = 180;
+const deferredEnterKey = ref("");
+let deferredEnterTimer: ReturnType<typeof setTimeout> | undefined;
+function clearDeferredEnterTimer() {
+  clearTimeout(deferredEnterTimer);
+  deferredEnterTimer = undefined;
+}
+watch(
+  () => [props.deferEnter, props.activeKey, props.items.map((item) => item.key)] as const,
+  ([deferEnter, key, keys], [, , previousKeys]) => {
+    if (!deferEnter || !key || !keys.includes(key) || previousKeys.includes(key)) return;
+    clearDeferredEnterTimer();
+    deferredEnterKey.value = key;
+    deferredEnterTimer = setTimeout(() => {
+      deferredEnterKey.value = "";
+      deferredEnterTimer = undefined;
+    }, DEFER_ENTER_DELAY_MS);
+  },
+);
+onBeforeUnmount(clearDeferredEnterTimer);
 const tabDetailItem = ref<StoryResourceTabItem>();
 const tabDetailVisible = ref(false);
 const tabDetailPosition = ref({ left: 12, top: 12 });
@@ -296,9 +318,12 @@ function handleSelect(event: MouseEvent | KeyboardEvent, key: string) {
   }
   emit("select", key);
 }
+const renderedItems = computed(() => deferredEnterKey.value
+  ? props.items.filter((item) => item.key !== deferredEnterKey.value)
+  : props.items);
 const visibleItems = computed(() => {
-  if (!draggingKey.value || !dropTarget.value) return props.items;
-  const byKey = new Map(props.items.map((item) => [item.key, item]));
+  if (!draggingKey.value || !dropTarget.value) return renderedItems.value;
+  const byKey = new Map(renderedItems.value.map((item) => [item.key, item]));
   return reorderStoryResourceKeys([...byKey.keys()], draggingKey.value, dropTarget.value.key, dropTarget.value.placement)
     .map((key) => byKey.get(key)!);
 });

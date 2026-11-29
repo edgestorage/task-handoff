@@ -69,6 +69,7 @@
         :server-update-job="serverUpdateJob"
         :server-updates-available="serverUpdatesAvailable"
         :theme-preference="themePreference"
+        :color-theme="colorTheme"
         :diagnostic-logs="diagnosticLogs"
         :saving-diagnostic-logs="savingDiagnosticLogs"
         :exporting-diagnostic-logs="exportingDiagnosticLogs"
@@ -85,6 +86,7 @@
         @update:server-update-channel="setUpdateChannel"
         @update:desktop-update-channel="setDesktopUpdateChannel"
         @update:theme-preference="setThemePreference"
+        @update:color-theme="setColorTheme"
         @update:diagnostic-logs="setDiagnosticLogs"
         @export-diagnostic-logs="exportDiagnosticLogs"
       />
@@ -562,7 +564,7 @@ import GitCredentialsSettingsSection from "./GitCredentialsSettingsSection.vue";
 import ModelSettingsSection from "./ModelSettingsSection.vue";
 import ProjectSettingsSection from "./ProjectSettingsSection.vue";
 import { nodeEndpointDisplay } from "./nodeEndpointDisplay";
-import { getThemePreference, saveThemePreference, type ThemePreference } from "../../../utils/theme";
+import { getThemePreference, saveColorTheme, saveThemePreference, useColorTheme, type ColorTheme, type ThemePreference } from "../../../utils/theme";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
 import { connectionStatusKeys, translateStatus } from "../../../i18n/status";
 import { translateApiError } from "../../../i18n/apiError";
@@ -670,6 +672,7 @@ watch([canManageUsers, canManageSettings, canManageSecrets], ([manageUsers, mana
   if (!manageSecrets && settingsSection.value === "git-credentials") setSettingsSection("nodes");
 }, { immediate: true });
 const themePreference = ref<ThemePreference>(getThemePreference());
+const colorTheme = useColorTheme();
 const publicBaseUrl = ref("");
 const publicBaseUrlMessage = ref("");
 const savingPublicBaseUrl = ref(false);
@@ -1556,6 +1559,10 @@ async function setSettingsSection(section: SettingsSection) {
 function setThemePreference(theme: ThemePreference) {
   themePreference.value = theme;
   saveThemePreference(theme);
+}
+
+function setColorTheme(theme: ColorTheme) {
+  saveColorTheme(theme);
 }
 
 function detectPublicBaseUrl() {
@@ -2497,7 +2504,7 @@ function errorText(error: unknown) {
 
 .project-model-picker label:has(input:checked)::before {
   border-color: var(--brand-accent);
-  background: var(--brand-accent);
+  background: var(--brand-accent-fill);
   color: var(--surface-inset);
   content: "✓";
 }

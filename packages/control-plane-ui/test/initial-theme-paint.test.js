@@ -6,15 +6,23 @@ const index = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8")
 
 test("the control plane establishes its persisted theme and background before mounting", () => {
   const bootstrapIndex = index.indexOf('window.localStorage.getItem("task-handoff.theme")');
+  const colorThemeIndex = index.indexOf('window.localStorage.getItem("task-handoff.color-theme")');
   const appScriptIndex = index.indexOf('<script type="module" src="/src/main.ts"></script>');
 
   assert.ok(bootstrapIndex >= 0);
+  assert.ok(colorThemeIndex > bootstrapIndex);
   assert.ok(appScriptIndex > bootstrapIndex);
+  assert.ok(appScriptIndex > colorThemeIndex);
   assert.match(index, /const systemTheme = window\.matchMedia\?\.\("\(prefers-color-scheme: dark\)"\)\?\.matches \? "dark" : "light"/);
   assert.match(index, /let theme = systemTheme/);
   assert.match(index, /document\.documentElement\.dataset\.theme = theme/);
-  assert.match(index, /html,[\s\S]*body,[\s\S]*#app \{[\s\S]*background: var\(--workspace-bg, hsl\(195 45% 5%\)\);[\s\S]*color-scheme: dark;/);
-  assert.match(index, /html\[data-theme="light"\][\s\S]*background: var\(--workspace-bg, hsl\(190 24% 95%\)\);[\s\S]*color-scheme: light;/);
+  assert.match(index, /let colorTheme = "graphite"/);
+  assert.match(index, /\["graphite", "ink"\]\.includes\(storedColorTheme\)/);
+  assert.match(index, /document\.documentElement\.dataset\.colorTheme = colorTheme/);
+  assert.match(index, /html\[data-theme="dark"\]\[data-color-theme="ink"\] \{ --initial-workspace-bg: #101012; \}/);
+  assert.match(index, /html\[data-theme="light"\]\[data-color-theme="ink"\] \{ --initial-workspace-bg: #ffffff; \}/);
+  assert.match(index, /html,[\s\S]*body,[\s\S]*#app \{[\s\S]*background: var\(--workspace-bg, var\(--initial-workspace-bg, #151619\)\);[\s\S]*color-scheme: dark;/);
+  assert.match(index, /html\[data-theme="light"\][\s\S]*background: var\(--workspace-bg, var\(--initial-workspace-bg, #f8f8fa\)\);[\s\S]*color-scheme: light;/);
 });
 
 test("full-page auth shells paint the same workspace background as the app page", () => {

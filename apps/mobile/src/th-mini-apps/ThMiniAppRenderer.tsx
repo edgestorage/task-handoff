@@ -34,10 +34,10 @@ export function ThMiniAppRenderer({ app, instanceId }: { app: ThMiniAppRecord; i
   const webView = useRef<WebView>(null);
   const [document, setDocument] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
+  const [readAccessUri, setReadAccessUri] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const generation = useRef(0);
-  const directoryUri = useRef('');
   const leaseId = useRef('');
   const leaseTimer = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   const bridgeSessionId = useRef('');
@@ -131,7 +131,7 @@ export function ThMiniAppRenderer({ app, instanceId }: { app: ThMiniAppRecord; i
       });
       const html = await readThMiniAppEntry(frontend);
       if (current !== generation.current || signal.aborted) return;
-      directoryUri.current = frontend.directory.uri;
+      setReadAccessUri(frontend.directory.uri);
       setBaseUrl(frontend.baseUrl);
       setDocument(createThMiniAppHostDocument(html, createThMiniAppWebViewBootstrapScript(backendCatalog, bridgeCapabilities, token)));
     } catch (cause) {
@@ -144,8 +144,12 @@ export function ThMiniAppRenderer({ app, instanceId }: { app: ThMiniAppRecord; i
   }, [app.id, app.revision, closeBridgeSession, frontendDigest, frontendFileCount, frontendKind, frontendSizeBytes, instanceId, releaseLease, runtime.api, t]);
 
   useEffect(() => {
-    void load();
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void load();
+    });
     return () => {
+      cancelled = true;
       generation.current += 1;
       controller.current?.abort();
       if (leaseTimer.current) clearInterval(leaseTimer.current);
@@ -168,7 +172,7 @@ export function ThMiniAppRenderer({ app, instanceId }: { app: ThMiniAppRecord; i
       ref={webView}
       allowFileAccess
       allowFileAccessFromFileURLs={false}
-      allowingReadAccessToURL={directoryUri.current}
+      allowingReadAccessToURL={readAccessUri}
       allowUniversalAccessFromFileURLs={false}
       allowsBackForwardNavigationGestures={false}
       allowsLinkPreview={false}
@@ -189,7 +193,7 @@ export function ThMiniAppRenderer({ app, instanceId }: { app: ThMiniAppRecord; i
       }}
       onLoadEnd={() => setLoading(false)}
       onMessage={({ nativeEvent }) => { void handleBridgeMessage(nativeEvent.data); }}
-      onShouldStartLoadWithRequest={({ url }) => thMiniAppNavigationAllowed(url, directoryUri.current)}
+      onShouldStartLoadWithRequest={({ url }) => thMiniAppNavigationAllowed(url, readAccessUri)}
       originWhitelist={['file://*', 'about:blank']}
       setSupportMultipleWindows={false}
       sharedCookiesEnabled={false}

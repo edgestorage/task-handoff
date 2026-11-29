@@ -4,6 +4,7 @@
       <StoryResourceTabStrip
         :items="tabItems"
         :active-key="activeKey"
+        :defer-enter="deferResourceTabEnter"
         :rename-resource="renameAppSessionResource"
         @select="$emit('select', $event)"
         @close="$emit('close', $event)"
@@ -13,7 +14,6 @@
         v-slot="{ cancelHoverClose, scheduleHoverClose }"
         :disabled="resourceOpenBlocked"
         :expanded="newTabVisible"
-        :instant-collapse="instantNewTabCollapse"
         :has-leading-tabs="tabItems.length > 0"
         :label="resourceMenuLabel"
         :close-label="t('stories.resources.closeTab')"
@@ -178,7 +178,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch, type Component } from "vue";
+import { computed, onBeforeUnmount, ref, watch, type Component } from "vue";
 import { useI18n } from "vue-i18n";
 import { Boxes, CircleAlert, FileDiff, FolderTree, GitBranch, Globe2, LayoutGrid, Monitor, PanelRight, Server, Star } from "@lucide/vue";
 import { normalizeControlledInstanceCapabilities, supportsBrowserTunnel } from "@task-handoff/protocol/control-plane";
@@ -383,12 +383,26 @@ function openThMiniAppsCatalog() {
 
 const activeResource = computed(() => props.resources.find((resource) => storyResourceKey(resource) === props.activeKey));
 const newTabVisible = computed(() => !resourceOpenBlocked.value && !activeResource.value);
+const RESOURCE_TAB_REPLACE_SEQUENCE_MS = 420;
 const resourceKeys = computed(() => props.resources.map(storyResourceKey));
-const instantNewTabCollapse = ref(false);
+const deferResourceTabEnter = ref(false);
+let deferResourceTabEnterTimer: ReturnType<typeof setTimeout> | undefined;
+function clearDeferResourceTabEnterTimer() {
+  clearTimeout(deferResourceTabEnterTimer);
+  deferResourceTabEnterTimer = undefined;
+}
 watch([resourceKeys, activeResource], ([keys, resource], [previousKeys, previousResource]) => {
   const key = resource ? storyResourceKey(resource) : "";
-  instantNewTabCollapse.value = Boolean(resource && !previousResource && key && keys.includes(key) && !previousKeys.includes(key));
+  clearDeferResourceTabEnterTimer();
+  deferResourceTabEnter.value = false;
+  if (!resource || previousResource || !key || !keys.includes(key) || previousKeys.includes(key)) return;
+  deferResourceTabEnter.value = true;
+  deferResourceTabEnterTimer = setTimeout(() => {
+    deferResourceTabEnter.value = false;
+    deferResourceTabEnterTimer = undefined;
+  }, RESOURCE_TAB_REPLACE_SEQUENCE_MS);
 });
+onBeforeUnmount(clearDeferResourceTabEnterTimer);
 function closeNewTab() {
   const fallback = props.resources.at(-1);
   if (fallback) emit("select", storyResourceKey(fallback));

@@ -48,11 +48,15 @@ export function useInstanceThMiniApps(instanceId: string, scope: string, enabled
 
   useEffect(() => {
     if (!enabled) {
-      setSnapshot(undefined);
       hasSnapshot.current = false;
-      setLoading(false);
-      setError('');
-      return;
+      let cancelled = false;
+      queueMicrotask(() => {
+        if (cancelled) return;
+        setSnapshot(undefined);
+        setLoading(false);
+        setError('');
+      });
+      return () => { cancelled = true; };
     }
     if (!runtime.coordinator) {
       void load();

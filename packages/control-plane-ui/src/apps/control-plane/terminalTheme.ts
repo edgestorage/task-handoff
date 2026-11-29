@@ -1,11 +1,11 @@
 import type { ITheme, Terminal } from "@xterm/xterm";
 import { watch } from "vue";
-import { useThemePreference } from "../../utils/theme";
+import { useColorTheme, useThemePreference } from "../../utils/theme";
 
 const FALLBACK_TERMINAL_THEME: ITheme = {
   background: "#151619",
   foreground: "#f3f3f6",
-  cursor: "#2dd4bf",
+  cursor: "#9ca2a9",
   selectionBackground: "#2e3036",
 };
 
@@ -14,7 +14,7 @@ export function terminalTheme(): ITheme {
   return {
     background: styles.getPropertyValue("--terminal-bg").trim() || FALLBACK_TERMINAL_THEME.background,
     foreground: styles.getPropertyValue("--terminal-text").trim() || FALLBACK_TERMINAL_THEME.foreground,
-    cursor: styles.getPropertyValue("--status-success").trim() || FALLBACK_TERMINAL_THEME.cursor,
+    cursor: styles.getPropertyValue("--brand-accent-muted").trim() || FALLBACK_TERMINAL_THEME.cursor,
     selectionBackground: styles.getPropertyValue("--terminal-selection").trim() || FALLBACK_TERMINAL_THEME.selectionBackground,
   };
 }
@@ -25,5 +25,5 @@ export function applyTerminalTheme(terminal: Terminal) {
 }
 
 export function watchTerminalTheme(refresh: () => void) {
-  return watch(useThemePreference(), refresh, { flush: "post" });
+  return watch([useThemePreference(), useColorTheme()], refresh, { flush: "post" });
 }

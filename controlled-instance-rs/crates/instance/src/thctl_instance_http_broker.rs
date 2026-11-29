@@ -620,7 +620,7 @@ fn allocate_stream_id(state: &mut BrokerState) -> Result<u32, ThctlConnectionErr
     }
     for _ in 0..THCTL_INSTANCE_STREAM_MAX_STREAMS {
         let stream_id = state.next_stream_id.max(1);
-        state.next_stream_id = if stream_id >= u32::MAX {
+        state.next_stream_id = if stream_id == u32::MAX {
             1
         } else {
             stream_id + 1
@@ -905,13 +905,11 @@ mod tests {
     async fn next_data(
         receiver: &mut mpsc::Receiver<ThctlInstanceChannelFrame>,
     ) -> ThctlInstanceStreamDataFrame {
-        loop {
-            match receiver.recv().await.expect("channel frame") {
-                ThctlInstanceChannelFrame::Binary(frame) => {
-                    return decode_thctl_instance_stream_data_frame(&frame).expect("data frame");
-                }
-                ThctlInstanceChannelFrame::Control(frame) => panic!("expected data, got {frame:?}"),
+        match receiver.recv().await.expect("channel frame") {
+            ThctlInstanceChannelFrame::Binary(frame) => {
+                decode_thctl_instance_stream_data_frame(&frame).expect("data frame")
             }
+            ThctlInstanceChannelFrame::Control(frame) => panic!("expected data, got {frame:?}"),
         }
     }
 

@@ -495,11 +495,11 @@ function openNewInstanceFromTemporaryList() {
 
 .instance-resize-handle:hover::after,
 .instance-resize-handle:focus-visible::after {
-  background: var(--brand-accent);
+  background: var(--brand-accent-fill);
 }
 
 :global(body.instances-resizing .instance-resize-handle::after) {
-  background: var(--brand-accent);
+  background: var(--brand-accent-fill);
 }
 
 .instance-resize-handle:focus-visible {

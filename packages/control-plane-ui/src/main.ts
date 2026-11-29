@@ -3,6 +3,7 @@ import { VueQueryPlugin } from "@tanstack/vue-query";
 import App from "./App.vue";
 import { i18n, initializeControlPlaneI18n } from "./i18n";
 import "./styles/app.css";
+import "./styles/color-themes.css";
 import { initializeThemePreference } from "./utils/theme";
 
 function limitIosViewportScale() {

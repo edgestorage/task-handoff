@@ -18157,6 +18157,7 @@ mod tests {
             .expect("bridge route file");
         enable_th_mini_apps(&mut state);
         let engines = state.th_mini_app_bridge.engine_capabilities();
+        let provider_available = engines.iter().any(|engine| engine.available);
         let app = router(state);
         let app_id = "th_mini_app_0000000000011";
         let bridge_session_id = "bridge_route_one";
@@ -18228,10 +18229,14 @@ mod tests {
         assert_eq!(started["data"]["bridge"]["cancel"], true);
         assert_eq!(started["data"]["bridge"]["catalog"], true);
         assert_eq!(
-            started["data"]["backend"]["available"], true,
+            started["data"]["backend"]["available"], provider_available,
             "backend={} engines={engines:?}",
             started["data"]["backend"],
         );
+        if !provider_available {
+            assert_eq!(started["data"]["backend"]["methods"], json!([]));
+            return;
+        }
         assert_eq!(
             started["data"]["backend"]["methods"][0]["id"],
             "workspace.read"
