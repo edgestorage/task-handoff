@@ -45,6 +45,20 @@ import {
   type StoryContextSettingsUpdateInput,
 } from "@task-handoff/protocol/story-context";
 import { jsonRequest } from "./json-request.ts";
+import {
+  AssistantStorySnapshotSchema,
+  sanitizeAssistantStorySnapshot,
+  type AssistantStorySnapshot,
+  type AssistantStoryVisibilityInput,
+  type AssistantStoryWorkspaceUpdateInput,
+} from "@task-handoff/protocol/assistant-stories";
+import {
+  LocalAssistantStoryEntrySchema,
+  LocalAssistantStoryVisibilityInputSchema,
+  LocalAssistantStoryWorkspaceUpdateInputSchema,
+  sanitizeLocalAssistantStoryEntry,
+  type LocalAssistantStoryEntry,
+} from "@task-handoff/protocol/local-assistant-story";
 
 const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema }).passthrough();
 export function createControlPlaneStoriesApi(transport: ControlPlaneClientTransport) {
@@ -52,6 +66,24 @@ export function createControlPlaneStoriesApi(transport: ControlPlaneClientTransp
   return {
     list(nodeId?: string, signal?: AbortSignal) {
       return requestData("/api/stories" + (nodeId ? `?nodeId=${encodeURIComponent(nodeId)}` : ""), z.object({ stories: StoryListSchema.shape.stories, unavailableNodeIds: z.array(z.string()).default([]) }).strict(), { signal });
+    },
+    async localAssistant(signal?: AbortSignal): Promise<LocalAssistantStoryEntry> {
+      return sanitizeLocalAssistantStoryEntry(await requestData("/api/local-assistant-story", z.unknown(), { signal }));
+    },
+    async updateLocalAssistantWorkspace(input: AssistantStoryWorkspaceUpdateInput): Promise<AssistantStorySnapshot> {
+      const parsed = LocalAssistantStoryWorkspaceUpdateInputSchema.parse(input);
+      const data = await requestData("/api/local-assistant-story/workspace", z.unknown(), jsonRequest("PUT", { input: parsed }));
+      return AssistantStorySnapshotSchema.parse(sanitizeAssistantStorySnapshot(data));
+    },
+    async hideLocalAssistant(input: AssistantStoryVisibilityInput): Promise<AssistantStorySnapshot> {
+      const parsed = LocalAssistantStoryVisibilityInputSchema.parse(input);
+      const data = await requestData("/api/local-assistant-story/hide", z.unknown(), jsonRequest("POST", { input: parsed }));
+      return AssistantStorySnapshotSchema.parse(sanitizeAssistantStorySnapshot(data));
+    },
+    async showLocalAssistant(input: AssistantStoryVisibilityInput): Promise<AssistantStorySnapshot> {
+      const parsed = LocalAssistantStoryVisibilityInputSchema.parse(input);
+      const data = await requestData("/api/local-assistant-story/show", z.unknown(), jsonRequest("POST", { input: parsed }));
+      return AssistantStorySnapshotSchema.parse(sanitizeAssistantStorySnapshot(data));
     },
     get(storyId: string, nodeId: string) { return requestData(`/api/stories/${encodeURIComponent(storyId)}?nodeId=${encodeURIComponent(nodeId)}`, StorySchema); },
     preview(storyId: string, nodeId: string, storyPath: string, signal?: AbortSignal) { return requestData(`/api/stories/${encodeURIComponent(storyId)}/content/preview?nodeId=${encodeURIComponent(nodeId)}&storyPath=${encodeURIComponent(storyPath)}`, StoryContentPreviewSchema, { signal }); },

@@ -171,3 +171,25 @@ export const deletionIntents = sqliteTable("na_story_deletion_intents", {
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
+
+export const assistantStories = sqliteTable("na_assistant_stories", {
+  storyId: text("story_id").primaryKey().notNull().references(() => stories.id, { onDelete: "cascade", onUpdate: "cascade" }),
+  targetInstanceId: text("target_instance_id").notNull(),
+  cwdFolderId: text("cwd_folder_id").notNull(),
+  hiddenAt: text("hidden_at"),
+  revision: integer("revision").notNull(),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (table) => [
+  check("na_assistant_stories_revision_check", sql`${table.revision} > 0`),
+  index("na_assistant_stories_target_instance_idx").on(table.targetInstanceId),
+]);
+
+export const assistantStoryDefaults = sqliteTable("na_assistant_story_defaults", {
+  singletonKey: integer("singleton_key").primaryKey().notNull(),
+  storyId: text("story_id").notNull().references(() => assistantStories.storyId, { onDelete: "cascade", onUpdate: "cascade" }),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (table) => [
+  check("na_assistant_story_defaults_singleton_check", sql`${table.singletonKey} = 1`),
+]);

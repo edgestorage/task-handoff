@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { StoryAutomationInputSchema, StoryAutomationUpdateInputSchema } from "@task-handoff/protocol/stories";
+import type { AssistantStorySnapshot } from "@task-handoff/protocol/assistant-stories";
+import type { LocalAssistantStoryEntry } from "@task-handoff/protocol/local-assistant-story";
 import { ThctlError, usageError } from "../errors.ts";
 import { openConnection, performWrite, type CliContext, type CliInvocation } from "../runtime.ts";
 import type { ControlPlaneClient } from "@task-handoff/control-plane-client";
@@ -23,6 +25,16 @@ const RUN_COLUMNS = [
   { key: "startedAt", header: "started" },
 ];
 
+const ASSISTANT_COLUMNS = [
+  { key: "story.id", header: "story" },
+  { key: "story.title", header: "title", width: 30 },
+  { key: "story.ownerNodeId", header: "node" },
+  { key: "assistant.targetInstanceId", header: "instance" },
+  { key: "assistant.cwdFolderId", header: "folder" },
+  { key: "assistant.revision", header: "revision" },
+  { key: "assistant.hiddenAt", header: "hidden" },
+];
+
 function storyResult(context: CliContext, story: unknown) {
   if (context.output.json) return { data: story };
   return { data: storyRows([story as Record<string, unknown>])[0], columns: STORY_COLUMNS };
@@ -35,6 +47,85 @@ function storyRows(stories: readonly Record<string, unknown>[]) {
     archivedAt: typeof story.archivedAt === "string" ? story.archivedAt : "",
   }));
 }
+
+function assistantSnapshotResult(context: CliContext, snapshot: AssistantStorySnapshot) {
+  if (context.output.json) return { data: snapshot };
+  return { data: snapshot, columns: ASSISTANT_COLUMNS };
+}
+
+function assistantStatusResult(context: CliContext, entry: LocalAssistantStoryEntry) {
+  if (context.output.json) return { data: entry };
+  if (entry.status === 'unavailable') {
+    return {
+      data: [{ status: entry.status, reason: entry.reason, node: entry.nodeId ?? '' }],
+      columns: [{ key: 'status', header: 'status' }, { key: 'reason', header: 'reason' }, { key: 'node', header: 'node' }],
+      message: 'The local assistant is unavailable.',
+    };
+  }
+  return { data: entry.snapshot, columns: ASSISTANT_COLUMNS };
+}
+
+async function resolveAssistantRevision(
+  connection: { client: ControlPlaneClient },
+  invocation: CliInvocation,
+  signal: AbortSignal,
+) {
+  const explicit = optionString(invocation, 'revision');
+  if (explicit) return parsePositiveInteger(explicit, 'revision');
+  const entry = await connection.client.stories.localAssistant(signal);
+  if (entry.status !== 'available') {
+    throw new ThctlError(
+      'CLI_ASSISTANT_UNAVAILABLE',
+      `The local assistant is unavailable (${entry.reason}${entry.nodeId ? `, node ${entry.nodeId}` : ''}).`,
+      7,
+      { reason: entry.reason, ...(entry.nodeId ? { nodeId: entry.nodeId } : {}) },
+    );
+  }
+  return entry.snapshot.assistant.revision;
+}
+
+export async function storyAssistantStatus(context: CliContext) {
+  const connection = await openConnection(context);
+  const entry = await connection.client.stories.localAssistant(context.signal);
+  return assistantStatusResult(context, entry);
+}
+
+export async function storyAssistantUpdate(context: CliContext, invocation: CliInvocation) {
+  const instanceId = requireOption(invocation, 'instance');
+  const folderId = requireOption(invocation, 'folder');
+  const connection = await openConnection(context);
+  const expectedRevision = await resolveAssistantRevision(connection, invocation, context.signal);
+  const input = { expectedRevision, targetInstanceId: instanceId, cwdFolderId: folderId };
+  const result = await performWrite(
+    context,
+    'story assistant update',
+    () => ({ method: 'PUT', path: '/api/local-assistant-story/workspace', body: { input } }),
+    () => connection.client.stories.updateLocalAssistantWorkspace(input),
+  );
+  if (!result) return;
+  return { ...assistantSnapshotResult(context, result), message: `Assistant workspace updated to instance \`${instanceId}\` and folder \`${folderId}\`.` };
+}
+
+function assistantVisibility(action: 'hide' | 'show') {
+  return async (context: CliContext, invocation: CliInvocation) => {
+    const connection = await openConnection(context);
+    const expectedRevision = await resolveAssistantRevision(connection, invocation, context.signal);
+    const input = { expectedRevision };
+    const result = await performWrite(
+      context,
+      `story assistant ${action}`,
+      () => ({ method: 'POST', path: `/api/local-assistant-story/${action}`, body: { input } }),
+      () => action === 'hide'
+        ? connection.client.stories.hideLocalAssistant(input)
+        : connection.client.stories.showLocalAssistant(input),
+    );
+    if (!result) return;
+    return { ...assistantSnapshotResult(context, result), message: `Assistant ${action === 'hide' ? 'hidden' : 'shown'}.` };
+  };
+}
+
+export const storyAssistantHide = assistantVisibility('hide');
+export const storyAssistantShow = assistantVisibility('show');
 
 /**
  * 节点是 story 路由的必填维度；没有显式 --node 时用同一份权威列表定位 ownerNodeId，

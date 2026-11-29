@@ -8,6 +8,7 @@ use controlled_instance_protocol::{
     NODE_AGENT_PROTOCOL_VERSION_HEADER,
 };
 use reqwest::{Method, StatusCode};
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::{
     sync::{Mutex, RwLock},
@@ -23,6 +24,9 @@ use tracing::{info, warn};
 use url::Url;
 use uuid::Uuid;
 
+use crate::assistant_story_policy::{
+    AssistantStoryExecutionPolicy, AssistantStoryWorkspacePolicy, ASSISTANT_STORY_PROTOCOL_VERSION,
+};
 use crate::config::{ControlMode, InstanceConfig};
 
 const NODE_AGENT_REQUEST_HEADER_TIMEOUT: Duration = Duration::from_secs(30);
@@ -74,6 +78,8 @@ pub enum NodeAgentClientError {
     Json(#[from] serde_json::Error),
     #[error("{0}")]
     InvalidManagedGitResponse(&'static str),
+    #[error("Node agent assistant Story response was invalid: {0}")]
+    InvalidAssistantStoryResponse(&'static str),
     #[error("Node agent request failed with HTTP {status}: {message}")]
     Response {
         status: StatusCode,
@@ -96,12 +102,31 @@ async fn response_data(response: reqwest::Response) -> Result<Value, NodeAgentCl
     Ok(payload.get("data").cloned().unwrap_or(Value::Null))
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AssistantStoryPolicyResponse {
+    assistant: bool,
+    #[serde(default)]
+    protocol_version: Option<String>,
+    #[serde(default)]
+    story_id: Option<String>,
+    #[serde(default)]
+    target_instance_id: Option<String>,
+    #[serde(default)]
+    cwd_folder_id: Option<String>,
+    #[serde(default)]
+    runtime_cwd: Option<String>,
+    #[serde(default)]
+    revision: Option<u64>,
+}
+
 #[derive(Debug, Clone)]
 struct ConnectionState {
     node_agent_url: Option<String>,
     registered_instance_id: Option<String>,
     node_agent_protocol_version: Option<String>,
     story_context_prompting: Option<bool>,
+    assistant_stories: Option<bool>,
     revision: u64,
 }
 
@@ -143,6 +168,7 @@ impl NodeAgentClient {
                     registered_instance_id: None,
                     node_agent_protocol_version: None,
                     story_context_prompting: None,
+                    assistant_stories: None,
                     revision: 0,
                 }),
                 operation: AsyncMutex::new(()),
@@ -232,6 +258,7 @@ impl NodeAgentClient {
         state.registered_instance_id = None;
         state.node_agent_protocol_version = None;
         state.story_context_prompting = None;
+        state.assistant_stories = None;
         state.revision = state.revision.wrapping_add(1);
         drop(state);
         self.inner.wake.notify_one();
@@ -519,6 +546,117 @@ impl NodeAgentClient {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .story_context_prompting = Some(supported);
         supported
+    }
+
+    pub(crate) async fn supports_assistant_stories(&self) -> bool {
+        if let Some(value) = self
+            .inner
+            .connection
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .assistant_stories
+        {
+            return value;
+        }
+        let supported = async {
+            let instance_id = self.required_instance_id()?;
+            let response = self
+                .request(
+                    Method::GET,
+                    &format!(
+                        "node-agent/instances/{}/capabilities",
+                        encode_path(&instance_id)
+                    ),
+                    None,
+                )
+                .await?;
+            let data = response_data(response).await?;
+            let assistant = data
+                .get("stories")
+                .and_then(|value| value.get("assistantStories"));
+            Ok::<bool, NodeAgentClientError>(
+                assistant
+                    .and_then(|value| value.get("defaultEntry"))
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                    && assistant
+                        .and_then(|value| value.get("workspaceUpdate"))
+                        .and_then(Value::as_bool)
+                        == Some(true)
+                    && assistant
+                        .and_then(|value| value.get("visibility"))
+                        .and_then(Value::as_bool)
+                        == Some(true),
+            )
+        }
+        .await
+        .unwrap_or(false);
+        self.inner
+            .connection
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .assistant_stories = Some(supported);
+        supported
+    }
+
+    pub(crate) async fn resolve_assistant_story_policy(
+        &self,
+        story_id: &str,
+    ) -> Result<AssistantStoryExecutionPolicy, NodeAgentClientError> {
+        let instance_id = self.required_instance_id()?;
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("storyId", story_id)
+            .finish();
+        let response = self
+            .request(
+                Method::GET,
+                &format!(
+                    "node-agent/instances/{}/assistant-story-policy?{query}",
+                    encode_path(&instance_id)
+                ),
+                None,
+            )
+            .await?;
+        let payload = response_data(response).await?;
+        let response: AssistantStoryPolicyResponse = serde_json::from_value(payload)?;
+        if !response.assistant {
+            return Ok(AssistantStoryExecutionPolicy::NotAssistant);
+        }
+        if response.protocol_version.as_deref() != Some(ASSISTANT_STORY_PROTOCOL_VERSION) {
+            return Err(NodeAgentClientError::InvalidAssistantStoryResponse(
+                "protocol version is missing or unsupported",
+            ));
+        }
+        if response.story_id.as_deref() != Some(story_id) {
+            return Err(NodeAgentClientError::InvalidAssistantStoryResponse(
+                "Story id does not match the requested Story",
+            ));
+        }
+        if response.target_instance_id.as_deref() != Some(instance_id.as_str()) {
+            return Err(NodeAgentClientError::InvalidAssistantStoryResponse(
+                "target instance does not match this controlled instance",
+            ));
+        }
+        let policy = AssistantStoryWorkspacePolicy {
+            story_id: response.story_id.ok_or(
+                NodeAgentClientError::InvalidAssistantStoryResponse("Story id is missing"),
+            )?,
+            target_instance_id: response.target_instance_id.ok_or(
+                NodeAgentClientError::InvalidAssistantStoryResponse("target instance is missing"),
+            )?,
+            cwd_folder_id: response.cwd_folder_id.ok_or(
+                NodeAgentClientError::InvalidAssistantStoryResponse("working folder is missing"),
+            )?,
+            runtime_cwd: response.runtime_cwd.ok_or(
+                NodeAgentClientError::InvalidAssistantStoryResponse(
+                    "runtime working directory is missing",
+                ),
+            )?,
+            revision: response.revision.filter(|value| *value > 0).ok_or(
+                NodeAgentClientError::InvalidAssistantStoryResponse("revision is missing"),
+            )?,
+        };
+        Ok(AssistantStoryExecutionPolicy::Assistant(policy))
     }
 
     pub async fn resolve_story_context(
@@ -1148,7 +1286,7 @@ mod tests {
     use super::*;
     use crate::config::RuntimeKind;
     use axum::{
-        extract::{Path, State},
+        extract::{Path, Query, State},
         http::{HeaderMap, HeaderValue},
         response::IntoResponse,
         routing::{get, post},
@@ -1407,6 +1545,10 @@ mod tests {
                 "/api/node-agent/instances/{id}/capabilities",
                 get(instance_capabilities),
             )
+            .route(
+                "/api/node-agent/instances/{id}/assistant-story-policy",
+                get(assistant_story_policy),
+            )
             .with_state(state.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -1449,10 +1591,45 @@ mod tests {
                         "settings": true,
                         "projects": true,
                         "sessionPrompting": true
+                    },
+                    "assistantStories": {
+                        "defaultEntry": true,
+                        "workspaceUpdate": true,
+                        "visibility": true
                     }
                 }
             }
         }))
+        .into_response()
+    }
+
+    async fn assistant_story_policy(
+        State(state): State<MockState>,
+        Path(instance_id): Path<String>,
+        Query(query): Query<std::collections::HashMap<String, String>>,
+    ) -> impl IntoResponse {
+        state
+            .requests
+            .lock()
+            .expect("requests")
+            .push(ObservedRequest {
+                path: format!(
+                    "/api/node-agent/instances/{instance_id}/assistant-story-policy?storyId={}",
+                    query.get("storyId").cloned().unwrap_or_default()
+                ),
+                authorization: None,
+                body: Value::Null,
+            });
+        Json(json!({ "data": {
+            "assistant": true,
+            "protocolVersion": "2026-11-29",
+            "storyId": "story_assistant",
+            "nodeId": "node_one",
+            "targetInstanceId": instance_id,
+            "cwdFolderId": "folder_assistant",
+            "runtimeCwd": "/runtime/assistant",
+            "revision": 3
+        } }))
         .into_response()
     }
 
@@ -1471,6 +1648,38 @@ mod tests {
             requests[0].authorization.as_deref(),
             Some("Bearer registration-secret")
         );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn assistant_story_capability_and_policy_use_the_instance_scoped_routes() {
+        let (address, mock, server) = start_mock_node_agent().await;
+        let client = NodeAgentClient::new(config(format!("http://{address}")));
+
+        assert!(client.supports_assistant_stories().await);
+        assert!(client.supports_assistant_stories().await);
+        let policy = client
+            .resolve_assistant_story_policy("story_assistant")
+            .await
+            .expect("assistant policy");
+        assert_eq!(
+            policy,
+            AssistantStoryExecutionPolicy::Assistant(AssistantStoryWorkspacePolicy {
+                story_id: "story_assistant".to_string(),
+                target_instance_id: "ins_0000000000000".to_string(),
+                cwd_folder_id: "folder_assistant".to_string(),
+                runtime_cwd: "/runtime/assistant".to_string(),
+                revision: 3,
+            })
+        );
+        let requests = mock.requests.lock().expect("requests").clone();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[0]
+            .path
+            .ends_with("/instances/ins_0000000000000/capabilities"));
+        assert!(requests[1]
+            .path
+            .ends_with("/assistant-story-policy?storyId=story_assistant"));
         server.abort();
     }
 

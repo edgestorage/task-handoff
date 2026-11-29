@@ -1508,6 +1508,10 @@ export class ControlPlaneService {
     return this.nodes.list();
   }
 
+  localNode() {
+    return this.nodes.list().find(isControlPlaneLocalNode);
+  }
+
   listPublicNodes() {
     return this.listNodes().map((node) => publicNode(this.projectNodeConnection(node)));
   }

@@ -64,6 +64,8 @@ import {
   StoryContentPreviewSchema,
   StorySchema,
 } from "@task-handoff/protocol/stories";
+import { AssistantStorySnapshotSchema } from "@task-handoff/protocol/assistant-stories";
+import { LocalAssistantStoryEntrySchema } from "@task-handoff/protocol/local-assistant-story";
 import { EventWireEnvelopeSchema } from "@task-handoff/protocol/events";
 import {
   ControlPlaneTriggerSchema,
@@ -125,6 +127,10 @@ import { loginCommand, logoutCommand, whoamiCommand } from "./commands/session.t
 import { schemaCommand } from "./commands/schema.ts";
 import {
   storyArchive,
+  storyAssistantHide,
+  storyAssistantShow,
+  storyAssistantStatus,
+  storyAssistantUpdate,
   storyAutomationCreate,
   storyAutomationDisable,
   storyAutomationEnable,
@@ -1198,6 +1204,41 @@ const storyGroup = group("story", "Work with stories, documents and automations"
     input: inputOf({ storyId: z.string(), node: z.string().optional() }),
     output: StorySchema,
     handler: storyShow,
+  },
+  {
+    id: "story assistant status", group: "story", name: "assistant status", stage: "B",
+    summary: "Show the local Node Agent default assistant",
+    input: emptyInput,
+    output: LocalAssistantStoryEntrySchema,
+    handler: storyAssistantStatus,
+  },
+  {
+    id: "story assistant update", group: "story", name: "assistant update", stage: "B", write: true,
+    summary: "Update the local default assistant workspace",
+    options: [
+      { flags: "--instance <instanceId>", description: "Target instance on the local Node Agent" },
+      { flags: "--folder <folderId>", description: "Target folder inside the instance" },
+      { flags: "--revision <revision>", description: "Expected assistant revision (resolved from status when omitted)" },
+    ],
+    input: inputOf({ instance: z.string(), folder: z.string(), revision: z.string().optional() }),
+    output: AssistantStorySnapshotSchema,
+    handler: storyAssistantUpdate,
+  },
+  {
+    id: "story assistant hide", group: "story", name: "assistant hide", stage: "B", write: true,
+    summary: "Hide the local default assistant",
+    options: [{ flags: "--revision <revision>", description: "Expected assistant revision (resolved from status when omitted)" }],
+    input: inputOf({ revision: z.string().optional() }),
+    output: AssistantStorySnapshotSchema,
+    handler: storyAssistantHide,
+  },
+  {
+    id: "story assistant show", group: "story", name: "assistant show", stage: "B", write: true,
+    summary: "Show the hidden local default assistant",
+    options: [{ flags: "--revision <revision>", description: "Expected assistant revision (resolved from status when omitted)" }],
+    input: inputOf({ revision: z.string().optional() }),
+    output: AssistantStorySnapshotSchema,
+    handler: storyAssistantShow,
   },
   {
     id: "story create", group: "story", name: "create", stage: "B", write: true,

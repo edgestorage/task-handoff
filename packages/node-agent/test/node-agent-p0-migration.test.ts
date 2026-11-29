@@ -87,6 +87,19 @@ test("v0.0.28 P0 JSON migrates atomically into SQLite and runtime projections", 
     payload: { clientRequestId: "agent-run-member-auth-probe", input: { agentId: "agent_missing", prompt: "probe" } },
   });
   assert.notEqual(memberAgentRun.json().error?.code, "NODE_AGENT_HMAC_SIGNATURE_REQUIRED");
+  const assistantPolicy = await app.inject({
+    method: "GET",
+    url: "/api/node-agent/instances/instance_v028/assistant-story-policy?storyId=story_missing",
+    headers: { authorization: "Bearer instance-secret-v028" },
+  });
+  assert.equal(assistantPolicy.statusCode, 200, assistantPolicy.body);
+  assert.deepEqual(assistantPolicy.json().data, { assistant: false });
+  const deniedAssistantPolicy = await app.inject({
+    method: "GET",
+    url: "/api/node-agent/instances/instance_v028/assistant-story-policy?storyId=story_missing",
+    headers: { authorization: "Bearer wrong-secret" },
+  });
+  assert.equal(deniedAssistantPolicy.statusCode, 403, deniedAssistantPolicy.body);
 
   const verify = new DatabaseSync(paths.databasePath, { readOnly: true });
   const migration = verify.prepare("SELECT details FROM na_migration_ledger WHERE id = ?").get("1000_import_v0_0_28_p0") as { details: string };

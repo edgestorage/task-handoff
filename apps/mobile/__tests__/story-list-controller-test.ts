@@ -14,14 +14,83 @@ function deferred<T>() {
   const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 }
-function harness(list = jest.fn().mockResolvedValue(snapshot)) {
-  const api = { stories: { list } } as unknown as ControlPlaneClient;
+function unavailableAssistant() {
+  return { status: 'unavailable' as const, reason: 'unsupported' as const };
+}
+function harness(list = jest.fn().mockResolvedValue(snapshot), localAssistant = jest.fn().mockResolvedValue(unavailableAssistant())) {
+  const api = { stories: { list, localAssistant } } as unknown as ControlPlaneClient;
   const controller = mobileStoryListFor(api);
   let domain!: MobileControlPlaneDomain;
   const unregister = jest.fn();
   const coordinator = { register: jest.fn((value: MobileControlPlaneDomain) => { domain = value; return unregister; }) };
-  return { api, list, controller, coordinator, unregister, domain: () => domain };
+  return { api, list, localAssistant, controller, coordinator, unregister, domain: () => domain };
 }
+
+test('loads the local assistant independently and filters its Story from ordinary lists', async () => {
+  const assistantStory: Story = { ...story, id: 'story_assistant', ownerNodeId: 'node_a', title: 'Assistant' };
+  const snapshotWithAssistant = { stories: [assistantStory, story], unavailableNodeIds: [] };
+  const localAssistant = jest.fn().mockResolvedValue({
+    status: 'available',
+    snapshot: {
+      protocolVersion: '2026-11-29',
+      nodeId: 'node_a',
+      story: assistantStory,
+      assistant: {
+        storyId: assistantStory.id,
+        targetInstanceId: 'instance_a',
+        cwdFolderId: 'folder_a',
+        revision: 3,
+        createdAt: '2026-11-29T00:00:00.000Z',
+        updatedAt: '2026-11-29T00:00:00.000Z',
+      },
+    },
+  });
+  const h = harness(jest.fn().mockResolvedValue(snapshotWithAssistant), localAssistant);
+
+  await h.controller.refresh();
+
+  expect(h.localAssistant).toHaveBeenCalledTimes(1);
+  expect(h.controller.snapshot().stories).toEqual([story]);
+  expect(h.controller.snapshot().localAssistant?.status).toBe('available');
+  expect(h.controller.snapshot().result?.stories).toEqual([story]);
+});
+
+test('an unavailable local assistant endpoint never fails the ordinary Story snapshot', async () => {
+  const h = harness(jest.fn().mockResolvedValue(snapshot), jest.fn().mockRejectedValue(new Error('404')));
+
+  await h.controller.refresh();
+
+  expect(h.controller.snapshot().stories).toEqual([story]);
+  expect(h.controller.snapshot().phase).toBe('ready');
+  expect(h.controller.snapshot().localAssistantPhase).toBe('error');
+  expect(h.controller.snapshot().localAssistant).toBeUndefined();
+});
+
+test('authoritative assistant visibility updates replace the local entry', async () => {
+  const h = harness();
+  const localAssistant = {
+    status: 'available' as const,
+    snapshot: {
+      protocolVersion: '2026-11-29' as const,
+      nodeId: 'node_a',
+      story: { ...story, id: 'story_assistant', title: 'Assistant' },
+      assistant: {
+        storyId: 'story_assistant',
+        targetInstanceId: 'instance_a',
+        cwdFolderId: 'folder_a',
+        revision: 4,
+        hiddenAt: '2026-11-29T00:00:00.000Z',
+        createdAt: '2026-11-29T00:00:00.000Z',
+        updatedAt: '2026-11-29T00:00:00.000Z',
+      },
+    },
+  };
+
+  h.controller.replaceLocalAssistant(localAssistant.snapshot);
+
+  expect(h.controller.snapshot().localAssistant).toEqual(localAssistant);
+  expect(h.controller.snapshot().localAssistantPhase).toBe('ready');
+});
 
 test('multiple consumers share one domain and request; a cancelled reader cannot abort other consumers', async () => {
   const pending = deferred<typeof snapshot>();

@@ -15,6 +15,18 @@ export const stories = {
     unavailableNodes: "{count} 个节点的 Story 暂时无法读取",
   },
   archived: "已归档",
+  assistant: {
+    title: "助手",
+    hide: "隐藏助手",
+    showHidden: "显示已隐藏的助手",
+    unavailable: "助手暂时不可用",
+    workspace: {
+      available: "工作空间可用",
+      "instance-missing": "目标实例不可用",
+      "folder-missing": "工作文件夹不可用",
+      unknown: "工作空间状态未知",
+    },
+  },
   listOptions: "Story 列表选项",
   viewMode: "视图",
   compactMode: "简约模式",
@@ -222,6 +234,7 @@ export const stories = {
     runStatus: { queued: "排队中", dispatching: "正在派发", running: "运行中", completed: "已完成", failed: "失败", skipped: "已跳过" },
   },
   errors: {
+    assistantUpdateFailed: "无法更新助手。",
     assignFailed: "无法将会话添加到 Story。",
     saveFailed: "无法保存 Story。",
     settingsApplyFailed: "Story 已创建，但 Agent 设置未能保存，请重试保存。",

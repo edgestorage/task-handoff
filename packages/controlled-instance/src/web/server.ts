@@ -251,6 +251,11 @@ import {
   StoryAgentAiSessionInstanceTurnResultSchema,
 } from "@task-handoff/protocol/story-agent-tools";
 import { registerRepositoryRoutes, repositoryWorkspaceRootsFromEnv } from "../repository/routes";
+import {
+  applyAssistantStorySessionBinding,
+  assistantStoryPolicyUnavailableError,
+  assertAssistantStorySessionAssociation,
+} from "./assistant-story-session-policy.ts";
 import { attachBrowserTunnel } from "./browser-tunnel";
 import { BrowserControlService } from "./browser-control";
 import { BrowserControlRelayRegistry } from "./browser-control-relay";
@@ -1026,6 +1031,23 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
         cause,
       });
     }
+  };
+  const applyAssistantStorySessionPolicy = async <T extends {
+    storyId?: string;
+    cwd: { type: "runtime-path"; path: string };
+    cwdFolderId?: string;
+    gitSelection?: unknown;
+    workspaceSelection?: unknown;
+  }>(body: T): Promise<T> => {
+    if (!body.storyId || !nodeAgentClient.enabled() || !(await nodeAgentClient.supportsAssistantStories())) return body;
+    let policy;
+    try {
+      policy = await nodeAgentClient.resolveAssistantStoryPolicy(body.storyId);
+    } catch (cause) {
+      throw assistantStoryPolicyUnavailableError(cause);
+    }
+    if (!policy.assistant) return body;
+    return applyAssistantStorySessionBinding(body, policy);
   };
   const storyAgentTools = new StoryAgentToolService(
     nodeAgentClient,
@@ -2300,7 +2322,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
 
   app.post<{ Body: unknown }>("/api/internal/node-agent/story-automation/ai-sessions", nodeAgentProcessRoute, async (request, reply) => {
     try {
-      const body = StoryAutomationInstanceCreateInputSchema.parse(request.body || {});
+      const body = await applyAssistantStorySessionPolicy(StoryAutomationInstanceCreateInputSchema.parse(request.body || {}));
       let result: AiSessionCreateResult;
       if (body.gitSelection || body.workspaceSelection) {
         result = await repositoryAiSessionWorkspace.createAiSessionWorkspace({ ...body, attachments: [], references: [] });
@@ -2913,7 +2935,8 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   app.post<{ Body: unknown }>("/api/ai-sessions", { bodyLimit: 64 * 1024 * 1024 }, async (request, reply) => {
     try {
       const referenced = AiSessionCreateRefInputSchema.extend({ cwd: AiSessionCreateInputSchema.shape.cwd }).strict().safeParse(request.body || {});
-      const body = referenced.success ? referenced.data : AiSessionCreateInputSchema.parse(request.body || {});
+      const parsed = referenced.success ? referenced.data : AiSessionCreateInputSchema.parse(request.body || {});
+      const body = await applyAssistantStorySessionPolicy(parsed);
       const attachments: AiSessionMessageAttachment[] = [];
       for (const attachment of body.attachments) {
         if (attachment.source.type !== "upload-ref") attachments.push(AiSessionMessageAttachmentSchema.parse(attachment));
@@ -3018,6 +3041,15 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       const session = aiSessions.get(request.params.id);
       if (!session) throw Object.assign(new Error("AI Session was not found."), { code: "AI_SESSION_NOT_FOUND", statusCode: 404 });
       const root = aiSessionRootNode(deriveAiSessionForest(aiSessions.all()), session.id)?.session || session;
+      if (body.storyId && nodeAgentClient.enabled() && (await nodeAgentClient.supportsAssistantStories())) {
+        let policy;
+        try {
+          policy = await nodeAgentClient.resolveAssistantStoryPolicy(body.storyId);
+        } catch (cause) {
+          throw assistantStoryPolicyUnavailableError(cause);
+        }
+        assertAssistantStorySessionAssociation(root, policy);
+      }
       const updated = aiSessions.patch(root.id, { storyId: body.storyId || undefined });
       if (body.storyId && nodeAgentClient.enabled()) {
         await nodeAgentClient.resolveStoryAgentToolsForStory(body.storyId);

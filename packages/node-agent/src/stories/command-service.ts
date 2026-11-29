@@ -9,6 +9,7 @@ import type { NodeStoryStore } from "./store.ts";
 import type { StoryAiSessionCloser } from "./ai-session-close-service.ts";
 import type { StoryDecisionCommandService } from "./decision-service.ts";
 import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-app-internal";
+import type { AssistantStoryService } from "./assistant-service.ts";
 
 export class StoryCommandService {
   private readonly state: NodeAgentState;
@@ -19,6 +20,7 @@ export class StoryCommandService {
   private readonly aiSessionCloser?: StoryAiSessionCloser;
   private readonly decisions?: StoryDecisionCommandService;
   private readonly onThMiniAppsDetached?: (records: ThMiniAppRecord[]) => void;
+  private readonly assistantStories?: AssistantStoryService;
 
   constructor(
     state: NodeAgentState,
@@ -29,6 +31,7 @@ export class StoryCommandService {
     aiSessionCloser?: StoryAiSessionCloser,
     decisions?: StoryDecisionCommandService,
     onThMiniAppsDetached?: (records: ThMiniAppRecord[]) => void,
+    assistantStories?: AssistantStoryService,
   ) {
     this.state = state;
     this.stories = stories;
@@ -38,6 +41,7 @@ export class StoryCommandService {
     this.aiSessionCloser = aiSessionCloser;
     this.decisions = decisions;
     this.onThMiniAppsDetached = onThMiniAppsDetached;
+    this.assistantStories = assistantStories;
   }
 
   async init() {
@@ -57,7 +61,11 @@ export class StoryCommandService {
 
   async update(storyId: string, input: StoryUpdateInput) {
     const parsed = StoryUpdateInputSchema.parse(input);
-    if (parsed.actions) this.assertActionTargets(parsed.actions);
+    if (parsed.actions) {
+      const assistant = await this.assistantStories?.assistantForStory(storyId);
+      for (const action of parsed.actions) this.assistantStories?.assertActionCompatible(storyId, action, assistant);
+      this.assertActionTargets(parsed.actions, Boolean(assistant));
+    }
     const story = await this.stories.update(storyId, parsed);
     await this.scheduler.refresh();
     return story;
@@ -71,11 +79,13 @@ export class StoryCommandService {
 
   async createAutomationWithAction(storyId: string, input: StoryAutomationWithActionInput): Promise<StoryAutomationStatus> {
     const parsed = StoryAutomationWithActionInputSchema.parse(input);
-    this.assertActionTargets([parsed.action]);
     const current = await this.stories.automationContext(storyId);
     if (!current) throw commandError("STORY_NOT_FOUND", "Story was not found.", 404);
     if (current.archivedAt) throw commandError("STORY_ARCHIVED", "Archived Story cannot create an Automation.", 409);
     if (current.actions.some((action) => action.id === parsed.action.id)) throw commandError("STORY_ACTION_ID_CONFLICT", "Story Action id already exists.", 409);
+    const assistant = await this.assistantStories?.assistantForStory(storyId);
+    this.assistantStories?.assertActionCompatible(storyId, parsed.action, assistant);
+    this.assertActionTargets([parsed.action], Boolean(assistant));
     const automationInput = { storyId, actionId: parsed.action.id, ...parsed.automation };
     await this.scheduler.validateCreate(automationInput, { ...current, actions: [...current.actions, parsed.action] });
     let automationId = "";
@@ -113,6 +123,7 @@ export class StoryCommandService {
     return this.stories.coordinator.run(storyId, async () => {
       const story = await this.stories.get(storyId);
       if (!story) return false;
+      await this.stories.assertNotAssistantStory(storyId, "delete");
       await this.prepareStoryDeletion(storyId);
       return this.deleteCoordinated(story);
     });
@@ -187,8 +198,12 @@ export class StoryCommandService {
   }
 
   private storyRoot(storyId: string) { return path.join(this.state.paths.storyContentDir, StoryIdSchema.parse(storyId)); }
-  private assertActionTargets(actions: Array<{ targetInstanceId: string }>) {
+  private assertActionTargets(actions: Array<{ targetInstanceId?: string }>, allowDerivedTarget = false) {
     for (const action of actions) {
+      if (!action.targetInstanceId) {
+        if (allowDerivedTarget) continue;
+        throw commandError("STORY_ACTION_TARGET_REQUIRED", "Story Action requires a target instance.", 409);
+      }
       const instance = this.state.requireInstance(action.targetInstanceId);
       if (instance.nodeId !== this.state.node.id) {
         throw commandError("STORY_NODE_MISMATCH", "Story Action target belongs to another node.", 409);

@@ -6,23 +6,27 @@ import type { NodeAgentState } from "../state.ts";
 import { resolveInstanceFolder } from "../instances/instance-folder.ts";
 import type { StoryAutomationExecutionInput } from "./automation-store.ts";
 import type { NodeStoryStore, StoryAutomationContext } from "./store.ts";
+import type { AssistantStoryService } from "./assistant-service.ts";
 
 export class StoryActionExecutionService {
   private readonly state: NodeAgentState;
   private readonly stories: NodeStoryStore;
   private readonly fetchImpl: typeof fetch;
   private readonly resolveInstanceWeb: (instance: ControlledInstance) => Promise<string>;
+  private readonly assistantStories?: AssistantStoryService;
 
   constructor(
     state: NodeAgentState,
     stories: NodeStoryStore,
     fetchImpl: typeof fetch,
     resolveInstanceWeb: (instance: ControlledInstance) => Promise<string>,
+    assistantStories?: AssistantStoryService,
   ) {
     this.state = state;
     this.stories = stories;
     this.fetchImpl = fetchImpl;
     this.resolveInstanceWeb = resolveInstanceWeb;
+    this.assistantStories = assistantStories;
   }
 
   async resolve(storyId: string, actionId: string, storyOverride?: StoryAutomationContext): Promise<StoryAutomationExecutionInput> {
@@ -31,6 +35,33 @@ export class StoryActionExecutionService {
     if (story.archivedAt) throw actionError("STORY_ARCHIVED", "Archived Story Action cannot run.", 409);
     const action = story.actions.find((candidate) => candidate.id === actionId);
     if (!action) throw actionError("STORY_ACTION_NOT_FOUND", "Story Action was not found.", 404);
+    const assistant = await this.assistantStories?.assistantForStory(story.id);
+    if (assistant) {
+      if (action.targetInstanceId && action.targetInstanceId !== assistant.targetInstanceId) {
+        throw actionError("ASSISTANT_STORY_ACTION_INSTANCE_CONFLICT", "Assistant Action target must match the assistant instance.", 409);
+      }
+      if (action.sessionPreset?.gitSelection || action.sessionPreset?.workspaceSelection) {
+        throw actionError("ASSISTANT_STORY_WORKTREE_UNSUPPORTED", "Assistant Actions cannot select a worktree workspace.", 409);
+      }
+      if (action.sessionPreset?.cwdFolderId && action.sessionPreset.cwdFolderId !== assistant.cwdFolderId) {
+        throw actionError("ASSISTANT_STORY_ACTION_FOLDER_CONFLICT", "Assistant Action working folder must match the assistant binding.", 409);
+      }
+      const policy = await this.assistantStories!.executionPolicy(story.id, assistant.targetInstanceId);
+      if (!policy) throw actionError("ASSISTANT_STORY_NOT_FOUND", "Assistant workspace binding was not found.", 404);
+      return {
+        storyId: story.id,
+        actionId: action.id,
+        targetInstanceId: assistant.targetInstanceId,
+        prompt: action.promptTemplate,
+        sessionPreset: {
+          ...action.sessionPreset,
+          cwdFolderId: assistant.cwdFolderId,
+          gitSelection: undefined,
+          workspaceSelection: undefined,
+        },
+        cwd: policy.runtimeCwd,
+      };
+    }
     // Compatibility for v0.0.32: historical Actions remain readable but cannot
     // execute or back an Automation until the user saves an explicit target.
     if (!action.targetInstanceId) throw actionError("STORY_ACTION_TARGET_REQUIRED", "Story Action requires a target instance.", 409);

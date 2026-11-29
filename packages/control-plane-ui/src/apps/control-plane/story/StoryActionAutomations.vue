@@ -102,12 +102,13 @@
           v-model:mode="newActionMode"
           v-model:target-instance-id="newActionTargetId"
           v-model:title="newActionTitle"
-          :initial-preset="undefined"
+          :initial-preset="initialPreset"
           initial-prompt=""
           :instances="instances"
           :node-local-folders-by-node-id="nodeLocalFoldersByNodeId"
           :revision="actionEditorRevision"
           :submitting="saving"
+          :workspace-locked="workspaceLocked"
           @submit="saveWithNewAction"
           @update:submit-ready="actionSubmitReady = $event"
         />
@@ -208,9 +209,11 @@ const props = defineProps<{
   actions: StoryAction[];
   createWithAction: (payload: { action: StoryAction; config: AutomationConfig }) => Promise<void>;
   disabled?: boolean;
+  initialPreset?: StorySessionPreset;
   instances: InstanceWithAiSessions[];
   nodeLocalFoldersByNodeId: Record<string, NodeLocalFolder[]>;
   story: Story;
+  workspaceLocked?: boolean;
 }>();
 const emit = defineEmits<{
   "open-session": [instanceId: string, sessionId: string];

@@ -25,9 +25,15 @@ import { useActiveDirectories } from '../directories/use-directories';
 import { useI18n, type Translate } from '../i18n';
 import { PaneHeaderRestore } from '../master-detail/use-pane-header-restore';
 import { useStoryEvents } from './use-story-events';
-import { groupStoryTreeSessions, storyTreeKey, storyTreeSessionForest, unassignedStoryRootInstanceIds } from './story-tree-model';
+import { groupStoryTreeSessions, storyTreeKey, storyTreeSessionForest } from './story-tree-model';
 import { StoryDecisionAnswer } from './StoryDecisionAnswer';
 import { isStoryDecisionResumePending, splitStoryDecisions, storyDecisionInstanceId, storyDecisionMeta, type StoryDecisionAnswerInput } from './story-decision';
+import {
+  localAssistantSessionDefaults,
+  localAssistantSessionMatchesBinding,
+  localAssistantSnapshotForStory,
+} from './local-assistant-story';
+import { useActiveStories } from './use-active-stories';
 
 type AutomationView = StoryAutomationStatus & { recentRuns: StoryAutomationRun[] };
 type StorySection = 'actions' | 'documents' | 'sessions' | 'automations' | 'decisions';
@@ -48,6 +54,7 @@ export function StoryDetail({ storyId, nodeId, embeddedHeader = false, onDeleted
   const { actions: aiSessionActions, refresh: refreshAiSessions } = useActiveAiSessions();
   const { state: directory } = useActiveDirectories();
   const sessions = useActiveAiSessionsSnapshot();
+  const { controller: storyList, state: storyListState } = useActiveStories();
   const [story, setStory] = useState<Story>();
   const [automations, setAutomations] = useState<AutomationView[]>([]);
   const [decisions, setDecisions] = useState<readonly StoryDecision[]>([]);
@@ -59,7 +66,7 @@ export function StoryDetail({ storyId, nodeId, embeddedHeader = false, onDeleted
   const [error, setError] = useState<string>();
   const [automationError, setAutomationError] = useState('');
   const [loading, setLoading] = useState(true);
-  const [storyMutation, setStoryMutation] = useState<'archive' | 'delete' | 'close-sessions'>();
+  const [storyMutation, setStoryMutation] = useState<'archive' | 'delete' | 'close-sessions' | 'hide-assistant'>();
   const [runningActionId, setRunningActionId] = useState<string>();
   const [busyAutomationId, setBusyAutomationId] = useState<string>();
   const scrollRef = useRef<ScrollView>(null);
@@ -127,6 +134,14 @@ export function StoryDetail({ storyId, nodeId, embeddedHeader = false, onDeleted
   const nodeNames = useMemo(() => new Map(directory.nodes.map((node) => [node.id, node.name])), [directory.nodes]);
   const instanceNames = useMemo(() => new Map(directory.instances.map((item) => [item.id, item.name])), [directory.instances]);
   const storyNodeId = story?.ownerNodeId || nodeId || '';
+  const assistantSnapshot = useMemo(
+    () => localAssistantSnapshotForStory(storyListState.localAssistant, story),
+    [story, storyListState.localAssistant],
+  );
+  const assistantBinding = assistantSnapshot?.assistant;
+  const assistantLookupPending = !assistantSnapshot
+    && Boolean(runtime.storyCapability)
+    && (storyListState.localAssistantPhase === 'idle' || storyListState.localAssistantPhase === 'loading');
   const storyInstanceIds = useMemo(() => new Set(directory.instances.filter((instance) => instance.nodeId === storyNodeId).map((instance) => instance.id)), [directory.instances, storyNodeId]);
   const linkedSessions = useMemo(() => story
     ? groupStoryTreeSessions([story], directory.instances, storyTreeSessionForest(sessions), expandedSessionIds).get(storyTreeKey(story)) ?? []
@@ -137,9 +152,21 @@ export function StoryDetail({ storyId, nodeId, embeddedHeader = false, onDeleted
       ? entry.aiSessions.sessions.filter((session) => session.storyId === story.id && session.actions?.close !== false).map((session) => ({ instanceId: entry.instanceId, sessionId: session.id }))
       : []
   )) : [], [sessions, story, storyInstanceIds]);
-  const hasUnassignedSessions = useMemo(() => [...unassignedStoryRootInstanceIds(sessions)].some((instanceId) => storyInstanceIds.has(instanceId)), [sessions, storyInstanceIds]);
+  const hasUnassignedSessions = useMemo(() => {
+    if (assistantLookupPending) return false;
+    return storyTreeSessionForest(sessions).roots.some(({ session }) => {
+      if (session.storyId || !storyInstanceIds.has(session.instanceId)) return false;
+      return assistantBinding
+        ? localAssistantSessionMatchesBinding(assistantSnapshot, session.instanceId, session)
+        : true;
+    });
+  }, [assistantBinding, assistantLookupPending, assistantSnapshot, sessions, storyInstanceIds]);
   const decisionSplits = useMemo(() => splitStoryDecisions(decisions), [decisions]);
-  const newSessionDefaults = useMemo(() => storyAiSessionCreationDefaults(directory.instances, sessions, storyId || '', storyNodeId), [directory.instances, sessions, storyId, storyNodeId]);
+  const newSessionDefaults = useMemo<{ instanceId?: string; sessionId?: string; cwd?: string; cwdFolderId?: string }>(() => {
+    if (assistantBinding) return localAssistantSessionDefaults(assistantSnapshot, directory.instances, storyNodeId) || {};
+    if (assistantLookupPending) return {};
+    return storyAiSessionCreationDefaults(directory.instances, sessions, storyId || '', storyNodeId);
+  }, [assistantBinding, assistantLookupPending, assistantSnapshot, directory.instances, sessions, storyId, storyNodeId]);
   const automationCount = (actionId: string) => automations.filter((entry) => entry.automation.actionId === actionId).length;
   const automationPath = (automationId: string) => ({ pathname: `/stories/${story!.id}/automations/${automationId}` as never, params: { storyId: story!.id, automationId, nodeId: story!.ownerNodeId } });
 
@@ -274,6 +301,19 @@ export function StoryDetail({ storyId, nodeId, embeddedHeader = false, onDeleted
       } },
     ]);
   };
+  const hideAssistant = async () => {
+    if (!runtime.api || !assistantSnapshot || storyMutation) return;
+    setStoryMutation('hide-assistant');
+    try {
+      const snapshot = await runtime.api.stories.hideLocalAssistant({ expectedRevision: assistantSnapshot.assistant.revision });
+      storyList?.replaceLocalAssistant(snapshot);
+      router.back();
+    } catch (cause) {
+      Alert.alert(t('stories.saveError'), cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setStoryMutation(undefined);
+    }
+  };
   const confirmCloseAllSessions = () => {
     if (!story || !aiSessionActions || !allLinkedSessions.length || storyMutation) return;
     Alert.alert(t('sessions.closeAllConfirmTitle'), t('sessions.closeAllConfirmDescription', { count: allLinkedSessions.length, name: story.title }), [
@@ -293,6 +333,7 @@ export function StoryDetail({ storyId, nodeId, embeddedHeader = false, onDeleted
     else if (action === 'add-action') openStoryRoute('actions/new');
     else if (action === 'add-automation') openStoryRoute('automations/new');
     else if (action === 'close-sessions') confirmCloseAllSessions();
+    else if (action === 'hide-assistant') void hideAssistant();
     else if (action === 'archive') void toggleArchive();
     else if (action === 'delete') confirmRemoveStory();
   };
@@ -301,15 +342,20 @@ export function StoryDetail({ storyId, nodeId, embeddedHeader = false, onDeleted
   if (!story) return <EmptyState icon="alert-circle-outline" iconColor={colors.error} message={error || t('stories.loadError')} style={styles.errorState} />;
   const archived = Boolean(story.archivedAt);
   const menuDisabled = Boolean(storyMutation);
-  const menuActions = [
+  const managementActions: MenuAction[] = assistantBinding
+    ? [{ id: 'hide-assistant', image: 'eye.slash', title: t('stories.assistant.hide'), attributes: { disabled: menuDisabled } }]
+    : [
+        { id: 'archive', image: archived ? 'arrow.uturn.backward' : 'archivebox', title: t(archived ? 'stories.restore' : 'stories.archive'), attributes: { disabled: menuDisabled } },
+        { id: 'delete', image: 'trash', title: t('common.delete'), attributes: { destructive: true, disabled: menuDisabled } },
+      ];
+  const menuActions: MenuAction[] = [
     { id: 'new-session', image: 'plus.bubble', title: t('sessions.new'), attributes: { disabled: archived || !newSessionDefaults.instanceId || menuDisabled } },
     { id: 'add-existing', image: 'link', title: t('stories.addExisting'), attributes: { disabled: archived || !hasUnassignedSessions || menuDisabled } },
     { id: 'add-action', image: 'play.fill', title: t('stories.addAction'), attributes: { disabled: archived || menuDisabled } },
     { id: 'add-automation', image: 'calendar.badge.clock', title: t('stories.addAutomation'), attributes: { disabled: archived || menuDisabled } },
     { id: 'close-sessions', image: 'xmark.circle', title: t(storyMutation === 'close-sessions' ? 'sessions.closingAll' : 'sessions.closeAll'), attributes: { destructive: true, disabled: !allLinkedSessions.length || menuDisabled } },
-    { id: 'archive', image: archived ? 'arrow.uturn.backward' : 'archivebox', title: t(archived ? 'stories.restore' : 'stories.archive'), attributes: { disabled: menuDisabled } },
-    { id: 'delete', image: 'trash', title: t('common.delete'), attributes: { destructive: true, disabled: menuDisabled } },
-  ] satisfies MenuAction[];
+    ...managementActions,
+  ];
   const decisionStatusPresentation = (decision: StoryDecision) => {
     if (decision.status === 'pending') return { background: colors.sessionWaitingSoft, color: colors.sessionWaiting, label: t('stories.decisionPending') };
     if (decision.status === 'decided') return { background: colors.sessionActiveSoft, color: colors.sessionActive, label: t('stories.decisionDecided') };
@@ -366,10 +412,12 @@ export function StoryDetail({ storyId, nodeId, embeddedHeader = false, onDeleted
           type: 'submenu' as const,
           label: '',
           inline: true,
-          items: [
-            { type: 'action' as const, label: t(archived ? 'stories.restore' : 'stories.archive'), icon: { name: archived ? 'arrow.uturn.backward' as const : 'archivebox' as const, type: 'sfSymbol' as const }, disabled: menuDisabled, onPress: () => { void toggleArchive(); } },
-            { type: 'action' as const, label: t('common.delete'), icon: { name: 'trash' as const, type: 'sfSymbol' as const }, destructive: true, disabled: menuDisabled, onPress: confirmRemoveStory },
-          ],
+          items: assistantBinding
+            ? [{ type: 'action' as const, label: t('stories.assistant.hide'), icon: { name: 'eye.slash' as const, type: 'sfSymbol' as const }, disabled: menuDisabled, onPress: () => { void hideAssistant(); } }]
+            : [
+                { type: 'action' as const, label: t(archived ? 'stories.restore' : 'stories.archive'), icon: { name: archived ? 'arrow.uturn.backward' as const : 'archivebox' as const, type: 'sfSymbol' as const }, disabled: menuDisabled, onPress: () => { void toggleArchive(); } },
+                { type: 'action' as const, label: t('common.delete'), icon: { name: 'trash' as const, type: 'sfSymbol' as const }, destructive: true, disabled: menuDisabled, onPress: confirmRemoveStory },
+              ],
         },
       ],
     },

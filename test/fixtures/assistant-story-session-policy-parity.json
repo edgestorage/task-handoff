@@ -1,0 +1,140 @@
+{
+  "description": "Shared Node and Rust parity cases for the managed controlled-instance assistant Story Session policy.",
+  "policy": {
+    "assistant": true,
+    "protocolVersion": "2026-11-29",
+    "storyId": "story_assistant",
+    "nodeId": "node_one",
+    "targetInstanceId": "inst_one",
+    "cwdFolderId": "folder_assistant",
+    "runtimeCwd": "/runtime/assistant",
+    "revision": 3
+  },
+  "createCases": [
+    {
+      "name": "matching workspace is bound to the authoritative assistant folder",
+      "input": {
+        "agent": "codex",
+        "cwd": {
+          "type": "runtime-path",
+          "path": "/runtime/assistant"
+        },
+        "cwdFolderId": "folder_assistant",
+        "storyId": "story_assistant",
+        "message": "hello",
+        "clientRequestId": "assistant-parity-create-ok"
+      },
+      "expected": {
+        "ok": true,
+        "cwd": "/runtime/assistant",
+        "cwdFolderId": "folder_assistant"
+      }
+    },
+    {
+      "name": "worktree selection is rejected",
+      "input": {
+        "agent": "codex",
+        "cwd": {
+          "type": "runtime-path",
+          "path": "/runtime/assistant"
+        },
+        "cwdFolderId": "folder_assistant",
+        "gitSelection": {
+          "mode": "current-folder",
+          "branch": "main"
+        },
+        "storyId": "story_assistant",
+        "message": "hello",
+        "clientRequestId": "assistant-parity-create-worktree"
+      },
+      "expected": {
+        "ok": false,
+        "code": "ASSISTANT_STORY_WORKTREE_UNSUPPORTED",
+        "statusCode": 409
+      }
+    },
+    {
+      "name": "folder conflict is rejected",
+      "input": {
+        "agent": "codex",
+        "cwd": {
+          "type": "runtime-path",
+          "path": "/runtime/assistant"
+        },
+        "cwdFolderId": "folder_other",
+        "storyId": "story_assistant",
+        "message": "hello",
+        "clientRequestId": "assistant-parity-create-folder"
+      },
+      "expected": {
+        "ok": false,
+        "code": "ASSISTANT_STORY_SESSION_FOLDER_CONFLICT",
+        "statusCode": 409
+      }
+    },
+    {
+      "name": "cwd conflict is rejected",
+      "input": {
+        "agent": "codex",
+        "cwd": {
+          "type": "runtime-path",
+          "path": "/runtime/other"
+        },
+        "cwdFolderId": "folder_assistant",
+        "storyId": "story_assistant",
+        "message": "hello",
+        "clientRequestId": "assistant-parity-create-cwd"
+      },
+      "expected": {
+        "ok": false,
+        "code": "ASSISTANT_STORY_SESSION_WORKSPACE_CONFLICT",
+        "statusCode": 409
+      }
+    }
+  ],
+  "associationCases": [
+    {
+      "name": "matching session association is accepted",
+      "input": {
+        "cwd": "/runtime/assistant",
+        "cwdFolderId": "folder_assistant"
+      },
+      "expected": {
+        "ok": true
+      }
+    },
+    {
+      "name": "folder conflict is rejected",
+      "input": {
+        "cwd": "/runtime/assistant",
+        "cwdFolderId": "folder_other"
+      },
+      "expected": {
+        "ok": false,
+        "code": "ASSISTANT_STORY_SESSION_FOLDER_CONFLICT",
+        "statusCode": 409
+      }
+    },
+    {
+      "name": "cwd conflict is rejected",
+      "input": {
+        "cwd": "/runtime/other",
+        "cwdFolderId": "folder_assistant"
+      },
+      "expected": {
+        "ok": false,
+        "code": "ASSISTANT_STORY_SESSION_WORKSPACE_CONFLICT",
+        "statusCode": 409
+      }
+    }
+  ],
+  "policyUnavailable": {
+    "code": "ASSISTANT_STORY_POLICY_UNAVAILABLE",
+    "statusCode": 503,
+    "message": "Assistant workspace policy could not be resolved."
+  },
+  "notification": {
+    "success": "control-action",
+    "failure": "none"
+  }
+}

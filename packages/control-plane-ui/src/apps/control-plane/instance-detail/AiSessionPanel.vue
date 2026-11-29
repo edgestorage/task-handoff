@@ -642,7 +642,7 @@
               </span>
               <DropdownMenu>
                 <DropdownMenuTrigger as-child>
-                  <button type="button" class="session-ai-project-pill" :disabled="newSessionComposerBusy">
+                  <button type="button" class="session-ai-project-pill" :disabled="newSessionComposerBusy || creationWorkspaceLocked">
                     <Folder :size="14" />
                     <strong>{{ newSessionProjectLabel }}</strong>
                     <ChevronDown :size="13" />
@@ -688,7 +688,7 @@
                   </template>
                 </DropdownMenuContent>
               </DropdownMenu>
-              <DropdownMenu v-if="newSessionWorkspace?.availability === 'available' && newSessionWorkspace.branches.length">
+              <DropdownMenu v-if="newSessionWorkspace?.availability === 'available' && newSessionWorkspace.branches.length && !creationWorkspaceLocked">
                 <DropdownMenuTrigger as-child>
                   <button type="button" class="session-ai-project-pill" :disabled="newSessionComposerBusy">
                     <GitBranch :size="14" />
@@ -707,7 +707,7 @@
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
-              <DropdownMenu v-if="showNewSessionWorkspaceTarget" @update:open="refreshNewSessionWorkspaceOnOpen">
+              <DropdownMenu v-if="showNewSessionWorkspaceTarget && !creationWorkspaceLocked" @update:open="refreshNewSessionWorkspaceOnOpen">
                 <DropdownMenuTrigger as-child>
                   <button type="button" class="session-ai-project-pill" :disabled="newSessionComposerBusy">
                     <LoaderCircle v-if="switchingNewSessionBranch" class="session-ai-loading-spin" :size="14" />
@@ -1728,6 +1728,7 @@ const props = defineProps<{
   creationStoryId?: string;
   creationInstances?: InstanceWithAiSessions[];
   creationInstanceDisabled?: (instance: InstanceWithAiSessions) => boolean;
+  creationWorkspaceLocked?: boolean;
   detailOnly?: boolean;
   historyStoryId?: string;
   initialHistoryId?: string;

@@ -42,7 +42,7 @@ test("Node Agent SQLite initializes identity, migrations, PRAGMAs, and private p
     assert.equal(scalar("PRAGMA quick_check"), "ok");
     assert.deepEqual(
       fixture.database.client.prepare("SELECT id FROM na_migration_ledger ORDER BY id").all().map((row) => row.id),
-      ["0001_story_domain", "0002_p0_state_domains", "0003_story_agent_tool_policy", "0004_agent_definition_domain", "0005_agent_run_domain", "0006_story_agent_entry_authorization", "0007_agent_run_result_delivery", "0008_agent_run_resource_ownership", "0009_agent_run_input", "0010_agent_run_member_input", "0011_agent_run_member_request_identity", "0012_agent_orchestration_domain", "0013_model_request_mappings", "0014_story_decision_domain", "0015_agent_definition_model_identity", "0016_runtime_type_wsl", "0017_cloud_relay_binding", "0018_cloud_control_plane_trust", "0019_initialization_markers", "0020_cloud_relay_origin_mode", "0021_model_provider_capabilities", "0022_th_mini_app_domain", "0022_story_context_domain", "0023_th_mini_app_lifecycle_domain", "0024_story_agent_th_mini_app_tools", "0025_th_mini_app_backend_packages", "0026_th_mini_app_unified_manifest", "0027_th_mini_app_single_manifest_revision", "1000_import_v0_0_28_p0"],
+      ["0001_story_domain", "0002_p0_state_domains", "0003_story_agent_tool_policy", "0004_agent_definition_domain", "0005_agent_run_domain", "0006_story_agent_entry_authorization", "0007_agent_run_result_delivery", "0008_agent_run_resource_ownership", "0009_agent_run_input", "0010_agent_run_member_input", "0011_agent_run_member_request_identity", "0012_agent_orchestration_domain", "0013_model_request_mappings", "0014_story_decision_domain", "0015_agent_definition_model_identity", "0016_runtime_type_wsl", "0017_cloud_relay_binding", "0018_cloud_control_plane_trust", "0019_initialization_markers", "0020_cloud_relay_origin_mode", "0021_model_provider_capabilities", "0022_story_context_domain", "0022_th_mini_app_domain", "0023_th_mini_app_lifecycle_domain", "0024_story_agent_th_mini_app_tools", "0025_th_mini_app_backend_packages", "0026_th_mini_app_unified_manifest", "0027_th_mini_app_single_manifest_revision", "0028_assistant_story_domain", "1000_import_v0_0_28_p0"],
     );
     assert.equal(fs.statSync(fixture.paths.databasePath).mode & 0o777, 0o600);
     for (const sidecar of [`${fixture.paths.databasePath}-wal`, `${fixture.paths.databasePath}-shm`]) {
@@ -65,6 +65,38 @@ test("Node Agent migration checksum mismatch fails without overwriting the ledge
     const verify = new DatabaseSync(paths.databasePath);
     assert.equal(verify.prepare("SELECT checksum FROM na_migration_ledger WHERE id = ?").get("0001_story_domain").checksum, "invalid");
     verify.close();
+  } finally { fs.rmSync(dataDir, { recursive: true, force: true }); }
+});
+
+test("assistant migration creates private tables without backfilling existing Stories", async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-assistant-migration-"));
+  const paths = nodeAgentStorePaths(dataDir);
+  try {
+    const first = await openNodeAgentDatabase(paths);
+    const timestamp = "2026-11-29T00:00:00.000Z";
+    first.client.prepare("INSERT INTO na_stories (id, title, description, created_at, updated_at, archived_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .run("story_existing", "Existing Story", "keep me", timestamp, timestamp, null);
+    first.client.exec("DROP TABLE na_assistant_story_defaults; DROP TABLE na_assistant_stories;");
+    first.client.prepare("DELETE FROM na_migration_ledger WHERE id = ?").run("0028_assistant_story_domain");
+    await first.close();
+
+    const second = await openNodeAgentDatabase(paths);
+    try {
+      const story = second.client.prepare("SELECT id, title, description, created_at, updated_at, archived_at FROM na_stories").get() as Record<string, unknown>;
+      assert.deepEqual({ ...story }, {
+        id: "story_existing",
+        title: "Existing Story",
+        description: "keep me",
+        created_at: timestamp,
+        updated_at: timestamp,
+        archived_at: null,
+      });
+      assert.equal(Number(Object.values(second.client.prepare("SELECT COUNT(*) AS count FROM na_assistant_stories").get() as Record<string, unknown>)[0]), 0);
+      assert.equal(Number(Object.values(second.client.prepare("SELECT COUNT(*) AS count FROM na_assistant_story_defaults").get() as Record<string, unknown>)[0]), 0);
+      assert.equal(Boolean(second.client.prepare("SELECT 1 FROM na_migration_ledger WHERE id = ?").get("0028_assistant_story_domain")), true);
+    } finally {
+      await second.close();
+    }
   } finally { fs.rmSync(dataDir, { recursive: true, force: true }); }
 });
 
@@ -101,7 +133,7 @@ test("Node Agent SQLite reopens idempotently and repository close drains accepte
     const verify = new DatabaseSync(paths.databasePath);
     assert.deepEqual(
       verify.prepare("SELECT id FROM na_migration_ledger ORDER BY id").all().map((row) => row.id),
-      ["0001_story_domain", "0002_p0_state_domains", "0003_story_agent_tool_policy", "0004_agent_definition_domain", "0005_agent_run_domain", "0006_story_agent_entry_authorization", "0007_agent_run_result_delivery", "0008_agent_run_resource_ownership", "0009_agent_run_input", "0010_agent_run_member_input", "0011_agent_run_member_request_identity", "0012_agent_orchestration_domain", "0013_model_request_mappings", "0014_story_decision_domain", "0015_agent_definition_model_identity", "0016_runtime_type_wsl", "0017_cloud_relay_binding", "0018_cloud_control_plane_trust", "0019_initialization_markers", "0020_cloud_relay_origin_mode", "0021_model_provider_capabilities", "0022_th_mini_app_domain", "0022_story_context_domain", "0023_th_mini_app_lifecycle_domain", "0024_story_agent_th_mini_app_tools", "0025_th_mini_app_backend_packages", "0026_th_mini_app_unified_manifest", "0027_th_mini_app_single_manifest_revision", "1000_import_v0_0_28_p0"],
+      ["0001_story_domain", "0002_p0_state_domains", "0003_story_agent_tool_policy", "0004_agent_definition_domain", "0005_agent_run_domain", "0006_story_agent_entry_authorization", "0007_agent_run_result_delivery", "0008_agent_run_resource_ownership", "0009_agent_run_input", "0010_agent_run_member_input", "0011_agent_run_member_request_identity", "0012_agent_orchestration_domain", "0013_model_request_mappings", "0014_story_decision_domain", "0015_agent_definition_model_identity", "0016_runtime_type_wsl", "0017_cloud_relay_binding", "0018_cloud_control_plane_trust", "0019_initialization_markers", "0020_cloud_relay_origin_mode", "0021_model_provider_capabilities", "0022_story_context_domain", "0022_th_mini_app_domain", "0023_th_mini_app_lifecycle_domain", "0024_story_agent_th_mini_app_tools", "0025_th_mini_app_backend_packages", "0026_th_mini_app_unified_manifest", "0027_th_mini_app_single_manifest_revision", "0028_assistant_story_domain", "1000_import_v0_0_28_p0"],
     );
     verify.close();
   } finally { fs.rmSync(dataDir, { recursive: true, force: true }); }

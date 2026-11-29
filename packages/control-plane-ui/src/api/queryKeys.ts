@@ -27,6 +27,7 @@ export const controlPlaneQueryKeys = {
   stories: (nodeId?: string) => nodeId
     ? ["control-plane-stories", nodeId] as const
     : ["control-plane-stories"] as const,
+  localAssistantStory: ["control-plane-stories", "local-assistant"] as const,
   agents: (nodeId?: string) => nodeId
     ? ["control-plane-agents", nodeId] as const
     : ["control-plane-agents"] as const,

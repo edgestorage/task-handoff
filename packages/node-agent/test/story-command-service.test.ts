@@ -4,6 +4,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 import { StoryAutomationStore } from "../src/stories/automation-store.ts";
+import { AssistantStoryService } from "../src/stories/assistant-service.ts";
 import { StoryCommandService } from "../src/stories/command-service.ts";
 import { NodeStoryStore } from "../src/stories/store.ts";
 import { createStoryDatabaseFixture } from "./story-database-fixture.ts";
@@ -92,13 +93,53 @@ test("current Story Action writes reject missing and cross-node targets", async 
 
     await assert.rejects(
       () => commands.create({ title: "Missing target", actions: [{ title: "Run", promptTemplate: "Run" }] } as any),
-      (error: any) => error.name === "ZodError",
+      (error: any) => error.code === "STORY_ACTION_TARGET_REQUIRED",
     );
     await assert.rejects(
       () => commands.create({ title: "Cross node", actions: [{ title: "Run", promptTemplate: "Run", targetInstanceId: "instance_other" }] }),
       (error: any) => error.code === "STORY_NODE_MISMATCH",
     );
     assert.deepEqual(await stories.list(), []);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("assistant Actions may omit the target and still reject explicit binding conflicts", async () => {
+  const fixture = await createStoryDatabaseFixture("task-handoff-assistant-story-action-target-");
+  try {
+    const stories = new NodeStoryStore(fixture.paths, "node_1", fixture.repository);
+    await stories.init();
+    const story = await stories.create({ title: "Assistant", actions: [] });
+    const automations = new StoryAutomationStore(fixture.repository);
+    const state = {
+      paths: fixture.paths,
+      node: { id: "node_1" },
+      listInstances: () => [],
+      requireInstance: (id: string) => ({ id, nodeId: "node_1" }),
+    };
+    const assistant = Object.assign(Object.create(AssistantStoryService.prototype), {
+      assistantForStory: async () => ({
+        storyId: story.id,
+        targetInstanceId: "instance_1",
+        cwdFolderId: "folder_assistant",
+        revision: 1,
+        createdAt: "2026-11-29T00:00:00.000Z",
+        updatedAt: "2026-11-29T00:00:00.000Z",
+      }),
+    });
+    const commands = new StoryCommandService(state as any, stories, automations, schedulerStub() as any, fixture.repository, undefined, undefined, undefined, assistant as never);
+
+    const updated = await commands.update(story.id, {
+      actions: [{ id: "action_derived", title: "Run", promptTemplate: "Run", sessionPreset: { cwdFolderId: "folder_assistant" } }],
+    });
+    assert.equal(updated.actions[0]?.targetInstanceId, undefined);
+    assert.equal(updated.actions[0]?.sessionPreset?.cwdFolderId, "folder_assistant");
+
+    await assert.rejects(() => commands.update(story.id, {
+      actions: [{ id: "action_conflict", title: "Run", promptTemplate: "Run", targetInstanceId: "instance_2" }],
+    }), (error: any) => error.code === "ASSISTANT_STORY_ACTION_INSTANCE_CONFLICT");
+    assert.equal((await stories.get(story.id))?.actions[0]?.id, "action_derived");
   } finally {
     await fixture.close();
   }

@@ -30,6 +30,8 @@ import {
   type MobileNewWorktreeSelection,
 } from '../repository/worktree-selection';
 import { invalidateWorktreeInstance, loadWorktreeScope, subscribeToWorktreeForeground } from '../repository/worktree-sync';
+import { localAssistantSnapshotForStory } from './local-assistant-story';
+import { useActiveStories } from './use-active-stories';
 
 export function StoryActionEditor({ nodeId, onSaved, storyId }: { nodeId?: string; onSaved(): void; storyId?: string }) {
   const insets = useSafeAreaInsets();
@@ -83,6 +85,7 @@ export function StoryActionComposer({ disabled = false, embedded = false, onSubm
   const { locale, t } = useI18n();
   const runtime = useMobileControlPlaneRuntime();
   const { state: directory } = useActiveDirectories();
+  const { state: storyListState } = useActiveStories();
   const [title, setTitle] = useState('');
   const [prompt, setPrompt] = useState('');
   const [selection, setSelection] = useState<{ instanceId?: string; agent?: string; folderId?: string }>({});
@@ -97,10 +100,20 @@ export function StoryActionComposer({ disabled = false, embedded = false, onSubm
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  const instances = useMemo(
-    () => directory.instances.filter((instance) => instance.nodeId === story.ownerNodeId),
-    [directory.instances, story],
-  );
+  const assistantSnapshot = localAssistantSnapshotForStory(storyListState.localAssistant, story);
+  const assistantLookupPending = !assistantSnapshot
+    && Boolean(runtime.storyCapability)
+    && (storyListState.localAssistantPhase === 'idle' || storyListState.localAssistantPhase === 'loading');
+  const instances = useMemo(() => {
+    if (assistantLookupPending) return [];
+    if (assistantSnapshot) {
+      return directory.instances.filter((instance) => (
+        instance.id === assistantSnapshot.assistant.targetInstanceId
+        && instance.nodeId === story.ownerNodeId
+      ));
+    }
+    return directory.instances.filter((instance) => instance.nodeId === story.ownerNodeId);
+  }, [assistantLookupPending, assistantSnapshot, directory.instances, story.ownerNodeId]);
   const selectedInstanceId = instances.some((instance) => instance.id === selection.instanceId)
     ? selection.instanceId!
     : initialInstanceId(instances);
@@ -145,19 +158,22 @@ export function StoryActionComposer({ disabled = false, embedded = false, onSubm
       if (abort.signal.aborted) return;
       const options = aiSessionFolderOptions(source, selectedInstance.workspace.path, nodeFolders, locale);
       const defaultFolder = defaultAiSessionFolderId(source, selectedInstance.workspace.path, nodeFolders);
+      const boundFolderId = assistantSnapshot?.assistant.cwdFolderId;
       setFolderState({ nodeId: selectedInstance.nodeId, folders: options });
       setSelection((current) => ({
         instanceId: selectedInstance.id,
         agent: current.instanceId === selectedInstance.id ? current.agent : undefined,
-        folderId: current.instanceId === selectedInstance.id && options.some((folder) => folder.id === current.folderId)
-          ? current.folderId
-          : defaultFolder,
+        folderId: boundFolderId
+          ? (options.some((folder) => folder.id === boundFolderId) ? boundFolderId : undefined)
+          : current.instanceId === selectedInstance.id && options.some((folder) => folder.id === current.folderId)
+            ? current.folderId
+            : defaultFolder,
       }));
     }).catch((cause) => {
       if (!abort.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));
     });
     return () => abort.abort();
-  }, [runtime.api, selectedInstance]);
+  }, [assistantSnapshot, runtime.api, selectedInstance]);
 
   useEffect(() => {
     if (!runtime.api) return;
@@ -174,6 +190,10 @@ export function StoryActionComposer({ disabled = false, embedded = false, onSubm
   useEffect(() => subscribeToWorktreeForeground(() => setWorkspaceRefreshToken((current) => current + 1)), []);
   useEffect(() => {
     if (!runtime.api || !selectedInstanceId || !selectedFolder) return;
+    if (assistantSnapshot) {
+      setWorkspaceState({ instanceId: selectedInstanceId, folderId, mode: 'current-folder' });
+      return;
+    }
     const abort = new AbortController();
     const client = runtime.api;
     void loadWorktreeScope(
@@ -189,12 +209,12 @@ export function StoryActionComposer({ disabled = false, embedded = false, onSubm
       if (!abort.signal.aborted) setWorkspaceState({ instanceId: selectedInstanceId, folderId, mode: 'current-folder' });
     });
     return () => abort.abort();
-  }, [folderId, runtime.api, selectedFolder, selectedInstanceId, workspaceRefreshToken]);
+  }, [assistantSnapshot, folderId, runtime.api, selectedFolder, selectedInstanceId, workspaceRefreshToken]);
 
   const workspaceMatchesSelection = workspaceState.instanceId === selectedInstanceId && workspaceState.folderId === folderId;
   const workspaceLoading = Boolean(selectedInstanceId && folderId && !workspaceMatchesSelection);
-  const gitSelection = aiSessionGitSelection(workspaceState, workspaceMatchesSelection);
-  const workspaceSelection = aiSessionWorkspaceSelection(workspaceState, workspaceMatchesSelection);
+  const gitSelection = assistantSnapshot ? undefined : aiSessionGitSelection(workspaceState, workspaceMatchesSelection);
+  const workspaceSelection = assistantSnapshot ? undefined : aiSessionWorkspaceSelection(workspaceState, workspaceMatchesSelection);
 
   const confirmNewWorktree = async (selection: MobileNewWorktreeSelection) => {
     const workspace = workspaceState.workspace;
@@ -218,7 +238,8 @@ export function StoryActionComposer({ disabled = false, embedded = false, onSubm
     }
   };
   const guidance = instanceCreateGuidance(selectedInstance);
-  const valid = Boolean(!disabled && !story.archivedAt && title.trim() && prompt.trim() && selectedInstance && selectedFolder && agent && !guidance && !workspaceLoading
+  const valid = Boolean(!disabled && !assistantLookupPending && !story.archivedAt && title.trim() && prompt.trim() && selectedInstance && selectedFolder && agent && !guidance && !workspaceLoading
+    && (!assistantSnapshot || selectedFolder.id === assistantSnapshot.assistant.cwdFolderId)
     && (workspaceState.mode !== 'worktree' || workspaceSelection));
 
   const save = async () => {
@@ -227,7 +248,9 @@ export function StoryActionComposer({ disabled = false, embedded = false, onSubm
     setError('');
     const sessionPreset: StorySessionPreset = {
       agent,
-      ...(selectedFolder?.cwdFolderId ? { cwdFolderId: selectedFolder.cwdFolderId } : {}),
+      ...(assistantSnapshot
+        ? { cwdFolderId: assistantSnapshot.assistant.cwdFolderId }
+        : selectedFolder?.cwdFolderId ? { cwdFolderId: selectedFolder.cwdFolderId } : {}),
       ...(gitSelection ? { gitSelection } : {}),
       ...(workspaceSelection ? { workspaceSelection } : {}),
       ...(permissionModes.includes(permissionMode) ? { permissionMode } : {}),
@@ -257,7 +280,7 @@ export function StoryActionComposer({ disabled = false, embedded = false, onSubm
     disabled={!valid || saving}
     embedded={embedded}
     error={error || guidance}
-    folders={folders}
+    folders={assistantSnapshot ? folders.filter((folder) => folder.id === assistantSnapshot.assistant.cwdFolderId) : folders}
     header={<View style={styles.titleField}>
       <Text style={[styles.label, { color: colors.text }]}>{t('stories.actionTitle')}</Text>
       <TextInput
@@ -294,6 +317,7 @@ export function StoryActionComposer({ disabled = false, embedded = false, onSubm
     workspace={workspaceMatchesSelection ? workspaceState.workspace : undefined}
     workspaceLoading={workspaceLoading}
     workspaceMode={workspaceMatchesSelection ? workspaceState.mode : 'current-folder'}
+    workspaceModeLocked={Boolean(assistantSnapshot)}
     onAddFile={() => undefined}
     onAddImage={() => undefined}
     onAgentChange={(nextAgent) => {
@@ -305,7 +329,9 @@ export function StoryActionComposer({ disabled = false, embedded = false, onSubm
     onWorktreeChange={(value) => setWorkspaceState((current) => selectAiSessionWorktree(current, value))}
     onNewWorktree={() => setWorktreeDialogOpen(true)}
     onCreate={() => { void save(); }}
-    onFolderChange={(nextFolderId) => setSelection({ instanceId: selectedInstanceId, agent, folderId: nextFolderId })}
+    onFolderChange={(nextFolderId) => {
+      if (!assistantSnapshot) setSelection({ instanceId: selectedInstanceId, agent, folderId: nextFolderId });
+    }}
     onInstanceChange={(instanceId) => {
       const instance = instances.find((candidate) => candidate.id === instanceId);
       setSelection({ instanceId, agent: instance?.availableAgents[0]?.id });
@@ -318,7 +344,7 @@ export function StoryActionComposer({ disabled = false, embedded = false, onSubm
     onReasoningEffortChange={(value) => setReasoningSelection({ instanceId: selectedInstanceId, agent, value })}
     onRemoveAttachment={() => undefined}
     onWorkspaceModeChange={(mode) => {
-      setWorkspaceState((current) => switchAiSessionWorkspaceMode(current, mode));
+      if (!assistantSnapshot) setWorkspaceState((current) => switchAiSessionWorkspaceMode(current, mode));
     }}
   />;
 

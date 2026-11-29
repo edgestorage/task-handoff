@@ -86,6 +86,12 @@ export const NodeAgentStoryContextCapabilitiesSchema = z.object({
   sessionPrompting: z.boolean().default(false),
 }).strip();
 
+export const NodeAgentStoryAssistantCapabilitiesSchema = z.object({
+  defaultEntry: z.boolean().default(false),
+  workspaceUpdate: z.boolean().default(false),
+  visibility: z.boolean().default(false),
+}).strip();
+
 export const NodeAgentStoryCapabilitiesSchema = z.object({
   enabled: z.boolean().default(false),
   // Compatibility for v0.0.32: this only advertises the original Content tools.
@@ -93,6 +99,8 @@ export const NodeAgentStoryCapabilitiesSchema = z.object({
   agentToolCapabilities: NodeAgentStoryAgentToolCapabilitiesSchema.optional(),
   // Additive capability: absence only disables Story context settings/prompting.
   contextSettings: NodeAgentStoryContextCapabilitiesSchema.optional(),
+  // Additive capability: absence only disables the Node-local default assistant.
+  assistantStories: NodeAgentStoryAssistantCapabilitiesSchema.optional(),
   sessionRetention: z.boolean().default(false),
   maxFileBytes: z.number().int().positive().default(32 * 1024 * 1024),
   maxBatchPaths: z.number().int().min(1).max(100).default(20),
@@ -176,6 +184,7 @@ export function normalizeNodeAgentCapabilities(capabilities: unknown): NodeAgent
   stories: z.infer<typeof NodeAgentStoryCapabilitiesSchema> & {
     agentToolCapabilities: z.infer<typeof NodeAgentStoryAgentToolCapabilitiesSchema>;
     contextSettings: z.infer<typeof NodeAgentStoryContextCapabilitiesSchema>;
+    assistantStories: z.infer<typeof NodeAgentStoryAssistantCapabilitiesSchema>;
   };
 } {
   const source = capabilities && typeof capabilities === "object" && !Array.isArray(capabilities)
@@ -191,9 +200,13 @@ export function normalizeNodeAgentCapabilities(capabilities: unknown): NodeAgent
   const contextSettings = parsedContextSettings.success
     ? parsedContextSettings.data
     : NodeAgentStoryContextCapabilitiesSchema.parse({});
+  const parsedAssistantStories = NodeAgentStoryAssistantCapabilitiesSchema.safeParse(rawStories?.assistantStories);
+  const assistantStories = parsedAssistantStories.success
+    ? parsedAssistantStories.data
+    : NodeAgentStoryAssistantCapabilitiesSchema.parse({});
   const parsed = NodeAgentCapabilitiesSchema.safeParse({
     ...source,
-    ...(rawStories ? { stories: { ...rawStories, contextSettings } } : {}),
+    ...(rawStories ? { stories: { ...rawStories, contextSettings, assistantStories } } : {}),
     agentExecution: undefined,
   });
   const current = parsed.success ? parsed.data : {};
@@ -222,6 +235,7 @@ export function normalizeNodeAgentCapabilities(capabilities: unknown): NodeAgent
       ...NodeAgentStoryCapabilitiesSchema.parse(current.stories || {}),
       agentToolCapabilities: NodeAgentStoryAgentToolCapabilitiesSchema.parse(current.stories?.agentToolCapabilities || {}),
       contextSettings,
+      assistantStories,
     },
   };
 }
@@ -242,6 +256,12 @@ export function supportsNodeStoryContextProjects(capabilities: unknown) {
 export function supportsNodeStorySessionPrompting(capabilities: unknown) {
   const context = nodeStoryContextCapabilities(capabilities);
   return context.settings && context.sessionPrompting;
+}
+
+/** One query for the Node-local assistant Story feature domain. */
+export function supportsNodeAssistantStories(capabilities: unknown) {
+  const assistant = normalizeNodeAgentCapabilities(capabilities).stories.assistantStories;
+  return assistant.defaultEntry && assistant.workspaceUpdate && assistant.visibility;
 }
 
 export function supportsNodeMultiEntityModelAssignment(capabilities: unknown) {

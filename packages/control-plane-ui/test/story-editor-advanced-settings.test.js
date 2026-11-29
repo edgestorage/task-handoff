@@ -25,7 +25,7 @@ test("Story editor opens the advanced section collapsed and keeps default values
   assert.match(storyView, /const editorOpen = ref\(false\); const editing = ref\(false\); const editorAdvancedOpen = ref\(false\);/);
   assert.equal((storyView.match(/editorAdvancedOpen\.value = false;/g) || []).length, 2);
   assert.match(storyView, /editorAdvancedOpen\.value = false;\s*draftTitle\.value = "";/);
-  assert.match(storyView, /editorAdvancedOpen\.value = false;\s*draftTitle\.value = story\.title;/);
+  assert.match(storyView, /editorAdvancedOpen\.value = false;\s*draftTitle\.value = storyDisplayTitle\(story\);/);
   assert.match(storyView, /const draftMaxIdleAiSessions = ref\(STORY_DEFAULT_MAX_IDLE_AI_SESSIONS\)/);
   assert.match(storyView, /const draftAgentToolPolicy = ref<StoryAgentToolPolicy>\(\{ \.\.\.DEFAULT_STORY_AGENT_TOOL_POLICY \}\)/);
 });

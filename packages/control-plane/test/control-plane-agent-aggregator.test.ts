@@ -303,6 +303,45 @@ test("Node tunnel rejects Story changes that claim another Node", () => {
   assert.deepEqual(published, []);
 });
 
+test("Node tunnel routes assistant visibility changes to the stories invalidation topic", () => {
+  const events = new ControlPlaneEventBus();
+  const published: any[] = [];
+  events.on((event) => published.push(event));
+  const router = new NodeTunnelEventRouter({ events });
+
+  router.handle("node_one", {
+    type: "node-agent.event.forwarded",
+    event: {
+      id: "event_assistant",
+      type: "assistant-story.changed",
+      createdAt: timestamp,
+      payload: { storyId: "story_assistant", nodeId: "node_one", change: "hidden", revision: 4, hiddenAt: timestamp },
+    },
+  });
+
+  assert.equal(published[0]?.type, "assistant-story.changed");
+  assert.equal(published[0]?.topic, "stories");
+  assert.deepEqual(published[0]?.payload, { storyId: "story_assistant", nodeId: "node_one", change: "hidden", revision: 4 });
+  assert.deepEqual(published[0]?.scope, { nodeId: "node_one" });
+});
+
+test("Node tunnel rejects assistant changes that claim another Node", () => {
+  const events = new ControlPlaneEventBus();
+  const published: any[] = [];
+  events.on((event) => published.push(event));
+  const router = new NodeTunnelEventRouter({ events });
+
+  router.handle("node_one", {
+    type: "node-agent.event.forwarded",
+    event: {
+      type: "assistant-story.changed",
+      payload: { storyId: "story_assistant", nodeId: "node_two", change: "shown", revision: 5 },
+    },
+  });
+
+  assert.deepEqual(published, []);
+});
+
 test("Node tunnel forwards pin-only trust invalidations", () => {
   const events = new ControlPlaneEventBus();
   const published: any[] = [];

@@ -154,6 +154,14 @@
       "types": "./src/stories.ts",
       "default": "./src/stories.ts"
     },
+    "./assistant-stories": {
+      "types": "./src/assistant-stories.ts",
+      "default": "./src/assistant-stories.ts"
+    },
+    "./local-assistant-story": {
+      "types": "./src/local-assistant-story.ts",
+      "default": "./src/local-assistant-story.ts"
+    },
     "./story-context": {
       "types": "./src/story-context.ts",
       "default": "./src/story-context.ts"

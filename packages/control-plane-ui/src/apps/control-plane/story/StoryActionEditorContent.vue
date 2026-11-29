@@ -17,6 +17,7 @@
       creation-only
       :creation-submit-disabled="!title.trim()"
       :creation-submitting="submitting"
+      :creation-workspace-locked="workspaceLocked"
       :instance="selectedInstance"
       :launchable-apps="launchableAppsForInstance(selectedInstance, t)"
       :node-local-folders="nodeLocalFoldersByNodeId[selectedInstance.nodeId] || []"
@@ -50,6 +51,7 @@ const props = defineProps<{
   submitting?: boolean;
   targetInstanceId: string;
   title: string;
+  workspaceLocked?: boolean;
 }>();
 const emit = defineEmits<{
   submit: [draft: AiSessionCreationPresetDraft];

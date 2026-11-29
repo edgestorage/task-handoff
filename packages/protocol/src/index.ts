@@ -33,6 +33,8 @@ export * from "./managed-git-credentials.ts";
 export * from "./repository.ts";
 export * from "./workspace-git.ts";
 export * from "./stories.ts";
+export * from "./assistant-stories.ts";
+export * from "./local-assistant-story.ts";
 export * from "./story-context.ts";
 export * from "./triggers.ts";
 export * from "./websocket-bridge.ts";

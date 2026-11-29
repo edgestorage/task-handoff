@@ -21,6 +21,8 @@ export type StoryDeletionIntentRecord = typeof schema.deletionIntents.$inferSele
 export type StoryDecisionRecord = typeof schema.decisions.$inferSelect;
 export type StoryContextSettingsRecord = typeof schema.storyContextSettings.$inferSelect;
 export type StoryContextProjectRecord = typeof schema.storyContextProjects.$inferSelect;
+export type AssistantStoryRecord = typeof schema.assistantStories.$inferSelect;
+export type AssistantStoryDefaultRecord = typeof schema.assistantStoryDefaults.$inferSelect;
 
 type NewStoryRecord = typeof schema.stories.$inferInsert;
 type NewStoryActionRecord = typeof schema.actions.$inferInsert;
@@ -30,6 +32,8 @@ type NewStoryAutomationRunRecord = typeof schema.automationRuns.$inferInsert;
 type NewStoryFileMutationRecord = typeof schema.fileMutations.$inferInsert;
 type NewStoryDeletionIntentRecord = typeof schema.deletionIntents.$inferInsert;
 type NewStoryDecisionRecord = typeof schema.decisions.$inferInsert;
+type NewAssistantStoryRecord = typeof schema.assistantStories.$inferInsert;
+type NewAssistantStoryDefaultRecord = typeof schema.assistantStoryDefaults.$inferInsert;
 
 class MutationQueue {
   private tail: Promise<void> = Promise.resolve();
@@ -81,6 +85,7 @@ export function createNodeAgentRepository(database: NodeAgentDatabase) {
     runs: ReturnType<typeof runRepository>;
     decisions: ReturnType<typeof decisionRepository>;
     storyContext: ReturnType<typeof storyContextRepository>;
+    assistantStories: ReturnType<typeof assistantStoryRepository>;
     fileMutations: ReturnType<typeof fileMutationRepository>;
     deletionIntents: ReturnType<typeof deletionIntentRepository>;
     topology: ReturnType<typeof createTopologyRepositories>;
@@ -134,6 +139,7 @@ export function createNodeAgentRepository(database: NodeAgentDatabase) {
     runs: runRepository(db, read, mutate),
     decisions: decisionRepository(db, read, mutate),
     storyContext: storyContextRepository(db, read, mutate),
+    assistantStories: assistantStoryRepository(db, read, mutate),
     fileMutations: fileMutationRepository(db, read, mutate),
     deletionIntents: deletionIntentRepository(db, read, mutate),
     topology,
@@ -459,6 +465,36 @@ function fileMutationRepository(db: NodeSQLiteDatabase, read: Read, mutate: Muta
     async insert(value: NewStoryFileMutationRecord) { return mutate(async () => { await db.insert(schema.fileMutations).values(value); return value as StoryFileMutationRecord; }); },
     async update(id: string, patch: Partial<Omit<NewStoryFileMutationRecord, "id" | "storyId" | "createdAt">>) { return mutate(async () => { await db.update(schema.fileMutations).set(patch).where(eq(schema.fileMutations.id, id)); }); },
     async delete(id: string) { return mutate(async () => { await db.delete(schema.fileMutations).where(eq(schema.fileMutations.id, id)); }); },
+  };
+}
+
+function assistantStoryRepository(db: NodeSQLiteDatabase, read: Read, mutate: Mutate) {
+  return {
+    list: () => read(() => db.select().from(schema.assistantStories).orderBy(asc(schema.assistantStories.createdAt), asc(schema.assistantStories.storyId))),
+    async get(storyId: string) {
+      return read(async () => (await db.select().from(schema.assistantStories).where(eq(schema.assistantStories.storyId, storyId)).limit(1))[0]);
+    },
+    async insert(value: NewAssistantStoryRecord) {
+      return mutate(async () => { await db.insert(schema.assistantStories).values(value); return value as AssistantStoryRecord; });
+    },
+    async update(storyId: string, patch: Partial<Omit<NewAssistantStoryRecord, "storyId" | "createdAt">>) {
+      return mutate(async () => {
+        await db.update(schema.assistantStories).set(patch).where(eq(schema.assistantStories.storyId, storyId));
+        return (await db.select().from(schema.assistantStories).where(eq(schema.assistantStories.storyId, storyId)).limit(1))[0];
+      });
+    },
+    async getDefault() {
+      return read(async () => (await db.select().from(schema.assistantStoryDefaults).where(eq(schema.assistantStoryDefaults.singletonKey, 1)).limit(1))[0]);
+    },
+    async putDefault(value: NewAssistantStoryDefaultRecord) {
+      return mutate(async () => {
+        await db.insert(schema.assistantStoryDefaults).values(value).onConflictDoUpdate({
+          target: schema.assistantStoryDefaults.singletonKey,
+          set: { storyId: value.storyId, updatedAt: value.updatedAt },
+        });
+        return (await db.select().from(schema.assistantStoryDefaults).where(eq(schema.assistantStoryDefaults.singletonKey, 1)).limit(1))[0]!;
+      });
+    },
   };
 }
 

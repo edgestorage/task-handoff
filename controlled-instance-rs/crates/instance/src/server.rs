@@ -219,6 +219,11 @@ use crate::{
         normalize_ai_session_resume_body, normalize_ai_session_timeline_sync_body,
         normalize_empty_object_body, normalize_story_automation_create_body,
     },
+    assistant_story_policy::{
+        apply_assistant_story_create_policy, assistant_story_policy_unavailable,
+        assert_assistant_story_session_association, AssistantStoryExecutionPolicy,
+        AssistantStoryWorkspacePolicy,
+    },
     auth::resolve_web_auth,
     config::{ControlMode, InstanceConfig, ServerOptions},
     git_credentials::{
@@ -1966,6 +1971,40 @@ async fn story_context_managed_create_options(
         })?;
     options.appended_prompt = Some(resolution.rendered_context).filter(|value| !value.is_empty());
     Ok(options)
+}
+
+async fn assistant_story_execution_policy(
+    state: &AppState,
+    story_id: Option<&str>,
+) -> Result<Option<AssistantStoryWorkspacePolicy>, controlled_instance_ai_session::ProviderError> {
+    let Some(story_id) = story_id else {
+        return Ok(None);
+    };
+    if !state.node_agent_client.enabled()
+        || !state.node_agent_client.supports_assistant_stories().await
+    {
+        return Ok(None);
+    }
+    match state
+        .node_agent_client
+        .resolve_assistant_story_policy(story_id)
+        .await
+    {
+        Ok(AssistantStoryExecutionPolicy::NotAssistant) => Ok(None),
+        Ok(AssistantStoryExecutionPolicy::Assistant(policy)) => Ok(Some(policy)),
+        Err(error) => Err(assistant_story_policy_unavailable(error)),
+    }
+}
+
+async fn apply_assistant_story_create_binding(
+    state: &AppState,
+    input: &mut controlled_instance_ai_session::AiSessionCreateInput,
+) -> Result<(), controlled_instance_ai_session::ProviderError> {
+    if let Some(policy) = assistant_story_execution_policy(state, input.story_id.as_deref()).await?
+    {
+        apply_assistant_story_create_policy(input, &policy)?;
+    }
+    Ok(())
 }
 
 enum WorkspaceAiSessionCreateError {
@@ -11691,6 +11730,22 @@ async fn update_ai_session_story(
     if state.ai_sessions.get(&id).is_none() {
         return ai_session_was_not_found();
     }
+    if let Some(story_id) = story_id.as_deref() {
+        match assistant_story_execution_policy(&state, Some(story_id)).await {
+            Ok(Some(policy)) => {
+                let session = state.ai_sessions.get(&id).expect("session checked above");
+                if let Err(error) = assert_assistant_story_session_association(
+                    session.cwd.as_deref(),
+                    session.cwd_folder_id.as_deref(),
+                    &policy,
+                ) {
+                    return ai_session_provider_error(error);
+                }
+            }
+            Ok(None) => {}
+            Err(error) => return ai_session_provider_error(error),
+        }
+    }
     match state.ai_session_controller.update_story(&id, story_id) {
         Ok(updated) => {
             state.publish_ai_session_snapshot("control-action");
@@ -11971,9 +12026,10 @@ async fn create_ai_session(
             );
         }
     };
-    let request = match serde_json::from_value::<controlled_instance_ai_session::AiSessionCreateInput>(
-        body,
-    ) {
+    let mut request = match serde_json::from_value::<
+        controlled_instance_ai_session::AiSessionCreateInput,
+    >(body)
+    {
         Ok(request) => request,
         Err(error) => {
             return api_error(
@@ -11986,6 +12042,9 @@ async fn create_ai_session(
     if let Err(response) = validate_client_request_id(request.message.client_request_id.as_deref())
     {
         return *response;
+    }
+    if let Err(error) = apply_assistant_story_create_binding(&state, &mut request).await {
+        return ai_session_provider_error(error);
     }
     if request.message.message.chars().count() > 20_000
         || (request.message.message.trim().is_empty()
@@ -14401,7 +14460,7 @@ async fn create_story_automation_ai_session(
         Ok(permission_mode) => permission_mode,
         Err(error) => return repository_error(error),
     };
-    let input = controlled_instance_ai_session::AiSessionCreateInput {
+    let mut input = controlled_instance_ai_session::AiSessionCreateInput {
         agent: wire.agent,
         cwd: controlled_instance_ai_session::AiSessionRuntimePathInput {
             runtime_path_type: wire.cwd.runtime_path_type,
@@ -14424,6 +14483,9 @@ async fn create_story_automation_ai_session(
             permission_mode,
         },
     };
+    if let Err(error) = apply_assistant_story_create_binding(&state, &mut input).await {
+        return ai_session_provider_error(error);
+    }
     let workspace_selected = input.git_selection.is_some() || input.workspace_selection.is_some();
     let result = if workspace_selected {
         match create_workspace_ai_session(&state, input).await {

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { useMobileControlPlaneRuntime } from '../control-plane/use-mobile-control-plane-runtime';
 import { mobileStoryListFor, type MobileStoryListState } from './list-controller';
 
-const EMPTY: MobileStoryListState = { stories: [], unavailableNodeIds: [], phase: 'idle' };
+const EMPTY: MobileStoryListState = { stories: [], unavailableNodeIds: [], phase: 'idle', localAssistantPhase: 'idle' };
 export function useActiveStories() {
   const runtime = useMobileControlPlaneRuntime();
   const controller = useMemo(() => runtime.api ? mobileStoryListFor(runtime.api) : undefined,

@@ -41,7 +41,11 @@ import {
   sanitizeStoryContextResolution,
   type StoryContextPurpose,
 } from "@task-handoff/protocol/story-context";
-import { supportsNodeStorySessionPrompting } from "@task-handoff/protocol/node-agent-capabilities";
+import { supportsNodeAssistantStories, supportsNodeStorySessionPrompting } from "@task-handoff/protocol/node-agent-capabilities";
+import {
+  sanitizeAssistantStoryExecutionPolicy,
+  type AssistantStoryExecutionPolicy,
+} from "@task-handoff/protocol/assistant-stories";
 
 export type NodeAgentRegistrationConfig = {
   controlMode: "standalone" | "controlled";
@@ -131,6 +135,7 @@ export class NodeAgentRegistrationClient {
   private readonly storyToolPolicies = new StoryToolPolicyCache();
   private storyToolPolicyCapability: "unknown" | "supported" = "unknown";
   private storyContextPromptingCapability: "unknown" | "supported" | "unsupported" = "unknown";
+  private assistantStoryCapability: "unknown" | "supported" | "unsupported" = "unknown";
 
   constructor(
     config: NodeAgentRegistrationConfig,
@@ -156,6 +161,7 @@ export class NodeAgentRegistrationClient {
     this.nodeAgentProtocolVersion = undefined;
     this.storyToolPolicyCapability = "unknown";
     this.storyContextPromptingCapability = "unknown";
+    this.assistantStoryCapability = "unknown";
     this.storyToolPolicies.clear();
     this.registeredInstanceId = "";
     this.reconnectBackoff.reset();
@@ -353,6 +359,36 @@ export class NodeAgentRegistrationClient {
       });
     }
     return resolution;
+  }
+
+  async supportsAssistantStories() {
+    if (this.assistantStoryCapability !== "unknown") return this.assistantStoryCapability === "supported";
+    try {
+      const capabilities = await this.request(
+        `node-agent/instances/${encodeURIComponent(this.requiredInstanceId())}/capabilities`,
+        {},
+        "GET",
+      );
+      this.assistantStoryCapability = supportsNodeAssistantStories(capabilities) ? "supported" : "unsupported";
+    } catch {
+      this.assistantStoryCapability = "unsupported";
+    }
+    return this.assistantStoryCapability === "supported";
+  }
+
+  async resolveAssistantStoryPolicy(storyId: string): Promise<AssistantStoryExecutionPolicy> {
+    const policy = sanitizeAssistantStoryExecutionPolicy(await this.request(
+      `node-agent/instances/${encodeURIComponent(this.requiredInstanceId())}/assistant-story-policy?${new URLSearchParams({ storyId })}`,
+      {},
+      "GET",
+    ));
+    if (policy.assistant && (policy.storyId !== storyId || policy.targetInstanceId !== this.requiredInstanceId())) {
+      throw Object.assign(new Error("Node agent returned an assistant workspace policy for another Story or instance."), {
+        code: "ASSISTANT_STORY_POLICY_SCOPE_MISMATCH",
+        statusCode: 502,
+      });
+    }
+    return policy;
   }
 
   async resolveThMiniAppAgentTools(): Promise<ThMiniAppAgentToolAccess> {

@@ -35,6 +35,7 @@ import {
 } from "@task-handoff/protocol/story-agent-tools";
 import {
   nodeAgentCapabilitiesFromPublicNode,
+  supportsNodeAssistantStories,
   supportsNodeStoryContextSettings,
 } from "@task-handoff/protocol/node-agent-capabilities";
 import {
@@ -79,7 +80,8 @@ export function registerStoryRoutes(app: FastifyInstance, service: ControlPlaneS
       const nodeStartedAt = performance.now();
       logTiming({ nodeId: node.id, connectionMode: node.connectionMode }, "stories.list.node.start");
       try {
-        const payload = await nodeJson(service, node.id, "/stories");
+        const assistantStories = supportsNodeAssistantStories(nodeAgentCapabilitiesFromPublicNode(node.capabilities));
+        const payload = await nodeJson(service, node.id, assistantStories ? "/stories?excludeAssistantStories=true" : "/stories");
         const parsed = StoryListSchema.safeParse(payload);
         if (!parsed.success) throw new Error("Invalid Story list response.");
         stories.push(...parsed.data.stories.map((story) => projectNodeAgentStory(node, story)));

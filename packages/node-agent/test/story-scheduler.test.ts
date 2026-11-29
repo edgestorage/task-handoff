@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { schedulerExecutionKey } from "@task-handoff/core/core/scheduler-runtime";
 import { StoryAutomationStore } from "../src/stories/automation-store.ts";
+import { StoryActionExecutionService } from "../src/stories/action-execution-service.ts";
 import { StoryScheduler } from "../src/stories/scheduler.ts";
 import { createStoryDatabaseFixture, seedStoryAction } from "./story-database-fixture.ts";
 
@@ -17,6 +18,7 @@ async function fixture(
   fetchImpl: typeof fetch,
   whenBusy: "queue" | "skip" = "queue",
   policyOverrides: { cooldownMs?: number; maxConcurrentRuns?: number } = {},
+  assistant?: { targetInstanceId?: string; cwdFolderId?: string; runtimeCwd?: string },
 ) {
   const database = await createStoryDatabaseFixture("task-handoff-story-scheduler-");
   await seedStoryAction(database.repository);
@@ -34,7 +36,28 @@ async function fixture(
     id: "story_1",
     actions: [{ id: "action_1", title: "Action", promptTemplate: "Keep {{literal}}", targetInstanceId: "instance_1" }],
   }) };
-  const scheduler = new StoryScheduler(state as any, stories as any, store, fetchImpl, async () => "http://instance");
+  const assistantStories = assistant ? {
+    assistantForStory: async () => ({
+      storyId: "story_1",
+      targetInstanceId: assistant.targetInstanceId || "instance_1",
+      cwdFolderId: assistant.cwdFolderId || "folder_assistant",
+      revision: 2,
+      createdAt: "2026-11-29T00:00:00.000Z",
+      updatedAt: "2026-11-29T00:00:00.000Z",
+    }),
+    executionPolicy: async (_storyId: string, instanceId: string) => ({
+      storyId: "story_1",
+      nodeId: "node_1",
+      targetInstanceId: instanceId,
+      cwdFolderId: assistant.cwdFolderId || "folder_assistant",
+      runtimeCwd: assistant.runtimeCwd || "/runtime/assistant",
+      revision: 2,
+    }),
+  } : undefined;
+  const actionExecution = assistant
+    ? new StoryActionExecutionService(state as any, stories as any, fetchImpl, async () => "http://instance", assistantStories as never)
+    : undefined;
+  const scheduler = new StoryScheduler(state as any, stories as any, store, fetchImpl, async () => "http://instance", undefined, () => new Date(), actionExecution);
   const automation = await store.create({
     storyId: "story_1", actionId: "action_1", schedule: { scheduleKind: "interval", intervalMs: 60_000 }, enabled: false,
     policy: { maxConcurrentRuns: policyOverrides.maxConcurrentRuns ?? 1, whenBusy, ...(policyOverrides.cooldownMs === undefined ? {} : { cooldownMs: policyOverrides.cooldownMs }) },
@@ -52,6 +75,40 @@ test("Story Scheduler returns the same manual run for a repeated clientRequestId
     assert.equal((await context.store.runsFor(context.automation.id)).length, 1);
     await context.scheduler.stop();
   } finally { await context.close(); }
+});
+
+test("assistant Automation runs use the assistant workspace and fail closed on a conflicting binding", async () => {
+  const requests: Array<Record<string, unknown>> = [];
+  const context = await fixture(async (_url, init) => {
+    requests.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+    return new Response(JSON.stringify({ data: { disposition: "created", aiSessionId: "session_assistant" } }), { status: 200, headers: { "content-type": "application/json" } });
+  }, "queue", {}, { runtimeCwd: "/runtime/assistant/project" });
+  try {
+    await context.scheduler.start();
+    const run = await context.scheduler.manualRun(context.automation.id, { clientRequestId: "assistant_valid" });
+    await waitFor(async () => (await context.store.run(run!.id))?.status === "running");
+    assert.deepEqual(requests[0]?.cwd, { type: "runtime-path", path: "/runtime/assistant/project" });
+    assert.equal(requests[0]?.cwdFolderId, "folder_assistant");
+    await context.scheduler.stop();
+    await context.close();
+
+    const conflicting = await fixture(async () => {
+      throw new Error("conflicting automation must not dispatch");
+    }, "queue", {}, { targetInstanceId: "instance_2" });
+    try {
+      await assert.rejects(
+        () => conflicting.scheduler.manualRun(conflicting.automation.id, { clientRequestId: "assistant_conflict" }),
+        (error: any) => error.code === "ASSISTANT_STORY_ACTION_INSTANCE_CONFLICT",
+      );
+      assert.equal((await conflicting.store.runsFor(conflicting.automation.id)).length, 0);
+    } finally {
+      await conflicting.close();
+    }
+  } finally {
+    // The first fixture closes above after the scheduler drains; keep this
+    // guard for failures before the explicit close.
+    await context.close().catch(() => undefined);
+  }
 });
 
 test("Story Scheduler records a manual run skipped by cooldown", async () => {

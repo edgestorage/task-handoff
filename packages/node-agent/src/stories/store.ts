@@ -98,8 +98,8 @@ export class NodeStoryStore {
     if (await this.repository.deletionIntents.get(id)) {
       throw storyError("STORY_DELETING", "Story is being deleted.", 409);
     }
-    const actions = (await this.repository.actions.list(id)).map(({ storyId: _storyId, displayOrder: _displayOrder, sessionPreset, ...action }) =>
-      StoryActionSchema.parse({ ...action, sessionPreset: sessionPreset || undefined }));
+    const actions = (await this.repository.actions.list(id)).map(({ storyId: _storyId, displayOrder: _displayOrder, sessionPreset, targetInstanceId, ...action }) =>
+      StoryActionSchema.parse({ ...action, targetInstanceId: targetInstanceId || undefined, sessionPreset: sessionPreset || undefined }));
     return { id: story.id, archivedAt: story.archivedAt || undefined, actions };
   }
 
@@ -179,6 +179,7 @@ export class NodeStoryStore {
 
   private async setArchived(id: string, archived: boolean) {
     await this.require(id);
+    await this.assertNotAssistantStory(id, archived ? "archive" : "restore");
     const timestamp = new Date().toISOString();
     const updated = await this.repository.stories.update(id, { archivedAt: archived ? timestamp : null, updatedAt: timestamp });
     const projected = await this.project(updated!);
@@ -187,6 +188,7 @@ export class NodeStoryStore {
   }
 
   async deleteRecord(id: string) {
+    await this.assertNotAssistantStory(id, "delete");
     const existing = await this.get(id);
     if (!existing) return false;
     const deleted = await this.repository.stories.delete(id);
@@ -195,7 +197,22 @@ export class NodeStoryStore {
   }
 
   notifyDeleted(story: Story) { this.onChange?.("deleted", story); }
+  notifyCreated(story: Story) { this.onChange?.("created", story); }
   notifyUpdated(story: Story) { this.onChange?.("updated", story); }
+
+  async assertNotAssistantStory(id: string, operation: "archive" | "restore" | "delete") {
+    if (!await this.repository.assistantStories.get(id)) return;
+    throw storyError(
+      "ASSISTANT_STORY_LIFECYCLE_FORBIDDEN",
+      operation === "delete"
+        ? "The default assistant cannot be deleted. Hide it instead."
+        : operation === "archive"
+          ? "The default assistant cannot be archived. Hide it instead."
+          : "The default assistant cannot be restored from archive.",
+      409,
+      { operation },
+    );
+  }
 
   async listContent(id: string) {
     const story = await this.require(id);
@@ -430,7 +447,11 @@ export class NodeStoryStore {
   drain() { return this.coordinator.drain(); }
 
   private async project(story: StoryRecord): Promise<Story> {
-    const actions = (await this.repository.actions.list(story.id)).map(({ storyId: _storyId, displayOrder: _displayOrder, sessionPreset, ...action }) => StoryActionSchema.parse({ ...action, sessionPreset: sessionPreset || undefined }));
+    const actions = (await this.repository.actions.list(story.id)).map(({ storyId: _storyId, displayOrder: _displayOrder, sessionPreset, targetInstanceId, ...action }) => StoryActionSchema.parse({
+      ...action,
+      targetInstanceId: targetInstanceId || undefined,
+      sessionPreset: sessionPreset || undefined,
+    }));
     const documents = await this.repository.documents.list(story.id);
     const valid = [];
     for (const document of documents) {

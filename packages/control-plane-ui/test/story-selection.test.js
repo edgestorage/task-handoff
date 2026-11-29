@@ -46,7 +46,7 @@ test("node or instance outages keep the current selection instead of resetting i
   // 节点/实例离线只影响置灰与交互可用性，解析选择时不再因为它返回空资源。
   const resolve = functionSource(storyView, "function resolveSelection(");
   assert.doesNotMatch(resolve, /storyIsOnline|sessionIsOnline/);
-  assert.match(resolve, /const story = filteredStories\.value\.find\(\(candidate\) => candidate\.id === selection\.storyId/);
+  assert.match(resolve, /const story = selectableStories\.value\.find\(\(candidate\) => candidate\.id === selection\.storyId/);
   assert.match(resolve, /return entry \? \{ kind: "session", story, entry \} : \{ kind: "story", story \};/);
   const refresh = functionSource(storyView, "function refreshResource(");
   assert.doesNotMatch(refresh, /storyIsOnline/);

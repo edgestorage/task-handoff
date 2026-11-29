@@ -1,4 +1,4 @@
-import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
 import { ControlPlaneAiSessionsSchema } from '@task-handoff/control-plane-client';
 import type { Story } from '@task-handoff/protocol/stories';
@@ -377,6 +377,119 @@ describe('<StoryInbox />', () => {
     await fireEvent(screen.getAllByTestId('story-drag-handle')[0], 'accessibilityAction', { nativeEvent: { actionName: 'increment' } });
 
     await waitFor(() => expect(screen.getAllByTestId(/^story-row-/).map((row) => row.props.testID)).toEqual(['story-row-node-a:story-b', 'story-row-node-a:story-a']));
+    await screen.unmount();
+  });
+
+  test('pins the local assistant first, filters duplicate assistant Stories, and replaces archive/delete with hide', async () => {
+    const ordinary: Story = {
+      id: 'story-a', ownerNodeId: 'node-a', title: 'Alpha', actions: [], documents: [],
+      createdAt: '2026-09-04T00:00:00.000Z', updatedAt: '2026-09-04T00:00:00.000Z',
+    };
+    const assistantStory: Story = { ...ordinary, id: 'story-assistant', title: 'Local Assistant' };
+    const snapshot = {
+      protocolVersion: '2026-11-29',
+      nodeId: 'node-a',
+      story: assistantStory,
+      assistant: {
+        storyId: assistantStory.id,
+        targetInstanceId: 'instance-a',
+        cwdFolderId: 'folder-assistant',
+        revision: 3,
+        createdAt: '2026-11-29T00:00:00.000Z',
+        updatedAt: '2026-11-29T00:00:00.000Z',
+      },
+    };
+    const hiddenSnapshot = {
+      ...snapshot,
+      assistant: { ...snapshot.assistant, revision: 4, hiddenAt: '2026-11-29T00:00:00.000Z' },
+    };
+    const hideLocalAssistant = jest.fn().mockResolvedValue(hiddenSnapshot);
+    mockRuntime.mockReturnValue({ api: { stories: {
+      list: jest.fn().mockResolvedValue({ stories: [assistantStory, ordinary], unavailableNodeIds: [] }),
+      localAssistant: jest.fn().mockResolvedValue({ status: 'available', snapshot }),
+      hideLocalAssistant,
+    } } } as unknown as ReturnType<typeof useMobileControlPlaneRuntime>);
+    mockDirectories.mockReturnValue({ state: {
+      nodes: [{ id: 'node-a', name: 'Node A', status: 'online', health: 'ok' }],
+      instances: [{ id: 'instance-a', nodeId: 'node-a', name: 'Instance A' }],
+    } } as unknown as ReturnType<typeof useActiveDirectories>);
+    mockSessions.mockReturnValue(ControlPlaneAiSessionsSchema.parse({ updatedAt: '2026-09-04T00:00:00.000Z', instances: [] }));
+    const onNewSession = jest.fn();
+
+    const screen = await render(<StoryInbox onEdit={jest.fn()} onNewSession={onNewSession} onOpen={jest.fn()} onOpenDocument={jest.fn()} onOpenSession={jest.fn()} />);
+
+    await waitFor(() => expect(screen.getAllByText('Local Assistant')).toHaveLength(1));
+    expect(screen.getAllByTestId(/^story-row-/).map((row) => row.props.testID)).toEqual([
+      'story-row-node-a:story-assistant',
+      'story-row-node-a:story-a',
+    ]);
+    const assistantRow = within(screen.getByTestId('story-row-node-a:story-assistant'));
+    expect(assistantRow.getByLabelText('menu-hide-assistant')).toBeTruthy();
+    expect(assistantRow.queryByLabelText('menu-archive')).toBeNull();
+    expect(assistantRow.queryByLabelText('menu-delete')).toBeNull();
+
+    await fireEvent.press(assistantRow.getByLabelText('menu-new-session'));
+    expect(onNewSession).toHaveBeenCalledWith(assistantStory, { instanceId: 'instance-a', cwdFolderId: 'folder-assistant' });
+
+    await fireEvent.press(assistantRow.getByLabelText('menu-hide-assistant'));
+    await waitFor(() => expect(screen.queryByText('Local Assistant')).toBeNull());
+    expect(hideLocalAssistant).toHaveBeenCalledWith({ expectedRevision: 3 });
+    expect(screen.getByText('Alpha')).toBeTruthy();
+    await screen.unmount();
+  });
+
+  test('does not pin a hidden local assistant while still excluding its Story', async () => {
+    const assistantStory: Story = {
+      id: 'story-assistant', ownerNodeId: 'node-a', title: 'Hidden Assistant', actions: [], documents: [],
+      createdAt: '2026-09-04T00:00:00.000Z', updatedAt: '2026-09-04T00:00:00.000Z',
+    };
+    const ordinary: Story = { ...assistantStory, id: 'story-a', title: 'Alpha' };
+    const hiddenSnapshot = {
+      protocolVersion: '2026-11-29',
+      nodeId: 'node-a',
+      story: assistantStory,
+      assistant: {
+        storyId: assistantStory.id,
+        targetInstanceId: 'instance-a',
+        cwdFolderId: 'folder-assistant',
+        revision: 4,
+        hiddenAt: '2026-11-29T00:00:00.000Z',
+        createdAt: '2026-11-29T00:00:00.000Z',
+        updatedAt: '2026-11-29T00:00:00.000Z',
+      },
+    };
+    mockRuntime.mockReturnValue({ api: { stories: {
+      list: jest.fn().mockResolvedValue({ stories: [assistantStory, ordinary], unavailableNodeIds: [] }),
+      localAssistant: jest.fn().mockResolvedValue({ status: 'available', snapshot: hiddenSnapshot }),
+    } } } as unknown as ReturnType<typeof useMobileControlPlaneRuntime>);
+    mockDirectories.mockReturnValue({ state: {
+      nodes: [{ id: 'node-a', name: 'Node A', status: 'online', health: 'ok' }],
+      instances: [],
+    } } as unknown as ReturnType<typeof useActiveDirectories>);
+    mockSessions.mockReturnValue(ControlPlaneAiSessionsSchema.parse({ updatedAt: '2026-09-04T00:00:00.000Z', instances: [] }));
+
+    const screen = await render(<StoryInbox onEdit={jest.fn()} onNewSession={jest.fn()} onOpen={jest.fn()} onOpenDocument={jest.fn()} onOpenSession={jest.fn()} />);
+
+    await waitFor(() => expect(screen.getByText('Alpha')).toBeTruthy());
+    expect(screen.queryByText('Hidden Assistant')).toBeNull();
+    await screen.unmount();
+  });
+
+  test('keeps a pinned unavailable assistant row when the local node is offline', async () => {
+    mockRuntime.mockReturnValue({ api: { stories: {
+      list: jest.fn().mockResolvedValue({ stories: [], unavailableNodeIds: [] }),
+      localAssistant: jest.fn().mockResolvedValue({ status: 'unavailable', reason: 'local-node-offline', nodeId: 'node-a' }),
+    } } } as unknown as ReturnType<typeof useMobileControlPlaneRuntime>);
+    mockDirectories.mockReturnValue({ state: {
+      nodes: [{ id: 'node-a', name: 'Node A', status: 'offline', health: 'unknown' }],
+      instances: [],
+    } } as unknown as ReturnType<typeof useActiveDirectories>);
+    mockSessions.mockReturnValue(ControlPlaneAiSessionsSchema.parse({ updatedAt: '2026-09-04T00:00:00.000Z', instances: [] }));
+
+    const screen = await render(<StoryInbox onEdit={jest.fn()} onNewSession={jest.fn()} onOpen={jest.fn()} onOpenDocument={jest.fn()} onOpenSession={jest.fn()} />);
+
+    await waitFor(() => expect(screen.getByTestId('story-assistant-unavailable')).toBeTruthy());
+    expect(screen.getByText('Assistant is unavailable')).toBeTruthy();
     await screen.unmount();
   });
 

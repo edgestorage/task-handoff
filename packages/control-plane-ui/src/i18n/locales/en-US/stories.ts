@@ -12,6 +12,18 @@ export const stories = {
     unavailableNodes: "Stories from {count} nodes are unavailable",
   },
   archived: "Archived",
+  assistant: {
+    title: "Assistant",
+    hide: "Hide assistant",
+    showHidden: "Show hidden assistant",
+    unavailable: "Assistant is unavailable",
+    workspace: {
+      available: "Workspace available",
+      "instance-missing": "Target instance is unavailable",
+      "folder-missing": "Working folder is unavailable",
+      unknown: "Workspace state is unknown",
+    },
+  },
   listOptions: "Story list options",
   viewMode: "View",
   compactMode: "Compact",
@@ -219,6 +231,7 @@ export const stories = {
     runStatus: { queued: "Queued", dispatching: "Dispatching", running: "Running", completed: "Completed", failed: "Failed", skipped: "Skipped" },
   },
   errors: {
+    assistantUpdateFailed: "Could not update the assistant.",
     assignFailed: "Could not add session to Story.",
     saveFailed: "Could not save Story.",
     settingsApplyFailed: "The Story was created, but its Agent settings could not be saved. Save again to retry.",

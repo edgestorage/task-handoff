@@ -27,6 +27,12 @@ import {
   StoryUpdateInputSchema,
 } from "@task-handoff/protocol/stories";
 import {
+  AssistantStoryExecutionPolicySchema,
+  AssistantStorySnapshotSchema,
+  AssistantStoryVisibilityInputSchema,
+  AssistantStoryWorkspaceUpdateInputSchema,
+} from "@task-handoff/protocol/assistant-stories";
+import {
   STORY_AGENT_ACTION_PROMPT_PREVIEW_CHARS,
   STORY_AGENT_TOOL_SCHEMAS,
   StoryAgentActionListInputSchema,
@@ -92,6 +98,7 @@ import type { AiSessionProjectionReader } from "../events.ts";
 import type { ThMiniAppService } from "../th-mini-apps/service.ts";
 import type { ThMiniAppDebugService } from "../th-mini-apps/debug-service.ts";
 import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-app-internal";
+import type { AssistantStoryService } from "./assistant-service.ts";
 import {
   supportsControlledInstanceThMiniAppDebug,
   supportsControlledInstanceThMiniApps,
@@ -114,6 +121,7 @@ type NodeStoryRouteOptions = {
   contextResolution?: StoryContextResolutionService;
   thMiniApps?: ThMiniAppService;
   thMiniAppDebug?: ThMiniAppDebugService;
+  assistantStories?: AssistantStoryService;
 };
 
 const StoryParamsSchema = z.object({ storyId: StoryIdSchema }).strict();
@@ -248,7 +256,57 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
     app.addContentTypeParser("application/octet-stream", (_request, payload, done) => done(null, payload));
   }
 
-  app.get("/api/node-agent/stories", async () => ({ data: { stories: await store.list() } }));
+  app.get("/api/node-agent/stories", async (request) => {
+    const query = z.object({ excludeAssistantStories: z.enum(["true", "false"]).optional() }).strict().parse(request.query);
+    const stories = await store.list();
+    if (query.excludeAssistantStories !== "true") return { data: { stories } };
+    if (!options.assistantStories) throw Object.assign(new Error("Assistant Stories are unavailable."), { code: "ASSISTANT_STORY_UNAVAILABLE", statusCode: 503 });
+    const assistantStoryIds = await options.assistantStories.assistantStoryIds();
+    return { data: { stories: stories.filter((story) => !assistantStoryIds.has(story.id)) } };
+  });
+
+  app.get("/api/node-agent/assistant-stories/default", async () => {
+    if (!options.assistantStories) throw Object.assign(new Error("The default assistant is unavailable."), { code: "ASSISTANT_STORY_UNAVAILABLE", statusCode: 503 });
+    return { data: AssistantStorySnapshotSchema.parse(await options.assistantStories.snapshot()) };
+  });
+
+  app.put("/api/node-agent/assistant-stories/default/workspace", async (request) => {
+    if (!options.assistantStories) throw Object.assign(new Error("The default assistant is unavailable."), { code: "ASSISTANT_STORY_UNAVAILABLE", statusCode: 503 });
+    const input = AssistantStoryWorkspaceUpdateInputSchema.parse(request.body || {});
+    return { data: AssistantStorySnapshotSchema.parse(await options.assistantStories.updateWorkspace(input)) };
+  });
+
+  for (const action of ["hide", "show"] as const) {
+    app.post(`/api/node-agent/assistant-stories/default/${action}`, async (request) => {
+      if (!options.assistantStories) throw Object.assign(new Error("The default assistant is unavailable."), { code: "ASSISTANT_STORY_UNAVAILABLE", statusCode: 503 });
+      const input = AssistantStoryVisibilityInputSchema.parse(request.body || {});
+      const snapshot = action === "hide"
+        ? await options.assistantStories.hide(input)
+        : await options.assistantStories.show(input);
+      return { data: AssistantStorySnapshotSchema.parse(snapshot) };
+    });
+  }
+
+  app.get("/api/node-agent/instances/:id/assistant-story-policy", async (request) => {
+    const { id } = z.object({ id: z.string().trim().min(1).max(120) }).strict().parse(request.params);
+    state.authenticateInstance(id, bearerToken(request.headers));
+    if (!options.assistantStories) return { data: AssistantStoryExecutionPolicySchema.parse({ assistant: false }) };
+    const { storyId } = z.object({ storyId: StoryIdSchema }).strict().parse(request.query);
+    const policy = await options.assistantStories.executionPolicy(storyId, id);
+    if (!policy) return { data: AssistantStoryExecutionPolicySchema.parse({ assistant: false }) };
+    return {
+      data: AssistantStoryExecutionPolicySchema.parse({
+        assistant: true,
+        protocolVersion: "2026-11-29",
+        storyId: policy.storyId,
+        nodeId: policy.nodeId,
+        targetInstanceId: policy.targetInstanceId,
+        cwdFolderId: policy.cwdFolderId,
+        runtimeCwd: policy.runtimeCwd,
+        revision: policy.revision,
+      }),
+    };
+  });
 
   app.post("/api/node-agent/stories", async (request, reply) => {
     const input = StoryCreateInputSchema.parse(request.body);
@@ -743,6 +801,7 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
       const story = await store.get(body.storyId);
       if (!story) throw Object.assign(new Error("Story belongs to another node or was not found."), { code: "STORY_NODE_MISMATCH", statusCode: 409 });
       if (story.archivedAt) throw Object.assign(new Error("Archived Story cannot receive new Session associations."), { code: "STORY_ARCHIVED", statusCode: 409 });
+      await options.assistantStories?.assertSessionAssociation({ storyId: story.id, instanceId: instance.id, sessionId });
     }
     if (!options.fetchImpl || !options.resolveInstanceWeb || !instance.registrationToken) {
       throw Object.assign(new Error("Managed instance Session association is unavailable."), { code: "STORY_SESSION_ASSOCIATION_UNAVAILABLE", statusCode: 503 });

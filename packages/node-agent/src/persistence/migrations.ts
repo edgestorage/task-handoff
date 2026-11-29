@@ -681,6 +681,25 @@ DROP TABLE na_th_mini_app_revisions;
 ALTER TABLE na_th_mini_app_revisions_next RENAME TO na_th_mini_app_revisions;
 `;
 
+const assistantStoryDomain = `
+CREATE TABLE na_assistant_stories (
+  story_id TEXT PRIMARY KEY NOT NULL REFERENCES na_stories(id) ON DELETE CASCADE ON UPDATE CASCADE,
+  target_instance_id TEXT NOT NULL,
+  cwd_folder_id TEXT NOT NULL,
+  hidden_at TEXT,
+  revision INTEGER NOT NULL CHECK(revision > 0),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX na_assistant_stories_target_instance_idx ON na_assistant_stories(target_instance_id);
+CREATE TABLE na_assistant_story_defaults (
+  singleton_key INTEGER PRIMARY KEY NOT NULL CHECK(singleton_key = 1),
+  story_id TEXT NOT NULL REFERENCES na_assistant_stories(story_id) ON DELETE CASCADE ON UPDATE CASCADE,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+`;
+
 // All Node Agent domains share this immutable migration sequence.
 export const nodeAgentMigrations = [
   migration("0001_story_domain", initialStoryDomain),
@@ -714,4 +733,5 @@ export const nodeAgentMigrations = [
   migration("0025_th_mini_app_backend_packages", thMiniAppBackendPackages),
   migration("0026_th_mini_app_unified_manifest", thMiniAppUnifiedManifest),
   migration("0027_th_mini_app_single_manifest_revision", thMiniAppSingleManifestRevision, { foreignKeysOff: true }),
+  migration("0028_assistant_story_domain", assistantStoryDomain),
 ] as const;

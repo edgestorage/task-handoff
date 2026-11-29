@@ -12,7 +12,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { MenuView, type MenuAction } from '../components/InlineMenuView';
-import { BookOpen, MessageSquare } from 'lucide-react-native';
+import { BookOpen, BotMessageSquare, MessageSquare } from 'lucide-react-native';
 import { aiSessionStatusGroup, nodeIsVisible, normalizeManualStoryOrder, reorderStoryKeys, storySessionAttentionByKey } from '@task-handoff/control-plane-client';
 import type { Story, StoryDocument } from '@task-handoff/protocol/stories';
 
@@ -52,6 +52,11 @@ import {
 } from './story-tree-model';
 import { getStoryViewPreferences, subscribeStoryViewPreferences, updateStoryViewPreferences } from './story-view-preferences';
 import { useActiveStories } from './use-active-stories';
+import {
+  excludeLocalAssistantStory,
+  localAssistantSessionDefaults,
+  mobileLocalAssistantPresentation,
+} from './local-assistant-story';
 import { useStoryNodeFilter } from './use-story-node-filter';
 
 type StoryInboxProps = {
@@ -84,7 +89,7 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
   const { filter: nodeFilter } = useStoryNodeFilter();
   const preferences = useSyncExternalStore(subscribeStoryViewPreferences, getStoryViewPreferences, getStoryViewPreferences);
   const { controller: storyList, state: storyState } = useActiveStories();
-  const { stories, unavailableNodeIds, phase, error } = storyState;
+  const { stories, unavailableNodeIds, phase, error, localAssistant } = storyState;
   const savedExpandedStoryKeys = useSyncExternalStore(subscribeExpandedStoryKeys, getExpandedStoryKeys, getExpandedStoryKeys);
   const expandedStoryKeys = useMemo(() => new Set(savedExpandedStoryKeys), [savedExpandedStoryKeys]);
   const [expandedDocumentKeys, setExpandedDocumentKeys] = useState<Set<string>>(() => new Set());
@@ -115,7 +120,13 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
     const node = nodesById.get(nodeId);
     return node ? nodeDisplayName(node, t) : nodeId;
   }, [nodesById, t]);
-  const visibleStories = useMemo(() => stories.filter((story) => nodeIsVisible(nodeFilter, story.ownerNodeId)), [nodeFilter, stories]);
+  const assistantPresentation = useMemo(() => mobileLocalAssistantPresentation(localAssistant), [localAssistant]);
+  const assistantStory = assistantPresentation.kind === 'visible' ? assistantPresentation.story : undefined;
+  const assistantSnapshot = assistantPresentation.kind === 'visible' || assistantPresentation.kind === 'hidden' ? assistantPresentation.snapshot : undefined;
+  const assistantPlaceholder = assistantPresentation.kind === 'unavailable';
+  const allStories = useMemo(() => excludeLocalAssistantStory(stories, localAssistant), [localAssistant, stories]);
+  const sessionStories = useMemo(() => assistantStory ? [assistantStory, ...allStories] : allStories, [allStories, assistantStory]);
+  const visibleStories = useMemo(() => allStories.filter((story) => nodeIsVisible(nodeFilter, story.ownerNodeId)), [allStories, nodeFilter]);
   const visibleUnavailableNodeIds = useMemo(() => unavailableNodeIds.filter((nodeId) => nodeIsVisible(nodeFilter, nodeId)), [nodeFilter, unavailableNodeIds]);
   const sessionForest = useMemo(() => storyTreeSessionForest(sessions), [sessions]);
   const sessionAttention = useMemo(() => {
@@ -123,8 +134,8 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
     return storySessionAttentionByKey(sessionForest, (instanceId) => nodeIds.get(instanceId));
   }, [directory.instances, sessionForest]);
   const sessionsByStory = useMemo(
-    () => groupStoryTreeSessions(stories, directory.instances, sessionForest, expandedSessionIds),
-    [directory.instances, expandedSessionIds, sessionForest, stories],
+    () => groupStoryTreeSessions(sessionStories, directory.instances, sessionForest, expandedSessionIds),
+    [directory.instances, expandedSessionIds, sessionForest, sessionStories],
   );
   const nodesWithUnassignedSessions = useMemo(() => {
     const unassignedInstanceIds = unassignedStoryRootInstanceIds(sessions);
@@ -136,7 +147,9 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
   }, [directory.instances, sessions]);
   const displayedManualKeys = reorderedStoryKeys ?? preferences.manualKeys;
   const sortedStories = useMemo(() => sortStoryTree(visibleStories, locale, preferences.sortMode, sessionsByStory, displayedManualKeys), [displayedManualKeys, locale, preferences.sortMode, sessionsByStory, visibleStories]);
-  const storyListExtraData = useMemo(() => ({ draggingStoryKey, expandedStoryKeys, reorderedStoryKeys, settlingStoryKey, storyDragShiftsByKey }), [draggingStoryKey, expandedStoryKeys, reorderedStoryKeys, settlingStoryKey, storyDragShiftsByKey]);
+  const displayedStories = useMemo(() => assistantStory ? [assistantStory, ...sortedStories] : sortedStories, [assistantStory, sortedStories]);
+  const assistantStoryKey = assistantStory ? storyTreeKey(assistantStory) : undefined;
+  const storyListExtraData = useMemo(() => ({ assistantPresentation, draggingStoryKey, expandedStoryKeys, reorderedStoryKeys, settlingStoryKey, storyDragShiftsByKey }), [assistantPresentation, draggingStoryKey, expandedStoryKeys, reorderedStoryKeys, settlingStoryKey, storyDragShiftsByKey]);
   useEffect(() => {
     if (!settlingStoryKey) return;
     const timer = setTimeout(() => {
@@ -156,15 +169,22 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
     return () => cancelAnimationFrame(frame);
   }, [reorderedStoryKeys, settlingStoryKey, storyDragOffsetY]);
   useEffect(() => {
-    if (!stories.length || manualOrderPreview) return;
+    if (!allStories.length || manualOrderPreview) return;
     const manualKeys = preferences.sortMode === 'manual'
-      ? normalizeManualStoryOrder(stories, preferences.manualKeys)
-      : sortStoryTree(stories, locale, preferences.sortMode, sessionsByStory).map(storyTreeKey);
+      ? normalizeManualStoryOrder(allStories, preferences.manualKeys)
+      : sortStoryTree(allStories, locale, preferences.sortMode, sessionsByStory).map(storyTreeKey);
     if (!sameStringOrder(manualKeys, preferences.manualKeys)) updateStoryViewPreferences({ manualKeys });
-  }, [locale, manualOrderPreview, preferences.manualKeys, preferences.sortMode, sessionsByStory, stories]);
+  }, [allStories, locale, manualOrderPreview, preferences.manualKeys, preferences.sortMode, sessionsByStory]);
   const refresh = useCallback(async () => { await storyList?.refresh().catch(() => undefined); }, [storyList]);
   const pullToRefresh = usePullToRefresh(refresh);
   const replaceStory = useCallback((updated: Story) => storyList?.replaceStory(updated), [storyList]);
+  const hideAssistant = useCallback(async () => {
+    if (!runtime.api || !assistantSnapshot) return;
+    try {
+      const snapshot = await runtime.api.stories.hideLocalAssistant({ expectedRevision: assistantSnapshot.assistant.revision });
+      storyList?.replaceLocalAssistant(snapshot);
+    } catch (cause) { Alert.alert(t('stories.saveError'), cause instanceof Error ? cause.message : String(cause)); }
+  }, [assistantSnapshot, runtime.api, storyList, t]);
   const toggleArchive = useCallback(async (story: Story) => {
     if (!runtime.api) return;
     try { replaceStory(story.archivedAt ? await runtime.api.stories.restore(story.id, story.ownerNodeId) : await runtime.api.stories.archive(story.id, story.ownerNodeId)); }
@@ -190,7 +210,7 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
     const index = sortedStories.findIndex((story) => storyTreeKey(story) === key);
     const target = sortedStories[index + offset];
     if (index < 0 || !target) return;
-    const manualKeys = normalizeManualStoryOrder(stories, preferences.manualKeys);
+    const manualKeys = normalizeManualStoryOrder(allStories, preferences.manualKeys);
     updateStoryViewPreferences({ manualKeys: reorderStoryKeys(manualKeys, key, storyTreeKey(target), offset < 0 ? 'before' : 'after') });
   };
   const settleDraggedStory = (key: string, offsetY: number) => {
@@ -209,8 +229,8 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
   };
   const beginStoryDrag = (key: string) => {
     const sourceOrder = sortedStories.map(storyTreeKey);
-    const baseManualOrder = normalizeManualStoryOrder(stories, preferences.manualKeys);
-    let cursor = 0;
+    const baseManualOrder = normalizeManualStoryOrder(allStories, preferences.manualKeys);
+    let cursor = assistantStoryKey ? (storyGroupHeights.current.get(assistantStoryKey) ?? 0) + STORY_TREE_ROW_GAP : 0;
     const targets = sourceOrder.flatMap((candidateKey) => {
       const height = storyDragRowHeight(
         expandedStoryKeys.has(candidateKey),
@@ -281,8 +301,9 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
   };
 
 
-  const loadingInitialStories = stories.length === 0 && (phase === 'idle' || phase === 'loading' || phase === 'offline');
-  const emptyUnavailable = sortedStories.length === 0 && visibleUnavailableNodeIds.length > 0;
+  const hasPinnedAssistant = Boolean(assistantStory || assistantPlaceholder);
+  const loadingInitialStories = sortedStories.length === 0 && !hasPinnedAssistant && (phase === 'idle' || phase === 'loading' || phase === 'offline');
+  const emptyUnavailable = sortedStories.length === 0 && !hasPinnedAssistant && visibleUnavailableNodeIds.length > 0;
   const emptyError = phase === 'error' || emptyUnavailable;
   if (loadingInitialStories) return <InitialSyncLoading
     connection={{ phase: runtime.phase, relay: runtime.profile?.access.kind === 'cloud-relay' }}
@@ -291,19 +312,31 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
   />;
   return <><FlatList
     contentContainerStyle={adaptiveContentContainerStyle(
-      [styles.content, sortedStories.length === 0 && styles.emptyContent],
+      [styles.content, sortedStories.length === 0 && !hasPinnedAssistant && styles.emptyContent],
       adaptive.contentInsets,
     )}
     contentInsetAdjustmentBehavior="automatic"
-    data={sortedStories}
+    data={displayedStories}
     extraData={storyListExtraData}
     keyExtractor={storyTreeKey}
-    ListEmptyComponent={<EmptyState
+    ListEmptyComponent={assistantPlaceholder ? null : <EmptyState
       icon={emptyError ? 'alert-circle-outline' : 'book-outline'}
       iconColor={emptyError ? colors.error : undefined}
       message={error || (emptyUnavailable ? t('stories.loadError') : t('stories.empty'))}
       style={styles.emptyState}
     />}
+    ListHeaderComponent={assistantPlaceholder ? <View style={[styles.storyGroup, { backgroundColor: colors.surface, borderColor: colors.workbenchCardBorder }]} testID="story-assistant-unavailable">
+      <View style={styles.storyRow}>
+        <View style={styles.disclosure} />
+        <View style={styles.storyLink}>
+          <View style={styles.storyIcon}><BotMessageSquare color={colors.textMuted} size={18} /></View>
+          <View style={styles.rowCopy}>
+            <Text numberOfLines={1} style={[styles.title, { color: colors.textMuted }]}>{t('stories.assistant.title')}</Text>
+            <Text style={[styles.unavailable, { color: colors.noticeText }]}>{t('stories.assistant.unavailable')}</Text>
+          </View>
+        </View>
+      </View>
+    </View> : null}
     onRefresh={pullToRefresh.onRefresh}
     refreshing={pullToRefresh.refreshing}
     scrollIndicatorInsets={adaptive.scrollIndicatorInsets}
@@ -312,6 +345,7 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
     testID="story-list"
     renderItem={({ item: story }) => {
         const key = storyTreeKey(story);
+        const isAssistant = assistantStoryKey === key;
         const expanded = expandedStoryKeys.has(key);
         const unavailable = unavailableNodeIds.includes(story.ownerNodeId);
         const storyUnavailable = unavailable || nodesById.get(story.ownerNodeId)?.status !== 'online';
@@ -320,7 +354,9 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
         const attention = sessionAttention.get(key);
         const attentionColor = attention === 'approval' ? colors.sessionWaiting : attention === 'failed' ? colors.error : colors.primary;
         const documents = visibleStoryTreeDocuments(story.documents, expandedDocumentKeys.has(key));
-        const newSessionDefaults = storyAiSessionCreationDefaults(directory.instances, sessions, story.id, story.ownerNodeId);
+        const newSessionDefaults = isAssistant
+          ? localAssistantSessionDefaults(assistantSnapshot, directory.instances, story.ownerNodeId) || {}
+          : storyAiSessionCreationDefaults(directory.instances, sessions, story.id, story.ownerNodeId);
         const isSelected = Boolean(
           selected
           && !selected.instanceId
@@ -364,8 +400,12 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
               { id: 'add-action', image: 'play.fill', title: t('stories.createAction'), attributes: { disabled: Boolean(story.archivedAt) } },
               { id: 'add-automation', image: 'calendar.badge.clock', title: t('stories.addAutomation'), attributes: { disabled: Boolean(story.archivedAt) } },
               { id: 'edit', image: 'pencil', title: t('stories.edit') },
-              { id: 'archive', image: story.archivedAt ? 'arrow.uturn.backward' : 'archivebox', title: t(story.archivedAt ? 'stories.restore' : 'stories.archive') },
-              { id: 'delete', image: 'trash', title: t('common.remove'), attributes: { destructive: true } },
+              ...(isAssistant ? [
+                { id: 'hide-assistant', image: 'eye.slash', title: t('stories.assistant.hide') },
+              ] : [
+                { id: 'archive', image: story.archivedAt ? 'arrow.uturn.backward' : 'archivebox', title: t(story.archivedAt ? 'stories.restore' : 'stories.archive') },
+                { id: 'delete', image: 'trash', title: t('common.remove'), attributes: { destructive: true } },
+              ]),
             ] as MenuAction[]}
             onPressAction={({ nativeEvent }) => {
               if (nativeEvent.event === 'new-session' && newSessionDefaults.instanceId) {
@@ -375,6 +415,7 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
               else if (nativeEvent.event === 'add-action') onAddAction?.(story);
               else if (nativeEvent.event === 'add-automation') onAddAutomation?.(story);
               else if (nativeEvent.event === 'edit') onEdit(story);
+              else if (nativeEvent.event === 'hide-assistant') void hideAssistant();
               else if (nativeEvent.event === 'archive') void toggleArchive(story);
               else if (nativeEvent.event === 'delete') removeStory(story);
             }}
@@ -384,7 +425,7 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
           >
           <Pressable accessibilityLabel={attention ? `${story.title}, ${t(storyAttentionLabels[attention])}` : undefined} accessibilityRole="button" accessibilityState={{ disabled: storyUnavailable, selected: isSelected }} disabled={storyUnavailable} onPress={() => onOpen(story)} onPressIn={() => setPressedStoryKey(key)} onPressOut={() => setPressedStoryKey((current) => current === key ? undefined : current)} style={styles.storyLink}>
             <View style={styles.storyIcon} testID={`story-icon-${key}`}>
-              <BookOpen color={storyIconColor} size={18} />
+              {isAssistant ? <BotMessageSquare color={storyIconColor} size={18} /> : <BookOpen color={storyIconColor} size={18} />}
               {attention ? <View style={[styles.storyAttentionBadge, { backgroundColor: attention === 'running' ? colors.surface : attentionColor, borderColor: colors.surface }]} testID={`story-attention-${key}`}>
                 {attention === 'running' ? <View style={[styles.storyAttentionRing, { borderColor: attentionColor }]} testID={`story-attention-ring-${key}`} /> : null}
               </View> : null}
@@ -399,7 +440,7 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
             </View>
           </Pressable>
           </MenuView>
-          {preferences.sortMode === 'manual' ? <ReorderDragHandle
+          {!isAssistant && preferences.sortMode === 'manual' ? <ReorderDragHandle
             disabled={sortedStories.length < 2}
             dragTranslationY={storyDragOffsetY}
             label={t('stories.sort.reorder', { name: story.title })}

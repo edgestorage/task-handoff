@@ -102,7 +102,11 @@ import { StoryDecisionCommandService } from "./stories/decision-service.ts";
 import { openNodeAgentDatabase } from "./persistence/database.ts";
 import { createNodeAgentRepository } from "./persistence/repository.ts";
 import { InstanceIdleSessionRetentionCoordinator, StoryIdleSessionRetentionCoordinator } from "./stories/idle-retention.ts";
+import { AssistantStoryService, type AssistantStoryInitializationResult } from "./stories/assistant-service.ts";
+import { resolveAssistantWorkspacePath } from "./assistant-workspace.ts";
 import { StoryChangedEventType, StoryDecisionChangedEventType } from "@task-handoff/protocol/stories";
+import { AssistantStoryChangedEventType } from "@task-handoff/protocol/assistant-stories";
+import { NODE_AGENT_CAPABILITIES_CHANGED_EVENT_TYPE } from "@task-handoff/protocol/node-agent-capabilities";
 import { registerRuntimeRoutes } from "./runtimes/routes.ts";
 import { registerInstanceManagementRoutes } from "./instances/routes.ts";
 import { registerInstanceLifecycleRoutes } from "./instances/lifecycle-routes.ts";
@@ -187,6 +191,7 @@ declare module "fastify" {
     nodeAgentCloudRelay?: NodeAgentCloudRelayClient;
     nodeAgentListenerManager?: NodeAgentExternalListenerManager;
     nodeAgentEnsureDefaultWorkspaceInstance?: () => DefaultWorkspaceInstanceInitializationResult;
+    nodeAgentEnsureDefaultAssistant?: (defaultInstanceId?: string) => Promise<AssistantStoryInitializationResult>;
     nodeAgentRestoreManagedInstances?: () => Promise<void>;
     nodeAgentRecoverManagedInstances?: () => Promise<void>;
     nodeAgentStartRecoverySupervisor?: () => void;
@@ -265,6 +270,8 @@ export type CreateNodeAgentAppOptions = {
   builtinProjectsDir?: string;
   /** Test-only default workspace path override. Production uses `~/th-workspace`. */
   defaultWorkspacePath?: string;
+  /** Test-only assistant workspace override. Production uses the config-root th-assistant directory. */
+  assistantWorkspacePath?: string;
   /** Test-only lock-path injection. Production always uses the host-user global lock. */
   localControlledInstanceLockPath?: string;
   resolveRuntimeArtifactRelease?: (version: string, platform: string, arch: string) => Promise<PublishedRuntimeArtifact>;
@@ -360,6 +367,7 @@ function isInstanceReportRoute(url: string) {
   return /^\/api\/node-agent\/instances\/[^/]+\/(register|heartbeat|capabilities)$/.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/git-credentials\//.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/stories\/[^/]+\/context\/resolve$/.test(path)
+    || /^\/api\/node-agent\/instances\/[^/]+\/assistant-story-policy$/.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/story-agent-tools$/.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/th-mini-app-agent-tools$/.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/ai-sessions\/[^/]+\/th-mini-app-agent-tools\/[^/]+$/.test(path)
@@ -856,6 +864,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
   const arch = options.arch || process.arch;
   const state = new NodeAgentState(paths, nodeId, endpoint, containerUrl, port, platform, storyRepository);
   const defaultWorkspacePath = resolveDefaultWorkspacePath(options.defaultWorkspacePath);
+  const assistantWorkspacePath = resolveAssistantWorkspacePath(paths.dataDir, options.assistantWorkspacePath);
   state.node.connectionMode = connectionMode;
   state.node.controlEndpoint = controlEndpoint;
   state.node.endpoint = controlEndpoint;
@@ -1189,6 +1198,10 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
         || controlledInstanceAcceptsTraffic(instance),
     },
   });
+  const assistantStories = new AssistantStoryService(state, stories, storyRepository, {
+    workspacePath: assistantWorkspacePath,
+    publish: (event) => eventForwarder.publish(AssistantStoryChangedEventType, event, { nodeId }),
+  });
   const publishThMiniAppEvent = createThMiniAppEventPublisher(eventForwarder);
   const thMiniApps = new ThMiniAppService({
     state,
@@ -1433,7 +1446,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
       await storyToolPolicyInvalidation.notify({ storyId, revision: resolution.revision });
     },
   );
-  const storyActionExecution = new StoryActionExecutionService(state, stories, fetchImpl, resolveInstanceWeb);
+  const storyActionExecution = new StoryActionExecutionService(state, stories, fetchImpl, resolveInstanceWeb, assistantStories);
   const storyAiSessionRead = new StoryAiSessionReadService(state, fetchImpl, resolveInstanceWeb, eventForwarder);
   const storyAiSessionCloser = new StoryAiSessionCloseService(fetchImpl, resolveInstanceWeb);
   const storyContextSettings = new StoryContextSettingsService(
@@ -1499,6 +1512,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
         void thMiniApps.publishCurrentState(record.instanceId, record.id, record.stateRevision);
       }
     },
+    assistantStories,
   );
   await storyCommands.init();
   await storyScheduler.start();
@@ -1981,6 +1995,11 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
 
   app.decorate("nodeAgentRestoreManagedInstances", () => recoverySupervisor.restoreManagedInstances());
   app.decorate("nodeAgentEnsureDefaultWorkspaceInstance", () => state.ensureDefaultWorkspaceInstance(defaultWorkspacePath));
+  app.decorate("nodeAgentEnsureDefaultAssistant", async (defaultInstanceId?: string) => {
+    const result = await assistantStories.initialize(defaultInstanceId);
+    eventForwarder.publish(NODE_AGENT_CAPABILITIES_CHANGED_EVENT_TYPE, {}, { nodeId });
+    return result;
+  });
   app.decorate("nodeAgentRecoverManagedInstances", () => recoverySupervisor.recoverManagedInstances());
   app.decorate("nodeAgentStartRecoverySupervisor", () => recoverySupervisor.start());
   app.decorate("nodeAgentStartRuntimeAvailabilityMonitor", () => runtimeAvailability.start());
@@ -2021,6 +2040,9 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
       agentTools: true,
       agentToolCapabilities: { policy: true, actions: true, automations: true, aiSessionRead: true, decisions: true, thMiniApps: thMiniAppsEnabled },
       contextSettings: { settings: true, projects: true, sessionPrompting: true },
+      ...(assistantStories.status().ready
+        ? { assistantStories: { defaultEntry: true, workspaceUpdate: true, visibility: true } }
+        : {}),
       sessionRetention: true,
       maxFileBytes: 32 * 1024 * 1024,
       maxBatchPaths: 20,
@@ -2192,6 +2214,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     agentRuns,
     ...(thMiniAppsEnabled ? { thMiniApps, ...(thMiniAppDebug ? { thMiniAppDebug } : {}) } : {}),
     onToolPolicyInvalidated: (event) => storyToolPolicyInvalidation.notify(event),
+    assistantStories,
   });
 
   registerEnvironmentTemplateRoutes(app, environmentTemplates);
@@ -2567,8 +2590,12 @@ export async function runNodeAgentServer(options: RunNodeAgentServerOptions) {
     };
     const app = await createNodeAgentApp(effectiveOptions);
     startup("application initialized", { ipcPath });
+    let defaultWorkspaceInstanceId: string | undefined;
+    let defaultWorkspaceReady = false;
     try {
       const initialized = app.nodeAgentEnsureDefaultWorkspaceInstance?.();
+      defaultWorkspaceInstanceId = initialized?.instanceId;
+      defaultWorkspaceReady = true;
       if (initialized) {
         startup("default workspace instance ensured", {
           status: initialized.status,
@@ -2580,6 +2607,23 @@ export async function runNodeAgentServer(options: RunNodeAgentServerOptions) {
       const message = error instanceof Error ? error.message : String(error);
       startup("default workspace instance initialization failed", { error: message });
       app.log.warn({ error: message }, "default workspace instance initialization failed");
+    }
+    if (defaultWorkspaceReady) {
+      try {
+        const initialized = await app.nodeAgentEnsureDefaultAssistant?.(defaultWorkspaceInstanceId);
+        if (initialized) {
+          startup("default assistant ensured", {
+            status: initialized.status,
+            storyId: initialized.snapshot.story.id,
+            instanceId: initialized.snapshot.assistant.targetInstanceId,
+            folderId: initialized.snapshot.assistant.cwdFolderId,
+          });
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        startup("default assistant initialization failed", { error: message });
+        app.log.warn({ error: message }, "default assistant initialization failed");
+      }
     }
     const nodeAgentState = app.nodeAgentState;
     if (!nodeAgentState) {

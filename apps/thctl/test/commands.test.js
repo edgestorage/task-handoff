@@ -565,3 +565,50 @@ test("story automation create, update and remove follow the declared wire routes
   const removeCall = fake.state.calls.find((call) => call.method === "DELETE" && call.path === "/api/stories/story_fake000001/automations/auto_fake000001");
   assert.equal(removeCall.search, "?nodeId=node_fake0000001");
 });
+test("story assistant commands read, update, hide and show the local default assistant", async () => {
+  const { store, fake } = await signedIn();
+
+  const status = capture();
+  assert.equal(await runCli(["node", "thctl", "story", "assistant", "status"], { store, streams: status.streams, fetchImpl: fake.fetchImpl, isTty: false }), 0, status.stderr());
+  const initial = JSON.parse(status.stdout());
+  assert.equal(initial.status, "available");
+  assert.equal(initial.snapshot.assistant.revision, 3);
+
+  const dryRun = capture();
+  assert.equal(await runCli([
+    "node", "thctl", "story", "assistant", "update", "--instance", "instance_fake001", "--folder", "folder_fake00001", "--revision", "3", "--dry-run",
+  ], { store, streams: dryRun.streams, fetchImpl: fake.fetchImpl, isTty: false }), 0, dryRun.stderr());
+  assert.deepEqual(JSON.parse(dryRun.stdout()), {
+    dryRun: true,
+    method: "PUT",
+    path: "/api/local-assistant-story/workspace",
+    body: { input: { expectedRevision: 3, targetInstanceId: "instance_fake001", cwdFolderId: "folder_fake00001" } },
+  });
+
+  const updated = capture();
+  assert.equal(await runCli([
+    "node", "thctl", "story", "assistant", "update", "--instance", "instance_fake001", "--folder", "folder_fake00001", "--revision", "3", "--yes",
+  ], { store, streams: updated.streams, fetchImpl: fake.fetchImpl, isTty: false }), 0, updated.stderr());
+  assert.equal(JSON.parse(updated.stdout()).assistant.revision, 4);
+
+  const conflict = capture();
+  assert.equal(await runCli([
+    "node", "thctl", "story", "assistant", "update", "--instance", "instance_fake001", "--folder", "folder_conflict", "--revision", "4", "--yes",
+  ], { store, streams: conflict.streams, fetchImpl: fake.fetchImpl, isTty: false }), 8);
+  assert.equal(JSON.parse(conflict.stderr()).error.code, "ASSISTANT_STORY_WORKSPACE_CONFLICT");
+
+  const hidden = capture();
+  assert.equal(await runCli(["node", "thctl", "story", "assistant", "hide", "--revision", "4", "--yes"], { store, streams: hidden.streams, fetchImpl: fake.fetchImpl, isTty: false }), 0, hidden.stderr());
+  assert.equal(JSON.parse(hidden.stdout()).assistant.revision, 5);
+  assert.ok(JSON.parse(hidden.stdout()).assistant.hiddenAt);
+
+  const hiddenStatus = capture();
+  assert.equal(await runCli(["node", "thctl", "story", "assistant", "status"], { store, streams: hiddenStatus.streams, fetchImpl: fake.fetchImpl, isTty: false }), 0, hiddenStatus.stderr());
+  assert.ok(JSON.parse(hiddenStatus.stdout()).snapshot.assistant.hiddenAt);
+
+  const shown = capture();
+  assert.equal(await runCli(["node", "thctl", "story", "assistant", "show", "--yes"], { store, streams: shown.streams, fetchImpl: fake.fetchImpl, isTty: false }), 0, shown.stderr());
+  const shownSnapshot = JSON.parse(shown.stdout());
+  assert.equal(shownSnapshot.assistant.revision, 6);
+  assert.equal(shownSnapshot.assistant.hiddenAt, undefined);
+});

@@ -261,6 +261,24 @@ export function createFakeControlPlane(options = {}) {
     createdAt: now,
     updatedAt: now,
   };
+  const assistantStory = {
+    ...story,
+    id: "story_fake000002",
+    title: "Local assistant",
+  };
+  let assistantSnapshot = {
+    protocolVersion: "2026-11-29",
+    nodeId: nodeEntry.id,
+    story: assistantStory,
+    assistant: {
+      storyId: assistantStory.id,
+      targetInstanceId: instanceEntry.id,
+      cwdFolderId: "folder_fake00001",
+      revision: 3,
+      createdAt: now,
+      updatedAt: now,
+    },
+  };
   const automation = {
     id: "auto_fake000001",
     storyId: story.id,
@@ -849,6 +867,37 @@ export function createFakeControlPlane(options = {}) {
     if (method === "DELETE" && /^\/api\/controlled-instances\/[^/]+\/ai-sessions\/[^/]+\/queue\/[^/]+$/.test(path)) {
       const segments = path.split("/");
       return json(200, { data: { sessionId: segments[4], queueRevision: 1, action: "remove", queueId: segments.at(-1) } });
+    }
+    if (method === "GET" && path === "/api/local-assistant-story") {
+      return json(200, { data: { status: "available", snapshot: assistantSnapshot } });
+    }
+    if (method === "PUT" && path === "/api/local-assistant-story/workspace") {
+      if (body?.input?.cwdFolderId === "folder_conflict") {
+        return errorResponse(409, "ASSISTANT_STORY_WORKSPACE_CONFLICT", "The assistant workspace is invalid for the target instance.");
+      }
+      assistantSnapshot = {
+        ...assistantSnapshot,
+        assistant: {
+          ...assistantSnapshot.assistant,
+          targetInstanceId: body?.input?.targetInstanceId ?? assistantSnapshot.assistant.targetInstanceId,
+          cwdFolderId: body?.input?.cwdFolderId ?? assistantSnapshot.assistant.cwdFolderId,
+          revision: assistantSnapshot.assistant.revision + 1,
+          updatedAt: now,
+        },
+      };
+      return json(200, { data: assistantSnapshot });
+    }
+    if (method === "POST" && (path === "/api/local-assistant-story/hide" || path === "/api/local-assistant-story/show")) {
+      assistantSnapshot = {
+        ...assistantSnapshot,
+        assistant: {
+          ...assistantSnapshot.assistant,
+          ...(path.endsWith('/hide') ? { hiddenAt: now } : { hiddenAt: undefined }),
+          revision: assistantSnapshot.assistant.revision + 1,
+          updatedAt: now,
+        },
+      };
+      return json(200, { data: assistantSnapshot });
     }
     if (method === "GET" && path === "/api/stories") return json(200, { data: { stories: [story], unavailableNodeIds: [] } });
     if (method === "POST" && path === "/api/stories") return json(201, { data: { ...story, id: "story_new00000001", title: body?.input?.title ?? story.title } });

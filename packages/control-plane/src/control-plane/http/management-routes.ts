@@ -20,6 +20,7 @@ import { registerNodeRoutes } from "./node-routes.ts";
 import { registerSessionRoutes } from "./session-routes.ts";
 import { registerTriggerRoutes } from "./trigger-routes.ts";
 import { registerStoryRoutes } from "./story-routes.ts";
+import { registerLocalAssistantStoryRoutes } from "./local-assistant-story-routes.ts";
 import { registerThMiniAppRoutes } from "./th-mini-app-routes.ts";
 import { registerAgentOrchestrationRoutes, registerAgentRoutes } from "./agent-routes.ts";
 import type { ControlPlaneAgentAggregator } from "../agents/agent-aggregator.ts";
@@ -77,6 +78,7 @@ export function registerControlPlaneManagementRoutes(options: RegisterControlPla
   registerTriggerRoutes({ app, service, events });
   registerChatGatewayRoutes({ app, service, chatGateway });
   registerStoryRoutes(app, service);
+  registerLocalAssistantStoryRoutes(app, service);
   registerThMiniAppRoutes(app, service);
   registerAgentRoutes(app, service, agentAggregator);
   registerAgentOrchestrationRoutes(app, service, agentAggregator);

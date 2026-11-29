@@ -9,6 +9,7 @@ import { useMobileControlPlaneRuntime } from '../src/control-plane/use-mobile-co
 import type { MobileControlPlaneDomain } from '../src/control-plane/use-mobile-control-plane-runtime';
 import { useActiveDirectories } from '../src/directories/use-directories';
 import { useActiveAiSessions, useActiveAiSessionsSnapshot } from '../src/ai-sessions/use-active-sessions';
+import { useActiveStories } from '../src/stories/use-active-stories';
 
 jest.mock('expo-crypto', () => ({ randomUUID: () => 'action-request-1' }));
 jest.mock('@expo/ui/community/menu', () => ({
@@ -25,6 +26,7 @@ jest.mock('expo-router', () => ({
 jest.mock('../src/control-plane/use-mobile-control-plane-runtime', () => { const useMobileControlPlaneRuntime = jest.fn(); return { useMobileControlPlaneRuntime, useOptionalMobileControlPlaneRuntime: useMobileControlPlaneRuntime }; });
 jest.mock('../src/directories/use-directories', () => ({ useActiveDirectories: jest.fn() }));
 jest.mock('../src/ai-sessions/use-active-sessions', () => ({ useActiveAiSessions: jest.fn(), useActiveAiSessionsSnapshot: jest.fn() }));
+jest.mock('../src/stories/use-active-stories', () => ({ useActiveStories: jest.fn() }));
 
 const instance = ControlPlaneInstanceDirectoryEntrySchema.parse({
   id: 'instance-1',
@@ -64,6 +66,7 @@ const mockRuntime = jest.mocked(useMobileControlPlaneRuntime);
 const mockDirectories = jest.mocked(useActiveDirectories);
 const mockSessions = jest.mocked(useActiveAiSessionsSnapshot);
 const mockActiveSessions = jest.mocked(useActiveAiSessions);
+const mockActiveStories = jest.mocked(useActiveStories);
 
 test('ignores null native layout events from iOS transitions', () => {
   expect(layoutFromEvent(null)).toBeUndefined();
@@ -74,6 +77,10 @@ test('ignores null native layout events from iOS transitions', () => {
 beforeEach(() => {
   jest.clearAllMocks();
   mockActiveSessions.mockReturnValue({ actions: { close: jest.fn() }, refresh: jest.fn().mockResolvedValue(undefined) } as unknown as ReturnType<typeof useActiveAiSessions>);
+  mockActiveStories.mockReturnValue({
+    controller: undefined,
+    state: { stories: [], unavailableNodeIds: [], phase: 'ready', localAssistantPhase: 'ready' },
+  } as unknown as ReturnType<typeof useActiveStories>);
 });
 
 test('a failed Story detail recovers on its owner node event without reopening the screen', async () => {

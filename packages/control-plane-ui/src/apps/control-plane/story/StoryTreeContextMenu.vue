@@ -19,23 +19,29 @@
     <ContextMenuItem class="ai-session-context-menu-item danger" :disabled="!sessionCount || closingAllSessions" @select="$emit('close-all-sessions')">
       <CircleX :size="14" /><span>{{ t(closingAllSessions ? "stories.closingAllSessions" : "stories.closeAllSessions") }}</span>
     </ContextMenuItem>
-    <ContextMenuItem class="ai-session-context-menu-item" @select="$emit('toggle-archive')">
-      <Archive v-if="!story.archivedAt" :size="14" /><RotateCcw v-else :size="14" /><span>{{ t(story.archivedAt ? "common.actions.restore" : "common.actions.archive") }}</span>
+    <ContextMenuItem v-if="assistant" class="ai-session-context-menu-item" @select="$emit('hide')">
+      <EyeOff :size="14" /><span>{{ t("stories.assistant.hide") }}</span>
     </ContextMenuItem>
-    <ContextMenuItem class="ai-session-context-menu-item danger" @select="$emit('delete')">
-      <Trash2 :size="14" /><span>{{ t("common.actions.delete") }}</span>
-    </ContextMenuItem>
+    <template v-else>
+      <ContextMenuItem class="ai-session-context-menu-item" @select="$emit('toggle-archive')">
+        <Archive v-if="!story.archivedAt" :size="14" /><RotateCcw v-else :size="14" /><span>{{ t(story.archivedAt ? "common.actions.restore" : "common.actions.archive") }}</span>
+      </ContextMenuItem>
+      <ContextMenuItem class="ai-session-context-menu-item danger" @select="$emit('delete')">
+        <Trash2 :size="14" /><span>{{ t("common.actions.delete") }}</span>
+      </ContextMenuItem>
+    </template>
   </ContextMenuContent>
 </template>
 
 <script setup lang="ts">
-import { Archive, CalendarClock, CircleX, Link, MessageSquarePlus, Pencil, Play, RotateCcw, Trash2 } from "@lucide/vue";
+import { Archive, CalendarClock, CircleX, EyeOff, Link, MessageSquarePlus, Pencil, Play, RotateCcw, Trash2 } from "@lucide/vue";
 import type { Story } from "@task-handoff/protocol/stories";
 import { useI18n } from "vue-i18n";
 import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from "../../../components/ui/context-menu";
 
 defineProps<{
   story: Story;
+  assistant?: boolean;
   canNewSession: boolean;
   canAddExisting: boolean;
   sessionCount: number;
@@ -51,6 +57,7 @@ defineEmits<{
   "close-all-sessions": [];
   "toggle-archive": [];
   delete: [];
+  hide: [];
 }>();
 
 const { t } = useI18n();

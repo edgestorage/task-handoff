@@ -100,7 +100,9 @@ test("node visibility preference reads the Story-only key once for existing brow
 test("story list filters by the selected owner node", () => {
   assert.match(storyView, /nodeFilter\?: NodeVisibilityFilter/);
   assert.match(storyView, /allStories\.value\.filter\(\(story\) => nodeIsVisible\(props\.nodeFilter, story\.ownerNodeId\)\)/);
-  assert.match(storyView, /const stories = computed\(\(\) => \{[\s\S]*return sortStories\(filteredStories\.value, mode, storySortOptions\(mode\)\);/);
+  assert.match(storyView, /const ordinaryStories = computed\(\(\) => \{[\s\S]*return sortStories\(filteredStories\.value, mode, storySortOptions\(mode\)\);/);
+  assert.match(storyView, /const visibleLocalAssistantStory = computed\(\(\) => \([\s\S]*nodeIsVisible\(props\.nodeFilter, localAssistantStory\.value\.ownerNodeId\)/);
+  assert.match(storyView, /const stories = computed\(\(\) => visibleLocalAssistantStory\.value \? \[visibleLocalAssistantStory\.value, \.\.\.ordinaryStories\.value\] : ordinaryStories\.value\);/);
 });
 
 test("Story list options combine view and sort controls while manual mode drags the complete Story", () => {
@@ -121,8 +123,9 @@ test("Story list options combine view and sort controls while manual mode drags 
 });
 
 test("story selection follows the node-filtered list", () => {
-  assert.match(storyView, /const story = filteredStories\.value\.find\(\(candidate\) => candidate\.id === selection\.storyId && candidate\.ownerNodeId === selection\.ownerNodeId\);/);
-  assert.match(storyView, /watch\(\[filteredStories, \(\) => props\.nodes, \(\) => props\.instances\], \(\) => \{/);
+  assert.match(storyView, /const selectableStories = computed\(\(\) => visibleLocalAssistantStory\.value \? \[visibleLocalAssistantStory\.value, \.\.\.filteredStories\.value\] : filteredStories\.value\);/);
+  assert.match(storyView, /const story = selectableStories\.value\.find\(\(candidate\) => candidate\.id === selection\.storyId && candidate\.ownerNodeId === selection\.ownerNodeId\);/);
+  assert.match(storyView, /watch\(\[selectableStories, \(\) => props\.nodes, \(\) => props\.instances\], \(\) => \{/);
   assert.doesNotMatch(storyView, /watch\(stories, \(value\) => \{/);
   assert.match(storyView, /const refreshed = refreshResource\(resource\);[\s\S]*const firstOnlineStory = stories\.value\.find\(storyIsOnline\);[\s\S]*selectedResource\.value = refreshed \|\| \(firstOnlineStory \? \{ kind: "story", story: firstOnlineStory \} : undefined\);/);
   assert.match(storyView, /const filteredOnlineNode = props\.nodes\.find/);
@@ -208,12 +211,12 @@ test("Story children animate when their tree is expanded or collapsed", () => {
 
 test("Story list renders nodes as they answer and hints at the remaining nodes", () => {
   assert.match(storyView, /const storyCatalog = useStoryCatalog\(\);/);
-  assert.match(storyView, /const allStories = computed\(\(\) => storyCatalog\.stories\.value\);/);
+  assert.match(storyView, /const allStories = computed\(\(\) => excludeAssistantStories\(storyCatalog\.stories\.value, localAssistantStoryIds\.value\)\);/);
   assert.doesNotMatch(storyView, /useStoriesQuery/);
   assert.doesNotMatch(storyView, /story-loading-overlay/);
   assert.match(storyView, /<div v-if="storyLoadingNodeIds\.length" class="story-node-load" role="status" aria-live="polite">[\s\S]*stories\.nodeLoad\.loadingNodes/);
   assert.match(storyView, /<div v-if="storyUnavailableNodeIds\.length" class="story-node-load" data-state="warning">[\s\S]*stories\.nodeLoad\.unavailableNodes/);
-  assert.match(storyView, /v-if="!stories\.length && !storiesPending" class="story-empty"/);
+  assert.match(storyView, /v-if="!stories\.length && !storiesPending && !localAssistantPlaceholderVisible" class="story-empty"/);
   assert.match(storyView, /async function load\(nodeId\?: string\) \{[\s\S]*storyCatalog\.refetch\(nodeId\)/);
   assert.match(storyView, /await load\(story\.ownerNodeId\);/);
   assert.match(storyView, /:aria-busy="storiesFetching \? 'true' : undefined"/);

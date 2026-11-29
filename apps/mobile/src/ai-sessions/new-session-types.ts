@@ -25,6 +25,7 @@ export type NewSessionFormProps = {
   selectedFolderId?: string;
   workspace?: RepositoryAiSessionWorkspace;
   workspaceMode?: 'current-folder' | 'worktree';
+  workspaceModeLocked?: boolean;
   selectedBranch?: string;
   selectedWorktree?: string;
   selectedWorktreeLabel?: string;

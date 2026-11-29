@@ -110,6 +110,58 @@ test("Stories client runs a preset Action through its Story owner node", async (
   });
 });
 
+test("Stories client owns the local assistant snapshot and revisioned mutations", async () => {
+  const timestamp = "2026-11-29T00:00:00.000Z";
+  const story = {
+    id: "story_assistant",
+    ownerNodeId: "node_local",
+    title: "Assistant",
+    documents: [],
+    actions: [],
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  };
+  const snapshot = {
+    protocolVersion: "2026-11-29",
+    nodeId: "node_local",
+    story,
+    assistant: {
+      storyId: story.id,
+      targetInstanceId: "instance_local",
+      cwdFolderId: "folder_assistant",
+      revision: 4,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    },
+  };
+  const requests: Array<{ path: string; init?: RequestInit }> = [];
+  const stories = createControlPlaneStoriesApi({
+    async request(path: string, schema: { parse(value: unknown): unknown }, init?: RequestInit) {
+      requests.push({ path, init });
+      if (path === "/api/local-assistant-story") {
+        return schema.parse({ data: { status: "available", snapshot: { ...snapshot, future: "ignored" } } });
+      }
+      return schema.parse({ data: snapshot });
+    },
+  } as never);
+
+  assert.deepEqual(await stories.localAssistant(), { status: "available", snapshot });
+  assert.equal((await stories.updateLocalAssistantWorkspace({
+    expectedRevision: 4,
+    targetInstanceId: "instance_next",
+    cwdFolderId: "folder_next",
+  })).assistant.revision, 4);
+  await stories.hideLocalAssistant({ expectedRevision: 4 });
+  await stories.showLocalAssistant({ expectedRevision: 5 });
+
+  assert.deepEqual(requests.map(({ path, init }) => ({ path, method: init?.method, body: init?.body && JSON.parse(String(init.body)) })), [
+    { path: "/api/local-assistant-story", method: undefined, body: undefined },
+    { path: "/api/local-assistant-story/workspace", method: "PUT", body: { input: { expectedRevision: 4, targetInstanceId: "instance_next", cwdFolderId: "folder_next" } } },
+    { path: "/api/local-assistant-story/hide", method: "POST", body: { input: { expectedRevision: 4 } } },
+    { path: "/api/local-assistant-story/show", method: "POST", body: { input: { expectedRevision: 5 } } },
+  ]);
+});
+
 test("Stories client owns Story decision read and decision routes", async () => {
   const requests: Array<{ path: string; init?: RequestInit }> = [];
   const decision = {

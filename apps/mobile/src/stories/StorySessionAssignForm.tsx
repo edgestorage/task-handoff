@@ -10,7 +10,12 @@ import { useMobileTheme } from '../components/theme';
 import { useMobileControlPlaneRuntime } from '../control-plane/use-mobile-control-plane-runtime';
 import { useActiveDirectories } from '../directories/use-directories';
 import { useI18n } from '../i18n';
+import {
+  localAssistantSessionMatchesBinding,
+  localAssistantSnapshotForStory,
+} from './local-assistant-story';
 import { storyTreeSessionForest } from './story-tree-model';
+import { useActiveStories } from './use-active-stories';
 
 type SessionCandidate = { value: string; instanceId: string; sessionId: string; label: string; instanceName: string };
 
@@ -20,6 +25,7 @@ export function StorySessionAssignForm({ nodeId, onSaved, storyId }: { nodeId?: 
   const runtime = useMobileControlPlaneRuntime();
   const { state: directory } = useActiveDirectories();
   const sessions = useActiveAiSessionsSnapshot();
+  const { state: storyListState } = useActiveStories();
   const [story, setStory] = useState<Story>();
   const [selectedValue, setSelectedValue] = useState('');
   const [loading, setLoading] = useState(true);
@@ -35,11 +41,17 @@ export function StorySessionAssignForm({ nodeId, onSaved, storyId }: { nodeId?: 
 
   const candidates = useMemo<SessionCandidate[]>(() => {
     if (!story) return [];
+    const assistantSnapshot = localAssistantSnapshotForStory(storyListState.localAssistant, story);
+    const assistantLookupPending = !assistantSnapshot
+      && Boolean(runtime.storyCapability)
+      && (storyListState.localAssistantPhase === 'idle' || storyListState.localAssistantPhase === 'loading');
+    if (assistantLookupPending) return [];
     const instances = new Map(directory.instances.filter((instance) => instance.nodeId === story.ownerNodeId).map((instance) => [instance.id, instance]));
     return storyTreeSessionForest(sessions).roots.flatMap((root) => {
       const instance = instances.get(root.session.instanceId);
       if (!instance) return [];
       const session = root.session;
+      if (assistantSnapshot && !localAssistantSessionMatchesBinding(assistantSnapshot, instance.id, session)) return [];
       return session.storyId ? [] : [{
         value: `${instance.id}:${session.id}`,
         instanceId: instance.id,
@@ -48,7 +60,7 @@ export function StorySessionAssignForm({ nodeId, onSaved, storyId }: { nodeId?: 
         instanceName: instance.name,
       }];
     });
-  }, [directory.instances, sessions, story, t]);
+  }, [directory.instances, runtime.storyCapability, sessions, story, storyListState.localAssistant, storyListState.localAssistantPhase, t]);
   const selected = candidates.find((candidate) => candidate.value === selectedValue) || candidates[0];
   const save = async () => {
     if (!runtime.api || !story || !selected || story.archivedAt || saving) return;
