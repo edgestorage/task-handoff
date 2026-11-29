@@ -22,6 +22,7 @@ import {
   type ImagePullTerminalFinished,
   type ImagePullTerminalOutput,
   type ControlledInstance,
+  type ControlledInstanceHeartbeat,
 } from "@task-handoff/protocol/control-plane";
 import {
   AiSessionEventTopic,
@@ -37,7 +38,9 @@ import {
   normalizeAiSessionMessageDeltaEvent,
   normalizeAiSessionTimelineItemDeltaEvent,
   projectAiSessionStreamEventForConsumer,
+  type AiSessionSummary,
   type AiSessionStreamEvent,
+  type AiSessionsSnapshot,
   type AiSessionsState,
 } from "@task-handoff/protocol/ai-sessions";
 import { AiSessionHierarchyCapabilitiesSchema, type AiSessionHierarchyCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
@@ -68,6 +71,22 @@ type AiSessionRemovalObserver = {
   removed(instanceId: string, sessionIds: readonly string[]): void;
   snapshot?(instanceId: string, sessionIds: readonly string[]): void;
 };
+
+export type AiSessionProjectionReader = {
+  aiSessionSnapshot(instanceId: string): AiSessionsSnapshot | undefined;
+  aiSessionSummary(instanceId: string, sessionId: string): AiSessionSummary | undefined;
+};
+
+export function gateHeartbeatAiSessions(
+  heartbeat: ControlledInstanceHeartbeat,
+  projection: Pick<AiSessionsState, "streamId" | "revision"> | undefined,
+) {
+  const { aiSessionsStreamId, aiSessionsRevision, ...report } = heartbeat;
+  if (!projection || aiSessionsStreamId === undefined || aiSessionsRevision === undefined) return report;
+  if (projection.streamId !== aiSessionsStreamId || aiSessionsRevision >= projection.revision) return report;
+  const { aiSessions: _staleAiSessions, ...current } = report;
+  return current;
+}
 
 type InternalInstanceEventDemand = {
   wants(instance: ControlledInstance): boolean;
@@ -669,6 +688,18 @@ export class NodeAgentInstanceEventForwarder {
 
   syncNow() {
     this.sync();
+  }
+
+  aiSessionSnapshot(instanceId: string) {
+    return this.aiSessionProjectionByInstance.get(instanceId)?.snapshot;
+  }
+
+  aiSessionSummary(instanceId: string, sessionId: string) {
+    return this.aiSessionSnapshot(instanceId)?.sessions.find((session) => session.id === sessionId);
+  }
+
+  gateHeartbeatAiSessions(instanceId: string, heartbeat: ControlledInstanceHeartbeat) {
+    return gateHeartbeatAiSessions(heartbeat, this.aiSessionProjectionByInstance.get(instanceId));
   }
 
   diagnostics() {

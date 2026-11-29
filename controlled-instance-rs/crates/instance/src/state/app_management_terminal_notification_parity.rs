@@ -191,7 +191,7 @@ async fn terminal_app_management_event_wakes_real_heartbeat_with_updated_invento
         WebAuthState::disabled(None),
         node_agent_client,
         managed_app_root,
-        temporary.path().join("mini-apps"),
+        temporary.path().join("th-mini-apps"),
     )
     .expect("app state");
     let mut events = state.events.subscribe();

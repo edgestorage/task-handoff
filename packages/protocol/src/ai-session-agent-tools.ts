@@ -1,13 +1,13 @@
 import { z } from "zod";
 import { AGENT_INVOCATION_TOOL_NAMES, AgentInvocationToolNameSchema } from "./agent-invocation-tools.ts";
 import { BROWSER_AGENT_TOOL_NAMES, BrowserAgentToolNameSchema } from "./browser-agent-tools.ts";
-import { MINI_APP_AGENT_TOOL_NAMES, MiniAppAgentToolNameSchema } from "./mini-app-agent-tools.ts";
+import { TH_MINI_APP_AGENT_TOOL_NAMES, ThMiniAppAgentToolNameSchema } from "./th-mini-app-agent-tools.ts";
 import { STORY_AGENT_TOOL_NAMES, StoryAgentToolNameSchema } from "./story-agent-tools.ts";
 import { THCTL_INSTANCE_AGENT_TOOL_NAMES, ThctlInstanceAgentToolNameSchema } from "./thctl-instance-agent-tools.ts";
 
 export const AI_SESSION_AGENT_TOOL_NAMES = [
   ...STORY_AGENT_TOOL_NAMES,
-  ...MINI_APP_AGENT_TOOL_NAMES,
+  ...TH_MINI_APP_AGENT_TOOL_NAMES,
   ...AGENT_INVOCATION_TOOL_NAMES,
   ...BROWSER_AGENT_TOOL_NAMES,
   ...THCTL_INSTANCE_AGENT_TOOL_NAMES,
@@ -15,7 +15,7 @@ export const AI_SESSION_AGENT_TOOL_NAMES = [
 
 export const AiSessionAgentToolNameSchema = z.union([
   StoryAgentToolNameSchema,
-  MiniAppAgentToolNameSchema,
+  ThMiniAppAgentToolNameSchema,
   AgentInvocationToolNameSchema,
   BrowserAgentToolNameSchema,
   ThctlInstanceAgentToolNameSchema,

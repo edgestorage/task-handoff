@@ -105,10 +105,10 @@ async fn invoke_for_session(
             .story_tools
             .invoke_agent_run(session, arguments, &request_id, member)
             .await
-    } else if tool.is_mini_app() {
+    } else if tool.is_th_mini_app() {
         state
             .story_tools
-            .invoke_mini_app_tool(session, tool, arguments)
+            .invoke_th_mini_app_tool(session, tool, arguments)
             .await
     } else {
         state
@@ -178,12 +178,13 @@ pub fn tool_definitions() -> Vec<Value> {
     tool_definitions_for(true)
 }
 
-pub fn tool_definitions_for(mini_app_debug_enabled: bool) -> Vec<Value> {
+pub fn tool_definitions_for(th_mini_app_debug_enabled: bool) -> Vec<Value> {
     TOOL_DEFINITIONS
         .iter()
         .filter(|definition| {
-            mini_app_debug_enabled
-                || definition.get("name").and_then(Value::as_str) != Some("mini_app_debug_access")
+            th_mini_app_debug_enabled
+                || definition.get("name").and_then(Value::as_str)
+                    != Some("th_mini_app_debug_access")
         })
         .cloned()
         .collect()
@@ -269,7 +270,7 @@ mod tests {
             assert!(definition["outputSchema"]["properties"].is_object());
             if !matches!(
                 definition["name"].as_str(),
-                Some("mini_app_create" | "mini_app_update")
+                Some("th_mini_app_create" | "th_mini_app_update")
             ) {
                 assert!(!properties.contains_key("storyId"));
             }
@@ -281,30 +282,30 @@ mod tests {
     }
 
     #[test]
-    fn mini_app_debug_tool_is_removed_when_the_debug_domain_is_disabled() {
+    fn th_mini_app_debug_tool_is_removed_when_the_debug_domain_is_disabled() {
         let hidden = tool_definitions_for(false);
         assert!(hidden
             .iter()
-            .all(|definition| definition["name"] != "mini_app_debug_access"));
+            .all(|definition| definition["name"] != "th_mini_app_debug_access"));
         assert_eq!(hidden.len(), AiSessionAgentToolName::ALL.len() - 1);
         let shown = tool_definitions_for(true);
         assert!(shown
             .iter()
-            .any(|definition| definition["name"] == "mini_app_debug_access"));
+            .any(|definition| definition["name"] == "th_mini_app_debug_access"));
         assert_eq!(shown.len(), AiSessionAgentToolName::ALL.len());
     }
 
     #[test]
-    fn mini_app_tools_expose_optional_story_binding_metadata() {
+    fn th_mini_app_tools_expose_optional_story_binding_metadata() {
         assert!(validate_tool_arguments(
-            "mini_app_create",
+            "th_mini_app_create",
             &json!({ "projectPath": "/workspace/app", "storyId": "story_1" })
         )
         .is_ok());
         assert!(validate_tool_arguments(
-            "mini_app_update",
+            "th_mini_app_update",
             &json!({
-                "appId": "mini_app_1",
+                "appId": "th_mini_app_1",
                 "expectedRevision": 1,
                 "projectPath": "/workspace/app",
                 "storyId": null
@@ -312,9 +313,9 @@ mod tests {
         )
         .is_ok());
         assert!(validate_tool_arguments(
-            "mini_app_update",
+            "th_mini_app_update",
             &json!({
-                "appId": "mini_app_1",
+                "appId": "th_mini_app_1",
                 "expectedRevision": 1,
                 "projectPath": "/workspace/app",
                 "frontendPath": "/workspace/app/frontend"
@@ -324,50 +325,50 @@ mod tests {
     }
 
     #[test]
-    fn mini_app_debug_tool_uses_only_model_owned_request_fields() {
+    fn th_mini_app_debug_tool_uses_only_model_owned_request_fields() {
         assert!(validate_tool_arguments(
-            "mini_app_debug_access",
-            &json!({ "appId": "mini_app_1", "expectedRevision": 3 })
+            "th_mini_app_debug_access",
+            &json!({ "appId": "th_mini_app_1", "expectedRevision": 3 })
         )
         .is_ok());
         assert!(validate_tool_arguments(
-            "mini_app_debug_access",
+            "th_mini_app_debug_access",
             &json!({ "requestRef": "debug_request_1" })
         )
         .is_ok());
         for forged in [
             json!({ "instanceId": "instance_1" }),
             json!({
-                "appId": "mini_app_1",
+                "appId": "th_mini_app_1",
                 "expectedRevision": 3,
                 "providerSessionId": "session_1"
             }),
-            json!({ "requestRef": "debug_request_1", "appId": "mini_app_1" }),
+            json!({ "requestRef": "debug_request_1", "appId": "th_mini_app_1" }),
         ] {
             assert!(
-                validate_tool_arguments("mini_app_debug_access", &forged).is_err(),
+                validate_tool_arguments("th_mini_app_debug_access", &forged).is_err(),
                 "{forged}"
             );
         }
         assert!(validate_tool_output(
-            "mini_app_debug_access",
+            "th_mini_app_debug_access",
             &json!({
                 "status": "ready",
                 "requestRef": "debug_request_1",
                 "debugSessionRef": "debug_session_1",
                 "targetRef": "debug_target_1",
-                "appId": "mini_app_1",
+                "appId": "th_mini_app_1",
                 "revision": 3,
                 "cdpWebSocketUrl": "wss://control-plane.example.com/debug/cdp/target_1",
                 "token": "cdp_token_1",
                 "expiresAt": "2026-11-29T12:10:00.000Z",
                 "protocolVersion": "2026-11-29",
-                "profile": "mini-app-cdp@1"
+                "profile": "th-mini-app-cdp@1"
             })
         )
         .is_ok());
         assert!(validate_tool_output(
-            "mini_app_debug_access",
+            "th_mini_app_debug_access",
             &json!({
                 "status": "pending",
                 "requestRef": "debug_request_1",
@@ -442,7 +443,7 @@ mod tests {
                 "story_list_ai_sessions",
                 "story_get_ai_session",
                 "story_get_ai_session_turn",
-                "mini_app_list",
+                "th_mini_app_list",
             ]
         );
     }

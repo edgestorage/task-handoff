@@ -242,7 +242,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::browser_control_routes::routes())
         .merge(crate::thctl_instance_connection_routes::routes())
         .merge(crate::browser_cdp_bridge::routes())
-        .merge(crate::mini_apps_routes::routes())
+        .merge(crate::th_mini_apps_routes::routes())
         .route("/api/instance/capabilities", get(capabilities))
         .route("/api/workspace/status", get(workspace_status))
         .route("/api/diagnostics", get(diagnostics))
@@ -10595,11 +10595,18 @@ fn parse_agent_tool_invocation(
             .filter(|value| {
                 *value != "agent_run"
                     && !controlled_instance_protocol::BROWSER_AGENT_TOOL_NAMES.contains(value)
+                    && !controlled_instance_protocol::TH_MINI_APP_AGENT_TOOL_NAMES.contains(value)
                     && !controlled_instance_protocol::THCTL_INSTANCE_AGENT_TOOL_NAMES
                         .contains(value)
             })
             .collect::<Vec<_>>();
         let story_message = story_values
+            .iter()
+            .map(|value| format!("\"{value}\""))
+            .collect::<Vec<_>>()
+            .join("|");
+        let th_mini_app_values = controlled_instance_protocol::TH_MINI_APP_AGENT_TOOL_NAMES;
+        let th_mini_app_message = th_mini_app_values
             .iter()
             .map(|value| format!("\"{value}\""))
             .collect::<Vec<_>>()
@@ -10624,6 +10631,12 @@ fn parse_agent_tool_invocation(
                     "values": story_values,
                     "path": [],
                     "message": format!("Invalid option: expected one of {story_message}"),
+                }],
+                [{
+                    "code": "invalid_value",
+                    "values": th_mini_app_values,
+                    "path": [],
+                    "message": format!("Invalid option: expected one of {th_mini_app_message}"),
                 }],
                 [{
                     "code": "invalid_value",
@@ -11482,7 +11495,7 @@ async fn process_mcp_request(state: &AppState, request: Value) -> Option<Value> 
         }
         "ping" => Some(json!({})),
         "tools/list" => Some(json!({
-            "tools": tool_definitions_for(state.mini_app_bridge.debug_enabled())
+            "tools": tool_definitions_for(state.th_mini_app_bridge.debug_enabled())
         })),
         "tools/call" => match call_mcp_tool(state, params).await {
             Ok(result) => Some(result),
@@ -17453,19 +17466,23 @@ mod tests {
         workspace
     }
 
-    fn enable_mini_apps(state: &mut AppState) {
+    fn enable_th_mini_apps(state: &mut AppState) {
         let workspace = state
             .repository_service
             .workspace_roots()
             .first()
             .cloned()
             .unwrap_or_else(|| state.config.workspace_path.clone());
-        state.mini_app_bridge = Arc::new(
-            crate::mini_app_bridge::MiniAppBridgeController::new(
+        state.th_mini_app_bridge = Arc::new(
+            crate::th_mini_app_bridge::ThMiniAppBridgeController::new(
                 state.config.instance_id.clone(),
                 workspace,
-                state.config.storage_paths.data_dir.join("mini-app-data"),
-                state.config.storage_paths.data_dir.join("mini-app-storage"),
+                state.config.storage_paths.data_dir.join("th-mini-app-data"),
+                state
+                    .config
+                    .storage_paths
+                    .data_dir
+                    .join("th-mini-app-storage"),
                 state.ai_sessions.clone(),
                 state.ai_session_controller.clone(),
             )
@@ -17842,17 +17859,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mini_app_frontend_routes_require_registration_and_never_serve_backend_packages() {
+    async fn th_mini_app_frontend_routes_require_registration_and_never_serve_backend_packages() {
         let (mut state, _root) = test_state();
-        enable_mini_apps(&mut state);
+        enable_th_mini_apps(&mut state);
         let fixture_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../test/fixtures/mini-app-packages");
+            .join("../../../test/fixtures/th-mini-app-packages");
         let prepared = state
-            .mini_apps
+            .th_mini_apps
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .prepare_revision(14, &fixture_root)
-            .expect("prepared mini app");
+            .expect("prepared TH Mini App");
         let manifest_digest = prepared.manifest_digest.clone();
         let frontend_digest = prepared.frontend.reference.digest.clone();
         let backend_digest = prepared
@@ -17864,7 +17881,7 @@ mod tests {
             .clone();
         let app = router(state);
         let delivery_uri = format!(
-            "/api/internal/node-agent/mini-apps/manifests/{manifest_digest}/frontends/{frontend_digest}"
+            "/api/internal/node-agent/th-mini-apps/manifests/{manifest_digest}/frontends/{frontend_digest}"
         );
 
         let denied = app
@@ -17909,7 +17926,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri(format!(
-                        "/api/internal/node-agent/mini-apps/manifests/{manifest_digest}/frontends/{frontend_digest}/files/index.html"
+                        "/api/internal/node-agent/th-mini-apps/manifests/{manifest_digest}/frontends/{frontend_digest}/files/index.html"
                     ))
                     .header(header::AUTHORIZATION, "Bearer test-registration-token")
                     .body(Body::empty())
@@ -17923,11 +17940,11 @@ mod tests {
             Some(&header::HeaderValue::from_static("text/html"))
         );
         assert_eq!(
-            html.headers().get("x-mini-app-frontend-digest"),
+            html.headers().get("x-th-mini-app-frontend-digest"),
             Some(&header::HeaderValue::from_str(&frontend_digest).expect("digest header"))
         );
         assert_eq!(
-            html.headers().get("x-mini-app-manifest-digest"),
+            html.headers().get("x-th-mini-app-manifest-digest"),
             Some(&header::HeaderValue::from_str(&manifest_digest).expect("manifest header"))
         );
         let bytes = html
@@ -17942,7 +17959,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri(format!(
-                        "/api/internal/node-agent/mini-apps/manifests/{manifest_digest}/frontends/{backend_digest}/files/index.js"
+                        "/api/internal/node-agent/th-mini-apps/manifests/{manifest_digest}/frontends/{backend_digest}/files/index.js"
                     ))
                     .header(header::AUTHORIZATION, "Bearer test-registration-token")
                     .body(Body::empty())
@@ -17955,7 +17972,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mini_app_prepare_route_imports_workspace_packages_and_reuses_verified_digests() {
+    async fn th_mini_app_prepare_route_imports_workspace_packages_and_reuses_verified_digests() {
         fn copy_directory(source: &std::path::Path, target: &std::path::Path) {
             std::fs::create_dir_all(target).expect("create copied directory");
             for entry in std::fs::read_dir(source).expect("read fixture directory") {
@@ -17974,11 +17991,11 @@ mod tests {
 
         let (mut state, root) = test_state();
         let workspace = bind_test_workspace(&mut state, &root);
-        enable_mini_apps(&mut state);
+        enable_th_mini_apps(&mut state);
         let fixture_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../test/fixtures/mini-app-packages");
+            .join("../../../test/fixtures/th-mini-app-packages");
         let expected = state
-            .mini_apps
+            .th_mini_apps
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .prepare_revision(14, &fixture_root)
@@ -17993,7 +18010,7 @@ mod tests {
             .digest
             .clone();
 
-        let project_source = workspace.join("mini-app-sources/project");
+        let project_source = workspace.join("th-mini-app-sources/project");
         copy_directory(&fixture_root, &project_source);
         let app = router(state);
 
@@ -18002,7 +18019,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method(Method::POST)
-                    .uri("/api/internal/node-agent/mini-apps/prepare")
+                    .uri("/api/internal/node-agent/th-mini-apps/prepare")
                     .header(header::AUTHORIZATION, "Bearer test-registration-token")
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(
@@ -18035,7 +18052,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method(Method::POST)
-                    .uri("/api/internal/node-agent/mini-apps/prepare")
+                    .uri("/api/internal/node-agent/th-mini-apps/prepare")
                     .header(header::AUTHORIZATION, "Bearer test-registration-token")
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(
@@ -18070,7 +18087,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method(Method::POST)
-                    .uri("/api/internal/node-agent/mini-apps/gc")
+                    .uri("/api/internal/node-agent/th-mini-apps/gc")
                     .header(header::AUTHORIZATION, "Bearer test-registration-token")
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(
@@ -18097,7 +18114,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method(Method::POST)
-                    .uri("/api/internal/node-agent/mini-apps/prepare")
+                    .uri("/api/internal/node-agent/th-mini-apps/prepare")
                     .header(header::AUTHORIZATION, "Bearer test-registration-token")
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(
@@ -18116,17 +18133,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mini_app_bridge_routes_enforce_bindings_and_execute_backend_methods() {
+    async fn th_mini_app_bridge_routes_enforce_bindings_and_execute_backend_methods() {
         let (mut state, root) = test_state();
         let workspace = bind_test_workspace(&mut state, &root);
         let fixture_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../test/fixtures/mini-app-packages");
+            .join("../../../test/fixtures/th-mini-app-packages");
         let prepared = state
-            .mini_apps
+            .th_mini_apps
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .prepare_revision(21, &fixture_root)
-            .expect("prepared mini app");
+            .expect("prepared TH Mini App");
         let manifest_digest = prepared.manifest_digest.clone();
         let frontend_digest = prepared.frontend.reference.digest.clone();
         let backend_digest = prepared
@@ -18138,10 +18155,10 @@ mod tests {
             .clone();
         std::fs::write(workspace.join("bridge-route.txt"), "bridge route file")
             .expect("bridge route file");
-        enable_mini_apps(&mut state);
-        let engines = state.mini_app_bridge.engine_capabilities();
+        enable_th_mini_apps(&mut state);
+        let engines = state.th_mini_app_bridge.engine_capabilities();
         let app = router(state);
-        let app_id = "mini_app_0000000000011";
+        let app_id = "th_mini_app_0000000000011";
         let bridge_session_id = "bridge_route_one";
         let binding = json!({
             "sessionId": bridge_session_id,
@@ -18159,7 +18176,7 @@ mod tests {
             .as_object_mut()
             .expect("binding object")
             .insert("unexpected".to_string(), json!(true));
-        let start_uri = format!("/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions");
+        let start_uri = format!("/api/internal/node-agent/th-mini-apps/{app_id}/bridge/sessions");
 
         let denied = app
             .clone()
@@ -18237,7 +18254,7 @@ mod tests {
                 Request::builder()
                     .method(Method::POST)
                     .uri(format!(
-                        "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{bridge_session_id}/backend/catalog"
+                        "/api/internal/node-agent/th-mini-apps/{app_id}/bridge/sessions/{bridge_session_id}/backend/catalog"
                     ))
                     .header(header::AUTHORIZATION, "Bearer test-registration-token")
                     .header(header::CONTENT_TYPE, "application/json")
@@ -18255,7 +18272,7 @@ mod tests {
                 Request::builder()
                     .method(Method::POST)
                     .uri(format!(
-                        "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{bridge_session_id}/backend/invoke"
+                        "/api/internal/node-agent/th-mini-apps/{app_id}/bridge/sessions/{bridge_session_id}/backend/invoke"
                     ))
                     .header(header::AUTHORIZATION, "Bearer test-registration-token")
                     .header(header::CONTENT_TYPE, "application/json")
@@ -18291,7 +18308,7 @@ mod tests {
                 Request::builder()
                     .method(Method::POST)
                     .uri(format!(
-                        "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{bridge_session_id}/backend/debug-invoke"
+                        "/api/internal/node-agent/th-mini-apps/{app_id}/bridge/sessions/{bridge_session_id}/backend/debug-invoke"
                     ))
                     .header(header::AUTHORIZATION, "Bearer test-registration-token")
                     .header(header::CONTENT_TYPE, "application/json")
@@ -18342,7 +18359,7 @@ mod tests {
                 Request::builder()
                     .method(Method::POST)
                     .uri(format!(
-                        "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{bridge_session_id}/backend/invoke"
+                        "/api/internal/node-agent/th-mini-apps/{app_id}/bridge/sessions/{bridge_session_id}/backend/invoke"
                     ))
                     .header(header::AUTHORIZATION, "Bearer test-registration-token")
                     .header(header::CONTENT_TYPE, "application/json")
@@ -18373,7 +18390,7 @@ mod tests {
                 Request::builder()
                     .method(Method::POST)
                     .uri(format!(
-                        "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{bridge_session_id}/backend/invoke"
+                        "/api/internal/node-agent/th-mini-apps/{app_id}/bridge/sessions/{bridge_session_id}/backend/invoke"
                     ))
                     .header(header::AUTHORIZATION, "Bearer test-registration-token")
                     .header(header::CONTENT_TYPE, "application/json")
@@ -18404,7 +18421,7 @@ mod tests {
                 Request::builder()
                     .method(Method::POST)
                     .uri(format!(
-                        "/api/internal/node-agent/mini-apps/mini_app_0000000000012/bridge/sessions/{bridge_session_id}/backend/catalog"
+                        "/api/internal/node-agent/th-mini-apps/th_mini_app_0000000000012/bridge/sessions/{bridge_session_id}/backend/catalog"
                     ))
                     .header(header::AUTHORIZATION, "Bearer test-registration-token")
                     .header(header::CONTENT_TYPE, "application/json")
@@ -18433,7 +18450,7 @@ mod tests {
                 Request::builder()
                     .method(Method::DELETE)
                     .uri(format!(
-                        "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{bridge_session_id}"
+                        "/api/internal/node-agent/th-mini-apps/{app_id}/bridge/sessions/{bridge_session_id}"
                     ))
                     .header(header::AUTHORIZATION, "Bearer test-registration-token")
                     .header(header::CONTENT_TYPE, "application/json")
@@ -18450,7 +18467,7 @@ mod tests {
                 Request::builder()
                     .method(Method::POST)
                     .uri(format!(
-                        "/api/internal/node-agent/mini-apps/{app_id}/bridge/sessions/{bridge_session_id}/backend/catalog"
+                        "/api/internal/node-agent/th-mini-apps/{app_id}/bridge/sessions/{bridge_session_id}/backend/catalog"
                     ))
                     .header(header::AUTHORIZATION, "Bearer test-registration-token")
                     .header(header::CONTENT_TYPE, "application/json")
@@ -18467,17 +18484,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mini_app_bridge_is_disabled_unless_the_exact_feature_flag_is_set() {
+    async fn th_mini_app_bridge_is_disabled_unless_the_exact_feature_flag_is_set() {
         let (state, _root) = test_state();
-        assert!(!state.mini_app_bridge.enabled());
-        assert!(state.mini_app_bridge.capabilities().engines.is_empty());
+        assert!(!state.th_mini_app_bridge.enabled());
+        assert!(state.th_mini_app_bridge.capabilities().engines.is_empty());
         let app = router(state);
         let response = app
             .oneshot(
                 Request::builder()
                     .method(Method::POST)
                     .uri(
-                        "/api/internal/node-agent/mini-apps/mini_app_0000000000011/bridge/sessions",
+                        "/api/internal/node-agent/th-mini-apps/th_mini_app_0000000000011/bridge/sessions",
                     )
                     .header(header::AUTHORIZATION, "Bearer test-registration-token")
                     .header(header::CONTENT_TYPE, "application/json")
@@ -18485,7 +18502,7 @@ mod tests {
                         json!({
                             "sessionId": "bridge_disabled",
                             "actorRef": "actor_0000000011",
-                            "appId": "mini_app_0000000000011",
+                            "appId": "th_mini_app_0000000000011",
                             "viewId": "view_disabled",
                             "revision": 1,
                             "frontendDigest": format!("sha256:{}", "0".repeat(64))

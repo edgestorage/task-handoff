@@ -32,7 +32,7 @@ export function createWebControlPlaneTransport(client: typeof api = api): Contro
       const response = await withApiError(client(apiRoute(path), { ...init, headers }));
       const filename = contentDispositionFilename(response.headers.get("content-disposition"));
       const contentType = response.headers.get("content-type") || undefined;
-      const digest = response.headers.get("x-mini-app-file-digest") || undefined;
+      const digest = response.headers.get("x-th-mini-app-file-digest") || undefined;
       return {
         body: new Uint8Array(await response.arrayBuffer()),
         ...(filename ? { filename } : {}),

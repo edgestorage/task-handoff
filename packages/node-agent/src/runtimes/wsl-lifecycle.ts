@@ -26,7 +26,7 @@ import {
   WSL_BOOTSTRAP_ROOT,
   wslJavaScriptRuntimeCommand,
 } from "./wsl-bootstrap.ts";
-import { miniAppDebugRuntimeEnvironment, miniAppsRuntimeEnvironment } from "./runtime-feature-environment.ts";
+import { thMiniAppDebugRuntimeEnvironment, thMiniAppsRuntimeEnvironment } from "./runtime-feature-environment.ts";
 
 /**
  * WSL 实例生命周期（openspec change add-wsl-runtime，Phase 5）。
@@ -173,8 +173,8 @@ export function buildWslRuntimeEnvironment(
   // （`img_localhost`），把它注入进去会让注册被 403 拒绝（10.5 实机发现）。
   const imageSelection = context.instance.imageSelection;
   const runtimeEnv: Record<string, string> = {
-    ...miniAppsRuntimeEnvironment(),
-    ...miniAppDebugRuntimeEnvironment(),
+    ...thMiniAppsRuntimeEnvironment(),
+    ...thMiniAppDebugRuntimeEnvironment(),
     TASK_HANDOFF_CONTROL_MODE: "controlled",
     TASK_HANDOFF_NODE_AGENT_URL: options.nodeAgentUrl,
     TASK_HANDOFF_INSTANCE_ID: context.instance.id,

@@ -65,7 +65,7 @@
     "@larksuiteoapi/node-sdk": "1.72.0",
     "@task-handoff/cloud-contracts": "workspace:*",
     "@task-handoff/core": "workspace:*",
-    "@task-handoff/mini-app-protocol": "workspace:*",
+    "@task-handoff/th-mini-app-protocol": "workspace:*",
     "@task-handoff/protocol": "workspace:*",
     "@task-handoff/runtime-shared": "workspace:*",
     "dingtalk-stream": "2.1.5",

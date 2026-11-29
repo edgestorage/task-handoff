@@ -116,11 +116,11 @@ export function useControlPlaneEvents(input: {
     applyEvent: (payload: unknown) => void;
     recoverOpen: () => void | Promise<void>;
   };
-  miniApps?: {
+  thMiniApps?: {
     applyEvent: (payload: unknown) => boolean;
     recoverOpen: () => void | Promise<void>;
   };
-  miniAppDebug?: {
+  thMiniAppDebug?: {
     applyEvent: (payload: unknown) => boolean;
     recoverOpen: () => void | Promise<void>;
   };
@@ -141,7 +141,7 @@ export function useControlPlaneEvents(input: {
     ["cloudNodeRelay", ["cloudNodeRelay"]],
     ["instances", ["instances"]],
     ["stories", ["stories"]],
-    ["miniApps", ["miniApps"]],
+    ["thMiniApps", ["thMiniApps"]],
   ] as const).map(([name, domains]) => createAuthoritativeQueryRecovery(
     () => recoverAuthoritativeDomains(domains),
     {
@@ -170,7 +170,7 @@ export function useControlPlaneEvents(input: {
       startKeepalive(current);
       for (const recovery of authoritativeRecoveries) void recovery.start();
       void input.appManagement?.recoverOpen();
-      void input.miniApps?.recoverOpen();
+      void input.thMiniApps?.recoverOpen();
       void input.resourceMetrics?.recoverOpen();
       for (const triggerInstanceId of cachedInstanceIds(instanceId)) {
         void recoverInstanceTriggers(triggerInstanceId);
@@ -253,7 +253,7 @@ export function useControlPlaneEvents(input: {
         void input.operationApprovals?.recoverOpen();
         void input.deviceTrust?.recoverOpen();
         void input.thctlConnections?.recoverOpen();
-        void input.miniAppDebug?.recoverOpen();
+        void input.thMiniAppDebug?.recoverOpen();
         // Browser creation context is per instance and has no global store.
         // Every mounted browser surface refetches its authoritative snapshot.
         dispatchBrowserCreationEvent(BROWSER_CREATION_CONTEXT_CHANGED_EVENT, {});
@@ -316,12 +316,12 @@ export function useControlPlaneEvents(input: {
       input.deviceTrust?.applyEvent(event.payload);
       return true;
     }
-    if (event.type === "mini-app.debug.request.changed" || event.type === "mini-app.debug.session.changed") {
-      return input.miniAppDebug?.applyEvent(event.payload) ?? false;
+    if (event.type === "th-mini-app.debug.request.changed" || event.type === "th-mini-app.debug.session.changed") {
+      return input.thMiniAppDebug?.applyEvent(event.payload) ?? false;
     }
-    if (event.type?.startsWith("mini-app.")) {
-      const handled = input.miniApps?.applyEvent(event.payload) ?? false;
-      if (!handled) void input.miniApps?.recoverOpen();
+    if (event.type?.startsWith("th-mini-app.")) {
+      const handled = input.thMiniApps?.applyEvent(event.payload) ?? false;
+      if (!handled) void input.thMiniApps?.recoverOpen();
       return handled;
     }
     if (event.type === "node.control-plane-trust.changed") {

@@ -81,7 +81,7 @@ describe('mobile release artifact manifest', () => {
       android: { package: 'com.taskhandoff.mobile', versionCode: 42, usesCleartextTraffic: false },
       extra: {
         variant: 'production',
-        featureFlags: { officialAccount: true },
+        featureFlags: { officialAccount: true, thMiniApps: true },
         cloudEnvironment: {
           id: 'production',
           serviceOrigin: 'https://cloud.thandoff.com',
@@ -110,6 +110,7 @@ describe('mobile release artifact manifest', () => {
       TASK_HANDOFF_CLOUD_ALLOW_INSECURE_RELAY: '0',
       TASK_HANDOFF_CLOUD_DISCOVERY_RECORD: '_cloud.thandoff.com',
       TASK_HANDOFF_CLOUD_DISCOVERY_FALLBACK_ORIGIN: 'https://cloud.thandoff.com',
+      TASK_HANDOFF_TH_MINI_APPS_ENABLED: '1',
     };
   }
 
@@ -149,6 +150,22 @@ describe('mobile release artifact manifest', () => {
     try {
       const manifest = releaseManifest();
       manifest.extra.cloudEnvironment.serviceOrigin = 'https://cloud.invalid';
+      fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+      expect(() => execFileSync(process.execPath, [manifestCheck, manifestPath], {
+        env: environment(),
+        stdio: 'pipe',
+      })).toThrow();
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('rejects a production manifest with the wrong TH Mini Apps feature state', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'task-handoff-mobile-manifest-'));
+    const manifestPath = path.join(root, 'app.config');
+    try {
+      const manifest = releaseManifest();
+      manifest.extra.featureFlags.thMiniApps = false;
       fs.writeFileSync(manifestPath, JSON.stringify(manifest));
       expect(() => execFileSync(process.execPath, [manifestCheck, manifestPath], {
         env: environment(),

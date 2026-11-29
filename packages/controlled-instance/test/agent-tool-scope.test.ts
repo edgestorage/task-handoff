@@ -14,21 +14,21 @@ test("Codex and OpenCode use scoped tool visibility while other Agents receive t
   assert.deepEqual(fallbackAgentToolSurface(), [...AI_SESSION_AGENT_TOOL_NAMES]);
 });
 
-test("standalone global tools retain browser and thctl when mini apps are unavailable", () => {
+test("standalone global tools retain browser and thctl when TH Mini Apps are unavailable", () => {
   assert.deepEqual(resolveGlobalAgentTools({
-    miniAppTools: [],
+    thMiniAppTools: [],
     thctlInstanceConnectionsReady: true,
   }), ["browser_cdp_access", "thctl_instance_connection"]);
 });
 
-test("global tools merge the mini-app capability without duplicating browser access", () => {
+test("global tools merge the th-mini-app capability without duplicating browser access", () => {
   assert.deepEqual(resolveGlobalAgentTools({
-    miniAppTools: ["mini_app_list", "mini_app_create", "mini_app_update"],
+    thMiniAppTools: ["th_mini_app_list", "th_mini_app_create", "th_mini_app_update"],
     thctlInstanceConnectionsReady: false,
   }), [
-    "mini_app_list",
-    "mini_app_create",
-    "mini_app_update",
+    "th_mini_app_list",
+    "th_mini_app_create",
+    "th_mini_app_update",
     "browser_cdp_access",
   ]);
 });

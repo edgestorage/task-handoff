@@ -29,10 +29,10 @@ import {
 } from "@task-handoff/protocol/story-agent-tools";
 import { STORY_AGENT_TOOL_SCHEMAS } from "@task-handoff/protocol/story-agent-tools";
 import {
-  MINI_APP_AGENT_TOOL_SCHEMAS,
-  sanitizeMiniAppAgentToolResolution,
-  type MiniAppAgentToolName,
-} from "@task-handoff/protocol/mini-app-agent-tools";
+  TH_MINI_APP_AGENT_TOOL_SCHEMAS,
+  sanitizeThMiniAppAgentToolResolution,
+  type ThMiniAppAgentToolName,
+} from "@task-handoff/protocol/th-mini-app-agent-tools";
 import { aiSessionAgentToolNames, type AiSessionAgentToolName } from "@task-handoff/protocol/ai-session-agent-tools";
 import { AgentInvocationRequestSchema, AgentInvocationToolInputSchema } from "@task-handoff/protocol/agent-invocation-tools";
 import { AgentRunToolResultSchema } from "@task-handoff/protocol/agent-runs";
@@ -79,6 +79,8 @@ export type ControlledInstanceSnapshot = {
     sessions: Array<Record<string, unknown>>;
     updatedAt: string;
   };
+  aiSessionsStreamId?: string;
+  aiSessionsRevision?: number;
 };
 
 export type SnapshotProvider = () => Promise<ControlledInstanceSnapshot>;
@@ -91,7 +93,7 @@ export type StoryAgentToolAccess = {
   diagnostic?: string;
 };
 
-export type MiniAppAgentToolAccess = {
+export type ThMiniAppAgentToolAccess = {
   enabledTools: AiSessionAgentToolName[];
   source: "node-agent" | "fail-closed";
   diagnostic?: string;
@@ -272,13 +274,13 @@ export class NodeAgentRegistrationClient {
     return STORY_AGENT_TOOL_SCHEMAS[tool].output.parse(result);
   }
 
-  async invokeMiniAppAgentTool(sessionId: string, tool: MiniAppAgentToolName, args: unknown) {
-    const input = MINI_APP_AGENT_TOOL_SCHEMAS[tool].input.parse(args ?? {});
+  async invokeThMiniAppAgentTool(sessionId: string, tool: ThMiniAppAgentToolName, args: unknown) {
+    const input = TH_MINI_APP_AGENT_TOOL_SCHEMAS[tool].input.parse(args ?? {});
     const result = await this.request(
-      `node-agent/instances/${encodeURIComponent(this.requiredInstanceId())}/ai-sessions/${encodeURIComponent(sessionId)}/mini-app-agent-tools/${encodeURIComponent(tool)}`,
+      `node-agent/instances/${encodeURIComponent(this.requiredInstanceId())}/ai-sessions/${encodeURIComponent(sessionId)}/th-mini-app-agent-tools/${encodeURIComponent(tool)}`,
       { input },
     );
-    return MINI_APP_AGENT_TOOL_SCHEMAS[tool].output.parse(result);
+    return TH_MINI_APP_AGENT_TOOL_SCHEMAS[tool].output.parse(result);
   }
 
   async invokeAgentRun(sessionId: string, clientRequestId: string, args: unknown) {
@@ -353,10 +355,10 @@ export class NodeAgentRegistrationClient {
     return resolution;
   }
 
-  async resolveMiniAppAgentTools(): Promise<MiniAppAgentToolAccess> {
+  async resolveThMiniAppAgentTools(): Promise<ThMiniAppAgentToolAccess> {
     try {
-      const resolution = sanitizeMiniAppAgentToolResolution(await this.request(
-        `node-agent/instances/${encodeURIComponent(this.requiredInstanceId())}/mini-app-agent-tools`,
+      const resolution = sanitizeThMiniAppAgentToolResolution(await this.request(
+        `node-agent/instances/${encodeURIComponent(this.requiredInstanceId())}/th-mini-app-agent-tools`,
         {},
         "GET",
       ));
@@ -446,6 +448,8 @@ export class NodeAgentRegistrationClient {
         appInventory: snapshot.appInventory,
         apps: snapshot.apps,
         aiSessions: snapshot.aiSessions,
+        aiSessionsStreamId: snapshot.aiSessionsStreamId,
+        aiSessionsRevision: snapshot.aiSessionsRevision,
         workspace: snapshot.workspace,
         processIncarnationId: this.processIncarnationId,
       }, this.nodeAgentProtocolVersion);

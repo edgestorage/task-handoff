@@ -1,0 +1,392 @@
+import {
+  TH_MINI_APP_SDK_CHANNEL,
+  TH_MINI_APP_SDK_CHANNEL_VERSION,
+  ThMiniAppSdkResponseSchema,
+  type ThMiniAppBackendStatus,
+  type ThMiniAppSdkResponse,
+} from "./method.ts";
+
+export const TH_MINI_APP_NAVIGATION_CHANNEL = "task-handoff.th-mini-app-navigation";
+export const TH_MINI_APP_NAVIGATION_GUARD_VERSION = 1;
+export const TH_MINI_APP_BRIDGE_HANDSHAKE_CHANNEL = "task-handoff.th-mini-app-bridge-handshake";
+export const TH_MINI_APP_BRIDGE_HANDSHAKE_VERSION = 1;
+
+export type ThMiniAppBrowserBridgeCapabilities = {
+  readonly invoke: boolean;
+  readonly cancel: boolean;
+  readonly catalog: boolean;
+};
+
+function safeJson(value: unknown) {
+  return JSON.stringify(value)
+    .replace(/</g, "\\u003c")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}
+
+function thMiniAppSdkFacadeSource(catalog: ThMiniAppBackendStatus, capabilities: ThMiniAppBrowserBridgeCapabilities) {
+  const config = safeJson({
+    channel: TH_MINI_APP_SDK_CHANNEL,
+    version: TH_MINI_APP_SDK_CHANNEL_VERSION,
+    catalog,
+    capabilities: {
+      invoke: capabilities.invoke === true,
+      cancel: capabilities.cancel === true,
+      catalog: capabilities.catalog === true,
+    },
+  });
+  return `  const config = ${config};
+  const catalog = Object.freeze({
+    available: config.catalog.available === true,
+    methods: Object.freeze((config.catalog.methods || []).map((method) => Object.freeze({
+      ...method,
+      capabilities: Object.freeze((method.capabilities || []).slice()),
+    }))),
+    capabilities: Object.freeze((config.catalog.capabilities || []).map((capability) => Object.freeze({ ...capability }))),
+  });
+  const available = config.capabilities.invoke && catalog.available;
+  const methodIds = new Set(catalog.methods.map((method) => method.id));
+  const pending = new Map();
+  let sequence = 0;
+  let disposed = false;
+  function nextRequestId() {
+    sequence += 1;
+    return (globalThis.crypto && typeof globalThis.crypto.randomUUID === "function")
+      ? globalThis.crypto.randomUUID()
+      : "th-mini-app-" + Date.now().toString(36) + "-" + sequence.toString(36);
+  }
+  function sdkError(code, message, options) {
+    const error = new Error(message);
+    error.name = "ThMiniAppSdkError";
+    error.code = code;
+    error.retryable = Boolean(options && options.retryable);
+    if (options && options.path) error.path = options.path;
+    return error;
+  }
+  function errorFromWire(error) {
+    return sdkError(
+      error && error.code ? error.code : "bridge_request_failed",
+      error && error.message ? error.message : "The th-mini-app bridge request failed.",
+      { retryable: error && error.retryable === true, path: error && error.path },
+    );
+  }
+  function send(operation, payload) {
+    const request = {
+      channel: config.channel,
+      version: config.version,
+      type: "request",
+      requestId: nextRequestId(),
+      operation,
+      payload,
+    };
+    sendBridgeRequest(request);
+    return request.requestId;
+  }
+  function call(operation, payload, signal) {
+    if (disposed) return Promise.reject(sdkError("transport_unavailable", "The th-mini-app bridge is closed."));
+    return new Promise((resolve, reject) => {
+      const requestId = nextRequestId();
+      let cleanup = () => {};
+      const settle = (callback) => {
+        pending.delete(requestId);
+        cleanup();
+        callback();
+      };
+      pending.set(requestId, {
+        resolve: (value) => settle(() => resolve(value)),
+        reject: (error) => settle(() => reject(error)),
+      });
+      if (signal) {
+        if (signal.aborted) {
+          settle(() => reject(sdkError("cancelled", "The th-mini-app call was cancelled.")));
+          try { send("backend.cancel", { requestId }); } catch (_) {}
+          return;
+        }
+        const abort = () => {
+          if (!pending.has(requestId)) return;
+          settle(() => reject(sdkError("cancelled", "The th-mini-app call was cancelled.")));
+          try { send("backend.cancel", { requestId }); } catch (_) {}
+        };
+        signal.addEventListener("abort", abort, { once: true });
+        cleanup = () => signal.removeEventListener("abort", abort);
+      }
+      try {
+        sendBridgeRequest({
+          channel: config.channel,
+          version: config.version,
+          type: "request",
+          requestId,
+          operation,
+          payload,
+        });
+      } catch (error) {
+        settle(() => reject(sdkError("transport_unavailable", error instanceof Error ? error.message : "The th-mini-app bridge failed.")));
+      }
+    });
+  }
+  function receiveBridgeResponse(message) {
+    if (!message || message.channel !== config.channel || message.version !== config.version || message.type !== "response") return;
+    const entry = pending.get(message.requestId);
+    if (!entry) return;
+    if (message.ok === true) entry.resolve(message.result);
+    else entry.reject(errorFromWire(message.error));
+  }
+  function invoke(method, input, options) {
+    if (typeof method !== "string" || !methodIds.has(method)) {
+      return Promise.reject(sdkError("method_not_found", "The requested th-mini-app method is not declared.", { path: method }));
+    }
+    if (!available) {
+      return Promise.reject(sdkError("transport_unavailable", "This th-mini-app is running without a backend host."));
+    }
+    const invokeOptions = options || {};
+    const signal = invokeOptions.signal;
+    const wireOptions = {};
+    if (invokeOptions.clientRequestId !== undefined) wireOptions.clientRequestId = invokeOptions.clientRequestId;
+    if (invokeOptions.timeoutMs !== undefined) wireOptions.timeoutMs = invokeOptions.timeoutMs;
+    return call("backend.invoke", { method, input, options: wireOptions }, signal);
+  }
+  function catalogValue() {
+    return JSON.parse(JSON.stringify({ available, methods: catalog.methods, capabilities: catalog.capabilities }));
+  }
+  const backend = Object.freeze({
+    available,
+    methods: catalog.methods,
+    capabilities: available ? catalog.capabilities : Object.freeze([]),
+    invoke,
+    cancel(requestId) {
+      try { send("backend.cancel", { requestId: String(requestId) }); } catch (_) {}
+    },
+    hasMethod(method) { return methodIds.has(method); },
+    catalog() { return catalogValue(); },
+  });
+  const sdk = Object.freeze({
+    available,
+    methods: catalog.methods,
+    capabilities: available ? catalog.capabilities : Object.freeze([]),
+    backend,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      for (const entry of pending.values()) entry.reject(sdkError("transport_unavailable", "The th-mini-app bridge is closed."));
+      pending.clear();
+      closeBridgeTransport();
+    },
+  });
+  Object.defineProperty(window, "thMiniApp", {
+    value: sdk,
+    configurable: false,
+    enumerable: true,
+    writable: false,
+  });`;
+}
+
+function anchorNavigationSource() {
+  return `  window.open = () => null;
+  document.addEventListener("click", (event) => {
+    const target = event.target;
+    const anchor = target && typeof target.closest === "function" ? target.closest("a[href]") : null;
+    if (!anchor) return;
+    const href = anchor.getAttribute("href") || "";
+    if (!href || href.startsWith("#")) return;
+    try {
+      const documentUrl = new URL(location.href);
+      const destination = new URL(href, documentUrl);
+      if (destination.origin === documentUrl.origin && destination.pathname === documentUrl.pathname) return;
+    } catch (_) {}
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+  document.addEventListener("submit", (event) => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);`;
+}
+
+/**
+ * Installs the Web iframe navigation guard before package scripts run.
+ *
+ * Browser sandboxing prevents top navigation and popups but cannot synchronously
+ * cancel every location.href assignment. This guard is best-effort; Bridge data
+ * is confined to a frame-owned MessagePort so navigation cannot transfer it to
+ * the replacement document.
+ */
+export function createThMiniAppNavigationGuardScript() {
+  return `(() => {
+  "use strict";
+  if (window.parent === window) return;
+  if (window.__taskHandoffThMiniAppNavigationGuard) return;
+  const channel = ${JSON.stringify(TH_MINI_APP_NAVIGATION_CHANNEL)};
+  const version = ${TH_MINI_APP_NAVIGATION_GUARD_VERSION};
+  const documentUrl = new URL(location.href);
+  const report = (type, detail = {}) => {
+    try {
+      parent.postMessage({ channel, version, type, ...detail }, "*");
+    } catch (_) {}
+  };
+  const navigationAllowed = (value) => {
+    try {
+      const target = new URL(String(value), documentUrl);
+      return target.origin === documentUrl.origin && target.pathname === documentUrl.pathname;
+    } catch (_) {
+      return false;
+    }
+  };
+  const block = (type, value) => {
+    report("blocked", { kind: type, url: String(value || "").slice(0, 2048) });
+    return false;
+  };
+  const blockExternalAnchor = (event) => {
+    const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+    let anchor = null;
+    for (const node of path) {
+      if (node && typeof node.closest === "function") {
+        anchor = node.closest("a[href]");
+        if (anchor) break;
+      }
+    }
+    const target = event.target;
+    if (!anchor && target && typeof target.closest === "function") anchor = target.closest("a[href]");
+    if (!anchor || navigationAllowed(anchor.href)) return;
+    event.preventDefault();
+    block("anchor", anchor.href);
+  };
+  const blockSubmit = (event) => {
+    event.preventDefault();
+    block("form", event.target && event.target.action);
+  };
+  const blockDynamicNavigationMetadata = (root) => {
+    if (!root) return;
+    const elements = [];
+    if (root.nodeType === 1) elements.push(root);
+    if (typeof root.querySelectorAll === "function") elements.push(...root.querySelectorAll("base, meta[http-equiv], link[rel]"));
+    for (const element of elements) {
+      const tag = String(element.tagName || "").toLowerCase();
+      const httpEquiv = tag === "meta" ? String(element.getAttribute("http-equiv") || "").toLowerCase() : "";
+      const rel = tag === "link" ? String(element.getAttribute("rel") || "").toLowerCase() : "";
+      if (tag === "base" || httpEquiv === "refresh" || httpEquiv === "content-security-policy" || ["preconnect", "dns-prefetch", "prefetch", "preload", "modulepreload"].includes(rel)) {
+        element.remove();
+        block("metadata", tag === "link" ? element.href : element.outerHTML);
+      }
+    }
+  };
+
+  document.addEventListener("click", blockExternalAnchor, true);
+  document.addEventListener("submit", blockSubmit, true);
+  if (globalThis.HTMLFormElement?.prototype) {
+    globalThis.HTMLFormElement.prototype.submit = function blockedThMiniAppFormSubmit() {
+      block("form", this.action);
+    };
+  }
+  window.open = function blockedThMiniAppPopup(value) {
+    block("popup", value);
+    return null;
+  };
+
+  const navigation = window.navigation;
+  if (navigation && typeof navigation.addEventListener === "function") {
+    navigation.addEventListener("navigate", (event) => {
+      let destination;
+      try { destination = event.destination; } catch (_) { return; }
+      if (destination && destination.sameDocument) return;
+      const targetUrl = destination && destination.url;
+      if (navigationAllowed(targetUrl)) return;
+      event.preventDefault();
+      block("location", targetUrl);
+    });
+  }
+
+  if (typeof globalThis.MutationObserver === "function" && document.documentElement) {
+    new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes || []) blockDynamicNavigationMetadata(node);
+      }
+    }).observe(document.documentElement, { childList: true, subtree: true });
+  }
+  window.addEventListener("pagehide", () => report("departed", { url: location.href.slice(0, 2048) }), true);
+  Object.defineProperty(window, "__taskHandoffThMiniAppNavigationGuard", {
+    value: Object.freeze({ channel, version }),
+    configurable: false,
+    enumerable: false,
+    writable: false,
+  });
+})();`;
+}
+
+/** Web host bootstrap. The frame owns the only channel able to receive responses. */
+export function createThMiniAppBridgePortBootstrapScript(
+  catalog: ThMiniAppBackendStatus,
+  capabilities: ThMiniAppBrowserBridgeCapabilities,
+  handshakeNonce: string,
+) {
+  const handshake = safeJson({
+    channel: TH_MINI_APP_BRIDGE_HANDSHAKE_CHANNEL,
+    version: TH_MINI_APP_BRIDGE_HANDSHAKE_VERSION,
+    type: "hello",
+    nonce: handshakeNonce,
+  });
+  return `(() => {
+  "use strict";
+  if (window.parent === window) return;
+  const bridge = new MessageChannel();
+  function sendBridgeRequest(message) { bridge.port1.postMessage(message); }
+  function closeBridgeTransport() { bridge.port1.close(); }
+${thMiniAppSdkFacadeSource(catalog, capabilities)}
+  bridge.port1.onmessage = (event) => receiveBridgeResponse(event.data);
+${anchorNavigationSource()}
+  try { document.currentScript?.remove(); } catch (_) {}
+  window.parent.postMessage(${handshake}, "*", [bridge.port2]);
+})();`;
+}
+
+/** React Native WebView bootstrap with the same SDK surface as the Web host. */
+export function createThMiniAppWebViewBootstrapScript(
+  catalog: ThMiniAppBackendStatus,
+  capabilities: ThMiniAppBrowserBridgeCapabilities,
+  token: string,
+) {
+  return `(() => {
+  "use strict";
+  const native = window.ReactNativeWebView;
+  if (!native || typeof native.postMessage !== "function") return;
+  const token = ${safeJson(token)};
+  function sendBridgeRequest(message) { native.postMessage(JSON.stringify({ token, request: message })); }
+  function closeBridgeTransport() {}
+${thMiniAppSdkFacadeSource(catalog, capabilities)}
+  window.addEventListener("message", (event) => {
+    let message = event.data;
+    if (typeof message === "string") {
+      try { message = JSON.parse(message); } catch { return; }
+    }
+    receiveBridgeResponse(message);
+  });
+${anchorNavigationSource()}
+})();`;
+}
+
+/** Electron debug webview bootstrap. The guest preload only forwards the
+ * authenticated SDK envelope over a fixed, stateful host channel. */
+export function createThMiniAppElectronDebugBootstrapScript(
+  catalog: ThMiniAppBackendStatus,
+  capabilities: ThMiniAppBrowserBridgeCapabilities,
+  token: string,
+) {
+  return `(() => {
+  "use strict";
+  const transport = window.taskHandoffThMiniAppDebugBridge;
+  if (!transport || typeof transport.send !== "function" || typeof transport.onMessage !== "function") return;
+  const token = ${safeJson(token)};
+  function sendBridgeRequest(message) { transport.send({ token, request: message }); }
+  function closeBridgeTransport() {}
+${thMiniAppSdkFacadeSource(catalog, capabilities)}
+  transport.onMessage((message) => receiveBridgeResponse(message));
+${anchorNavigationSource()}
+})();`;
+}
+
+export function createThMiniAppWebViewResponseScript(response: ThMiniAppSdkResponse) {
+  const payload = JSON.stringify(ThMiniAppSdkResponseSchema.parse(response))
+    .replace(/</g, "\\u003c")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+  return `window.dispatchEvent(new MessageEvent("message", { data: ${payload} })); true;`;
+}

@@ -6,4 +6,4 @@ export * from "./web/browser-tunnel";
 export * from "./web/events";
 export * from "./web/server";
 export * from "./repository";
-export * from "./mini-apps/package-store";
+export * from "./th-mini-apps/package-store";

@@ -79,6 +79,13 @@ test("mobile releases pass the Agent Runs build flag through to Expo", () => {
   assert.match(mobileWorkflow, /TASK_HANDOFF_AGENT_RUNS_ENABLED: \$\{\{ vars\.TASK_HANDOFF_AGENT_RUNS_ENABLED \|\| '0' \}\}/);
 });
 
+test("release workflows pass the TH Mini Apps build flag with an off default", () => {
+  for (const name of ["desktop-release.yml", "mobile-release.yml", "runtime-release.yml"]) {
+    const source = fs.readFileSync(path.join(root, ".github/workflows", name), "utf8");
+    assert.match(source, /TASK_HANDOFF_TH_MINI_APPS_ENABLED: \$\{\{ vars\.TASK_HANDOFF_TH_MINI_APPS_ENABLED \|\| '0' \}\}/, name);
+  }
+});
+
 test("mobile releases bake the production cloud identity from workflow environment variables", () => {
   const mobileWorkflow = fs.readFileSync(path.join(root, ".github/workflows/mobile-release.yml"), "utf8");
   const environment = workflowCloudEnvironment(mobileWorkflow);

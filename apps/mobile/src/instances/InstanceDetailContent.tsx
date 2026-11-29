@@ -58,37 +58,37 @@ export function InstanceDetailContent(props: InstanceDetailContentProps) {
       <Icon color={colors.textMuted} name="chevron-forward" size={14} />
     </Pressable> : null}
 
-    {props.miniAppsAvailable && (props.miniApps.length || props.miniAppsLoading || props.miniAppsError) ? <View style={styles.miniAppsSection}>
-      <View style={styles.miniAppsHeader}>
-        <Text style={[styles.miniAppsHeading, { color: colors.textMuted }]}>{t('miniApps.title')}</Text>
-        {props.miniAppsError ? <Pressable accessibilityRole="button" onPress={props.onRefreshMiniApps} style={({ pressed }) => [styles.miniAppsRefresh, pressed && styles.pressed]}>
-          <Text style={[styles.miniAppsRefreshText, { color: colors.primary }]}>{t('miniApps.refresh')}</Text>
+    {props.thMiniAppsAvailable && (props.thMiniApps.length || props.thMiniAppsLoading || props.thMiniAppsError) ? <View style={styles.thMiniAppsSection}>
+      <View style={styles.thMiniAppsHeader}>
+        <Text style={[styles.thMiniAppsHeading, { color: colors.textMuted }]}>{t('thMiniApps.title')}</Text>
+        {props.thMiniAppsError ? <Pressable accessibilityRole="button" onPress={props.onRefreshThMiniApps} style={({ pressed }) => [styles.thMiniAppsRefresh, pressed && styles.pressed]}>
+          <Text style={[styles.thMiniAppsRefreshText, { color: colors.primary }]}>{t('thMiniApps.refresh')}</Text>
         </Pressable> : null}
       </View>
-      <View style={[styles.miniAppsGroup, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-        {props.miniApps.map((app, index) => <Fragment key={app.id}>
-          {index ? <View style={[styles.miniAppsSeparator, { backgroundColor: colors.border }]} /> : null}
+      <View style={[styles.thMiniAppsGroup, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        {props.thMiniApps.map((app, index) => <Fragment key={app.id}>
+          {index ? <View style={[styles.thMiniAppsSeparator, { backgroundColor: colors.border }]} /> : null}
           <Pressable
-            accessibilityLabel={`${t('miniApps.open')}: ${app.name}`}
+            accessibilityLabel={`${t('thMiniApps.open')}: ${app.name}`}
             accessibilityRole="button"
-            onPress={() => props.onOpenMiniApp(app)}
-            style={({ pressed }) => [styles.miniAppRow, pressed && styles.pressed]}
+            onPress={() => props.onOpenThMiniApp(app)}
+            style={({ pressed }) => [styles.thMiniAppRow, pressed && styles.pressed]}
           >
-            <View style={[styles.miniAppIcon, { backgroundColor: colors.primarySoft }]}><Icon color={colors.primary} name="apps-outline" size={20} /></View>
-            <View style={styles.miniAppCopy}>
-              <Text numberOfLines={1} style={[styles.miniAppTitle, { color: colors.text }]}>{app.name}</Text>
-              <Text numberOfLines={1} style={[styles.miniAppMetadata, { color: colors.textMuted }]}>{app.description || t('miniApps.revision', { revision: app.revision })}</Text>
+            <View style={[styles.thMiniAppIcon, { backgroundColor: colors.primarySoft }]}><Icon color={colors.primary} name="apps-outline" size={20} /></View>
+            <View style={styles.thMiniAppCopy}>
+              <Text numberOfLines={1} style={[styles.thMiniAppTitle, { color: colors.text }]}>{app.name}</Text>
+              <Text numberOfLines={1} style={[styles.thMiniAppMetadata, { color: colors.textMuted }]}>{app.description || t('thMiniApps.revision', { revision: app.revision })}</Text>
             </View>
             <Icon color={colors.textMuted} name="chevron-forward" size={14} />
           </Pressable>
         </Fragment>)}
-        {!props.miniApps.length && props.miniAppsLoading ? <View accessibilityLiveRegion="polite" style={styles.miniAppsStateRow}>
+        {!props.thMiniApps.length && props.thMiniAppsLoading ? <View accessibilityLiveRegion="polite" style={styles.thMiniAppsStateRow}>
           <ActivityIndicator color={colors.primary} size="small" />
-          <Text style={[styles.miniAppMetadata, { color: colors.textMuted }]}>{t('miniApps.loading')}</Text>
+          <Text style={[styles.thMiniAppMetadata, { color: colors.textMuted }]}>{t('thMiniApps.loading')}</Text>
         </View> : null}
-        {!props.miniApps.length && !props.miniAppsLoading && props.miniAppsError ? <View style={styles.miniAppsStateRow}>
+        {!props.thMiniApps.length && !props.thMiniAppsLoading && props.thMiniAppsError ? <View style={styles.thMiniAppsStateRow}>
           <Icon color={colors.error} name="alert-circle-outline" size={18} />
-          <Text style={[styles.miniAppMetadata, { color: colors.error }]}>{t('miniApps.loadFailed')}</Text>
+          <Text style={[styles.thMiniAppMetadata, { color: colors.error }]}>{t('thMiniApps.loadFailed')}</Text>
         </View> : null}
       </View>
     </View> : null}
@@ -135,19 +135,19 @@ const styles = StyleSheet.create({
   remoteDesktopCopy: { flex: 1, gap: 1, minWidth: 0 },
   remoteDesktopTitle: { fontSize: 15, fontWeight: '500', lineHeight: 20 },
   remoteDesktopDescription: { fontSize: 12, lineHeight: 17 },
-  miniAppsSection: { gap: 7 },
-  miniAppsHeader: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', minHeight: 28, paddingHorizontal: 2 },
-  miniAppsHeading: { fontSize: 13, fontWeight: '600', letterSpacing: 0.3 },
-  miniAppsRefresh: { alignItems: 'center', justifyContent: 'center', minHeight: 32, paddingHorizontal: 6 },
-  miniAppsRefreshText: { fontSize: 12, fontWeight: '500' },
-  miniAppsGroup: { borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
-  miniAppRow: { alignItems: 'center', flexDirection: 'row', gap: 11, minHeight: 58, paddingHorizontal: 12, paddingVertical: 9 },
-  miniAppIcon: { alignItems: 'center', borderRadius: 9, height: 36, justifyContent: 'center', width: 36 },
-  miniAppCopy: { flex: 1, gap: 1, minWidth: 0 },
-  miniAppTitle: { fontSize: 15, fontWeight: '500', lineHeight: 20 },
-  miniAppMetadata: { flexShrink: 1, fontSize: 12, lineHeight: 17 },
-  miniAppsSeparator: { height: StyleSheet.hairlineWidth, marginLeft: 59 },
-  miniAppsStateRow: { alignItems: 'center', flexDirection: 'row', gap: 9, minHeight: 52, paddingHorizontal: 14 },
+  thMiniAppsSection: { gap: 7 },
+  thMiniAppsHeader: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', minHeight: 28, paddingHorizontal: 2 },
+  thMiniAppsHeading: { fontSize: 13, fontWeight: '600', letterSpacing: 0.3 },
+  thMiniAppsRefresh: { alignItems: 'center', justifyContent: 'center', minHeight: 32, paddingHorizontal: 6 },
+  thMiniAppsRefreshText: { fontSize: 12, fontWeight: '500' },
+  thMiniAppsGroup: { borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
+  thMiniAppRow: { alignItems: 'center', flexDirection: 'row', gap: 11, minHeight: 58, paddingHorizontal: 12, paddingVertical: 9 },
+  thMiniAppIcon: { alignItems: 'center', borderRadius: 9, height: 36, justifyContent: 'center', width: 36 },
+  thMiniAppCopy: { flex: 1, gap: 1, minWidth: 0 },
+  thMiniAppTitle: { fontSize: 15, fontWeight: '500', lineHeight: 20 },
+  thMiniAppMetadata: { flexShrink: 1, fontSize: 12, lineHeight: 17 },
+  thMiniAppsSeparator: { height: StyleSheet.hairlineWidth, marginLeft: 59 },
+  thMiniAppsStateRow: { alignItems: 'center', flexDirection: 'row', gap: 9, minHeight: 52, paddingHorizontal: 14 },
   notice: { alignItems: 'flex-start', borderRadius: 12, flexDirection: 'row', gap: 9, padding: 12 },
   noticeText: { flex: 1, fontSize: 13, lineHeight: 18 },
   pressed: { opacity: 0.65 },

@@ -15,10 +15,10 @@ const matrixPath = path.join(root, "controlled-instance-rs", "docs", "http-route
 const BASELINE_HEADING = "## `v0.0.47` compatibility baseline";
 const TARGET_HEADING = "## Target-current Node extensions after `v0.0.47`";
 const BASELINE_ROUTE_COUNT = 202;
-const TARGET_ROUTE_COUNT = 263;
+const TARGET_ROUTE_COUNT = 267;
 const FEATURE_DISABLED_FALLBACKS = new Set([
-  "ANY /api/internal/node-agent/mini-apps",
-  "ANY /api/internal/node-agent/mini-apps/*",
+  "ANY /api/internal/node-agent/th-mini-apps",
+  "ANY /api/internal/node-agent/th-mini-apps/*",
 ]);
 const POST_BASELINE_ROUTES = new Set([
   "DELETE /api/browser-control/access",
@@ -73,15 +73,19 @@ const POST_BASELINE_ROUTES = new Set([
   "POST /api/internal/thctl-instance-http",
   "GET /api/internal/thctl-instance-ws",
   "GET /api/internal/thctl-instance-connection",
-  "DELETE /api/internal/node-agent/mini-apps/{}/bridge/sessions/{}",
-  "GET /api/internal/node-agent/mini-apps/manifests/{}/frontends/{}",
-  "GET /api/internal/node-agent/mini-apps/manifests/{}/frontends/{}/files/*",
-  "POST /api/internal/node-agent/mini-apps/gc",
-  "POST /api/internal/node-agent/mini-apps/prepare",
-  "POST /api/internal/node-agent/mini-apps/{}/bridge/sessions",
-  "POST /api/internal/node-agent/mini-apps/{}/bridge/sessions/{}/backend/cancel",
-  "POST /api/internal/node-agent/mini-apps/{}/bridge/sessions/{}/backend/catalog",
-  "POST /api/internal/node-agent/mini-apps/{}/bridge/sessions/{}/backend/invoke",
+  "DELETE /api/internal/node-agent/th-mini-apps/{}/bridge/sessions/{}",
+  "GET /api/internal/node-agent/th-mini-apps/manifests/{}/frontends/{}",
+  "GET /api/internal/node-agent/th-mini-apps/manifests/{}/frontends/{}/files/*",
+  "POST /api/internal/node-agent/th-mini-apps/gc",
+  "POST /api/internal/node-agent/th-mini-apps/prepare",
+  "POST /api/internal/node-agent/th-mini-apps/{}/bridge/sessions",
+  "POST /api/internal/node-agent/th-mini-apps/{}/bridge/sessions/{}/backend/cancel",
+  "POST /api/internal/node-agent/th-mini-apps/{}/bridge/sessions/{}/backend/catalog",
+  "POST /api/internal/node-agent/th-mini-apps/{}/bridge/sessions/{}/backend/invoke",
+  "POST /api/internal/node-agent/th-mini-apps/{}/bridge/sessions/{}/backend/debug-invoke",
+  "POST /api/repository/ai-session-workspace/mentions/files",
+  "PUT /api/thctl-instance-connections/connect",
+  "PUT /api/thctl-instance-connections/default",
 ]);
 const WEB_PROXY_METHODS = ["DELETE", "GET", "OPTIONS", "PATCH", "POST", "PUT"];
 const WEB_PROXY_ALIAS_PATH = "/api/apps/sessions/{}/web/";
@@ -281,13 +285,13 @@ function rustRouteSurface() {
   const thctlInstanceRoutes = serverProduction.includes(".merge(crate::thctl_instance_connection_routes::routes(")
     ? fs.readFileSync(thctlInstanceRoutesPath, "utf8").split("#[cfg(test)]")[0]
     : "";
-  const miniApps = serverProduction.includes(".merge(crate::mini_apps_routes::routes(")
-    ? fs.readFileSync(path.join(root, "controlled-instance-rs", "crates", "instance", "src", "mini_apps_routes.rs"), "utf8").split("#[cfg(test)]")[0]
+  const thMiniApps = serverProduction.includes(".merge(crate::th_mini_apps_routes::routes(")
+    ? fs.readFileSync(path.join(root, "controlled-instance-rs", "crates", "instance", "src", "th_mini_apps_routes.rs"), "utf8").split("#[cfg(test)]")[0]
     : "";
   // Separate source modules with a synthetic function boundary so the last
   // helper in one module cannot absorb the next module's imports when the
   // lightweight function indexer slices declarations.
-  const production = [serverProduction, desktop, browserControl, browserCdp, thctlInstanceRoutes, miniApps]
+  const production = [serverProduction, desktop, browserControl, browserCdp, thctlInstanceRoutes, thMiniApps]
     .flatMap((source, index) => [source, `fn __route_file_boundary_${index}() {}`])
     .join("\n");
   const functions = rustFunctions(production);

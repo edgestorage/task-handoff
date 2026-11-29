@@ -329,7 +329,7 @@
       v-if="!standaloneMode"
       :items="actionInboxItems"
       :collapsed="actionInboxCollapsed"
-      :busy-key="aiApprovalBusyKey || operationApprovalBusyKey || storyDecisionBusyKey || deviceTrustBusyKey || nodeControlPlaneTrustBusyKey || browserAccessBusyKey || thctlConnectionBusyKey || miniAppDebugBusyKey"
+      :busy-key="aiApprovalBusyKey || operationApprovalBusyKey || storyDecisionBusyKey || deviceTrustBusyKey || nodeControlPlaneTrustBusyKey || browserAccessBusyKey || thctlConnectionBusyKey || thMiniAppDebugBusyKey"
       :error="actionInboxError"
       @collapse="actionInboxCollapsed = true"
       @resolve="resolveActionInboxApproval"
@@ -338,7 +338,7 @@
       @decide-node-control-plane="decideActionInboxNodeControlPlaneTrust"
       @decide-browser-access="decideActionInboxBrowserAccess"
       @decide-thctl-connection="decideActionInboxThctlConnection"
-      @decide-mini-app-debug="decideActionInboxMiniAppDebug"
+      @decide-th-mini-app-debug="decideActionInboxThMiniAppDebug"
       @decide-story="decideActionInboxStoryDecision"
       @cancel-story="cancelActionInboxStoryDecision"
       @open-story="openActionInboxStory"
@@ -429,9 +429,9 @@
         :status-options="boardStatusOptions"
         :total-instances="sortedInstances.length"
         :visible-instances="boardVisibleInstances"
-        :mini-apps-for-instance="miniAppCatalog.apps"
-        @open-launch-menu="miniAppCatalog.ensure([$event.id])"
-        @open-mini-apps="openBoardMiniAppsCatalog"
+        :th-mini-apps-for-instance="thMiniAppCatalog.apps"
+        @open-launch-menu="thMiniAppCatalog.ensure([$event.id])"
+        @open-th-mini-apps="openBoardThMiniAppsCatalog"
         @open-window="openInstanceWindow"
         @launch-app="launchBoardSelectedApp"
         @run-action="runInstanceAction"
@@ -499,7 +499,7 @@
           :can-interact-remote-desktop="canInteractRemoteDesktop"
           :active-key="storyResourceSidebar.activeKey.value"
           :instances="boardInstancesWithAiSessions"
-          :mini-apps="miniAppCatalog.apps(storyResourceTargetInstanceId)"
+          :th-mini-apps="thMiniAppCatalog.apps(storyResourceTargetInstanceId)"
           :target-instance="storyResourceTargetInstance"
           :target-ai-session-id="storyResourceTargetAiSessionId"
             :favorite-owner-id="authSession.data.value?.user?.id"
@@ -513,8 +513,8 @@
             @open-remote-desktop="(instanceId, sessionId) => routeStoryRemoteDesktop({ instanceId, sessionId })"
             @reorder="storyResourceSidebar.reorder"
             @launch-app="launchStoryResourceApp"
-            @open-mini-app="openStoryMiniAppResource"
-            @open-mini-apps="openStoryMiniAppsResource"
+            @open-th-mini-app="openStoryThMiniAppResource"
+            @open-th-mini-apps="openStoryThMiniAppsResource"
             @open-browser="openStoryEmbeddedBrowser"
             @focus-app-session="(instanceId, sessionId) => storyResourceSidebar.focusApp(instanceId, sessionId)"
             @open-repository="openStoryRepositoryResource"
@@ -585,7 +585,7 @@
         :left-session-key="leftSessionKey"
         :left-session-tabs="leftOrderedSessionTabs"
         :launchable-apps="launchableApps"
-        :mini-apps="miniAppCatalog.apps(activeInstanceId)"
+        :th-mini-apps="thMiniAppCatalog.apps(activeInstanceId)"
         :launching-app="launchingApp"
         :loading="board.isLoading.value || selectedInstancePending || (standaloneMode && (!standaloneOwnershipResolved || standaloneBoardPending))"
         :standalone="standaloneMode"
@@ -611,7 +611,7 @@
         @launch-app="launchSelectedApp"
         @new-instance="newInstanceOpen = true"
         @open-ai-session-app="openAiSessionApp"
-        @open-mini-apps-catalog="openActiveMiniAppsCatalog"
+        @open-th-mini-apps-catalog="openActiveThMiniAppsCatalog"
         @open-config-sync="openConfigSync"
         @open-repository-workspace="openRepositoryWorkspace"
         @open-settings="openInstanceSettings"
@@ -708,13 +708,13 @@
       :manage-app="manageInstanceApp"
       :check-app-update="runInstanceAppUpdateCheck"
       :update-instance="updateInstanceSettings"
-      :mini-app-snapshot="instanceSettingsId ? miniAppCatalog.snapshots[instanceSettingsId] : undefined"
-      :mini-app-loading="Boolean(instanceSettingsId && miniAppCatalog.loading[instanceSettingsId])"
-      :mini-app-error="instanceSettingsId ? miniAppCatalog.errors[instanceSettingsId] || '' : ''"
-      :refresh-mini-apps="miniAppCatalog.refresh"
-      :update-mini-app-settings="miniAppCatalog.updateSettings"
+      :th-mini-app-snapshot="instanceSettingsId ? thMiniAppCatalog.snapshots[instanceSettingsId] : undefined"
+      :th-mini-app-loading="Boolean(instanceSettingsId && thMiniAppCatalog.loading[instanceSettingsId])"
+      :th-mini-app-error="instanceSettingsId ? thMiniAppCatalog.errors[instanceSettingsId] || '' : ''"
+      :refresh-th-mini-apps="thMiniAppCatalog.refresh"
+      :update-th-mini-app-settings="thMiniAppCatalog.updateSettings"
       @open-app-session="focusAppSessionById"
-      @open-mini-app="openMiniAppFromSettings"
+      @open-th-mini-app="openThMiniAppFromSettings"
       @open-model-settings="openControlPlaneModelSettings"
     />
 
@@ -732,7 +732,7 @@ import { useEventListener } from "@vueuse/core";
 import { BookOpen, Bot, Boxes, Check, ChevronDown, CircleAlert, ClipboardCheck, Container, Download, House, Laptop, LayoutGrid, LoaderCircle, LogOut, Maximize2, Minus, PanelRight, Pause, RefreshCw, Settings, UserRound, X } from "@lucide/vue";
 import "@xterm/xterm/css/xterm.css";
 import { cancelStoryDecision, checkInstanceAppUpdate, controlPlaneQueryKeys, decideNodeControlPlaneTrust, decideStoryDecision, fetchInstanceBoardPayload, getInstanceAppManagement, getInstanceResourceMetrics, installInstanceApp, instanceBoardQueryOptions, launchAppSession, listNodeControlPlaneTrust, logoutControlPlane, nodeLocalFoldersQueryOptions, renameAppSession, resolveAiSessionApproval, saveEnvironmentTemplate, stopAppSession, uninstallInstanceApp, updateControlledInstance, updateInstanceApp, useAuthSessionQuery, useCloudAccountNodesQuery, useControlPlaneAiSessionsQuery, useControlPlaneAppSessionsQuery, useControlPlaneSettingsQuery, useControlPlaneStatusQuery, useCurrentAccessQuery, useInstanceBoardQuery, useInstanceDirectoryQuery, useModelsQuery, useNodesQuery, useServerUpdateCheckQuery } from "../../api/queries";
-import { clearMiniAppFrontendCache } from "./instance-detail/miniAppFrontendRuntime.ts";
+import { clearThMiniAppFrontendCache } from "./instance-detail/thMiniAppFrontendRuntime.ts";
 import { sharedControlPlaneClient } from "../../api/sharedClient";
 import { authorizationCacheEpoch as currentAccessEpoch, authorizationCacheEpochChanged as authorizationEpochChanged, preserveAcrossAuthorizationChange, signedOutAuthSession } from "../../api/authorizationCache";
 import type { ControlPlaneInstanceResourceEntry } from "@task-handoff/control-plane-client";
@@ -758,7 +758,7 @@ import { useDeviceTrustStore } from "./action-inbox/useDeviceTrustStore";
 import { useNodeControlPlaneTrustInbox } from "./action-inbox/useNodeControlPlaneTrustInbox";
 import { useStoryDecisionInbox } from "./action-inbox/useStoryDecisionInbox";
 import { useBrowserAccessRequests } from "./action-inbox/useBrowserAccessRequests";
-import { useMiniAppDebugRequests } from "./action-inbox/useMiniAppDebugRequests";
+import { useThMiniAppDebugRequests } from "./action-inbox/useThMiniAppDebugRequests";
 import { thctlInstanceConnectionsContextKey, useThctlInstanceConnections } from "./action-inbox/useThctlInstanceConnections";
 import { thctlConnectionInstancesForMode } from "./action-inbox/thctlInstanceConnectionProjection";
 import AgentView from "./agent/AgentView.vue";
@@ -796,8 +796,8 @@ import AccountSecurityDialog from "./settings/AccountSecurityDialog.vue";
 import SettingsModal from "./settings/SettingsModal.vue";
 import { buildSettingsSections, findSettingsSectionGroup, type SettingsSection } from "./settings/settingsSections";
 import { type NodeJoinedEvent } from "@task-handoff/protocol/control-plane";
-import { supportsControlledInstanceMiniApps } from "@task-handoff/protocol/control-plane";
-import { MiniAppDebugSessionChangedEventSchema } from "@task-handoff/protocol/mini-app-debug";
+import { supportsControlledInstanceThMiniApps } from "@task-handoff/protocol/control-plane";
+import { ThMiniAppDebugSessionChangedEventSchema } from "@task-handoff/protocol/th-mini-app-debug";
 import type { RepositorySessionKind } from "@task-handoff/protocol/repository";
 import type { Story, StoryAction, StoryDecision } from "@task-handoff/protocol/stories";
 import { useActiveInstanceSessions, type BrowserPageSurface } from "./instance-detail/useActiveInstanceSessions";
@@ -813,7 +813,7 @@ import { useWorkbenchInstances } from "./instance-list/useWorkbenchInstances";
 import { useAiSessionStore } from "./useAiSessionStore";
 import { useAppSessionStore } from "./useAppSessionStore";
 import { useControlPlaneEvents } from "./useControlPlaneEvents";
-import { useMiniAppCatalog } from "./useMiniAppCatalog";
+import { useThMiniAppCatalog } from "./useThMiniAppCatalog";
 import { showDelayedControlPlaneLoadingToast, useControlPlaneToasts } from "./useControlPlaneToasts";
 import { useImagePullProgress } from "./useImagePullProgress";
 import { useGitProvisioningProgress } from "./useGitProvisioningProgress";
@@ -821,7 +821,7 @@ import { buildInstanceDetailPath, openInstanceDetailWindow, switchDesktopInstanc
 import { consumeInstanceDetailSelection, instanceDetailSelectionStorageKey, persistInstanceDetailSelection, type InstanceDetailSelection } from "./instance-detail/instanceDetailSelection";
 import { createWebInstanceWindowCoordinator } from "./instance-detail/instanceWindowCoordinator";
 import { canUseNativeProjectFolderPicker } from "./nodePath";
-import { canUseDesktopMiniAppDebug } from "../../lib/desktopBridge";
+import { canUseDesktopThMiniAppDebug } from "../../lib/desktopBridge";
 import WorkbenchLayoutContextMenu from "./shared/WorkbenchLayoutContextMenu.vue";
 import { closeAiSessionBatch } from "./closeAiSessionBatch";
 import type { InstanceContextMenuCommandEvent } from "./shared/instanceContextMenu";
@@ -1087,7 +1087,7 @@ const configSyncDialogOpen = computed({
   },
 });
 const instanceSettingsId = ref("");
-const instanceSettingsSection = ref<"general" | "ai" | "browser" | "codex" | "models" | "git-credentials" | "remote-desktop" | "apps" | "mini-apps">("general");
+const instanceSettingsSection = ref<"general" | "ai" | "browser" | "codex" | "models" | "git-credentials" | "remote-desktop" | "apps" | "th-mini-apps">("general");
 const instanceSettingsOpen = computed({
   get: () => Boolean(instanceSettingsId.value),
   set: (open: boolean) => {
@@ -1261,7 +1261,7 @@ const boardInstancesWithAiSessions = aiSessionStore.boardInstancesWithAiSessions
 const operationApprovalStore = useOperationApprovalStore();
 const operationApprovalsAccessible = computed(() => canReadOperationApprovals(authSession.data.value));
 const deviceTrustStore = useDeviceTrustStore();
-const miniAppCatalog = useMiniAppCatalog();
+const thMiniAppCatalog = useThMiniAppCatalog();
 const nodeControlPlaneTrust = useCloudAccountNodesQuery({
   enabled: () => canManageSettings.value,
 });
@@ -1275,9 +1275,9 @@ watch(() => [authSession.data.value?.user?.id, operationApprovalsAccessible.valu
 }, { immediate: true });
 const storyDecisionInbox = useStoryDecisionInbox(() => !standaloneMode.value);
 const browserAccessRequests = useBrowserAccessRequests(() => boardInstancesWithAiSessions.value, () => !standaloneMode.value);
-const miniAppDebugRequests = useMiniAppDebugRequests(
+const thMiniAppDebugRequests = useThMiniAppDebugRequests(
   () => boardInstancesWithAiSessions.value,
-  () => !standaloneMode.value && canUseDesktopMiniAppDebug(),
+  () => !standaloneMode.value && canUseDesktopThMiniAppDebug(),
 );
 const browserAccessRequestItems = computed(() => browserAccessRequests.items.value.map((item) => {
   const instance = boardInstancesWithAiSessions.value.find((entry) => entry.id === item.instanceId);
@@ -1288,8 +1288,8 @@ const browserAccessRequestItems = computed(() => browserAccessRequests.items.val
     ...(session?.title ? { sessionTitle: session.title } : {}),
   };
 }));
-const miniAppDebugRequestItems = computed(() => miniAppDebugRequests.items.value.map((item) => {
-  const appName = miniAppCatalog.app(item.instanceId, item.request.binding.appId)?.name;
+const thMiniAppDebugRequestItems = computed(() => thMiniAppDebugRequests.items.value.map((item) => {
+  const appName = thMiniAppCatalog.app(item.instanceId, item.request.binding.appId)?.name;
   return appName ? { ...item, appName } : item;
 }));
 const thctlConnectionInstances = computed(() => thctlConnectionInstancesForMode(
@@ -1308,7 +1308,7 @@ const actionInboxItems = computed<ActionInboxItem[]>(() => mergeActionInboxItems
   managedNodeControlPlaneTrust.trust.value,
   browserAccessRequestItems.value,
   thctlConnections.items.value,
-  miniAppDebugRequestItems.value,
+  thMiniAppDebugRequestItems.value,
 ));
 const actionInboxCollapsed = ref(false);
 const actionInboxError = ref("");
@@ -1318,7 +1318,7 @@ const deviceTrustBusyKey = ref("");
 const nodeControlPlaneTrustBusyKey = ref("");
 const browserAccessBusyKey = ref("");
 const thctlConnectionBusyKey = ref("");
-const miniAppDebugBusyKey = ref("");
+const thMiniAppDebugBusyKey = ref("");
 
 function actionInboxPreview(item: ActionInboxItem) {
   if (item.type === "ai-session-approval") return `${item.instanceName} · ${item.session.title || item.session.id}`;
@@ -1327,7 +1327,7 @@ function actionInboxPreview(item: ActionInboxItem) {
   if (item.type === "node-control-plane-trust") return `${t("navigation.nodeControlPlaneTrust.title")} · ${item.trust.displayName || item.trust.nodeHandle}`;
   if (item.type === "browser-access-request") return `${t("navigation.browserAccessRequest.title")} · ${item.instanceName}`;
   if (item.type === "thctl-instance-connection-request") return `${t("navigation.thctlInstanceConnection.title")} · ${item.instanceName}`;
-  if (item.type === "mini-app-debug-request") return `${t("navigation.miniAppDebugRequest.title")} · ${item.instanceName}`;
+  if (item.type === "th-mini-app-debug-request") return `${t("navigation.thMiniAppDebugRequest.title")} · ${item.instanceName}`;
   return `${t("navigation.operationApproval")} · ${item.request.targetId}`;
 }
 
@@ -1440,32 +1440,32 @@ async function decideActionInboxThctlConnection(
   }
 }
 
-async function decideActionInboxMiniAppDebug(
-  item: Extract<ActionInboxItem, { type: "mini-app-debug-request" }>,
+async function decideActionInboxThMiniAppDebug(
+  item: Extract<ActionInboxItem, { type: "th-mini-app-debug-request" }>,
   decision: "approve" | "deny",
 ) {
-  if (miniAppDebugBusyKey.value) return;
+  if (thMiniAppDebugBusyKey.value) return;
   actionInboxError.value = "";
-  miniAppDebugBusyKey.value = item.key;
+  thMiniAppDebugBusyKey.value = item.key;
   try {
     if (decision === "deny") {
-      await miniAppDebugRequests.deny(item);
+      await thMiniAppDebugRequests.deny(item);
       return;
     }
-    if (!canUseDesktopMiniAppDebug()) throw new Error(t("sessions.tabs.miniAppDebugUnavailable"));
-    await miniAppCatalog.ensure([item.instanceId]);
-    const app = miniAppCatalog.app(item.instanceId, item.request.binding.appId);
-    if (!app) throw new Error(t("sessions.tabs.miniAppLoadFailed"));
-    const claim = await sharedControlPlaneClient.miniApps.claimDebugRequest(
+    if (!canUseDesktopThMiniAppDebug()) throw new Error(t("sessions.tabs.thMiniAppDebugUnavailable"));
+    await thMiniAppCatalog.ensure([item.instanceId]);
+    const app = thMiniAppCatalog.app(item.instanceId, item.request.binding.appId);
+    if (!app) throw new Error(t("sessions.tabs.thMiniAppLoadFailed"));
+    const claim = await sharedControlPlaneClient.thMiniApps.claimDebugRequest(
       item.instanceId,
       item.request.binding.appId,
       {
         requestRef: item.request.requestRef,
-        hostRef: miniAppDebugHostRef,
+        hostRef: thMiniAppDebugHostRef,
       },
     );
-    miniAppDebugRequests.remove(item);
-    openMiniAppTab(item.instanceId, app, "electron-debug", {
+    thMiniAppDebugRequests.remove(item);
+    openThMiniAppTab(item.instanceId, app, "electron-debug", {
       requestRef: claim.requestRef,
       debugSessionRef: claim.debugSessionRef,
       revision: claim.binding.revision,
@@ -1473,9 +1473,9 @@ async function decideActionInboxMiniAppDebug(
     });
   } catch (error) {
     actionInboxError.value = errorText(error);
-    await miniAppDebugRequests.refresh(item.instanceId).catch(() => undefined);
+    await thMiniAppDebugRequests.refresh(item.instanceId).catch(() => undefined);
   } finally {
-    miniAppDebugBusyKey.value = "";
+    thMiniAppDebugBusyKey.value = "";
   }
 }
 
@@ -1564,9 +1564,9 @@ const storyResourceTargetInstance = computed(() => {
 watch(
   () => {
     const instance = storyResourceTargetInstance.value;
-    return instance && supportsControlledInstanceMiniApps(instance.capabilities) ? [instance.id] : [];
+    return instance && supportsControlledInstanceThMiniApps(instance.capabilities) ? [instance.id] : [];
   },
-  (instanceIds) => { void miniAppCatalog.ensure(instanceIds); },
+  (instanceIds) => { void thMiniAppCatalog.ensure(instanceIds); },
   { immediate: true },
 );
 const storyResourceSidebar = useStoryResourceSidebar({
@@ -1827,19 +1827,19 @@ const boardAppOptions = computed(() => {
     .sort((a, b) => appDisplayName(a.appId, t).localeCompare(appDisplayName(b.appId, t)));
 });
 watch(
-  () => activeInstance.value && supportsControlledInstanceMiniApps(activeInstance.value.capabilities)
+  () => activeInstance.value && supportsControlledInstanceThMiniApps(activeInstance.value.capabilities)
     ? [activeInstance.value.id]
     : [],
-  (instanceIds) => { void miniAppCatalog.ensure(instanceIds); },
+  (instanceIds) => { void thMiniAppCatalog.ensure(instanceIds); },
   { immediate: true },
 );
 watch(
   () => boardMode.value
     ? boardVisibleInstances.value
-      .filter((instance) => supportsControlledInstanceMiniApps(instance.capabilities))
+      .filter((instance) => supportsControlledInstanceThMiniApps(instance.capabilities))
       .map((instance) => instance.id)
     : [],
-  (instanceIds) => { void miniAppCatalog.ensure(instanceIds); },
+  (instanceIds) => { void thMiniAppCatalog.ensure(instanceIds); },
   { immediate: true },
 );
 const activeNodeLocalFolders = computed(() => activeInstance.value ? nodeLocalFoldersByNodeId.value[activeInstance.value.nodeId] || [] : []);
@@ -1867,21 +1867,21 @@ const topbarNodeName = computed(() => {
 const showManualRefresh = false;
 const refreshing = computed(() => board.isFetching.value || controlPlane.isFetching.value);
 const lastNodeJoinedEvent = ref<NodeJoinedEvent>();
-const miniAppDebugHostRef = `desktop_host_${createBrowserUuid()}`;
+const thMiniAppDebugHostRef = `desktop_host_${createBrowserUuid()}`;
 
-function handleMiniAppDebugRequest(payload: unknown) {
-  if (miniAppDebugRequests.applyEvent(payload)) return true;
-  const sessionEvent = MiniAppDebugSessionChangedEventSchema.safeParse(payload);
+function handleThMiniAppDebugRequest(payload: unknown) {
+  if (thMiniAppDebugRequests.applyEvent(payload)) return true;
+  const sessionEvent = ThMiniAppDebugSessionChangedEventSchema.safeParse(payload);
   if (!sessionEvent.success) return false;
   const event = sessionEvent.data;
   if (event.status === "revoked" || event.status === "expired" || event.status === "failed" || event.status === "closed") {
-    closeMiniAppTab(event.instanceId, event.appId, event.debugSessionRef);
+    closeThMiniAppTab(event.instanceId, event.appId, event.debugSessionRef);
   }
   return true;
 }
 
-async function recoverMiniAppDebugRequests() {
-  await miniAppDebugRequests.recover();
+async function recoverThMiniAppDebugRequests() {
+  await thMiniAppDebugRequests.recover();
 }
 
 useControlPlaneEvents({
@@ -1919,8 +1919,8 @@ useControlPlaneEvents({
     applyEvent: (payload) => { if (canManageSettings.value) deviceTrustStore.applyEvent(payload); },
     recoverOpen: () => canManageSettings.value ? deviceTrustStore.recover() : undefined,
   },
-  miniApps: miniAppCatalog,
-  miniAppDebug: { applyEvent: handleMiniAppDebugRequest, recoverOpen: recoverMiniAppDebugRequests },
+  thMiniApps: thMiniAppCatalog,
+  thMiniAppDebug: { applyEvent: handleThMiniAppDebugRequest, recoverOpen: recoverThMiniAppDebugRequests },
   onAuthoritativeState(authoritative) {
     if (!authoritative) {
       deviceTrustStore.reset();
@@ -1992,9 +1992,9 @@ const {
   updateBrowserTab,
   browserPages,
   openBrowserPageTab,
-  openMiniAppsTab,
-  openMiniAppTab,
-  closeMiniAppTab,
+  openThMiniAppsTab,
+  openThMiniAppTab,
+  closeThMiniAppTab,
 } = useActiveInstanceSessions({
   activeInstance: activeInstanceWithAiSessions,
   routeSessionRemoteDesktop: routeStoryRemoteDesktop,
@@ -2005,13 +2005,13 @@ const {
   errorText,
   focusAppSession,
   notifyError: (message: string) => showToast(message, errorToast),
-  miniAppsForInstance: miniAppCatalog.apps,
+  thMiniAppsForInstance: thMiniAppCatalog.apps,
   refresh,
   sessionMenuOpen,
   t,
 });
 async function launchBoardSelectedApp(instance: InstanceBoardItem, appId: string, cwdFolderId?: string, options?: Record<string, unknown>) {
-  if (miniAppCatalog.app(instance.id, appId)) {
+  if (thMiniAppCatalog.app(instance.id, appId)) {
     await selectInstance(instance.id);
     workbenchView.value = "instance";
     await nextTick();
@@ -2019,15 +2019,15 @@ async function launchBoardSelectedApp(instance: InstanceBoardItem, appId: string
   await launchSelectedApp(instance, appId, cwdFolderId, options);
 }
 
-async function openBoardMiniAppsCatalog(instance: InstanceBoardItem) {
+async function openBoardThMiniAppsCatalog(instance: InstanceBoardItem) {
   await selectInstance(instance.id);
   workbenchView.value = "instance";
   await nextTick();
-  openMiniAppsTab(instance.id);
+  openThMiniAppsTab(instance.id);
 }
 
-function openActiveMiniAppsCatalog() {
-  if (activeInstanceId.value) openMiniAppsTab(activeInstanceId.value);
+function openActiveThMiniAppsCatalog() {
+  if (activeInstanceId.value) openThMiniAppsTab(activeInstanceId.value);
 }
 const remoteDesktopSurfaceCapabilities = computed<Record<string, Record<string, unknown> | undefined>>(() => {
   const capabilities: Record<string, Record<string, unknown> | undefined> = {};
@@ -2751,14 +2751,14 @@ async function runInstanceAppUpdateCheck(instanceId: string, appId: string) {
   instanceAppManagement.applyUpdateCheck(instanceId, response.check);
 }
 
-function openInstanceSettings(instanceId: string, section: "general" | "ai" | "browser" | "codex" | "models" | "git-credentials" | "remote-desktop" | "apps" | "mini-apps" = "general") {
+function openInstanceSettings(instanceId: string, section: "general" | "ai" | "browser" | "codex" | "models" | "git-credentials" | "remote-desktop" | "apps" | "th-mini-apps" = "general") {
   if (!boardInstancesWithAppSessions.value.some((instance) => instance.id === instanceId)) return;
   instanceSettingsSection.value = section;
   instanceSettingsId.value = instanceId;
   closeFloatingLayers();
 }
 
-async function openMiniAppFromSettings(instanceId: string, appId: string) {
+async function openThMiniAppFromSettings(instanceId: string, appId: string) {
   const instance = boardInstancesWithAppSessions.value.find((candidate) => candidate.id === instanceId);
   if (!instance) return;
   instanceSettingsOpen.value = false;
@@ -2986,15 +2986,15 @@ function openStoryRepositoryResource(
   storyResourceSidebar.openRepository(repositoryResource(aiSessionId, instanceId, sessionKind, sessionId, page, filePath, cwdFolderId));
 }
 
-function openStoryMiniAppResource(instanceId: string, appId: string) {
+function openStoryThMiniAppResource(instanceId: string, appId: string) {
   const aiSessionId = storyResourceTargetAiSessionId.value;
-  if (!aiSessionId || storyResourceTargetInstanceId.value !== instanceId || !miniAppCatalog.app(instanceId, appId)) return;
-  storyResourceSidebar.openMiniApp(instanceId, appId);
+  if (!aiSessionId || storyResourceTargetInstanceId.value !== instanceId || !thMiniAppCatalog.app(instanceId, appId)) return;
+  storyResourceSidebar.openThMiniApp(instanceId, appId);
 }
 
-function openStoryMiniAppsResource(instanceId: string, aiSessionId: string) {
+function openStoryThMiniAppsResource(instanceId: string, aiSessionId: string) {
   if (!aiSessionId || instanceId !== storyResourceTargetInstanceId.value || aiSessionId !== storyResourceTargetAiSessionId.value) return;
-  storyResourceSidebar.openMiniAppCatalog(instanceId, aiSessionId);
+  storyResourceSidebar.openThMiniAppCatalog(instanceId, aiSessionId);
 }
 
 async function closeStoryResource(key: string) {
@@ -3009,8 +3009,8 @@ async function closeStoryResource(key: string) {
       closeRepository: storyResourceSidebar.removeRepository,
       closeEmbeddedBrowser: storyResourceSidebar.removeBrowser,
       closeRemoteDesktop: storyResourceSidebar.removeRemoteDesktop,
-      closeMiniApp: storyResourceSidebar.removeMiniApp,
-      closeMiniAppCatalog: storyResourceSidebar.removeMiniAppCatalog,
+      closeThMiniApp: storyResourceSidebar.removeThMiniApp,
+      closeThMiniAppCatalog: storyResourceSidebar.removeThMiniAppCatalog,
     });
   } catch (error) {
     showToast(errorText(error), storyResourceErrorToast);
@@ -3046,7 +3046,7 @@ async function signOut() {
   try {
     const currentSession = authSession.data.value;
     await logoutControlPlane();
-    await clearMiniAppFrontendCache().catch(() => undefined);
+    await clearThMiniAppFrontendCache().catch(() => undefined);
     await queryClient.cancelQueries();
     queryClient.removeQueries({ predicate: (query) => String(query.queryKey[0] || "") !== "auth-session" });
     if (currentSession) {

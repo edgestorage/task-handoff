@@ -76,8 +76,8 @@ export const NodeAgentStoryAgentToolCapabilitiesSchema = z.object({
   // Compatibility for v0.0.33: 缺失即不支持 decision 功能域，只关闭该域。
   decisions: z.boolean().default(false),
   // Compatibility for v0.0.62: 旧 node-agent 没有 App 创建/更新工具。
-  // 缺失即不向会话提供 mini app 工具，也不接受策略写模型中的该字段。
-  miniApps: z.boolean().default(false),
+  // 缺失即不向会话提供TH小程序工具，也不接受策略写模型中的该字段。
+  thMiniApps: z.boolean().default(false),
 }).strip();
 
 export const NodeAgentStoryContextCapabilitiesSchema = z.object({
@@ -362,9 +362,9 @@ export function supportsNodeStoryDecisionTools(capabilities: unknown) {
   return nodeStoryAgentToolCapabilities(capabilities).decisions;
 }
 
-/** 缺失即不支持 mini app Agent 工具域；只关闭该域，不影响已有 Story 工具。 */
-export function supportsNodeStoryMiniAppTools(capabilities: unknown) {
-  return nodeStoryAgentToolCapabilities(capabilities).miniApps;
+/** 缺失即不支持TH小程序 Agent 工具域；只关闭该域，不影响已有 Story 工具。 */
+export function supportsNodeStoryThMiniAppTools(capabilities: unknown) {
+  return nodeStoryAgentToolCapabilities(capabilities).thMiniApps;
 }
 
 export function nodeAgentCapabilitiesFromPublicNode(capabilities: unknown) {

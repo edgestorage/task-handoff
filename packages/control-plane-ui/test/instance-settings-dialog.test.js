@@ -19,7 +19,7 @@ test("instance settings is one top-level dialog with three independent entry poi
   assert.match(workbench, /@open-instance-settings="openInstanceSettings"/);
   assert.match(list, /\$emit\('openSettings', instance\.id\)/);
   assert.match(detail, /\$emit\('openSettings', instance\.id\)/);
-  assert.match(settings, /openInstanceSettings: \[instanceId: string, section\?: "general" \| "ai" \| "browser" \| "codex" \| "models" \| "git-credentials" \| "remote-desktop" \| "apps" \| "mini-apps"\]/);
+  assert.match(settings, /openInstanceSettings: \[instanceId: string, section\?: "general" \| "ai" \| "browser" \| "codex" \| "models" \| "git-credentials" \| "remote-desktop" \| "apps" \| "th-mini-apps"\]/);
   assert.match(nodeDetail, /actions\.openInstanceSettings\(instance\.id\)/);
 });
 
@@ -33,7 +33,7 @@ test("the instance App menu opens settings directly on app management", () => {
   assert.match(preview, /\$emit\('openSettings', instance\.id, 'apps'\)/);
   assert.match(detail, /\$emit\('openSettings', instanceId, section\)/);
   assert.match(workbench, /:initial-section="instanceSettingsSection"/);
-  assert.match(workbench, /function openInstanceSettings\(instanceId: string, section: "general" \| "ai" \| "browser" \| "codex" \| "models" \| "git-credentials" \| "remote-desktop" \| "apps" \| "mini-apps" = "general"\)/);
+  assert.match(workbench, /function openInstanceSettings\(instanceId: string, section: "general" \| "ai" \| "browser" \| "codex" \| "models" \| "git-credentials" \| "remote-desktop" \| "apps" \| "th-mini-apps" = "general"\)/);
   assert.match(dialog, /section\.value = props\.initialSection \|\| "general"/);
 });
 

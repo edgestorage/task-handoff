@@ -21,16 +21,22 @@ pub const AI_SESSION_AGENT_TOOL_NAMES: &[&str] = &[
     "story_get_ai_session",
     "story_get_ai_session_turn",
     "story_request_decision",
-    "mini_app_list",
-    "mini_app_create",
-    "mini_app_update",
-    "mini_app_debug_access",
+    "th_mini_app_list",
+    "th_mini_app_create",
+    "th_mini_app_update",
+    "th_mini_app_debug_access",
     "agent_run",
     "browser_cdp_access",
     "thctl_instance_connection",
 ];
 
 pub const BROWSER_AGENT_TOOL_NAMES: &[&str] = &["browser_cdp_access"];
+pub const TH_MINI_APP_AGENT_TOOL_NAMES: &[&str] = &[
+    "th_mini_app_list",
+    "th_mini_app_create",
+    "th_mini_app_update",
+    "th_mini_app_debug_access",
+];
 pub const THCTL_INSTANCE_AGENT_TOOL_NAMES: &[&str] = &["thctl_instance_connection"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -52,10 +58,10 @@ pub enum AiSessionAgentToolName {
     StoryGetAiSession,
     StoryGetAiSessionTurn,
     StoryRequestDecision,
-    MiniAppList,
-    MiniAppCreate,
-    MiniAppUpdate,
-    MiniAppDebugAccess,
+    ThMiniAppList,
+    ThMiniAppCreate,
+    ThMiniAppUpdate,
+    ThMiniAppDebugAccess,
     AgentRun,
     BrowserCdpAccess,
     ThctlInstanceConnection,
@@ -79,10 +85,10 @@ impl AiSessionAgentToolName {
         Self::StoryGetAiSession,
         Self::StoryGetAiSessionTurn,
         Self::StoryRequestDecision,
-        Self::MiniAppList,
-        Self::MiniAppCreate,
-        Self::MiniAppUpdate,
-        Self::MiniAppDebugAccess,
+        Self::ThMiniAppList,
+        Self::ThMiniAppCreate,
+        Self::ThMiniAppUpdate,
+        Self::ThMiniAppDebugAccess,
         Self::AgentRun,
         Self::BrowserCdpAccess,
         Self::ThctlInstanceConnection,
@@ -106,10 +112,10 @@ impl AiSessionAgentToolName {
             Self::StoryGetAiSession => "story_get_ai_session",
             Self::StoryGetAiSessionTurn => "story_get_ai_session_turn",
             Self::StoryRequestDecision => "story_request_decision",
-            Self::MiniAppList => "mini_app_list",
-            Self::MiniAppCreate => "mini_app_create",
-            Self::MiniAppUpdate => "mini_app_update",
-            Self::MiniAppDebugAccess => "mini_app_debug_access",
+            Self::ThMiniAppList => "th_mini_app_list",
+            Self::ThMiniAppCreate => "th_mini_app_create",
+            Self::ThMiniAppUpdate => "th_mini_app_update",
+            Self::ThMiniAppDebugAccess => "th_mini_app_debug_access",
             Self::AgentRun => "agent_run",
             Self::BrowserCdpAccess => "browser_cdp_access",
             Self::ThctlInstanceConnection => "thctl_instance_connection",
@@ -124,13 +130,13 @@ impl AiSessionAgentToolName {
         matches!(self, Self::ThctlInstanceConnection)
     }
 
-    pub fn is_mini_app(self) -> bool {
+    pub fn is_th_mini_app(self) -> bool {
         matches!(
             self,
-            Self::MiniAppList
-                | Self::MiniAppCreate
-                | Self::MiniAppUpdate
-                | Self::MiniAppDebugAccess
+            Self::ThMiniAppList
+                | Self::ThMiniAppCreate
+                | Self::ThMiniAppUpdate
+                | Self::ThMiniAppDebugAccess
         )
     }
 }
@@ -166,8 +172,8 @@ mod tests {
             .collect::<HashSet<_>>();
         assert_eq!(names.len(), AI_SESSION_AGENT_TOOL_NAMES.len());
         assert!(names.contains("story_request_decision"));
-        assert!(names.contains("mini_app_create"));
-        assert!(names.contains("mini_app_debug_access"));
+        assert!(names.contains("th_mini_app_create"));
+        assert!(names.contains("th_mini_app_debug_access"));
         assert!(names.contains("agent_run"));
         assert!(names.contains("thctl_instance_connection"));
     }

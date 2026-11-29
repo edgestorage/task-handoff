@@ -20,6 +20,7 @@ import {
   ControlledInstanceSchema,
   InstanceImageSnapshotSchema,
   InstanceResourceMetricsEventType,
+  controlledInstanceAcceptsTraffic,
   sanitizeCrossVersionControlledInstanceHeartbeat,
   sanitizeCrossVersionControlledInstanceRegister,
   supportsGitCliCredentialBroker,
@@ -71,11 +72,11 @@ import { ModelRelayService } from "./models/relay/server.ts";
 import type { InstancePrivateModelCatalog } from "./models/private-catalog.ts";
 import { registerNodeGitCredentialRoutes } from "./git-credentials/routes.ts";
 import { registerNodeStoryRoutes } from "./stories/routes.ts";
-import { MiniAppService } from "./mini-apps/service.ts";
-import { registerMiniAppRoutes } from "./mini-apps/routes.ts";
-import { createMiniAppEventPublisher } from "./mini-apps/events.ts";
-import { MiniAppDebugService } from "./mini-apps/debug-service.ts";
-import { miniAppDebugFeatureEnabled } from "./runtimes/runtime-feature-environment.ts";
+import { ThMiniAppService } from "./th-mini-apps/service.ts";
+import { registerThMiniAppRoutes } from "./th-mini-apps/routes.ts";
+import { createThMiniAppEventPublisher } from "./th-mini-apps/events.ts";
+import { ThMiniAppDebugService } from "./th-mini-apps/debug-service.ts";
+import { thMiniAppDebugFeatureEnabled } from "./runtimes/runtime-feature-environment.ts";
 import { registerNodeAgentDefinitionRoutes, registerNodeAgentOrchestrationRoutes, registerNodeAgentRunRoutes, registerNodeStoryAgentEntryRoutes } from "./agents/routes.ts";
 import { AgentDefinitionService } from "./agents/service.ts";
 import { AgentOrchestrationService } from "./agents/orchestration-service.ts";
@@ -360,8 +361,8 @@ function isInstanceReportRoute(url: string) {
     || /^\/api\/node-agent\/instances\/[^/]+\/git-credentials\//.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/stories\/[^/]+\/context\/resolve$/.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/story-agent-tools$/.test(path)
-    || /^\/api\/node-agent\/instances\/[^/]+\/mini-app-agent-tools$/.test(path)
-    || /^\/api\/node-agent\/instances\/[^/]+\/ai-sessions\/[^/]+\/mini-app-agent-tools\/[^/]+$/.test(path)
+    || /^\/api\/node-agent\/instances\/[^/]+\/th-mini-app-agent-tools$/.test(path)
+    || /^\/api\/node-agent\/instances\/[^/]+\/ai-sessions\/[^/]+\/th-mini-app-agent-tools\/[^/]+$/.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/ai-sessions\/[^/]+\/story-agent-tools$/.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/ai-sessions\/[^/]+\/story-agent-tools\/[^/]+$/.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/ai-sessions\/[^/]+\/agent-runs$/.test(path)
@@ -1161,9 +1162,9 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
   app.decorate("nodeAgentIdentityService", identity);
   app.decorate("nodeAgentResolveInstanceNodeAgentUrl", resolveNodeAgentUrlForInstance);
   await app.register(websocket, { options: TASK_HANDOFF_WEBSOCKET_SERVER_OPTIONS });
-  const miniAppsEnabled = process.env.TASK_HANDOFF_MINI_APPS_ENABLED === "1";
-  const miniAppDebugEnabled = miniAppsEnabled && miniAppDebugFeatureEnabled(process.env);
-  let miniAppDebug: MiniAppDebugService | undefined;
+  const thMiniAppsEnabled = process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED === "1";
+  const thMiniAppDebugEnabled = thMiniAppsEnabled && thMiniAppDebugFeatureEnabled(process.env);
+  let thMiniAppDebug: ThMiniAppDebugService | undefined;
   const eventForwarder = new NodeAgentInstanceEventForwarder(state, token, {
     logger: app.log,
     safetyIntervalMs: Number(process.env.TASK_HANDOFF_EVENT_CONNECTION_SAFETY_INTERVAL_MS) || undefined,
@@ -1180,38 +1181,39 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
       },
     },
     aiSessionRemoval: {
-      removed: (instanceId, sessionIds) => miniAppDebug?.revokeAiSessions(instanceId, sessionIds),
-      snapshot: (instanceId, sessionIds) => miniAppDebug?.reconcileAiSessions(instanceId, sessionIds),
+      removed: (instanceId, sessionIds) => thMiniAppDebug?.revokeAiSessions(instanceId, sessionIds),
+      snapshot: (instanceId, sessionIds) => thMiniAppDebug?.reconcileAiSessions(instanceId, sessionIds),
     },
     instanceEventDemand: {
-      wants: (instance) => miniAppDebug?.wantsInstanceEvents(instance.id) === true,
+      wants: (instance) => thMiniAppDebug?.wantsInstanceEvents(instance.id) === true
+        || controlledInstanceAcceptsTraffic(instance),
     },
   });
-  const publishMiniAppEvent = createMiniAppEventPublisher(eventForwarder);
-  const miniApps = new MiniAppService({
+  const publishThMiniAppEvent = createThMiniAppEventPublisher(eventForwarder);
+  const thMiniApps = new ThMiniAppService({
     state,
-    repository: storyRepository.miniApps,
+    repository: storyRepository.thMiniApps,
     fetchImpl,
     resolveInstanceWeb,
-    publish: publishMiniAppEvent,
+    publish: publishThMiniAppEvent,
     onAppChanged: (instanceId, appId) => {
-      miniApps.revokeBridgeSessionsForApp(instanceId, appId);
-      miniAppDebug?.revokeApp(instanceId, appId);
+      thMiniApps.revokeBridgeSessionsForApp(instanceId, appId);
+      thMiniAppDebug?.revokeApp(instanceId, appId);
     },
   });
-  if (miniAppDebugEnabled) {
-    miniAppDebug = new MiniAppDebugService({
+  if (thMiniAppDebugEnabled) {
+    thMiniAppDebug = new ThMiniAppDebugService({
       state,
-      repository: storyRepository.miniApps,
-      bridgeSessions: miniApps,
+      repository: storyRepository.thMiniApps,
+      bridgeSessions: thMiniApps,
       bridgeOperations: {
-        invoke: (instanceId, appId, binding, input) => miniApps.invokeBridge(instanceId, appId, binding, input as never),
-        invokeDebug: (instanceId, appId, binding, input) => miniApps.invokeBridgeDebug(instanceId, appId, binding, input as never),
-        cancel: (instanceId, appId, binding, input) => miniApps.cancelBridge(instanceId, appId, binding, input as never),
-        catalog: (instanceId, appId, binding) => miniApps.catalogBridge(instanceId, appId, binding),
+        invoke: (instanceId, appId, binding, input) => thMiniApps.invokeBridge(instanceId, appId, binding, input as never),
+        invokeDebug: (instanceId, appId, binding, input) => thMiniApps.invokeBridgeDebug(instanceId, appId, binding, input as never),
+        cancel: (instanceId, appId, binding, input) => thMiniApps.cancelBridge(instanceId, appId, binding, input as never),
+        catalog: (instanceId, appId, binding) => thMiniApps.catalogBridge(instanceId, appId, binding),
       },
-      publish: publishMiniAppEvent,
-      closeBridge: ({ instanceId, appId, binding }) => miniApps.closeBridgeSession(instanceId, appId, binding).then(() => undefined),
+      publish: publishThMiniAppEvent,
+      closeBridge: ({ instanceId, appId, binding }) => thMiniApps.closeBridgeSession(instanceId, appId, binding).then(() => undefined),
       onInstanceEventDemandChanged: () => eventForwarder.syncNow(),
     });
   }
@@ -1432,7 +1434,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     },
   );
   const storyActionExecution = new StoryActionExecutionService(state, stories, fetchImpl, resolveInstanceWeb);
-  const storyAiSessionRead = new StoryAiSessionReadService(state, fetchImpl, resolveInstanceWeb);
+  const storyAiSessionRead = new StoryAiSessionReadService(state, fetchImpl, resolveInstanceWeb, eventForwarder);
   const storyAiSessionCloser = new StoryAiSessionCloseService(fetchImpl, resolveInstanceWeb);
   const storyContextSettings = new StoryContextSettingsService(
     storyRepository,
@@ -1466,6 +1468,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     fetchImpl,
     resolveInstanceWeb,
     (event) => eventForwarder.publish(StoryDecisionChangedEventType, event, { nodeId: state.node.id }),
+    eventForwarder,
   );
   storyIdleRetention.setSessionClosedHandler(async (sessionId) => {
     await storyDecisions.expireForSession(sessionId, {
@@ -1493,7 +1496,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     storyDecisions,
     (records) => {
       for (const record of records) {
-        void miniApps.publishCurrentState(record.instanceId, record.id, record.stateRevision);
+        void thMiniApps.publishCurrentState(record.instanceId, record.id, record.stateRevision);
       }
     },
   );
@@ -2016,7 +2019,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     stories: {
       enabled: true,
       agentTools: true,
-      agentToolCapabilities: { policy: true, actions: true, automations: true, aiSessionRead: true, decisions: true, miniApps: miniAppsEnabled },
+      agentToolCapabilities: { policy: true, actions: true, automations: true, aiSessionRead: true, decisions: true, thMiniApps: thMiniAppsEnabled },
       contextSettings: { settings: true, projects: true, sessionPrompting: true },
       sessionRetention: true,
       maxFileBytes: 32 * 1024 * 1024,
@@ -2182,11 +2185,12 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     toolPolicy: storyToolPolicy,
     actionExecution: storyActionExecution,
     aiSessionRead: storyAiSessionRead,
+    aiSessionProjection: eventForwarder,
     contextSettings: storyContextSettings,
     contextResolution: storyContextResolution,
     decisions: storyDecisions,
     agentRuns,
-    ...(miniAppsEnabled ? { miniApps, ...(miniAppDebug ? { miniAppDebug } : {}) } : {}),
+    ...(thMiniAppsEnabled ? { thMiniApps, ...(thMiniAppDebug ? { thMiniAppDebug } : {}) } : {}),
     onToolPolicyInvalidated: (event) => storyToolPolicyInvalidation.notify(event),
   });
 
@@ -2239,7 +2243,11 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
       }));
     },
     register: (id, input, registrationToken) => state.registerInstance(id, input, registrationToken),
-    heartbeat: (id, input, registrationToken) => state.heartbeatInstance(id, input, registrationToken),
+    heartbeat: (id, input, registrationToken) => state.heartbeatInstance(
+      id,
+      eventForwarder.gateHeartbeatAiSessions(id, input),
+      registrationToken,
+    ),
     sanitizeReport: sanitizeCrossVersionInstanceReport,
     afterCreate: (instance) => {
       eventForwarder.syncNow();
@@ -2359,7 +2367,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     retireInstanceData: (id) => {
       persistenceMaintenance.retire(id);
     },
-    revokeDebug: (id) => miniAppDebug?.revokeInstance(id),
+    revokeDebug: (id) => thMiniAppDebug?.revokeInstance(id),
     releaseEnvironmentImage: (imageId) => environmentTemplates.releaseUnusedImage(imageId),
     diagnostic: logDiagnostic,
   }, instanceOperations);
@@ -2374,24 +2382,24 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     },
   });
 
-  registerMiniAppRoutes(app, miniApps, { enabled: miniAppsEnabled, ...(miniAppDebug ? { debug: miniAppDebug } : {}) });
+  registerThMiniAppRoutes(app, thMiniApps, { enabled: thMiniAppsEnabled, ...(thMiniAppDebug ? { debug: thMiniAppDebug } : {}) });
 
-  let miniAppRetentionRunning = false;
-  const reconcileMiniAppRetention = () => {
-    if (!miniAppsEnabled) return;
-    if (miniAppRetentionRunning) return;
-    miniAppRetentionRunning = true;
-    void miniApps.reconcileRetention().catch((error) => {
-      app.log.warn({ error }, "mini-app retention reconciliation failed");
+  let thMiniAppRetentionRunning = false;
+  const reconcileThMiniAppRetention = () => {
+    if (!thMiniAppsEnabled) return;
+    if (thMiniAppRetentionRunning) return;
+    thMiniAppRetentionRunning = true;
+    void thMiniApps.reconcileRetention().catch((error) => {
+      app.log.warn({ error }, "th-mini-app retention reconciliation failed");
     }).finally(() => {
-      miniAppRetentionRunning = false;
+      thMiniAppRetentionRunning = false;
     });
   };
-  const miniAppRetentionTimer = setInterval(reconcileMiniAppRetention, 60_000);
-  miniAppRetentionTimer.unref();
-  app.addHook("onClose", () => clearInterval(miniAppRetentionTimer));
-  reconcileMiniAppRetention();
-  if (miniAppsEnabled) void miniApps.collectGarbageAll();
+  const thMiniAppRetentionTimer = setInterval(reconcileThMiniAppRetention, 60_000);
+  thMiniAppRetentionTimer.unref();
+  app.addHook("onClose", () => clearInterval(thMiniAppRetentionTimer));
+  reconcileThMiniAppRetention();
+  if (thMiniAppsEnabled) void thMiniApps.collectGarbageAll();
 
   registerInstanceProxyRoutes(app, {
     fetchImpl,

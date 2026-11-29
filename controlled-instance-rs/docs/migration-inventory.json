@@ -194,7 +194,7 @@
       ]
     },
     {
-      "source": "packages/controlled-instance/src/web/{agent-run-member-bindings,agent-run-member-status,ai-session-authority-events,ai-session-message-delta-coalescer,auth,browser-tunnel,events,instance-shell,node-agent-client,server,status,story-agent-tool-bridge,story-tool-policy-cache,story-tools,web-proxy-helpers}.ts",
+      "source": "packages/controlled-instance/src/web/{agent-run-member-bindings,agent-run-member-status,agent-tool-scope,agent-tool-workspace,ai-session-authority-events,ai-session-message-delta-coalescer,auth,browser-tunnel,events,instance-shell,node-agent-client,server,status,story-agent-tool-bridge,story-tool-policy-cache,story-tools,web-proxy-helpers}.ts",
       "rust": [
         "controlled-instance-rs/crates/instance/src/server.rs",
         "controlled-instance-rs/crates/instance/src/state.rs",
@@ -223,7 +223,7 @@
       ]
     },
     {
-      "source": "packages/ai-session-runtime/src/{acp,acp-connection,acp-model,acp-timeline,ai-session-attachment-draft-streams,ai-session-attachments,ai-session-close,ai-session-control,ai-session-conversation-attachment-store,ai-session-create,ai-session-discovery,ai-session-fork,ai-session-history-lifecycle,ai-session-history-store,ai-session-next-input,ai-session-open-app,ai-session-persistence-settings,ai-session-provider-registry,ai-session-registry,ai-session-resume,ai-session-title,ai-session-tool-activity-window,ai-session-turns,claude-control-sock,codex-app-server-protocol,codex-app-server,index,opencode,session-history,session-title-coordinator}.ts",
+      "source": "packages/ai-session-runtime/src/{acp,acp-connection,acp-model,acp-timeline,ai-session-attachment-draft-streams,ai-session-attachments,ai-session-close,ai-session-control,ai-session-conversation-attachment-store,ai-session-create,ai-session-discovery,ai-session-fork,ai-session-history-lifecycle,ai-session-history-store,ai-session-mentions,ai-session-next-input,ai-session-open-app,ai-session-persistence-settings,ai-session-provider-registry,ai-session-references,ai-session-registry,ai-session-resume,ai-session-skills,ai-session-title,ai-session-tool-activity-window,ai-session-turns,claude-control-sock,codex-app-server-protocol,codex-app-server,index,opencode,session-history,session-title-coordinator}.ts",
       "rust": [
         "controlled-instance-rs/crates/ai-session/src/acp.rs",
         "controlled-instance-rs/crates/ai-session/src/acp_connection.rs",
@@ -560,6 +560,158 @@
       "verification": "unit-tested-platform-runtime-unverified",
       "limitations": [
         "Windows process start identity uses PowerShell and remains runtime-unverified."
+      ]
+    },
+    {
+      "source": "packages/controlled-instance/src/th-mini-apps/*.ts",
+      "rust": [
+        "controlled-instance-rs/crates/instance/src/th_mini_app_bridge.rs",
+        "controlled-instance-rs/crates/instance/src/th_mini_app_debug_trace.rs",
+        "controlled-instance-rs/crates/instance/src/th_mini_app_executor.rs",
+        "controlled-instance-rs/crates/instance/src/th_mini_apps.rs"
+      ],
+      "tests": [
+        "controlled-instance-rs/crates/instance/src/th_mini_app_bridge.rs",
+        "controlled-instance-rs/crates/instance/src/th_mini_app_debug_trace.rs",
+        "controlled-instance-rs/crates/instance/src/th_mini_app_executor.rs",
+        "controlled-instance-rs/crates/instance/src/th_mini_apps.rs"
+      ],
+      "status": "implemented",
+      "verification": "unit-and-contract-tested-differential-partial",
+      "limitations": [
+        "Package parsing, storage, and Bridge behavior have focused Rust tests; the full Node/Rust HTTP and process corpus remains pending."
+      ]
+    },
+    {
+      "source": "packages/controlled-instance/src/web/{th-mini-app-agent-tools,th-mini-app-routes}.ts",
+      "rust": [
+        "controlled-instance-rs/crates/instance/src/story_tools.rs",
+        "controlled-instance-rs/crates/instance/src/th_mini_apps_routes.rs",
+        "controlled-instance-rs/crates/instance/src/server.rs"
+      ],
+      "tests": [
+        "controlled-instance-rs/crates/instance/src/story_tools.rs",
+        "controlled-instance-rs/crates/instance/src/th_mini_apps_routes.rs",
+        "controlled-instance-rs/crates/instance/src/server.rs"
+      ],
+      "status": "implemented",
+      "verification": "unit-and-contract-tested-differential-partial",
+      "limitations": [
+        "Route registration and backend execution are covered; the full Node/Rust HTTP body/error corpus remains pending."
+      ]
+    },
+    {
+      "source": "packages/protocol/src/{th-mini-app-agent-tools,th-mini-app-debug,th-mini-app-internal,th-mini-app-public}.ts",
+      "rust": [
+        "controlled-instance-rs/crates/protocol/src/ai_session_agent_tools.rs",
+        "controlled-instance-rs/crates/protocol/src/th_mini_app_debug.rs",
+        "controlled-instance-rs/crates/protocol/src/th_mini_apps.rs"
+      ],
+      "tests": [
+        "controlled-instance-rs/crates/protocol/src/ai_session_agent_tools.rs",
+        "controlled-instance-rs/crates/protocol/src/th_mini_app_debug.rs",
+        "controlled-instance-rs/crates/protocol/src/th_mini_apps.rs"
+      ],
+      "status": "implemented",
+      "verification": "unit-and-contract-tested",
+      "limitations": [
+        "Wire schemas and capability sanitization are covered; recorded cross-version TH小程序 fixtures remain pending."
+      ]
+    },
+    {
+      "source": "packages/th-mini-app-protocol/src/*.ts",
+      "rust": [
+        "controlled-instance-rs/crates/protocol/src/th_mini_app_debug.rs",
+        "controlled-instance-rs/crates/protocol/src/th_mini_apps.rs"
+      ],
+      "tests": [
+        "controlled-instance-rs/crates/protocol/src/th_mini_app_debug.rs",
+        "controlled-instance-rs/crates/protocol/src/th_mini_apps.rs"
+      ],
+      "status": "implemented",
+      "verification": "unit-and-contract-tested",
+      "limitations": [
+        "Shared TH小程序 manifest, method, and Bridge schemas are covered; complete per-fixture parity remains pending."
+      ]
+    },
+    {
+      "source": "packages/th-mini-app-runtime/src/*.ts",
+      "rust": [
+        "controlled-instance-rs/crates/instance/src/th_mini_app_executor.rs",
+        "controlled-instance-rs/crates/instance/src/th_mini_apps.rs"
+      ],
+      "tests": [
+        "controlled-instance-rs/crates/instance/src/th_mini_app_executor.rs",
+        "controlled-instance-rs/crates/instance/src/th_mini_apps.rs"
+      ],
+      "status": "implemented",
+      "verification": "unit-and-contract-tested-differential-partial",
+      "limitations": [
+        "Package execution, capability filtering, and workspace storage are covered; the complete Node worker lifecycle corpus remains pending."
+      ]
+    },
+    {
+      "source": "packages/controlled-instance/src/web/{thctl-instance-agent-tools,thctl-instance-connection-routes,thctl-instance-connection-service,thctl-instance-connections,thctl-instance-http-broker}.ts",
+      "rust": [
+        "controlled-instance-rs/crates/instance/src/thctl_instance_agent_tools.rs",
+        "controlled-instance-rs/crates/instance/src/thctl_instance_connection_routes.rs",
+        "controlled-instance-rs/crates/instance/src/thctl_instance_connections.rs",
+        "controlled-instance-rs/crates/instance/src/thctl_instance_http_broker.rs"
+      ],
+      "tests": [
+        "controlled-instance-rs/crates/instance/src/thctl_instance_agent_tools.rs",
+        "controlled-instance-rs/crates/instance/src/thctl_instance_connection_routes.rs",
+        "controlled-instance-rs/crates/instance/src/thctl_instance_connections.rs",
+        "controlled-instance-rs/crates/instance/src/thctl_instance_http_broker.rs"
+      ],
+      "status": "implemented",
+      "verification": "unit-and-contract-tested-differential-partial",
+      "limitations": [
+        "Connection, forwarding, and agent-tool behavior have focused Rust tests; the full Node/Rust HTTP/WS corpus remains pending."
+      ]
+    },
+    {
+      "source": "packages/protocol/src/{thctl-instance-agent-tools,thctl-instance-connections}.ts",
+      "rust": [
+        "controlled-instance-rs/crates/protocol/src/thctl_instance_control.rs",
+        "controlled-instance-rs/crates/protocol/src/thctl_instance_connections.rs"
+      ],
+      "tests": [
+        "controlled-instance-rs/crates/protocol/src/thctl_instance_control.rs",
+        "controlled-instance-rs/crates/protocol/src/thctl_instance_connections.rs"
+      ],
+      "status": "implemented",
+      "verification": "unit-and-contract-tested",
+      "limitations": [
+        "Wire schemas and control messages are covered; recorded cross-version fixtures remain pending."
+      ]
+    },
+    {
+      "source": "packages/protocol/src/internal/binary-stream-frame.ts",
+      "rust": [
+        "controlled-instance-rs/crates/protocol/src/thctl_instance_control.rs"
+      ],
+      "tests": [
+        "controlled-instance-rs/crates/protocol/src/thctl_instance_control.rs"
+      ],
+      "status": "implemented",
+      "verification": "unit-and-contract-tested",
+      "limitations": [
+        "Frame layout and rejection cases are covered; the full Node/Rust stream corpus remains pending."
+      ]
+    },
+    {
+      "source": "packages/protocol/src/internal/thctl-instance-cli.ts",
+      "rust": [
+        "controlled-instance-rs/crates/protocol/src/thctl_instance_control.rs"
+      ],
+      "tests": [
+        "controlled-instance-rs/crates/protocol/src/thctl_instance_control.rs"
+      ],
+      "status": "implemented",
+      "verification": "unit-and-contract-tested",
+      "limitations": [
+        "CLI control envelopes and binary framing are covered; the full Node/Rust process corpus remains pending."
       ]
     },
     {

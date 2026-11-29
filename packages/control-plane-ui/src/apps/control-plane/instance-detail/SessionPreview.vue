@@ -88,7 +88,7 @@
                           <LoaderCircle v-else-if="session.kind === 'embedded-browser' && session.status === 'loading'" :size="14" class="session-tab-icon session-tab-icon-loading" />
                           <Globe2 v-else-if="session.kind === 'embedded-browser'" :size="14" class="session-tab-icon" />
                           <Monitor v-else-if="session.kind === 'remote-desktop'" :size="14" class="session-tab-icon" />
-                          <Boxes v-else-if="session.kind === 'mini-app-catalog'" :size="14" class="session-tab-icon" />
+                          <Boxes v-else-if="session.kind === 'th-mini-app-catalog'" :size="14" class="session-tab-icon" />
                           <AppWindow v-else :size="14" class="session-tab-icon" />
                         </template>
                         <input
@@ -125,7 +125,7 @@
                       @update:window-always-on-top="setWindowAlwaysOnTop"
                     >
                       <ContextMenuItem
-                        v-if="session.kind !== 'repository' && session.kind !== 'embedded-browser' && session.kind !== 'remote-desktop' && session.kind !== 'mini-app-catalog'"
+                        v-if="session.kind !== 'repository' && session.kind !== 'embedded-browser' && session.kind !== 'remote-desktop' && session.kind !== 'th-mini-app-catalog'"
                         class="instance-action-item"
                         :disabled="!sessionTabCanRename(session)"
                         :title="sessionTabCanRename(session) ? undefined : t('sessions.tabs.renameUnavailable')"
@@ -157,7 +157,7 @@
               </DropdownMenuTrigger>
               <DropdownMenuContent class="app-launch-menu" align="start" :side-offset="6">
                 <ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll">
-                  <AppLaunchMenuItems :apps="launchableApps" :folders="projectFolders" :instance="instance" :launching="launchingApp" :mini-apps="miniApps" single-line-apps @launch="(appId, cwdFolderId, profileId) => launchApp(appId, cwdFolderId, profileId)" @debug-launch="launchMiniAppDebug" @focus-session="(sessionId) => $emit('selectSession', sessionId)" @more-mini-apps="openMiniAppsCatalog" @new-project="openProjectPicker" />
+                  <AppLaunchMenuItems :apps="launchableApps" :folders="projectFolders" :instance="instance" :launching="launchingApp" :th-mini-apps="thMiniApps" single-line-apps @launch="(appId, cwdFolderId, profileId) => launchApp(appId, cwdFolderId, profileId)" @debug-launch="launchThMiniAppDebug" @focus-session="(sessionId) => $emit('selectSession', sessionId)" @more-th-mini-apps="openThMiniAppsCatalog" @new-project="openProjectPicker" />
                   <DropdownMenuSeparator />
                   <DropdownMenuItem class="app-launch-menu-item" @select="$emit('openSettings', instance.id, 'apps')">
                     <Boxes :size="14" />
@@ -319,7 +319,7 @@
         <LoaderCircle v-else-if="sessionTabPointerDrag.session.kind === 'embedded-browser' && sessionTabPointerDrag.session.status === 'loading'" :size="14" class="session-tab-icon session-tab-icon-loading" />
         <Globe2 v-else-if="sessionTabPointerDrag.session.kind === 'embedded-browser'" :size="14" class="session-tab-icon" />
         <Monitor v-else-if="sessionTabPointerDrag.session.kind === 'remote-desktop'" :size="14" class="session-tab-icon" />
-        <Boxes v-else-if="sessionTabPointerDrag.session.kind === 'mini-app-catalog'" :size="14" class="session-tab-icon" />
+        <Boxes v-else-if="sessionTabPointerDrag.session.kind === 'th-mini-app-catalog'" :size="14" class="session-tab-icon" />
         <AppWindow v-else :size="14" class="session-tab-icon" />
         <strong>{{ sessionDisplayName(sessionTabPointerDrag.session, t) }}</strong>
       </div>
@@ -351,7 +351,7 @@
           :is-instance-action-busy="isInstanceActionBusy"
           :launchable-apps="launchableApps"
           :launching-app="launchingApp"
-          :mini-apps="miniApps"
+          :th-mini-apps="thMiniApps"
           :node-local-folders="nodeLocalFolders"
           :pane="pane.id"
           :selected-ai-session="selectedAiSession"
@@ -429,7 +429,7 @@ import { useI18n } from "vue-i18n";
 import { useMediaQuery, useNow, useStorage } from "@vueuse/core";
 import { Activity, AppWindow, Bot, Boxes, ChevronDown, Columns2, Folder, FolderGit2, Globe2, LoaderCircle, Maximize2, Minimize2, Monitor, PanelLeft, PanelRight, PanelRightClose, Pencil, Plus, X } from "@lucide/vue";
 import type { RepositorySessionKind } from "@task-handoff/protocol/repository";
-import type { MiniAppRecord } from "@task-handoff/protocol/mini-apps";
+import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-apps";
 import type { AiSessionSummary, InstanceBoardItem, InstanceResourceMetrics, InstanceWithAiSessions, NodeLocalFolder } from "../../../api/types";
 import { Button } from "../../../components/ui/button";
 import { ContextMenu, ContextMenuItem, ContextMenuTrigger } from "../../../components/ui/context-menu";
@@ -497,7 +497,7 @@ const props = defineProps<{
   isClosingAllSessions?: (instance: InstanceBoardItem) => boolean;
   isInstanceActionBusy: (instance: InstanceBoardItem) => boolean;
   launchableApps: LaunchableApp[];
-  miniApps: MiniAppRecord[];
+  thMiniApps: ThMiniAppRecord[];
   launchingApp: boolean;
   lastRefreshLabel: string;
   leftSession?: SessionTab;
@@ -534,7 +534,7 @@ const emit = defineEmits<{
   closeSessionSplit: [];
   setSessionSplitRatio: [ratio: number];
   openAiSessionApp: [instance: InstanceBoardItem, session?: AiSessionSummary];
-  openMiniAppsCatalog: [];
+  openThMiniAppsCatalog: [];
   openRepositoryWorkspace: [target: { initialView: "files" | "changes"; sessionId: string; sessionKind: RepositorySessionKind }];
   openSettings: [instanceId: string, section?: "general" | "ai" | "browser" | "models" | "apps"];
   openUrl: [url: string];
@@ -600,7 +600,7 @@ watch(
 );
 const { locale } = useControlPlaneLocale();
 const activeRepositorySessionId = computed(() => {
-  if (!props.activeSession || props.activeSession.kind === "ai" || props.activeSession.kind === "status" || props.activeSession.kind === "repository" || props.activeSession.kind === "embedded-browser" || props.activeSession.kind === "remote-desktop" || props.activeSession.kind === "mini-app-catalog") return "";
+  if (!props.activeSession || props.activeSession.kind === "ai" || props.activeSession.kind === "status" || props.activeSession.kind === "repository" || props.activeSession.kind === "embedded-browser" || props.activeSession.kind === "remote-desktop" || props.activeSession.kind === "th-mini-app-catalog") return "";
   return typeof props.activeSession.source?.id === "string" ? props.activeSession.source.id : props.activeSession.key;
 });
 const resourceMetricsDisplay = computed(() => formatResourceMetrics(props.resourceMetrics, resourceMetricsNow.value.getTime(), locale.value, t));
@@ -857,14 +857,14 @@ function launchApp(appId: string, cwdFolderId?: string, profileId?: string) {
   emit("launchApp", props.instance, appId, cwdFolderId, profileId ? { profileId } : undefined);
 }
 
-function launchMiniAppDebug(appId: string) {
+function launchThMiniAppDebug(appId: string) {
   emit("update:appLaunchMenuOpen", false);
   emit("launchApp", props.instance, appId, undefined, { renderMode: "electron-debug" });
 }
 
-function openMiniAppsCatalog() {
+function openThMiniAppsCatalog() {
   emit("update:appLaunchMenuOpen", false);
-  emit("openMiniAppsCatalog");
+  emit("openThMiniAppsCatalog");
 }
 
 const sessionTabPointerOverlayStyle = computed(() => {

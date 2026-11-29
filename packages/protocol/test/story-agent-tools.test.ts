@@ -19,7 +19,7 @@ import {
   storyAgentToolPolicyRevisionSource,
 } from "../src/story-agent-tools.ts";
 import { nodeAgentCapabilitiesFromPublicNode, nodeStoryAgentToolCapabilities, normalizeNodeAgentCapabilities } from "../src/control-plane.ts";
-import { supportsNodeStoryDecisionTools, supportsNodeStoryMiniAppTools } from "../src/node-agent-capabilities.ts";
+import { supportsNodeStoryDecisionTools, supportsNodeStoryThMiniAppTools } from "../src/node-agent-capabilities.ts";
 
 test("Story Agent Tool policy is strict on input and tolerant on consumer reads", () => {
   assert.equal(StoryAgentToolPolicySchema.safeParse({ ...DEFAULT_STORY_AGENT_TOOL_POLICY, unknown: true }).success, false);
@@ -64,7 +64,7 @@ test("Story Agent Tool policy tolerates old payloads and writers project unsuppo
   const policy = { content: true, actions: true, automations: false, aiSessions: false, decisions: true };
   const legacyCapabilities = { stories: { enabled: true, agentTools: true, agentToolCapabilities: { policy: true } } };
   const decisionCapabilities = { stories: { enabled: true, agentTools: true, agentToolCapabilities: { policy: true, decisions: true } } };
-  const currentCapabilities = { stories: { enabled: true, agentTools: true, agentToolCapabilities: { policy: true, decisions: true, miniApps: true } } };
+  const currentCapabilities = { stories: { enabled: true, agentTools: true, agentToolCapabilities: { policy: true, decisions: true, thMiniApps: true } } };
   // Compatibility for v0.0.35: 旧节点 strict 请求模型不认识决策类别，写方必须整体剥离。
   assert.deepEqual(projectStoryAgentToolPolicyForNodeAgent(policy, legacyCapabilities), {
     content: true,
@@ -208,7 +208,7 @@ test("v0.0.32 capabilities normalize new Story tool domains to unsupported", () 
     automations: false,
     aiSessionRead: false,
     decisions: false,
-    miniApps: false,
+    thMiniApps: false,
   });
   assert.equal(normalizeNodeAgentCapabilities({ stories: { enabled: true, agentTools: true } }).stories.agentTools, true);
 });
@@ -224,8 +224,8 @@ test("the decisions capability gates only the decision domain", () => {
   assert.equal(supportsNodeStoryDecisionTools(current), true);
   // capability 缺失只关闭 decision 功能域，不影响 Story 与 AI Session 的既有能力。
   assert.equal(nodeStoryAgentToolCapabilities({ stories: { enabled: true, agentTools: true } }).decisions, false);
-  assert.equal(supportsNodeStoryMiniAppTools(current), false);
-  assert.equal(supportsNodeStoryMiniAppTools({ stories: { agentToolCapabilities: { miniApps: true } } }), true);
+  assert.equal(supportsNodeStoryThMiniAppTools(current), false);
+  assert.equal(supportsNodeStoryThMiniAppTools({ stories: { agentToolCapabilities: { thMiniApps: true } } }), true);
 });
 
 test("public Node records expose only their nested node-agent capability document to feature queries", () => {

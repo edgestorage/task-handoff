@@ -110,13 +110,13 @@
     <RepositoryChangesReviewTab v-else-if="session?.kind === 'repository' && session.source?.page === 'changes-review'" :instance-id="instance.id" :session="session" @open-workspace="$emit('openRepositoryWorkspace', $event)" />
     <RepositoryWorktreesTab v-else-if="session?.kind === 'repository' && session.source?.page === 'worktrees'" :instance-id="instance.id" :move-to-main-supported="supportsRepositoryWorktreeMoveToMain(instance.capabilities)" :session="session" />
     <RepositoryWorkspaceTab v-else-if="session?.kind === 'repository'" :instance-id="instance.id" :path-search-supported="supportsRepositoryPathSearch(instance.capabilities)" :file-content-supported="supportsRepositoryFileContent(instance.capabilities)" :session="session" @open-workspace="$emit('openRepositoryWorkspace', $event)" />
-    <MiniAppsCatalog
-      v-else-if="session?.kind === 'mini-app-catalog'"
-      :apps="miniApps"
+    <ThMiniAppsCatalog
+      v-else-if="session?.kind === 'th-mini-app-catalog'"
+      :apps="thMiniApps"
       @open="(appId) => $emit('launchApp', instance, appId)"
     />
-    <MiniAppSurface
-      v-else-if="session?.kind === 'mini-app'"
+    <ThMiniAppSurface
+      v-else-if="session?.kind === 'th-mini-app'"
       :app-id="String(session.source?.appId || '')"
       :app-revision="Number(session.source?.appRevision || 0)"
       :debug-request-ref="String(session.source?.debugRequestRef || '')"
@@ -162,7 +162,7 @@ import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import { supportsRepositoryFileContent, supportsRepositoryPathSearch, supportsRepositoryWorktreeMoveToMain } from "@task-handoff/protocol/control-plane";
 import type { SupportedLocale } from "../../../i18n/locale";
-import type { MiniAppRecord } from "@task-handoff/protocol/mini-apps";
+import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-apps";
 import { CircleAlert, Monitor, Play, Plus, PowerOff, RefreshCw, RotateCw, Square, Terminal } from "@lucide/vue";
 import type { AiSessionSummary, InstanceBoardItem, InstanceWithAiSessions, NodeLocalFolder } from "../../../api/types";
 import { Button } from "../../../components/ui/button";
@@ -176,8 +176,8 @@ import SessionTerminalPreview from "./SessionTerminalPreview.vue";
 import RepositoryChangesReviewTab from "./RepositoryChangesReviewTab.vue";
 import RepositoryWorktreesTab from "./RepositoryWorktreesTab.vue";
 import RepositoryWorkspaceTab from "./RepositoryWorkspaceTab.vue";
-import MiniAppSurface from "./MiniAppSurface.vue";
-import MiniAppsCatalog from "../shared/MiniAppsCatalog.vue";
+import ThMiniAppSurface from "./ThMiniAppSurface.vue";
+import ThMiniAppsCatalog from "../shared/ThMiniAppsCatalog.vue";
 import ImagePullStatus from "./ImagePullStatus.vue";
 import GitProvisioningStatus from "./GitProvisioningStatus.vue";
 import type { NativeNodeFolderPicker } from "../nodePath";
@@ -199,7 +199,7 @@ const props = defineProps<{
   isInstanceActionBusy: (instance: InstanceBoardItem) => boolean;
   launchableApps: LaunchableApp[];
   launchingApp: boolean;
-  miniApps: MiniAppRecord[];
+  thMiniApps: ThMiniAppRecord[];
   nodeLocalFolders?: NodeLocalFolder[];
   pane: SessionPaneId;
   selectedAiSession: (instance: InstanceBoardItem, sessions?: AiSessionSummary[]) => AiSessionSummary | undefined;

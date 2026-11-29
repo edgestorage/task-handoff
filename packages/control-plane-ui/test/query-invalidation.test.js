@@ -58,7 +58,7 @@ const expectedDomains = {
     controlPlaneQueryKeys.controlPlaneProxyPendingClaims,
   ],
   instances: [controlPlaneQueryKeys.instanceBoard, controlPlaneQueryKeys.instanceDirectory],
-  miniApps: [controlPlaneQueryKeys.miniApps()],
+  thMiniApps: [controlPlaneQueryKeys.thMiniApps()],
   chat: [controlPlaneQueryKeys.chatBridges, controlPlaneQueryKeys.chatStatus],
 };
 
@@ -72,8 +72,8 @@ test("parameterized query factories expose domain prefixes when no id is provide
   assert.deepEqual(controlPlaneQueryKeys.nodeLocalFolders(), ["control-plane-node-local-folders"]);
   assert.deepEqual(controlPlaneQueryKeys.nodeImageCatalog(), ["node-image-catalog"]);
   assert.deepEqual(controlPlaneQueryKeys.nodeControlPlaneTrust(), ["control-plane-node-control-plane-trust"]);
-  assert.deepEqual(controlPlaneQueryKeys.miniApps(), ["control-plane-mini-apps"]);
-  assert.deepEqual(controlPlaneQueryKeys.miniApps("ins_1"), ["control-plane-mini-apps", "ins_1"]);
+  assert.deepEqual(controlPlaneQueryKeys.thMiniApps(), ["control-plane-th-mini-apps"]);
+  assert.deepEqual(controlPlaneQueryKeys.thMiniApps("ins_1"), ["control-plane-th-mini-apps", "ins_1"]);
   assert.deepEqual(controlPlaneQueryKeys.nodeLocalFolders("node-1"), ["control-plane-node-local-folders", "node-1"]);
   assert.deepEqual(controlPlaneQueryKeys.nodeImageCatalog("node-1"), ["node-image-catalog", "node-1"]);
   assert.deepEqual(controlPlaneQueryKeys.nodeControlPlaneTrust("node-1"), ["control-plane-node-control-plane-trust", "node-1"]);
@@ -130,11 +130,11 @@ test("agent definition events invalidate only the Agent catalog", () => {
   );
 });
 
-test("mini-app events invalidate only the instance App domain", () => {
-  assert.deepEqual(controlPlaneEventDomains([{ type: "mini-app.changed", topic: "mini-apps" }]), ["miniApps"]);
+test("th-mini-app events invalidate only the instance App domain", () => {
+  assert.deepEqual(controlPlaneEventDomains([{ type: "th-mini-app.changed", topic: "th-mini-apps" }]), ["thMiniApps"]);
   assert.deepEqual(
-    controlPlaneDomainQueryKeys(controlPlaneEventDomains([{ type: "mini-app.snapshot-changed", topic: "mini-apps" }])),
-    [controlPlaneQueryKeys.miniApps()],
+    controlPlaneDomainQueryKeys(controlPlaneEventDomains([{ type: "th-mini-app.snapshot-changed", topic: "th-mini-apps" }])),
+    [controlPlaneQueryKeys.thMiniApps()],
   );
 });
 

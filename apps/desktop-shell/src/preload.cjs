@@ -5,8 +5,8 @@ const windowChromeMode = process.platform === "darwin"
   : process.platform === "win32"
     ? "windows-overlay"
     : "custom";
-const miniAppDebugEnabled = !["0", "false", "off", "no"].includes(
-  String(process.env?.TASK_HANDOFF_MINI_APP_DEBUG_ENABLED || "").trim().toLowerCase(),
+const thMiniAppDebugEnabled = !["0", "false", "off", "no"].includes(
+  String(process.env?.TASK_HANDOFF_TH_MINI_APP_DEBUG_ENABLED || "").trim().toLowerCase(),
 );
 
 contextBridge.exposeInMainWorld("taskHandoffDesktop", {
@@ -14,48 +14,48 @@ contextBridge.exposeInMainWorld("taskHandoffDesktop", {
     mode: windowChromeMode,
     supportsDensity: true,
   },
-  miniAppFrameNavigationGuard: true,
-  miniAppDebug: {
+  thMiniAppFrameNavigationGuard: true,
+  thMiniAppDebug: {
     protocolVersion: "2026-11-29",
-    supported: miniAppDebugEnabled,
-    webview: miniAppDebugEnabled,
-    devtools: miniAppDebugEnabled,
-    cdpWebSocket: miniAppDebugEnabled,
-    ...(miniAppDebugEnabled ? { mcpTool: "mini_app_debug_access", profile: "mini-app-cdp@1" } : {}),
+    supported: thMiniAppDebugEnabled,
+    webview: thMiniAppDebugEnabled,
+    devtools: thMiniAppDebugEnabled,
+    cdpWebSocket: thMiniAppDebugEnabled,
+    ...(thMiniAppDebugEnabled ? { mcpTool: "th_mini_app_debug_access", profile: "th-mini-app-cdp@1" } : {}),
   },
-  prepareMiniAppDebugSurface: (input) => ipcRenderer.invoke("task-handoff:mini-app-debug-prepare", input),
-  registerMiniAppDebugTarget: (input) => ipcRenderer.invoke("task-handoff:mini-app-debug-register", input),
-  releaseMiniAppDebugSurface: (surfaceRef) => ipcRenderer.invoke("task-handoff:mini-app-debug-release", surfaceRef),
-  openMiniAppDebugDevTools: (surfaceRef) => ipcRenderer.invoke("task-handoff:mini-app-debug-devtools", surfaceRef),
-  onMiniAppDebugGuestAttached: (listener) => {
+  prepareThMiniAppDebugSurface: (input) => ipcRenderer.invoke("task-handoff:th-mini-app-debug-prepare", input),
+  registerThMiniAppDebugTarget: (input) => ipcRenderer.invoke("task-handoff:th-mini-app-debug-register", input),
+  releaseThMiniAppDebugSurface: (surfaceRef) => ipcRenderer.invoke("task-handoff:th-mini-app-debug-release", surfaceRef),
+  openThMiniAppDebugDevTools: (surfaceRef) => ipcRenderer.invoke("task-handoff:th-mini-app-debug-devtools", surfaceRef),
+  onThMiniAppDebugGuestAttached: (listener) => {
     const handler = (_event, input) => listener(input);
-    ipcRenderer.on("task-handoff:mini-app-debug-guest-attached", handler);
-    return () => ipcRenderer.removeListener("task-handoff:mini-app-debug-guest-attached", handler);
+    ipcRenderer.on("task-handoff:th-mini-app-debug-guest-attached", handler);
+    return () => ipcRenderer.removeListener("task-handoff:th-mini-app-debug-guest-attached", handler);
   },
-  onMiniAppDebugReady: (listener) => {
+  onThMiniAppDebugReady: (listener) => {
     const handler = (_event, input) => listener(input);
-    ipcRenderer.on("task-handoff:mini-app-debug-ready", handler);
-    return () => ipcRenderer.removeListener("task-handoff:mini-app-debug-ready", handler);
+    ipcRenderer.on("task-handoff:th-mini-app-debug-ready", handler);
+    return () => ipcRenderer.removeListener("task-handoff:th-mini-app-debug-ready", handler);
   },
-  onMiniAppDebugTrace: (listener) => {
+  onThMiniAppDebugTrace: (listener) => {
     const handler = (_event, input) => listener(input);
-    ipcRenderer.on("task-handoff:mini-app-debug-trace", handler);
-    return () => ipcRenderer.removeListener("task-handoff:mini-app-debug-trace", handler);
+    ipcRenderer.on("task-handoff:th-mini-app-debug-trace", handler);
+    return () => ipcRenderer.removeListener("task-handoff:th-mini-app-debug-trace", handler);
   },
-  onMiniAppDebugRevoked: (listener) => {
+  onThMiniAppDebugRevoked: (listener) => {
     const handler = (_event, input) => listener(input);
-    ipcRenderer.on("task-handoff:mini-app-debug-revoked", handler);
-    return () => ipcRenderer.removeListener("task-handoff:mini-app-debug-revoked", handler);
+    ipcRenderer.on("task-handoff:th-mini-app-debug-revoked", handler);
+    return () => ipcRenderer.removeListener("task-handoff:th-mini-app-debug-revoked", handler);
   },
-  miniAppFrontendCache: {
-    read: (key) => ipcRenderer.invoke("task-handoff:mini-app-frontend-cache-read", key),
-    readFile: (key, filePath) => ipcRenderer.invoke("task-handoff:mini-app-frontend-cache-read-file", key, filePath),
-    beginWrite: (key, delivery) => ipcRenderer.invoke("task-handoff:mini-app-frontend-cache-begin-write", key, delivery),
-    writeFile: (token, filePath, bytes) => ipcRenderer.invoke("task-handoff:mini-app-frontend-cache-write-file", token, filePath, bytes),
-    commitWrite: (token) => ipcRenderer.invoke("task-handoff:mini-app-frontend-cache-commit-write", token),
-    abortWrite: (token) => ipcRenderer.invoke("task-handoff:mini-app-frontend-cache-abort-write", token),
-    remove: (key) => ipcRenderer.invoke("task-handoff:mini-app-frontend-cache-remove", key),
-    clear: () => ipcRenderer.invoke("task-handoff:mini-app-frontend-cache-clear"),
+  thMiniAppFrontendCache: {
+    read: (key) => ipcRenderer.invoke("task-handoff:th-mini-app-frontend-cache-read", key),
+    readFile: (key, filePath) => ipcRenderer.invoke("task-handoff:th-mini-app-frontend-cache-read-file", key, filePath),
+    beginWrite: (key, delivery) => ipcRenderer.invoke("task-handoff:th-mini-app-frontend-cache-begin-write", key, delivery),
+    writeFile: (token, filePath, bytes) => ipcRenderer.invoke("task-handoff:th-mini-app-frontend-cache-write-file", token, filePath, bytes),
+    commitWrite: (token) => ipcRenderer.invoke("task-handoff:th-mini-app-frontend-cache-commit-write", token),
+    abortWrite: (token) => ipcRenderer.invoke("task-handoff:th-mini-app-frontend-cache-abort-write", token),
+    remove: (key) => ipcRenderer.invoke("task-handoff:th-mini-app-frontend-cache-remove", key),
+    clear: () => ipcRenderer.invoke("task-handoff:th-mini-app-frontend-cache-clear"),
   },
   setWindowChromeTheme: (theme) => ipcRenderer.invoke("task-handoff:set-window-chrome-theme", theme),
   setWindowChromeDensity: (density) => ipcRenderer.invoke("task-handoff:set-window-chrome-density", density),

@@ -1,0 +1,476 @@
+import { z } from "zod";
+import {
+  TH_MINI_APP_PROTOCOL_VERSION as FULL_STACK_TH_MINI_APP_PROTOCOL_VERSION,
+  ThMiniAppArtifactFileSchema,
+  ThMiniAppBackendArtifactRefSchema,
+  ThMiniAppBackendStatusSchema,
+  ThMiniAppCapabilitySchema,
+  ThMiniAppClientInvokeInputSchema,
+  ThMiniAppDigestSchema,
+  ThMiniAppEngineCapabilitySchema,
+  ThMiniAppFrontendArtifactRefSchema,
+  ThMiniAppInvokeOutcomeSchema,
+  ThMiniAppManifestSchema,
+  TH_MINI_APP_MANIFEST_FILE,
+  isSafeThMiniAppPackagePath,
+  parseThMiniAppManifest,
+  type ThMiniAppArtifactFile,
+  type ThMiniAppBackendArtifactRef,
+  type ThMiniAppBackendStatus,
+  type ThMiniAppEngineCapability,
+  type ThMiniAppFrontendArtifactRef,
+  type ThMiniAppInvokeOutcome,
+  type ThMiniAppManifest,
+} from "@task-handoff/th-mini-app-protocol";
+
+/**
+ * Wire models for instance-owned TH Mini Apps. Package bytes and the private
+ * storage layout stay inside the controlled instance; these schemas only
+ * describe what crosses the API and Bridge boundaries.
+ */
+export const TH_MINI_APP_PROTOCOL_VERSION = FULL_STACK_TH_MINI_APP_PROTOCOL_VERSION;
+export const TH_MINI_APP_PACKAGE_SCHEMA_VERSION = 1;
+export const TH_MINI_APP_PACKAGE_MANIFEST_FILE = TH_MINI_APP_MANIFEST_FILE;
+export const TH_MINI_APP_DEFAULT_MAX_ACTIVE_APPS = 20;
+export const TH_MINI_APP_DEFAULT_IDLE_ARCHIVE_AFTER_MS = 30 * 24 * 60 * 60 * 1_000;
+export const TH_MINI_APP_OPENING_LEASE_TTL_MS = 2 * 60 * 1_000;
+export const TH_MINI_APP_BRIDGE_SESSION_TTL_MS = 30 * 60 * 1_000;
+
+export const ThMiniAppBridgeCapabilitiesSchema = z
+  .object({
+    invoke: z.boolean().default(false),
+    cancel: z.boolean().default(false),
+    catalog: z.boolean().default(false),
+  })
+  .passthrough();
+export type ThMiniAppBridgeCapabilities = z.infer<typeof ThMiniAppBridgeCapabilitiesSchema>;
+
+/** Additive instance capability. Absence disables th-mini-app entries and calls. */
+export const ThMiniAppCapabilitiesSchema = z
+  .object({
+    protocolVersion: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    renderers: z.array(z.string().trim().min(1).max(64)).default([]),
+    engines: z.array(ThMiniAppEngineCapabilitySchema).max(32).default([]),
+    bridge: ThMiniAppBridgeCapabilitiesSchema.default({ invoke: false, cancel: false, catalog: false }),
+  })
+  .passthrough();
+export type ThMiniAppCapabilities = z.infer<typeof ThMiniAppCapabilitiesSchema>;
+
+export function unsupportedThMiniAppCapabilities(): ThMiniAppCapabilities {
+  return {
+    protocolVersion: TH_MINI_APP_PROTOCOL_VERSION,
+    renderers: [],
+    engines: [],
+    bridge: { invoke: false, cancel: false, catalog: false },
+  };
+}
+
+/** Capability for an instance that hosts built web frontend and optional backend packages. */
+export function supportedThMiniAppCapabilities(options: { engines?: readonly ThMiniAppEngineCapability[] } = {}): ThMiniAppCapabilities {
+  return {
+    protocolVersion: TH_MINI_APP_PROTOCOL_VERSION,
+    renderers: ["web"],
+    engines: (options.engines || []).map((engine) => ThMiniAppEngineCapabilitySchema.parse(engine)),
+    bridge: { invoke: true, cancel: true, catalog: true },
+  };
+}
+
+export const ThMiniAppEventType = {
+  Changed: "th-mini-app.changed",
+} as const;
+
+export const ThMiniAppArtifactDigestSchema = ThMiniAppDigestSchema;
+export type ThMiniAppArtifactDigest = z.infer<typeof ThMiniAppArtifactDigestSchema>;
+
+export {
+  ThMiniAppArtifactFileSchema,
+  ThMiniAppBackendArtifactRefSchema,
+  ThMiniAppFrontendArtifactRefSchema,
+  type ThMiniAppArtifactFile,
+  type ThMiniAppBackendArtifactRef,
+  type ThMiniAppBackendStatus,
+  type ThMiniAppFrontendArtifactRef,
+  type ThMiniAppInvokeOutcome,
+};
+
+/**
+ * Private node-agent → controlled-instance garbage collection contract. The
+ * instance only removes content that is not referenced by the authoritative
+ * node-agent index and has exceeded a safety grace period.
+ */
+export const ThMiniAppPackageGcInputSchema = z
+  .object({
+    liveManifestDigests: z.array(ThMiniAppArtifactDigestSchema).max(100_000),
+    liveFrontendDigests: z.array(ThMiniAppArtifactDigestSchema).max(100_000),
+    liveBackendDigests: z.array(ThMiniAppArtifactDigestSchema).max(100_000),
+    minimumAgeMs: z.number().int().nonnegative().max(7 * 24 * 60 * 60 * 1_000).default(10 * 60_000),
+  })
+  .strict();
+export type ThMiniAppPackageGcInput = z.infer<typeof ThMiniAppPackageGcInputSchema>;
+
+export const ThMiniAppPackageGcResultSchema = z
+  .object({
+    removedManifestDigests: z.array(ThMiniAppArtifactDigestSchema),
+    removedFrontendDigests: z.array(ThMiniAppArtifactDigestSchema),
+    removedBackendDigests: z.array(ThMiniAppArtifactDigestSchema),
+    skippedRecent: z.number().int().nonnegative(),
+  })
+  .strict();
+export type ThMiniAppPackageGcResult = z.infer<typeof ThMiniAppPackageGcResultSchema>;
+
+export const ThMiniAppFrontendDeliverySchema = z
+  .object({
+    ref: ThMiniAppFrontendArtifactRefSchema,
+    entry: z.string().trim().min(1).max(1_024),
+    files: z.array(ThMiniAppArtifactFileSchema),
+  })
+  .strict();
+export type ThMiniAppFrontendDelivery = z.infer<typeof ThMiniAppFrontendDeliverySchema>;
+
+/** The immutable frontend revision a file download must belong to. */
+export const ThMiniAppFrontendFileExpectationSchema = z
+  .object({
+    revision: z.number().int().positive(),
+    digest: ThMiniAppArtifactDigestSchema,
+  })
+  .strict();
+export type ThMiniAppFrontendFileExpectation = z.infer<typeof ThMiniAppFrontendFileExpectationSchema>;
+
+/** One authoritative App revision binds frontend and optional backend atomically. */
+export const ThMiniAppAppRevisionSchema = z
+  .object({
+    revision: z.number().int().positive(),
+    manifestDigest: ThMiniAppArtifactDigestSchema,
+    frontend: ThMiniAppFrontendArtifactRefSchema,
+    backend: ThMiniAppBackendArtifactRefSchema.optional(),
+  })
+  .strict();
+export type ThMiniAppAppRevision = z.infer<typeof ThMiniAppAppRevisionSchema>;
+
+export const ThMiniAppPreparedRevisionSchema = z
+  .object({
+    appRevision: ThMiniAppAppRevisionSchema,
+    manifest: ThMiniAppManifestSchema,
+  })
+  .strict();
+export type ThMiniAppPreparedRevision = z.infer<typeof ThMiniAppPreparedRevisionSchema>;
+
+export const ThMiniAppPackageErrorCodeSchema = z.enum([
+  "invalid_package",
+  "invalid_manifest",
+  "invalid_schema",
+  "wrong_package_kind",
+  "unsafe_path",
+  "symlink",
+  "non_regular_file",
+  "missing_entry",
+  "too_many_files",
+  "file_too_large",
+  "package_too_large",
+  "duplicate_method",
+  "missing_dependency",
+  "unsupported_engine",
+  "unsupported_abi",
+  "runtime_incompatible",
+]);
+export type ThMiniAppPackageErrorCode = z.infer<typeof ThMiniAppPackageErrorCodeSchema>;
+
+export const ThMiniAppPackageErrorSchema = z
+  .object({
+    code: ThMiniAppPackageErrorCodeSchema,
+    message: z.string().trim().min(1).max(4_000),
+    path: z.string().max(1_024).optional(),
+  })
+  .strict();
+export type ThMiniAppPackageError = z.infer<typeof ThMiniAppPackageErrorSchema>;
+
+export const ThMiniAppIdSchema = z.string().trim().min(1).max(160);
+export type ThMiniAppId = z.infer<typeof ThMiniAppIdSchema>;
+
+export const ThMiniAppStatusSchema = z.enum(["active", "archived"]);
+export type ThMiniAppStatus = z.infer<typeof ThMiniAppStatusSchema>;
+
+/** The node-agent instance index is the authoritative App metadata model. */
+export const ThMiniAppRecordSchema = z
+  .object({
+    id: ThMiniAppIdSchema,
+    instanceId: z.string().trim().min(1).max(160),
+    storyId: z.string().trim().min(1).max(160).optional(),
+    name: z.string().trim().min(1).max(120),
+    description: z.string().trim().max(500).optional(),
+    revision: z.number().int().positive(),
+    manifestDigest: ThMiniAppArtifactDigestSchema,
+    stateRevision: z.number().int().positive(),
+    status: ThMiniAppStatusSchema,
+    frontend: ThMiniAppFrontendArtifactRefSchema,
+    backend: ThMiniAppBackendArtifactRefSchema.optional(),
+    lastOpenedAt: z.string().datetime({ offset: true }).optional(),
+    idleSinceAt: z.string().datetime({ offset: true }),
+    archivedAt: z.string().datetime({ offset: true }).optional(),
+    createdAt: z.string().datetime({ offset: true }),
+    updatedAt: z.string().datetime({ offset: true }),
+  })
+  .strict();
+export type ThMiniAppRecord = z.infer<typeof ThMiniAppRecordSchema>;
+
+export const ThMiniAppSettingsSchema = z
+  .object({
+    maxActiveApps: z.number().int().min(1).max(1_000),
+    /** null disables time-based automatic archiving. */
+    idleArchiveAfterMs: z.number().int().min(60_000).max(365 * 24 * 60 * 60 * 1_000).nullable(),
+  })
+  .strict();
+export type ThMiniAppSettings = z.infer<typeof ThMiniAppSettingsSchema>;
+
+export const DEFAULT_TH_MINI_APP_SETTINGS: ThMiniAppSettings = Object.freeze({
+  maxActiveApps: TH_MINI_APP_DEFAULT_MAX_ACTIVE_APPS,
+  idleArchiveAfterMs: TH_MINI_APP_DEFAULT_IDLE_ARCHIVE_AFTER_MS,
+});
+
+export const ThMiniAppSettingsUpdateInputSchema = ThMiniAppSettingsSchema.partial().strict();
+export type ThMiniAppSettingsUpdateInput = z.infer<typeof ThMiniAppSettingsUpdateInputSchema>;
+
+export const ThMiniAppSnapshotSchema = z
+  .object({
+    instanceId: z.string().trim().min(1).max(160),
+    revision: z.number().int().nonnegative(),
+    apps: z.array(ThMiniAppRecordSchema),
+    settings: ThMiniAppSettingsSchema,
+    activeAppCount: z.number().int().nonnegative(),
+  })
+  .strict();
+export type ThMiniAppSnapshot = z.infer<typeof ThMiniAppSnapshotSchema>;
+
+export const ThMiniAppChangeTypeSchema = z.enum(["created", "updated", "archived", "restored", "deleted"]);
+export type ThMiniAppChangeType = z.infer<typeof ThMiniAppChangeTypeSchema>;
+
+export const ThMiniAppChangeEventSchema = z
+  .object({
+    type: ThMiniAppChangeTypeSchema,
+    instanceId: z.string().trim().min(1).max(160),
+    appId: ThMiniAppIdSchema,
+    /** Monotonic per-instance event revision, independent of App revision. */
+    revision: z.number().int().nonnegative(),
+    stateRevision: z.number().int().positive(),
+    app: ThMiniAppRecordSchema.optional(),
+  })
+  .strict();
+export type ThMiniAppChangeEvent = z.infer<typeof ThMiniAppChangeEventSchema>;
+
+export const ThMiniAppEventsPageSchema = z
+  .object({
+    instanceId: z.string().trim().min(1).max(160),
+    revision: z.number().int().nonnegative(),
+    events: z.array(ThMiniAppChangeEventSchema),
+    resetRequired: z.boolean().default(false),
+  })
+  .strict();
+export type ThMiniAppEventsPage = z.infer<typeof ThMiniAppEventsPageSchema>;
+
+/** Signals that a consumer without its own event cursor must recover the snapshot. */
+export const ThMiniAppSnapshotChangedEventSchema = z
+  .object({
+    type: z.literal("th-mini-app.snapshot-changed"),
+    instanceId: z.string().trim().min(1).max(160),
+    revision: z.number().int().nonnegative(),
+  })
+  .strict();
+export type ThMiniAppSnapshotChangedEvent = z.infer<typeof ThMiniAppSnapshotChangedEventSchema>;
+
+export const ThMiniAppPackageSourceSchema = z
+  .object({
+    /** Project directory containing th-mini-app.json, frontend/, and optional backend/. */
+    projectPath: z.string().trim().min(1).max(4_096),
+  })
+  .strict();
+export type ThMiniAppPackageSource = z.infer<typeof ThMiniAppPackageSourceSchema>;
+
+export const ThMiniAppCreateInputSchema = ThMiniAppPackageSourceSchema.extend({
+  storyId: z.string().trim().min(1).max(160).optional(),
+}).strict();
+export type ThMiniAppCreateInput = z.infer<typeof ThMiniAppCreateInputSchema>;
+
+export const ThMiniAppUpdateInputSchema = z
+  .object({
+    expectedRevision: z.number().int().positive(),
+    projectPath: z.string().trim().min(1).max(4_096),
+  })
+  .strict();
+export type ThMiniAppUpdateInput = z.infer<typeof ThMiniAppUpdateInputSchema>;
+
+export const ThMiniAppOpenInputSchema = z
+  .object({
+    clientRequestId: z.string().trim().min(1).max(160),
+    expectedRevision: z.number().int().positive(),
+    frontendDigest: ThMiniAppArtifactDigestSchema,
+  })
+  .strict();
+export type ThMiniAppOpenInput = z.infer<typeof ThMiniAppOpenInputSchema>;
+
+export const ThMiniAppOpeningLeaseSchema = z
+  .object({
+    leaseId: z.string().trim().min(1).max(160),
+    instanceId: z.string().trim().min(1).max(160),
+    appId: ThMiniAppIdSchema,
+    revision: z.number().int().positive(),
+    frontendDigest: ThMiniAppArtifactDigestSchema,
+    expiresAt: z.string().datetime({ offset: true }),
+    app: ThMiniAppRecordSchema,
+  })
+  .strict();
+export type ThMiniAppOpeningLease = z.infer<typeof ThMiniAppOpeningLeaseSchema>;
+
+const ThMiniAppBridgeActorRefSchema = z.string().trim().min(16).max(160).regex(/^[a-z0-9:_-]+$/);
+const ThMiniAppBridgeViewIdSchema = z.string().trim().min(1).max(160);
+const ThMiniAppBridgeSessionIdSchema = z.string().trim().min(1).max(160);
+
+export const ThMiniAppBridgeErrorCodeSchema = z.enum([
+  "bridge_session_not_found",
+  "bridge_session_expired",
+  "bridge_session_conflict",
+  "bridge_capability_denied",
+  "bridge_revision_mismatch",
+  "bridge_package_mismatch",
+  "bridge_feature_disabled",
+  "bridge_execution_failed",
+]);
+export type ThMiniAppBridgeErrorCode = z.infer<typeof ThMiniAppBridgeErrorCodeSchema>;
+
+export const ThMiniAppBridgeSessionCreateInputSchema = z
+  .object({
+    viewId: ThMiniAppBridgeViewIdSchema,
+    expectedRevision: z.number().int().positive(),
+    frontendDigest: ThMiniAppArtifactDigestSchema,
+  })
+  .strict();
+export type ThMiniAppBridgeSessionCreateInput = z.infer<typeof ThMiniAppBridgeSessionCreateInputSchema>;
+
+export const ThMiniAppBridgeSessionSchema = z
+  .object({
+    id: ThMiniAppBridgeSessionIdSchema,
+    instanceId: z.string().trim().min(1).max(160),
+    appId: ThMiniAppIdSchema,
+    viewId: ThMiniAppBridgeViewIdSchema,
+    revision: z.number().int().positive(),
+    frontendDigest: ThMiniAppArtifactDigestSchema,
+    storyId: z.string().trim().min(1).max(160).optional(),
+    bridge: ThMiniAppBridgeCapabilitiesSchema,
+    backend: ThMiniAppBackendStatusSchema,
+    expiresAt: z.string().datetime({ offset: true }),
+  })
+  .strict();
+export type ThMiniAppBridgeSession = z.infer<typeof ThMiniAppBridgeSessionSchema>;
+
+export const ThMiniAppBridgeCloseResultSchema = z.object({ closed: z.boolean() }).strict();
+export type ThMiniAppBridgeCloseResult = z.infer<typeof ThMiniAppBridgeCloseResultSchema>;
+
+export const ThMiniAppBridgeInvokeInputSchema = ThMiniAppClientInvokeInputSchema.extend({
+  requestId: z.string().trim().min(1).max(160),
+}).strict();
+export type ThMiniAppBridgeInvokeInput = z.infer<typeof ThMiniAppBridgeInvokeInputSchema>;
+
+export const ThMiniAppBridgeInvokeResultSchema = ThMiniAppInvokeOutcomeSchema;
+export type ThMiniAppBridgeInvokeResult = ThMiniAppInvokeOutcome;
+
+export const ThMiniAppBridgeDebugHostCallSchema = z
+  .object({
+    at: z.string().datetime(),
+    operation: z.string().trim().min(1).max(120),
+    capability: z.union([ThMiniAppCapabilitySchema, z.literal("app")]),
+    outcome: z.enum(["allowed", "denied", "failed"]),
+  })
+  .strict();
+export type ThMiniAppBridgeDebugHostCall = z.infer<typeof ThMiniAppBridgeDebugHostCallSchema>;
+
+export const ThMiniAppBridgeDebugStderrSchema = z
+  .object({
+    at: z.string().datetime(),
+    line: z.string().max(2_000),
+  })
+  .strict();
+export type ThMiniAppBridgeDebugStderr = z.infer<typeof ThMiniAppBridgeDebugStderrSchema>;
+
+export const ThMiniAppBridgeDebugTraceSchema = z
+  .object({
+    hostCalls: z.array(ThMiniAppBridgeDebugHostCallSchema).max(100),
+    stderr: z.array(ThMiniAppBridgeDebugStderrSchema).max(80),
+    hostCallsTruncated: z.boolean(),
+    stderrTruncated: z.boolean(),
+  })
+  .strict();
+export type ThMiniAppBridgeDebugTrace = z.infer<typeof ThMiniAppBridgeDebugTraceSchema>;
+
+export const ThMiniAppBridgeDebugInvokeResultSchema = z
+  .object({
+    outcome: ThMiniAppInvokeOutcomeSchema,
+    trace: ThMiniAppBridgeDebugTraceSchema,
+  })
+  .strict();
+export type ThMiniAppBridgeDebugInvokeResult = {
+  outcome: ThMiniAppInvokeOutcome;
+  trace: ThMiniAppBridgeDebugTrace;
+};
+export function parseThMiniAppBridgeDebugInvokeResult(input: unknown): ThMiniAppBridgeDebugInvokeResult {
+  return ThMiniAppBridgeDebugInvokeResultSchema.parse(input) as ThMiniAppBridgeDebugInvokeResult;
+}
+
+export const ThMiniAppBridgeCancelInputSchema = z.object({ requestId: z.string().trim().min(1).max(160) }).strict();
+export type ThMiniAppBridgeCancelInput = z.infer<typeof ThMiniAppBridgeCancelInputSchema>;
+export const ThMiniAppBridgeCancelResultSchema = z.object({ cancelled: z.boolean() }).strict();
+export type ThMiniAppBridgeCancelResult = z.infer<typeof ThMiniAppBridgeCancelResultSchema>;
+
+export const ThMiniAppBridgeCatalogResultSchema = ThMiniAppBackendStatusSchema;
+export type ThMiniAppBridgeCatalogResult = ThMiniAppBackendStatus;
+
+/**
+ * Private binding shared by Control Plane, node-agent, and the controlled
+ * instance. Callers never provide these fields directly; they are derived from
+ * the server-side Bridge session and the authoritative App index.
+ */
+export const ThMiniAppBridgeBindingSchema = z
+  .object({
+    sessionId: ThMiniAppBridgeSessionIdSchema,
+    actorRef: ThMiniAppBridgeActorRefSchema,
+    appId: ThMiniAppIdSchema,
+    viewId: ThMiniAppBridgeViewIdSchema,
+    revision: z.number().int().positive(),
+    manifestDigest: ThMiniAppArtifactDigestSchema,
+    frontendDigest: ThMiniAppArtifactDigestSchema,
+    /** Private execution binding. Never project this to a client. */
+    backendDigest: ThMiniAppArtifactDigestSchema.optional(),
+    storyId: z.string().trim().min(1).max(160).optional(),
+  })
+  .strict();
+export type ThMiniAppBridgeBinding = z.infer<typeof ThMiniAppBridgeBindingSchema>;
+
+/**
+ * Control Plane ↔ node-agent response for creating a Bridge session. The
+ * public session is returned to the client; the binding remains inside the
+ * server-side proxy and is resolved again from the authoritative App index on
+ * every backend call.
+ */
+export const ThMiniAppBridgeSessionCreatedSchema = z
+  .object({
+    session: ThMiniAppBridgeSessionSchema,
+    binding: ThMiniAppBridgeBindingSchema,
+  })
+  .strict();
+export type ThMiniAppBridgeSessionCreated = z.infer<typeof ThMiniAppBridgeSessionCreatedSchema>;
+
+export function assertSafeThMiniAppRelativePath(value: string, field = "path") {
+  if (!isSafeThMiniAppPackagePath(value)) {
+    throw new Error(`${field} must be a non-empty package-relative POSIX path without . or .. segments.`);
+  }
+  return value;
+}
+
+export { parseThMiniAppManifest, type ThMiniAppManifest };
+
+export function bindThMiniAppRevision(input: {
+  revision: number;
+  manifestDigest: string;
+  frontend: z.infer<typeof ThMiniAppFrontendArtifactRefSchema>;
+  backend?: z.infer<typeof ThMiniAppBackendArtifactRefSchema>;
+}) {
+  return ThMiniAppAppRevisionSchema.parse(input);
+}

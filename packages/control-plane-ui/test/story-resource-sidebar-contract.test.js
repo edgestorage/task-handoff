@@ -217,14 +217,14 @@ test("Story terminal uses instance-scoped cache and only mounts for the active r
   assert.match(workbench, /<StoryResourceSidebar[\s\S]*v-if="storyResourceSidebar\.visible\.value"/);
 });
 
-test("resource menu exposes Apps, mini apps, Files, Review Changes, and Worktrees", () => {
+test("resource menu exposes Apps, TH Mini Apps, Files, Review Changes, and Worktrees", () => {
   assert.match(sidebar, /<AppLaunchMenuItems/);
   assert.match(resourceAddMenu, /<DropdownMenuContent\s+class="app-launch-menu"\s+align="end"\s+:collision-padding="12"\s+:side-offset="8"[\s\S]*?<ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll"/);
   assert.match(sidebar, /<StoryResourceAddMenu[\s\S]*?:expanded="newTabVisible"[\s\S]*?@home="emit\('select', ''\)"[\s\S]*?@close-home="closeNewTab"[\s\S]*?>\s*<DropdownMenuLabel class="story-resource-target-label">/);
-  assert.match(sidebar, /:mini-apps="miniApps"/);
+  assert.match(sidebar, /:th-mini-apps="thMiniApps"/);
   assert.match(sidebar, /:has-app-actions="desktopAvailable"[\s\S]*?single-line-apps[\s\S]*?<template v-if="desktopAvailable" #app-actions>[\s\S]*?openDesktop/);
   assert.match(sidebar, /@launch="launchTargetApp"/);
-  assert.match(sidebar, /emit\("openMiniApp", props\.targetInstance\.id, miniApp\.id\)/);
+  assert.match(sidebar, /emit\("openThMiniApp", props\.targetInstance\.id, thMiniApp\.id\)/);
   assert.doesNotMatch(sidebar, /submenu-class="story-resource-menu"/);
   assert.match(sidebar, /v-for="option in repositoryOpenOptions"[\s\S]*class="app-launch-menu-item story-resource-menu-item"/);
   assert.match(appLaunchMenuItems, /\.app-launch-menu \.app-launch-menu-item span[\s\S]*display: grid;[\s\S]*min-width: 0;/);
@@ -235,9 +235,9 @@ test("resource menu exposes Apps, mini apps, Files, Review Changes, and Worktree
   assert.match(sidebar, /:global\(\.app-launch-menu-item\.story-resource-menu-item\)\s*\{\s*min-height:32px;/);
   assert.match(appLaunchMenuItems, /<ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll" @pointerenter="emit\('submenuPointerEnter', \$event\)" @pointerleave="emit\('submenuPointerLeave', \$event\)"/);
   assert.match(sidebar, /@submenu-pointer-enter="cancelHoverClose"\s+@submenu-pointer-leave="scheduleHoverClose"/);
-  assert.match(workbench, /:mini-apps="miniAppCatalog\.apps\(storyResourceTargetInstanceId\)"/);
-  assert.match(workbench, /@open-mini-app="openStoryMiniAppResource"/);
-  assert.match(workbench, /storyResourceSidebar\.openMiniApp\(instanceId, appId\)/);
+  assert.match(workbench, /:th-mini-apps="thMiniAppCatalog\.apps\(storyResourceTargetInstanceId\)"/);
+  assert.match(workbench, /@open-th-mini-app="openStoryThMiniAppResource"/);
+  assert.match(workbench, /storyResourceSidebar\.openThMiniApp\(instanceId, appId\)/);
 });
 
 test("the new tab action expands the plus into a closeable selected tab", () => {
@@ -260,14 +260,14 @@ test("the new tab action expands the plus into a closeable selected tab", () => 
 test("Story resource home groups compact shortcut rows into responsive columns", () => {
   assert.match(sidebar, /<ScrollArea v-if="!activeResource && !resourceOpenBlocked"[\s\S]*<StoryBrowserQuickOpen[\s\S]*v-for="group in openOptionGroups"[\s\S]*v-for="option in group.options"/);
   assert.doesNotMatch(sidebar, /story-resource-home-title/);
-  assert.match(sidebar, /key: "apps"[^\n]*options: apps[\s\S]*key: "mini-apps"[^\n]*options: miniApps[\s\S]*key: "repository"[^\n]*options: repositoryOpenOptions\.value/);
+  assert.match(sidebar, /key: "apps"[^\n]*options: apps[\s\S]*key: "th-mini-apps"[^\n]*options: thMiniApps[\s\S]*key: "repository"[^\n]*options: repositoryOpenOptions\.value/);
   assert.match(sidebar, /targetApps\.value\.map\(\(app\) => \(\{ key: `app:\$\{app\.id\}`, kind: "app", app, label: app\.label \}\)\)/);
   assert.match(sidebar, /desktopAvailable\.value\) apps\.push/);
-  assert.match(sidebar, /recentMiniApps\(props\.miniApps\)[\s\S]*hasMoreMiniApps\(props\.miniApps\)/);
+  assert.match(sidebar, /recentThMiniApps\(props\.thMiniApps\)[\s\S]*hasMoreThMiniApps\(props\.thMiniApps\)/);
   assert.match(sidebar, /class="story-resource-shortcut-list">\s*<StoryResourceHomeRow\s+v-for="option in group\.options"/);
   assert.match(sidebar, /<AppLaunchIcon v-if="option\.kind === 'app'" :app="option\.app" :size="16" aria-hidden="true"/);
   assert.match(sidebar, /:disabled="optionDisabled\(option\)"[\s\S]*?@open="runOpenOption\(option\)"/);
-  assert.match(sidebar, /function runOpenOption\(option: StoryResourceOpenOption\)[\s\S]*emit\("openMiniApp", props\.targetInstance!\.id, option\.app\.id\)[\s\S]*launchTargetApp\(option\.app\.id\)[\s\S]*openTargetRepository\(option\.page\)/);
+  assert.match(sidebar, /function runOpenOption\(option: StoryResourceOpenOption\)[\s\S]*emit\("openThMiniApp", props\.targetInstance!\.id, option\.app\.id\)[\s\S]*launchTargetApp\(option\.app\.id\)[\s\S]*openTargetRepository\(option\.page\)/);
   assert.match(sidebar, /\.story-resource-shortcuts \{[^}]*grid-template-columns:repeat\(auto-fit,minmax/);
 });
 

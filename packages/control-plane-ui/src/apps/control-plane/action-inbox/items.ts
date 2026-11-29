@@ -7,9 +7,9 @@ import type { aiSessionApprovalItems } from "./aiSessionApprovals";
 import type { storyDecisionInboxItems } from "./storyDecisionItems";
 import type { BrowserAccessRequestItem } from "./useBrowserAccessRequests";
 import type { ThctlInstanceConnectionRequestItem } from "./useThctlInstanceConnections";
-import type { MiniAppDebugRequestItem } from "./miniAppDebugRequestProjection";
+import type { ThMiniAppDebugRequestItem } from "./thMiniAppDebugRequestProjection";
 
-export type ActionInboxItem = ReturnType<typeof aiSessionApprovalItems>[number] | ReturnType<typeof storyDecisionInboxItems>[number] | BrowserAccessRequestItem | ThctlInstanceConnectionRequestItem | MiniAppDebugRequestItem | {
+export type ActionInboxItem = ReturnType<typeof aiSessionApprovalItems>[number] | ReturnType<typeof storyDecisionInboxItems>[number] | BrowserAccessRequestItem | ThctlInstanceConnectionRequestItem | ThMiniAppDebugRequestItem | {
   type: "operation-approval";
   key: string;
   request: ApprovalRequest;
@@ -32,7 +32,7 @@ function itemTimestamp(item: ActionInboxItem) {
   if (item.type === "node-control-plane-trust") return item.trust.requestedAt;
   if (item.type === "browser-access-request") return item.request.createdAt;
   if (item.type === "thctl-instance-connection-request") return item.request.createdAt;
-  if (item.type === "mini-app-debug-request") return item.request.createdAt;
+  if (item.type === "th-mini-app-debug-request") return item.request.createdAt;
   return item.session.updatedAt;
 }
 
@@ -44,14 +44,14 @@ export function mergeActionInboxItems(
   nodeControlPlaneTrust: CloudNodeRelayTrust[] = [],
   browserAccessRequests: BrowserAccessRequestItem[] = [],
   thctlConnectionRequests: ThctlInstanceConnectionRequestItem[] = [],
-  miniAppDebugRequests: MiniAppDebugRequestItem[] = [],
+  thMiniAppDebugRequests: ThMiniAppDebugRequestItem[] = [],
 ): ActionInboxItem[] {
   return [
     ...aiItems,
     ...storyItems,
     ...browserAccessRequests,
     ...thctlConnectionRequests,
-    ...miniAppDebugRequests,
+    ...thMiniAppDebugRequests,
     ...operationApprovalItems("", requests),
     ...deviceTrustInboxItems(deviceTrust),
     ...nodeControlPlaneTrustInboxItems(nodeControlPlaneTrust),

@@ -171,23 +171,23 @@
                   <Button size="sm" variant="outline" :disabled="Boolean(busyKey)" @click="emit('decide-thctl-connection', item, 'deny')">{{ t('navigation.thctlInstanceConnection.deny') }}</Button>
                 </div>
               </template>
-              <template v-else-if="item.type === 'mini-app-debug-request'">
+              <template v-else-if="item.type === 'th-mini-app-debug-request'">
                 <header class="action-inbox-head">
                   <span class="action-inbox-kind">
                     <Bug :size="13" aria-hidden="true" />
-                    {{ t('navigation.miniAppDebugRequest.title') }}
+                    {{ t('navigation.thMiniAppDebugRequest.title') }}
                   </span>
                   <span class="action-inbox-source" :title="item.instanceName">{{ item.instanceName }}</span>
                 </header>
                 <div class="action-inbox-title" :title="item.appName || item.request.binding.appId">
                   {{ item.appName || item.request.binding.appId }}
                 </div>
-                <div class="action-inbox-context">{{ t('navigation.miniAppDebugRequest.hint') }}</div>
-                <div class="action-inbox-context action-inbox-detail">{{ t('navigation.miniAppDebugRequest.instance') }}: {{ item.instanceName }}</div>
-                <div class="action-inbox-context">{{ t('navigation.miniAppDebugRequest.expires') }}: {{ formatExpiryRelative(item.request.expiresAt) }}</div>
+                <div class="action-inbox-context">{{ t('navigation.thMiniAppDebugRequest.hint') }}</div>
+                <div class="action-inbox-context action-inbox-detail">{{ t('navigation.thMiniAppDebugRequest.instance') }}: {{ item.instanceName }}</div>
+                <div class="action-inbox-context">{{ t('navigation.thMiniAppDebugRequest.expires') }}: {{ formatExpiryRelative(item.request.expiresAt) }}</div>
                 <div class="action-inbox-actions">
-                  <Button size="sm" variant="outline" :disabled="Boolean(busyKey)" @click="emit('decide-mini-app-debug', item, 'approve')">{{ t('navigation.miniAppDebugRequest.approve') }}</Button>
-                  <Button size="sm" variant="outline" :disabled="Boolean(busyKey)" @click="emit('decide-mini-app-debug', item, 'deny')">{{ t('navigation.miniAppDebugRequest.deny') }}</Button>
+                  <Button size="sm" variant="outline" :disabled="Boolean(busyKey)" @click="emit('decide-th-mini-app-debug', item, 'approve')">{{ t('navigation.thMiniAppDebugRequest.approve') }}</Button>
+                  <Button size="sm" variant="outline" :disabled="Boolean(busyKey)" @click="emit('decide-th-mini-app-debug', item, 'deny')">{{ t('navigation.thMiniAppDebugRequest.deny') }}</Button>
                 </div>
               </template>
               <template v-else>
@@ -243,7 +243,7 @@ const emit = defineEmits<{
   "decide-node-control-plane": [item: Extract<Item, { type: "node-control-plane-trust" }>, decision: "approve" | "reject"];
   "decide-browser-access": [item: Extract<Item, { type: "browser-access-request" }>, decision: "approve" | "deny"];
   "decide-thctl-connection": [item: Extract<Item, { type: "thctl-instance-connection-request" }>, decision: "approve" | "deny"];
-  "decide-mini-app-debug": [item: Extract<Item, { type: "mini-app-debug-request" }>, decision: "approve" | "deny"];
+  "decide-th-mini-app-debug": [item: Extract<Item, { type: "th-mini-app-debug-request" }>, decision: "approve" | "deny"];
   "decide-story": [item: StoryDecisionItem, input: { optionId?: string; response?: string }];
   "cancel-story": [item: StoryDecisionItem];
   "open-story": [item: StoryDecisionItem];

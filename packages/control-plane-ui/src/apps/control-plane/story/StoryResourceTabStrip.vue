@@ -32,8 +32,8 @@
               <Monitor v-else-if="item.kind === 'remote-desktop'" :size="14" class="session-tab-icon" />
               <Globe2 v-else-if="item.kind === 'embedded-browser'" :size="14" class="session-tab-icon" />
               <AppWindow v-else-if="item.kind === 'app'" :size="14" class="session-tab-icon" />
-              <Boxes v-else-if="item.kind === 'mini-app'" :size="14" class="session-tab-icon" />
-              <LayoutGrid v-else-if="item.kind === 'mini-app-catalog'" :size="14" class="session-tab-icon" />
+              <Boxes v-else-if="item.kind === 'th-mini-app'" :size="14" class="session-tab-icon" />
+              <LayoutGrid v-else-if="item.kind === 'th-mini-app-catalog'" :size="14" class="session-tab-icon" />
               <FolderTree v-else-if="item.kind === 'files'" :size="14" class="session-tab-icon" />
               <FileDiff v-else-if="item.kind === 'changes-review'" :size="14" class="session-tab-icon" />
               <GitBranch v-else :size="14" class="session-tab-icon" />
@@ -113,7 +113,7 @@ export type StoryResourceTabItem = {
   instanceLabel: string;
   description: string;
   closeLabel: string;
-  kind: "terminal" | "app" | "mini-app" | "mini-app-catalog" | "remote-desktop" | "embedded-browser" | "files" | "changes-review" | "worktrees";
+  kind: "terminal" | "app" | "th-mini-app" | "th-mini-app-catalog" | "remote-desktop" | "embedded-browser" | "files" | "changes-review" | "worktrees";
   status?: string;
   closing?: boolean;
   rename?: "enabled" | "unavailable";
@@ -313,8 +313,8 @@ const dragIcon = computed(() => {
   if (kind === "remote-desktop") return Monitor;
   if (kind === "embedded-browser") return Globe2;
   if (kind === "app") return AppWindow;
-  if (kind === "mini-app") return Boxes;
-  if (kind === "mini-app-catalog") return LayoutGrid;
+  if (kind === "th-mini-app") return Boxes;
+  if (kind === "th-mini-app-catalog") return LayoutGrid;
   if (kind === "files") return FolderTree;
   if (kind === "changes-review") return FileDiff;
   return GitBranch;

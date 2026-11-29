@@ -118,13 +118,13 @@
       "types": "./src/app-catalog.ts",
       "default": "./src/app-catalog.ts"
     },
-    "./mini-apps": {
-      "types": "./src/mini-app-public.ts",
-      "default": "./src/mini-app-public.ts"
+    "./th-mini-apps": {
+      "types": "./src/th-mini-app-public.ts",
+      "default": "./src/th-mini-app-public.ts"
     },
-    "./mini-app-internal": {
-      "types": "./src/mini-app-internal.ts",
-      "default": "./src/mini-app-internal.ts"
+    "./th-mini-app-internal": {
+      "types": "./src/th-mini-app-internal.ts",
+      "default": "./src/th-mini-app-internal.ts"
     },
     "./browser-tunnel": {
       "types": "./src/browser-tunnel.ts",
@@ -162,13 +162,13 @@
       "types": "./src/story-agent-tools.ts",
       "default": "./src/story-agent-tools.ts"
     },
-    "./mini-app-agent-tools": {
-      "types": "./src/mini-app-agent-tools.ts",
-      "default": "./src/mini-app-agent-tools.ts"
+    "./th-mini-app-agent-tools": {
+      "types": "./src/th-mini-app-agent-tools.ts",
+      "default": "./src/th-mini-app-agent-tools.ts"
     },
-    "./mini-app-debug": {
-      "types": "./src/mini-app-debug.ts",
-      "default": "./src/mini-app-debug.ts"
+    "./th-mini-app-debug": {
+      "types": "./src/th-mini-app-debug.ts",
+      "default": "./src/th-mini-app-debug.ts"
     },
     "./story-agent-authorization": {
       "types": "./src/story-agent-authorization.ts",
@@ -229,7 +229,7 @@
   },
   "dependencies": {
     "@noble/hashes": "1.8.0",
-    "@task-handoff/mini-app-protocol": "workspace:*",
+    "@task-handoff/th-mini-app-protocol": "workspace:*",
     "zod": "^4.6.7"
   }
 }

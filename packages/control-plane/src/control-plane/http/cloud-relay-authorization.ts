@@ -28,13 +28,13 @@ const CLOUD_RELAY_ROUTES_WITHOUT_RBAC = new Set([
   "/api/health",
 ]);
 
-const MINI_APP_RUNTIME_PATH_PREFIX = "/api/mini-app-runtime/";
-const MINI_APP_RUNTIME_ROUTE = /^\/api\/mini-app-runtime\/[A-Za-z0-9_-]{43}\/[^/]/;
+const TH_MINI_APP_RUNTIME_PATH_PREFIX = "/api/th-mini-app-runtime/";
+const TH_MINI_APP_RUNTIME_ROUTE = /^\/api\/th-mini-app-runtime\/[A-Za-z0-9_-]{43}\/[^/]/;
 
 export function cloudRelayRouteReachable(method: string, url: string) {
   const path = url.split("?")[0] || "/";
-  if (path.startsWith(MINI_APP_RUNTIME_PATH_PREFIX)) {
-    return (method === "GET" || method === "HEAD") && MINI_APP_RUNTIME_ROUTE.test(path);
+  if (path.startsWith(TH_MINI_APP_RUNTIME_PATH_PREFIX)) {
+    return (method === "GET" || method === "HEAD") && TH_MINI_APP_RUNTIME_ROUTE.test(path);
   }
   if (routeAuthorization(method, url)) return true;
   return CLOUD_RELAY_ROUTES_WITHOUT_RBAC.has(path) || cloudOperationApprovalRoute(method, path);
@@ -62,7 +62,7 @@ const EVENT_PERMISSION_PREFIXES: ReadonlyArray<readonly [string, ControlPlanePer
   ["market", "public-directory:read"],
   ["story", "public-directory:read"],
   ["document", "public-directory:read"],
-  ["mini-app", "instances:read"],
+  ["th-mini-app", "instances:read"],
   ["agent", "ai-sessions:read"],
   ["git.", "instances:read"],
   ["device-trust", "settings:manage"],
@@ -100,7 +100,7 @@ function apiRouteAuthorization(method: string, path: string): { action: ControlP
   if (path.startsWith("/api/operation-approvals")) return undefined;
   // The unguessable runtime token is the capability at this boundary. The
   // handler still binds it to the lease, instance, app, revision and digest.
-  if (MINI_APP_RUNTIME_ROUTE.test(path)) return undefined;
+  if (TH_MINI_APP_RUNTIME_ROUTE.test(path)) return undefined;
   const action = actionForHttpMethod(method);
   if (path === "/api/control-plane/diagnostic-logs/export") {
     return { action: "manage-settings", resource: { type: "control-plane-settings" } };
@@ -177,7 +177,7 @@ function apiRouteAuthorization(method: string, path: string): { action: ControlP
     return { action: method === "GET" ? "read" : "manage-node-auth", resource: { type: "node" } };
   }
   if (path.startsWith("/api/controlled-instances")) {
-    if (/^\/api\/controlled-instances\/[^/]+\/mini-apps(?:\/|$)/.test(path)) {
+    if (/^\/api\/controlled-instances\/[^/]+\/th-mini-apps(?:\/|$)/.test(path)) {
       const interactive = /\/openings(?:\/|$)|\/frontend(?:\/|$)|\/bridge(?:\/|$)|\/debug(?:\/|$)/.test(path);
       return { action: interactive ? "interactive-access" : action, resource: { type: "instance" } };
     }

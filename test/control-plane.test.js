@@ -711,6 +711,7 @@ test("app inventory protocol is strict and stored legacy app capability is disca
     screenshots: false,
     logs: false,
     aiSessionWorkspaceSelection: false,
+    aiSessionCreationMentions: false,
     aiSessionWorkspaceCheckout: false,
     aiSessionPersistenceSettings: false,
     aiSessionNextInputSuggestion: false,
@@ -795,6 +796,13 @@ test("app inventory protocol is strict and stored legacy app capability is disca
       defaultSelection: false,
       activeConnect: false,
       streamTransport: { supported: false, maxFrameBytes: 128 * 1024, maxStreams: 64 },
+    },
+    // Compatibility for v0.0.63: stored instances without the additive TH小程序 capability normalize it to unsupported.
+    thMiniApps: {
+      protocolVersion: "2026-11-28",
+      renderers: [],
+      engines: [],
+      bridge: { invoke: false, cancel: false, catalog: false },
     },
   } });
   assert.deepEqual(warnings, [{ instanceId: "inst_legacy_apps", field: "capabilities.apps" }]);

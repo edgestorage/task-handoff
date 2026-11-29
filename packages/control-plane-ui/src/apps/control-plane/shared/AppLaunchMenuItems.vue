@@ -70,16 +70,16 @@
     </DropdownMenuItem>
   </template>
   <slot name="app-actions" />
-  <template v-if="miniApps?.length">
+  <template v-if="thMiniApps?.length">
     <DropdownMenuSeparator v-if="apps.length || hasAppActions" />
-    <DropdownMenuLabel class="app-launch-menu-label">{{ t("sessions.tabs.miniApps") }}</DropdownMenuLabel>
-    <template v-for="app in recentMiniAppItems" :key="`mini-app-${app.id}`">
-      <DropdownMenuSub v-if="miniAppDebugAvailable">
+    <DropdownMenuLabel class="app-launch-menu-label">{{ t("sessions.tabs.thMiniApps") }}</DropdownMenuLabel>
+    <template v-for="app in recentThMiniAppItems" :key="`th-mini-app-${app.id}`">
+      <DropdownMenuSub v-if="thMiniAppDebugAvailable">
         <DropdownMenuSubTrigger class="app-launch-menu-item" :disabled="launching">
           <Boxes :size="14" />
           <span>
             <strong>{{ app.name }}</strong>
-            <small>{{ app.description || `${t("sessions.tabs.miniAppRevision", { revision: app.revision })} · ${app.id}` }}</small>
+            <small>{{ app.description || `${t("sessions.tabs.thMiniAppRevision", { revision: app.revision })} · ${app.id}` }}</small>
           </span>
         </DropdownMenuSubTrigger>
         <DropdownMenuSubContent class="app-launch-menu">
@@ -87,14 +87,14 @@
             <Boxes :size="14" />
             <span>
               <strong>{{ t("common.actions.open") }}</strong>
-              <small>{{ t("sessions.tabs.miniAppOpenDescription") }}</small>
+              <small>{{ t("sessions.tabs.thMiniAppOpenDescription") }}</small>
             </span>
           </DropdownMenuItem>
           <DropdownMenuItem class="app-launch-menu-item" :disabled="launching" @select="$emit('debugLaunch', app.id)">
             <Bug :size="14" />
             <span>
-              <strong>{{ t("sessions.tabs.miniAppDebugOpen") }}</strong>
-              <small>{{ t("sessions.tabs.miniAppDebugOpenDescription") }}</small>
+              <strong>{{ t("sessions.tabs.thMiniAppDebugOpen") }}</strong>
+              <small>{{ t("sessions.tabs.thMiniAppDebugOpenDescription") }}</small>
             </span>
           </DropdownMenuItem>
         </DropdownMenuSubContent>
@@ -108,20 +108,20 @@
         <Boxes :size="14" />
         <span>
           <strong>{{ app.name }}</strong>
-          <small>{{ app.description || `${t("sessions.tabs.miniAppRevision", { revision: app.revision })} · ${app.id}` }}</small>
+          <small>{{ app.description || `${t("sessions.tabs.thMiniAppRevision", { revision: app.revision })} · ${app.id}` }}</small>
         </span>
       </DropdownMenuItem>
     </template>
     <DropdownMenuItem
-      v-if="hasMoreMiniAppItems"
+      v-if="hasMoreThMiniAppItems"
       class="app-launch-menu-item"
       :disabled="launching"
-      @select="$emit('more-mini-apps')"
+      @select="$emit('more-th-mini-apps')"
     >
       <LayoutGrid :size="14" />
       <span>
-        <strong>{{ t("sessions.tabs.moreMiniApps") }}</strong>
-        <small>{{ t("sessions.tabs.moreMiniAppsDescription", { count: miniApps.length }) }}</small>
+        <strong>{{ t("sessions.tabs.moreThMiniApps") }}</strong>
+        <small>{{ t("sessions.tabs.moreThMiniAppsDescription", { count: thMiniApps.length }) }}</small>
       </span>
     </DropdownMenuItem>
   </template>
@@ -132,8 +132,8 @@ import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { Boxes, Bug, Folder, FolderPlus, Globe2, LayoutGrid, Search } from "@lucide/vue";
 import type { AppProfile } from "@task-handoff/protocol/app-profiles";
-import { supportsControlledInstanceMiniAppDebug } from "@task-handoff/protocol/control-plane";
-import type { MiniAppRecord } from "@task-handoff/protocol/mini-apps";
+import { supportsControlledInstanceThMiniAppDebug } from "@task-handoff/protocol/control-plane";
+import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-apps";
 import type { InstanceBoardItem, NodeLocalFolder } from "../../../api/types";
 import { Badge } from "../../../components/ui/badge";
 import { nodeLocalFolderDisplayName } from "../nodePath";
@@ -149,11 +149,11 @@ import {
 import { ScrollArea } from "../../../components/ui/scroll-area";
 import type { LaunchableApp } from "../useInstanceSessions";
 import AppLaunchIcon from "./AppLaunchIcon.vue";
-import { hasMoreMiniApps, recentMiniApps } from "./miniAppLaunch";
+import { hasMoreThMiniApps, recentThMiniApps } from "./thMiniAppLaunch";
 import { useBrowserProfiles, usesDefaultProfileName } from "../useBrowserProfiles";
 import { formatBytes } from "../../../i18n/presentation";
 import { useControlPlaneLocale } from "../../../i18n/index";
-import { canUseDesktopMiniAppDebug } from "../../../lib/desktopBridge";
+import { canUseDesktopThMiniAppDebug } from "../../../lib/desktopBridge";
 
 const props = withDefaults(defineProps<{
   apps: LaunchableApp[];
@@ -161,7 +161,7 @@ const props = withDefaults(defineProps<{
   folders?: NodeLocalFolder[];
   instance: InstanceBoardItem;
   launching: boolean;
-  miniApps?: MiniAppRecord[];
+  thMiniApps?: ThMiniAppRecord[];
   hasAppActions?: boolean;
   singleLineApps?: boolean;
   submenuClass?: string;
@@ -177,7 +177,7 @@ const emit = defineEmits<{
   launch: [appId: string, cwdFolderId?: string, profileId?: string];
   debugLaunch: [appId: string];
   focusSession: [sessionId: string];
-  "more-mini-apps": [];
+  "more-th-mini-apps": [];
   "new-project": [];
   submenuPointerEnter: [event: PointerEvent];
   submenuPointerLeave: [event: PointerEvent];
@@ -186,10 +186,10 @@ const emit = defineEmits<{
 const folderSearch = ref("");
 const cwdFolders = computed(() => selectableInstanceCwdFolders(props.instance, props.folders || []));
 const filteredCwdFolders = computed(() => filterInstanceCwdFolders(cwdFolders.value, folderSearch.value));
-const recentMiniAppItems = computed(() => recentMiniApps(props.miniApps || []));
-const hasMoreMiniAppItems = computed(() => hasMoreMiniApps(props.miniApps || []));
-const miniAppDebugAvailable = computed(() => canUseDesktopMiniAppDebug()
-  && supportsControlledInstanceMiniAppDebug(props.instance.capabilities));
+const recentThMiniAppItems = computed(() => recentThMiniApps(props.thMiniApps || []));
+const hasMoreThMiniAppItems = computed(() => hasMoreThMiniApps(props.thMiniApps || []));
+const thMiniAppDebugAvailable = computed(() => canUseDesktopThMiniAppDebug()
+  && supportsControlledInstanceThMiniAppDebug(props.instance.capabilities));
 
 const profileApps = computed(() => props.apps.filter((app) => app.supportsProfiles === true));
 const profilesEnabled = computed(() => profileApps.value.length > 0 && Boolean(props.instance?.id));

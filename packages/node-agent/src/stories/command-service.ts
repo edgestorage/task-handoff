@@ -8,7 +8,7 @@ import type { StoryScheduler } from "./scheduler.ts";
 import type { NodeStoryStore } from "./store.ts";
 import type { StoryAiSessionCloser } from "./ai-session-close-service.ts";
 import type { StoryDecisionCommandService } from "./decision-service.ts";
-import type { MiniAppRecord } from "@task-handoff/protocol/mini-app-internal";
+import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-app-internal";
 
 export class StoryCommandService {
   private readonly state: NodeAgentState;
@@ -18,7 +18,7 @@ export class StoryCommandService {
   private readonly repository: NodeAgentRepository;
   private readonly aiSessionCloser?: StoryAiSessionCloser;
   private readonly decisions?: StoryDecisionCommandService;
-  private readonly onMiniAppsDetached?: (records: MiniAppRecord[]) => void;
+  private readonly onThMiniAppsDetached?: (records: ThMiniAppRecord[]) => void;
 
   constructor(
     state: NodeAgentState,
@@ -28,7 +28,7 @@ export class StoryCommandService {
     repository: NodeAgentRepository,
     aiSessionCloser?: StoryAiSessionCloser,
     decisions?: StoryDecisionCommandService,
-    onMiniAppsDetached?: (records: MiniAppRecord[]) => void,
+    onThMiniAppsDetached?: (records: ThMiniAppRecord[]) => void,
   ) {
     this.state = state;
     this.stories = stories;
@@ -37,7 +37,7 @@ export class StoryCommandService {
     this.repository = repository;
     this.aiSessionCloser = aiSessionCloser;
     this.decisions = decisions;
-    this.onMiniAppsDetached = onMiniAppsDetached;
+    this.onThMiniAppsDetached = onThMiniAppsDetached;
   }
 
   async init() {
@@ -159,14 +159,14 @@ export class StoryCommandService {
         staged = true;
       }
       await this.repository.deletionIntents.put({ storyId, phase: "files-staged", trashName: staged ? trashName : null, createdAt: timestamp, updatedAt: new Date().toISOString() });
-      let detachedMiniApps: MiniAppRecord[] = [];
+      let detachedThMiniApps: ThMiniAppRecord[] = [];
       await this.repository.transaction(async (repository) => {
         const activeRuns = await repository.runs.activeForStory(storyId);
         if (activeRuns.length) {
           throw commandError("STORY_AUTOMATION_RUN_ACTIVE", "Story has a non-terminal Automation run.", 409, { runIds: activeRuns.map((run) => run.id) });
         }
         await repository.automations.deleteForStory(storyId);
-        detachedMiniApps = await repository.miniApps.detachStory(storyId);
+        detachedThMiniApps = await repository.thMiniApps.detachStory(storyId);
         await repository.stories.delete(storyId);
         await repository.deletionIntents.put({ storyId, phase: "database-committed", trashName: staged ? trashName : null, createdAt: timestamp, updatedAt: new Date().toISOString() });
       });
@@ -174,7 +174,7 @@ export class StoryCommandService {
       await this.repository.deletionIntents.put({ storyId, phase: "cleanup", trashName: staged ? trashName : null, createdAt: timestamp, updatedAt: new Date().toISOString() });
       await this.repository.deletionIntents.delete(storyId);
       this.stories.notifyDeleted(story);
-      this.onMiniAppsDetached?.(detachedMiniApps);
+      this.onThMiniAppsDetached?.(detachedThMiniApps);
       return true;
     } catch (error) {
       const active = await this.repository.stories.get(storyId);

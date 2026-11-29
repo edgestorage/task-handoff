@@ -31,13 +31,13 @@ import { ControlPlaneProxyErrorSchema, ProxyTargetStateSchema } from "./control-
 import { GitCredentialRetentionSchema } from "./managed-git-credentials.ts";
 import { NodeAgentCapabilitiesSchema } from "./node-agent-capabilities.ts";
 import { InstanceShellCapabilitiesSchema, INSTANCE_SHELL_PROTOCOL_VERSION, unsupportedInstanceShellCapabilities, type InstanceShellCapabilities } from "./instance-shell.ts";
-import { MINI_APP_PROTOCOL_VERSION, MiniAppCapabilitiesSchema, unsupportedMiniAppCapabilities, type MiniAppCapabilities } from "./mini-app-internal.ts";
+import { TH_MINI_APP_PROTOCOL_VERSION, ThMiniAppCapabilitiesSchema, unsupportedThMiniAppCapabilities, type ThMiniAppCapabilities } from "./th-mini-app-internal.ts";
 import {
-  MiniAppDebugCapabilitiesSchema,
-  queryMiniAppDebugCapabilities,
-  type MiniAppDebugCapabilities,
-  type MiniAppDebugCapabilityQuery,
-} from "./mini-app-debug.ts";
+  ThMiniAppDebugCapabilitiesSchema,
+  queryThMiniAppDebugCapabilities,
+  type ThMiniAppDebugCapabilities,
+  type ThMiniAppDebugCapabilityQuery,
+} from "./th-mini-app-debug.ts";
 import { base64Decode, base64Encode, randomBytes, sha256Bytes, sha256Hex } from "./crypto.ts";
 export * from "./node-agent-capabilities.ts";
 import { ModelProtocolSchema, type ModelProtocol } from "./model-protocol.ts";
@@ -204,7 +204,7 @@ function defaultControlledInstanceFeatures() {
     remoteDesktop: unsupportedRemoteDesktopCapabilities(),
     embeddedBrowserChannel: unsupportedEmbeddedBrowserChannelCapabilities(),
     thctlInstanceConnections: unsupportedThctlInstanceConnectionsCapabilities(),
-    miniApps: unsupportedMiniAppCapabilities(),
+    thMiniApps: unsupportedThMiniAppCapabilities(),
   };
 }
 
@@ -414,10 +414,10 @@ export const ControlledInstanceFeatureCapabilitiesSchema = z.object({
   embeddedBrowserChannel: EmbeddedBrowserChannelCapabilitiesSchema.optional(),
   // Additive capability: absence disables only managed thctl instance connections.
   thctlInstanceConnections: ThctlInstanceConnectionsCapabilitiesSchema.optional(),
-  // Additive capability: absence disables only mini-app entries and calls.
-  miniApps: MiniAppCapabilitiesSchema.optional(),
-  // Additive capability: absence disables only Electron Mini App debugging.
-  miniAppDebug: MiniAppDebugCapabilitiesSchema.optional(),
+  // Additive capability: absence disables only th-mini-app entries and calls.
+  thMiniApps: ThMiniAppCapabilitiesSchema.optional(),
+  // Additive capability: absence disables only Electron TH Mini App debugging.
+  thMiniAppDebug: ThMiniAppDebugCapabilitiesSchema.optional(),
 }).passthrough();
 
 /** The single capability document for the controlled-instance/control-plane boundary. */
@@ -478,8 +478,8 @@ type NormalizedControlledInstanceCapabilities = ControlledInstanceCapabilities &
     remoteDesktop: RemoteDesktopCapabilities;
     embeddedBrowserChannel: EmbeddedBrowserChannelCapabilities;
     thctlInstanceConnections: ThctlInstanceConnectionsCapabilities;
-    miniApps: MiniAppCapabilities;
-    miniAppDebug?: MiniAppDebugCapabilities;
+    thMiniApps: ThMiniAppCapabilities;
+    thMiniAppDebug?: ThMiniAppDebugCapabilities;
   };
 };
 
@@ -538,10 +538,10 @@ export function normalizeControlledInstanceCapabilities(capabilities: unknown): 
   normalizedFeatures.remoteDesktop = normalizeRemoteDesktopCapabilities(features.remoteDesktop);
   normalizedFeatures.embeddedBrowserChannel = normalizeEmbeddedBrowserChannelCapabilities(features.embeddedBrowserChannel);
   normalizedFeatures.thctlInstanceConnections = normalizeThctlInstanceConnectionsCapabilities(features.thctlInstanceConnections);
-  const miniApps = MiniAppCapabilitiesSchema.safeParse(features.miniApps);
-  if (miniApps.success) normalizedFeatures.miniApps = miniApps.data;
-  const miniAppDebug = MiniAppDebugCapabilitiesSchema.safeParse(features.miniAppDebug);
-  if (miniAppDebug.success) normalizedFeatures.miniAppDebug = miniAppDebug.data;
+  const thMiniApps = ThMiniAppCapabilitiesSchema.safeParse(features.thMiniApps);
+  if (thMiniApps.success) normalizedFeatures.thMiniApps = thMiniApps.data;
+  const thMiniAppDebug = ThMiniAppDebugCapabilitiesSchema.safeParse(features.thMiniAppDebug);
+  if (thMiniAppDebug.success) normalizedFeatures.thMiniAppDebug = thMiniAppDebug.data;
   const instanceShell = InstanceShellCapabilitiesSchema.safeParse(features.instanceShell);
   if (instanceShell.success) normalizedFeatures.instanceShell = instanceShell.data;
   const appInstallEnvironment = ControlledInstanceAppInstallEnvironmentCapabilitiesSchema.safeParse(features.appInstallEnvironment);
@@ -586,22 +586,22 @@ export function supportsControlledInstanceShell(capabilities: unknown) {
     && (shell.interactive || shell.exec || shell.execTty);
 }
 
-/** Single query for the mini-app capability declared by this boundary. */
-export function controlledInstanceMiniAppCapabilities(capabilities: unknown): MiniAppCapabilities {
-  return normalizeControlledInstanceCapabilities(capabilities).features.miniApps;
+/** Single query for the th-mini-app capability declared by this boundary. */
+export function controlledInstanceThMiniAppCapabilities(capabilities: unknown): ThMiniAppCapabilities {
+  return normalizeControlledInstanceCapabilities(capabilities).features.thMiniApps;
 }
 
-export function supportsControlledInstanceMiniApps(capabilities: unknown) {
-  const miniApps = controlledInstanceMiniAppCapabilities(capabilities);
-  return miniApps.protocolVersion === MINI_APP_PROTOCOL_VERSION && miniApps.renderers.includes("web");
+export function supportsControlledInstanceThMiniApps(capabilities: unknown) {
+  const thMiniApps = controlledInstanceThMiniAppCapabilities(capabilities);
+  return thMiniApps.protocolVersion === TH_MINI_APP_PROTOCOL_VERSION && thMiniApps.renderers.includes("web");
 }
 
-export function controlledInstanceMiniAppDebugCapabilities(capabilities: unknown): MiniAppDebugCapabilityQuery<MiniAppDebugCapabilities> {
-  return queryMiniAppDebugCapabilities(normalizeControlledInstanceCapabilities(capabilities).features.miniAppDebug);
+export function controlledInstanceThMiniAppDebugCapabilities(capabilities: unknown): ThMiniAppDebugCapabilityQuery<ThMiniAppDebugCapabilities> {
+  return queryThMiniAppDebugCapabilities(normalizeControlledInstanceCapabilities(capabilities).features.thMiniAppDebug);
 }
 
-export function supportsControlledInstanceMiniAppDebug(capabilities: unknown) {
-  return controlledInstanceMiniAppDebugCapabilities(capabilities).supported;
+export function supportsControlledInstanceThMiniAppDebug(capabilities: unknown) {
+  return controlledInstanceThMiniAppDebugCapabilities(capabilities).supported;
 }
 
 export function supportsAiSessionWorkspaceSelection(capabilities: unknown) {
@@ -3900,6 +3900,8 @@ export const ControlledInstanceHeartbeatSchema = z
     appInventory: InstanceAppInventorySchema.optional(),
     apps: ControlledInstanceSchema.shape.apps.optional(),
     aiSessions: ControlledInstanceSchema.shape.aiSessions.optional(),
+    aiSessionsStreamId: NonEmptyTrimmedTextSchema.max(240).optional(),
+    aiSessionsRevision: z.number().int().min(0).optional(),
     triggers: ControlledInstanceSchema.shape.triggers.optional(),
     workspace: WorkspaceStatusSchema.optional(),
     target: LegacyControlledInstanceReportedTargetSchema.optional(),
@@ -3948,7 +3950,7 @@ export function sanitizeCrossVersionControlledInstanceHeartbeat(
   if (!input || typeof input !== "object" || Array.isArray(input)) return input;
   const knownKeys = [
     "status", "health", "protocolVersion", "build", "capabilities", "appInventory", "apps",
-    "aiSessions", "triggers", "workspace", "target", "processIncarnationId",
+    "aiSessions", "aiSessionsStreamId", "aiSessionsRevision", "triggers", "workspace", "target", "processIncarnationId",
   ];
   const acceptedKeys = new Set(knownKeys);
   for (const key of Object.keys(input)) {

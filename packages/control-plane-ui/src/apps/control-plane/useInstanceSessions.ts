@@ -32,13 +32,13 @@ export type SessionTab = {
   label: string;
   title?: string;
   status: string;
-  kind: "terminal" | "browser" | "embedded-browser" | "logs" | "app" | "ai" | "status" | "repository" | "remote-desktop" | "mini-app" | "mini-app-catalog";
-  renderMode?: MiniAppRenderMode;
+  kind: "terminal" | "browser" | "embedded-browser" | "logs" | "app" | "ai" | "status" | "repository" | "remote-desktop" | "th-mini-app" | "th-mini-app-catalog";
+  renderMode?: ThMiniAppRenderMode;
   source?: Record<string, unknown>;
   aiSessions?: AiSessionSummary[];
 };
 
-export type MiniAppRenderMode = "iframe" | "electron-debug";
+export type ThMiniAppRenderMode = "iframe" | "electron-debug";
 
 export const EMBEDDED_BROWSER_APP_ID = "embedded-browser";
 export const REMOTE_DESKTOP_APP_ID = "remote-desktop";
@@ -294,11 +294,11 @@ export function sessionMeta(session: SessionTab, t: Translate) {
   if (session.kind === "remote-desktop") {
     return t("instances.remoteDesktop.title");
   }
-  if (session.kind === "mini-app") {
-    return t("sessions.tabs.miniApps");
+  if (session.kind === "th-mini-app") {
+    return t("sessions.tabs.thMiniApps");
   }
-  if (session.kind === "mini-app-catalog") {
-    return t("sessions.tabs.allMiniApps");
+  if (session.kind === "th-mini-app-catalog") {
+    return t("sessions.tabs.allThMiniApps");
   }
   const kind = sessionKindDisplayName(typeof session.source?.kind === "string" ? session.source.kind : session.kind, t);
   const id = typeof session.source?.id === "string" ? session.source.id : session.key;
@@ -393,8 +393,8 @@ export function sessionKindDisplayName(kind: string, t: Translate) {
     logs: t("sessions.tabs.logs"),
     ai: "AI",
     "remote-desktop": t("instances.remoteDesktop.title"),
-    "mini-app": t("sessions.tabs.miniApps"),
-    "mini-app-catalog": t("sessions.tabs.allMiniApps"),
+    "th-mini-app": t("sessions.tabs.thMiniApps"),
+    "th-mini-app-catalog": t("sessions.tabs.allThMiniApps"),
   };
   return labels[kind] || appDisplayName(kind, t);
 }

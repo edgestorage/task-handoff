@@ -147,30 +147,30 @@ test("registration client rejects corrupted or cross-Story context responses", a
   await assert.rejects(() => registration.resolveStoryContext("story_one", "session-create"));
 });
 
-test("registration client resolves instance-scope mini-app tools without a Story", async () => {
+test("registration client resolves instance-scope th-mini-app tools without a Story", async () => {
   const requests: string[] = [];
   const registration = client((async (url: string | URL | Request) => {
     requests.push(String(url));
     return new Response(JSON.stringify({ data: {
-      enabledTools: ["mini_app_list", "mini_app_create", "mini_app_update", "future_tool"],
+      enabledTools: ["th_mini_app_list", "th_mini_app_create", "th_mini_app_update", "future_tool"],
     } }), { headers: { "content-type": "application/json" } });
   }) as typeof fetch);
 
-  assert.deepEqual(await registration.resolveMiniAppAgentTools(), {
-    enabledTools: ["mini_app_list", "mini_app_create", "mini_app_update"],
+  assert.deepEqual(await registration.resolveThMiniAppAgentTools(), {
+    enabledTools: ["th_mini_app_list", "th_mini_app_create", "th_mini_app_update"],
     source: "node-agent",
   });
-  assert.match(requests[0] || "", /\/instances\/inst_one\/mini-app-agent-tools$/);
+  assert.match(requests[0] || "", /\/instances\/inst_one\/th-mini-app-agent-tools$/);
 });
 
-test("registration client fails only the mini-app tool domain closed", async () => {
+test("registration client fails only the th-mini-app tool domain closed", async () => {
   const registration = client((async () => new Response(JSON.stringify({ data: { enabledTools: [] } }), { headers: { "content-type": "application/json" } })) as typeof fetch);
-  const access = await registration.resolveMiniAppAgentTools();
+  const access = await registration.resolveThMiniAppAgentTools();
   assert.deepEqual(access.enabledTools, []);
   assert.equal(access.source, "node-agent");
 
   const missing = client((async () => new Response(JSON.stringify({ error: { code: "NOT_FOUND" } }), { status: 404, headers: { "content-type": "application/json" } })) as typeof fetch);
-  const unavailable = await missing.resolveMiniAppAgentTools();
+  const unavailable = await missing.resolveThMiniAppAgentTools();
   assert.deepEqual(unavailable.enabledTools, []);
   assert.equal(unavailable.source, "fail-closed");
   assert.match(unavailable.diagnostic || "", /404/);

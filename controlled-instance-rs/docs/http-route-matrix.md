@@ -257,6 +257,8 @@ These 66 registrations are outside the pinned `v0.0.47` release snapshot.
 | `POST` | `/api/apps/install-environment/test` | Web | JSON | 200 |
 | `POST` | `/api/apps/install-environment/prepare` | Web | JSON | 200 |
 | `GET` | `/api/thctl-instance-connections` | Thctl instance connection | JSON | 200 |
+| `PUT` | `/api/thctl-instance-connections/connect` | Thctl instance connection | JSON | 200 |
+| `PUT` | `/api/thctl-instance-connections/default` | Thctl instance connection | JSON | 200 |
 | `POST` | `/api/thctl-instance-connections/requests/:requestRef/decision` | Thctl instance connection | JSON | 200 |
 | `DELETE` | `/api/thctl-instance-connections/connections/:controlPlaneId` | Thctl instance connection | JSON | 200 |
 | `POST` | `/api/internal/thctl-instance-http` | Thctl instance connection | HTTP proxy | Passthrough |
@@ -266,6 +268,7 @@ These 66 registrations are outside the pinned `v0.0.47` release snapshot.
 | `GET` | `/api/apps/sessions/:id/repository/files/content` | Web | File | 200 or 206 |
 | `GET` | `/api/ai-sessions/:id/turns/:turnId/tool-activity` | Web | JSON | 200 |
 | `POST` | `/api/ai-sessions/:id/unread` | Web | JSON | 200 |
+| `POST` | `/api/repository/ai-session-workspace/mentions/files` | Web | JSON | 200 |
 | `PUT` | `/api/internal/ai-session-next-input-suggestion-settings` | Node Agent | JSON | 200 |
 | `POST` | `/api/internal/node-agent/story-ai-sessions/closed-summaries` | Node Agent | JSON | 200 |
 | `DELETE` | `/api/browser-control/access` | Browser control proxy | JSON | 200 |
@@ -304,15 +307,16 @@ These 66 registrations are outside the pinned `v0.0.47` release snapshot.
 | `POST` | `/api/internal/remote-desktop/stop` | Node Agent | JSON | 200 |
 | `POST` | `/api/internal/remote-desktop/takeover` | Node Agent | JSON | 200 |
 | `PUT` | `/api/internal/remote-desktop/settings` | Node Agent | JSON | 200 |
-| `POST` | `/api/internal/node-agent/mini-apps/prepare` | Node Agent | JSON | 200 |
-| `POST` | `/api/internal/node-agent/mini-apps/gc` | Node Agent | JSON | 200 |
-| `GET` | `/api/internal/node-agent/mini-apps/manifests/:manifestDigest/frontends/:digest` | Node Agent | JSON | 200 |
-| `GET` | `/api/internal/node-agent/mini-apps/manifests/:manifestDigest/frontends/:digest/files/*` | Node Agent | File | 200 |
-| `POST` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions` | Node Agent | JSON | 201 |
-| `POST` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/backend/invoke` | Node Agent | JSON | 200 |
-| `POST` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/backend/cancel` | Node Agent | JSON | 200 |
-| `POST` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId/backend/catalog` | Node Agent | JSON | 200 |
-| `DELETE` | `/api/internal/node-agent/mini-apps/:appId/bridge/sessions/:sessionId` | Node Agent | JSON | 200 |
+| `POST` | `/api/internal/node-agent/th-mini-apps/prepare` | Node Agent | JSON | 200 |
+| `POST` | `/api/internal/node-agent/th-mini-apps/gc` | Node Agent | JSON | 200 |
+| `GET` | `/api/internal/node-agent/th-mini-apps/manifests/:manifestDigest/frontends/:digest` | Node Agent | JSON | 200 |
+| `GET` | `/api/internal/node-agent/th-mini-apps/manifests/:manifestDigest/frontends/:digest/files/*` | Node Agent | File | 200 |
+| `POST` | `/api/internal/node-agent/th-mini-apps/:appId/bridge/sessions` | Node Agent | JSON | 201 |
+| `POST` | `/api/internal/node-agent/th-mini-apps/:appId/bridge/sessions/:sessionId/backend/invoke` | Node Agent | JSON | 200 |
+| `POST` | `/api/internal/node-agent/th-mini-apps/:appId/bridge/sessions/:sessionId/backend/debug-invoke` | Node Agent | JSON | 200 |
+| `POST` | `/api/internal/node-agent/th-mini-apps/:appId/bridge/sessions/:sessionId/backend/cancel` | Node Agent | JSON | 200 |
+| `POST` | `/api/internal/node-agent/th-mini-apps/:appId/bridge/sessions/:sessionId/backend/catalog` | Node Agent | JSON | 200 |
+| `DELETE` | `/api/internal/node-agent/th-mini-apps/:appId/bridge/sessions/:sessionId` | Node Agent | JSON | 200 |
 
 ## Additional contract families
 
@@ -331,7 +335,7 @@ These 66 registrations are outside the pinned `v0.0.47` release snapshot.
 - HTTP, WebSocket, Node Agent, private model/config, agent-tool, App Runtime, repository, Trigger, Config Sync, Story and Git credential domains have Rust handlers and contract tests in their owning crates.
 - AI Session message and Timeline deltas use the same 20-50ms coalescing window (32ms default), insertion order, authoritative-event flush and `event-source-close` behavior as Node. Diagnostics expose the live coalescer counters instead of placeholders.
 - Non-`/api` paths use the frozen UI's `index.html` with HTTP `200` for SPA route refreshes; unmatched `/api/*` paths remain structured `404` responses.
-- Tests compare the pinned release snapshot, the 268-route target-current matrix, and the Node/Rust registrations. Compatibility fixtures still need a separate per-route body/error corpus; registration parity alone is not a behavioral differential proof.
+- Tests compare the pinned release snapshot, the 267-route target-current matrix, and the Node/Rust registrations. Compatibility fixtures still need a separate per-route body/error corpus; registration parity alone is not a behavioral differential proof.
 
 ## Remaining fixture work
 

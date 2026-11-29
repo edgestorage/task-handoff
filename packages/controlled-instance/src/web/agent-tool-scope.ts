@@ -17,11 +17,11 @@ export function fallbackAgentToolSurface(): AiSessionAgentToolName[] {
 }
 
 export function resolveGlobalAgentTools(input: {
-  miniAppTools: readonly AiSessionAgentToolName[];
+  thMiniAppTools: readonly AiSessionAgentToolName[];
   thctlInstanceConnectionsReady: boolean;
 }): AiSessionAgentToolName[] {
   return uniqueAgentTools([
-    ...input.miniAppTools,
+    ...input.thMiniAppTools,
     ...BROWSER_AGENT_TOOL_NAMES,
     ...(input.thctlInstanceConnectionsReady ? THCTL_INSTANCE_AGENT_TOOL_NAMES : []),
   ]);

@@ -34,34 +34,34 @@ function isAllowedEmbeddedBrowserFrameUrl(targetUrl) {
   return target.origin.startsWith("http:") || target.origin.startsWith("https:");
 }
 
-const MINI_APP_RUNTIME_PATH = /^\/api\/mini-app-runtime\/([A-Za-z0-9_-]{43})\/(.+)$/;
+const TH_MINI_APP_RUNTIME_PATH = /^\/api\/th-mini-app-runtime\/([A-Za-z0-9_-]{43})\/(.+)$/;
 
-function miniAppRuntimeDocument(targetUrl, trustedOrigin) {
+function thMiniAppRuntimeDocument(targetUrl, trustedOrigin) {
   const target = parseUrl(targetUrl);
   const trusted = parseUrl(trustedOrigin);
   if (!target || !trusted || !WEB_PROTOCOLS.has(target.protocol) || !WEB_PROTOCOLS.has(trusted.protocol)) return undefined;
   if (target.origin !== trusted.origin) return undefined;
-  const match = MINI_APP_RUNTIME_PATH.exec(target.pathname);
+  const match = TH_MINI_APP_RUNTIME_PATH.exec(target.pathname);
   if (!match) return undefined;
   return { token: match[1], pathname: target.pathname };
 }
 
-function isTrustedMiniAppFrameUrl(targetUrl, trustedOrigin) {
-  return Boolean(miniAppRuntimeDocument(targetUrl, trustedOrigin));
+function isTrustedThMiniAppFrameUrl(targetUrl, trustedOrigin) {
+  return Boolean(thMiniAppRuntimeDocument(targetUrl, trustedOrigin));
 }
 
 /**
- * Returns undefined for frames that are not mini-app documents, true for an
- * allowed tokenized entry-document navigation, and false when a mini-app frame
+ * Returns undefined for frames that are not th-mini-app documents, true for an
+ * allowed tokenized entry-document navigation, and false when a th-mini-app frame
  * is trying to leave its single host-injected entry document.
  */
-function isAllowedMiniAppFrameNavigation(targetUrl, currentFrameUrl, trustedOrigin) {
-  const current = miniAppRuntimeDocument(currentFrameUrl, trustedOrigin);
+function isAllowedThMiniAppFrameNavigation(targetUrl, currentFrameUrl, trustedOrigin) {
+  const current = thMiniAppRuntimeDocument(currentFrameUrl, trustedOrigin);
   if (current) {
-    const target = miniAppRuntimeDocument(targetUrl, trustedOrigin);
+    const target = thMiniAppRuntimeDocument(targetUrl, trustedOrigin);
     return Boolean(target && target.token === current.token && target.pathname === current.pathname);
   }
-  if (String(currentFrameUrl || "") === "about:blank" && isTrustedMiniAppFrameUrl(targetUrl, trustedOrigin)) return true;
+  if (String(currentFrameUrl || "") === "about:blank" && isTrustedThMiniAppFrameUrl(targetUrl, trustedOrigin)) return true;
   return undefined;
 }
 
@@ -76,5 +76,5 @@ module.exports = {
   isAllowedControlPlaneNavigation,
   isAllowedEmbeddedBrowserFrameUrl,
   isAllowedEmbeddedBrowserUrl,
-  isAllowedMiniAppFrameNavigation,
+  isAllowedThMiniAppFrameNavigation,
 };

@@ -128,7 +128,7 @@ export function publicInstanceDirectory(item: InstanceBoardResult["items"][numbe
       instanceShell: item.capabilities.features.instanceShell,
       remoteDesktop: item.capabilities.features.remoteDesktop,
       thctlInstanceConnections: item.capabilities.features.thctlInstanceConnections,
-      miniApps: item.capabilities.features.miniApps,
+      thMiniApps: item.capabilities.features.thMiniApps,
     },
     config: {
       defaultCodexPermissionMode: item.config.defaultCodexPermissionMode,

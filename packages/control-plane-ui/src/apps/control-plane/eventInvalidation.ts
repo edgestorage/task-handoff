@@ -34,7 +34,7 @@ export function controlPlaneEventDomains(events: InvalidationEvent[]): ControlPl
   if (topics.has("market")) domains.push("market");
   if (topics.has("stories")) domains.push("stories");
   if (topics.has("agents")) domains.push("agents");
-  if (topics.has("mini-apps")) domains.push("miniApps");
+  if (topics.has("th-mini-apps")) domains.push("thMiniApps");
   if (topics.has("control-plane-proxy")) domains.push("controlPlaneProxy");
   return domains;
 }

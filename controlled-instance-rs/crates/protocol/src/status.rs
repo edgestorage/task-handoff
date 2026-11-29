@@ -3,8 +3,9 @@ use serde_json::Value;
 
 use crate::{
     AiSessionsSnapshot, ControlledInstanceAppInstallEnvironmentCapabilities,
-    EmbeddedBrowserChannelCapabilities, InstanceShellCapabilities, MiniAppCapabilities,
-    MiniAppDebugCapabilities, ThctlInstanceConnectionsCapabilities, CONTROL_PLANE_PROTOCOL_VERSION,
+    EmbeddedBrowserChannelCapabilities, InstanceShellCapabilities, ThMiniAppCapabilities,
+    ThMiniAppDebugCapabilities, ThctlInstanceConnectionsCapabilities,
+    CONTROL_PLANE_PROTOCOL_VERSION,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -187,14 +188,17 @@ pub struct FeatureCapabilities {
     pub ai_session_conversation_attachments: AiSessionConversationAttachmentCapabilities,
     pub ai_session_providers: Vec<AiSessionProviderCapability>,
     pub instance_shell: InstanceShellCapabilities,
-    #[serde(default, deserialize_with = "crate::deserialize_mini_app_capabilities")]
-    pub mini_apps: MiniAppCapabilities,
+    #[serde(
+        default,
+        deserialize_with = "crate::deserialize_th_mini_app_capabilities"
+    )]
+    pub th_mini_apps: ThMiniAppCapabilities,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "crate::deserialize_mini_app_debug_capabilities"
+        deserialize_with = "crate::deserialize_th_mini_app_debug_capabilities"
     )]
-    pub mini_app_debug: Option<MiniAppDebugCapabilities>,
+    pub th_mini_app_debug: Option<ThMiniAppDebugCapabilities>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -437,9 +441,9 @@ mod tests {
             crate::INSTANCE_SHELL_PROTOCOL_VERSION
         );
         assert_eq!(
-            value["features"]["miniApps"],
+            value["features"]["thMiniApps"],
             serde_json::json!({
-                "protocolVersion": crate::MINI_APP_PROTOCOL_VERSION,
+                "protocolVersion": crate::TH_MINI_APP_PROTOCOL_VERSION,
                 "renderers": [],
                 "engines": [],
                 "bridge": {
@@ -450,7 +454,7 @@ mod tests {
             })
         );
         assert!(value["features"].get("aiSessionTimeline").is_some());
-        assert!(value["features"].get("miniAppDebug").is_none());
+        assert!(value["features"].get("thMiniAppDebug").is_none());
     }
 
     #[test]
@@ -472,15 +476,16 @@ mod tests {
     }
 
     #[test]
-    fn malformed_mini_app_debug_capability_disables_only_its_domain() {
+    fn malformed_th_mini_app_debug_capability_disables_only_its_domain() {
         let mut value = serde_json::to_value(ControlledInstanceCapabilities::default())
             .expect("default serializes");
         value["features"]["tty"] = serde_json::json!(true);
-        value["features"]["miniAppDebug"] = serde_json::json!({ "protocolVersion": "not-a-date" });
+        value["features"]["thMiniAppDebug"] =
+            serde_json::json!({ "protocolVersion": "not-a-date" });
         let document: ControlledInstanceCapabilities =
             serde_json::from_value(value).expect("malformed additive domain is ignored");
         assert!(document.features.tty);
-        assert_eq!(document.features.mini_app_debug, None);
+        assert_eq!(document.features.th_mini_app_debug, None);
     }
 
     #[test]

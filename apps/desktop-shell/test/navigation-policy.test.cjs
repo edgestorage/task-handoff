@@ -7,7 +7,7 @@ const {
   isAllowedControlPlaneNavigation,
   isAllowedEmbeddedBrowserFrameUrl,
   isAllowedEmbeddedBrowserUrl,
-  isAllowedMiniAppFrameNavigation,
+  isAllowedThMiniAppFrameNavigation,
 } = require("../src/navigation-policy.cjs");
 
 const controlPlaneOrigin = "http://127.0.0.1:18081";
@@ -45,27 +45,27 @@ test("embedded browser main frames stay HTTP(S) while challenge subframes allow 
   assert.equal(isAllowedEmbeddedBrowserFrameUrl("data:text/html,hello"), false);
 });
 
-test("mini-app frames stay on the authorized tokenized entry document", () => {
+test("th-mini-app frames stay on the authorized tokenized entry document", () => {
   const token = "a".repeat(43);
   const otherToken = "b".repeat(43);
-  const entry = `http://127.0.0.1:18081/api/mini-app-runtime/${token}/pages/index.html`;
-  assert.equal(isAllowedMiniAppFrameNavigation(entry, "about:blank", controlPlaneOrigin), true);
-  assert.equal(isAllowedMiniAppFrameNavigation(`${entry}?tab=one`, entry, controlPlaneOrigin), true);
-  assert.equal(isAllowedMiniAppFrameNavigation(`${entry}#section`, entry, controlPlaneOrigin), true);
-  assert.equal(isAllowedMiniAppFrameNavigation(`http://127.0.0.1:18081/api/mini-app-runtime/${token}/pages/other.html`, entry, controlPlaneOrigin), false);
-  assert.equal(isAllowedMiniAppFrameNavigation(`http://127.0.0.1:18081/api/mini-app-runtime/${otherToken}/pages/index.html`, entry, controlPlaneOrigin), false);
-  assert.equal(isAllowedMiniAppFrameNavigation("https://example.com/leak?secret=1", entry, controlPlaneOrigin), false);
-  assert.equal(isAllowedMiniAppFrameNavigation("http://127.0.0.1:18081/story", entry, controlPlaneOrigin), false);
-  assert.equal(isAllowedMiniAppFrameNavigation("data:text/html,hello", entry, controlPlaneOrigin), false);
-  assert.equal(isAllowedMiniAppFrameNavigation("blob:http://127.0.0.1:18081/asset", entry, controlPlaneOrigin), false);
-  assert.equal(isAllowedMiniAppFrameNavigation("https://example.com", "http://127.0.0.1:18081/story", controlPlaneOrigin), undefined);
+  const entry = `http://127.0.0.1:18081/api/th-mini-app-runtime/${token}/pages/index.html`;
+  assert.equal(isAllowedThMiniAppFrameNavigation(entry, "about:blank", controlPlaneOrigin), true);
+  assert.equal(isAllowedThMiniAppFrameNavigation(`${entry}?tab=one`, entry, controlPlaneOrigin), true);
+  assert.equal(isAllowedThMiniAppFrameNavigation(`${entry}#section`, entry, controlPlaneOrigin), true);
+  assert.equal(isAllowedThMiniAppFrameNavigation(`http://127.0.0.1:18081/api/th-mini-app-runtime/${token}/pages/other.html`, entry, controlPlaneOrigin), false);
+  assert.equal(isAllowedThMiniAppFrameNavigation(`http://127.0.0.1:18081/api/th-mini-app-runtime/${otherToken}/pages/index.html`, entry, controlPlaneOrigin), false);
+  assert.equal(isAllowedThMiniAppFrameNavigation("https://example.com/leak?secret=1", entry, controlPlaneOrigin), false);
+  assert.equal(isAllowedThMiniAppFrameNavigation("http://127.0.0.1:18081/story", entry, controlPlaneOrigin), false);
+  assert.equal(isAllowedThMiniAppFrameNavigation("data:text/html,hello", entry, controlPlaneOrigin), false);
+  assert.equal(isAllowedThMiniAppFrameNavigation("blob:http://127.0.0.1:18081/asset", entry, controlPlaneOrigin), false);
+  assert.equal(isAllowedThMiniAppFrameNavigation("https://example.com", "http://127.0.0.1:18081/story", controlPlaneOrigin), undefined);
 });
 
 test("both control-plane window kinds install the cross-origin navigation guard", () => {
   assert.match(mainSource, /webContents\.on\("will-navigate", blockExternalNavigation\)/);
   assert.match(mainSource, /webContents\.on\("will-redirect", blockExternalNavigation\)/);
-  assert.match(mainSource, /webContents\.on\("will-frame-navigate"[\s\S]*isAllowedMiniAppFrameNavigation/);
+  assert.match(mainSource, /webContents\.on\("will-frame-navigate"[\s\S]*isAllowedThMiniAppFrameNavigation/);
   assert.match(mainSource, /guardControlPlaneNavigation\(mainWindow\.webContents, navigationOrigin\(url\)\)/);
   assert.match(mainSource, /guardControlPlaneNavigation\(controlPlaneWindow\.webContents, parsedUrl\.origin\)/);
-  assert.match(preloadSource, /miniAppFrameNavigationGuard: true/);
+  assert.match(preloadSource, /thMiniAppFrameNavigationGuard: true/);
 });

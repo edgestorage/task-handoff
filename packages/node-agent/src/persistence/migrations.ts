@@ -559,8 +559,8 @@ CREATE TABLE na_agent_run_story_context (
 );
 `;
 
-const miniAppDomain = `
-CREATE TABLE na_mini_apps (
+const thMiniAppDomain = `
+CREATE TABLE na_th_mini_apps (
   id TEXT PRIMARY KEY NOT NULL,
   instance_id TEXT NOT NULL REFERENCES na_instances(id) ON DELETE CASCADE ON UPDATE CASCADE,
   story_id TEXT REFERENCES na_stories(id) ON DELETE SET NULL ON UPDATE CASCADE,
@@ -576,11 +576,11 @@ CREATE TABLE na_mini_apps (
   updated_at TEXT NOT NULL,
   CHECK((status = 'active' AND archived_at IS NULL) OR (status = 'archived' AND archived_at IS NOT NULL))
 );
-CREATE INDEX na_mini_apps_instance_status_idx ON na_mini_apps(instance_id, status, updated_at);
-CREATE INDEX na_mini_apps_instance_idle_idx ON na_mini_apps(instance_id, status, idle_since_at, id);
-CREATE INDEX na_mini_apps_story_idx ON na_mini_apps(story_id, updated_at);
-CREATE TABLE na_mini_app_revisions (
-  app_id TEXT NOT NULL REFERENCES na_mini_apps(id) ON DELETE CASCADE ON UPDATE CASCADE,
+CREATE INDEX na_th_mini_apps_instance_status_idx ON na_th_mini_apps(instance_id, status, updated_at);
+CREATE INDEX na_th_mini_apps_instance_idle_idx ON na_th_mini_apps(instance_id, status, idle_since_at, id);
+CREATE INDEX na_th_mini_apps_story_idx ON na_th_mini_apps(story_id, updated_at);
+CREATE TABLE na_th_mini_app_revisions (
+  app_id TEXT NOT NULL REFERENCES na_th_mini_apps(id) ON DELETE CASCADE ON UPDATE CASCADE,
   revision INTEGER NOT NULL CHECK(revision > 0),
   frontend_digest TEXT NOT NULL,
   frontend_manifest_digest TEXT NOT NULL,
@@ -595,7 +595,7 @@ CREATE TABLE na_mini_app_revisions (
   CHECK((instance_digest IS NULL AND instance_manifest_digest IS NULL AND instance_size_bytes IS NULL AND instance_file_count IS NULL)
     OR (instance_digest IS NOT NULL AND instance_manifest_digest IS NOT NULL AND instance_size_bytes IS NOT NULL AND instance_file_count IS NOT NULL))
 );
-CREATE TABLE na_mini_app_events (
+CREATE TABLE na_th_mini_app_events (
   sequence INTEGER PRIMARY KEY AUTOINCREMENT,
   instance_id TEXT NOT NULL,
   app_id TEXT NOT NULL,
@@ -605,58 +605,58 @@ CREATE TABLE na_mini_app_events (
   created_at TEXT NOT NULL,
   UNIQUE(app_id, state_revision)
 );
-CREATE INDEX na_mini_app_events_instance_sequence_idx ON na_mini_app_events(instance_id, sequence);
+CREATE INDEX na_th_mini_app_events_instance_sequence_idx ON na_th_mini_app_events(instance_id, sequence);
 `;
 
-const miniAppLifecycleDomain = `
-ALTER TABLE na_mini_app_events ADD COLUMN instance_revision INTEGER NOT NULL DEFAULT 0;
-CREATE UNIQUE INDEX na_mini_app_events_instance_revision_uq
-  ON na_mini_app_events(instance_id, instance_revision) WHERE instance_revision > 0;
-CREATE TABLE na_mini_app_state (
+const thMiniAppLifecycleDomain = `
+ALTER TABLE na_th_mini_app_events ADD COLUMN instance_revision INTEGER NOT NULL DEFAULT 0;
+CREATE UNIQUE INDEX na_th_mini_app_events_instance_revision_uq
+  ON na_th_mini_app_events(instance_id, instance_revision) WHERE instance_revision > 0;
+CREATE TABLE na_th_mini_app_state (
   instance_id TEXT PRIMARY KEY NOT NULL REFERENCES na_instances(id) ON DELETE CASCADE ON UPDATE CASCADE,
   revision INTEGER NOT NULL DEFAULT 0 CHECK(revision >= 0),
   updated_at TEXT NOT NULL
 );
-CREATE TABLE na_mini_app_settings (
+CREATE TABLE na_th_mini_app_settings (
   instance_id TEXT PRIMARY KEY NOT NULL REFERENCES na_instances(id) ON DELETE CASCADE ON UPDATE CASCADE,
   max_active_apps INTEGER NOT NULL CHECK(max_active_apps > 0),
   idle_archive_after_ms INTEGER CHECK(idle_archive_after_ms IS NULL OR idle_archive_after_ms >= 60000),
   updated_at TEXT NOT NULL
 );
-CREATE TABLE na_mini_app_openings (
+CREATE TABLE na_th_mini_app_openings (
   lease_id TEXT PRIMARY KEY NOT NULL,
   instance_id TEXT NOT NULL,
-  app_id TEXT NOT NULL REFERENCES na_mini_apps(id) ON DELETE CASCADE ON UPDATE CASCADE,
+  app_id TEXT NOT NULL REFERENCES na_th_mini_apps(id) ON DELETE CASCADE ON UPDATE CASCADE,
   client_request_id TEXT NOT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   expires_at TEXT NOT NULL,
   UNIQUE(instance_id, app_id, client_request_id)
 );
-CREATE INDEX na_mini_app_openings_app_expiry_idx ON na_mini_app_openings(app_id, expires_at);
+CREATE INDEX na_th_mini_app_openings_app_expiry_idx ON na_th_mini_app_openings(app_id, expires_at);
 `;
 
-const storyAgentMiniAppTools = `
-ALTER TABLE na_stories ADD COLUMN agent_tools_mini_apps INTEGER NOT NULL DEFAULT 0 CHECK(agent_tools_mini_apps IN (0, 1));
+const storyAgentThMiniAppTools = `
+ALTER TABLE na_stories ADD COLUMN agent_tools_th_mini_apps INTEGER NOT NULL DEFAULT 0 CHECK(agent_tools_th_mini_apps IN (0, 1));
 `;
 
-const miniAppBackendPackages = `
-ALTER TABLE na_mini_app_revisions RENAME COLUMN instance_digest TO backend_digest;
-ALTER TABLE na_mini_app_revisions RENAME COLUMN instance_manifest_digest TO backend_manifest_digest;
-ALTER TABLE na_mini_app_revisions RENAME COLUMN instance_size_bytes TO backend_size_bytes;
-ALTER TABLE na_mini_app_revisions RENAME COLUMN instance_file_count TO backend_file_count;
+const thMiniAppBackendPackages = `
+ALTER TABLE na_th_mini_app_revisions RENAME COLUMN instance_digest TO backend_digest;
+ALTER TABLE na_th_mini_app_revisions RENAME COLUMN instance_manifest_digest TO backend_manifest_digest;
+ALTER TABLE na_th_mini_app_revisions RENAME COLUMN instance_size_bytes TO backend_size_bytes;
+ALTER TABLE na_th_mini_app_revisions RENAME COLUMN instance_file_count TO backend_file_count;
 `;
 
-const miniAppUnifiedManifest = `
-ALTER TABLE na_mini_app_revisions ADD COLUMN manifest_digest TEXT;
-UPDATE na_mini_app_revisions
+const thMiniAppUnifiedManifest = `
+ALTER TABLE na_th_mini_app_revisions ADD COLUMN manifest_digest TEXT;
+UPDATE na_th_mini_app_revisions
 SET manifest_digest = frontend_manifest_digest
 WHERE manifest_digest IS NULL;
 `;
 
-const miniAppSingleManifestRevision = `
-CREATE TABLE na_mini_app_revisions_next (
-  app_id TEXT NOT NULL REFERENCES na_mini_apps(id) ON DELETE CASCADE ON UPDATE CASCADE,
+const thMiniAppSingleManifestRevision = `
+CREATE TABLE na_th_mini_app_revisions_next (
+  app_id TEXT NOT NULL REFERENCES na_th_mini_apps(id) ON DELETE CASCADE ON UPDATE CASCADE,
   revision INTEGER NOT NULL CHECK(revision > 0),
   manifest_digest TEXT NOT NULL,
   frontend_digest TEXT NOT NULL,
@@ -670,15 +670,15 @@ CREATE TABLE na_mini_app_revisions_next (
   CHECK((backend_digest IS NULL AND backend_size_bytes IS NULL AND backend_file_count IS NULL)
     OR (backend_digest IS NOT NULL AND backend_size_bytes IS NOT NULL AND backend_file_count IS NOT NULL))
 );
-INSERT INTO na_mini_app_revisions_next
+INSERT INTO na_th_mini_app_revisions_next
   (app_id, revision, manifest_digest, frontend_digest, frontend_size_bytes, frontend_file_count,
    backend_digest, backend_size_bytes, backend_file_count, created_at)
 SELECT app_id, revision, COALESCE(manifest_digest, frontend_manifest_digest, backend_manifest_digest),
   frontend_digest, frontend_size_bytes, frontend_file_count,
   backend_digest, backend_size_bytes, backend_file_count, created_at
-FROM na_mini_app_revisions;
-DROP TABLE na_mini_app_revisions;
-ALTER TABLE na_mini_app_revisions_next RENAME TO na_mini_app_revisions;
+FROM na_th_mini_app_revisions;
+DROP TABLE na_th_mini_app_revisions;
+ALTER TABLE na_th_mini_app_revisions_next RENAME TO na_th_mini_app_revisions;
 `;
 
 // All Node Agent domains share this immutable migration sequence.
@@ -708,10 +708,10 @@ export const nodeAgentMigrations = [
   migration("0022_story_context_domain", storyContextDomain),
   // Compatibility: these IDs were already applied by the test runtime before the
   // full-stack package change; keep the historical identifiers immutable.
-  migration("0022_mini_app_domain", miniAppDomain),
-  migration("0023_mini_app_lifecycle_domain", miniAppLifecycleDomain),
-  migration("0024_story_agent_mini_app_tools", storyAgentMiniAppTools),
-  migration("0025_mini_app_backend_packages", miniAppBackendPackages),
-  migration("0026_mini_app_unified_manifest", miniAppUnifiedManifest),
-  migration("0027_mini_app_single_manifest_revision", miniAppSingleManifestRevision, { foreignKeysOff: true }),
+  migration("0022_th_mini_app_domain", thMiniAppDomain),
+  migration("0023_th_mini_app_lifecycle_domain", thMiniAppLifecycleDomain),
+  migration("0024_story_agent_th_mini_app_tools", storyAgentThMiniAppTools),
+  migration("0025_th_mini_app_backend_packages", thMiniAppBackendPackages),
+  migration("0026_th_mini_app_unified_manifest", thMiniAppUnifiedManifest),
+  migration("0027_th_mini_app_single_manifest_revision", thMiniAppSingleManifestRevision, { foreignKeysOff: true }),
 ] as const;

@@ -39,23 +39,23 @@ function envArg(args: string[], name: string) {
   return index < 0 ? undefined : args[index + 1].slice(name.length + 1);
 }
 
-test("Docker instances explicitly inherit the mini-app feature flag", () => {
-  const previous = process.env.TASK_HANDOFF_MINI_APPS_ENABLED;
+test("Docker instances explicitly inherit the th-mini-app feature flag", () => {
+  const previous = process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED;
   try {
-    process.env.TASK_HANDOFF_MINI_APPS_ENABLED = "1";
-    assert.equal(envArg(dockerRunArgs(dockerContext(), "task-handoff-inst_docker"), "TASK_HANDOFF_MINI_APPS_ENABLED"), "1");
+    process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED = "1";
+    assert.equal(envArg(dockerRunArgs(dockerContext(), "task-handoff-inst_docker"), "TASK_HANDOFF_TH_MINI_APPS_ENABLED"), "1");
 
-    delete process.env.TASK_HANDOFF_MINI_APPS_ENABLED;
-    assert.equal(envArg(dockerRunArgs(dockerContext(), "task-handoff-inst_docker"), "TASK_HANDOFF_MINI_APPS_ENABLED"), "0");
+    delete process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED;
+    assert.equal(envArg(dockerRunArgs(dockerContext(), "task-handoff-inst_docker"), "TASK_HANDOFF_TH_MINI_APPS_ENABLED"), "0");
   } finally {
-    if (previous === undefined) delete process.env.TASK_HANDOFF_MINI_APPS_ENABLED;
-    else process.env.TASK_HANDOFF_MINI_APPS_ENABLED = previous;
+    if (previous === undefined) delete process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED;
+    else process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED = previous;
   }
 });
 
-test("Docker startup private config refreshes the mini-app feature flag without recreating the container", () => {
-  const previous = process.env.TASK_HANDOFF_MINI_APPS_ENABLED;
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-mini-app-private-config-"));
+test("Docker startup private config refreshes the th-mini-app feature flag without recreating the container", () => {
+  const previous = process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED;
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-th-mini-app-private-config-"));
   try {
     const state = new NodeAgentState(nodeAgentStorePaths(dataDir), "node_docker", "http://127.0.0.1:8091", undefined, 8091);
     state.init();
@@ -83,14 +83,14 @@ test("Docker startup private config refreshes the mini-app feature flag without 
       modelSelection: {},
     });
 
-    process.env.TASK_HANDOFF_MINI_APPS_ENABLED = "1";
-    assert.equal(state.materializeInstancePrivateConfig(instance).environment.TASK_HANDOFF_MINI_APPS_ENABLED, "1");
+    process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED = "1";
+    assert.equal(state.materializeInstancePrivateConfig(instance).environment.TASK_HANDOFF_TH_MINI_APPS_ENABLED, "1");
 
-    process.env.TASK_HANDOFF_MINI_APPS_ENABLED = "true";
-    assert.equal(state.materializeInstancePrivateConfig(instance).environment.TASK_HANDOFF_MINI_APPS_ENABLED, "0");
+    process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED = "true";
+    assert.equal(state.materializeInstancePrivateConfig(instance).environment.TASK_HANDOFF_TH_MINI_APPS_ENABLED, "0");
   } finally {
-    if (previous === undefined) delete process.env.TASK_HANDOFF_MINI_APPS_ENABLED;
-    else process.env.TASK_HANDOFF_MINI_APPS_ENABLED = previous;
+    if (previous === undefined) delete process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED;
+    else process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED = previous;
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });

@@ -30,6 +30,10 @@ if (process.env.TASK_HANDOFF_OFFICIAL_ACCOUNT_ENABLED !== undefined) {
   const expectedOfficialAccount = process.env.TASK_HANDOFF_OFFICIAL_ACCOUNT_ENABLED === '1';
   assert.equal(config.extra?.featureFlags?.officialAccount, expectedOfficialAccount, `Unexpected official account feature state: ${config.extra?.featureFlags?.officialAccount}`);
 }
+if (process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED !== undefined) {
+  const expectedThMiniApps = process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED === '1';
+  assert.equal(config.extra?.featureFlags?.thMiniApps, expectedThMiniApps, `Unexpected TH Mini Apps feature state: ${config.extra?.featureFlags?.thMiniApps}`);
+}
 
 const embeddedCloud = config.extra?.cloudEnvironment;
 assert.ok(embeddedCloud, 'The embedded Expo manifest has no cloud environment.');

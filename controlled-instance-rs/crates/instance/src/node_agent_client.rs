@@ -559,13 +559,13 @@ impl NodeAgentClient {
         Ok(resolution)
     }
 
-    pub async fn resolve_mini_app_agent_tools(&self) -> Result<Value, NodeAgentClientError> {
+    pub async fn resolve_th_mini_app_agent_tools(&self) -> Result<Value, NodeAgentClientError> {
         let instance_id = self.required_instance_id()?;
         let response = self
             .request(
                 Method::GET,
                 &format!(
-                    "node-agent/instances/{}/mini-app-agent-tools",
+                    "node-agent/instances/{}/th-mini-app-agent-tools",
                     encode_path(&instance_id)
                 ),
                 None,
@@ -596,7 +596,7 @@ impl NodeAgentClient {
         response_data(response).await
     }
 
-    pub async fn invoke_mini_app_agent_tool(
+    pub async fn invoke_th_mini_app_agent_tool(
         &self,
         session_id: &str,
         tool: &str,
@@ -607,7 +607,7 @@ impl NodeAgentClient {
             .request(
                 Method::POST,
                 &format!(
-                    "node-agent/instances/{}/ai-sessions/{}/mini-app-agent-tools/{}",
+                    "node-agent/instances/{}/ai-sessions/{}/th-mini-app-agent-tools/{}",
                     encode_path(&instance_id),
                     encode_path(session_id),
                     encode_path(tool)

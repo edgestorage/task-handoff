@@ -25,12 +25,12 @@ test("Web transport downloads non-JSON frontend files with response metadata", a
     response.writeHead(200, {
       "content-type": "text/javascript; charset=utf-8",
       "content-disposition": "attachment; filename*=UTF-8''app%20bundle.js",
-      "x-mini-app-file-digest": `sha256:${"a".repeat(64)}`,
+      "x-th-mini-app-file-digest": `sha256:${"a".repeat(64)}`,
     });
     response.end(bytes);
   }, async (origin) => {
     const transport = createWebControlPlaneTransport(ky.create({ prefixUrl: `${origin}/api` }));
-    const downloaded = await createControlPlaneClient(transport).miniApps.frontendFile(
+    const downloaded = await createControlPlaneClient(transport).thMiniApps.frontendFile(
       "ins_1",
       "app_1",
       "assets/app.js",
@@ -55,7 +55,7 @@ test("Web transport accepts compressed frontend files and returns the uncompress
     response.end(gzipSync(bytes));
   }, async (origin) => {
     const transport = createWebControlPlaneTransport(ky.create({ prefixUrl: `${origin}/api` }));
-    const downloaded = await createControlPlaneClient(transport).miniApps.frontendFile(
+    const downloaded = await createControlPlaneClient(transport).thMiniApps.frontendFile(
       "ins_1",
       "app_1",
       "assets/app.js",
@@ -70,8 +70,8 @@ test("Web transport preserves structured Control Plane errors for binary downloa
     response.writeHead(404, { "content-type": "application/json" });
     response.end(JSON.stringify({
       error: {
-        code: "MINI_APP_NOT_FOUND",
-        message: "Mini app was not found.",
+        code: "TH_MINI_APP_NOT_FOUND",
+        message: "TH Mini App was not found.",
         retryable: false,
         requestId: "req_1",
       },
@@ -79,9 +79,9 @@ test("Web transport preserves structured Control Plane errors for binary downloa
   }, async (origin) => {
     const transport = createWebControlPlaneTransport(ky.create({ prefixUrl: `${origin}/api` }));
     await assert.rejects(
-      transport.requestBinary("/api/instances/ins_1/mini-apps/missing/frontend/files/index.html"),
+      transport.requestBinary("/api/instances/ins_1/th-mini-apps/missing/frontend/files/index.html"),
       (error) => error instanceof ApiError
-        && error.code === "MINI_APP_NOT_FOUND"
+        && error.code === "TH_MINI_APP_NOT_FOUND"
         && error.status === 404
         && error.requestId === "req_1",
     );

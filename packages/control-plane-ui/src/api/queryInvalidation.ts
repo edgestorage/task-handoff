@@ -19,7 +19,7 @@ export type ControlPlaneQueryDomain =
   | "agents"
   | "controlPlaneProxy"
   | "instances"
-  | "miniApps"
+  | "thMiniApps"
   | "chat";
 
 type QueryInvalidator = Pick<QueryClient, "invalidateQueries">;
@@ -76,7 +76,7 @@ const domainQueryKeys: Record<Exclude<ControlPlaneQueryDomain, "manual">, () => 
     controlPlaneQueryKeys.instanceBoard,
     controlPlaneQueryKeys.instanceDirectory,
   ],
-  miniApps: () => [controlPlaneQueryKeys.miniApps()],
+  thMiniApps: () => [controlPlaneQueryKeys.thMiniApps()],
   chat: () => [
     controlPlaneQueryKeys.chatBridges,
     controlPlaneQueryKeys.chatStatus,

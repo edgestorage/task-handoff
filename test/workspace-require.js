@@ -14,9 +14,9 @@ function registerWorkspaceRequire(rootDir = path.resolve(__dirname, "..")) {
     ["@task-handoff/ai-session-runtime", path.join(rootDir, "packages/ai-session-runtime")],
     ["@task-handoff/cloud-contracts", path.join(rootDir, "packages/cloud-contracts")],
     ["@task-handoff/core", path.join(rootDir, "packages/core")],
-    ["@task-handoff/mini-app-protocol", path.join(rootDir, "packages/mini-app-protocol")],
-    ["@task-handoff/mini-app-runtime", path.join(rootDir, "packages/mini-app-runtime")],
-    ["@task-handoff/mini-app-sdk", path.join(rootDir, "packages/mini-app-sdk")],
+    ["@task-handoff/th-mini-app-protocol", path.join(rootDir, "packages/th-mini-app-protocol")],
+    ["@task-handoff/th-mini-app-runtime", path.join(rootDir, "packages/th-mini-app-runtime")],
+    ["@task-handoff/th-mini-app-sdk", path.join(rootDir, "packages/th-mini-app-sdk")],
     ["@task-handoff/protocol", path.join(rootDir, "packages/protocol")],
   ]);
   const exportsCache = new Map();

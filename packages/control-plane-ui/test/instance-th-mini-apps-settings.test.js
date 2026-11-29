@@ -1,0 +1,52 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const read = (relative) => fs.readFileSync(path.join(root, relative), "utf8");
+
+test("instance settings exposes th-mini-app management only for the enabled capability", () => {
+  const dialog = read("src/apps/control-plane/instance-settings/InstanceSettingsDialog.vue");
+  assert.match(dialog, /isFeatureEnabled\("thMiniApps"\)/);
+  assert.match(dialog, /supportsControlledInstanceThMiniApps\(props\.instance\?\.capabilities\)/);
+  assert.match(dialog, /<TabsTrigger v-if="thMiniAppsVisible" value="th-mini-apps">/);
+  assert.match(dialog, /<TabsContent v-if="thMiniAppsVisible" value="th-mini-apps"/);
+  assert.match(dialog, /<InstanceThMiniAppsSettingsSection/);
+  assert.match(dialog, /:snapshot="thMiniAppSnapshot"/);
+  assert.match(dialog, /:refresh="refreshThMiniApps"/);
+  assert.match(dialog, /:update-settings="updateThMiniAppSettings"/);
+  assert.match(dialog, /@open-app="emit\('open-th-mini-app', instance\.id, \$event\)"/);
+});
+
+test("th-mini-app management covers the authoritative lifecycle and refreshes snapshots after mutations", () => {
+  const section = read("src/apps/control-plane/instance-settings/InstanceThMiniAppsSettingsSection.vue");
+  assert.match(section, /sharedControlPlaneClient\.thMiniApps\.update/);
+  assert.match(section, /sharedControlPlaneClient\.thMiniApps\.archive/);
+  assert.match(section, /sharedControlPlaneClient\.thMiniApps\.restore/);
+  assert.match(section, /sharedControlPlaneClient\.thMiniApps\.remove/);
+  assert.match(section, /await props\.refresh\(props\.instance\.id\)/);
+  assert.match(section, /expectedRevision: app\.revision/);
+  assert.match(section, /projectPath: updateDraft\.projectPath\.trim\(\)/);
+  assert.match(section, /<AlertDialog/);
+  assert.match(section, /thMiniAppsDeleteDescription/);
+});
+
+test("instance settings does not expose a manual th-mini-app creation flow", () => {
+  const section = read("src/apps/control-plane/instance-settings/InstanceThMiniAppsSettingsSection.vue");
+  assert.doesNotMatch(section, /thMiniAppsAdd|thMiniAppsCreate|createThMiniApp|createDraft/);
+  assert.match(section, /sharedControlPlaneClient\.thMiniApps\.update/);
+  assert.match(section, /thMiniAppsProjectPath/);
+  assert.doesNotMatch(section, /thMiniAppsFrontendPath|thMiniAppsBackendPath/);
+  assert.doesNotMatch(section, /type="file"|FormData|FileReader/);
+});
+
+test("the workbench forwards th-mini-app opening from settings into the instance workspace", () => {
+  const workbench = read("src/apps/control-plane/ControlPlaneWorkbench.vue");
+  assert.match(workbench, /:th-mini-app-snapshot="instanceSettingsId \? thMiniAppCatalog\.snapshots\[instanceSettingsId\] : undefined"/);
+  assert.match(workbench, /:refresh-th-mini-apps="thMiniAppCatalog\.refresh"/);
+  assert.match(workbench, /@open-th-mini-app="openThMiniAppFromSettings"/);
+  assert.match(workbench, /async function openThMiniAppFromSettings\(instanceId: string, appId: string\)/);
+  assert.match(workbench, /instanceSettingsOpen\.value = false;[\s\S]*await nextTick\(\);[\s\S]*await launchBoardSelectedApp\(instance, appId\)/);
+});

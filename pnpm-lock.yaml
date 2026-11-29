@@ -587,9 +587,9 @@ importers:
       '@task-handoff/core':
         specifier: workspace:*
         version: link:../core
-      '@task-handoff/mini-app-protocol':
+      '@task-handoff/th-mini-app-protocol':
         specifier: workspace:*
-        version: link:../mini-app-protocol
+        version: link:../th-mini-app-protocol
       '@task-handoff/protocol':
         specifier: workspace:*
         version: link:../protocol
@@ -649,9 +649,9 @@ importers:
 
   packages/control-plane-client:
     dependencies:
-      '@task-handoff/mini-app-protocol':
+      '@task-handoff/th-mini-app-protocol':
         specifier: workspace:*
-        version: link:../mini-app-protocol
+        version: link:../th-mini-app-protocol
       '@task-handoff/protocol':
         specifier: workspace:*
         version: link:../protocol
@@ -792,12 +792,12 @@ importers:
       '@task-handoff/core':
         specifier: workspace:*
         version: link:../core
-      '@task-handoff/mini-app-protocol':
+      '@task-handoff/th-mini-app-protocol':
         specifier: workspace:*
-        version: link:../mini-app-protocol
-      '@task-handoff/mini-app-runtime':
+        version: link:../th-mini-app-protocol
+      '@task-handoff/th-mini-app-runtime':
         specifier: workspace:*
-        version: link:../mini-app-runtime
+        version: link:../th-mini-app-runtime
       '@task-handoff/protocol':
         specifier: workspace:*
         version: link:../protocol
@@ -927,7 +927,7 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
-  packages/mini-app-protocol:
+  packages/th-mini-app-protocol:
     dependencies:
       zod:
         specifier: ^4.6.7
@@ -937,11 +937,11 @@ importers:
         specifier: ^6.0.3
         version: 6.0.3
 
-  packages/mini-app-runtime:
+  packages/th-mini-app-runtime:
     dependencies:
-      '@task-handoff/mini-app-protocol':
+      '@task-handoff/th-mini-app-protocol':
         specifier: workspace:*
-        version: link:../mini-app-protocol
+        version: link:../th-mini-app-protocol
       semver:
         specifier: ^7.8.5
         version: 7.8.5
@@ -956,11 +956,11 @@ importers:
         specifier: ^6.0.3
         version: 6.0.3
 
-  packages/mini-app-sdk:
+  packages/th-mini-app-sdk:
     dependencies:
-      '@task-handoff/mini-app-protocol':
+      '@task-handoff/th-mini-app-protocol':
         specifier: workspace:*
-        version: link:../mini-app-protocol
+        version: link:../th-mini-app-protocol
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -1020,9 +1020,9 @@ importers:
       '@noble/hashes':
         specifier: 1.8.0
         version: 1.8.0
-      '@task-handoff/mini-app-protocol':
+      '@task-handoff/th-mini-app-protocol':
         specifier: workspace:*
-        version: link:../mini-app-protocol
+        version: link:../th-mini-app-protocol
       zod:
         specifier: ^4.6.7
         version: 4.6.7

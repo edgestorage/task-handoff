@@ -14,7 +14,7 @@ function fixture(ownerNodeId = "node_one") {
       return {
         id: nodeId,
         capabilities: {
-          agent: { capabilities: { stories: { enabled: true, agentTools: true, agentToolCapabilities: { policy: true, decisions: true, miniApps: true } } } },
+          agent: { capabilities: { stories: { enabled: true, agentTools: true, agentToolCapabilities: { policy: true, decisions: true, thMiniApps: true } } } },
         },
       };
     },

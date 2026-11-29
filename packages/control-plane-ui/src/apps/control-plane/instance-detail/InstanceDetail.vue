@@ -222,7 +222,7 @@
         :is-closing-all-sessions="isClosingAllSessions"
         :is-instance-action-busy="isInstanceActionBusy"
         :launchable-apps="launchableApps"
-        :mini-apps="miniApps"
+        :th-mini-apps="thMiniApps"
         :launching-app="launchingApp"
         :last-refresh-label="lastRefreshLabel"
         :left-session="leftSession"
@@ -256,7 +256,7 @@
         @close-session-split="$emit('closeSessionSplit')"
         @set-session-split-ratio="$emit('setSessionSplitRatio', $event)"
         @open-ai-session-app="(target, session) => $emit('openAiSessionApp', target, session)"
-        @open-mini-apps-catalog="$emit('openMiniAppsCatalog')"
+        @open-th-mini-apps-catalog="$emit('openThMiniAppsCatalog')"
         @open-repository-workspace="$emit('openRepositoryWorkspace', $event)"
         @open-settings="(instanceId, section) => $emit('openSettings', instanceId, section)"
         @open-url="$emit('openUrl', $event)"
@@ -289,7 +289,7 @@ import { Box, ExternalLink, Folder, FolderOpen, Package, Play, Plus, RotateCw, S
 import { useI18n } from "vue-i18n";
 import type { AiSessionSummary, InstanceBoardItem, InstanceResourceMetrics, InstanceWithAiSessions, NodeLocalFolder } from "../../../api/types";
 import type { ConfigSyncDirection } from "@task-handoff/protocol/config-sync";
-import type { MiniAppRecord } from "@task-handoff/protocol/mini-apps";
+import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-apps";
 import { Badge } from "../../../components/ui/badge";
 import { Button } from "../../../components/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../../../components/ui/context-menu";
@@ -339,7 +339,7 @@ const props = defineProps<{
   leftSessionKey: string;
   leftSessionTabs: SessionTab[];
   launchableApps: LaunchableApp[];
-  miniApps: MiniAppRecord[];
+  thMiniApps: ThMiniAppRecord[];
   launchingApp: boolean;
   nodeLocalFolders?: NodeLocalFolder[];
   loading: boolean;
@@ -376,7 +376,7 @@ const emit = defineEmits<{
   setSessionSplitRatio: [ratio: number];
   newInstance: [];
   openAiSessionApp: [instance: InstanceBoardItem, session?: AiSessionSummary];
-  openMiniAppsCatalog: [];
+  openThMiniAppsCatalog: [];
   openConfigSync: [direction: ConfigSyncDirection, instance: InstanceBoardItem];
   openRepositoryWorkspace: [target: RepositoryWorkspaceTabTarget];
   openWindow: [instance: InstanceBoardItem];

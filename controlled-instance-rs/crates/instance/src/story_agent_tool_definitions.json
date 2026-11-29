@@ -2872,8 +2872,8 @@
     }
   },
   {
-    "name": "mini_app_list",
-    "description": "List every mini app owned by the current controlled instance, including Apps bound to a Story.",
+    "name": "th_mini_app_list",
+    "description": "List every TH Mini App owned by the current controlled instance, including Apps bound to a Story.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -2999,8 +2999,8 @@
     }
   },
   {
-    "name": "mini_app_create",
-    "description": "Create an instance mini app from a project directory containing mini-app.json, frontend/, and an optional backend/ inside the current AI Session workspace. Pass storyId only when the App should be bound to that Story.",
+    "name": "th_mini_app_create",
+    "description": "Create an instance TH Mini App from a project directory containing th-mini-app.json, frontend/, and an optional backend/ inside the current AI Session workspace. Pass storyId only when the App should be bound to that Story.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -3092,8 +3092,8 @@
     }
   },
   {
-    "name": "mini_app_update",
-    "description": "Replace an active mini app from a project directory containing mini-app.json, frontend/, and an optional backend/. expectedRevision must match the current App revision. Pass storyId to bind it, null to detach it, or omit it to keep the current binding.",
+    "name": "th_mini_app_update",
+    "description": "Replace an active TH Mini App from a project directory containing th-mini-app.json, frontend/, and an optional backend/. expectedRevision must match the current App revision. Pass storyId to bind it, null to detach it, or omit it to keep the current binding.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -3200,8 +3200,8 @@
     }
   },
   {
-    "name": "mini_app_debug_access",
-    "description": "Open or reuse the current mini app in an Electron debugging webview and return a controlled CDP WebSocket access for that exact App revision. Start with appId and expectedRevision, or pass requestRef from a pending response to check the same request. Calls fail explicitly when no capable Electron host is available; they never fall back to iframe or browser debugging. The ready result contains requestRef, debugSessionRef, targetRef, appId, revision, cdpWebSocketUrl, token, expiresAt, protocolVersion, and profile. Pending returns requestRef, expiresAt, and message; failures return status, code, message, and optional requestRef/retryable.",
+    "name": "th_mini_app_debug_access",
+    "description": "Open or reuse the current TH Mini App in an Electron debugging webview and return a controlled CDP WebSocket access for that exact App revision. Start with appId and expectedRevision, or pass requestRef from a pending response to check the same request. Calls fail explicitly when no capable Electron host is available; they never fall back to iframe or browser debugging. The ready result contains requestRef, debugSessionRef, targetRef, appId, revision, cdpWebSocketUrl, token, expiresAt, protocolVersion, and profile. Pending returns requestRef, expiresAt, and message; failures return status, code, message, and optional requestRef/retryable.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -3297,7 +3297,7 @@
         },
         "profile": {
           "type": "string",
-          "enum": ["mini-app-cdp@1"]
+          "enum": ["th-mini-app-cdp@1"]
         },
         "code": {
           "type": "string",

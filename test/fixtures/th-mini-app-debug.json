@@ -1,0 +1,382 @@
+{
+  "protocol": {
+    "version": "2026-11-29",
+    "profile": "th-mini-app-cdp@1",
+    "mcpTool": "th_mini_app_debug_access"
+  },
+  "valid": {
+    "requestBinding": {
+      "instanceId": "instance_1",
+      "appId": "th_mini_app_1",
+      "revision": 3,
+      "frontendDigest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "backendDigest": "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+    },
+    "binding": {
+      "instanceId": "instance_1",
+      "appId": "th_mini_app_1",
+      "revision": 3,
+      "frontendDigest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "backendDigest": "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+      "viewId": "th-mini-app-debug-view-1",
+      "bridgeSessionId": "bridge_session_1",
+      "openingLeaseId": "opening_lease_1",
+      "actorRef": "user:debug-actor"
+    },
+    "session": {
+      "debugSessionRef": "debug_session_1",
+      "targetRef": "target_1",
+      "controlPlaneId": "control_plane_1",
+      "binding": {
+        "instanceId": "instance_1",
+        "appId": "th_mini_app_1",
+        "revision": 3,
+        "frontendDigest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "backendDigest": "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+        "viewId": "th-mini-app-debug-view-1",
+        "bridgeSessionId": "bridge_session_1",
+        "openingLeaseId": "opening_lease_1",
+        "actorRef": "user:debug-actor"
+      },
+      "status": "ready",
+      "createdAt": "2026-11-29T12:00:00.000Z",
+      "updatedAt": "2026-11-29T12:00:02.000Z",
+      "expiresAt": "2026-11-29T12:10:00.000Z"
+    },
+    "request": {
+      "requestRef": "debug_request_1",
+      "binding": {
+        "instanceId": "instance_1",
+        "appId": "th_mini_app_1",
+        "revision": 3,
+        "frontendDigest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "backendDigest": "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+      },
+      "controlPlaneId": "control_plane_1",
+      "state": "ready",
+      "createdAt": "2026-11-29T12:00:00.000Z",
+      "updatedAt": "2026-11-29T12:00:02.000Z",
+      "expiresAt": "2026-11-29T12:01:00.000Z",
+      "debugSessionRef": "debug_session_1",
+      "targetRef": "target_1"
+    },
+    "ready": {
+      "status": "ready",
+      "requestRef": "debug_request_1",
+      "debugSessionRef": "debug_session_1",
+      "targetRef": "target_1",
+      "appId": "th_mini_app_1",
+      "revision": 3,
+      "cdpWebSocketUrl": "wss://control-plane.example.com/api/controlled-instances/instance_1/th-mini-apps/th_mini_app_1/debug/cdp/target_1",
+      "token": "short-lived-debug-token",
+      "expiresAt": "2026-11-29T12:10:00.000Z",
+      "protocolVersion": "2026-11-29",
+      "profile": "th-mini-app-cdp@1"
+    },
+    "pending": {
+      "status": "pending",
+      "requestRef": "debug_request_1",
+      "expiresAt": "2026-11-29T12:01:00.000Z",
+      "message": "Waiting for an Electron debug host to open the TH Mini App."
+    },
+    "claimInput": {
+      "requestRef": "debug_request_1",
+      "hostRef": "desktop_host_1"
+    },
+    "claimResult": {
+      "requestRef": "debug_request_1",
+      "debugSessionRef": "debug_session_1",
+      "binding": {
+        "instanceId": "instance_1",
+        "appId": "th_mini_app_1",
+        "revision": 3,
+        "frontendDigest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "backendDigest": "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+      },
+      "expiresAt": "2026-11-29T12:01:00.000Z"
+    },
+    "activateInput": {
+      "requestRef": "debug_request_1",
+      "debugSessionRef": "debug_session_1",
+      "targetRef": "target_1",
+      "viewId": "th-mini-app-debug-view-1",
+      "bridgeSessionId": "bridge_session_1",
+      "openingLeaseId": "opening_lease_1"
+    },
+    "hostRegistration": {
+      "hostToken": "one-time-host-relay-token",
+      "hostRelayPath": "/api/controlled-instances/instance_1/th-mini-apps/th_mini_app_1/debug/host/target_1?token=one-time-host-relay-token",
+      "expiresAt": "2026-11-29T12:10:00.000Z"
+    },
+    "sessionReady": {
+      "debugSession": {
+        "debugSessionRef": "debug_session_1",
+        "targetRef": "target_1",
+        "binding": {
+          "instanceId": "instance_1",
+          "appId": "th_mini_app_1",
+          "revision": 3,
+          "frontendDigest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "backendDigest": "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+          "viewId": "th-mini-app-debug-view-1",
+          "bridgeSessionId": "bridge_session_1",
+          "openingLeaseId": "opening_lease_1",
+          "actorRef": "user:debug-actor"
+        },
+        "status": "opening",
+        "createdAt": "2026-11-29T12:00:00.000Z",
+        "updatedAt": "2026-11-29T12:00:02.000Z",
+        "expiresAt": "2026-11-29T12:10:00.000Z"
+      },
+      "host": {
+        "hostToken": "one-time-host-relay-token",
+        "hostRelayPath": "/api/controlled-instances/instance_1/th-mini-apps/th_mini_app_1/debug/host/target_1?token=one-time-host-relay-token",
+        "expiresAt": "2026-11-29T12:10:00.000Z"
+      },
+      "cdpWebSocketUrl": "wss://control-plane.example.com/api/controlled-instances/instance_1/th-mini-apps/th_mini_app_1/debug/cdp/target_1",
+      "cdpToken": "short-lived-debug-token"
+    },
+    "hostClientMessages": [
+      {
+        "type": "register",
+        "debugSessionRef": "debug_session_1",
+        "targetRef": "target_1"
+      },
+      {
+        "type": "event",
+        "method": "Runtime.consoleAPICalled",
+        "params": { "type": "log" }
+      },
+      {
+        "type": "response",
+        "id": 7,
+        "result": { "result": { "type": "number", "value": 2 } }
+      },
+      {
+        "type": "response",
+        "id": 8,
+        "error": { "code": -32000, "message": "Debugger detached." }
+      },
+      {
+        "type": "bridge-request",
+        "requestId": "bridge_request_1",
+        "request": {
+          "channel": "task-handoff.th-mini-app-sdk",
+          "version": 1,
+          "type": "request",
+          "requestId": "bridge_request_1",
+          "operation": "backend.invoke",
+          "payload": {
+            "method": "greet",
+            "input": { "name": "Debug" }
+          }
+        }
+      },
+      {
+        "type": "close",
+        "reason": "tab-closed"
+      }
+    ],
+    "hostServerMessages": [
+      {
+        "type": "ready",
+        "debugSessionRef": "debug_session_1",
+        "targetRef": "target_1",
+        "protocolVersion": "2026-11-29",
+        "profile": "th-mini-app-cdp@1"
+      },
+      {
+        "type": "command",
+        "id": 7,
+        "method": "Runtime.evaluate",
+        "params": { "expression": "1 + 1" }
+      },
+      {
+        "type": "bridge-response",
+        "requestId": "bridge_request_1",
+        "response": {
+          "channel": "task-handoff.th-mini-app-sdk",
+          "version": 1,
+          "type": "response",
+          "requestId": "bridge_request_1",
+          "ok": true,
+          "result": { "message": "Hello Debug" }
+        }
+      },
+      {
+        "type": "trace",
+        "trace": {
+          "phase": "end",
+          "requestId": "req_debug_1",
+          "method": "workspace.read",
+          "at": "2026-11-29T12:00:00.125Z",
+          "durationMs": 125,
+          "ok": true,
+          "inputBytes": 42,
+          "resultBytes": 96,
+          "hostCalls": [
+            {
+              "at": "2026-11-29T12:00:00.050Z",
+              "operation": "fs.readFile",
+              "capability": "workspace.read",
+              "outcome": "allowed"
+            }
+          ],
+          "stderr": [
+            {
+              "at": "2026-11-29T12:00:00.100Z",
+              "line": "backend warning"
+            }
+          ],
+          "hostCallsTruncated": false,
+          "stderrTruncated": false
+        }
+      },
+      {
+        "type": "revoked",
+        "code": "TH_MINI_APP_DEBUG_SESSION_CLOSED",
+        "message": "The TH Mini App debug session was closed."
+      }
+    ],
+    "capabilities": {
+      "protocolVersion": "2026-11-29",
+      "supported": true,
+      "transports": ["webview", "devtools", "cdp-websocket", "mcp"],
+      "profiles": ["th-mini-app-cdp@1"],
+      "mcpTool": "th_mini_app_debug_access"
+    },
+    "desktopCapabilities": {
+      "protocolVersion": "2026-11-29",
+      "supported": true,
+      "webview": true,
+      "devtools": true,
+      "cdpWebSocket": true,
+      "mcpTool": "th_mini_app_debug_access",
+      "profile": "th-mini-app-cdp@1"
+    },
+    "cdpCommand": {
+      "type": "command",
+      "id": 7,
+      "method": "Runtime.evaluate",
+      "params": { "expression": "1 + 1" },
+      "debugSessionRef": "debug_session_1",
+      "targetRef": "target_1"
+    },
+    "cdpEvent": {
+      "type": "event",
+      "sequence": 8,
+      "debugSessionRef": "debug_session_1",
+      "targetRef": "target_1",
+      "method": "Runtime.consoleAPICalled",
+      "params": { "type": "log" }
+    },
+    "cdpError": {
+      "type": "error",
+      "id": 9,
+      "code": "TH_MINI_APP_DEBUG_CDP_METHOD_DENIED",
+      "message": "The CDP method is outside the TH Mini App debug profile.",
+      "data": { "method": "Page.navigate" }
+    },
+    "traceStart": {
+      "phase": "start",
+      "requestId": "req_debug_1",
+      "method": "workspace.read",
+      "at": "2026-11-29T12:00:00.000Z",
+      "inputBytes": 42
+    },
+    "traceEnd": {
+      "phase": "end",
+      "requestId": "req_debug_1",
+      "method": "workspace.read",
+      "at": "2026-11-29T12:00:00.125Z",
+      "durationMs": 125,
+      "ok": true,
+      "inputBytes": 42,
+      "resultBytes": 96,
+      "hostCalls": [
+        {
+          "at": "2026-11-29T12:00:00.050Z",
+          "operation": "fs.readFile",
+          "capability": "workspace.read",
+          "outcome": "allowed"
+        },
+        {
+          "at": "2026-11-29T12:00:00.075Z",
+          "operation": "fs.readFile",
+          "capability": "workspace.read",
+          "outcome": "failed"
+        }
+      ],
+      "stderr": [
+        {
+          "at": "2026-11-29T12:00:00.100Z",
+          "line": "backend warning"
+        }
+      ],
+      "hostCallsTruncated": false,
+      "stderrTruncated": false
+    },
+    "bridgeDebugInvokeResult": {
+      "outcome": {
+        "ok": true,
+        "requestId": "req_debug_1",
+        "method": "workspace.read",
+        "result": {
+          "path": "/workspace/readme.txt",
+          "encoding": "utf8",
+          "content": "hello",
+          "sizeBytes": 5
+        },
+        "replayed": false
+      },
+      "trace": {
+        "hostCalls": [
+          {
+            "at": "2026-11-29T12:00:00.050Z",
+            "operation": "fs.readFile",
+            "capability": "workspace.read",
+            "outcome": "allowed"
+          }
+        ],
+        "stderr": [],
+        "hostCallsTruncated": false,
+        "stderrTruncated": false
+      }
+    }
+  },
+  "bindingMismatches": [
+    { "field": "revision", "binding": { "instanceId": "instance_1", "appId": "th_mini_app_1", "revision": 4, "frontendDigest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "backendDigest": "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789", "viewId": "th-mini-app-debug-view-1", "bridgeSessionId": "bridge_session_1", "openingLeaseId": "opening_lease_1", "actorRef": "user:debug-actor" } },
+    { "field": "openingLeaseId", "binding": { "instanceId": "instance_1", "appId": "th_mini_app_1", "revision": 3, "frontendDigest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "backendDigest": "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789", "viewId": "th-mini-app-debug-view-1", "bridgeSessionId": "bridge_session_1", "openingLeaseId": "opening_lease_2", "actorRef": "user:debug-actor" } },
+    { "field": "bridgeSessionId", "binding": { "instanceId": "instance_1", "appId": "th_mini_app_1", "revision": 3, "frontendDigest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "backendDigest": "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789", "viewId": "th-mini-app-debug-view-1", "bridgeSessionId": "bridge_session_2", "openingLeaseId": "opening_lease_1", "actorRef": "user:debug-actor" } },
+    { "field": "viewId", "binding": { "instanceId": "instance_1", "appId": "th_mini_app_1", "revision": 3, "frontendDigest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "backendDigest": "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789", "viewId": "th-mini-app-debug-view-2", "bridgeSessionId": "bridge_session_1", "openingLeaseId": "opening_lease_1", "actorRef": "user:debug-actor" } },
+    { "field": "actorRef", "binding": { "instanceId": "instance_1", "appId": "th_mini_app_1", "revision": 3, "frontendDigest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "backendDigest": "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789", "viewId": "th-mini-app-debug-view-1", "bridgeSessionId": "bridge_session_1", "openingLeaseId": "opening_lease_1", "actorRef": "user:other-actor" } }
+  ],
+  "capabilityCases": [
+    { "name": "missing", "value": null, "supported": false, "reason": "missing" },
+    { "name": "malformed", "value": { "supported": true }, "supported": false, "reason": "malformed" },
+    { "name": "disabled", "value": { "protocolVersion": "2026-11-29", "supported": false, "transports": ["cdp-websocket"], "profiles": ["th-mini-app-cdp@1"], "mcpTool": "th_mini_app_debug_access" }, "supported": false, "reason": "disabled" },
+    { "name": "profileMissing", "value": { "protocolVersion": "2026-11-29", "supported": true, "transports": ["cdp-websocket"], "profiles": [], "mcpTool": "th_mini_app_debug_access" }, "supported": false, "reason": "profile-missing" },
+    { "name": "transportMissing", "value": { "protocolVersion": "2026-11-29", "supported": true, "transports": ["mcp"], "profiles": ["th-mini-app-cdp@1"], "mcpTool": "th_mini_app_debug_access" }, "supported": false, "reason": "transport-missing" },
+    { "name": "versionMismatch", "value": { "protocolVersion": "2026-11-28", "supported": true, "transports": ["cdp-websocket"], "profiles": ["th-mini-app-cdp@1"], "mcpTool": "th_mini_app_debug_access" }, "supported": false, "reason": "protocol-mismatch" },
+    { "name": "unknownFields", "value": { "protocolVersion": "2026-11-29", "supported": true, "transports": ["cdp-websocket"], "profiles": ["th-mini-app-cdp@1"], "mcpTool": "th_mini_app_debug_access", "futureField": true }, "supported": true },
+    { "name": "unknownTransport", "value": { "protocolVersion": "2026-11-29", "supported": true, "transports": ["cdp-websocket", "future-transport"], "profiles": ["th-mini-app-cdp@1"], "mcpTool": "th_mini_app_debug_access" }, "supported": false, "reason": "malformed" },
+    { "name": "unknownProfile", "value": { "protocolVersion": "2026-11-29", "supported": true, "transports": ["cdp-websocket"], "profiles": ["th-mini-app-cdp@1", "future-profile"], "mcpTool": "th_mini_app_debug_access" }, "supported": false, "reason": "malformed" },
+    { "name": "invalidMcpTool", "value": { "protocolVersion": "2026-11-29", "supported": true, "transports": ["cdp-websocket"], "profiles": ["th-mini-app-cdp@1"], "mcpTool": "another_debug_tool" }, "supported": false, "reason": "malformed" }
+  ],
+  "expiredToken": {
+    "now": "2026-11-29T12:11:00.000Z",
+    "ready": {
+      "status": "ready",
+      "requestRef": "debug_request_1",
+      "debugSessionRef": "debug_session_1",
+      "targetRef": "target_1",
+      "appId": "th_mini_app_1",
+      "revision": 3,
+      "cdpWebSocketUrl": "wss://control-plane.example.com/api/controlled-instances/instance_1/th-mini-apps/th_mini_app_1/debug/cdp/target_1",
+      "token": "expired-debug-token",
+      "expiresAt": "2026-11-29T12:10:00.000Z",
+      "protocolVersion": "2026-11-29",
+      "profile": "th-mini-app-cdp@1"
+    }
+  }
+}

@@ -20,13 +20,13 @@ import type { EmbeddedBrowserChannelCapabilities } from "@task-handoff/protocol/
 import { thctlInstanceConnectionsCapability } from "./thctl-instance-connections.ts";
 import { workspaceGitEnvironmentValue } from "@task-handoff/protocol/workspace-git";
 import { INSTANCE_SHELL_PROTOCOL_VERSION } from "@task-handoff/protocol/instance-shell";
-import { supportedMiniAppCapabilities, unsupportedMiniAppCapabilities } from "@task-handoff/protocol/mini-apps";
+import { supportedThMiniAppCapabilities, unsupportedThMiniAppCapabilities } from "@task-handoff/protocol/th-mini-apps";
 import {
-  MINI_APP_DEBUG_MCP_TOOL,
-  MINI_APP_DEBUG_PROFILE,
-  MINI_APP_DEBUG_PROTOCOL_VERSION,
-} from "@task-handoff/protocol/mini-app-debug";
-import type { MiniAppEngineCapability } from "@task-handoff/mini-app-protocol";
+  TH_MINI_APP_DEBUG_MCP_TOOL,
+  TH_MINI_APP_DEBUG_PROFILE,
+  TH_MINI_APP_DEBUG_PROTOCOL_VERSION,
+} from "@task-handoff/protocol/th-mini-app-debug";
+import type { ThMiniAppEngineCapability } from "@task-handoff/th-mini-app-protocol";
 import { TriggerStore } from "../triggers/store";
 
 // The controlled-instance artifact is hot-swapped inside an older base image.
@@ -212,8 +212,8 @@ export function controlledInstanceCapabilities(
   installEnvironment?: AppInstallEnvironmentManager,
   remoteDesktop?: RemoteDesktopCapabilities,
   embeddedBrowserChannel?: EmbeddedBrowserChannelCapabilities,
-  miniAppEngines?: readonly MiniAppEngineCapability[],
-  miniAppDebugEnabled = true,
+  thMiniAppEngines?: readonly ThMiniAppEngineCapability[],
+  thMiniAppDebugEnabled = true,
 ): ControlledInstanceCapabilities {
   const inventory = appRuntime.appInventory();
   const available = inventory.items.filter((item) => item.availability === "available");
@@ -280,16 +280,16 @@ export function controlledInstanceCapabilities(
         execTty: true,
       },
       thctlInstanceConnections: thctlInstanceConnectionsCapability(availableProviders.map((provider) => provider.agent)),
-      miniApps: miniAppEngines === undefined
-        ? unsupportedMiniAppCapabilities()
-        : supportedMiniAppCapabilities({ engines: miniAppEngines }),
-      ...(miniAppEngines === undefined ? {} : {
-        miniAppDebug: {
-          protocolVersion: MINI_APP_DEBUG_PROTOCOL_VERSION,
-          supported: miniAppDebugEnabled,
+      thMiniApps: thMiniAppEngines === undefined
+        ? unsupportedThMiniAppCapabilities()
+        : supportedThMiniAppCapabilities({ engines: thMiniAppEngines }),
+      ...(thMiniAppEngines === undefined ? {} : {
+        thMiniAppDebug: {
+          protocolVersion: TH_MINI_APP_DEBUG_PROTOCOL_VERSION,
+          supported: thMiniAppDebugEnabled,
           transports: ["cdp-websocket", "mcp"],
-          profiles: [MINI_APP_DEBUG_PROFILE],
-          mcpTool: MINI_APP_DEBUG_MCP_TOOL,
+          profiles: [TH_MINI_APP_DEBUG_PROFILE],
+          mcpTool: TH_MINI_APP_DEBUG_MCP_TOOL,
         },
       }),
       aiSessionConversationAttachments: {
@@ -330,8 +330,8 @@ export async function controlledInstanceSnapshot(
   installEnvironment?: AppInstallEnvironmentManager,
   remoteDesktop?: RemoteDesktopCapabilities,
   embeddedBrowserChannel?: EmbeddedBrowserChannelCapabilities,
-  miniAppEngines?: readonly MiniAppEngineCapability[],
-  miniAppDebugEnabled = true,
+  thMiniAppEngines?: readonly ThMiniAppEngineCapability[],
+  thMiniAppDebugEnabled = true,
 ) {
   const appSessions = appRuntime.listSessions();
   return {
@@ -341,7 +341,7 @@ export async function controlledInstanceSnapshot(
     protocolVersion: CONTROL_PLANE_PROTOCOL_VERSION,
     build: buildInfo(),
     controlMode: (controlledMode() ? "controlled" : "standalone") as "standalone" | "controlled",
-    capabilities: controlledInstanceCapabilities(appRuntime, aiSessionTimeline, aiSessionProviders, gitCredentialBrokerInstalled, installEnvironment, remoteDesktop, embeddedBrowserChannel, miniAppEngines, miniAppDebugEnabled),
+    capabilities: controlledInstanceCapabilities(appRuntime, aiSessionTimeline, aiSessionProviders, gitCredentialBrokerInstalled, installEnvironment, remoteDesktop, embeddedBrowserChannel, thMiniAppEngines, thMiniAppDebugEnabled),
     appInventory: appRuntime.appInventory(),
     apps: {
       runningCount: appRuntime.runningSessionCount(),

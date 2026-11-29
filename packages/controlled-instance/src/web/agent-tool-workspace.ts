@@ -33,7 +33,7 @@ export function requireWithinWorkspace(session: AiSessionStatus, candidate: stri
   return target;
 }
 
-export function requireMiniAppWorkspacePath(session: AiSessionStatus, candidate: string) {
+export function requireThMiniAppWorkspacePath(session: AiSessionStatus, candidate: string) {
   const resolved = path.isAbsolute(candidate) ? candidate : path.resolve(workspaceRoot(session), candidate);
   return requireWithinWorkspace(session, resolved, true);
 }

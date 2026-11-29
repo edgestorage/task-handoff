@@ -8,7 +8,7 @@ import { createModelRepositories } from "./model-repository.ts";
 import { createAgentRepositories } from "./agent-repository.ts";
 import { AccessRepository } from "./access-repository.ts";
 import { GitPersistenceRepository } from "./git-repository.ts";
-import { createMiniAppRepository } from "../mini-apps/store.ts";
+import { createThMiniAppRepository } from "../th-mini-apps/store.ts";
 import type { StoryDecisionExpiredReason } from "@task-handoff/protocol/stories";
 
 export type StoryRecord = typeof schema.stories.$inferSelect;
@@ -88,7 +88,7 @@ export function createNodeAgentRepository(database: NodeAgentDatabase) {
     agents: ReturnType<typeof createAgentRepositories>;
     access: AccessRepository;
     git: GitPersistenceRepository;
-    miniApps: ReturnType<typeof createMiniAppRepository>;
+    thMiniApps: ReturnType<typeof createThMiniAppRepository>;
     transaction<T>(operation: (repository: NodeAgentRepository) => Promise<T>): Promise<T>;
     transactionSync<T>(operation: (repository: NodeAgentRepository) => T): T;
     stopAccepting(): void;
@@ -141,7 +141,7 @@ export function createNodeAgentRepository(database: NodeAgentDatabase) {
     agents: createAgentRepositories(database.client),
     access: new AccessRepository(database.client),
     git: new GitPersistenceRepository(database.client),
-    miniApps: createMiniAppRepository(database.client, read, mutate),
+    thMiniApps: createThMiniAppRepository(database.client, read, mutate),
     transaction,
     transactionSync,
     stopAccepting() { queue.stopAccepting(); },

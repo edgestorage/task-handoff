@@ -63,15 +63,15 @@ test("browser surfaces share v0.0.63 history and shortcuts for the selected inst
   favorites.toggleWebsite(nextVisit.url, nextVisit.title);
   await nextTick();
   assert.deepEqual(resourceHome.pinned.value.map(({ url, name }) => ({ url, name })), [{ url: nextVisit.url, name: nextVisit.title }]);
-  for (const key of ["app:terminal", "mini-app:weather", "repository:files", "remote-desktop"]) {
+  for (const key of ["app:terminal", "th-mini-app:weather", "repository:files", "remote-desktop"]) {
     favorites.toggleShortcut(key);
     await nextTick();
   }
   const websiteKey = favoriteWebsiteKey(nextVisit.url);
-  const legacyOrder = [websiteKey, "app:terminal", "mini-app:weather", "repository:files", "remote-desktop"];
+  const legacyOrder = [websiteKey, "app:terminal", "th-mini-app:weather", "repository:files", "remote-desktop"];
   assert.deepEqual(favorites.orderedFavoriteKeys.value, legacyOrder);
   const browserDataBeforeReorder = storage.getItem(storageKey);
-  favorites.moveFavorite(websiteKey, "mini-app:weather");
+  favorites.moveFavorite(websiteKey, "th-mini-app:weather");
   await nextTick();
   favorites.moveFavorite("remote-desktop", "app:terminal");
   await nextTick();
@@ -79,12 +79,12 @@ test("browser surfaces share v0.0.63 history and shortcuts for the selected inst
   await nextTick();
   favorites.moveFavorite("app:terminal", "unavailable");
   await nextTick();
-  const customOrder = ["remote-desktop", "app:terminal", "mini-app:weather", websiteKey, "repository:files"];
+  const customOrder = ["remote-desktop", "app:terminal", "th-mini-app:weather", websiteKey, "repository:files"];
   assert.deepEqual(favorites.orderedFavoriteKeys.value, customOrder);
   assert.equal(storage.getItem(storageKey), browserDataBeforeReorder);
   const reopened = scope.run(() => useStoryResourceFavorites(instanceId, ownerId));
   assert.deepEqual(reopened.orderedFavoriteKeys.value, customOrder);
-  assert.deepEqual(reopened.shortcutKeys.value, ["app:terminal", "mini-app:weather", "repository:files", "remote-desktop"]);
+  assert.deepEqual(reopened.shortcutKeys.value, ["app:terminal", "th-mini-app:weather", "repository:files", "remote-desktop"]);
   ownerId.value = "owner-two";
   assert.deepEqual(favorites.shortcutKeys.value, []);
   assert.deepEqual(favorites.orderedFavoriteKeys.value, [websiteKey]);
@@ -95,11 +95,11 @@ test("browser surfaces share v0.0.63 history and shortcuts for the selected inst
   assert.deepEqual(favorites.orderedFavoriteKeys.value, []);
   instanceId.value = "instance-one";
   await nextTick();
-  favorites.toggleShortcut("mini-app:weather");
+  favorites.toggleShortcut("th-mini-app:weather");
   await nextTick();
   assert.deepEqual(reopened.shortcutKeys.value, ["app:terminal", "repository:files", "remote-desktop"]);
   assert.deepEqual(reopened.orderedFavoriteKeys.value, ["remote-desktop", "app:terminal", websiteKey, "repository:files"]);
-  favorites.toggleShortcut("mini-app:weather");
+  favorites.toggleShortcut("th-mini-app:weather");
   await nextTick();
-  assert.deepEqual(reopened.orderedFavoriteKeys.value, ["remote-desktop", "app:terminal", websiteKey, "repository:files", "mini-app:weather"]);
+  assert.deepEqual(reopened.orderedFavoriteKeys.value, ["remote-desktop", "app:terminal", websiteKey, "repository:files", "th-mini-app:weather"]);
 });

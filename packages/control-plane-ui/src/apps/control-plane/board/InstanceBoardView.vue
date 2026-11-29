@@ -184,7 +184,7 @@
                   </DropdownMenuTrigger>
                   <DropdownMenuContent class="board-launch-menu" align="center" :side-offset="6">
                     <ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll">
-                      <AppLaunchMenuItems :apps="launchableAppsForInstance(instance, t)" :folders="projectFoldersForInstance(instance)" :instance="instance" :launching="launchingApp" :mini-apps="miniAppsForInstance(instance.id)" submenu-class="board-launch-menu" @launch="(appId, cwdFolderId, profileId) => launchBoardApp(instance, appId, cwdFolderId, profileId)" @focus-session="(sessionId) => $emit('selectBoardSession', instance.id, sessionId)" @more-mini-apps="openBoardMiniApps(instance)" @new-project="openProjectPicker(instance)" />
+                      <AppLaunchMenuItems :apps="launchableAppsForInstance(instance, t)" :folders="projectFoldersForInstance(instance)" :instance="instance" :launching="launchingApp" :th-mini-apps="thMiniAppsForInstance(instance.id)" submenu-class="board-launch-menu" @launch="(appId, cwdFolderId, profileId) => launchBoardApp(instance, appId, cwdFolderId, profileId)" @focus-session="(sessionId) => $emit('selectBoardSession', instance.id, sessionId)" @more-th-mini-apps="openBoardThMiniApps(instance)" @new-project="openProjectPicker(instance)" />
                     </ScrollArea>
                   </DropdownMenuContent>
                 </DropdownMenu>
@@ -237,7 +237,7 @@ import MarkdownContent from "@task-handoff/web-theme/MarkdownContent.vue";
 import { computed, ref, type ComponentPublicInstance } from "vue";
 import { useI18n } from "vue-i18n";
 import type { AiSessionSummary, InstanceBoardItem, InstanceWithAiSessions, NodeLocalFolder } from "../../../api/types";
-import type { MiniAppRecord } from "@task-handoff/protocol/mini-apps";
+import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-apps";
 import { Badge } from "../../../components/ui/badge";
 import { Button } from "../../../components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../../components/ui/dropdown-menu";
@@ -293,7 +293,7 @@ const props = defineProps<{
   interactive: boolean;
   isInstanceActionBusy: (instance: InstanceBoardItem) => boolean;
   launchingApp: boolean;
-  miniAppsForInstance: (instanceId: string) => MiniAppRecord[];
+  thMiniAppsForInstance: (instanceId: string) => ThMiniAppRecord[];
   loading: boolean;
   nodeLocalFoldersByNodeId: Record<string, NodeLocalFolder[]>;
   projectFilter: string;
@@ -313,7 +313,7 @@ useAiSessionMessageDeltaDemand(computed(() => ({ instanceIds: props.visibleInsta
 const emit = defineEmits<{
   launchApp: [instance: InstanceBoardItem, appId: string, cwdFolderId?: string, options?: Record<string, unknown>];
   openLaunchMenu: [instance: InstanceBoardItem];
-  openMiniApps: [instance: InstanceBoardItem];
+  openThMiniApps: [instance: InstanceBoardItem];
   openWindow: [instance: InstanceWithAiSessions, session?: BoardSessionTab, aiSession?: AiSessionSummary];
   runAction: [action: InstanceAction, instance: InstanceBoardItem];
   selectBoardSession: [instanceId: string, sessionKey: string];
@@ -343,9 +343,9 @@ function launchBoardApp(instance: InstanceBoardItem, appId: string, cwdFolderId?
   emit("launchApp", instance, appId, cwdFolderId, profileId ? { profileId } : undefined);
 }
 
-function openBoardMiniApps(instance: InstanceBoardItem) {
+function openBoardThMiniApps(instance: InstanceBoardItem) {
   boardLaunchMenuId.value = "";
-  emit("openMiniApps", instance);
+  emit("openThMiniApps", instance);
 }
 
 function updateBoardLaunchMenu(instance: InstanceBoardItem, open: boolean) {

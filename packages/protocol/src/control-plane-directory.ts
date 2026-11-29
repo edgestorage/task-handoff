@@ -12,7 +12,7 @@ import {
   normalizeThctlInstanceConnectionsCapabilities,
   type ThctlInstanceConnectionsCapabilities,
 } from "./thctl-instance-connections.ts";
-import { MINI_APP_PROTOCOL_VERSION, MiniAppCapabilitiesSchema, type MiniAppCapabilities } from "./mini-app-public.ts";
+import { TH_MINI_APP_PROTOCOL_VERSION, ThMiniAppCapabilitiesSchema, type ThMiniAppCapabilities } from "./th-mini-app-public.ts";
 
 const IdSchema = z.string().trim().min(1).max(120).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/);
 const TimestampSchema = z.string().datetime();
@@ -71,11 +71,11 @@ export const ControlPlaneInstanceDirectoryCapabilitiesSchema = z.object({
     ThctlInstanceConnectionsCapabilitiesSchema.optional(),
   ),
   // Compatibility for v0.0.63: older directory producers omit this additive
-  // projection. A missing or malformed value disables only mini-app entries.
-  miniApps: z.preprocess((value) => {
-    const parsed = MiniAppCapabilitiesSchema.safeParse(value);
+  // projection. A missing or malformed value disables only th-mini-app entries.
+  thMiniApps: z.preprocess((value) => {
+    const parsed = ThMiniAppCapabilitiesSchema.safeParse(value);
     return parsed.success ? parsed.data : undefined;
-  }, MiniAppCapabilitiesSchema.optional()),
+  }, ThMiniAppCapabilitiesSchema.optional()),
 }).passthrough();
 
 export function directoryRemoteDesktopCapabilities(capabilities: unknown): RemoteDesktopCapabilities | undefined {
@@ -127,14 +127,14 @@ export function supportsDirectoryThctlInstanceConnections(capabilities: unknown)
   return directoryThctlInstanceConnectionsCapabilities(capabilities).supported;
 }
 
-export function directoryMiniAppCapabilities(capabilities: unknown): MiniAppCapabilities | undefined {
+export function directoryThMiniAppCapabilities(capabilities: unknown): ThMiniAppCapabilities | undefined {
   const parsed = ControlPlaneInstanceDirectoryCapabilitiesSchema.safeParse(capabilities);
-  return parsed.success ? parsed.data.miniApps : undefined;
+  return parsed.success ? parsed.data.thMiniApps : undefined;
 }
 
-export function supportsDirectoryMiniApps(capabilities: unknown) {
-  const miniApps = directoryMiniAppCapabilities(capabilities);
-  return miniApps?.protocolVersion === MINI_APP_PROTOCOL_VERSION && miniApps.renderers.includes("web");
+export function supportsDirectoryThMiniApps(capabilities: unknown) {
+  const thMiniApps = directoryThMiniAppCapabilities(capabilities);
+  return thMiniApps?.protocolVersion === TH_MINI_APP_PROTOCOL_VERSION && thMiniApps.renderers.includes("web");
 }
 
 export function directoryAiSessionProviderCapability(capabilities: unknown, agent: string) {

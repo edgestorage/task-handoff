@@ -9,6 +9,7 @@ import {
   sanitizeStoryAgentAiSessionInstanceTurnResult,
 } from "@task-handoff/protocol/story-agent-tools";
 import type { NodeAgentState } from "../state.ts";
+import type { AiSessionProjectionReader } from "../events.ts";
 
 export type StoryAiSessionCaller = { instanceId: string; sessionId: string; storyId: string };
 
@@ -16,15 +17,18 @@ export class StoryAiSessionReadService {
   private readonly state: NodeAgentState;
   private readonly fetchImpl: typeof fetch;
   private readonly resolveInstanceWeb: (instance: ControlledInstance) => Promise<string>;
+  private readonly aiSessionProjection?: AiSessionProjectionReader;
 
   constructor(
     state: NodeAgentState,
     fetchImpl: typeof fetch,
     resolveInstanceWeb: (instance: ControlledInstance) => Promise<string>,
+    aiSessionProjection?: AiSessionProjectionReader,
   ) {
     this.state = state;
     this.fetchImpl = fetchImpl;
     this.resolveInstanceWeb = resolveInstanceWeb;
+    this.aiSessionProjection = aiSessionProjection;
   }
 
   list(caller: StoryAiSessionCaller, page: number, pageSize: number) {
@@ -95,7 +99,9 @@ export class StoryAiSessionReadService {
   }
 
   private candidates(caller: StoryAiSessionCaller) {
-    return this.state.listInstances().flatMap((instance) => instance.aiSessions.sessions.flatMap((session) => (
+    return this.state.listInstances().flatMap((instance) => (
+      this.aiSessionProjection?.aiSessionSnapshot(instance.id)?.sessions ?? instance.aiSessions.sessions
+    ).flatMap((session) => (
       this.inScope(caller, instance.id, session) ? [{ instance, session }] : []
     ))).sort((left, right) => (
       right.session.updatedAt.localeCompare(left.session.updatedAt)

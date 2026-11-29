@@ -55,19 +55,19 @@ import {
   storyAgentPagination,
 } from "@task-handoff/protocol/story-agent-tools";
 import {
-  MINI_APP_AGENT_TOOL_NAMES,
-  MiniAppAgentCreateInputSchema,
-  MiniAppAgentListInputSchema,
-  MiniAppAgentListResultSchema,
-  MiniAppAgentResultSchema,
-  MiniAppAgentToolNameSchema,
-  MiniAppAgentToolResolutionSchema,
-  MiniAppAgentUpdateInputSchema,
-} from "@task-handoff/protocol/mini-app-agent-tools";
+  TH_MINI_APP_AGENT_TOOL_NAMES,
+  ThMiniAppAgentCreateInputSchema,
+  ThMiniAppAgentListInputSchema,
+  ThMiniAppAgentListResultSchema,
+  ThMiniAppAgentResultSchema,
+  ThMiniAppAgentToolNameSchema,
+  ThMiniAppAgentToolResolutionSchema,
+  ThMiniAppAgentUpdateInputSchema,
+} from "@task-handoff/protocol/th-mini-app-agent-tools";
 import {
-  MiniAppDebugAccessInputSchema,
-  MiniAppDebugAccessResultSchema,
-} from "@task-handoff/protocol/mini-app-debug";
+  ThMiniAppDebugAccessInputSchema,
+  ThMiniAppDebugAccessResultSchema,
+} from "@task-handoff/protocol/th-mini-app-debug";
 import type { NodeAgentState } from "../state.ts";
 import { NodeStoryStore } from "./store.ts";
 import type { StoryCommandService } from "./command-service.ts";
@@ -88,12 +88,13 @@ import {
 } from "@task-handoff/protocol/story-context";
 import type { StoryContextSettingsService } from "./context-settings-service.ts";
 import type { StoryContextResolutionService } from "./story-context-resolution-service.ts";
-import type { MiniAppService } from "../mini-apps/service.ts";
-import type { MiniAppDebugService } from "../mini-apps/debug-service.ts";
-import type { MiniAppRecord } from "@task-handoff/protocol/mini-app-internal";
+import type { AiSessionProjectionReader } from "../events.ts";
+import type { ThMiniAppService } from "../th-mini-apps/service.ts";
+import type { ThMiniAppDebugService } from "../th-mini-apps/debug-service.ts";
+import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-app-internal";
 import {
-  supportsControlledInstanceMiniAppDebug,
-  supportsControlledInstanceMiniApps,
+  supportsControlledInstanceThMiniAppDebug,
+  supportsControlledInstanceThMiniApps,
 } from "@task-handoff/protocol/control-plane";
 
 type NodeStoryRouteOptions = {
@@ -106,12 +107,13 @@ type NodeStoryRouteOptions = {
   onToolPolicyInvalidated?: (event: StoryAgentToolPolicyInvalidated) => void | Promise<void>;
   actionExecution?: StoryActionExecutionService;
   aiSessionRead?: StoryAiSessionReadService;
+  aiSessionProjection?: AiSessionProjectionReader;
   agentRuns?: AgentRunService;
   decisions?: StoryDecisionCommandService;
   contextSettings?: StoryContextSettingsService;
   contextResolution?: StoryContextResolutionService;
-  miniApps?: MiniAppService;
-  miniAppDebug?: MiniAppDebugService;
+  thMiniApps?: ThMiniAppService;
+  thMiniAppDebug?: ThMiniAppDebugService;
 };
 
 const StoryParamsSchema = z.object({ storyId: StoryIdSchema }).strict();
@@ -122,7 +124,7 @@ const InstanceSessionParamsSchema = z.object({
   sessionId: z.string().trim().min(1).max(120),
 }).strict();
 const InstanceSessionToolParamsSchema = InstanceSessionParamsSchema.extend({ tool: StoryAgentToolNameSchema }).strict();
-const InstanceSessionMiniAppToolParamsSchema = InstanceSessionParamsSchema.extend({ tool: MiniAppAgentToolNameSchema }).strict();
+const InstanceSessionThMiniAppToolParamsSchema = InstanceSessionParamsSchema.extend({ tool: ThMiniAppAgentToolNameSchema }).strict();
 const StoryActionParamsSchema = StoryParamsSchema.extend({ actionId: z.string().trim().min(1).max(120) }).strict();
 const StoryDecisionParamsSchema = StoryParamsSchema.extend({ decisionId: z.string().trim().min(1).max(160) }).strict();
 const StoryPathQuerySchema = z.object({ storyPath: StoryPathSchema }).strict();
@@ -152,8 +154,8 @@ function projectAgentAutomationRun(run: z.infer<typeof StoryAutomationRunSchema>
   });
 }
 
-function projectMiniApp(record: MiniAppRecord) {
-  return MiniAppAgentResultSchema.parse({
+function projectThMiniApp(record: ThMiniAppRecord) {
+  return ThMiniAppAgentResultSchema.parse({
     instanceId: record.instanceId,
     appId: record.id,
     ...(record.storyId ? { storyId: record.storyId } : {}),
@@ -183,23 +185,51 @@ function projectAgentAutomationStatus(status: z.infer<typeof StoryAutomationStat
   });
 }
 
-async function sessionForTool(state: NodeAgentState, instanceId: string, sessionId: string, token?: string) {
+function sessionFromProjection(
+  instance: ReturnType<NodeAgentState["authenticateInstance"]>,
+  sessionId: string,
+  projection?: AiSessionProjectionReader,
+) {
+  const snapshot = projection?.aiSessionSnapshot(instance.id);
+  return (snapshot ? snapshot.sessions : instance.aiSessions.sessions)
+    .find((candidate) => candidate.id === sessionId);
+}
+
+async function sessionForTool(
+  state: NodeAgentState,
+  instanceId: string,
+  sessionId: string,
+  token?: string,
+  projection?: AiSessionProjectionReader,
+) {
   const instance = state.authenticateInstance(instanceId, token);
-  const session = instance.aiSessions.sessions.find((candidate) => candidate.id === sessionId);
+  const session = sessionFromProjection(instance, sessionId, projection);
   if (!session) throw Object.assign(new Error("AI Session was not found in the authoritative instance snapshot."), { code: "AI_SESSION_NOT_FOUND", statusCode: 404 });
   return { instance, session };
 }
 
-async function storyForSession(state: NodeAgentState, store: NodeStoryStore, instanceId: string, sessionId: string, token?: string) {
-  const { session } = await sessionForTool(state, instanceId, sessionId, token);
+async function storyForSession(
+  state: NodeAgentState,
+  store: NodeStoryStore,
+  instanceId: string,
+  sessionId: string,
+  token?: string,
+  projection?: AiSessionProjectionReader,
+) {
+  const { session } = await sessionForTool(state, instanceId, sessionId, token, projection);
   if (!session.storyId) throw Object.assign(new Error("AI Session is not assigned to a Story."), { code: "STORY_CONTEXT_REQUIRED", statusCode: 409 });
   return await store.get(session.storyId) || (() => { throw Object.assign(new Error("Story was not found."), { code: "STORY_NOT_FOUND", statusCode: 404 }); })();
 }
 
-async function storySessionForTool(state: NodeAgentState, store: NodeStoryStore, instanceId: string, sessionId: string, token?: string) {
-  const instance = state.authenticateInstance(instanceId, token);
-  const session = instance.aiSessions.sessions.find((candidate) => candidate.id === sessionId);
-  if (!session) throw Object.assign(new Error("AI Session was not found in the authoritative instance snapshot."), { code: "AI_SESSION_NOT_FOUND", statusCode: 404 });
+async function storySessionForTool(
+  state: NodeAgentState,
+  store: NodeStoryStore,
+  instanceId: string,
+  sessionId: string,
+  token?: string,
+  projection?: AiSessionProjectionReader,
+) {
+  const { session } = await sessionForTool(state, instanceId, sessionId, token, projection);
   if (!session.storyId) throw Object.assign(new Error("AI Session is not assigned to a Story."), { code: "STORY_CONTEXT_REQUIRED", statusCode: 409 });
   const story = await store.get(session.storyId);
   if (!story) throw Object.assign(new Error("Story was not found."), { code: "STORY_NOT_FOUND", statusCode: 404 });
@@ -459,17 +489,17 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
     return { data: StoryAgentToolResolutionSchema.parse(await options.toolPolicy.resolve(storyId)) };
   });
 
-  app.get("/api/node-agent/instances/:id/mini-app-agent-tools", async (request) => {
+  app.get("/api/node-agent/instances/:id/th-mini-app-agent-tools", async (request) => {
     const { id } = z.object({ id: z.string().trim().min(1).max(120) }).strict().parse(request.params);
     const instance = state.authenticateInstance(id, bearerToken(request.headers));
-    const available = Boolean(options.miniApps) && supportsControlledInstanceMiniApps(instance.capabilities);
+    const available = Boolean(options.thMiniApps) && supportsControlledInstanceThMiniApps(instance.capabilities);
     const debugAvailable = available
-      && Boolean(options.miniAppDebug)
-      && supportsControlledInstanceMiniAppDebug(instance.capabilities);
+      && Boolean(options.thMiniAppDebug)
+      && supportsControlledInstanceThMiniAppDebug(instance.capabilities);
     return {
-      data: MiniAppAgentToolResolutionSchema.parse({
+      data: ThMiniAppAgentToolResolutionSchema.parse({
         enabledTools: available
-          ? MINI_APP_AGENT_TOOL_NAMES.filter((name) => name !== "mini_app_debug_access" || debugAvailable)
+          ? TH_MINI_APP_AGENT_TOOL_NAMES.filter((name) => name !== "th_mini_app_debug_access" || debugAvailable)
           : [],
       }),
     };
@@ -505,57 +535,57 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
     return { data: AgentRunToolResultSchema.parse(await options.agentRuns.waitForToolResult(run.runId, request.signal)) };
   });
 
-  app.post("/api/node-agent/instances/:id/ai-sessions/:sessionId/mini-app-agent-tools/:tool", async (request) => {
-    const { id, sessionId, tool } = InstanceSessionMiniAppToolParamsSchema.parse(request.params);
-    const { instance } = await sessionForTool(state, id, sessionId, bearerToken(request.headers));
-    if (!options.miniApps || !supportsControlledInstanceMiniApps(instance.capabilities)) {
-      throw Object.assign(new Error("Mini app Agent tools are unavailable."), { code: "MINI_APP_AGENT_TOOLS_UNAVAILABLE", statusCode: 503 });
+  app.post("/api/node-agent/instances/:id/ai-sessions/:sessionId/th-mini-app-agent-tools/:tool", async (request) => {
+    const { id, sessionId, tool } = InstanceSessionThMiniAppToolParamsSchema.parse(request.params);
+    const { instance } = await sessionForTool(state, id, sessionId, bearerToken(request.headers), options.aiSessionProjection);
+    if (!options.thMiniApps || !supportsControlledInstanceThMiniApps(instance.capabilities)) {
+      throw Object.assign(new Error("TH Mini App Agent tools are unavailable."), { code: "TH_MINI_APP_AGENT_TOOLS_UNAVAILABLE", statusCode: 503 });
     }
     const body = z.object({ input: z.unknown() }).strict().parse(request.body || {});
-    if (tool === "mini_app_list") {
-      const { page, pageSize } = MiniAppAgentListInputSchema.parse(body.input ?? {});
-      const apps = await options.miniApps.listAgentApps(id);
+    if (tool === "th_mini_app_list") {
+      const { page, pageSize } = ThMiniAppAgentListInputSchema.parse(body.input ?? {});
+      const apps = await options.thMiniApps.listAgentApps(id);
       const offset = (page - 1) * pageSize;
       return {
-        data: MiniAppAgentListResultSchema.parse({
-          apps: apps.slice(offset, offset + pageSize).map(projectMiniApp),
+        data: ThMiniAppAgentListResultSchema.parse({
+          apps: apps.slice(offset, offset + pageSize).map(projectThMiniApp),
           pagination: storyAgentPagination(apps.length, page, pageSize),
         }),
       };
     }
-    if (tool === "mini_app_create") {
-      const input = MiniAppAgentCreateInputSchema.parse(body.input ?? {});
-      const record = await options.miniApps.create(id, input);
-      return { data: MiniAppAgentResultSchema.parse(projectMiniApp(record)) };
+    if (tool === "th_mini_app_create") {
+      const input = ThMiniAppAgentCreateInputSchema.parse(body.input ?? {});
+      const record = await options.thMiniApps.create(id, input);
+      return { data: ThMiniAppAgentResultSchema.parse(projectThMiniApp(record)) };
     }
-    if (tool === "mini_app_debug_access") {
-      if (!options.miniAppDebug || !supportsControlledInstanceMiniAppDebug(instance.capabilities)) {
+    if (tool === "th_mini_app_debug_access") {
+      if (!options.thMiniAppDebug || !supportsControlledInstanceThMiniAppDebug(instance.capabilities)) {
         return {
-          data: MiniAppDebugAccessResultSchema.parse({
+          data: ThMiniAppDebugAccessResultSchema.parse({
             status: "unsupported",
-            code: "MINI_APP_DEBUG_UNSUPPORTED",
-            message: "Mini app debugging is unavailable for this controlled instance.",
+            code: "TH_MINI_APP_DEBUG_UNSUPPORTED",
+            message: "TH Mini App debugging is unavailable for this controlled instance.",
           }),
         };
       }
-      const input = MiniAppDebugAccessInputSchema.parse(body.input ?? {});
-      return { data: await options.miniAppDebug.access(id, sessionId, input) };
+      const input = ThMiniAppDebugAccessInputSchema.parse(body.input ?? {});
+      return { data: await options.thMiniAppDebug.access(id, sessionId, input) };
     }
-    const input = MiniAppAgentUpdateInputSchema.parse(body.input ?? {});
-    const updated = await options.miniApps.update(id, input.appId, {
+    const input = ThMiniAppAgentUpdateInputSchema.parse(body.input ?? {});
+    const updated = await options.thMiniApps.update(id, input.appId, {
       expectedRevision: input.expectedRevision,
       projectPath: input.projectPath,
     });
     const record = input.storyId === undefined
       ? updated
-      : await options.miniApps.setAgentStory(id, input.appId, updated.stateRevision, input.storyId);
-    return { data: MiniAppAgentResultSchema.parse(projectMiniApp(record)) };
+      : await options.thMiniApps.setAgentStory(id, input.appId, updated.stateRevision, input.storyId);
+    return { data: ThMiniAppAgentResultSchema.parse(projectThMiniApp(record)) };
   });
 
   app.post("/api/node-agent/instances/:id/ai-sessions/:sessionId/story-agent-tools/:tool", async (request) => {
     const { id, sessionId, tool } = InstanceSessionToolParamsSchema.parse(request.params);
     const token = bearerToken(request.headers);
-    const story = await storyForSession(state, store, id, sessionId, token);
+    const story = await storyForSession(state, store, id, sessionId, token, options.aiSessionProjection);
     await options.toolPolicy?.assertEnabled(story.id, tool);
     const body = z.object({ input: z.unknown() }).strict().parse(request.body || {});
     const input = STORY_AGENT_TOOL_SCHEMAS[tool].input.parse(body.input ?? {});
@@ -650,7 +680,7 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
     const caller = { instanceId: id, sessionId, storyId: story.id };
     if (tool === "story_request_decision") {
       if (!options.decisions) throw Object.assign(new Error("Story decisions are unavailable."), { code: "STORY_DECISION_UNAVAILABLE", statusCode: 503 });
-      const { session } = await storySessionForTool(state, store, id, sessionId, bearerToken(request.headers));
+      const { session } = await storySessionForTool(state, store, id, sessionId, bearerToken(request.headers), options.aiSessionProjection);
       const decision = await options.decisions.register(
         { storyId: story.id, sessionId, turnId: session.activeTurnId },
         STORY_AGENT_TOOL_SCHEMAS[tool].input.parse(input),

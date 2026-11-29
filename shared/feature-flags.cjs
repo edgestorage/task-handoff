@@ -17,8 +17,8 @@ const FEATURE_FLAG_DEFINITIONS = Object.freeze({
     environmentVariable: "TASK_HANDOFF_BUILTIN_PROJECTS_ENABLED",
     defaultValue: false,
   }),
-  miniApps: Object.freeze({
-    environmentVariable: "TASK_HANDOFF_MINI_APPS_ENABLED",
+  thMiniApps: Object.freeze({
+    environmentVariable: "TASK_HANDOFF_TH_MINI_APPS_ENABLED",
     defaultValue: false,
   }),
 });

@@ -3,7 +3,7 @@ import * as Crypto from 'expo-crypto';
 import { router, Stack } from 'expo-router';
 import { Alert, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { ControlPlaneInstanceAction } from '@task-handoff/protocol/control-plane-directory';
-import { supportsDirectoryMiniApps, supportsDirectoryRemoteDesktop } from '@task-handoff/protocol/control-plane-directory';
+import { supportsDirectoryThMiniApps, supportsDirectoryRemoteDesktop } from '@task-handoff/protocol/control-plane-directory';
 
 import { mobileAiSessionStore } from '../ai-sessions/store';
 import { useActiveAiSessions } from '../ai-sessions/use-active-sessions';
@@ -20,7 +20,7 @@ import { PaneHeaderRestore } from '../master-detail/use-pane-header-restore';
 import { InstanceDetailContent } from './InstanceDetailContent';
 import { instanceLifecycleActionLabel } from './instance-lifecycle';
 import { RESOURCE_NAME_MAX_LENGTH, validateResourceName } from './resource-name';
-import { useInstanceMiniApps } from '../mini-apps/use-instance-mini-apps';
+import { useInstanceThMiniApps } from '../th-mini-apps/use-instance-th-mini-apps';
 import { isMobileFeatureEnabled } from '../platform/build-variant';
 
 type RenameTarget = 'instance' | 'node';
@@ -39,8 +39,8 @@ export function InstanceDetailScreen({ embeddedHeader = false, instanceId, pane 
   const [closingAllSessions, setClosingAllSessions] = useState(false);
   const instance = state.instances.find((candidate) => candidate.id === instanceId);
   const node = instance ? state.nodes.find((candidate) => candidate.id === instance.nodeId) : undefined;
-  const miniAppsAvailable = Boolean(isMobileFeatureEnabled('miniApps') && instance && supportsDirectoryMiniApps(instance.capabilities));
-  const miniApps = useInstanceMiniApps(instanceId, controlPlaneId || 'instance-detail', miniAppsAvailable);
+  const thMiniAppsAvailable = Boolean(isMobileFeatureEnabled('thMiniApps') && instance && supportsDirectoryThMiniApps(instance.capabilities));
+  const thMiniApps = useInstanceThMiniApps(instanceId, controlPlaneId || 'instance-detail', thMiniAppsAvailable);
   if (!instance) {
     return <Screen contentContainerStyle={styles.emptyScreen}><EmptyState icon="layers-outline" message={t('instance.notFound')} /></Screen>;
   }
@@ -164,15 +164,15 @@ export function InstanceDetailScreen({ embeddedHeader = false, instanceId, pane 
       error={instance.error}
       heartbeat={instance.lastHeartbeatAt ? new Date(instance.lastHeartbeatAt).toLocaleString(locale) : t('instance.notObserved')}
       lifecycleAction={lifecycleAction}
-      miniApps={miniApps.activeApps}
-      miniAppsAvailable={miniAppsAvailable}
-      miniAppsError={miniApps.error}
-      miniAppsLoading={miniApps.loading}
+      thMiniApps={thMiniApps.activeApps}
+      thMiniAppsAvailable={thMiniAppsAvailable}
+      thMiniAppsError={thMiniApps.error}
+      thMiniAppsLoading={thMiniApps.loading}
       nodeName={node?.name || instance.nodeId}
       onCreateSession={() => router.push({ pathname: '/sessions/new', params: { instanceId } })}
       onLifecycleAction={requestLifecycleAction}
-      onOpenMiniApp={(app) => router.push({ pathname: '/mini-apps/[instanceId]/[appId]' as never, params: { instanceId, appId: app.id } })}
-      onRefreshMiniApps={() => { void miniApps.refresh(); }}
+      onOpenThMiniApp={(app) => router.push({ pathname: '/th-mini-apps/[instanceId]/[appId]' as never, params: { instanceId, appId: app.id } })}
+      onRefreshThMiniApps={() => { void thMiniApps.refresh(); }}
       onOpenRemoteDesktop={() => router.push({ pathname: '/remote-desktop/[instanceId]' as never, params: { instanceId } })}
       onShowHistory={() => router.push({ pathname: '/history/[instanceId]', params: { instanceId } })}
       onShowSessions={() => {

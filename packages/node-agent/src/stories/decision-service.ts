@@ -16,6 +16,7 @@ import { supportsAiSessionSendIdempotency, type ControlledInstance } from "@task
 import type { NodeAgentState } from "../state.ts";
 import type { NodeAgentRepository, StoryDecisionRecord } from "../persistence/repository.ts";
 import type { StoryDecisionChangedEvent } from "@task-handoff/protocol/stories";
+import type { AiSessionProjectionReader } from "../events.ts";
 
 export type StoryDecisionCaller = { storyId: string; sessionId: string; turnId?: string };
 export type StoryDecisionEventPublisher = (event: StoryDecisionChangedEvent) => void;
@@ -28,6 +29,7 @@ export class StoryDecisionCommandService {
   private readonly fetchImpl: typeof fetch;
   private readonly resolveInstanceWeb: (instance: ControlledInstance) => Promise<string>;
   private readonly publish?: StoryDecisionEventPublisher;
+  private readonly aiSessionProjection?: AiSessionProjectionReader;
 
   constructor(
     state: NodeAgentState,
@@ -35,12 +37,14 @@ export class StoryDecisionCommandService {
     fetchImpl: typeof fetch,
     resolveInstanceWeb: (instance: ControlledInstance) => Promise<string>,
     publish?: StoryDecisionEventPublisher,
+    aiSessionProjection?: AiSessionProjectionReader,
   ) {
     this.state = state;
     this.repository = repository;
     this.fetchImpl = fetchImpl;
     this.resolveInstanceWeb = resolveInstanceWeb;
     this.publish = publish;
+    this.aiSessionProjection = aiSessionProjection;
   }
 
   async list(storyId: string) {
@@ -256,7 +260,8 @@ export class StoryDecisionCommandService {
   private findSessionInstance(storyId: string, sessionId: string) {
     return this.state.listInstances().find((instance) => (
       Boolean(instance.registrationToken)
-      && instance.aiSessions.sessions.some((session) => session.id === sessionId && session.storyId === storyId)
+      && (this.aiSessionProjection?.aiSessionSnapshot(instance.id)?.sessions ?? instance.aiSessions.sessions)
+        .some((session) => session.id === sessionId && session.storyId === storyId)
     ));
   }
 

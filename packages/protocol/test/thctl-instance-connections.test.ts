@@ -21,14 +21,14 @@ import {
   supportsThctlInstanceActiveConnect,
   supportsThctlInstanceDefaultSelection,
   supportsThctlInstanceConnections,
-} from "@task-handoff/protocol/thctl-instance-connections";
+} from "../src/thctl-instance-connections.ts";
 import {
   supportsThctlInstanceConnections as supportsInstanceThctlConnections,
-} from "@task-handoff/protocol/control-plane";
+} from "../src/control-plane.ts";
 import {
   ControlPlaneInstanceDirectoryCapabilitiesSchema,
   supportsDirectoryThctlInstanceConnections,
-} from "@task-handoff/protocol/control-plane-directory";
+} from "../src/control-plane-directory.ts";
 import { eventTopic } from "../src/events.ts";
 import {
   ThctlInstanceControlChangedSchema,
@@ -43,7 +43,7 @@ import {
   encodeThctlInstanceStreamDataFrame,
   readThctlInstanceCliEnvironment,
   serializeThctlInstanceStreamTransportCapabilities,
-} from "@task-handoff/protocol/internal/thctl-instance-cli";
+} from "../src/internal/thctl-instance-cli.ts";
 
 const streamTransport = {
   supported: true,

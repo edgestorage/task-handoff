@@ -55,11 +55,11 @@ test("Agent invocation is projected into provider thread policy only when grante
   });
 });
 
-test("mini-app tools participate in the same Codex and OpenCode session allowlists", () => {
-  const tools = ["mini_app_list", "mini_app_create", "browser_cdp_access"] as const;
+test("th-mini-app tools participate in the same Codex and OpenCode session allowlists", () => {
+  const tools = ["th_mini_app_list", "th_mini_app_create", "browser_cdp_access"] as const;
   const rules = openCodeSessionPermissionRules(undefined, tools);
-  assert.equal(rules.findLast((rule) => rule.permission === "mini_app_list")?.action, "allow");
-  assert.equal(rules.findLast((rule) => rule.permission === "mini_app_update")?.action, "deny");
+  assert.equal(rules.findLast((rule) => rule.permission === "th_mini_app_list")?.action, "allow");
+  assert.equal(rules.findLast((rule) => rule.permission === "th_mini_app_update")?.action, "deny");
   assert.equal(rules.findLast((rule) => rule.permission === "browser_cdp_access")?.action, "allow");
   assert.deepEqual(codexThreadConfig(undefined, [...tools]), {
     "mcp_servers.task_handoff.enabled": true,

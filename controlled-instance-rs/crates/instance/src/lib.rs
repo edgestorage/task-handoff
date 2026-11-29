@@ -22,11 +22,6 @@ pub mod events;
 pub mod git_credentials;
 pub mod git_provisioning;
 mod instance_shell;
-mod mini_app_bridge;
-mod mini_app_debug_trace;
-mod mini_app_executor;
-pub mod mini_apps;
-mod mini_apps_routes;
 pub mod node_agent_client;
 mod private_model;
 mod remote_desktop;
@@ -35,6 +30,11 @@ mod session_titles;
 pub mod state;
 mod story_agent_tool_bridge;
 mod story_tools;
+mod th_mini_app_bridge;
+mod th_mini_app_debug_trace;
+mod th_mini_app_executor;
+pub mod th_mini_apps;
+mod th_mini_apps_routes;
 mod thctl_instance_agent_tools;
 mod thctl_instance_connection_routes;
 mod thctl_instance_connections;
@@ -64,13 +64,6 @@ pub use git_provisioning::{
     select_provisioning_credential, GitProvisioningError,
 };
 pub use instance_shell::InstanceShellRuntime;
-pub use mini_apps::{
-    bind_mini_app_revision, canonical_mini_app_json, MiniAppAppRevision, MiniAppArtifactFile,
-    MiniAppArtifactKind, MiniAppArtifactRef, MiniAppBackendConfig, MiniAppBackendPackage,
-    MiniAppBackendRuntime, MiniAppFrontendConfig, MiniAppHostRequirements, MiniAppManifest,
-    MiniAppNodeDependency, MiniAppNodeRuntime, MiniAppPackageError, MiniAppPackageErrorCode,
-    MiniAppPackageLimits, MiniAppPreparedRevision, MiniAppStoredArtifact,
-};
 pub use node_agent_client::{NodeAgentClient, NodeAgentClientConfig, NodeAgentClientError};
 pub use private_model::{
     ControlledModelConfig, ManagedModelConfigApplyResult, ManagedModelEnvironmentApplyResult,
@@ -78,6 +71,14 @@ pub use private_model::{
 };
 pub use server::run_web;
 pub use state::AppState;
+pub use th_mini_apps::{
+    bind_th_mini_app_revision, canonical_th_mini_app_json, ThMiniAppAppRevision,
+    ThMiniAppArtifactFile, ThMiniAppArtifactKind, ThMiniAppArtifactRef, ThMiniAppBackendConfig,
+    ThMiniAppBackendPackage, ThMiniAppBackendRuntime, ThMiniAppFrontendConfig,
+    ThMiniAppHostRequirements, ThMiniAppManifest, ThMiniAppNodeDependency, ThMiniAppNodeRuntime,
+    ThMiniAppPackageError, ThMiniAppPackageErrorCode, ThMiniAppPackageLimits,
+    ThMiniAppPreparedRevision, ThMiniAppStoredArtifact,
+};
 pub use thctl_instance_agent_tools::{ThctlInstanceAgentTools, ThctlInstanceConnectionToolInput};
 pub use thctl_instance_connections::{
     ThctlAuthorizedConnection, ThctlChannelAttachment, ThctlConnectionError,

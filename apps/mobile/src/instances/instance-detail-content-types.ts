@@ -1,5 +1,5 @@
 import type { ControlPlaneInstanceAction } from '@task-handoff/protocol/control-plane-directory';
-import type { MiniAppRecord } from '@task-handoff/protocol/mini-apps';
+import type { ThMiniAppRecord } from '@task-handoff/protocol/th-mini-apps';
 
 export type InstanceDetailStatusTone = 'healthy' | 'error' | 'muted';
 
@@ -9,15 +9,15 @@ export type InstanceDetailContentProps = {
   error?: { code: string; message: string };
   heartbeat: string;
   lifecycleAction?: ControlPlaneInstanceAction;
-  miniApps: readonly MiniAppRecord[];
-  miniAppsAvailable: boolean;
-  miniAppsError?: string;
-  miniAppsLoading: boolean;
+  thMiniApps: readonly ThMiniAppRecord[];
+  thMiniAppsAvailable: boolean;
+  thMiniAppsError?: string;
+  thMiniAppsLoading: boolean;
   nodeName: string;
   onCreateSession(): void;
   onLifecycleAction(action: ControlPlaneInstanceAction): void;
-  onOpenMiniApp(app: MiniAppRecord): void;
-  onRefreshMiniApps(): void;
+  onOpenThMiniApp(app: ThMiniAppRecord): void;
+  onRefreshThMiniApps(): void;
   onShowHistory(): void;
   onShowSessions(): void;
   onShowWorktrees(): void;

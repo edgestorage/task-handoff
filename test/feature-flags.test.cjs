@@ -4,18 +4,18 @@ const test = require("node:test");
 const { FEATURE_FLAG_DEFINITIONS, resolveFeatureFlags } = require("../shared/feature-flags.cjs");
 
 test("official account is enabled by default while other feature flags remain opt-in", () => {
-  assert.deepEqual(resolveFeatureFlags({}), { officialAccount: true, agentRuns: false, builtinProjects: false, miniApps: false });
+  assert.deepEqual(resolveFeatureFlags({}), { officialAccount: true, agentRuns: false, builtinProjects: false, thMiniApps: false });
   assert.deepEqual(
     resolveFeatureFlags({ TASK_HANDOFF_OFFICIAL_ACCOUNT_ENABLED: "1" }),
-    { officialAccount: true, agentRuns: false, builtinProjects: false, miniApps: false },
+    { officialAccount: true, agentRuns: false, builtinProjects: false, thMiniApps: false },
   );
   assert.deepEqual(
     resolveFeatureFlags({ TASK_HANDOFF_OFFICIAL_ACCOUNT_ENABLED: "true" }),
-    { officialAccount: false, agentRuns: false, builtinProjects: false, miniApps: false },
+    { officialAccount: false, agentRuns: false, builtinProjects: false, thMiniApps: false },
   );
   assert.deepEqual(
     resolveFeatureFlags({ TASK_HANDOFF_OFFICIAL_ACCOUNT_ENABLED: "0" }),
-    { officialAccount: false, agentRuns: false, builtinProjects: false, miniApps: false },
+    { officialAccount: false, agentRuns: false, builtinProjects: false, thMiniApps: false },
   );
 });
 
@@ -23,12 +23,12 @@ test("the canonical official account flag takes precedence over the v0.0.32 alia
   assert.equal(FEATURE_FLAG_DEFINITIONS.officialAccount.environmentVariable, "TASK_HANDOFF_OFFICIAL_ACCOUNT_ENABLED");
   assert.deepEqual(
     resolveFeatureFlags({ TASK_HANDOFF_CLOUD_RELAY_ENABLED: "1" }),
-    { officialAccount: true, agentRuns: false, builtinProjects: false, miniApps: false },
+    { officialAccount: true, agentRuns: false, builtinProjects: false, thMiniApps: false },
   );
   assert.deepEqual(resolveFeatureFlags({
     TASK_HANDOFF_OFFICIAL_ACCOUNT_ENABLED: "0",
     TASK_HANDOFF_CLOUD_RELAY_ENABLED: "1",
-  }), { officialAccount: false, agentRuns: false, builtinProjects: false, miniApps: false });
+  }), { officialAccount: false, agentRuns: false, builtinProjects: false, thMiniApps: false });
 });
 
 test("agent runs are gated by their own flag and stay off by default", () => {
@@ -47,10 +47,10 @@ test("built-in projects are gated by their own flag and stay off by default", ()
   assert.equal(resolveFeatureFlags({ TASK_HANDOFF_AGENT_RUNS_ENABLED: "1" }).builtinProjects, false);
 });
 
-test("mini apps are gated by their own flag and stay off by default", () => {
-  assert.equal(FEATURE_FLAG_DEFINITIONS.miniApps.environmentVariable, "TASK_HANDOFF_MINI_APPS_ENABLED");
-  assert.equal(FEATURE_FLAG_DEFINITIONS.miniApps.legacyEnvironmentVariable, undefined);
-  assert.equal(resolveFeatureFlags({ TASK_HANDOFF_MINI_APPS_ENABLED: "1" }).miniApps, true);
-  assert.equal(resolveFeatureFlags({ TASK_HANDOFF_MINI_APPS_ENABLED: "true" }).miniApps, false);
-  assert.equal(resolveFeatureFlags({ TASK_HANDOFF_OFFICIAL_ACCOUNT_ENABLED: "1" }).miniApps, false);
+test("TH Mini Apps are gated by their own flag and stay off by default", () => {
+  assert.equal(FEATURE_FLAG_DEFINITIONS.thMiniApps.environmentVariable, "TASK_HANDOFF_TH_MINI_APPS_ENABLED");
+  assert.equal(FEATURE_FLAG_DEFINITIONS.thMiniApps.legacyEnvironmentVariable, undefined);
+  assert.equal(resolveFeatureFlags({ TASK_HANDOFF_TH_MINI_APPS_ENABLED: "1" }).thMiniApps, true);
+  assert.equal(resolveFeatureFlags({ TASK_HANDOFF_TH_MINI_APPS_ENABLED: "true" }).thMiniApps, false);
+  assert.equal(resolveFeatureFlags({ TASK_HANDOFF_OFFICIAL_ACCOUNT_ENABLED: "1" }).thMiniApps, false);
 });

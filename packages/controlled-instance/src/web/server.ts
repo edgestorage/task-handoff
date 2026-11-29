@@ -78,16 +78,16 @@ import { StoryAgentToolBridge } from "./story-agent-tool-bridge";
 import { AgentRunMemberBindingStore } from "./agent-run-member-bindings";
 import { projectAgentRunMemberStatus } from "./agent-run-member-status";
 import { nodeAgentApiRoute, publicApiRoute, registerAuth, resolveWebAuth } from "./auth";
-import { registerMiniAppRoutes } from "./mini-app-routes";
-import { MiniAppPackageStore } from "../mini-apps/package-store";
-import { MiniAppBridgeController } from "../mini-apps/bridge";
+import { registerThMiniAppRoutes } from "./th-mini-app-routes";
+import { ThMiniAppPackageStore } from "../th-mini-apps/package-store";
+import { ThMiniAppBridgeController } from "../th-mini-apps/bridge";
 import {
-  FileMiniAppStorage,
+  FileThMiniAppStorage,
   LocalExecutionProvider,
-  MiniAppProviderRegistry,
-  MiniAppRuntime,
+  ThMiniAppProviderRegistry,
+  ThMiniAppRuntime,
   NodeExecutorAdapter,
-} from "@task-handoff/mini-app-runtime";
+} from "@task-handoff/th-mini-app-runtime";
 import { InstanceShellRuntime, registerInstanceShellRoute } from "./instance-shell";
 import { AiSessionMessageDeltaCoalescer } from "./ai-session-message-delta-coalescer";
 import { projectAiSessionAuthorityChange } from "./ai-session-authority-events";
@@ -262,7 +262,7 @@ import { ThctlInstanceHttpBroker } from "./thctl-instance-http-broker";
 import { ThctlInstanceAgentTools } from "./thctl-instance-agent-tools";
 import { THCTL_INSTANCE_CONNECTIONS_READY } from "./thctl-instance-connections";
 import type { AiSessionAgentToolName } from "@task-handoff/protocol/ai-session-agent-tools";
-import { MiniAppAgentToolService } from "./mini-app-agent-tools";
+import { ThMiniAppAgentToolService } from "./th-mini-app-agent-tools";
 import {
   fallbackAgentToolSurface,
   resolveGlobalAgentTools as resolveGlobalAgentToolNames,
@@ -788,24 +788,27 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   const startedAt = new Date().toISOString();
   const storagePaths = resolveStoragePaths();
   const managedAppRoot = process.env.TASK_HANDOFF_MANAGED_APP_ROOT || path.join(storagePaths.dataDir, "managed-apps");
-  const miniAppRoot = process.env.TASK_HANDOFF_MINI_APP_ROOT || path.join(storagePaths.dataDir, "mini-apps");
-  const miniAppPackageStore = new MiniAppPackageStore(miniAppRoot);
-  const miniAppsEnabled = process.env.TASK_HANDOFF_MINI_APPS_ENABLED === "1";
-  const miniAppDebugDisabled = ["0", "false", "off", "no"].includes((process.env.TASK_HANDOFF_MINI_APP_DEBUG_ENABLED || "").trim().toLowerCase());
-  const miniAppDebugEnabled = miniAppsEnabled && !miniAppDebugDisabled;
-  let miniAppRuntime: MiniAppRuntime | undefined;
-  let miniAppBridge: MiniAppBridgeController | undefined;
-  let miniAppEngineCapabilities: Awaited<ReturnType<MiniAppRuntime["probeProvider"]>>["engines"] | undefined;
-  if (miniAppsEnabled) {
+  const thMiniAppRoot = process.env.TASK_HANDOFF_TH_MINI_APP_ROOT || path.join(storagePaths.dataDir, "th-mini-apps");
+  const thMiniAppPackageStore = new ThMiniAppPackageStore(thMiniAppRoot);
+  const thMiniAppsEnabled = process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED === "1";
+  const thMiniAppDebugDisabled = ["0", "false", "off", "no"].includes((process.env.TASK_HANDOFF_TH_MINI_APP_DEBUG_ENABLED || "").trim().toLowerCase());
+  const thMiniAppDebugEnabled = thMiniAppsEnabled && !thMiniAppDebugDisabled;
+  let thMiniAppRuntime: ThMiniAppRuntime | undefined;
+  let thMiniAppBridge: ThMiniAppBridgeController | undefined;
+  let thMiniAppEngineCapabilities: Awaited<ReturnType<ThMiniAppRuntime["probeProvider"]>>["engines"] | undefined;
+  if (thMiniAppsEnabled) {
     const nodeExecutor = await NodeExecutorAdapter.create({
-      nodeExecutable: process.env.TASK_HANDOFF_MINI_APP_NODE_EXECUTABLE?.trim() || process.execPath,
+      nodeExecutable: process.env.TASK_HANDOFF_TH_MINI_APP_NODE_EXECUTABLE?.trim() || process.execPath,
     });
-    const providers = new MiniAppProviderRegistry()
+    const providers = new ThMiniAppProviderRegistry()
       .register(new LocalExecutionProvider({ executors: [nodeExecutor] }));
-    miniAppRuntime = new MiniAppRuntime({ providers });
-    const probe = await miniAppRuntime.probeProvider("local").catch(() => undefined);
-    miniAppEngineCapabilities = probe?.engines;
+    thMiniAppRuntime = new ThMiniAppRuntime({ providers });
+    const probe = await thMiniAppRuntime.probeProvider("local").catch(() => undefined);
+    thMiniAppEngineCapabilities = probe?.engines;
   }
+  const instanceId = process.env.TASK_HANDOFF_INSTANCE_ID || "standalone";
+  const aiSessionStreamId = `ais_${instanceId}_${crypto.randomUUID()}`;
+  let aiSessionSnapshotRevision = 0;
   let nodeAgentClient!: NodeAgentRegistrationClient;
   const gitCredentialBroker = new GitCredentialBroker({ nodeAgentClient: () => nodeAgentClient });
   await gitCredentialBroker.start();
@@ -848,11 +851,11 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   });
   const agentRunMembers = new AgentRunMemberBindingStore(storagePaths.runtimeDir);
   const resolveGlobalAgentTools = async (): Promise<AiSessionAgentToolName[]> => {
-    const miniAppTools = nodeAgentClient.enabled()
-      ? (await nodeAgentClient.resolveMiniAppAgentTools()).enabledTools
+    const thMiniAppTools = nodeAgentClient.enabled()
+      ? (await nodeAgentClient.resolveThMiniAppAgentTools()).enabledTools
       : [];
     return resolveGlobalAgentToolNames({
-      miniAppTools,
+      thMiniAppTools,
       thctlInstanceConnectionsReady: THCTL_INSTANCE_CONNECTIONS_READY,
     });
   };
@@ -993,20 +996,24 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   const triggers = new TriggerStore(storagePaths);
   const triggerExecutor = new TriggerExecutor(triggers, aiSessionController);
   const triggerManager = new TriggerManager(triggers, triggerExecutor, storagePaths, (type, payload) => events.publish(type, payload));
-  nodeAgentClient = new NodeAgentRegistrationClient(nodeAgentRegistrationConfigFromEnv(), () => controlledInstanceSnapshot(
-    appRuntime,
-    storagePaths,
-    aiSessions,
-    triggers,
-    aiSessionController.timelineCapabilities(),
-    aiSessionProviderCapabilities(),
-    gitCredentialBrokerInstalled,
-    installEnvironment,
-    desktopService.status(),
-    browserControl.capabilities(),
-    miniAppEngineCapabilities,
-    miniAppDebugEnabled,
-  ));
+  nodeAgentClient = new NodeAgentRegistrationClient(nodeAgentRegistrationConfigFromEnv(), async () => ({
+    ...(await controlledInstanceSnapshot(
+      appRuntime,
+      storagePaths,
+      aiSessions,
+      triggers,
+      aiSessionController.timelineCapabilities(),
+      aiSessionProviderCapabilities(),
+      gitCredentialBrokerInstalled,
+      installEnvironment,
+      desktopService.status(),
+      browserControl.capabilities(),
+      thMiniAppEngineCapabilities,
+      thMiniAppDebugEnabled,
+    )),
+    aiSessionsStreamId: aiSessionStreamId,
+    aiSessionsRevision: aiSessionSnapshotRevision,
+  }));
   const resolveStoryCreateAppendedPrompt = async (storyId?: string) => {
     if (!storyId || !nodeAgentClient.enabled() || !(await nodeAgentClient.supportsStoryContextPrompting())) return undefined;
     try {
@@ -1024,11 +1031,11 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     nodeAgentClient,
     (sessionId) => agentRunMembers.getBySession(sessionId),
   );
-  const miniAppAgentTools = new MiniAppAgentToolService(nodeAgentClient);
+  const thMiniAppAgentTools = new ThMiniAppAgentToolService(nodeAgentClient);
   const bundledOpenCodeStoryPlugin = path.join(__dirname, "opencode-story-plugin.mjs");
   const storyAgentToolBridge = nodeAgentClient.enabled() ? new StoryAgentToolBridge({
     service: storyAgentTools,
-    miniAppService: miniAppAgentTools,
+    thMiniAppService: thMiniAppAgentTools,
     resolveSession: (provider, providerSessionId) => aiSessions.getByProviderSessionId(provider, providerSessionId),
     endpoint: `${browserCdpHttpEndpoint}/api/internal/agent-tools`,
     pluginPath: fs.existsSync(bundledOpenCodeStoryPlugin) ? bundledOpenCodeStoryPlugin : undefined,
@@ -1127,10 +1134,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     triggerManager.stop();
     appRuntime.dispose?.();
   });
-  const instanceId = process.env.TASK_HANDOFF_INSTANCE_ID || "standalone";
-  const aiSessionStreamId = `ais_${instanceId}_${crypto.randomUUID()}`;
   const appSessionStreamId = `aps_${instanceId}_${crypto.randomUUID()}`;
-  let aiSessionSnapshotRevision = 0;
   let lastAiSessionSnapshot: AiSessionsSnapshot | undefined;
   type AiSessionRuntimeEvent =
     | { type: typeof AiSessionEventType.Snapshot; payload: AiSessionSnapshotEvent }
@@ -2193,29 +2197,29 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     message: "Instance registration token is required.",
     requireControlled: true,
   });
-  const miniAppWorkspaceRoots = repositoryWorkspaceRootsFromEnv().length
+  const thMiniAppWorkspaceRoots = repositoryWorkspaceRootsFromEnv().length
     ? repositoryWorkspaceRootsFromEnv()
     : [process.env.TASK_HANDOFF_WORKSPACE || process.cwd()];
-  if (miniAppsEnabled && miniAppRuntime) {
-    miniAppBridge = new MiniAppBridgeController({
+  if (thMiniAppsEnabled && thMiniAppRuntime) {
+    thMiniAppBridge = new ThMiniAppBridgeController({
       instanceId,
-      store: miniAppPackageStore,
-      runtime: miniAppRuntime,
-      workspaceRoot: miniAppWorkspaceRoots[0],
-      dataRoot: path.join(miniAppRoot, "data"),
-      storage: new FileMiniAppStorage(path.join(miniAppRoot, "storage")),
+      store: thMiniAppPackageStore,
+      runtime: thMiniAppRuntime,
+      workspaceRoot: thMiniAppWorkspaceRoots[0],
+      dataRoot: path.join(thMiniAppRoot, "data"),
+      storage: new FileThMiniAppStorage(path.join(thMiniAppRoot, "storage")),
       aiSessions,
       aiSessionCreate,
       aiSessionTimeline: aiSessionController,
     });
   }
-  registerMiniAppRoutes(app, miniAppPackageStore, {
-    enabled: miniAppsEnabled,
-    workspaceRoots: miniAppWorkspaceRoots,
-    ...(miniAppBridge ? { bridge: miniAppBridge } : {}),
+  registerThMiniAppRoutes(app, thMiniAppPackageStore, {
+    enabled: thMiniAppsEnabled,
+    workspaceRoots: thMiniAppWorkspaceRoots,
+    ...(thMiniAppBridge ? { bridge: thMiniAppBridge } : {}),
   });
   app.addHook("onClose", async () => {
-    await miniAppRuntime?.dispose();
+    await thMiniAppRuntime?.dispose();
   });
   app.get("/api/internal/node-agent/process-identity", nodeAgentProcessRoute, async () => ({
     data: {
@@ -2594,8 +2598,8 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       installEnvironment,
       desktopService.status(),
       browserControl.capabilities(),
-      miniAppEngineCapabilities,
-      miniAppDebugEnabled,
+      thMiniAppEngineCapabilities,
+      thMiniAppDebugEnabled,
     );
     return {
       data: {
@@ -2608,7 +2612,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   });
 
   app.get("/api/instance/capabilities", async () => ({
-    data: controlledInstanceCapabilities(appRuntime, aiSessionController.timelineCapabilities(), aiSessionProviderCapabilities(), gitCredentialBrokerInstalled, installEnvironment, desktopService.status(), browserControl.capabilities(), miniAppEngineCapabilities, miniAppDebugEnabled),
+    data: controlledInstanceCapabilities(appRuntime, aiSessionController.timelineCapabilities(), aiSessionProviderCapabilities(), gitCredentialBrokerInstalled, installEnvironment, desktopService.status(), browserControl.capabilities(), thMiniAppEngineCapabilities, thMiniAppDebugEnabled),
   }));
 
   app.get("/api/workspace/status", async () => ({

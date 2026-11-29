@@ -1,7 +1,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch, type ComputedRef, type Ref } from "vue";
 import { launchAppSession, markAiSessionRead, stopAppSession } from "../../../api/queries";
 import type { AiSessionSummary, InstanceBoardItem, InstanceBoardItemWithAppSessions, InstanceWithAiSessions } from "../../../api/types";
-import type { MiniAppRecord } from "@task-handoff/protocol/mini-apps";
+import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-apps";
 import {
   aiSessionAppTab,
   appDisplayName,
@@ -20,16 +20,16 @@ import { hasInstanceStatusPage, isInstanceAppReady, isInstanceConnecting } from 
 import { reorderSessionTabKeys } from "./sessionTabOrder";
 import type { Translate } from "../../../i18n/status";
 import { supportsBrowserTunnel } from "@task-handoff/protocol/control-plane";
-import { supportsControlledInstanceMiniAppDebug } from "@task-handoff/protocol/control-plane";
+import { supportsControlledInstanceThMiniAppDebug } from "@task-handoff/protocol/control-plane";
 import { supportsDirectoryBrowserTunnel } from "@task-handoff/protocol/control-plane-directory";
-import { canUseDesktopBrowserContext, canUseDesktopMiniAppDebug } from "../../../lib/desktopBridge";
+import { canUseDesktopBrowserContext, canUseDesktopThMiniAppDebug } from "../../../lib/desktopBridge";
 import { createBrowserUuid } from "../../../lib/random-id";
 import { ApiError } from "../../../api/client";
 import { sharedControlPlaneClient } from "../../../api/sharedClient";
 import { remoteDesktopAvailable } from "../remoteDesktopCapability";
 import { CLOSE_SESSION_REMOTE_DESKTOP_EVENT, OPEN_SESSION_REMOTE_DESKTOP_EVENT, type CloseSessionRemoteDesktopDetail, type OpenSessionRemoteDesktopDetail } from "./sessionRemoteDesktopEvents";
 import { ensureBrowserPageSlot, type BrowserPageSurface, type BrowserTabSlot } from "./browserPageTabs";
-import { miniAppTabRenderMode, miniAppTabSource, syncMiniAppTabSources } from "./miniAppTabs";
+import { thMiniAppTabRenderMode, thMiniAppTabSource, syncThMiniAppTabSources } from "./thMiniAppTabs";
 export type { BrowserPageSurface } from "./browserPageTabs";
 import {
   removeSessionRemoteDesktopLink,
@@ -109,7 +109,7 @@ type UseActiveInstanceSessionsInput = {
   closeFloatingLayers: (except?: "instance" | "session" | "app") => void;
   errorText: (error: unknown) => string;
   focusAppSession?: (instance: InstanceBoardItem, sessionId: string) => void | Promise<void>;
-  miniAppsForInstance?: (instanceId: string) => MiniAppRecord[];
+  thMiniAppsForInstance?: (instanceId: string) => ThMiniAppRecord[];
   notifyError?: (message: string) => void;
   refresh: () => Promise<void>;
   appLaunchMenuOpen: Ref<boolean>;
@@ -126,7 +126,7 @@ export function useActiveInstanceSessions({
   errorText,
   focusAppSession,
   notifyError,
-  miniAppsForInstance,
+  thMiniAppsForInstance,
   refresh,
   routeSessionRemoteDesktop,
   sessionMenuOpen,
@@ -147,10 +147,10 @@ export function useActiveInstanceSessions({
   const browserPages = reactive<Record<string, BrowserPageRecord[]>>({});
   const browserTabSlots = reactive<Record<string, BrowserTabSlot[]>>({});
   const remoteDesktopSessionTabs = reactive<Record<string, SessionTab[]>>(loadRemoteDesktopSessionTabs(t));
-  const miniAppSessionTabs = reactive<Record<string, SessionTab[]>>({});
-  const miniAppCatalogSessionTabs = reactive<Record<string, SessionTab>>({});
+  const thMiniAppSessionTabs = reactive<Record<string, SessionTab[]>>({});
+  const thMiniAppCatalogSessionTabs = reactive<Record<string, SessionTab>>({});
   const pendingAiSessionAppSelections = new Map<string, AiSessionSummary>();
-  const miniAppDebugHostRef = `desktop_host_${createBrowserUuid()}`;
+  const thMiniAppDebugHostRef = `desktop_host_${createBrowserUuid()}`;
 
   const remoteDesktopEnabled = computed(() => Boolean(
     activeInstance.value
@@ -191,8 +191,8 @@ export function useActiveInstanceSessions({
           ...(instanceId ? repositorySessionTabs[instanceId] || [] : []),
           ...(instanceId ? browserSessionTabs.value[instanceId] || [] : []),
           ...(instanceId && remoteDesktopEnabled.value ? remoteDesktopSessionTabs[instanceId] || [] : []),
-          ...(instanceId ? miniAppSessionTabs[instanceId] || [] : []),
-          ...(instanceId && miniAppCatalogSessionTabs[instanceId] ? [miniAppCatalogSessionTabs[instanceId]!] : []),
+          ...(instanceId ? thMiniAppSessionTabs[instanceId] || [] : []),
+          ...(instanceId && thMiniAppCatalogSessionTabs[instanceId] ? [thMiniAppCatalogSessionTabs[instanceId]!] : []),
         ];
   });
   const browserSurfaceState = computed<Record<string, {
@@ -525,13 +525,13 @@ export function useActiveInstanceSessions({
   }
 
   async function launchSelectedApp(instance: InstanceBoardItem, appId: string, cwdFolderId?: string, options?: Record<string, unknown>) {
-    const miniApp = miniAppsForInstance?.(instance.id).find((app) => app.id === appId);
-    if (miniApp) {
+    const thMiniApp = thMiniAppsForInstance?.(instance.id).find((app) => app.id === appId);
+    if (thMiniApp) {
       if (options?.renderMode === "electron-debug") {
-        await launchMiniAppDebug(instance, miniApp);
+        await launchThMiniAppDebug(instance, thMiniApp);
         return;
       }
-      openMiniAppTab(instance.id, miniApp, options?.renderMode === "electron-debug" ? "electron-debug" : "iframe");
+      openThMiniAppTab(instance.id, thMiniApp, options?.renderMode === "electron-debug" ? "electron-debug" : "iframe");
       appLaunchMenuOpen.value = false;
       return;
     }
@@ -575,27 +575,27 @@ export function useActiveInstanceSessions({
     }
   }
 
-  async function launchMiniAppDebug(instance: InstanceBoardItem, app: MiniAppRecord) {
-    if (!canUseDesktopMiniAppDebug() || !supportsControlledInstanceMiniAppDebug(instance.capabilities)) {
-      notifyError?.(t("sessions.tabs.miniAppDebugUnavailable"));
+  async function launchThMiniAppDebug(instance: InstanceBoardItem, app: ThMiniAppRecord) {
+    if (!canUseDesktopThMiniAppDebug() || !supportsControlledInstanceThMiniAppDebug(instance.capabilities)) {
+      notifyError?.(t("sessions.tabs.thMiniAppDebugUnavailable"));
       return;
     }
-    const existing = (miniAppSessionTabs[instance.id] || []).find((tab) => tab.kind === "mini-app" && tab.source?.appId === app.id);
-    if (existing && miniAppTabRenderMode(existing) !== "electron-debug"
-      && !window.confirm(t("sessions.tabs.miniAppDebugSwitchConfirm"))) {
+    const existing = (thMiniAppSessionTabs[instance.id] || []).find((tab) => tab.kind === "th-mini-app" && tab.source?.appId === app.id);
+    if (existing && thMiniAppTabRenderMode(existing) !== "electron-debug"
+      && !window.confirm(t("sessions.tabs.thMiniAppDebugSwitchConfirm"))) {
       return;
     }
     launchingApp.value = true;
     appLaunchMenuOpen.value = false;
     try {
-      const request = await sharedControlPlaneClient.miniApps.createDebugRequest(instance.id, app.id, {
+      const request = await sharedControlPlaneClient.thMiniApps.createDebugRequest(instance.id, app.id, {
         expectedRevision: app.revision,
       });
-      const claim = await sharedControlPlaneClient.miniApps.claimDebugRequest(instance.id, app.id, {
+      const claim = await sharedControlPlaneClient.thMiniApps.claimDebugRequest(instance.id, app.id, {
         requestRef: request.requestRef,
-        hostRef: miniAppDebugHostRef,
+        hostRef: thMiniAppDebugHostRef,
       });
-      openMiniAppTab(instance.id, app, "electron-debug", {
+      openThMiniAppTab(instance.id, app, "electron-debug", {
         requestRef: claim.requestRef,
         debugSessionRef: claim.debugSessionRef,
         revision: claim.binding.revision,
@@ -629,16 +629,16 @@ export function useActiveInstanceSessions({
       normalizeSessionLayout();
       return;
     }
-    if (session.kind === "mini-app-catalog") {
-      delete miniAppCatalogSessionTabs[instance.id];
+    if (session.kind === "th-mini-app-catalog") {
+      delete thMiniAppCatalogSessionTabs[instance.id];
       if (selectedSessionKeys[instance.id] === session.key) delete selectedSessionKeys[instance.id];
       if (rightSelectedSessionKeys[instance.id] === session.key) delete rightSelectedSessionKeys[instance.id];
       delete rightPaneSessionKeys[instance.id]?.[session.key];
       normalizeSessionLayout();
       return;
     }
-    if (session.kind === "mini-app") {
-      miniAppSessionTabs[instance.id] = (miniAppSessionTabs[instance.id] || []).filter((tab) => tab.key !== session.key);
+    if (session.kind === "th-mini-app") {
+      thMiniAppSessionTabs[instance.id] = (thMiniAppSessionTabs[instance.id] || []).filter((tab) => tab.key !== session.key);
       if (selectedSessionKeys[instance.id] === session.key) delete selectedSessionKeys[instance.id];
       if (rightSelectedSessionKeys[instance.id] === session.key) delete rightSelectedSessionKeys[instance.id];
       delete rightPaneSessionKeys[instance.id]?.[session.key];
@@ -847,23 +847,23 @@ export function useActiveInstanceSessions({
     return key;
   }
 
-  function openMiniAppTab(
+  function openThMiniAppTab(
     instanceId: string,
-    app: MiniAppRecord,
+    app: ThMiniAppRecord,
     renderMode: "iframe" | "electron-debug" = "iframe",
     debug?: { requestRef: string; debugSessionRef: string; revision: number; frontendDigest: string },
   ) {
-    const key = `mini-app:${instanceId}:${app.id}`;
-    const tabs = miniAppSessionTabs[instanceId] ||= reactive<SessionTab[]>([]);
+    const key = `th-mini-app:${instanceId}:${app.id}`;
+    const tabs = thMiniAppSessionTabs[instanceId] ||= reactive<SessionTab[]>([]);
     const source = renderMode === "electron-debug" && debug
       ? {
-        ...miniAppTabSource(app),
+        ...thMiniAppTabSource(app),
         appRevision: debug.revision,
         frontendDigest: debug.frontendDigest,
         debugRequestRef: debug.requestRef,
         debugSessionRef: debug.debugSessionRef,
       }
-      : miniAppTabSource(app);
+      : thMiniAppTabSource(app);
     const existing = tabs.find((tab) => tab.key === key);
     if (existing) {
       existing.title = app.name;
@@ -872,7 +872,7 @@ export function useActiveInstanceSessions({
     } else {
       tabs.push({
         key,
-        kind: "mini-app",
+        kind: "th-mini-app",
         label: app.name,
         title: app.name,
         status: "open",
@@ -892,20 +892,20 @@ export function useActiveInstanceSessions({
     normalizeSessionLayout();
   }
 
-  function setMiniAppTabRenderMode(instanceId: string, appId: string, renderMode: "iframe" | "electron-debug") {
-    const tab = (miniAppSessionTabs[instanceId] || []).find((candidate) => candidate.kind === "mini-app"
+  function setThMiniAppTabRenderMode(instanceId: string, appId: string, renderMode: "iframe" | "electron-debug") {
+    const tab = (thMiniAppSessionTabs[instanceId] || []).find((candidate) => candidate.kind === "th-mini-app"
       && candidate.source?.appId === appId);
-    if (!tab || miniAppTabRenderMode(tab) === renderMode) return false;
+    if (!tab || thMiniAppTabRenderMode(tab) === renderMode) return false;
     tab.renderMode = renderMode;
     return true;
   }
 
-  function closeMiniAppTab(instanceId: string, appId: string, debugSessionRef?: string) {
-    const tabs = miniAppSessionTabs[instanceId] || [];
-    const tab = tabs.find((candidate) => candidate.kind === "mini-app" && candidate.source?.appId === appId
+  function closeThMiniAppTab(instanceId: string, appId: string, debugSessionRef?: string) {
+    const tabs = thMiniAppSessionTabs[instanceId] || [];
+    const tab = tabs.find((candidate) => candidate.kind === "th-mini-app" && candidate.source?.appId === appId
       && (!debugSessionRef || candidate.source?.debugSessionRef === debugSessionRef));
     if (!tab) return false;
-    miniAppSessionTabs[instanceId] = tabs.filter((candidate) => candidate.key !== tab.key);
+    thMiniAppSessionTabs[instanceId] = tabs.filter((candidate) => candidate.key !== tab.key);
     if (selectedSessionKeys[instanceId] === tab.key) delete selectedSessionKeys[instanceId];
     if (rightSelectedSessionKeys[instanceId] === tab.key) delete rightSelectedSessionKeys[instanceId];
     delete rightPaneSessionKeys[instanceId]?.[tab.key];
@@ -913,13 +913,13 @@ export function useActiveInstanceSessions({
     return true;
   }
 
-  function openMiniAppsTab(instanceId: string) {
+  function openThMiniAppsTab(instanceId: string) {
     if (!instanceId) return;
-    const key = `mini-app-catalog:${instanceId}`;
-    const label = t("sessions.tabs.allMiniApps");
-    miniAppCatalogSessionTabs[instanceId] ||= {
+    const key = `th-mini-app-catalog:${instanceId}`;
+    const label = t("sessions.tabs.allThMiniApps");
+    thMiniAppCatalogSessionTabs[instanceId] ||= {
       key,
-      kind: "mini-app-catalog",
+      kind: "th-mini-app-catalog",
       label,
       title: label,
       status: "open",
@@ -938,8 +938,8 @@ export function useActiveInstanceSessions({
   }
 
   watch(
-    () => Object.keys(miniAppSessionTabs).map((instanceId) => miniAppsForInstance?.(instanceId)),
-    () => syncMiniAppTabSources(miniAppSessionTabs, miniAppsForInstance),
+    () => Object.keys(thMiniAppSessionTabs).map((instanceId) => thMiniAppsForInstance?.(instanceId)),
+    () => syncThMiniAppTabSources(thMiniAppSessionTabs, thMiniAppsForInstance),
     { immediate: true },
   );
 
@@ -1109,10 +1109,10 @@ export function useActiveInstanceSessions({
     openBrowserPageTab,
     openAiSessionApp,
     openBrowserTab,
-    openMiniAppsTab,
-    openMiniAppTab,
-    closeMiniAppTab,
-    setMiniAppTabRenderMode,
+    openThMiniAppsTab,
+    openThMiniAppTab,
+    closeThMiniAppTab,
+    setThMiniAppTabRenderMode,
     pruneBrowserInstances,
     updateBrowserTab,
     openRepositoryWorkspace,

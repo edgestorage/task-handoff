@@ -9,10 +9,10 @@ import {
 import { INSTANCE_SHELL_PROTOCOL_VERSION } from "@task-handoff/protocol/instance-shell";
 import {
   supportsDirectoryInstanceShell,
-  supportsDirectoryMiniApps,
+  supportsDirectoryThMiniApps,
   supportsDirectoryThctlInstanceConnections,
 } from "@task-handoff/protocol/control-plane-directory";
-import { MINI_APP_PROTOCOL_VERSION } from "@task-handoff/protocol/mini-apps";
+import { TH_MINI_APP_PROTOCOL_VERSION } from "@task-handoff/protocol/th-mini-apps";
 import { THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION } from "@task-handoff/protocol/thctl-instance-connections";
 import { InstanceBoardReader } from "../src/control-plane/instances/board-reader.ts";
 import { publicInstanceDirectory } from "../src/control-plane/public-records.ts";
@@ -96,17 +96,17 @@ test("reconnecting a node restores the instance connection projection and action
   assert.deepEqual(publicInstanceDirectory(item).availableActions, ["stop", "restart"]);
 });
 
-test("instance directory preserves the mini-app capability for public hosts", () => {
-  const miniApps = {
-    protocolVersion: MINI_APP_PROTOCOL_VERSION,
+test("instance directory preserves the th-mini-app capability for public hosts", () => {
+  const thMiniApps = {
+    protocolVersion: TH_MINI_APP_PROTOCOL_VERSION,
     renderers: ["web"],
     engines: [],
     bridge: { invoke: true, cancel: true, catalog: true },
   };
-  const directory = publicInstanceDirectory(board(node(), instance({ capabilities: { features: { miniApps } } })));
+  const directory = publicInstanceDirectory(board(node(), instance({ capabilities: { features: { thMiniApps } } })));
 
-  assert.deepEqual(directory.capabilities.miniApps, miniApps);
-  assert.equal(supportsDirectoryMiniApps(directory.capabilities), true);
+  assert.deepEqual(directory.capabilities.thMiniApps, thMiniApps);
+  assert.equal(supportsDirectoryThMiniApps(directory.capabilities), true);
 });
 
 test("public instance directory preserves the additive instance-shell capability", () => {

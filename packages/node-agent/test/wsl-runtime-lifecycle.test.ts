@@ -299,17 +299,17 @@ test("runtime environment forwards the Node Agent JavaScript runtime selection",
   }
 });
 
-test("runtime environment forwards the mini-app feature flag as an exact boolean", () => {
-  const previous = process.env.TASK_HANDOFF_MINI_APPS_ENABLED;
+test("runtime environment forwards the th-mini-app feature flag as an exact boolean", () => {
+  const previous = process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED;
   try {
     for (const [configured, expected] of [["1", "1"], ["0", "0"], ["true", "0"]] as const) {
-      process.env.TASK_HANDOFF_MINI_APPS_ENABLED = configured;
+      process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED = configured;
       const env = buildWslRuntimeEnvironment(gitContext(), { nodeAgentUrl: "http://127.0.0.1:8091", workspace: "/workspace", port: 19001 });
-      assert.equal(env.TASK_HANDOFF_MINI_APPS_ENABLED, expected);
+      assert.equal(env.TASK_HANDOFF_TH_MINI_APPS_ENABLED, expected);
     }
   } finally {
-    if (previous === undefined) delete process.env.TASK_HANDOFF_MINI_APPS_ENABLED;
-    else process.env.TASK_HANDOFF_MINI_APPS_ENABLED = previous;
+    if (previous === undefined) delete process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED;
+    else process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED = previous;
   }
 });
 

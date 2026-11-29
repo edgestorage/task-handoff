@@ -65,7 +65,7 @@ import { nowIso as now } from "@task-handoff/core/core/time";
 import type { GitWorkspaceProvisioningInput } from "@task-handoff/protocol/managed-git-credentials";
 import { resolveGitCredential } from "@task-handoff/protocol/managed-git-credentials";
 import { normalizeWslRuntimeCapabilities } from "@task-handoff/protocol/control-plane";
-import { miniAppDebugRuntimeEnvironment, miniAppsRuntimeEnvironment } from "./runtimes/runtime-feature-environment.ts";
+import { thMiniAppDebugRuntimeEnvironment, thMiniAppsRuntimeEnvironment } from "./runtimes/runtime-feature-environment.ts";
 import {
   DEFAULT_WORKSPACE_INSTANCE_INITIALIZATION_KEY,
   defaultWorkspaceInstanceName,
@@ -681,8 +681,8 @@ export class NodeAgentState {
       instance.registrationToken,
       {
         ...modelEnvironment,
-        ...miniAppsRuntimeEnvironment(),
-        ...miniAppDebugRuntimeEnvironment(),
+        ...thMiniAppsRuntimeEnvironment(),
+        ...thMiniAppDebugRuntimeEnvironment(),
         TASK_HANDOFF_RUNTIME_KIND: this.requireRuntime(instance.runtimeId).type,
       },
       this.modelRegistry.privateCatalog(instance.id),
@@ -967,6 +967,11 @@ export class NodeAgentState {
     const current = this.requireInstance(id);
     this.validateInstanceToken(current, token);
     const parsed = ControlledInstanceHeartbeatSchema.parse(input);
+    const {
+      aiSessionsStreamId: _aiSessionsStreamId,
+      aiSessionsRevision: _aiSessionsRevision,
+      ...heartbeat
+    } = parsed;
     if (current.processIncarnationId && parsed.processIncarnationId && parsed.processIncarnationId !== current.processIncarnationId) {
       throwConflict(
         "INSTANCE_PROCESS_INCARNATION_MISMATCH",
@@ -984,7 +989,7 @@ export class NodeAgentState {
     const authoritativeReady = (parsed.status || current.status) === "running" && reportedHealth !== "failed";
     const updated = ControlledInstanceSchema.parse({
       ...current,
-      ...parsed,
+      ...heartbeat,
       // Node-agent-owned Git provisioning state survives instance heartbeats.
       ...(parsed.workspace && current.workspace.gitProvisioning
         ? { workspace: { ...parsed.workspace, gitProvisioning: current.workspace.gitProvisioning } }

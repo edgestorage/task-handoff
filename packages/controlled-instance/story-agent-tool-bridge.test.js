@@ -6,7 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { StoryAgentToolBridge } from "./src/web/story-agent-tool-bridge.ts";
 import { STORY_AGENT_TOOL_NAMES } from "@task-handoff/protocol/story-agent-tools";
-import { MINI_APP_AGENT_TOOL_NAMES } from "@task-handoff/protocol/mini-app-agent-tools";
+import { TH_MINI_APP_AGENT_TOOL_NAMES } from "@task-handoff/protocol/th-mini-app-agent-tools";
 import { AGENT_INVOCATION_TOOL_NAMES } from "@task-handoff/protocol/agent-invocation-tools";
 import {
   BROWSER_AGENT_TOOL_DESCRIPTIONS,
@@ -30,7 +30,7 @@ function testBridge(invocations) {
         return { runId: "run-1", status: "completed", result: { text: "done", truncated: false } };
       },
     },
-    miniAppService: {
+    thMiniAppService: {
       invoke: async (session, tool, args) => {
         invocations.push({ session, tool, args });
         return { apps: [], pagination: { hasMore: false } };
@@ -113,7 +113,7 @@ test("Codex MCP bridge uses trusted request metadata to resolve an existing AI S
     const listed = await client.listTools();
     assert.deepEqual(listed.tools.map((tool) => tool.name).sort(), [
       ...STORY_AGENT_TOOL_NAMES,
-      ...MINI_APP_AGENT_TOOL_NAMES,
+      ...TH_MINI_APP_AGENT_TOOL_NAMES,
       ...AGENT_INVOCATION_TOOL_NAMES,
       ...BROWSER_AGENT_TOOL_NAMES,
     ].sort());
@@ -122,7 +122,6 @@ test("Codex MCP bridge uses trusted request metadata to resolve an existing AI S
       .map((tool) => tool.name)
       .sort();
     assert.deepEqual(readOnlyTools, [
-      "mini_app_list",
       "story_get_ai_session",
       "story_get_ai_session_turn",
       "story_list_actions",
@@ -130,6 +129,7 @@ test("Codex MCP bridge uses trusted request metadata to resolve an existing AI S
       "story_list_automation_runs",
       "story_list_automations",
       "story_list_content",
+      "th_mini_app_list",
     ]);
     assert.equal(
       listed.tools.find((tool) => tool.name === "browser_cdp_access")?.description,
@@ -141,7 +141,7 @@ test("Codex MCP bridge uses trusted request metadata to resolve an existing AI S
     assert.equal(listed.tools.find((tool) => tool.name === "story_run_action")?.annotations?.readOnlyHint, undefined);
     for (const tool of listed.tools) {
       assert.ok(tool.outputSchema);
-      if (!MINI_APP_AGENT_TOOL_NAMES.includes(tool.name)) {
+      if (!TH_MINI_APP_AGENT_TOOL_NAMES.includes(tool.name)) {
         assert.equal("storyId" in (tool.inputSchema.properties || {}), false);
       }
       assert.equal("nodeId" in (tool.inputSchema.properties || {}), false);

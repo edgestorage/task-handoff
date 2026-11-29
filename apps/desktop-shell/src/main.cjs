@@ -58,7 +58,7 @@ const { appendRotatingLog } = require("./rotating-log.cjs");
 const { markLogStreamUnavailable, writeLogLine } = require("./log-sink.cjs");
 const { DesktopBrowserContextManager } = require("./desktop-browser-contexts.cjs");
 const { DesktopBrowserGuestRegistry } = require("./desktop-browser-guest-registry.cjs");
-const { DesktopMiniAppDebugRegistry } = require("./desktop-mini-app-debug-registry.cjs");
+const { DesktopThMiniAppDebugRegistry } = require("./desktop-th-mini-app-debug-registry.cjs");
 const { DesktopEmbeddedBrowserChannelManager } = require("./desktop-embedded-browser-channel-manager.cjs");
 const { resolveDesktopBrowserPublisherId } = require("./desktop-browser-publisher-id.cjs");
 const { buildEmbeddedBrowserContextMenuTemplate } = require("./embedded-browser-context-menu.cjs");
@@ -69,10 +69,10 @@ const {
   isAllowedControlPlaneNavigation,
   isAllowedEmbeddedBrowserFrameUrl,
   isAllowedEmbeddedBrowserUrl,
-  isAllowedMiniAppFrameNavigation,
+  isAllowedThMiniAppFrameNavigation,
 } = require("./navigation-policy.cjs");
 const { createDesktopClipboardBridge } = require("./desktop-clipboard.cjs");
-const { createMiniAppFrontendCache } = require("./mini-app-frontend-cache.cjs");
+const { createThMiniAppFrontendCache } = require("./th-mini-app-frontend-cache.cjs");
 
 let mainWindow;
 let controlPlaneProcess;
@@ -87,12 +87,12 @@ let desktopWindows;
 let desktopQuitCoordinator;
 let desktopBrowserContexts;
 let desktopBrowserRegistry;
-let desktopMiniAppDebugRegistry;
-let miniAppDebugPreloadPath;
+let desktopThMiniAppDebugRegistry;
+let thMiniAppDebugPreloadPath;
 let desktopBrowserChannelManager;
 let desktopBrowserPageHostState;
 let desktopBrowserPopups;
-let desktopMiniAppFrontendCache;
+let desktopThMiniAppFrontendCache;
 let lastActiveControlPlaneWindow;
 const desktopServiceSupervisor = createDesktopServiceSupervisor();
 const controlPlaneWindows = createControlPlaneWindowRegistry();
@@ -438,9 +438,9 @@ function guardControlPlaneNavigation(webContents, trustedOrigin) {
   webContents.on("will-redirect", blockExternalNavigation);
   webContents.on("will-frame-navigate", (details) => {
     const currentFrameUrl = details.frame?.url || details.initiator?.url || "";
-    if (isAllowedMiniAppFrameNavigation(details.url, currentFrameUrl, trustedOrigin) !== false) return;
+    if (isAllowedThMiniAppFrameNavigation(details.url, currentFrameUrl, trustedOrigin) !== false) return;
     details.preventDefault();
-    logInfo(`[desktop-shell] blocked mini-app frame navigation webContents=${webContents.id} from=${browserDiagnosticUrl(currentFrameUrl)} to=${browserDiagnosticUrl(details.url)}`);
+    logInfo(`[desktop-shell] blocked th-mini-app frame navigation webContents=${webContents.id} from=${browserDiagnosticUrl(currentFrameUrl)} to=${browserDiagnosticUrl(details.url)}`);
   });
 }
 
@@ -485,7 +485,7 @@ function takeBrowserWebviewAttachment(host, instanceId) {
 function configureBrowserTabGuests(host) {
   host.once("destroyed", () => {
     desktopBrowserRegistry?.removeHost(host);
-    desktopMiniAppDebugRegistry?.releaseHost(host.id);
+    desktopThMiniAppDebugRegistry?.releaseHost(host.id);
     void desktopBrowserChannelManager?.releaseSender(host.id);
     void desktopBrowserContexts?.releaseSender(host.id);
   });
@@ -498,15 +498,15 @@ function configureBrowserTabGuests(host) {
   });
   host.on("will-attach-webview", (event, webPreferences, params) => {
     const partition = String(params.partition || "");
-    const debugSurface = desktopMiniAppDebugRegistry?.surfaceForPartition(host, partition);
+    const debugSurface = desktopThMiniAppDebugRegistry?.surfaceForPartition(host, partition);
     if (debugSurface) {
-      const allowed = isAllowedMiniAppFrameNavigation(params.src, debugSurface.entryDocumentUrl, debugSurface.origin) === true;
-      logInfo(`[desktop-shell] mini-app debug webview will-attach host=${host.id} surface=${debugSurface.surfaceRef} src=${browserDiagnosticUrl(params.src)} allowed=${allowed}`);
+      const allowed = isAllowedThMiniAppFrameNavigation(params.src, debugSurface.entryDocumentUrl, debugSurface.origin) === true;
+      logInfo(`[desktop-shell] th-mini-app debug webview will-attach host=${host.id} surface=${debugSurface.surfaceRef} src=${browserDiagnosticUrl(params.src)} allowed=${allowed}`);
       if (!allowed) {
         event.preventDefault();
         return;
       }
-      webPreferences.preload = miniAppDebugPreloadPath;
+      webPreferences.preload = thMiniAppDebugPreloadPath;
       webPreferences.sandbox = true;
       webPreferences.contextIsolation = true;
       webPreferences.nodeIntegration = false;
@@ -530,10 +530,10 @@ function configureBrowserTabGuests(host) {
     webPreferences.nodeIntegration = false;
   });
   host.on("did-attach-webview", (_event, guest) => {
-    const debugSurface = desktopMiniAppDebugRegistry?.surfaceForSession(guest.session);
+    const debugSurface = desktopThMiniAppDebugRegistry?.surfaceForSession(guest.session);
     if (debugSurface && debugSurface.hostId === host.id) {
-      const attached = desktopMiniAppDebugRegistry.attachGuest(debugSurface, guest);
-      logInfo(`[desktop-shell] mini-app debug webview did-attach host=${host.id} surface=${debugSurface.surfaceRef} attached=${attached} url=${browserDiagnosticUrl(guest.getURL())}`);
+      const attached = desktopThMiniAppDebugRegistry.attachGuest(debugSurface, guest);
+      logInfo(`[desktop-shell] th-mini-app debug webview did-attach host=${host.id} surface=${debugSurface.surfaceRef} attached=${attached} url=${browserDiagnosticUrl(guest.getURL())}`);
       return;
     }
     const sessionInstanceId = desktopBrowserContexts?.instanceIdForSession(host.id, guest.session);
@@ -750,11 +750,11 @@ function trustedControlPlaneSenderUrl(sender) {
   return senderUrl.toString();
 }
 
-function miniAppFrontendCache() {
-  desktopMiniAppFrontendCache ||= createMiniAppFrontendCache({
-    root: path.join(app.getPath("userData"), "mini-app-frontend-cache"),
+function thMiniAppFrontendCache() {
+  desktopThMiniAppFrontendCache ||= createThMiniAppFrontendCache({
+    root: path.join(app.getPath("userData"), "th-mini-app-frontend-cache"),
   });
-  return desktopMiniAppFrontendCache;
+  return desktopThMiniAppFrontendCache;
 }
 
 function browserControlError(code, message = code) {
@@ -1476,44 +1476,44 @@ ipcMain.handle("task-handoff:open-app-window", (_event, url) => {
   return { ok: true };
 });
 
-ipcMain.handle("task-handoff:mini-app-frontend-cache-read", (event, key) => {
+ipcMain.handle("task-handoff:th-mini-app-frontend-cache-read", (event, key) => {
   trustedControlPlaneSenderUrl(event.sender);
-  return miniAppFrontendCache().read(key);
+  return thMiniAppFrontendCache().read(key);
 });
-ipcMain.handle("task-handoff:mini-app-frontend-cache-read-file", (event, key, filePath) => {
+ipcMain.handle("task-handoff:th-mini-app-frontend-cache-read-file", (event, key, filePath) => {
   trustedControlPlaneSenderUrl(event.sender);
-  return miniAppFrontendCache().readFile(key, filePath);
+  return thMiniAppFrontendCache().readFile(key, filePath);
 });
-ipcMain.handle("task-handoff:mini-app-frontend-cache-begin-write", (event, key, delivery) => {
+ipcMain.handle("task-handoff:th-mini-app-frontend-cache-begin-write", (event, key, delivery) => {
   trustedControlPlaneSenderUrl(event.sender);
-  return miniAppFrontendCache().beginWrite(key, delivery);
+  return thMiniAppFrontendCache().beginWrite(key, delivery);
 });
-ipcMain.handle("task-handoff:mini-app-frontend-cache-write-file", (event, token, filePath, bytes) => {
+ipcMain.handle("task-handoff:th-mini-app-frontend-cache-write-file", (event, token, filePath, bytes) => {
   trustedControlPlaneSenderUrl(event.sender);
-  return miniAppFrontendCache().writeFile(token, filePath, bytes);
+  return thMiniAppFrontendCache().writeFile(token, filePath, bytes);
 });
-ipcMain.handle("task-handoff:mini-app-frontend-cache-commit-write", (event, token) => {
+ipcMain.handle("task-handoff:th-mini-app-frontend-cache-commit-write", (event, token) => {
   trustedControlPlaneSenderUrl(event.sender);
-  return miniAppFrontendCache().commitWrite(token);
+  return thMiniAppFrontendCache().commitWrite(token);
 });
-ipcMain.handle("task-handoff:mini-app-frontend-cache-abort-write", (event, token) => {
+ipcMain.handle("task-handoff:th-mini-app-frontend-cache-abort-write", (event, token) => {
   trustedControlPlaneSenderUrl(event.sender);
-  return miniAppFrontendCache().abortWrite(token);
+  return thMiniAppFrontendCache().abortWrite(token);
 });
-ipcMain.handle("task-handoff:mini-app-frontend-cache-remove", (event, key) => {
+ipcMain.handle("task-handoff:th-mini-app-frontend-cache-remove", (event, key) => {
   trustedControlPlaneSenderUrl(event.sender);
-  return miniAppFrontendCache().remove(key);
+  return thMiniAppFrontendCache().remove(key);
 });
-ipcMain.handle("task-handoff:mini-app-frontend-cache-clear", (event) => {
+ipcMain.handle("task-handoff:th-mini-app-frontend-cache-clear", (event) => {
   trustedControlPlaneSenderUrl(event.sender);
-  return miniAppFrontendCache().clear();
+  return thMiniAppFrontendCache().clear();
 });
 
-ipcMain.handle("task-handoff:mini-app-debug-prepare", (event, input) => {
+ipcMain.handle("task-handoff:th-mini-app-debug-prepare", (event, input) => {
   trustedControlPlaneSenderUrl(event.sender);
-  if (!desktopMiniAppDebugRegistry) return { ok: false, code: "MINI_APP_DEBUG_UNAVAILABLE" };
+  if (!desktopThMiniAppDebugRegistry) return { ok: false, code: "TH_MINI_APP_DEBUG_UNAVAILABLE" };
   const record = input && typeof input === "object" ? input : {};
-  return desktopMiniAppDebugRegistry.prepareSurface({
+  return desktopThMiniAppDebugRegistry.prepareSurface({
     host: event.sender,
     instanceId: String(record.instanceId || ""),
     appId: String(record.appId || ""),
@@ -1521,11 +1521,11 @@ ipcMain.handle("task-handoff:mini-app-debug-prepare", (event, input) => {
   });
 });
 
-ipcMain.handle("task-handoff:mini-app-debug-register", async (event, input) => {
+ipcMain.handle("task-handoff:th-mini-app-debug-register", async (event, input) => {
   trustedControlPlaneSenderUrl(event.sender);
-  if (!desktopMiniAppDebugRegistry) return { ok: false, code: "MINI_APP_DEBUG_UNAVAILABLE" };
+  if (!desktopThMiniAppDebugRegistry) return { ok: false, code: "TH_MINI_APP_DEBUG_UNAVAILABLE" };
   const record = input && typeof input === "object" ? input : {};
-  return desktopMiniAppDebugRegistry.registerTarget({
+  return desktopThMiniAppDebugRegistry.registerTarget({
     host: event.sender,
     surfaceRef: String(record.surfaceRef || ""),
     debugSessionRef: String(record.debugSessionRef || ""),
@@ -1535,22 +1535,22 @@ ipcMain.handle("task-handoff:mini-app-debug-register", async (event, input) => {
   });
 });
 
-ipcMain.handle("task-handoff:mini-app-debug-release", (event, surfaceRef) => {
+ipcMain.handle("task-handoff:th-mini-app-debug-release", (event, surfaceRef) => {
   trustedControlPlaneSenderUrl(event.sender);
-  return desktopMiniAppDebugRegistry?.releaseSurface(String(surfaceRef || "")) ?? { ok: true };
+  return desktopThMiniAppDebugRegistry?.releaseSurface(String(surfaceRef || "")) ?? { ok: true };
 });
 
-ipcMain.handle("task-handoff:mini-app-debug-devtools", (event, surfaceRef) => {
+ipcMain.handle("task-handoff:th-mini-app-debug-devtools", (event, surfaceRef) => {
   trustedControlPlaneSenderUrl(event.sender);
-  if (!desktopMiniAppDebugRegistry) return { ok: false, code: "MINI_APP_DEBUG_UNAVAILABLE" };
-  return desktopMiniAppDebugRegistry.openDevTools(String(surfaceRef || ""));
+  if (!desktopThMiniAppDebugRegistry) return { ok: false, code: "TH_MINI_APP_DEBUG_UNAVAILABLE" };
+  return desktopThMiniAppDebugRegistry.openDevTools(String(surfaceRef || ""));
 });
 
-ipcMain.on("task-handoff:mini-app-debug-bridge-send", (event, envelope) => {
-  desktopMiniAppDebugRegistry?.handleBridgeSend({ sender: event.sender, envelope });
+ipcMain.on("task-handoff:th-mini-app-debug-bridge-send", (event, envelope) => {
+  desktopThMiniAppDebugRegistry?.handleBridgeSend({ sender: event.sender, envelope });
 });
 
-ipcMain.on("task-handoff:mini-app-debug-bridge-close", () => {
+ipcMain.on("task-handoff:th-mini-app-debug-bridge-close", () => {
   // The Bridge session lifecycle is owned by the debug surface and opening lease.
 });
 
@@ -1947,9 +1947,9 @@ if (!ownsDesktopInstanceLock) {
       getWindow: activeControlPlaneWindow,
     });
     initializeDesktopBrowserControl();
-    miniAppDebugPreloadPath = path.join(__dirname, "mini-app-debug-preload.cjs");
-    desktopMiniAppDebugRegistry = new DesktopMiniAppDebugRegistry({
-      preloadPath: miniAppDebugPreloadPath,
+    thMiniAppDebugPreloadPath = path.join(__dirname, "th-mini-app-debug-preload.cjs");
+    desktopThMiniAppDebugRegistry = new DesktopThMiniAppDebugRegistry({
+      preloadPath: thMiniAppDebugPreloadPath,
       logInfo,
       logError,
     });

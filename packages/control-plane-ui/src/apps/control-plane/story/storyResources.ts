@@ -19,13 +19,13 @@ export const StoryAppResourceRefSchema = InstanceResourceIdentitySchema.extend({
   sessionId: z.string().trim().min(1).max(160),
 }).strict();
 
-export const StoryMiniAppResourceRefSchema = AiSessionResourceIdentitySchema.extend({
-  kind: z.literal("mini-app"),
+export const StoryThMiniAppResourceRefSchema = AiSessionResourceIdentitySchema.extend({
+  kind: z.literal("th-mini-app"),
   appId: z.string().trim().min(1).max(160),
 }).strict();
 
-export const StoryMiniAppCatalogResourceRefSchema = AiSessionResourceIdentitySchema.extend({
-  kind: z.literal("mini-app-catalog"),
+export const StoryThMiniAppCatalogResourceRefSchema = AiSessionResourceIdentitySchema.extend({
+  kind: z.literal("th-mini-app-catalog"),
 }).strict();
 
 export const StoryRepositoryResourceRefSchema = AiSessionResourceIdentitySchema.extend({
@@ -55,16 +55,16 @@ export type StoryRemoteDesktopResourceRef = z.infer<typeof StoryRemoteDesktopRes
 
 export const StoryResourceRefSchema = z.discriminatedUnion("kind", [
   StoryAppResourceRefSchema,
-  StoryMiniAppResourceRefSchema,
-  StoryMiniAppCatalogResourceRefSchema,
+  StoryThMiniAppResourceRefSchema,
+  StoryThMiniAppCatalogResourceRefSchema,
   StoryRepositoryResourceRefSchema,
   StoryEmbeddedBrowserResourceRefSchema,
   StoryRemoteDesktopResourceRefSchema,
 ]);
 
 export type StoryAppResourceRef = z.infer<typeof StoryAppResourceRefSchema>;
-export type StoryMiniAppResourceRef = z.infer<typeof StoryMiniAppResourceRefSchema>;
-export type StoryMiniAppCatalogResourceRef = z.infer<typeof StoryMiniAppCatalogResourceRefSchema>;
+export type StoryThMiniAppResourceRef = z.infer<typeof StoryThMiniAppResourceRefSchema>;
+export type StoryThMiniAppCatalogResourceRef = z.infer<typeof StoryThMiniAppCatalogResourceRefSchema>;
 export type StoryRepositoryResourceRef = z.infer<typeof StoryRepositoryResourceRefSchema>;
 export type StoryEmbeddedBrowserResourceRef = z.infer<typeof StoryEmbeddedBrowserResourceRefSchema>;
 export type StoryResourceRef = z.infer<typeof StoryResourceRefSchema>;
@@ -129,9 +129,9 @@ function parseRepositoryResourceKey(value: readonly unknown[]) {
 export function storyResourceKey(resource: StoryResourceRef) {
   return JSON.stringify(resource.kind === "app-session"
     ? [resource.instanceId, resource.kind, resource.sessionId]
-    : resource.kind === "mini-app"
+    : resource.kind === "th-mini-app"
       ? [resource.aiSessionId, resource.instanceId, resource.kind, resource.appId]
-    : resource.kind === "mini-app-catalog"
+    : resource.kind === "th-mini-app-catalog"
       ? [resource.aiSessionId, resource.instanceId, resource.kind]
     : resource.kind === "remote-desktop"
       ? [resource.aiSessionId, resource.instanceId, resource.kind]
@@ -147,8 +147,8 @@ export function parseStoryResourceKey(key: string): StoryResourceRef | undefined
       const parsed = StoryAppResourceRefSchema.safeParse({ instanceId: value[0], kind: value[1], sessionId: value[2] });
       return parsed.success ? parsed.data : undefined;
     }
-    if (value[2] === "mini-app") {
-      const parsed = StoryMiniAppResourceRefSchema.safeParse({
+    if (value[2] === "th-mini-app") {
+      const parsed = StoryThMiniAppResourceRefSchema.safeParse({
         aiSessionId: value[0],
         instanceId: value[1],
         kind: value[2],
@@ -156,8 +156,8 @@ export function parseStoryResourceKey(key: string): StoryResourceRef | undefined
       });
       return parsed.success ? parsed.data : undefined;
     }
-    if (value[2] === "mini-app-catalog") {
-      const parsed = StoryMiniAppCatalogResourceRefSchema.safeParse({ aiSessionId: value[0], instanceId: value[1], kind: value[2] });
+    if (value[2] === "th-mini-app-catalog") {
+      const parsed = StoryThMiniAppCatalogResourceRefSchema.safeParse({ aiSessionId: value[0], instanceId: value[1], kind: value[2] });
       return parsed.success ? parsed.data : undefined;
     }
     if (value[2] === "remote-desktop") {
@@ -246,16 +246,16 @@ export async function closeStoryResourceTarget(
     closeRepository: (resource: StoryRepositoryResourceRef) => void;
     closeEmbeddedBrowser: (resource: StoryEmbeddedBrowserResourceRef) => void;
     closeRemoteDesktop: (resource: StoryRemoteDesktopResourceRef) => void;
-    closeMiniApp: (resource: StoryMiniAppResourceRef) => void;
-    closeMiniAppCatalog?: (resource: StoryMiniAppCatalogResourceRef) => void;
+    closeThMiniApp: (resource: StoryThMiniAppResourceRef) => void;
+    closeThMiniAppCatalog?: (resource: StoryThMiniAppCatalogResourceRef) => void;
   },
 ) {
-  if (resource.kind === "mini-app-catalog") {
-    actions.closeMiniAppCatalog?.(resource);
+  if (resource.kind === "th-mini-app-catalog") {
+    actions.closeThMiniAppCatalog?.(resource);
     return;
   }
-  if (resource.kind === "mini-app") {
-    actions.closeMiniApp(resource);
+  if (resource.kind === "th-mini-app") {
+    actions.closeThMiniApp(resource);
     return;
   }
   if (resource.kind === "remote-desktop") {
