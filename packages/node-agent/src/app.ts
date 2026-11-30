@@ -104,6 +104,7 @@ import { createNodeAgentRepository } from "./persistence/repository.ts";
 import { InstanceIdleSessionRetentionCoordinator, StoryIdleSessionRetentionCoordinator } from "./stories/idle-retention.ts";
 import { AssistantStoryService, type AssistantStoryInitializationResult } from "./stories/assistant-service.ts";
 import { resolveAssistantWorkspacePath } from "./assistant-workspace.ts";
+import { AssistantProfileManager, resolveAssistantProfileBaselineDir } from "./assistant-profile/manager.ts";
 import { StoryChangedEventType, StoryDecisionChangedEventType } from "@task-handoff/protocol/stories";
 import { AssistantStoryChangedEventType } from "@task-handoff/protocol/assistant-stories";
 import { NODE_AGENT_CAPABILITIES_CHANGED_EVENT_TYPE } from "@task-handoff/protocol/node-agent-capabilities";
@@ -192,6 +193,7 @@ declare module "fastify" {
     nodeAgentListenerManager?: NodeAgentExternalListenerManager;
     nodeAgentEnsureDefaultWorkspaceInstance?: () => DefaultWorkspaceInstanceInitializationResult;
     nodeAgentEnsureDefaultAssistant?: (defaultInstanceId?: string) => Promise<AssistantStoryInitializationResult>;
+    nodeAgentAssistantProfile?: AssistantProfileManager;
     nodeAgentRestoreManagedInstances?: () => Promise<void>;
     nodeAgentRecoverManagedInstances?: () => Promise<void>;
     nodeAgentStartRecoverySupervisor?: () => void;
@@ -272,6 +274,14 @@ export type CreateNodeAgentAppOptions = {
   defaultWorkspacePath?: string;
   /** Test-only assistant workspace override. Production uses the config-root th-assistant directory. */
   assistantWorkspacePath?: string;
+  /** Test-only assistant profile bundle override. Production reads the shipped node-agent baseline. */
+  assistantProfileDir?: string;
+  /** Test-only assistant profile distribution override. */
+  assistantProfileUrl?: string;
+  assistantProfilePublicKey?: string;
+  assistantProfileKeyId?: string;
+  assistantProfileRefreshIntervalMs?: number;
+  assistantProfileInitialDelayMs?: number;
   /** Test-only lock-path injection. Production always uses the host-user global lock. */
   localControlledInstanceLockPath?: string;
   resolveRuntimeArtifactRelease?: (version: string, platform: string, arch: string) => Promise<PublishedRuntimeArtifact>;
@@ -1134,6 +1144,22 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     return resolveArtifactForAdapter(version, requireManagedAdapterForInstance(instance), context);
   };
   const app = Fastify({ logger: withSafeLogDestination(options.logger) as FastifyServerOptions["logger"] });
+  const assistantProfile = new AssistantProfileManager({
+    workspacePath: assistantWorkspacePath,
+    baselineDir: resolveAssistantProfileBaselineDir({
+      override: options.assistantProfileDir,
+      moduleUrl: import.meta.url || undefined,
+    }),
+    nodeAgentVersion: desiredControlledInstanceVersion(),
+    url: options.assistantProfileUrl,
+    publicKey: options.assistantProfilePublicKey,
+    keyId: options.assistantProfileKeyId,
+    fetchImpl,
+    refreshIntervalMs: options.assistantProfileRefreshIntervalMs,
+    initialDelayMs: options.assistantProfileInitialDelayMs,
+    log: (message, details) => app.log.info(details || {}, message),
+  });
+  app.decorate("nodeAgentAssistantProfile", assistantProfile);
   // 定义行里出现当前版本未知的列只说明它由更高版本写入：读取时忽略并保留诊断，不阻断启动或读取。
   storyRepository.agents.definitions.setDiagnostic((message, details) => app.log.warn(details, message));
   storyRepository.agents.storyEntries.setDiagnostic((message, details) => app.log.warn(details, message));
@@ -1465,6 +1491,9 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     fetchImpl,
     resolveInstanceWeb,
     listAgentRunMemberSessionIds: () => storyRepository.agents.runs.listAgentRunMemberSessionIds(),
+    assistantPrompt: async (storyId) => (await assistantStories.isAssistantStory(storyId))
+      ? assistantProfile.currentPrompt()
+      : undefined,
   });
   agentRuns.setStoryContextResolver(({ storyId, initiatingInstanceId, initiatingAiSessionId }) => storyContextResolution.resolve({
     storyId,
@@ -1983,6 +2012,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
       clearInterval(activeLogMaintenanceTimer);
       runtimeMetrics.stop();
       runtimeAvailability.stop();
+      assistantProfile.stop();
       eventForwarder.stop();
       await wslSessionSupervisor?.stop();
       await recoverySupervisor.stop();
@@ -1996,9 +2026,18 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
   app.decorate("nodeAgentRestoreManagedInstances", () => recoverySupervisor.restoreManagedInstances());
   app.decorate("nodeAgentEnsureDefaultWorkspaceInstance", () => state.ensureDefaultWorkspaceInstance(defaultWorkspacePath));
   app.decorate("nodeAgentEnsureDefaultAssistant", async (defaultInstanceId?: string) => {
-    const result = await assistantStories.initialize(defaultInstanceId);
-    eventForwarder.publish(NODE_AGENT_CAPABILITIES_CHANGED_EVENT_TYPE, {}, { nodeId });
-    return result;
+    try {
+      await assistantProfile.initialize();
+    } catch (error) {
+      app.log.warn({ error }, "assistant profile initialization failed; the assistant session path will fail closed");
+    }
+    try {
+      const result = await assistantStories.initialize(defaultInstanceId);
+      eventForwarder.publish(NODE_AGENT_CAPABILITIES_CHANGED_EVENT_TYPE, {}, { nodeId });
+      return result;
+    } finally {
+      assistantProfile.start();
+    }
   });
   app.decorate("nodeAgentRecoverManagedInstances", () => recoverySupervisor.recoverManagedInstances());
   app.decorate("nodeAgentStartRecoverySupervisor", () => recoverySupervisor.start());

@@ -587,15 +587,15 @@ importers:
       '@task-handoff/core':
         specifier: workspace:*
         version: link:../core
-      '@task-handoff/th-mini-app-protocol':
-        specifier: workspace:*
-        version: link:../th-mini-app-protocol
       '@task-handoff/protocol':
         specifier: workspace:*
         version: link:../protocol
       '@task-handoff/runtime-shared':
         specifier: workspace:*
         version: link:../runtime-shared
+      '@task-handoff/th-mini-app-protocol':
+        specifier: workspace:*
+        version: link:../th-mini-app-protocol
       dingtalk-stream:
         specifier: 2.1.5
         version: 2.1.5
@@ -649,12 +649,12 @@ importers:
 
   packages/control-plane-client:
     dependencies:
-      '@task-handoff/th-mini-app-protocol':
-        specifier: workspace:*
-        version: link:../th-mini-app-protocol
       '@task-handoff/protocol':
         specifier: workspace:*
         version: link:../protocol
+      '@task-handoff/th-mini-app-protocol':
+        specifier: workspace:*
+        version: link:../th-mini-app-protocol
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -792,15 +792,18 @@ importers:
       '@task-handoff/core':
         specifier: workspace:*
         version: link:../core
+      '@task-handoff/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      '@task-handoff/runtime-shared':
+        specifier: workspace:*
+        version: link:../runtime-shared
       '@task-handoff/th-mini-app-protocol':
         specifier: workspace:*
         version: link:../th-mini-app-protocol
       '@task-handoff/th-mini-app-runtime':
         specifier: workspace:*
         version: link:../th-mini-app-runtime
-      '@task-handoff/protocol':
-        specifier: workspace:*
-        version: link:../protocol
       chokidar:
         specifier: ^5.0.0
         version: 5.0.0
@@ -927,48 +930,6 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
-  packages/th-mini-app-protocol:
-    dependencies:
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
-    devDependencies:
-      typescript:
-        specifier: ^6.0.3
-        version: 6.0.3
-
-  packages/th-mini-app-runtime:
-    dependencies:
-      '@task-handoff/th-mini-app-protocol':
-        specifier: workspace:*
-        version: link:../th-mini-app-protocol
-      semver:
-        specifier: ^7.8.5
-        version: 7.8.5
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
-    devDependencies:
-      '@types/semver':
-        specifier: ^7.7.1
-        version: 7.7.1
-      typescript:
-        specifier: ^6.0.3
-        version: 6.0.3
-
-  packages/th-mini-app-sdk:
-    dependencies:
-      '@task-handoff/th-mini-app-protocol':
-        specifier: workspace:*
-        version: link:../th-mini-app-protocol
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
-    devDependencies:
-      typescript:
-        specifier: ^6.0.3
-        version: 6.0.3
-
   packages/node-agent:
     dependencies:
       '@fastify/websocket':
@@ -1038,6 +999,9 @@ importers:
       '@task-handoff/protocol':
         specifier: workspace:*
         version: link:../protocol
+      tar:
+        specifier: ^7.5.20
+        version: 7.5.20
       tweetnacl:
         specifier: ^1.0.3
         version: 1.0.3
@@ -1047,6 +1011,48 @@ importers:
       ws:
         specifier: ^8.21.0
         version: 8.21.0
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+
+  packages/th-mini-app-protocol:
+    dependencies:
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+
+  packages/th-mini-app-runtime:
+    dependencies:
+      '@task-handoff/th-mini-app-protocol':
+        specifier: workspace:*
+        version: link:../th-mini-app-protocol
+      semver:
+        specifier: ^7.8.5
+        version: 7.8.5
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@types/semver':
+        specifier: ^7.7.1
+        version: 7.7.1
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+
+  packages/th-mini-app-sdk:
+    dependencies:
+      '@task-handoff/th-mini-app-protocol':
+        specifier: workspace:*
+        version: link:../th-mini-app-protocol
       zod:
         specifier: ^4.6.7
         version: 4.6.7

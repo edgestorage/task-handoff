@@ -77,6 +77,7 @@ function requiredExecutablePaths(name, definition) {
 function requiredAssetPaths(name) {
   const definition = runtimePackages[name];
   const assets = (definition.assets || []).filter((asset) => !asset.executable).map((asset) => asset.target);
+  if (name === "node-agent") assets.push("assistant-profile/profile.json");
   if (name !== "node-agent" || !resolveFeatureFlags().builtinProjects) return assets;
   const source = path.join(root, "builtin-projects");
   const manifests = fs.existsSync(source)
@@ -122,6 +123,9 @@ for (const name of selected) {
 // committed snapshot.
 if (selected.includes("node-agent")) {
   run(process.execPath, ["scripts/sync-builtin-projects.mjs"]);
+  // Refresh the bundled profile digests from the authored prompt/skills before
+  // the runtime package is assembled. Remote releases reuse this same builder.
+  run(process.execPath, ["scripts/build-assistant-profile.mjs"]);
 }
 
 if (selected.includes("control-plane")) {

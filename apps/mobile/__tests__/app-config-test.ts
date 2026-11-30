@@ -27,6 +27,7 @@ describe('mobile native feature variants', () => {
     'TASK_HANDOFF_OFFICIAL_ACCOUNT_ENABLED',
     'TASK_HANDOFF_CLOUD_RELAY_ENABLED',
     'TASK_HANDOFF_TH_MINI_APPS_ENABLED',
+    'TASK_HANDOFF_TH_ASSISTANT_ENABLED',
   ] as const;
   const originalEnvironment = Object.fromEntries(managedEnvironmentVariables.map((name) => [name, process.env[name]]));
 
@@ -195,5 +196,14 @@ describe('mobile native feature variants', () => {
     expect(require('../app.config.js')().extra.featureFlags.thMiniApps).toBe(true);
     process.env.TASK_HANDOFF_TH_MINI_APPS_ENABLED = '0';
     expect(require('../app.config.js')().extra.featureFlags.thMiniApps).toBe(false);
+  });
+
+  test('TH Assistant UI uses the shared build-time feature flag', () => {
+    delete process.env.TASK_HANDOFF_TH_ASSISTANT_ENABLED;
+    expect(require('../app.config.js')().extra.featureFlags.thAssistant).toBe(false);
+    process.env.TASK_HANDOFF_TH_ASSISTANT_ENABLED = '1';
+    expect(require('../app.config.js')().extra.featureFlags.thAssistant).toBe(true);
+    process.env.TASK_HANDOFF_TH_ASSISTANT_ENABLED = '0';
+    expect(require('../app.config.js')().extra.featureFlags.thAssistant).toBe(false);
   });
 });

@@ -134,7 +134,7 @@ for (const [name, definition] of selected) {
   } else {
     const wrapperPath = path.join(binDir, definition.binName);
     const bundledRuntimeBootstrap = name === "node-agent"
-      ? 'process.env.TASK_HANDOFF_BUNDLED_RUNTIME_DIR ||= require("node:path").join(__dirname, "..", "runtime-artifacts");\n'
+      ? 'process.env.TASK_HANDOFF_BUNDLED_RUNTIME_DIR ||= require("node:path").join(__dirname, "..", "runtime-artifacts");\nprocess.env.TASK_HANDOFF_ASSISTANT_PROFILE_DIR ||= require("node:path").join(__dirname, "..", "assistant-profile");\n'
       : "";
     fs.writeFileSync(wrapperPath, `#!/usr/bin/env node\n${bundledRuntimeBootstrap}require("../dist/${definition.entryFile}");\n`, { mode: 0o755 });
     bin[definition.binName] = `bin/${definition.binName}`;
@@ -170,6 +170,12 @@ for (const [name, definition] of selected) {
       }
       fs.cpSync(builtinProjectsSource, builtinProjectsDir, { recursive: true });
     }
+    const assistantProfileDir = path.join(packageDir, "assistant-profile");
+    fs.rmSync(assistantProfileDir, { recursive: true, force: true });
+    fs.cpSync(path.join(root, "packages", "node-agent", "assistant-profile"), assistantProfileDir, { recursive: true });
+    // The bundled profile is the offline baseline. Remote profile releases never
+    // replace this directory; the node agent installs verified updates into the
+    // assistant workspace and keeps the package copy as rollback/fallback.
     const bundledRuntimeDir = path.join(packageDir, "runtime-artifacts");
     fs.rmSync(bundledRuntimeDir, { recursive: true, force: true });
     const runtimeArtifactSource = path.join(root, "release", "runtime-artifacts");
@@ -201,6 +207,7 @@ for (const [name, definition] of selected) {
       ...(name === "node-agent" ? ["docker"] : []),
       ...(name === "node-agent" && fs.existsSync(path.join(packageDir, "builtin-projects")) ? ["builtin-projects"] : []),
       ...(name === "node-agent" && fs.existsSync(path.join(packageDir, "runtime-artifacts")) ? ["runtime-artifacts"] : []),
+      ...(name === "node-agent" && fs.existsSync(path.join(packageDir, "assistant-profile")) ? ["assistant-profile"] : []),
       "README.md",
       "LICENSE",
       "NOTICE",

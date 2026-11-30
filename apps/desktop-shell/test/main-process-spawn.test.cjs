@@ -30,6 +30,8 @@ test("desktop allocates ports for all local services and enables Local Runtime r
   assert.match(main, /findAvailablePort\(controlPlaneHost, resolveControlPlanePort\(\), 20, "control-plane"\)/);
   assert.match(main, /TASK_HANDOFF_LOCAL_INSTANCE_PORT_CONFLICT: "allocate"/);
   assert.match(main, /TASK_HANDOFF_NODE_AGENT_PORT_CONFLICT: "allocate"/);
+  assert.match(main, /TASK_HANDOFF_ASSISTANT_PROFILE_DIR: process\.env\.TASK_HANDOFF_ASSISTANT_PROFILE_DIR \|\| path\.join\(root, "packages", "node-agent", "assistant-profile"\)/);
+  assert.match(main, /TASK_HANDOFF_ASSISTANT_WORKSPACE_DIR: resolveAssistantWorkspaceDir\(process\.env\)/);
   assert.match(main, /nodeAgentHealth\?\.listener\?\.port/);
   assert.match(main, /startControlPlane\(\{ host: controlPlaneHost, port: controlPlanePort,/);
 });

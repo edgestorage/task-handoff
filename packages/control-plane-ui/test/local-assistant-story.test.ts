@@ -79,6 +79,15 @@ test("assistant display name is localized while its persisted Story title stays 
   assert.match(view, /if \(!story \|\| isAssistantStory\(story\) \|\| !editingStoryTitle\.value \|\| savingStoryTitle\.value\) return;/);
 });
 
+test("assistant list entry is gated by the TH Assistant UI feature flag", () => {
+  const view = fs.readFileSync(new URL("../src/apps/control-plane/story/StoryView.vue", import.meta.url), "utf8");
+  assert.match(view, /const thAssistantEnabled = isFeatureEnabled\("thAssistant"\);/);
+  assert.match(view, /const localAssistantStory = computed\(\(\) => thAssistantEnabled && localAssistantState\.value === "visible"/);
+  assert.match(view, /const localAssistantHidden = computed\(\(\) => thAssistantEnabled && localAssistantState\.value === "hidden"\)/);
+  assert.match(view, /const localAssistantPlaceholderVisible = computed\(\(\) => thAssistantEnabled &&/);
+  assert.match(view, /thAssistantEnabled && localAssistantStory\.value && nodeIsVisible/);
+});
+
 test("assistant Story menu replaces archive and delete with hide", () => {
   const menu = fs.readFileSync(new URL("../src/apps/control-plane/story/StoryTreeContextMenu.vue", import.meta.url), "utf8");
   assert.match(menu, /<ContextMenuItem v-if="assistant"[\s\S]*?\$emit\('hide'\)/);

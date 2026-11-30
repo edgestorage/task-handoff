@@ -32,6 +32,7 @@
     "@task-handoff/ai-session-runtime": "workspace:*",
     "@task-handoff/app-runtime": "workspace:*",
     "@task-handoff/core": "workspace:*",
+    "@task-handoff/runtime-shared": "workspace:*",
     "@task-handoff/th-mini-app-protocol": "workspace:*",
     "@task-handoff/th-mini-app-runtime": "workspace:*",
     "@task-handoff/protocol": "workspace:*",

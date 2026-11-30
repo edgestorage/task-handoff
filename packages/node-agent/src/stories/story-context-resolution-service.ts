@@ -1,6 +1,7 @@
 import {
   STORY_CONTEXT_RESOLVE_PROTOCOL_VERSION,
   STORY_CONTEXT_SESSION_CANDIDATE_LIMIT,
+  STORY_CONTEXT_RENDERED_MAX_LENGTH,
   STORY_CONTEXT_SESSION_LAST_RESPONSE_MAX_LENGTH,
   STORY_CONTEXT_SESSION_TITLE_MAX_LENGTH,
   STORY_CONTEXT_SESSION_USER_PROMPT_MAX_LENGTH,
@@ -21,6 +22,7 @@ import type { StoryContextSettingsService } from "./context-settings-service.ts"
 
 const DEFAULT_CLOSED_SESSION_TIMEOUT_MS = 3_500;
 const TRUNCATION_MARKER = "… [truncated]";
+const CONTEXT_TRUNCATION_MARKER = "\n\n… [truncated]";
 
 export type StoryContextResolutionServiceOptions = {
   state: NodeAgentState;
@@ -29,6 +31,7 @@ export type StoryContextResolutionServiceOptions = {
   resolveInstanceWeb: (instance: ControlledInstance) => Promise<string>;
   listAgentRunMemberSessionIds?: () => readonly string[];
   closedSessionTimeoutMs?: number;
+  assistantPrompt?: (storyId: string) => Promise<string | undefined>;
   log?: (diagnostic: StoryContextDiagnostic) => void;
 };
 
@@ -81,6 +84,19 @@ function activeSessionSummary(session: AiSessionSummary): StoryContextSessionSum
   };
 }
 
+function withAssistantProductPrompt(renderedContext: string, prompt: string | undefined) {
+  const instructions = prompt?.trim();
+  if (!instructions) return { renderedContext, truncated: false };
+  const productSection = `## TH Assistant product instructions\n${instructions}`;
+  const combined = renderedContext ? `${productSection}\n\n${renderedContext}` : productSection;
+  if (combined.length <= STORY_CONTEXT_RENDERED_MAX_LENGTH) return { renderedContext: combined, truncated: false };
+  const available = Math.max(0, STORY_CONTEXT_RENDERED_MAX_LENGTH - CONTEXT_TRUNCATION_MARKER.length);
+  return {
+    renderedContext: `${combined.slice(0, available)}${CONTEXT_TRUNCATION_MARKER}`,
+    truncated: true,
+  };
+}
+
 function candidateKey(instanceId: string, sessionId: string) {
   return `${instanceId}\u0000${sessionId}`;
 }
@@ -121,6 +137,7 @@ export class StoryContextResolutionService {
   private readonly resolveInstanceWeb: (instance: ControlledInstance) => Promise<string>;
   private readonly listAgentRunMemberSessionIds: () => readonly string[];
   private readonly closedSessionTimeoutMs: number;
+  private readonly assistantPrompt?: (storyId: string) => Promise<string | undefined>;
   private readonly log?: (diagnostic: StoryContextDiagnostic) => void;
 
   constructor(options: StoryContextResolutionServiceOptions) {
@@ -130,6 +147,7 @@ export class StoryContextResolutionService {
     this.resolveInstanceWeb = options.resolveInstanceWeb;
     this.listAgentRunMemberSessionIds = options.listAgentRunMemberSessionIds || (() => []);
     this.closedSessionTimeoutMs = options.closedSessionTimeoutMs || DEFAULT_CLOSED_SESSION_TIMEOUT_MS;
+    this.assistantPrompt = options.assistantPrompt;
     this.log = options.log;
   }
 
@@ -164,15 +182,26 @@ export class StoryContextResolutionService {
       omittedSessionCount: sessionCollection.closedOmittedCount,
       sessionCandidateWindowOmittedCount: sessionCollection.windowOmittedCount,
     });
-    for (const entry of rendered.diagnostics) this.log?.(entry);
+    const product = withAssistantProductPrompt(
+      rendered.renderedContext,
+      await this.assistantPrompt?.(input.storyId),
+    );
+    const productionDiagnostics = product.truncated
+      ? [...rendered.diagnostics, diagnostic(
+        "story-context-truncated",
+        "Story context exceeded the total character budget and was truncated.",
+        input.storyId,
+      )]
+      : rendered.diagnostics;
+    for (const entry of productionDiagnostics) this.log?.(entry);
     return StoryContextResolutionSchema.parse({
       protocolVersion: STORY_CONTEXT_RESOLVE_PROTOCOL_VERSION,
       storyId: input.storyId,
       nodeId: this.state.node.id,
       purpose: input.purpose,
       revision: settings.revision,
-      renderedContext: rendered.renderedContext,
-      diagnostics: rendered.diagnostics,
+      renderedContext: product.renderedContext,
+      diagnostics: productionDiagnostics,
       omittedProjectCount: rendered.omittedProjectCount,
       omittedSessionCount: rendered.omittedSessionCount,
       sessionCandidateWindowOmittedCount: rendered.sessionCandidateWindowOmittedCount,

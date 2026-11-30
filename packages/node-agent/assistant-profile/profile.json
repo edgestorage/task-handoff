@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "profileId": "th-assistant",
+  "profileVersion": "2026.12.1",
+  "minNodeAgentVersion": "0.0.1",
+  "promptFiles": [
+    "prompt/01-core.md",
+    "prompt/02-taskhandoff.md",
+    "prompt/03-skills.md"
+  ],
+  "promptSha256": "2399379e5cf806029f2c14aec19845c2132e92ebf01c32152950d4ff0e455d34",
+  "skills": [
+    {
+      "name": "taskhandoff",
+      "version": "20261005-1cc3e3db86b9",
+      "path": "skills/taskhandoff",
+      "sha256": "f93ea678358e8a61dc17aa168710354dfea809442d107c0ecabfd1b42314b325"
+    },
+    {
+      "name": "openspec-explore",
+      "version": "1.0.0",
+      "path": "skills/openspec-explore",
+      "sha256": "80cb6464be2701b501ed83defa46251ed0f119f6ec0cb20b099ebcc9439b07b8"
+    },
+    {
+      "name": "openspec-propose",
+      "version": "1.0.0",
+      "path": "skills/openspec-propose",
+      "sha256": "dda87b296f75c51a9edc71b620abc74bb26357b0de53ad47fda86d8a110958a5"
+    },
+    {
+      "name": "openspec-apply-change",
+      "version": "1.0.0",
+      "path": "skills/openspec-apply-change",
+      "sha256": "750595b9148b2af256c9673a3f5c7858f410ced11ad46723cbe87b53bd3f79f0"
+    },
+    {
+      "name": "openspec-archive-change",
+      "version": "1.0.0",
+      "path": "skills/openspec-archive-change",
+      "sha256": "36075ae6c0fceeabb12e3556d3cf15428cca457af8a5bc244d9e2acdfc7e7930"
+    }
+  ]
+}

@@ -31,11 +31,13 @@ TASK_HANDOFF_AGENT_RUNS_ENABLED=${TASK_HANDOFF_AGENT_RUNS_ENABLED:-1}
 TASK_HANDOFF_OFFICIAL_ACCOUNT_ENABLED=${TASK_HANDOFF_OFFICIAL_ACCOUNT_ENABLED:-1}
 # TH小程序能力同样在构建期烧进 Control Plane UI；默认关闭，验收时由调用方显式打开。
 TASK_HANDOFF_TH_MINI_APPS_ENABLED=${TASK_HANDOFF_TH_MINI_APPS_ENABLED:-0}
+# TH 助手入口同样在构建期烧进 Control Plane UI；Node Agent 仍会初始化助手，默认只隐藏 UI 入口。
+TASK_HANDOFF_TH_ASSISTANT_ENABLED=${TASK_HANDOFF_TH_ASSISTANT_ENABLED:-0}
 # Use the same build selection as npm and desktop packaging.
 CONTROLLED_INSTANCE_IMPLEMENTATION=$(node --input-type=module -e 'import { resolveControlledInstanceImplementation } from "./runtime-packages.config.mjs"; console.log(resolveControlledInstanceImplementation())')
 TASK_HANDOFF_CONTROLLED_INSTANCE_IMPLEMENTATION=$CONTROLLED_INSTANCE_IMPLEMENTATION
 export TASK_HANDOFF_CONTROLLED_INSTANCE_IMPLEMENTATION
-export TASK_HANDOFF_AGENT_RUNS_ENABLED TASK_HANDOFF_OFFICIAL_ACCOUNT_ENABLED TASK_HANDOFF_TH_MINI_APPS_ENABLED
+export TASK_HANDOFF_AGENT_RUNS_ENABLED TASK_HANDOFF_OFFICIAL_ACCOUNT_ENABLED TASK_HANDOFF_TH_MINI_APPS_ENABLED TASK_HANDOFF_TH_ASSISTANT_ENABLED
 # Cloud identity is deployment input, not repository configuration. Require the caller to
 # provide one complete mapping so a partial environment cannot silently build with stale
 # or missing Relay suffixes.
@@ -255,7 +257,7 @@ if [ "$REUSE_ARTIFACTS" != 1 ]; then
   fi
 fi
 
-log "Build and verify $VERSION (agentRuns=$TASK_HANDOFF_AGENT_RUNS_ENABLED, thMiniApps=$TASK_HANDOFF_TH_MINI_APPS_ENABLED, cloud=$TASK_HANDOFF_CLOUD_ENV, relaySuffixes=$TASK_HANDOFF_CLOUD_RELAY_HOST_SUFFIXES)"
+log "Build and verify $VERSION (agentRuns=$TASK_HANDOFF_AGENT_RUNS_ENABLED, thMiniApps=$TASK_HANDOFF_TH_MINI_APPS_ENABLED, thAssistant=$TASK_HANDOFF_TH_ASSISTANT_ENABLED, cloud=$TASK_HANDOFF_CLOUD_ENV, relaySuffixes=$TASK_HANDOFF_CLOUD_RELAY_HOST_SUFFIXES)"
 if [ "$INSTALL_REMOTE_DESKTOP" = 1 ]; then
   log "Prepare local remote desktop package for linux-$REMOTE_DESKTOP_ARCH"
   build_remote_desktop_package
@@ -304,6 +306,7 @@ test -f "release/npm/node-agent/runtime-artifacts/controlled-instance-runtime-$V
 if [ "$TASK_HANDOFF_AGENT_RUNS_ENABLED" = 1 ]; then EXPECTED_AGENT_RUNS_FLAG='!0'; else EXPECTED_AGENT_RUNS_FLAG='!1'; fi
 if [ "$TASK_HANDOFF_OFFICIAL_ACCOUNT_ENABLED" = 1 ]; then EXPECTED_OFFICIAL_ACCOUNT_FLAG='!0'; else EXPECTED_OFFICIAL_ACCOUNT_FLAG='!1'; fi
 if [ "$TASK_HANDOFF_TH_MINI_APPS_ENABLED" = 1 ]; then EXPECTED_TH_MINI_APPS_FLAG='!0'; else EXPECTED_TH_MINI_APPS_FLAG='!1'; fi
+if [ "$TASK_HANDOFF_TH_ASSISTANT_ENABLED" = 1 ]; then EXPECTED_TH_ASSISTANT_FLAG='!0'; else EXPECTED_TH_ASSISTANT_FLAG='!1'; fi
 CONTROL_PLANE_ASSETS=$(tar -tf "$ARTIFACT_DIR/task-handoff-control-plane-$VERSION.tgz" | grep -E '^package/ui/assets/index-[^/]*\.js$' || true)
 CONTROL_PLANE_BUNDLE=${CONTROL_PLANE_ASSETS%%$'\n'*}
 CONTROL_PLANE_BUNDLE_TMP=$(mktemp -t task-handoff-control-plane-bundle)
@@ -312,14 +315,14 @@ if [ -z "$CONTROL_PLANE_BUNDLE" ] \
   || ! tar -xOf "$ARTIFACT_DIR/task-handoff-control-plane-$VERSION.tgz" "$CONTROL_PLANE_BUNDLE" > "$CONTROL_PLANE_BUNDLE_TMP"; then
   MISSING_FLAG='(ui bundle)'
 else
-  for flag in "agentRuns:$EXPECTED_AGENT_RUNS_FLAG" "officialAccount:$EXPECTED_OFFICIAL_ACCOUNT_FLAG" "thMiniApps:$EXPECTED_TH_MINI_APPS_FLAG"; do
+  for flag in "agentRuns:$EXPECTED_AGENT_RUNS_FLAG" "officialAccount:$EXPECTED_OFFICIAL_ACCOUNT_FLAG" "thMiniApps:$EXPECTED_TH_MINI_APPS_FLAG" "thAssistant:$EXPECTED_TH_ASSISTANT_FLAG"; do
     if ! grep -Fq "$flag" "$CONTROL_PLANE_BUNDLE_TMP"; then MISSING_FLAG="$flag"; fi
   done
 fi
 rm -f "$CONTROL_PLANE_BUNDLE_TMP"
 if [ -n "$MISSING_FLAG" ]; then
-  printf 'Control Plane UI bundle is missing expected feature flag %s; expected agentRuns=%s officialAccount=%s thMiniApps=%s. Rebuild the artifacts instead of reusing them.\n' \
-    "$MISSING_FLAG" "$TASK_HANDOFF_AGENT_RUNS_ENABLED" "$TASK_HANDOFF_OFFICIAL_ACCOUNT_ENABLED" "$TASK_HANDOFF_TH_MINI_APPS_ENABLED" >&2
+  printf 'Control Plane UI bundle is missing expected feature flag %s; expected agentRuns=%s officialAccount=%s thMiniApps=%s thAssistant=%s. Rebuild the artifacts instead of reusing them.\n' \
+    "$MISSING_FLAG" "$TASK_HANDOFF_AGENT_RUNS_ENABLED" "$TASK_HANDOFF_OFFICIAL_ACCOUNT_ENABLED" "$TASK_HANDOFF_TH_MINI_APPS_ENABLED" "$TASK_HANDOFF_TH_ASSISTANT_ENABLED" >&2
   exit 1
 fi
 

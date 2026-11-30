@@ -21,6 +21,10 @@ const FEATURE_FLAG_DEFINITIONS = Object.freeze({
     environmentVariable: "TASK_HANDOFF_TH_MINI_APPS_ENABLED",
     defaultValue: false,
   }),
+  thAssistant: Object.freeze({
+    environmentVariable: "TASK_HANDOFF_TH_ASSISTANT_ENABLED",
+    defaultValue: false,
+  }),
 });
 
 function resolveFeatureFlags(environment = process.env) {
