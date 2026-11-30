@@ -1249,9 +1249,16 @@ impl AppRuntime {
         std::fs::create_dir_all(&log_dir)
             .map_err(|error| AppRuntimeError::storage(error.to_string()))?;
         let log_path = log_dir.join("codex-app-server.log");
-        let plan = listen_plan(configured_transport(), &runtime_dir, || {
-            self.allocate_web_port()
-        })?;
+        let transport = configured_transport();
+        let plan = if transport == crate::codex_app_server::CodexAppServerTransport::Unix {
+            tokio::task::spawn_blocking(move || {
+                listen_plan(transport, &runtime_dir, || unreachable!())
+            })
+            .await
+            .map_err(|error| AppRuntimeError::CodexAppServerStartFailed(error.to_string()))??
+        } else {
+            listen_plan(transport, &runtime_dir, || self.allocate_web_port())?
+        };
         let mut args = story_mcp_args(&environment);
         args.push("app-server".to_string());
         args.extend(plan.listen_args.clone());

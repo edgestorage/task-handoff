@@ -205,7 +205,12 @@ pub fn listen_plan(
                 std::fs::create_dir_all(parent)
                     .map_err(|error| AppRuntimeError::storage(error.to_string()))?;
             }
-            let _ = std::fs::remove_file(&socket_path);
+            crate::codex_unix_listener::prepare(&socket_path).map_err(|error| {
+                AppRuntimeError::CodexAppServerStartFailed(format!(
+                    "Cannot prepare Codex socket {}: {error}",
+                    socket_path.display()
+                ))
+            })?;
             let endpoint = format!("unix://{}", socket_path.display());
             Ok(CodexAppServerListenPlan {
                 upstream: CodexAppServerUpstream::Unix { socket_path },

@@ -15,6 +15,7 @@ import {
 import type { AppSession } from "../../types";
 import type { ManagedAppRuntimeExtension, ManagedAppRuntimeHost, ManagedAppTtyLaunchInput } from "../types";
 import { codexStoryMcpArgs } from "./story-mcp-config";
+import { prepareCodexUnixSocket } from "./unix-listener";
 
 type SharedCodexAppServer = {
   status: "running";
@@ -66,7 +67,11 @@ function codexAppServerListenPlan(transport: CodexAppServerTransport, allocatePo
   if (transport === "unix") {
     const socketPath = codexAppServerSocketPath(runtimeDir);
     fs.mkdirSync(path.dirname(socketPath), { recursive: true, mode: 0o700 });
-    fs.rmSync(socketPath, { force: true });
+    try {
+      prepareCodexUnixSocket(socketPath);
+    } catch (error) {
+      throw Object.assign(new Error(`Cannot prepare Codex socket ${socketPath}: ${String(error)}`, { cause: error }), { code: "CODEX_APP_SERVER_START_FAILED" });
+    }
     const endpoint = `unix://${socketPath}`;
     return { transport, endpoint, socketPath, listenArgs: ["--listen", endpoint] };
   }

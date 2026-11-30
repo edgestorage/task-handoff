@@ -1,6 +1,7 @@
 mod archive_transaction;
 mod catalog;
 pub mod codex_app_server;
+mod codex_unix_listener;
 pub mod command_invocation;
 pub mod executable_resolver;
 mod install_environment;
