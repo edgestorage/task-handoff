@@ -278,8 +278,6 @@ export type CreateNodeAgentAppOptions = {
   assistantProfileDir?: string;
   /** Test-only assistant profile distribution override. */
   assistantProfileUrl?: string;
-  assistantProfilePublicKey?: string;
-  assistantProfileKeyId?: string;
   assistantProfileRefreshIntervalMs?: number;
   assistantProfileInitialDelayMs?: number;
   /** Test-only lock-path injection. Production always uses the host-user global lock. */
@@ -1152,8 +1150,6 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     }),
     nodeAgentVersion: desiredControlledInstanceVersion(),
     url: options.assistantProfileUrl,
-    publicKey: options.assistantProfilePublicKey,
-    keyId: options.assistantProfileKeyId,
     fetchImpl,
     refreshIntervalMs: options.assistantProfileRefreshIntervalMs,
     initialDelayMs: options.assistantProfileInitialDelayMs,

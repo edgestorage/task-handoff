@@ -11,10 +11,10 @@ import { create } from "tar";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const program = new Command()
   .name("build-assistant-profile")
-  .description("Validate the bundled TH Assistant profile, refresh its digests, and build the signed-distribution bundle.")
+  .description("Validate the bundled TH Assistant profile, refresh its digests, and build the distribution bundle.")
   .option("--source <dir>", "assistant profile source directory", path.join(root, "packages/node-agent/assistant-profile"))
   .option("--out <dir>", "distribution output directory", path.join(root, "release/assistant-profile/v1"))
-  .addOption(new Option("--base-url <url>", "public distribution directory").default("https://images.thandoff.com/assistant-skills/v1"))
+  .addOption(new Option("--base-url <url>", "public distribution directory").default("https://docs.thandoff.com/assistant-skills/v1"))
   .parse(process.argv);
 const options = program.opts();
 const sourceDir = path.resolve(options.source);

@@ -3,9 +3,7 @@ import { safeRelativeArchivePath } from "@task-handoff/runtime-shared/archive-ar
 
 export const ASSISTANT_PROFILE_SCHEMA_VERSION = 1;
 export const ASSISTANT_PROFILE_ID = "th-assistant";
-export const DEFAULT_ASSISTANT_PROFILE_URL = "https://images.thandoff.com/assistant-skills/v1/manifest.json";
-export const DEFAULT_ASSISTANT_PROFILE_KEY_ID = "assistant-profile-v1";
-export const DEFAULT_ASSISTANT_PROFILE_PUBLIC_KEY = "MCowBQYDK2VwAyEAhjHg1dW8d59qRjsXQFEa0TFPqsRfRRc1zlep+CGoSnA=";
+export const DEFAULT_ASSISTANT_PROFILE_URL = "https://docs.thandoff.com/assistant-skills/v1/manifest.json";
 
 const SemverSchema = z.string().trim().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/);
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
@@ -85,15 +83,7 @@ export const InstalledAssistantProfileSchema = AssistantProfileManifestSchema.ex
   }).strict()).min(2).max(10_000),
 }).strict();
 
-export const AssistantProfileSignatureSchema = z.object({
-  alg: z.literal("ed25519"),
-  keyId: z.string().trim().min(1).max(120),
-  manifestSha256: Sha256Schema,
-  signature: z.string().regex(/^[A-Za-z0-9+/]+={0,2}$/),
-}).strict();
-
 export type AssistantProfileSkill = z.infer<typeof AssistantProfileSkillSchema>;
 export type AssistantProfileBundle = z.infer<typeof AssistantProfileBundleSchema>;
 export type AssistantProfileManifest = z.infer<typeof AssistantProfileManifestSchema>;
 export type InstalledAssistantProfile = z.infer<typeof InstalledAssistantProfileSchema>;
-export type AssistantProfileSignature = z.infer<typeof AssistantProfileSignatureSchema>;

@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,6 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { create as createTar } from "tar";
 import { AssistantProfileManager } from "../src/assistant-profile/manager.ts";
+import { DEFAULT_ASSISTANT_PROFILE_URL } from "../src/assistant-profile/schema.ts";
 import { composeAssistantPrompt, sha256, sha256File, skillDigest } from "../src/assistant-profile/digest.ts";
 import { assistantProfilePaths, loadInstalledAssistantProfile, readVerifiedAssistantProfileDirectory } from "../src/assistant-profile/store.ts";
 
@@ -47,7 +47,7 @@ function writeProfileDirectory(root: string, input: {
   return manifest;
 }
 
-async function buildRemoteRelease(root: string, sourceRoot: string, manifestInput: ReturnType<typeof writeProfileDirectory>, privateKey: crypto.KeyObject) {
+async function buildRemoteRelease(root: string, sourceRoot: string, manifestInput: ReturnType<typeof writeProfileDirectory>) {
   const staging = path.join(root, "staging");
   fs.mkdirSync(staging, { recursive: true });
   fs.cpSync(path.join(sourceRoot, "prompt"), path.join(staging, "profile", "prompt"), { recursive: true });
@@ -58,29 +58,20 @@ async function buildRemoteRelease(root: string, sourceRoot: string, manifestInpu
   const manifest = {
     ...manifestInput,
     bundle: {
-      url: "https://images.example.test/assistant-skills/v1/profiles/" + manifestInput.profileVersion + "/profile.tar.gz",
+      url: "https://docs.example.test/assistant-skills/v1/profiles/" + manifestInput.profileVersion + "/profile.tar.gz",
       sha256: sha256(bundle),
       sizeBytes: bundle.byteLength,
     },
   };
   const body = `${JSON.stringify(manifest, null, 2)}\n`;
-  const signature = {
-    alg: "ed25519" as const,
-    keyId: "assistant-profile-v1",
-    manifestSha256: sha256(body),
-    signature: crypto.sign(null, Buffer.from(body), privateKey).toString("base64"),
-  };
-  return { manifest, body, signature: `${JSON.stringify(signature, null, 2)}\n`, bundle };
+  return { manifest, body, bundle };
 }
 
-function fetchForRelease(release: { body: string; signature: string; bundle: Buffer }) {
+function fetchForRelease(release: { body: string; bundle: Buffer }) {
   return (async (input: string | URL | Request) => {
     const url = String(input);
     if (url.endsWith("/manifest.json")) {
       return new Response(release.body, { status: 200, headers: { etag: '"profile-v-1"', "content-type": "application/json" } });
-    }
-    if (url.endsWith("/manifest.sig")) {
-      return new Response(release.signature, { status: 200, headers: { "content-type": "application/json" } });
     }
     if (url.endsWith("/profile.tar.gz")) {
       return new Response(release.bundle, { status: 200, headers: { "content-length": String(release.bundle.byteLength) } });
@@ -102,9 +93,7 @@ async function setup() {
       { name: "obsolete", contents: "# Obsolete\n" },
     ],
   });
-  const keys = crypto.generateKeyPairSync("ed25519");
-  const publicKey = keys.publicKey.export({ format: "der", type: "spki" }).toString("base64");
-  return { root, baselineDir, workspace, ...keys, publicKey };
+  return { root, baselineDir, workspace };
 }
 
 function managerFor(context: Awaited<ReturnType<typeof setup>>, fetchImpl?: typeof fetch) {
@@ -112,9 +101,7 @@ function managerFor(context: Awaited<ReturnType<typeof setup>>, fetchImpl?: type
     workspacePath: context.workspace,
     baselineDir: context.baselineDir,
     nodeAgentVersion: "0.0.25-local.20261130.10",
-    url: "https://images.example.test/assistant-skills/v1/manifest.json",
-    publicKey: context.publicKey,
-    keyId: "assistant-profile-v1",
+    url: "https://docs.example.test/assistant-skills/v1/manifest.json",
     fetchImpl,
   });
 }
@@ -138,7 +125,7 @@ test("baseline profile initialization is idempotent and installs the prompt and 
   }
 });
 
-test("signed remote profile update replaces product skills, preserves user skills, and persists the active version", async () => {
+test("remote profile update replaces product skills, preserves user skills, and persists the active version", async () => {
   const context = await setup();
   try {
     fs.mkdirSync(path.join(context.workspace, ".agents", "skills", "custom"), { recursive: true });
@@ -152,7 +139,7 @@ test("signed remote profile update replaces product skills, preserves user skill
       skills: [{ name: "taskhandoff", contents: "# TaskHandoff updated\n" }],
       manifest: false,
     });
-    const release = await buildRemoteRelease(context.root, remoteRoot, manifest, context.privateKey);
+    const release = await buildRemoteRelease(context.root, remoteRoot, manifest);
     const manager = managerFor(context, fetchForRelease(release));
     await manager.initialize();
     const result = await manager.refreshNow();
@@ -170,7 +157,7 @@ test("signed remote profile update replaces product skills, preserves user skill
   }
 });
 
-test("invalid signature and bundle checksum failures keep the active profile", async () => {
+test("bundle checksum failures keep the active profile", async () => {
   const context = await setup();
   try {
     const manager = managerFor(context);
@@ -183,14 +170,7 @@ test("invalid signature and bundle checksum failures keep the active profile", a
       skills: [{ name: "taskhandoff", contents: "# Tampered\n" }],
       manifest: false,
     });
-    const release = await buildRemoteRelease(context.root, remoteRoot, manifest, context.privateKey);
-    const signatureBody = JSON.parse(release.signature);
-    signatureBody.signature = `${signatureBody.signature[0] === "A" ? "B" : "A"}${signatureBody.signature.slice(1)}`;
-    const badSignature = `${JSON.stringify(signatureBody, null, 2)}\n`;
-    const signatureFailure = await managerFor(context, fetchForRelease({ ...release, signature: badSignature })).refreshNow();
-    assert.equal(signatureFailure.status, "failed");
-    assert.match(manager.currentPrompt(), /Baseline TH Assistant prompt/);
-
+    const release = await buildRemoteRelease(context.root, remoteRoot, manifest);
     const badBundle = { ...release, bundle: Buffer.from("replacement") };
     const checksumFailure = await managerFor(context, fetchForRelease(badBundle)).refreshNow();
     assert.equal(checksumFailure.status, "failed");
@@ -200,7 +180,7 @@ test("invalid signature and bundle checksum failures keep the active profile", a
   }
 });
 
-test("profile update refuses downgrade and Node Agent versions below the signed minimum", async () => {
+test("profile update refuses downgrade and Node Agent versions below the manifest minimum", async () => {
   const context = await setup();
   try {
     const manager = managerFor(context);
@@ -213,7 +193,7 @@ test("profile update refuses downgrade and Node Agent versions below the signed 
       skills: [{ name: "taskhandoff", contents: "# Downgrade\n" }],
       manifest: false,
     });
-    const downgrade = await buildRemoteRelease(context.root, downgradeRoot, downgradeManifest, context.privateKey);
+    const downgrade = await buildRemoteRelease(context.root, downgradeRoot, downgradeManifest);
     const downgradeResult = await managerFor(context, fetchForRelease(downgrade)).refreshNow();
     assert.equal(downgradeResult.status, "unchanged");
     assert.match(manager.currentPrompt(), /Baseline TH Assistant prompt/);
@@ -227,7 +207,7 @@ test("profile update refuses downgrade and Node Agent versions below the signed 
       skills: [{ name: "taskhandoff", contents: "# Future\n" }],
       manifest: false,
     });
-    const incompatible = await buildRemoteRelease(context.root, incompatibleRoot, incompatibleManifest, context.privateKey);
+    const incompatible = await buildRemoteRelease(context.root, incompatibleRoot, incompatibleManifest);
     const incompatibleResult = await managerFor(context, fetchForRelease(incompatible)).refreshNow();
     assert.equal(incompatibleResult.status, "incompatible");
     assert.match(manager.currentPrompt(), /Baseline TH Assistant prompt/);
@@ -269,12 +249,11 @@ test("baseline profile files are verified before installation", () => {
   }
 });
 
-test("the packaged distribution URL and public key enable remote profile checks by default", () => {
+test("the packaged distribution URL enables remote profile checks by default", () => {
   const previousUrl = process.env.TASK_HANDOFF_ASSISTANT_PROFILE_URL;
-  const previousPublicKey = process.env.TASK_HANDOFF_ASSISTANT_PROFILE_PUBLIC_KEY;
   delete process.env.TASK_HANDOFF_ASSISTANT_PROFILE_URL;
-  delete process.env.TASK_HANDOFF_ASSISTANT_PROFILE_PUBLIC_KEY;
   try {
+    assert.equal(DEFAULT_ASSISTANT_PROFILE_URL, "https://docs.thandoff.com/assistant-skills/v1/manifest.json");
     const manager = new AssistantProfileManager({
       workspacePath: path.join(os.tmpdir(), "task-handoff-assistant-default-profile-workspace"),
       baselineDir: path.join(os.tmpdir(), "task-handoff-assistant-default-profile-baseline"),
@@ -285,7 +264,5 @@ test("the packaged distribution URL and public key enable remote profile checks 
   } finally {
     if (previousUrl === undefined) delete process.env.TASK_HANDOFF_ASSISTANT_PROFILE_URL;
     else process.env.TASK_HANDOFF_ASSISTANT_PROFILE_URL = previousUrl;
-    if (previousPublicKey === undefined) delete process.env.TASK_HANDOFF_ASSISTANT_PROFILE_PUBLIC_KEY;
-    else process.env.TASK_HANDOFF_ASSISTANT_PROFILE_PUBLIC_KEY = previousPublicKey;
   }
 });

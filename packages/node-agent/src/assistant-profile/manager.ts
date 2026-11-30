@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,11 +8,8 @@ import {
   fetchHttpsText,
 } from "@task-handoff/runtime-shared/archive-artifact";
 import {
-  DEFAULT_ASSISTANT_PROFILE_KEY_ID,
-  DEFAULT_ASSISTANT_PROFILE_PUBLIC_KEY,
   DEFAULT_ASSISTANT_PROFILE_URL,
   AssistantProfileManifestSchema,
-  AssistantProfileSignatureSchema,
   type AssistantProfileManifest,
   type InstalledAssistantProfile,
 } from "./schema.ts";
@@ -37,8 +33,6 @@ export type AssistantProfileManagerOptions = {
   baselineDir: string;
   nodeAgentVersion: string;
   url?: string;
-  publicKey?: string;
-  keyId?: string;
   fetchImpl?: typeof fetch;
   refreshIntervalMs?: number;
   initialDelayMs?: number;
@@ -62,19 +56,6 @@ type AssistantProfileState = {
   consecutiveFailures: number;
 };
 
-function loadPublicKey(value: string | undefined) {
-  if (!value?.trim()) return undefined;
-  const raw = value.trim();
-  if (raw.includes("-----BEGIN")) return crypto.createPublicKey({ key: raw.replaceAll("\\n", "\n"), format: "pem" });
-  return crypto.createPublicKey({ key: Buffer.from(raw, "base64"), format: "der", type: "spki" });
-}
-
-function signatureUrl(manifestUrl: string) {
-  return manifestUrl.endsWith("/manifest.json")
-    ? `${manifestUrl.slice(0, -"manifest.json".length)}manifest.sig`
-    : `${manifestUrl}.sig`;
-}
-
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
@@ -82,8 +63,6 @@ function errorMessage(error: unknown) {
 export class AssistantProfileManager {
   private readonly options: AssistantProfileManagerOptions;
   private readonly url?: string;
-  private readonly publicKey?: crypto.KeyObject;
-  private readonly keyId: string;
   private current?: LoadedAssistantProfile;
   private initialization?: Promise<LoadedAssistantProfile>;
   private refresh?: Promise<AssistantProfileRefreshResult>;
@@ -93,9 +72,6 @@ export class AssistantProfileManager {
   constructor(options: AssistantProfileManagerOptions) {
     this.options = options;
     this.url = options.url?.trim() || process.env.TASK_HANDOFF_ASSISTANT_PROFILE_URL?.trim() || DEFAULT_ASSISTANT_PROFILE_URL;
-    const configuredPublicKey = options.publicKey?.trim() || process.env.TASK_HANDOFF_ASSISTANT_PROFILE_PUBLIC_KEY?.trim() || DEFAULT_ASSISTANT_PROFILE_PUBLIC_KEY;
-    this.publicKey = loadPublicKey(configuredPublicKey);
-    this.keyId = options.keyId?.trim() || process.env.TASK_HANDOFF_ASSISTANT_PROFILE_KEY_ID?.trim() || DEFAULT_ASSISTANT_PROFILE_KEY_ID;
   }
 
   async initialize() {
@@ -156,7 +132,7 @@ export class AssistantProfileManager {
     const record = this.current?.record;
     return {
       ...this.state,
-      updateConfigured: Boolean(this.url && this.publicKey),
+      updateConfigured: Boolean(this.url),
       ...(record ? {
         source: record.source,
         profileVersion: record.profileVersion,
@@ -167,7 +143,7 @@ export class AssistantProfileManager {
   }
 
   start() {
-    if (!this.url || !this.publicKey || this.timer) return;
+    if (!this.url || this.timer) return;
     this.schedule(this.options.initialDelayMs ?? DEFAULT_INITIAL_DELAY_MS);
   }
 
@@ -186,8 +162,8 @@ export class AssistantProfileManager {
   }
 
   private async doRefresh(): Promise<AssistantProfileRefreshResult> {
-    if (!this.url || !this.publicKey) {
-      return { status: "disabled", reason: "Remote assistant-profile updates require a URL and public key." };
+    if (!this.url) {
+      return { status: "disabled", reason: "Remote assistant-profile updates require a URL." };
     }
     await this.initialize();
     const current = this.current!.record;
@@ -209,23 +185,6 @@ export class AssistantProfileManager {
         return { status: "unchanged", profileVersion: current.profileVersion };
       }
       const manifestSha256 = sha256(manifestResponse.body);
-      const signatureResponse = await fetchHttpsText({
-        url: signatureUrl(this.url),
-        fetcher: this.options.fetchImpl,
-        headers: { accept: "application/json" },
-        maxBytes: 64 * 1024,
-        timeoutMs: 15_000,
-      });
-      const signature = AssistantProfileSignatureSchema.parse(JSON.parse(signatureResponse.body));
-      if (signature.keyId !== this.keyId) {
-        throw new Error(`Assistant profile signature key ${signature.keyId} is not trusted.`);
-      }
-      if (signature.manifestSha256 !== manifestSha256) {
-        throw new Error("Assistant profile signature digest does not match the manifest.");
-      }
-      if (!crypto.verify(null, Buffer.from(manifestResponse.body), this.publicKey, Buffer.from(signature.signature, "base64"))) {
-        throw new Error("Assistant profile signature verification failed.");
-      }
       const manifest = AssistantProfileManifestSchema.parse(JSON.parse(manifestResponse.body));
       if (semver.lte(manifest.profileVersion, current.profileVersion)) {
         this.state.lastError = undefined;
@@ -259,7 +218,7 @@ export class AssistantProfileManager {
           maxArtifactBytes: manifest.bundle.sizeBytes,
         });
         if (downloaded.bytes !== manifest.bundle.sizeBytes) {
-          throw new Error(`Assistant profile bundle size ${downloaded.bytes} does not match the signed size ${manifest.bundle.sizeBytes}.`);
+          throw new Error(`Assistant profile bundle size ${downloaded.bytes} does not match the manifest size ${manifest.bundle.sizeBytes}.`);
         }
         fs.mkdirSync(extracted, { recursive: true, mode: 0o700 });
         await extractTarGzArtifact(artifact, extracted, {
