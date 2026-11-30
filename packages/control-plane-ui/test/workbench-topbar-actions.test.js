@@ -17,8 +17,8 @@ test("topbar navigation uses fill states without nested control borders", async 
   assert.match(workbench, /:class="\{ active: !settingsMode && workbenchView === option\.value \}"/);
   assert.match(workbench, /:aria-pressed="!settingsMode && workbenchView === option\.value"/);
   assert.match(workbench, /const width = count \* 76 \+ 4;/);
-  assert.match(appStyles, /:root:not\(\.dark\):not\(\[data-theme="dark"\]\),[\s\S]*?--workbench-view-switcher-bg: #f2f2f7;[\s\S]*?--workbench-view-selection-bg: var\(--surface-hover\);[\s\S]*?--workbench-view-selection-fg: #1c1c1e;/);
-  assert.match(appStyles, /:root\.dark,[\s\S]*?:root\[data-theme="dark"\] \{[\s\S]*?--workbench-view-switcher-bg: var\(--control-plane-pill-bg\);[\s\S]*?--workbench-view-selection-bg: var\(--board-control-active-bg\);[\s\S]*?--workbench-view-selection-fg: var\(--control-plane-heading\);/);
+  assert.match(appStyles, /:root:not\(\.dark\):not\(\[data-theme="dark"\]\),[\s\S]*?--workbench-view-switcher-bg: var\(--surface-hover\);[\s\S]*?--workbench-view-selection-bg: var\(--surface-active\);[\s\S]*?--workbench-view-selection-fg: #1c1c1e;/);
+  assert.match(appStyles, /:root\.dark,[\s\S]*?:root\[data-theme="dark"\] \{[\s\S]*?--workbench-view-switcher-bg: var\(--control-plane-pill-bg\);[\s\S]*?--workbench-view-selection-bg: var\(--surface-active\);[\s\S]*?--workbench-view-selection-fg: var\(--control-plane-heading\);/);
   assert.match(styles, /\.workbench-view-switcher \{[^}]*height: 34px;[^}]*width: 308px;[^}]*border: 0;[^}]*background: transparent;[^}]*box-shadow: none;/);
   assert.match(styles, /\.workbench-view-switcher::before \{[^}]*background: var\(--workbench-view-selection-bg, hsl\(var\(--accent\)\)\);[^}]*box-shadow: none;/);
   assert.match(styles, /\.workbench-view-switcher\.inactive::before \{\s*opacity: 0;/);

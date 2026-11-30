@@ -188,7 +188,7 @@ test("Story AI sessions derive cross-instance trees and sort by each root's own 
 test("Story tree rows share distinct light-theme hover and selected states", () => {
   assert.match(storyView, /\.story-tree-item:hover \{ background:var\(--sidebar-row-hover-bg,var\(--surface-active\)\); \}/);
   assert.match(storyView, /\.story-tree-item\.active,\.story-tree-item\.active:hover \{ background:var\(--sidebar-row-selected-bg,var\(--surface-active\)\); \}/);
-  assert.match(appStyles, /--sidebar-row-hover-bg: #eeeef2;[\s\S]*--sidebar-row-selected-bg: #e6e6ec;[\s\S]*--ai-session-row-hover-bg: var\(--sidebar-row-hover-bg\);[\s\S]*--ai-session-row-selected-bg: var\(--sidebar-row-selected-bg\);/);
+  assert.match(appStyles, /--sidebar-row-hover-bg: var\(--surface-hover\);[\s\S]*--sidebar-row-selected-bg: var\(--surface-active\);[\s\S]*--ai-session-row-hover-bg: var\(--sidebar-row-hover-bg\);[\s\S]*--ai-session-row-selected-bg: var\(--sidebar-row-selected-bg\);/);
 });
 
 test("Instance list rows reuse the story hover and selected states", () => {

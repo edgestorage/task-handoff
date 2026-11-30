@@ -73,8 +73,8 @@ function resolved(selectors, id, mode) {
 }
 
 const lightSurfaces = {
-  graphite: ["#ffffff", "#f8f8fa", "#f2f2f7"],
-  ink: ["#ffffff", "#fafafb", "#f4f4f6", "#f1f1f4", "#e9e9ed"],
+  graphite: ["#fcfcfd", "#ffffff", "#fafafb", "#f4f4f6", "#ededf0", "#e9e9ed"],
+  ink: ["#ffffff", "#fafafb", "#f4f4f6", "#ededf0", "#e9e9ed"],
 };
 const darkSurfaces = {
   graphite: ["#1e1f24", "#1d1f23", "#191a1e", "#282a30"],
@@ -145,14 +145,14 @@ test("both color schemes own the complete base surface and terminal palette", ()
     }
   }
 
-  assert.equal(resolved(surfaceSelectors, "graphite", "light").get("workspace-bg"), "#f8f8fa");
+  assert.equal(resolved(surfaceSelectors, "graphite", "light").get("workspace-bg"), "#fcfcfd");
   assert.equal(resolved(surfaceSelectors, "ink", "light").get("workspace-bg"), "#ffffff");
   assert.equal(resolved(surfaceSelectors, "ink", "light").get("surface-inset"), "#ffffff");
   assert.equal(resolved(surfaceSelectors, "ink", "light").get("surface"), "#fafafb");
   assert.equal(resolved(surfaceSelectors, "ink", "light").get("surface-raised"), "#fafafb");
   assert.equal(resolved(surfaceSelectors, "ink", "light").get("surface-subtle"), "#f4f4f6");
   assert.equal(resolved(surfaceSelectors, "ink", "light").get("titlebar-overflow-fade"), "#f4f4f6");
-  assert.equal(resolved(surfaceSelectors, "ink", "light").get("surface-hover"), "#f1f1f4");
+  assert.equal(resolved(surfaceSelectors, "ink", "light").get("surface-hover"), "#ededf0");
   assert.equal(resolved(surfaceSelectors, "ink", "light").get("surface-active"), "#e9e9ed");
   assert.equal(resolved(surfaceSelectors, "ink", "light").get("line"), "#e9e9ed");
   assert.equal(resolved(surfaceSelectors, "ink", "light").get("line-subtle"), "#ececef");
@@ -167,6 +167,15 @@ test("ink light overrides the higher-specificity base light palette", () => {
   assert.match(
     themeStyles,
     /:root:not\(\.dark\):not\(\[data-theme="dark"\]\)\[data-color-theme="ink"\],\n:root\[data-theme="light"\]\[data-color-theme="ink"\] \{/,
+  );
+});
+
+test("graphite light uses a slightly darker composer surface", () => {
+  const graphiteLight = declarations(themeStyles, ':root[data-theme="light"][data-color-theme="graphite"]');
+
+  assert.equal(
+    graphiteLight.get("ai-session-composer-bg"),
+    "color-mix(in srgb, var(--surface-subtle) 56%, transparent)",
   );
 });
 

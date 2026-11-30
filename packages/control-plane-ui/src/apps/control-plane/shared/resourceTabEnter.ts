@@ -4,6 +4,18 @@ const TAB_ENTER_EASING = "cubic-bezier(.2,.8,.2,1)";
 const TAB_ENTER_GAP_PX = 2;
 const TAB_ENTER_ANIMATION_IDS = new Set(["resource-tab-enter-width", "resource-tab-enter-opacity", "resource-tab-enter-margin"]);
 
+export function cancelResourceTabEnter(element: Element) {
+  if (!(element instanceof HTMLElement)) return;
+  const targets = new Set<HTMLElement>([element]);
+  const tab = element.querySelector<HTMLElement>(".session-tab-item");
+  if (tab) targets.add(tab);
+  for (const target of targets) {
+    for (const animation of target.getAnimations()) {
+      if (TAB_ENTER_ANIMATION_IDS.has(animation.id)) animation.cancel();
+    }
+  }
+}
+
 /**
  * Grow a newly opened tab by animating the tab item itself. Animating the
  * parent shell's max-width shears the full-size tab at a hard edge, while the
@@ -14,9 +26,7 @@ export function animateResourceTabEnter(element: Element) {
   if (!(element instanceof HTMLElement) || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const tab = element.querySelector<HTMLElement>(".session-tab-item");
   if (!tab) return;
-  for (const animation of [...element.getAnimations(), ...tab.getAnimations()]) {
-    if (TAB_ENTER_ANIMATION_IDS.has(animation.id)) animation.cancel();
-  }
+  cancelResourceTabEnter(element);
   const width = tab.offsetWidth;
   if (width <= 0) return;
   const style = getComputedStyle(tab);

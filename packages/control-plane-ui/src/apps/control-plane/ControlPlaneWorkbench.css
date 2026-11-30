@@ -165,8 +165,8 @@
 
 .standalone-instance-detail .control-plane-instance-switcher:hover,
 .standalone-instance-detail .control-plane-instance-switcher[data-state="open"] {
-  --instance-switcher-fade-color: color-mix(in srgb, hsl(var(--accent)) 70%, var(--surface));
-  background: var(--instance-switcher-fade-color);
+  --instance-switcher-fade-color: var(--surface-hover);
+  background: var(--surface-hover);
 }
 
 .standalone-instance-detail .control-plane-instance-switcher::after {
@@ -389,7 +389,7 @@
 
 .control-plane-instance-switcher:hover,
 .control-plane-instance-switcher[data-state="open"] {
-  background: hsl(var(--accent) / 0.7);
+  background: var(--surface-hover);
 }
 
 .control-plane-instance-switcher:focus-visible {

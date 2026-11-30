@@ -18,3 +18,13 @@ test("dark workbench pages use the same solid workspace background as Story", ()
   }
   assert.doesNotMatch(darkTheme, /gradient\(/);
 });
+
+test("light settings pages use the workspace background instead of the inset surface", () => {
+  const lightTheme = appStyles.match(
+    /:root:not\(\.dark\):not\(\[data-theme="dark"\]\),\s*:root\[data-theme="light"\]\s*\{(?<rules>[\s\S]*?)\}/,
+  )?.groups?.rules;
+
+  assert.ok(lightTheme);
+  assert.match(lightTheme, /--control-plane-settings-background: var\(--workspace-bg\);/);
+  assert.doesNotMatch(lightTheme, /--control-plane-settings-background: var\(--surface-inset\);/);
+});

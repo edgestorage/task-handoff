@@ -2,22 +2,26 @@
  * A color scheme owns the complete neutral palette and emphasis color.
  * Light/dark mode still owns the mode switch; each scheme has two variants.
  *
- * Graphite keeps the current control-plane palette. Ink reuses the historical
- * #101012 dark palette. Its light variant inverts that hierarchy: a white
- * canvas with low-contrast gray titlebar and raised surfaces.
+ * Graphite and Ink share the same light palette, except Ink keeps a pure
+ * white workspace canvas. Ink reuses the historical #101012 dark palette.
  */
 :root {
   --theme-swatch-graphite: #151619;
   --theme-swatch-ink: #101012;
 
-  --theme-accent: #2a2925;
-  --theme-accent-fill: #2a2925;
-  --theme-accent-fill-foreground: #fdfcf9;
-  --theme-accent-soft: rgb(38 36 31 / 6%);
-  --theme-accent-muted: #2a2925;
-  --theme-focus-ring: rgb(42 41 37 / 32%);
-  --theme-primary: 48 6.3% 15.5%;
-  --theme-primary-foreground: 45 50% 98.4%;
+  --theme-accent: #3c3f46;
+  --theme-accent-fill: #3c3f46;
+  --theme-accent-fill-foreground: #fbfbfc;
+  --theme-accent-soft: rgb(60 63 70 / 8%);
+  --theme-accent-muted: #3c3f46;
+  --theme-focus-ring: rgb(60 63 70 / 30%);
+  --theme-primary: 220 7.1% 25.5%;
+  --theme-primary-foreground: 0 0% 100%;
+}
+
+:root:not(.dark):not([data-theme="dark"])[data-color-theme="graphite"],
+:root[data-theme="light"][data-color-theme="graphite"] {
+  --ai-session-composer-bg: color-mix(in srgb, var(--surface-subtle) 56%, transparent);
 }
 
 :root.dark,
@@ -54,7 +58,7 @@
   --surface-subtle: #f4f4f6;
   --surface-inset: #ffffff;
   --surface-overlay: #fafafb;
-  --surface-hover: #f1f1f4;
+  --surface-hover: #ededf0;
   --surface-active: #e9e9ed;
   --titlebar-overflow-fade: #f4f4f6;
   --text: #19191b;

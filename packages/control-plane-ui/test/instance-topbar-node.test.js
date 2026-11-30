@@ -31,6 +31,8 @@ test("instance title appends the authoritative node name as muted metadata", () 
   assert.match(styles, /\.standalone-instance-detail \.control-plane-instance-switcher-shell \{[\s\S]*?display: flex;[\s\S]*?max-width: min\(200px, 28vw\);[\s\S]*?min-width: 100px;[\s\S]*?align-items: center;[\s\S]*?overflow: hidden;/);
   assert.match(styles, /\.standalone-instance-detail \.control-plane-instance-switcher \{[\s\S]*?--instance-switcher-fade-color: var\(--titlebar-overflow-fade\);[\s\S]*?position: relative;[\s\S]*?width: 100%;[\s\S]*?height: 30px;[\s\S]*?max-width: 100%;[\s\S]*?overflow: hidden;/);
   assert.match(styles, /\.control-plane-instance-switcher:focus-visible \{\s*outline: 1px solid hsl\(var\(--ring\) \/ 0\.5\);\s*outline-offset: -1px;/);
+  assert.match(styles, /\.control-plane-instance-switcher:hover,\s*\.control-plane-instance-switcher\[data-state="open"\] \{\s*background: var\(--surface-hover\);/);
+  assert.match(styles, /\.standalone-instance-detail \.control-plane-instance-switcher:hover,[\s\S]*?--instance-switcher-fade-color: var\(--surface-hover\);[\s\S]*?background: var\(--surface-hover\);/);
   assert.doesNotMatch(styles, /\.standalone-instance-detail \.control-plane-instance-switcher:focus-visible \{\s*outline: none;/);
   assert.match(sessionPreviewStyles, /\.session-preview-toolbar\.in-titlebar \.session-tab-strip-frame::after \{[\s\S]*?background: linear-gradient\(270deg, var\(--titlebar-overflow-fade\), transparent\);/);
   assert.match(styles, /\.standalone-instance-detail \.control-plane-instance-switcher-title > strong \{[\s\S]*?overflow: visible;[\s\S]*?color: var\(--text-muted\);[\s\S]*?font-size: 14px;[\s\S]*?text-overflow: clip;/);

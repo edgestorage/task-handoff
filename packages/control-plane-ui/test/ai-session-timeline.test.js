@@ -1247,7 +1247,7 @@ test("conversation Timeline composes every turn from the same compact result com
   assert.match(history, /node\.message\.type === 'user-message'/);
   assert.match(history, /\.ai-session-turn-history-message-user \{[\s\S]*justify-self: end;[\s\S]*width: fit-content;[\s\S]*max-width: min\(78%, 620px\);[\s\S]*border-radius: 14px;[\s\S]*background: var\(--ai-session-user-message-bg, var\(--surface-hover\)\);[\s\S]*padding: 12px 14px;/);
   assert.match(toolActivity, /\.ai-session-tool-activity-message-user \{[\s\S]*background: var\(--ai-session-user-message-bg, var\(--surface-hover\)\);/);
-  assert.match(appStyles, /--ai-session-user-message-bg: #e5e5ea;/);
+  assert.match(appStyles, /--ai-session-user-message-bg: var\(--surface-active\);/);
 });
 
 test("command and ordinary activity details share the Shell card while diff and reasoning keep their renderers", () => {

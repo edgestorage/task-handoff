@@ -114,6 +114,21 @@ test("Story and instance detail resource tabs expand and collapse with transitio
   assert.doesNotMatch(sessionPreview, /<ResourceTabStrip\s+v-if="!compactSessionToolbar && previewSessionTabs\([^"]*\)\.length"/);
 });
 
+test("tab width follows a changed title with the same motion as tab entry", () => {
+  assert.match(sharedTabItem, /ref="root"/);
+  assert.match(sharedTabItem, /const props = withDefaults\(defineProps</);
+  assert.match(sharedTabItem, /watch\(\(\) => props\.label, async \(\) => \{/);
+  assert.match(sharedTabItem, /if \(!element \|\| window\.matchMedia\("\(prefers-reduced-motion: reduce\)"\)\.matches\) return;/);
+  assert.match(sharedTabItem, /const from = element\.offsetWidth;/);
+  assert.match(sharedTabItem, /cancelResourceTabEnter\(element\);/);
+  assert.match(sharedTabItem, /await nextTick\(\);/);
+  assert.match(sharedTabItem, /const to = element\.offsetWidth;/);
+  assert.match(sharedTabItem, /width: `\$\{from\}px`, minWidth: "0px"/);
+  assert.match(sharedTabItem, /width: `\$\{to\}px`, minWidth: "0px"/);
+  assert.match(sharedTabItem, /duration: WIDTH_CHANGE_MS, easing: WIDTH_CHANGE_EASING/);
+  assert.match(resourceTabEnter, /export function cancelResourceTabEnter\(element: Element\)/);
+});
+
 test("the new tab collapses before a newly inserted resource tab is mounted", () => {
   assert.match(sidebar, /const resourceKeys = computed\(\(\) => props\.resources\.map\(storyResourceKey\)\);/);
   assert.match(sidebar, /const deferResourceTabEnter = ref\(false\);/);

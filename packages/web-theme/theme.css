@@ -27,7 +27,7 @@
     --border: 214 32% 91%;
     --input: 214 32% 91%;
     --ring: 188 64% 27%;
-    --radius: 0.5rem;
+    --radius: 12px;
 
     --surface: hsl(0 0% 100%);
     --surface-raised: hsl(180 23% 98%);

@@ -22,7 +22,7 @@ test("the control plane establishes its persisted theme and background before mo
   assert.match(index, /html\[data-theme="dark"\]\[data-color-theme="ink"\] \{ --initial-workspace-bg: #101012; \}/);
   assert.match(index, /html\[data-theme="light"\]\[data-color-theme="ink"\] \{ --initial-workspace-bg: #ffffff; \}/);
   assert.match(index, /html,[\s\S]*body,[\s\S]*#app \{[\s\S]*background: var\(--workspace-bg, var\(--initial-workspace-bg, #151619\)\);[\s\S]*color-scheme: dark;/);
-  assert.match(index, /html\[data-theme="light"\][\s\S]*background: var\(--workspace-bg, var\(--initial-workspace-bg, #f8f8fa\)\);[\s\S]*color-scheme: light;/);
+  assert.match(index, /html\[data-theme="light"\][\s\S]*background: var\(--workspace-bg, var\(--initial-workspace-bg, #fcfcfd\)\);[\s\S]*color-scheme: light;/);
 });
 
 test("full-page auth shells paint the same workspace background as the app page", () => {

@@ -11,8 +11,8 @@ test("control plane strong text defaults to semibold", () => {
   assert.match(appStyles, /strong\s*\{\s*font-weight: 600;\s*\}/);
 });
 
-test("control plane light theme uses the default text color for strong text", () => {
-  assert.match(appStyles, /:root:not\(\.dark\):not\(\[data-theme="dark"\]\),\s*:root\[data-theme="light"\]\s*\{[^}]*--text: #1c1c1e;[^}]*--text-strong: var\(--text\);/s);
+test("control plane light theme uses the ink body and strong text colors", () => {
+  assert.match(appStyles, /:root:not\(\.dark\):not\(\[data-theme="dark"\]\),\s*:root\[data-theme="light"\]\s*\{[^}]*--text: #19191b;[^}]*--text-strong: #101012;/s);
 });
 
 test("control plane dark theme uses softer body text with stronger emphasis text", () => {

@@ -1,5 +1,6 @@
 <template>
   <span
+    ref="root"
     class="session-tab-item"
     :class="{ active, focused, 'drag-placeholder': dragPlaceholder }"
     role="tab"
@@ -31,9 +32,11 @@
 </template>
 
 <script setup lang="ts">
+import { nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { X } from "@lucide/vue";
+import { cancelResourceTabEnter } from "./resourceTabEnter.ts";
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   label: string;
   active?: boolean;
   focused?: boolean;
@@ -54,6 +57,39 @@ defineEmits<{
   select: [event: MouseEvent | KeyboardEvent];
   close: [];
 }>();
+
+const WIDTH_CHANGE_MS = 180;
+const WIDTH_CHANGE_EASING = "cubic-bezier(.2,.8,.2,1)";
+const root = ref<HTMLElement>();
+let widthAnimation: Animation | undefined;
+let widthSequence = 0;
+
+watch(() => props.label, async () => {
+  const element = root.value;
+  if (!element || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const sequence = ++widthSequence;
+  const from = element.offsetWidth;
+  if (from <= 0) return;
+  cancelResourceTabEnter(element);
+  widthAnimation?.cancel();
+  widthAnimation = undefined;
+  await nextTick();
+  if (sequence !== widthSequence || !element.isConnected) return;
+  const to = element.offsetWidth;
+  if (to <= 0 || Math.abs(to - from) < 0.5) return;
+  widthAnimation = element.animate(
+    [
+      { width: `${from}px`, minWidth: "0px" },
+      { width: `${to}px`, minWidth: "0px" },
+    ],
+    { duration: WIDTH_CHANGE_MS, easing: WIDTH_CHANGE_EASING },
+  );
+});
+
+onBeforeUnmount(() => {
+  widthSequence += 1;
+  widthAnimation?.cancel();
+});
 </script>
 
 <style>
