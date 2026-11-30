@@ -769,8 +769,20 @@
 
 .windows-native-window-control-space {
   --windows-native-window-control-width: var(--native-titlebar-controls-right-width);
+  position: relative;
   width: var(--windows-native-window-control-width);
   flex: 0 0 var(--windows-native-window-control-width);
+}
+
+.windows-native-window-control-space::before {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 1px;
+  height: 18px;
+  background: color-mix(in srgb, var(--line) 72%, transparent);
+  content: "";
+  transform: translateY(-50%);
 }
 
 .control-plane-actions .inline-flex,

@@ -21,6 +21,13 @@ const APPLICATION_MENU_LABELS = Object.freeze({
   }),
 });
 
+// Electron zoom levels are logarithmic: factor = 1.2 ^ level. A 1.05 factor
+// step therefore maps to the level delta below.
+const ZOOM_FACTOR_STEP = 1.05;
+const ZOOM_LEVEL_STEP = Math.log(ZOOM_FACTOR_STEP) / Math.log(1.2);
+const MIN_ZOOM_LEVEL = -8;
+const MAX_ZOOM_LEVEL = 9;
+
 function desktopApplicationMenuLabels(locale) {
   const language = String(locale || "en").toLowerCase().startsWith("zh") ? "zh" : "en";
   return APPLICATION_MENU_LABELS[language];
@@ -65,12 +72,16 @@ function buildDesktopApplicationMenuTemplate({ platform, locale, getWindow } = {
         {
           label: labels.zoomIn,
           accelerator: "CmdOrCtrl+Plus",
-          click: withWebContents((contents) => contents.setZoomLevel(Math.min(9, contents.getZoomLevel() + 1))),
+          click: withWebContents((contents) =>
+            contents.setZoomLevel(Math.min(MAX_ZOOM_LEVEL, contents.getZoomLevel() + ZOOM_LEVEL_STEP)),
+          ),
         },
         {
           label: labels.zoomOut,
           accelerator: "CmdOrCtrl+-",
-          click: withWebContents((contents) => contents.setZoomLevel(Math.max(-8, contents.getZoomLevel() - 1))),
+          click: withWebContents((contents) =>
+            contents.setZoomLevel(Math.max(MIN_ZOOM_LEVEL, contents.getZoomLevel() - ZOOM_LEVEL_STEP)),
+          ),
         },
         { type: "separator" },
         {
@@ -91,5 +102,6 @@ function installDesktopApplicationMenu(options) {
 module.exports = {
   buildDesktopApplicationMenuTemplate,
   desktopApplicationMenuLabels,
+  desktopApplicationMenuZoomLevelStep: ZOOM_LEVEL_STEP,
   installDesktopApplicationMenu,
 };

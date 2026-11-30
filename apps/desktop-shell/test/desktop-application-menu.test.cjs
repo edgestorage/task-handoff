@@ -4,6 +4,7 @@ const test = require("node:test");
 const {
   buildDesktopApplicationMenuTemplate,
   desktopApplicationMenuLabels,
+  desktopApplicationMenuZoomLevelStep,
   installDesktopApplicationMenu,
 } = require("../src/desktop-application-menu.cjs");
 
@@ -20,7 +21,10 @@ function fakeWindow(contents) {
       reloadIgnoringCache: () => calls.push(["reloadIgnoringCache"]),
       toggleDevTools: () => calls.push(["toggleDevTools"]),
       getZoomLevel: () => contents?.zoomLevel ?? 0,
-      setZoomLevel: (value) => calls.push(["setZoomLevel", value]),
+      setZoomLevel: (value) => {
+        if (contents) contents.zoomLevel = value;
+        calls.push(["setZoomLevel", value]);
+      },
     },
   };
 }
@@ -50,12 +54,56 @@ test("application menu actions always target the provided Control Plane window",
     ["reloadIgnoringCache"],
     ["toggleDevTools"],
     ["setZoomLevel", 0],
-    ["setZoomLevel", 1],
-    ["setZoomLevel", -1],
+    ["setZoomLevel", desktopApplicationMenuZoomLevelStep],
+    ["setZoomLevel", -desktopApplicationMenuZoomLevelStep],
   ]);
 
   menu.find((item) => item.label === "Toggle Full Screen").click();
   assert.deepEqual(window.calls.at(-1), ["setFullScreen", true]);
+});
+
+test("zoom menu items change the zoom factor by 1.05 per step", () => {
+  const contents = { zoomLevel: 0 };
+  const window = fakeWindow(contents);
+  const menu = viewMenu(
+    buildDesktopApplicationMenuTemplate({
+      platform: "darwin",
+      locale: "en-US",
+      getWindow: () => window,
+    }),
+  );
+  const zoomIn = menu.find((item) => item.label === "Zoom In");
+  const zoomOut = menu.find((item) => item.label === "Zoom Out");
+  const factor = () => 1.2 ** contents.zoomLevel;
+
+  zoomIn.click();
+  zoomIn.click();
+  assert.ok(Math.abs(factor() - 1.05 ** 2) < 1e-9, `expected 1.1025, got ${factor()}`);
+
+  zoomOut.click();
+  assert.ok(Math.abs(factor() - 1.05) < 1e-9, `expected 1.05, got ${factor()}`);
+
+  const maxed = fakeWindow({ zoomLevel: 9 });
+  const maxedMenu = viewMenu(
+    buildDesktopApplicationMenuTemplate({
+      platform: "darwin",
+      locale: "en-US",
+      getWindow: () => maxed,
+    }),
+  );
+  maxedMenu.find((item) => item.label === "Zoom In").click();
+  assert.equal(maxed.webContents.getZoomLevel(), 9);
+
+  const minned = fakeWindow({ zoomLevel: -8 });
+  const minnedMenu = viewMenu(
+    buildDesktopApplicationMenuTemplate({
+      platform: "darwin",
+      locale: "en-US",
+      getWindow: () => minned,
+    }),
+  );
+  minnedMenu.find((item) => item.label === "Zoom Out").click();
+  assert.equal(minned.webContents.getZoomLevel(), -8);
 });
 
 test("application menu resolves the active Control Plane window at click time", () => {

@@ -35,6 +35,10 @@ test("Windows overlay mirrors the macOS flex spacer inside the titlebar", () => 
   assert.match(appStyles, /--native-titlebar-controls-right-width:[\s\S]*?calc\(100vw - env\(titlebar-area-x, 0px\) - env\(titlebar-area-width, 100vw\)\)/);
   assert.match(styles, /--windows-native-window-control-width: var\(--native-titlebar-controls-right-width\);/);
   assert.match(styles, /width: var\(--windows-native-window-control-width\);\s*flex: 0 0 var\(--windows-native-window-control-width\);/);
+  assert.match(
+    styles,
+    /\.windows-native-window-control-space::before \{[\s\S]*?width: 1px;[\s\S]*?height: 18px;[\s\S]*?background: color-mix\(in srgb, var\(--line\) 72%, transparent\);/,
+  );
   assert.doesNotMatch(styles, /native-windows-titlebar/);
   assert.doesNotMatch(styles, /\.control-plane-actions\s*\{[^}]*position:\s*absolute/s);
   assert.match(theme, /setWindowChromeTheme\?\.\(theme\)/);
