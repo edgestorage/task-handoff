@@ -71,6 +71,12 @@ function resolveNodeAgentDataDir(env = process.env) {
   return path.resolve(env.TASK_HANDOFF_DESKTOP_NODE_AGENT_DATA_DIR || env.TASK_HANDOFF_NODE_AGENT_DATA_DIR || path.join(resolveDataDir(env), "node-agent"));
 }
 
+function resolveAssistantWorkspaceDir(env = process.env) {
+  return path.resolve(
+    env.TASK_HANDOFF_ASSISTANT_WORKSPACE_DIR || path.join(os.homedir(), ".config", "task-handoff", "th-assistant"),
+  );
+}
+
 function resolveNodeAgentIpcPath(env = process.env) {
   if (env.TASK_HANDOFF_DESKTOP_NODE_AGENT_IPC_PATH || env.TASK_HANDOFF_NODE_AGENT_IPC_PATH) {
     return path.resolve(env.TASK_HANDOFF_DESKTOP_NODE_AGENT_IPC_PATH || env.TASK_HANDOFF_NODE_AGENT_IPC_PATH);
@@ -289,6 +295,7 @@ module.exports = {
   readBundledCloudEnvironment,
   repoRoot,
   resolveCliEntry,
+  resolveAssistantWorkspaceDir,
   resolveControlPlaneAuthMode,
   resolveControlPlaneHost,
   resolveControlPlanePort,

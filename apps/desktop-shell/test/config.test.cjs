@@ -13,6 +13,7 @@ const {
   resolveControlPlaneAuthMode,
   resolveControlPlaneHost,
   resolveControlPlanePort,
+  resolveAssistantWorkspaceDir,
   resolveDataDir,
   resolveDesktopProcessCwd,
   resolveDesktopProcessEnv,
@@ -38,6 +39,7 @@ test("desktop config resolves control plane defaults", () => {
   assert.equal(resolveNodeAgentHost(env), "127.0.0.1");
   assert.equal(resolveNodeAgentPort(env), 18091);
   assert.equal(nodeAgentUrl({ env }), "http://127.0.0.1:18091");
+  assert.equal(resolveAssistantWorkspaceDir(env), path.join(os.homedir(), ".config", "task-handoff", "th-assistant"));
   assert.match(resolveDataDir(env), /desktop-control-plane$/);
   assert.match(resolveNodeAgentDataDir(env), /desktop-control-plane\/node-agent$/);
   assert.match(resolveNodeAgentIpcPath(env), /task-handoff-node-agent-.+\.sock$/);
@@ -52,6 +54,7 @@ test("desktop config honors environment overrides", () => {
     TASK_HANDOFF_DESKTOP_NODE_AGENT_PORT: "19092",
     TASK_HANDOFF_DESKTOP_DATA_DIR: "/tmp/task-handoff-desktop",
     TASK_HANDOFF_DESKTOP_NODE_AGENT_DATA_DIR: "/tmp/task-handoff-node-agent",
+    TASK_HANDOFF_ASSISTANT_WORKSPACE_DIR: "/tmp/task-handoff-assistant",
     TASK_HANDOFF_DESKTOP_NODE_AGENT_IPC_PATH: "/tmp/task-handoff-node-agent.sock",
     TASK_HANDOFF_DESKTOP_NODE_AGENT_CONTROL_ENDPOINT: "ipc://custom",
     TASK_HANDOFF_DESKTOP_CONTROL_PLANE_AUTH_MODE: "password",
@@ -64,6 +67,7 @@ test("desktop config honors environment overrides", () => {
   assert.equal(nodeAgentUrl({ env }), "http://0.0.0.0:19092");
   assert.equal(resolveDataDir(env), "/tmp/task-handoff-desktop");
   assert.equal(resolveNodeAgentDataDir(env), "/tmp/task-handoff-node-agent");
+  assert.equal(resolveAssistantWorkspaceDir(env), "/tmp/task-handoff-assistant");
   assert.equal(resolveNodeAgentIpcPath(env), "/tmp/task-handoff-node-agent.sock");
   assert.equal(resolveNodeAgentControlEndpoint(env), "ipc://custom");
   assert.equal(resolveControlPlaneAuthMode(env), "password");

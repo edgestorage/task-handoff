@@ -1,4 +1,4 @@
-export type FeatureFlag = "officialAccount" | "agentRuns" | "thMiniApps";
+export type FeatureFlag = "officialAccount" | "agentRuns" | "thMiniApps" | "thAssistant";
 
 declare const __TASK_HANDOFF_FEATURE_FLAGS__: Readonly<Record<FeatureFlag, boolean>>;
 

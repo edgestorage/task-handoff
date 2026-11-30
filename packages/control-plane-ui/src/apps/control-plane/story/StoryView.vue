@@ -829,6 +829,7 @@ let storyPointerClientY = 0;
 let dragStartOrder: string[] = [];
 const storyCatalog = useStoryCatalog();
 const { boundTriggers, isTriggerBound, toggleTrigger, triggerActionKey, triggerBusyKey, triggerTemplates } = useAiSessionTriggers();
+const thAssistantEnabled = isFeatureEnabled("thAssistant");
 const localAssistantQuery = useQuery({
   queryKey: controlPlaneQueryKeys.localAssistantStory,
   queryFn: ({ signal }) => sharedControlPlaneClient.stories.localAssistant(signal),
@@ -836,12 +837,12 @@ const localAssistantQuery = useQuery({
 const localAssistantEntry = computed(() => localAssistantQuery.data.value);
 const localAssistantSnapshot = computed(() => localAssistantEntry.value?.status === "available" ? localAssistantEntry.value.snapshot : undefined);
 const localAssistantState = computed(() => localAssistantListState(localAssistantEntry.value, localAssistantQuery.isPending.value));
-const localAssistantStory = computed(() => localAssistantState.value === "visible" ? localAssistantSnapshot.value?.story : undefined);
-const localAssistantHidden = computed(() => localAssistantState.value === "hidden");
-const localAssistantPlaceholderVisible = computed(() => localAssistantState.value === "loading" || localAssistantState.value === "unavailable");
+const localAssistantStory = computed(() => thAssistantEnabled && localAssistantState.value === "visible" ? localAssistantSnapshot.value?.story : undefined);
+const localAssistantHidden = computed(() => thAssistantEnabled && localAssistantState.value === "hidden");
+const localAssistantPlaceholderVisible = computed(() => thAssistantEnabled && (localAssistantState.value === "loading" || localAssistantState.value === "unavailable"));
 const localAssistantStoryIds = computed(() => new Set(localAssistantSnapshot.value ? [localAssistantSnapshot.value.story.id] : []));
 const visibleLocalAssistantStory = computed(() => (
-  localAssistantStory.value && nodeIsVisible(props.nodeFilter, localAssistantStory.value.ownerNodeId)
+  thAssistantEnabled && localAssistantStory.value && nodeIsVisible(props.nodeFilter, localAssistantStory.value.ownerNodeId)
     ? localAssistantStory.value
     : undefined
 ));

@@ -35,6 +35,7 @@ import { useMobileControlPlaneRuntime } from '../control-plane/use-mobile-contro
 import { useActiveDirectories } from '../directories/use-directories';
 import { nodeDisplayName } from '../directories/presentation';
 import { useI18n } from '../i18n';
+import { isMobileFeatureEnabled } from '../platform/build-variant';
 import { getExpandedStoryKeys, subscribeExpandedStoryKeys, toggleExpandedStoryKey } from './story-expansion-preferences';
 import {
   groupStoryTreeSessions,
@@ -120,7 +121,11 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
     const node = nodesById.get(nodeId);
     return node ? nodeDisplayName(node, t) : nodeId;
   }, [nodesById, t]);
-  const assistantPresentation = useMemo(() => mobileLocalAssistantPresentation(localAssistant), [localAssistant]);
+  const thAssistantEnabled = isMobileFeatureEnabled('thAssistant');
+  const assistantPresentation = useMemo(
+    () => thAssistantEnabled ? mobileLocalAssistantPresentation(localAssistant) : { kind: 'none' as const },
+    [localAssistant, thAssistantEnabled],
+  );
   const assistantStory = assistantPresentation.kind === 'visible' ? assistantPresentation.story : undefined;
   const assistantSnapshot = assistantPresentation.kind === 'visible' || assistantPresentation.kind === 'hidden' ? assistantPresentation.snapshot : undefined;
   const assistantPlaceholder = assistantPresentation.kind === 'unavailable';

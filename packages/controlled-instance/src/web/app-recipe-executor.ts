@@ -2,24 +2,33 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { createGunzip } from "node:zlib";
 import type { AppManagementOperation, AppManagementProgress, FinalComputerCapabilities } from "@task-handoff/protocol/control-plane";
 import { resolveExecutable } from "@task-handoff/core/core/executable-resolver";
 import { commandInvocation, quoteCommandInterpreterArgument } from "@task-handoff/core/core/command-invocation";
 import { managedNativeAppRoot, readNativeAppManifest, validNativePackageIntegrity, type NativeAppManifest } from "@task-handoff/app-runtime";
 import type { ArchiveInstallRecipe, InstallRecipe, NativePackageInstallRecipe, NodePackageInstallRecipe, SystemPackageInstallRecipe } from "@task-handoff/app-runtime/types";
 import { atomicWriteJsonSync } from "@task-handoff/core/storage/atomic-write";
-import { extract as extractTar, list as listTar, type ReadEntry } from "tar";
+import { extract as extractTar, list as listTarForXz, type ReadEntry } from "tar";
 import type { AppInstallEnvironmentManager, AppInstallExecutionPolicy } from "./app-install-environment";
 
 import { commitArchiveTransaction } from "./archive-transaction";
+import {
+  ArchiveArtifactError,
+  DEFAULT_ARCHIVE_MAX_BYTES,
+  createArchiveValidator as createSharedArchiveValidator,
+  canonicalHttpsArtifactUrl,
+  downloadVerifiedArtifact,
+  extractTarGzArtifact,
+  fetchHttpsArtifactResponse,
+  inspectTarGzArtifact,
+  listExtractedFiles,
+  replaceDirectoryAtomically,
+  safeRelativeArchivePath as safeSharedRelativeArchivePath,
+  validateArchiveEntries as validateSharedArchiveEntries,
+} from "@task-handoff/runtime-shared/archive-artifact";
 
 const MAX_LOG_CHARS = 8_192;
-const MAX_ARCHIVE_BYTES = 512 * 1024 * 1024;
-const MAX_ARCHIVE_ENTRIES = 100_000;
-const MAX_EXTRACTED_BYTES = 2 * 1024 * 1024 * 1024;
-const MAX_ARTIFACT_REDIRECTS = 8;
-const ARTIFACT_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MAX_ARCHIVE_BYTES = DEFAULT_ARCHIVE_MAX_BYTES;
 const NPM_REGISTRY_PROBE_TIMEOUT_MS = 3_000;
 const DOWNLOAD_TOTAL_TIMEOUT_MS = 10 * 60_000;
 const DOWNLOAD_IDLE_TIMEOUT_MS = 60_000;
@@ -266,23 +275,24 @@ function npmRetirementCleanupCommand(command: AppRecipeCommand, destination: str
 }
 
 function safeRelativeArchivePath(value: string) {
-  const normalized = value.replaceAll("\\", "/").replace(/^(?:\.\/)+/, "");
-  if (!normalized || normalized.startsWith("/") || /^[a-zA-Z]:\//.test(normalized)) return undefined;
-  const segments = normalized.split("/").filter((segment) => segment && segment !== ".");
-  if (!segments.length || segments.some((segment) => segment === "..")) return undefined;
-  return segments.join("/");
+  return safeSharedRelativeArchivePath(value);
+}
+
+function appArchiveError(error: unknown) {
+  if (error instanceof AppRecipeExecutionError) return error;
+  if (error instanceof ArchiveArtifactError) {
+    const code = error.code === "invalid_artifact_url" ? "invalid_builtin_recipe" : error.code;
+    return new AppRecipeExecutionError(code, error.message, error.retryable);
+  }
+  return error;
 }
 
 export function validateArchiveEntries(entries: Array<{ path: string; type?: "file" | "directory" | "symlink" | "hardlink" }>) {
-  const normalized: string[] = [];
-  for (const entry of entries) {
-    const safePath = safeRelativeArchivePath(entry.path);
-    if (!safePath || entry.type === "symlink" || entry.type === "hardlink") {
-      throw new AppRecipeExecutionError("unsafe_archive", "The built-in artifact contains an unsafe path or link.");
-    }
-    normalized.push(safePath);
+  try {
+    return validateSharedArchiveEntries(entries);
+  } catch (error) {
+    throw appArchiveError(error);
   }
-  return normalized;
 }
 
 function controlledPath(baseDir: string, relativePath: string) {
@@ -295,48 +305,6 @@ function controlledPath(baseDir: string, relativePath: string) {
   return resolved;
 }
 
-function managedHttpsUrl(value: string | URL) {
-  try {
-    const url = value instanceof URL ? new URL(value.toString()) : new URL(value.trim());
-    if (url.protocol !== "https:" || !url.hostname || url.username || url.password || url.search || url.hash) return undefined;
-    return url;
-  } catch {
-    return undefined;
-  }
-}
-
-async function fetchHttpsArtifact(url: string, fetcher: typeof fetch, init: RequestInit = {}) {
-  let current = managedHttpsUrl(url);
-  if (!current) throw new AppRecipeExecutionError("invalid_builtin_recipe", "Managed artifacts require a canonical HTTPS URL without credentials, query strings, or fragments.");
-  for (let redirects = 0; ; redirects += 1) {
-    let response: Response;
-    try {
-      response = await fetcher(current.toString(), { ...init, redirect: "manual" });
-    } catch (error) {
-      throw new AppRecipeExecutionError("download_failed", error instanceof Error ? error.message : String(error), true);
-    }
-    if (response.url) {
-      if (!managedHttpsUrl(response.url)) {
-        throw new AppRecipeExecutionError("invalid_builtin_recipe", "Managed artifacts must not redirect to an unsafe URL.");
-      }
-    }
-    if (!ARTIFACT_REDIRECT_STATUSES.has(response.status)) return response;
-    if (redirects >= MAX_ARTIFACT_REDIRECTS) {
-      throw new AppRecipeExecutionError("download_failed", "The artifact download exceeded the redirect limit.", true);
-    }
-    const location = response.headers.get("location");
-    if (!location) throw new AppRecipeExecutionError("download_failed", "The artifact download returned a redirect without a location.", true);
-    let next: URL;
-    try {
-      next = new URL(location, current);
-    } catch {
-      throw new AppRecipeExecutionError("download_failed", "The artifact download returned an invalid redirect location.", true);
-    }
-    current = managedHttpsUrl(next);
-    if (!current) throw new AppRecipeExecutionError("invalid_builtin_recipe", "Managed artifacts must not redirect to an unsafe URL.");
-  }
-}
-
 async function downloadArtifact(
   url: string,
   destination: string,
@@ -345,145 +313,51 @@ async function downloadArtifact(
   onProgress?: AppRecipeExecutionContext["onPhase"],
   timeouts: { totalMs: number; idleMs: number } = { totalMs: DOWNLOAD_TOTAL_TIMEOUT_MS, idleMs: DOWNLOAD_IDLE_TIMEOUT_MS },
 ) {
-  if (verification.integrity && !validNativePackageIntegrity(verification.integrity)) {
-    throw new AppRecipeExecutionError("invalid_builtin_recipe", "The managed artifact integrity value is invalid.");
-  }
-  const integrityMatch = verification.integrity?.match(/^(sha256|sha512)-(.+)$/);
-  const algorithm = integrityMatch?.[1] || "sha256";
-  const expected = integrityMatch?.[2] || verification.sha256;
-  if (!expected || (!integrityMatch && !/^[a-f0-9]{64}$/i.test(expected))) {
-    throw new AppRecipeExecutionError("invalid_builtin_recipe", "Managed artifacts require HTTPS and an exact SHA-256 or SRI checksum.");
-  }
-  const controller = new AbortController();
-  let timedOut: "total" | "idle" | undefined;
-  let idleTimer: ReturnType<typeof setTimeout> | undefined;
-  let rejectTimeout = (_error: AppRecipeExecutionError) => {};
-  const timeout = new Promise<never>((_resolve, reject) => { rejectTimeout = reject; });
-  const timeoutError = () => new AppRecipeExecutionError(
-    "download_timeout",
-    timedOut === "idle"
-      ? `Artifact download received no data for ${timeouts.idleMs}ms.`
-      : `Artifact download timed out after ${timeouts.totalMs}ms.`,
-    true,
-  );
-  const fail = (kind: "total" | "idle") => {
-    if (timedOut) return;
-    timedOut = kind;
-    controller.abort();
-    rejectTimeout(timeoutError());
-  };
-  const totalTimer = setTimeout(() => fail("total"), Math.max(1, timeouts.totalMs));
-  totalTimer.unref?.();
-  const resetIdle = () => {
-    if (timedOut) return;
-    if (idleTimer) clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => fail("idle"), Math.max(1, timeouts.idleMs));
-    idleTimer.unref?.();
-  };
-  resetIdle();
-  let fd: number | undefined;
-  let iterator: AsyncIterator<Uint8Array> | undefined;
   try {
-    const response = await Promise.race([fetchHttpsArtifact(url, fetcher, { signal: controller.signal }), timeout]);
-    if (!response.ok || !response.body) throw new AppRecipeExecutionError("download_failed", `Artifact download failed with HTTP ${response.status}.`, true);
-    const declaredLength = Number(response.headers.get("content-length"));
-    if (Number.isFinite(declaredLength) && declaredLength > MAX_ARCHIVE_BYTES) throw new AppRecipeExecutionError("artifact_too_large", "Artifact exceeds the managed download limit.");
-    fd = fs.openSync(destination, "wx", 0o600);
-    const hash = crypto.createHash(algorithm);
-    let received = 0;
-    iterator = (response.body as unknown as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]();
-    for (;;) {
-      resetIdle();
-      const next = await Promise.race([iterator.next(), timeout]);
-      resetIdle();
-      if (next.done) break;
-      const chunk = next.value;
-      received += chunk.byteLength;
-      if (received > MAX_ARCHIVE_BYTES) throw new AppRecipeExecutionError("artifact_too_large", "Artifact exceeds the managed download limit.");
-      fs.writeSync(fd, chunk);
-      hash.update(chunk);
-      onProgress?.("download", { current: received, ...(Number.isFinite(declaredLength) && declaredLength > 0 ? { total: declaredLength } : {}), unit: "bytes" });
-    }
-    const actual = integrityMatch ? hash.digest("base64") : hash.digest("hex");
-    if (integrityMatch ? actual !== expected : actual.toLowerCase() !== expected.toLowerCase()) {
-      throw new AppRecipeExecutionError("checksum_mismatch", "Artifact checksum does not match the built-in recipe.");
-    }
+    await downloadVerifiedArtifact({
+      url,
+      destination,
+      fetcher,
+      ...verification,
+      maxArtifactBytes: MAX_ARCHIVE_BYTES,
+      totalTimeoutMs: timeouts.totalMs,
+      idleTimeoutMs: timeouts.idleMs,
+      onProgress: ({ receivedBytes, totalBytes }) => onProgress?.("download", {
+        current: receivedBytes,
+        ...(totalBytes ? { total: totalBytes } : {}),
+        unit: "bytes",
+      }),
+    });
   } catch (error) {
-    if (timedOut) throw timeoutError();
-    throw error;
-  } finally {
-    clearTimeout(totalTimer);
-    if (idleTimer) clearTimeout(idleTimer);
-    if (timedOut) {
-      try { void iterator?.return?.().catch(() => undefined); } catch {}
-    }
-    if (fd !== undefined) fs.closeSync(fd);
+    throw appArchiveError(error);
   }
 }
-
 function manifestPath(stateDir: string, appId: string) {
   return path.join(stateDir, "manifests", `${appId}.json`);
 }
 
 function walkOwnedFiles(root: string, current = root): string[] {
-  const directory=fs.lstatSync(current);
-  if(directory.isSymbolicLink() || !directory.isDirectory())throw new AppRecipeExecutionError("unsafe_archive","Archive root must be a real directory.");
-  const values: string[] = [];
-  for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
-    const absolute = path.join(current, entry.name);
-    const relative = path.relative(root, absolute);
-    const stat = fs.lstatSync(absolute);
-    if (stat.isSymbolicLink()) throw new AppRecipeExecutionError("unsafe_archive", "Extracted archive contains a symbolic link.");
-    if (stat.isDirectory()) values.push(...walkOwnedFiles(root, absolute));
-    else if (stat.isFile()) values.push(relative.split(path.sep).join("/"));
-    else throw new AppRecipeExecutionError("unsafe_archive", "Extracted archive contains an unsupported file type.");
+  try {
+    return listExtractedFiles(root, current);
+  } catch (error) {
+    throw appArchiveError(error);
   }
-  return values.sort();
-}
-
-function archiveEntryKind(entry: ReadEntry) {
-  if (["File", "OldFile", "ContiguousFile"].includes(entry.type)) return "file" as const;
-  if (["Directory", "GNUDumpDir"].includes(entry.type)) return "directory" as const;
-  if (entry.type === "SymbolicLink") return "symlink" as const;
-  if (entry.type === "Link") return "hardlink" as const;
-  return undefined;
 }
 
 function createArchiveValidator() {
-  const paths = new Set<string>();
-  let entries = 0;
-  let extractedBytes = 0;
+  const validate = createSharedArchiveValidator();
   return (entry: ReadEntry) => {
-    if (entry.meta) return true;
-    const kind = archiveEntryKind(entry);
-    if (!kind) throw new AppRecipeExecutionError("unsafe_archive", `Archive contains unsupported entry type ${entry.type}.`);
-    if (entry.path.includes("\\") || entry.path.includes("\0")) {
-      throw new AppRecipeExecutionError("unsafe_archive", "The built-in artifact contains an unsafe path.");
+    try {
+      return validate(entry);
+    } catch (error) {
+      throw appArchiveError(error);
     }
-    const [safePath] = validateArchiveEntries([{ path: entry.path, type: kind }]);
-    if (paths.has(safePath)) throw new AppRecipeExecutionError("unsafe_archive", `Archive contains duplicate path: ${safePath}`);
-    paths.add(safePath);
-    entries += 1;
-    if (entries > MAX_ARCHIVE_ENTRIES) throw new AppRecipeExecutionError("archive_too_large", "Artifact contains too many entries.");
-    if (!Number.isSafeInteger(entry.size) || entry.size < 0) throw new AppRecipeExecutionError("unsafe_archive", "Artifact contains an invalid entry size.");
-    extractedBytes += entry.size;
-    if (extractedBytes > MAX_EXTRACTED_BYTES) throw new AppRecipeExecutionError("archive_too_large", "Extracted artifact exceeds the managed size limit.");
-    return true;
   };
 }
 
 async function pipeArchive(recipe: ArchiveInstallRecipe, artifact: string, target: NodeJS.WritableStream, timeoutMs: number) {
-  if (recipe.format === "zip") throw new AppRecipeExecutionError("unsupported_archive_format", "ZIP managed artifacts are not enabled by this controlled instance.");
-  if (recipe.format === "tar.gz") {
-    const source = fs.createReadStream(artifact).pipe(createGunzip());
-    const timer = setTimeout(() => source.destroy(new Error(`Archive decompression timed out after ${timeoutMs}ms.`)), timeoutMs);
-    timer.unref?.();
-    try {
-      await consumeArchiveStream(source, target);
-    } finally {
-      clearTimeout(timer);
-    }
-    return;
+  if (recipe.format !== "tar.xz") {
+    throw new AppRecipeExecutionError("unsupported_archive_format", `Managed archive format ${recipe.format} is not handled by this path.`);
   }
   const child = spawn("xz", ["-dc", "--", artifact], { shell: false, stdio: ["ignore", "pipe", "pipe"] });
   let stderr = "";
@@ -587,12 +461,28 @@ function abortWritable(target: NodeJS.WritableStream, error: unknown) {
 }
 
 async function inspectArchive(recipe: ArchiveInstallRecipe, artifact: string) {
+  if (recipe.format === "tar.gz") {
+    try {
+      await inspectTarGzArtifact(artifact, { timeoutMs: 60_000 });
+    } catch (error) {
+      throw appArchiveError(error);
+    }
+    return;
+  }
   const validate = createArchiveValidator();
-  const parser = listTar({ strict: true, maxMetaEntrySize: 1024 * 1024, filter: (_entryPath, entry) => validate(entry as ReadEntry) });
+  const parser = listTarForXz({ strict: true, maxMetaEntrySize: 1024 * 1024, filter: (_entryPath, entry) => validate(entry as ReadEntry) });
   await pipeArchive(recipe, artifact, parser, 60_000);
 }
 
 async function extractArchive(recipe: ArchiveInstallRecipe, artifact: string, destination: string) {
+  if (recipe.format === "tar.gz") {
+    try {
+      await extractTarGzArtifact(artifact, destination, { timeoutMs: 5 * 60_000 });
+    } catch (error) {
+      throw appArchiveError(error);
+    }
+    return;
+  }
   const validate = createArchiveValidator();
   const unpack = extractTar({
     cwd: destination,
@@ -763,17 +653,7 @@ function writeManagedNodePackageManifest(staging: string, appId: string, recipe:
 }
 
 function replaceManagedNodePackage(installBaseDir: string, appId: string, staging: string) {
-  const target = managedNodePackageRoot(installBaseDir, appId);
-  const previous = `${target}.previous-${crypto.randomUUID()}`;
-  fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
-  if (fs.existsSync(target)) fs.renameSync(target, previous);
-  try {
-    fs.renameSync(staging, target);
-  } catch (error) {
-    if (fs.existsSync(previous)) fs.renameSync(previous, target);
-    throw error;
-  }
-  fs.rmSync(previous, { recursive: true, force: true });
+  replaceDirectoryAtomically(managedNodePackageRoot(installBaseDir, appId), staging);
 }
 
 function npmTarballUrl(registry: string | undefined, packageName: string, packageVersion: string) {
@@ -808,11 +688,20 @@ function npmRegistryCandidates(primary: string | undefined, env: NodeJS.ProcessE
 }
 
 async function probeNpmPackageUrl(url: string, fetcher: typeof fetch) {
-  const response = await fetchHttpsArtifact(url, fetcher, {
-    method: "GET",
-    headers: { range: "bytes=0-0" },
-    signal: AbortSignal.timeout(NPM_REGISTRY_PROBE_TIMEOUT_MS),
-  });
+  let response: Response;
+  try {
+    response = await fetchHttpsArtifactResponse({
+      url,
+      fetcher,
+      init: {
+        method: "GET",
+        headers: { range: "bytes=0-0" },
+        signal: AbortSignal.timeout(NPM_REGISTRY_PROBE_TIMEOUT_MS),
+      },
+    });
+  } catch (error) {
+    throw appArchiveError(error);
+  }
   try {
     if (!response.ok) throw new AppRecipeExecutionError("npm_registry_unavailable", `HTTP ${response.status}`, true);
   } finally {
@@ -828,7 +717,7 @@ async function selectNpmPackageSource(
   context: AppRecipeExecutionContext,
 ) {
   if (recipe.tarballUrl) {
-    const tarballUrl = managedHttpsUrl(recipe.tarballUrl);
+    const tarballUrl = canonicalHttpsArtifactUrl(recipe.tarballUrl);
     if (!tarballUrl) throw new AppRecipeExecutionError("invalid_builtin_recipe", "The native package tarball URL must be canonical HTTPS without credentials, query strings, or fragments.");
     return tarballUrl.toString();
   }
@@ -901,47 +790,24 @@ function validateNativeRecipe(recipe: NativePackageInstallRecipe) {
   }
 }
 
-async function pipeNpmTarball(artifact: string, target: NodeJS.WritableStream, timeoutMs: number) {
-  const source = fs.createReadStream(artifact).pipe(createGunzip());
-  const timer = setTimeout(() => source.destroy(new Error(`Package decompression timed out after ${timeoutMs}ms.`)), timeoutMs);
-  timer.unref?.();
-  try {
-    await consumeArchiveStream(source, target);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 function createNpmPackageValidator() {
-  const validate = createArchiveValidator();
-  return (entry: ReadEntry) => {
-    if (!entry.meta && !entry.path.startsWith("package/")) {
-      throw new AppRecipeExecutionError("unsafe_archive", "The npm package tarball must contain a single package root.");
-    }
-    return validate(entry);
-  };
+  return createSharedArchiveValidator({ rootDirectory: "package" });
 }
 
 async function inspectNpmPackage(artifact: string) {
-  const validate = createNpmPackageValidator();
-  const parser = listTar({ strict: true, maxMetaEntrySize: 1024 * 1024, filter: (_entryPath, entry) => validate(entry as ReadEntry) });
-  await pipeNpmTarball(artifact, parser, 60_000);
+  try {
+    await inspectTarGzArtifact(artifact, { rootDirectory: "package", timeoutMs: 60_000 });
+  } catch (error) {
+    throw appArchiveError(error);
+  }
 }
 
 async function extractNpmPackage(artifact: string, destination: string) {
-  const validate = createNpmPackageValidator();
-  const unpack = extractTar({
-    cwd: destination,
-    strict: true,
-    preservePaths: false,
-    preserveOwner: false,
-    strip: 1,
-    maxDepth: 100,
-    unlink: true,
-    maxMetaEntrySize: 1024 * 1024,
-    filter: (_entryPath, entry) => validate(entry as ReadEntry),
-  });
-  await pipeNpmTarball(artifact, unpack, 5 * 60_000);
+  try {
+    await extractTarGzArtifact(artifact, destination, { rootDirectory: "package", timeoutMs: 5 * 60_000 });
+  } catch (error) {
+    throw appArchiveError(error);
+  }
 }
 
 function nativePackageRoot(installBaseDir: string, appId: string) {
@@ -981,18 +847,7 @@ function writeNativePackageManifest(staging: string, installRoot: string, appId:
 }
 
 function replaceNativePackage(installBaseDir: string, appId: string, staging: string) {
-  const target = nativePackageRoot(installBaseDir, appId);
-  const previous = `${target}.previous-${crypto.randomUUID()}`;
-  fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
-  if (fs.existsSync(target)) fs.renameSync(target, previous);
-  try {
-    fs.renameSync(staging, target);
-  } catch (error) {
-    if (fs.existsSync(target)) fs.rmSync(target, { recursive: true, force: true });
-    if (fs.existsSync(previous)) fs.renameSync(previous, target);
-    throw error;
-  }
-  fs.rmSync(previous, { recursive: true, force: true });
+  replaceDirectoryAtomically(nativePackageRoot(installBaseDir, appId), staging);
 }
 
 async function executeNativePackage(

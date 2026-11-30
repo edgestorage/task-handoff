@@ -9,6 +9,7 @@ import { useActiveAiSessionsSnapshot } from '../src/ai-sessions/use-active-sessi
 import { mobileLightColors } from '../src/components/theme';
 import { useMobileControlPlaneRuntime, type MobileControlPlaneDomain } from '../src/control-plane/use-mobile-control-plane-runtime';
 import { useActiveDirectories } from '../src/directories/use-directories';
+import { isMobileFeatureEnabled } from '../src/platform/build-variant';
 import { useStoryNodeFilter } from '../src/stories/use-story-node-filter';
 import { updateStoryViewPreferences } from '../src/stories/story-view-preferences';
 
@@ -16,6 +17,7 @@ jest.mock('../src/control-plane/use-mobile-control-plane-runtime', () => { const
 jest.mock('../src/directories/use-directories', () => ({ useActiveDirectories: jest.fn() }));
 jest.mock('../src/ai-sessions/use-active-sessions', () => ({ useActiveAiSessionsRuntime: () => ({}), useActiveAiSessionsSnapshot: jest.fn() }));
 jest.mock('../src/stories/use-story-node-filter', () => ({ useStoryNodeFilter: jest.fn() }));
+jest.mock('../src/platform/build-variant', () => ({ isMobileFeatureEnabled: jest.fn(() => true) }));
 jest.mock('@react-native-menu/menu', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   const { Pressable, Text } = jest.requireActual<typeof import('react-native')>('react-native');
@@ -72,8 +74,10 @@ const mockRuntime = jest.mocked(useMobileControlPlaneRuntime);
 const mockDirectories = jest.mocked(useActiveDirectories);
 const mockSessions = jest.mocked(useActiveAiSessionsSnapshot);
 const mockNodeFilter = jest.mocked(useStoryNodeFilter);
+const mockFeatureEnabled = jest.mocked(isMobileFeatureEnabled);
 
 beforeEach(() => {
+  mockFeatureEnabled.mockReturnValue(true);
   mockNodeFilter.mockReturnValue({ filter: { kind: 'all' }, setFilter: jest.fn() });
   updateStoryViewPreferences({ manualKeys: [], sortMode: 'name', viewMode: 'compact' });
 });
@@ -492,6 +496,44 @@ describe('<StoryInbox />', () => {
 
     await waitFor(() => expect(screen.getByTestId('story-assistant-unavailable')).toBeTruthy());
     expect(screen.getByText('Assistant is unavailable')).toBeTruthy();
+    await screen.unmount();
+  });
+
+  test('hides the local assistant entry when the TH Assistant UI flag is disabled', async () => {
+    const assistantStory: Story = {
+      id: 'story-assistant', ownerNodeId: 'node-a', title: 'Persisted Assistant Title', actions: [], documents: [],
+      createdAt: '2026-09-04T00:00:00.000Z', updatedAt: '2026-09-04T00:00:00.000Z',
+    };
+    const ordinary: Story = { ...assistantStory, id: 'story-a', title: 'Alpha' };
+    const snapshot = {
+      protocolVersion: '2026-11-29',
+      nodeId: 'node-a',
+      story: assistantStory,
+      assistant: {
+        storyId: assistantStory.id,
+        targetInstanceId: 'instance-a',
+        cwdFolderId: 'folder-assistant',
+        revision: 3,
+        createdAt: '2026-11-29T00:00:00.000Z',
+        updatedAt: '2026-11-29T00:00:00.000Z',
+      },
+    };
+    mockFeatureEnabled.mockImplementation((flag) => flag !== 'thAssistant');
+    mockRuntime.mockReturnValue({ api: { stories: {
+      list: jest.fn().mockResolvedValue({ stories: [assistantStory, ordinary], unavailableNodeIds: [] }),
+      localAssistant: jest.fn().mockResolvedValue({ status: 'available', snapshot }),
+    } } } as unknown as ReturnType<typeof useMobileControlPlaneRuntime>);
+    mockDirectories.mockReturnValue({ state: {
+      nodes: [{ id: 'node-a', name: 'Node A', status: 'online', health: 'ok' }],
+      instances: [],
+    } } as unknown as ReturnType<typeof useActiveDirectories>);
+    mockSessions.mockReturnValue(ControlPlaneAiSessionsSchema.parse({ updatedAt: '2026-09-04T00:00:00.000Z', instances: [] }));
+
+    const screen = await render(<StoryInbox onEdit={jest.fn()} onNewSession={jest.fn()} onOpen={jest.fn()} onOpenDocument={jest.fn()} onOpenSession={jest.fn()} />);
+
+    await waitFor(() => expect(screen.getByText('Alpha')).toBeTruthy());
+    expect(screen.queryByText(ASSISTANT_STORY_TITLE)).toBeNull();
+    expect(screen.queryByTestId('story-row-node-a:story-assistant')).toBeNull();
     await screen.unmount();
   });
 

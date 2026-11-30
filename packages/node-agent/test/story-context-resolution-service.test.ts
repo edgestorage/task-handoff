@@ -52,6 +52,7 @@ async function fixture(options: {
   instances?: unknown[];
   memberSessionIds?: string[];
   fetchImpl?: typeof fetch;
+  assistantPrompt?: (storyId: string) => Promise<string | undefined>;
 } = {}) {
   const database = await createStoryDatabaseFixture("task-handoff-story-context-resolution-");
   await database.repository.stories.insert({
@@ -77,6 +78,7 @@ async function fixture(options: {
     fetchImpl: options.fetchImpl,
     listAgentRunMemberSessionIds: () => options.memberSessionIds || [],
     closedSessionTimeoutMs: 50,
+    assistantPrompt: options.assistantPrompt,
   });
   return {
     database,
@@ -108,6 +110,34 @@ test("session-create resolution returns no injected context without settings and
     assert.equal(missing.renderedContext.includes("Beta renamed"), false);
     assert.equal(missing.omittedProjectCount, 1);
     assert.ok(missing.diagnostics.some((entry) => entry.code === "story-context-project-missing" && entry.resourceId === "folder_b"));
+  } finally { await context.close(); }
+});
+
+test("TH Assistant product instructions are injected only for the assistant Story and stay before user instructions", async () => {
+  const context = await fixture({
+    assistantPrompt: async (storyId) => storyId === "story_1" ? "PRODUCT ASSISTANT RULES" : undefined,
+  });
+  await context.database.repository.stories.insert({
+    id: "story_2",
+    title: "Ordinary Story",
+    createdAt: NOW,
+    updatedAt: NOW,
+    maxIdleAiSessions: 5,
+    nextDocumentSequence: 1,
+  });
+  try {
+    await context.settings.update("story_1", {
+      expectedRevision: 0,
+      projectFolderIds: [],
+      appendedPrompt: "USER STORY RULES",
+    });
+    const assistant = await context.resolve.resolve({ storyId: "story_1", purpose: "session-create", excludeSessionIds: [] });
+    assert.ok(assistant.renderedContext.startsWith("## TH Assistant product instructions\nPRODUCT ASSISTANT RULES"));
+    assert.ok(assistant.renderedContext.indexOf("PRODUCT ASSISTANT RULES") < assistant.renderedContext.indexOf("USER STORY RULES"));
+    assert.ok(assistant.renderedContext.includes("## Story additional instructions\nUSER STORY RULES"));
+
+    const ordinary = await context.resolve.resolve({ storyId: "story_2", purpose: "session-create", excludeSessionIds: [] });
+    assert.equal(ordinary.renderedContext.includes("PRODUCT ASSISTANT RULES"), false);
   } finally { await context.close(); }
 });
 

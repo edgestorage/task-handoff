@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -74,6 +75,34 @@ function assertNodeAgentDatabaseBoundary(packageDir, manifest, outputs) {
 
 function assertNodeAgentGitProvisioningBoundary(packageDir) {
   checkGitHelper(path.join(packageDir, "docker"), resolveControlledInstanceImplementation());
+}
+
+function assertNodeAgentAssistantProfile(packageDir) {
+  const profileDir = path.join(packageDir, "assistant-profile");
+  const manifestPath = path.join(profileDir, "profile.json");
+  if (!fs.existsSync(manifestPath)) throw new Error("node-agent package is missing its bundled assistant profile.");
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  if (manifest.schemaVersion !== 1 || manifest.profileId !== "th-assistant") {
+    throw new Error("node-agent bundled assistant profile has an invalid identity.");
+  }
+  const sha256 = (value) => crypto.createHash("sha256").update(value).digest("hex");
+  const prompt = manifest.promptFiles.map((relative) => fs.readFileSync(path.join(profileDir, ...relative.split("/")), "utf8").replace(/\s+$/, "")).join("\n\n") + "\n";
+  if (sha256(prompt) !== manifest.promptSha256) throw new Error("node-agent bundled assistant profile prompt digest is invalid.");
+  for (const skill of manifest.skills) {
+    const skillRoot = path.join(profileDir, ...skill.path.split("/"));
+    if (!fs.existsSync(path.join(skillRoot, "SKILL.md"))) throw new Error(`node-agent bundled assistant skill is missing SKILL.md: ${skill.name}`);
+    const walk = (directory, current = directory) => fs.readdirSync(current, { withFileTypes: true }).flatMap((entry) => {
+      const absolute = path.join(current, entry.name);
+      const stat = fs.lstatSync(absolute);
+      if (stat.isSymbolicLink()) throw new Error(`node-agent bundled assistant skill contains a symbolic link: ${absolute}`);
+      if (stat.isDirectory()) return walk(directory, absolute);
+      if (!stat.isFile()) throw new Error(`node-agent bundled assistant skill contains an unsupported file: ${absolute}`);
+      return [{ path: path.relative(directory, absolute).split(path.sep).join("/"), sha256: sha256(fs.readFileSync(absolute)) }];
+    }).sort((left, right) => left.path.localeCompare(right.path));
+    if (sha256(JSON.stringify(walk(skillRoot))) !== skill.sha256) {
+      throw new Error(`node-agent bundled assistant skill digest is invalid: ${skill.name}`);
+    }
+  }
 }
 
 async function checkEmbeddedControlledInstance(packageDir, name) {
@@ -286,6 +315,7 @@ for (const [name, definition] of selected) {
   }
   await checkEmbeddedControlledInstance(packageDir, name);
   if (name === "node-agent") assertNodeAgentGitProvisioningBoundary(packageDir);
+  if (name === "node-agent") assertNodeAgentAssistantProfile(packageDir);
   const binNames = Object.keys(manifest.bin);
   if (binNames.length !== 1 || binNames[0] !== definition.binName) {
     throw new Error(`${name} package must expose only the ${definition.binName} executable.`);

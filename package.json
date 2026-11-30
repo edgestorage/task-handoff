@@ -71,7 +71,8 @@
     "controlled-instance:differential": "node scripts/controlled-instance-differential.mjs",
     "pack:dry": "pnpm run build:legacy && npm_config_cache=/private/tmp/task-handoff-npm-cache npm pack --dry-run",
     "test": "pnpm run test:node && pnpm --filter @task-handoff/control-plane-client test && pnpm --filter @task-handoff/control-plane-ui test && pnpm --filter @task-handoff/mobile test",
-    "test:node": "node scripts/run-node-tests.mjs"
+    "test:node": "node scripts/run-node-tests.mjs",
+    "assistant-profile:build": "node scripts/build-assistant-profile.mjs"
   },
   "engines": {
     "node": ">=24.15.0",
@@ -104,6 +105,7 @@
       "docker/private-config.mjs",
       "docker/runtime-installer.mjs",
       "builtin-projects/**/*",
+      "packages/node-agent/assistant-profile/**/*",
       "dist/**/*",
       "packages/control-plane-ui/dist/**/*",
       "release/runtime-artifacts/**/*",
@@ -142,6 +144,7 @@
       "docker/private-config.mjs",
       "docker/runtime-installer.mjs",
       "builtin-projects/**/*",
+      "packages/node-agent/assistant-profile/**/*",
       "dist/**/*",
       "packages/control-plane-ui/dist/**/*",
       "release/runtime-artifacts/**/*",

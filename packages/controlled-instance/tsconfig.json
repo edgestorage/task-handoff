@@ -3,5 +3,5 @@
   "compilerOptions": {
     "rootDir": "../.."
   },
-  "include": ["src/**/*", "../core/src/**/*", "../app-runtime/src/**/*"]
+  "include": ["src/**/*", "../core/src/**/*", "../app-runtime/src/**/*", "../runtime-shared/src/**/*"]
 }
