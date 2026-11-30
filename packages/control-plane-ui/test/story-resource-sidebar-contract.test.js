@@ -274,6 +274,13 @@ test("resource menu exposes Apps, TH Mini Apps, Files, Review Changes, and Workt
 });
 
 test("the new tab action expands the plus into a closeable selected tab", () => {
+  assert.match(resourceAddMenu, /<TooltipProvider :delay-duration="500">[\s\S]*?<Tooltip :disabled="expanded \|\| open">/);
+  assert.match(resourceAddMenu, /<TooltipContent side="bottom" :side-offset="6">\{\{ label \}\}<\/TooltipContent>/);
+  const plusButton = resourceAddMenu.slice(
+    resourceAddMenu.indexOf('class="story-resource-header-action story-resource-add-plus"'),
+    resourceAddMenu.indexOf("</Button>", resourceAddMenu.indexOf('class="story-resource-header-action story-resource-add-plus"')),
+  );
+  assert.doesNotMatch(plusButton, /:title="label"/);
   assert.match(sidebar, /const newTabVisible = computed\(\(\) => !resourceOpenBlocked\.value && !activeResource\.value\);/);
   assert.match(sidebar, /function closeNewTab\(\) \{\s*const fallback = props\.resources\.at\(-1\);\s*if \(fallback\) emit\("select", storyResourceKey\(fallback\)\);\s*else emit\("collapse"\);\s*\}/);
   assert.doesNotMatch(sidebar, /newTabExpanded/);
@@ -361,10 +368,10 @@ test("only the visible favorite icon reserves room in the title", () => {
   assert.match(resourceHomeRow, /@media \(prefers-reduced-motion: reduce\)/);
 });
 
-test("the new tab address bar uses a fill change rather than a focus ring", () => {
+test("the new tab address bar uses a subtle fill change without an outer focus ring", () => {
   const focusStyle = browserAddressBar.match(/\.browser-address-form\[data-home\]:focus-within\s*\{([^}]+)\}/)?.[1] ?? "";
-  assert.match(focusStyle, /background:/);
-  assert.doesNotMatch(focusStyle, /border|box-shadow|outline/);
+  assert.match(focusStyle, /background:var\(--brand-accent-soft\);/);
+  assert.doesNotMatch(focusStyle, /outline|box-shadow|border/);
   assert.match(browserAddressBar, /\.browser-address-input:focus-visible\s*\{\s*box-shadow:none;/);
 });
 

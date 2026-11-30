@@ -36,6 +36,12 @@ test("resource plus separates opening the home from the delayed resource menu", 
     "../../../components/ui/button": { Button: stub("button") },
     "../../../components/ui/scroll-area": { ScrollArea: stub("div") },
   };
+  modules["../../../components/ui/tooltip"] = {
+    Tooltip: compileComponent("components/ui/tooltip/Tooltip.vue", modules),
+    TooltipContent: compileComponent("components/ui/tooltip/TooltipContent.vue", modules),
+    TooltipProvider: compileComponent("components/ui/tooltip/TooltipProvider.vue", modules),
+    TooltipTrigger: compileComponent("components/ui/tooltip/TooltipTrigger.vue", modules),
+  };
   modules["../../../components/ui/dropdown-menu"] = {
     DropdownMenu: compileComponent("components/ui/dropdown-menu/DropdownMenu.vue", modules),
     DropdownMenuTrigger: compileComponent("components/ui/dropdown-menu/DropdownMenuTrigger.vue", modules),

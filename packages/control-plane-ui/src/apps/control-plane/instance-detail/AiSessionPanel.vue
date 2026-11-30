@@ -592,7 +592,10 @@
       </section>
       <section v-else-if="showNewSession" class="session-ai-detail session-ai-new-detail">
         <div class="session-ai-new-start">
-          <h1 v-if="!creationEmbedded" class="session-ai-new-title">{{ t("sessions.panel.startIdea") }}</h1>
+          <div v-if="!creationEmbedded">
+            <slot name="new-session-portrait" />
+            <h1 v-if="!hideNewSessionTitle" class="session-ai-new-title">{{ t("sessions.panel.startIdea") }}</h1>
+          </div>
           <div v-if="!aiSessionLaunchableApps.length" class="session-ai-new-dialog session-ai-new-dialog-empty" role="status">
             <strong>{{ t("sessions.panel.noAgentsTitle") }}</strong>
             <span>{{ t("sessions.panel.noAgentsDescription") }}</span>
@@ -1731,6 +1734,7 @@ const props = defineProps<{
   creationWorkspaceLocked?: boolean;
   detailOnly?: boolean;
   historyStoryId?: string;
+  hideNewSessionTitle?: boolean;
   initialHistoryId?: string;
   initialHistoryMode?: boolean;
   instance: InstanceWithAiSessions;

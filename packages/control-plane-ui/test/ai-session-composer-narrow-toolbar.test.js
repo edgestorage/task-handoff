@@ -29,6 +29,13 @@ test("composer icon buttons keep their round shape when the toolbar is squeezed"
   assert.match(composer, /\.ai-session-composer__tool,\s*\.ai-session-composer__primary \{\s*display: inline-grid;\s*flex: 0 0 auto;/);
 });
 
+test("the stop action uses a theme-adaptive neutral treatment instead of danger colors", () => {
+  assert.match(composer, /--ai-composer-stop-bg: color-mix\(in srgb, var\(--ai-composer-text, currentColor\) 10%, transparent\);/);
+  assert.match(composer, /--ai-composer-stop-text: var\(--ai-composer-text, currentColor\);/);
+  assert.doesNotMatch(panelCss, /--ai-composer-stop-(?:bg|text): var\(--status-danger/);
+  assert.doesNotMatch(floatingDock, /--ai-composer-stop-(?:bg|text): var\(--status-danger/);
+});
+
 test("the composer textarea starts at one row and defaults to a two-row minimum", () => {
   assert.match(composer, /class="ai-session-composer__input"[\s\S]*?rows="1"/);
   assert.match(composer, /\.ai-session-composer__input \{\s*min-height: calc\(var\(--ai-composer-min-rows, 2\) \* 1\.45em \+ 20px\);/);

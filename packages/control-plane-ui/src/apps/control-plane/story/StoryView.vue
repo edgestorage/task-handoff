@@ -39,7 +39,7 @@
               <div class="story-tree-story-row">
                 <span class="story-tree-disclosure-spacer" aria-hidden="true" />
                 <div class="story-tree-item story-tree-story story-tree-assistant-unavailable">
-                  <span class="story-tree-icon"><LoaderCircle v-if="localAssistantState === 'loading'" class="story-loading-spin" :size="15" aria-hidden="true" /><BotMessageSquare v-else :size="15" aria-hidden="true" /></span>
+                  <span class="story-tree-icon"><LoaderCircle v-if="localAssistantState === 'loading'" class="story-loading-spin" :size="15" aria-hidden="true" /><span v-else class="story-assistant-glyph" aria-hidden="true" /></span>
                   <span class="story-tree-item-copy"><strong>{{ t("stories.assistant.title") }}</strong><small v-if="localAssistantState === 'unavailable'">{{ t("stories.assistant.unavailable") }}</small></span>
                 </div>
               </div>
@@ -62,7 +62,7 @@
                   <ContextMenuTrigger as-child :disabled="!storyIsOnline(story)">
                     <button type="button" class="story-tree-item story-tree-story" :class="{ active: isStorySelected(story) }" :aria-keyshortcuts="storySortMode === 'manual' && !isAssistantStory(story) ? 'Alt+ArrowUp Alt+ArrowDown' : undefined" :disabled="!storyIsOnline(story)" @click="selectStory(story)" @keydown="handleStorySortKeydown($event, story)">
                       <span class="story-tree-icon" :data-attention="storySessionAttention.get(storyKey(story))" :title="storyAttentionLabel(story)">
-                        <BotMessageSquare v-if="isAssistantStory(story)" :size="15" aria-hidden="true" />
+                        <span v-if="isAssistantStory(story)" class="story-assistant-glyph" aria-hidden="true" />
                         <BookOpen v-else :size="15" aria-hidden="true" />
                         <span v-if="storySessionAttention.has(storyKey(story))" class="sr-only">{{ storyAttentionLabel(story) }}</span>
                       </span>
@@ -199,7 +199,9 @@
 
       <main class="story-content" :class="{ 'story-session-pane': (selectedResource?.kind === 'session' || selectedResource?.kind === 'new-session') }">
         <template v-if="selectedResource?.kind === 'new-session'">
-          <AiSessionPanel v-if="newSessionInstance" class="story-session-creator" :active-session="creationActiveSession" :choose-project-folder="projectFolderChooserFor(newSessionInstance)" creation-only :creation-initial-agent="newSessionInitialAgent" :creation-story-id="selectedResource.story.id" :creation-initial-cwd="newSessionInitialCwd" :creation-initial-cwd-folder-id="newSessionInitialCwdFolderId" :creation-initial-worktree-session-id="newSessionInitialWorktreeSessionId" :creation-instances="newSessionCreationInstances" :creation-instance-disabled="(candidate) => !aiSessionLaunchableAppsForInstance(candidate, t).length" :creation-workspace-locked="Boolean(assistantBinding)" :instance="newSessionInstance" :launchable-apps="launchableAppsForInstance(newSessionInstance, t)" :launching-app="launchingApp" :node-local-folders="nodeLocalFoldersByNodeId[newSessionInstance.nodeId] || []" :selected-ai-session="noSelectedAiSession" @open-settings="(instanceId, section) => emit('open-settings', instanceId, section)" @update:creation-instance="selectCreationInstance" @session-created="finishStorySessionCreation" />
+          <AiSessionPanel v-if="newSessionInstance" class="story-session-creator" :active-session="creationActiveSession" :choose-project-folder="projectFolderChooserFor(newSessionInstance)" creation-only :creation-initial-agent="newSessionInitialAgent" :creation-story-id="selectedResource.story.id" :creation-initial-cwd="newSessionInitialCwd" :creation-initial-cwd-folder-id="newSessionInitialCwdFolderId" :creation-initial-worktree-session-id="newSessionInitialWorktreeSessionId" :creation-instances="newSessionCreationInstances" :creation-instance-disabled="(candidate) => !aiSessionLaunchableAppsForInstance(candidate, t).length" :creation-workspace-locked="Boolean(assistantBinding)" :hide-new-session-title="isAssistantStory(selectedResource.story)" :instance="newSessionInstance" :launchable-apps="launchableAppsForInstance(newSessionInstance, t)" :launching-app="launchingApp" :node-local-folders="nodeLocalFoldersByNodeId[newSessionInstance.nodeId] || []" :selected-ai-session="noSelectedAiSession" @open-settings="(instanceId, section) => emit('open-settings', instanceId, section)" @update:creation-instance="selectCreationInstance" @session-created="finishStorySessionCreation">
+            <template v-if="isAssistantStory(selectedResource.story)" #new-session-portrait><ThAssistantPortrait /></template>
+          </AiSessionPanel>
           <div v-else class="story-content-state">{{ t("stories.noAvailableInstance") }}</div>
         </template>
         <template v-else-if="selectedResource?.kind === 'session'">
@@ -579,7 +581,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, provide, ref, watch, type CSSProperties } from "vue";
 import { useI18n } from "vue-i18n";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/vue-query";
-import { Archive, BookOpen, BotMessageSquare, Boxes, CalendarClock, ChevronLeft, ChevronRight, CircleAlert, CircleHelp, CircleX, Download, Eye, EyeOff, FileText, History, Link, LoaderCircle, MessageSquare, MessageSquarePlus, MoreHorizontal, Pause, Pencil, Play, Plus, RotateCcw, Trash2, X } from "@lucide/vue";
+import { Archive, BookOpen, Boxes, CalendarClock, ChevronLeft, ChevronRight, CircleAlert, CircleHelp, CircleX, Download, Eye, EyeOff, FileText, History, Link, LoaderCircle, MessageSquare, MessageSquarePlus, MoreHorizontal, Pause, Pencil, Play, Plus, RotateCcw, Trash2, X } from "@lucide/vue";
+import ThAssistantPortrait from "../../../components/ThAssistantPortrait.vue";
 import StoryProjectField from "./StoryProjectField.vue";
 import AiSessionStatusIndicator from "../../../components/ai-session/AiSessionStatusIndicator.vue";
 import AiSessionStreamingMarkdown from "../../../components/ai-session/AiSessionStreamingMarkdown.vue";
@@ -2498,14 +2501,15 @@ onBeforeUnmount(() => {
 .story-tree-sticky-active .story-tree-story-row::after { position:absolute; z-index:1; top:100%; right:0; left:0; height:14px; background:linear-gradient(180deg,var(--workspace-bg),rgb(from var(--workspace-bg) r g b / 0)); content:""; pointer-events:none; }
 .story-tree-disclosure-spacer { position:absolute; top:50%; left:4px; width:24px; height:24px; transform:translateY(-50%); }
 .story-tree-assistant-unavailable { cursor:default; opacity:.68; }
-.story-tree-assistant .story-tree-icon svg { color:var(--brand-accent); }
+.story-tree-assistant .story-assistant-glyph { color:var(--brand-accent); }
 .story-assistant-state { flex:0 0 auto; margin-left:auto; color:var(--status-warning,var(--brand-accent)); font-size:12px; }
 .story-tree-story-row:hover,.story-tree-story-row:focus-within { --story-tree-row-bg:var(--sidebar-row-hover-bg,var(--surface-active)); }
 .story-tree-story-row:has(.story-tree-story.active) { --story-tree-row-bg:var(--sidebar-row-selected-bg,var(--surface-active)); }
 .story-tree-story-row .story-tree-story { background:var(--story-tree-row-bg); }
 .story-tree-item { position:relative; display:flex; align-items:center; width:100%; min-width:0; gap:8px; border:0; border-radius:6px; background:transparent; color:inherit; cursor:pointer; padding:8px; text-align:left; }
 .story-tree-story { padding-right:36px; padding-left:32px; padding-block:10px; }
-.story-tree-icon { position:relative; display:grid; width:15px; height:15px; flex:0 0 15px; place-items:center; }
+.story-tree-icon { position:relative; display:grid; width:16px; height:16px; flex:0 0 16px; place-items:center; }
+.story-assistant-glyph { display:block; width:16px; height:16px; flex:none; background:currentColor; mask:url("../../../assets/th-assistant-16.svg") center / contain no-repeat; }
 .story-tree-icon[data-attention]::after { position:absolute; top:-2px; right:-3px; width:8px; height:8px; border:1px solid var(--story-tree-row-bg); border-radius:50%; background:var(--story-attention-color,var(--status-info)); content:""; }
 .story-tree-icon[data-attention="running"]::after { border:1.5px solid var(--status-info); background:var(--story-tree-row-bg); box-shadow:0 0 0 1px var(--story-tree-row-bg); }
 .story-tree-icon[data-attention="failed"] { --story-attention-color:var(--status-danger); }

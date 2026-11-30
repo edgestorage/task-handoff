@@ -6,23 +6,29 @@
         :class="{ 'is-expanded': expanded, 'has-leading-tabs': hasLeadingTabs }"
         @contextmenu.prevent="setOpen(true)"
       >
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          class="story-resource-header-action story-resource-add-plus"
-          :aria-label="label"
-          :title="label"
-          :aria-hidden="expanded || undefined"
-          :tabindex="expanded ? -1 : undefined"
-          :inert="expanded || undefined"
-          @click.capture="openHome"
-          @keydown.capture="handleTriggerKey"
-          @pointerenter="scheduleOpen"
-          @pointerleave="scheduleClose"
-        >
-          <Plus :size="16" aria-hidden="true" />
-        </Button>
+        <TooltipProvider :delay-duration="500">
+          <Tooltip :disabled="expanded || open">
+            <TooltipTrigger as-child>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                class="story-resource-header-action story-resource-add-plus"
+                :aria-label="label"
+                :aria-hidden="expanded || undefined"
+                :tabindex="expanded ? -1 : undefined"
+                :inert="expanded || undefined"
+                @click.capture="openHome"
+                @keydown.capture="handleTriggerKey"
+                @pointerenter="scheduleOpen"
+                @pointerleave="scheduleClose"
+              >
+                <Plus :size="16" aria-hidden="true" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" :side-offset="6">{{ label }}</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
         <span
           class="session-tab-item story-resource-new-tab story-resource-add-tab active"
           role="tab"
@@ -66,6 +72,7 @@ import { onBeforeUnmount, ref, watch } from "vue";
 import { Button } from "../../../components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "../../../components/ui/dropdown-menu";
 import { ScrollArea } from "../../../components/ui/scroll-area";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../../components/ui/tooltip";
 
 const props = defineProps<{ disabled: boolean; label: string; closeLabel: string; contextKey?: string; expanded?: boolean; hasLeadingTabs?: boolean }>();
 const emit = defineEmits<{ home: []; closeHome: [] }>();

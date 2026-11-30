@@ -57,7 +57,10 @@ test("Story UI pins the local assistant with its icon and excludes it from ordin
   assert.match(view, /const visibleLocalAssistantStory = computed\(\(\) => \([\s\S]*nodeIsVisible\(props\.nodeFilter, localAssistantStory\.value\.ownerNodeId\)/);
   assert.match(view, /const selectableStories = computed\(\(\) => visibleLocalAssistantStory\.value \? \[visibleLocalAssistantStory\.value, \.\.\.filteredStories\.value\] : filteredStories\.value\)/);
   assert.match(view, /const stories = computed\(\(\) => visibleLocalAssistantStory\.value \? \[visibleLocalAssistantStory\.value, \.\.\.ordinaryStories\.value\]/);
-  assert.match(view, /<BotMessageSquare v-if="isAssistantStory\(story\)"/);
+  assert.match(view, /v-if="isAssistantStory\(story\)" class="story-assistant-glyph"/);
+  assert.match(view, /<BookOpen v-else/);
+  assert.match(view, /v-if="isAssistantStory\(selectedResource\.story\)" #new-session-portrait><ThAssistantPortrait/);
+  assert.match(view, /:hide-new-session-title="isAssistantStory\(selectedResource\.story\)"/);
   assert.match(view, /<strong>\{\{ storyDisplayTitle\(story\) \}\}<\/strong>/);
   assert.match(view, /v-if="isAssistantStory\(selectedResource\.story\)"[\s\S]*?storyDisplayTitle\(selectedResource\.story\)/);
   assert.match(view, /localAssistantHidden[\s\S]*?showAssistant/);

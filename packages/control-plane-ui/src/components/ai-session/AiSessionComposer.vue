@@ -1307,6 +1307,8 @@ watch(() => props.busy, (busy) => {
   box-shadow: var(--ai-composer-shadow, none);
   --ai-composer-scrollbar-thumb: color-mix(in srgb, var(--ai-composer-text, currentColor) 22%, transparent);
   --ai-composer-scrollbar-thumb-hover: color-mix(in srgb, var(--ai-composer-text, currentColor) 34%, transparent);
+  --ai-composer-stop-bg: color-mix(in srgb, var(--ai-composer-text, currentColor) 10%, transparent);
+  --ai-composer-stop-text: var(--ai-composer-text, currentColor);
 }
 
 .ai-session-composer__attachments {
@@ -1913,8 +1915,8 @@ watch(() => props.busy, (busy) => {
 }
 
 .ai-session-composer__primary[data-action="stop"] {
-  background: var(--ai-composer-stop-bg, var(--destructive));
-  color: var(--ai-composer-stop-text, var(--destructive-foreground));
+  background: var(--ai-composer-stop-bg);
+  color: var(--ai-composer-stop-text);
 }
 
 .ai-session-composer__primary:disabled {

@@ -2412,8 +2412,6 @@
   --ai-composer-muted: var(--text-muted);
   --ai-composer-primary-bg: var(--brand-accent-soft);
   --ai-composer-primary-text: var(--text);
-  --ai-composer-stop-bg: var(--status-danger-bg);
-  --ai-composer-stop-text: var(--status-danger);
   --ai-composer-danger: var(--status-danger);
   --ai-composer-shadow: none;
   position: absolute;

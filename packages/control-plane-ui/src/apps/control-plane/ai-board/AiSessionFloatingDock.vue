@@ -984,8 +984,6 @@ onBeforeUnmount(() => {
   --ai-composer-muted: var(--ai-board-muted);
   --ai-composer-primary-bg: var(--ai-board-active-border);
   --ai-composer-primary-text: var(--ai-board-title);
-  --ai-composer-stop-bg: var(--status-danger-bg);
-  --ai-composer-stop-text: var(--status-danger);
   --ai-composer-danger: var(--status-danger);
   --ai-composer-shadow: var(--ai-board-floating-shadow, 0 18px 48px rgb(0 0 0 / 34%));
   max-height: min(280px, calc(100vh - 144px));
