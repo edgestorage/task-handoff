@@ -109,6 +109,12 @@
               <p v-if="serverUpdateJob?.error" class="setting-note settings-error">{{ serverUpdateJob.error.message }}</p>
             </div>
           </div>
+          <div v-if="desktopUpdatesAvailable" class="setting-row diagnostic-row">
+            <div class="setting-copy"><strong>{{ t("settings.appearance.silentDownload") }}</strong><p>{{ t("settings.appearance.silentDownloadDescription") }}</p></div>
+            <div class="diagnostic-control">
+              <label class="diagnostic-toggle"><Checkbox :model-value="desktopSilentDownloadEnabled" :disabled="!desktopUpdateState?.capabilities.download" @update:model-value="emit('update:desktopSilentDownload', $event === true)" /><span>{{ desktopSilentDownloadEnabled ? t("common.status.enabled") : t("common.status.disabled") }}</span></label>
+            </div>
+          </div>
           <div class="setting-row diagnostic-row">
             <div class="setting-copy"><strong>{{ t("settings.diagnosticLogs.title") }}</strong><p>{{ t("settings.diagnosticLogs.description") }}</p></div>
             <div class="diagnostic-control">
@@ -150,10 +156,11 @@ const { queuePlacement, setQueuePlacement } = useAiSessionQueuePlacement();
 const { presentation: sessionRemoteDesktopPreviewPresentation, setSessionRemoteDesktopPreviewPresentation } = useSessionRemoteDesktopPreviewPresentation();
 const colorThemes = COLOR_THEME_IDS.map((id) => ({ id, labelKey: `settings.appearance.colorThemes.${id}` }));
 function updateLocalePreference(value: string) { if (value === "system" || value === "en-US" || value === "zh-CN") setPreference(value satisfies LocalePreference); }
-const emit = defineEmits<{ detectPublicBaseUrl: []; checkServerUpdate: []; applyServerUpdate: []; checkDesktopUpdate: []; downloadDesktopUpdate: []; installDesktopUpdate: []; openDesktopRelease: []; savePublicBaseUrl: []; resetTriggers: []; saveTriggers: []; "update:commandTrigger": [value: string]; "update:mentionTrigger": [value: string]; "update:publicBaseUrl": [value: string]; "update:serverUpdateChannel": [value: string]; "update:desktopUpdateChannel": [value: string]; "update:themePreference": [theme: ThemePreference]; "update:colorTheme": [theme: ColorTheme]; "update:diagnosticLogs": [enabled: boolean]; exportDiagnosticLogs: [] }>();
+const emit = defineEmits<{ detectPublicBaseUrl: []; checkServerUpdate: []; applyServerUpdate: []; checkDesktopUpdate: []; downloadDesktopUpdate: []; installDesktopUpdate: []; openDesktopRelease: []; savePublicBaseUrl: []; resetTriggers: []; saveTriggers: []; "update:commandTrigger": [value: string]; "update:mentionTrigger": [value: string]; "update:publicBaseUrl": [value: string]; "update:serverUpdateChannel": [value: string]; "update:desktopUpdateChannel": [value: string]; "update:desktopSilentDownload": [enabled: boolean]; "update:themePreference": [theme: ThemePreference]; "update:colorTheme": [theme: ColorTheme]; "update:diagnosticLogs": [enabled: boolean]; exportDiagnosticLogs: [] }>();
 const desktopUpdateBusy = computed(() => ["checking", "downloading", "installing"].includes(props.desktopUpdateState?.phase || ""));
 const desktopUpdateCheckDisabled = computed(() => !props.desktopUpdateState?.capabilities.check || desktopUpdateBusy.value || props.desktopUpdateState?.phase === "downloaded");
 const desktopUpdatePercent = computed(() => Math.max(0, Math.min(100, Math.round(props.desktopUpdateState?.progress?.percent || 0))));
+const desktopSilentDownloadEnabled = computed(() => props.desktopUpdateState?.silentDownload !== false);
 const desktopUpdateReasonCodes = new Set(["development-build", "windows-signing-required", "appimage-required", "unsupported-platform"]);
 const desktopUpdateReason = computed(() => {
   const reasonCode = props.desktopUpdateState?.capabilities.reasonCode;

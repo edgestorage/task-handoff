@@ -85,6 +85,7 @@
         @save-triggers="saveTriggerSettings"
         @update:server-update-channel="setUpdateChannel"
         @update:desktop-update-channel="setDesktopUpdateChannel"
+        @update:desktop-silent-download="setDesktopSilentDownload"
         @update:theme-preference="setThemePreference"
         @update:color-theme="setColorTheme"
         @update:diagnostic-logs="setDiagnosticLogs"
@@ -1408,6 +1409,10 @@ async function runDesktopUpdateAction(action: () => Promise<void>) {
 async function setDesktopUpdateChannel(value: string) {
   if (value !== "stable" && value !== "beta" && value !== "alpha") return;
   await runDesktopUpdateAction(() => desktopUpdates.setChannel(value as DesktopUpdateChannel));
+}
+
+async function setDesktopSilentDownload(enabled: boolean) {
+  await runDesktopUpdateAction(() => desktopUpdates.setSilentDownload(enabled));
 }
 
 const nodeDetailActions = computed(() => ({

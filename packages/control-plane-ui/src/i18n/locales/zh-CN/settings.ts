@@ -56,6 +56,7 @@ export const settings = {
     remoteDesktopPreviewFloating: "浮动窗口",
     remoteDesktopPreviewExpanded: "就地展开",
     desktopUpdates: "桌面端更新", serverUpdates: "服务端更新", desktopProduct: "TaskHandoff 桌面端", serverProduct: "TaskHandoff 服务端",
+    silentDownload: "静默下载", silentDownloadDescription: "在后台定时检查更新；开启后发现新版本时自动下载，安装仍需你确认重启。",
     stable: "稳定版", beta: "测试版", alpha: "预览版", loadingUpdateState: "正在加载更新状态", checking: "正在检查", check: "检查", download: "下载",
     restartInstall: "重启并安装", openRelease: "打开发布页", queuing: "正在排队", update: "更新", latestJob: "最近任务", unknown: "未知",
     updateAvailable: "有可用更新", updateAvailableVersion: "有可用更新：{version}", upToDate: "已是最新", currentNotChecked: "当前版本 {version} · 尚未检查", currentChecking: "当前版本 {version} · 正在检查更新",

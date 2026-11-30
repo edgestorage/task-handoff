@@ -4,28 +4,47 @@ const path = require("node:path");
 const UPDATE_STATE_EVENT = "task-handoff:desktop-update-state";
 const UPDATE_CHANNELS = new Set(["stable", "beta", "alpha"]);
 const DEFAULT_RELEASE_URL = "https://github.com/edgestorage/task-handoff/releases";
+const UPDATE_CHECK_START_DELAY_MS = 15_000;
+const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const DEFAULT_UPDATE_SETTINGS = Object.freeze({ channel: "stable", silentDownload: true });
 
 function sanitizeChannel(value) {
   return UPDATE_CHANNELS.has(value) ? value : "stable";
 }
 
-function readUpdateChannel(file) {
+function sanitizeUpdateSettings(value) {
+  return {
+    channel: sanitizeChannel(value?.channel),
+    silentDownload: typeof value?.silentDownload === "boolean" ? value.silentDownload : true,
+  };
+}
+
+function readUpdateSettings(file) {
   try {
     const value = JSON.parse(fs.readFileSync(file, "utf8"));
-    return sanitizeChannel(value?.channel);
+    return sanitizeUpdateSettings(value);
   } catch (error) {
     if (error?.code !== "ENOENT" && error?.name !== "SyntaxError") {
       throw error;
     }
-    return "stable";
+    return { ...DEFAULT_UPDATE_SETTINGS };
   }
 }
 
-function writeUpdateChannel(file, channel) {
+function writeUpdateSettings(file, settings) {
+  const normalized = sanitizeUpdateSettings(settings);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const temporary = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, `${JSON.stringify({ channel }, undefined, 2)}\n`, { mode: 0o600 });
+  fs.writeFileSync(temporary, `${JSON.stringify(normalized, undefined, 2)}\n`, { mode: 0o600 });
   fs.renameSync(temporary, file);
+}
+
+function readUpdateChannel(file) {
+  return readUpdateSettings(file).channel;
+}
+
+function writeUpdateChannel(file, channel) {
+  writeUpdateSettings(file, { ...readUpdateSettings(file), channel });
 }
 
 function updateCapabilities({ packaged, platform, env = process.env }) {
@@ -100,7 +119,9 @@ function createDesktopUpdater({
 }) {
   const configFile = path.join(app.getPath("userData"), "desktop-update.json");
   const capabilities = updateCapabilities({ packaged: app.isPackaged, platform, env });
-  let channel = readUpdateChannel(configFile);
+  const settings = readUpdateSettings(configFile);
+  let channel = settings.channel;
+  let silentDownload = settings.silentDownload;
   let started = false;
   let checkTimer;
   let intervalTimer;
@@ -108,6 +129,7 @@ function createDesktopUpdater({
     phase: capabilities.check ? "idle" : "unsupported",
     currentVersion: app.getVersion(),
     channel,
+    silentDownload,
     capabilities,
     releaseUrl: releaseUrl(),
   };
@@ -117,7 +139,7 @@ function createDesktopUpdater({
   }
 
   function publish(patch) {
-    state = { ...state, ...patch, channel, capabilities };
+    state = { ...state, ...patch, channel, silentDownload, capabilities };
     const next = snapshot();
     for (const window of BrowserWindow.getAllWindows()) {
       if (!window.isDestroyed()) {
@@ -190,7 +212,7 @@ function createDesktopUpdater({
       throw error;
     }
     channel = nextChannel;
-    writeUpdateChannel(configFile, channel);
+    writeUpdateSettings(configFile, { channel, silentDownload });
     configureChannel();
     return publish({
       phase: capabilities.check ? "idle" : "unsupported",
@@ -203,6 +225,21 @@ function createDesktopUpdater({
     });
   }
 
+  async function setSilentDownload(value) {
+    if (typeof value !== "boolean") {
+      const error = new Error("Desktop update silent download must be a boolean");
+      error.code = "DESKTOP_UPDATE_SILENT_DOWNLOAD_INVALID";
+      throw error;
+    }
+    silentDownload = value;
+    writeUpdateSettings(configFile, { channel, silentDownload });
+    publish({});
+    if (silentDownload && state.phase === "available") {
+      return download();
+    }
+    return snapshot();
+  }
+
   function start() {
     if (started) return;
     started = true;
@@ -211,14 +248,17 @@ function createDesktopUpdater({
     configureChannel();
 
     autoUpdater.on("checking-for-update", () => publish({ phase: "checking", error: undefined }));
-    autoUpdater.on("update-available", (info) => publish({
-      phase: "available",
-      availableVersion: info.version,
-      releaseName: info.releaseName,
-      releaseNotes: typeof info.releaseNotes === "string" ? info.releaseNotes : undefined,
-      releaseUrl: releaseUrl(info.version),
-      error: undefined,
-    }));
+    autoUpdater.on("update-available", (info) => {
+      publish({
+        phase: "available",
+        availableVersion: info.version,
+        releaseName: info.releaseName,
+        releaseNotes: typeof info.releaseNotes === "string" ? info.releaseNotes : undefined,
+        releaseUrl: releaseUrl(info.version),
+        error: undefined,
+      });
+      if (silentDownload) void download();
+    });
     autoUpdater.on("update-not-available", () => publish({
       phase: "up-to-date",
       availableVersion: undefined,
@@ -248,12 +288,12 @@ function createDesktopUpdater({
     autoUpdater.on("error", (error) => publish({ phase: "error", error: errorPayload(error, "DESKTOP_UPDATE_FAILED") }));
 
     if (capabilities.check) {
-      checkTimer = setTimeout(() => void check(), 15_000);
-      intervalTimer = setInterval(() => void check(), 6 * 60 * 60 * 1000);
+      checkTimer = setTimeout(() => void check(), UPDATE_CHECK_START_DELAY_MS);
+      intervalTimer = setInterval(() => void check(), UPDATE_CHECK_INTERVAL_MS);
       checkTimer.unref?.();
       intervalTimer.unref?.();
     }
-    logInfo(`[desktop-updater] initialized version=${state.currentVersion} channel=${channel} check=${capabilities.check}`);
+    logInfo(`[desktop-updater] initialized version=${state.currentVersion} channel=${channel} check=${capabilities.check} silentDownload=${silentDownload}`);
   }
 
   function stop() {
@@ -261,14 +301,19 @@ function createDesktopUpdater({
     clearInterval(intervalTimer);
   }
 
-  return { check, download, getState: snapshot, install: installDownloaded, setChannel, start, stop };
+  return { check, download, getState: snapshot, install: installDownloaded, setChannel, setSilentDownload, start, stop };
 }
 
 module.exports = {
+  UPDATE_CHECK_INTERVAL_MS,
+  UPDATE_CHECK_START_DELAY_MS,
   UPDATE_STATE_EVENT,
   createDesktopUpdater,
   readUpdateChannel,
+  readUpdateSettings,
   sanitizeChannel,
+  sanitizeUpdateSettings,
   updateCapabilities,
   writeUpdateChannel,
+  writeUpdateSettings,
 };

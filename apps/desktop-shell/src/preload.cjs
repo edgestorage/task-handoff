@@ -147,6 +147,7 @@ contextBridge.exposeInMainWorld("taskHandoffDesktop", {
     download: () => ipcRenderer.invoke("task-handoff:desktop-update-download"),
     install: () => ipcRenderer.invoke("task-handoff:desktop-update-install"),
     setChannel: (channel) => ipcRenderer.invoke("task-handoff:desktop-update-set-channel", channel),
+    setSilentDownload: (enabled) => ipcRenderer.invoke("task-handoff:desktop-update-set-silent-download", enabled),
     openReleasePage: () => ipcRenderer.invoke("task-handoff:desktop-update-open-release"),
     onStateChanged: (listener) => {
       const handler = (_event, state) => listener(state);

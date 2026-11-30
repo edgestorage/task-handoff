@@ -9,6 +9,7 @@ export type DesktopUpdateState = {
   currentVersion: string;
   availableVersion?: string;
   channel: DesktopUpdateChannel;
+  silentDownload: boolean;
   capabilities: {
     check: boolean;
     download: boolean;
@@ -38,6 +39,7 @@ export type DesktopUpdateBridge = {
   download: () => Promise<DesktopUpdateState | undefined>;
   install: () => Promise<DesktopUpdateState | undefined>;
   setChannel: (channel: DesktopUpdateChannel) => Promise<DesktopUpdateState | undefined>;
+  setSilentDownload: (enabled: boolean) => Promise<DesktopUpdateState | undefined>;
   openReleasePage: () => Promise<void>;
   onStateChanged: (listener: (state: DesktopUpdateState) => void) => () => void;
 };
@@ -75,6 +77,7 @@ export function useDesktopUpdates() {
     download: () => bridge ? run(() => bridge.download()) : Promise.resolve(),
     install: () => bridge ? run(() => bridge.install()) : Promise.resolve(),
     setChannel: (channel: DesktopUpdateChannel) => bridge ? run(() => bridge.setChannel(channel)) : Promise.resolve(),
+    setSilentDownload: (enabled: boolean) => bridge ? run(() => bridge.setSilentDownload(enabled)) : Promise.resolve(),
     openReleasePage: () => bridge?.openReleasePage() || Promise.resolve(),
   };
 }

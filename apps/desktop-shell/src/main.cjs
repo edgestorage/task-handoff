@@ -1879,6 +1879,7 @@ ipcMain.handle("task-handoff:desktop-update-check", () => desktopUpdater?.check(
 ipcMain.handle("task-handoff:desktop-update-download", () => desktopUpdater?.download());
 ipcMain.handle("task-handoff:desktop-update-install", () => desktopUpdater?.install());
 ipcMain.handle("task-handoff:desktop-update-set-channel", (_event, channel) => desktopUpdater?.setChannel(channel));
+ipcMain.handle("task-handoff:desktop-update-set-silent-download", (_event, enabled) => desktopUpdater?.setSilentDownload(enabled));
 ipcMain.handle("task-handoff:desktop-update-open-release", () => {
   const url = desktopUpdater?.getState().releaseUrl || "https://github.com/edgestorage/task-handoff/releases";
   return shell.openExternal(url);

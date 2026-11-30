@@ -117,6 +117,7 @@ test("preload API delegates privileged desktop operations through IPC", async ()
   assert.equal(listeners.has("task-handoff:open-settings"), false);
   await api.setDiagnosticLogsEnabled(true);
   await api.desktopUpdates.check();
+  await api.desktopUpdates.setSilentDownload(false);
   await api.desktopUpdates.install();
   assert.deepEqual(invocations, [
     ["task-handoff:open-local-path", "/projects/task-handoff"],
@@ -128,6 +129,7 @@ test("preload API delegates privileged desktop operations through IPC", async ()
     ["task-handoff:set-window-chrome-density", "compact"],
     ["task-handoff:set-diagnostic-logs-enabled", true],
     ["task-handoff:desktop-update-check"],
+    ["task-handoff:desktop-update-set-silent-download", false],
     ["task-handoff:desktop-update-install"],
   ]);
   assert.equal(sends.length, 0);

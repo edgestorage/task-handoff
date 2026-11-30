@@ -53,6 +53,7 @@ export const settings = {
     remoteDesktopPreviewFloating: "Floating window",
     remoteDesktopPreviewExpanded: "Expand inline",
     desktopUpdates: "Desktop updates", serverUpdates: "Server updates", desktopProduct: "TaskHandoff desktop", serverProduct: "TaskHandoff server",
+    silentDownload: "Silent download", silentDownloadDescription: "Check for updates in the background; when enabled, new versions download automatically. Installation still requires your confirmation to restart.",
     stable: "Stable", beta: "Beta", alpha: "Alpha", loadingUpdateState: "Loading update state", checking: "Checking", check: "Check", download: "Download",
     restartInstall: "Restart and install", openRelease: "Open release", queuing: "Queuing", update: "Update", latestJob: "Latest job", unknown: "unknown",
     updateAvailable: "update available", updateAvailableVersion: "Update available: {version}", upToDate: "up to date", currentNotChecked: "Current {version} · not checked", currentChecking: "Current {version} · checking for updates",
