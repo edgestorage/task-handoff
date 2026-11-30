@@ -6,30 +6,28 @@
       <aside ref="storySidebarEl" class="story-sidebar" :aria-busy="storiesFetching ? 'true' : undefined" :aria-hidden="sidebarCollapsed && !sidebarOverlayOpen ? 'true' : undefined" :aria-label="t('stories.region')" @pointerenter="openSidebarOverlay" @pointerleave="scheduleSidebarOverlayClose">
         <div class="story-sidebar-actions">
           <button type="button" class="story-tree-item story-new-button" @click="openCreate"><Plus :size="15" /><span class="story-tree-item-copy"><strong>{{ t("stories.newStory") }}</strong></span></button>
-          <div class="story-sidebar-section">
-            <span class="story-sidebar-section-label">{{ t("stories.section") }}</span>
-            <DropdownMenu>
-              <DropdownMenuTrigger as-child>
-                <Button variant="ghost" size="icon-sm" class="story-view-mode-button" :aria-label="t('stories.listOptions')" :title="t('stories.listOptions')"><MoreHorizontal :size="16" /></Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent class="story-list-options-menu" align="end" :side-offset="6">
-                <DropdownMenuLabel class="story-list-options-label">{{ t("stories.viewMode") }}</DropdownMenuLabel>
-                <DropdownMenuRadioGroup :model-value="treeViewMode" @update:model-value="setTreeViewMode($event as TreeViewMode)">
-                  <DropdownMenuRadioItem class="story-list-options-item option-item" value="compact">{{ t("stories.compactMode") }}</DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem class="story-list-options-item option-item" value="detailed">{{ t("stories.detailedMode") }}</DropdownMenuRadioItem>
-                </DropdownMenuRadioGroup>
-                <DropdownMenuCheckboxItem class="story-list-options-item option-item" :model-value="showNodeNames" @update:model-value="setShowNodeNames(Boolean($event))">{{ t("stories.showNodeNames") }}</DropdownMenuCheckboxItem>
-                <DropdownMenuSeparator class="story-list-options-separator" />
-                <DropdownMenuLabel class="story-list-options-label">{{ t("stories.sort.title") }}</DropdownMenuLabel>
-                <DropdownMenuRadioGroup :model-value="storySortMode" @update:model-value="setStorySortMode($event as StorySortMode)">
-                  <DropdownMenuRadioItem class="story-list-options-item option-item" value="name">{{ t("stories.sort.name") }}</DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem class="story-list-options-item option-item" value="last-user-message">{{ t("stories.sort.lastAiSession") }}</DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem class="story-list-options-item option-item" value="manual">{{ t("stories.sort.manual") }}</DropdownMenuRadioItem>
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
+          <DropdownMenu>
+            <DropdownMenuTrigger as-child>
+              <Button variant="ghost" size="icon-sm" class="story-view-mode-button" :aria-label="t('stories.listOptions')" :title="t('stories.listOptions')"><MoreHorizontal :size="16" /></Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent class="story-list-options-menu" align="end" :side-offset="6">
+              <DropdownMenuLabel class="story-list-options-label">{{ t("stories.viewMode") }}</DropdownMenuLabel>
+              <DropdownMenuRadioGroup :model-value="treeViewMode" @update:model-value="setTreeViewMode($event as TreeViewMode)">
+                <DropdownMenuRadioItem class="story-list-options-item option-item" value="compact">{{ t("stories.compactMode") }}</DropdownMenuRadioItem>
+                <DropdownMenuRadioItem class="story-list-options-item option-item" value="detailed">{{ t("stories.detailedMode") }}</DropdownMenuRadioItem>
+              </DropdownMenuRadioGroup>
+              <DropdownMenuCheckboxItem class="story-list-options-item option-item" :model-value="showNodeNames" @update:model-value="setShowNodeNames(Boolean($event))">{{ t("stories.showNodeNames") }}</DropdownMenuCheckboxItem>
+              <DropdownMenuSeparator class="story-list-options-separator" />
+              <DropdownMenuLabel class="story-list-options-label">{{ t("stories.sort.title") }}</DropdownMenuLabel>
+              <DropdownMenuRadioGroup :model-value="storySortMode" @update:model-value="setStorySortMode($event as StorySortMode)">
+                <DropdownMenuRadioItem class="story-list-options-item option-item" value="name">{{ t("stories.sort.name") }}</DropdownMenuRadioItem>
+                <DropdownMenuRadioItem class="story-list-options-item option-item" value="last-user-message">{{ t("stories.sort.lastAiSession") }}</DropdownMenuRadioItem>
+                <DropdownMenuRadioItem class="story-list-options-item option-item" value="manual">{{ t("stories.sort.manual") }}</DropdownMenuRadioItem>
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
+        <div class="story-sidebar-list">
         <ScrollArea type="hover" :horizontal="false" class="story-sidebar-scroll">
           <div class="story-sidebar-scroll-inner">
             <div v-if="!stories.length && !storiesPending" class="story-empty">{{ t("stories.empty") }}</div>
@@ -37,7 +35,7 @@
               v-for="story in stories"
               :key="storySortKey(story)"
               class="story-tree"
-              :class="{ 'story-tree-manual': storySortMode === 'manual', 'story-tree-dragging': draggingStoryKey === storySortKey(story), 'story-tree-archived': Boolean(story.archivedAt), 'story-tree-unavailable': !storyIsOnline(story) }"
+              :class="{ 'story-tree-manual': storySortMode === 'manual', 'story-tree-dragging': draggingStoryKey === storySortKey(story), 'story-tree-archived': Boolean(story.archivedAt), 'story-tree-unavailable': !storyIsOnline(story), 'story-tree-sticky-active': stickyStoryKey === storySortKey(story) }"
               :data-story-key="storySortKey(story)"
               :data-drop-position="dropTargetKey === storySortKey(story) ? dropPosition : undefined"
               @click.capture="suppressStoryClickAfterDrag"
@@ -177,6 +175,7 @@
             </div>
           </div>
         </ScrollArea>
+        </div>
         <span class="sr-only" aria-live="polite">{{ storyReorderAnnouncement }}</span>
       </aside>
       <button type="button" class="story-sidebar-resize-handle" :aria-label="t('stories.resizeList')" :title="t('stories.resizeList')" @pointerdown.stop.prevent="startSidebarResize" @pointerenter="openSidebarOverlay" @pointerleave="scheduleSidebarOverlayClose" @focus="openSidebarOverlay" @blur="scheduleSidebarOverlayClose" @click.stop="toggleSidebarCollapsed" @dragstart.prevent />
@@ -552,7 +551,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, provide, ref, watch, type CSSProperties } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, provide, ref, watch, type CSSProperties } from "vue";
 import { useI18n } from "vue-i18n";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/vue-query";
 import { Archive, BookOpen, Boxes, CalendarClock, ChevronLeft, ChevronRight, CircleAlert, CircleHelp, CircleX, Download, FileText, History, Link, LoaderCircle, MessageSquare, MessageSquarePlus, MoreHorizontal, Pause, Pencil, Play, Plus, RotateCcw, Trash2, X } from "@lucide/vue";
@@ -711,6 +710,64 @@ const dropTargetKey = ref("");
 const dropPosition = ref<"before" | "after">("before");
 const storyReorderAnnouncement = ref("");
 const storySidebarEl = ref<HTMLElement>();
+const stickyStoryKey = ref("");
+let storyStickyFrame = 0;
+let storyScrollViewportElement: HTMLElement | undefined;
+let storyStickyResizeObserver: ResizeObserver | undefined;
+
+function scheduleStoryStickyUpdate() {
+  if (storyStickyFrame) return;
+  storyStickyFrame = requestAnimationFrame(() => {
+    storyStickyFrame = 0;
+    updateStoryStickyState();
+  });
+}
+
+function updateStoryStickyState() {
+  const viewport = storyScrollViewport();
+  const content = viewport?.querySelector<HTMLElement>(".story-sidebar-scroll-inner");
+  if (!viewport || !content) return;
+  if (viewport.scrollTop <= 0) {
+    stickyStoryKey.value = "";
+    return;
+  }
+  const viewportTop = viewport.getBoundingClientRect().top;
+  let nextKey = "";
+  for (const tree of content.querySelectorAll<HTMLElement>(".story-tree")) {
+    const key = tree.dataset.storyKey;
+    const row = tree.querySelector<HTMLElement>(".story-tree-story-row");
+    if (!key || !row) continue;
+    const treeRect = tree.getBoundingClientRect();
+    if (treeRect.top >= viewportTop - 0.5 || treeRect.bottom <= viewportTop) continue;
+    const rowHeight = row.getBoundingClientRect().height;
+    if (treeRect.height <= rowHeight + 0.5) continue;
+    nextKey = key;
+    break;
+  }
+  if (stickyStoryKey.value !== nextKey) stickyStoryKey.value = nextKey;
+}
+
+function bindStoryStickyObservers() {
+  const viewport = storyScrollViewport();
+  if (viewport !== storyScrollViewportElement) {
+    storyScrollViewportElement?.removeEventListener("scroll", scheduleStoryStickyUpdate);
+    storyScrollViewportElement = viewport;
+    viewport?.addEventListener("scroll", scheduleStoryStickyUpdate, { passive: true });
+  }
+  storyStickyResizeObserver?.disconnect();
+  storyStickyResizeObserver = undefined;
+  const content = viewport?.querySelector<HTMLElement>(".story-sidebar-scroll-inner");
+  if (viewport && content && typeof ResizeObserver !== "undefined") {
+    storyStickyResizeObserver = new ResizeObserver(scheduleStoryStickyUpdate);
+    storyStickyResizeObserver.observe(viewport);
+    storyStickyResizeObserver.observe(content);
+  }
+  scheduleStoryStickyUpdate();
+}
+
+onMounted(bindStoryStickyObservers);
+onUpdated(scheduleStoryStickyUpdate);
+
 type PendingStoryPointer = {
   pointerId: number;
   pointerType: string;
@@ -906,6 +963,7 @@ function updateStoryPointerTarget(clientY: number) {
     const bounds = row.getBoundingClientRect();
     return [{ key, top: bounds.top, height: bounds.height }];
   });
+  rows.sort((left, right) => left.top - right.top);
   const target = storyDropTargetAt(rows, draggingStoryKey.value, clientY);
   if (!target) { dropTargetKey.value = ""; return; }
   if (dropTargetKey.value === target.targetKey && dropPosition.value === target.placement) return;
@@ -2207,6 +2265,11 @@ onBeforeUnmount(() => {
   cancelStoryPointerDrag();
   storyDetailHeadResizeObserver?.disconnect();
   storyDetailHeadResizeObserver = undefined;
+  if (storyStickyFrame) cancelAnimationFrame(storyStickyFrame);
+  storyStickyFrame = 0;
+  storyScrollViewportElement?.removeEventListener("scroll", scheduleStoryStickyUpdate);
+  storyStickyResizeObserver?.disconnect();
+  storyStickyResizeObserver = undefined;
 });
 </script>
 
@@ -2228,10 +2291,9 @@ onBeforeUnmount(() => {
 .story-workspace { position:relative; display:grid; grid-template-columns:var(--story-sidebar-layout-width,minmax(240px,var(--story-sidebar-width,320px))) 2px minmax(0,1fr); gap:0; flex:1 1 auto; min-height:0; margin-top:0; overflow:hidden; transition:none; }
 .story-workspace-animating { transition:grid-template-columns 180ms cubic-bezier(.2,0,0,1); }
 .story-sidebar { display:grid; min-width:0; min-height:0; grid-template-rows:auto minmax(0,1fr); }
-.story-sidebar-actions { padding:0 10px; }
-.story-sidebar-section { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 0 4px 8px; }
-.story-sidebar-section-label { color:var(--text-muted); font-size:12px; font-weight:500; line-height:1; }
-.story-view-mode-button { width:26px; height:26px; color:var(--text-muted); }
+.story-sidebar-actions { display:flex; align-items:center; gap:6px; padding:0 10px 10px; }
+.story-new-button { flex:1 1 auto; min-width:0; }
+.story-view-mode-button { flex:0 0 32px; width:32px; height:32px; color:var(--text-muted); }
 .story-view-mode-button:hover { color:var(--text-strong); }
 :global(.story-list-options-menu) { display:grid; width:176px; gap:2px; border:1px solid var(--line-strong); border-radius:8px; background:var(--surface-inset); box-shadow:var(--shadow-popover); padding:5px; }
 :global(.story-list-options-label) { color:var(--text-muted); font-size:11px; font-weight:500; line-height:1; padding:7px 8px 5px; }
@@ -2240,7 +2302,8 @@ onBeforeUnmount(() => {
 :global(.story-list-options-item:hover),:global(.story-list-options-item:focus-visible),:global(.story-list-options-item[data-highlighted]) { background:var(--surface-hover); color:var(--control-plane-menu-hover-text); outline:none; }
 :global(.story-list-options-item .absolute) { left:8px; width:12px; height:12px; }
 :global(.story-list-options-item .absolute svg) { width:9px; height:9px; }
-.story-sidebar-scroll { min-width:0; min-height:0; }
+.story-sidebar-list { position:relative; display:grid; min-width:0; min-height:0; overflow:hidden; }
+.story-sidebar-scroll { width:100%; height:100%; min-width:0; min-height:0; }
 .story-sidebar-scroll-inner { min-width:0; padding:0 10px 12px; }
 .story-sidebar-scroll :deep([data-task-handoff-scroll-viewport] > div) { width:100%; min-width:0 !important; }
 .story-node-load { display:flex; align-items:center; justify-content:center; gap:7px; padding:12px 10px 2px; color:var(--text-muted); font-size:12px; }
@@ -2260,6 +2323,7 @@ onBeforeUnmount(() => {
 .story-workspace-collapsed .story-sidebar-resize-handle { position:absolute; z-index:31; inset:0 auto 0 0; width:11px; min-width:11px; height:100%; margin:0; }
 .story-workspace-collapsed .story-sidebar-resize-handle::after { position:absolute; top:0; bottom:0; left:8px; width:2px; height:auto; margin:0; }
 .story-content { grid-column:3; }
+.story-tree { contain:paint; }
 .story-tree + .story-tree { margin-top:2px; }
 .story-tree-manual { cursor:grab; touch-action:pan-y; -webkit-touch-callout:none; }
 .story-tree-manual:active { cursor:grabbing; }
@@ -2274,7 +2338,8 @@ onBeforeUnmount(() => {
 .story-tree-collapse { display:grid; grid-template-rows:1fr; opacity:1; transition:grid-template-rows 180ms ease,opacity 140ms ease; }
 .story-tree-collapse-inner { min-height:0; overflow:hidden; }
 .story-tree-collapse-enter-from,.story-tree-collapse-leave-to { grid-template-rows:0fr; opacity:0; }
-.story-tree-story-row { position:relative; --story-tree-row-bg:var(--workspace-bg); }
+.story-tree-story-row { position:sticky; z-index:2; top:0; --story-tree-row-bg:var(--workspace-bg); background:var(--workspace-bg); }
+.story-tree-sticky-active .story-tree-story-row::after { position:absolute; z-index:1; top:100%; right:0; left:0; height:14px; background:linear-gradient(180deg,var(--workspace-bg),rgb(from var(--workspace-bg) r g b / 0)); content:""; pointer-events:none; }
 .story-tree-story-row:hover,.story-tree-story-row:focus-within { --story-tree-row-bg:var(--sidebar-row-hover-bg,var(--surface-active)); }
 .story-tree-story-row:has(.story-tree-story.active) { --story-tree-row-bg:var(--sidebar-row-selected-bg,var(--surface-active)); }
 .story-tree-story-row .story-tree-story { background:var(--story-tree-row-bg); }

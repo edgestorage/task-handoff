@@ -42,6 +42,24 @@ test("Story children keep compact spacing between expanded groups", () => {
   assert.match(storyView, /\.story-tree-children \{[^}]*margin:2px 0 4px 16px;/);
 });
 
+test("Story sidebar puts creation and list options on one row", () => {
+  assert.doesNotMatch(storyView, /story-sidebar-section-label/);
+  assert.match(storyView, /story-new-button" @click="openCreate">[\s\S]*?<\/button>\s*<DropdownMenu>/);
+  assert.match(storyView, /\.story-sidebar-actions \{ display:flex; align-items:center; gap:6px; padding:0 10px 10px; \}/);
+  assert.match(storyView, /\.story-new-button \{ flex:1 1 auto; min-width:0; \}/);
+  assert.match(storyView, /\.story-view-mode-button \{ flex:0 0 32px; width:32px; height:32px;/);
+});
+
+test("Story group headers use one native sticky row with a conditional fade", () => {
+  assert.doesNotMatch(storyView, /class="story-tree story-tree-pinned"/);
+  assert.doesNotMatch(storyView, /story-tree-row-pinned/);
+  assert.match(storyView, /\.story-tree \{ contain:paint; \}/);
+  assert.match(storyView, /\.story-tree-story-row \{ position:sticky; z-index:2; top:0;/);
+  assert.match(storyView, /'story-tree-sticky-active': stickyStoryKey === storySortKey\(story\)/);
+  assert.match(storyView, /\.story-tree-sticky-active \.story-tree-story-row::after \{[\s\S]*?background:linear-gradient\(180deg,var\(--workspace-bg\),rgb\(from var\(--workspace-bg\) r g b \/ 0\)\);[^}]*pointer-events:none;/);
+  assert.match(storyView, /if \(viewport\.scrollTop <= 0\) \{\s*stickyStoryKey\.value = "";\s*return;\s*\}/);
+});
+
 test("Story list sidebar animates only its expand and collapse", () => {
   // 拖拽/折叠交互由 Story 与 Agent 共用的 useResizablePane 承载，动画只挂在折叠状态上。
   assert.match(resizablePane, /const animationMs = options\.animationMs \?\? 200;/);
