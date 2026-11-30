@@ -3,12 +3,13 @@ import test from "node:test";
 import Fastify from "fastify";
 import { registerStoryRoutes } from "../src/control-plane/http/story-routes.ts";
 import { registerLocalAssistantStoryRoutes } from "../src/control-plane/http/local-assistant-story-routes.ts";
+import { ASSISTANT_STORY_TITLE } from "@task-handoff/protocol/assistant-stories";
 
 const timestamp = "2026-11-29T00:00:00.000Z";
 const story = {
   id: "story_assistant",
   ownerNodeId: "node_local",
-  title: "Assistant",
+  title: ASSISTANT_STORY_TITLE,
   documents: [],
   actions: [],
   createdAt: timestamp,

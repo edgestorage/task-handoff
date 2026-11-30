@@ -139,6 +139,7 @@ export function StoryDetail({ storyId, nodeId, embeddedHeader = false, onDeleted
     [story, storyListState.localAssistant],
   );
   const assistantBinding = assistantSnapshot?.assistant;
+  const storyDisplayTitle = assistantBinding ? t('stories.assistant.title') : story?.title || '';
   const assistantLookupPending = !assistantSnapshot
     && Boolean(runtime.storyCapability)
     && (storyListState.localAssistantPhase === 'idle' || storyListState.localAssistantPhase === 'loading');
@@ -316,7 +317,7 @@ export function StoryDetail({ storyId, nodeId, embeddedHeader = false, onDeleted
   };
   const confirmCloseAllSessions = () => {
     if (!story || !aiSessionActions || !allLinkedSessions.length || storyMutation) return;
-    Alert.alert(t('sessions.closeAllConfirmTitle'), t('sessions.closeAllConfirmDescription', { count: allLinkedSessions.length, name: story.title }), [
+    Alert.alert(t('sessions.closeAllConfirmTitle'), t('sessions.closeAllConfirmDescription', { count: allLinkedSessions.length, name: storyDisplayTitle }), [
       { text: t('common.cancel'), style: 'cancel' },
       { text: t('sessions.closeAll'), style: 'destructive', onPress: () => {
         setStoryMutation('close-sessions');
@@ -401,7 +402,7 @@ export function StoryDetail({ storyId, nodeId, embeddedHeader = false, onDeleted
     label: t('stories.moreActions'),
     type: 'menu' as const,
     menu: {
-      title: story.title,
+      title: storyDisplayTitle,
       items: [
         { type: 'action' as const, label: t('sessions.new'), icon: { name: 'plus.bubble' as const, type: 'sfSymbol' as const }, disabled: archived || !newSessionDefaults.instanceId || menuDisabled, onPress: openNewSession },
         { type: 'action' as const, label: t('stories.addExisting'), icon: { name: 'link' as const, type: 'sfSymbol' as const }, disabled: archived || !hasUnassignedSessions || menuDisabled, onPress: () => openStoryRoute('sessions/assign') },
@@ -422,17 +423,17 @@ export function StoryDetail({ storyId, nodeId, embeddedHeader = false, onDeleted
       ],
     },
   }] satisfies NativeStackHeaderItem[];
-  const storyMenu = <MenuView actions={menuActions} onPressAction={({ nativeEvent }) => handleStoryMenuAction(nativeEvent.event)} title={story.title}>
+  const storyMenu = <MenuView actions={menuActions} onPressAction={({ nativeEvent }) => handleStoryMenuAction(nativeEvent.event)} title={storyDisplayTitle}>
     <Pressable accessibilityLabel={t('stories.moreActions')} accessibilityRole="button" hitSlop={10} style={({ pressed }) => [styles.menuButton, pressed && styles.pressed]}>
       <Icon color={colors.primary} name="ellipsis-horizontal" size={23} />
     </Pressable>
   </MenuView>;
   return <>
     {embeddedHeader
-      ? <EmbeddedPaneHeaderOptions enabled headerRight={storyMenu} headerRightItems={nativeHeaderRightItems} title={story.title} />
+      ? <EmbeddedPaneHeaderOptions enabled headerRight={storyMenu} headerRightItems={nativeHeaderRightItems} title={storyDisplayTitle} />
       : <><Stack.Screen options={{ unstable_headerRightItems: nativeHeaderRightItems, headerRight: () => storyMenu }} /><PaneHeaderRestore pane={pane} /></>}
     <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={adaptiveContentContainerStyle([styles.content, { backgroundColor: colors.background }], adaptive.contentInsets)} onScroll={updateActiveSection} ref={scrollRef} scrollEventThrottle={16} scrollIndicatorInsets={adaptive.scrollIndicatorInsets} stickyHeaderIndices={[1]} style={[styles.screen, { backgroundColor: colors.background }]}>
-    <View style={styles.header}><View style={styles.titleRow}><Text style={[styles.title, { color: colors.text }]}>{story.title}</Text><Pressable accessibilityLabel={t('stories.edit')} onPress={() => router.push({ pathname: `/stories/${story.id}/edit` as never, params: { storyId: story.id, nodeId: story.ownerNodeId } })}><Icon color={colors.primary} name="pencil" size={20} /></Pressable></View><Text style={[styles.meta, { color: colors.textMuted }]}>{nodeNames.get(story.ownerNodeId) || story.ownerNodeId} · {new Date(story.updatedAt).toLocaleString()}</Text>{story.description ? <Text style={[styles.description, { color: colors.textMuted }]}>{story.description}</Text> : null}<Pressable accessibilityRole="button" accessibilityLabel={t('sessions.new')} disabled={archived || !newSessionDefaults.instanceId} onPress={openNewSession} style={[styles.newSession, { backgroundColor: colors.primary, opacity: archived || !newSessionDefaults.instanceId ? 0.5 : 1 }]}><Icon color="#fff" name="add-circle-outline" size={18} /><Text style={styles.newSessionText}>{t('sessions.new')}</Text></Pressable></View>
+    <View style={styles.header}><View style={styles.titleRow}><Text style={[styles.title, { color: colors.text }]}>{storyDisplayTitle}</Text><Pressable accessibilityLabel={t('stories.edit')} onPress={() => router.push({ pathname: `/stories/${story.id}/edit` as never, params: { storyId: story.id, nodeId: story.ownerNodeId } })}><Icon color={colors.primary} name="pencil" size={20} /></Pressable></View><Text style={[styles.meta, { color: colors.textMuted }]}>{nodeNames.get(story.ownerNodeId) || story.ownerNodeId} · {new Date(story.updatedAt).toLocaleString()}</Text>{story.description ? <Text style={[styles.description, { color: colors.textMuted }]}>{story.description}</Text> : null}<Pressable accessibilityRole="button" accessibilityLabel={t('sessions.new')} disabled={archived || !newSessionDefaults.instanceId} onPress={openNewSession} style={[styles.newSession, { backgroundColor: colors.primary, opacity: archived || !newSessionDefaults.instanceId ? 0.5 : 1 }]}><Icon color="#fff" name="add-circle-outline" size={18} /><Text style={styles.newSessionText}>{t('sessions.new')}</Text></Pressable></View>
     <View onLayout={(event) => { const layout = layoutFromEvent(event); if (layout) setSectionNavHeight(layout.height); }} style={[styles.sectionNav, { backgroundColor: colors.background, borderBottomColor: colors.border }]}><ScrollView contentContainerStyle={styles.sectionNavContent} horizontal showsHorizontalScrollIndicator={false}>{storySections.filter((section) => section !== 'decisions' || decisionSupported).map((section) => <Pressable accessibilityRole="tab" accessibilityState={{ selected: activeSection === section }} key={section} onPress={() => scrollToSection(section)} style={({ pressed }) => [styles.sectionTab, activeSection === section && { borderBottomColor: colors.primary }, pressed && styles.pressed]}><Text style={[styles.sectionTabText, { color: activeSection === section ? colors.primary : colors.textMuted }]}>{t(`stories.${section}Tab` as Parameters<Translate>[0])}</Text></Pressable>)}</ScrollView></View>
     <Section onLayout={(event) => recordSectionOffset('actions', event)} title={t('stories.actions')}>{story.actions.length ? story.actions.map((action) => <View key={action.id} style={[styles.action, { backgroundColor: colors.surface, borderColor: colors.border }]}><Pressable accessibilityLabel={action.title} accessibilityRole="button" accessibilityState={{ busy: runningActionId === action.id, disabled: archived || Boolean(runningActionId) }} disabled={archived || Boolean(runningActionId)} onPress={() => confirmAction(action)} style={[styles.actionMain, archived && styles.disabled]}>{runningActionId === action.id ? <ActivityIndicator color={colors.primary} size="small" /> : <Icon color={colors.primary} name="play" size={18} />}<Text style={[styles.itemTitle, { color: colors.text }]}>{action.title}</Text></Pressable><View style={[styles.countBadge, { backgroundColor: colors.surface }]}><Icon color={colors.textMuted} name="time-outline" size={13} /><Text style={[styles.countText, { color: colors.textMuted }]}>{automationCount(action.id)}</Text></View></View>) : <Text style={[styles.muted, { color: colors.textMuted }]}>{t('stories.noActions')}</Text>}</Section>
     <Section onLayout={(event) => recordSectionOffset('documents', event)} title={`${story.documents.length} ${t('stories.documents')}`}>{story.documents.length ? story.documents.map((document) => <Pressable accessibilityRole="button" key={document.storyPath} onPress={() => router.push({ pathname: `/stories/${story.id}/documents/preview` as never, params: { storyId: story.id, nodeId: story.ownerNodeId, storyPath: document.storyPath, title: document.title } })} style={[styles.item, { backgroundColor: colors.surface, borderColor: colors.border }]}><Icon color={colors.primary} name="document-text-outline" size={19} /><View style={styles.itemCopy}><Text style={[styles.itemTitle, { color: colors.text }]}>{document.title}</Text><Text numberOfLines={1} style={[styles.meta, { color: colors.textMuted }]}>{document.storyPath}</Text></View><Icon color={colors.textMuted} name="chevron-forward" size={17} /></Pressable>) : <Text style={[styles.muted, { color: colors.textMuted }]}>{t('stories.noDocuments')}</Text>}</Section>

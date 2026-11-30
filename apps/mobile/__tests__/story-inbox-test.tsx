@@ -1,6 +1,7 @@
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
 import { ControlPlaneAiSessionsSchema } from '@task-handoff/control-plane-client';
+import { ASSISTANT_STORY_TITLE } from '@task-handoff/protocol/assistant-stories';
 import type { Story } from '@task-handoff/protocol/stories';
 
 import { StoryInbox } from '../src/stories/StoryInbox';
@@ -385,7 +386,7 @@ describe('<StoryInbox />', () => {
       id: 'story-a', ownerNodeId: 'node-a', title: 'Alpha', actions: [], documents: [],
       createdAt: '2026-09-04T00:00:00.000Z', updatedAt: '2026-09-04T00:00:00.000Z',
     };
-    const assistantStory: Story = { ...ordinary, id: 'story-assistant', title: 'Local Assistant' };
+    const assistantStory: Story = { ...ordinary, id: 'story-assistant', title: 'Persisted Assistant Title' };
     const snapshot = {
       protocolVersion: '2026-11-29',
       nodeId: 'node-a',
@@ -418,7 +419,8 @@ describe('<StoryInbox />', () => {
 
     const screen = await render(<StoryInbox onEdit={jest.fn()} onNewSession={onNewSession} onOpen={jest.fn()} onOpenDocument={jest.fn()} onOpenSession={jest.fn()} />);
 
-    await waitFor(() => expect(screen.getAllByText('Local Assistant')).toHaveLength(1));
+    await waitFor(() => expect(screen.getAllByText(ASSISTANT_STORY_TITLE)).toHaveLength(1));
+    expect(screen.queryByText('Persisted Assistant Title')).toBeNull();
     expect(screen.getAllByTestId(/^story-row-/).map((row) => row.props.testID)).toEqual([
       'story-row-node-a:story-assistant',
       'story-row-node-a:story-a',
@@ -432,7 +434,7 @@ describe('<StoryInbox />', () => {
     expect(onNewSession).toHaveBeenCalledWith(assistantStory, { instanceId: 'instance-a', cwdFolderId: 'folder-assistant' });
 
     await fireEvent.press(assistantRow.getByLabelText('menu-hide-assistant'));
-    await waitFor(() => expect(screen.queryByText('Local Assistant')).toBeNull());
+    await waitFor(() => expect(screen.queryByText(ASSISTANT_STORY_TITLE)).toBeNull());
     expect(hideLocalAssistant).toHaveBeenCalledWith({ expectedRevision: 3 });
     expect(screen.getByText('Alpha')).toBeTruthy();
     await screen.unmount();
@@ -440,7 +442,7 @@ describe('<StoryInbox />', () => {
 
   test('does not pin a hidden local assistant while still excluding its Story', async () => {
     const assistantStory: Story = {
-      id: 'story-assistant', ownerNodeId: 'node-a', title: 'Hidden Assistant', actions: [], documents: [],
+      id: 'story-assistant', ownerNodeId: 'node-a', title: 'Persisted Assistant Title', actions: [], documents: [],
       createdAt: '2026-09-04T00:00:00.000Z', updatedAt: '2026-09-04T00:00:00.000Z',
     };
     const ordinary: Story = { ...assistantStory, id: 'story-a', title: 'Alpha' };
@@ -471,7 +473,7 @@ describe('<StoryInbox />', () => {
     const screen = await render(<StoryInbox onEdit={jest.fn()} onNewSession={jest.fn()} onOpen={jest.fn()} onOpenDocument={jest.fn()} onOpenSession={jest.fn()} />);
 
     await waitFor(() => expect(screen.getByText('Alpha')).toBeTruthy());
-    expect(screen.queryByText('Hidden Assistant')).toBeNull();
+    expect(screen.queryByText(ASSISTANT_STORY_TITLE)).toBeNull();
     await screen.unmount();
   });
 

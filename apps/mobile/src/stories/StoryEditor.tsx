@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import type { ControlPlaneNodeLocalFolder } from '@task-handoff/control-plane-client';
+import { ASSISTANT_STORY_TITLE } from '@task-handoff/protocol/assistant-stories';
 import {
   STORY_DEFAULT_MAX_IDLE_AI_SESSIONS,
   STORY_MAX_IDLE_AI_SESSIONS,
@@ -26,6 +27,8 @@ import { useMobileTheme } from '../components/theme';
 import { useMobileControlPlaneRuntime } from '../control-plane/use-mobile-control-plane-runtime';
 import { useActiveDirectories } from '../directories/use-directories';
 import { useI18n } from '../i18n';
+import { localAssistantSnapshotForStory } from './local-assistant-story';
+import { useActiveStories } from './use-active-stories';
 
 type SettingsState = 'hidden' | 'loading' | 'ready' | 'unsupported' | 'unavailable';
 type StoryContextCapabilities = { settings: boolean; projects: boolean; sessionPrompting: boolean };
@@ -47,6 +50,7 @@ export function StoryEditor({ storyId, nodeId, onSaved }: { storyId?: string; no
   const { t } = useI18n();
   const runtime = useMobileControlPlaneRuntime();
   const { state: directory } = useActiveDirectories();
+  const { state: storyListState } = useActiveStories();
   const nodes = useMemo(() => directory.nodes.filter((node) => node.connectionPhase !== 'offline'), [directory.nodes]);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -71,6 +75,10 @@ export function StoryEditor({ storyId, nodeId, onSaved }: { storyId?: string; no
   const [savedStoryContextPrompt, setSavedStoryContextPrompt] = useState('');
   const [busy, setBusy] = useState(Boolean(storyId));
   const [error, setError] = useState<string>();
+  const assistantStory = useMemo(
+    () => Boolean(localAssistantSnapshotForStory(storyListState.localAssistant, story)),
+    [story, storyListState.localAssistant],
+  );
   const selectedOwnerNodeId = resolveStoryOwnerNodeId(ownerNodeId, nodes);
   const parsedMaxIdleAiSessions = parseStoryMaxIdleAiSessions(maxIdleAiSessions);
   const contextVisible = contextCapabilities.settings
@@ -221,17 +229,18 @@ export function StoryEditor({ storyId, nodeId, onSaved }: { storyId?: string; no
 
   const save = async () => {
     if (!runtime.api || !title.trim() || !selectedOwnerNodeId || parsedMaxIdleAiSessions === undefined) return;
+    const persistedTitle = assistantStory ? ASSISTANT_STORY_TITLE : title.trim();
     setBusy(true);
     setError(undefined);
     try {
       const savedStory = story
         ? await runtime.api.stories.update(story.id, story.ownerNodeId, {
-          title: title.trim(),
+          title: persistedTitle,
           description: description.trim() || null,
           maxIdleAiSessions: parsedMaxIdleAiSessions,
         })
         : await runtime.api.stories.create(selectedOwnerNodeId, {
-          title: title.trim(),
+          title: persistedTitle,
           description: description.trim() || undefined,
           maxIdleAiSessions: parsedMaxIdleAiSessions,
         });
@@ -265,7 +274,7 @@ export function StoryEditor({ storyId, nodeId, onSaved }: { storyId?: string; no
   return <ScrollView automaticallyAdjustKeyboardInsets contentInsetAdjustmentBehavior="automatic" contentContainerStyle={[styles.content, { backgroundColor: colors.background }]} keyboardShouldPersistTaps="handled">
     <View style={styles.field}>
       <Text style={[styles.label, { color: colors.text }]}>{t('stories.title')}</Text>
-      <TextInput accessibilityLabel={t('stories.title')} autoFocus={!storyId} maxLength={240} onChangeText={setTitle} value={title} style={[styles.input, { backgroundColor: colors.surface, borderColor: colors.border, color: colors.text }]} />
+      <TextInput accessibilityLabel={t('stories.title')} autoFocus={!storyId && !assistantStory} editable={!assistantStory} maxLength={240} onChangeText={setTitle} value={assistantStory ? t('stories.assistant.title') : title} style={[styles.input, { backgroundColor: colors.surface, borderColor: colors.border, color: colors.text }]} />
     </View>
     <View style={styles.field}>
       <Text style={[styles.label, { color: colors.text }]}>{t('stories.description')}</Text>

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   ASSISTANT_STORY_PROTOCOL_VERSION,
+  ASSISTANT_STORY_TITLE,
   AssistantStoryChangedEventSchema,
   AssistantStorySchema,
   AssistantStorySnapshotSchema,
@@ -20,7 +21,7 @@ const timestamp = "2026-11-29T00:00:00.000Z";
 const story = {
   id: "story_1",
   ownerNodeId: "node_1",
-  title: "Assistant",
+  title: ASSISTANT_STORY_TITLE,
   documents: [],
   actions: [],
   createdAt: timestamp,

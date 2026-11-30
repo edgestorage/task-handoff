@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import Fastify from "fastify";
+import { ASSISTANT_STORY_TITLE } from "@task-handoff/protocol/assistant-stories";
 import { AssistantStoryService } from "../src/stories/assistant-service.ts";
 import { StoryAutomationStore } from "../src/stories/automation-store.ts";
 import { StoryCommandService } from "../src/stories/command-service.ts";
@@ -62,7 +63,7 @@ test("default assistant creation is atomic, idempotent, and uses the dedicated a
   try {
     const first = await context.service.initialize(context.instance.id);
     assert.equal(first.status, "created");
-    assert.equal(first.snapshot.story.title, "Assistant");
+    assert.equal(first.snapshot.story.title, ASSISTANT_STORY_TITLE);
     assert.equal(first.snapshot.assistant.targetInstanceId, context.instance.id);
     assert.equal(first.snapshot.assistant.revision, 1);
     assert.equal(fs.existsSync(context.assistantWorkspace), true);
@@ -82,6 +83,7 @@ test("default assistant creation is atomic, idempotent, and uses the dedicated a
     const second = await restarted.initialize(context.instance.id);
     assert.equal(second.status, "already-initialized");
     assert.equal(second.snapshot.story.id, first.snapshot.story.id);
+    assert.equal(second.snapshot.story.title, ASSISTANT_STORY_TITLE);
     assert.equal(context.events.length, 1);
 
     const hidden = await restarted.hide({ expectedRevision: 1 });
@@ -97,6 +99,48 @@ test("default assistant creation is atomic, idempotent, and uses the dedicated a
     await assert.rejects(() => context.stories.archive(first.snapshot.story.id), (error: any) => error.code === "ASSISTANT_STORY_LIFECYCLE_FORBIDDEN");
     await assert.rejects(() => context.stories.deleteRecord(first.snapshot.story.id), (error: any) => error.code === "ASSISTANT_STORY_LIFECYCLE_FORBIDDEN");
     assert.equal((await context.repository.stories.get(first.snapshot.story.id))?.archivedAt, null);
+  } finally {
+    await context.close();
+  }
+});
+
+test("assistant title is persisted and immutable while other Story settings remain editable", async () => {
+  const context = await setup();
+  try {
+    const initialized = await context.service.initialize(context.instance.id);
+    assert.equal((await context.repository.stories.get(initialized.snapshot.story.id))?.title, ASSISTANT_STORY_TITLE);
+
+    await assert.rejects(
+      () => context.stories.update(initialized.snapshot.story.id, { title: "Renamed Assistant" }),
+      (error: any) => error.code === "ASSISTANT_STORY_NAME_IMMUTABLE" && error.statusCode === 409,
+    );
+    assert.equal((await context.repository.stories.get(initialized.snapshot.story.id))?.title, ASSISTANT_STORY_TITLE);
+
+    const updated = await context.stories.update(initialized.snapshot.story.id, {
+      description: "Still editable",
+      actions: [{ title: "Review", promptTemplate: "Review the workspace." }],
+    });
+    assert.equal(updated.title, ASSISTANT_STORY_TITLE);
+    assert.equal(updated.description, "Still editable");
+    assert.equal(updated.actions[0]?.title, "Review");
+  } finally {
+    await context.close();
+  }
+});
+
+test("assistant initialization normalizes a legacy persisted title", async () => {
+  const context = await setup();
+  try {
+    const initialized = await context.service.initialize(context.instance.id);
+    await context.repository.stories.update(initialized.snapshot.story.id, { title: "Assistant" });
+    const restarted = new AssistantStoryService(context.state, context.stories, context.repository, {
+      workspacePath: context.assistantWorkspace,
+      publish: (event) => context.events.push(event),
+    });
+    const normalized = await restarted.initialize(context.instance.id);
+    assert.equal(normalized.status, "already-initialized");
+    assert.equal(normalized.snapshot.story.title, ASSISTANT_STORY_TITLE);
+    assert.equal((await context.repository.stories.get(initialized.snapshot.story.id))?.title, ASSISTANT_STORY_TITLE);
   } finally {
     await context.close();
   }
@@ -239,6 +283,27 @@ test("N-1 Story routes still read the assistant while lifecycle writes are rejec
     const detail = await app.inject({ method: "GET", url: `/api/node-agent/stories/${initialized.snapshot.story.id}` });
     assert.equal(detail.statusCode, 200, detail.body);
     assert.equal(detail.json().data.id, initialized.snapshot.story.id);
+
+    const renamed = await app.inject({
+      method: "PATCH",
+      url: `/api/node-agent/stories/${initialized.snapshot.story.id}`,
+      payload: { title: "Renamed Assistant" },
+    });
+    assert.equal(renamed.statusCode, 409, renamed.body);
+    assert.equal((await context.repository.stories.get(initialized.snapshot.story.id))?.title, ASSISTANT_STORY_TITLE);
+
+    const edited = await app.inject({
+      method: "PATCH",
+      url: `/api/node-agent/stories/${initialized.snapshot.story.id}`,
+      payload: {
+        description: "Editable assistant Story",
+        actions: [{ title: "Review", promptTemplate: "Review the workspace." }],
+      },
+    });
+    assert.equal(edited.statusCode, 200, edited.body);
+    assert.equal(edited.json().data.title, ASSISTANT_STORY_TITLE);
+    assert.equal(edited.json().data.description, "Editable assistant Story");
+    assert.equal(edited.json().data.actions[0].title, "Review");
 
     const archived = await app.inject({ method: "POST", url: `/api/node-agent/stories/${initialized.snapshot.story.id}/archive` });
     const deleted = await app.inject({ method: "DELETE", url: `/api/node-agent/stories/${initialized.snapshot.story.id}` });

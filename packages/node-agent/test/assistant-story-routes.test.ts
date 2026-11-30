@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import Fastify from "fastify";
-import { AssistantStorySnapshotSchema } from "@task-handoff/protocol/assistant-stories";
+import { ASSISTANT_STORY_TITLE, AssistantStorySnapshotSchema } from "@task-handoff/protocol/assistant-stories";
 import { StorySchema } from "@task-handoff/protocol/stories";
 import { registerNodeStoryRoutes } from "../src/stories/routes.ts";
 
@@ -9,7 +9,7 @@ const timestamp = "2026-11-29T00:00:00.000Z";
 const assistantStory = StorySchema.parse({
   id: "story_assistant",
   ownerNodeId: "node_1",
-  title: "Assistant",
+  title: ASSISTANT_STORY_TITLE,
   actions: [],
   documents: [],
   createdAt: timestamp,

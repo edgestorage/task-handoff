@@ -48,6 +48,11 @@ test("Story action editor describes a final prompt without parameter templates",
   assert.equal(createControlPlaneI18nForTest("zh-CN").global.t("stories.actionEditor.promptPlaceholder"), "动作运行时发送的提示词。");
 });
 
+test("the assistant display name is localized independently from its persisted Story title", () => {
+  assert.equal(createControlPlaneI18nForTest("en-US").global.t("stories.assistant.title"), "TH Assistant");
+  assert.equal(createControlPlaneI18nForTest("zh-CN").global.t("stories.assistant.title"), "TH助手");
+});
+
 test("locale matching normalizes supported English and simplified Chinese tags", () => {
   assert.equal(matchSupportedLocale("zh-Hans-CN"), "zh-CN");
   assert.equal(matchSupportedLocale("zh_CN"), "zh-CN");

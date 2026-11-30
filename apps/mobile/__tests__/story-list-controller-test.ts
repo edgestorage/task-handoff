@@ -1,4 +1,5 @@
 import type { ControlPlaneClient } from '@task-handoff/control-plane-client';
+import { ASSISTANT_STORY_TITLE } from '@task-handoff/protocol/assistant-stories';
 import type { Story } from '@task-handoff/protocol/stories';
 import type { MobileControlPlaneDomain } from '../src/control-plane/use-mobile-control-plane-runtime';
 import { MobileStoryListController, mobileStoryListFor } from '../src/stories/list-controller';
@@ -27,7 +28,7 @@ function harness(list = jest.fn().mockResolvedValue(snapshot), localAssistant = 
 }
 
 test('loads the local assistant independently and filters its Story from ordinary lists', async () => {
-  const assistantStory: Story = { ...story, id: 'story_assistant', ownerNodeId: 'node_a', title: 'Assistant' };
+  const assistantStory: Story = { ...story, id: 'story_assistant', ownerNodeId: 'node_a', title: ASSISTANT_STORY_TITLE };
   const snapshotWithAssistant = { stories: [assistantStory, story], unavailableNodeIds: [] };
   const localAssistant = jest.fn().mockResolvedValue({
     status: 'available',
@@ -73,7 +74,7 @@ test('authoritative assistant visibility updates replace the local entry', async
     snapshot: {
       protocolVersion: '2026-11-29' as const,
       nodeId: 'node_a',
-      story: { ...story, id: 'story_assistant', title: 'Assistant' },
+      story: { ...story, id: 'story_assistant', title: ASSISTANT_STORY_TITLE },
       assistant: {
         storyId: 'story_assistant',
         targetInstanceId: 'instance_a',

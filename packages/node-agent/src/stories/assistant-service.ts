@@ -1,6 +1,7 @@
 import path from "node:path";
 import {
   ASSISTANT_STORY_PROTOCOL_VERSION,
+  ASSISTANT_STORY_TITLE,
   AssistantStoryChangedEventType,
   AssistantStorySchema,
   AssistantStorySnapshotSchema,
@@ -209,6 +210,9 @@ export class AssistantStoryService {
     const currentStory = pointer ? await this.repository.stories.get(pointer.storyId) : undefined;
     const currentAssistant = pointer && currentStory ? await this.repository.assistantStories.get(pointer.storyId) : undefined;
     if (pointer && currentStory && currentAssistant) {
+      if (currentStory.title !== ASSISTANT_STORY_TITLE) {
+        await this.repository.stories.update(currentStory.id, { title: ASSISTANT_STORY_TITLE, updatedAt: new Date().toISOString() });
+      }
       return {
         status: "already-initialized",
         snapshot: AssistantStorySnapshotSchema.parse({
@@ -228,7 +232,7 @@ export class AssistantStoryService {
       const storyId = currentStory?.id || createId("story");
       const storyRecord = currentStory || await repository.stories.insert({
         id: storyId,
-        title: "Assistant",
+        title: ASSISTANT_STORY_TITLE,
         description: "Your Node-local assistant.",
         createdAt: timestamp,
         updatedAt: timestamp,
@@ -240,6 +244,9 @@ export class AssistantStoryService {
         agentToolsAiSessions: DEFAULT_STORY_AGENT_TOOL_POLICY.aiSessions,
         agentToolsDecisions: DEFAULT_STORY_AGENT_TOOL_POLICY.decisions,
       });
+      if (storyRecord.title !== ASSISTANT_STORY_TITLE) {
+        await repository.stories.update(storyRecord.id, { title: ASSISTANT_STORY_TITLE, updatedAt: timestamp });
+      }
       const assistant = currentAssistant || await repository.assistantStories.insert({
         storyId: storyRecord.id,
         targetInstanceId: instance.id,
@@ -285,7 +292,7 @@ export class AssistantStoryService {
     const existing = this.state.listLocalFolders().find((folder) => path.resolve(folder.path) === folderPath);
     if (existing) return existing;
     try {
-      return this.state.createLocalFolder({ name: "Assistant", path: folderPath, labels: {} });
+      return this.state.createLocalFolder({ name: ASSISTANT_STORY_TITLE, path: folderPath, labels: {} });
     } catch (error) {
       const folderId = (error as { details?: { folderId?: unknown } })?.details?.folderId;
       const raced = typeof folderId === "string" ? this.state.resolveLocalFolder(folderId) : undefined;

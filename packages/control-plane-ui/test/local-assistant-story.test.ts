@@ -11,7 +11,7 @@ const timestamp = "2026-11-29T00:00:00.000Z";
 const story = {
   id: "story_assistant",
   ownerNodeId: "node_local",
-  title: "Assistant",
+  title: "TH Assistant",
   documents: [],
   actions: [],
   createdAt: timestamp,
@@ -58,6 +58,8 @@ test("Story UI pins the local assistant with its icon and excludes it from ordin
   assert.match(view, /const selectableStories = computed\(\(\) => visibleLocalAssistantStory\.value \? \[visibleLocalAssistantStory\.value, \.\.\.filteredStories\.value\] : filteredStories\.value\)/);
   assert.match(view, /const stories = computed\(\(\) => visibleLocalAssistantStory\.value \? \[visibleLocalAssistantStory\.value, \.\.\.ordinaryStories\.value\]/);
   assert.match(view, /<BotMessageSquare v-if="isAssistantStory\(story\)"/);
+  assert.match(view, /<strong>\{\{ storyDisplayTitle\(story\) \}\}<\/strong>/);
+  assert.match(view, /v-if="isAssistantStory\(selectedResource\.story\)"[\s\S]*?storyDisplayTitle\(selectedResource\.story\)/);
   assert.match(view, /localAssistantHidden[\s\S]*?showAssistant/);
   assert.match(view, /stories\.assistant\.showHidden/);
   assert.match(view, /isAssistantStory\(story\)[\s\S]*?sessionInstancesForStory\(story\)\.length > 0/);
@@ -65,6 +67,16 @@ test("Story UI pins the local assistant with its icon and excludes it from ordin
   assert.doesNotMatch(view, /story-assistant-workspace-settings/);
   assert.doesNotMatch(view, /updateLocalAssistantWorkspace/);
   assert.doesNotMatch(view, /new assistant/i);
+});
+
+test("assistant display name is localized while its persisted Story title stays fixed", () => {
+  const view = fs.readFileSync(new URL("../src/apps/control-plane/story/StoryView.vue", import.meta.url), "utf8");
+  assert.match(view, /import \{ ASSISTANT_STORY_TITLE, type AssistantStorySnapshot \}/);
+  assert.match(view, /const storyDisplayTitle = \(story: Story\) => isAssistantStory\(story\) \? t\("stories\.assistant\.title"\) : story\.title/);
+  assert.match(view, /:disabled="editing && isAssistantStory\(selectedResource\.story\)"/);
+  assert.match(view, /title: isAssistantStory\(existing\) \? ASSISTANT_STORY_TITLE : draftTitle\.value\.trim\(\)/);
+  assert.match(view, /if \(savingStoryTitle\.value \|\| isAssistantStory\(story\)\) return;/);
+  assert.match(view, /if \(!story \|\| isAssistantStory\(story\) \|\| !editingStoryTitle\.value \|\| savingStoryTitle\.value\) return;/);
 });
 
 test("assistant Story menu replaces archive and delete with hide", () => {

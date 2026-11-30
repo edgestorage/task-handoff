@@ -1,6 +1,6 @@
 import { act, render } from '@testing-library/react-native';
 import { ControlPlaneInstanceDirectoryEntrySchema } from '@task-handoff/protocol/control-plane-directory';
-import { AssistantStorySnapshotSchema } from '@task-handoff/protocol/assistant-stories';
+import { ASSISTANT_STORY_TITLE, AssistantStorySnapshotSchema } from '@task-handoff/protocol/assistant-stories';
 import { StorySchema } from '@task-handoff/protocol/stories';
 import { router } from 'expo-router';
 
@@ -53,7 +53,7 @@ const instance = ControlPlaneInstanceDirectoryEntrySchema.parse({
 const story = StorySchema.parse({
   id: 'story-assistant',
   ownerNodeId: 'node-1',
-  title: 'Assistant',
+  title: 'Persisted Assistant Title',
   actions: [],
   documents: [],
   createdAt: '2026-09-05T00:00:00.000Z',
@@ -111,6 +111,8 @@ test('uses the assistant binding for new Sessions and replaces archive/delete wi
   } as unknown as ReturnType<typeof useActiveAiSessions>);
 
   const screen = await render(<StoryDetail nodeId="node-1" onOpenSession={jest.fn()} storyId={story.id} />);
+  expect(await screen.findByText(ASSISTANT_STORY_TITLE)).toBeTruthy();
+  expect(screen.queryByText('Persisted Assistant Title')).toBeNull();
   const menu = await screen.findByTestId('story-detail-menu');
   expect(menu.props.actions.map((action: { id: string }) => action.id)).toEqual([
     'new-session', 'add-existing', 'add-action', 'add-automation', 'close-sessions', 'hide-assistant',

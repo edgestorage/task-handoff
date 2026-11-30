@@ -66,7 +66,7 @@
                         <BookOpen v-else :size="15" aria-hidden="true" />
                         <span v-if="storySessionAttention.has(storyKey(story))" class="sr-only">{{ storyAttentionLabel(story) }}</span>
                       </span>
-                      <span class="story-tree-item-copy"><strong>{{ story.title }}</strong></span>
+                      <span class="story-tree-item-copy"><strong>{{ storyDisplayTitle(story) }}</strong></span>
                       <small v-if="isAssistantStory(story) && assistantWorkspaceState !== 'available'" class="story-assistant-state">{{ t(`stories.assistant.workspace.${assistantWorkspaceState}`) }}</small>
                       <small v-if="showStoryNodeNames" class="story-tree-item-hint story-tree-node-name">{{ storyOwnerNodeName(story.ownerNodeId) }}</small>
                     </button>
@@ -256,8 +256,9 @@
                       :class="{ editing: editingStoryTitle }"
                       :style="editingStoryTitle && storyTitleEditWidth ? { '--story-title-edit-width': `${storyTitleEditWidth}px` } : undefined"
                     >
+                      <span v-if="isAssistantStory(selectedResource.story)" class="story-title-name-button-label story-title-name-static">{{ storyDisplayTitle(selectedResource.story) }}</span>
                       <input
-                        v-if="editingStoryTitle"
+                        v-else-if="editingStoryTitle"
                         ref="storyTitleInput"
                         v-model="storyTitleDraft"
                         class="story-title-name-input"
@@ -455,7 +456,7 @@
       <DialogDescription v-else>{{ t('stories.editor.description') }}</DialogDescription>
     </div><DialogClose as-child><button type="button" class="story-dialog-close" :aria-label="t('stories.close')"><X :size="16" /></button></DialogClose></DialogHeader>
     <ScrollArea class="story-editor-scroll" :horizontal="false" fade-top><div class="story-editor-fields">
-      <label>{{ t("stories.editor.title") }}<Input v-model="draftTitle" :placeholder="t('stories.editor.titlePlaceholder')" /></label>
+      <label>{{ t("stories.editor.title") }}<Input v-model="draftTitle" :disabled="editing && isAssistantStory(selectedResource.story)" :placeholder="t('stories.editor.titlePlaceholder')" /></label>
       <label v-if="!editing">{{ t("stories.editor.ownerNode") }}<ControlPlaneSelect v-model="draftNodeId"><ControlPlaneSelectItem v-for="node in nodes.filter((candidate) => candidate.status === 'online')" :key="node.id" :value="node.id">{{ node.name }}</ControlPlaneSelectItem></ControlPlaneSelect></label>
       <label>{{ t("stories.editor.descriptionLabel") }}<Textarea v-model="draftDescription" :placeholder="t('stories.editor.descriptionPlaceholder')" /></label>
       <fieldset v-if="storyContextVisible && draftStoryContextProjectsSupported" class="story-agent-tool-settings story-context-settings story-context-projects" :disabled="saving || storyContextState !== 'ready'">
@@ -636,7 +637,7 @@ import {
   type StoryContextSettings,
 } from "@task-handoff/protocol/story-context";
 import type { AiSessionHistoryItem } from "@task-handoff/protocol/ai-sessions";
-import type { AssistantStorySnapshot } from "@task-handoff/protocol/assistant-stories";
+import { ASSISTANT_STORY_TITLE, type AssistantStorySnapshot } from "@task-handoff/protocol/assistant-stories";
 import type { AgentRun, AgentRunMember } from "@task-handoff/protocol/agent-runs";
 import {
   aiSessionAncestorIds,
@@ -1462,7 +1463,7 @@ async function markSessionUnread(entry: SessionEntry) {
 function confirmCloseAllStorySessions(story: Story) {
   const entries = allSessionsForStory(story);
   if (!entries.length || closingAllStoryKey.value) return;
-  if (!window.confirm(t("stories.closeAllSessionsConfirm", { count: entries.length, title: story.title }))) return;
+  if (!window.confirm(t("stories.closeAllSessionsConfirm", { count: entries.length, title: storyDisplayTitle(story) }))) return;
   void closeAllStorySessions(story, entries);
 }
 async function closeAllStorySessions(story: Story, entries: SessionEntry[]) {
@@ -1501,6 +1502,7 @@ const isAssistantStory = (story: Story) => Boolean(
   && story.id === localAssistantSnapshot.value.story.id
   && story.ownerNodeId === localAssistantSnapshot.value.story.ownerNodeId,
 );
+const storyDisplayTitle = (story: Story) => isAssistantStory(story) ? t("stories.assistant.title") : story.title;
 const assistantBinding = computed(() => {
   const story = selectedResource.value?.story;
   return story && isAssistantStory(story) ? localAssistantSnapshot.value?.assistant : undefined;
@@ -1973,7 +1975,7 @@ async function openEdit() {
   agentToolSettingsError.value = "";
   storyAgentEntriesError.value = "";
   editorAdvancedOpen.value = false;
-  draftTitle.value = story.title;
+  draftTitle.value = storyDisplayTitle(story);
   draftDescription.value = story.description || "";
   draftNodeId.value = story.ownerNodeId;
   draftMaxIdleAiSessions.value = STORY_DEFAULT_MAX_IDLE_AI_SESSIONS;
@@ -2086,7 +2088,7 @@ function storyAgentEntriesFrom(entrySet: StoryAgentEntrySet): StoryAgentEntryDra
   return entrySet.entries.map((entry) => ({ agentId: entry.agentId, orchestrationId: entry.orchestrationId }));
 }
 async function beginStoryTitleEdit(story: Story, event?: MouseEvent) {
-  if (savingStoryTitle.value) return;
+  if (savingStoryTitle.value || isAssistantStory(story)) return;
   storyTitleEditWidth.value = Math.ceil((event?.currentTarget as HTMLElement | undefined)?.getBoundingClientRect().width || 0);
   editingStoryTitle.value = true;
   storyTitleDraft.value = story.title;
@@ -2116,7 +2118,7 @@ function handleStoryTitleEditKeydown(event: KeyboardEvent) {
 }
 async function commitStoryTitleEdit() {
   const story = selectedResource.value?.kind === "story" ? selectedResource.value.story : undefined;
-  if (!story || !editingStoryTitle.value || savingStoryTitle.value) return;
+  if (!story || isAssistantStory(story) || !editingStoryTitle.value || savingStoryTitle.value) return;
   const title = storyTitleDraft.value.trim();
   if (!title || title === story.title) {
     cancelStoryTitleEdit();
@@ -2300,7 +2302,7 @@ async function saveStory() {
     let story = existing;
     if (existing) {
       story = await sharedControlPlaneClient.stories.update(existing.id, draftNodeId.value, {
-        title: draftTitle.value.trim(),
+        title: isAssistantStory(existing) ? ASSISTANT_STORY_TITLE : draftTitle.value.trim(),
         description: draftDescription.value.trim() || null,
         maxIdleAiSessions,
       });
@@ -2434,6 +2436,7 @@ onBeforeUnmount(() => {
 .story-title-name-field.editing { width:min(var(--story-title-edit-width,720px),100%); }
 .story-title-name-button { display:block; width:fit-content; max-width:100%; border:0; padding:0; overflow:visible; background:transparent; color:inherit; cursor:text; text-align:left; }
 .story-title-name-button-label { display:block; box-sizing:border-box; max-width:100%; overflow:hidden; border:1px solid transparent; border-radius:7px; color:inherit; font:inherit; padding:2px 6px 3px; text-overflow:ellipsis; }
+.story-title-name-static { cursor:default; }
 .story-title-name-button:hover .story-title-name-button-label,.story-title-name-button:focus-visible .story-title-name-button-label { border-color:var(--line); background:var(--surface-hover); box-shadow:inset 0 1px 0 var(--workspace-grid); }
 .story-title-name-button:focus-visible { outline:none; }
 .story-title-name-input { width:100%; border:1px solid var(--brand-accent); border-radius:7px; background:var(--surface-inset); color:inherit; padding:2px 6px 3px; outline:none; box-shadow:0 0 0 3px var(--brand-accent-soft),inset 0 1px 0 var(--workspace-grid); }

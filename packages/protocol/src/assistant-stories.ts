@@ -9,6 +9,9 @@ import { StorySchema } from "./stories.ts";
  */
 export const ASSISTANT_STORY_PROTOCOL_VERSION = "2026-11-29";
 
+/** Persisted English title owned by the product; clients localize the assistant label independently. */
+export const ASSISTANT_STORY_TITLE = "TH Assistant";
+
 const NodeIdSchema = z.string().trim().min(1).max(120);
 const InstanceIdSchema = z.string().trim().min(1).max(120);
 const FolderIdSchema = z.string().trim().min(1).max(120);

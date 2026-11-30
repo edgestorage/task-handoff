@@ -20,6 +20,7 @@ import {
   type StoryUpdateInput,
 } from "@task-handoff/protocol/stories";
 import { DEFAULT_STORY_AGENT_TOOL_POLICY } from "@task-handoff/protocol/story-agent-tools";
+import { ASSISTANT_STORY_TITLE } from "@task-handoff/protocol/assistant-stories";
 import { createId } from "@task-handoff/runtime-shared/persistence/store";
 import type { NodeAgentStorePaths } from "../persistence/paths.ts";
 import type { NodeAgentRepository, StoryDocumentRecord, StoryRecord } from "../persistence/repository.ts";
@@ -138,6 +139,9 @@ export class NodeStoryStore {
 
   async update(id: string, input: StoryUpdateInput, emit = true) {
     const parsed = StoryUpdateInputSchema.parse(input);
+    if (parsed.title !== undefined && parsed.title !== ASSISTANT_STORY_TITLE && await this.repository.assistantStories.get(id)) {
+      throw storyError("ASSISTANT_STORY_NAME_IMMUTABLE", "The TH Assistant name is fixed.", 409);
+    }
     const timestamp = new Date().toISOString();
     const updated = await this.repository.transaction(async (repository) => {
       const current = await repository.stories.get(id);

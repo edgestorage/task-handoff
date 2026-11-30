@@ -13,7 +13,7 @@ export const stories = {
   },
   archived: "Archived",
   assistant: {
-    title: "Assistant",
+    title: "TH Assistant",
     hide: "Hide assistant",
     showHidden: "Show hidden assistant",
     unavailable: "Assistant is unavailable",

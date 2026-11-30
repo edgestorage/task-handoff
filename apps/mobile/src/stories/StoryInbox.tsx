@@ -346,6 +346,7 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
     renderItem={({ item: story }) => {
         const key = storyTreeKey(story);
         const isAssistant = assistantStoryKey === key;
+        const displayTitle = isAssistant ? t('stories.assistant.title') : story.title;
         const expanded = expandedStoryKeys.has(key);
         const unavailable = unavailableNodeIds.includes(story.ownerNodeId);
         const storyUnavailable = unavailable || nodesById.get(story.ownerNodeId)?.status !== 'online';
@@ -388,7 +389,7 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
           testID={`story-node-${key}`}
         >
           <StoryDisclosure
-            accessibilityLabel={t(expanded ? 'stories.collapse' : 'stories.expand', { name: story.title })}
+            accessibilityLabel={t(expanded ? 'stories.collapse' : 'stories.expand', { name: displayTitle })}
             color={colors.textMuted}
             expanded={expanded}
             onPress={() => { void toggleExpandedStoryKey(key); }}
@@ -421,9 +422,9 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
             }}
             shouldOpenOnLongPress
             style={styles.storyMenu}
-            title={story.title}
+            title={displayTitle}
           >
-          <Pressable accessibilityLabel={attention ? `${story.title}, ${t(storyAttentionLabels[attention])}` : undefined} accessibilityRole="button" accessibilityState={{ disabled: storyUnavailable, selected: isSelected }} disabled={storyUnavailable} onPress={() => onOpen(story)} onPressIn={() => setPressedStoryKey(key)} onPressOut={() => setPressedStoryKey((current) => current === key ? undefined : current)} style={styles.storyLink}>
+          <Pressable accessibilityLabel={attention ? `${displayTitle}, ${t(storyAttentionLabels[attention])}` : undefined} accessibilityRole="button" accessibilityState={{ disabled: storyUnavailable, selected: isSelected }} disabled={storyUnavailable} onPress={() => onOpen(story)} onPressIn={() => setPressedStoryKey(key)} onPressOut={() => setPressedStoryKey((current) => current === key ? undefined : current)} style={styles.storyLink}>
             <View style={styles.storyIcon} testID={`story-icon-${key}`}>
               {isAssistant ? <BotMessageSquare color={storyIconColor} size={18} /> : <BookOpen color={storyIconColor} size={18} />}
               {attention ? <View style={[styles.storyAttentionBadge, { backgroundColor: attention === 'running' ? colors.surface : attentionColor, borderColor: colors.surface }]} testID={`story-attention-${key}`}>
@@ -432,7 +433,7 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
             </View>
             <View style={styles.rowCopy}>
               <View style={styles.titleRow}>
-                <Text numberOfLines={1} style={[styles.title, { color: storyMuted ? colors.textMuted : colors.text }]}>{story.title}</Text>
+                <Text numberOfLines={1} style={[styles.title, { color: storyMuted ? colors.textMuted : colors.text }]}>{displayTitle}</Text>
                 {story.archivedAt ? <Text style={[styles.archived, { backgroundColor: colors.surface, color: colors.textMuted }]}>{t('stories.archived')}</Text> : null}
               </View>
               {preferences.viewMode === 'detailed' ? <Text numberOfLines={1} style={[styles.meta, { color: colors.textMuted }]}>{nodeLabel(story.ownerNodeId)}</Text> : null}

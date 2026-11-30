@@ -24,6 +24,8 @@ describe('mobile i18n', () => {
     expect(translate('en-US', 'approvalCenter.fabLabel', { count: 3 })).toBe('Open approvals. 3 pending');
     expect(translate('en-US', 'sessions.modelGroupSummary', { model: 'small', count: 2 })).toBe('small and 2 models');
     expect(translate('zh-CN', 'sessions.modelGroupSummary', { model: 'small', count: 2 })).toBe('small 等 2 个模型');
+    expect(translate('en-US', 'stories.assistant.title')).toBe('TH Assistant');
+    expect(translate('zh-CN', 'stories.assistant.title')).toBe('TH助手');
     expect(translate('zh-CN', 'sessions.timeline.activityTitle.command')).toBe('命令');
     expect(translate('zh-CN', 'sessions.timeline.activityTitle.fileChange')).toBe('文件变更');
     expect(translate('zh-CN', 'sessions.timeline.activityTitle.search')).toBe('搜索');

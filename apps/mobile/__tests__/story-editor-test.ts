@@ -1,20 +1,28 @@
 import { act, fireEvent, render } from '@testing-library/react-native';
+import { ASSISTANT_STORY_TITLE, AssistantStorySnapshotSchema } from '@task-handoff/protocol/assistant-stories';
 import { StorySchema } from '@task-handoff/protocol/stories';
 import { createElement } from 'react';
 
 import { parseStoryMaxIdleAiSessions, resolveStoryOwnerNodeId, StoryEditor } from '../src/stories/StoryEditor';
 import { useMobileControlPlaneRuntime } from '../src/control-plane/use-mobile-control-plane-runtime';
 import { useActiveDirectories } from '../src/directories/use-directories';
+import { useActiveStories } from '../src/stories/use-active-stories';
 
 jest.mock('../src/control-plane/use-mobile-control-plane-runtime', () => { const useMobileControlPlaneRuntime = jest.fn(); return { useMobileControlPlaneRuntime, useOptionalMobileControlPlaneRuntime: useMobileControlPlaneRuntime }; });
 jest.mock('../src/directories/use-directories', () => ({ useActiveDirectories: jest.fn() }));
+jest.mock('../src/stories/use-active-stories', () => ({ useActiveStories: jest.fn() }));
 
 const mockRuntime = jest.mocked(useMobileControlPlaneRuntime);
 const mockDirectories = jest.mocked(useActiveDirectories);
+const mockActiveStories = jest.mocked(useActiveStories);
 
 beforeEach(() => {
   jest.clearAllMocks();
   mockDirectories.mockReturnValue({ state: { instances: [], nodes: [] } } as unknown as ReturnType<typeof useActiveDirectories>);
+  mockActiveStories.mockReturnValue({
+    controller: undefined,
+    state: { stories: [], unavailableNodeIds: [], phase: 'idle', localAssistantPhase: 'idle' },
+  } as unknown as ReturnType<typeof useActiveStories>);
 });
 
 async function expandAdvanced(screen: Awaited<ReturnType<typeof render>>) {
@@ -66,6 +74,53 @@ describe('StoryEditor', () => {
 
     expect(retentionSettings).toHaveBeenCalledWith('story-1', 'node-1');
     expect(update).toHaveBeenCalledWith('story-1', 'node-1', expect.objectContaining({ maxIdleAiSessions: 9 }));
+  });
+
+  test('displays the localized assistant name, locks the title input, and persists the fixed English name', async () => {
+    const story = StorySchema.parse({
+      id: 'story-assistant', ownerNodeId: 'node-1', title: 'Persisted Assistant Title', actions: [], documents: [],
+      createdAt: '2026-09-05T00:00:00.000Z', updatedAt: '2026-09-05T00:00:00.000Z',
+    });
+    const snapshot = AssistantStorySnapshotSchema.parse({
+      protocolVersion: '2026-11-29',
+      nodeId: 'node-1',
+      story,
+      assistant: {
+        storyId: story.id,
+        targetInstanceId: 'instance-1',
+        cwdFolderId: 'folder-assistant',
+        revision: 1,
+        createdAt: story.createdAt,
+        updatedAt: story.updatedAt,
+      },
+    });
+    mockActiveStories.mockReturnValue({
+      controller: undefined,
+      state: {
+        stories: [],
+        unavailableNodeIds: [],
+        phase: 'ready',
+        localAssistant: { status: 'available', snapshot },
+        localAssistantPhase: 'ready',
+      },
+    } as unknown as ReturnType<typeof useActiveStories>);
+    const update = jest.fn().mockResolvedValue(story);
+    mockRuntime.mockReturnValue({ api: {
+      resources: { node: contextNode({ enabled: true }), nodeLocalFolders: jest.fn().mockResolvedValue([]) },
+      stories: { get: jest.fn().mockResolvedValue(story), retentionSettings: jest.fn().mockResolvedValue({ maxIdleAiSessions: 5 }), update },
+    } } as unknown as ReturnType<typeof useMobileControlPlaneRuntime>);
+
+    const screen = await render(createElement(StoryEditor, { nodeId: 'node-1', onSaved: jest.fn(), storyId: story.id }));
+    const titleInput = await screen.findByLabelText('Title');
+    expect(titleInput.props.editable).toBe(false);
+    expect(titleInput.props.value).toBe(ASSISTANT_STORY_TITLE);
+    expect(screen.queryByDisplayValue('Persisted Assistant Title')).toBeNull();
+
+    await act(async () => {
+      fireEvent.press(screen.getByText('Save'));
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    });
+    expect(update).toHaveBeenCalledWith(story.id, story.ownerNodeId, expect.objectContaining({ title: ASSISTANT_STORY_TITLE }));
   });
 
   test('loads the authoritative Agent tool categories and saves changed policy', async () => {
