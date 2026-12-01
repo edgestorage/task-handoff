@@ -37,9 +37,16 @@ for (const status of ["unbound", "pending-claim"] as const) {
         const message = JSON.parse(raw);
         if (message.type === "register") {
           registrations.push(message);
-          // Compatibility for v0.0.46: Coordinator registration rejects via
-          // the WebSocket close frame, without a structured RPC response.
-          if (remoteBindingExists) return this.close(1008, "BACKGROUND_CREDENTIAL_REQUIRED");
+          if (remoteBindingExists) {
+            this.receive({
+              type: "register-rejected",
+              code: "CLOUD_REMOTE_BINDING_EXISTS",
+              message: "Control Plane registration was rejected.",
+              retryable: false,
+              details: { serverTime: new Date().toISOString(), bindingStatus: "active" },
+            });
+            return this.close(1008, "BACKGROUND_CREDENTIAL_REQUIRED");
+          }
           return this.receive({ type: "registered", controlPlaneId: "cp_cloud_recovery", reportedControlPlaneId: identity.publicIdentity().controlPlaneId, leaseExpiresAt: new Date(Date.now() + 60_000).toISOString() });
         }
         if (message.type === "request") {

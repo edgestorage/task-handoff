@@ -1,4 +1,5 @@
-import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import Animated from 'react-native-reanimated';
 import { TextInputWrapper, type PasteEventPayload } from 'expo-paste-input';
 import { Hand, Plus, ShieldAlert, ShieldCheck } from 'lucide-react-native';
 import type { ControlPlaneInstanceDirectoryEntry, ControlPlaneNodeDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
@@ -7,10 +8,12 @@ import { AI_SESSION_LONG_PASTE_CODE_POINT_THRESHOLD } from '@task-handoff/contro
 import { AnchoredSelectMenu, type AnchoredSelectOption } from '../components/AnchoredSelectMenu';
 import { ContextPill } from '../components/ContextPill';
 import { Screen } from '../components/Screen';
+import { adaptiveContentContainerStyle, useAdaptiveContentLayout } from '../components/adaptive-layout';
 import { Icon } from '../components/Icon';
 import { useMobileTheme } from '../components/theme';
 import { mobileWebType } from '../components/mobile-web-typography';
 import { useI18n } from '../i18n';
+import { useIosKeyboardInsetStyle } from '../platform/keyboard';
 import { modelSelectionLabel } from './model-selection';
 import type { ModelSettingsMenuHint } from './model-settings-menu';
 import {
@@ -38,14 +41,13 @@ import { NewSessionBranchPicker } from './NewSessionBranchPicker';
 import { NewSessionContextMenu } from './NewSessionContextMenu';
 import { NewSessionWorktreePicker } from './NewSessionWorktreePicker';
 import { AttachmentMenu, ModelSettingsMenu } from './SessionComposerMenus';
-import { AttachmentImage } from './AttachmentImage';
-import { formatMobileAttachmentBytes, formatMobileTextLength } from './attachments';
+import { ComposerAttachments } from './ComposerAttachments';
 import { instanceSelectOptions } from '../directories/instance-select-options';
 import { repositoryWorktreeLabel } from '../repository/worktree-presentation';
 
 export function NewSessionForm(props: NewSessionFormProps) {
   const { colors } = useMobileTheme();
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const workspaceMode = props.workspaceMode ?? 'current-folder';
   const selectedAgentName = props.selectedInstance?.availableAgents.find((agent) => agent.id === props.selectedAgent)?.name;
   const selectedFolder = props.folders.find((folder) => folder.id === props.selectedFolderId);
@@ -78,13 +80,16 @@ export function NewSessionForm(props: NewSessionFormProps) {
     ? { label: t('sessions.noModelHint'), description: t('sessions.noModelHintDescription'), dismissLabel: t('common.confirm') }
     : undefined;
 
-  const content = <>
-      {props.header ?? <View style={styles.intro}>
-        <Text style={[styles.heading, { color: colors.text }]}>{t('sessions.startIdea')}</Text>
-        <Text style={[styles.description, { color: colors.textMuted }]}>{t('sessions.ideaDescription')}</Text>
-      </View>}
-
-      <View style={[styles.composer, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+  const bottomAligned = !props.embedded && props.bottomInset !== undefined;
+  const keyboardInsetStyle = useIosKeyboardInsetStyle(bottomAligned ? props.bottomInset : undefined);
+  const adaptive = useAdaptiveContentLayout(640);
+  const intro = props.header ?? <View style={[styles.intro, bottomAligned && styles.centeredIntro]} testID="new-session-intro">
+    <Text style={[styles.heading, { color: colors.text }]}>{t('sessions.startIdea')}</Text>
+    <Text style={[styles.description, { color: colors.textMuted }]}>{t('sessions.ideaDescription')}</Text>
+  </View>;
+  const composer = <View style={styles.composerGroup}>
+      <ComposerAttachments attachments={props.attachments} disabled={props.busy} onRemove={(attachment) => props.onRemoveAttachment(attachment.localId)} />
+      <View style={[styles.composer, { backgroundColor: colors.surface, borderColor: colors.border }]} testID="new-session-composer">
         <View style={styles.contextRow}>
           <NewSessionContextMenu cancelLabel={t('common.cancel')} disabled={props.busy} onSelect={props.onInstanceChange} options={instanceOptions} selectedValue={props.selectedInstanceId} title={t('sessions.instance')}>
             {(onPress) => <ContextPill disabled={props.busy || !instanceOptions.length} icon="server-outline" label={props.selectedInstance?.name || t('sessions.selectInstance')} onPress={onPress} />}
@@ -113,6 +118,7 @@ export function NewSessionForm(props: NewSessionFormProps) {
             else if (payload.type === 'text' && payload.intercepted) props.onPasteText?.(payload.value);
           }}
           style={styles.promptWrapper}
+          testID="new-session-paste-input"
         >
           <TextInput
             accessibilityLabel={t('sessions.prompt')}
@@ -126,22 +132,6 @@ export function NewSessionForm(props: NewSessionFormProps) {
             value={props.message}
           />
         </TextInputWrapper>
-
-        {props.attachments.length ? <View style={styles.attachments}>
-          {props.attachments.map((attachment) => <View key={attachment.id} style={[styles.attachment, { backgroundColor: colors.surface }]}>
-            {attachment.kind === 'image' && attachment.previewUri ? <AttachmentImage compact name={attachment.name} uri={attachment.previewUri} /> : <Icon color={colors.textMuted} name={attachment.kind === 'image' ? 'image-outline' : 'document-text-outline'} size={15} />}
-            <View accessible accessibilityLabel={attachment.textPresentation ? `${attachment.name}, ${attachment.textPresentation.summary || t('composer.blankPastedText')}, ${t('composer.textLength', { count: formatMobileTextLength(attachment.textPresentation.codePointLength, locale) })}, ${formatMobileAttachmentBytes(attachment.size || 0, locale)}` : attachment.name} style={styles.attachmentCopy}>
-              <Text numberOfLines={1} style={[styles.attachmentName, { color: colors.text }]}>{attachment.name}</Text>
-              {attachment.textPresentation ? <>
-                <Text numberOfLines={1} style={[styles.attachmentSummary, { color: colors.text }]}>{attachment.textPresentation.summary || t('composer.blankPastedText')}</Text>
-                <Text numberOfLines={1} style={[styles.attachmentMeta, { color: colors.textMuted }]}>{t('composer.textLength', { count: formatMobileTextLength(attachment.textPresentation.codePointLength, locale) })} · {formatMobileAttachmentBytes(attachment.size || 0, locale)}</Text>
-              </> : null}
-            </View>
-            <Pressable accessibilityLabel={t('workspace.removeAttachment', { name: attachment.name })} accessibilityRole="button" accessibilityState={{ disabled: props.busy }} disabled={props.busy} hitSlop={8} onPress={() => props.onRemoveAttachment(attachment.id)} style={props.busy ? styles.disabled : undefined}>
-              <Icon color={colors.textMuted} name="close-circle" size={17} />
-            </Pressable>
-          </View>)}
-        </View> : null}
 
         <View style={styles.toolbar} testID="new-session-composer-toolbar">
           <View style={styles.leadingTools}>
@@ -192,14 +182,37 @@ export function NewSessionForm(props: NewSessionFormProps) {
           </View>
         </View>
       </View>
-      {props.error ? <Text accessibilityLiveRegion="polite" style={[styles.error, { backgroundColor: colors.errorSoft, color: colors.error }]}>{props.error}</Text> : null}
-  </>;
+  </View>;
+  const error = props.error ? <Text accessibilityLiveRegion="polite" style={[styles.error, { backgroundColor: colors.errorSoft, color: colors.error }]}>{props.error}</Text> : null;
+  const content = <>{intro}{composer}{error}</>;
   if (props.embedded) return <View style={styles.embeddedContent} testID="new-session-embedded">{content}</View>;
+  if (bottomAligned) return <Animated.View style={[styles.screen, { backgroundColor: colors.background }, keyboardInsetStyle]} testID="new-session-keyboard-area">
+    <ScrollView
+      alwaysBounceVertical={false}
+      automaticallyAdjustContentInsets={false}
+      automaticallyAdjustKeyboardInsets={false}
+      contentInsetAdjustmentBehavior="never"
+      contentContainerStyle={adaptiveContentContainerStyle(styles.scrollContent, adaptive.contentInsets)}
+      keyboardDismissMode="none"
+      keyboardShouldPersistTaps="handled"
+      removeClippedSubviews={false}
+      scrollIndicatorInsets={adaptive.scrollIndicatorInsets}
+      showsVerticalScrollIndicator
+      style={[styles.screen, styles.bottomOrigin]}
+      testID="new-session-scroll"
+    >
+      <View style={[styles.bottomAlignedContent, styles.bottomOrigin]}>
+        {intro}
+        {error}
+        {composer}
+      </View>
+    </ScrollView>
+  </Animated.View>;
   return <KeyboardAvoidingView behavior={newSessionKeyboardAvoidingBehavior(Platform.OS)} style={styles.screen} testID="new-session-keyboard-area">
     <Screen
       alwaysBounceVertical={false}
       automaticallyAdjustKeyboardInsets={false}
-      contentContainerStyle={[styles.screenContent, { paddingBottom: 24 + (props.visualBalanceInset ?? 0) }]}
+      contentContainerStyle={[styles.screenContent, { justifyContent: 'center', paddingBottom: 24 + (props.visualBalanceInset ?? 0) }]}
       testID="new-session-scroll"
     >
       {content}
@@ -249,10 +262,15 @@ export function newSessionVisualBalanceInset(platform: string, safeAreaTop: numb
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   embeddedContent: { gap: 16, width: '100%' },
-  screenContent: { alignSelf: 'center', gap: 16, justifyContent: 'center', maxWidth: 640, paddingVertical: 24, width: '100%' },
+  screenContent: { alignSelf: 'center', maxWidth: 640, paddingTop: 24, width: '100%' },
+  scrollContent: { flexGrow: 1, paddingHorizontal: 16 },
+  bottomOrigin: { transform: [{ scaleY: -1 }] },
+  bottomAlignedContent: { flexGrow: 1, gap: 16, paddingTop: 8 },
   intro: { alignItems: 'center', gap: 8, paddingHorizontal: 20 },
+  centeredIntro: { flexGrow: 1, flexShrink: 0, justifyContent: 'center' },
   heading: { fontSize: 28, fontWeight: '700', letterSpacing: -0.6, lineHeight: 34, textAlign: 'center' },
   description: { fontSize: 15, lineHeight: 22, textAlign: 'center' },
+  composerGroup: { gap: 8 },
   composer: { borderRadius: SESSION_COMPOSER_EXPANDED_RADIUS, borderWidth: StyleSheet.hairlineWidth, minHeight: 320, overflow: 'hidden', paddingBottom: 0, paddingHorizontal: 14, paddingTop: 14 },
   contextRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   promptWrapper: { flex: 1, minHeight: 176 },
@@ -268,12 +286,6 @@ const styles = StyleSheet.create({
   permissionLabel: { fontSize: mobileWebType.meta, fontWeight: '600', marginLeft: SESSION_COMPOSER_PERMISSION_TEXT_LEFT, marginRight: SESSION_COMPOSER_PERMISSION_TEXT_RIGHT },
   permissionChevron: { alignItems: 'center', height: SESSION_COMPOSER_PERMISSION_ICON_SLOT_SIZE, justifyContent: 'center', position: 'absolute', right: SESSION_COMPOSER_PERMISSION_CHEVRON_RIGHT, width: SESSION_COMPOSER_PERMISSION_CHEVRON_SIZE },
   sendButton: { alignItems: 'center', borderRadius: SESSION_COMPOSER_ACTION_RADIUS, height: SESSION_COMPOSER_ACTION_SIZE, justifyContent: 'center', width: SESSION_COMPOSER_ACTION_SIZE },
-  attachments: { gap: 6 },
-  attachment: { alignItems: 'center', borderRadius: 10, flexDirection: 'row', gap: 8, paddingHorizontal: 10, paddingVertical: 8 },
-  attachmentCopy: { flex: 1, minWidth: 0 },
-  attachmentName: { fontSize: 13, fontWeight: '500', lineHeight: 18 },
-  attachmentSummary: { fontSize: 12, fontWeight: '400', lineHeight: 17 },
-  attachmentMeta: { fontSize: 12, fontWeight: '400', lineHeight: 17 },
   disabled: { opacity: 0.4 },
   pressed: { opacity: 0.72 },
   error: { borderRadius: 12, fontSize: 13, lineHeight: 19, padding: 12 },

@@ -194,8 +194,9 @@
       ]
     },
     {
-      "source": "packages/controlled-instance/src/web/{agent-run-member-bindings,agent-run-member-status,agent-tool-scope,agent-tool-workspace,ai-session-authority-events,ai-session-message-delta-coalescer,auth,browser-tunnel,events,instance-shell,node-agent-client,server,status,story-agent-tool-bridge,story-tool-policy-cache,story-tools,web-proxy-helpers}.ts",
+      "source": "packages/controlled-instance/src/web/{agent-run-member-bindings,agent-run-member-status,agent-tool-scope,agent-tool-workspace,ai-session-authority-events,ai-session-message-delta-coalescer,assistant-story-session-policy,auth,browser-tunnel,events,instance-shell,node-agent-client,server,status,story-agent-tool-bridge,story-tool-policy-cache,story-tools,web-proxy-helpers}.ts",
       "rust": [
+        "controlled-instance-rs/crates/instance/src/assistant_story_policy.rs",
         "controlled-instance-rs/crates/instance/src/server.rs",
         "controlled-instance-rs/crates/instance/src/state.rs",
         "controlled-instance-rs/crates/instance/src/events.rs",
@@ -207,6 +208,7 @@
         "controlled-instance-rs/crates/instance/src/agent_run_bindings.rs",
         "controlled-instance-rs/crates/instance/src/ai_session_authority.rs",
         "controlled-instance-rs/crates/instance/src/ai_session_delta_coalescer.rs",
+        "controlled-instance-rs/crates/instance/src/assistant_story_policy.rs",
         "controlled-instance-rs/crates/instance/src/auth.rs",
         "controlled-instance-rs/crates/instance/src/browser_tunnel.rs",
         "controlled-instance-rs/crates/instance/src/events.rs",
@@ -342,6 +344,52 @@
       "verification": "unit-and-contract-tested",
       "limitations": [
         "Provider registry tests exist; real app install/update smoke and platform artifact acceptance remain pending."
+      ]
+    },
+    {
+      "source": "packages/core/src/core/codex-app-server-wire.ts",
+      "rust": [
+        "controlled-instance-rs/crates/ai-session/src/codex_app_server.rs",
+        "controlled-instance-rs/crates/app-runtime/src/codex_app_server.rs"
+      ],
+      "tests": [
+        "controlled-instance-rs/crates/ai-session/src/codex_app_server.rs",
+        "controlled-instance-rs/crates/app-runtime/tests/codex_shared_app_server.rs"
+      ],
+      "status": "implemented",
+      "verification": "unit-and-contract-tested",
+      "limitations": [
+        "Node enforces an explicit 64 MiB bound matching tokio-tungstenite's transport default; an oversized-frame differential remains pending."
+      ]
+    },
+    {
+      "source": "packages/protocol/src/{assistant-stories,local-assistant-story}.ts",
+      "rust": [
+        "controlled-instance-rs/crates/instance/src/assistant_story_policy.rs",
+        "controlled-instance-rs/crates/instance/src/node_agent_client.rs"
+      ],
+      "tests": [
+        "controlled-instance-rs/crates/instance/src/assistant_story_policy.rs",
+        "controlled-instance-rs/crates/instance/src/node_agent_client.rs"
+      ],
+      "status": "implemented",
+      "verification": "unit-and-contract-tested",
+      "limitations": [
+        "The shared create/association/policy-unavailable fixture is covered; snapshot, visibility, workspace update and event schemas still rely on protocol fixtures rather than a full Rust wire differential."
+      ]
+    },
+    {
+      "source": "packages/runtime-shared/src/archive-artifact.ts",
+      "rust": [
+        "controlled-instance-rs/crates/app-runtime/src/recipe.rs"
+      ],
+      "tests": [
+        "controlled-instance-rs/crates/app-runtime/src/recipe.rs"
+      ],
+      "status": "implemented",
+      "verification": "unit-and-contract-tested",
+      "limitations": [
+        "Archive download, size, extraction and checksum paths are covered by recipe tests; platform-specific filesystem failure and live retry remain pending."
       ]
     },
     {

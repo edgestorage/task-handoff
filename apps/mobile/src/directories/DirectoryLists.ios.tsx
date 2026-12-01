@@ -172,13 +172,10 @@ function InstanceButton({ instance, nodeConnectionEnabled, onPress, selected }: 
   const { t } = useI18n();
   return (
     <Button modifiers={[
-      buttonStyle('plain'),
-      frame({ maxWidth: Infinity, alignment: 'leading' }),
-      contentShape(shapes.rectangle()),
       accessibilityLabel(t('directories.open', { name: instance.name })),
       ...(selected ? [listRowBackground(colors.workbenchSelectionBackground)] : []),
     ]} onPress={onPress}>
-      <HStack alignment="center" spacing={12}>
+      <HStack alignment="center" spacing={12} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' }), foregroundStyle(colors.text)]}>
         <InstanceIdentity instance={instance} nodeConnectionEnabled={nodeConnectionEnabled} />
         <Spacer />
         <Image color={selected ? colors.primary : colors.textMuted} size={12} systemName={selected ? 'checkmark.circle.fill' : 'chevron.right'} />

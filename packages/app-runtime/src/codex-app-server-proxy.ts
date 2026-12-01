@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import net from "node:net";
 import WebSocket, { WebSocketServer } from "ws";
+import { CODEX_APP_SERVER_MAX_MESSAGE_BYTES } from "@task-handoff/core/core/codex-app-server-wire";
 
 /**
  * Upstream app-server the proxy relays to. POSIX connects straight to the
@@ -43,7 +44,11 @@ export class CodexAppServerConnectionProxy {
       return;
     }
     this.port = port;
-    const server = new WebSocketServer({ host: "127.0.0.1", port });
+    const server = new WebSocketServer({
+      host: "127.0.0.1",
+      port,
+      maxPayload: CODEX_APP_SERVER_MAX_MESSAGE_BYTES,
+    });
     this.server = server;
     server.on("connection", (client) => this.attach(client));
   }
@@ -116,6 +121,7 @@ export class CodexAppServerConnectionProxy {
       return new WebSocket("ws://localhost/rpc", {
         createConnection: () => net.createConnection(socketPath),
         perMessageDeflate: false,
+        maxPayload: CODEX_APP_SERVER_MAX_MESSAGE_BYTES,
       });
     }
     let token: string;
@@ -127,6 +133,7 @@ export class CodexAppServerConnectionProxy {
     return new WebSocket(`${this.upstream.endpoint}/rpc`, {
       ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
       perMessageDeflate: false,
+      maxPayload: CODEX_APP_SERVER_MAX_MESSAGE_BYTES,
     });
   }
 

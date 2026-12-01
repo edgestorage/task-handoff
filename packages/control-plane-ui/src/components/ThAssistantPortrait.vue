@@ -26,6 +26,8 @@ const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
 const greeting = ref(false);
 const target = { x: 0, y: 0 };
 const current = { x: 0, y: 0 };
+const ENTRANCE_DURATION = 440;
+let entranceStarted: number | undefined;
 let greetingStarted = 0;
 let nextBlink = 0;
 let blinkStarted = -1;
@@ -36,6 +38,12 @@ let sized = false;
 const { start: finishGreeting } = useTimeoutFn(() => { greeting.value = false; dirty = true; }, 640, { immediate: false });
 
 const CORNERS: Point[] = [[18,12],[46,12],[46,16],[53,16],[53,21],[58,21],[58,39],[54,39],[54,45],[47,45],[47,49],[28,49],[28,52],[24,52],[24,55],[18,55],[18,47],[11,47],[11,41],[6,41],[6,22],[11,22],[11,16],[18,16]];
+// Vertical world-space bounds of the drawn portrait, ground shadow included.
+// The canvas aspect ratio is cropped to CONTENT_HEIGHT so its transparent
+// padding does not add layout height above the portrait.
+const CONTENT_TOP = 21.7;
+const CONTENT_BOTTOM = -30.6;
+const CONTENT_HEIGHT = 55;
 const CONTOUR = buildContour();
 
 function buildContour() {
@@ -113,13 +121,21 @@ function draw(now: number) {
   const height = canvas.height / ratio;
   context.setTransform(1, 0, 0, 1, 0, 0);
   context.clearRect(0, 0, canvas.width, canvas.height);
-  const scale = Math.min(width, height) / 64;
-  const viewport = { centerX: width / 2, centerY: height / 2 + scale * 1.5 };
+  entranceStarted ??= now;
+  if (reduced.value) entranceStarted = now - ENTRANCE_DURATION;
+  const entranceProgress = Math.min(1, (now - entranceStarted) / ENTRANCE_DURATION);
+  const entranceRemaining = (1 - entranceProgress) ** 3;
+  const scale = Math.min(width / 64, height / CONTENT_HEIGHT);
+  const portraitScale = scale * (1 - .14 * entranceRemaining);
+  const viewport = {
+    centerX: width / 2,
+    centerY: height / 2 + scale * (CONTENT_TOP + CONTENT_BOTTOM) / 2,
+  };
   const bob = reduced.value ? 0 : Math.sin(now / 540) * .42;
   const greetProgress = Math.min(1, (now - greetingStarted) / 640);
   const sway = reduced.value || !greeting.value ? 0 : Math.sin(greetProgress * Math.PI * 2) * (1 - greetProgress) * .045;
   const offsetX = current.x * 1.15;
-  const offsetY = bob;
+  const offsetY = bob - 7 * entranceRemaining;
   const yaw = -.12 + current.x * .24 + sway;
   const pitch = .20 + current.y * .12;
   const roll = .045;
@@ -134,14 +150,16 @@ function draw(now: number) {
     const z2 = -x1 * sinY + z * cosY;
     const y3 = y1 * cosX - z2 * sinX;
     const z3 = y1 * sinX + z2 * cosX;
-    return { x: viewport.centerX + x2 * scale, y: viewport.centerY - y3 * scale, z: z3 };
+    return { x: viewport.centerX + x2 * portraitScale, y: viewport.centerY - y3 * portraitScale, z: z3 };
   };
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  context.globalAlpha = 1 - .65 * entranceRemaining;
   context.fillStyle = "rgb(30 32 50 / 9%)";
   context.beginPath();
-  context.ellipse(viewport.centerX, viewport.centerY + 28 * scale, 17 * scale, 2.2 * scale, 0, 0, Math.PI * 2);
+  context.ellipse(viewport.centerX, viewport.centerY + 28 * scale, 17 * scale * (1 - .22 * entranceRemaining), 2.2 * scale, 0, 0, Math.PI * 2);
   context.fill();
 
+  context.globalAlpha = Math.min(1, .18 + entranceProgress * 2);
   const front = CONTOUR.map(([x, y]) => project(x, y, 4));
   const back = CONTOUR.map(([x, y]) => project(x, y, -4));
   const frontArea = signedArea(front);
@@ -237,9 +255,29 @@ useRafFn(() => {
 
 <style scoped>
 .th-assistant-portrait {
-  display: block; width: min(192px, 22vh, 100%); aspect-ratio: 1; margin: 0 auto;
+  display: block; width: min(192px, 22vh, 100%); aspect-ratio: 64 / 55; margin: 0 auto;
   padding: 0; border: 0; border-radius: 8px; background: transparent; cursor: pointer;
 }
-.th-assistant-portrait-canvas { display: block; width: 100%; height: 100%; }
+.th-assistant-portrait-canvas {
+  display: block; width: 100%; height: 100%; transform-origin: 50% 84%;
+  animation:
+    th-assistant-enter-y 760ms both,
+    th-assistant-enter-scale 760ms cubic-bezier(.25, .6, .35, 1) both,
+    th-assistant-enter-fade 200ms ease-out both;
+}
 .th-assistant-portrait:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+@keyframes th-assistant-enter-y {
+  0% { translate: 0 8px; animation-timing-function: cubic-bezier(.2, .7, .35, 1); }
+  36% { translate: 0 -16px; animation-timing-function: cubic-bezier(.45, 0, .55, 1); }
+  100% { translate: 0 0; }
+}
+
+@keyframes th-assistant-enter-scale { from { scale: .7; } to { scale: 1; } }
+
+@keyframes th-assistant-enter-fade { from { opacity: 0; } to { opacity: 1; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .th-assistant-portrait-canvas { animation: none; }
+}
 </style>

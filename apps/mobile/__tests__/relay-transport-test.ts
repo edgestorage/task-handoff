@@ -800,11 +800,13 @@ test('an app restart resumes the persisted grant without bootstrap or confirm', 
   expect(restored.open).toHaveBeenCalledWith(expect.objectContaining({ mode: 'resume', grant: expect.objectContaining({ sessionId: 'session_a' }) }));
 });
 
-test('an expired persisted grant is discarded before authorization', async () => {
+test('a locally expired persisted grant is still presented to the Relay and replaced only on terminal rejection', async () => {
   const sessionStore = memoryRelaySessionStore();
   sessionStore.grant = grantFor(candidates[0], 1, { expiresAt: new Date(Date.now() - 1_000).toISOString() });
   const { account, open, transport } = harness({ sessionStore });
+  open.mockRejectedValueOnce(new MobileControlPlaneTransportError('RELAY_SESSION_EXPIRED', 'Relay session expired.', false, undefined, 4400, 'RELAY_SESSION_EXPIRED'));
   await transport.request('/api/bootstrap', z.object({ data: z.object({ ok: z.literal(true) }) }));
+  expect(open.mock.calls.map(([input]: any[]) => input.mode)).toEqual(['resume', 'attach']);
   expect(account.bootstrapRelaySession).toHaveBeenCalledTimes(1);
   expect(open).toHaveBeenCalledWith(expect.objectContaining({ mode: 'attach' }));
   expect(sessionStore.grant?.generation).toBe(1);

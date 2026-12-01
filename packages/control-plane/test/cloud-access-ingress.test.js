@@ -74,11 +74,17 @@ test("cloud ingress actor projects the resolved role through /api/access/me", as
   });
 });
 
-test("cloud ingress rejects stale revision, disabled remote access and expired assertions", async () => {
+test("cloud ingress rejects stale revision and disabled remote access", async () => {
   const { state, assertion, ingress } = await fixture();
   await assert.rejects(() => ingress.actor({ ...assertion, bindingRevision: 3 }), { code: "CLOUD_ASSERTION_NOT_AUTHORIZED" });
   state.setRemoteAccess(false);
   await assert.rejects(() => ingress.actor(assertion), { code: "CLOUD_ASSERTION_NOT_AUTHORIZED" });
+});
+
+test("cloud ingress leaves assertion freshness to the signed server-issued validity window", async () => {
+  const { assertion, ingress } = await fixture();
+  const actor = await ingress.actor({ ...assertion, expiresAt: "2020-01-01T00:00:00.000Z" });
+  assert.equal(actor.type, "cloud-account");
 });
 
 test("shared cloud view assertions use the exact local viewer permissions", async () => {

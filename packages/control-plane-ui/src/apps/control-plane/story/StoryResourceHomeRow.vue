@@ -58,7 +58,7 @@ async function handleReorderKey(event: KeyboardEvent) {
 .story-resource-home-row-open { width:100%; min-width:0; height:34px; justify-content:flex-start; gap:8px; border-radius:inherit; padding:0 var(--story-resource-row-inset); background:transparent; color:var(--text); font-size:13px; text-align:start; }
 .story-resource-home-row-icon { display:flex; flex:none; color:var(--text-muted); }
 .story-resource-home-row-copy { flex:auto; min-width:0; }
-.story-resource-home-row-label { display:block; max-inline-size:calc(100% - var(--favorite-reserve)); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.story-resource-home-row-label { display:block; max-inline-size:calc(100% - var(--favorite-reserve)); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:400; }
 .story-resource-home-row-open[draggable="true"] { cursor:grab; }
 .story-resource-home-row-open[draggable="true"]:active { cursor:grabbing; }
 .story-resource-home-row-favorite { position:absolute; z-index:1; inset-inline-end:var(--favorite-inset); inset-block:0; width:var(--favorite-hit-size); height:var(--favorite-hit-size); margin-block:auto; padding:0; background:transparent; color:var(--text-muted); }

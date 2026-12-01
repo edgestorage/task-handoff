@@ -658,7 +658,7 @@ import { latestStoryDocuments, STORY_TREE_DOCUMENT_LIMIT } from "./storyDocument
 import { normalizeManualStoryOrder, reorderStoryKeys, reuseEqualStoryActivityTimes, sortStories, storyDropTargetAt, storySortKey, type StorySortMode } from "./storySort";
 import { isStoryOnline, isStorySessionOnline } from "./storyAvailability";
 import { useAiSessionTriggers } from "../useAiSessionTriggers";
-import { allNodesVisible, controlPlaneAgentCapabilities, latestStorySessionForCreation, nodeIsVisible, storySessionAttentionByKey, storySessionRootsInForest, type NodeVisibilityFilter } from "@task-handoff/control-plane-client";
+import { allNodesVisible, controlPlaneAgentCapabilities, latestStorySessionForCreation, loadStorySessionHistory, nodeIsVisible, storySessionAttentionByKey, storySessionHistoryTitle, storySessionRootsInForest, type NodeVisibilityFilter } from "@task-handoff/control-plane-client";
 import { isAiAgentId } from "../../../components/aiAgentIcon";
 import type { AgentDefinition } from "@task-handoff/protocol/agent-definitions";
 import { defaultAgentOrchestrationId, isDefaultAgentOrchestrationId } from "@task-handoff/protocol/agent-orchestrations";
@@ -1308,7 +1308,7 @@ const storyHistoryDetailOpen = ref(false);
 const storyHistoryDetailEntry = ref<StoryHistoryEntry>();
 let storyHistoryRequestRevision = 0;
 function storyHistoryItemTitle(item: AiSessionHistoryItem) {
-  return item.title?.trim() || item.userPrompt?.trim() || item.lastMessage?.trim() || t("sessions.panel.unnamedConversation");
+  return storySessionHistoryTitle(item) || t("sessions.panel.unnamedConversation");
 }
 function formatStoryHistoryTime(value: string) {
   return new Date(value).toLocaleString(locale.value);
@@ -1321,24 +1321,10 @@ async function loadStoryHistory() {
   storyHistoryLoading.value = true;
   storyHistoryError.value = "";
   try {
-    const settled = await Promise.allSettled(instances.map((instance) => getAiSessionHistory(instance.id)));
-    const entries: StoryHistoryEntry[] = [];
-    const failedInstances: string[] = [];
-    settled.forEach((result, index) => {
-      const instance = instances[index];
-      if (!instance) return;
-      if (result.status === "fulfilled") {
-        for (const item of result.value.items) {
-          if (item.storyId === story.id) entries.push({ instance, item });
-        }
-      } else {
-        failedInstances.push(instance.name);
-      }
-    });
+    const { entries, failedCount } = await loadStorySessionHistory(story.id, instances, getAiSessionHistory);
     if (revision !== storyHistoryRequestRevision) return;
-    entries.sort((left, right) => Date.parse(right.item.lastActiveAt) - Date.parse(left.item.lastActiveAt));
     storyHistoryEntries.value = entries;
-    if (!entries.length && failedInstances.length) storyHistoryError.value = t("stories.historySessionsFailed");
+    if (!entries.length && failedCount) storyHistoryError.value = t("stories.historySessionsFailed");
   } catch (cause) {
     if (revision !== storyHistoryRequestRevision) return;
     storyHistoryError.value = cause instanceof Error ? cause.message : String(cause);
@@ -2450,7 +2436,7 @@ onBeforeUnmount(() => {
 .story-workspace { position:relative; display:grid; grid-template-columns:var(--story-sidebar-layout-width,minmax(240px,var(--story-sidebar-width,320px))) 2px minmax(0,1fr); gap:0; flex:1 1 auto; min-height:0; margin-top:0; overflow:hidden; transition:none; }
 .story-workspace-animating { transition:grid-template-columns 180ms cubic-bezier(.2,0,0,1); }
 .story-sidebar { display:grid; min-width:0; min-height:0; grid-template-rows:auto minmax(0,1fr); }
-.story-sidebar-actions { display:flex; align-items:center; gap:6px; padding:0 10px 10px; }
+.story-sidebar-actions { display:flex; align-items:center; gap:6px; padding:0 10px 5px; }
 .story-new-button { flex:1 1 auto; min-width:0; }
 .story-view-mode-button { flex:0 0 32px; width:32px; height:32px; color:var(--text-muted); }
 .story-view-mode-button:hover { color:var(--text-strong); }

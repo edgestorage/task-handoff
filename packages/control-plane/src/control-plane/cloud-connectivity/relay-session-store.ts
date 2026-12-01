@@ -55,11 +55,7 @@ export class RelaySessionStore {
   }
 
   load(): PersistedRelaySession[] {
-    const current = this.file.get();
-    const now = this.clock();
-    const sessions = current.sessions.filter((entry) => Date.parse(entry.grant.expiresAt) > now);
-    if (sessions.length !== current.sessions.length) this.putAll(sessions);
-    return sessions;
+    return this.file.get().sessions;
   }
 
   upsert(entry: PersistedRelaySession) {

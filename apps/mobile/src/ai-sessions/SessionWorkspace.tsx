@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import * as Crypto from 'expo-crypto';
 import { File } from 'expo-file-system';
 import { CircleHelp, CornerDownRight, GripVertical, Pause, Pencil, Play, RotateCcw, Trash2, type LucideIcon } from 'lucide-react-native';
-import { ActivityIndicator, Alert, FlatList, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, FlatList, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { Easing, interpolate, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
@@ -18,11 +18,11 @@ import { useToolActivityWindow } from './use-tool-activity-window';
 import { aiSessionDisplayTurns, sessionActivityText, SessionDetail, type SessionDetailMode } from './SessionDetail';
 import { mobileAiSessionStore, type MobileStreamingMessage, type MobileTurnTimelineState } from './store';
 import { pickDocument, pickImage, type MobileLocalFile } from '../platform/file-picker';
-import { formatMobileAttachmentBytes, formatMobileTextLength, mobilePastedImage, mobilePastedText, runtimeAttachmentFromServerCandidate, uploadingMobileAttachment, uploadMobileAttachment, usableQueueEditRefs, usableUploadRefs, type MobilePendingAttachment } from './attachments';
+import { mobilePastedImage, mobilePastedText, runtimeAttachmentFromServerCandidate, uploadingMobileAttachment, uploadMobileAttachment, usableQueueEditRefs, usableUploadRefs, type MobilePendingAttachment } from './attachments';
 import { useMobileTheme } from '../components/theme';
 import { ADAPTIVE_READING_MAX_WIDTH, useAdaptiveContentLayout } from '../components/adaptive-layout';
 import { Icon, type IconName } from '../components/Icon';
-import { AttachmentImage } from './AttachmentImage';
+import { ComposerAttachments } from './ComposerAttachments';
 import { SessionComposer } from './SessionComposer';
 import { SessionNextInputSuggestionCard } from './SessionNextInputSuggestionCard';
 import { SessionNextInputSuggestionErrorCard } from './SessionNextInputSuggestionErrorCard';
@@ -142,7 +142,7 @@ export function SessionWorkspace({
   const insets = useSafeAreaInsets();
   const composerBottomInset = Math.max(insets.bottom, 8);
   const { colors } = useMobileTheme();
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const adaptive = useAdaptiveContentLayout(ADAPTIVE_READING_MAX_WIDTH);
   const toast = useMobileToast();
   const [draft, setDraft] = useState('');
@@ -1294,20 +1294,7 @@ export function SessionWorkspace({
           message={visibleSuggestionError.message}
           onOpen={openNextInputSuggestionError}
         /> : null}
-        {attachments.length ? <View style={styles.attachments}>{attachments.map((attachment) => <View key={attachment.localId} style={[styles.attachment, { backgroundColor: colors.surface }]}>
-          {attachment.kind === 'image' && attachment.previewUri ? <AttachmentImage compact name={attachment.name} uri={attachment.previewUri} /> : <Icon color={colors.textMuted} name={attachment.kind === 'image' ? 'image-outline' : 'document-text-outline'} size={17} />}
-          <View accessible accessibilityLabel={attachment.textPresentation ? `${attachment.name}, ${attachment.textPresentation.summary || t('composer.blankPastedText')}, ${t('composer.textLength', { count: formatMobileTextLength(attachment.textPresentation.codePointLength, locale) })}, ${formatMobileAttachmentBytes(attachment.size, locale)}` : attachment.name} style={styles.attachmentCopy}>
-            <Text numberOfLines={1} style={[styles.attachmentName, { color: colors.text }]}>{attachment.name}</Text>
-            {attachment.textPresentation ? <Text numberOfLines={1} style={[styles.attachmentSummary, { color: colors.text }]}>{attachment.textPresentation.summary || t('composer.blankPastedText')}</Text> : null}
-            <Text numberOfLines={1} style={[styles.attachmentMeta, { color: attachment.phase === 'failed' || attachment.phase === 'result-unknown' ? colors.error : colors.textMuted }]}>
-              {attachment.textPresentation ? `${t('composer.textLength', { count: formatMobileTextLength(attachment.textPresentation.codePointLength, locale) })} · ` : ''}{formatMobileAttachmentBytes(attachment.size, locale)} · {attachment.phase === 'uploading' && attachment.progress !== undefined && attachment.progress > 0 ? `${Math.round(attachment.progress * 100)}%` : attachment.phase}
-            </Text>
-            {attachment.error ? <Text accessibilityLiveRegion="polite" numberOfLines={2} style={[styles.error, { color: colors.error }]}>{attachment.error}</Text> : null}
-          </View>
-          {attachment.phase === 'uploading' ? <View style={styles.attachmentProgress}><ActivityIndicator color={colors.primary} size="small" /></View> : null}
-          {attachment.retryLocal && attachment.phase !== 'uploading' ? <Pressable accessibilityLabel={t('common.retry')} accessibilityRole="button" hitSlop={8} onPress={() => { void retryAttachment(attachment); }}><RotateCcw color={colors.primary} size={16} /></Pressable> : null}
-          <Pressable accessibilityLabel={`Remove ${attachment.name}`} accessibilityRole="button" hitSlop={8} onPress={() => removeAttachment(attachment)}><Icon color={colors.textMuted} name="close-circle" size={17} /></Pressable>
-        </View>)}</View> : null}
+        <ComposerAttachments attachments={attachments} onRemove={removeAttachment} onRetry={(attachment) => { void retryAttachment(attachment); }} />
         <SessionComposer
           provider={session.agent}
           action={composerAction}
@@ -1503,13 +1490,6 @@ const styles = StyleSheet.create({
   notice: { alignItems: 'flex-start', borderRadius: 10, flexDirection: 'row', gap: 8, padding: 12 },
   noticeText: { flex: 1, fontSize: mobileWebType.meta, lineHeight: mobileWebType.metaLine },
   error: { color: '#b91c1c', fontSize: mobileWebType.meta, lineHeight: mobileWebType.metaLine },
-  attachments: { gap: 8 },
-  attachment: { alignItems: 'center', borderRadius: 10, flexDirection: 'row', gap: 8, paddingHorizontal: 10, paddingVertical: 8 },
-  attachmentCopy: { flex: 1, minWidth: 0 },
-  attachmentName: { fontSize: mobileWebType.meta, fontWeight: '500', lineHeight: mobileWebType.metaLine },
-  attachmentSummary: { fontSize: 12, fontWeight: '400', lineHeight: 17 },
-  attachmentMeta: { fontSize: 12, fontWeight: '400', lineHeight: 17 },
-  attachmentProgress: { alignItems: 'center', height: 20, justifyContent: 'center', width: 20 },
   runtimeFiles: { backgroundColor: '#f8fafc', borderRadius: 10, maxHeight: 128 }, runtimeFilesContent: { gap: 8, padding: 10 },
   runtimeFile: { color: '#2563eb', fontSize: mobileWebType.meta, lineHeight: mobileWebType.metaLine },
 });

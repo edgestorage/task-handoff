@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { AiSessionSummary } from "@task-handoff/protocol/ai-sessions";
+import { AiSessionHistoryItemSchema, type AiSessionSummary } from "@task-handoff/protocol/ai-sessions";
 import { deriveAiSessionForest } from "@task-handoff/protocol/ai-session-hierarchy";
-import { latestStorySessionForCreation, storySessionAttentionByKey, storySessionRootsInForest } from "../src/story-sessions.ts";
+import { latestStorySessionForCreation, loadStorySessionHistory, storySessionAttentionByKey, storySessionHistoryTitle, storySessionRootsInForest } from "../src/story-sessions.ts";
 
 const startedAt = "2026-09-04T00:00:00.000Z";
 
@@ -25,6 +25,27 @@ function session(overrides: Partial<AiSessionSummary> & { id: string }): AiSessi
 }
 
 const forest = (...sessions: (AiSessionSummary & { instanceId: string })[]) => deriveAiSessionForest(sessions, { orderBy: "last-user-message" });
+
+test("Story history keeps matching archives from each instance, newest first, despite a partial failure", async () => {
+  const archived = (id: string, lastActiveAt: string, storyId?: string) => AiSessionHistoryItemSchema.parse({
+    id, lastActiveAt, storyId, agent: "codex", creationSource: "ai-session", providerSessionId: id,
+    cwd: "/workspace", archivedAt: "2026-09-04T00:30:00.000Z",
+  });
+  const older = archived("same-id", "2026-09-04T00:05:00.000Z", "story-1");
+  const newer = archived("same-id", "2026-09-04T00:10:00.000Z", "story-1");
+  const unrelated = archived("unrelated", "2026-09-04T00:20:00.000Z", "story-2");
+  const unassigned = archived("unassigned", "2026-09-04T00:25:00.000Z");
+  const instances = [{ id: "first" }, { id: "unavailable" }, { id: "second" }];
+
+  const result = await loadStorySessionHistory("story-1", instances, async (instanceId) => {
+    if (instanceId === "unavailable") throw new Error("offline");
+    return { items: instanceId === "first" ? [unrelated, older] : [unassigned, newer] };
+  });
+
+  assert.deepEqual(result, { entries: [{ instance: instances[2], item: newer }, { instance: instances[0], item: older }], failedCount: 1 });
+  assert.equal(storySessionHistoryTitle({ ...newer, title: " ", userPrompt: " Prompt ", lastMessage: "Last message" }), "Prompt");
+  assert.equal(storySessionHistoryTitle(older), undefined);
+});
 
 test("Story roots are the newest first and stay scoped to the Story node", () => {
   const roots = storySessionRootsInForest(forest(

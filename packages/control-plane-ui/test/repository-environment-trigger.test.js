@@ -21,7 +21,10 @@ test("repository environment matches detail actions without changing the tab too
   assert.match(environment, /<TooltipContent side="bottom" :side-offset="8">\{\{ triggerLabel \}\}<\/TooltipContent>/);
   assert.match(environment, /canQuery\.value && \(open\.value \|\| props\.triggerAppearance === "detail" \|\| props\.triggerAppearance === "menu"\)/);
   assert.match(environment, /const triggerBranchSummary = computed\([\s\S]*head\.state === "branch"[\s\S]*head\.branch/);
-  assert.match(environment, /\.repository-environment-trigger-detail \{[^}]*width: auto;[^}]*min-width: 0;[^}]*max-width: min\(220px, 32vw\);[^}]*overflow: hidden;[^}]*border-radius: 6px;[^}]*padding: 0 7px;/s);
+  assert.match(environment, /\.repository-environment-trigger \{[^}]*border: 0;[^}]*background: transparent;/s);
+  assert.match(environment, /\.repository-environment-trigger:hover,[\s\S]*?background: var\(--surface-hover\);[\s\S]*?color: var\(--text-strong\);/);
+  assert.match(environment, /\.repository-environment-trigger-detail \{[^}]*width: auto;[^}]*min-width: 0;[^}]*max-width: min\(220px, 32vw\);[^}]*overflow: hidden;[^}]*border: 1px solid var\(--line-subtle\);[^}]*border-radius: 6px;[^}]*padding: 0 7px;/s);
+  assert.match(environment, /\.repository-environment-trigger-detail:hover,[\s\S]*?border-color: var\(--focus-ring\);[^}]*background: var\(--surface-subtle\);[^}]*color: var\(--text\);/s);
   assert.match(environment, /\.repository-environment-trigger-detail \.repository-environment-trigger-content \{[^}]*width: 100%;[^}]*min-width: 0;[^}]*overflow: hidden;/s);
   assert.match(environment, /\.repository-environment-trigger-branch \{[^}]*flex: 1 1 auto;[^}]*min-width: 0;[^}]*overflow: hidden;[^}]*font-size: 12px;[^}]*font-weight: 400;[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/s);
   assert.match(environment, /\.repository-environment-trigger-menu \{[^}]*width: 100%;[^}]*align-items: center;[^}]*justify-content: flex-start;[^}]*gap: 8px;[^}]*color: var\(--text\);[^}]*font-family: inherit;[^}]*font-size: 13px;[^}]*line-height: 20px;/s);

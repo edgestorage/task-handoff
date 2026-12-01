@@ -12,7 +12,6 @@ import { NodeRelayClaimGrantSchema, canonicalJson, type NodeRelayClaimGrant } fr
 export function verifyNodeRelayClaimGrant(input: {
   grant: unknown;
   trust: { kid: string; publicKey: string };
-  now?: number;
 }): NodeRelayClaimGrant {
   const parsed = NodeRelayClaimGrantSchema.safeParse(input.grant);
   if (!parsed.success) throw claimGrantError("NODE_RELAY_CLAIM_GRANT_INVALID");
@@ -44,8 +43,6 @@ export function verifyNodeRelayClaimGrant(input: {
     verified = false;
   }
   if (!verified) throw claimGrantError("NODE_RELAY_CLAIM_GRANT_SIGNATURE_INVALID");
-  const now = input.now ?? Date.now();
-  if (Date.parse(grant.expiresAt) <= now) throw claimGrantError("NODE_RELAY_CLAIM_GRANT_EXPIRED");
   return grant;
 }
 

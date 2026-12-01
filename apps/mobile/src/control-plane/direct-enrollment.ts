@@ -14,8 +14,6 @@ import {
   type MobileControlPlaneProfile,
 } from './profile';
 
-const CLOCK_SKEW_MS = 60_000;
-
 export class DirectEnrollmentError extends Error {
   constructor(
     readonly code: string,
@@ -100,11 +98,11 @@ function encodeBase64Url(value: Uint8Array) {
   return globalThis.btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
-async function verifyIdentity(payload: ControlPlanePublicIdentityPayload, signature: string, now: number) {
+async function verifyIdentity(payload: ControlPlanePublicIdentityPayload, signature: string) {
   const issuedAt = Date.parse(payload.issuedAt);
   const expiresAt = Date.parse(payload.expiresAt);
-  if (issuedAt > now + CLOCK_SKEW_MS || expiresAt <= now || expiresAt <= issuedAt) {
-    throw new DirectEnrollmentError('DIRECT_IDENTITY_STALE', 'The Control Plane identity response is expired or has an invalid clock.');
+  if (expiresAt <= issuedAt) {
+    throw new DirectEnrollmentError('DIRECT_IDENTITY_STALE', 'The Control Plane identity response has an invalid validity window.');
   }
   const publicKey = decodeBase64Url(payload.publicKey.value);
   const digest = new Uint8Array(await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, publicKey));
@@ -148,7 +146,7 @@ function publicAuthApi(origin: string, fetchImpl: typeof fetch) {
 
 export async function probeDirectControlPlane(
   input: string,
-  options: { allowInsecureHttp?: boolean; fetchImpl?: typeof fetch; now?: number } = {},
+  options: { allowInsecureHttp?: boolean; fetchImpl?: typeof fetch } = {},
 ): Promise<VerifiedDirectControlPlane> {
   const origin = normalizeDirectControlPlaneOrigin(input, options);
   let document;
@@ -158,7 +156,7 @@ export async function probeDirectControlPlane(
     if (cause instanceof DirectEnrollmentError) throw cause;
     throw new DirectEnrollmentError('DIRECT_TLS_OR_NETWORK_FAILED', 'Could not connect to the Control Plane.', true);
   }
-  await verifyIdentity(document.data.payload, document.data.signature, options.now ?? Date.now());
+  await verifyIdentity(document.data.payload, document.data.signature);
   return { origin, identity: document.data.payload };
 }
 

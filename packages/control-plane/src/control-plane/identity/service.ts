@@ -14,6 +14,7 @@ import {
   acceptControlPlaneHandshake,
   cloudClientTrustOutcomeSigningInput,
   outboundConnectionRegistrationSigningInput,
+  outboundConnectionRegistrationV2SigningInput,
   relayRoleProofSigningInput,
   type AuthenticatedClientHandshake,
   type CloudClientTrustOutcome,
@@ -161,6 +162,10 @@ export class ControlPlaneIdentityService {
 
   signCloudOutboundRegistration(payload: unknown) {
     return crypto.sign(null, Buffer.from(outboundConnectionRegistrationSigningInput(payload)), this.privateKey()).toString("base64url");
+  }
+
+  signCloudOutboundRegistrationV2(payload: unknown) {
+    return crypto.sign(null, Buffer.from(outboundConnectionRegistrationV2SigningInput(payload)), this.privateKey()).toString("base64url");
   }
 
   /** Proof of possession for one Relay session grant. */

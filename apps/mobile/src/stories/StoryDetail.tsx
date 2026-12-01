@@ -12,6 +12,7 @@ import { AiSessionActionsMenu } from '../ai-sessions/AiSessionActionsMenu';
 import { mobileAiSessionStatusLabel } from '../ai-sessions/SessionDetail';
 import { storyAiSessionCreationDefaults } from '../ai-sessions/new-session-types';
 import { useActiveAiSessions, useActiveAiSessionsSnapshot } from '../ai-sessions/use-active-sessions';
+import { AnimatedSegmentedControl } from '../components/AnimatedSegmentedControl';
 import { EmptyState } from '../components/EmptyState';
 import { EmbeddedPaneHeaderOptions } from '../components/EmbeddedPaneHeader';
 import { Icon, type IconName } from '../components/Icon';
@@ -27,6 +28,7 @@ import { PaneHeaderRestore } from '../master-detail/use-pane-header-restore';
 import { useStoryEvents } from './use-story-events';
 import { groupStoryTreeSessions, storyTreeKey, storyTreeSessionForest } from './story-tree-model';
 import { StoryDecisionAnswer } from './StoryDecisionAnswer';
+import { StorySessionHistory } from './StorySessionHistory';
 import { isStoryDecisionResumePending, splitStoryDecisions, storyDecisionInstanceId, storyDecisionMeta, type StoryDecisionAnswerInput } from './story-decision';
 import {
   localAssistantSessionDefaults,
@@ -37,6 +39,7 @@ import { useActiveStories } from './use-active-stories';
 
 type AutomationView = StoryAutomationStatus & { recentRuns: StoryAutomationRun[] };
 type StorySection = 'actions' | 'documents' | 'sessions' | 'automations' | 'decisions';
+type StorySessionView = 'current' | 'history';
 const storySections: StorySection[] = ['actions', 'documents', 'sessions', 'automations', 'decisions'];
 
 export function StoryDetail({ storyId, nodeId, embeddedHeader = false, onDeleted, onOpenSession, pane = false }: {
@@ -74,6 +77,7 @@ export function StoryDetail({ storyId, nodeId, embeddedHeader = false, onDeleted
   const [sectionNavHeight, setSectionNavHeight] = useState(0);
   const [activeSection, setActiveSection] = useState<StorySection>('actions');
   const [expandedSessionIds, setExpandedSessionIds] = useState<Set<string>>(() => new Set());
+  const [historyStoryKey, setHistoryStoryKey] = useState<string>();
 
   const loadAutomations = useCallback(async () => {
     if (!runtime.api || !storyId || !nodeId) return;
@@ -143,7 +147,8 @@ export function StoryDetail({ storyId, nodeId, embeddedHeader = false, onDeleted
   const assistantLookupPending = !assistantSnapshot
     && Boolean(runtime.storyCapability)
     && (storyListState.localAssistantPhase === 'idle' || storyListState.localAssistantPhase === 'loading');
-  const storyInstanceIds = useMemo(() => new Set(directory.instances.filter((instance) => instance.nodeId === storyNodeId).map((instance) => instance.id)), [directory.instances, storyNodeId]);
+  const storyInstances = useMemo(() => directory.instances.filter((instance) => instance.nodeId === storyNodeId), [directory.instances, storyNodeId]);
+  const storyInstanceIds = useMemo(() => new Set(storyInstances.map((instance) => instance.id)), [storyInstances]);
   const linkedSessions = useMemo(() => story
     ? groupStoryTreeSessions([story], directory.instances, storyTreeSessionForest(sessions), expandedSessionIds).get(storyTreeKey(story)) ?? []
     : [], [directory.instances, expandedSessionIds, sessions, story]);
@@ -437,8 +442,20 @@ export function StoryDetail({ storyId, nodeId, embeddedHeader = false, onDeleted
     <View onLayout={(event) => { const layout = layoutFromEvent(event); if (layout) setSectionNavHeight(layout.height); }} style={[styles.sectionNav, { backgroundColor: colors.background, borderBottomColor: colors.border }]}><ScrollView contentContainerStyle={styles.sectionNavContent} horizontal showsHorizontalScrollIndicator={false}>{storySections.filter((section) => section !== 'decisions' || decisionSupported).map((section) => <Pressable accessibilityRole="tab" accessibilityState={{ selected: activeSection === section }} key={section} onPress={() => scrollToSection(section)} style={({ pressed }) => [styles.sectionTab, activeSection === section && { borderBottomColor: colors.primary }, pressed && styles.pressed]}><Text style={[styles.sectionTabText, { color: activeSection === section ? colors.primary : colors.textMuted }]}>{t(`stories.${section}Tab` as Parameters<Translate>[0])}</Text></Pressable>)}</ScrollView></View>
     <Section onLayout={(event) => recordSectionOffset('actions', event)} title={t('stories.actions')}>{story.actions.length ? story.actions.map((action) => <View key={action.id} style={[styles.action, { backgroundColor: colors.surface, borderColor: colors.border }]}><Pressable accessibilityLabel={action.title} accessibilityRole="button" accessibilityState={{ busy: runningActionId === action.id, disabled: archived || Boolean(runningActionId) }} disabled={archived || Boolean(runningActionId)} onPress={() => confirmAction(action)} style={[styles.actionMain, archived && styles.disabled]}>{runningActionId === action.id ? <ActivityIndicator color={colors.primary} size="small" /> : <Icon color={colors.primary} name="play" size={18} />}<Text style={[styles.itemTitle, { color: colors.text }]}>{action.title}</Text></Pressable><View style={[styles.countBadge, { backgroundColor: colors.surface }]}><Icon color={colors.textMuted} name="time-outline" size={13} /><Text style={[styles.countText, { color: colors.textMuted }]}>{automationCount(action.id)}</Text></View></View>) : <Text style={[styles.muted, { color: colors.textMuted }]}>{t('stories.noActions')}</Text>}</Section>
     <Section onLayout={(event) => recordSectionOffset('documents', event)} title={`${story.documents.length} ${t('stories.documents')}`}>{story.documents.length ? story.documents.map((document) => <Pressable accessibilityRole="button" key={document.storyPath} onPress={() => router.push({ pathname: `/stories/${story.id}/documents/preview` as never, params: { storyId: story.id, nodeId: story.ownerNodeId, storyPath: document.storyPath, title: document.title } })} style={[styles.item, { backgroundColor: colors.surface, borderColor: colors.border }]}><Icon color={colors.primary} name="document-text-outline" size={19} /><View style={styles.itemCopy}><Text style={[styles.itemTitle, { color: colors.text }]}>{document.title}</Text><Text numberOfLines={1} style={[styles.meta, { color: colors.textMuted }]}>{document.storyPath}</Text></View><Icon color={colors.textMuted} name="chevron-forward" size={17} /></Pressable>) : <Text style={[styles.muted, { color: colors.textMuted }]}>{t('stories.noDocuments')}</Text>}</Section>
-    <Section onLayout={(event) => recordSectionOffset('sessions', event)} title={`${linkedSessionRootCount} ${t('stories.sessions')}`}>
-      {linkedSessions.length ? linkedSessions.map((entry) => {
+    <Section onLayout={(event) => recordSectionOffset('sessions', event)} title={historyStoryKey === storyTreeKey(story) ? t('stories.sessionsTab') : `${linkedSessionRootCount} ${t('stories.sessions')}`}>
+      <AnimatedSegmentedControl<StorySessionView>
+        accessibilityLabel={t('stories.sessionsTab')}
+        onChange={(view) => setHistoryStoryKey(view === 'history' ? storyTreeKey(story) : undefined)}
+        options={[{ label: t('stories.currentSessions'), value: 'current' }, { label: t('stories.historySessions'), value: 'history' }]}
+        value={historyStoryKey === storyTreeKey(story) ? 'history' : 'current'}
+      />
+      {historyStoryKey === storyTreeKey(story) ? <StorySessionHistory
+        instances={storyInstances}
+        key={storyTreeKey(story)}
+        nodeOnline={directory.nodes.some((node) => node.id === story.ownerNodeId && node.status === 'online' && node.connectionEnabled !== false)}
+        readHistory={runtime.api?.aiSessions?.history}
+        storyId={story.id}
+      /> : linkedSessions.length ? linkedSessions.map((entry) => {
         const session = entry.session;
         const statusGroup = aiSessionStatusGroup(session);
         const statusLabel = mobileAiSessionStatusLabel(session, t);

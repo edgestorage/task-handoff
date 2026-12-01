@@ -274,8 +274,8 @@ test("resource menu exposes Apps, TH Mini Apps, Files, Review Changes, and Workt
 });
 
 test("the new tab action expands the plus into a closeable selected tab", () => {
-  assert.match(resourceAddMenu, /<TooltipProvider :delay-duration="500">[\s\S]*?<Tooltip :disabled="expanded \|\| open">/);
-  assert.match(resourceAddMenu, /<TooltipContent side="bottom" :side-offset="6">\{\{ label \}\}<\/TooltipContent>/);
+  assert.doesNotMatch(resourceAddMenu, /<Tooltip(?:Provider|Content|Trigger)?[ >]/);
+  assert.match(resourceAddMenu, /const HOVER_OPEN_DELAY_MS = 500;/);
   const plusButton = resourceAddMenu.slice(
     resourceAddMenu.indexOf('class="story-resource-header-action story-resource-add-plus"'),
     resourceAddMenu.indexOf("</Button>", resourceAddMenu.indexOf('class="story-resource-header-action story-resource-add-plus"')),
@@ -355,6 +355,7 @@ test("home rows overlay a color-only favorite icon on the full-width open button
   }
   assert.match(resourceHomeRow, /@click="emit\('open'\)"[\s\S]*?<\/Button>\s*<Button\s+type="button"\s+variant="link"[\s\S]*?:aria-label="favoriteLabel"[\s\S]*?@click="emit\('toggleFavorite'\)"\s*>\s*<Star/);
   assert.match(resourceHomeRow, /\.story-resource-home-row-open \{[^}]*width:100%;/);
+  assert.match(resourceHomeRow, /\.story-resource-home-row-label \{[^}]*font-weight:400;/);
   assert.match(resourceHomeRow, /\.story-resource-home-row-favorite \{[^}]*position:absolute;[^}]*inset-inline-end:var\(--favorite-inset\);[^}]*background:transparent;/);
   assert.match(resourceHomeRow, /\.story-resource-home-row-favorite:hover, \.story-resource-home-row-favorite:focus-visible \{ color:var\(--text-strong\); \}/);
 });
@@ -368,11 +369,14 @@ test("only the visible favorite icon reserves room in the title", () => {
   assert.match(resourceHomeRow, /@media \(prefers-reduced-motion: reduce\)/);
 });
 
-test("the new tab address bar uses a subtle fill change without an outer focus ring", () => {
+test("the new tab address bar uses the shared focus treatment without a doubled input ring", () => {
   const focusStyle = browserAddressBar.match(/\.browser-address-form\[data-home\]:focus-within\s*\{([^}]+)\}/)?.[1] ?? "";
-  assert.match(focusStyle, /background:var\(--brand-accent-soft\);/);
-  assert.doesNotMatch(focusStyle, /outline|box-shadow|border/);
+  assert.match(focusStyle, /border-color:color-mix\(in srgb,var\(--brand-accent\) 44%,var\(--line\)\);/);
+  assert.match(focusStyle, /background:var\(--surface-inset\);/);
+  assert.match(focusStyle, /box-shadow:var\(--shadow-soft\),0 0 0 3px var\(--brand-accent-soft\);/);
+  assert.doesNotMatch(focusStyle, /outline/);
   assert.match(browserAddressBar, /\.browser-address-input:focus-visible\s*\{\s*box-shadow:none;/);
+  assert.match(browserAddressBar, /\.browser-address-suggestion-copy > span \{[^}]*font-weight:400;/);
 });
 
 test("Story resource home opens typed addresses and history through the current session's embedded browser", () => {

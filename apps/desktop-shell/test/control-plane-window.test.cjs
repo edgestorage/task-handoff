@@ -145,9 +145,18 @@ test("preload API delegates privileged desktop operations through IPC", async ()
 
 test("desktop local-path opening is restricted to an existing absolute directory", () => {
   const handler = mainSource.match(/ipcMain\.handle\("task-handoff:open-local-path"[\s\S]*?\n\}\);/)?.[0] || "";
+  assert.match(handler, /normalizeDesktopLocalPath\(localPath\)/);
   assert.match(handler, /path\.isAbsolute\(normalized\)/);
   assert.match(handler, /fs\.statSync\(normalized\)\.isDirectory\(\)/);
   assert.match(handler, /shell\.openPath\(normalized\)/);
+});
+
+test("desktop local-path reveal normalizes Windows paths before opening the file manager", () => {
+  const handler = mainSource.match(/ipcMain\.handle\("task-handoff:reveal-local-path"[\s\S]*?\n\}\);/)?.[0] || "";
+  assert.match(handler, /normalizeDesktopLocalPath\(localPath\)/);
+  assert.match(handler, /path\.isAbsolute\(normalized\)/);
+  assert.match(handler, /fs\.statSync\(normalized\)/);
+  assert.match(handler, /shell\.showItemInFolder\(normalized\)/);
 });
 
 test("only registered instance detail windows can control their own always-on-top state", () => {

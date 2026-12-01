@@ -67,6 +67,7 @@ export class AssistantProfileManager {
   private initialization?: Promise<LoadedAssistantProfile>;
   private refresh?: Promise<AssistantProfileRefreshResult>;
   private timer?: ReturnType<typeof setTimeout>;
+  private started = false;
   private state: AssistantProfileState = { ready: false, consecutiveFailures: 0 };
 
   constructor(options: AssistantProfileManagerOptions) {
@@ -143,11 +144,13 @@ export class AssistantProfileManager {
   }
 
   start() {
-    if (!this.url || this.timer) return;
+    if (!this.url || this.started) return;
+    this.started = true;
     this.schedule(this.options.initialDelayMs ?? DEFAULT_INITIAL_DELAY_MS);
   }
 
   stop() {
+    this.started = false;
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
     this.state.nextCheckAt = undefined;
@@ -155,9 +158,11 @@ export class AssistantProfileManager {
 
   async refreshNow() {
     if (this.refresh) return this.refresh;
-    this.refresh = this.doRefresh().finally(() => {
-      this.refresh = undefined;
-    });
+    this.refresh = this.doRefresh()
+      .catch((error) => this.recordRefreshFailure(error))
+      .finally(() => {
+        this.refresh = undefined;
+      });
     return this.refresh;
   }
 
@@ -165,11 +170,11 @@ export class AssistantProfileManager {
     if (!this.url) {
       return { status: "disabled", reason: "Remote assistant-profile updates require a URL." };
     }
-    await this.initialize();
-    const current = this.current!.record;
-    const checkedAt = this.now().toISOString();
-    this.state.lastCheckedAt = checkedAt;
     try {
+      await this.initialize();
+      const current = this.current!.record;
+      const checkedAt = this.now().toISOString();
+      this.state.lastCheckedAt = checkedAt;
       const headers: Record<string, string> = { accept: "application/json" };
       if (current.remoteEtag) headers["if-none-match"] = current.remoteEtag;
       const manifestResponse = await fetchHttpsText({
@@ -244,31 +249,43 @@ export class AssistantProfileManager {
         fs.rmSync(staging, { recursive: true, force: true });
       }
     } catch (error) {
-      const message = errorMessage(error);
-      this.state.lastError = message;
-      this.state.consecutiveFailures += 1;
-      this.log("assistant profile update failed", { error: message });
-      return { status: "failed", error: message };
+      return this.recordRefreshFailure(error);
     }
   }
 
   private schedule(delayMs: number) {
+    if (!this.started) return;
     if (this.timer) clearTimeout(this.timer);
     const interval = this.options.refreshIntervalMs ?? DEFAULT_REFRESH_INTERVAL_MS;
     const boundedDelay = Math.max(1_000, Math.min(delayMs, MAX_BACKOFF_MS));
     this.state.nextCheckAt = new Date(this.now().getTime() + boundedDelay).toISOString();
     this.timer = setTimeout(() => {
       this.timer = undefined;
-      void this.refreshNow().then(() => {
-        const failures = this.state.consecutiveFailures;
-        const backoff = failures > 0
-          ? Math.min(interval * (2 ** Math.min(failures, 3)), MAX_BACKOFF_MS)
-          : interval;
-        const jitter = Math.floor(Math.max(1, backoff) * 0.1 * Math.random());
-        this.schedule(backoff + jitter);
-      });
+      void this.runScheduledRefresh(interval);
     }, boundedDelay);
     this.timer.unref?.();
+  }
+
+  private async runScheduledRefresh(interval: number) {
+    try {
+      await this.refreshNow();
+    } catch (error) {
+      this.recordRefreshFailure(error);
+    }
+    const failures = this.state.consecutiveFailures;
+    const backoff = failures > 0
+      ? Math.min(interval * (2 ** Math.min(failures, 3)), MAX_BACKOFF_MS)
+      : interval;
+    const jitter = Math.floor(Math.max(1, backoff) * 0.1 * Math.random());
+    this.schedule(backoff + jitter);
+  }
+
+  private recordRefreshFailure(error: unknown): AssistantProfileRefreshResult {
+    const message = errorMessage(error);
+    this.state.lastError = message;
+    this.state.consecutiveFailures += 1;
+    this.log("assistant profile update failed", { error: message });
+    return { status: "failed", error: message };
   }
 
   private now() {

@@ -48,9 +48,7 @@ export function authenticateCloudClient(input: {
   grant: unknown;
   clientHello: unknown;
   controlPlaneFingerprint: string;
-  now?: number;
 }): CloudClientAuthContext {
-  const now = input.now ?? Date.now();
   // Compatibility for the Stage A rollout: clients still presenting the old
   // one-time access ticket cannot bind a device key. Give them the explicit
   // unsupported outcome rather than treating a malformed transcript as trust.
@@ -66,9 +64,6 @@ export function authenticateCloudClient(input: {
   }
   if (ticket.targetPublicKeyFingerprint !== input.controlPlaneFingerprint || grant.targetPublicKeyFingerprint !== input.controlPlaneFingerprint) {
     throw new CloudClientAuthenticationError("CLOUD_DEVICE_AUTH_INVALID", "The grant targets a different Control Plane identity.");
-  }
-  if (Date.parse(ticket.expiresAt) <= now || Date.parse(grant.expiresAt) <= now) {
-    throw new CloudClientAuthenticationError("CLOUD_DEVICE_AUTH_INVALID", "The grant has expired.");
   }
   if (!ticket.accessMode || !ticket.ownerAccountId || !ticket.accessRoleId) {
     throw new CloudClientAuthenticationError("CLOUD_DEVICE_AUTH_INVALID", "The grant does not carry a complete access context.");

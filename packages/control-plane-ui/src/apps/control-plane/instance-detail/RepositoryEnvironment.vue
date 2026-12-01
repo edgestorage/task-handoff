@@ -322,10 +322,10 @@ function runPrimaryAction(action: RepositoryPrimaryAction) {
   width: 28px;
   height: 28px;
   place-items: center;
-  border: 1px solid var(--control-plane-icon-button-border, var(--line-subtle));
+  border: 0;
   border-radius: 7px;
-  background: var(--control-plane-icon-button-bg, var(--surface-subtle));
-  color: var(--control-plane-icon-button-text, var(--text-muted));
+  background: transparent;
+  color: var(--text-muted);
   cursor: pointer;
   padding: 0;
 }
@@ -333,9 +333,9 @@ function runPrimaryAction(action: RepositoryPrimaryAction) {
 .repository-environment-trigger:hover,
 .repository-environment-trigger:focus-visible,
 .repository-environment-trigger[data-state="open"] {
-  border-color: var(--control-plane-icon-button-hover-border, var(--focus-ring));
-  background: var(--control-plane-icon-button-hover-bg, var(--surface-elevated));
-  color: var(--control-plane-icon-button-hover-text, var(--text));
+  background: var(--surface-hover);
+  color: var(--text-strong);
+  outline: none;
 }
 
 .repository-environment-trigger-content {
@@ -352,7 +352,7 @@ function runPrimaryAction(action: RepositoryPrimaryAction) {
   max-width: min(220px, 32vw);
   height: 26px;
   overflow: hidden;
-  border-color: var(--line-subtle);
+  border: 1px solid var(--line-subtle);
   border-radius: 6px;
   background: var(--surface-subtle);
   color: var(--text-muted);
@@ -442,24 +442,23 @@ function runPrimaryAction(action: RepositoryPrimaryAction) {
   outline: none;
 }
 
+:global([role="dialog"].repository-environment-popover),
+:global([role="dialog"].repository-branches-popover) {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface-inset);
+  color: var(--text);
+  box-shadow: var(--shadow-popover);
+}
+
 :global([role="dialog"].repository-environment-popover) {
   width: min(360px, calc(100vw - 24px));
-  border-color: var(--line-subtle);
-  border-radius: 12px;
-  background: var(--surface-raised, var(--popover));
-  padding: 8px;
-  color: var(--text);
-  box-shadow: 0 18px 52px rgb(0 0 0 / 0.34);
+  padding: 5px;
 }
 
 :global([role="dialog"].repository-branches-popover) {
   width: min(400px, calc(100vw - 24px));
-  border-color: var(--line-subtle);
-  border-radius: 12px;
-  background: var(--surface-raised, var(--popover));
-  padding: 8px;
-  color: var(--text);
-  box-shadow: 0 18px 52px rgb(0 0 0 / 0.34);
+  padding: 5px;
 }
 
 .repository-environment-head,

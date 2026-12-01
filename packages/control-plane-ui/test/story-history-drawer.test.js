@@ -37,3 +37,8 @@ test("Story history drawer resolves its instance from the latest authoritative p
   assert.doesNotMatch(storyView, /computed\(\(\) => storyHistoryDetailEntry\.value\?\.instance\)/);
   assert.match(storyView, /<SheetDescription class="sr-only">\{\{ storyHistoryPanelInstance\?\.name \}\}<\/SheetDescription>/);
 });
+
+test("Story history shares the archive lookup while keeping it scoped to the owner's instances", () => {
+  assert.match(storyView, /const instancesForStory = \(story: Story\) => props\.instances\.filter\(\(instance\) => instance\.node\?\.id === story\.ownerNodeId\)/);
+  assert.match(storyView, /async function loadStoryHistory\(\) \{[\s\S]*?const instances = instancesForStory\(story\);[\s\S]*?await loadStorySessionHistory\(story\.id, instances, getAiSessionHistory\)/);
+});

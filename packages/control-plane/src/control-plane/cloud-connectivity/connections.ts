@@ -43,6 +43,10 @@ const NON_ORIGIN_COORDINATOR_ERROR_CODES = new Set([
   "BACKGROUND_CREDENTIAL_INVALID",
   "BACKGROUND_CREDENTIAL_REQUIRED",
   "CLOUD_REMOTE_BINDING_EXISTS",
+  "CLOUD_CLOCK_SKEW",
+  "CLOUD_BINDING_CREDENTIAL_REQUIRED",
+  "CLOUD_CONTROL_REGISTRATION_RETRY_REQUIRED",
+  "CLOUD_CONTROL_REGISTRATION_REJECTED",
 ]);
 const TERMINAL_RELAY_RESUME_CODES = new Set([
   "RELAY_SESSION_NOT_FOUND",
@@ -478,12 +482,6 @@ export class CloudRelayDataConnectionManager {
   private scheduleResume(allocationId: string) {
     const entry = this.connections.get(allocationId);
     if (!entry || entry.timer || entry.opening || !this.options.connector.resume) return;
-    const expiresAt = Date.parse(String((entry.verified.grant as { expiresAt?: unknown } | undefined)?.expiresAt ?? ""));
-    if (Number.isFinite(expiresAt) && expiresAt <= Date.now()) {
-      this.connections.delete(allocationId);
-      this.sessionStore?.remove(allocationId);
-      return;
-    }
     entry.attempts += 1;
     const delay = resumeDelayMs(entry.attempts);
     const attempt = entry.attempts;

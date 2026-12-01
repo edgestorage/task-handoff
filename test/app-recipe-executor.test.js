@@ -971,7 +971,10 @@ test("native package updates preserve the previous install when verification fai
   };
   await assert.rejects(
     execute("update", recipe, { appId: "native-tool", capabilities: { platform: "linux", arch: "x64", installers: [], privilege: "user" } }),
-    (error) => error instanceof AppRecipeExecutionError && error.code === "checksum_mismatch",
+    (error) => error instanceof AppRecipeExecutionError
+      && error.code === "checksum_mismatch"
+      && error.message === "Artifact checksum does not match the built-in recipe."
+      && error.retryable === false,
   );
   assert.equal(commands.length, 0);
   assert.equal(spawnSync(previousLauncher, [], { encoding: "utf8" }).stdout.trim(), "previous-version");

@@ -32,6 +32,7 @@ const POLL_RETRY_MAX_MS = 30_000;
 const POLL_RETRY_AFTER_MAX_MS = 5 * 60_000;
 const ALLOCATION_REFRESH_LEAD_RATIO = 0.1;
 const MIN_MAINTENANCE_DELAY_MS = 1_000;
+const MIN_CREDENTIAL_MAINTENANCE_DELAY_MS = 60_000;
 const MAX_MAINTENANCE_DELAY_MS = 2_147_000_000;
 
 type VerifiedAllocation = { allocation: NodeRelayNodeAllocation; grant: NodeRelayClaimGrant };
@@ -49,6 +50,9 @@ type ChannelEntry = {
   controlPlaneId: string;
   allocationId?: string;
   expiresAt?: string;
+  /** Server-issued lease length and local receipt time; avoids comparing clocks. */
+  leaseDurationMs?: number;
+  leaseReceivedAt?: number;
   status: "connecting" | "connected" | "reconnecting" | "failed";
   channel?: NodeRelayNodeChannel;
   socket?: WebSocket;
@@ -598,6 +602,14 @@ export class NodeAgentCloudRelayClient {
     this.pollDueAt = undefined;
   }
 
+  private recordLease(entry: ChannelEntry, allocation: NodeRelayNodeAllocation, grant: NodeRelayClaimGrant) {
+    entry.expiresAt = allocation.expiresAt;
+    const issuedAt = Date.parse(grant.issuedAt);
+    const expiresAt = Date.parse(grant.expiresAt);
+    entry.leaseDurationMs = Number.isFinite(issuedAt) && Number.isFinite(expiresAt) && expiresAt > issuedAt ? expiresAt - issuedAt : undefined;
+    entry.leaseReceivedAt = this.now();
+  }
+
   private schedulePoll(delayMs: number) {
     if (this.stopped) return;
     const due = this.now() + Math.max(0, delayMs);
@@ -717,15 +729,16 @@ export class NodeAgentCloudRelayClient {
     const delays: number[] = [];
     for (const entry of this.channels.values()) {
       if (entry.status === "failed") continue;
-      const expiresAt = entry.expiresAt ? Date.parse(entry.expiresAt) : Number.NaN;
-      if (!Number.isFinite(expiresAt)) continue;
-      const lead = Math.max(60_000, Math.floor((expiresAt - now) * ALLOCATION_REFRESH_LEAD_RATIO));
-      delays.push(Math.max(MIN_MAINTENANCE_DELAY_MS, expiresAt - now - lead));
+      const duration = entry.leaseDurationMs;
+      if (!Number.isFinite(duration) || entry.leaseReceivedAt === undefined) continue;
+      const remaining = duration! - (now - entry.leaseReceivedAt);
+      const lead = Math.max(60_000, Math.floor(duration! * ALLOCATION_REFRESH_LEAD_RATIO));
+      delays.push(Math.max(MIN_MAINTENANCE_DELAY_MS, remaining - lead));
     }
     const credentialExpiresAt = Date.parse(binding.credentialExpiresAt);
     if (Number.isFinite(credentialExpiresAt)) {
       const renewBefore = this.options.credentialRenewBeforeMs ?? DEFAULT_CREDENTIAL_RENEW_BEFORE_MS;
-      delays.push(Math.max(MIN_MAINTENANCE_DELAY_MS, credentialExpiresAt - now - renewBefore));
+      delays.push(Math.max(MIN_CREDENTIAL_MAINTENANCE_DELAY_MS, credentialExpiresAt - now - renewBefore));
     }
     if (delays.length) this.schedulePoll(Math.min(MAX_MAINTENANCE_DELAY_MS, ...delays));
   }
@@ -783,7 +796,7 @@ export class NodeAgentCloudRelayClient {
       const trustContextKey = controlPlaneTrustContextKey(controlPlaneTrustContext(binding, verified.grant, this.options.nodeId));
       const trustRetry = verified.grant.trustRetry === true;
       if (entry.suppressedContextKey === trustContextKey && !trustRetry) {
-        entry.expiresAt = allocation.expiresAt;
+        this.recordLease(entry, allocation, verified.grant);
         continue;
       }
       entry.suppressedContextKey = undefined;
@@ -800,12 +813,12 @@ export class NodeAgentCloudRelayClient {
       this.refreshControlPlaneIds.delete(verified.grant.controlPlaneId);
       const live = entry.status === "connected" || Boolean(entry.attempt);
       if (live && entry.allocationId === allocation.allocationId) {
-        entry.expiresAt = allocation.expiresAt;
+        this.recordLease(entry, allocation, verified.grant);
         continue;
       }
       this.releaseChannel(entry, "allocation-superseded");
       entry.allocationId = allocation.allocationId;
-      entry.expiresAt = allocation.expiresAt;
+      this.recordLease(entry, allocation, verified.grant);
       void this.openEntry(entry, verified);
     }
     for (const [controlPlaneId, entry] of [...this.channels]) {
@@ -842,7 +855,7 @@ export class NodeAgentCloudRelayClient {
 
   private verifyAllocation(binding: NodeAgentCloudRelayBinding, allocation: NodeRelayNodeAllocation): VerifiedAllocation {
     if (!binding.serviceSigningKey) throw relayError("NODE_AGENT_CLOUD_RELAY_TRUST_ANCHOR_MISSING");
-    const grant = verifyNodeRelayClaimGrant({ grant: allocation.claimGrant, trust: binding.serviceSigningKey, now: this.now() });
+    const grant = verifyNodeRelayClaimGrant({ grant: allocation.claimGrant, trust: binding.serviceSigningKey });
     const attach = allocation.nodeAttach;
     const accessMode = grant.accessMode ?? "owner";
     const ownerAccountId = grant.ownerAccountId ?? grant.accountId;

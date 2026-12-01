@@ -713,7 +713,6 @@ async function verifyTrustOutcome(outcome: CloudClientTrustOutcome, grant: Relay
     || outcome.deviceSessionId !== grant.deviceSessionId
     || outcome.devicePublicKeyFingerprint !== deviceFingerprint
     || outcome.comparisonCode !== comparisonCode
-    || Date.parse(outcome.issuedAt) > Date.now() + 60_000
     || Date.parse(outcome.expiresAt) <= Date.parse(outcome.issuedAt)
     || !nacl.sign.detached.verify(
       new TextEncoder().encode(cloudClientTrustOutcomeSigningInput(outcome)),

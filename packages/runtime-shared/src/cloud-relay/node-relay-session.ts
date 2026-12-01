@@ -212,7 +212,6 @@ export function writeNodeAgentControlPlaneTrustOutcome(options: {
 export function verifyNodeAgentControlPlaneTrustOutcome(options: {
   outcome: unknown;
   expectation: NodeRelayHandshakeExpectation;
-  now?: number;
 }): NodeAgentControlPlaneTrustOutcome {
   const parsed = NodeAgentControlPlaneTrustOutcomeSchema.safeParse(options.outcome);
   if (!parsed.success) throw nodeRelaySessionError("NODE_AGENT_CONTROL_PLANE_TRUST_OUTCOME_INVALID");
@@ -231,10 +230,6 @@ export function verifyNodeAgentControlPlaneTrustOutcome(options: {
   const expectedAccess = normalizedAccessContext(expected);
   if (!sameAccessContext(outcome.access, expectedAccess)) {
     throw nodeRelaySessionError("NODE_AGENT_CONTROL_PLANE_TRUST_ACCESS_MISMATCH");
-  }
-  const now = options.now ?? Date.now();
-  if (Date.parse(outcome.issuedAt) > now + 60_000 || (outcome.expiresAt && outcome.state === "pending" && Date.parse(outcome.expiresAt) <= now)) {
-    throw nodeRelaySessionError("NODE_AGENT_CONTROL_PLANE_TRUST_OUTCOME_EXPIRED");
   }
   let verified = false;
   try {
@@ -331,12 +326,11 @@ export async function acceptNodeRelayHandshake(options: {
   /** A reader armed before attach so a coalesced first frame is not lost. */
   firstFrame?: Promise<Record<string, unknown>>;
 }): Promise<AcceptNodeRelayHandshakeResult> {
-  const now = (options.expectation.now ?? Date.now)();
   const raw = await (options.firstFrame ?? readNodeRelayHandshakeFrame(options.socket, options.timeoutMs));
   if (NodeAgentControlPlaneTrustOutcomeSchema.safeParse(raw).success) {
     return {
       status: "trust-required",
-      outcome: verifyNodeAgentControlPlaneTrustOutcome({ outcome: raw, expectation: options.expectation, now }),
+      outcome: verifyNodeAgentControlPlaneTrustOutcome({ outcome: raw, expectation: options.expectation }),
     };
   }
   const parsed = NodeRelayHandshakeInitSchema.safeParse(raw);
@@ -345,7 +339,7 @@ export async function acceptNodeRelayHandshake(options: {
   const expected = options.expectation;
   if (init.controlPlaneId !== expected.controlPlaneId || init.allocationId !== expected.allocationId || init.relayId !== expected.relayId ||
       init.nodeHandle !== expected.nodeHandle || init.accountId !== expected.accountId || init.bindingId !== expected.bindingId ||
-      init.bindingRevision !== expected.bindingRevision || Date.parse(init.expiresAt) <= now) throw nodeRelaySessionError("NODE_RELAY_HANDSHAKE_MISMATCH");
+      init.bindingRevision !== expected.bindingRevision) throw nodeRelaySessionError("NODE_RELAY_HANDSHAKE_MISMATCH");
   if (nodeRelayFingerprint(init.nodePublicKey) !== expected.nodePublicKeyFingerprint) throw nodeRelaySessionError("NODE_RELAY_NODE_KEY_MISMATCH");
   const verified = crypto.verify(null, Buffer.from(nodeRelayHandshakeSigningInput(init)), crypto.createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: init.nodePublicKey }, format: "jwk" }), Buffer.from(signature, "base64url"));
   if (!verified) throw nodeRelaySessionError("NODE_RELAY_HANDSHAKE_SIGNATURE_INVALID");
@@ -373,7 +367,7 @@ export async function acceptNodeRelayHandshake(options: {
     controlPlanePublicKey: options.identity.publicKey,
     controlPlaneEphemeralPublicKey: Buffer.from(ephemeral.publicKey).toString("base64url"),
     nonce: crypto.randomBytes(24).toString("base64url"),
-    issuedAt: new Date(now).toISOString(),
+    issuedAt: new Date(Date.now()).toISOString(),
     ...(issuedPairing ? { encryptedPairing: sealNodeRelayPairing(key, issuedPairing) } : {}),
   });
   writeNodeRelayHandshakeFrame(options.socket, { ...acceptPayload, signature: options.identity.signNodeRelayHandshake(nodeRelayHandshakeAcceptSigningInput(acceptPayload)) });

@@ -143,6 +143,14 @@ impl AppRecipeExecutionError {
             retryable,
         }
     }
+
+    fn checksum_mismatch() -> Self {
+        Self::new(
+            "checksum_mismatch",
+            "Artifact checksum does not match the built-in recipe.",
+            false,
+        )
+    }
 }
 
 impl std::fmt::Display for AppRecipeExecutionError {
@@ -1179,11 +1187,7 @@ impl AppRecipeExecutor {
             .map_err(storage_error)?;
         let digest = hex::encode(hash.finalize());
         if !digest.eq_ignore_ascii_case(expected_sha256) {
-            return Err(AppRecipeExecutionError::new(
-                "checksum_mismatch",
-                "Artifact checksum does not match the built-in recipe.",
-                false,
-            ));
+            return Err(AppRecipeExecutionError::checksum_mismatch());
         }
         Ok(())
     }
@@ -1266,11 +1270,7 @@ impl AppRecipeExecutor {
         let sha256 = sha256.finalize();
         let sha512 = sha512.finalize();
         if !integrity.matches(&sha256, &sha512) {
-            return Err(AppRecipeExecutionError::new(
-                "checksum_mismatch",
-                "Artifact integrity does not match the built-in native package recipe.",
-                false,
-            ));
+            return Err(AppRecipeExecutionError::checksum_mismatch());
         }
         Ok(())
     }

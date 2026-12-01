@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { canonicalJson, DateTimeSchema, IdSchema, LocaleTextSchema, OpaqueSecretSchema, Sha256DigestSchema } from "./common.ts";
-import { CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION, OUTBOUND_CONNECTION_PROTOCOL_VERSION, OfficialAudience, RELAY_FRAMING_PROTOCOL_VERSION, RELAY_MAX_CANDIDATES, RELAY_REVOCATION_MIN_VALIDITY_MS, RELAY_SESSION_RESUME_CAPABILITY } from "./versions.ts";
+import { CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION, CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION_V2, OUTBOUND_CONNECTION_PROTOCOL_VERSION, OfficialAudience, RELAY_FRAMING_PROTOCOL_VERSION, RELAY_MAX_CANDIDATES, RELAY_REVOCATION_MIN_VALIDITY_MS, RELAY_SESSION_RESUME_CAPABILITY } from "./versions.ts";
 
 // Resource bounds allow additive capability names without a closed enum.
 export const RelayCapabilitiesSchema = z.array(z.string().trim().min(1).max(80)).max(1024);
@@ -20,6 +20,8 @@ export const RESOURCE_SHARING_CLIENT_CAPABILITY = "resource-sharing-v1";
 export const CONTROL_PLANE_SHARED_ACCESS_CAPABILITY = "shared-access-v1";
 /** The client follows the Coordinator-issued lease and accepts heartbeat acknowledgements. */
 export const CONTROL_PLANE_LEASE_RENEWAL_CAPABILITY = "control-plane-lease-renewal-v1";
+/** The Control Plane answers a server-issued, one-time registration challenge. */
+export const CONTROL_PLANE_REGISTRATION_CHALLENGE_CAPABILITY = "registration-challenge-v2";
 
 /** Capability lists are comma-separated wire tokens; unknown tokens stay inert. */
 export function capabilityHeaderIncludes(value: string | undefined, capability: string) {
@@ -240,6 +242,67 @@ export function outboundConnectionRegistrationSigningInput(rawPayload: unknown):
   const payload = OutboundConnectionRegistrationPayloadSchema.parse(rawPayload);
   return `task-handoff:outbound-control-registration:v1\n${canonicalJson(payload)}`;
 }
+
+/** Server-to-client freshness anchor for v2 registration. Never signed by the client. */
+export const ControlPlaneRegistrationChallengeSchema = z.object({
+  type: z.literal("connect-challenge"),
+  protocolVersion: z.literal(CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION_V2),
+  challengeId: IdSchema,
+  nonce: OpaqueSecretSchema,
+  serverTime: DateTimeSchema,
+  expiresAt: DateTimeSchema,
+});
+
+/**
+ * v2 registration anchors freshness on the Coordinator-issued challenge. It
+ * deliberately has no client wall-clock fields: the signature covers the nonce
+ * and identity, while the Coordinator owns challenge lifetime and replay state.
+ */
+export const OutboundConnectionRegistrationV2PayloadSchema = z.strictObject({
+  protocolVersion: z.literal(CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION_V2),
+  audience: z.literal(OfficialAudience.CoordinatorControl),
+  challengeId: IdSchema,
+  nonce: OpaqueSecretSchema,
+  connectionId: IdSchema,
+  processInstanceId: IdSchema,
+  reportedControlPlaneId: IdSchema,
+  expectedControlPlaneId: IdSchema.optional(),
+  publicKey: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  publicKeyFingerprint: Sha256DigestSchema,
+  bindingId: IdSchema.optional(),
+  bindingRevision: z.number().int().positive().optional(),
+  scopes: CloudRelayScopesSchema.optional(),
+  epoch: z.number().int().nonnegative(),
+  capabilities: RelayCapabilitiesSchema.min(1),
+}).superRefine((value, context) => {
+  if (Boolean(value.bindingId) !== Boolean(value.bindingRevision)) context.addIssue({ code: "custom", message: "binding id and revision must be supplied together" });
+});
+
+export const OutboundConnectionRegistrationV2Schema = OutboundConnectionRegistrationV2PayloadSchema.safeExtend({ signature: OpaqueSecretSchema });
+
+export function outboundConnectionRegistrationV2SigningInput(rawPayload: unknown): string {
+  const payload = OutboundConnectionRegistrationV2PayloadSchema.parse(rawPayload);
+  return `task-handoff:outbound-control-registration:v2\n${canonicalJson(payload)}`;
+}
+
+export const ControlPlaneRegistrationBindingStatusSchema = z.enum(["pending", "active", "pending-revocation", "clone-conflict"]);
+
+/**
+ * A structured registration failure sent before the control socket closes.
+ * `code` stays open-ended so older readers can ignore future business codes.
+ */
+export const ControlPlaneRegistrationRejectedSchema = z.object({
+  type: z.literal("register-rejected"),
+  code: z.string().trim().min(1).max(120),
+  message: z.string().trim().min(1).max(300),
+  retryable: z.boolean(),
+  details: z.object({
+    serverTime: DateTimeSchema,
+    clientIssuedAt: DateTimeSchema.optional(),
+    clockSkewMs: z.number().int().optional(),
+    bindingStatus: ControlPlaneRegistrationBindingStatusSchema.optional(),
+  }).optional(),
+});
 
 export const OutboundConnectionLeaseSchema = z.strictObject({
   connectionId: IdSchema,

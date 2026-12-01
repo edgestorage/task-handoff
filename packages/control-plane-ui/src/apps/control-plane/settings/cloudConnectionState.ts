@@ -12,7 +12,15 @@ export type CloudConnectionStage =
   | "origin-conflict";
 
 export type CloudLoginIntent = "sign-in" | "bind";
+export type CloudRequestFailureAction = "sign-in" | "bind" | "sign-in-and-bind";
 export const CLOUD_SIGN_IN_AND_BIND_SCOPE = "control-plane:sign-in-and-bind";
+
+export function resolveCloudRequestFailureAction(scope?: string): CloudRequestFailureAction | undefined {
+  if (scope === "account:sign-in") return "sign-in";
+  if (scope === "control-plane:bind") return "bind";
+  if (scope === CLOUD_SIGN_IN_AND_BIND_SCOPE) return "sign-in-and-bind";
+  return undefined;
+}
 
 export function resolveCloudConnectionStage(input: {
   status?: CloudConnectionStatus;

@@ -98,7 +98,7 @@ function assertNodeAgentAssistantProfile(packageDir) {
       if (stat.isDirectory()) return walk(directory, absolute);
       if (!stat.isFile()) throw new Error(`node-agent bundled assistant skill contains an unsupported file: ${absolute}`);
       return [{ path: path.relative(directory, absolute).split(path.sep).join("/"), sha256: sha256(fs.readFileSync(absolute)) }];
-    }).sort((left, right) => left.path.localeCompare(right.path));
+    }).sort((left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0);
     if (sha256(JSON.stringify(walk(skillRoot))) !== skill.sha256) {
       throw new Error(`node-agent bundled assistant skill digest is invalid: ${skill.name}`);
     }

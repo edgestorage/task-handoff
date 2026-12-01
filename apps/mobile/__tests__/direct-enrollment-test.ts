@@ -1,4 +1,13 @@
+import * as Crypto from 'expo-crypto';
+import nacl from 'tweetnacl';
+import { controlPlaneIdentitySigningInput } from '@task-handoff/protocol/control-plane-access';
 import { DirectEnrollmentError, assertDirectIdentityCompatible, existingDirectControlPlaneProfile, loginDirectControlPlane, mobileSessionStorageKey, normalizeDirectControlPlaneOrigin, probeDirectControlPlane } from '../src/control-plane/direct-enrollment';
+
+function base64Url(value: Uint8Array) {
+  let binary = '';
+  for (const byte of value) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
 
 describe('direct Control Plane enrollment', () => {
   test('normalizes a secure origin', () => {
@@ -75,6 +84,46 @@ describe('direct Control Plane enrollment', () => {
   test('rejects TLS/network failures and non-Control-Plane targets before credentials', async () => {
     await expect(probeDirectControlPlane('https://control.example.com', { fetchImpl: jest.fn().mockRejectedValue(new Error('TLS failed')) })).rejects.toMatchObject({ code: 'DIRECT_TLS_OR_NETWORK_FAILED' });
     await expect(probeDirectControlPlane('https://control.example.com', { fetchImpl: jest.fn().mockResolvedValue(new Response(JSON.stringify({ data: { service: 'node-agent' } }), { status: 200 })) })).rejects.toMatchObject({ code: 'DIRECT_TARGET_NOT_CONTROL_PLANE' });
+  });
+
+  test('accepts a valid signed identity when the local clock is an hour off', async () => {
+    const keys = nacl.sign.keyPair();
+    const publicKeyValue = base64Url(keys.publicKey);
+    const digest = await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, keys.publicKey.slice().buffer as ArrayBuffer);
+    const identity = {
+      version: 1 as const,
+      kind: 'control-plane' as const,
+      controlPlaneId: 'cp_skewed_clock',
+      publicKey: { algorithm: 'Ed25519' as const, encoding: 'base64url' as const, value: publicKeyValue, fingerprint: `sha256:${base64Url(new Uint8Array(digest))}` },
+      capabilities: { authentication: 'required' as const, aiSessions: true, nodes: true, instanceBoard: true, triggers: true },
+      protocolVersion: '2026-08-05',
+      issuedAt: new Date(Date.now() + 60 * 60_000).toISOString(),
+      expiresAt: new Date(Date.now() + 2 * 60 * 60_000).toISOString(),
+    };
+    const signature = base64Url(nacl.sign.detached(new TextEncoder().encode(controlPlaneIdentitySigningInput(identity)), keys.secretKey));
+    const fetchImpl = jest.fn().mockResolvedValue(new Response(JSON.stringify({ data: { payload: identity, signature } }), { status: 200, headers: { 'content-type': 'application/json' } }));
+
+    await expect(probeDirectControlPlane('https://control.example.com', { fetchImpl })).resolves.toMatchObject({ identity });
+  });
+
+  test('still rejects an identity whose validity window is inverted', async () => {
+    const keys = nacl.sign.keyPair();
+    const publicKeyValue = base64Url(keys.publicKey);
+    const digest = await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, keys.publicKey.slice().buffer as ArrayBuffer);
+    const identity = {
+      version: 1 as const,
+      kind: 'control-plane' as const,
+      controlPlaneId: 'cp_inverted_window',
+      publicKey: { algorithm: 'Ed25519' as const, encoding: 'base64url' as const, value: publicKeyValue, fingerprint: `sha256:${base64Url(new Uint8Array(digest))}` },
+      capabilities: { authentication: 'required' as const, aiSessions: true, nodes: true, instanceBoard: true, triggers: true },
+      protocolVersion: '2026-08-05',
+      issuedAt: new Date(Date.now() + 60 * 60_000).toISOString(),
+      expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+    };
+    const signature = base64Url(nacl.sign.detached(new TextEncoder().encode(controlPlaneIdentitySigningInput(identity)), keys.secretKey));
+    const fetchImpl = jest.fn().mockResolvedValue(new Response(JSON.stringify({ data: { payload: identity, signature } }), { status: 200, headers: { 'content-type': 'application/json' } }));
+
+    await expect(probeDirectControlPlane('https://control.example.com', { fetchImpl })).rejects.toMatchObject({ code: 'DIRECT_IDENTITY_STALE' });
   });
 
   test('refuses auth-disabled public targets without sending a login request', async () => {

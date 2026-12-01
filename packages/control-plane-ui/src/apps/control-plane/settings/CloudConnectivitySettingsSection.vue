@@ -45,10 +45,13 @@
               <p>{{ t("settings.cloud.bindingOrigin") }}: <code>{{ state.serviceOrigin }}</code></p>
               <p>{{ t("settings.cloud.configuredOrigin") }}: <code>{{ originConflict.configuredServiceOrigin }}</code></p>
             </div>
-            <p v-if="requestFailure" class="cloud-warning" role="alert">
-              {{ requestFailureMessage }}
+            <div v-if="requestFailure" class="cloud-warning cloud-request-failure" role="alert">
+              <span>{{ requestFailureMessage }}</span>
+              <Button v-if="requestFailureAction" variant="outline" size="sm" :disabled="busy" @click="retryRequestFailure">
+                {{ requestFailureActionLabel }}
+              </Button>
               <code>{{ requestFailure.code }}</code>
-            </p>
+            </div>
             <p v-if="reauthRequired && !waitingForSignIn && !waitingForConnect" class="cloud-warning" role="alert">
               {{ t("settings.cloud.sessionExpired") }}
               <button v-if="connectionStage !== 'active'" type="button" class="cloud-link" :disabled="busy" @click="signIn('sign-in')">{{ t("settings.cloud.signIn") }}</button>
@@ -281,7 +284,7 @@ import { translateApiError } from "../../../i18n/apiError";
 import { nodeConnectionModeKeys, nodeRuntimeStatusKeys, translateStatus } from "../../../i18n/status";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
 import TrustedDevicesSettingsSection from "./TrustedDevicesSettingsSection.vue";
-import { CLOUD_SIGN_IN_AND_BIND_SCOPE, resolveCloudConnectionStage, type CloudConnectionStage, type CloudLoginIntent } from "./cloudConnectionState";
+import { CLOUD_SIGN_IN_AND_BIND_SCOPE, resolveCloudConnectionStage, resolveCloudRequestFailureAction, type CloudConnectionStage, type CloudLoginIntent } from "./cloudConnectionState";
 
 const { locale, t } = useI18n();
 type ConnectionStage = CloudConnectionStage;
@@ -314,12 +317,22 @@ const nodeRelay = useCloudNodeRelayQuery({
 const pendingScope = computed(() => session.value?.pendingRequest?.scope);
 const pendingUrl = computed(() => session.value?.pendingRequest?.authorizationUrl);
 const requestFailure = computed(() => session.value?.requestFailure);
+const requestFailureAction = computed(() => resolveCloudRequestFailureAction(requestFailure.value?.scope));
+const requestFailureActionLabel = computed(() => {
+  switch (requestFailureAction.value) {
+    case "sign-in": return t("settings.cloud.requestRetrySignIn");
+    case "bind": return t("settings.cloud.requestRetryBind");
+    case "sign-in-and-bind": return t("settings.cloud.requestRetrySignInAndBind");
+    default: return "";
+  }
+});
 const requestFailureMessage = computed(() => {
   const failure = requestFailure.value;
   if (!failure) return "";
   const bindingFailure = failure.scope === "control-plane:bind"
     || (failure.scope === CLOUD_SIGN_IN_AND_BIND_SCOPE && failure.code !== "CONTROL_PLANE_DELIVERY_FAILED");
-  return bindingFailure ? t("settings.cloud.bindingDeliveryFailed") : t("settings.cloud.signInDeliveryFailed");
+  const fallback = bindingFailure ? t("settings.cloud.bindingDeliveryFailed") : t("settings.cloud.signInDeliveryFailed");
+  return translateApiError({ code: failure.code }, t, fallback);
 });
 const waitingForSignIn = computed(() => pendingScope.value === "account:sign-in");
 const waitingForBinding = computed(() => pendingScope.value === "control-plane:bind");
@@ -573,6 +586,12 @@ async function signIn(intent: LoginIntent) {
     pendingAction.value = null;
   }
 }
+function retryRequestFailure() {
+  const action = requestFailureAction.value;
+  if (action === "bind") void beginBinding();
+  else if (action === "sign-in-and-bind") void signIn("bind");
+  else if (action === "sign-in") void signIn("sign-in");
+}
 async function signOut() {
   if (busy.value) return;
   signOutOpen.value = false;
@@ -703,6 +722,18 @@ async function retryRevocation() {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.cloud-request-failure {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  line-height: 1.45;
+}
+
+.cloud-request-failure code {
+  color: var(--text-muted);
 }
 
 .cloud-account-row,

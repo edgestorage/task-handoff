@@ -2,14 +2,13 @@ import * as Crypto from 'expo-crypto';
 import { File } from 'expo-file-system';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AI_SESSION_DEFAULT_REASONING_EFFORT, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
 import { normalizeAiSessionReasoningEffortCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
 import { aiSessionMessageText, deriveAiSessionModelGroups, type AiSessionCatalogModelEntity } from '@task-handoff/control-plane-client';
 import { directoryAiSessionProviderCapability, supportsDirectoryAiSessionAttachmentOnlyMessages } from '@task-handoff/protocol/control-plane-directory';
 
-import { NewSessionForm, newSessionVisualBalanceInset } from '../../src/ai-sessions/NewSessionForm';
+import { NewSessionForm } from '../../src/ai-sessions/NewSessionForm';
 import { NewWorktreeDialog } from '../../src/ai-sessions/NewWorktreeDialog';
 import { aiSessionFolderOptions, defaultAiSessionFolderId, initialAiSessionFolderId, initialInstanceId, instanceCreateGuidance, type AiSessionFolderOption } from '../../src/ai-sessions/new-session-types';
 import { createMobileAiSession, lifecycleGuidance } from '../../src/ai-sessions/session-lifecycle';
@@ -363,7 +362,7 @@ export default function NewAiSessionRoute() {
     selectedWorktreeLabel={workspaceMatchesSelection ? aiSessionWorkspaceSelectionLabel(workspaceState) : undefined}
     workspaceLoading={workspaceLoading}
     message={message}
-    attachments={attachments.map(({ id, local }) => ({ id, kind: local.kind, name: local.name, size: local.size, textPresentation: local.textPresentation, previewUri: local.kind === 'image' ? local.uri : undefined }))}
+    attachments={attachments.map(({ id, local }) => ({ localId: id, kind: local.kind, name: local.name, size: local.size, textPresentation: local.textPresentation, previewUri: local.kind === 'image' ? local.uri : undefined }))}
       permissionMode={permissionMode}
       permissionModes={permissionModes}
       modelGroups={modelGroups}
@@ -381,7 +380,7 @@ export default function NewAiSessionRoute() {
     busy={busy || savingPermission || workspaceLoading}
     disabled={busy || savingPermission || workspaceLoading || Boolean(guidance) || !agent || !selectedFolder || (!message.trim() && !attachments.length) || (workspaceState.mode === 'worktree' && !workspaceSelection)}
     error={guidance}
-    visualBalanceInset={newSessionVisualBalanceInset(Platform.OS, insets.top)}
+    bottomInset={insets.bottom}
     onInstanceChange={(instanceId) => {
       const instance = state.instances.find((candidate) => candidate.id === instanceId);
       if (scope.kind === 'all') mobileSessionCreationInstanceStore.write(controlPlaneId, 'ai', instanceId);

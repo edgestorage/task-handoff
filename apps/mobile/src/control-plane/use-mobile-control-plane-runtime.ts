@@ -111,6 +111,8 @@ export class MobileControlPlaneConnectionCoordinator {
   private deviceTrustValue?: CloudClientTrustOutcome;
   private deviceTrustTerminal = false;
   private deviceTrustRetryAttempt = 0;
+  private deviceTrustDeadline?: number;
+  private deviceTrustRequestId?: string;
   private snapshotValue: MobileControlPlaneRuntimeSnapshot = { phase: 'idle' };
 
   constructor(
@@ -189,6 +191,8 @@ export class MobileControlPlaneConnectionCoordinator {
     this.deviceTrustValue = undefined;
     this.deviceTrustTerminal = false;
     this.deviceTrustRetryAttempt = 0;
+    this.deviceTrustDeadline = undefined;
+    this.deviceTrustRequestId = undefined;
     this.epoch += 1;
     this.clearTimers();
     this.clearBackgroundGrace();
@@ -209,6 +213,8 @@ export class MobileControlPlaneConnectionCoordinator {
     this.deviceTrustTerminal = false;
     this.deviceTrustValue = undefined;
     this.deviceTrustRetryAttempt = 0;
+    this.deviceTrustDeadline = undefined;
+    this.deviceTrustRequestId = undefined;
     this.reconnectBackoff.reset();
     diagnosticLog.info('runtime.device_trust.retry', { previousPhase: this.snapshotValue.phase });
     this.reconcile(true);
@@ -474,6 +480,8 @@ export class MobileControlPlaneConnectionCoordinator {
           this.deviceTrustValue = undefined;
           this.deviceTrustTerminal = false;
           this.deviceTrustRetryAttempt = 0;
+          this.deviceTrustDeadline = undefined;
+          this.deviceTrustRequestId = undefined;
           this.publish({ phase: 'connected' });
           this.stableTimer = setTimeout(() => {
             if (this.live(epoch, abortController)) this.reconnectBackoff.reset();
@@ -583,11 +591,15 @@ export class MobileControlPlaneConnectionCoordinator {
     this.deviceTrustValue = outcome;
     if (outcome.state === 'pending') {
       this.deviceTrustTerminal = false;
+      if (this.deviceTrustRequestId !== outcome.requestId || this.deviceTrustDeadline === undefined) {
+        this.deviceTrustRequestId = outcome.requestId;
+        this.deviceTrustDeadline = Date.now() + Math.max(0, Date.parse(outcome.expiresAt) - Date.parse(outcome.issuedAt));
+      }
       diagnosticLog.info('runtime.device_trust.pending', {
         requestId: outcome.requestId,
         reason: outcome.reason,
         retryAttempt: this.deviceTrustRetryAttempt,
-        expiresInMs: Date.parse(outcome.expiresAt) - Date.now(),
+        expiresInMs: Math.max(0, (this.deviceTrustDeadline ?? Date.now()) - Date.now()),
       });
       this.publishTrustOutcome(outcome);
       this.scheduleDeviceTrustRetry(epoch, abortController, outcome);
@@ -595,12 +607,14 @@ export class MobileControlPlaneConnectionCoordinator {
     }
     this.deviceTrustTerminal = true;
     this.deviceTrustRetryAttempt = 0;
+    this.deviceTrustDeadline = undefined;
+    this.deviceTrustRequestId = undefined;
     diagnosticLog.warn('runtime.device_trust.terminal', { state: outcome.state, reason: outcome.reason, requestId: outcome.requestId });
     this.publishTrustOutcome(outcome);
   }
 
   private scheduleDeviceTrustRetry(epoch: number, abortController: AbortController, outcome: CloudClientTrustOutcome) {
-    const remainingMs = Date.parse(outcome.expiresAt) - Date.now();
+    const remainingMs = (this.deviceTrustDeadline ?? Date.now()) - Date.now();
     if (!Number.isFinite(remainingMs) || remainingMs <= 0) {
       this.deviceTrustTerminal = true;
       this.publish({ phase: 'expired', deviceTrust: outcome });
@@ -616,7 +630,7 @@ export class MobileControlPlaneConnectionCoordinator {
     this.deviceTrustTimer = setTimeout(() => {
       this.deviceTrustTimer = undefined;
       if (!this.live(epoch, abortController)) return;
-      if (Date.parse(outcome.expiresAt) <= Date.now()) {
+      if ((this.deviceTrustDeadline ?? 0) <= Date.now()) {
         this.deviceTrustTerminal = true;
         diagnosticLog.warn('runtime.device_trust.expired', { requestId: outcome.requestId });
         this.publish({ phase: 'expired', deviceTrust: outcome });

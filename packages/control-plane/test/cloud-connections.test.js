@@ -566,7 +566,7 @@ test("relay data connection ignores pre-upgrade grants that cannot be resumed sa
   }
 });
 
-test("relay data connection prunes grants at expiry and clears them on terminal close", async () => {
+test("relay data connection resumes past local expiry and clears only on a terminal Relay rejection", async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-relay-sessions-"));
   const statePath = path.join(directory, "cloud-relay-sessions.json");
   const now = Date.parse("2026-10-20T00:00:00.000Z");
@@ -584,14 +584,34 @@ test("relay data connection prunes grants at expiry and clears them on terminal 
     assert.deepEqual(JSON.parse(fs.readFileSync(statePath, "utf8")).sessions, []);
 
     await manager.attach({ allocationId: grant.allocationId, relayUrl: grant.relayUrl, epoch: now, channelKind: "access", grant });
-    const expired = new CloudRelayDataConnectionManager({
+    const resumed = [];
+    const skewed = new CloudRelayDataConnectionManager({
       verifyAllocation: async (value) => value,
       verifyGrant: async (value) => ({ allocationId: value.grant.allocationId, relayUrl: value.grant.relayUrl, epoch: Date.parse(value.grant.issuedAt), channelKind: "access", grant: value.grant }),
-      connector: { async connect() { return { async close() {} }; }, async resume() { return { async close() {} }; } },
+      connector: {
+        async connect() { throw new Error("unexpected new connection"); },
+        async resume(input) { resumed.push(input.grant.allocationId); return { async close() {} }; },
+      },
       sessionStatePath: statePath,
       clock: () => Date.parse(grant.expiresAt),
     });
-    assert.deepEqual(await expired.resumePersistedSessions(), []);
+    assert.deepEqual(await skewed.resumePersistedSessions(), [grant.allocationId]);
+    assert.deepEqual(resumed, [grant.allocationId]);
+    assert.equal(JSON.parse(fs.readFileSync(statePath, "utf8")).sessions.length, 1);
+    await skewed.closeAll("test-complete");
+
+    await manager.attach({ allocationId: grant.allocationId, relayUrl: grant.relayUrl, epoch: now, channelKind: "access", grant });
+    const terminal = new CloudRelayDataConnectionManager({
+      verifyAllocation: async (value) => value,
+      verifyGrant: async (value) => ({ allocationId: value.grant.allocationId, relayUrl: value.grant.relayUrl, epoch: Date.parse(value.grant.issuedAt), channelKind: "access", grant: value.grant }),
+      connector: {
+        async connect() { throw new Error("unexpected new connection"); },
+        async resume() { throw Object.assign(new Error("Relay session expired."), { code: "RELAY_SESSION_EXPIRED", retryable: false }); },
+      },
+      sessionStatePath: statePath,
+      clock: () => Date.parse(grant.expiresAt),
+    });
+    assert.deepEqual(await terminal.resumePersistedSessions(), []);
     assert.deepEqual(JSON.parse(fs.readFileSync(statePath, "utf8")).sessions, []);
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
@@ -672,6 +692,10 @@ test("Control Plane accepts only current Coordinator-delivered allocation identi
   const allocation = (grant, relayUrl = grant.relayUrl, attach = attachFor(grant)) => ({ type: "relay-allocation", allocationId: grant.allocationId, relayUrl, attach, grant });
   const state = { snapshot: () => ({ status: "active", scopes: { deviceAccess: true, nodeRelay: false }, remoteAccessEnabled: true, serviceOrigin: "https://cloud.example.test", accountId: "account_a", bindingId: "binding_a", bindingRevision: 2, cloudControlPlaneId: "cp_cloud_a", identity: { controlPlaneId: "control_plane_a", fingerprint } }) };
   assert.equal(verifyCoordinatorRelayAllocation(allocation(base), state).allocationId, "allocation_a");
+  const past = relaySessionGrant({ now: now - 60 * 60_000, allocationId: "allocation_a", relayUrl: "wss://relay.cloud.example.test/connect", targetPublicKeyFingerprint: fingerprint, accountId: "account_a", deviceSessionId: "device_a", controlPlaneId: "cp_cloud_a", bindingId: "binding_a" });
+  const future = relaySessionGrant({ now: now + 60 * 60_000, allocationId: "allocation_a", relayUrl: "wss://relay.cloud.example.test/connect", targetPublicKeyFingerprint: fingerprint, accountId: "account_a", deviceSessionId: "device_a", controlPlaneId: "cp_cloud_a", bindingId: "binding_a" });
+  assert.equal(verifyCoordinatorRelayAllocation(allocation(past), state).allocationId, "allocation_a");
+  assert.equal(verifyCoordinatorRelayAllocation(allocation(future), state).allocationId, "allocation_a");
   const untrusted = relaySessionGrant({ now, allocationId: "allocation_a", relayUrl: "wss://eu.relay.taskhandoff.com/connect", targetPublicKeyFingerprint: fingerprint, accountId: "account_a", deviceSessionId: "device_a", controlPlaneId: "cp_cloud_a", bindingId: "binding_a" });
   assert.throws(() => verifyCoordinatorRelayAllocation(allocation(untrusted), state), { code: "UNTRUSTED_RELAY_URL" });
   assert.throws(() => verifyCoordinatorRelayAllocation(allocation(base, "wss://attacker.example/connect"), state), { code: "UNTRUSTED_RELAY_URL" });
@@ -745,6 +769,9 @@ test("Control Plane validates shared node allocation identity against both owner
   };
   const state = { snapshot: () => ({ status: "active", scopes: { deviceAccess: true, nodeRelay: true }, serviceOrigin: "https://cloud.example.test", accountId: "account_grantee", bindingId: "binding_a", bindingRevision: 2, cloudControlPlaneId: "cp_cloud_a", identity: { fingerprint } }) };
   assert.equal(verifyCoordinatorNodeRelayAllocation(event, state).nodeHandle, "nrh_node_alpha");
+  const skewIssuedAt = new Date(now + 60 * 60_000).toISOString();
+  const skewExpiresAt = new Date(now + 2 * 60 * 60_000).toISOString();
+  assert.equal(verifyCoordinatorNodeRelayAllocation({ ...event, controlPlaneAttach: { ...controlPlaneAttach, issuedAt: skewIssuedAt, expiresAt: skewExpiresAt }, expiresAt: skewExpiresAt }, state).nodeHandle, "nrh_node_alpha");
   assert.throws(() => verifyCoordinatorNodeRelayAllocation(event, { snapshot: () => ({ ...state.snapshot(), accountId: "account_owner" }) }), { code: "RELAY_ALLOCATION_AUTHORITY_INVALID" });
   assert.throws(() => verifyCoordinatorNodeRelayAllocation({ ...event, ownerAccountId: "account_forged" }, state), { code: "RELAY_ALLOCATION_AUTHORITY_INVALID" });
   assert.throws(() => verifyCoordinatorNodeRelayAllocation({ ...event, shareRevision: 3 }, state), { code: "RELAY_ALLOCATION_AUTHORITY_INVALID" });

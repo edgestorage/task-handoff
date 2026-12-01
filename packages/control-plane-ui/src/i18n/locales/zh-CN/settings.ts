@@ -144,6 +144,9 @@ export const settings = {
     edit: "编辑 / 轮换", configure: "配置", moreActions: "更多操作", enable: "启用", disable: "停用", delete: "删除", saving: "正在保存", saved: "Git 凭据已保存。", saveFailed: "无法保存 Git 凭据。", deleteFailed: "无法删除 Git 凭据。", deleteTitle: "删除 {name}？", deleteDescription: "已授权给实例的凭据不能删除，请先撤销相应实例授权。", discardTitle: "放弃未保存的更改？", discardDescription: "此 Git 凭据的更改尚未保存。", discard: "放弃更改", status: { enabled: "已启用", disabled: "已停用" },
   },
   cloud: {
+    requestRetrySignIn: "重新登录",
+    requestRetryBind: "重新绑定",
+    requestRetrySignInAndBind: "重新登录并绑定",
     originConflictTitle: "云服务地址冲突",
     originConflictNote: "云连接已暂停，本地面板仍可使用。可恢复原云服务地址，或清除本地绑定后连接当前云服务。",
     bindingOrigin: "原绑定地址",

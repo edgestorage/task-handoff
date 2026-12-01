@@ -1,9 +1,14 @@
-import { fireEvent, render } from '@testing-library/react-native';
-import { StyleSheet } from 'react-native';
+import 'react-native-gesture-handler/jestSetup';
+import { act, fireEvent, render, within } from '@testing-library/react-native';
+import { useState } from 'react';
+import { DeviceEventEmitter, Dimensions, StyleSheet } from 'react-native';
+import { withTiming } from 'react-native-reanimated';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import type { ControlPlaneInstanceDirectoryEntry, ControlPlaneNodeDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
 import type { ControlPlaneAiSessionSummary, ControlPlaneAiSessions } from '@task-handoff/control-plane-client';
 
 import { NewSessionForm, newSessionInstanceOptions, newSessionKeyboardAvoidingBehavior, newSessionVisualBalanceInset } from '../src/ai-sessions/NewSessionForm';
+import type { ComposerAttachment } from '../src/ai-sessions/ComposerAttachments';
 import { initialAiSessionFolderId, storyAiSessionCreationDefaults } from '../src/ai-sessions/new-session-types';
 import { newSessionMenuActions } from '../src/ai-sessions/NewSessionContextMenu.ios';
 import { NO_MODEL_HINT_ACTION_ID, modelSettingsMenuActions } from '../src/ai-sessions/SessionComposerMenus.ios';
@@ -14,6 +19,11 @@ import {
   ANCHORED_SELECT_MENU_HORIZONTAL_PADDING,
   ANCHORED_SELECT_MENU_WIDTH,
 } from '../src/components/anchored-select-menu-layout';
+
+jest.mock('react-native-reanimated', () => ({
+  ...jest.requireActual('react-native-reanimated/mock'),
+  withTiming: jest.fn((target: number) => target),
+}));
 
 const instance = {
   id: 'instance-1',
@@ -124,7 +134,7 @@ describe('<NewSessionForm />', () => {
       busy={false}
       disabled={false}
       attachments={[]}
-      visualBalanceInset={103}
+      bottomInset={34}
       onInstanceChange={jest.fn()}
       onAgentChange={jest.fn()}
       onFolderChange={jest.fn()}
@@ -268,19 +278,90 @@ describe('<NewSessionForm />', () => {
     const scroll = screen.getByTestId('new-session-scroll');
     expect(scroll.props.alwaysBounceVertical).toBe(false);
     expect(scroll.props.automaticallyAdjustKeyboardInsets).toBe(false);
-    expect(StyleSheet.flatten(scroll.props.contentContainerStyle)).toEqual(expect.objectContaining({
-      alignSelf: 'center',
-      justifyContent: 'center',
-      maxWidth: 640,
-      paddingBottom: 127,
-      width: '100%',
-    }));
+    expect(scroll.props.contentInsetAdjustmentBehavior).toBe('never');
+    expect(StyleSheet.flatten(scroll.props.contentContainerStyle)).toMatchObject({ flexGrow: 1 });
+    const intro = within(scroll).getByTestId('new-session-intro');
+    expect(StyleSheet.flatten(intro.props.style)).toMatchObject({ flexGrow: 1, flexShrink: 0, justifyContent: 'center' });
+    expect(scroll.props.showsVerticalScrollIndicator).toBe(true);
+    expect(scroll.props.keyboardDismissMode).toBe('none');
+    expect(StyleSheet.flatten(scroll.props.style).transform).toEqual([{ scaleY: -1 }]);
+    expect(StyleSheet.flatten(intro.parent?.props.style).transform).toEqual([{ scaleY: -1 }]);
     expect(newSessionVisualBalanceInset('ios', 59)).toBe(103);
     expect(newSessionVisualBalanceInset('android', 24)).toBe(80);
     expect(ANCHORED_SELECT_MENU_CONTENT_WIDTH + (ANCHORED_SELECT_MENU_HORIZONTAL_PADDING * 2)).toBe(ANCHORED_SELECT_MENU_WIDTH);
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Create session' }));
+    const keyboardArea = screen.getByTestId('new-session-keyboard-area');
+    const composer = within(scroll).getByTestId('new-session-composer');
+    const prompt = screen.getByTestId('new-session-paste-input');
+    expect(StyleSheet.flatten(keyboardArea.props.style).paddingBottom).toBe(34);
+    const composerStyle = StyleSheet.flatten(composer.props.style);
+    const promptStyle = StyleSheet.flatten(prompt.props.style);
+    expect(composerStyle.minHeight).toBe(320);
+    expect(promptStyle.minHeight).toBe(176);
+
+    const window = Dimensions.get('window');
+    function keyboardFrame(overlap: number) {
+      return { duration: 250, easing: 'keyboard', endCoordinates: { height: overlap, screenX: 0, screenY: window.height - overlap, width: window.width } };
+    }
+    await act(() => { DeviceEventEmitter.emit('keyboardWillShow', keyboardFrame(354)); });
+    expect(StyleSheet.flatten(keyboardArea.props.style).paddingBottom).toBe(362);
+    expect(withTiming).toHaveBeenCalledWith(362, expect.objectContaining({ duration: 250 }));
+    expect(StyleSheet.flatten(composer.props.style)).toEqual(composerStyle);
+    expect(StyleSheet.flatten(prompt.props.style)).toEqual(promptStyle);
+    await act(() => { DeviceEventEmitter.emit('keyboardWillChangeFrame', keyboardFrame(394)); });
+    expect(StyleSheet.flatten(keyboardArea.props.style).paddingBottom).toBe(402);
+    expect(withTiming).toHaveBeenCalledWith(402, expect.objectContaining({ duration: 250 }));
+    expect(StyleSheet.flatten(composer.props.style)).toEqual(composerStyle);
+    expect(StyleSheet.flatten(prompt.props.style)).toEqual(promptStyle);
+    await fireEvent.press(within(scroll).getByRole('button', { name: 'Create session' }));
     expect(onCreate).toHaveBeenCalledTimes(1);
+
+    await act(() => { DeviceEventEmitter.emit('keyboardWillHide', keyboardFrame(0)); });
+    expect(StyleSheet.flatten(keyboardArea.props.style).paddingBottom).toBe(34);
+  });
+
+  test('shows pasted images directly above the composer with preview and removal', async () => {
+    const uri = 'file:///cache/clipboard.png';
+    function PastingForm() {
+      const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+      return <NewSessionForm
+        attachments={attachments}
+        bottomInset={34}
+        busy={false}
+        disabled={!attachments.length}
+        folders={[]}
+        instances={[]}
+        message=""
+        nodes={[]}
+        onAddFile={jest.fn()}
+        onAddImage={jest.fn()}
+        onAgentChange={jest.fn()}
+        onCreate={jest.fn()}
+        onFolderChange={jest.fn()}
+        onInstanceChange={jest.fn()}
+        onMessageChange={jest.fn()}
+        onPasteImages={(uris) => setAttachments(uris.map((previewUri) => ({ localId: previewUri, kind: 'image', name: 'clipboard.png', size: 5, previewUri })))}
+        onPermissionModeChange={jest.fn()}
+        onRemoveAttachment={(localId) => setAttachments((current) => current.filter((attachment) => attachment.localId !== localId))}
+        permissionMode="ask"
+        selectedAgent=""
+        selectedInstanceId=""
+      />;
+    }
+    const screen = await render(<SafeAreaInsetsContext.Provider value={{ top: 47, right: 0, bottom: 34, left: 0 }}><PastingForm /></SafeAreaInsetsContext.Provider>);
+
+    expect(screen.queryByTestId('composer-attachments')).toBeNull();
+    await fireEvent(screen.getByTestId('new-session-paste-input'), 'paste', { nativeEvent: { type: 'images', uris: [uri] } });
+    const scroll = screen.getByTestId('new-session-scroll');
+    const composer = within(scroll).getByTestId('new-session-composer');
+    const list = within(scroll).getByTestId('composer-attachments');
+    expect(composer.parent?.children).toEqual([list, composer]);
+    expect(screen.getByTestId('attachment-image-thumbnail').props.source).toEqual({ uri });
+    await fireEvent.press(screen.getByRole('button', { name: 'Preview clipboard.png' }));
+    await fireEvent(screen.getByTestId('attachment-image-preview'), 'accessibilityEscape');
+    expect(screen.queryByTestId('attachment-image-preview')).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Remove clipboard.png' }));
+    expect(screen.queryByTestId('composer-attachments')).toBeNull();
   });
 
   test('disables send while the session cannot be created', async () => {
@@ -326,7 +407,7 @@ describe('<NewSessionForm />', () => {
       permissionMode="ask"
       busy
       disabled
-      attachments={[{ id: 'attachment-1', kind: 'file', name: 'private.txt' }]}
+      attachments={[{ localId: 'attachment-1', kind: 'file', name: 'private.txt', size: 5 }]}
       onInstanceChange={jest.fn()}
       onAgentChange={jest.fn()}
       onFolderChange={jest.fn()}

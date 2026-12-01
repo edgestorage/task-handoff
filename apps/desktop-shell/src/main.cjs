@@ -73,6 +73,7 @@ const {
   isAllowedThMiniAppFrameNavigation,
 } = require("./navigation-policy.cjs");
 const { createDesktopClipboardBridge } = require("./desktop-clipboard.cjs");
+const { normalizeDesktopLocalPath } = require("./desktop-local-path.cjs");
 const { createThMiniAppFrontendCache } = require("./th-mini-app-frontend-cache.cjs");
 
 let mainWindow;
@@ -1423,7 +1424,7 @@ ipcMain.handle("task-handoff:choose-project-folder", async () => {
 });
 
 ipcMain.handle("task-handoff:open-local-path", async (_event, localPath) => {
-  const normalized = typeof localPath === "string" ? localPath.trim() : "";
+  const normalized = normalizeDesktopLocalPath(localPath);
   if (!normalized || !path.isAbsolute(normalized)) return { ok: false, code: "invalid-local-path" };
   try {
     if (!fs.statSync(normalized).isDirectory()) return { ok: false, code: "local-path-not-directory" };
@@ -1435,7 +1436,7 @@ ipcMain.handle("task-handoff:open-local-path", async (_event, localPath) => {
 });
 
 ipcMain.handle("task-handoff:reveal-local-path", async (_event, localPath) => {
-  const normalized = typeof localPath === "string" ? localPath.trim() : "";
+  const normalized = normalizeDesktopLocalPath(localPath);
   if (!normalized || !path.isAbsolute(normalized)) return { ok: false, code: "invalid-local-path" };
   try { if (!fs.statSync(normalized).isFile() && !fs.statSync(normalized).isDirectory()) return { ok: false, code: "local-path-unavailable" }; }
   catch { return { ok: false, code: "local-path-unavailable" }; }

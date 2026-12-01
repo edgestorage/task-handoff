@@ -2,10 +2,14 @@ import crypto from "node:crypto";
 import WebSocket from "ws";
 import {
   CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION,
+  CONTROL_PLANE_REGISTRATION_CHALLENGE_CAPABILITY,
+  CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION_V2,
   CONTROL_PLANE_ACCESS_ROLE_CATALOG_CAPABILITY,
   CONTROL_PLANE_LEASE_RENEWAL_CAPABILITY,
   CONTROL_PLANE_SHARED_ACCESS_CAPABILITY,
   ControlPlaneAccessSettingsViewSchema,
+  ControlPlaneRegistrationChallengeSchema,
+  ControlPlaneRegistrationRejectedSchema,
   NODE_RELAY_TRUST_RETRY_UNSUPPORTED_NODE_AGENT,
   NODE_RELAY_TRUST_RETRY_UNSUPPORTED_NOT_OBSERVED,
   OutboundConnectionRegistrationResponseSchema,
@@ -31,6 +35,8 @@ import type { CloudDeviceTrustService } from "../device-trust/service.ts";
 import type { TrustedDeviceSessionRegistry } from "../device-trust/trusted-device-sessions.ts";
 
 type RpcConnection = { request(operation: string, payload?: unknown): Promise<unknown>; close(reason?: string): Promise<void> };
+type RegistrationChallenge = ReturnType<typeof ControlPlaneRegistrationChallengeSchema.parse>;
+type RegistrationRejection = ReturnType<typeof ControlPlaneRegistrationRejectedSchema.parse>;
 type CloudAccountScope = "account:sign-in" | "control-plane:bind" | "control-plane:sign-in-and-bind";
 type CreateRequestResult = { requestId: string; scope: string; expiresAt: string; authorizationUrl: string };
 const ACCOUNT_REQUEST_SCOPES = ["account:read", "control-plane:manage"];
@@ -61,15 +67,20 @@ export class CloudCoordinatorConnector {
   async connect(input: Record<string, any>) {
     const identity = this.options.identity.publicIdentity();
     const now = Date.now();
-    const payload = {
-      protocolVersion: CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION, audience: "task-handoff:coordinator-control",
+    const capabilities = ["request", "stream", "websocket", CONTROL_PLANE_SHARED_ACCESS_CAPABILITY, CONTROL_PLANE_ACCESS_ROLE_CATALOG_CAPABILITY, CONTROL_PLANE_LEASE_RENEWAL_CAPABILITY, CONTROL_PLANE_REGISTRATION_CHALLENGE_CAPABILITY, ...(this.options.supportsRelaySessionResume ? [RELAY_SESSION_RESUME_CAPABILITY, RELAY_SESSION_POLICY_CAPABILITY] : [])];
+    const common = {
+      audience: "task-handoff:coordinator-control",
       connectionId: `connection_${crypto.randomUUID().replaceAll("-", "_")}`,
       processInstanceId: input.processInstanceId, reportedControlPlaneId: identity.controlPlaneId,
       ...(input.cloudControlPlaneId ? { expectedControlPlaneId: input.cloudControlPlaneId } : {}),
       publicKey: identity.publicKey, publicKeyFingerprint: identity.fingerprint,
       ...(input.bindingId ? { bindingId: input.bindingId, bindingRevision: input.bindingRevision } : {}),
       scopes: input.scopes,
-      epoch: input.epoch, capabilities: ["request", "stream", "websocket", CONTROL_PLANE_SHARED_ACCESS_CAPABILITY, CONTROL_PLANE_ACCESS_ROLE_CATALOG_CAPABILITY, CONTROL_PLANE_LEASE_RENEWAL_CAPABILITY, ...(this.options.supportsRelaySessionResume ? [RELAY_SESSION_RESUME_CAPABILITY, RELAY_SESSION_POLICY_CAPABILITY] : [])],
+      epoch: input.epoch, capabilities,
+    };
+    const legacyPayload = {
+      ...common,
+      protocolVersion: CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION,
       issuedAt: new Date(now).toISOString(), expiresAt: new Date(now + 5 * 60_000).toISOString(),
     };
     const socketUrl = new URL("/api/v1/control-plane/connect", input.serviceOrigin);
@@ -78,7 +89,13 @@ export class CloudCoordinatorConnector {
     const socket = new Socket(socketUrl.href, { followRedirects: false, handshakeTimeout: 10_000 });
     let connection: RpcConnection;
     connection = await openRpcConnection(socket, {
-      register: { type: "register", registration: { ...payload, signature: this.options.identity.signCloudOutboundRegistration(payload) }, backgroundCredential: input.credential },
+      registration: {
+        initial: { type: "register", registration: { ...legacyPayload, signature: this.options.identity.signCloudOutboundRegistration(legacyPayload) }, backgroundCredential: input.credential },
+        challengeResponse: (challenge) => {
+          const payload = { ...common, protocolVersion: CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION_V2, challengeId: challenge.challengeId, nonce: challenge.nonce };
+          return { type: "register", registration: { ...payload, signature: this.options.identity.signCloudOutboundRegistrationV2(payload) }, backgroundCredential: input.credential };
+        },
+      },
       onEvent: input.onEvent,
       onRegistered: this.options.onRegistered,
       onMessageError: this.options.onMessageError,
@@ -979,7 +996,7 @@ export class CloudConnectivityBackgroundRuntime {
   }
 }
 
-function openRpcConnection(socket: WebSocket, options: { register: unknown; onEvent(event: unknown): void; onRegistered?(registration: { controlPlaneId: string; reportedControlPlaneId: string }): void; onMessageError?(details: { messageType?: string; eventType?: string; operation?: string; errorCode?: string; errorMessage: string }): void; onRequest?(operation: string, payload: unknown): Promise<unknown>; onDisconnected(details?: { closeCode?: number; closeReason?: string; errorCode?: string }): void; registrationTimeoutMs?: number; requestTimeoutMs?: number }): Promise<RpcConnection> {
+function openRpcConnection(socket: WebSocket, options: { registration: { initial: unknown; challengeResponse(challenge: RegistrationChallenge): unknown }; onEvent(event: unknown): void; onRegistered?(registration: { controlPlaneId: string; reportedControlPlaneId: string }): void; onMessageError?(details: { messageType?: string; eventType?: string; operation?: string; errorCode?: string; errorMessage: string }): void; onRequest?(operation: string, payload: unknown): Promise<unknown>; onDisconnected(details?: { closeCode?: number; closeReason?: string; errorCode?: string }): void; registrationTimeoutMs?: number; requestTimeoutMs?: number }): Promise<RpcConnection> {
   return new Promise((resolve, reject) => {
     const pending = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
     let registered = false;
@@ -987,6 +1004,8 @@ function openRpcConnection(socket: WebSocket, options: { register: unknown; onEv
     let lastErrorCode: string | undefined;
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     let heartbeatIntervalMs: number | undefined;
+    let registrationFailure: Error | undefined;
+    let challengeAnswered = false;
     const requestTimeoutMs = positiveDuration(options.requestTimeoutMs, DEFAULT_CONTROL_REQUEST_TIMEOUT_MS);
     let registrationTimer: ReturnType<typeof setTimeout> | undefined;
     const clearRegistrationTimer = () => {
@@ -1003,13 +1022,17 @@ function openRpcConnection(socket: WebSocket, options: { register: unknown; onEv
       heartbeat = setInterval(() => socket.readyState === WebSocket.OPEN && socket.send(JSON.stringify({ type: "heartbeat" })), nextIntervalMs);
       heartbeat.unref();
     };
-    registrationTimer = setTimeout(() => {
-      registrationTimer = undefined;
-      if (registered) return;
-      fail(runtimeError("CLOUD_CONTROL_REGISTRATION_TIMEOUT"));
-      try { socket.terminate(); } catch { try { socket.close(); } catch { /* already closed */ } }
-    }, positiveDuration(options.registrationTimeoutMs, DEFAULT_CONTROL_REGISTRATION_TIMEOUT_MS));
-    registrationTimer.unref?.();
+    const scheduleRegistrationTimeout = (durationMs: number, code = "CLOUD_CONTROL_REGISTRATION_TIMEOUT") => {
+      clearRegistrationTimer();
+      registrationTimer = setTimeout(() => {
+        registrationTimer = undefined;
+        if (registered) return;
+        fail(runtimeError(code));
+        try { socket.terminate(); } catch { try { socket.close(); } catch { /* already closed */ } }
+      }, durationMs);
+      registrationTimer.unref?.();
+    };
+    scheduleRegistrationTimeout(positiveDuration(options.registrationTimeoutMs, DEFAULT_CONTROL_REGISTRATION_TIMEOUT_MS));
     const connection: RpcConnection = {
       request(operation, payload) {
         if (socket.readyState !== WebSocket.OPEN) return Promise.reject(runtimeError("CLOUD_CONTROL_CONNECTION_UNAVAILABLE"));
@@ -1035,9 +1058,26 @@ function openRpcConnection(socket: WebSocket, options: { register: unknown; onEv
       },
       async close(reason = "normal") { intentional = true; if (heartbeat) clearInterval(heartbeat); heartbeat = undefined; heartbeatIntervalMs = undefined; socket.close(1000, reason.slice(0, 120)); },
     };
-    socket.on("open", () => socket.send(JSON.stringify(options.register)));
+    socket.on("open", () => socket.send(JSON.stringify(options.registration.initial)));
     const handleMessage = async (raw: WebSocket.RawData) => {
       let message: any; try { message = JSON.parse(raw.toString()); } catch { return socket.close(1002, "invalid-json"); }
+      if (message.type === "connect-challenge") {
+        if (registered || challengeAnswered) throw runtimeError("CLOUD_CONTROL_REGISTRATION_CHALLENGE_INVALID");
+        const challenge = ControlPlaneRegistrationChallengeSchema.parse(message);
+        challengeAnswered = true;
+        socket.send(JSON.stringify(options.registration.challengeResponse(challenge)));
+        const challengeWindowMs = Date.parse(challenge.expiresAt) - Date.parse(challenge.serverTime);
+        scheduleRegistrationTimeout(positiveDuration(challengeWindowMs, DEFAULT_CONTROL_REGISTRATION_TIMEOUT_MS));
+        return;
+      }
+      if (message.type === "register-rejected") {
+        const rejection = ControlPlaneRegistrationRejectedSchema.parse(message);
+        registrationFailure = registrationRejectedError(rejection);
+        lastErrorCode = errorCode(registrationFailure) ?? rejection.code;
+        clearRegistrationTimer();
+        fail(registrationFailure);
+        return;
+      }
       if (message.type === "registered") {
         const registration = OutboundConnectionRegistrationResponseSchema.parse(message);
         options.onRegistered?.(registration);
@@ -1106,14 +1146,15 @@ function openRpcConnection(socket: WebSocket, options: { register: unknown; onEv
       // binding by closing registration with this reason instead of an RPC
       // error. Preserve it as a recoverable business error for the HTTP/UI
       // boundary rather than exposing a generic 500 connection failure.
-      const registrationError = closeReason === "BACKGROUND_CREDENTIAL_REQUIRED"
+      const legacyRegistrationError = closeReason === "BACKGROUND_CREDENTIAL_REQUIRED"
         ? Object.assign(new Error("The cloud platform still has a binding for this Control Plane. Disconnect or unbind this Control Plane in the cloud platform, then sign in again."), {
             code: "CLOUD_REMOTE_BINDING_EXISTS",
             statusCode: 409,
             retryable: false,
           })
         : runtimeError("CLOUD_CONTROL_CONNECTION_CLOSED");
-      if (closeReason) lastErrorCode = closeReason;
+      const registrationError = registrationFailure ?? legacyRegistrationError;
+      if (!registrationFailure && closeReason) lastErrorCode = closeReason;
       fail(registrationError);
       if (!intentional) options.onDisconnected({ closeCode: code, closeReason: boundedText(reason.toString("utf8"), 120), ...(lastErrorCode ? { errorCode: lastErrorCode } : {}) });
     });
@@ -1169,6 +1210,56 @@ function accessTokenLifetimeSeconds(value: unknown) {
 function positiveDuration(value: unknown, fallback: number) {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
 }
+
+const REGISTRATION_REJECTION_ERRORS: Record<string, { code: string; message: string }> = {
+  CONTROL_PLANE_REGISTRATION_CLOCK_SKEW: {
+    code: "CLOUD_CLOCK_SKEW",
+    message: "The local clock is out of sync with the cloud platform. Enable automatic time synchronization and try again.",
+  },
+  CLOUD_REMOTE_BINDING_EXISTS: {
+    code: "CLOUD_REMOTE_BINDING_EXISTS",
+    message: "The cloud platform still has a binding for this Control Plane. Disconnect or unbind this Control Plane in the cloud platform, then sign in again.",
+  },
+  CONTROL_PLANE_BINDING_CREDENTIAL_REQUIRED: {
+    code: "CLOUD_BINDING_CREDENTIAL_REQUIRED",
+    message: "The local binding is missing its cloud credential. Sign in again to restore it.",
+  },
+  CONTROL_PLANE_REGISTRATION_CHALLENGE_REQUIRED: {
+    code: "CLOUD_CONTROL_REGISTRATION_RETRY_REQUIRED",
+    message: "The cloud registration challenge is no longer valid. Retry the connection.",
+  },
+  CONTROL_PLANE_REGISTRATION_CHALLENGE_INVALID: {
+    code: "CLOUD_CONTROL_REGISTRATION_RETRY_REQUIRED",
+    message: "The cloud registration challenge is no longer valid. Retry the connection.",
+  },
+  CONTROL_PLANE_REGISTRATION_CHALLENGE_EXPIRED: {
+    code: "CLOUD_CONTROL_REGISTRATION_RETRY_REQUIRED",
+    message: "The cloud registration challenge expired. Retry the connection.",
+  },
+  CONTROL_PLANE_IDENTITY_CLONE: {
+    code: "CONTROL_PLANE_IDENTITY_CLONE",
+    message: "This Control Plane identity is already connected elsewhere.",
+  },
+  CONTROL_PLANE_IDENTITY_CONFLICT: {
+    code: "CONTROL_PLANE_IDENTITY_CONFLICT",
+    message: "The local Control Plane identity no longer matches the cloud identity.",
+  },
+  BINDING_REVISION_MISMATCH: {
+    code: "BINDING_REVISION_MISMATCH",
+    message: "The local binding is stale. Sign in again to restore it.",
+  },
+};
+
+function registrationRejectedError(rejection: RegistrationRejection) {
+  const mapped = REGISTRATION_REJECTION_ERRORS[rejection.code];
+  return Object.assign(new Error(mapped?.message ?? "The cloud platform rejected Control Plane registration."), {
+    code: mapped?.code ?? rejection.code,
+    statusCode: 409,
+    retryable: rejection.retryable,
+    ...(rejection.details ? { details: rejection.details } : {}),
+  });
+}
+
 function runtimeError(code: string) { return Object.assign(new Error("Cloud background connection is unavailable."), { code, retryable: true }); }
 function accountError(code: string) { return Object.assign(new Error("Cloud account session is unavailable."), { code, statusCode: 409 }); }
 function errorCode(error: unknown) { return error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : undefined; }

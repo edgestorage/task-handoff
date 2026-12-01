@@ -2,8 +2,9 @@ import type { ReactNode } from 'react';
 import type { AiSessionModelSelection, AiSessionPermissionMode, AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
 import type { RepositoryAiSessionWorkspace } from '@task-handoff/protocol/repository';
 import type { ControlPlaneInstanceDirectoryEntry, ControlPlaneNodeDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
-import { controlPlaneLocalFolderDisplayName, latestStorySessionForCreation, type AiSessionModelGroup, type AiSessionPastedTextPresentation, type ControlPlaneAiSessions, type ControlPlaneNodeLocalFolder } from '@task-handoff/control-plane-client';
+import { controlPlaneLocalFolderDisplayName, latestStorySessionForCreation, type AiSessionModelGroup, type ControlPlaneAiSessions, type ControlPlaneNodeLocalFolder } from '@task-handoff/control-plane-client';
 import { storyTreeSessionForest } from '../stories/story-tree-model';
+import type { ComposerAttachment } from './ComposerAttachments';
 
 type InstanceWorkspaceSource = { type: string; localFolderId?: string; path?: string };
 export const INSTANCE_WORKSPACE_FOLDER_ID = "__instance_workspace__";
@@ -43,9 +44,10 @@ export type NewSessionFormProps = {
   embedded?: boolean;
   header?: ReactNode;
   attachmentsDisabled?: boolean;
-  attachments: readonly { id: string; kind: 'image' | 'file'; name: string; size?: number; previewUri?: string; textPresentation?: AiSessionPastedTextPresentation }[];
+  attachments: readonly ComposerAttachment[];
   submitLabel?: string;
   submittingLabel?: string;
+  bottomInset?: number;
   visualBalanceInset?: number;
   onInstanceChange(value: string): void;
   onAgentChange(value: string): void;

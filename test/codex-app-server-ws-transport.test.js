@@ -100,6 +100,59 @@ test("the codex client connects to a loopback app-server with its capability tok
   client.stop();
 });
 
+test("the codex client reports and survives an oversized app-server message", async (t) => {
+  const token = createCodexAppServerToken();
+  const port = await freePort();
+  const server = new WebSocket.WebSocketServer({
+    host: "127.0.0.1",
+    port,
+    verifyClient: (info, done) => {
+      if (info.req.headers.authorization === `Bearer ${token}`) done(true);
+      else done(false, 401, "Unauthorized");
+    },
+  });
+  server.on("connection", (socket) => {
+    socket.on("message", (data) => {
+      const message = JSON.parse(data.toString());
+      if (message.method === "initialize") {
+        socket.send(JSON.stringify({ id: message.id, result: { userAgent: "fake-app-server/0.0.0" } }));
+      }
+      if (message.method === "thread/start") {
+        socket.send(JSON.stringify({
+          id: message.id,
+          result: { thread: { id: "thread_ws", status: { type: "idle" }, padding: "x".repeat(4096) } },
+        }));
+      }
+    });
+  });
+  t.after(() => {
+    for (const socket of server.clients) socket.terminate();
+    return new Promise((resolve) => server.close(resolve));
+  });
+
+  const diagnostics = [];
+  let disconnects = 0;
+  const tokenFile = tokenFixture(t, token);
+  const client = new CodexAppServerClient({
+    endpoint: `ws://127.0.0.1:${port}`,
+    tokenFile,
+    command: "codex",
+    maxMessageBytes: 1024,
+    resolveVersion: async () => "0.161.0",
+    onDiagnostic: (diagnostic) => diagnostics.push(diagnostic),
+  });
+  client.on("disconnect", () => { disconnects += 1; });
+  t.after(() => client.stop());
+
+  await client.start();
+  await assert.rejects(client.startThread({ cwd: "/workspace" }), /Codex app-server connection failed/);
+  const diagnostic = diagnostics.find((entry) => entry.code === "CODEX_APP_SERVER_TRANSPORT_ERROR");
+  assert.equal(diagnostic.wsErrorCode, "WS_ERR_UNSUPPORTED_MESSAGE_LENGTH");
+  assert.ok(diagnostic.receivedBytes >= 1024);
+  assert.ok(diagnostic.pendingRequests.includes("thread/start"));
+  assert.equal(disconnects, 1);
+});
+
 test("the codex client surfaces an unauthorized loopback app-server", async (t) => {
   const appServer = await fakeAppServer(t);
   const tokenFile = tokenFixture(t, "not-the-capability-token");

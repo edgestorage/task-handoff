@@ -217,7 +217,11 @@ mod tests {
                 assert!(input.workspace_selection.is_none());
             } else {
                 let error = result.expect_err(name);
-                assert_eq!(error.code, expected["code"].as_str().expect("code"), "{name}");
+                assert_eq!(
+                    error.code,
+                    expected["code"].as_str().expect("code"),
+                    "{name}"
+                );
                 assert_eq!(
                     error.status_code,
                     expected["statusCode"].as_u64().expect("status") as u16,
@@ -226,7 +230,10 @@ mod tests {
             }
         }
 
-        for scenario in fixture["associationCases"].as_array().expect("association cases") {
+        for scenario in fixture["associationCases"]
+            .as_array()
+            .expect("association cases")
+        {
             let name = scenario["name"].as_str().expect("scenario name");
             let expected = &scenario["expected"];
             let input = &scenario["input"];
@@ -239,7 +246,11 @@ mod tests {
                 result.unwrap_or_else(|error| panic!("{name}: {error:?}"));
             } else {
                 let error = result.expect_err(name);
-                assert_eq!(error.code, expected["code"].as_str().expect("code"), "{name}");
+                assert_eq!(
+                    error.code,
+                    expected["code"].as_str().expect("code"),
+                    "{name}"
+                );
                 assert_eq!(
                     error.status_code,
                     expected["statusCode"].as_u64().expect("status") as u16,
@@ -251,15 +262,21 @@ mod tests {
         let unavailable = assistant_story_policy_unavailable("upstream unavailable");
         assert_eq!(
             unavailable.code,
-            fixture["policyUnavailable"]["code"].as_str().expect("unavailable code")
+            fixture["policyUnavailable"]["code"]
+                .as_str()
+                .expect("unavailable code")
         );
         assert_eq!(
             unavailable.status_code,
-            fixture["policyUnavailable"]["statusCode"].as_u64().expect("unavailable status") as u16
+            fixture["policyUnavailable"]["statusCode"]
+                .as_u64()
+                .expect("unavailable status") as u16
         );
         assert_eq!(
             unavailable.message,
-            fixture["policyUnavailable"]["message"].as_str().expect("message")
+            fixture["policyUnavailable"]["message"]
+                .as_str()
+                .expect("message")
         );
     }
 

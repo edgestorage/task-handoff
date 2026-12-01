@@ -125,6 +125,51 @@ test("baseline profile initialization is idempotent and installs the prompt and 
   }
 });
 
+test("a missing baseline is reported as a refresh failure instead of rejecting", async () => {
+  const context = await setup();
+  try {
+    const manager = new AssistantProfileManager({
+      workspacePath: context.workspace,
+      baselineDir: path.join(context.root, "missing-baseline"),
+      nodeAgentVersion: "0.0.25-local.20261130.10",
+      url: "https://docs.example.test/assistant-skills/v1/manifest.json",
+    });
+
+    const result = await manager.refreshNow();
+
+    assert.equal(result.status, "failed");
+    assert.match(result.status === "failed" ? result.error : "", /Assistant profile directory is missing/);
+    assert.equal(manager.status().ready, false);
+    assert.equal(manager.status().consecutiveFailures, 1);
+  } finally {
+    fs.rmSync(context.root, { recursive: true, force: true });
+  }
+});
+
+test("scheduled refresh survives a missing baseline and enters backoff", async () => {
+  const context = await setup();
+  try {
+    const manager = new AssistantProfileManager({
+      workspacePath: context.workspace,
+      baselineDir: path.join(context.root, "missing-baseline"),
+      nodeAgentVersion: "0.0.25-local.20261130.10",
+      url: "https://docs.example.test/assistant-skills/v1/manifest.json",
+      initialDelayMs: 1,
+      refreshIntervalMs: 1_000,
+    });
+
+    manager.start();
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    manager.stop();
+
+    assert.equal(manager.status().consecutiveFailures, 1);
+    assert.match(manager.status().lastError || "", /Assistant profile directory is missing/);
+    assert.equal(manager.status().nextCheckAt, undefined);
+  } finally {
+    fs.rmSync(context.root, { recursive: true, force: true });
+  }
+});
+
 test("remote profile update replaces product skills, preserves user skills, and persists the active version", async () => {
   const context = await setup();
   try {

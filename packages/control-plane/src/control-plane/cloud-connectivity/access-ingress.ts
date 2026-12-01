@@ -8,7 +8,6 @@ export type VerifiedCloudAssertion = {
   controlPlaneId: string;
   bindingId: string;
   bindingRevision: number;
-  expiresAt: string;
   accessMode: "owner" | "shared";
   shareGrantId?: string;
   shareRevision?: number;
@@ -19,13 +18,11 @@ export class CloudAccessIngress {
   private readonly state: CloudConnectivityService;
   private readonly verifyAssertion: (assertion: unknown) => Promise<VerifiedCloudAssertion> | VerifiedCloudAssertion;
   private readonly roleResolver: (roleId: string) => Promise<{ roleIds: string[]; permissionIds: import("@task-handoff/protocol/control-plane-access").ControlPlanePermissionId[]; authorizationRevision: number }>;
-  private readonly clock: () => number;
 
-  constructor(options: { state: CloudConnectivityService; verifyAssertion(assertion: unknown): Promise<VerifiedCloudAssertion> | VerifiedCloudAssertion; resolveRole(roleId: string): Promise<{ roleIds: string[]; permissionIds: import("@task-handoff/protocol/control-plane-access").ControlPlanePermissionId[]; authorizationRevision: number }>; clock?: () => number }) {
+  constructor(options: { state: CloudConnectivityService; verifyAssertion(assertion: unknown): Promise<VerifiedCloudAssertion> | VerifiedCloudAssertion; resolveRole(roleId: string): Promise<{ roleIds: string[]; permissionIds: import("@task-handoff/protocol/control-plane-access").ControlPlanePermissionId[]; authorizationRevision: number }> }) {
     this.state = options.state;
     this.verifyAssertion = options.verifyAssertion;
     this.roleResolver = options.resolveRole;
-    this.clock = options.clock ?? Date.now;
   }
 
   async actor(assertion: unknown): Promise<ControlPlaneActor> {
@@ -35,7 +32,7 @@ export class CloudAccessIngress {
     const sharedAuthorityValid = accessMode === "owner"
       ? verified.shareGrantId === undefined && verified.shareRevision === undefined
       : verified.accountId !== ownerAccountId && Boolean(verified.shareGrantId) && Number.isInteger(verified.shareRevision);
-    if (current.status !== "active" || current.scopes.deviceAccess !== true || current.cloudControlPlaneId !== verified.controlPlaneId || current.accountId !== ownerAccountId || current.bindingId !== verified.bindingId || current.bindingRevision !== verified.bindingRevision || !sharedAuthorityValid || Date.parse(verified.expiresAt) <= this.clock()) throw ingressError("CLOUD_ASSERTION_NOT_AUTHORIZED");
+    if (current.status !== "active" || current.scopes.deviceAccess !== true || current.cloudControlPlaneId !== verified.controlPlaneId || current.accountId !== ownerAccountId || current.bindingId !== verified.bindingId || current.bindingRevision !== verified.bindingRevision || !sharedAuthorityValid) throw ingressError("CLOUD_ASSERTION_NOT_AUTHORIZED");
     const role = await this.roleResolver(accessRoleId);
     return {
       type: "cloud-account", accountId: verified.accountId, deviceSessionId: verified.deviceSessionId,

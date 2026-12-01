@@ -47,7 +47,9 @@ test("account state decides which relay action is offered", () => {
   assert.doesNotMatch(component, /settings\.cloud\.manageNodes|@click="tab = 'node-management'"/);
   assert.match(component, /waitingForBinding/);
   assert.match(component, /requestFailure/);
-  assert.match(component, /signInDeliveryFailed/);
+  assert.match(component, /translateApiError\(\{ code: failure\.code \}, t, fallback\)/);
+  assert.match(component, /resolveCloudRequestFailureAction/);
+  assert.match(component, /@click="retryRequestFailure"/);
   assert.match(component, /reauthRequired/);
   assert.match(component, /settings\.cloud\.sessionExpired/);
   assert.match(queries, /query\.state\.data\?\.signedIn \? 15_000/);

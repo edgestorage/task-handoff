@@ -141,6 +141,9 @@ export const settings = {
     edit: "Edit / rotate", configure: "Configure", moreActions: "More actions", enable: "Enable", disable: "Disable", delete: "Delete", saving: "Saving", saved: "Git credential saved.", saveFailed: "Could not save the Git credential.", deleteFailed: "Could not delete the Git credential.", deleteTitle: "Delete {name}?", deleteDescription: "Credentials assigned to instances cannot be deleted until those assignments are revoked.", discardTitle: "Discard unsaved changes?", discardDescription: "Changes to this Git credential have not been saved.", discard: "Discard changes", status: { enabled: "Enabled", disabled: "Disabled" },
   },
   cloud: {
+    requestRetrySignIn: "Sign in again",
+    requestRetryBind: "Bind again",
+    requestRetrySignInAndBind: "Sign in and bind again",
     originConflictTitle: "Cloud service address conflict",
     originConflictNote: "Cloud connections are paused. The local panel remains available. Restore the original cloud address, or clear the local binding to connect to the configured cloud.",
     bindingOrigin: "Binding address",

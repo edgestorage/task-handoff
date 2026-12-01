@@ -122,6 +122,10 @@ type ActiveRelaySession = {
   grant: RelaySessionGrant;
   /** Latest generation the Relay acknowledged on the current socket. */
   appliedGeneration: number;
+  /** Local receipt time used only to schedule the server-provided renewal delay. */
+  receivedAt: number;
+  /** Latest lease deadline observed from the Relay; interpreted relative to the signed grant. */
+  leaseExpiresAt?: string;
 };
 
 type RenewalAttempt = { generation: number; key: string };
@@ -785,11 +789,6 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
 
   private async resumeSession(session: ActiveRelaySession, attemptId: string, attempt: RelayAttempt) {
     this.assertAttemptCurrent(attempt);
-    if (Date.parse(session.grant.expiresAt) <= Date.now()) {
-      diagnosticLog.warn('relay.resume.expired', { attemptId, generation: session.grant.generation, relayId: session.grant.relayId });
-      this.clearSession();
-      throw transportError('RELAY_SESSION_EXPIRED', false);
-    }
     const startedAt = Date.now();
     diagnosticLog.info('relay.resume.start', { attemptId, generation: session.grant.generation, relayId: session.grant.relayId, allocationId: session.grant.allocationId });
     const proof = await this.proofKey.proof(session.grant);
@@ -817,7 +816,7 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
       channel.close(1000, 'session-replaced');
       throw transportError('RELAY_SESSION_REPLACED', true);
     }
-    this.installChannel(channel, { grant: session.grant, appliedGeneration: channel.generation ?? session.appliedGeneration });
+    this.installChannel(channel, { ...session, appliedGeneration: channel.generation ?? session.appliedGeneration });
     diagnosticLog.info('relay.resume.complete', { attemptId, durationMs: Date.now() - startedAt, generation: channel.generation ?? session.appliedGeneration, relayId: session.grant.relayId });
     return channel;
   }
@@ -965,12 +964,6 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
       preferredHonored: selection.preferredHonored,
       expiresInMs: Date.parse(selection.expiresAt) - Date.now(),
     });
-    if (Date.parse(selection.expiresAt) <= Date.now()) {
-      await this.clearPendingOperation();
-      diagnosticLog.warn('relay.selection.expired', { attemptId, freshRetry });
-      if (!freshRetry) return this.runSelection(false, true, attemptId, attempt);
-      throw transportError('RELAY_SELECTION_EXPIRED', true);
-    }
     const winner = await this.chooseWinner(selection, cached, networkFingerprint, attemptId);
     this.assertAttemptCurrent(attempt);
     const confirmOperation: RelayPendingOperation = {
@@ -1031,7 +1024,7 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
     }
     this.assertAttemptCurrent(attempt);
     diagnosticLog.info('relay.grant.verified', { attemptId, relayId: confirmed.relayId, allocationId: confirmed.allocationId, generation: confirmed.grant.generation, expiresInMs: Date.parse(confirmed.grant.expiresAt) - Date.now() });
-    const session: ActiveRelaySession = { grant: confirmed.grant, appliedGeneration: 0 };
+    const session: ActiveRelaySession = { grant: confirmed.grant, appliedGeneration: 0, receivedAt: Date.now() };
     // Publish the confirmed session before the first socket attempt so a lost
     // attach reply can be retried with `session-attach` instead of allocating a
     // second Relay session. The Control Plane half is already attached by now.
@@ -1094,8 +1087,7 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
       || ticket.controlPlaneId !== grant.controlPlaneId
       || ticket.bindingId !== grant.bindingId
       || ticket.bindingRevision !== grant.bindingRevision
-      || ticket.targetPublicKeyFingerprint !== grant.targetPublicKeyFingerprint
-      || Date.parse(grant.expiresAt) <= Date.now()) {
+      || ticket.targetPublicKeyFingerprint !== grant.targetPublicKeyFingerprint) {
       throw transportError('RELAY_GRANT_AUTHORITY_INVALID');
     }
   }
@@ -1218,6 +1210,7 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
     this.channelValue = channel;
     this.channel = Promise.resolve(channel);
     this.session = session;
+    session.leaseExpiresAt = channel.leaseExpiresAt;
     this.deviceTrustRetry = false;
     this.e2eHandshakeTimeouts = 0;
     this.resumeFailures = 0;
@@ -1314,6 +1307,7 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
     if (!session || notice.sessionId !== session.grant.sessionId || notice.generation < session.grant.generation) return;
     if (notice.committed) {
       session.appliedGeneration = Math.max(session.appliedGeneration, notice.generation);
+      session.leaseExpiresAt = notice.leaseExpiresAt;
       this.scheduleLeaseRenewal(channel);
     }
   }
@@ -1336,10 +1330,12 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
 
   private scheduleLeaseRenewal(channel: EncryptedRelayChannel) {
     this.cancelLeaseRenewal();
-    const refreshAt = this.session ? relaySessionRenewalAt(this.session.grant) : Number.POSITIVE_INFINITY;
-    const expiresAt = channel.leaseExpiresAt ? Date.parse(channel.leaseExpiresAt) : Number.NaN;
-    const expiryGuardAt = Number.isFinite(expiresAt) ? expiresAt - RELAY_SESSION_RENEWAL_LEAD_MS : Number.POSITIVE_INFINITY;
-    const renewAt = Math.min(refreshAt, expiryGuardAt);
+    const session = this.session;
+    if (!session) return;
+    const renewAt = Math.min(
+      session.receivedAt + this.sessionRenewalDelayMs(session.grant),
+      this.sessionLeaseRenewalAt(session),
+    );
     if (!Number.isFinite(renewAt)) return;
     const delay = Math.max(LEASE_RENEWAL_MINIMUM_MS, renewAt - Date.now());
     const timer = setTimeout(() => {
@@ -1349,6 +1345,21 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
     }, Math.min(delay, MAX_TIMER_DELAY_MS));
     (timer as unknown as { unref?(): void }).unref?.();
     this.leaseTimer = timer;
+  }
+
+  /** Both endpoints of the renewal deadline are server-issued; only the elapsed delay is local. */
+  private sessionRenewalDelayMs(grant: RelaySessionGrant) {
+    const renewalAt = relaySessionRenewalAt(grant);
+    const issuedAt = Date.parse(grant.issuedAt);
+    if (!Number.isFinite(renewalAt) || !Number.isFinite(issuedAt)) return Number.POSITIVE_INFINITY;
+    return Math.max(0, renewalAt - issuedAt);
+  }
+
+  private sessionLeaseRenewalAt(session: ActiveRelaySession) {
+    const leaseAt = session.leaseExpiresAt ? Date.parse(session.leaseExpiresAt) : Number.NaN;
+    const issuedAt = Date.parse(session.grant.issuedAt);
+    if (!Number.isFinite(leaseAt) || !Number.isFinite(issuedAt)) return Number.POSITIVE_INFINITY;
+    return session.receivedAt + (leaseAt - issuedAt) - RELAY_SESSION_RENEWAL_LEAD_MS;
   }
 
   private scheduleRenewalRetry(channel: EncryptedRelayChannel) {
@@ -1367,21 +1378,19 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
   private async renewLease(current: EncryptedRelayChannel) {
     if (this.channelValue !== current || !this.session) return;
     const startedAt = Date.now();
-    if (Date.parse(this.session.grant.expiresAt) <= Date.now()) {
-      diagnosticLog.warn('relay.renew.expired', { generation: this.session.grant.generation, relayId: this.session.grant.relayId });
-      this.clearSession();
-      return;
-    }
     diagnosticLog.info('relay.renew.start', { generation: this.session.grant.generation, appliedGeneration: this.session.appliedGeneration, relayId: this.session.grant.relayId });
 
     // The Coordinator may have issued the next generation while the socket was
     // briefly unable to carry the control reply. Push that same grant before
     // asking for yet another generation.
     if (this.session.appliedGeneration < this.session.grant.generation) {
-      const committed = await this.pushGrant(current, this.session.grant);
-      if (committed) this.scheduleLeaseRenewal(current);
+      const applied = await this.pushGrant(current, this.session.grant);
+      if (applied?.committed) {
+        this.session.leaseExpiresAt = applied.leaseExpiresAt;
+        this.scheduleLeaseRenewal(current);
+      }
       else this.scheduleRenewalRetry(current);
-      diagnosticLog[committed ? 'info' : 'warn']('relay.renew.repush', { durationMs: Date.now() - startedAt, generation: this.session.grant.generation, committed });
+      diagnosticLog[applied?.committed ? 'info' : 'warn']('relay.renew.repush', { durationMs: Date.now() - startedAt, generation: this.session.grant.generation, committed: Boolean(applied?.committed) });
       return;
     }
 
@@ -1398,11 +1407,15 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
     if (this.channelValue !== current || !this.session) return;
     const previousGeneration = this.session.grant.generation;
     this.session.grant = next;
+    this.session.receivedAt = Date.now();
     await this.persistSession(next);
-    const committed = await this.pushGrant(current, next);
-    if (committed) this.scheduleLeaseRenewal(current);
+    const applied = await this.pushGrant(current, next);
+    if (applied?.committed) {
+      this.session.leaseExpiresAt = applied.leaseExpiresAt;
+      this.scheduleLeaseRenewal(current);
+    }
     else this.scheduleRenewalRetry(current);
-    diagnosticLog[committed ? 'info' : 'warn']('relay.renew.complete', { durationMs: Date.now() - startedAt, previousGeneration, generation: next.generation, relayId: next.relayId, committed });
+    diagnosticLog[applied?.committed ? 'info' : 'warn']('relay.renew.complete', { durationMs: Date.now() - startedAt, previousGeneration, generation: next.generation, relayId: next.relayId, committed: Boolean(applied?.committed) });
   }
 
   private async renewCoordinatorGrant(current: RelaySessionGrant) {
@@ -1420,7 +1433,7 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
       || grant.bindingRevision !== current.bindingRevision || grant.targetPublicKeyFingerprint !== current.targetPublicKeyFingerprint
       || grant.clientProofPublicKey !== current.clientProofPublicKey
       || ticket.controlPlaneId !== grant.controlPlaneId || ticket.bindingId !== grant.bindingId
-      || ticket.bindingRevision !== grant.bindingRevision || Date.parse(grant.expiresAt) <= Date.now()) {
+      || ticket.bindingRevision !== grant.bindingRevision) {
       throw transportError('RELAY_GRANT_AUTHORITY_INVALID');
     }
     if (this.renewalAttempt === attempt) this.renewalAttempt = undefined;
@@ -1428,16 +1441,16 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
   }
 
   private async pushGrant(channel: EncryptedRelayChannel, grant: RelaySessionGrant) {
-    if (!channel.renew || this.channelValue !== channel || !this.session) return false;
+    if (!channel.renew || this.channelValue !== channel || !this.session) return undefined;
     try {
       const result = await channel.renew(grant, await this.proofKey.proof(grant));
-      if (this.channelValue !== channel || !this.session) return false;
+      if (this.channelValue !== channel || !this.session) return undefined;
       if (result.generation !== grant.generation) throw transportError('RELAY_SESSION_GENERATION_CONFLICT');
       if (result.committed) this.session.appliedGeneration = Math.max(this.session.appliedGeneration, result.generation);
-      return result.committed;
+      return result;
     } catch (error) {
       diagnosticLog.warn('relay.grant.push.failed', { generation: grant.generation, relayId: grant.relayId, ...diagnosticErrorDetails(error) });
-      return false;
+      return undefined;
     }
   }
 
@@ -1699,7 +1712,7 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
         if (grant) await this.persistSession(undefined);
         return;
       }
-      this.session = { grant, appliedGeneration: grant.generation };
+      this.session = { grant, appliedGeneration: grant.generation, receivedAt: Date.now() - this.sessionRenewalDelayMs(grant) };
     })();
     await this.sessionRestore;
   }
@@ -1708,7 +1721,6 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
     const ticket = grant.sessionTranscriptTicket;
     return grant.protocolVersion === RELAY_SESSION_PROTOCOL_VERSION
       && ticket.protocolVersion === RELAY_SESSION_PROTOCOL_VERSION
-      && Date.parse(grant.expiresAt) > Date.now()
       && grant.controlPlaneId === this.profile.identity.controlPlaneId
       && grant.bindingId === this.profile.access.bindingId
       && grant.bindingRevision === this.profile.access.bindingRevision

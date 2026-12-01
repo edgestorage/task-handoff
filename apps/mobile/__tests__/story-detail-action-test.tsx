@@ -1,5 +1,6 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { Alert } from 'react-native';
+import { AiSessionHistoryItemSchema } from '@task-handoff/protocol/ai-sessions';
 import { ControlPlaneInstanceDirectoryEntrySchema } from '@task-handoff/protocol/control-plane-directory';
 import { StoryAutomationStatusSchema, StoryDecisionSchema, StorySchema } from '@task-handoff/protocol/stories';
 import { router } from 'expo-router';
@@ -81,6 +82,45 @@ beforeEach(() => {
     controller: undefined,
     state: { stories: [], unavailableNodeIds: [], phase: 'ready', localAssistantPhase: 'ready' },
   } as unknown as ReturnType<typeof useActiveStories>);
+});
+
+test('Story history loads on demand from owner instances and opens the archived detail', async () => {
+  const secondInstance = { ...instance, id: 'instance-2', name: 'Second Instance' };
+  const otherNodeInstance = { ...instance, id: 'instance-3', nodeId: 'node-other' };
+  const ownerNode = { id: story.ownerNodeId, name: 'Owner node', status: 'online' };
+  const archived = (id: string, title: string, storyId = story.id) => AiSessionHistoryItemSchema.parse({
+    id, title, storyId, agent: 'codex', creationSource: 'ai-session', providerSessionId: id,
+    cwd: '/workspace', lastActiveAt: '2026-09-05T00:00:00.000Z', archivedAt: '2026-09-05T00:01:00.000Z',
+  });
+  const history = jest.fn()
+    .mockResolvedValueOnce({ items: [archived('archived-1', 'Story history item'), archived('unrelated', 'Unrelated archive', 'story-other')] })
+    .mockRejectedValueOnce(new Error('The other instance is unavailable'))
+    .mockResolvedValueOnce({ items: [archived('archived-1', 'Story history item')] })
+    .mockResolvedValueOnce({ items: [archived('archived-2', 'Recovered archive')] });
+  mockRuntime.mockReturnValue({ api: {
+    aiSessions: { history },
+    stories: { get: jest.fn().mockResolvedValue(story), listAutomations: jest.fn().mockResolvedValue({ automations: [] }) },
+  } } as unknown as ReturnType<typeof useMobileControlPlaneRuntime>);
+  mockDirectories.mockReturnValue({ controlPlaneId: 'cp-1', state: { instances: [instance, secondInstance, otherNodeInstance], nodes: [ownerNode] } } as unknown as ReturnType<typeof useActiveDirectories>);
+  mockSessions.mockReturnValue(undefined);
+
+  const screen = await render(<StoryDetail nodeId={story.ownerNodeId} onOpenSession={jest.fn()} storyId={story.id} />);
+  await screen.findByText('No linked AI Sessions');
+  expect(history).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByRole('tab', { name: 'Session History' }));
+
+  expect(await screen.findByText('Story history item')).toBeTruthy();
+  expect(history.mock.calls.map(([instanceId]) => instanceId)).toEqual([instance.id, secondInstance.id]);
+  expect(screen.queryByText('Unrelated archive')).toBeNull();
+  expect(screen.getByText('Some session history could not be loaded.')).toBeTruthy();
+
+  await fireEvent.press(screen.getByRole('button', { name: 'Retry' }));
+  await fireEvent.press(await screen.findByRole('button', { name: /Recovered archive/ }));
+  expect(screen.queryByText('Some session history could not be loaded.')).toBeNull();
+  expect(router.push).toHaveBeenCalledWith({ pathname: '/history/[instanceId]/[historyId]', params: { instanceId: secondInstance.id, historyId: 'archived-2' } });
+  await fireEvent.press(screen.getByRole('tab', { name: 'Current Sessions' }));
+  expect(screen.queryByText('Recovered archive')).toBeNull();
+  expect(screen.getByText('No linked AI Sessions')).toBeTruthy();
 });
 
 test('a failed Story detail recovers on its owner node event without reopening the screen', async () => {

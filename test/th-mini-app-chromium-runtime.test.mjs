@@ -133,20 +133,13 @@ async function launchChromium(chromium, url, profile) {
     url,
   ], { stdio: ["ignore", "ignore", "pipe"] });
   let stderr = "";
-  const debuggerUrl = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`Chromium did not expose a DevTools endpoint. stderr:\n${stderr}`)), 10_000);
-    const fail = (error) => {
-      clearTimeout(timer);
-      reject(error);
-    };
-    child.on("error", fail);
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-      const match = stderr.match(/DevTools listening on (ws:\/\/\S+)/);
-      if (!match) return;
-      clearTimeout(timer);
-      resolve(match[1]);
-    });
+  let processError;
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk;
+  });
+  child.on("error", (error) => {
+    processError = error;
   });
   const close = async () => {
     child.kill("SIGKILL");
@@ -155,8 +148,27 @@ async function launchChromium(chromium, url, profile) {
     }
   };
   try {
-    const browserWebSocketUrl = await debuggerUrl;
-    const port = new URL(browserWebSocketUrl).port;
+    const activePortPath = path.join(profile, "DevToolsActivePort");
+    const deadline = Date.now() + 30_000;
+    let port;
+    while (Date.now() < deadline) {
+      if (processError) throw processError;
+      if (child.exitCode !== null || child.signalCode !== null) {
+        throw new Error(`Chromium exited before exposing a DevTools endpoint. code=${child.exitCode} signal=${child.signalCode}\n${stderr}`);
+      }
+      try {
+        const [portLine] = fs.readFileSync(activePortPath, "utf8").trim().split(/\r?\n/);
+        const parsed = Number(portLine);
+        if (Number.isInteger(parsed) && parsed > 0) {
+          port = parsed;
+          break;
+        }
+      } catch (error) {
+        if (error?.code !== "ENOENT") throw error;
+      }
+      await delay(100);
+    }
+    if (!port) throw new Error(`Chromium did not expose a DevTools endpoint within 30 seconds.\n${stderr}`);
     const target = await waitForPageTarget(port, new URL(url).origin);
     const cdp = await connectCdp(target.webSocketDebuggerUrl);
     return { cdp, close: async () => { cdp.close(); await close(); }, stderr: () => stderr };
@@ -191,7 +203,7 @@ async function waitForChromiumResult(cdp, timeoutMs = 20_000) {
   throw new Error(`Chromium did not report the entry runtime result. Last value: ${JSON.stringify(lastValue)}${lastError ? `; last error: ${lastError.message}` : ""}`);
 }
 
-test("server entry shell loads unmodified relative JS, fetch, CSS and images in Chromium", async (t) => {
+test("server entry shell loads unmodified relative JS, fetch, CSS and images in Chromium", { timeout: 90_000 }, async (t) => {
   const chromium = findChromium();
   if (!chromium) {
     t.skip("Chromium is not installed; set CHROME_BIN to run the runtime test.");

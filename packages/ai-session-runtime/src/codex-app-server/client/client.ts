@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { Duplex } from "node:stream";
 import WebSocket from "ws";
 import { commandInvocation } from "@task-handoff/core/core/command-invocation";
+import { CODEX_APP_SERVER_LARGE_MESSAGE_BYTES, CODEX_APP_SERVER_MAX_MESSAGE_BYTES } from "@task-handoff/core/core/codex-app-server-wire";
 import type { AiSessionApprovalDecision } from "../../ai-session-control";
 import type { AiSessionAgentToolName } from "@task-handoff/protocol/ai-session-agent-tools";
 import type { CodexDynamicToolCall, CodexDynamicToolCallResult, CodexEphemeralStructuredTurnOptions, CodexThreadForkCapabilities, CodexThreadForkOptions, CodexThreadGoalSetOptions, CodexThreadStartOptions, CodexTurnPermissionOverrides } from "./contract";
@@ -34,6 +35,8 @@ export type CodexAppServerClientOptions = {
   endpoint?: string;
   /** Capability token file the websocket endpoint authenticates with. */
   tokenFile?: string;
+  /** Maximum inbound JSON message size accepted from the app-server transport. */
+  maxMessageBytes?: number;
   onDynamicToolCall?: (call: CodexDynamicToolCall) => Promise<CodexDynamicToolCallResult>;
   onDiagnostic?: (diagnostic: Record<string, unknown>) => void;
   // Fires once per resolved artifact version so owners can re-publish capability
@@ -42,9 +45,19 @@ export type CodexAppServerClientOptions = {
 };
 
 type PendingRequest = {
+  method: string;
   resolve: (value: JsonValue) => void;
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
+};
+
+type InboundMessageSummary = {
+  bytes: number;
+  method?: string;
+  id?: number;
+  itemType?: string;
+  threadId?: string;
+  turnId?: string;
 };
 
 export class CodexAppServerRpcError extends Error {
@@ -222,6 +235,8 @@ export class CodexAppServerClient extends EventEmitter {
   private readonly pending = new Map<number, PendingRequest>();
   private readonly mode: CodexAppServerClientMode;
   private readonly requestTimeoutMs: number;
+  private readonly maxMessageBytes: number;
+  private lastInboundMessage?: InboundMessageSummary;
   private readonly resolveVersion: (command: string) => Promise<string>;
   private readonly onDynamicToolCall?: CodexAppServerClientOptions["onDynamicToolCall"];
   private readonly onDiagnostic?: CodexAppServerClientOptions["onDiagnostic"];
@@ -246,6 +261,10 @@ export class CodexAppServerClient extends EventEmitter {
     this.requestTimeoutMs = options.requestTimeoutMs
       || Number(process.env.TASK_HANDOFF_CODEX_APP_SERVER_TIMEOUT_MS)
       || 15_000;
+    this.maxMessageBytes = options.maxMessageBytes ?? CODEX_APP_SERVER_MAX_MESSAGE_BYTES;
+    if (!Number.isSafeInteger(this.maxMessageBytes) || this.maxMessageBytes <= 0) {
+      throw new RangeError("Codex app-server max message size must be a positive integer.");
+    }
     this.resolveVersion = options.resolveVersion || resolveCodexCliVersion;
     this.onDynamicToolCall = options.onDynamicToolCall;
     this.onDiagnostic = options.onDiagnostic;
@@ -282,14 +301,19 @@ export class CodexAppServerClient extends EventEmitter {
     });
     this.child = child;
     child.stdout.on("data", (chunk) => this.onData(chunk));
-    child.once("exit", () => {
+    let disconnected = false;
+    const release = (message: string) => {
+      if (disconnected) return;
+      disconnected = true;
+      if (this.child !== child) return;
       this.child = undefined;
-      for (const [id, request] of this.pending) {
-        clearTimeout(request.timer);
-        request.reject(new Error("Codex app-server exited."));
-        this.pending.delete(id);
-      }
+      this.rejectPending(message);
       this.emit("disconnect");
+    };
+    child.once("exit", () => release("Codex app-server exited."));
+    child.on("error", (error) => {
+      this.reportTransportError(error, { transport: "stdio" });
+      release(`Codex app-server process failed: ${error.message}`);
     });
     try {
       await this.initialize();
@@ -312,11 +336,7 @@ export class CodexAppServerClient extends EventEmitter {
       this.proxyChild.removeAllListeners();
       this.proxyChild.kill("SIGTERM");
     }
-    for (const [id, request] of this.pending) {
-      clearTimeout(request.timer);
-      request.reject(new Error("Codex app-server stopped."));
-      this.pending.delete(id);
-    }
+    this.rejectPending("Codex app-server stopped.");
     this.child = undefined;
     this.proxyChild = undefined;
     this.socket = undefined;
@@ -850,7 +870,7 @@ export class CodexAppServerClient extends EventEmitter {
         this.pending.delete(id);
         reject(new Error(`Codex app-server request timed out: ${method}`));
       }, this.requestTimeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { method, resolve, reject, timer });
       if (canWriteSocket) {
         this.socket?.send(message);
       } else {
@@ -903,6 +923,7 @@ export class CodexAppServerClient extends EventEmitter {
       const socket = new WebSocket("ws://localhost/rpc", {
         createConnection: () => websocketProxyStream(proxy),
         perMessageDeflate: false,
+        maxPayload: this.maxMessageBytes,
       });
       this.socket = socket;
       let settled = false;
@@ -924,11 +945,6 @@ export class CodexAppServerClient extends EventEmitter {
           fail(new Error(
             `Codex app-server proxy exited before connect: code=${exitCode ?? "null"} signal=${signal ?? "null"}.`,
           ));
-          return;
-        }
-        if (this.proxyChild === proxy) {
-          this.proxyChild = undefined;
-          this.emit("disconnect");
         }
       });
       socket.once("error", fail);
@@ -936,21 +952,37 @@ export class CodexAppServerClient extends EventEmitter {
         settled = true;
         proxy.off("error", fail);
         socket.off("error", fail);
-        socket.on("message", (data) => this.handleLine(data.toString()));
-        socket.once("close", () => {
+        let disconnected = false;
+        const release = (message: string) => {
+          if (disconnected) return;
+          disconnected = true;
+          if (this.socket !== socket) return;
           this.socket = undefined;
+          this.rejectPending(message);
+          this.emit("disconnect");
+        };
+        socket.on("message", (data) => this.handleLine(data.toString(), rawDataBytes(data)));
+        socket.on("error", (error) => {
+          this.reportTransportError(error, { transport: "unix", socketPath }, socket);
+          release(`Codex app-server connection failed: ${error.message}`);
+          socket.terminate();
+        });
+        socket.once("close", () => {
+          release("Codex app-server disconnected.");
           if (this.proxyChild === proxy) {
             this.proxyChild = undefined;
           }
           if (!proxy.killed) {
             proxy.kill("SIGTERM");
           }
-          for (const [id, request] of this.pending) {
-            clearTimeout(request.timer);
-            request.reject(new Error("Codex app-server disconnected."));
-            this.pending.delete(id);
-          }
-          this.emit("disconnect");
+        });
+        proxy.on("error", (error) => {
+          this.reportTransportError(error, { transport: "unix", socketPath });
+          release(`Codex app-server proxy failed: ${error.message}`);
+        });
+        proxy.once("exit", (exitCode, signal) => {
+          if (this.proxyChild === proxy) this.proxyChild = undefined;
+          release(`Codex app-server proxy exited: code=${exitCode ?? "null"} signal=${signal ?? "null"}.`);
         });
         this.initialize()
           .then(() => resolve())
@@ -981,6 +1013,7 @@ export class CodexAppServerClient extends EventEmitter {
       const socket = new WebSocket(`${endpoint}/rpc`, {
         ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
         perMessageDeflate: false,
+        maxPayload: this.maxMessageBytes,
       });
       this.socket = socket;
       let settled = false;
@@ -1002,16 +1035,22 @@ export class CodexAppServerClient extends EventEmitter {
       socket.once("open", () => {
         settled = true;
         socket.off("error", fail);
-        socket.on("message", (data) => this.handleLine(data.toString()));
-        socket.once("close", () => {
+        let disconnected = false;
+        const release = (message: string) => {
+          if (disconnected) return;
+          disconnected = true;
+          if (this.socket !== socket) return;
           this.socket = undefined;
-          for (const [id, request] of this.pending) {
-            clearTimeout(request.timer);
-            request.reject(new Error("Codex app-server disconnected."));
-            this.pending.delete(id);
-          }
+          this.rejectPending(message);
           this.emit("disconnect");
+        };
+        socket.on("message", (data) => this.handleLine(data.toString(), rawDataBytes(data)));
+        socket.on("error", (error) => {
+          this.reportTransportError(error, { transport: "ws", endpoint }, socket);
+          release(`Codex app-server connection failed: ${error.message}`);
+          socket.terminate();
         });
+        socket.once("close", () => release("Codex app-server disconnected."));
         this.initialize()
           .then(() => resolve())
           .catch((error) => {
@@ -1038,7 +1077,7 @@ export class CodexAppServerClient extends EventEmitter {
     }
   }
 
-  private handleLine(line: string) {
+  private handleLine(line: string, bytes = Buffer.byteLength(line, "utf8")) {
     let message: JsonValue;
     try {
       message = JSON.parse(line) as JsonValue;
@@ -1047,6 +1086,20 @@ export class CodexAppServerClient extends EventEmitter {
     }
     const id = Number(message.id);
     const method = String(message.method || "");
+    const params = message.params && typeof message.params === "object" ? message.params as JsonValue : {};
+    const item = asRecord(params.item);
+    const summary: InboundMessageSummary = {
+      bytes,
+      ...(method ? { method } : {}),
+      ...(Number.isInteger(id) ? { id } : {}),
+      ...(typeof item.type === "string" ? { itemType: item.type } : {}),
+      ...(typeof params.threadId === "string" ? { threadId: params.threadId } : {}),
+      ...(typeof params.turnId === "string" ? { turnId: params.turnId } : {}),
+    };
+    this.lastInboundMessage = summary;
+    if (summary.bytes >= CODEX_APP_SERVER_LARGE_MESSAGE_BYTES) {
+      this.reportLargeInboundMessage(summary);
+    }
     if (!method && Number.isInteger(id)) {
       const request = this.pending.get(id);
       if (request) {
@@ -1067,7 +1120,6 @@ export class CodexAppServerClient extends EventEmitter {
         return;
       }
     }
-    const params = message.params && typeof message.params === "object" ? message.params as JsonValue : {};
     if (Number.isInteger(id)) {
       const approval = codexApprovalRequest(id, method, params);
       if (approval) {
@@ -1105,6 +1157,50 @@ export class CodexAppServerClient extends EventEmitter {
       });
     }
   }
+
+  private rejectPending(message: string) {
+    for (const [id, request] of this.pending) {
+      clearTimeout(request.timer);
+      request.reject(new Error(message));
+      this.pending.delete(id);
+    }
+  }
+
+  private reportLargeInboundMessage(summary: InboundMessageSummary) {
+    this.emitDiagnostic({
+      code: "CODEX_APP_SERVER_LARGE_MESSAGE",
+      ...summary,
+    });
+  }
+
+  private reportTransportError(
+    error: Error,
+    target: { transport: CodexAppServerClientMode["type"]; endpoint?: string; socketPath?: string },
+    socket?: WebSocket,
+  ) {
+    const wsErrorCode = typeof (error as Error & { code?: unknown }).code === "string"
+      ? (error as Error & { code: string }).code
+      : undefined;
+    const receivedBytes = socket ? codexSocketReceivedBytes(socket) : undefined;
+    this.emitDiagnostic({
+      code: "CODEX_APP_SERVER_TRANSPORT_ERROR",
+      ...target,
+      error: error.message,
+      ...(wsErrorCode ? { wsErrorCode } : {}),
+      ...(socket ? { maxMessageBytes: this.maxMessageBytes } : {}),
+      ...(receivedBytes !== undefined ? { receivedBytes } : {}),
+      ...(this.lastInboundMessage ? { lastInboundMessage: this.lastInboundMessage } : {}),
+      pendingRequests: [...this.pending.values()].slice(0, 20).map((request) => request.method),
+    });
+  }
+
+  private emitDiagnostic(diagnostic: Record<string, unknown>) {
+    try {
+      this.onDiagnostic?.(diagnostic);
+    } catch {
+      // Diagnostics must never turn a transport failure into a second failure.
+    }
+  }
 }
 
 function withThreadModelResult(thread: CodexThread, result: JsonValue): CodexThread {
@@ -1118,6 +1214,23 @@ function withThreadModelResult(thread: CodexThread, result: JsonValue): CodexThr
 
 function asRecord(value: unknown): JsonValue {
   return value && typeof value === "object" && !Array.isArray(value) ? value as JsonValue : {};
+}
+
+/**
+ * ws does not expose the rejected frame length on the error object. The
+ * receiver keeps the accumulated payload length while decoding one message, so
+ * read it defensively for diagnostics only.
+ */
+function rawDataBytes(data: WebSocket.RawData) {
+  if (Buffer.isBuffer(data)) return data.length;
+  if (Array.isArray(data)) return data.reduce((total, chunk) => total + chunk.length, 0);
+  return data.byteLength;
+}
+
+function codexSocketReceivedBytes(socket: WebSocket) {
+  const receiver = (socket as unknown as { _receiver?: { _totalPayloadLength?: unknown } })._receiver;
+  const bytes = receiver?._totalPayloadLength;
+  return typeof bytes === "number" && Number.isSafeInteger(bytes) && bytes > 0 ? bytes : undefined;
 }
 
 function promiseWithTimeout<T>(operation: Promise<T>, timeoutMs: number, message: string) {

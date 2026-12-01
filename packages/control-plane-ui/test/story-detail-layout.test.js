@@ -45,7 +45,7 @@ test("Story children keep compact spacing between expanded groups", () => {
 test("Story sidebar puts creation and list options on one row", () => {
   assert.doesNotMatch(storyView, /story-sidebar-section-label/);
   assert.match(storyView, /story-new-button" @click="openCreate">[\s\S]*?<\/button>\s*<DropdownMenu>/);
-  assert.match(storyView, /\.story-sidebar-actions \{ display:flex; align-items:center; gap:6px; padding:0 10px 10px; \}/);
+  assert.match(storyView, /\.story-sidebar-actions \{ display:flex; align-items:center; gap:6px; padding:0 10px 5px; \}/);
   assert.match(storyView, /\.story-new-button \{ flex:1 1 auto; min-width:0; \}/);
   assert.match(storyView, /\.story-view-mode-button \{ flex:0 0 32px; width:32px; height:32px;/);
 });

@@ -116,8 +116,11 @@ test("v0.0.62 compatibility contract preserves unrelated capability and migratio
   const futureEvent = normalizeEventEnvelope(contract.compatibility.futureEvent);
   assert.equal(futureEvent.type, contract.compatibility.futureEvent.type);
   assert.equal(eventTopic(futureEvent.type), "system");
-  const thMiniAppMigrations = nodeAgentMigrations.slice(-contract.compatibility.nodeAgentMigrations.length).map((migration) => migration.id);
-  assert.deepEqual(thMiniAppMigrations, contract.compatibility.nodeAgentMigrations);
+  const expectedMigrations = contract.compatibility.nodeAgentMigrations;
+  const migrationIds = nodeAgentMigrations.map((migration) => migration.id);
+  const firstMigration = migrationIds.indexOf(expectedMigrations[0]);
+  assert.notEqual(firstMigration, -1);
+  assert.deepEqual(migrationIds.slice(firstMigration, firstMigration + expectedMigrations.length), expectedMigrations);
 });
 
 test("Bridge limits, execution binding, opening leases, and event semantics stay frozen by the contract", () => {

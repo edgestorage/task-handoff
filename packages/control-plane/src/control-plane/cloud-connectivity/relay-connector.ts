@@ -131,8 +131,7 @@ export function verifyCoordinatorRelayAllocation(raw: unknown, state: { snapshot
       !sharedIdentityMatches ||
       current.status !== "active" || current.scopes.deviceAccess !== true || current.cloudControlPlaneId !== grant.controlPlaneId ||
       current.accountId !== ownerAccountId || current.bindingId !== grant.bindingId || current.bindingRevision !== grant.bindingRevision ||
-      grant.targetPublicKeyFingerprint !== current.identity.fingerprint || ticket.controlPlaneId !== grant.controlPlaneId ||
-      Date.parse(attach.expiresAt) <= Date.now() || Date.parse(grant.expiresAt) <= Date.now() || Date.parse(ticket.expiresAt) <= Date.now()) throw relayError("RELAY_ALLOCATION_AUTHORITY_INVALID");
+      grant.targetPublicKeyFingerprint !== current.identity.fingerprint || ticket.controlPlaneId !== grant.controlPlaneId) throw relayError("RELAY_ALLOCATION_AUTHORITY_INVALID");
   if (accessMode === "shared" && !grant.shareGrantId) throw relayError("RELAY_ALLOCATION_AUTHORITY_INVALID");
   if (!trustedRelayUrl(relayUrl, current.serviceOrigin)) throw relayError("UNTRUSTED_RELAY_URL");
   if (new URL(grant.relayUrl).href !== relayUrl.href) throw relayError("RELAY_ALLOCATION_AUTHORITY_INVALID");
@@ -150,7 +149,7 @@ export function verifyCoordinatorRelaySessionGrant(raw: unknown, state: { snapsh
   if ((event?.type && event.type !== "relay-session-grant") || current.status !== "active" || current.scopes.deviceAccess !== true ||
       current.cloudControlPlaneId !== grant.controlPlaneId || current.accountId !== ownerAccountId ||
       current.bindingId !== grant.bindingId || current.bindingRevision !== grant.bindingRevision ||
-      grant.targetPublicKeyFingerprint !== current.identity.fingerprint || Date.parse(grant.expiresAt) <= Date.now()) throw relayError("RELAY_SESSION_AUTHORITY_INVALID");
+      grant.targetPublicKeyFingerprint !== current.identity.fingerprint) throw relayError("RELAY_SESSION_AUTHORITY_INVALID");
   if (accessMode === "shared" && !grant.shareGrantId) throw relayError("RELAY_SESSION_AUTHORITY_INVALID");
   if (!trustedRelayUrl(relayUrl, current.serviceOrigin)) throw relayError("UNTRUSTED_RELAY_URL");
   return { allocationId: grant.allocationId, relayUrl: relayUrl.href, epoch: Date.parse(grant.issuedAt), channelKind: "access" as const, grant, ticket: grant.sessionTranscriptTicket };
@@ -183,8 +182,7 @@ export function verifyCoordinatorNodeRelayAllocation(raw: unknown, state: { snap
       current.accountId !== granteeAccountId || current.bindingId !== event.bindingId || current.bindingRevision !== event.bindingRevision ||
       // The fingerprint is what pins the node's handshake key to the claimed
       // registry entry; an event without it cannot be authenticated end to end.
-      typeof event.nodePublicKeyFingerprint !== "string" ||
-      Date.parse(attach.expiresAt) <= Date.now() || Date.parse(event.expiresAt) <= Date.now()) throw relayError("RELAY_ALLOCATION_AUTHORITY_INVALID");
+      typeof event.nodePublicKeyFingerprint !== "string") throw relayError("RELAY_ALLOCATION_AUTHORITY_INVALID");
   if (!trustedRelayUrl(relayUrl, current.serviceOrigin)) throw relayError("UNTRUSTED_RELAY_URL");
   return {
     allocationId: event.allocationId,

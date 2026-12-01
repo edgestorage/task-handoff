@@ -2,6 +2,12 @@ export const OFFICIAL_ACCOUNT_API_PROTOCOL_VERSION = "2026-08-10";
 export const MOBILE_REFRESH_RECOVERY_PROTOCOL_VERSION = "2026-10-30";
 export const CONTROL_PLANE_BINDING_PROTOCOL_VERSION = "2026-08-10";
 export const CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION = "2026-10-25";
+/**
+ * Server-challenge registration. The v1 timestamp proof above stays accepted
+ * for Control Planes released before the challenge capability; this version is
+ * the authoritative wire model once both sides advertise it.
+ */
+export const CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION_V2 = "2026-12-01";
 export const OUTBOUND_CONNECTION_PROTOCOL_VERSION = "2026-10-25";
 export const RELAY_FRAMING_PROTOCOL_VERSION = "2026-10-25";
 export const RELAY_SESSION_PROTOCOL_VERSION = "2026-10-25";

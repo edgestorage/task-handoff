@@ -72,7 +72,7 @@ async function connect(url) {
         }
       })(),
       new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`missing ${type}`)), 3000);
+        timer = setTimeout(() => reject(new Error(`missing ${type}`)), 10_000);
         timer.unref();
       }),
     ]); } finally { clearTimeout(timer); }

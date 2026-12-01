@@ -22,10 +22,15 @@ import {
   parseNodeRelayFailedControlPlaneIds,
   OfficialAudience,
   OutboundConnectionRegistrationSchema,
+  OutboundConnectionRegistrationV2Schema,
+  ControlPlaneRegistrationChallengeSchema,
+  ControlPlaneRegistrationRejectedSchema,
+  outboundConnectionRegistrationV2SigningInput,
   OFFICIAL_ACCOUNT_API_PROTOCOL_VERSION,
   CONTROL_PLANE_BINDING_PROTOCOL_VERSION,
   OUTBOUND_CONNECTION_PROTOCOL_VERSION,
   CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION,
+  CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION_V2,
   RELAY_FRAMING_PROTOCOL_VERSION,
   RelayAttachCapabilitySchema,
   RelayChannelSchema,
@@ -64,7 +69,7 @@ const at = "2026-08-10T00:00:00.000Z";
 const fingerprint = `sha256:${"a".repeat(43)}`;
 
 test("public protocol versions use independent YYYY-MM-DD constants", () => {
-  for (const version of [OFFICIAL_ACCOUNT_API_PROTOCOL_VERSION, CONTROL_PLANE_BINDING_PROTOCOL_VERSION, CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION, OUTBOUND_CONNECTION_PROTOCOL_VERSION, RELAY_FRAMING_PROTOCOL_VERSION]) {
+  for (const version of [OFFICIAL_ACCOUNT_API_PROTOCOL_VERSION, CONTROL_PLANE_BINDING_PROTOCOL_VERSION, CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION, CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION_V2, OUTBOUND_CONNECTION_PROTOCOL_VERSION, RELAY_FRAMING_PROTOCOL_VERSION]) {
     assert.match(version, /^\d{4}-\d{2}-\d{2}$/);
   }
   assert.equal(AccountApiContextSchema.safeParse({ protocolVersion: OFFICIAL_ACCOUNT_API_PROTOCOL_VERSION, audience: OfficialAudience.AccountApi }).success, true);
@@ -157,6 +162,58 @@ test("ticket, registration, and relay contracts bind authority identities", () =
   const registration = { protocolVersion: CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION, audience: OfficialAudience.CoordinatorControl, connectionId: "connection_a", processInstanceId: "process_a", reportedControlPlaneId: "control_plane_a", publicKey: "p".repeat(43), publicKeyFingerprint: fingerprint, epoch: 1, capabilities: ["request", "stream", "websocket"], issuedAt: at, expiresAt: at, signature: "s".repeat(32) };
   assert.equal(OutboundConnectionRegistrationSchema.safeParse(registration).success, true);
   assert.equal(OutboundConnectionRegistrationSchema.safeParse({ ...registration, bindingId: "binding_a" }).success, false);
+});
+
+test("v2 registration uses a Coordinator challenge and keeps rejection codes extensible", () => {
+  const challenge = {
+    type: "connect-challenge",
+    protocolVersion: CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION_V2,
+    challengeId: "registration_challenge_a",
+    nonce: "n".repeat(32),
+    serverTime: at,
+    expiresAt: at,
+  };
+  assert.equal(ControlPlaneRegistrationChallengeSchema.safeParse(challenge).success, true);
+  assert.equal(ControlPlaneRegistrationChallengeSchema.safeParse({ ...challenge, nonce: "short" }).success, false);
+  assert.equal("futureField" in ControlPlaneRegistrationChallengeSchema.parse({ ...challenge, futureField: true }), false);
+
+  const base = {
+    protocolVersion: CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION_V2,
+    audience: OfficialAudience.CoordinatorControl,
+    challengeId: challenge.challengeId,
+    nonce: challenge.nonce,
+    connectionId: "connection_a",
+    processInstanceId: "process_a",
+    reportedControlPlaneId: "control_plane_a",
+    publicKey: "p".repeat(43),
+    publicKeyFingerprint: fingerprint,
+    epoch: 1,
+    capabilities: ["request", "stream", "websocket"],
+    signature: "s".repeat(32),
+  };
+  assert.equal(OutboundConnectionRegistrationV2Schema.safeParse(base).success, true);
+  assert.equal(OutboundConnectionRegistrationV2Schema.safeParse({ ...base, issuedAt: at, expiresAt: at }).success, false);
+  assert.equal(OutboundConnectionRegistrationV2Schema.safeParse({ ...base, challengeId: undefined }).success, false);
+  assert.equal(OutboundConnectionRegistrationV2Schema.safeParse({ ...base, bindingId: "binding_a" }).success, false);
+  assert.equal(OutboundConnectionRegistrationSchema.safeParse(base).success, false, "the v1 schema must not accept v2 registrations");
+
+  const { signature: _signature, ...payload } = base;
+  const signingInput = outboundConnectionRegistrationV2SigningInput(payload);
+  assert.match(signingInput, /^task-handoff:outbound-control-registration:v2\n/);
+  assert.notEqual(signingInput, outboundConnectionRegistrationV2SigningInput({ ...payload, nonce: "n".repeat(33) }));
+
+  const rejected = {
+    type: "register-rejected",
+    code: "CONTROL_PLANE_REGISTRATION_CLOCK_SKEW",
+    message: "The Control Plane clock is out of sync with the Coordinator.",
+    retryable: true,
+    details: { serverTime: at, clientIssuedAt: at, clockSkewMs: 120_000, bindingStatus: "active", futureDetail: "ignored" },
+  };
+  const parsed = ControlPlaneRegistrationRejectedSchema.parse(rejected);
+  assert.equal(parsed.details?.clockSkewMs, 120_000);
+  assert.equal((parsed.details as Record<string, unknown> | undefined)?.futureDetail, undefined);
+  assert.equal(ControlPlaneRegistrationRejectedSchema.safeParse({ ...rejected, retryable: "yes" }).success, false);
+  assert.equal(ControlPlaneRegistrationRejectedSchema.safeParse({ ...rejected, code: "FUTURE_CODE" }).success, true);
 });
 
 test("shared authority fields are complete and resource-role scoped", () => {

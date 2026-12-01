@@ -31,6 +31,9 @@ test("Environment uses a portal popover and authoritative repository context", a
   assert.match(component, /repository\.environment\.filesChanges/);
   assert.match(component, /repository\.environment\.worktree/);
   assert.match(component, /repository\.environment\.branch/);
+  assert.match(component, /:global\(\[role="dialog"\]\.repository-environment-popover\),\s*:global\(\[role="dialog"\]\.repository-branches-popover\) \{[^}]*border: 1px solid var\(--line-strong\);[^}]*border-radius: var\(--radius\);[^}]*background: var\(--surface-inset\);[^}]*box-shadow: var\(--shadow-popover\);/s);
+  assert.match(component, /:global\(\[role="dialog"\]\.repository-environment-popover\) \{[^}]*padding: 5px;/s);
+  assert.match(component, /:global\(\[role="dialog"\]\.repository-branches-popover\) \{[^}]*padding: 5px;/s);
   assert.match(component, /\.repository-environment-trigger-detail \{[^}]*color: var\(--text-muted\);/);
   assert.match(component, /\.repository-environment-trigger-branch \{[^}]*color: inherit;/);
   assert.doesNotMatch(component, /executionLocation|<Laptop/);

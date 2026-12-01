@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Redirect, router, Stack } from 'expo-router';
+import { Redirect, router, Stack, useNavigation } from 'expo-router';
+import { CommonActions } from 'expo-router/react-navigation';
 import type { ControlPlaneDirectoryEntry } from '@task-handoff/cloud-contracts/mobile';
 
 import { Screen } from '../src/components/Screen';
@@ -18,6 +19,7 @@ export default function CloudControlPlanesScreen() {
 }
 
 function CloudControlPlanesContent() {
+  const navigation = useNavigation();
   const { colors } = useMobileTheme();
   const { locale, t } = useI18n();
   const zh = locale === 'zh-CN';
@@ -72,7 +74,15 @@ function CloudControlPlanesContent() {
         updatedAt: now,
       });
       await mobileProfileStore.put(profile);
-      router.replace('/(tabs)/(main)/inbox');
+      navigation.dispatch((state) => {
+        const workspaceState = {
+          ...state,
+          index: 0,
+          routes: [{ name: '(tabs)', params: { screen: '(main)', params: { screen: 'inbox' } } }],
+          preloadedRoutes: [],
+        };
+        return CommonActions.reset(workspaceState);
+      });
     } catch (cause) {
       setError(cloudMobileErrorMessage(cause, zh));
     }

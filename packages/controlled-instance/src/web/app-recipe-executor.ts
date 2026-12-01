@@ -282,7 +282,8 @@ function appArchiveError(error: unknown) {
   if (error instanceof AppRecipeExecutionError) return error;
   if (error instanceof ArchiveArtifactError) {
     const code = error.code === "invalid_artifact_url" ? "invalid_builtin_recipe" : error.code;
-    return new AppRecipeExecutionError(code, error.message, error.retryable);
+    const message = code === "checksum_mismatch" ? "Artifact checksum does not match the built-in recipe." : error.message;
+    return new AppRecipeExecutionError(code, message, error.retryable);
   }
   return error;
 }

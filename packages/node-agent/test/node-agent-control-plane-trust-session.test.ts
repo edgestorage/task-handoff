@@ -73,33 +73,36 @@ function sign(node: ReturnType<typeof ed25519Identity>, payload: Record<string, 
 test("node-agent Control Plane trust outcome binds the node signature, allocation, CP key and access context", () => {
   const { node, expectation, payload } = fixture();
   const outcome = sign(node, payload);
-  assert.deepEqual(verifyNodeAgentControlPlaneTrustOutcome({ outcome, expectation, now: NOW }), outcome);
+  assert.deepEqual(verifyNodeAgentControlPlaneTrustOutcome({ outcome, expectation }), outcome);
 
   const tampered = { ...outcome, reason: "key-changed" };
-  assert.throws(() => verifyNodeAgentControlPlaneTrustOutcome({ outcome: tampered, expectation, now: NOW }), { code: "NODE_AGENT_CONTROL_PLANE_TRUST_OUTCOME_SIGNATURE_INVALID" });
+  assert.throws(() => verifyNodeAgentControlPlaneTrustOutcome({ outcome: tampered, expectation }), { code: "NODE_AGENT_CONTROL_PLANE_TRUST_OUTCOME_SIGNATURE_INVALID" });
 
   const wrongAllocation = sign(node, { ...payload, allocationId: "allocation_other" });
-  assert.throws(() => verifyNodeAgentControlPlaneTrustOutcome({ outcome: wrongAllocation, expectation, now: NOW }), { code: "NODE_AGENT_CONTROL_PLANE_TRUST_OUTCOME_MISMATCH" });
+  assert.throws(() => verifyNodeAgentControlPlaneTrustOutcome({ outcome: wrongAllocation, expectation }), { code: "NODE_AGENT_CONTROL_PLANE_TRUST_OUTCOME_MISMATCH" });
 
   const wrongControlPlane = ed25519Identity("control_plane_other");
   const wrongControlPlaneOutcome = sign(node, { ...payload, controlPlanePublicKeyFingerprint: nodeRelayFingerprint(wrongControlPlane.publicKey) });
-  assert.throws(() => verifyNodeAgentControlPlaneTrustOutcome({ outcome: wrongControlPlaneOutcome, expectation, now: NOW }), { code: "NODE_AGENT_CONTROL_PLANE_TRUST_OUTCOME_MISMATCH" });
+  assert.throws(() => verifyNodeAgentControlPlaneTrustOutcome({ outcome: wrongControlPlaneOutcome, expectation }), { code: "NODE_AGENT_CONTROL_PLANE_TRUST_OUTCOME_MISMATCH" });
 
   const wrongAccess = sign(node, { ...payload, access: { accountId: "account_other", ownerAccountId: "account_other", accessMode: "owner" } });
-  assert.throws(() => verifyNodeAgentControlPlaneTrustOutcome({ outcome: wrongAccess, expectation, now: NOW }), { code: "NODE_AGENT_CONTROL_PLANE_TRUST_ACCESS_MISMATCH" });
+  assert.throws(() => verifyNodeAgentControlPlaneTrustOutcome({ outcome: wrongAccess, expectation }), { code: "NODE_AGENT_CONTROL_PLANE_TRUST_ACCESS_MISMATCH" });
 
   const wrongNodeFingerprint = sign(node, { ...payload, nodePublicKeyFingerprint: `sha256:${"A".repeat(43)}` });
-  assert.throws(() => verifyNodeAgentControlPlaneTrustOutcome({ outcome: wrongNodeFingerprint, expectation, now: NOW }), { code: "NODE_AGENT_CONTROL_PLANE_TRUST_NODE_KEY_MISMATCH" });
+  assert.throws(() => verifyNodeAgentControlPlaneTrustOutcome({ outcome: wrongNodeFingerprint, expectation }), { code: "NODE_AGENT_CONTROL_PLANE_TRUST_NODE_KEY_MISMATCH" });
 });
 
-test("node-agent Control Plane trust outcome rejects expired pending requests and malformed states", () => {
+test("node-agent Control Plane trust outcome leaves freshness to the authoritative clock and rejects malformed states", () => {
   const { node, expectation, payload } = fixture();
   const expired = sign(node, { ...payload, expiresAt: "2026-10-26T09:59:59.999Z" });
-  assert.throws(() => verifyNodeAgentControlPlaneTrustOutcome({ outcome: expired, expectation, now: NOW }), { code: "NODE_AGENT_CONTROL_PLANE_TRUST_OUTCOME_EXPIRED" });
+  assert.deepEqual(verifyNodeAgentControlPlaneTrustOutcome({ outcome: expired, expectation }), expired);
+
+  const skewed = sign(node, { ...payload, issuedAt: "2026-10-26T12:30:00.000Z", expiresAt: "2026-10-27T12:30:00.000Z" });
+  assert.deepEqual(verifyNodeAgentControlPlaneTrustOutcome({ outcome: skewed, expectation }), skewed);
 
   const contradictory = { ...payload, reason: "rejected", signature: "s".repeat(86) };
-  assert.throws(() => verifyNodeAgentControlPlaneTrustOutcome({ outcome: contradictory, expectation, now: NOW }), { code: "NODE_AGENT_CONTROL_PLANE_TRUST_OUTCOME_INVALID" });
+  assert.throws(() => verifyNodeAgentControlPlaneTrustOutcome({ outcome: contradictory, expectation }), { code: "NODE_AGENT_CONTROL_PLANE_TRUST_OUTCOME_INVALID" });
 
   const unknownField = { ...payload, channelKey: "must-not-cross-the-wire", signature: "s".repeat(86) };
-  assert.throws(() => verifyNodeAgentControlPlaneTrustOutcome({ outcome: unknownField, expectation, now: NOW }), { code: "NODE_AGENT_CONTROL_PLANE_TRUST_OUTCOME_INVALID" });
+  assert.throws(() => verifyNodeAgentControlPlaneTrustOutcome({ outcome: unknownField, expectation }), { code: "NODE_AGENT_CONTROL_PLANE_TRUST_OUTCOME_INVALID" });
 });

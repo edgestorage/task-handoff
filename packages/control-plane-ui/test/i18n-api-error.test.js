@@ -25,6 +25,42 @@ test("a cloud binding recovery error tells the user where to unblock sign-in", (
   );
 });
 
+test("cloud registration failures use distinct actionable messages", () => {
+  const cases = [
+    [
+      "CLOUD_CLOCK_SKEW",
+      "Your computer's clock differs too much from the cloud platform, so cloud registration was rejected. Turn on automatic date and time, then retry.",
+      "本机时间与云平台相差较大，云平台拒绝了注册。请开启系统自动时间同步，校准时间后重试。",
+    ],
+    [
+      "CLOUD_BINDING_CREDENTIAL_REQUIRED",
+      "This Control Plane's saved binding is missing its cloud credential. Sign in again and complete the binding to restore it.",
+      "本地绑定缺少云端凭据，无法恢复注册。请重新登录并完成绑定。",
+    ],
+    [
+      "CLOUD_CONTROL_REGISTRATION_RETRY_REQUIRED",
+      "The cloud registration challenge expired or is no longer valid. Start the sign-in or binding again.",
+      "云端注册验证已过期或失效，请重新发起登录或绑定。",
+    ],
+    [
+      "CLOUD_CONTROL_REGISTRATION_REJECTED",
+      "The cloud platform rejected this Control Plane's registration. Check the cloud binding and try again.",
+      "云平台拒绝了此控制面板的注册，请检查云端绑定状态后重试。",
+    ],
+  ];
+
+  for (const [code, englishMessage, chineseMessage] of cases) {
+    const error = { code, message: `raw server diagnostic for ${code}` };
+    assert.equal(translateApiError(error, english), englishMessage);
+    assert.equal(translateApiError(error, chinese), chineseMessage);
+  }
+
+  const clockSkew = translateApiError({ code: "CLOUD_CLOCK_SKEW" }, english);
+  const clockSkewChinese = translateApiError({ code: "CLOUD_CLOCK_SKEW" }, chinese);
+  assert.doesNotMatch(clockSkew, /unbind/i);
+  assert.doesNotMatch(clockSkewChinese, /解绑/);
+});
+
 test("remote desktop failures use actionable localized messages", () => {
   const cases = [
     ["REMOTE_DESKTOP_TURN_UNAVAILABLE", "Remote desktop relay configuration is unavailable. Check the TURN service and its clock health, then try again.", "远程桌面中继配置不可用。请检查 TURN 服务和时钟健康状态后重试。"],

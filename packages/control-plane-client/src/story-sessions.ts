@@ -1,5 +1,5 @@
 import type { AiSessionForest, AiSessionHierarchyRecord, AiSessionTreeNode } from "@task-handoff/protocol/ai-session-hierarchy";
-import type { AiSessionSummary } from "@task-handoff/protocol/ai-sessions";
+import type { AiSessionHistoryItem, AiSessionHistoryList, AiSessionSummary } from "@task-handoff/protocol/ai-sessions";
 import { isAiSessionApprovalPending } from "./ai-session-state.ts";
 
 export type StorySessionAttention = "unread" | "running" | "failed" | "approval";
@@ -62,4 +62,30 @@ export function latestStorySessionForCreation<T extends StorySessionInheritanceR
 ): T | undefined {
   return storySessionRootsInForest(forest, storyId, instanceIds)
     .find((root) => root.session.actions?.close !== false)?.session;
+}
+
+export type StorySessionHistoryEntry<Instance> = { instance: Instance; item: AiSessionHistoryItem };
+
+export async function loadStorySessionHistory<Instance extends { id: string }>(
+  storyId: string,
+  ownerInstances: readonly Instance[],
+  readHistory: (instanceId: string) => Promise<AiSessionHistoryList>,
+) {
+  const results = await Promise.allSettled(ownerInstances.map(async (instance) => ({ instance, items: (await readHistory(instance.id)).items })));
+  const entries: StorySessionHistoryEntry<Instance>[] = [];
+  let failedCount = 0;
+  for (const result of results) {
+    if (result.status === "rejected") {
+      failedCount += 1;
+      continue;
+    }
+    const { instance, items } = result.value;
+    for (const item of items) if (item.storyId === storyId) entries.push({ instance, item });
+  }
+  entries.sort((left, right) => Date.parse(right.item.lastActiveAt) - Date.parse(left.item.lastActiveAt));
+  return { entries, failedCount };
+}
+
+export function storySessionHistoryTitle(item: AiSessionHistoryItem): string | undefined {
+  return item.title?.trim() || item.userPrompt?.trim() || item.lastMessage?.trim() || undefined;
 }

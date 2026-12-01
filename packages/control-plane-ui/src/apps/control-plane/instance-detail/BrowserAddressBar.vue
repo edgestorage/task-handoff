@@ -163,10 +163,10 @@ defineExpose({ focusAddress });
 </script>
 
 <style scoped>
-.browser-address-form { display:flex; min-width:0; height:30px; flex:1; align-items:center; gap:7px; border:1px solid var(--line); border-radius:6px; padding:0 9px; background:var(--surface-inset); }
+.browser-address-form { display:flex; min-width:0; height:30px; flex:1; align-items:center; gap:7px; border:1px solid var(--line); border-radius:6px; padding:0 9px; background:var(--surface-inset); box-shadow:0 0 0 0 transparent; transition:border-color 160ms ease,box-shadow 180ms ease; }
 .browser-address-form:not([data-home]):focus-within { border-color:var(--brand-accent); box-shadow:0 0 0 2px var(--brand-accent-soft); }
-.browser-address-form[data-home] { min-height:46px; height:auto; gap:10px; border-radius:24px; padding:4px 6px 4px 14px; box-shadow:var(--shadow-soft); }
-.browser-address-form[data-home]:focus-within { background:var(--brand-accent-soft); }
+.browser-address-form[data-home] { min-height:46px; height:auto; gap:10px; border-radius:24px; padding:4px 6px 4px 14px; box-shadow:var(--shadow-soft),0 0 0 0 transparent; }
+.browser-address-form[data-home]:focus-within { border-color:color-mix(in srgb,var(--brand-accent) 44%,var(--line)); background:var(--surface-inset); box-shadow:var(--shadow-soft),0 0 0 3px var(--brand-accent-soft); }
 .browser-address-icon { flex:none; color:var(--text-muted); }
 .browser-address-input { flex:1; min-width:0; height:100%; border:0; border-radius:0; padding:0; background:transparent; box-shadow:none; color:var(--text); font-size:13px; }
 .browser-address-input:focus-visible { box-shadow:none; }
@@ -178,6 +178,7 @@ defineExpose({ focusAddress });
 .browser-address-suggestion[aria-selected="true"] { background:var(--surface-hover); color:var(--text); }
 .browser-address-suggestion-copy { display:grid; min-width:0; }
 .browser-address-suggestion-copy > span, .browser-address-suggestion-copy > small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; letter-spacing:0; }
-.browser-address-suggestion-copy > span { color:var(--text); font-size:13px; font-weight:500; }
+.browser-address-suggestion-copy > span { color:var(--text); font-size:13px; font-weight:400; }
 .browser-address-suggestion-copy > small { color:var(--text-muted); font-size:12px; font-weight:400; }
+@media (prefers-reduced-motion: reduce) { .browser-address-form { transition:none; } }
 </style>

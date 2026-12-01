@@ -36,12 +36,6 @@ test("resource plus separates opening the home from the delayed resource menu", 
     "../../../components/ui/button": { Button: stub("button") },
     "../../../components/ui/scroll-area": { ScrollArea: stub("div") },
   };
-  modules["../../../components/ui/tooltip"] = {
-    Tooltip: compileComponent("components/ui/tooltip/Tooltip.vue", modules),
-    TooltipContent: compileComponent("components/ui/tooltip/TooltipContent.vue", modules),
-    TooltipProvider: compileComponent("components/ui/tooltip/TooltipProvider.vue", modules),
-    TooltipTrigger: compileComponent("components/ui/tooltip/TooltipTrigger.vue", modules),
-  };
   modules["../../../components/ui/dropdown-menu"] = {
     DropdownMenu: compileComponent("components/ui/dropdown-menu/DropdownMenu.vue", modules),
     DropdownMenuTrigger: compileComponent("components/ui/dropdown-menu/DropdownMenuTrigger.vue", modules),
@@ -74,9 +68,9 @@ test("resource plus separates opening the home from the delayed resource menu", 
 
   outside.focus();
   pointer(trigger, "pointerenter");
-  await wait(240);
+  await wait(400);
   assert.equal(menu(), null);
-  await wait(800);
+  await wait(150);
   assert.ok(menu()?.closest("body > [data-reka-popper-content-wrapper]"), errors.join("\n"));
 
   pointer(trigger, "pointerleave");
@@ -106,7 +100,7 @@ test("resource plus separates opening the home from the delayed resource menu", 
 
   pointer(trigger, "pointerenter");
   contextKey.value = "session-two";
-  await wait(1040);
+  await wait(300);
   assert.equal(menu(), null);
 
   expanded.value = true;
@@ -116,7 +110,7 @@ test("resource plus separates opening the home from the delayed resource menu", 
   assert.equal(homeTab.getAttribute("aria-selected"), "true");
   assert.match(homeTab.textContent, /New tab/);
   pointer(homeTab, "pointerenter");
-  await wait(1040);
+  await wait(300);
   assert.equal(menu(), null);
   const close = homeTab.querySelector(".session-tab-close");
   assert.ok(close);
