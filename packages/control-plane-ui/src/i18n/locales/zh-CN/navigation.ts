@@ -15,6 +15,13 @@ export const navigation = {
   workbenchView: "工作台视图",
   windowControls: "窗口控制",
   controlPlane: "控制面板",
+  securityWarnings: {
+    cloudDeviceTrustAutoApprove: {
+      title: "云设备信任自动审批已开启",
+      prefix: "云设备无需人工批准即可建立信任。审核结束后请移除",
+      suffix: "并重启控制面。",
+    },
+  },
   approvals: "审批",
   collapseApprovals: "收起审批",
   expandApprovals: "展开审批",

@@ -110,7 +110,7 @@ const isolatedAccessContextCases: Array<{
   { name: "stale share revision", context: () => authContext({ shareRevision: 1 }), expected: "authorization-stale" },
 ];
 
-async function createFixture() {
+async function createFixture(options: { autoApproveRequests?: boolean } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "control-plane-device-trust-"));
   const database = await createControlPlaneDatabase(controlPlaneStorePaths(root));
   const seededAt = new Date(START).toISOString();
@@ -140,19 +140,22 @@ async function createFixture() {
   };
   const changes: { bindingId: string; revision: number }[] = [];
   const closedPins: { pinId: string; reason: string }[] = [];
-  const service = new CloudDeviceTrustService(
+  const createService = (autoApproveRequests = options.autoApproveRequests ?? false) => new CloudDeviceTrustService(
     createControlPlaneDeviceTrustStore(database),
     (roleId, repository) => resolveRole(roleId, repository),
     {
       clock: () => now,
+      autoApproveRequests,
       onChanged: (change) => { changes.push(change); },
       closePinSessions: (pin, reason) => { closedPins.push({ pinId: pin.id, reason }); },
     },
   );
+  const service = createService();
   return {
     root,
     database,
     service,
+    createService,
     changes,
     closedPins,
     advance(milliseconds: number) { now += milliseconds; },
@@ -166,6 +169,115 @@ async function createFixture() {
     },
   };
 }
+
+test("auto-approval remains disabled when the environment option is absent", async () => {
+  const fixture = await createFixture({ autoApproveRequests: false });
+  try {
+    const observed = await fixture.service.observeClient(authContext());
+    assert.equal(observed.kind, "pending");
+    const records = await fixture.service.list(BINDING_ID);
+    assert.equal(records.pins.length, 0);
+    assert.equal(records.requests[0]?.status, "pending");
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("auto-approval activates a first-seen device and records the system actor", async () => {
+  const fixture = await createFixture({ autoApproveRequests: true });
+  try {
+    const observed = await fixture.service.observeClient(authContext());
+    assert.equal(observed.kind, "active");
+    if (observed.kind !== "active") return;
+    assert.equal(observed.pin.roleId, "role_admin");
+    assert.equal(observed.pin.approvedByActorType, "system");
+    assert.equal(observed.pin.approvedByActorId, "control-plane");
+
+    const records = await fixture.service.list(BINDING_ID);
+    assert.equal(records.pins.filter((pin) => pin.status === "active").length, 1);
+    const approvedRequest = records.requests.find((entry) => entry.approvedPinId === observed.pin.id);
+    assert.equal(approvedRequest?.status, "approved");
+    assert.equal(approvedRequest?.decidedByActorType, "system");
+    assert.equal(approvedRequest?.decidedByActorId, "control-plane");
+    assert.equal(approvedRequest?.decisionReason, "auto-approve-environment");
+    const approvalAudit = records.audit.find((entry) => entry.action === "request-approved" && entry.requestId === approvedRequest?.id);
+    assert.equal(approvalAudit?.actorType, "system");
+    assert.equal(approvalAudit?.actorId, "control-plane");
+    assert.equal(approvalAudit?.reason, "auto-approve-environment");
+    assert.deepEqual(fixture.closedPins, []);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("auto-approval activates an existing pending request", async () => {
+  const fixture = await createFixture();
+  try {
+    const pending = await fixture.service.observeClient(authContext());
+    assert.equal(pending.kind, "pending");
+    if (pending.kind !== "pending") return;
+
+    const observed = await fixture.createService(true).observeClient(authContext());
+    assert.equal(observed.kind, "active");
+    if (observed.kind !== "active") return;
+    const records = await fixture.service.list(BINDING_ID);
+    assert.equal(records.pins.find((pin) => pin.id === observed.pin.id)?.status, "active");
+    assert.equal(records.requests.find((request) => request.id === pending.request.id)?.status, "approved");
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("auto-approval fails closed when the requested local role is unavailable", async () => {
+  const fixture = await createFixture();
+  try {
+    const pending = await fixture.service.observeClient(authContext());
+    assert.equal(pending.kind, "pending");
+    if (pending.kind !== "pending") return;
+    fixture.setRoleResolver(async (roleId) => {
+      if (roleId === "role_admin") throw Object.assign(new Error("archived"), { code: "CONTROL_PLANE_ROLE_INACTIVE" });
+      return operatorRole;
+    });
+
+    await assert.rejects(
+      () => fixture.createService(true).observeClient(authContext()),
+      { code: "CLOUD_DEVICE_TRUST_ROLE_UNAVAILABLE" },
+    );
+    const records = await fixture.service.list(BINDING_ID);
+    assert.equal(records.pins.length, 0);
+    assert.equal(records.requests.find((request) => request.id === pending.request.id)?.status, "pending");
+    assert.equal(records.audit.some((entry) => entry.action === "request-approved"), false);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("auto-reapproval closes the superseded pin sessions and installs one new pin", async () => {
+  const fixture = await createFixture({ autoApproveRequests: true });
+  try {
+    const first = await fixture.service.observeClient(authContext());
+    assert.equal(first.kind, "active");
+    if (first.kind !== "active") return;
+
+    fixture.setRoleResolver(async (roleId) => roleId === "role_admin"
+      ? { ...adminRole, authorizationRevision: adminRole.authorizationRevision + 1 }
+      : operatorRole);
+    fixture.advance(1_000);
+    const reapproved = await fixture.service.observeClient(authContext());
+    assert.equal(reapproved.kind, "active");
+    if (reapproved.kind !== "active") return;
+    assert.notEqual(reapproved.pin.id, first.pin.id);
+    assert.deepEqual(fixture.closedPins, [{ pinId: first.pin.id, reason: "device-trust-reapproval-required" }]);
+
+    const records = await fixture.service.list(BINDING_ID);
+    assert.equal(records.pins.find((pin) => pin.id === first.pin.id)?.status, "revoked");
+    assert.equal(records.pins.find((pin) => pin.id === first.pin.id)?.revokeReason, "local-role-changed");
+    assert.deepEqual(records.pins.filter((pin) => pin.status === "active").map((pin) => pin.id), [reapproved.pin.id]);
+    assert.equal(records.requests.find((request) => request.approvedPinId === reapproved.pin.id)?.decisionReason, "auto-approve-environment");
+  } finally {
+    await fixture.cleanup();
+  }
+});
 
 test("pending observation keeps one request and an absolute 24h expiry until explicit retry", async () => {
   const fixture = await createFixture();

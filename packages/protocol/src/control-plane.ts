@@ -1276,6 +1276,16 @@ export const ControlPlaneHealthResponseSchema = z.object({
   }).loose(),
 }).loose();
 
+export const ControlPlaneSecurityWarningCode = {
+  CloudDeviceTrustAutoApprove: "cloud-device-trust-auto-approve",
+} as const;
+
+export const ControlPlaneSecurityWarningSchema = z.object({
+  code: z.string().trim().min(1).max(120),
+}).strip();
+
+export type ControlPlaneSecurityWarning = z.infer<typeof ControlPlaneSecurityWarningSchema>;
+
 export const UpdateChannelSchema = z.enum(["stable", "beta", "alpha"]);
 export const RuntimeArtifactIdentitySchema = z.object({
   packageName: z.literal("@task-handoff/controlled-instance"),

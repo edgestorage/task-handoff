@@ -184,7 +184,11 @@ test("desktop child process environment does not rewrite PATH on unsupported pla
 });
 
 test("Windows desktop child processes receive the packaged application version", () => {
-  const env = buildDesktopChildProcessEnv({ Path: "C:\\custom", KEEP: "yes" }, {
+  const env = buildDesktopChildProcessEnv({
+    Path: "C:\\custom",
+    KEEP: "yes",
+    TASK_HANDOFF_CLOUD_DEVICE_TRUST_AUTO_APPROVE: "1",
+  }, {
     cloudEnvironmentModulePath: null,
     platform: "win32",
     packaged: true,
@@ -194,6 +198,7 @@ test("Windows desktop child processes receive the packaged application version",
   assert.equal(env.KEEP, "yes");
   assert.equal(env.ELECTRON_RUN_AS_NODE, "1");
   assert.equal(env.TASK_HANDOFF_VERSION, "0.0.9");
+  assert.equal(env.TASK_HANDOFF_CLOUD_DEVICE_TRUST_AUTO_APPROVE, "1");
 });
 
 test("desktop child process environment materializes packaged runtime identity and structured overrides", () => {

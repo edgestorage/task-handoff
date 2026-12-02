@@ -193,6 +193,10 @@ The script checks the host, installs Node.js 24 and Docker when needed, installs
 
 The Node Agent and controlled-instance runtime use the same package on either Node.js or Bun. Each process detects its runtime automatically, so no selector is required. Pass `--js-runtime bun` (or set `TASK_HANDOFF_JS_RUNTIME=bun` for a managed container) only when you want to override that detection. Node.js and npm remain required by the current installation, self-update, and node-update paths.
 
+### App Review device trust
+
+For an App Store review environment that connects mobile clients through the cloud relay, start the Control Plane with `TASK_HANDOFF_CLOUD_DEVICE_TRUST_AUTO_APPROVE=1`. Cloud device trust requests are then approved automatically, and the Control Plane shows a persistent security warning until the variable is removed and the service is restarted. This setting affects only cloud device trust; it does not bypass other Control Plane approvals. On systemd installations, add it to `/etc/task-handoff/control-plane.env` and restart `task-handoff-control-plane.service`. Remove it immediately after review.
+
 Use `--install-source china` or `--install-source official` to select a source profile explicitly:
 
 ```sh

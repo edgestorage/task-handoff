@@ -25,6 +25,7 @@ import { deviceComparisonCode, fingerprintDevicePublicKey } from "../cloud-conne
 export const CLOUD_DEVICE_TRUST_REQUEST_TTL_MS = 24 * 60 * 60_000;
 const CLOUD_DEVICE_TRUST_UPDATE_RETRIES = 3;
 const SYSTEM_ACTOR: CloudDeviceTrustActor = Object.freeze({ type: "system", id: "control-plane", roleIds: [], permissionIds: [] });
+const AUTO_APPROVE_REASON = "auto-approve-environment";
 
 export type CloudDeviceTrustResolvedRole = { roleIds: string[]; permissionIds: ControlPlanePermissionId[]; authorizationRevision: number };
 export type CloudDeviceTrustRoleResolver = (
@@ -66,6 +67,7 @@ export class CloudDeviceTrustService {
   private readonly options: {
     clock?: () => number;
     requestTtlMs?: number;
+    autoApproveRequests?: boolean;
     closePinSessions?: (pin: CloudDevicePinRecord, reason: string) => Promise<void> | void;
     closeAllSessions?: (reason: string) => Promise<void> | void;
     onChanged?: (change: { bindingId: string; revision: number }) => Promise<void> | void;
@@ -78,6 +80,7 @@ export class CloudDeviceTrustService {
     options: {
       clock?: () => number;
       requestTtlMs?: number;
+      autoApproveRequests?: boolean;
       closePinSessions?: (pin: CloudDevicePinRecord, reason: string) => Promise<void> | void;
       closeAllSessions?: (reason: string) => Promise<void> | void;
       onChanged?: (change: { bindingId: string; revision: number }) => Promise<void> | void;
@@ -91,7 +94,7 @@ export class CloudDeviceTrustService {
 
   async observeClient(input: CloudClientAuthContext, options: { explicitRetry?: boolean } = {}): Promise<CloudDeviceObservation> {
     const now = this.clock();
-    let result: { observation: CloudDeviceObservation; revision?: number } | undefined;
+    let result: { observation: CloudDeviceObservation; revision?: number; closePins?: Array<{ pin: CloudDevicePinRecord; reason: string }> } | undefined;
     for (let attempt = 0; attempt < CLOUD_DEVICE_TRUST_UPDATE_RETRIES; attempt += 1) {
       try {
         result = await this.store.transaction(async (repository) => {
@@ -99,7 +102,7 @@ export class CloudDeviceTrustService {
           const revision = observed.changed && observed.observation.kind !== "authorization-stale"
             ? await repository.cloudDeviceTrust.advanceRevision(input.accessContext.bindingId, Date.parse(observationTimestamp(observed.observation)))
             : undefined;
-          return { observation: observed.observation, revision };
+          return { observation: observed.observation, revision, closePins: observed.closePins };
         });
         break;
       } catch (error) {
@@ -108,9 +111,10 @@ export class CloudDeviceTrustService {
     }
     if (!result) throw new CloudDeviceTrustError("CLOUD_DEVICE_TRUST_REVISION_CONFLICT", "The device trust state changed while it was being read.", 409);
     const { observation, revision } = result;
-    if (observation.kind === "pending") {
-      for (const pin of observation.revokedPins ?? []) await this.closePinSessions(pin, "device-trust-reapproval-required");
-    }
+    const closePins = result.closePins ?? (observation.kind === "pending"
+      ? (observation.revokedPins ?? []).map((pin) => ({ pin, reason: "device-trust-reapproval-required" }))
+      : []);
+    for (const { pin, reason } of closePins) await this.closePinSessions(pin, reason);
     if (revision !== undefined) await this.publishChanged(input.accessContext.bindingId, revision);
     return observation;
   }
@@ -266,7 +270,7 @@ export class CloudDeviceTrustService {
     input: CloudClientAuthContext,
     now: Date,
     explicitRetry: boolean,
-  ): Promise<{ observation: CloudDeviceObservation; changed: boolean }> {
+  ): Promise<{ observation: CloudDeviceObservation; changed: boolean; closePins?: Array<{ pin: CloudDevicePinRecord; reason: string }> }> {
     const devices = repository.cloudDeviceTrust;
     const active = await devices.findActivePin(input.accessContext);
     if (active) {
@@ -277,11 +281,13 @@ export class CloudDeviceTrustService {
         if (!isRoleUnavailable(error)) throw error;
         const revoked = await this.revokePinForReapproval(devices, active, now, "local-role-unavailable");
         const { request } = await this.createOrRefreshRequest(devices, input, now, "role-changed");
+        if (this.options.autoApproveRequests) return this.autoApproveInRepository(repository, request, now, [revoked]);
         return { observation: { kind: "pending", request, reason: request.reason, revokedPins: [revoked] }, changed: true };
       }
       if (role.roleIds.length === 0 || role.authorizationRevision > active.authorizationRevision) {
         const revoked = await this.revokePinForReapproval(devices, active, now, "local-role-changed");
         const { request } = await this.createOrRefreshRequest(devices, input, now, "role-changed");
+        if (this.options.autoApproveRequests) return this.autoApproveInRepository(repository, request, now, [revoked]);
         return { observation: { kind: "pending", request, reason: request.reason, revokedPins: [revoked] }, changed: true };
       }
       const incomingRevision = input.ticket.shareRevision;
@@ -331,6 +337,7 @@ export class CloudDeviceTrustService {
         throw new CloudDeviceTrustError("CLOUD_DEVICE_TRUST_REVISION_CONFLICT", "The device approval request changed while it was being refreshed.", 409);
       }
       if (refreshed.changed) await this.audit(devices, "request-refreshed", refreshed.request, SYSTEM_ACTOR);
+      if (this.options.autoApproveRequests) return this.autoApproveInRepository(repository, refreshed.request, now);
       return { observation: { kind: "pending", request: refreshed.request, reason: refreshed.request.reason }, changed: refreshed.changed };
     }
     if (latest?.status === "expired" && !explicitRetry) return { observation: { kind: "expired", request: latest }, changed: false };
@@ -351,9 +358,37 @@ export class CloudDeviceTrustService {
       ? []
       : await Promise.all(this.supersededPins(pins, input).map((pin) => this.revokePinForReapproval(devices, pin, now, reason)));
     const refreshed = await this.createOrRefreshRequest(devices, input, now, reason);
+    if (this.options.autoApproveRequests) return this.autoApproveInRepository(repository, refreshed.request, now, revokedPins);
     return {
       observation: { kind: "pending", request: refreshed.request, reason: refreshed.request.reason, ...(revokedPins.length ? { revokedPins } : {}) },
       changed: refreshed.changed || revokedPins.length > 0,
+    };
+  }
+
+  private async autoApproveInRepository(
+    repository: ControlPlaneDeviceTrustTransaction,
+    request: CloudDeviceTrustRequestRecord,
+    now: Date,
+    supersededPins: CloudDevicePinRecord[] = [],
+  ): Promise<{ observation: CloudDeviceObservation; changed: boolean; closePins?: Array<{ pin: CloudDevicePinRecord; reason: string }> }> {
+    const role = await this.resolveApprovalRole(repository, request.cloudAccessRoleId);
+    const approved = await this.approveInRepository(repository, {
+      requestId: request.id,
+      expectedFingerprint: fingerprintDevicePublicKey(request.devicePublicKey),
+      expectedRevision: request.revision,
+      actor: SYSTEM_ACTOR,
+      reason: AUTO_APPROVE_REASON,
+      role,
+      now,
+    });
+    const closePins = [
+      ...supersededPins.map((pin) => ({ pin, reason: "device-trust-reapproval-required" })),
+      ...(approved.previousPin ? [{ pin: approved.previousPin, reason: "superseded-by-approval" }] : []),
+    ];
+    return {
+      observation: { kind: "active", pin: approved.pin, role },
+      changed: true,
+      ...(closePins.length ? { closePins } : {}),
     };
   }
 

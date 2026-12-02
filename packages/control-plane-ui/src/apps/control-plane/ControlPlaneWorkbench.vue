@@ -1,5 +1,9 @@
 <template>
-  <div class="control-plane-shell" :class="{ 'standalone-instance-detail': standaloneMode }" :data-header-density="effectiveHeaderDensity">
+  <div
+    class="control-plane-shell"
+    :class="{ 'standalone-instance-detail': standaloneMode, 'has-security-warning': cloudDeviceTrustAutoApproveWarning }"
+    :data-header-density="effectiveHeaderDensity"
+  >
     <ContextMenu>
       <ContextMenuTrigger as-child :disabled="standaloneMode">
     <header class="control-plane-topbar" @dblclick="controlWindow('toggle-maximize')">
@@ -352,6 +356,18 @@
         @update:instance-sidebar-visible="setInstancesSidebarVisible"
       />
     </ContextMenu>
+
+    <div v-if="cloudDeviceTrustAutoApproveWarning" class="control-plane-security-warning" role="alert">
+      <CircleAlert :size="16" aria-hidden="true" />
+      <div class="control-plane-security-warning-content">
+        <span class="control-plane-security-warning-title">{{ t("navigation.securityWarnings.cloudDeviceTrustAutoApprove.title") }}</span>
+        <span class="control-plane-security-warning-message">
+          {{ t("navigation.securityWarnings.cloudDeviceTrustAutoApprove.prefix") }}
+          <code>{{ CLOUD_DEVICE_TRUST_AUTO_APPROVE_ENV }}</code>
+          {{ t("navigation.securityWarnings.cloudDeviceTrustAutoApprove.suffix") }}
+        </span>
+      </div>
+    </div>
 
     <main class="control-plane-workbench" :class="{ 'instances-collapsed': instancesCollapsed, 'instances-sidebar-hidden': !instancesSidebarVisible, 'board-mode': !instanceViewMode || settingsMode, 'standalone-detail-mode': standaloneMode }" :style="standaloneMode ? undefined : workbenchStyle">
       <InstanceList
@@ -795,8 +811,7 @@ import NewInstanceModal from "./NewInstanceModal.vue";
 import AccountSecurityDialog from "./settings/AccountSecurityDialog.vue";
 import SettingsModal from "./settings/SettingsModal.vue";
 import { buildSettingsSections, findSettingsSectionGroup, type SettingsSection } from "./settings/settingsSections";
-import { type NodeJoinedEvent } from "@task-handoff/protocol/control-plane";
-import { supportsControlledInstanceThMiniApps } from "@task-handoff/protocol/control-plane";
+import { ControlPlaneSecurityWarningCode, supportsControlledInstanceThMiniApps, type NodeJoinedEvent } from "@task-handoff/protocol/control-plane";
 import { ThMiniAppDebugSessionChangedEventSchema } from "@task-handoff/protocol/th-mini-app-debug";
 import type { RepositorySessionKind } from "@task-handoff/protocol/repository";
 import type { Story, StoryAction, StoryDecision } from "@task-handoff/protocol/stories";
@@ -930,6 +945,10 @@ const settingsSections = computed(() => buildSettingsSections(t, {
   manageUsers: canManageUsers.value,
 }));
 const controlPlane = useControlPlaneStatusQuery();
+const CLOUD_DEVICE_TRUST_AUTO_APPROVE_ENV = "TASK_HANDOFF_CLOUD_DEVICE_TRUST_AUTO_APPROVE";
+const cloudDeviceTrustAutoApproveWarning = computed(() => controlPlane.data.value?.securityWarnings?.some(
+  (warning) => warning.code === ControlPlaneSecurityWarningCode.CloudDeviceTrustAutoApprove,
+) === true);
 const sessionQueryInstanceId = computed(() => standaloneMode.value ? standaloneInstanceId.value : "");
 const sessionQueriesEnabled = computed(() => !standaloneMode.value || standaloneOwnershipReady.value);
 const board = useInstanceBoardQuery(sessionQueryInstanceId, sessionQueriesEnabled);

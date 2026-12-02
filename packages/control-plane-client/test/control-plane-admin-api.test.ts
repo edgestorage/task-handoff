@@ -49,13 +49,24 @@ function fixture(respond: (path: string, init?: RequestInit) => unknown) {
 
 test("control-plane admin status and settings routes", async () => {
   const { api, requests } = fixture((path, init) => {
-    if (path === "/api/control-plane/status") return { data: { protocolVersion: "2026-10-02", storage: { dataDir: "/data" } } };
+    if (path === "/api/control-plane/status") return { data: {
+      protocolVersion: "2026-10-02",
+      storage: { dataDir: "/data" },
+      securityWarnings: [
+        { code: "cloud-device-trust-auto-approve", futureWarningField: true },
+        { code: "future-security-warning" },
+      ],
+    } };
     if (init?.method === "PATCH") return { data: settings({ diagnosticLogs: true }) };
     return { data: settings() };
   });
 
   const status = await api.status();
   assert.equal(status.protocolVersion, "2026-10-02");
+  assert.deepEqual(status.securityWarnings, [
+    { code: "cloud-device-trust-auto-approve" },
+    { code: "future-security-warning" },
+  ]);
   const current = await api.getSettings();
   assert.equal(current.commandTrigger, "/");
   const updated = await api.updateSettings({ diagnosticLogs: true });

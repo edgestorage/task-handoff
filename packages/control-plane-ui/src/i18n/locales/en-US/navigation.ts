@@ -12,6 +12,13 @@ export const navigation = {
   workbenchView: "Workbench view",
   windowControls: "Window controls",
   controlPlane: "Control plane",
+  securityWarnings: {
+    cloudDeviceTrustAutoApprove: {
+      title: "Cloud device trust auto-approval is enabled",
+      prefix: "Cloud devices are trusted without manual approval. After review, remove",
+      suffix: "and restart the Control Plane.",
+    },
+  },
   approvals: "Approvals",
   collapseApprovals: "Collapse approvals",
   expandApprovals: "Expand approvals",

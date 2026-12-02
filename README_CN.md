@@ -191,6 +191,10 @@ curl -fsSL https://github.com/edgestorage/task-handoff/releases/latest/download/
 
 Node Agent 和 controlled instance 共用同一个包，可直接运行在 Node.js 或 Bun 上。进程会自动检测实际运行时，不需要额外配置；只有需要强制覆盖时才传 `--js-runtime bun`（或为受管容器设置 `TASK_HANDOFF_JS_RUNTIME=bun`）。当前安装、自更新和节点更新链路仍需要 Node.js 与 npm。
 
+### App Store 审核设备信任
+
+App Store 审核环境需要通过云端中继连接移动端时，可在启动 Control Plane 前设置 `TASK_HANDOFF_CLOUD_DEVICE_TRUST_AUTO_APPROVE=1`。此后云设备信任请求会自动批准，控制面会持续显示安全告警，直到移除该变量并重启服务。该设置只影响云设备信任，不会绕过其他控制面审批；systemd 安装可将变量写入 `/etc/task-handoff/control-plane.env` 后重启 `task-handoff-control-plane.service`，审核结束后应立即移除。
+
 需要明确指定来源时，可传入 `--install-source china` 或 `--install-source official`：
 
 ```sh

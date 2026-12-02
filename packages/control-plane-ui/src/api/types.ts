@@ -56,6 +56,7 @@ import type {
   ApplyUpdateRequest,
   CodexInstanceSettings,
   NodeRolloutSummary,
+  ControlPlaneSecurityWarning,
   NodeAgentEventTransportHealth as ProtocolNodeAgentEventTransportHealth,
   NodeUpdateImpact,
   RuntimeVersionState,
@@ -92,6 +93,7 @@ export type ControlPlaneStatusResponse = {
   protocolVersion: string;
   build?: BuildInfo;
   storage: Record<string, string>;
+  securityWarnings?: ControlPlaneSecurityWarning[];
 };
 
 export type ControlPlaneSettings = {

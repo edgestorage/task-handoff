@@ -20,7 +20,7 @@ import { z } from "zod";
 import { TtyStreamSnapshotMessageSchema } from "@task-handoff/protocol/app-sessions";
 import { RelayTtySnapshotEnvelopeSchema, UpdateControlPlaneAvailableRolesSchema } from "@task-handoff/cloud-contracts";
 import type { CloudDeviceTrustRoleOption } from "@task-handoff/protocol/device-trust";
-import { CONTROL_PLANE_PROTOCOL_VERSION, ControlPlaneHealthResponseSchema, GitProvisioningTerminalEventType, ImagePullTerminalEventType, NodeStateProjectionEventSchema, type BuildInfo, type Node } from "@task-handoff/protocol/control-plane";
+import { CONTROL_PLANE_PROTOCOL_VERSION, ControlPlaneHealthResponseSchema, ControlPlaneSecurityWarningCode, GitProvisioningTerminalEventType, ImagePullTerminalEventType, NodeStateProjectionEventSchema, type BuildInfo, type ControlPlaneSecurityWarning, type Node } from "@task-handoff/protocol/control-plane";
 import { createId } from "@task-handoff/runtime-shared/persistence/store";
 import {
   ControlPlaneCliAuthorizationApprovalResponseSchema,
@@ -616,10 +616,21 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     () => service.proxyPrivateStore.controlPlaneId(),
     (message, details) => app.log.warn(details, message),
   );
+  const cloudDeviceTrustAutoApprove = envFlag(process.env.TASK_HANDOFF_CLOUD_DEVICE_TRUST_AUTO_APPROVE);
+  const securityWarnings: ControlPlaneSecurityWarning[] = cloudDeviceTrustAutoApprove
+    ? [{ code: ControlPlaneSecurityWarningCode.CloudDeviceTrustAutoApprove }]
+    : [];
+  if (cloudDeviceTrustAutoApprove) {
+    app.log.warn({
+      code: ControlPlaneSecurityWarningCode.CloudDeviceTrustAutoApprove,
+      environmentVariable: "TASK_HANDOFF_CLOUD_DEVICE_TRUST_AUTO_APPROVE",
+    }, "Cloud device trust auto-approval is enabled");
+  }
   cloudDeviceTrust = new CloudDeviceTrustService(
     createControlPlaneDeviceTrustStore(database),
     (roleId, repository) => auth.users.roleAuthorization(roleId, repository),
     {
+      autoApproveRequests: cloudDeviceTrustAutoApprove,
       closePinSessions: async (pin, reason) => {
         await Promise.all([trustedDeviceSessions.closePin(pin.id, pin.authorizationRevision, reason), desktopAccess?.invalidate(p => p.actor.type === "cloud-account" && p.actor.deviceTrustPinId === pin.id)]);
       },
@@ -1876,6 +1887,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
       protocolVersion: CONTROL_PLANE_PROTOCOL_VERSION,
       build: buildInfo(),
       storage: paths,
+      ...(securityWarnings.length ? { securityWarnings } : {}),
     },
   }));
   app.get("/api/control-plane/settings", async () => ({ data: service.getSettings() }));

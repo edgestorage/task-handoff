@@ -101,6 +101,67 @@
   padding: 0 12px;
 }
 
+.control-plane-security-warning {
+  display: flex;
+  align-items: flex-start;
+  flex: 0 0 auto;
+  gap: 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--status-warning) 32%, var(--line));
+  background: var(--status-warning-bg);
+  padding: 8px 12px;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.control-plane-shell.has-security-warning {
+  display: flex;
+  flex-direction: column;
+}
+
+.control-plane-shell.has-security-warning .control-plane-topbar {
+  flex: 0 0 auto;
+}
+
+.control-plane-shell.has-security-warning .control-plane-workbench {
+  flex: 1 1 auto;
+  height: auto;
+}
+
+.control-plane-security-warning > svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--status-warning);
+}
+
+.control-plane-security-warning-content {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+}
+
+.control-plane-security-warning-title {
+  color: var(--text-strong);
+  font-weight: 500;
+}
+
+.control-plane-security-warning-message {
+  min-width: 0;
+  color: var(--text);
+}
+
+.control-plane-security-warning-message code {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--surface) 74%, transparent);
+  padding: 1px 4px;
+  color: var(--text-strong);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 /*
  * Electron's native drag region consumes pointer events before Reka can use
  * them as outside interactions. While a menu portal is open, let the page

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  ControlPlaneSecurityWarningSchema,
   ControlPlaneSettingsSchema,
   UpdateControlPlaneSettingsSchema,
 } from "@task-handoff/protocol/control-plane";
@@ -20,6 +21,7 @@ const ControlPlaneStatusSchema = z.object({
   protocolVersion: z.string(),
   build: z.record(z.string(), z.unknown()).optional(),
   storage: z.record(z.string(), z.string()),
+  securityWarnings: z.array(ControlPlaneSecurityWarningSchema).optional(),
 }).passthrough();
 
 const CloudIdentitySchema = z.object({
