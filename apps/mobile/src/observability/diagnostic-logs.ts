@@ -18,6 +18,7 @@ const MAX_ARRAY_ITEMS = 20;
 const MAX_OBJECT_KEYS = 40;
 const MAX_STRING_LENGTH = 1_000;
 const MAX_FATAL_STACK_LINES = 20;
+const MAX_STARTUP_LOG_ENTRIES = 32;
 const REDACTED = '[REDACTED]';
 const SENSITIVE_KEY = /(token|credential|secret|password|authorization|cookie|signature|proof|capability|nonce|challenge|verifier|grant|ticket)/i;
 const SENSITIVE_ASSIGNMENT = /\b(token|credential|secret|password|authorization|cookie|signature|proof|capability|nonce|challenge|verifier|grant|ticket)=([^\s&;,]+)/gi;
@@ -42,6 +43,7 @@ let hydration: Promise<void> | undefined;
 let fatalHandlerInstalled = false;
 let fatalContext: { appPhase?: string; route?: string } = {};
 const listeners = new Set<() => void>();
+const startupEntries: string[] = [];
 
 function notify() {
   for (const listener of listeners) listener();
@@ -64,7 +66,10 @@ export function initializeDiagnosticLogs() {
     if (enabled === undefined || mutated || state.enabled === enabled) return;
     state = { enabled };
     notify();
-  }).catch(() => undefined).finally(() => { hydrated = true; });
+  }).catch(() => undefined).finally(() => {
+    hydrated = true;
+    flushStartupEntries(state.enabled);
+  });
   return hydration;
 }
 
@@ -79,8 +84,8 @@ export function installFatalErrorDiagnosticHandler() {
   try {
     const previousHandler = errorUtils.getGlobalHandler();
     errorUtils.setGlobalHandler((error, isFatal) => {
-      if (isFatal) {
-        try { writeDiagnosticLog('error', 'diagnostics.fatal', fatalErrorDetails(error, isFatal)); } catch { /* never mask the original crash */ }
+      if (isFatal && state.enabled) {
+        try { writeDiagnosticEntry('error', 'diagnostics.fatal', fatalErrorDetails(error, isFatal)); } catch { /* never mask the original crash */ }
       }
       previousHandler(error, isFatal);
     });
@@ -137,6 +142,7 @@ export function setDiagnosticLogsEnabled(enabled: boolean) {
   if (state.enabled === enabled && (hydrated || mutated)) return;
   const previous = state.enabled;
   mutated = true;
+  flushStartupEntries(previous && enabled);
   if (previous && !enabled) writeDiagnosticEntry('info', 'diagnostics.disabled');
   state = { enabled };
   notify();
@@ -145,6 +151,11 @@ export function setDiagnosticLogsEnabled(enabled: boolean) {
 }
 
 export function writeDiagnosticLog(level: DiagnosticLogLevel, event: string, data?: DiagnosticLogData) {
+  if (hydration && !hydrated && !mutated) {
+    const line = formatDiagnosticEntry(level, event, data);
+    if (line && startupEntries.length < MAX_STARTUP_LOG_ENTRIES) startupEntries.push(line);
+    return;
+  }
   if (!state.enabled) return;
   writeDiagnosticEntry(level, event, data);
 }
@@ -225,6 +236,7 @@ export async function copyRecentDiagnosticLogs(maxBytes = RECENT_DIAGNOSTIC_LOG_
 }
 
 export async function clearDiagnosticLogs() {
+  startupEntries.length = 0;
   const directory = logDirectory();
   if (!directory.exists) return;
   for (const file of orderedLogFiles(directory)) {
@@ -233,9 +245,18 @@ export async function clearDiagnosticLogs() {
 }
 
 function writeDiagnosticEntry(level: DiagnosticLogLevel, event: string, data?: DiagnosticLogData) {
-  let line: string;
+  const line = formatDiagnosticEntry(level, event, data);
+  if (line) appendDiagnosticEntry(line);
+}
+
+function flushStartupEntries(enabled: boolean) {
+  const entries = startupEntries.splice(0);
+  if (enabled) for (const line of entries) appendDiagnosticEntry(line);
+}
+
+function formatDiagnosticEntry(level: DiagnosticLogLevel, event: string, data?: DiagnosticLogData) {
   try {
-    line = `${JSON.stringify({
+    return `${JSON.stringify({
       time: new Date().toISOString(),
       level,
       event,
@@ -245,6 +266,9 @@ function writeDiagnosticEntry(level: DiagnosticLogLevel, event: string, data?: D
   } catch {
     return;
   }
+}
+
+function appendDiagnosticEntry(line: string) {
   try {
     const directory = logDirectory();
     directory.create({ idempotent: true, intermediates: true });

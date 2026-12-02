@@ -131,13 +131,28 @@ test('persists the switch and writes redacted JSON lines', async () => {
   expect(logText()).not.toMatch(/bearer-secret|credential-secret|grant-secret|proof-secret/);
 });
 
-test('restores an enabled switch from storage', async () => {
+test('preserves startup entries when restoring an enabled switch from storage', async () => {
   mockSecureValues.set('task-handoff.mobile.diagnostic-logs', JSON.stringify({ version: 1, enabled: true }));
   const logs = loadLogs();
-  await logs.initializeDiagnosticLogs();
+  const hydration = logs.initializeDiagnosticLogs();
+  logs.writeDiagnosticLog('info', 'app.start');
+  logs.writeDiagnosticLog('info', 'cloud.discovery.initialize.start', { spanId: 'span_a' });
+  expect(mockFiles.size).toBe(0);
+  await hydration;
   expect(logs.getDiagnosticLogsEnabled()).toBe(true);
-  logs.writeDiagnosticLog('info', 'relay.resume.complete', { attemptId: 'attempt_b', durationMs: 12 });
-  expect(logText()).toContain('"event":"relay.resume.complete"');
+  logs.writeDiagnosticLog('info', 'cloud.discovery.initialize.end', { spanId: 'span_a', durationMs: 12 });
+  expect(logEntries().map((entry) => entry.event)).toEqual(['app.start', 'cloud.discovery.initialize.start', 'cloud.discovery.initialize.end']);
+});
+
+test('discards startup entries when staging diagnostics were switched off', async () => {
+  mockConstants.expoConfig.extra.variant = 'staging';
+  mockSecureValues.set('task-handoff.mobile.diagnostic-logs', JSON.stringify({ version: 1, enabled: false }));
+  const logs = loadLogs();
+  const hydration = logs.initializeDiagnosticLogs();
+  logs.writeDiagnosticLog('info', 'app.start');
+  await hydration;
+  expect(logs.getDiagnosticLogsEnabled()).toBe(false);
+  expect(mockFiles.size).toBe(0);
 });
 
 test('rotates bounded log files and copies only the recent tail', async () => {

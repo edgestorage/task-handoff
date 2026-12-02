@@ -17,6 +17,11 @@ test("composer supports generic files and Local Runtime path references", () => 
   assert.match(composer, /attachment\.kind === 'file'/);
 });
 
+test("composer file attachments use the lighter subtle surface token", () => {
+  const composer = fs.readFileSync(new URL("../src/components/ai-session/AiSessionComposer.vue", import.meta.url), "utf8");
+  assert.match(composer, /\.ai-session-composer__attachments figure \{[\s\S]*?background: var\(--surface-subtle\);/);
+});
+
 test("composer image attachments expose upload progress, contain previews, and image copy", () => {
   const composer = fs.readFileSync(new URL("../src/components/ai-session/AiSessionComposer.vue", import.meta.url), "utf8");
   const upload = fs.readFileSync(new URL("../src/components/ai-session/attachmentUpload.ts", import.meta.url), "utf8");

@@ -2,6 +2,7 @@ import type { CloudFetch, CloudFetchResponse } from '../src/cloud-discovery/doh'
 import { queryCloudDiscoveryTxt } from '../src/cloud-discovery/doh';
 import { parseCloudDiscoveryRecord } from '../src/cloud-discovery/format';
 import { CloudEndpointResolver } from '../src/cloud-discovery/resolver';
+import { diagnosticLog } from '../src/observability/diagnostic-logs';
 import type { ValueStore } from '../src/platform/secure-storage';
 
 const config = {
@@ -215,7 +216,24 @@ describe('cloud discovery', () => {
       healthTimeoutMs: 50,
     });
 
-    await resolver.initialize();
+    const info = jest.spyOn(diagnosticLog, 'info');
+    const warn = jest.spyOn(diagnosticLog, 'warn');
+    try {
+      await Promise.all([resolver.initialize(), resolver.initialize()]);
+      const starts = info.mock.calls.filter(([event]) => event === 'cloud.discovery.initialize.start');
+      expect(starts).toHaveLength(1);
+      const refresh = info.mock.calls.find(([event]) => event === 'cloud.discovery.refresh.start')?.[1];
+      expect(refresh).toMatchObject({ initializationId: starts[0][1]?.spanId, source: 'cache' });
+      expect(warn).toHaveBeenCalledWith('cloud.discovery.dns.end', {
+        discoveryId: refresh?.spanId, spanId: expect.any(String), durationMs: expect.any(Number), outcome: 'failed',
+      });
+      expect(info).toHaveBeenCalledWith('cloud.discovery.selected', {
+        discoveryId: refresh?.spanId, source: 'cache', candidateCount: 2, healthyCount: 2, selectedIndex: 0,
+      });
+    } finally {
+      info.mockRestore();
+      warn.mockRestore();
+    }
     expect(resolver.currentSource).toBe('cache');
     expect(resolver.endpoints).toEqual(['https://primary.thandoff.com', 'https://backup.thandoff.com']);
     expect(resolver.activeOrigin).toBe('https://primary.thandoff.com');

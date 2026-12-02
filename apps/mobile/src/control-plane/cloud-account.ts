@@ -1,6 +1,7 @@
 import { MOBILE_REFRESH_RECOVERY_PROTOCOL_VERSION, OfficialMobileAccountClient as CloudMobileAccountClient, type MobileTokenResponse } from '@task-handoff/cloud-contracts/mobile';
 import * as Crypto from 'expo-crypto';
 import Constants from 'expo-constants';
+import { traceDiagnosticTask } from '../observability/diagnostic-timing';
 import type { SecureValueStore } from '../platform/secure-storage';
 import { isMobileTestMode, isTrustedMobileCloudServiceOrigin, mobileCloudEnvironment } from '../platform/build-variant';
 import { markCloudAccountReauthenticationRequired } from './account-reauthentication';
@@ -162,12 +163,14 @@ export class MobileCloudAccountSession {
   }
 
   async restore(reference: { id: string; secureCredentialKey: string }) {
-    const raw = await this.secureStore.get(reference.secureCredentialKey);
-    if (!raw) throw cloudError('CLOUD_ACCOUNT_REAUTHENTICATION_REQUIRED');
-    const stored = parseStoredCredential(raw);
-    if (!stored || stored.deviceSessionId !== reference.id) throw cloudError('CLOUD_ACCOUNT_REAUTHENTICATION_REQUIRED');
-    this.tokenSet = { ...stored, accessToken: '', accessExpiresAt: new Date(0).toISOString() };
-    return this.reference();
+    return traceDiagnosticTask('cloud.account.restore', {}, async () => {
+      const raw = await this.secureStore.get(reference.secureCredentialKey);
+      if (!raw) throw cloudError('CLOUD_ACCOUNT_REAUTHENTICATION_REQUIRED');
+      const stored = parseStoredCredential(raw);
+      if (!stored || stored.deviceSessionId !== reference.id) throw cloudError('CLOUD_ACCOUNT_REAUTHENTICATION_REQUIRED');
+      this.tokenSet = { ...stored, accessToken: '', accessExpiresAt: new Date(0).toISOString() };
+      return this.reference();
+    });
   }
 
   async accessToken() {
@@ -217,7 +220,7 @@ export class MobileCloudAccountSession {
     // Register the shared flight before the first asynchronous read. A session that starts with
     // an older cached token must join this flight even if its Keychain read returns after another
     // rotation has completed; otherwise it can present the stale credential as a replay.
-    const flight = this.rotateFreshest(cached);
+    const flight = traceDiagnosticTask('cloud.account.refresh', {}, () => this.rotateFreshest(cached));
     flights.set(cached.deviceSessionId, flight);
     try {
       await flight;

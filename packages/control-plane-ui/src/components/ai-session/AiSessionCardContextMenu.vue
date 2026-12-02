@@ -241,10 +241,8 @@ async function assignToStory(storyId: string) {
 :global(.ai-session-context-menu) {
   min-width: 190px;
   border: 1px solid var(--ai-board-column-border);
-  background: color-mix(in srgb, var(--ai-board-column-bg) 94%, transparent);
+  background: var(--surface-inset);
   color: var(--ai-board-title);
-  -webkit-backdrop-filter: blur(16px) saturate(1.16);
-  backdrop-filter: blur(16px) saturate(1.16);
   padding: 6px;
 }
 

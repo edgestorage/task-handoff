@@ -14,6 +14,7 @@ import type {
   MobileControlPlaneTransport,
 } from '../src/control-plane/transport';
 import { MobileControlPlaneTransportError } from '../src/control-plane/transport';
+import { diagnosticLog } from '../src/observability/diagnostic-logs';
 
 const profile: MobileControlPlaneProfile = {
   version: 1,
@@ -121,7 +122,10 @@ function trustOutcome(state: CloudClientTrustOutcome['state'], overrides: Partia
 
 describe('MobileControlPlaneConnectionCoordinator', () => {
   beforeEach(() => jest.useFakeTimers());
-  afterEach(() => jest.useRealTimers());
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.useRealTimers();
+  });
 
   test('releases each topic loading state after its snapshot, independently of slower domains and socket open', async () => {
     const runtime = harness();
@@ -259,6 +263,41 @@ describe('MobileControlPlaneConnectionCoordinator', () => {
     expect(runtime.renewMobileSession).toHaveBeenCalledTimes(2);
     expect(runtime.authSession).toHaveBeenCalledTimes(2);
     expect(runtime.connectEvents).toHaveBeenCalledTimes(2);
+    runtime.coordinator.stop();
+  });
+
+  test('records connection stages and time to open the event subscription', async () => {
+    const info = jest.spyOn(diagnosticLog, 'info');
+    const runtime = harness();
+    let openEvents: (() => void) | undefined;
+    runtime.connectEvents.mockImplementationOnce((handlers) => {
+      openEvents = handlers.onOpen;
+      return { close: runtime.close, updateTopics: runtime.updateTopics, updateAiSessionTransient: runtime.updateAiSessionTransient };
+    });
+    runtime.coordinator.setEnvironment({ foreground: true, connected: true });
+    runtime.coordinator.register(domain('directories', ['nodes']));
+    await flushCoordinator();
+
+    const connection = info.mock.calls.find(([event]) => event === 'runtime.connect.start')?.[1];
+    const expectedStages = [
+      'runtime.transport.revalidate.end', 'runtime.auth.renew.end', 'runtime.auth.session.end', 'runtime.auth.identity.end',
+    ];
+    expect(connection?.connectionId).toEqual(expect.any(String));
+    for (const event of expectedStages) {
+      expect(info).toHaveBeenCalledWith(event, expect.objectContaining({
+        connectionId: connection?.connectionId, durationMs: expect.any(Number), outcome: 'completed',
+      }));
+    }
+    expect(info).toHaveBeenCalledWith('runtime.domain.load.end', expect.objectContaining({
+      controlPlaneId: connection?.controlPlaneId, connectionSequence: connection?.connectionSequence, domainKey: 'directories',
+    }));
+    expect(info).toHaveBeenCalledWith('runtime.events.subscribe.start', { connectionId: connection?.connectionId, topicCount: 1 });
+    expect(openEvents).toBeDefined();
+    jest.advanceTimersByTime(150);
+    openEvents?.();
+    expect(info).toHaveBeenCalledWith('runtime.connected', expect.objectContaining({
+      connectionId: connection?.connectionId, eventSubscribeMs: 150,
+    }));
     runtime.coordinator.stop();
   });
 

@@ -1091,7 +1091,10 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     },
     ...(THCTL_INSTANCE_CONNECTIONS_READY ? { thctlInstanceTools: thctlInstanceAgentTools } : {}),
   }) : undefined;
-  const replaceManagedAppEnvironment = () => appRuntime.replaceManagedEnvironment(installEnvironment.runtimeEnvironment(managedAppEnvironment(managedModelEnv)));
+  const replaceManagedAppEnvironment = () => appRuntime.replaceManagedEnvironment({
+    ...managedAppEnvironment(managedModelEnv),
+    ...installEnvironment.runtimeOverrides(),
+  });
   installEnvironment.onChange(replaceManagedAppEnvironment);
   replaceManagedAppEnvironment();
   const storyAgentToolEnvironment = storyAgentToolBridge?.runtimeEnvironment() || {};

@@ -16,7 +16,7 @@ const model = defineModel<string>({ default: "" });
   min-height: 34px;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: var(--surface-raised);
+  background: var(--surface-inset);
   color: var(--text);
   font-size: 13px;
   padding: 0 9px;

@@ -103,7 +103,8 @@
   --ai-session-composer-bg: color-mix(in srgb, var(--surface-raised) 56%, transparent);
   --ai-session-composer-backdrop-filter: blur(16px) brightness(1.02);
 
-  --control-plane-select-content-bg: var(--surface);
+  --control-plane-select-bg: var(--surface-inset);
+  --control-plane-select-content-bg: var(--surface-inset);
   --control-plane-select-item-highlight-text: var(--text-strong);
   --control-plane-icon-button-bg: var(--surface-subtle);
   --control-plane-icon-button-hover-text: var(--text-strong);
@@ -268,7 +269,7 @@
   --board-control-active-text: var(--text-strong);
 
   --control-plane-select-border: var(--line);
-  --control-plane-select-bg: var(--surface-raised);
+  --control-plane-select-bg: var(--surface-inset);
   --control-plane-select-text: var(--text);
   --control-plane-select-board-border: var(--line);
   --control-plane-select-board-bg: var(--surface-raised);
@@ -277,7 +278,7 @@
   --control-plane-select-board-hover-bg: var(--surface-hover);
   --control-plane-select-placeholder: var(--text-subtle);
   --control-plane-select-content-border: var(--line);
-  --control-plane-select-content-bg: var(--surface-raised);
+  --control-plane-select-content-bg: var(--surface-inset);
   --control-plane-select-content-text: var(--text);
   --control-plane-select-item-highlight-bg: var(--surface-hover);
   --control-plane-select-item-highlight-text: var(--text-strong);

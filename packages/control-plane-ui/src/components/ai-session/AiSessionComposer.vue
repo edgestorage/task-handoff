@@ -1355,7 +1355,7 @@ watch(() => props.busy, (busy) => {
   overflow: hidden;
   border: 1px solid var(--ai-composer-border, var(--border));
   border-radius: 12px;
-  background: color-mix(in srgb, var(--ai-composer-bg, var(--background)) 80%, var(--ai-composer-text, currentColor));
+  background: var(--surface-subtle);
   margin: 0;
 }
 

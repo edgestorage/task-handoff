@@ -1,6 +1,8 @@
 import { MOBILE_PUBLIC_PROVIDERS_PATH } from '@task-handoff/cloud-contracts/mobile';
 import { isReplayableRelaySessionMutation } from '@task-handoff/control-plane-client';
 
+import { diagnosticLog } from '../observability/diagnostic-logs';
+import { traceDiagnosticTask } from '../observability/diagnostic-timing';
 import type { ValueStore } from '../platform/secure-storage';
 import { readCloudDiscoveryCache, writeCloudDiscoveryCache } from './cache';
 import { queryCloudDiscoveryTxt, type CloudFetch, type CloudFetchResponse } from './doh';
@@ -136,9 +138,11 @@ export class CloudEndpointResolver {
   };
 
   private async initializeInternal() {
-    await this.loadCache();
     if (!this.config) return;
-    await this.refreshAndSelect();
+    await traceDiagnosticTask('cloud.discovery.initialize', {}, async (discoveryId) => {
+      await traceDiagnosticTask('cloud.discovery.cache', { discoveryId }, () => this.loadCache());
+      await this.refreshAndSelect(discoveryId);
+    });
   }
 
   private async loadCache() {
@@ -158,30 +162,35 @@ export class CloudEndpointResolver {
     }
   }
 
-  private refreshAndSelect() {
+  private refreshAndSelect(initializationId?: string) {
     if (this.refreshing) return this.refreshing;
-    this.refreshing = (async () => {
-      await this.refreshRecord();
-      await this.selectHealthy();
-    })().finally(() => { this.refreshing = undefined; });
+    this.refreshing = traceDiagnosticTask('cloud.discovery.refresh', { initializationId, source: this.source }, async (discoveryId) => {
+      await this.refreshRecord(discoveryId);
+      const context = { discoveryId, source: this.source, candidateCount: this.candidates.length };
+      const healthyCount = await traceDiagnosticTask('cloud.discovery.health', context, () => this.selectHealthy());
+      diagnosticLog.info('cloud.discovery.selected', { ...context, healthyCount, selectedIndex: this.candidates.indexOf(this.active) });
+    }).finally(() => { this.refreshing = undefined; });
     return this.refreshing;
   }
 
-  private async refreshRecord() {
-    if (!this.config) return;
+  private async refreshRecord(discoveryId: string) {
+    const config = this.config;
+    if (!config) return;
     try {
-      const recordText = await queryCloudDiscoveryTxt(this.config.record, {
-        fetchImpl: this.fetchImpl,
-        timeoutMs: this.queryTimeoutMs,
+      const { recordText, parsed } = await traceDiagnosticTask('cloud.discovery.dns', { discoveryId }, async () => {
+        const recordText = await queryCloudDiscoveryTxt(config.record, {
+          fetchImpl: this.fetchImpl,
+          timeoutMs: this.queryTimeoutMs,
+        });
+        return { recordText, parsed: parseCloudDiscoveryRecord(recordText, config) };
       });
-      const parsed = parseCloudDiscoveryRecord(recordText, this.config);
       this.recordText = recordText;
       this.fetchedAt = this.now();
       this.candidates = [...parsed.origins];
       this.lastGood = this.lastGood && this.candidates.includes(this.lastGood) ? this.lastGood : undefined;
       this.active = this.candidates.includes(this.active) ? this.active : this.lastGood ?? this.candidates[0] ?? this.fallbackOrigin;
       this.source = 'txt';
-      await this.persistCache();
+      await traceDiagnosticTask('cloud.discovery.cache.write', { discoveryId }, () => this.persistCache());
     } catch {
       // Cached values (or the fallback) stay active when DNS or validation fails.
     }
@@ -193,9 +202,10 @@ export class CloudEndpointResolver {
       return;
     }
     const results = await Promise.all(this.candidates.map(async (origin) => ({ origin, healthy: await this.healthCheck(origin) })));
-    const healthy = results.find((result) => result.healthy);
-    this.active = healthy?.origin
+    const healthy = results.filter((result) => result.healthy);
+    this.active = healthy[0]?.origin
       ?? (this.lastGood && this.candidates.includes(this.lastGood) ? this.lastGood : this.candidates[0] ?? this.fallbackOrigin);
+    return healthy.length;
   }
 
   private async healthCheck(origin: string) {

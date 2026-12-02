@@ -401,9 +401,11 @@ export class MobileControlPlaneConnectionCoordinator {
       return;
     }
     const connectionId = `runtime_${Date.now().toString(36)}_${++this.connectionSequence}`;
-    const startedAt = Date.now();
+    const connectionContext = { connectionId, connectionSequence: this.connectionSequence, controlPlaneId: this.profile.identity.controlPlaneId };
+    const startedAt = performance.now();
+    const elapsedMs = () => Math.round(performance.now() - startedAt);
     diagnosticLog.info('runtime.connect.start', {
-      connectionId,
+      ...connectionContext,
       accessKind: this.profile.access.kind,
       reconnectAttempts: this.reconnectBackoff.attempts,
       domains: desired.length,
@@ -419,12 +421,14 @@ export class MobileControlPlaneConnectionCoordinator {
         : { phase: this.controlPlaneClosed
           ? 'control-plane-closed'
           : this.reconnectBackoff.attempts ? 'reconnecting' : 'verifying' });
-      await this.revalidateTransport(abortController.signal);
-      diagnosticLog.info('runtime.transport.ready', { connectionId, durationMs: Date.now() - startedAt, reconnectAttempts: this.reconnectBackoff.attempts });
+      await traceDiagnosticTask('runtime.transport.revalidate', connectionContext,
+        () => this.revalidateTransport(abortController.signal), abortController.signal);
+      diagnosticLog.info('runtime.transport.ready', { connectionId, durationMs: elapsedMs(), reconnectAttempts: this.reconnectBackoff.attempts });
       if (!this.live(epoch, abortController)) return;
       if (this.profile.access.kind === 'direct' && this.mobileSessionRenewalSupported) {
         try {
-          const renewal = await this.api.auth.renewMobileSession(abortController.signal);
+          const renewal = await traceDiagnosticTask('runtime.auth.renew', connectionContext,
+            () => this.api.auth.renewMobileSession(abortController.signal), abortController.signal);
           if (!this.live(epoch, abortController)) return;
           this.scheduleMobileSessionRenewal(renewal.expiresAt);
         } catch (cause) {
@@ -435,13 +439,18 @@ export class MobileControlPlaneConnectionCoordinator {
         }
       }
       if (!this.live(epoch, abortController)) return;
-      const auth = await this.api.auth.session(abortController.signal);
+      const auth = await traceDiagnosticTask('runtime.auth.session', connectionContext,
+        () => this.api.auth.session(abortController.signal), abortController.signal);
       if (!this.live(epoch, abortController)) return;
       if (!auth.authenticated) {
+        diagnosticLog.warn('runtime.auth.session.rejected', { connectionId, durationMs: elapsedMs() });
         this.publish({ phase: 'session-expired', error: 'The mobile Control Plane session expired.' });
         return;
       }
-      const identity = await this.api.auth.identity?.({ extendedCapabilities: true }).catch(() => undefined);
+      const identity = this.api.auth.identity
+        ? await traceDiagnosticTask('runtime.auth.identity', connectionContext,
+          () => this.api.auth.identity({ extendedCapabilities: true }), abortController.signal).catch(() => undefined)
+        : undefined;
       if (!this.live(epoch, abortController)) return;
       const payload = identity?.data.payload;
       if (payload?.controlPlaneId === this.profile.identity.controlPlaneId
@@ -468,6 +477,8 @@ export class MobileControlPlaneConnectionCoordinator {
       }
       const topics = [...new Set(this.activeDomains.flatMap((domain) => [...domain.topics]))].sort();
       const aiSessionTransient = this.aggregateTransientDemand();
+      const eventsStartedAt = performance.now();
+      diagnosticLog.info('runtime.events.subscribe.start', { connectionId, topicCount: topics.length });
       this.connection = this.transport.connectEvents({
         topics,
         aiSessionTransient,
@@ -476,7 +487,9 @@ export class MobileControlPlaneConnectionCoordinator {
           this.clearConnectTimer();
           this.controlPlaneClosed = false;
           if (this.domainSyncPending) void this.applyDomainDelta(this.desiredDomains());
-          diagnosticLog.info('runtime.connected', { connectionId, durationMs: Date.now() - startedAt, reconnectAttempts: this.reconnectBackoff.attempts });
+          diagnosticLog.info('runtime.connected', {
+            connectionId, durationMs: elapsedMs(), eventSubscribeMs: Math.round(performance.now() - eventsStartedAt), reconnectAttempts: this.reconnectBackoff.attempts,
+          });
           this.deviceTrustValue = undefined;
           this.deviceTrustTerminal = false;
           this.deviceTrustRetryAttempt = 0;
@@ -493,26 +506,26 @@ export class MobileControlPlaneConnectionCoordinator {
         },
         onError: (error) => {
           if (!this.live(epoch, abortController)) return;
-          diagnosticLog.warn('runtime.connection.failed', { connectionId, phase: this.snapshotValue.phase, durationMs: Date.now() - startedAt, ...diagnosticErrorDetails(error) });
+          diagnosticLog.warn('runtime.connection.failed', { connectionId, phase: this.snapshotValue.phase, durationMs: elapsedMs(), ...diagnosticErrorDetails(error) });
           for (const domain of this.activeDomains) domain.onConnectionError?.(error);
           this.scheduleReconnect(epoch, abortController, error);
         },
         onClose: () => {
           if (!this.live(epoch, abortController)) return;
-          diagnosticLog.warn('runtime.connection.closed', { connectionId, phase: this.snapshotValue.phase, durationMs: Date.now() - startedAt });
+          diagnosticLog.warn('runtime.connection.closed', { connectionId, phase: this.snapshotValue.phase, durationMs: elapsedMs() });
           for (const domain of this.activeDomains) domain.onConnectionError?.();
           this.scheduleReconnect(epoch, abortController);
         },
       });
       this.connectTimer = setTimeout(() => {
         if (!this.live(epoch, abortController) || this.snapshotValue.phase === 'connected') return;
-        diagnosticLog.warn('runtime.connect.timeout', { connectionId, timeoutMs: CONNECT_TIMEOUT_MS, phase: this.snapshotValue.phase, durationMs: Date.now() - startedAt });
+        diagnosticLog.warn('runtime.connect.timeout', { connectionId, timeoutMs: CONNECT_TIMEOUT_MS, phase: this.snapshotValue.phase, durationMs: elapsedMs() });
         this.connection?.close();
         this.scheduleReconnect(epoch, abortController, 'The Control Plane event connection timed out.');
       }, CONNECT_TIMEOUT_MS);
     } catch (cause) {
       if (!this.live(epoch, abortController)) return;
-      diagnosticLog.error('runtime.connect.failed', { connectionId, durationMs: Date.now() - startedAt, phase: this.snapshotValue.phase, ...diagnosticErrorDetails(cause) });
+      diagnosticLog.error('runtime.connect.failed', { connectionId, durationMs: elapsedMs(), phase: this.snapshotValue.phase, ...diagnosticErrorDetails(cause) });
       if (isMobileDeviceTrustError(cause)) {
         this.handleDeviceTrustOutcome(cause.outcome, epoch, abortController);
         return;
@@ -791,7 +804,7 @@ export function MobileControlPlaneRuntimeProvider({
     const activate = async () => {
       const currentActivation = ++activation;
       diagnosticLog.info('runtime.activation.start', { activation: currentActivation });
-      const profile = await dependencies.activeProfile();
+      const profile = await traceDiagnosticTask('runtime.activation.profile.load', { activation: currentActivation }, () => dependencies.activeProfile());
       if (!live || currentActivation !== activation) return;
       diagnosticLog.info('runtime.activation.profile', {
         activation: currentActivation,

@@ -14,6 +14,27 @@ const aiSessionPanel = fs.readFileSync(
   new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.css", import.meta.url),
   "utf8",
 );
+const controlPlaneInput = fs.readFileSync(
+  new URL("../src/apps/control-plane/shared/ControlPlaneInput.vue", import.meta.url),
+  "utf8",
+);
+const controlPlaneSelect = fs.readFileSync(
+  new URL("../src/apps/control-plane/shared/ControlPlaneSelect.vue", import.meta.url),
+  "utf8",
+);
+const aiSessionContextMenu = fs.readFileSync(
+  new URL("../src/components/ai-session/AiSessionCardContextMenu.vue", import.meta.url),
+  "utf8",
+);
+const floatingSurfaceSources = [
+  "components/ui/context-menu/ContextMenuContent.vue",
+  "components/ui/context-menu/ContextMenuSubContent.vue",
+  "components/ui/dropdown-menu/DropdownMenuContent.vue",
+  "components/ui/dropdown-menu/DropdownMenuSubContent.vue",
+  "components/ui/popover/PopoverContent.vue",
+  "components/ui/select/SelectContent.vue",
+  "components/ui/command/Command.vue",
+].map((path) => [path, fs.readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8")]);
 const index = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
 
 function declarations(source, selector) {
@@ -146,6 +167,7 @@ test("both color schemes own the complete base surface and terminal palette", ()
   }
 
   assert.equal(resolved(surfaceSelectors, "graphite", "light").get("workspace-bg"), "#fcfcfd");
+  assert.equal(resolved(surfaceSelectors, "graphite", "light").get("surface-inset"), "#ffffff");
   assert.equal(resolved(surfaceSelectors, "ink", "light").get("workspace-bg"), "#ffffff");
   assert.equal(resolved(surfaceSelectors, "ink", "light").get("surface-inset"), "#ffffff");
   assert.equal(resolved(surfaceSelectors, "ink", "light").get("surface"), "#fafafb");
@@ -161,6 +183,22 @@ test("both color schemes own the complete base surface and terminal palette", ()
   assert.equal(resolved(surfaceSelectors, "ink", "dark").get("workspace-bg"), "#101012");
   assert.equal(resolved(surfaceSelectors, "graphite", "dark").get("surface"), "#1e1f24");
   assert.equal(resolved(surfaceSelectors, "ink", "dark").get("surface"), "#17181c");
+});
+
+test("control plane fields, menus, and selects share the inset surface", () => {
+  assert.match(controlPlaneInput, /\.control-plane-input \{[\s\S]*background: var\(--surface-inset\);/);
+  assert.match(controlPlaneSelect, /\.control-plane-select \{[\s\S]*background: var\(--control-plane-select-bg\);/);
+  assert.match(controlPlaneSelect, /\.control-plane-select-content\) \{[\s\S]*background: var\(--control-plane-select-content-bg\);/);
+  assert.match(aiSessionContextMenu, /:global\(\.ai-session-context-menu\) \{[\s\S]*background: var\(--surface-inset\);/);
+  assert.equal((appStyles.match(/--control-plane-select-bg: var\(--surface-inset\);/g) || []).length, 2);
+  assert.equal((appStyles.match(/--control-plane-select-content-bg: var\(--surface-inset\);/g) || []).length, 2);
+});
+
+test("shared floating surfaces cannot override the inset surface with bg-popover", () => {
+  for (const [path, source] of floatingSurfaceSources) {
+    assert.match(source, /bg-\[var\(--surface-inset\)\]/, `${path} must use the inset surface`);
+    assert.doesNotMatch(source, /\bbg-popover\b/, `${path} must not override the inset surface`);
+  }
 });
 
 test("ink light overrides the higher-specificity base light palette", () => {

@@ -79,7 +79,7 @@ provideCommandContext({
 <template>
   <ListboxRoot
     v-bind="forwarded"
-    :class="cn('flex h-full w-full flex-col overflow-hidden rounded-md bg-popover text-popover-foreground', props.class)"
+    :class="cn('flex h-full w-full flex-col overflow-hidden rounded-md bg-[var(--surface-inset)] text-popover-foreground', props.class)"
   >
     <slot />
   </ListboxRoot>

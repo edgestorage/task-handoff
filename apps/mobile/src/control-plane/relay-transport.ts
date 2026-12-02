@@ -26,6 +26,7 @@ import { MOBILE_CONTROL_PLANE_CLOSED_MESSAGE, MOBILE_EVENT_KEEPALIVE_INTERVAL_MS
 import { createEphemeralRelayProofKey, type RelayProofKeyProvider, type DeviceAuthInput } from './relay-proof-key';
 import type { RelayPendingOperation, RelaySessionStore } from './relay-session-store';
 import { diagnosticErrorDetails, diagnosticLog } from '../observability/diagnostic-logs';
+import { traceDiagnosticTask } from '../observability/diagnostic-timing';
 import { isMobileDeviceTrustError } from './device-trust-error';
 import { openRelayRemoteDesktopWebSocket } from './relay-websocket';
 
@@ -734,8 +735,8 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
     const attemptId = this.nextRelayAttemptId();
     const startedAt = Date.now();
     let route: 'resume' | 'selection' = 'selection';
-    diagnosticLog.info('relay.connect.start', { attemptId, allowCachedWinner, hasSession: Boolean(this.session) });
-    await this.restorePersistedSession();
+    diagnosticLog.info('relay.connect.start', { attemptId, controlPlaneId: this.profile.identity.controlPlaneId, allowCachedWinner, hasSession: Boolean(this.session) });
+    await traceDiagnosticTask('relay.session.restore', { attemptId }, () => this.restorePersistedSession(), attempt.controller.signal);
     this.assertAttemptCurrent(attempt);
     if (this.session) {
       route = 'resume';
