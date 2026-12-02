@@ -19,6 +19,28 @@ No instance runtime depends on this crate. Node/Rust instance adapters, App
 installation, CP/node-agent authorization and product UI belong to later groups.
 The Node script here is a test host, not the G2 Node instance adapter.
 
+## Windows GPU encoding
+
+Windows native streams prefer D3D11 surface capture, GPU scaling and BT.709
+BGRA-to-NV12 conversion, then a hardware-only Media Foundation H.264 encoder.
+The successful hardware path does not read uncompressed desktop pixels back
+to CPU memory. An unavailable/failed hardware adapter falls back to OpenH264
+with a fresh IDR; failed hardware is not retried every frame. Encoder interfaces
+stay on a dedicated COM worker, and bitrate feedback updates the live encoder.
+
+Explicit Windows checks (the native probe captures pixels only in memory):
+
+```powershell
+cargo test --manifest-path remote-desktop-rs/Cargo.toml -p desktop-streaming --test windows_gpu -- --ignored
+cargo run --release --manifest-path remote-desktop-rs/Cargo.toml -p desktop-streaming --bin desktop-native-probe -- --hardware
+```
+
+The GPU test uses synthetic color bars and checks decoded BT.709 values,
+resolution, negotiated profile/level, bitrate updates and independently
+decodable requested IDRs. The native probe checks GPU encoding, resolution and
+frame-rate changes, bitrate updates and software readback fallback. These local
+checks do not measure network-delivered viewer frame rate.
+
 ## Run the control contract
 
 From the repository root, with the checked-in Rust toolchain:
@@ -207,7 +229,8 @@ is unverified on the permitted host because it has no render node. Windows
 display/window capture, input leases and host IPC are implemented; real display
 and window WGC frames, focus/hit validation, native click delivery, static-CRT
 MSVC release, development signing and the per-user MSI cycle passed on an active
-console session. Windows Media Foundation remains deferred to OpenH264.
+console session. Windows Media Foundation hardware H.264 is implemented with
+GPU conversion and automatic OpenH264 fallback.
 Sustained network/latency, non-Windows packaged installer permissions and
 production signing trust remain release gates. The implemented Linux,
 Windows and transport work is detailed below; passing diagnostic tests do not
@@ -337,7 +360,8 @@ The implementation includes Linux VA-API/fallback, native macOS window
 catalog/focus/hit/geometry handling, and Windows display/window catalog/WGC/input-lease
 wiring and active-console window acceptance. The permitted Linux host proves
 software fallback only; actual VA-API hardware is not claimed. Windows
-interactive display/cursor acceptance passed; Windows MF remains deferred.
+interactive display/cursor acceptance passed; Windows MF hardware encoding is
+verified locally with synthetic color bars and native desktop frames.
 Formal LAN/TURN/weak-network performance thresholds
 belong toG6. Local macOS hardware/browser/input/strong-kill
 evidence is recorded below. Mac Local window targets use owner-bound catalog
@@ -411,7 +435,8 @@ for the remaining stream and starts a fresh IDR. Diagnostic metrics report the
 encoder actually used after encoding; platform alone cannot establish this.
 Synthetic harnesses retain explicit software selection. Linux attempts the
 optional sibling VA-API helper and permanently falls back to OpenH264 on failure.
-Windows MF remains deferred and currently uses OpenH264.
+Windows uses D3D11 GPU conversion and hardware Media Foundation H.264, with
+OpenH264 fallback when device initialization or encoding fails.
 
 `desktop-videotoolbox-probe` uses synthetic pixels to verify real hardware and
 independent keyframe decoding. `run-macos-browser.py` runs an owned AppKit fixture

@@ -22,7 +22,10 @@ use rtc::{
         PayloadType, RtpStreamId, SSRC,
     },
 };
-use std::{collections::HashMap, time::Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 use tokio::sync::Mutex;
 use webrtc::{
     error::{Error, Result},
@@ -80,10 +83,30 @@ impl DynamicVideoTrack {
         self.packetizers.contains_key(&codec)
     }
 
-    pub async fn write_sample(
+    async fn packets_for_sample(
+        &self,
+        codec: VideoCodec,
+        sample: &Sample,
+        timestamp_gap: Duration,
+    ) -> Result<Vec<rtp::Packet>> {
+        let packetizer = self.packetizers.get(&codec).ok_or(Error::CodecNotFound)?;
+        let samples = samples_for_duration(sample.duration);
+        let gap_samples = samples_for_duration(timestamp_gap);
+        let mut packetizer = packetizer.lock().await;
+        if gap_samples > 0 {
+            packetizer.skip_samples(gap_samples);
+        }
+        if sample.prev_dropped_packets > 0 {
+            packetizer.skip_samples(samples * sample.prev_dropped_packets as u32);
+        }
+        packetizer.packetize(sample.timestamp, &sample.data, samples)
+    }
+
+    pub async fn write_sample_with_gap(
         &self,
         codec: VideoCodec,
         payload_type: PayloadType,
+        timestamp_gap: Duration,
         sample: &Sample,
         extensions: &[rtp::extension::HeaderExtension],
     ) -> Result<()> {
@@ -92,23 +115,26 @@ impl DynamicVideoTrack {
                 self.sequencer.next_sequence_number();
             }
         }
-        let packetizer = self.packetizers.get(&codec).ok_or(Error::CodecNotFound)?;
-        let samples = (sample.duration.as_secs_f64() * VIDEO_CLOCK_RATE as f64) as u32;
-        let packets = {
-            let mut packetizer = packetizer.lock().await;
-            if sample.prev_dropped_packets > 0 {
-                packetizer.skip_samples(samples * sample.prev_dropped_packets as u32);
-            }
-            packetizer.packetize(sample.timestamp, &sample.data, samples)?
-        };
+        let packets = self
+            .packets_for_sample(codec, sample, timestamp_gap)
+            .await?;
         for mut packet in packets {
             packet.header.payload_type = payload_type;
-            self.rtp_track
-                .write_rtp_with_extensions(packet, extensions)
-                .await?;
+            if extensions.is_empty() {
+                TrackLocal::write_rtp(&self.rtp_track, packet).await?;
+            } else {
+                self.rtp_track
+                    .write_rtp_with_extensions(packet, extensions)
+                    .await?;
+            }
         }
         Ok(())
     }
+}
+
+fn samples_for_duration(duration: Duration) -> u32 {
+    (duration.as_nanos().saturating_mul(VIDEO_CLOCK_RATE as u128) / 1_000_000_000)
+        .min(u32::MAX as u128) as u32
 }
 
 #[async_trait::async_trait]
@@ -191,5 +217,64 @@ impl TrackLocal for DynamicVideoTrack {
     }
     async fn poll(&self) -> Option<TrackLocalEvent> {
         self.rtp_track.poll().await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bytes::Bytes;
+
+    #[tokio::test]
+    async fn explicit_gap_advances_the_rtp_timestamp_without_an_empty_sample() {
+        let ssrc = 0x1234;
+        let media_track = MediaStreamTrack::new(
+            "test-stream".into(),
+            "test-track".into(),
+            "test".into(),
+            RtpCodecKind::Video,
+            vec![],
+        );
+        let codec = RTCRtpCodec {
+            mime_type: "video/H264".into(),
+            clock_rate: VIDEO_CLOCK_RATE,
+            channels: 0,
+            sdp_fmtp_line: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f"
+                .into(),
+            rtcp_feedback: vec![],
+        };
+        let track = DynamicVideoTrack::new(
+            Instant::now(),
+            media_track,
+            ssrc,
+            &[(VideoCodec::H264, codec)],
+        )
+        .unwrap();
+        let started = Instant::now();
+        let frame = Sample {
+            data: Bytes::from_static(&[0, 0, 0, 1, 0x65, 0x80]),
+            timestamp: started,
+            duration: Duration::ZERO,
+            ..Sample::new(started)
+        };
+
+        let first = track
+            .packets_for_sample(VideoCodec::H264, &frame, Duration::ZERO)
+            .await
+            .unwrap();
+        let second = track
+            .packets_for_sample(VideoCodec::H264, &frame, Duration::from_millis(20))
+            .await
+            .unwrap();
+
+        assert!(!first.is_empty());
+        assert!(!second.is_empty());
+        assert_eq!(
+            second[0]
+                .header
+                .timestamp
+                .wrapping_sub(first[0].header.timestamp),
+            1_800
+        );
     }
 }

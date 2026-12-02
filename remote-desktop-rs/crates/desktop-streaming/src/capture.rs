@@ -1,4 +1,9 @@
 //! Component-local platform choice. It is not a public capability document.
+use std::{
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+
 use crate::{
     traits::{CapturePrecision, Geometry, PointerMapping},
     video::{Budget, Frame},
@@ -7,6 +12,85 @@ use crate::{
 /// Both SCK and WGC accept bounded BGRA surfaces. Larger native modes are fit
 /// proportionally instead of fabricating a per-platform hard-coded ceiling.
 pub const MAX_CAPTURE_DIMENSION: u32 = 8192;
+
+/// Deterministic reproduction hook for a host that temporarily refuses
+/// capture, such as the Windows UAC secure desktop or the lock screen. It is
+/// inert unless the component process was started with
+/// `TASK_HANDOFF_DESKTOP_CAPTURE_FAULT_MS`, so normal sessions never observe
+/// the injected failure.
+///
+/// The outage starts `TASK_HANDOFF_DESKTOP_CAPTURE_FAULT_AFTER_MS` after the
+/// first capture request (default 2s). `TASK_HANDOFF_DESKTOP_CAPTURE_FAULT_INTERVAL_MS`
+/// repeats the outage after that gap; leave it unset for a single outage.
+struct CaptureFault {
+    outage: Duration,
+    interval: Option<Duration>,
+    phase: FaultPhase,
+}
+
+enum FaultPhase {
+    Armed(Instant),
+    Failing(Instant),
+    Done,
+}
+
+impl CaptureFault {
+    fn from_env() -> Option<Self> {
+        let after = duration_from_env("TASK_HANDOFF_DESKTOP_CAPTURE_FAULT_AFTER_MS")
+            .unwrap_or(Duration::from_secs(2));
+        Some(Self {
+            outage: duration_from_env("TASK_HANDOFF_DESKTOP_CAPTURE_FAULT_MS")?,
+            interval: duration_from_env("TASK_HANDOFF_DESKTOP_CAPTURE_FAULT_INTERVAL_MS"),
+            phase: FaultPhase::Armed(Instant::now() + after),
+        })
+    }
+
+    fn fail(&mut self, now: Instant) -> bool {
+        match self.phase {
+            FaultPhase::Armed(start) => {
+                if now < start {
+                    return false;
+                }
+                self.phase = FaultPhase::Failing(now + self.outage);
+                true
+            }
+            FaultPhase::Failing(end) => {
+                if now < end {
+                    return true;
+                }
+                self.phase = self
+                    .interval
+                    .and_then(|gap| end.checked_add(gap))
+                    .map(FaultPhase::Armed)
+                    .unwrap_or(FaultPhase::Done);
+                false
+            }
+            FaultPhase::Done => false,
+        }
+    }
+}
+
+fn duration_from_env(name: &str) -> Option<Duration> {
+    let millis = std::env::var(name).ok()?.trim().parse::<u64>().ok()?;
+    (millis > 0).then(|| Duration::from_millis(millis))
+}
+
+fn capture_fault() -> Option<&'static Mutex<CaptureFault>> {
+    static FAULT: OnceLock<Option<Mutex<CaptureFault>>> = OnceLock::new();
+    FAULT
+        .get_or_init(|| CaptureFault::from_env().map(Mutex::new))
+        .as_ref()
+}
+
+fn injected_capture_failure() -> Option<anyhow::Error> {
+    let fault = capture_fault()?;
+    let mut fault = fault
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    fault
+        .fail(Instant::now())
+        .then(|| crate::error::BackendError::CaptureUnavailable.into())
+}
 
 pub fn resolve_capture_size(
     native_width: u32,
@@ -43,6 +127,19 @@ pub fn resolve_capture_size(
         ((height * fit).round() as u32).max(1),
     ))
 }
+
+/// Windows WGC reports physical pixels under per-monitor DPI V2. `Performance`
+/// divides those physical pixels by this scale to capture at logical size:
+/// 192 DPI (200% scaling) maps a 2880x1800 surface to 1440x900.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn windows_scale_from_dpi(dpi: u32) -> f64 {
+    const WINDOWS_BASE_DPI: f64 = 96.0;
+    if dpi == 0 {
+        return 1.0;
+    }
+    (dpi as f64 / WINDOWS_BASE_DPI).clamp(0.25, 4.0)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Control,
@@ -57,6 +154,15 @@ pub enum Source {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     Native(Box<crate::platform::native_capture::Capture>),
 }
+
+/// Hardware capture retains a GPU surface; software capture separates native
+/// readback and CPU conversion to overlap them with the previous encoder frame.
+#[cfg(target_os = "windows")]
+pub enum CapturedFrame {
+    Native(crate::traits::RawFrame),
+    Ready(Frame),
+}
+
 impl Source {
     pub async fn local(show_cursor: bool) -> anyhow::Result<Self> {
         #[cfg(target_os = "linux")]
@@ -160,6 +266,9 @@ impl Source {
         _force: bool,
         budget: Budget,
     ) -> anyhow::Result<Option<Frame>> {
+        if let Some(error) = injected_capture_failure() {
+            return Err(error);
+        }
         match self {
             Self::Synthetic => Ok(Some(Frame::I420(crate::video::scale_yuv(
                 crate::synthetic::pattern(index, input),
@@ -176,10 +285,31 @@ impl Source {
             #[cfg(target_os = "macos")]
             Self::Native(c) => c.frame(_force),
             #[cfg(target_os = "windows")]
-            Self::Native(c) => c
-                .frame(_force)?
-                .map(|raw| crate::video::from_bgra(raw, budget).map(Frame::I420))
-                .transpose(),
+            Self::Native(c) => Ok(c.native_frame()?.map(Frame::D3d11)),
+        }
+    }
+    /// Retain a Windows surface for hardware encoding, or read it back for the
+    /// software pipeline. Synthetic sources already produce an I420 frame.
+    #[cfg(target_os = "windows")]
+    pub fn capture_stage(
+        &mut self,
+        index: u64,
+        input: &crate::synthetic::SyntheticInput,
+        force: bool,
+        budget: Budget,
+        gpu: bool,
+    ) -> anyhow::Result<Option<CapturedFrame>> {
+        if let Some(error) = injected_capture_failure() {
+            return Err(error);
+        }
+        match self {
+            Self::Synthetic => Ok(Some(CapturedFrame::Ready(Frame::I420(
+                crate::video::scale_yuv(crate::synthetic::pattern(index, input), budget)?,
+            )))),
+            Self::Native(capture) if gpu => Ok(capture
+                .native_frame()?
+                .map(|frame| CapturedFrame::Ready(Frame::D3d11(frame)))),
+            Self::Native(capture) => Ok(capture.frame(force)?.map(CapturedFrame::Native)),
         }
     }
     pub fn pause(&mut self) -> anyhow::Result<()> {
@@ -221,5 +351,64 @@ mod tests {
             resolve_capture_size(10240, 5760, CapturePrecision::Auto, 2.0, 2.0).unwrap();
         assert_eq!((width, height), (8192, 4608));
         assert!((width as i64 * 2880 - height as i64 * 5120).abs() <= 2 * (5120 + 2880));
+    }
+
+    #[test]
+    fn windows_dpi_maps_to_physical_to_logical_scale() {
+        assert_eq!(windows_scale_from_dpi(96), 1.0);
+        assert_eq!(windows_scale_from_dpi(120), 1.25);
+        assert_eq!(windows_scale_from_dpi(144), 1.5);
+        assert_eq!(windows_scale_from_dpi(192), 2.0);
+        assert_eq!(windows_scale_from_dpi(0), 1.0);
+
+        let scale = windows_scale_from_dpi(192);
+        assert_eq!(
+            resolve_capture_size(2880, 1800, CapturePrecision::Performance, scale, scale).unwrap(),
+            (1440, 900)
+        );
+        assert_eq!(
+            resolve_capture_size(2880, 1800, CapturePrecision::Auto, scale, scale).unwrap(),
+            (2880, 1800)
+        );
+    }
+
+    #[test]
+    fn capture_fault_opens_closes_and_repeats() {
+        let start = Instant::now();
+        let mut fault = CaptureFault {
+            outage: Duration::from_millis(300),
+            interval: Some(Duration::from_millis(200)),
+            phase: FaultPhase::Armed(start + Duration::from_millis(100)),
+        };
+        assert!(!fault.fail(start));
+        assert!(fault.fail(start + Duration::from_millis(100)));
+        assert!(fault.fail(start + Duration::from_millis(399)));
+        assert!(!fault.fail(start + Duration::from_millis(400)));
+        assert!(!fault.fail(start + Duration::from_millis(599)));
+        assert!(fault.fail(start + Duration::from_millis(600)));
+    }
+
+    #[test]
+    fn capture_fault_stops_after_one_window_without_interval() {
+        let start = Instant::now();
+        let mut fault = CaptureFault {
+            outage: Duration::from_millis(100),
+            interval: None,
+            phase: FaultPhase::Armed(start),
+        };
+        assert!(fault.fail(start));
+        assert!(!fault.fail(start + Duration::from_millis(100)));
+        assert!(!fault.fail(start + Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn capture_fault_opens_on_a_late_tick() {
+        let start = Instant::now();
+        let mut fault = CaptureFault {
+            outage: Duration::from_millis(100),
+            interval: None,
+            phase: FaultPhase::Armed(start + Duration::from_millis(50)),
+        };
+        assert!(fault.fail(start + Duration::from_secs(5)));
     }
 }

@@ -82,13 +82,25 @@ pub fn probe(mode: Mode, show_cursor: bool) -> RemoteDesktopCapabilities {
     }
     .into()];
     capability.capture.cursor = show_cursor;
-    capability.capture.precision_modes = vec!["auto".into(), "performance".into()];
+    // WGC sizes the capture pool and cannot scale a display surface; a smaller
+    // requested size would crop the desktop. Hide the ineffective option on
+    // Windows: native capture precision remains fixed; the encoder resolution
+    // target controls the downstream GPU scaling stage.
+    capability.capture.precision_modes = if cfg!(target_os = "windows") {
+        vec!["auto".into()]
+    } else {
+        vec!["auto".into(), "performance".into()]
+    };
     let codecs = crate::codec::local_video_codecs();
     capability.encoders = if codecs.contains(&crate::codec::VideoCodec::H265) {
         vec!["videotoolbox".into(), "openh264".into()]
     } else {
         vec!["openh264".into()]
     };
+    #[cfg(target_os = "windows")]
+    if crate::platform::windows_encoder::available() {
+        capability.encoders.insert(0, "mediafoundation".into());
+    }
     capability.input.backends = vec![if cfg!(target_os = "macos") {
         "cgevent"
     } else if cfg!(target_os = "windows") {

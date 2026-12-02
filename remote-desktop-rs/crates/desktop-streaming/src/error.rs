@@ -71,10 +71,28 @@ impl BackendError {
     /// Input validity can change while the application remains the selected
     /// capture source. These failures release the current lease and wait for a
     /// new resume instead of terminating the guard or the viewer session.
+    /// The UAC secure desktop and the lock screen also make the input desktop
+    /// temporarily unavailable; they must suspend input, not fail the peer.
     pub fn is_recoverable_input_suspension(self) -> bool {
         matches!(
             self,
-            Self::WindowFocusRequired | Self::PointerTargetMismatch | Self::GeometryChanged
+            Self::WindowFocusRequired
+                | Self::PointerTargetMismatch
+                | Self::GeometryChanged
+                | Self::DesktopUnavailable
+                | Self::NoInteractiveSession
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BackendError;
+
+    #[test]
+    fn secure_desktop_transitions_suspend_input_without_failing_the_peer() {
+        assert!(BackendError::DesktopUnavailable.is_recoverable_input_suspension());
+        assert!(BackendError::NoInteractiveSession.is_recoverable_input_suspension());
+        assert!(!BackendError::InputGuardFailed.is_recoverable_input_suspension());
     }
 }

@@ -5,6 +5,7 @@ use crate::{
     traits::{CapturePrecision, PointerMapping},
 };
 use async_trait::async_trait;
+use bytes::Bytes;
 use rtc::{
     interceptor::{
         BandwidthEstimator, EstimatorStats, Gcc, Interceptor, Packet, PacketReport, Slot,
@@ -20,6 +21,7 @@ use rtc::{
 };
 use std::{
     collections::VecDeque,
+    future::Future,
     sync::{
         atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering},
         Arc, Mutex,
@@ -40,6 +42,70 @@ use webrtc::{
 };
 
 const GEOMETRY_PROBE_INTERVAL: Duration = Duration::from_millis(100);
+/// While the desktop is unavailable (UAC secure desktop, lock screen, display
+/// mode switch) capture is retried at this interval instead of failing the
+/// peer. The RTP timeline resumes from the gap measured on the next frame.
+const CAPTURE_RETRY: Duration = Duration::from_millis(500);
+
+/// Desktop transitions invalidate native capture without ending the session.
+fn transient_capture_error(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<crate::error::BackendError>(),
+        Some(
+            crate::error::BackendError::DesktopUnavailable
+                | crate::error::BackendError::CaptureFailed
+                | crate::error::BackendError::CaptureUnavailable
+        )
+    )
+}
+
+fn transient_capture_cause(error: &anyhow::Error) -> crate::error::BackendError {
+    error
+        .downcast_ref::<crate::error::BackendError>()
+        .copied()
+        .unwrap_or(crate::error::BackendError::CaptureUnavailable)
+}
+
+/// Capture may fail while Windows switches desktops for UAC or the lock
+/// screen. Keep the peer alive, but retry at a bounded cadence instead of
+/// stopping and restarting the native stream on every frame tick.
+struct CaptureSuspension {
+    suspended: bool,
+    retry_at: Instant,
+}
+
+impl CaptureSuspension {
+    fn new() -> Self {
+        Self {
+            suspended: false,
+            retry_at: Instant::now(),
+        }
+    }
+
+    fn should_skip(&self, now: Instant) -> bool {
+        self.suspended && now < self.retry_at
+    }
+
+    /// Returns true only on the transition into suspension, so the control
+    /// channel receives one notice rather than one per failed retry.
+    fn record_failure(&mut self, now: Instant) -> bool {
+        let notify = !self.suspended;
+        self.suspended = true;
+        self.retry_at = now + CAPTURE_RETRY;
+        notify
+    }
+
+    /// Returns true when a real frame ends an active suspension. An empty
+    /// capture result is not enough to hide the viewer overlay.
+    fn record_capture(&mut self, frame_present: bool) -> bool {
+        if self.suspended && frame_present {
+            self.suspended = false;
+            true
+        } else {
+            false
+        }
+    }
+}
 
 pub enum PeerEvent {
     Connected(String),
@@ -64,6 +130,13 @@ pub enum PeerEvent {
         session: String,
         cause: crate::error::BackendError,
     },
+    CaptureSuspended {
+        session: String,
+        cause: crate::error::BackendError,
+    },
+    CaptureResumed {
+        session: String,
+    },
     Channel {
         session: String,
         kind: Channel,
@@ -76,6 +149,46 @@ pub enum PeerEvent {
         received: Instant,
     },
 }
+
+/// One converted frame handed from the capture worker to the encoder worker.
+#[cfg(not(target_os = "macos"))]
+struct PendingFrame {
+    frame: crate::video::Frame,
+    budget: crate::video::Budget,
+    idr: bool,
+    bitrate: u32,
+}
+
+/// Native readback waiting for the dedicated scaling worker.
+#[cfg(target_os = "windows")]
+struct PendingCapture {
+    frame: crate::capture::CapturedFrame,
+    budget: crate::video::Budget,
+    idr: bool,
+    bitrate: u32,
+}
+
+/// Budget for the encode pipeline. Software encoders cannot hold an uncapped
+/// 1080p60 target on every machine, so the automatic budget reserves headroom
+/// for scheduling jitter. An explicit client resolution stays authoritative.
+fn select_budget(
+    capture: (u32, u32),
+    bitrate: u32,
+    limits: crate::codec::Limits,
+    resolution: Option<(u32, u32)>,
+    frame_rate: Option<u32>,
+    software: bool,
+) -> crate::video::Budget {
+    let budget = crate::video::Budget::select_with_limits_resolution_and_fps(
+        capture.0, capture.1, bitrate, limits, resolution, frame_rate,
+    );
+    if resolution.is_none() && software && budget.fps >= crate::video::MAX_FRAME_RATE {
+        budget.limit_pixels(crate::video::SOFTWARE_60_MAX_PIXELS)
+    } else {
+        budget
+    }
+}
+
 pub struct MediaControl {
     pub pacing: Arc<crate::pacing::PacingFeedback>,
     pub paused: AtomicBool,
@@ -188,11 +301,59 @@ impl MediaControl {
         self.fallback.lock().unwrap().clone()
     }
 }
+struct TaskSet {
+    closing: AtomicBool,
+    tasks: Mutex<JoinSet<()>>,
+}
+
+impl TaskSet {
+    fn new() -> Self {
+        Self {
+            closing: AtomicBool::new(false),
+            tasks: Mutex::new(JoinSet::new()),
+        }
+    }
+
+    fn spawn<F>(&self, task: F) -> bool
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        if self.closing.load(Ordering::Acquire) {
+            return false;
+        }
+        let mut tasks = self.tasks.lock().unwrap();
+        if self.closing.load(Ordering::Acquire) {
+            return false;
+        }
+        tasks.spawn(task);
+        true
+    }
+
+    fn abort(&self) {
+        self.closing.store(true, Ordering::Release);
+        self.tasks.lock().unwrap().abort_all();
+    }
+
+    async fn shutdown(&self) {
+        self.closing.store(true, Ordering::Release);
+        let mut tasks = {
+            let mut tasks = self.tasks.lock().unwrap();
+            std::mem::take(&mut *tasks)
+        };
+        tasks.shutdown().await;
+    }
+
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.tasks.lock().unwrap().is_empty()
+    }
+}
+
 struct Handler {
     session: String,
     events: mpsc::Sender<PeerEvent>,
     gather: tokio::sync::watch::Sender<u64>,
-    tasks: Arc<Mutex<JoinSet<()>>>,
+    tasks: Arc<TaskSet>,
     channels: AtomicU8,
 }
 #[async_trait]
@@ -265,7 +426,7 @@ impl PeerConnectionEventHandler for Handler {
         {
             return;
         }
-        self.tasks.lock().unwrap().spawn(async move {
+        let _ = self.tasks.spawn(async move {
             while let Some(event) = dc.poll().await {
                 match event {
                     DataChannelEvent::OnMessage(message) => {
@@ -395,7 +556,7 @@ fn video_payload_type(codec: crate::codec::VideoCodec) -> u8 {
 pub struct MediaPeer {
     pc: Arc<dyn PeerConnection>,
     control: Arc<MediaControl>,
-    tasks: Arc<Mutex<JoinSet<()>>>,
+    tasks: Arc<TaskSet>,
     gather: tokio::sync::watch::Receiver<u64>,
     track: Arc<crate::dynamic_track::DynamicVideoTrack>,
     target: Arc<AtomicU64>,
@@ -405,8 +566,20 @@ pub struct MediaPeer {
 }
 impl Drop for MediaPeer {
     fn drop(&mut self) {
-        self.tasks.lock().unwrap().abort_all();
+        self.tasks.abort();
     }
+}
+/// mDNS only resolves opportunistic `.local` candidates. Some Windows hosts
+/// (for example, a disconnected adapter that still owns a default route)
+/// reject the multicast join with `WSAEHOSTUNREACH` (10065). The RTC stack
+/// treats creating that socket as mandatory whenever mDNS is not disabled, so
+/// a join failure would abort every session —including the WebSocket fallback
+/// path —before ICE starts. Probe the same join and disable mDNS instead.
+fn multicast_dns_available() -> bool {
+    const MDNS_GROUP: std::net::Ipv4Addr = std::net::Ipv4Addr::new(224, 0, 0, 251);
+    std::net::UdpSocket::bind(("0.0.0.0", 0))
+        .and_then(|socket| socket.join_multicast_v4(&MDNS_GROUP, &std::net::Ipv4Addr::UNSPECIFIED))
+        .is_ok()
 }
 impl MediaPeer {
     pub async fn configure_ice(
@@ -464,7 +637,7 @@ impl MediaPeer {
         available_codecs: Vec<crate::codec::VideoCodec>,
     ) -> anyhow::Result<Self> {
         let control = Arc::new(MediaControl::default());
-        let tasks = Arc::new(Mutex::new(JoinSet::new()));
+        let tasks = Arc::new(TaskSet::new());
         let (gather_events, gather) = tokio::sync::watch::channel(0);
         let target = Arc::new(AtomicU64::new(crate::video::INITIAL_BITRATE as u64));
         let mut engine = MediaEngine::default();
@@ -516,7 +689,7 @@ impl MediaPeer {
         } else {
             "0.0.0.0:0"
         };
-        let pc = PeerConnectionBuilder::new()
+        let mut builder = PeerConnectionBuilder::new()
             .with_media_engine(engine)
             .with_interceptor_registry(registry)
             .with_data_channel_send_buffer_limit(64 * 1024)
@@ -524,9 +697,18 @@ impl MediaPeer {
             // The management bridge stays loopback. Native harness media may
             // cross the test LAN; ICE/DTLS still authenticate the negotiated peer.
             // Adapter/relay ICE servers belong to the later integration path.
-            .with_udp_addrs(vec![media_bind])
-            .build()
-            .await?;
+            .with_udp_addrs(vec![media_bind]);
+        if !multicast_dns_available() {
+            eprintln!(
+                "REMOTE_DESKTOP_ATTACH_TRACE phase=peer.mdns.disabled cause=multicast_join_unavailable"
+            );
+            builder = builder.with_setting_engine(
+                SettingEngineBuilder::new()
+                    .with_multicast_dns_mode(rtc::ice::mdns::MulticastDnsMode::Disabled)
+                    .build(),
+            );
+        }
+        let pc = builder.build().await?;
         // rtc 0.21.1's DCEP accept path drops incoming reliability metadata.
         // Standard out-of-band negotiation preserves the wire policy on both
         // endpoints without weakening validation or patching a dependency.
@@ -813,7 +995,7 @@ impl MediaPeer {
         let control = self.control.clone();
         let track = self.track.clone();
         let target = self.target.clone();
-        self.tasks.lock().unwrap().spawn(async move {
+        if !self.tasks.spawn(async move {
             let result = async {
                 let mut format = control
                     .format
@@ -846,16 +1028,28 @@ impl MediaPeer {
                 let mut next_geometry_probe = Instant::now();
                 let mut resolution = control.resolution_limit();
                 let mut frame_rate = control.frame_rate_limit();
-                let mut budget = crate::video::Budget::select_with_limits_resolution_and_fps(
-                    capture_size.0,
-                    capture_size.1,
+                let mut budget = select_budget(
+                    capture_size,
                     crate::video::INITIAL_BITRATE,
                     format.limits,
                     resolution,
                     frame_rate,
+                    encoder.is_software(),
                 );
                 let mut ticker = tokio::time::interval(budget.frame_time());
                 ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                // One frame may sit between capture and encode so the software
+                // encoder overlaps the next frame's VRAM->RAM copy.
+                #[cfg(not(target_os = "macos"))]
+                let mut pending: Option<PendingFrame> = None;
+                #[cfg(target_os = "windows")]
+                let mut pending_capture: Option<PendingCapture> = None;
+                #[cfg(target_os = "windows")]
+                let mut converter_owner: Option<crate::video::BgraConverter> =
+                    Some(crate::video::BgraConverter::new());
+                // A desktop switch (UAC secure desktop, session lock) can make
+                // native capture fail without invalidating the peer.
+                let mut capture_suspension = CaptureSuspension::new();
                 loop {
                     if control.paused.load(Ordering::SeqCst) {
                         let (next, result) = tokio::task::spawn_blocking(move || {
@@ -865,6 +1059,14 @@ impl MediaPeer {
                         .await?;
                         source = next;
                         result?;
+                        #[cfg(not(target_os = "macos"))]
+                        {
+                            pending = None;
+                            #[cfg(target_os = "windows")]
+                            {
+                                pending_capture = None;
+                            }
+                        }
                         control.wake.notified().await;
                         continue;
                     }
@@ -872,6 +1074,9 @@ impl MediaPeer {
                     if control.paused.load(Ordering::SeqCst) {
                         continue;
                     }
+                    // Retry a suspended capture on a fixed interval instead of
+                    // recreating a native stream that is still switching.
+                    let skip_capture = capture_suspension.should_skip(Instant::now());
 
                     let probe_now = Instant::now();
                     let mut refreshed = Ok(geometry);
@@ -880,18 +1085,14 @@ impl MediaPeer {
                         let requested_precision = control.capture_precision();
                         let (next_source, precision_changed, next_refreshed, next_capture_size) =
                             tokio::task::spawn_blocking(move || {
-                                let precision_changed =
-                                    source.set_capture_precision(requested_precision)?;
+                                let precision_changed = source
+                                    .set_capture_precision(requested_precision)
+                                    .unwrap_or(false);
                                 let refreshed = source.refresh_geometry();
                                 let capture_size = source.capture_dimensions();
-                                Ok::<_, anyhow::Error>((
-                                    source,
-                                    precision_changed,
-                                    refreshed,
-                                    capture_size,
-                                ))
+                                (source, precision_changed, refreshed, capture_size)
                             })
-                            .await??;
+                            .await?;
                         source = next_source;
                         if precision_changed || next_capture_size != capture_size {
                             frame_pressure = crate::video::FramePressure::default();
@@ -901,6 +1102,18 @@ impl MediaPeer {
                         refreshed = next_refreshed;
                     }
                     let refreshed = match refreshed {
+                        Err(error) if transient_capture_error(&error) => {
+                            if capture_suspension.record_failure(Instant::now()) {
+                                let cause = transient_capture_cause(&error);
+                                events
+                                    .send(PeerEvent::CaptureSuspended {
+                                        session: session.clone(),
+                                        cause,
+                                    })
+                                    .await?;
+                            }
+                            geometry
+                        }
                         Ok(g) => {
                             geometry_unstable = None;
                             g
@@ -1006,13 +1219,13 @@ impl MediaPeer {
                         control.idr.store(true, Ordering::SeqCst);
                     }
                     let next_budget = frame_pressure.fit(
-                        crate::video::Budget::select_with_limits_resolution_and_fps(
-                            capture_size.0,
-                            capture_size.1,
+                        select_budget(
+                            capture_size,
                             desired,
                             format.limits,
                             resolution,
                             frame_rate,
+                            encoder.is_software(),
                         ),
                         desired,
                         Instant::now(),
@@ -1025,21 +1238,271 @@ impl MediaPeer {
                     }
                     let input = control.input.lock().unwrap().clone();
                     index += 1;
-                    // One capture/convert/encode worker; no raw-frame queue grows
-                    // while an encoder is busy. Native callbacks retain only one frame.
-                    let (next, next_source, frame) = tokio::task::spawn_blocking(move || {
-                        let result = (|| -> anyhow::Result<_> {
-                            let Some(frame) = source.frame(index, &input, idr, budget)? else {
-                                return Ok(None);
+                    #[allow(unused_assignments)]
+                    let mut encoded_budget = budget;
+                    #[allow(unused_assignments)]
+                    let mut encoded_bitrate = desired;
+                    // Linux combines readback/convert in one stage; macOS keeps
+                    // one worker for the zero-copy VideoToolbox handoff.
+                    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+                    let encoded = {
+                        let mut encoder_owner = Some(encoder);
+                        let mut encoding = None;
+                        if let Some(pending_frame) = pending.take() {
+                            let frame_budget = pending_frame.budget;
+                            let frame_bitrate = pending_frame.bitrate;
+                            let mut owner = encoder_owner.take().expect("encoder owner");
+                            let task = tokio::task::spawn_blocking(move || {
+                                let result = owner.encode(
+                                    pending_frame.frame,
+                                    frame_budget,
+                                    pending_frame.idr,
+                                );
+                                (owner, result)
+                            });
+                            encoding = Some((task, frame_budget, frame_bitrate));
+                        }
+                        let captured = tokio::task::spawn_blocking(move || {
+                            let result = if skip_capture {
+                                Ok(None)
+                            } else {
+                                source.frame(index, &input, idr, budget)
                             };
-                            encoder.encode(frame, budget, idr)
-                        })();
-                        (encoder, source, result)
-                    })
-                    .await?;
-                    encoder = next;
+                            (source, result)
+                        });
+                        let (next_source, captured) = captured.await?;
+                        source = next_source;
+                        let captured = match captured {
+                            Ok(captured) => {
+                                if capture_suspension.record_capture(captured.is_some()) {
+                                    events
+                                        .send(PeerEvent::CaptureResumed {
+                                            session: session.clone(),
+                                        })
+                                        .await?;
+                                }
+                                captured
+                            }
+                            Err(error) if transient_capture_error(&error) => {
+                                if capture_suspension.record_failure(Instant::now()) {
+                                    let cause = transient_capture_cause(&error);
+                                    events
+                                        .send(PeerEvent::CaptureSuspended {
+                                            session: session.clone(),
+                                            cause,
+                                        })
+                                        .await?;
+                                }
+                                let _ = source.pause();
+                                pending = None;
+                                control.idr.store(true, Ordering::SeqCst);
+                                None
+                            }
+                            Err(error) => return Err(error),
+                        };
+                        let (next_encoder, frame_budget, frame_bitrate, encoded) = match encoding {
+                            Some((task, frame_budget, frame_bitrate)) => {
+                                let (next_encoder, encoded) = task.await?;
+                                (next_encoder, frame_budget, frame_bitrate, encoded)
+                            }
+                            None => (
+                                encoder_owner.take().expect("encoder owner"),
+                                budget,
+                                desired,
+                                Ok(None),
+                            ),
+                        };
+                        encoder = next_encoder;
+                        encoded_budget = frame_budget;
+                        encoded_bitrate = frame_bitrate;
+                        match captured {
+                            Some(frame) => {
+                                pending = Some(PendingFrame {
+                                    frame,
+                                    budget,
+                                    idr,
+                                    bitrate: desired,
+                                });
+                            }
+                            None => {
+                                if idr {
+                                    control.idr.store(true, Ordering::SeqCst);
+                                }
+                            }
+                        }
+                        encoded?
+                    };
+                    // Windows retains native GPU surfaces through these bounded
+                    // slots. Hardware encoding performs GPU scaling/conversion;
+                    // software fallback overlaps readback, CPU conversion and
+                    // encoding instead. Each slot holds at most one frame.
+                    #[cfg(target_os = "windows")]
+                    let encoded = {
+                        let gpu_capture = !encoder.is_software();
+                        let mut encoder_owner = Some(encoder);
+                        let mut encoding = None;
+                        if let Some(pending_frame) = pending.take() {
+                            let frame_budget = pending_frame.budget;
+                            let frame_bitrate = pending_frame.bitrate;
+                            let mut owner = encoder_owner.take().expect("encoder owner");
+                            let task = tokio::task::spawn_blocking(move || {
+                                let result = owner.encode(
+                                    pending_frame.frame,
+                                    frame_budget,
+                                    pending_frame.idr,
+                                );
+                                (owner, result)
+                            });
+                            encoding = Some((task, frame_budget, frame_bitrate));
+                        }
+                        let mut converting = None;
+                        if let Some(pending_capture) = pending_capture.take() {
+                            let mut converter = converter_owner.take().expect("converter owner");
+                            converting = Some(tokio::task::spawn_blocking(move || {
+                                let frame_budget = pending_capture.budget;
+                                let frame_idr = pending_capture.idr;
+                                let frame_bitrate = pending_capture.bitrate;
+                                let result = match pending_capture.frame {
+                                    crate::capture::CapturedFrame::Native(raw) => converter
+                                        .convert(raw, frame_budget)
+                                        .map(crate::video::Frame::I420),
+                                    crate::capture::CapturedFrame::Ready(frame) => Ok(frame),
+                                };
+                                (frame_budget, frame_idr, frame_bitrate, result, converter)
+                            }));
+                        }
+                        let captured = tokio::task::spawn_blocking(move || {
+                            let result = if skip_capture {
+                                Ok(None)
+                            } else {
+                                source.capture_stage(index, &input, idr, budget, gpu_capture)
+                            };
+                            (source, result)
+                        });
+                        let (next_source, captured) = captured.await?;
+                        source = next_source;
+                        let captured = match captured {
+                            Ok(captured) => {
+                                if capture_suspension.record_capture(captured.is_some()) {
+                                    events
+                                        .send(PeerEvent::CaptureResumed {
+                                            session: session.clone(),
+                                        })
+                                        .await?;
+                                }
+                                captured
+                            }
+                            Err(error) if transient_capture_error(&error) => {
+                                if capture_suspension.record_failure(Instant::now()) {
+                                    let cause = transient_capture_cause(&error);
+                                    events
+                                        .send(PeerEvent::CaptureSuspended {
+                                            session: session.clone(),
+                                            cause,
+                                        })
+                                        .await?;
+                                }
+                                let _ = source.pause();
+                                pending = None;
+                                pending_capture = None;
+                                control.idr.store(true, Ordering::SeqCst);
+                                None
+                            }
+                            Err(error) => return Err(error),
+                        };
+                        if let Some(task) = converting {
+                            let (frame_budget, frame_idr, frame_bitrate, frame, converter) =
+                                task.await?;
+                            converter_owner = Some(converter);
+                            pending = Some(PendingFrame {
+                                frame: frame?,
+                                budget: frame_budget,
+                                idr: frame_idr,
+                                bitrate: frame_bitrate,
+                            });
+                        }
+                        let (next_encoder, frame_budget, frame_bitrate, encoded) = match encoding {
+                            Some((task, frame_budget, frame_bitrate)) => {
+                                let (next_encoder, encoded) = task.await?;
+                                (next_encoder, frame_budget, frame_bitrate, encoded)
+                            }
+                            None => (
+                                encoder_owner.take().expect("encoder owner"),
+                                budget,
+                                desired,
+                                Ok(None),
+                            ),
+                        };
+                        encoder = next_encoder;
+                        encoded_budget = frame_budget;
+                        encoded_bitrate = frame_bitrate;
+                        match captured {
+                            Some(frame) => {
+                                pending_capture = Some(PendingCapture {
+                                    frame,
+                                    budget,
+                                    idr,
+                                    bitrate: desired,
+                                });
+                            }
+                            None => {
+                                if idr {
+                                    control.idr.store(true, Ordering::SeqCst);
+                                }
+                            }
+                        }
+                        encoded?
+                    };
+                    #[cfg(target_os = "macos")]
+                    let encoded = {
+                        let (next, next_source, frame) = tokio::task::spawn_blocking(move || {
+                            let result = (|| -> anyhow::Result<_> {
+                                if skip_capture {
+                                    return Ok(None);
+                                }
+                                let Some(frame) = source.frame(index, &input, idr, budget)? else {
+                                    return Ok(None);
+                                };
+                                encoder.encode(frame, budget, idr)
+                            })();
+                            (encoder, source, result)
+                        })
+                        .await?;
+                        encoder = next;
+                        source = next_source;
+                        let frame = match frame {
+                            Ok(frame) => {
+                                if capture_suspension.record_capture(frame.is_some()) {
+                                    events
+                                        .send(PeerEvent::CaptureResumed {
+                                            session: session.clone(),
+                                        })
+                                        .await?;
+                                }
+                                frame
+                            }
+                            Err(error) if transient_capture_error(&error) => {
+                                if capture_suspension.record_failure(Instant::now()) {
+                                    let cause = transient_capture_cause(&error);
+                                    events
+                                        .send(PeerEvent::CaptureSuspended {
+                                            session: session.clone(),
+                                            cause,
+                                        })
+                                        .await?;
+                                }
+                                let _ = source.pause();
+                                control.idr.store(true, Ordering::SeqCst);
+                                None
+                            }
+                            Err(error) => return Err(error),
+                        };
+                        if frame.is_none() && idr {
+                            control.idr.store(true, Ordering::SeqCst);
+                        }
+                        frame
+                    };
                     *control.encoder_name.lock().unwrap() = Some(encoder.name());
-                    source = next_source;
                     if let Some(next_pointer_mapping) = source.pointer_mapping() {
                         if pointer_mapping != Some(next_pointer_mapping) {
                             pointer_mapping = Some(next_pointer_mapping);
@@ -1051,15 +1514,12 @@ impl MediaPeer {
                                 .await?;
                         }
                     }
-                    let Some(mut frame) = frame? else {
-                        if idr {
-                            control.idr.store(true, Ordering::SeqCst);
-                        }
+                    let Some(mut frame) = encoded else {
                         continue;
                     };
                     if !crate::video::FramePressure::fits_frame(
                         frame.annex_b.len(),
-                        desired,
+                        encoded_bitrate,
                         frame.keyframe,
                     ) && encoder.is_software()
                         && quality.reject(Instant::now())
@@ -1070,8 +1530,8 @@ impl MediaPeer {
                     }
                     if !frame_pressure.admit(
                         frame.annex_b.len(),
-                        budget,
-                        desired,
+                        encoded_budget,
+                        encoded_bitrate,
                         Instant::now(),
                         frame.keyframe,
                     )? {
@@ -1090,7 +1550,7 @@ impl MediaPeer {
                     }
                     let keyframe = frame.keyframe;
                     let encoded_bytes = frame.annex_b.len();
-                    let frame_data = frame.annex_b;
+                    let frame_data = Bytes::from(frame.annex_b);
                     let fallback_path = fallback.is_some();
                     let mut delivered = false;
                     if let Some(fallback) = fallback {
@@ -1099,10 +1559,10 @@ impl MediaPeer {
                             frame_id: fallback_frame_id,
                             timestamp_us: process_start.elapsed().as_micros() as u64,
                             keyframe,
-                            width: budget.width,
-                            height: budget.height,
-                            fps: budget.fps,
-                            bitrate: desired,
+                            width: encoded_budget.width,
+                            height: encoded_budget.height,
+                            fps: encoded_budget.fps,
+                            bitrate: encoded_bitrate,
                             // Keep the same encoded frame available for the
                             // background WebRTC track. Progressive fallback is
                             // an upgrade path, not an exclusive transport.
@@ -1133,29 +1593,16 @@ impl MediaPeer {
                         previous_sample = sample_time;
                         let track_result =
                             tokio::time::timeout(Duration::from_millis(100), async {
-                                // StaticSample increments RTP time AFTER packetization.
-                                // XDamage/paused capture is sparse: advance the clock with
-                                // an empty sample BEFORE this frame, otherwise seconds of
-                                // wall time collapse to one nominal frame and Chrome builds
-                                // an ever-growing playout delay. The maintained packetizer
-                                // emits no RTP for empty data while advancing its clock.
+                                // XDamage/paused capture is sparse. Advance the packetizer's
+                                // RTP clock before this frame so wall time does not collapse
+                                // into one nominal frame and Chrome builds playout delay.
                                 track
-                                    .write_sample(
+                                    .write_sample_with_gap(
                                         format.codec,
                                         format.payload_type,
+                                        gap,
                                         &Sample {
-                                            duration: gap,
-                                            ..Sample::new(sample_time)
-                                        },
-                                        &[],
-                                    )
-                                    .await?;
-                                track
-                                    .write_sample(
-                                        format.codec,
-                                        format.payload_type,
-                                        &Sample {
-                                            data: frame_data.into(),
+                                            data: frame_data,
                                             duration: Duration::ZERO,
                                             ..Sample::new(sample_time)
                                         },
@@ -1197,12 +1644,14 @@ impl MediaPeer {
                     .send(PeerEvent::BackendFailed { session, cause })
                     .await;
             }
-        });
+        }) {
+            anyhow::bail!("media peer is closing");
+        }
         Ok(())
     }
     pub async fn close(self) {
         self.control.pause(true);
-        self.tasks.lock().unwrap().abort_all();
+        self.tasks.shutdown().await;
         let _ = tokio::time::timeout(Duration::from_secs(5), self.pc.close()).await;
     }
 }
@@ -1238,6 +1687,71 @@ fn ice_generation(description: &RTCSessionDescription) -> anyhow::Result<Vec<(St
             Ok((attribute("ice-ufrag")?, attribute("ice-pwd")?))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod capture_suspension_tests {
+    use super::*;
+
+    #[test]
+    fn repeated_failures_rearm_the_retry_window() {
+        let started = Instant::now();
+        let mut suspension = CaptureSuspension::new();
+
+        assert!(!suspension.should_skip(started));
+        assert!(suspension.record_failure(started));
+        assert!(suspension.should_skip(started + CAPTURE_RETRY - Duration::from_millis(1)));
+
+        let retry = started + CAPTURE_RETRY;
+        assert!(!suspension.record_failure(retry));
+        // The second failure must schedule another retry window. Before the
+        // fix this remained expired and retried once per frame.
+        assert!(suspension.should_skip(retry + Duration::from_millis(1)));
+        assert!(!suspension.should_skip(retry + CAPTURE_RETRY));
+    }
+
+    #[test]
+    fn an_empty_capture_does_not_end_suspension() {
+        let started = Instant::now();
+        let mut suspension = CaptureSuspension::new();
+        assert!(suspension.record_failure(started));
+
+        assert!(!suspension.record_capture(false));
+        assert!(suspension.should_skip(started + Duration::from_millis(1)));
+        assert!(suspension.record_capture(true));
+        assert!(!suspension.record_capture(true));
+    }
+}
+
+#[cfg(test)]
+mod task_set_tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    struct DropProbe(Arc<AtomicUsize>);
+
+    impl Drop for DropProbe {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[tokio::test]
+    async fn shutdown_reaps_aborted_tasks_and_rejects_new_work() {
+        let drops = Arc::new(AtomicUsize::new(0));
+        let tasks = TaskSet::new();
+        let probe = DropProbe(drops.clone());
+        assert!(tasks.spawn(async move {
+            let _probe = probe;
+            std::future::pending::<()>().await;
+        }));
+
+        tasks.shutdown().await;
+
+        assert!(tasks.is_empty());
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert!(!tasks.spawn(async {}));
+    }
 }
 
 #[cfg(test)]

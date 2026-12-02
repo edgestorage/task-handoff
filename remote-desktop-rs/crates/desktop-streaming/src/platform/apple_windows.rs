@@ -2,7 +2,7 @@
 //! Only an explicit capture request creates a stream; no screenshot
 //! commands or full-screen cropping can implement a window target.
 use super::frame_mailbox::FrameMailbox;
-use crate::capture::resolve_capture_size;
+use crate::capture::{resolve_capture_size, windows_scale_from_dpi};
 use crate::error::BackendError;
 use crate::traits::{CapturePrecision, Geometry, RawFrame};
 use crabgrab::{
@@ -78,6 +78,34 @@ pub struct Capture {
     pixel_size: Option<(usize, usize)>,
     window_input: Option<super::windows_window::Identity>,
 }
+/// Retain the WGC frame until the GPU/encoder has consumed its surface. CPU
+/// readback is deferred until the software fallback actually needs pixels.
+pub struct NativeFrame {
+    pub frame: Arc<VideoFrame>,
+    pub geometry: Geometry,
+}
+impl NativeFrame {
+    pub fn readback(&self) -> anyhow::Result<RawFrame> {
+        let bitmap = self
+            .frame
+            .get_bitmap()
+            .map_err(|_| anyhow::anyhow!(BackendError::CaptureFailed))?;
+        let FrameBitmap::BgraUnorm8x4(bitmap) = bitmap else {
+            anyhow::bail!(BackendError::CaptureFormatUnsupported);
+        };
+        anyhow::ensure!(
+            (bitmap.width, bitmap.height)
+                == (self.geometry.width as usize, self.geometry.height as usize),
+            BackendError::GeometryChanged
+        );
+        Ok(RawFrame {
+            bgra: bitmap.into_flat_bytes().into_vec(),
+            stride: self.geometry.width as usize * 4,
+            geometry: self.geometry,
+            captured_at: self.frame.capture_time(),
+        })
+    }
+}
 impl Capture {
     pub async fn primary_display() -> anyhow::Result<Self> {
         Self::primary_display_with_cursor(true).await
@@ -137,7 +165,8 @@ impl Capture {
                     width: capture_size.0 as f64,
                     height: capture_size.1 as f64,
                 })
-                .with_buffer_count(2)
+                // Two pipeline slots plus the latest and arriving WGC frames.
+                .with_buffer_count(4)
                 .with_show_cursor(show_cursor),
             stream: None,
             latest: FrameMailbox::default(),
@@ -244,6 +273,11 @@ impl Capture {
         Ok(())
     }
     pub fn frame(&mut self, _force: bool) -> anyhow::Result<Option<RawFrame>> {
+        self.native_frame()?
+            .map(|frame| frame.readback())
+            .transpose()
+    }
+    pub fn native_frame(&mut self) -> anyhow::Result<Option<NativeFrame>> {
         if let Some(display) = &self.display_geometry {
             display.validate()?;
         }
@@ -255,17 +289,12 @@ impl Capture {
         let Some(frame) = self.latest.snapshot()? else {
             return Ok(None);
         };
-        let bitmap = frame
-            .get_bitmap()
-            .map_err(|_| anyhow::anyhow!(BackendError::CaptureFailed))?;
-        let FrameBitmap::BgraUnorm8x4(bitmap) = bitmap else {
-            anyhow::bail!(BackendError::CaptureFormatUnsupported);
-        };
+        let frame_size = frame.size();
+        let size = (frame_size.width as usize, frame_size.height as usize);
         anyhow::ensure!(
-            bitmap.width > 0 && bitmap.height > 0 && bitmap.width <= 8192 && bitmap.height <= 8192,
+            size.0 > 0 && size.1 > 0 && size.0 <= 8192 && size.1 <= 8192,
             BackendError::InvalidGeometry
         );
-        let size = (bitmap.width, bitmap.height);
         // Retina pixels and actuator points are separate coordinate spaces.
         // Until geometry transitions issue new input authority, fail this peer
         // before stretching changed pixels over stale actuator coordinates.
@@ -274,20 +303,13 @@ impl Capture {
         } else {
             self.pixel_size = Some(size);
         }
-        let bgra = bitmap
-            .data
-            .iter()
-            .flat_map(|pixel| pixel.iter().copied())
-            .collect();
-        Ok(Some(RawFrame {
-            bgra,
-            stride: bitmap.width * 4,
+        Ok(Some(NativeFrame {
             geometry: Geometry {
-                width: bitmap.width as u32,
-                height: bitmap.height as u32,
+                width: size.0 as u32,
+                height: size.1 as u32,
                 ..self.geometry
             },
-            captured_at: frame.capture_time(),
+            frame,
         }))
     }
 }
@@ -314,10 +336,10 @@ fn logical_scale_for_rect(rect: crabgrab::prelude::Rect) -> f64 {
     if ok != 0 || dpi_x == 0 {
         return 1.0;
     }
-    (96.0 / dpi_x as f64).clamp(0.25, 4.0)
+    windows_scale_from_dpi(dpi_x)
 }
 
-fn capture_size_for(target: &Target, precision: CapturePrecision) -> anyhow::Result<(u32, u32)> {
+fn capture_size_for(target: &Target, _precision: CapturePrecision) -> anyhow::Result<(u32, u32)> {
     let (width, height, rect) = match target {
         Target::Display(display) => {
             let rect = display.rect();
@@ -332,11 +354,20 @@ fn capture_size_for(target: &Target, precision: CapturePrecision) -> anyhow::Res
     };
     anyhow::ensure!(width >= 1.0 && height >= 1.0, BackendError::InvalidGeometry);
     // Per-monitor DPI aware V2 exposes WGC rectangles in physical pixels.
-    // Performance mode divides that native size by the monitor scale, while
-    // auto keeps the compositor's native pixels unchanged.
+    // Direct3D11CaptureFramePool treats a smaller output size as a crop, not a
+    // scale. Always request the complete native surface and downscale once in
+    // the frame pipeline; otherwise Performance mode only captures the
+    // top-left rectangle of the desktop.
     let scale = logical_scale_for_rect(rect);
-    resolve_capture_size(width as u32, height as u32, precision, scale, scale)
+    resolve_capture_size(
+        width as u32,
+        height as u32,
+        CapturePrecision::Auto,
+        scale,
+        scale,
+    )
 }
+
 impl Drop for Capture {
     fn drop(&mut self) {
         let _ = self.pause();

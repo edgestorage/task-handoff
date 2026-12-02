@@ -263,3 +263,28 @@ fn quality_pressure_is_bounded_and_probes_back_without_immediate_pixel_loss() {
         );
     }
 }
+
+#[test]
+fn automatic_sixty_fps_budget_reserves_software_encoder_headroom() {
+    let budget = Budget {
+        width: 1728,
+        height: 1080,
+        fps: 60,
+    }
+    .limit_pixels(1_600_000);
+    assert!(budget.width as u64 * budget.height as u64 <= 1_600_000);
+    assert_eq!(budget.width % 2, 0);
+    assert_eq!(budget.height % 2, 0);
+    let ratio = budget.width as f64 / budget.height as f64;
+    assert!((ratio - 1.6).abs() < 0.01, "aspect ratio drifted: {ratio}");
+    assert_eq!(
+        Budget {
+            width: 1280,
+            height: 720,
+            fps: 60,
+        }
+        .limit_pixels(1_600_000)
+        .width,
+        1280
+    );
+}

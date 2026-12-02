@@ -3,7 +3,7 @@ use std::{fmt::Debug, sync::{atomic::{self, AtomicBool, AtomicU64}, Arc}, time::
 use crate::prelude::{AudioFrame, Capturable, CaptureConfig, CapturePixelFormat, StreamCreateError, StreamError, StreamEvent, StreamStopError, VideoFrame};
 
 use parking_lot::Mutex;
-use windows::{core::{ComInterface, IInspectable, HSTRING}, Foundation::TypedEventHandler, Graphics::{Capture::{Direct3D11CaptureFramePool, GraphicsCaptureAccess, GraphicsCaptureAccessKind, GraphicsCaptureItem, GraphicsCaptureSession}, DirectX::{Direct3D11::IDirect3DDevice, DirectXPixelFormat}, SizeInt32}, Security::Authorization::AppCapabilityAccess::{AppCapability, AppCapabilityAccessStatus}, Win32::{Foundation::HWND, Graphics::{Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0}, Direct3D11::{D3D11CreateDevice, ID3D11Device, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION}, Dxgi::{CreateDXGIFactory, IDXGIAdapter, IDXGIAdapter4, IDXGIDevice, IDXGIFactory5}}, System::{Com::COINIT_APARTMENTTHREADED, WinRT::{CreateDispatcherQueueController, Direct3D11::CreateDirect3D11DeviceFromDXGIDevice, DispatcherQueueOptions, Graphics::Capture::IGraphicsCaptureItemInterop, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT}}, UI::{HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_RAW_DPI}, WindowsAndMessaging::{DispatchMessageW, GetMessageW, TranslateMessage, MSG}}}};
+use windows::{core::{ComInterface, IInspectable, HSTRING}, Foundation::TypedEventHandler, Graphics::{Capture::{Direct3D11CaptureFramePool, GraphicsCaptureAccess, GraphicsCaptureAccessKind, GraphicsCaptureItem, GraphicsCaptureSession}, DirectX::{Direct3D11::IDirect3DDevice, DirectXPixelFormat}, SizeInt32}, Security::Authorization::AppCapabilityAccess::{AppCapability, AppCapabilityAccessStatus}, Win32::{Foundation::{HWND, LPARAM, WPARAM}, Graphics::{Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0}, Direct3D11::{D3D11CreateDevice, ID3D11Device, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION}, Dxgi::{CreateDXGIFactory, IDXGIAdapter, IDXGIAdapter4, IDXGIDevice, IDXGIFactory5}}, System::{Com::COINIT_APARTMENTTHREADED, Threading::GetCurrentThreadId, WinRT::{CreateDispatcherQueueController, Direct3D11::CreateDirect3D11DeviceFromDXGIDevice, DispatcherQueueOptions, Graphics::Capture::IGraphicsCaptureItemInterop, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT}}, UI::{HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_RAW_DPI}, WindowsAndMessaging::{DispatchMessageW, GetMessageW, PeekMessageW, PostThreadMessageW, TranslateMessage, MSG, PM_NOREMOVE, WM_QUIT}}}};
 
 use super::{audio_capture_stream::{WindowsAudioCaptureStream, WindowsAudioCaptureStreamError, WindowsAudioCaptureStreamPacket}, frame::{WindowsAudioFrame, WindowsVideoFrame}, AutoCom};
 
@@ -151,6 +151,7 @@ pub struct WindowsCaptureStream {
     auto_com: AutoCom,
     shared_handler_data: Arc<SharedHandlerData>,
     audio_stream: Option<WindowsAudioCaptureStream>,
+    thread_id: u32,
 }
 
 unsafe impl Send for WindowsCaptureStream {}
@@ -199,15 +200,29 @@ impl WindowsCaptureStream {
     }
 
     pub fn check_access(borderless: bool) -> Option<WindowsCaptureAccessToken> {
+        let _com = AutoCom::new(COINIT_APARTMENTTHREADED);
+        // Do not cache this factory across caller apartments. After a stream's
+        // caller exits, an apartment-bound cached proxy can become invalid.
+        let create = |name: &HSTRING| -> windows::core::Result<AppCapability> {
+            let factory = windows::core::factory::<AppCapability, windows::Security::Authorization::AppCapabilityAccess::IAppCapabilityStatics>()?;
+            unsafe {
+                let mut result = std::ptr::null_mut();
+                (windows::core::Interface::vtable(&factory).Create)(
+                    windows::core::Interface::as_raw(&factory),
+                    std::mem::transmute_copy(name),
+                    &mut result,
+                ).from_abi(result)
+            }
+        };
         let graphics_capture_capability = HSTRING::from("graphicsCaptureProgrammatic");
-        let programmatic_access = AppCapability::Create(&graphics_capture_capability).map(|capability| {
+        let programmatic_access = create(&graphics_capture_capability).map(|capability| {
             match capability.CheckAccess() {
                 Ok(AppCapabilityAccessStatus::Allowed) => true,
                 _ => false,
             }
         }).unwrap_or(true);
         let borderless_graphics_capture_capability = HSTRING::from("graphicsCaptureWithoutBorder");
-        let borderless_access = AppCapability::Create(&borderless_graphics_capture_capability).map(|capability| {
+        let borderless_access = create(&borderless_graphics_capture_capability).map(|capability| {
             match capability.CheckAccess() {
                 Ok(AppCapabilityAccessStatus::Allowed) => true,
                 _ => false,
@@ -238,17 +253,27 @@ impl WindowsCaptureStream {
     fn create_d3d11_device(dxgi_adapter: IDXGIAdapter4) -> Result<(Option<IDXGIAdapter4>, Option<String>, ID3D11Device), StreamCreateError> {
         unsafe {
             let mut d3d11_device = None;
-            let d3d11_device_result = D3D11CreateDevice(
+            let mut d3d11_device_result = D3D11CreateDevice(
                 Some(&dxgi_adapter.cast().unwrap()),
                 D3D_DRIVER_TYPE_UNKNOWN,
                 None,
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT | windows::Win32::Graphics::Direct3D11::D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
                 Some(&[D3D_FEATURE_LEVEL_11_0]),
                 D3D11_SDK_VERSION,
                 Some(&mut d3d11_device as *mut _),
                 None,
                 None
             );
+            // Video support enables the GPU conversion/encoder path. A basic
+            // capture device must remain available on adapters without it.
+            if d3d11_device_result.is_err() {
+                d3d11_device_result = D3D11CreateDevice(
+                    Some(&dxgi_adapter.cast().unwrap()),
+                    D3D_DRIVER_TYPE_UNKNOWN, None, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                    Some(&[D3D_FEATURE_LEVEL_11_0]), D3D11_SDK_VERSION,
+                    Some(&mut d3d11_device as *mut _), None, None,
+                );
+            }
             match d3d11_device_result {
                 Ok(_) => d3d11_device.map_or_else(|| Err(StreamCreateError::Other("Failed to create ID3D11Device".into())), |x| Ok((Some(dxgi_adapter), None, x))),
                 Err(_) => Err(StreamCreateError::Other(format!("Failed to create d3d11 device")))
@@ -347,7 +372,7 @@ impl WindowsCaptureStream {
         let audio_handler_data = shared_handler_data.clone();
 
         let close_handler = TypedEventHandler::new(move |_, _| {
-            let alread_closed = close_handler_data.closed.fetch_and(true, atomic::Ordering::AcqRel);
+            let alread_closed = close_handler_data.closed.swap(true, atomic::Ordering::AcqRel);
             if !alread_closed {
                 let mut callback = close_handler_data.callback.lock();
                 (*callback)(Ok(StreamEvent::End));
@@ -526,6 +551,15 @@ impl WindowsCaptureStream {
                     };
                     
                     let thread_shared_handler_data = shared_handler_data.clone();
+                    let thread_id = unsafe { GetCurrentThreadId() };
+                    // Create this thread's message queue before the caller can
+                    // receive the stream and call stop(). PostThreadMessageW
+                    // fails when the queue does not exist yet, which would leave
+                    // GetMessageW blocked forever after a fast stop.
+                    let mut message = MSG::default();
+                    unsafe {
+                        PeekMessageW(&mut message as *mut _, HWND::default(), 0, 0, PM_NOREMOVE);
+                    }
 
                     let stream = WindowsCaptureStream {
                         dxgi_adapter,
@@ -539,12 +573,19 @@ impl WindowsCaptureStream {
                         auto_com: AutoCom::no_init(),
                         shared_handler_data,
                         audio_stream,
+                        thread_id,
                     };
 
                     _ = init_tx.send(Ok(stream));
 
-                    let mut message = MSG::default();
-                    while unsafe { GetMessageW(&mut message as *mut _, HWND::default(), 0, 0) }.as_bool() && !thread_shared_handler_data.closed.load(atomic::Ordering::SeqCst) {
+                    loop {
+                        if thread_shared_handler_data.closed.load(atomic::Ordering::SeqCst) {
+                            break;
+                        }
+                        let result = unsafe { GetMessageW(&mut message as *mut _, HWND::default(), 0, 0) };
+                        if result.0 <= 0 || thread_shared_handler_data.closed.load(atomic::Ordering::SeqCst) {
+                            break;
+                        }
                         unsafe {
                             TranslateMessage(&message as *const _);
                             DispatchMessageW(&message as *const _);
@@ -563,11 +604,20 @@ impl WindowsCaptureStream {
     }
 
     pub fn stop(&self) -> Result<(), StreamStopError> {
-        let already_closed = self.shared_handler_data.closed.fetch_and(true, atomic::Ordering::AcqRel);
+        let already_closed = self.shared_handler_data.closed.swap(true, atomic::Ordering::AcqRel);
         if !already_closed {
             (*self.shared_handler_data.callback.lock())(Ok(StreamEvent::End));
         }
-        self.capture_session.Close().map_err(|_| StreamStopError::Other("Failed to close capture session".into()))?;
+        let closed = self.capture_session.Close();
+        // Closing the session does not release the frame pool's dedicated
+        // PresentThread. The pool is IClosable and must be closed explicitly
+        // or every recreated capture leaves another compositor thread behind.
+        let _ = self.frame_pool.Close();
+        // GetMessageW blocks until a message arrives; closing the capture
+        // session alone does not wake it. Without WM_QUIT every closed stream
+        // leaves its COM/apartment thread alive for the process lifetime.
+        let _ = unsafe { PostThreadMessageW(self.thread_id, WM_QUIT, WPARAM(0), LPARAM(0)) };
+        closed.map_err(|_| StreamStopError::Other("Failed to close capture session".into()))?;
         Ok(())
     }
 }

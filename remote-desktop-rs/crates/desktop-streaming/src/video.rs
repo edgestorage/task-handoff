@@ -2,18 +2,20 @@
 use crate::traits::RawFrame;
 #[cfg(target_os = "macos")]
 use apple_cf::cv::{CVPixelBuffer, CVPixelBufferLockFlags};
-use fast_image_resize::{images::Image, PixelType, ResizeAlg, ResizeOptions, Resizer};
+use fast_image_resize::{images::Image, FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
 use openh264::formats::{YUVBuffer, YUVSource};
 use std::time::Duration;
 
 /// One capture result at the component-local encoder boundary. Native macOS
 /// frames stay in ScreenCaptureKit's 420v surface until VideoToolbox consumes
-/// them; software encoding and every other platform use the normalized I420
-/// representation.
+/// them. Windows retains its D3D11 surface through GPU conversion and hardware
+/// encoding; software fallback alone normalizes those surfaces to I420.
 pub enum Frame {
     I420(YUVBuffer),
     #[cfg(target_os = "macos")]
     Native420(Native420Frame),
+    #[cfg(target_os = "windows")]
+    D3d11(crate::platform::apple_windows::NativeFrame),
 }
 
 #[cfg(target_os = "macos")]
@@ -37,6 +39,8 @@ impl Frame {
             }
             #[cfg(target_os = "macos")]
             Self::Native420(frame) => from_native_420v(frame, budget),
+            #[cfg(target_os = "windows")]
+            Self::D3d11(frame) => from_bgra(frame.readback()?, budget),
         }
     }
 }
@@ -46,6 +50,11 @@ pub const INITIAL_BITRATE: u32 = 8_000_000;
 /// Product frame-rate ceiling shared by WebRTC and WebSocket fallback. The
 /// bitrate/level budget may reduce below this value for constrained receivers.
 pub const MAX_FRAME_RATE: u32 = 60;
+/// Automatic 60 fps streams encoded in software reserve this pixel ceiling so
+/// the encoder finishes inside the frame window with scheduling headroom. A
+/// 16:10 desktop lands near 1600x1000. Explicit client resolutions stay
+/// authoritative and are never capped here.
+pub const SOFTWARE_60_MAX_PIXELS: u64 = 1_600_000;
 /// WebSocket fallback shares the product resolution cap and initial encoder
 /// budget with WebRTC, but defaults to 30 fps because N-1 viewers only probe
 /// level 4.0. An explicit frame-rate request may raise it to the product
@@ -203,6 +212,20 @@ impl Budget {
         }
         budget
     }
+    /// Shrink the budget below max_pixels while preserving aspect ratio and
+    /// even dimensions.
+    pub fn limit_pixels(self, max_pixels: u64) -> Self {
+        let pixels = self.width as u64 * self.height as u64;
+        if pixels <= max_pixels {
+            return self;
+        }
+        let scale = (max_pixels as f64 / pixels as f64).sqrt();
+        Self {
+            width: ((self.width as f64 * scale) as u32 / 2 * 2).max(2),
+            height: ((self.height as f64 * scale) as u32 / 2 * 2).max(2),
+            fps: self.fps,
+        }
+    }
     pub fn frame_time(self) -> Duration {
         Duration::from_secs_f64(1.0 / self.fps as f64)
     }
@@ -231,36 +254,64 @@ fn resize(
     )?;
     Ok(destination.into_vec())
 }
-pub fn from_bgra(frame: RawFrame, budget: Budget) -> anyhow::Result<YUVBuffer> {
-    let width = frame.geometry.width as usize;
-    let height = frame.geometry.height as usize;
-    anyhow::ensure!(
-        width > 0
-            && height > 0
-            && frame.stride >= width * 4
-            && height
-                .checked_mul(frame.stride)
-                .is_some_and(|size| size <= frame.bgra.len()),
-        "REMOTE_DESKTOP_INVALID_CAPTURE_FRAME"
-    );
-    let packed = if frame.stride == width * 4 {
-        frame.bgra
-    } else {
-        frame
-            .bgra
-            .chunks_exact(frame.stride)
-            .take(height)
-            .flat_map(|row| row[..width * 4].iter().copied())
-            .collect()
-    };
-    let resized = resize(
-        packed,
-        width as u32,
-        height as u32,
-        budget.width,
-        budget.height,
-        PixelType::U8x4,
-    )?;
+/// Reusable BGRA scaler for the capture hot path. Keeping the destination
+/// image between frames avoids re-faulting a multi-megabyte buffer on every
+/// conversion, which is measurable once the target is 1080p or larger.
+pub struct BgraConverter {
+    resizer: Resizer,
+    destination: Image<'static>,
+}
+impl Default for BgraConverter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl BgraConverter {
+    pub fn new() -> Self {
+        Self {
+            resizer: Resizer::new(),
+            destination: Image::new(2, 2, PixelType::U8x4),
+        }
+    }
+    pub fn convert(&mut self, frame: RawFrame, budget: Budget) -> anyhow::Result<YUVBuffer> {
+        let width = frame.geometry.width as usize;
+        let height = frame.geometry.height as usize;
+        anyhow::ensure!(
+            width > 0
+                && height > 0
+                && frame.stride >= width * 4
+                && height
+                    .checked_mul(frame.stride)
+                    .is_some_and(|size| size <= frame.bgra.len()),
+            "REMOTE_DESKTOP_INVALID_CAPTURE_FRAME"
+        );
+        let packed = if frame.stride == width * 4 {
+            frame.bgra
+        } else {
+            let mut packed = Vec::with_capacity(width * height * 4);
+            for row in frame.bgra.chunks_exact(frame.stride).take(height) {
+                packed.extend_from_slice(&row[..width * 4]);
+            }
+            packed
+        };
+        if (width as u32, height as u32) == (budget.width, budget.height) {
+            return bgra_to_i420(&packed, budget);
+        }
+        if (self.destination.width(), self.destination.height()) != (budget.width, budget.height) {
+            self.destination = Image::new(budget.width, budget.height, PixelType::U8x4);
+        }
+        let source = Image::from_vec_u8(width as u32, height as u32, packed, PixelType::U8x4)?;
+        self.resizer.resize(
+            &source,
+            &mut self.destination,
+            &ResizeOptions::new()
+                .resize_alg(ResizeAlg::Convolution(FilterType::Bilinear))
+                .use_alpha(false),
+        )?;
+        bgra_to_i420(self.destination.buffer(), budget)
+    }
+}
+fn bgra_to_i420(bgra: &[u8], budget: Budget) -> anyhow::Result<YUVBuffer> {
     // OpenH264's built-in RGB converter is BT.601 limited-range, while our
     // negotiated encoder VUI is BT.709. Select the actual matrix explicitly
     // through the maintained SIMD converter; both software and native encoders
@@ -282,7 +333,7 @@ pub fn from_bgra(frame: RawFrame, budget: Budget) -> anyhow::Result<YUVBuffer> {
     };
     yuv::bgra_to_yuv420(
         &mut image,
-        &resized,
+        bgra,
         budget.width * 4,
         yuv::YuvRange::Limited,
         yuv::YuvStandardMatrix::Bt709,
@@ -290,7 +341,9 @@ pub fn from_bgra(frame: RawFrame, budget: Budget) -> anyhow::Result<YUVBuffer> {
     )?;
     Ok(YUVBuffer::from_vec(data, width, height))
 }
-
+pub fn from_bgra(frame: RawFrame, budget: Budget) -> anyhow::Result<YUVBuffer> {
+    BgraConverter::new().convert(frame, budget)
+}
 #[cfg(target_os = "macos")]
 fn from_native_420v(frame: Native420Frame, budget: Budget) -> anyhow::Result<YUVBuffer> {
     anyhow::ensure!(

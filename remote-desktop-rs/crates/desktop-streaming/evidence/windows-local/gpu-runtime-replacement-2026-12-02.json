@@ -1,0 +1,13 @@
+﻿{
+    "updatedAt":  "2026-12-02T20:02:31.2685604+08:00",
+    "sha256":  "E8D533A3FFC0D3BFC0217C1BF2179ECE1ECAD66A6710E3EC18F096B1A0AB5AF5",
+    "installedHashMatches":  true,
+    "componentRunning":  true,
+    "componentState":  "ready",
+    "encoders":  [
+                     "mediafoundation",
+                     "openh264"
+                 ],
+    "backupPath":  "C:\\Users\\CDS-DN-943\\.config\\task-handoff\\desktop-control-plane\\node-agent\\local-instances\\inst_06q3k6102xbd6\\runtime\\remote-desktop-backups\\20261202-200226",
+    "localOverride":  true
+}

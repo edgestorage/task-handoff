@@ -9,6 +9,8 @@ pub mod native_catalog;
 #[cfg(target_os = "windows")]
 pub mod windows_access;
 #[cfg(target_os = "windows")]
+pub mod windows_encoder;
+#[cfg(target_os = "windows")]
 pub mod windows_job;
 #[cfg(target_os = "windows")]
 pub mod windows_window;

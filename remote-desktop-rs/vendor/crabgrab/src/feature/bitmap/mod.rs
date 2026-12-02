@@ -160,6 +160,19 @@ pub struct FrameBitmapBgraUnorm8x4<Data: BitmapDataBgra8x4> {
     pub height: usize,
 }
 
+impl FrameBitmapBgraUnorm8x4<Box<[[u8; 4]]>> {
+    /// Reinterpret the packed BGRA pixels as a flat byte slice without another
+    /// full-frame copy. `[u8; 4]` and `u8` have the same alignment, so the
+    /// allocation layout is unchanged.
+    pub fn into_flat_bytes(self) -> Box<[u8]> {
+        let length = self.data.len() * 4;
+        let pointer = Box::into_raw(self.data) as *mut u8;
+        // SAFETY: `[u8; 4]` has size 4 and alignment 1, so a slice of `len`
+        // pixels has the same allocation layout as a slice of `len * 4` bytes.
+        unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(pointer, length)) }
+    }
+}
+
 /// Bitmap data in the Argb2101010 format
 pub trait BitmapDataArgbUnormPacked2101010: Sized + AsRef<[u32]> {}
 impl<T: Sized + AsRef<[u32]> + AsMut<[u32]>> BitmapDataArgbUnormPacked2101010 for T {}

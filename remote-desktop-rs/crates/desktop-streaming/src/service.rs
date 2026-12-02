@@ -69,6 +69,10 @@ struct LivePeer {
     fallback_control: Option<mpsc::Sender<String>>,
     webrtc_connected: bool,
     input_suspension_notice_at: Option<Instant>,
+    /// Latest capture suspension payload. A control channel that opens after
+    /// the desktop switch (for example UAC during negotiation) still receives
+    /// the current state instead of waiting for the next transition.
+    capture_suspension: Option<serde_json::Value>,
     /// A geometry transition suspended a live input lease. WGC can emit
     /// `GeometryUnstable` before the replacement geometry exists, so the next
     /// `GeometryChanged` must re-arm even though the registry no longer reports
@@ -317,6 +321,12 @@ impl Service {
                 // not leave a Draining record occupying a viewer slot.
                 let _ = self.registry.drained(id);
             }
+            // A fallback WebSocket can outlive the live peer when the session
+            // is stopped or fails before the socket notices the disconnect.
+            // Drop every runtime bound to this viewer so neither the fallback
+            // sender nor its encoded-frame buffers stay allocated until the
+            // control-plane socket timeout.
+            self.fallbacks.retain(|_, pair| pair.viewer != id);
             if self.live.is_empty() {
                 if let Some(guard) = self.input_guard.take() {
                     let _ = guard.close().await;
@@ -551,6 +561,11 @@ impl Service {
         let media = pair.media.clone().unwrap();
         let control = pair.control.clone().unwrap();
         pair.active = true;
+        // Only one fallback generation can be live for a viewer. If a stale
+        // pair missed its Detach event during a reconnect, drop it now rather
+        // than retaining its senders and frame buffers for the session.
+        self.fallbacks
+            .retain(|candidate, runtime| candidate == generation || runtime.viewer != viewer);
         let events = self.events.clone();
         let owner = {
             let Some(live) = self.live.get_mut(&viewer) else {
@@ -571,6 +586,7 @@ impl Service {
             live.owner.clone()
         };
         self.registry.fallback_activated(&viewer)?;
+        self.replay_capture_suspension(&viewer).await?;
         // Keep the peer connection and data channels alive. WebRTC keeps
         // negotiating and sending the same encoded frames in the background;
         // the browser promotes it after decoding a real video frame.
@@ -637,6 +653,7 @@ impl Service {
             // the control-plane capacity slot without touching the session.
             self.fallbacks.remove(&generation);
         }
+        self.replay_capture_suspension(id).await?;
         Ok(())
     }
     async fn send_fallback_ready(&mut self, generation: &str) -> anyhow::Result<()> {
@@ -967,7 +984,10 @@ impl Service {
                     .await
                     {
                         Ok(p) => p,
-                        Err(_) => {
+                        Err(error) => {
+                            eprintln!(
+                                "REMOTE_DESKTOP_ATTACH_TRACE phase=peer.failed session={viewer_session_id} cause={error:#}"
+                            );
                             self.fail(viewer_session_id).await;
                             return Ok(Reply::Error {
                                 code: "REMOTE_DESKTOP_PEER_FAILED".into(),
@@ -1021,6 +1041,8 @@ impl Service {
                             fallback_control: None,
                             webrtc_connected: false,
                             input_suspension_notice_at: None,
+
+                            capture_suspension: None,
                             geometry_input_rearm_pending: false,
                             window_resize_inflight: false,
                             expected_window_geometry: None,
@@ -1218,6 +1240,8 @@ impl Service {
             PeerEvent::Channel { session, .. }
             | PeerEvent::Message { session, .. }
             | PeerEvent::BackendFailed { session, .. }
+            | PeerEvent::CaptureSuspended { session, .. }
+            | PeerEvent::CaptureResumed { session }
             | PeerEvent::PointerMapping { session, .. }
             | PeerEvent::GeometryChanged { session, .. }
             | PeerEvent::GeometryUnstable { session, .. } => session,
@@ -1229,6 +1253,12 @@ impl Service {
             match &event {
                 PeerEvent::Channel { kind, channel, .. } => {
                     live.channels.insert(*kind, channel.clone());
+                    if *kind == Channel::Control {
+                        if let Some(payload) = live.capture_suspension.clone() {
+                            live.reply(Channel::Control, capture_suspended_message(payload))
+                                .await?;
+                        }
+                    }
                     return Ok(());
                 }
                 // Fallback control owns input while it is active. WebRTC data
@@ -1485,6 +1515,25 @@ impl Service {
             PeerEvent::BackendFailed { session, cause } => {
                 self.fail_backend(&session, cause).await;
             }
+            PeerEvent::CaptureSuspended { session, cause } => {
+                if let Some(live) = self.live.get_mut(&session) {
+                    let payload = capture_suspended_notice(cause);
+                    live.capture_suspension = Some(payload.clone());
+                    live.reply(Channel::Control, capture_suspended_message(payload))
+                        .await?;
+                }
+            }
+            PeerEvent::CaptureResumed { session } => {
+                if let Some(live) = self.live.get_mut(&session) {
+                    if live.capture_suspension.take().is_some() {
+                        live.reply(
+                            Channel::Control,
+                            serde_json::json!({"type":"stream.resumed","payload":{}}),
+                        )
+                        .await?;
+                    }
+                }
+            }
             PeerEvent::PointerMapping { session, mapping } => {
                 let Some(live) = self.live.get_mut(&session) else {
                     return Ok(());
@@ -1525,6 +1574,12 @@ impl Service {
             } => {
                 if let Some(live) = self.live.get_mut(&session) {
                     live.channels.insert(kind, channel);
+                    if kind == Channel::Control {
+                        if let Some(payload) = live.capture_suspension.clone() {
+                            live.reply(Channel::Control, capture_suspended_message(payload))
+                                .await?;
+                        }
+                    }
                 }
             }
             PeerEvent::Message {
@@ -1801,7 +1856,15 @@ impl Service {
             // guard release native keys and exit. Never let cleanup block the
             // authority actor indefinitely.
             guard.close_pipe();
-            let _ = tokio::time::timeout(Duration::from_millis(500), guard.child.wait()).await;
+            if tokio::time::timeout(Duration::from_millis(500), guard.child.wait())
+                .await
+                .is_err()
+            {
+                // A guard stuck in a native call would otherwise survive the
+                // component as an orphan process for every failed session.
+                let _ = guard.child.start_kill();
+                let _ = tokio::time::timeout(Duration::from_millis(500), guard.child.wait()).await;
+            }
         }
         self.input_guard_backend = None;
     }
@@ -2097,6 +2160,21 @@ impl Service {
             Ok(())
         };
         reply.and(notice)
+    }
+
+    async fn replay_capture_suspension(&mut self, id: &str) -> anyhow::Result<()> {
+        let Some(payload) = self
+            .live
+            .get(id)
+            .and_then(|live| live.capture_suspension.clone())
+        else {
+            return Ok(());
+        };
+        let Some(live) = self.live.get_mut(id) else {
+            return Ok(());
+        };
+        live.reply(Channel::Control, capture_suspended_message(payload))
+            .await
     }
 
     async fn notify_geometry_input_suspended(
@@ -2993,6 +3071,8 @@ pub async fn serve_mode_with_cursor_and_source_salt(
                         PeerEvent::Channel { session, .. }
                         | PeerEvent::Message { session, .. }
                         | PeerEvent::BackendFailed { session, .. }
+                        | PeerEvent::CaptureSuspended { session, .. }
+                        | PeerEvent::CaptureResumed { session }
                         | PeerEvent::PointerMapping { session, .. }
                         | PeerEvent::GeometryChanged { session, .. }
                         | PeerEvent::GeometryUnstable { session, .. } => session.clone(),
@@ -3115,6 +3195,20 @@ fn input_suspended_notice_for_cause(cause: &str, session_revision: u64) -> serde
             "recoverable": true,
             "sessionRevision": session_revision,
         }
+    })
+}
+
+fn capture_suspended_notice(cause: crate::error::BackendError) -> serde_json::Value {
+    serde_json::json!({
+        "cause": cause.to_string(),
+        "recoverable": true,
+    })
+}
+
+fn capture_suspended_message(payload: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "type": "stream.suspended",
+        "payload": payload,
     })
 }
 
@@ -3393,6 +3487,16 @@ mod tests {
     }
 
     #[test]
+    fn capture_suspension_notice_carries_cause_and_recovery_without_prose() {
+        let notice = capture_suspended_notice(crate::error::BackendError::DesktopUnavailable);
+        assert_eq!(notice["cause"], "REMOTE_DESKTOP_DESKTOP_UNAVAILABLE");
+        assert_eq!(notice["recoverable"], true);
+        // User-facing text is localized by the viewer. Keeping it out of the
+        // native event prevents a Chinese message from leaking into en-US UI.
+        assert!(notice.get("message").is_none());
+    }
+
+    #[test]
     fn expired_input_lease_is_recoverable_with_authoritative_revision() {
         let notice = input_suspended_notice(crate::error::BackendError::InputLeaseExpired, 23);
         assert_eq!(notice["type"], "input.suspended");
@@ -3505,6 +3609,8 @@ mod tests {
                 fallback_control: None,
                 webrtc_connected: false,
                 input_suspension_notice_at: None,
+
+                capture_suspension: None,
                 geometry_input_rearm_pending: false,
                 window_resize_inflight: false,
                 expected_window_geometry: None,
@@ -3619,6 +3725,8 @@ mod tests {
                 fallback_control: None,
                 webrtc_connected: false,
                 input_suspension_notice_at: None,
+
+                capture_suspension: None,
                 geometry_input_rearm_pending: false,
                 window_resize_inflight: false,
                 expected_window_geometry: None,
@@ -3732,6 +3840,8 @@ mod tests {
                 fallback_control: None,
                 webrtc_connected: false,
                 input_suspension_notice_at: None,
+
+                capture_suspension: None,
                 geometry_input_rearm_pending: false,
                 window_resize_inflight: false,
                 expected_window_geometry: None,
@@ -3981,6 +4091,8 @@ mod tests {
                 fallback_control: None,
                 webrtc_connected: false,
                 input_suspension_notice_at: None,
+
+                capture_suspension: None,
                 geometry_input_rearm_pending: false,
                 window_resize_inflight: false,
                 expected_window_geometry: None,
@@ -4101,8 +4213,15 @@ mod tests {
                 .contains("fallback.ready")
         );
 
-        if let Some(live) = service.live.remove(&viewer) {
-            live.peer.close().await;
-        }
+        service
+            .effects(
+                &viewer,
+                Effects {
+                    close_peer: true,
+                    ..Effects::default()
+                },
+            )
+            .await;
+        assert!(service.fallbacks.is_empty());
     }
 }

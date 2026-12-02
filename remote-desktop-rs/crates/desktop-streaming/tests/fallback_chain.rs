@@ -1,7 +1,7 @@
 use desktop_streaming::{
     contract::{Command, Reply},
     host::TestHost,
-    session::{CaptureSelection, Owner},
+    session::{CaptureSelection, Owner, Phase},
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
@@ -71,6 +71,150 @@ async fn connect_fallback(
         ))
         .await?;
     Ok(socket)
+}
+
+async fn next_control(
+    socket: &mut tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+    wanted: &str,
+) -> serde_json::Value {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        assert!(!remaining.is_zero(), "control timeout waiting for {wanted}");
+        let message = timeout(remaining, socket.next())
+            .await
+            .expect("control stream alive")
+            .expect("control stream open")
+            .expect("control frame");
+        let Message::Text(text) = message else {
+            continue;
+        };
+        let value: serde_json::Value = serde_json::from_str(&text).expect("json control frame");
+        if value["type"] == wanted {
+            return value;
+        }
+    }
+}
+
+#[tokio::test]
+async fn injected_capture_outage_suspends_without_dropping_the_peer_and_resumes() {
+    // Reproduces the UAC/lock-screen failure shape without a real secure
+    // desktop: capture fails for a bounded window, then succeeds again.
+    let mut host = TestHost::spawn_mode_with_env(
+        binary(),
+        desktop_streaming::capture::Mode::Synthetic,
+        &[
+            ("TASK_HANDOFF_DESKTOP_CAPTURE_FAULT_MS", "1200"),
+            ("TASK_HANDOFF_DESKTOP_CAPTURE_FAULT_AFTER_MS", "300"),
+        ],
+    )
+    .await
+    .unwrap();
+    let Reply::Reserved {
+        snapshot,
+        attach_token,
+        ..
+    } = host
+        .request(
+            "fault-reserve",
+            Command::Reserve {
+                owner: owner(),
+                capture_selection: selection(),
+            },
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("reserve");
+    };
+    let viewer = snapshot.viewer_session_id;
+    let Reply::Snapshot { .. } = host
+        .request(
+            "fault-attach",
+            Command::Attach {
+                owner: owner(),
+                viewer_session_id: viewer.clone(),
+                capture_selection: selection(),
+                attach_token,
+            },
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("attach");
+    };
+
+    let mut media = connect_fallback(&host, "media", MEDIA_PROTOCOL, &viewer, "fgen_fault")
+        .await
+        .unwrap();
+    let configure = timeout(Duration::from_secs(5), media.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(matches!(configure, Message::Text(ref text) if text.contains("fallback.configure")));
+
+    let mut control = connect_fallback(&host, "control", CONTROL_PROTOCOL, &viewer, "fgen_fault")
+        .await
+        .unwrap();
+    let ready = next_control(&mut control, "fallback.ready").await;
+    assert_eq!(ready["type"], "fallback.ready");
+
+    let suspended = next_control(&mut control, "stream.suspended").await;
+    assert_eq!(
+        suspended["payload"]["cause"],
+        "REMOTE_DESKTOP_CAPTURE_UNAVAILABLE"
+    );
+    assert_eq!(suspended["payload"]["recoverable"], true);
+    assert!(suspended["payload"].get("message").is_none());
+
+    let resumed = next_control(&mut control, "stream.resumed").await;
+    assert_eq!(resumed["type"], "stream.resumed");
+
+    // The peer stayed attached through the outage and keeps delivering media.
+    let bytes = timeout(Duration::from_secs(10), async {
+        while let Some(Ok(message)) = media.next().await {
+            let Message::Binary(bytes) = message else {
+                continue;
+            };
+            let Some((frame, _, _, payload)) =
+                remote_desktop_protocol::fallback::decode_chunk(&bytes)
+            else {
+                panic!("valid fallback frame");
+            };
+            if frame.keyframe {
+                return payload.len();
+            }
+        }
+        panic!("fallback media closed");
+    })
+    .await
+    .unwrap();
+    assert!(bytes > 0);
+
+    let Reply::Snapshot { snapshot } = host
+        .request(
+            "fault-snapshot",
+            Command::Snapshot {
+                owner: owner(),
+                viewer_session_id: viewer,
+            },
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("snapshot");
+    };
+    assert!(
+        !matches!(snapshot.phase, Phase::Stopped | Phase::Draining),
+        "capture outage must not drop the viewer session"
+    );
+
+    let _ = media.close(None).await;
+    let _ = control.close(None).await;
+    host.shutdown().await.unwrap();
 }
 
 #[tokio::test]

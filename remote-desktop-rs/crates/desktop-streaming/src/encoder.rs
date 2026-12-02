@@ -18,6 +18,12 @@ pub struct Encoder {
     software: SoftwareEncoder,
     codec: VideoCodec,
     policy: Policy,
+    #[cfg(target_os = "windows")]
+    windows_hardware: Option<crate::platform::windows_encoder::Encoder>,
+    #[cfg(target_os = "windows")]
+    windows_failed: bool,
+    #[cfg(target_os = "windows")]
+    windows_idr: bool,
     #[cfg(target_os = "linux")]
     hardware: Option<crate::platform::linux_encoder::Encoder>,
     #[cfg(target_os = "macos")]
@@ -56,6 +62,12 @@ impl Encoder {
             software: SoftwareEncoder::with_quality_at_frame_rate(bitrate, limits, min_qp, 30)?,
             codec,
             policy,
+            #[cfg(target_os = "windows")]
+            windows_hardware: None,
+            #[cfg(target_os = "windows")]
+            windows_failed: false,
+            #[cfg(target_os = "windows")]
+            windows_idr: false,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             hardware: None,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -79,12 +91,20 @@ impl Encoder {
         {
             !self.automatic || self.hardware_failed
         }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(target_os = "windows")]
+        {
+            !matches!(self.policy, Policy::Automatic) || self.windows_failed
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
         {
             true
         }
     }
     pub fn name(&self) -> &'static str {
+        #[cfg(target_os = "windows")]
+        if self.windows_hardware.is_some() {
+            return "mediafoundation";
+        }
         #[cfg(target_os = "macos")]
         if self.hardware.is_some() {
             return "videotoolbox";
@@ -110,6 +130,10 @@ impl Encoder {
             *self = Self::new(bitrate, limits, min_qp, policy, codec)?;
             return Ok(());
         }
+        #[cfg(target_os = "windows")]
+        let previous_limits = self.limits;
+        #[cfg(target_os = "windows")]
+        let previous_bitrate = self.bitrate();
         self.software = SoftwareEncoder::with_quality_at_frame_rate(
             bitrate,
             limits,
@@ -117,6 +141,21 @@ impl Encoder {
             self.software_frame_rate,
         )?;
         self.limits = limits;
+        #[cfg(target_os = "windows")]
+        {
+            self.windows_idr = true;
+            if previous_limits != limits {
+                self.windows_hardware = None;
+            } else if self.bitrate() != previous_bitrate {
+                let bitrate = self.bitrate();
+                if let Some(hardware) = &mut self.windows_hardware {
+                    if hardware.set_bitrate(bitrate).is_err() {
+                        self.windows_hardware = None;
+                        self.windows_failed = true;
+                    }
+                }
+            }
+        }
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             self.hardware = None;
@@ -132,6 +171,10 @@ impl Encoder {
     ) -> anyhow::Result<Option<EncodedFrame>> {
         #[allow(unused_mut)]
         let mut idr = idr;
+        #[cfg(target_os = "windows")]
+        {
+            idr |= std::mem::take(&mut self.windows_idr);
+        }
         if self.software_frame_rate != budget.fps {
             self.software = SoftwareEncoder::with_quality_at_frame_rate(
                 self.bitrate(),
@@ -141,6 +184,47 @@ impl Encoder {
             )?;
             self.software_frame_rate = budget.fps;
             idr = true;
+        }
+        #[cfg(target_os = "windows")]
+        if matches!(self.policy, Policy::Automatic) && !self.windows_failed {
+            if let Frame::D3d11(native) = &frame {
+                let result =
+                    (|| -> anyhow::Result<EncodedFrame> {
+                        use crabgrab::feature::dx11::WindowsDx11VideoFrame;
+                        let (texture, _) = native.frame.get_dx11_texture()?;
+                        let device = unsafe { texture.GetDevice()? };
+                        if self.windows_hardware.as_ref().is_none_or(|encoder| {
+                            !encoder.matches(&device, budget, native.geometry)
+                        }) {
+                            self.windows_hardware = None;
+                            self.windows_hardware =
+                                Some(crate::platform::windows_encoder::Encoder::new(
+                                    &device,
+                                    native.geometry,
+                                    budget,
+                                    self.bitrate(),
+                                    self.limits,
+                                )?);
+                            idr = true;
+                        }
+                        self.windows_hardware.as_mut().unwrap().encode_capture(
+                            &texture,
+                            &native.frame,
+                            idr,
+                        )
+                    })();
+                match result {
+                    Ok(frame) => return Ok(Some(frame)),
+                    Err(_) => {
+                        eprintln!(
+                            "desktop encoder: D3D11 hardware unavailable; stream uses OpenH264"
+                        );
+                        self.windows_hardware = None;
+                        self.windows_failed = true;
+                        idr = true;
+                    }
+                }
+            }
         }
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         if self.automatic && !self.hardware_failed {

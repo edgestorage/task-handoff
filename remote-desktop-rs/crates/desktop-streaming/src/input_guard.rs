@@ -809,8 +809,17 @@ impl Client {
     pub async fn close(mut self) -> anyhow::Result<()> {
         let released = self.call(&Command::Suspend).await;
         self.stdin.take();
-        let exited = tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await?;
-        exited?;
+        match tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await {
+            Ok(exited) => exited?,
+            Err(_) => {
+                // The guard owns synthesized input state. If it does not exit
+                // after stdin closes it is stuck in a native call; leaving the
+                // process behind would leak a handle/process per session.
+                let _ = self.child.start_kill();
+                let _ = tokio::time::timeout(Duration::from_secs(1), self.child.wait()).await;
+                return Err(crate::error::BackendError::InputGuardFailed.into());
+            }
+        };
         released?;
         Ok(())
     }

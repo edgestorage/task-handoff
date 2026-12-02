@@ -100,7 +100,213 @@ async fn main() -> anyhow::Result<()> {
     );
     Ok(())
 }
-#[cfg(not(target_os = "macos"))]
+/// Measure the same Windows stages as the live pipeline without sending or
+/// persisting pixels. Serial time and the slowest stage distinguish pipeline
+/// throughput from the cost of an individual capture/convert/encode operation.
+#[cfg(target_os = "windows")]
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    use desktop_streaming::{
+        codec::Limits,
+        platform::{apple_windows::Capture, windows_access},
+        synthetic::SoftwareEncoder,
+        video::{BgraConverter, Budget},
+    };
+    use std::time::{Duration, Instant};
+
+    if std::env::args().any(|arg| arg == "--hardware") {
+        return windows_hardware_probe().await;
+    }
+
+    let mut capture = Capture::primary_display_with_cursor(false).await?;
+    let size = capture.capture_dimensions();
+    let limits = Limits::parse("packetization-mode=1;profile-level-id=42e02a")?;
+    let mut converter = BgraConverter::new();
+    let mut samples = Vec::new();
+    for resolution in [None, Some((1280, 720))] {
+        let budget = Budget::select_with_limits_resolution_and_fps(
+            size.0,
+            size.1,
+            8_000_000,
+            limits,
+            resolution,
+            Some(60),
+        );
+        let mut encoder =
+            SoftwareEncoder::with_quality_at_frame_rate(8_000_000, limits, 0, budget.fps)?;
+        let began = Instant::now();
+        let mut stages = Vec::new();
+        let mut emitted = 0;
+        let mut fresh = 0;
+        let mut previous_capture = None;
+        while stages.len() < 60 && began.elapsed() < Duration::from_secs(20) {
+            let start = Instant::now();
+            windows_access::check()?;
+            let access_us = start.elapsed().as_micros();
+            let start = Instant::now();
+            let Some(raw) = capture.frame(true)? else {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                continue;
+            };
+            let capture_us = start.elapsed().as_micros();
+            if previous_capture != Some(raw.captured_at) {
+                fresh += 1;
+                previous_capture = Some(raw.captured_at);
+            }
+            let start = Instant::now();
+            let yuv = converter.convert(raw, budget)?;
+            let convert_us = start.elapsed().as_micros();
+            let start = Instant::now();
+            let encoded = encoder.encode(&yuv, stages.is_empty())?;
+            let encode_us = start.elapsed().as_micros();
+            emitted += usize::from(encoded.is_some());
+            stages.push([access_us, capture_us, convert_us, encode_us]);
+        }
+        anyhow::ensure!(!stages.is_empty(), "native capture returned no frames");
+        let means: Vec<_> = (0..4)
+            .map(|stage| stages.iter().map(|s| s[stage]).sum::<u128>() as f64 / stages.len() as f64)
+            .collect();
+        samples.push(serde_json::json!({
+            "width":budget.width,"height":budget.height,"targetFps":budget.fps,
+            "frames":stages.len(),"emitted":emitted,"freshCaptures":fresh,
+            "elapsedMs":began.elapsed().as_millis(),
+            "meanMicros":{"access":means[0],"capture":means[1],"convert":means[2],"encode":means[3]},
+            "maxMicros":(0..4).map(|stage|stages.iter().map(|s|s[stage]).max().unwrap()).collect::<Vec<_>>()
+        }));
+    }
+    capture.pause()?;
+    println!(
+        "{}",
+        serde_json::json!({"captureSize":[size.0,size.1],"samples":samples})
+    );
+    Ok(())
+}
+#[cfg(target_os = "windows")]
+async fn windows_hardware_probe() -> anyhow::Result<()> {
+    use crabgrab::feature::dx11::WindowsDx11VideoFrame;
+    use desktop_streaming::{
+        codec::{Limits, VideoCodec},
+        encoder::{Encoder, Policy},
+        platform::{apple_windows::Capture, windows_encoder},
+        video::{Budget, Frame},
+    };
+    use openh264::formats::YUVSource;
+    use std::time::{Duration, Instant};
+    let mut capture = Capture::primary_display_with_cursor(false).await?;
+    let size = capture.capture_dimensions();
+    let limits = Limits::parse("packetization-mode=1;profile-level-id=42e02a")?;
+    let capture_deadline = Instant::now() + Duration::from_secs(5);
+    let first = loop {
+        if let Some(frame) = capture.native_frame()? {
+            break frame;
+        }
+        anyhow::ensure!(Instant::now() < capture_deadline, "native frame timeout");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    // Retain the adapter's initialization error in this explicit diagnostic;
+    // the product selector logs only a sanitized fallback notice.
+    let (texture, _) = first.frame.get_dx11_texture()?;
+    let device = unsafe { texture.GetDevice()? };
+    let initial_budget = Budget::select_with_limits_resolution_and_fps(
+        size.0,
+        size.1,
+        8_000_000,
+        limits,
+        None,
+        Some(60),
+    );
+    let started = Instant::now();
+    let mut direct =
+        windows_encoder::Encoder::new(&device, first.geometry, initial_budget, 8_000_000, limits)?;
+    let startup_ms = started.elapsed().as_millis();
+    let encoded = direct.encode(&texture, true)?;
+    anyhow::ensure!(encoded.keyframe, "native hardware first IDR missing");
+    drop(direct);
+    drop(first);
+    let mut encoder = Encoder::new(8_000_000, limits, 0, Policy::Automatic, VideoCodec::H264)?;
+    let mut phases = Vec::new();
+    for (width, height, fps) in [(1920, 1080, 60), (1280, 720, 30), (1920, 1080, 60)] {
+        encoder.reconfigure(8_000_000, limits, 0, VideoCodec::H264)?;
+        let budget = Budget::select_with_limits_resolution_and_fps(
+            size.0,
+            size.1,
+            8_000_000,
+            limits,
+            Some((width, height)),
+            Some(fps),
+        );
+        let mut decoder = openh264::decoder::Decoder::new()?;
+        let mut timings = Vec::new();
+        let mut keyframes = 0;
+        for index in 0..30 {
+            if index == 15 {
+                encoder.reconfigure(4_000_000, limits, 0, VideoCodec::H264)?;
+            }
+            let started = Instant::now();
+            let frame = capture
+                .native_frame()?
+                .ok_or_else(|| anyhow::anyhow!("native frame missing"))?;
+            let requested_idr = index % 10 == 0;
+            let frame = encoder
+                .encode(Frame::D3d11(frame), budget, requested_idr)?
+                .ok_or_else(|| anyhow::anyhow!("hardware output missing"))?;
+            let elapsed = started.elapsed();
+            anyhow::ensure!(
+                encoder.name() == "mediafoundation" && !encoder.is_software(),
+                "native pipeline unexpectedly used CPU fallback"
+            );
+            anyhow::ensure!(
+                !requested_idr || frame.keyframe,
+                "requested hardware IDR missing"
+            );
+            if frame.keyframe {
+                keyframes += 1;
+                decoder = openh264::decoder::Decoder::new()?;
+            }
+            let decoded = decoder
+                .decode(&frame.annex_b)?
+                .ok_or_else(|| anyhow::anyhow!("hardware frame not decodable"))?;
+            anyhow::ensure!(
+                decoded.dimensions() == (budget.width as usize, budget.height as usize),
+                "hardware decoded geometry mismatch"
+            );
+            timings.push(elapsed.as_micros());
+            tokio::time::sleep(budget.frame_time().saturating_sub(elapsed)).await;
+        }
+        phases.push(serde_json::json!({"width":budget.width,"height":budget.height,"fps":budget.fps,"frames":timings.len(),"keyframes":keyframes,"meanPipelineMicros":timings.iter().sum::<u128>() as f64/timings.len() as f64,"maxPipelineMicros":timings.iter().max()}));
+    }
+    let budget = Budget {
+        width: 640,
+        height: 360,
+        fps: 30,
+    };
+    let mut software = Encoder::new(4_000_000, limits, 0, Policy::Software, VideoCodec::H264)?;
+    let frame = capture
+        .native_frame()?
+        .ok_or_else(|| anyhow::anyhow!("fallback native frame missing"))?;
+    let encoded = software
+        .encode(Frame::D3d11(frame), budget, true)?
+        .ok_or_else(|| anyhow::anyhow!("software fallback IDR missing"))?;
+    anyhow::ensure!(
+        software.name() == "openh264" && encoded.keyframe,
+        "software fallback did not start at IDR"
+    );
+    let mut decoder = openh264::decoder::Decoder::new()?;
+    let decoded = decoder
+        .decode(&encoded.annex_b)?
+        .ok_or_else(|| anyhow::anyhow!("software fallback not decodable"))?;
+    anyhow::ensure!(
+        decoded.dimensions() == (640, 360),
+        "software fallback geometry changed"
+    );
+    capture.pause()?;
+    println!(
+        "{}",
+        serde_json::json!({"ok":true,"encoder":encoder.name(),"captureSize":[size.0,size.1],"startupMs":startup_ms,"softwareFallback":true,"phases":phases})
+    );
+    Ok(())
+}
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn main() -> anyhow::Result<()> {
-    anyhow::bail!("macOS native diagnostic only")
+    anyhow::bail!("macOS/Windows native diagnostic only")
 }

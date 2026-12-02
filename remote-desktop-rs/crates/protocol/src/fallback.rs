@@ -2,6 +2,7 @@
 //! module and is never persisted; the browser mirror lives in the inspected
 //! Control Plane protocol package. The configure message declares H.264 or
 //! H.265, and the binary payload is Annex B for that codec.
+use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
 pub const VERSION: u8 = 1;
@@ -61,7 +62,7 @@ pub struct EncodedFrame {
     pub height: u32,
     pub fps: u32,
     pub bitrate: u32,
-    pub data: Vec<u8>,
+    pub data: Bytes,
 }
 
 pub fn encode_chunk(
@@ -111,7 +112,7 @@ pub fn decode_chunk(input: &[u8]) -> Option<(EncodedFrame, u16, u16, &[u8])> {
             height: 0,
             fps: 0,
             bitrate: 0,
-            data: Vec::new(),
+            data: Bytes::new(),
         },
         chunk_index,
         chunk_count,
@@ -132,7 +133,7 @@ mod tests {
             height: 720,
             fps: 30,
             bitrate: 4_000_000,
-            data: vec![],
+            data: Bytes::new(),
         };
         let encoded = encode_chunk(&frame, 1, 2, b"abc");
         let (decoded, index, count, payload) = decode_chunk(&encoded).unwrap();
@@ -145,5 +146,23 @@ mod tests {
         let mut bad = encoded.clone();
         bad[19..21].copy_from_slice(&0u16.to_be_bytes());
         assert!(decode_chunk(&bad).is_none());
+    }
+
+    #[test]
+    fn cloned_frames_share_the_encoded_bitstream() {
+        let frame = EncodedFrame {
+            frame_id: 1,
+            timestamp_us: 1,
+            keyframe: true,
+            width: 1280,
+            height: 720,
+            fps: 60,
+            bitrate: 4_000_000,
+            data: Bytes::copy_from_slice(&[1, 2, 3, 4]),
+        };
+        let clone = frame.clone();
+
+        assert_eq!(clone.data, frame.data);
+        assert_eq!(clone.data.as_ptr(), frame.data.as_ptr());
     }
 }

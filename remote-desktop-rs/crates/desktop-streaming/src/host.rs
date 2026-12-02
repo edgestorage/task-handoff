@@ -26,6 +26,13 @@ impl TestHost {
         Self::spawn_mode(binary, crate::capture::Mode::Synthetic).await
     }
     pub async fn spawn_mode(binary: &Path, mode: crate::capture::Mode) -> anyhow::Result<Self> {
+        Self::spawn_mode_with_env(binary, mode, &[]).await
+    }
+    pub async fn spawn_mode_with_env(
+        binary: &Path,
+        mode: crate::capture::Mode,
+        envs: &[(&str, &str)],
+    ) -> anyhow::Result<Self> {
         let directory = tempfile::Builder::new()
             .prefix("th-desktop-")
             .tempdir_in(local_ipc::temporary_root())?;
@@ -35,6 +42,9 @@ impl TestHost {
         let mut listener = local_ipc::bind(&endpoint)?;
         let nonce = secret();
         let mut process = Process::new(binary);
+        for (key, value) in envs {
+            process.env(key, value);
+        }
         #[cfg(target_os = "windows")]
         let job = crate::platform::windows_job::Job::new(true)?;
         match mode {

@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bytes.workspace = true
 controlled-instance-protocol = { path = "../../../controlled-instance-rs/crates/protocol" }
 serde.workspace = true
 serde_json.workspace = true
