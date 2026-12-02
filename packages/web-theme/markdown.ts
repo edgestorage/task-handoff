@@ -42,6 +42,8 @@ export type MarkdownRenderOptions = {
   resolveImageSrc?: (href: string) => string | undefined;
 };
 
+export type MarkdownInlineSlot = { start: number; end: number };
+
 const languages = {
   bash,
   cpp,
@@ -151,6 +153,46 @@ marked.use({
 export function renderMarkdown(value: unknown, options: MarkdownRenderOptions = {}) {
   const source = String(value ?? "").replace(/\r\n?/g, "\n").trim();
   return source ? marked.parse(source, { async: false, renderer: createRenderer(options) }) as string : "";
+}
+
+export function renderMarkdownWithInlineSlots(source: string, slots: readonly MarkdownInlineSlot[], options: MarkdownRenderOptions = {}) {
+  const original = renderMarkdown(source, options);
+  if (!slots.length) return original;
+  let nonce = 0;
+  while (source.includes(`\uE000${nonce}:`)) nonce += 1;
+  const prefix = `\uE000${nonce}:`;
+  const marker = (index: number) => `${prefix}${index}\uE001`;
+  const placeholders = new RegExp(`${prefix}(\\d+)\uE001`, "g");
+  let previousEnd = 0;
+  let annotated = "";
+  const labels: string[] = [];
+  for (const { start, end } of slots) {
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < previousEnd || end <= start || end > source.length) return original;
+    labels.push(escapeHtml(source.slice(start, end)));
+    annotated += source.slice(previousEnd, start) + marker(labels.length - 1);
+    previousEnd = end;
+  }
+  annotated += source.slice(previousEnd);
+  const renderer = createRenderer(options);
+  let insideLink = false;
+  renderer.link = function (token) {
+    const previous = insideLink;
+    insideLink = true;
+    try {
+      return Renderer.prototype.link.call(this, token);
+    } finally {
+      insideLink = previous;
+    }
+  };
+  const slotTag = (index: string) => `<span data-markdown-inline-slot="${index}"></span>`;
+  renderer.text = function (token) {
+    const html = Renderer.prototype.text.call(this, token);
+    return insideLink || ("tokens" in token && token.tokens) ? html : html.replace(placeholders, (_match, index: string) => slotTag(index));
+  };
+  const rendered = marked.parse(annotated.replace(/\r\n?/g, "\n").trim(), { async: false, renderer }) as string;
+  const restore = (html: string) => html.replace(placeholders, (match, index: string) => labels[Number(index)] ?? match);
+  const unmarked = rendered.replace(/<span data-markdown-inline-slot="(\d+)"><\/span>/g, (_match, index: string) => marker(Number(index)));
+  return restore(unmarked) === original ? restore(rendered) : original;
 }
 
 const copyResetTimers = new WeakMap<HTMLButtonElement, ReturnType<typeof setTimeout>>();

@@ -268,6 +268,8 @@ pub struct AiSessionMessageInput {
     pub attachments: Vec<AiSessionAttachmentInput>,
     #[serde(default)]
     pub references: Vec<AiSessionReference>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mentions: Vec<crate::AiSessionMentionSpan>,
     #[serde(default)]
     pub permission_mode: Option<AiSessionPermissionMode>,
 }
@@ -2203,7 +2205,11 @@ impl AiSessionController {
         allow_queue: bool,
     ) -> Result<AiSessionActionResult, ProviderError> {
         self.assert_no_pending_settings(&session.id).await?;
-        let message = input.message.message.trim().to_string();
+        let message = input
+            .message
+            .message
+            .trim_matches(controlled_instance_core::text::is_js_whitespace)
+            .to_string();
         if !message_has_content(
             &message,
             &input.message.attachments,
@@ -2341,7 +2347,7 @@ impl AiSessionController {
             .collect();
         let queued = self
             .runtime
-            .enqueue_message(
+            .enqueue_annotated_message(
                 &session.id,
                 &input.message.message,
                 attachments,
@@ -2351,6 +2357,7 @@ impl AiSessionController {
                     .permission_mode
                     .map(AiSessionPermissionMode::as_str),
                 Some(&staged.message_id),
+                &input.message.mentions,
             )?
             .ok_or_else(|| {
                 ProviderError::new("AI_SESSION_NOT_FOUND", "AI session not found.", 404)
@@ -2406,6 +2413,7 @@ impl AiSessionController {
                 &input.message.message,
                 &staged.message_id,
                 &staged.attachments,
+                &input.message.mentions,
             );
             provider.message_acknowledged(session, &action, updated.is_ok());
             let updated = updated?;
@@ -2449,6 +2457,7 @@ impl AiSessionController {
                 &input.message.message,
                 &staged.message_id,
                 &staged.attachments,
+                &input.message.mentions,
             )?;
             // The provider has accepted this message. Preserve its authoritative
             // acknowledgement if publishing the local attachment owner fails.
@@ -2974,6 +2983,7 @@ impl AiSessionController {
         message: &str,
         message_id: &str,
         user_attachments: &[AiSessionConversationAttachment],
+        mentions: &[crate::AiSessionMentionSpan],
     ) -> Result<AiSession, ProviderError> {
         let source = self.provider(&session.agent)?.acknowledgement_source();
         let now = now_iso();
@@ -3041,11 +3051,15 @@ impl AiSessionController {
                         .entry("userMessages")
                         .or_insert_with(|| Value::Array(Vec::new()));
                     if let Some(values) = user_messages.as_array_mut() {
-                        values.push(json!({
+                        let mut user_message = json!({
                             "id": message_id,
                             "text": message,
                             "attachments": user_attachments,
-                        }));
+                        });
+                        if !mentions.is_empty() {
+                            user_message["mentions"] = json!(mentions);
+                        }
+                        values.push(user_message);
                         if values.len() > 100 {
                             values.drain(0..values.len() - 100);
                         }
@@ -3944,6 +3958,10 @@ impl ProviderMessageInput {
             .get("permissionMode")
             .and_then(Value::as_str)
             .and_then(parse_permission_mode);
+        let mentions = item
+            .get("mentions")
+            .and_then(|value| crate::read_ai_session_mention_spans(&message, value))
+            .unwrap_or_default();
         Ok(Self {
             message: AiSessionMessageInput {
                 message,
@@ -3951,6 +3969,7 @@ impl ProviderMessageInput {
                 client_request_id: None,
                 attachments: Vec::new(),
                 references,
+                mentions,
                 permission_mode,
             },
             attachments,
@@ -4386,7 +4405,7 @@ fn is_create_fingerprint(value: &str) -> bool {
 }
 
 fn send_fingerprint(session_id: &str, input: &AiSessionMessageInput) -> String {
-    let value = json!({
+    let mut value = json!({
         "sessionId": session_id,
         "message": input.message,
         "mode": input.mode.unwrap_or(AiSessionSendMode::Auto),
@@ -4398,6 +4417,9 @@ fn send_fingerprint(session_id: &str, input: &AiSessionMessageInput) -> String {
             .map(|attachment| attachment.id.as_str())
             .collect::<Vec<_>>(),
     });
+    if !input.mentions.is_empty() {
+        value["mentions"] = json!(input.mentions);
+    }
     hex::encode(Sha256::digest(canonical_json_bytes(&value)))
 }
 
@@ -4632,6 +4654,7 @@ mod tests {
         delete_calls: std::sync::atomic::AtomicUsize,
         start_delay: std::time::Duration,
         start_error: bool,
+        start_turn_id: Option<String>,
     }
 
     #[async_trait]
@@ -4689,7 +4712,10 @@ mod tests {
                     500,
                 ));
             }
-            Ok(ProviderAction::simple("send"))
+            Ok(ProviderAction {
+                provider_turn_id: self.start_turn_id.clone(),
+                ..ProviderAction::simple("send")
+            })
         }
 
         async fn delete_session(&self, _provider_session_id: &str) -> Result<(), ProviderError> {
@@ -4697,6 +4723,97 @@ mod tests {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             Ok(())
         }
+    }
+
+    #[tokio::test]
+    async fn queued_mentions_keep_the_accepted_message_id_across_restart() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let sessions_dir = directory.path().join("sessions");
+        let runtime = Arc::new(AiSessionRuntime::new("test", Some(sessions_dir.clone())));
+        let attachments = Arc::new(AiSessionConversationAttachmentStore::new(directory.path()));
+        let controller = AiSessionController::new(
+            runtime.clone(),
+            attachments.clone(),
+            Arc::new(attachments.draft_streams()),
+            None,
+        );
+        let mut session = test_session();
+        session.cwd = Some(directory.path().display().to_string());
+        std::fs::create_dir_all(directory.path().join("work/docs")).expect("reference target");
+        runtime.save(session.clone()).expect("save busy session");
+        let provider = Arc::new(MaterializationProvider {
+            start_turn_id: Some("dispatched-turn".to_string()),
+            ..Default::default()
+        });
+        controller.register_provider(provider.clone());
+
+        let message = "\u{1f600} @docs @docs";
+        let reference = AiSessionReference {
+            kind: "directory".to_string(),
+            name: "docs".to_string(),
+            path: "work/docs".to_string(),
+        };
+        let mentions = vec![crate::AiSessionMentionSpan {
+            start: 9,
+            end: 14,
+            reference: reference.clone(),
+        }];
+        let queued = controller
+            .send_message(
+                &session.id,
+                ProviderMessageInput {
+                    message_id: None,
+                    message: AiSessionMessageInput {
+                        message: message.to_string(),
+                        references: vec![reference],
+                        mentions: mentions.clone(),
+                        ..Default::default()
+                    },
+                    attachments: Vec::new(),
+                },
+            )
+            .await
+            .expect("queue while busy");
+        assert_eq!(queued.action.action, "queue");
+        let queued_item = &queued.session.queue.items[0];
+        assert_eq!(queued_item["mentions"], json!(mentions));
+        let message_id = queued_item["messageId"]
+            .as_str()
+            .expect("queued message ID");
+        runtime
+            .update(&session.id, |session| {
+                session.status = "idle".to_string();
+                session.phase = "unknown".to_string();
+                session.active_turn_id = None;
+                Ok(true)
+            })
+            .expect("return to idle");
+        let dispatched = controller
+            .send_next_queued_message(&session.id)
+            .await
+            .expect("dispatch queued message")
+            .expect("provider acknowledgement");
+        assert_eq!(dispatched.action.queue_id, queued.action.queue_id);
+        assert_eq!(
+            provider.start_calls.load(std::sync::atomic::Ordering::Relaxed),
+            1
+        );
+        assert!(dispatched.session.queue.items.is_empty());
+        drop(controller);
+        drop(runtime);
+
+        let reloaded = AiSessionRuntime::new("test", Some(sessions_dir));
+        let session = reloaded.get(&session.id).expect("reloaded session");
+        assert!(session.queue.items.is_empty());
+        let turns = session.turns.expect("retained turns");
+        let turn = turns
+            .iter()
+            .find(|turn| turn["id"] == "dispatched-turn")
+            .expect("provider turn");
+        assert_eq!(
+            turn["userMessages"],
+            json!([{ "id": message_id, "text": message, "attachments": [], "mentions": mentions }])
+        );
     }
 
     fn create_input(

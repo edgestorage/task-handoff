@@ -1,4 +1,5 @@
 import type { ControlPlaneClient } from '@task-handoff/control-plane-client';
+import { aiSessionMessageForMentionSpans, type AiSessionMentionSpan } from '@task-handoff/protocol/ai-sessions';
 
 import { MobileAiSessionActionCoordinator, MobileAiSessionDraftStore, mobileAiSessionBusyKey } from '../src/ai-sessions/actions';
 import { MobileAiSessionStore } from '../src/ai-sessions/store';
@@ -246,6 +247,24 @@ test('allows an idempotent goal command to be retried after an unknown result', 
   expect(executeCommand).toHaveBeenCalledTimes(2);
 });
 
+test('send idempotency includes the exact mention target and position', async () => {
+  const sendMessage = jest.fn().mockRejectedValue(new Error('connection lost'));
+  const api = client({ sendMessage });
+  let requests = 0;
+  const coordinator = new MobileAiSessionActionCoordinator('cp', api, new MobileAiSessionStore(), () => `send-request-${++requests}`);
+  const text = '  \u{1F600} @file @file  ';
+  const first: AiSessionMentionSpan = { start: 10, end: 15, reference: { kind: 'file', name: 'file', path: 'first/file' } };
+  const second = { ...first, reference: { ...first.reference, path: 'second/file' } };
+  for (const span of [first, first, second]) {
+    const { message, mentions, references } = aiSessionMessageForMentionSpans(text, [span]);
+    await coordinator.send('instance', 'session', message, undefined, [], 'auto', { idempotent: true, mentions, references });
+  }
+  const requestsSent = sendMessage.mock.calls.map((call) => call[2]);
+  expect(requestsSent.map(({ clientRequestId }) => clientRequestId)).toEqual(['send-request-1', 'send-request-1', 'send-request-2']);
+  expect(requestsSent[0]).toMatchObject({ message: '\u{1F600} @file @file', mentions: [{ start: 8, end: 13, reference: first.reference }], references: [first.reference] });
+  expect(requestsSent[2].mentions[0].reference.path).toBe('second/file');
+});
+
 test('drafts are versioned and isolated by complete session identity', async () => {
   const values = new Map<string, string>();
   const storage: SecureValueStore = {
@@ -255,13 +274,30 @@ test('drafts are versioned and isolated by complete session identity', async () 
     remove: async (key) => { values.delete(key); },
   };
   const drafts = new MobileAiSessionDraftStore(storage);
-  await drafts.write('cp-a', 'instance', 'session', 'alpha');
-  await drafts.write('cp-b', 'instance', 'session', 'beta');
-  expect(await drafts.read('cp-a', 'instance', 'session')).toBe('alpha');
-  expect(await drafts.read('cp-b', 'instance', 'session')).toBe('beta');
+  await drafts.write('cp-a', 'instance', 'session', { text: 'alpha' });
+  await drafts.write('cp-b', 'instance', 'session', { text: 'beta' });
+  expect(await drafts.read('cp-a', 'instance', 'session')).toEqual({ text: 'alpha' });
+  expect(await drafts.read('cp-b', 'instance', 'session')).toEqual({ text: 'beta' });
   await drafts.clearProfile('cp-a');
-  expect(await drafts.read('cp-a', 'instance', 'session')).toBe('');
-  expect(await drafts.read('cp-b', 'instance', 'session')).toBe('beta');
+  expect(await drafts.read('cp-a', 'instance', 'session')).toEqual({ text: '' });
+  expect(await drafts.read('cp-b', 'instance', 'session')).toEqual({ text: 'beta' });
+});
+
+test('mobile-v0.0.24 plain drafts remain readable and optional spans round-trip', async () => {
+  let raw = JSON.stringify({ version: 1, text: '@file @file', updatedAt: '2026-08-05T00:00:00.000Z', future: true });
+  const drafts = new MobileAiSessionDraftStore({
+    available: async () => true,
+    get: async (key) => key.startsWith('draft.v1.') ? raw : undefined,
+    set: async (key, value) => { if (key.startsWith('draft.v1.')) raw = value; },
+    remove: async () => undefined,
+  });
+  expect(await drafts.read('cp', 'instance', 'session')).toEqual({ text: '@file @file' });
+  const mention: AiSessionMentionSpan = { start: 6, end: 11, reference: { kind: 'file', name: 'file', path: 'docs/file' } };
+  await drafts.write('cp', 'instance', 'session', { text: '@file @file', mentions: [mention] });
+  expect(JSON.parse(raw)).toMatchObject({ version: 1, text: '@file @file' });
+  expect(await drafts.read('cp', 'instance', 'session')).toEqual({ text: '@file @file', mentions: [mention] });
+  raw = JSON.stringify({ ...JSON.parse(raw), mentions: [{ ...mention, end: 100 }] });
+  expect(await drafts.read('cp', 'instance', 'session')).toEqual({ text: '@file @file' });
 });
 
 test('draft writes are serialized so an older native write cannot overwrite newer text', async () => {
@@ -277,10 +313,10 @@ test('draft writes are serialized so an older native write cannot overwrite newe
   };
   const drafts = new MobileAiSessionDraftStore(storage);
   await Promise.all([
-    drafts.write('cp', 'instance', 'session', 'older'),
-    drafts.write('cp', 'instance', 'session', 'newer'),
+    drafts.write('cp', 'instance', 'session', { text: 'older' }),
+    drafts.write('cp', 'instance', 'session', { text: 'newer' }),
   ]);
-  expect(await drafts.read('cp', 'instance', 'session')).toBe('newer');
+  expect(await drafts.read('cp', 'instance', 'session')).toEqual({ text: 'newer' });
 });
 
 test('permission modes survive restart, expire after 30 days, and remain isolated by profile and session', async () => {

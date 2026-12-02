@@ -82,6 +82,7 @@ import {
   type AiSessionMessageAttachmentRef,
   type AiSessionPermissionMode,
   type AiSessionReference,
+  type AiSessionMentionSpan,
   type AiSessionResumeInput,
   type AiSessionSendMode,
   type AiSessionsSnapshot,
@@ -2658,8 +2659,8 @@ export class ControlPlaneService {
     return this.aiSessionActionService.listHistory(instanceId, agents);
   }
 
-  getAiSessionHistoryDetail(instanceId: string, aiSessionId: string) {
-    return this.aiSessionActionService.historyDetail(instanceId, aiSessionId);
+  getAiSessionHistoryDetail(instanceId: string, aiSessionId: string, mentions = false) {
+    return this.aiSessionActionService.historyDetail(instanceId, aiSessionId, mentions);
   }
 
   getAiSessionTimeline(instanceId: string, aiSessionId: string, revision?: string) {
@@ -3042,6 +3043,7 @@ export class ControlPlaneService {
     permissionMode?: AiSessionPermissionMode,
     clientRequestId?: string,
     diagnostics?: { traceId: string; onTiming?: (timing: RequestTimingDiagnostics) => void },
+    mentions?: AiSessionMentionSpan[],
   ) {
     return this.aiSessionActionService.sendMessage(
       instanceId,
@@ -3053,6 +3055,7 @@ export class ControlPlaneService {
       permissionMode,
       clientRequestId,
       diagnostics,
+      mentions,
     );
   }
 
@@ -3080,8 +3083,8 @@ export class ControlPlaneService {
     return this.aiSessionActionService.turnIndex(instanceId, sessionId, revision);
   }
 
-  getAiSessionTurnBody(instanceId: string, sessionId: string, turnId: string, revision?: string) {
-    return this.aiSessionActionService.turnBody(instanceId, sessionId, turnId, revision);
+  getAiSessionTurnBody(instanceId: string, sessionId: string, turnId: string, revision?: string, mentions = false) {
+    return this.aiSessionActionService.turnBody(instanceId, sessionId, turnId, revision, mentions);
   }
 
   steerAiSessionQueuedMessage(instanceId: string, sessionId: string, queueId: string) {

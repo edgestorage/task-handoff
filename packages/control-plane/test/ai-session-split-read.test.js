@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { AiSessionStatusSchema } from "@task-handoff/protocol/ai-sessions";
+import { AI_SESSION_MENTIONS_HEADER, AiSessionStatusSchema, projectAiSessionTurnMentions } from "@task-handoff/protocol/ai-sessions";
 import { AiSessionActionService } from "../src/control-plane/sessions/ai-session-actions.ts";
 
 const now = "2026-08-26T00:00:00.000Z";
@@ -87,4 +87,37 @@ test("split reads forward projection revisions and preserve not-modified respons
     "/ai-sessions/session-1/turns?projection=index&revision=turns-rev-1",
     "/ai-sessions/session-1/turns/turn-1?revision=body-rev-1",
   ]);
+});
+
+test("v0.0.65 instances receive legacy sends; annotated turn reads are explicitly opted in", async () => {
+  const reference = { kind: "file", name: "README.md", path: "docs/README.md" };
+  const text = "\u{1F600} @README.md";
+  const mentions = [{ start: 3, end: 13, reference }];
+  const message = { id: "message-1", text, mentions, attachments: [] };
+  let supported = false;
+  const calls = [];
+  const service = new AiSessionActionService({
+    requireInstance: async () => ({
+      id: "instance-1", config: {}, aiSessions: { sessions: [legacy] },
+      capabilities: { features: supported ? { aiSessionMessageMentions: true } : {} },
+    }),
+    requireRuntime: async () => ({ type: "local" }),
+    request: async (_instance, route, init) => {
+      calls.push({ route, init });
+      if (route.endsWith("/messages")) return { sessionId: legacy.id, provider: "codex", action: "send" };
+      const turn = projectAiSessionTurnMentions({ ...legacy.turns[0], userMessages: [message] }, init?.headers?.[AI_SESSION_MENTIONS_HEADER] === "1");
+      return { kind: "updated", revision: "stable", body: { sessionId: legacy.id, revision: "stable", turn } };
+    },
+  });
+  const send = () => service.sendMessage("instance-1", legacy.id, text, "auto", [], [reference], undefined, undefined, undefined, mentions);
+  await send();
+  assert.deepEqual(JSON.parse(calls.at(-1).init.body), { message: text, mode: "auto", references: [reference] });
+  supported = true;
+  await send();
+  assert.deepEqual(JSON.parse(calls.at(-1).init.body).mentions, mentions);
+  const unannotated = await service.turnBody("instance-1", legacy.id, "turn-1");
+  assert.equal("mentions" in unannotated.body.turn.userMessages[0], false);
+  const annotated = await service.turnBody("instance-1", legacy.id, "turn-1", undefined, true);
+  assert.equal(annotated.revision, unannotated.revision);
+  assert.deepEqual(annotated.body.turn.userMessages[0], message);
 });

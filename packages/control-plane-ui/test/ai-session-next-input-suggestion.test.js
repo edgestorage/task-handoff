@@ -64,12 +64,12 @@ test("the composer only shows a suggestion after explicit placeholder, busy, dra
   assert.match(composer, /const suggestionVisible = computed\(\(\) => Boolean\([\s\S]*!props\.placeholder[\s\S]*props\.nextInputSuggestion\?\.text[\s\S]*!props\.busy[\s\S]*!props\.sessionBusy[\s\S]*!editing\.value[\s\S]*!props\.modelValue[\s\S]*!attachments\.value\.length[\s\S]*!consumedSuggestions\.has\(nextInputSuggestionKey\.value\)[\s\S]*\)\);/);
   assert.match(composer, /const displayedPlaceholder = computed\(\(\) => \(\s*props\.placeholder\s*\|\| \(suggestionVisible\.value \? props\.nextInputSuggestion!\.text : t\("sessions\.composer\.followUp"\)\)\s*\)\);/);
   assert.match(composer, /:style="suggestionInputStyle"/);
-  assert.match(composer, /:aria-describedby="suggestionVisible \? suggestionHintId : undefined"/);
+  assert.match(composer, /:described-by="suggestionVisible \? suggestionHintId : undefined"/);
   assert.match(composer, /t\('sessions\.composer\.acceptSuggestionHint'\)/);
   assert.match(composer, /<button\s+v-else-if="suggestionVisible"\s+ref="suggestionBadgeEl"\s+type="button"\s+class="ai-session-composer__suggestion-badge"\s+:aria-label="t\('sessions\.composer\.acceptSuggestionHint'\)"\s+:title="t\('sessions\.composer\.acceptSuggestionHint'\)"\s+@click="acceptNextInputSuggestion"/);
   assert.match(composer, /t\('sessions\.composer\.suggestionLabel'\)/);
   assert.match(composer, /<kbd class="ai-session-composer__suggestion-key">\{\{ t\('sessions\.composer\.suggestionKey'\) \}\}<\/kbd>/);
-  assert.match(composer, /const suggestionInputStyle = computed\(\(\) => suggestionBadgeVisible\.value[\s\S]*?paddingRight: `\$\{\(suggestionBadgeWidth\.value \|\| SUGGESTION_BADGE_FALLBACK_WIDTH\) \+ 28\}px`/);
+  assert.match(composer, /const suggestionInputStyle = computed\(\(\) => suggestionBadgeVisible\.value[\s\S]*?"--ai-composer-input-padding-right": `\$\{\(suggestionBadgeWidth\.value \|\| SUGGESTION_BADGE_FALLBACK_WIDTH\) \+ 28\}px`/);
   assert.match(composer, /new ResizeObserver\(measureSuggestionBadge\)/);
 });
 
@@ -96,10 +96,7 @@ test("Tab accepts a suggestion after command and mention handling without sendin
   assert.ok(acceptHandler > accept, "shared accept handler follows the keyboard handlers");
   const handler = composer.slice(acceptHandler, composer.indexOf("function moveActiveMention", acceptHandler));
   assert.match(handler, /rememberConsumedSuggestion\(nextInputSuggestionKey\.value\)/);
-  assert.match(handler, /draft\.value = props\.nextInputSuggestion!\.text/);
-  assert.match(handler, /setSelectionRange\(props\.nextInputSuggestion!\.text\.length, props\.nextInputSuggestion!\.text\.length\)/);
-  assert.match(handler, /element\.focus\(\)/);
-  assert.match(handler, /resizeInput\(\)/);
+  assert.match(handler, /inputEl\.value\?\.replaceRange\(0, props\.modelValue\.length, props\.nextInputSuggestion!\.text\)/);
   assert.doesNotMatch(handler, /emit\("run"\)/);
   assert.match(composer, /if \(consumedSuggestions\.size <= 2_000\) return;/);
   assert.match(composer, /if \(consumedSuggestions\.size <= 1_500\) break;/);

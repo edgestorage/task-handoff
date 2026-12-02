@@ -14,7 +14,7 @@ import {
   acpReasoningEffortValue, normalizeAcpSessionConfiguration, normalizeAcpSessionModes,
   type AcpSessionConfiguration, type AcpSessionModes,
 } from "./acp-model";
-import { aiSessionControlError, type AiSessionApprovalDecision, type AiSessionControlProvider, type AiSessionProviderCreateInput, type AiSessionProviderTimelineItemListener, type AiSessionSendInput } from "./ai-session-control";
+import { acceptedAiSessionUserMessage, aiSessionControlError, type AiSessionApprovalDecision, type AiSessionControlProvider, type AiSessionProviderCreateInput, type AiSessionProviderTimelineItemListener, type AiSessionSendInput } from "./ai-session-control";
 import type { AiSessionRegistry } from "./ai-session-registry";
 import { AiSessionTimelineStore } from "./ai-session/timeline-store";
 
@@ -222,7 +222,7 @@ export class AcpSessionProvider implements AiSessionControlProvider {
       const turn: Turn = { id, localId: session.id, itemId: `${id.slice(0, 210)}:assistant:0`, text: "", segment: "", sequence: 0, tools: new Map(), done: Promise.resolve(false), cancelling: false };
       const updated = this.registry.applyRealtimeEvent(session.id, {
         kind: "send-ack", activeTurnId: id, providerTurnId: id, userPrompt: input.message,
-        userMessage: { id, text: input.message, attachments: input.userMessageAttachments || [] }, status: "running", phase: "thinking",
+        userMessage: acceptedAiSessionUserMessage(input, id), status: "running", phase: "thinking",
       }, { persistence: "strict" }) || session;
       binding.turn = turn;
       this.publishItem(binding, turn, {

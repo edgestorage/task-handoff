@@ -6,13 +6,13 @@ import { Alert, FlatList, Keyboard, KeyboardAvoidingView, Platform, Pressable, S
 import Animated, { Easing, interpolate, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
-import { aiSessionMessageText, canInterruptAiSession, isAiSessionApprovalPending, type AiSessionModelGroup, type ControlPlaneAiSessionSummary, type ControlPlaneClient } from '@task-handoff/control-plane-client';
-import { AI_SESSION_DEFAULT_REASONING_EFFORT, type AiSessionGoal, type AiSessionMentionCandidate, type AiSessionPermissionMode, type AiSessionQueuedMessage, type AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
-import { directoryAiSessionProviderCapability, supportsDirectoryAiSessionAttachmentOnlyMessages, supportsDirectoryAiSessionQueuePause, supportsDirectoryAiSessionSendIdempotency, supportsDirectoryAiSessionTimelineCapability, type ControlPlaneInstanceDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
-import { normalizeAiSessionReasoningEffortCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
+import { aiSessionCommandRequiresIdle, aiSessionMessageText, canInterruptAiSession, isAiSessionApprovalPending, parseAiSessionCommand, type AiSessionModelGroup, type ControlPlaneAiSessionSummary, type ControlPlaneClient } from '@task-handoff/control-plane-client';
+import { AI_SESSION_DEFAULT_REASONING_EFFORT, AiSessionCommandInputSchema, aiSessionMessageForMentionSpans, type AiSessionCommandInput, type AiSessionGoal, type AiSessionMentionCandidate, type AiSessionPermissionMode, type AiSessionQueuedMessage, type AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
+import { directoryAiSessionProviderCapability, supportsDirectoryAiSessionAttachmentOnlyMessages, supportsDirectoryAiSessionMessageMentions, supportsDirectoryAiSessionQueuePause, supportsDirectoryAiSessionSendIdempotency, supportsDirectoryAiSessionTimelineCapability, type ControlPlaneInstanceDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
+import { hasAiSessionMentions, normalizeAiSessionMentionCapabilities, normalizeAiSessionReasoningEffortCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
 import { StoryDecisionChangedEventType, type StoryDecision } from '@task-handoff/protocol/stories';
 
-import { mobileAiSessionBusyKey, MobileAiSessionActionCoordinator, MobileAiSessionDraftStore, type MobileActionResult, type MobileAiSessionGoalCommand } from './actions';
+import { mobileAiSessionBusyKey, MobileAiSessionActionCoordinator, MobileAiSessionDraftStore, type MobileActionResult, type MobileAiSessionDraft, type MobileAiSessionGoalCommand } from './actions';
 import { rememberAiSessionCreationPreferences } from './creation-preferences';
 import { useToolActivityWindow } from './use-tool-activity-window';
 import { aiSessionDisplayTurns, sessionActivityText, SessionDetail, type SessionDetailMode } from './SessionDetail';
@@ -48,6 +48,7 @@ import { isStoryDecisionResumePending, pendingStoryDecisionsForSession, type Sto
 export const OFFLINE_NOTICE_DELAY_MS = 2_000;
 
 const timelineSyncUnsupportedInstances = new Set<string>();
+const emptyDraft: MobileAiSessionDraft = { text: '' };
 
 export function appendConversationText(current: string, addition: string) {
   const next = addition.trim();
@@ -145,8 +146,18 @@ export function SessionWorkspace({
   const { t } = useI18n();
   const adaptive = useAdaptiveContentLayout(ADAPTIVE_READING_MAX_WIDTH);
   const toast = useMobileToast();
-  const [draft, setDraft] = useState('');
-  const latestDraft = useRef('');
+  const [composerSettings, setComposerSettings] = useState<{ client: ControlPlaneClient; controlPlaneId: string; commandTrigger: string; mentionTrigger: string }>();
+  useEffect(() => {
+    if (!client?.admin?.getSettings || syncPhase !== 'ready') return;
+    const abort = new AbortController();
+    void client.admin.getSettings(abort.signal).then((settings) => {
+      if (!abort.signal.aborted) setComposerSettings({ client, controlPlaneId, commandTrigger: settings.commandTrigger, mentionTrigger: settings.mentionTrigger });
+    }).catch(() => undefined);
+    return () => abort.abort();
+  }, [client, controlPlaneId, syncPhase]);
+  const [composerDraft, setDraft] = useState(emptyDraft);
+  const draft = composerDraft.text;
+  const latestDraft = useRef(emptyDraft);
   const draftTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [permissionSelection, setPermissionSelection] = useState<{
     key: string;
@@ -192,14 +203,14 @@ export function SessionWorkspace({
     queueId: string;
     originalMessage: string;
     originalAttachmentIds: string[];
-    previousDraft: string;
+    previousDraft: MobileAiSessionDraft;
     previousAttachments: MobilePendingAttachment[];
     previousRuntimeCandidates: AiSessionMentionCandidate[];
   }>();
   const [goalEdit, setGoalEdit] = useState<{
     sessionId: string;
     originalObjective: string;
-    previousDraft: string;
+    previousDraft: MobileAiSessionDraft;
     previousAttachments: MobilePendingAttachment[];
     previousRuntimeCandidates: AiSessionMentionCandidate[];
   }>();
@@ -300,10 +311,10 @@ export function SessionWorkspace({
   useEffect(() => actions?.subscribe(() => rerender((value) => value + 1)), [actions]);
   useEffect(() => {
     let live = true;
-    latestDraft.current = '';
-    setDraft('');
-    if (sessionId && drafts) void drafts.read(controlPlaneId, instanceId, sessionId).then((text) => {
-      if (live) { latestDraft.current = text; setDraft(text); }
+    latestDraft.current = emptyDraft;
+    setDraft(emptyDraft);
+    if (sessionId && drafts) void drafts.read(controlPlaneId, instanceId, sessionId).then((loaded) => {
+      if (live && latestDraft.current === emptyDraft) { latestDraft.current = loaded; setDraft(loaded); }
     });
     return () => {
       live = false;
@@ -347,7 +358,7 @@ export function SessionWorkspace({
     const existing = turnBodyRequests.current.get(requestKey);
     if (existing) return existing;
     const cachedRevision = mobileAiSessionStore.sessionTurnRevision(controlPlaneId, instanceId, sessionId, needed.id);
-    const request = client.aiSessions.turnBody(instanceId, sessionId, needed.id, cachedRevision).then((read) => {
+    const request = client.aiSessions.turnBody(instanceId, sessionId, needed.id, cachedRevision, undefined, true).then((read) => {
       if (currentTurnScope.current !== requestScope) return false;
       const currentIndex = mobileAiSessionStore.sessionTurnIndex(controlPlaneId, instanceId, sessionId)?.turns
         .find((candidate) => candidate.id === needed.id || candidate.providerTurnId === needed.id);
@@ -830,11 +841,11 @@ export function SessionWorkspace({
       queueId: item.id,
       originalMessage: item.message,
       originalAttachmentIds: item.attachments.map((attachment) => attachment.id),
-      previousDraft: previous?.previousDraft ?? goal?.previousDraft ?? draft,
+      previousDraft: previous?.previousDraft ?? goal?.previousDraft ?? composerDraft,
       previousAttachments: previous?.previousAttachments ?? goal?.previousAttachments ?? attachments,
       previousRuntimeCandidates: previous?.previousRuntimeCandidates ?? goal?.previousRuntimeCandidates ?? runtimeCandidates,
     });
-    setDraft(item.message);
+    setDraft({ text: item.message });
     setAttachments(item.attachments.map((attachment) => ({
       localId: attachment.id,
       kind: attachment.kind,
@@ -855,11 +866,11 @@ export function SessionWorkspace({
     setGoalEdit({
       sessionId: session.id,
       originalObjective: goal.objective,
-      previousDraft: previous?.previousDraft ?? queue?.previousDraft ?? draft,
+      previousDraft: previous?.previousDraft ?? queue?.previousDraft ?? composerDraft,
       previousAttachments: previous?.previousAttachments ?? queue?.previousAttachments ?? attachments,
       previousRuntimeCandidates: previous?.previousRuntimeCandidates ?? queue?.previousRuntimeCandidates ?? runtimeCandidates,
     });
-    setDraft(goal.objective);
+    setDraft({ text: goal.objective });
     setAttachments([]);
     setRuntimeCandidates([]);
     setComposerFocused(true);
@@ -889,6 +900,21 @@ export function SessionWorkspace({
     const result = await performAction(t('sessions.goal.saveEdit'), () => actions.goal(instanceId, session.id, `edit ${draft.trim()}`));
     if (result.disposition === 'accepted') restoreDraftAfterGoalEdit(activeGoalEdit);
   };
+  const clearMessageDraft = async () => {
+    if (currentTurnScope.current === turnScope) {
+      setDraft(emptyDraft);
+      latestDraft.current = emptyDraft;
+      if (draftTimer.current) clearTimeout(draftTimer.current);
+    }
+    await drafts?.write(controlPlaneId, instanceId, session.id, emptyDraft);
+  };
+  const runCommand = async (input: AiSessionCommandInput) => {
+    if (!actions) return;
+    const result = await performAction(t('sessions.composer.runCommand'), () => actions.executeCommand(instanceId, session.id, input));
+    if (result.disposition !== 'accepted') return;
+    await clearMessageDraft();
+    if (input.command === 'goal' && !input.argument) toast.show({ title: result.result.value || t('sessions.composer.noGoal') });
+  };
   const send = async () => {
     if (!actions || (!draft.trim() && !attachments.length)) return;
     let refs;
@@ -900,13 +926,12 @@ export function SessionWorkspace({
     const selectedPermissionMode = requestedPermissionMode && permissionModes.includes(requestedPermissionMode)
       ? requestedPermissionMode
       : permissionModes[0];
-    const result = await performAction(t('composer.send'), () => actions.send(instanceId, session.id, aiSessionMessageText(draft.trim(), supportsDirectoryAiSessionAttachmentOnlyMessages(instanceCapabilities)), selectedPermissionMode, refs, 'auto', { idempotent: supportsSendIdempotency }));
+    const { message, mentions, references } = aiSessionMessageForMentionSpans(draft, composerDraft.mentions ?? []);
+    const annotation = mentions.length && supportsDirectoryAiSessionMessageMentions(instanceCapabilities) ? { mentions } : {};
+    const result = await performAction(t('composer.send'), () => actions.send(instanceId, session.id, aiSessionMessageText(message, supportsDirectoryAiSessionAttachmentOnlyMessages(instanceCapabilities)), selectedPermissionMode, refs, 'auto', { idempotent: supportsSendIdempotency, ...(references.length ? { references } : {}), ...annotation }));
     if (result.disposition === 'accepted') {
-      setDraft('');
-      latestDraft.current = '';
-      if (draftTimer.current) clearTimeout(draftTimer.current);
-      setAttachments([]);
-      await drafts?.write(controlPlaneId, instanceId, session.id, '');
+      if (currentTurnScope.current === turnScope) setAttachments([]);
+      await clearMessageDraft();
     } else if (result.disposition === 'result-unknown' && !supportsSendIdempotency) setAttachments([]);
   };
   const selectLocal = async (kind: 'image' | 'file') => {
@@ -989,21 +1014,22 @@ export function SessionWorkspace({
       setRuntimeCandidates(catalog.candidates.filter((candidate) => candidate.kind === 'file').slice(0, 20));
     } catch { setRuntimeCandidates([]); }
   };
-  const updateDraft = (text: string) => {
-    setDraft(text);
+  const updateDraft = (next: MobileAiSessionDraft) => {
+    setDraft(next);
     if (activeQueueEdit || activeGoalEdit) return;
-    latestDraft.current = text;
+    latestDraft.current = next;
     if (draftTimer.current) clearTimeout(draftTimer.current);
-    if (drafts) draftTimer.current = setTimeout(() => { void drafts.write(controlPlaneId, instanceId, session.id, text); }, 150);
+    if (drafts) draftTimer.current = setTimeout(() => { void drafts.write(controlPlaneId, instanceId, session.id, next); }, 150);
   };
   const acceptNextInputSuggestion = () => {
     if (!visibleSuggestion) return;
     consumeNextInputSuggestion(nextInputSuggestionKey(controlPlaneId, instanceId, session.id, visibleSuggestion.turnId));
     const text = visibleSuggestion.text;
-    setDraft(text);
-    latestDraft.current = text;
+    const next = { text };
+    setDraft(next);
+    latestDraft.current = next;
     if (draftTimer.current) clearTimeout(draftTimer.current);
-    if (drafts) void drafts.write(controlPlaneId, instanceId, session.id, text);
+    if (drafts) void drafts.write(controlPlaneId, instanceId, session.id, next);
     setComposerFocused(true);
     const nextFocusRequest = composerFocusRequest + 1;
     setComposerSelectionEnd(text.length);
@@ -1025,8 +1051,10 @@ export function SessionWorkspace({
     );
   };
   const addTextToConversation = (text: string) => {
-    const next = appendConversationText(latestDraft.current, text);
-    if (next === latestDraft.current) return;
+    const current = latestDraft.current;
+    const value = appendConversationText(current.text, text);
+    if (value === current.text) return;
+    const next = { ...current, text: value };
     setDraft(next);
     latestDraft.current = next;
     if (!queueEditRef.current && !goalEditRef.current) {
@@ -1036,6 +1064,15 @@ export function SessionWorkspace({
     setComposerFocused(true);
     setComposerFocusRequest((value) => value + 1);
   };
+  const currentSettings = composerSettings?.client === client && composerSettings?.controlPlaneId === controlPlaneId ? composerSettings : undefined;
+  const commandTrigger = session.agent === 'codex' ? currentSettings?.commandTrigger : undefined;
+  const mentionCapabilities = normalizeAiSessionMentionCapabilities(providerCapability);
+  const mentionContext = client && session.cwd && hasAiSessionMentions(mentionCapabilities)
+    ? { client, instanceId, sessionId: session.id, cwd: session.cwd, capabilities: mentionCapabilities } : undefined;
+  const command = commandTrigger && !activeQueueEdit && !activeGoalEdit ? parseAiSessionCommand(draft, commandTrigger, session.agent) : undefined;
+  const parsedCommand = command ? AiSessionCommandInputSchema.safeParse(command) : undefined;
+  const sessionBusy = session.status === 'running' || session.status === 'waiting';
+  const commandUnavailable = Boolean(command && sessionBusy && aiSessionCommandRequiresIdle(command.command));
   const hasDraft = Boolean(draft.trim() || attachments.length);
   const queueEditUnchanged = Boolean(activeQueueEdit
     && draft.trim() === activeQueueEdit.originalMessage.trim()
@@ -1044,17 +1081,21 @@ export function SessionWorkspace({
   const composerAction = activeQueueEdit || activeGoalEdit ? 'save' : !hasDraft && canInterrupt ? 'stop' : 'send';
   const composerOperationState = composerAction === 'stop' ? state('interrupt')
     : activeQueueEdit ? state('queue-edit', activeQueueEdit.queueId)
-      : activeGoalEdit ? state('goal') : sendState;
+      : activeGoalEdit || command?.command === 'goal' ? goalState : command ? state('command') : sendState;
   const composerBusy = composerOperationState?.phase === 'busy';
   const attachmentUploading = attachments.some((attachment) => attachment.phase === 'uploading');
   const composerDisabled = !authoritativeActionsEnabled || !actions || attachmentUploading || ['busy', 'result-unknown'].includes(composerOperationState?.phase || '')
     || (composerAction === 'stop' ? !canInterrupt : composerAction === 'save'
       ? !hasDraft || (activeQueueEdit ? queueEditUnchanged : draft.trim() === activeGoalEdit?.originalObjective?.trim())
-      : !session.actions?.send || !hasDraft);
+      : command ? commandUnavailable || !parsedCommand?.success : !session.actions?.send || !hasDraft);
   const runComposerAction = () => {
+    if (composerDisabled) return;
     if (composerAction === 'stop' && actions) void performAction(t('composer.stop'), () => actions.interrupt(instanceId, session.id));
     else if (composerAction === 'save' && activeQueueEdit) void saveQueueEdit();
     else if (composerAction === 'save' && activeGoalEdit) void saveGoalEdit();
+    else if (command) {
+      if (parsedCommand?.success) void runCommand(parsedCommand.data);
+    }
     else void send();
   };
   const setComposerFocus = (focused: boolean) => {
@@ -1296,12 +1337,14 @@ export function SessionWorkspace({
         /> : null}
         <ComposerAttachments attachments={attachments} onRemove={removeAttachment} onRetry={(attachment) => { void retryAttachment(attachment); }} />
         <SessionComposer
+          key={turnScope}
           provider={session.agent}
           action={composerAction}
-          actionLabel={activeGoalEdit ? t('composer.saveGoalEdit') : undefined}
+          actionLabel={activeGoalEdit ? t('composer.saveGoalEdit') : command ? t('sessions.composer.runCommand') : undefined}
           actionBusy={composerBusy}
           actionDisabled={composerDisabled}
           cancelEditLabel={activeGoalEdit ? t('composer.cancelGoalEdit') : undefined}
+          commandTrigger={commandTrigger}
           editable={authoritativeActionsEnabled}
           editingLabel={activeQueueEdit ? t('workspace.editMessage') : activeGoalEdit ? t('workspace.editGoal') : undefined}
           expandedHeight={composerExpandedHeight}
@@ -1310,6 +1353,9 @@ export function SessionWorkspace({
           focused={composerFocused}
           focusRequestKey={composerFocusRequest}
           imageDisabled={!authoritativeActionsEnabled || !client}
+          mentionContext={mentionContext}
+          mentions={composerDraft.mentions}
+          mentionTrigger={currentSettings?.mentionTrigger}
           onAction={runComposerAction}
           onAddFile={() => { void selectLocal('file'); }}
           onAddImage={() => { void selectLocal('image'); }}
@@ -1323,7 +1369,7 @@ export function SessionWorkspace({
           onExpandedHeightChange={updateComposerExpandedHeight}
           onFocusChange={setComposerFocus}
           onPermissionModeChange={updatePermissionMode}
-          onValueChange={updateDraft}
+          onValueChange={(text, mentions) => updateDraft({ text, mentions })}
           permissionMode={permissionMode}
           permissionModes={permissionModes}
           modelGroups={modelGroups}
@@ -1337,6 +1383,7 @@ export function SessionWorkspace({
           runtimeFileDisabled={!authoritativeActionsEnabled || !client || !session.cwd}
           selectionEnd={composerSelectionEnd}
           selectionRequestKey={composerSelectionRequestKey}
+          sessionBusy={sessionBusy}
           value={draft}
         />
       </View>

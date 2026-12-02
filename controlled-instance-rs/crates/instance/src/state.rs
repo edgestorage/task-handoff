@@ -3098,6 +3098,7 @@ fn controlled_instance_capabilities(
         capabilities.features.app_install_environment = install_environment.capabilities();
     }
     capabilities.features.ai_session_send_idempotency = true;
+    capabilities.features.ai_session_message_mentions = true;
     capabilities.features.ai_session_queue_pause = true;
     capabilities.features.ai_session_attachment_only_messages = true;
     capabilities.features.private_model_catalog = true;

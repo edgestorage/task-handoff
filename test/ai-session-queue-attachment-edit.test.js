@@ -97,3 +97,23 @@ test("queue removal preserves its revision and attachments when draft recovery f
   assert.equal(registry.get(session.id).queue.revision, before.revision + 1);
   assert.equal(store.cancelDraft("session", session.id, draft.id), true);
 });
+
+test("queued references survive restart but a plain-text edit cannot accidentally retarget a label", async (context) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-queue-mentions-"));
+  context.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const registry = createAiSessionRegistry({ dir });
+  const controller = new AiSessionController(registry);
+  const session = registry.start({ agent: "codex", creationSource: "ai-session", providerSessionId: "thread-queue", status: "running", phase: "thinking" });
+  const reference = { kind: "file", name: "README.md", path: "docs/README.md" };
+  const mentions = [{ start: 3, end: 13, reference }];
+  const queued = await controller.sendMessage(session.id, { message: "\u{1F600} @README.md", mode: "queue", references: [reference], mentions });
+  const restored = createAiSessionRegistry({ dir });
+  const queue = restored.get(session.id).queue;
+  assert.deepEqual(queue.items[0].mentions, mentions);
+  assert.deepEqual(queue.items[0].references, [reference]);
+  const restoredController = new AiSessionController(restored);
+  assert.throws(() => restoredController.editQueuedMessage(session.id, queued.queueId, queue.revision, ""), { code: "AI_SESSION_MESSAGE_EMPTY" });
+  const edited = restoredController.editQueuedMessage(session.id, queued.queueId, queue.revision, "@README.md @README.md");
+  assert.equal("mentions" in edited.queue.items[0], false);
+  assert.deepEqual(edited.queue.items[0].references, []);
+});

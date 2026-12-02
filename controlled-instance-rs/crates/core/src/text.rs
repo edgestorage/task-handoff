@@ -4,6 +4,10 @@ pub fn utf16_len(value: &str) -> usize {
     value.encode_utf16().count()
 }
 
+pub fn is_js_whitespace(character: char) -> bool {
+    matches!(character, '\t'..='\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
+}
+
 /// JavaScript String(value) coercion for JSON values. Array nulls become empty
 /// elements; objects use their default string representation rather than JSON.
 pub fn js_string(value: &serde_json::Value) -> String {

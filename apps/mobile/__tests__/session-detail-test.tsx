@@ -3,11 +3,11 @@ import { act, fireEvent, render, waitFor, within } from '@testing-library/react-
 import * as Clipboard from 'expo-clipboard';
 import { File } from 'expo-file-system';
 import { HeaderHeightContext } from 'expo-router/react-navigation';
-import { Animated, Dimensions, FlatList, Keyboard, PixelRatio, Platform, StyleSheet, Text, View } from 'react-native';
+import { Alert, Animated, Dimensions, FlatList, Keyboard, PixelRatio, Platform, StyleSheet, Text, View } from 'react-native';
 import { BookOpen, Brain, CircleHelp, ClipboardCheck, CornerDownRight, Download, FilePenLine, FileSearch, FolderOpen, ListTodo, Minimize2, Pencil, RotateCcw, Search, SquareTerminal, Trash2 } from 'lucide-react-native';
 import { SafeAreaInsetsContext, SafeAreaProvider } from 'react-native-safe-area-context';
 import { ControlPlaneAiSessionSummarySchema, type ControlPlaneClient } from '@task-handoff/control-plane-client';
-import { AiSessionDetailSchema, AiSessionTurnIndexSchema } from '@task-handoff/protocol/ai-sessions';
+import { AiSessionDetailSchema, AiSessionTurnIndexSchema, AiSessionTurnSchema } from '@task-handoff/protocol/ai-sessions';
 import { ControlPlaneInstanceDirectoryCapabilitiesSchema } from '@task-handoff/protocol/control-plane-directory';
 
 import { conversationDetailItems, conversationListOptions, detailItems, isSessionScrollNearBottom, latestAiSessionMessage, processedDurationLabel, sessionTurnPickerPage, SessionDetail } from '../src/ai-sessions/SessionDetail';
@@ -692,6 +692,47 @@ test('AI detail keeps user bubble metrics on RN text while assistant Markdown us
   await screen.unmount();
 });
 
+test('user messages restore only the selected occurrence and open its exact workspace path', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  const openFile = jest.fn();
+  const reference = { kind: 'file', name: 'README.md', path: 'work#1/docs?/README.md' };
+  const annotated = {
+    ...session,
+    currentTool: undefined,
+    subAgents: [],
+    turns: [AiSessionTurnSchema.parse({ ...session.turns![0], userMessages: [{
+      id: 'message-mention', text: '\u{1F600} **@README.md** @README.md', attachments: [], mentions: [{ start: 5, end: 15, reference }],
+    }] })],
+  };
+  const screen = await render(<SessionDetail messages={[]} onOpenFile={openFile} session={annotated} />);
+  expect(screen.getAllByTestId('session-user-mention')).toHaveLength(1);
+  expect(screen.getByText('@README.md')).toBeTruthy();
+  await fireEvent.press(screen.getByTestId('session-user-mention'));
+  expect(alert).toHaveBeenCalledWith('README.md', reference.path, expect.any(Array));
+  expect(openFile).not.toHaveBeenCalled();
+  const actions = alert.mock.calls[0][2];
+  const open = actions?.find((button) => button.text === 'Open in file manager');
+  expect(open).toBeDefined();
+  open?.onPress?.();
+  await waitFor(() => expect(openFile).toHaveBeenCalledWith('work%231/docs%3F/README.md'));
+  await screen.unmount();
+  alert.mockRestore();
+});
+
+test.each(['`@README.md`', '[@README.md](https://example.com)'])('leaves annotated Markdown code or links unchanged: %s', async (text) => {
+  const annotated = {
+    ...session,
+    subAgents: [],
+    turns: [AiSessionTurnSchema.parse({ ...session.turns![0], userMessages: [{
+      id: 'message-mention', text, attachments: [], mentions: [{ start: 1, end: 11, reference: { kind: 'file', name: 'README.md', path: 'docs/README.md' } }],
+    }] })],
+  };
+  const screen = await render(<SessionDetail messages={[]} session={annotated} />);
+  expect(screen.queryByTestId('session-user-mention')).toBeNull();
+  expect(screen.getByText('@README.md')).toBeTruthy();
+  await screen.unmount();
+});
+
 test('uses the active workbench background for user messages in turn and conversation views', async () => {
   const screen = await render(<SessionDetail messages={[]} session={session} />);
 
@@ -1136,7 +1177,7 @@ test('compact workspace keeps the committed Turn visible and applies only the la
 
   screen.getByText('Third prompt');
   screen.getByText('3 / 3');
-  await waitFor(() => expect(turnBody).toHaveBeenCalledWith(instanceId, compact.id, 'turn-2', undefined));
+  await waitFor(() => expect(turnBody).toHaveBeenCalledWith(instanceId, compact.id, 'turn-2', undefined, undefined, true));
   await fireEvent.press(screen.getByRole('button', { name: 'Previous turn' }));
   await waitFor(() => expect(screen.getByTestId('session-turn-loading-indicator')).toBeTruthy());
   expect(screen.getByTestId('session-turn-loading-overlay')).toBeTruthy();
@@ -1145,7 +1186,7 @@ test('compact workspace keeps the committed Turn visible and applies only the la
   screen.getByText('3 / 3');
 
   await fireEvent.press(screen.getByRole('button', { name: 'Previous turn' }));
-  await waitFor(() => expect(turnBody).toHaveBeenCalledWith(instanceId, compact.id, 'turn-1', undefined));
+  await waitFor(() => expect(turnBody).toHaveBeenCalledWith(instanceId, compact.id, 'turn-1', undefined, undefined, true));
   await act(async () => {
     resolveSecond({ kind: 'updated', revision: 'body-2', body: { sessionId: compact.id, revision: 'body-2', turn: turnBodies[1] } });
     await secondRead;
@@ -1320,7 +1361,7 @@ test('compact workspace does not render the list summary before the initial Turn
       updatedAt: compact.updatedAt,
     }],
   })));
-  await waitFor(() => expect(turnBody).toHaveBeenCalledWith(instanceId, compact.id, 'turn-initial', undefined));
+  await waitFor(() => expect(turnBody).toHaveBeenCalledWith(instanceId, compact.id, 'turn-initial', undefined, undefined, true));
   expect(screen.queryByText('List summary prompt')).toBeNull();
 
   await act(async () => {
@@ -2888,6 +2929,74 @@ test('composer stops loading and preserves the draft after a failed send', async
   await screen.unmount();
 });
 
+test('composer uses the configured command trigger, selects without sending, and retains failed commands', async () => {
+  const sendMessage = jest.fn();
+  const executeCommand = jest.fn()
+    .mockRejectedValueOnce(Object.assign(new Error('Command rejected'), { status: 400 }))
+    .mockResolvedValueOnce({ command: 'rename' });
+  const base = actionClient(sendMessage);
+  const getSettings = jest.fn().mockResolvedValue({ commandTrigger: '!' });
+  const client = { ...base, admin: { getSettings }, aiSessions: { ...base.aiSessions, executeCommand } } as unknown as ControlPlaneClient;
+  const actions = new MobileAiSessionActionCoordinator('cp', client, new MobileAiSessionStore());
+  const actionable = ControlPlaneAiSessionSummarySchema.parse({ ...session, actions: { send: true, interrupt: true }, subAgents: [] });
+  const screen = await render(<SafeAreaProvider initialMetrics={{ frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 47, right: 0, bottom: 34, left: 0 } }}><MobileToastProvider><SessionWorkspace actions={actions} client={client} controlPlaneId="cp" instanceId="instance" messages={[]} session={actionable} /></MobileToastProvider></SafeAreaProvider>);
+  const input = () => screen.getByTestId('session-message-input');
+  await waitFor(() => expect(getSettings).toHaveBeenCalledTimes(1));
+  await fireEvent(input(), 'focus');
+  await fireEvent.changeText(input(), '!ren');
+  await fireEvent(input(), 'selectionChange', { nativeEvent: { selection: { start: 4, end: 4 } } });
+  await fireEvent.press(screen.getByTestId('session-composer-command-rename'));
+  expect(input().props.value).toBe('!rename ');
+  expect(screen.queryByTestId('session-composer-commands')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Run command' }).props.accessibilityState.disabled).toBe(true);
+  expect(executeCommand).not.toHaveBeenCalled();
+  expect(sendMessage).not.toHaveBeenCalled();
+
+  await fireEvent.changeText(input(), '!rename New thread');
+  await fireEvent.press(screen.getByRole('button', { name: 'Run command' }));
+  await waitFor(() => screen.getByText('Command rejected'));
+  expect(input().props.value).toBe('!rename New thread');
+  await fireEvent.press(screen.getByRole('button', { name: 'Run command' }));
+  await waitFor(() => expect(input().props.value).toBe(''));
+  expect(executeCommand).toHaveBeenCalledTimes(2);
+  expect(executeCommand).toHaveBeenLastCalledWith('instance', session.id, { command: 'rename', argument: 'New thread' });
+  expect(sendMessage).not.toHaveBeenCalled();
+  await screen.unmount();
+});
+
+test('busy sessions block idle-only commands and keep ordinary slash paths as messages', async () => {
+  const sendMessage = jest.fn().mockResolvedValue({});
+  const executeCommand = jest.fn();
+  const base = actionClient(sendMessage);
+  const client = {
+    ...base, admin: { getSettings: jest.fn().mockResolvedValue({ commandTrigger: '/' }) },
+    aiSessions: { ...base.aiSessions, executeCommand },
+  } as unknown as ControlPlaneClient;
+  const actions = new MobileAiSessionActionCoordinator('cp', client, new MobileAiSessionStore());
+  const actionable = ControlPlaneAiSessionSummarySchema.parse({ ...session, actions: { send: true, interrupt: true }, subAgents: [] });
+  const screen = await render(<SafeAreaProvider initialMetrics={{ frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 47, right: 0, bottom: 34, left: 0 } }}><SessionWorkspace actions={actions} client={client} controlPlaneId="cp" instanceId="instance" messages={[]} session={actionable} /></SafeAreaProvider>);
+  const input = () => screen.getByTestId('session-message-input');
+  await fireEvent(input(), 'focus');
+  await fireEvent.changeText(input(), '/');
+  await fireEvent(input(), 'selectionChange', { nativeEvent: { selection: { start: 1, end: 1 } } });
+  expect((await screen.findByTestId('session-composer-command-review')).props.accessibilityState.disabled).toBe(true);
+  expect(screen.getByTestId('session-composer-command-compact').props.accessibilityState.disabled).toBe(true);
+  expect(screen.getByTestId('session-composer-command-goal').props.accessibilityState.disabled).toBe(false);
+
+  await fireEvent.changeText(input(), '/compact');
+  const blockedCommand = screen.getByRole('button', { name: 'Run command' });
+  expect(blockedCommand.props.accessibilityState.disabled).toBe(true);
+  await fireEvent.press(blockedCommand);
+  expect(executeCommand).not.toHaveBeenCalled();
+  expect(sendMessage).not.toHaveBeenCalled();
+
+  await fireEvent.changeText(input(), '/review/notes.md');
+  await fireEvent.press(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(sendMessage).toHaveBeenCalledWith('instance', session.id, expect.objectContaining({ message: '/review/notes.md' })));
+  expect(executeCommand).not.toHaveBeenCalled();
+  await screen.unmount();
+});
+
 test('result-unknown keeps the draft retryable with the same request on idempotent instances', async () => {
   let rejectRequest!: (cause: unknown) => void;
   const request = new Promise((_resolve, reject) => { rejectRequest = reject; });
@@ -2976,6 +3085,7 @@ test('composer expands to a multiline editor while focused', async () => {
   const actions = { subscribe: () => () => undefined, state: () => ({ phase: 'idle' as const }), approval: jest.fn(), interrupt: jest.fn(), queue: jest.fn(), send: jest.fn() } as unknown as MobileAiSessionActionCoordinator;
   const screen = await render(<SafeAreaProvider initialMetrics={{ frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 47, right: 0, bottom: 34, left: 0 } }}><SessionWorkspace actions={actions} controlPlaneId="cp" instanceCapabilities={codexPermissionCapabilities} instanceId="instance" messages={[]} session={actionable} /></SafeAreaProvider>);
   const input = screen.getByTestId('session-message-input');
+  expect(input.props.textAlignVertical).toBe('center');
 
   const blur = screen.getByTestId('session-composer-blur');
   expect(blur.props.pointerEvents).toBe('none');
@@ -2989,11 +3099,14 @@ test('composer expands to a multiline editor while focused', async () => {
   const permissionTriggerStyle = StyleSheet.flatten(screen.getByTestId('session-permission-menu-trigger-frame').props.style);
   expect(permissionTriggerStyle.height).toBe(38);
   expect(permissionTriggerStyle.width).toBe(permissionFrameStyle.width);
+  expect(screen.getByTestId('session-permission-label-measurement').props.pointerEvents).toBe('none');
   await fireEvent(input, 'focus');
   await waitFor(() => expect(screen.getByTestId('session-composer').props.accessibilityState.expanded).toBe(true));
+  expect(input.props.textAlignVertical).toBe('top');
   within(screen.getByRole('button', { name: 'Permission mode: Ask for approval' })).getByText('Ask for approval');
   await fireEvent(screen.getByTestId('session-message-input'), 'blur');
   await waitFor(() => expect(screen.getByTestId('session-composer').props.accessibilityState.expanded).toBe(false));
+  expect(screen.getByTestId('session-message-input').props.textAlignVertical).toBe('center');
 });
 
 test('touching outside the composer dismisses the keyboard', async () => {

@@ -6,7 +6,7 @@ import {
   matchingCommands,
   parseAiSessionCommand,
   replaceCommandToken,
-} from "../src/components/ai-session/commands.ts";
+} from "@task-handoff/control-plane-client";
 
 const composer = fs.readFileSync(new URL("../src/components/ai-session/AiSessionComposer.vue", import.meta.url), "utf8");
 const panel = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.vue", import.meta.url), "utf8");
@@ -37,7 +37,7 @@ test("command parsing is disabled for non-Codex sessions", () => {
 });
 
 test("the composer plus button opens the same command menu as the command trigger", () => {
-  assert.match(composer, /function openCommandMenu\(\)[\s\S]*emit\("update:modelValue", trigger\)[\s\S]*commandOpen\.value = true/);
+  assert.match(composer, /function openCommandMenu\(\)[\s\S]*replaceRange\(0, props\.modelValue\.length, trigger\)[\s\S]*commandOpen\.value = true/);
   assert.match(composer, /:aria-label="t\('sessions\.composer\.openCommands'\)"[\s\S]*@click="openCommandMenu"/);
   assert.doesNotMatch(composer, /add-context/);
 });
@@ -112,7 +112,8 @@ test("Ctrl+Enter steers a running turn without changing normal Enter submission"
 });
 
 test("the composer restores focus after submitting through a temporary busy state", () => {
-  assert.match(composer, /function submit\(\)[\s\S]*retainFocusAfterAction\(\);[\s\S]*emit\("run"/);
+  const submit = composer.slice(composer.indexOf("function submit()"), composer.indexOf("function handleInputKeydown"));
+  assert.match(submit, /emit\("run"[\s\S]*retainFocusAfterAction\(\);/);
   assert.match(composer, /watch\(\(\) => props\.busy, \(busy\) => \{[\s\S]*else if \(restoreFocusAfterAction\)[\s\S]*focus\(\);/);
   assert.match(panel, /async function sendSelectedSessionMessage[\s\S]*finally \{\s*aiSessionActionBusy\.value = false;\s*composerEl\.value\?\.focus\(\);/);
   assert.match(board, /async function sendSelectedSessionMessage[\s\S]*finally \{\s*aiSessionActionBusy\.value = false;\s*floatingDockEl\.value\?\.focusComposer\(\);/);

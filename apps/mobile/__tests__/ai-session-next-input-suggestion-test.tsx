@@ -130,8 +130,8 @@ test('workspace wiring accepts into the draft, focuses, and keeps the card above
   const workspace = fs.readFileSync(path.join(__dirname, '../src/ai-sessions/SessionWorkspace.tsx'), 'utf8');
   const accept = workspace.indexOf('const acceptNextInputSuggestion = () => {');
   const block = workspace.slice(accept, workspace.indexOf('const dismissNextInputSuggestion', accept));
-  expect(block).toContain('setDraft(text);');
-  expect(block).toContain('void drafts.write(controlPlaneId, instanceId, session.id, text);');
+  expect(block).toContain('setDraft(next);');
+  expect(block).toContain('void drafts.write(controlPlaneId, instanceId, session.id, next);');
   expect(block).toContain('setComposerSelectionEnd(text.length);');
   expect(block).not.toMatch(/performAction|actions\.(send|message)|runComposerAction/);
 

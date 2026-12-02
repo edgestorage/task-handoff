@@ -2278,6 +2278,22 @@ test("control plane persists one update channel for server and node updates", as
     assert.equal(persisted.body.data.publicBaseUrl, "https://control.example.test");
     assert.equal(persisted.body.data.mentionTrigger, "#");
     assert.equal(persisted.body.data.commandTrigger, "!");
+
+    const restored = await json(app, "PATCH", "/api/control-plane/settings", { mentionTrigger: "@", commandTrigger: "/" });
+    assert.equal(restored.statusCode, 200);
+    assert.equal(restored.body.data.mentionTrigger, "@");
+    assert.equal(restored.body.data.commandTrigger, "/");
+  } finally {
+    await app.close();
+  }
+
+  app = await createControlPlaneApp({ dataDir });
+  try {
+    const restored = await json(app, "GET", "/api/control-plane/settings");
+    assert.equal(restored.statusCode, 200);
+    assert.equal(restored.body.data.mentionTrigger, "@");
+    assert.equal(restored.body.data.commandTrigger, "/");
+    assert.equal(restored.body.data.updateChannel, "beta");
   } finally {
     await app.close();
   }

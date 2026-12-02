@@ -20,6 +20,7 @@ import { useMobileTheme } from '../../../src/components/theme';
 import { useAdaptiveContentLayout } from '../../../src/components/adaptive-layout';
 import { NativePrimaryButton } from '../../../src/ai-sessions/NativeSessionControls';
 import { ModelSettingsMenu } from '../../../src/ai-sessions/SessionComposerMenus';
+import { SessionUserMessageContent } from '../../../src/ai-sessions/SessionUserMessageContent';
 import { useActiveDirectories } from '../../../src/directories/use-directories';
 import { useI18n } from '../../../src/i18n';
 
@@ -41,7 +42,7 @@ export default function HistoryDetailRoute() {
   const actionsBottom = Math.max(insets.bottom, 12);
   useEffect(() => {
     let live = true;
-    void withClient((api) => api.aiSessions.historyDetail(instanceId, historyId)).then((result) => { if (live) { setDetail(result); setModelSelection(result.item.modelSelection); setReasoningEffort(result.item.reasoningEffort || (result.item.agent === 'codex' ? AI_SESSION_DEFAULT_REASONING_EFFORT : undefined)); } }).catch((cause) => { if (live) setError(lifecycleGuidance(cause).message); });
+    void withClient((api) => api.aiSessions.historyDetail(instanceId, historyId, undefined, true)).then((result) => { if (live) { setDetail(result); setModelSelection(result.item.modelSelection); setReasoningEffort(result.item.reasoningEffort || (result.item.agent === 'codex' ? AI_SESSION_DEFAULT_REASONING_EFFORT : undefined)); } }).catch((cause) => { if (live) setError(lifecycleGuidance(cause).message); });
     return () => { live = false; };
   }, [historyId, instanceId]);
   useEffect(() => {
@@ -104,7 +105,13 @@ export default function HistoryDetailRoute() {
         <Text style={[styles.count, { color: colors.textMuted }]}>{t('history.turnCount', { count: detail.turns.length })}</Text>
       </View>
       {detail.turns.length ? detail.turns.map((turn) => <View key={turn.id} style={styles.turn}>
-        {turn.userPrompt ? <View style={styles.userMessage}><Text style={[styles.role, { color: colors.textMuted }]}>{t('history.you')}</Text><View style={[styles.bubble, styles.userBubble, { backgroundColor: colors.primarySoft }]}><SafeMarkdown nativeSelectable={false} trimEnd>{turn.userPrompt}</SafeMarkdown></View></View> : null}
+        {(turn.userMessages?.length ? turn.userMessages : turn.userPrompt ? [{ id: turn.id, text: turn.userPrompt, mentions: undefined }] : [])
+          .filter((message) => message.text.trim()).map((message) => <View key={message.id} style={styles.userMessage}>
+            <Text style={[styles.role, { color: colors.textMuted }]}>{t('history.you')}</Text>
+            <View style={[styles.bubble, styles.userBubble, { backgroundColor: colors.primarySoft }]}>
+              <SessionUserMessageContent mentions={message.mentions} text={message.text} />
+            </View>
+          </View>)}
         {turn.lastMessage || turn.summary ? <View style={styles.assistantRow}><View style={[styles.avatar, { backgroundColor: colors.surface }]}><Icon color={colors.primary} name="sparkles" size={15} /></View><View style={styles.assistantMessage}><Text style={[styles.role, { color: colors.textMuted }]}>{detail.item.agent}</Text><View style={[styles.bubble, styles.assistantBubble, { backgroundColor: colors.surface, borderColor: colors.border }]}><SafeMarkdown trimEnd>{turn.lastMessage || turn.summary!}</SafeMarkdown></View></View></View> : null}
       </View>) : <EmptyState icon="time-outline" iconSize={26} message={t('history.empty')} style={styles.empty} />}
     </> : <View style={styles.loading}><ActivityIndicator /><Text style={[styles.meta, { color: colors.textMuted }]}>{error ? t('history.loadError') : t('history.loading')}</Text></View>}

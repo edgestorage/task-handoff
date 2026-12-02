@@ -107,6 +107,7 @@
                 :timestamp="promptTimestamp"
                 tone="board"
                 :user-messages="promptUserMessages"
+                :open-path="(path) => emit('openFile', path)"
               />
             </section>
 
@@ -137,8 +138,10 @@
               :tool-activity-windows="toolActivityWindows"
               :supports-tool-activity="supportsToolActivity"
               :runtime-path-access="desktopRuntimePathAccess(card.instance)"
+              file-links
               activity-interactive
               @edit-queued-message="$emit('editQueuedMessage', $event)"
+              @open-file="$emit('openFile', $event)"
               @reorder-queued-messages="$emit('reorderQueuedMessages', $event)"
               @steer-queued-message="$emit('steerQueuedMessage', $event)"
               @retry-queued-message="$emit('retryQueuedMessage', $event)"
@@ -336,6 +339,7 @@ const emit = defineEmits<{
   loadToolActivityWindow: [turnId: string];
   nextPrompt: [];
   openAiSessionApp: [instance: InstanceWithAiSessions, session?: AiSessionSummary];
+  openFile: [path: string];
   previousPrompt: [];
   selectPrompt: [index: number];
   removeQueuedMessage: [queueId: string];
@@ -1057,7 +1061,7 @@ onBeforeUnmount(() => {
 }
 
 .ai-board-floating-compose :deep(.ai-session-composer__input) {
-  min-height: calc(var(--ai-composer-min-rows, 2) * 1.45em + 14px);
+  --ai-composer-input-chrome: 14px;
   padding: 10px 14px 4px;
 }
 

@@ -195,6 +195,7 @@ function defaultControlledInstanceFeatures() {
     managedModelEnvironment: emptyManagedModelEnvironmentCapabilities(),
     appInstallEnvironment: emptyAppInstallEnvironmentCapabilities(),
     aiSessionSendIdempotency: false,
+    aiSessionMessageMentions: false,
     aiSessionQueuePause: false,
     aiSessionAttachmentOnlyMessages: false,
     aiSessionTimeline: emptyAiSessionTimelineCapabilities(),
@@ -388,6 +389,8 @@ export const ControlledInstanceFeatureCapabilitiesSchema = z.object({
   // does not accept `clientRequestId`, so node-agent degrades to its private
   // `resuming` ledger instead of a blind resend.
   aiSessionSendIdempotency: z.boolean().optional(),
+  // Compatibility for v0.0.65: only instances declaring this capability accept mention positions on writes.
+  aiSessionMessageMentions: z.boolean().optional(),
   // Compatibility for v0.0.35: absence means the AI Session queue route does
   // not expose the pause/resume control.
   aiSessionQueuePause: z.boolean().optional(),
@@ -467,6 +470,7 @@ type NormalizedControlledInstanceCapabilities = ControlledInstanceCapabilities &
     repositoryFileContent: boolean;
     repositoryWorktreeMoveToMain: boolean;
     aiSessionSendIdempotency: boolean;
+    aiSessionMessageMentions: boolean;
     aiSessionAttachmentOnlyMessages: boolean;
     privateModelCatalog: boolean;
     browserTunnel: boolean;
@@ -516,6 +520,7 @@ export function normalizeControlledInstanceCapabilities(capabilities: unknown): 
     "repositoryFileContent",
     "repositoryWorktreeMoveToMain",
     "aiSessionSendIdempotency",
+    "aiSessionMessageMentions",
     "aiSessionQueuePause",
     "aiSessionAttachmentOnlyMessages",
   ] as const) {
@@ -721,6 +726,10 @@ export function supportsRepositoryWorktreeMoveToMain(capabilities: unknown) {
  */
 export function supportsAiSessionSendIdempotency(capabilities: unknown) {
   return normalizeControlledInstanceCapabilities(capabilities).features.aiSessionSendIdempotency;
+}
+
+export function supportsAiSessionMessageMentions(capabilities: unknown) {
+  return normalizeControlledInstanceCapabilities(capabilities).features.aiSessionMessageMentions;
 }
 
 export function supportsAiSessionQueuePause(capabilities: unknown) {

@@ -976,7 +976,7 @@ fn sanitize_user_message(value: &Value) -> Option<Value> {
     let record = value.as_object()?;
     if record
         .keys()
-        .any(|key| !matches!(key.as_str(), "id" | "text" | "attachments"))
+        .any(|key| !matches!(key.as_str(), "id" | "text" | "attachments" | "mentions"))
     {
         return None;
     }
@@ -996,6 +996,9 @@ fn sanitize_user_message(value: &Value) -> Option<Value> {
         }
     };
     let mut message = Map::new();
+    if let Some(mentions) = crate::mention_spans::retain_mention_spans(&text, record.get("mentions")) {
+        message.insert("mentions".to_string(), mentions);
+    }
     message.insert("id".to_string(), Value::String(id));
     message.insert("text".to_string(), Value::String(text));
     message.insert("attachments".to_string(), Value::Array(attachments));

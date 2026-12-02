@@ -1,15 +1,15 @@
 import type { ControlPlaneClient } from '@task-handoff/control-plane-client';
-import type { AiSessionForkResult, AiSessionMessageAttachmentRef, AiSessionModelSelection, AiSessionPermissionMode, AiSessionQueueEditInput, AiSessionReasoningEffort, AiSessionRenameInput, AiSessionSendMode } from '@task-handoff/protocol/ai-sessions';
+import { readAiSessionMentionSpans, type AiSessionCommandInput, type AiSessionForkResult, type AiSessionMentionSpan, type AiSessionMessageAttachmentRef, type AiSessionMessageRefInput, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionQueueEditInput, type AiSessionReasoningEffort, type AiSessionRenameInput, type AiSessionSendMode } from '@task-handoff/protocol/ai-sessions';
 import { randomUUID } from 'expo-crypto';
 
 import type { ValueStore } from '../platform/secure-storage';
 import type { MobileAiSessionStore } from './store';
 import { mobileMetrics } from '../observability/mobile-metrics';
 
-export type MobileAiSessionAction = 'send' | 'approval' | 'interrupt' | 'close' | 'rename' | 'mark-unread' | 'goal' | 'fork' | 'model-selection' | 'reasoning-effort' | 'queue-steer' | 'queue-retry' | 'queue-remove' | 'queue-edit' | 'queue-reorder' | 'queue-pause';
+export type MobileAiSessionAction = 'send' | 'command' | 'approval' | 'interrupt' | 'close' | 'rename' | 'mark-unread' | 'goal' | 'fork' | 'model-selection' | 'reasoning-effort' | 'queue-steer' | 'queue-retry' | 'queue-remove' | 'queue-edit' | 'queue-reorder' | 'queue-pause';
 export type MobileAiSessionGoalCommand = 'pause' | 'resume' | 'clear';
 export type MobileAiSessionGoalEdit = `edit ${string}`;
-export type MobileAiSessionSendOptions = { idempotent?: boolean };
+export type MobileAiSessionSendOptions = { idempotent?: boolean } & Partial<Pick<AiSessionMessageRefInput, 'mentions' | 'references'>>;
 export type MobileActionState = { phase: 'idle' | 'busy' | 'result-unknown' | 'failed'; error?: string };
 export type MobileActionResult<T> =
   | { disposition: 'accepted'; result: T }
@@ -42,9 +42,14 @@ export class MobileAiSessionActionCoordinator {
   async send(instanceId: string, sessionId: string, message: string, permissionMode?: AiSessionPermissionMode, attachments: AiSessionMessageAttachmentRef[] = [], mode: AiSessionSendMode = 'auto', options: MobileAiSessionSendOptions = {}) {
     const key = mobileAiSessionBusyKey(this.controlPlaneId, instanceId, sessionId, 'send');
     const retryUncertain = options.idempotent === true;
+    const input = {
+      message, mode, permissionMode, attachments,
+      ...(options.references?.length ? { references: options.references } : {}),
+      ...(options.mentions?.length ? { mentions: options.mentions } : {}),
+    };
     let clientRequestId: string | undefined;
     if (retryUncertain) {
-      const fingerprint = JSON.stringify([message, mode, permissionMode ?? null, attachments]);
+      const fingerprint = JSON.stringify(input);
       const current = this.sendRequestIds.get(key);
       if (current?.fingerprint === fingerprint) clientRequestId = current.clientRequestId;
       else {
@@ -53,7 +58,7 @@ export class MobileAiSessionActionCoordinator {
       }
     }
     const result = await this.run(instanceId, sessionId, 'send', undefined, () => this.client.aiSessions.sendMessage(instanceId, sessionId, {
-      message, mode, permissionMode, attachments, ...(clientRequestId ? { clientRequestId } : {}),
+      ...input, ...(clientRequestId ? { clientRequestId } : {}),
     }), undefined, retryUncertain, retryUncertain);
     if (result.disposition === 'accepted' || result.disposition === 'failed') this.sendRequestIds.delete(key);
     return result;
@@ -68,10 +73,12 @@ export class MobileAiSessionActionCoordinator {
     return this.run(instanceId, sessionId, 'close', undefined, () => this.client.aiSessions.close(instanceId, sessionId, clientRequestId));
   }
   goal(instanceId: string, sessionId: string, argument: MobileAiSessionGoalCommand | MobileAiSessionGoalEdit) {
-    return this.run(instanceId, sessionId, 'goal', undefined, () => this.client.aiSessions.executeCommand(instanceId, sessionId, {
-      command: 'goal',
-      argument,
-    }), undefined, true);
+    return this.executeCommand(instanceId, sessionId, { command: 'goal', argument });
+  }
+  executeCommand(instanceId: string, sessionId: string, input: AiSessionCommandInput) {
+    const goal = input.command === 'goal';
+    return this.run(instanceId, sessionId, goal ? 'goal' : 'command', undefined,
+      () => this.client.aiSessions.executeCommand(instanceId, sessionId, input), undefined, goal);
   }
   rename(instanceId: string, sessionId: string, input: AiSessionRenameInput) {
     return this.run(instanceId, sessionId, 'rename', undefined, () => this.client.aiSessions.rename(instanceId, sessionId, input));
@@ -219,32 +226,42 @@ function isUncertainFailure(cause: unknown) {
 }
 
 const DRAFT_VERSION = 1;
+const MOBILE_DRAFT_TEXT_LIMIT = 20_000;
+
+export type MobileAiSessionDraft = { text: string; mentions?: AiSessionMentionSpan[] };
+
+function sanitizeDraft(draft: MobileAiSessionDraft): MobileAiSessionDraft {
+  const text = draft.text.slice(0, MOBILE_DRAFT_TEXT_LIMIT);
+  const mentions = readAiSessionMentionSpans(draft.text, draft.mentions)?.filter(({ end }) => end <= text.length);
+  return { text, ...(mentions?.length ? { mentions } : {}) };
+}
+
 export class MobileAiSessionDraftStore {
   private pending: Promise<void> = Promise.resolve();
 
   constructor(private readonly storage: ValueStore) {}
-  async read(controlPlaneId: string, instanceId: string, sessionId: string) {
+  async read(controlPlaneId: string, instanceId: string, sessionId: string): Promise<MobileAiSessionDraft> {
     await this.pending;
     const raw = await this.storage.get(draftKey(controlPlaneId, instanceId, sessionId));
-    if (!raw) return '';
+    if (!raw) return { text: '' };
     try {
       const value = JSON.parse(raw);
-      return value?.version === DRAFT_VERSION && typeof value.text === 'string' ? value.text.slice(0, 20_000) : '';
-    } catch { return ''; }
+      return value?.version === DRAFT_VERSION && typeof value.text === 'string' ? sanitizeDraft(value) : { text: '' };
+    } catch { return { text: '' }; }
   }
-  write(controlPlaneId: string, instanceId: string, sessionId: string, text: string) {
+  write(controlPlaneId: string, instanceId: string, sessionId: string, draft: MobileAiSessionDraft) {
     return this.enqueue(async () => {
       const key = draftKey(controlPlaneId, instanceId, sessionId);
       const indexKey = draftIndexKey(controlPlaneId);
       const index = await this.index(indexKey);
-      if (!text) {
+      if (!draft.text) {
         await this.storage.remove(key);
         const next = index.filter((candidate) => candidate !== key);
         if (next.length) await this.storage.set(indexKey, JSON.stringify(next));
         else await this.storage.remove(indexKey);
         return;
       }
-      await this.storage.set(key, JSON.stringify({ version: DRAFT_VERSION, text: text.slice(0, 20_000), updatedAt: new Date().toISOString() }));
+      await this.storage.set(key, JSON.stringify({ version: DRAFT_VERSION, ...sanitizeDraft(draft), updatedAt: new Date().toISOString() }));
       if (!index.includes(key)) await this.storage.set(indexKey, JSON.stringify([...index, key]));
     });
   }

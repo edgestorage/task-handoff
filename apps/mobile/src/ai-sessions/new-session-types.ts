@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react';
-import type { AiSessionModelSelection, AiSessionPermissionMode, AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
+import type { AiSessionMentionSpan, AiSessionModelSelection, AiSessionPermissionMode, AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
 import type { RepositoryAiSessionWorkspace } from '@task-handoff/protocol/repository';
 import type { ControlPlaneInstanceDirectoryEntry, ControlPlaneNodeDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
 import { controlPlaneLocalFolderDisplayName, latestStorySessionForCreation, type AiSessionModelGroup, type ControlPlaneAiSessions, type ControlPlaneNodeLocalFolder } from '@task-handoff/control-plane-client';
 import { storyTreeSessionForest } from '../stories/story-tree-model';
 import type { ComposerAttachment } from './ComposerAttachments';
+import type { ComposerMentionContext } from './use-composer-mentions';
 
 type InstanceWorkspaceSource = { type: string; localFolderId?: string; path?: string };
 export const INSTANCE_WORKSPACE_FOLDER_ID = "__instance_workspace__";
@@ -32,6 +33,9 @@ export type NewSessionFormProps = {
   selectedWorktreeLabel?: string;
   workspaceLoading?: boolean;
   message: string;
+  mentions?: AiSessionMentionSpan[];
+  mentionContext?: ComposerMentionContext;
+  mentionTrigger?: string;
   permissionMode: AiSessionPermissionMode;
   permissionModes?: AiSessionPermissionMode[];
   modelGroups?: AiSessionModelGroup[];
@@ -56,7 +60,7 @@ export type NewSessionFormProps = {
   onBranchChange?(value: string): void;
   onWorktreeChange?(value: string): void;
   onNewWorktree?(): void;
-  onMessageChange(value: string): void;
+  onMessageChange(value: string, mentions?: AiSessionMentionSpan[]): void;
   onAddImage(): void;
   onAddFile(): void;
   onPasteImages?(uris: string[]): void;

@@ -3,10 +3,10 @@ import { File } from 'expo-file-system';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AI_SESSION_DEFAULT_REASONING_EFFORT, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
-import { normalizeAiSessionReasoningEffortCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
-import { aiSessionMessageText, deriveAiSessionModelGroups, type AiSessionCatalogModelEntity } from '@task-handoff/control-plane-client';
-import { directoryAiSessionProviderCapability, supportsDirectoryAiSessionAttachmentOnlyMessages } from '@task-handoff/protocol/control-plane-directory';
+import { AI_SESSION_DEFAULT_REASONING_EFFORT, aiSessionMessageForMentionSpans, type AiSessionMentionSpan, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
+import { normalizeAiSessionMentionCapabilities, normalizeAiSessionReasoningEffortCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
+import { aiSessionMessageText, deriveAiSessionModelGroups, type AiSessionCatalogModelEntity, type ControlPlaneClient } from '@task-handoff/control-plane-client';
+import { directoryAiSessionProviderCapability, supportsDirectoryAiSessionAttachmentOnlyMessages, supportsDirectoryAiSessionCreationMentions, supportsDirectoryAiSessionMessageMentions } from '@task-handoff/protocol/control-plane-directory';
 
 import { NewSessionForm } from '../../src/ai-sessions/NewSessionForm';
 import { NewWorktreeDialog } from '../../src/ai-sessions/NewWorktreeDialog';
@@ -50,6 +50,8 @@ export default function NewAiSessionRoute() {
   const [selection, setSelection] = useState<{ instanceId?: string; agent?: string; folderId?: string }>({});
   const [useRequestedDefaults, setUseRequestedDefaults] = useState(true);
   const [message, setMessage] = useState(typeof requestedMessage === 'string' ? requestedMessage : '');
+  const [messageMentions, setMessageMentions] = useState<{ scope: string; mentions: AiSessionMentionSpan[] }>();
+  const [mentionSettings, setMentionSettings] = useState<{ controlPlaneId: string; client: ControlPlaneClient; trigger: string }>();
   const [permissionSelection, setPermissionSelection] = useState<{ instanceId: string; mode: AiSessionPermissionMode }>();
   const [savingPermission, setSavingPermission] = useState(false);
   const [modelEntities, setModelEntities] = useState<AiSessionCatalogModelEntity[]>([]);
@@ -202,6 +204,33 @@ export default function NewAiSessionRoute() {
 
   const gitSelection = aiSessionGitSelection(workspaceState, workspaceMatchesSelection);
   const workspaceSelection = aiSessionWorkspaceSelection(workspaceState, workspaceMatchesSelection);
+  const mentionScope = JSON.stringify([controlPlaneId, selectedInstanceId, agent, folderId, selectedFolder?.path, workspaceSelection, gitSelection]);
+  const currentMentions = messageMentions?.scope === mentionScope ? messageMentions.mentions : undefined;
+  if (messageMentions && !currentMentions) setMessageMentions(undefined);
+  const creationSupportsMentions = supportsDirectoryAiSessionCreationMentions(selectedInstance?.capabilities);
+  const mentionCapabilities = normalizeAiSessionMentionCapabilities(providerCapability);
+  const mentionSettingsReady = creationSupportsMentions && mentionSettings?.controlPlaneId === controlPlaneId ? mentionSettings : undefined;
+  const mentionWorkspace = workspaceSelection?.type === 'existing-worktree'
+    ? { type: 'worktree' as const, repositoryContextId: workspaceSelection.repositoryContextId, worktreeId: workspaceSelection.worktreeId }
+    : workspaceState.mode === 'current-folder' ? { type: 'current' as const } : undefined;
+  const mentionContext = mentionSettingsReady && selectedFolder && mentionWorkspace && !workspaceLoading && (mentionCapabilities.files || mentionCapabilities.directories)
+    ? {
+        client: mentionSettingsReady.client, instanceId: selectedInstanceId, cwd: selectedFolder.path,
+        capabilities: { ...mentionCapabilities, skills: false, plugins: false, apps: false },
+        creation: { cwdFolderId: selectedCwdFolderId, workspaceSelection: mentionWorkspace },
+      }
+    : undefined;
+  useEffect(() => {
+    if (!creationSupportsMentions || !controlPlaneId) return;
+    const abort = new AbortController();
+    void mobileProfileStore.active().then(async (profile) => {
+      if (!profile || profile.identity.controlPlaneId !== controlPlaneId || abort.signal.aborted) return;
+      const client = createMobileControlPlaneClient(profile, mobileSecureStore).api;
+      const settings = await client.admin.getSettings(abort.signal);
+      if (!abort.signal.aborted) setMentionSettings({ controlPlaneId, client, trigger: settings.mentionTrigger });
+    }).catch(() => undefined);
+    return () => abort.abort();
+  }, [controlPlaneId, creationSupportsMentions]);
 
   const confirmNewWorktree = async (selection: MobileNewWorktreeSelection) => {
     const workspace = workspaceState.workspace;
@@ -233,13 +262,19 @@ export default function NewAiSessionRoute() {
     setBusy(true);
     try {
       const profile = await mobileProfileStore.active();
-      if (!profile) throw new Error('No active Control Plane.');
+      if (!profile || profile.identity.controlPlaneId !== controlPlaneId) throw new Error('No active Control Plane.');
+      const composed = aiSessionMessageForMentionSpans(message, currentMentions ?? []);
+      const prompt = aiSessionMessageText(composed.message, supportsDirectoryAiSessionAttachmentOnlyMessages(selectedInstance.capabilities));
+      const references = composed.references.length ? { references: composed.references } : {};
+      const spans = composed.mentions.length && supportsDirectoryAiSessionMessageMentions(selectedInstance.capabilities) ? { mentions: composed.mentions } : {};
       const requestInput = {
         agent,
         cwdFolderId: selectedFolder.cwdFolderId,
         gitSelection,
         workspaceSelection,
-        message: aiSessionMessageText(message.trim(), supportsDirectoryAiSessionAttachmentOnlyMessages(selectedInstance.capabilities)),
+        message: prompt,
+        ...references,
+        ...spans,
         permissionMode: permissionModes.includes(permissionMode) ? permissionMode : undefined,
         modelSelection,
         reasoningEffort: effectiveReasoningEffort,
@@ -247,12 +282,12 @@ export default function NewAiSessionRoute() {
       };
       const requestId = await mobileCreateRequestStore.getOrCreate(controlPlaneId, selectedInstance.id, requestInput, Crypto.randomUUID);
       const client = createMobileControlPlaneClient(profile, mobileSecureStore).api;
-      const uploadedAttachments = await Promise.all(attachments.map(async (attachment) => attachment.uploaded?.phase === 'uploaded'
-        ? attachment.uploaded
+      const uploadedAttachments = await Promise.all(attachments.map(async (attachment) => attachment.uploaded?.requestId === requestId && attachment.uploaded.value.phase === 'uploaded'
+        ? attachment.uploaded.value
         : uploadMobileAttachment(client, { instanceId: selectedInstance.id, sessionId: requestId, scopeType: 'create-request' }, attachment.local, { maxFileAttachmentBytes, retainImagePreview: true })));
       setAttachments((current) => current.map((attachment) => {
         const index = attachments.findIndex((candidate) => candidate.id === attachment.id);
-        return index >= 0 ? { ...attachment, uploaded: uploadedAttachments[index] } : attachment;
+        return index >= 0 ? { ...attachment, uploaded: { requestId, value: uploadedAttachments[index]! } } : attachment;
       }));
       const result = await createMobileAiSession(client, {
         instance: selectedInstance,
@@ -260,7 +295,9 @@ export default function NewAiSessionRoute() {
         cwdFolderId: selectedFolder.cwdFolderId,
         gitSelection,
         workspaceSelection,
-        message: aiSessionMessageText(message.trim(), supportsDirectoryAiSessionAttachmentOnlyMessages(selectedInstance.capabilities)),
+        message: prompt,
+        ...references,
+        ...spans,
         attachments: usableUploadRefs(uploadedAttachments),
         permissionMode: permissionModes.includes(permissionMode) ? permissionMode : undefined,
         modelSelection,
@@ -362,6 +399,9 @@ export default function NewAiSessionRoute() {
     selectedWorktreeLabel={workspaceMatchesSelection ? aiSessionWorkspaceSelectionLabel(workspaceState) : undefined}
     workspaceLoading={workspaceLoading}
     message={message}
+    mentions={currentMentions}
+    mentionContext={mentionContext}
+    mentionTrigger={mentionSettingsReady?.trigger}
     attachments={attachments.map(({ id, local }) => ({ localId: id, kind: local.kind, name: local.name, size: local.size, textPresentation: local.textPresentation, previewUri: local.kind === 'image' ? local.uri : undefined }))}
       permissionMode={permissionMode}
       permissionModes={permissionModes}
@@ -396,7 +436,10 @@ export default function NewAiSessionRoute() {
     onBranchChange={(branch) => setWorkspaceState((current) => ({ ...current, branch }))}
     onWorktreeChange={(value) => setWorkspaceState((current) => selectAiSessionWorktree(current, value))}
     onNewWorktree={() => setWorktreeDialogOpen(true)}
-    onMessageChange={setMessage}
+    onMessageChange={(text, mentions) => {
+      setMessage(text);
+      setMessageMentions(mentions?.length ? { scope: mentionScope, mentions } : undefined);
+    }}
     onAddImage={() => { void addAttachment('image'); }}
     onAddFile={() => { void addAttachment('file'); }}
     onPasteImages={pasteImages}
@@ -443,5 +486,5 @@ async function inheritedStoryWorktreeId(
 type NewSessionLocalAttachment = {
   id: string;
   local: MobileLocalFile & { mime: string; size: number };
-  uploaded?: MobilePendingAttachment;
+  uploaded?: { requestId: string; value: MobilePendingAttachment };
 };

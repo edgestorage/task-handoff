@@ -548,6 +548,7 @@
         :loading="board.isLoading.value"
         :node-local-folders-by-node-id="nodeLocalFoldersByNodeId"
         @open-ai-session-app="openAiSessionAppFromBoard"
+        @open-session-file="openAiSessionFileFromBoard"
         @open-instance-settings="openInstanceSettings"
         @resolve-approval="resolveAiSessionApprovalAction"
         @select-instance="selectInstance"
@@ -2915,6 +2916,13 @@ function finishInstanceSwitch(sequence: number) {
 function openAiSessionAppFromBoard(instance: InstanceBoardItemWithAppSessions, session?: AiSessionSummary) {
   setActiveInstance(instance.id);
   openAiSessionApp(instance, session);
+  workbenchView.value = "instance";
+  closeFloatingLayers();
+}
+
+function openAiSessionFileFromBoard(instanceId: string, session: AiSessionSummary, filePath: string) {
+  setActiveInstance(instanceId);
+  openRepositoryWorkspace({ initialView: "files", filePath, cwdFolderId: session.cwdFolderId, sessionId: session.id, sessionKind: "ai-session" });
   workbenchView.value = "instance";
   closeFloatingLayers();
 }

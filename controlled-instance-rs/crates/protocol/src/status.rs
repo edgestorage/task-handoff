@@ -178,6 +178,8 @@ pub struct FeatureCapabilities {
     pub repository_file_content: bool,
     pub repository_worktree_move_to_main: bool,
     pub ai_session_send_idempotency: bool,
+    #[serde(default)]
+    pub ai_session_message_mentions: bool,
     pub ai_session_queue_pause: bool,
     #[serde(default)]
     pub ai_session_attachment_only_messages: bool,

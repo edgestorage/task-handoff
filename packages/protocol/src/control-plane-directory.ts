@@ -55,6 +55,8 @@ export const ControlPlaneInstanceDirectoryCapabilitiesSchema = z.object({
   // Compatibility for v0.0.33: older directory producers omit this additive
   // projection, so clients must not replay an uncertain send automatically.
   aiSessionSendIdempotency: z.boolean().optional(),
+  aiSessionMessageMentions: z.preprocess((value) => typeof value === 'boolean' ? value : undefined, z.boolean().optional()),
+  aiSessionCreationMentions: z.preprocess((value) => typeof value === 'boolean' ? value : undefined, z.boolean().optional()),
   // Compatibility for v0.0.46: normalize a malformed additive sub-capability
   // to absent so it cannot disable unrelated directory feature queries.
   instanceShell: z.preprocess((value) => {
@@ -116,6 +118,16 @@ export function supportsDirectoryAiSessionAttachmentOnlyMessages(capabilities: u
 export function supportsDirectoryAiSessionSendIdempotency(capabilities: unknown) {
   const parsed = ControlPlaneInstanceDirectoryCapabilitiesSchema.safeParse(capabilities);
   return parsed.success && parsed.data.aiSessionSendIdempotency === true;
+}
+
+export function supportsDirectoryAiSessionMessageMentions(capabilities: unknown) {
+  const parsed = ControlPlaneInstanceDirectoryCapabilitiesSchema.safeParse(capabilities);
+  return parsed.success && parsed.data.aiSessionMessageMentions === true;
+}
+
+export function supportsDirectoryAiSessionCreationMentions(capabilities: unknown) {
+  const parsed = ControlPlaneInstanceDirectoryCapabilitiesSchema.safeParse(capabilities);
+  return parsed.success && parsed.data.aiSessionCreationMentions === true;
 }
 
 export function directoryThctlInstanceConnectionsCapabilities(capabilities: unknown): ThctlInstanceConnectionsCapabilities {

@@ -2133,6 +2133,7 @@ async fn repository_start_ai_session(
             client_request_id: Some(request.client_request_id),
             attachments: Vec::new(),
             references: Vec::new(),
+            mentions: Vec::new(),
             permission_mode,
         },
     };
@@ -2217,6 +2218,7 @@ async fn repository_create_worktree_ai_session(
             client_request_id: Some(request.client_request_id),
             attachments: Vec::new(),
             references: Vec::new(),
+            mentions: Vec::new(),
             permission_mode,
         },
     };
@@ -8733,6 +8735,7 @@ async fn ai_session_history_detail(
     State(state): State<AppState>,
     Path(id): Path<String>,
     FastifyQuery(query): FastifyQuery,
+    headers: HeaderMap,
 ) -> Response {
     match state.ai_session_history.detail(&id) {
         Some(mut detail) => {
@@ -8748,7 +8751,12 @@ async fn ai_session_history_detail(
                 Ok(turns) => turns,
                 Err(error) => return ai_session_attachment_error(error),
             };
-            Json(ApiEnvelope { data: detail }).into_response()
+            if !requests_ai_session_mentions(&headers) {
+                for turn in &mut detail.turns {
+                    strip_turn_mentions(turn);
+                }
+            }
+            vary_ai_session_mentions(Json(ApiEnvelope { data: detail }).into_response())
         }
         None => api_error(
             StatusCode::NOT_FOUND,
@@ -8875,6 +8883,27 @@ async fn story_context_closed_session_summaries(
     .into_response()
 }
 
+fn requests_ai_session_mentions(headers: &HeaderMap) -> bool {
+    headers.get(controlled_instance_ai_session::AI_SESSION_MENTIONS_HEADER).is_some_and(|value| value == "1")
+}
+
+fn vary_ai_session_mentions(mut response: Response) -> Response {
+    response.headers_mut().append(axum::http::header::VARY, axum::http::HeaderValue::from_static(controlled_instance_ai_session::AI_SESSION_MENTIONS_HEADER));
+    response
+}
+
+fn strip_turn_mentions(turn: &mut Value) {
+    strip_mentions(turn.get_mut("userMessages"));
+}
+
+fn strip_mentions(items: Option<&mut Value>) {
+    for item in items.and_then(Value::as_array_mut).into_iter().flatten() {
+        if let Some(item) = item.as_object_mut() {
+            item.remove("mentions");
+        }
+    }
+}
+
 fn project_history_attachment_turns(
     session_id: &str,
     turns: Vec<Value>,
@@ -8956,7 +8985,9 @@ async fn ai_session_detail(
     }
     let mut detail = serde_json::Map::new();
     detail.insert("id".to_string(), json!(session.id));
-    if let Value::Object(fields) = session.detail() {
+    let mut source = session.detail();
+    strip_mentions(source.get_mut("queue").and_then(|queue| queue.get_mut("items")));
+    if let Value::Object(fields) = source {
         detail.extend(fields);
     }
     Json(ApiEnvelope {
@@ -12862,7 +12893,11 @@ async fn ai_session_turns(
                     turn.get("revision").and_then(Value::as_f64).unwrap_or(0.0) > after_revision
                 })
         })
-        .map(|(_, turn)| turn.clone())
+        .map(|(_, turn)| {
+            let mut turn = turn.clone();
+            strip_turn_mentions(&mut turn);
+            turn
+        })
         .collect::<Vec<_>>();
     let next_cursor = filtered
         .last()
@@ -12899,6 +12934,7 @@ async fn ai_session_turn(
     State(state): State<AppState>,
     Path((id, turn_id)): Path<(String, String)>,
     FastifyQuery(query): FastifyQuery,
+    headers: HeaderMap,
 ) -> Response {
     let session = match ai_session_conversation(&state, &id) {
         Ok(session) => session,
@@ -12921,21 +12957,24 @@ async fn ai_session_turn(
         );
     };
     let revision = controlled_instance_ai_session::ai_session_turn_body_revision(turn);
-    let turn = controlled_instance_ai_session::sanitize_ai_session_protocol_value(turn);
     if fastify_query_string(&query, "revision") == Some(revision.as_str()) {
-        return Json(ApiEnvelope {
+        return vary_ai_session_mentions(Json(ApiEnvelope {
             data: json!({ "kind": "not-modified", "revision": revision }),
         })
-        .into_response();
+        .into_response());
     }
-    Json(ApiEnvelope {
+    let mut turn = controlled_instance_ai_session::sanitize_ai_session_protocol_value(turn);
+    if !requests_ai_session_mentions(&headers) {
+        strip_turn_mentions(&mut turn);
+    }
+    vary_ai_session_mentions(Json(ApiEnvelope {
         data: json!({
             "kind": "updated",
             "revision": revision,
             "body": { "sessionId": session.id, "revision": revision, "turn": turn },
         }),
     })
-    .into_response()
+    .into_response())
 }
 
 #[allow(clippy::result_large_err)]
@@ -13193,7 +13232,11 @@ fn transcript_tail_lines(value: Option<&str>) -> usize {
 
 async fn ai_session_queue(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     match state.ai_sessions.queue(&id) {
-        Some(queue) => Json(ApiEnvelope { data: queue }).into_response(),
+        Some(queue) => {
+            let mut data = json!(queue);
+            strip_mentions(data.get_mut("items"));
+            Json(ApiEnvelope { data }).into_response()
+        }
         None => ai_session_not_found(),
     }
 }
@@ -14480,6 +14523,7 @@ async fn create_story_automation_ai_session(
             client_request_id: Some(wire.client_request_id),
             attachments: Vec::new(),
             references: Vec::new(),
+            mentions: Vec::new(),
             permission_mode,
         },
     };
@@ -14594,6 +14638,7 @@ async fn create_agent_run_member(
             client_request_id: Some(request.client_request_id.clone()),
             attachments: Vec::new(),
             references: Vec::new(),
+            mentions: Vec::new(),
             permission_mode,
         },
     };
@@ -14809,6 +14854,7 @@ async fn story_ai_session_read(State(state): State<AppState>, Path(id): Path<Str
         Err(response) => return response,
     };
     let mut detail = session.detail();
+    strip_mentions(detail.get_mut("queue").and_then(|queue| queue.get_mut("items")));
     if let Some(detail) = detail.as_object_mut() {
         detail.insert("id".to_string(), Value::String(session.id.clone()));
         if let Some(selection) = session.model_selection.clone() {
@@ -14881,7 +14927,8 @@ async fn story_ai_session_turn_read(
         Err(error) => return ai_session_provider_error(error),
     };
     let revision = controlled_instance_ai_session::ai_session_turn_body_revision(&turn);
-    let turn = controlled_instance_ai_session::sanitize_ai_session_protocol_value(&turn);
+    let mut turn = controlled_instance_ai_session::sanitize_ai_session_protocol_value(&turn);
+    strip_turn_mentions(&mut turn);
     Json(ApiEnvelope {
         data: json!({
             "body": { "sessionId": session.id, "revision": revision, "turn": turn },
@@ -21162,6 +21209,37 @@ mod tests {
             detail["data"]["turns"][0]["userMessages"][0]["attachments"][0]["contentState"],
             "expired"
         );
+    }
+
+    #[tokio::test]
+    async fn ai_session_reads_expose_retained_mentions_only_when_requested() {
+        let (state, _root) = test_state();
+        let id = "ses_0000000000321";
+        let mentions = json!([{"start": 9, "end": 14, "reference": { "kind": "directory", "path": "work/docs", "name": "docs" }}]);
+        let turns = vec![json!({
+            "id": "turn-1", "status": "completed", "phase": "unknown", "source": "control",
+            "revision": 1, "startedAt": "2026-11-01T00:00:00.000Z", "updatedAt": "2026-11-01T00:00:00.000Z",
+            "userMessages": [{ "id": "message-1", "text": "😀 @docs @docs", "attachments": [], "mentions": mentions }],
+        })];
+        let mut session = ai_session_record(id, "aps_0000000000321");
+        session.turns = Some(turns);
+        state.ai_sessions.save(session).expect("save session");
+        assert!(state.archive_ai_session(id).expect("archive session"));
+        let app = router(state);
+        for (route, pointer) in [
+            (format!("/api/ai-sessions/{id}/turns/turn-1"), "/data/body/turn/userMessages/0"),
+            (format!("/api/ai-sessions/history/{id}"), "/data/turns/0/userMessages/0"),
+        ] {
+            let legacy = body_json(get_json(&app, &route).await).await;
+            assert!(legacy.pointer(pointer).unwrap().get("mentions").is_none());
+            let response = app.clone().oneshot(Request::builder().uri(&route)
+                .header(controlled_instance_ai_session::AI_SESSION_MENTIONS_HEADER, "1")
+                .body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let annotated = body_json(response).await;
+            assert_eq!(annotated.pointer(pointer).unwrap()["mentions"], mentions);
+            assert_eq!(annotated.pointer("/data/revision"), legacy.pointer("/data/revision"));
+        }
     }
 
     #[tokio::test]

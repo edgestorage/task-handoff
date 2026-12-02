@@ -4,9 +4,8 @@ import * as Clipboard from 'expo-clipboard';
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import { Check, ChevronRight, Copy, ListTree, Split, Timer } from 'lucide-react-native';
 import { aiSessionElapsedSeconds, aiSessionStatusGroup, isAiSessionApprovalPending, localizedAiSessionToolName, type ControlPlaneAiSessionSummary, type ControlPlaneClient } from '@task-handoff/control-plane-client';
-import { isAiSessionRetryActivity, type AiSessionTimelineActivity, type AiSessionTimelineItem, type AiSessionTurn, type AiSessionConversationAttachment } from '@task-handoff/protocol/ai-sessions';
+import { isAiSessionRetryActivity, type AiSessionTimelineActivity, type AiSessionTimelineItem, type AiSessionTurn, type AiSessionConversationAttachment, type AiSessionMentionSpan } from '@task-handoff/protocol/ai-sessions';
 
-import { SafeMarkdown } from '../components/SafeMarkdown';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { Icon } from '../components/Icon';
 import { EmptyState } from '../components/EmptyState';
@@ -39,6 +38,7 @@ import { getAiSessionViewPreferences, subscribeAiSessionViewPreferences, updateA
 
 import { MessageAttachments, SessionAttachmentContext } from './MessageAttachments';
 import { CollapsibleUserMessage } from './CollapsibleUserMessage';
+import { SessionUserMessageContent } from './SessionUserMessageContent';
 import type { PersistedCaptureTarget } from '../remote-desktop/preferences';
 import { sourceKindLabel, sourceTargetLabel } from '../remote-desktop/source-label';
 
@@ -64,6 +64,7 @@ type DetailItem = {
   text?: string;
   messageId?: string;
   attachments?: AiSessionConversationAttachment[];
+  mentions?: AiSessionMentionSpan[];
   activities?: AiSessionTimelineActivity[];
   history?: DetailItem[];
   historyStatus?: MobileTurnTimelineState['status'];
@@ -639,6 +640,7 @@ export function detailItems(
           text: message.text,
           messageId: message.id,
           attachments: message.attachments,
+          mentions: message.mentions,
           actions: { timestamp: turn.startedAt },
         })),
         ...items.filter((item) => item.role !== 'user'),
@@ -821,7 +823,7 @@ function DetailItemContent({
     {item.messageId && item.attachments?.length ? <MessageAttachments attachments={item.attachments} messageId={item.messageId} /> : null}
     {item.text?.trim() ? <View style={[conversation ? styles.conversationUser : styles.promptBlock, { backgroundColor: colors.workbenchSelectionBackground }]} testID="session-user-message">
       <CollapsibleUserMessage key={item.id}>
-        <SafeMarkdown nativeSelectable={false} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} trimEnd>{item.text}</SafeMarkdown>
+        <SessionUserMessageContent mentions={item.mentions} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} text={item.text} />
       </CollapsibleUserMessage>
     </View> : null}
     <MessageActions item={item} onContinueFromTurn={onContinueFromTurn} />

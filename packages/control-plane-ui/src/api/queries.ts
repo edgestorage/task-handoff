@@ -743,7 +743,7 @@ export function getAiSessionHistory(instanceId: string) {
 }
 
 export function getAiSessionHistoryDetail(instanceId: string, aiSessionId: string) {
-  return sharedAiSessionsApi.historyDetail(instanceId, aiSessionId);
+  return sharedAiSessionsApi.historyDetail(instanceId, aiSessionId, undefined, true);
 }
 
 export function getAiSessionDetail(instanceId: string, aiSessionId: string, revision?: string, signal?: AbortSignal) {
@@ -755,7 +755,7 @@ export function getAiSessionTurnIndex(instanceId: string, aiSessionId: string, r
 }
 
 export function getAiSessionTurnBody(instanceId: string, aiSessionId: string, turnId: string, revision?: string, signal?: AbortSignal) {
-  return sharedAiSessionsApi.turnBody(instanceId, aiSessionId, turnId, revision, signal);
+  return sharedAiSessionsApi.turnBody(instanceId, aiSessionId, turnId, revision, signal, true);
 }
 
 export function getAiSessionTimeline(instanceId: string, aiSessionId: string, revision?: string, signal?: AbortSignal) {
@@ -1020,8 +1020,8 @@ export function uploadAiSessionAttachment(input: { instanceId: string; sessionId
   return sharedAiSessionsApi.uploadAttachment(input, onProgress);
 }
 
-export function sendAiSessionMessage(instanceId: string, sessionId: string, message: string, mode?: "auto" | "queue" | "steer" | "immediate", attachments: AiSessionAttachmentRef[] = [], references: AiSessionReference[] = [], permissionMode?: import("@task-handoff/protocol/ai-sessions").AiSessionPermissionMode) {
-  return sharedAiSessionsApi.sendMessage(instanceId, sessionId, { message, mode, attachments, references, permissionMode });
+export function sendAiSessionMessage(instanceId: string, sessionId: string, message: string, mode?: "auto" | "queue" | "steer" | "immediate", attachments: AiSessionAttachmentRef[] = [], references: AiSessionReference[] = [], permissionMode?: import("@task-handoff/protocol/ai-sessions").AiSessionPermissionMode, mentions?: import("@task-handoff/protocol/ai-sessions").AiSessionMentionSpan[]) {
+  return sharedAiSessionsApi.sendMessage(instanceId, sessionId, { message, mode, attachments, references, permissionMode, ...(mentions?.length ? { mentions } : {}) });
 }
 
 export function getAiSessionMentionCatalog(instanceId: string, sessionId: string, signal?: AbortSignal) {

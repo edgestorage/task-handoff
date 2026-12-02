@@ -113,7 +113,7 @@ fn normalize_reference(
     Ok(reference)
 }
 
-fn is_workspace_reference_path(value: &str) -> bool {
+pub fn is_workspace_reference_path(value: &str) -> bool {
     if value.is_empty()
         || value.starts_with('/')
         || value.contains('\\')

@@ -4,7 +4,7 @@ import { appendJsonl, defaultDiagnosticLogPath } from "@task-handoff/core/core/d
 import { findClaudeTranscriptPath } from "@task-handoff/core/core/transcript";
 import type { AiSessionLifecycle, AiSessionPhase, AiSessionStatus } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionActionResult, AiSessionApprovalDecision, AiSessionControlProvider, AiSessionSendInput } from "./ai-session-control";
-import { aiSessionControlError } from "./ai-session-control";
+import { acceptedAiSessionUserMessage, aiSessionControlError } from "./ai-session-control";
 import { withAttachmentPathFallback } from "./ai-session-attachments";
 import type { AiSessionDiscoveryContext, AiSessionDiscoveryProvider } from "./ai-session-discovery";
 import type { AiSessionRegistry } from "./ai-session-registry";
@@ -153,7 +153,7 @@ export class ClaudeControlSockSessionBridge implements AiSessionControlProvider,
     const updated = this.registry.applyRealtimeEvent(session.id, {
       kind: "send-ack",
       userPrompt: input.message,
-      userMessage: input.messageId ? { id: input.messageId, text: input.message, attachments: input.userMessageAttachments || [] } : undefined,
+      userMessage: acceptedAiSessionUserMessage(input),
       source: "control",
     }, { persistence: "strict" }) || session;
     return { session: updated, provider: this.agent, action: "send", turnId: updated.activeTurnId };

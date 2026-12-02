@@ -236,7 +236,7 @@ test("detail user prompts collapse to three lines with a local toggle", () => {
   assert.match(compactPrompt, /class="ai-session-user-prompt-time"[\s\S]*\{\{ formattedTime \}\}/);
   assert.match(compactPrompt, /\.ai-session-user-prompt-time \{[\s\S]*padding-inline: 0 3px;/);
   assert.match(compactPrompt, /class="ai-session-user-prompt-copy"[\s\S]*@click="copyContent"/);
-  assert.match(compactPrompt, /navigator\.clipboard\.writeText\(props\.content\)/);
+  assert.match(compactPrompt, /navigator\.clipboard\.writeText\(prompt\.value\.content\)/);
   assert.match(compactPrompt, /\.ai-session-compact-prompt:hover \.ai-session-user-prompt-copy,[\s\S]*opacity: 1;[\s\S]*pointer-events: auto;/);
   assert.match(panel, /watch\(\(\) => `\$\{props\.instance\.id\}\\u0000\$\{selectedSession\.value\?\.id \|\| ""\}`/);
   assert.match(panel, /const stickyContextVisible = computed\(\(\) => \{[\s\S]*?return detailScrolled\.value && !detailConversationTransitioning\.value;[\s\S]*?\}\);/);

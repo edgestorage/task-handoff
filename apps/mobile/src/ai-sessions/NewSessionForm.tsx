@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { TextInputWrapper, type PasteEventPayload } from 'expo-paste-input';
@@ -44,10 +45,17 @@ import { AttachmentMenu, ModelSettingsMenu } from './SessionComposerMenus';
 import { ComposerAttachments } from './ComposerAttachments';
 import { instanceSelectOptions } from '../directories/instance-select-options';
 import { repositoryWorktreeLabel } from '../repository/worktree-presentation';
+import { NativeComposer } from '../../modules/task-handoff-composer';
+import { ComposerMentionMenu, NativeComposerInput, useComposerMentionPicker, useNativeComposerInput } from './NativeComposerInput';
 
 export function NewSessionForm(props: NewSessionFormProps) {
   const { colors } = useMobileTheme();
   const { t } = useI18n();
+  const [promptFocused, setPromptFocused] = useState(false);
+  const nativePrompt = Boolean(NativeComposer && !props.attachmentsDisabled);
+  const editor = useNativeComposerInput({ enabled: nativePrompt, text: props.message, mentions: props.mentions, onChange: props.onMessageChange });
+  const mentions = useComposerMentionPicker({ editor, enabled: promptFocused && !props.busy, context: props.mentionContext, trigger: props.mentionTrigger });
+  const submitDisabled = props.disabled || editor.composing;
   const workspaceMode = props.workspaceMode ?? 'current-folder';
   const selectedAgentName = props.selectedInstance?.availableAgents.find((agent) => agent.id === props.selectedAgent)?.name;
   const selectedFolder = props.folders.find((folder) => folder.id === props.selectedFolderId);
@@ -111,6 +119,7 @@ export function NewSessionForm(props: NewSessionFormProps) {
           </NewSessionContextMenu>
         </View>
 
+        <ComposerMentionMenu mentions={mentions} />
         <TextInputWrapper
           interceptTextPasteAbove={props.attachmentsDisabled ? undefined : AI_SESSION_LONG_PASTE_CODE_POINT_THRESHOLD}
           onPaste={(payload: PasteEventPayload) => {
@@ -120,7 +129,10 @@ export function NewSessionForm(props: NewSessionFormProps) {
           style={styles.promptWrapper}
           testID="new-session-paste-input"
         >
-          <TextInput
+          {nativePrompt ? <View style={styles.nativePromptFrame}>
+            <NativeComposerInput registerInput={editor.registerInput} document={editor.document} onSnapshot={editor.onSnapshot} editable={!props.busy} inputLabel={t('sessions.prompt')}
+              onFocusChange={setPromptFocused} onMenuKey={mentions.onKey} placeholder={t('sessions.promptPlaceholder')} testID="new-session-native-prompt" />
+          </View> : <TextInput
             accessibilityLabel={t('sessions.prompt')}
             editable={!props.busy}
             multiline
@@ -130,7 +142,7 @@ export function NewSessionForm(props: NewSessionFormProps) {
             selectionColor={colors.primary}
             style={[styles.prompt, { color: colors.text }]}
             value={props.message}
-          />
+          />}
         </TextInputWrapper>
 
         <View style={styles.toolbar} testID="new-session-composer-toolbar">
@@ -172,10 +184,10 @@ export function NewSessionForm(props: NewSessionFormProps) {
             <Pressable
               accessibilityLabel={props.busy ? props.submittingLabel ?? t('sessions.creating') : props.submitLabel ?? t('sessions.create')}
               accessibilityRole="button"
-              accessibilityState={{ disabled: props.disabled }}
-              disabled={props.disabled}
-              onPress={props.onCreate}
-              style={({ pressed }) => [styles.sendButton, { backgroundColor: colors.primaryButton }, props.disabled && styles.disabled, pressed && styles.pressed]}
+              accessibilityState={{ disabled: submitDisabled }}
+              disabled={submitDisabled}
+              onPress={() => editor.runWhenCurrent(props.onCreate)}
+              style={({ pressed }) => [styles.sendButton, { backgroundColor: colors.primaryButton }, submitDisabled && styles.disabled, pressed && styles.pressed]}
             >
               <Icon color="#fff" name={props.busy ? 'hourglass-outline' : 'arrow-up'} size={SESSION_COMPOSER_ACTION_ICON_SIZE} />
             </Pressable>
@@ -274,6 +286,7 @@ const styles = StyleSheet.create({
   composer: { borderRadius: SESSION_COMPOSER_EXPANDED_RADIUS, borderWidth: StyleSheet.hairlineWidth, minHeight: 320, overflow: 'hidden', paddingBottom: 0, paddingHorizontal: 14, paddingTop: 14 },
   contextRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   promptWrapper: { flex: 1, minHeight: 176 },
+  nativePromptFrame: { flex: 1, paddingHorizontal: 4, paddingVertical: 16 },
   prompt: { flex: 1, fontSize: 16, lineHeight: 24, paddingHorizontal: 4, paddingVertical: 16, textAlignVertical: 'top' },
   toolbar: { alignItems: 'center', flexDirection: 'row', height: SESSION_COMPOSER_TOOLBAR_HEIGHT, justifyContent: 'space-between', marginHorizontal: -6 },
   leadingTools: { alignItems: 'center', flexDirection: 'row' },

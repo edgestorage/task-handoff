@@ -2522,7 +2522,7 @@
 }
 
 .session-ai-compose :deep(.ai-session-composer__input) {
-  min-height: calc(var(--ai-composer-min-rows, 2) * 1.45em + 14px);
+  --ai-composer-input-chrome: 14px;
   padding: 10px 14px 4px;
 }
 

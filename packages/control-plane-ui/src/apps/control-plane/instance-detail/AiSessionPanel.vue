@@ -1111,6 +1111,7 @@
                     :session-id="displayedPromptSnapshot.sessionId"
                     :timestamp="displayedPromptSnapshot.timestamp"
                     :user-messages="displayedPromptSnapshot.userMessages"
+                    :open-path="selectedSession.id === displayedPromptSnapshot.sessionId ? (path) => openMarkdownFile(selectedSession, path) : undefined"
                   />
                 </section>
               </Transition>
@@ -1531,7 +1532,7 @@ import type { StorySessionPreset } from "@task-handoff/protocol/stories";
 import { hasAiSessionMentions, normalizeAiSessionMentionCapabilities, normalizeAiSessionModelSelectionCapabilities, normalizeAiSessionReasoningEffortCapabilities, supportsAiSessionHistoryResume } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import type { AiSessionWorkspaceSelection, RepositoryAiSessionWorkspace, RepositoryAiSessionWorkspaceBranch, RepositoryWorktree } from "@task-handoff/protocol/repository";
 import { directoryAiSessionProviderCapability } from "@task-handoff/protocol/control-plane-directory";
-import { supportsAiSessionAttachmentOnlyMessages, supportsAiSessionQueuePause, supportsAiSessionWorkspaceCheckout } from "@task-handoff/protocol/control-plane";
+import { supportsAiSessionAttachmentOnlyMessages, supportsAiSessionMessageMentions, supportsAiSessionQueuePause, supportsAiSessionWorkspaceCheckout } from "@task-handoff/protocol/control-plane";
 import type { AiSessionSummary, InstanceBoardItem, InstanceWithAiSessions, NodeLocalFolder } from "../../../api/types";
 import { aiSessionStoryTarget, type AiSessionStoryTarget } from "../../../components/ai-session/storyTarget";
 import { supportedAiSessionReasoningEfforts } from "../../../components/ai-session/aiSessionReasoningEfforts";
@@ -1558,7 +1559,7 @@ import { useAiSessionConversationProjection } from "../useAiSessionConversationP
 import { useAiSessionMessageDeltaDemand, useAiSessionTimelineDemand } from "../useAiSessionEventDemand";
 import AiSessionTimelineView from "../../../components/ai-session/AiSessionTimelineView.vue";
 import StoryPresetActionDialog from "../story/StoryPresetActionDialog.vue";
-import { referencesForBindings, type AiSessionMentionBinding } from "../../../components/ai-session/mentions";
+import { mentionMessageForBindings, type AiSessionMentionBinding } from "../../../components/ai-session/mentions";
 import { aiSessionCreationMentionContext, desktopRuntimePathAccess } from "../../../components/ai-session/useAiSessionMentions";
 import AiSessionTurnNavigator from "../../../components/ai-session/AiSessionTurnNavigator.vue";
 import { Button } from "../../../components/ui/button";
@@ -4015,7 +4016,8 @@ async function createNewSession(permissionMode?: AiSessionPermissionMode) {
     });
     return;
   }
-  const references = referencesForBindings(newSessionDraft.value, newSessionMentionBindings.value);
+  const { references, mentions } = mentionMessageForBindings(newSessionDraft.value, newSessionMentionBindings.value);
+  const annotation = mentions.length && supportsAiSessionMessageMentions(props.instance.capabilities) ? { mentions } : {};
   const fingerprint = JSON.stringify({
     instanceId: props.instance.id,
     agent: newSessionApp.value,
@@ -4032,6 +4034,7 @@ async function createNewSession(permissionMode?: AiSessionPermissionMode) {
       source: attachment.source,
     })),
     references,
+    ...annotation,
     permissionMode,
     storyId: activeNewSessionStoryId.value,
     modelSelection: newSessionModelSelection.value,
@@ -4054,6 +4057,7 @@ async function createNewSession(permissionMode?: AiSessionPermissionMode) {
       message: aiSessionMessageText(message, supportsAiSessionAttachmentOnlyMessages(props.instance.capabilities)),
       attachments,
       references,
+      ...annotation,
       permissionMode,
       ...(activeNewSessionStoryId.value ? { storyId: activeNewSessionStoryId.value } : {}),
       ...(newSessionModelSelection.value ? { modelSelection: newSessionModelSelection.value } : {}),
@@ -4198,7 +4202,8 @@ async function sendSelectedSessionMessage(permissionMode?: AiSessionPermissionMo
   aiSessionActionBusy.value = true;
   try {
     const attachments = await uploadMessageAttachments(props.instance.id, session.id);
-    await sendAiSessionMessage(props.instance.id, session.id, aiSessionMessageText(message, supportsAiSessionAttachmentOnlyMessages(props.instance.capabilities)), undefined, attachments, referencesForBindings(messageDraft.value, messageMentionBindings.value), permissionMode);
+    const { references, mentions } = mentionMessageForBindings(messageDraft.value, messageMentionBindings.value);
+    await sendAiSessionMessage(props.instance.id, session.id, aiSessionMessageText(message, supportsAiSessionAttachmentOnlyMessages(props.instance.capabilities)), undefined, attachments, references, permissionMode, supportsAiSessionMessageMentions(props.instance.capabilities) ? mentions : undefined);
     clearAiSessionDraft(session.id);
     messageDraft.value = "";
     messageMentionBindings.value = [];
@@ -4246,7 +4251,8 @@ async function steerMessageDraft() {
   aiSessionActionBusy.value = true;
   try {
     const attachments = await uploadMessageAttachments(props.instance.id, session.id);
-    await sendAiSessionMessage(props.instance.id, session.id, aiSessionMessageText(message, supportsAiSessionAttachmentOnlyMessages(props.instance.capabilities)), "steer", attachments, referencesForBindings(messageDraft.value, messageMentionBindings.value));
+    const { references, mentions } = mentionMessageForBindings(messageDraft.value, messageMentionBindings.value);
+    await sendAiSessionMessage(props.instance.id, session.id, aiSessionMessageText(message, supportsAiSessionAttachmentOnlyMessages(props.instance.capabilities)), "steer", attachments, references, undefined, supportsAiSessionMessageMentions(props.instance.capabilities) ? mentions : undefined);
     clearAiSessionDraft(session.id);
     messageDraft.value = "";
     messageMentionBindings.value = [];

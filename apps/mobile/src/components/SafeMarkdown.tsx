@@ -151,6 +151,45 @@ type MarkdownToken = {
   type: string;
 };
 
+type MarkdownInlineSlot = { start: number; end: number };
+type MarkdownInlineSlotRenderer = { ranges: readonly MarkdownInlineSlot[]; render(index: number): ReactNode };
+
+function prepareInlineSlots(source: string, slots: readonly MarkdownInlineSlot[]) {
+  if (!slots.length) return undefined;
+  const original = markdownParser.render(sanitizeMarkdown(source));
+  let nonce = 0;
+  while (source.includes(`\uE000${nonce}:`) || original.includes(`\uE000${nonce}:`)) nonce += 1;
+  const prefix = `\uE000${nonce}:`;
+  const pattern = new RegExp(`${prefix}(\\d+)\uE001`, 'g');
+  let offset = 0;
+  let marked = '';
+  const labels: string[] = [];
+  for (const { start, end } of slots) {
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < offset || end <= start || end > source.length) return undefined;
+    marked += source.slice(offset, start) + `${prefix}${labels.length}\uE001`;
+    labels.push(markdownParser.utils.escapeHtml(sanitizeMarkdown(source.slice(start, end))));
+    offset = end;
+  }
+  marked = sanitizeMarkdown(marked + source.slice(offset));
+  const tokens = markdownParser.parse(marked, {}) as MarkdownToken[];
+  const eligible = new Set<string>();
+  for (const token of tokens) {
+    let linkDepth = 0;
+    for (const child of token.children ?? []) {
+      if (child.type === 'link_open') linkDepth += 1;
+      else if (child.type === 'link_close') linkDepth -= 1;
+      else if (child.type === 'text' && !linkDepth) {
+        for (const match of (child.content ?? '').matchAll(pattern)) eligible.add(match[1]);
+      }
+    }
+  }
+  if (eligible.size !== labels.length) return undefined;
+  const markedHtml: string = markdownParser.render(marked);
+  const restored = markedHtml.replace(pattern, (match, index: string) => labels[Number(index)] ?? match);
+  if (restored !== original) return undefined;
+  return { pattern, source: marked };
+}
+
 export function markdownPlainText(markdown: string) {
   const output: string[] = [];
   const visit = (tokens: readonly MarkdownToken[]) => {
@@ -230,6 +269,7 @@ class StreamingMarkdownBlockAccumulator {
 export function SafeMarkdown({
   children,
   compact = false,
+  inlineSlots,
   nativeSelectable: allowNativeSelectable = true,
   onOpenBuiltinBrowser,
   onOpenFile,
@@ -239,6 +279,7 @@ export function SafeMarkdown({
 }: {
   children: string;
   compact?: boolean;
+  inlineSlots?: MarkdownInlineSlotRenderer;
   nativeSelectable?: boolean;
   onOpenBuiltinBrowser?(url: string): void | Promise<void>;
   onOpenFile?(href: string): void | Promise<void>;
@@ -250,12 +291,13 @@ export function SafeMarkdown({
   const { t } = useI18n();
   const styles = useMemo(() => markdownStyles(colors, compact), [colors, compact]);
   const reducedMotion = useReduceMotion(Boolean(streamKey));
-  const source = sanitizeMarkdown(children);
+  const preparedSlots = useMemo(() => !streaming && inlineSlots ? prepareInlineSlots(children, inlineSlots.ranges) : undefined, [children, inlineSlots, streaming]);
+  const source = preparedSlots?.source ?? sanitizeMarkdown(children);
   const paced = useStreamingMarkdown(source, streaming, streamKey);
   // UITextView cannot host Animated.Text nodes. Keep the animated RN text tree
   // while authoritative output is changing (or the local reveal is catching
   // up), then switch the settled block to the native selectable text tree.
-  const nativeSelectable = allowNativeSelectable && Platform.OS === 'ios' && !streaming && paced.visible === source;
+  const nativeSelectable = allowNativeSelectable && !preparedSlots && Platform.OS === 'ios' && !streaming && paced.visible === source;
   const blockAccumulator = useMemo(() => new StreamingMarkdownBlockAccumulator(streamKey), [streamKey]);
   const blocks = streaming
     ? blockAccumulator.advance(paced.visible)
@@ -291,10 +333,16 @@ export function SafeMarkdown({
       showFallback();
     }
   }, []);
-  const rules = useMemo(
-    () => createRules(paced.revealEnabled, reducedMotion, trimEnd, deferFinalCodeHighlight, nativeSelectable, openLinkMenu, t('sessions.linkActions.hint'), colors.background, streamKey, textStreamState),
-    [colors.background, deferFinalCodeHighlight, nativeSelectable, openLinkMenu, paced.revealEnabled, reducedMotion, streamKey, t, textStreamState, trimEnd],
-  );
+  const rules = useMemo(() => {
+    const base = createRules(paced.revealEnabled, reducedMotion, trimEnd, deferFinalCodeHighlight, nativeSelectable, openLinkMenu, t('sessions.linkActions.hint'), colors.background, streamKey, textStreamState);
+    if (!inlineSlots || !preparedSlots) return base;
+    const renderText: RenderRules[string] = (node, children, parents, styles, ...args) => {
+      const parts = node.content.split(preparedSlots.pattern);
+      if (parts.length === 1) return base.text(node, children, parents, styles, ...args);
+      return <Text key={node.key}>{parts.map((part, index) => index % 2 ? inlineSlots.render(Number(part)) : part)}</Text>;
+    };
+    return { ...base, text: renderText };
+  }, [colors.background, deferFinalCodeHighlight, inlineSlots, nativeSelectable, openLinkMenu, paced.revealEnabled, preparedSlots, reducedMotion, streamKey, t, textStreamState, trimEnd]);
   const renderer = useMemo(() => new AstRenderer(
     { ...renderRules, ...rules },
     styles,

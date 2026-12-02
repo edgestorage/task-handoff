@@ -89,6 +89,29 @@ test("a Turn status change still moves the body revision", () => {
   assert.notEqual(aiSessionTurnBodyRevision(settled.at(-1)), before);
 });
 
+test("the acknowledged reference is retained at its exact occurrence, even after provider echo and reload", (context) => {
+  const path = require("node:path");
+  const root = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "ais-mention-"));
+  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { createAiSessionRegistry } = require("../packages/ai-session-runtime/src/ai-session-registry.ts");
+  const { AiSessionHistoryStore } = require("../packages/ai-session-runtime/src/ai-session-history-store.ts");
+  const { aiSessionHistoryTurns } = require("../packages/ai-session-runtime/src/ai-session-history-lifecycle.ts");
+  const registry = createAiSessionRegistry({ dir: root });
+  const text = "\u{1F600} @docs @docs";
+  const mentions = [{ start: 9, end: 14, reference: { kind: "directory", name: "docs", path: "work/docs" } }];
+  const message = { id: "accepted-message", text, attachments: [], mentions };
+  const unmarked = applyObservation(undefined, T0, 1, { userPrompt: text, userMessage: { ...message, mentions: undefined } });
+  const annotated = applyObservation(unmarked, T1, 2, { userPrompt: text, userMessage: message });
+  assert.notEqual(aiSessionTurnBodyRevision(annotated[0]), aiSessionTurnBodyRevision(unmarked[0]));
+  const echoed = applyObservation(annotated, T2, 3, { userPrompt: "provider rewrite", userMessage: { id: message.id, text: "provider rewrite", attachments: [] } });
+  const session = registry.start({ agent: "codex", creationSource: "ai-session", providerSessionId: "thread-mention", cwd: "/workspace", status: "idle", turns: echoed });
+  const restored = createAiSessionRegistry({ dir: root }).get(session.id);
+  assert.deepEqual(restored.turns[0].userMessages, [message]);
+  const history = new AiSessionHistoryStore({ dataDir: root });
+  history.upsert({ id: session.id, agent: "codex", creationSource: "ai-session", providerSessionId: "thread-mention", cwd: "/workspace", lastActiveAt: T2, archivedAt: T2 }, aiSessionHistoryTurns(restored));
+  assert.deepEqual(new AiSessionHistoryStore({ dataDir: root }).detail(session.id).turns[0].userMessages, [message]);
+});
+
 // Discovery scans re-observe provider state on a fixed cadence. Adapters and the
 // Turn reducer advance the Turn's internal content clock (and the observation
 // metadata) on those passes even when the body is untouched. A body revision that

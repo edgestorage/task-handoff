@@ -36,11 +36,12 @@ test("the stop action uses a theme-adaptive neutral treatment instead of danger 
   assert.doesNotMatch(floatingDock, /--ai-composer-stop-(?:bg|text): var\(--status-danger/);
 });
 
-test("the composer textarea starts at one row and defaults to a two-row minimum", () => {
-  assert.match(composer, /class="ai-session-composer__input"[\s\S]*?rows="1"/);
-  assert.match(composer, /\.ai-session-composer__input \{\s*min-height: calc\(var\(--ai-composer-min-rows, 2\) \* 1\.45em \+ 20px\);/);
-  assert.match(panelCss, /\.session-ai-compose :deep\(\.ai-session-composer__input\) \{\s*min-height: calc\(var\(--ai-composer-min-rows, 2\) \* 1\.45em \+ 14px\);/);
-  assert.match(floatingDock, /\.ai-board-floating-compose :deep\(\.ai-session-composer__input\) \{\s*min-height: calc\(var\(--ai-composer-min-rows, 2\) \* 1\.45em \+ 14px\);/);
+test("the composer editor retains the two-row minimum and compact overrides", () => {
+  const input = fs.readFileSync(new URL("../src/components/ai-session/AiSessionComposerInput.vue", import.meta.url), "utf8");
+  assert.match(composer, /<AiSessionComposerInput/);
+  assert.match(input, /min-height: calc\(var\(--ai-composer-min-rows, 2\) \* 1\.45em \+ var\(--ai-composer-input-chrome, 20px\)\);/);
+  assert.match(panelCss, /\.session-ai-compose :deep\(\.ai-session-composer__input\) \{\s*--ai-composer-input-chrome: 14px;/);
+  assert.match(floatingDock, /\.ai-board-floating-compose :deep\(\.ai-session-composer__input\) \{\s*--ai-composer-input-chrome: 14px;/);
 });
 
 test("the composer height handle snaps the persisted minimum to one through four rows", () => {

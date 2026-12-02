@@ -68,6 +68,7 @@ export class AiSessionQueueService {
     references: AiSessionReference[] = [],
     permissionMode?: AiSessionPermissionMode,
     messageId?: string,
+    mentions?: AiSessionQueuedMessage["mentions"],
   ): AiSessionEnqueueResult | undefined {
     if (!aiSessionMessageHasContent({ message, attachments, references })) return undefined;
     const timestamp = this.now();
@@ -77,6 +78,7 @@ export class AiSessionQueueService {
       message: messageText(message),
       attachments: aiSessionAttachmentMetas(attachments),
       references,
+      ...(mentions?.length ? { mentions } : {}),
       ...(permissionMode ? { permissionMode } : {}),
       status: "queued",
       createdAt: timestamp,
@@ -146,15 +148,22 @@ export class AiSessionQueueService {
     if (item.status !== "queued") return { kind: "not-editable" };
     const normalizedMessage = messageText(message);
     if (item.message === normalizedMessage && !attachmentUpdate) return { kind: "unchanged", session: current };
+    const clearMentions = Boolean(item.mentions?.length && item.message !== normalizedMessage);
+    if (!aiSessionMessageHasContent({ message: normalizedMessage, attachments: attachmentUpdate?.attachments ?? item.attachments, references: clearMentions ? [] : item.references })) {
+      return { kind: "not-editable" };
+    }
     const timestamp = this.now();
-    const items = this.queuedMessages(current).items.map((entry) => entry.id === queueId
-      ? {
-          ...entry,
+    const items = this.queuedMessages(current).items.map((entry) => {
+      if (entry.id !== queueId) return entry;
+      const { mentions, ...queued } = entry;
+      return {
+          ...queued,
           message: normalizedMessage,
+          ...(clearMentions ? { references: [] } : mentions ? { mentions } : {}),
           ...(attachmentUpdate ? { attachments: attachmentUpdate.attachments, messageId: attachmentUpdate.messageId } : {}),
           updatedAt: timestamp,
-        }
-      : entry);
+      };
+    });
     if (attachmentUpdate) {
       if (attachmentUpdate.payloads.length) this.queuedAttachmentPayloads.set(queueId, attachmentUpdate.payloads);
       else this.queuedAttachmentPayloads.delete(queueId);

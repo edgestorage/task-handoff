@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { AiSessionConversationAttachmentSchema } from "@task-handoff/protocol/ai-sessions";
+import { AiSessionConversationAttachmentSchema, readAiSessionMentionSpans } from "@task-handoff/protocol/ai-sessions";
 import type {
   AiSessionPhase,
   AiSessionSnapshotInput,
@@ -109,11 +109,16 @@ function normalizeUserMessages(value: unknown) {
         return parsed.success ? [parsed.data] : [];
       }).slice(0, 6)
       : [];
-    const message = { id: compact(record.id, 240), text: messageText(record.text), attachments };
+    const text = messageText(record.text);
+    const mentions = readAiSessionMentionSpans(text, record.mentions);
+    const message = { id: compact(record.id, 240), text, attachments, ...(mentions ? { mentions } : {}) };
     const existing = messages.get(message.id);
     // Attachment-bearing controlled events are higher fidelity than transcript
     // events that only know the message text.
-    messages.set(message.id, existing && existing.attachments.length > message.attachments.length ? existing : message);
+    const preferExisting = existing && (Boolean(existing.mentions) !== Boolean(mentions)
+      ? Boolean(existing.mentions)
+      : existing.attachments.length > message.attachments.length);
+    messages.set(message.id, preferExisting ? existing : message);
   }
   const normalized = [...messages.values()].slice(-100);
   return normalized.length ? normalized : undefined;

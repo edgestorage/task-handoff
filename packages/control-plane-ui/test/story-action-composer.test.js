@@ -42,7 +42,7 @@ test("preset mode does not mutate session defaults or persisted new-session draf
   assert.match(panel, /watch\(\[newSessionDraft, newSessionMentionBindings\],[\s\S]*?if \(props\.creationMode === "preset"\) return;[\s\S]*?persistAiSessionDraftPayload/);
   const presetBranch = panel.indexOf('if (props.creationMode === "preset") {', panel.indexOf("async function createNewSession"));
   assert.ok(presetBranch > 0);
-  assert.ok(presetBranch < panel.indexOf("const references = referencesForBindings", presetBranch));
+  assert.ok(presetBranch < panel.indexOf("= mentionMessageForBindings(newSessionDraft.value", presetBranch));
   assert.match(panel, /props\.creationMode === "preset" && props\.instance\.id === initialCreationInstanceId && current/);
   assert.match(panel, /props\.creationMode === "preset" && props\.instance\.id === initialCreationInstanceId && newSessionApp\.value === props\.creationInitialPreset\?\.agent/);
 });

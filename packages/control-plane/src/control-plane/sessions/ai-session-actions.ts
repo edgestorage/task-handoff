@@ -1,4 +1,6 @@
 import {
+  AI_SESSION_MENTIONS_HEADER,
+  type AiSessionMentionSpan,
   AI_SESSION_MAX_MESSAGE_ATTACHMENT_BYTES,
   AiSessionActionCompatibleResponseSchema,
   AiSessionCreateResultSchema,
@@ -70,6 +72,7 @@ import {
   type AiSessionRenameResult,
   type AiSessionTurn,
 } from "@task-handoff/protocol/ai-sessions";
+import { supportsAiSessionMessageMentions } from "@task-handoff/protocol/control-plane";
 import {
   aiSessionProviderCapability,
   aiSessionTimelineCapabilityAgents,
@@ -201,8 +204,8 @@ export class AiSessionActionService {
     return parseResponse(AiSessionHistoryListSchema, await this.get(instanceId, `/ai-sessions/history?${query}`));
   }
 
-  async historyDetail(instanceId: string, aiSessionId: string): Promise<AiSessionHistoryDetail> {
-    return parseResponse(AiSessionHistoryDetailSchema, await this.get(instanceId, `/ai-sessions/history/${encodeURIComponent(aiSessionId)}?hierarchy=subagents`));
+  async historyDetail(instanceId: string, aiSessionId: string, mentions = false): Promise<AiSessionHistoryDetail> {
+    return parseResponse(AiSessionHistoryDetailSchema, await this.get(instanceId, `/ai-sessions/history/${encodeURIComponent(aiSessionId)}?hierarchy=subagents`, mentions));
   }
 
   async detail(instanceId: string, aiSessionId: string, revision?: string) {
@@ -248,10 +251,10 @@ export class AiSessionActionService {
     }
   }
 
-  async turnBody(instanceId: string, aiSessionId: string, turnId: string, revision?: string) {
+  async turnBody(instanceId: string, aiSessionId: string, turnId: string, revision?: string, mentions = false) {
     const query = revision ? `?revision=${encodeURIComponent(revision)}` : "";
     try {
-      return parseResponse(AiSessionTurnBodyReadSchema, await this.get(instanceId, `${sessionRoute(aiSessionId, "turns")}/${encodeURIComponent(turnId)}${query}`));
+      return parseResponse(AiSessionTurnBodyReadSchema, await this.get(instanceId, `${sessionRoute(aiSessionId, "turns")}/${encodeURIComponent(turnId)}${query}`, mentions));
     } catch (error) {
       if (!splitAiSessionReadUnavailable(error)) throw error;
       const legacy = await this.legacyStatus(instanceId, aiSessionId);
@@ -394,6 +397,7 @@ export class AiSessionActionService {
       message: string;
       attachments?: Array<AiSessionMessageAttachment | AiSessionMessageAttachmentRef>;
       references?: AiSessionReference[];
+      mentions?: AiSessionMentionSpan[];
       permissionMode?: AiSessionPermissionMode;
       clientRequestId: string;
       modelSelection?: AiSessionModelSelection;
@@ -421,13 +425,14 @@ export class AiSessionActionService {
     const effectivePermissionMode = input.permissionMode
       || (input.agent === "codex" ? instance.config.defaultCodexPermissionMode : undefined);
     const route = input.gitSelection || input.workspaceSelection ? "/repository/ai-session-workspace/create" : "/ai-sessions";
-    const { cwdFolderId, reasoningEffort, modelSelection, ...baseInput } = input;
+    const { cwdFolderId, reasoningEffort, modelSelection, mentions, ...baseInput } = input;
     const reasoningCapability = normalizeAiSessionReasoningEffortCapabilities(aiSessionProviderCapability(instance.capabilities, input.agent));
     const result = parseResponse(AiSessionCreateResultSchema, await this.requestWithModelCatalogResync(instance, route, {
       method: "POST",
       headers: { "content-type": "application/json", [TRACE_ID_HEADER]: clientRequestTraceId(input.clientRequestId) },
       body: JSON.stringify({
         ...baseInput,
+        ...(mentions?.length && supportsAiSessionMessageMentions(instance.capabilities) ? { mentions } : {}),
         ...(modelSelection ? { modelSelection: modelSelectionForInstance(instance.capabilities, input.agent, modelSelection) } : {}),
         // Compatibility for v0.0.21: its strict controlled-instance create schema does not accept cwdFolderId.
         ...(supportsWorkspaceSelection && cwdFolderId ? { cwdFolderId } : {}),
@@ -556,6 +561,7 @@ export class AiSessionActionService {
     permissionMode?: AiSessionPermissionMode,
     clientRequestId?: string,
     diagnostics?: { traceId: string; onTiming?: (timing: RequestTimingDiagnostics) => void },
+    mentions?: AiSessionMentionSpan[],
   ): Promise<AiSessionActionResponse> {
     const materializedAttachments = attachments.filter((attachment): attachment is AiSessionMessageAttachment => attachment.source.type !== "upload-ref");
     assertAiSessionAttachmentsWithinLimit(materializedAttachments);
@@ -578,6 +584,7 @@ export class AiSessionActionService {
         ...(mode ? { mode } : {}),
         ...(attachments.length ? { attachments } : {}),
         ...(references.length ? { references } : {}),
+        ...(mentions?.length && supportsAiSessionMessageMentions(instance.capabilities) ? { mentions } : {}),
         ...(effectivePermissionMode ? { permissionMode: effectivePermissionMode } : {}),
         // Compatibility for v0.0.33: only instances that declare send idempotency
         // receive the additive field; older instances keep the legacy body shape.
@@ -701,8 +708,8 @@ export class AiSessionActionService {
     }
   }
 
-  private async get(instanceId: string, route: string) {
-    return this.options.request(await this.options.requireInstance(instanceId), route);
+  private async get(instanceId: string, route: string, mentions = false) {
+    return this.options.request(await this.options.requireInstance(instanceId), route, mentions ? { headers: { [AI_SESSION_MENTIONS_HEADER]: "1" } } : undefined);
   }
 
   private async post(instanceId: string, route: string, body: unknown, clientRequestId?: string) {

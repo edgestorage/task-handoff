@@ -227,6 +227,7 @@
           @open-suggestion-settings="emit('openInstanceSettings', selectedCard.instance.id, 'ai')"
           @select-reasoning-effort="selectSelectedSessionReasoningEffort"
           @open-ai-session-app="openCardApp"
+          @open-file="emit('openSessionFile', selectedCard.instance.id, selectedCard.session, $event)"
           @previous-prompt="previousPrompt(selectedCard)"
           @edit-queued-message="editSelectedQueuedMessage"
           @edit-goal="editSelectedGoal"
@@ -290,10 +291,10 @@ import { directoryAiSessionProviderCapability } from "@task-handoff/protocol/con
 import { aiSessionModelSelectionAllowed, deriveAiSessionModelGroups } from "@task-handoff/control-plane-client";
 import { aiSessionApprovalDecisions } from "../action-inbox/aiSessionApprovals";
 import type { AiSessionSummary, InstanceBoardItem, InstanceWithAiSessions, NodeLocalFolder } from "../../../api/types";
-import { supportsAiSessionAttachmentOnlyMessages, supportsAiSessionQueuePause } from "@task-handoff/protocol/control-plane";
+import { supportsAiSessionAttachmentOnlyMessages, supportsAiSessionMessageMentions, supportsAiSessionQueuePause } from "@task-handoff/protocol/control-plane";
 import type { AiSessionComposerAttachment } from "../../../components/ai-session/AiSessionComposer.vue";
 import { prepareQueuedMessageEditAttachments, queuedMessageComposerAttachments, uploadAiSessionComposerAttachment } from "../../../components/ai-session/attachmentUpload";
-import { referencesForBindings, type AiSessionMentionBinding } from "../../../components/ai-session/mentions";
+import { mentionMessageForBindings, type AiSessionMentionBinding } from "../../../components/ai-session/mentions";
 import { desktopRuntimePathAccess } from "../../../components/ai-session/useAiSessionMentions";
 import { Button } from "../../../components/ui/button";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../../components/ui/alert-dialog";
@@ -364,6 +365,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   openAiSessionApp: [instance: InstanceWithAiSessions, session?: AiSessionSummary];
+  openSessionFile: [instanceId: string, session: AiSessionSummary, path: string];
   openInstanceSettings: [instanceId: string, section: "ai" | "models"];
   resolveApproval: [instance: InstanceWithAiSessions, session: AiSessionSummary, decision: "allow" | "deny" | "skip"];
   selectInstance: [instanceId: string];
@@ -1020,7 +1022,8 @@ async function sendSelectedSessionMessage(permissionMode?: AiSessionPermissionMo
   aiSessionActionBusy.value = true;
   try {
     const attachments = await uploadMessageAttachments(card.instance.id, card.session.id);
-    await sendAiSessionMessage(card.instance.id, card.session.id, aiSessionMessageText(message, supportsAiSessionAttachmentOnlyMessages(card.instance.capabilities)), undefined, attachments, referencesForBindings(messageDraft.value, messageMentionBindings.value), permissionMode);
+    const { references, mentions } = mentionMessageForBindings(messageDraft.value, messageMentionBindings.value);
+    await sendAiSessionMessage(card.instance.id, card.session.id, aiSessionMessageText(message, supportsAiSessionAttachmentOnlyMessages(card.instance.capabilities)), undefined, attachments, references, permissionMode, supportsAiSessionMessageMentions(card.instance.capabilities) ? mentions : undefined);
     clearAiSessionDraft(card.session.id);
     messageDraft.value = "";
     messageMentionBindings.value = [];
@@ -1059,7 +1062,8 @@ async function steerMessageDraft() {
   aiSessionActionBusy.value = true;
   try {
     const attachments = await uploadMessageAttachments(card.instance.id, card.session.id);
-    await sendAiSessionMessage(card.instance.id, card.session.id, aiSessionMessageText(message, supportsAiSessionAttachmentOnlyMessages(card.instance.capabilities)), "steer", attachments, referencesForBindings(messageDraft.value, messageMentionBindings.value));
+    const { references, mentions } = mentionMessageForBindings(messageDraft.value, messageMentionBindings.value);
+    await sendAiSessionMessage(card.instance.id, card.session.id, aiSessionMessageText(message, supportsAiSessionAttachmentOnlyMessages(card.instance.capabilities)), "steer", attachments, references, undefined, supportsAiSessionMessageMentions(card.instance.capabilities) ? mentions : undefined);
     clearAiSessionDraft(card.session.id);
     messageDraft.value = "";
     messageMentionBindings.value = [];

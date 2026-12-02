@@ -206,7 +206,7 @@ test('AI session detail uses native Markdown for responses while keeping user bu
   expect(sessionDetailSource).toContain("import { MarkdownContent } from '../components/MarkdownContent';");
   expect(sessionDetailSource).toContain("if (item.role === 'user') return <View style={styles.userMessage}>");
   expect(sessionDetailSource).toContain('conversation ? styles.conversationUser : styles.promptBlock');
-  expect(sessionDetailSource).toContain('<SafeMarkdown nativeSelectable={false} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} trimEnd>{item.text}</SafeMarkdown>');
+  expect(sessionDetailSource).toContain('<SessionUserMessageContent mentions={item.mentions} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} text={item.text} />');
   expect(sessionDetailSource).toContain("if (conversation && item.role === 'assistant') return <View style={styles.assistantMessage}><View style={styles.conversationResponse}><MarkdownContent");
   expect(sessionDetailSource).toContain("if (item.role === 'assistant') return <View style={styles.assistantMessage}><View style={styles.responseBlock}><MarkdownContent");
   expect(sessionDetailSource).toContain("<MarkdownContent onAddToConversation={onAddToConversation} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile}>{item.text ?? ''}</MarkdownContent>");

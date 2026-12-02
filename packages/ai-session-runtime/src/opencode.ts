@@ -19,6 +19,7 @@ import {
   type AiSessionProviderForkInput,
   type AiSessionProviderTimelineItemListener,
   type AiSessionSendInput,
+  acceptedAiSessionUserMessage,
 } from "./ai-session-control";
 import type { AiSessionModelSelection, AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
 import { sameAiSessionModelSelection } from "@task-handoff/protocol/ai-sessions";
@@ -360,7 +361,7 @@ export class OpenCodeSessionBridge implements AiSessionControlProvider, AiSessio
       activeTurnId: messageId,
       providerTurnId: messageId,
       userPrompt: input.message,
-      userMessage: { id: messageId, text: input.message, attachments: input.userMessageAttachments || [] },
+      userMessage: acceptedAiSessionUserMessage(input, messageId),
       status: "running",
       phase: "thinking",
       source: "realtime",
@@ -375,7 +376,7 @@ export class OpenCodeSessionBridge implements AiSessionControlProvider, AiSessio
       activeTurnId: session.activeTurnId,
       providerTurnId: session.activeTurnId,
       userPrompt: input.message,
-      userMessage: { id: messageId, text: input.message, attachments: input.userMessageAttachments || [] },
+      userMessage: acceptedAiSessionUserMessage(input, messageId),
       status: "running",
       phase: "thinking",
       source: "realtime",

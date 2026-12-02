@@ -449,6 +449,35 @@ test("shared AI Session projection reads send the cached revision", async () => 
   ]);
 });
 
+test("recovering a newer turn revision fetches and caches the accepted mention positions", async () => {
+  const cache = new AiSessionConversationCache();
+  const instanceId = "instance-1";
+  const sessionId = "session-1";
+  const turnId = "turn-1";
+  const text = "😀 @docs @docs";
+  const plain = { id: "message-1", text, attachments: [] };
+  const annotated = { ...plain, mentions: [{ start: 9, end: 14, reference: { kind: "directory", name: "docs", path: "work/docs" } }] };
+  const turn = { id: turnId, status: "running", phase: "responding", revision: 1 };
+  cache.setTurnIndex(instanceId, "index-1", { sessionId, revision: "index-1", turns: [{ ...turn, bodyRevision: "body-1" }] });
+  assert.equal(cache.setTurn(instanceId, sessionId, "body-1", { ...turn, userMessages: [plain] }), true);
+
+  const updated = { ...turn, revision: 2 };
+  cache.setTurnIndex(instanceId, "index-2", { sessionId, revision: "index-2", turns: [{ ...updated, bodyRevision: "body-2" }] });
+  const next = cache.needsTurn(instanceId, sessionId, turnId);
+  assert.equal(next.bodyRevision, "body-2");
+  const api = createControlPlaneClient({
+    async request(path, schema, init) {
+      assert.equal(path, "/api/controlled-instances/instance-1/ai-sessions/session-1/turns/turn-1?revision=body-1");
+      assert.equal(init.headers["x-task-handoff-ai-session-mentions"], "1");
+      return schema.parse({ data: { kind: "updated", revision: "body-2", body: { sessionId, revision: "body-2", turn: { ...updated, userMessages: [annotated] } } } });
+    },
+  });
+  const read = await api.aiSessions.turnBody(instanceId, sessionId, turnId, "body-1", undefined, true);
+  assert.equal(cache.setTurn(instanceId, sessionId, read.revision, read.body.turn, next.bodyRevision), true);
+  assert.equal(cache.hasCurrentTurn(instanceId, sessionId, turnId), true);
+  assert.deepEqual(cache.projection(instanceId, { id: sessionId }).turns[0].userMessages, [annotated]);
+});
+
 test("shared users client owns strict authorization responses and encoded management routes", async () => {
   const requests = [];
   const transport = {

@@ -1,4 +1,10 @@
-import type { AiSessionMentionCandidate, AiSessionReference } from "@task-handoff/protocol/ai-sessions";
+import {
+  aiSessionMessageForMentionSpans,
+  type AiSessionMentionCandidate,
+  type AiSessionReference,
+} from "@task-handoff/protocol/ai-sessions";
+import { mentionCandidateKey, mentionTokenAt } from "@task-handoff/control-plane-client";
+export { mentionCandidateKey, mentionTokenAt, sortMentionCandidates, type AiSessionMentionToken } from "@task-handoff/control-plane-client";
 
 export type AiSessionMentionBinding = {
   id: string;
@@ -8,16 +14,6 @@ export type AiSessionMentionBinding = {
   reference: AiSessionReference;
 };
 
-export type AiSessionMentionToken = {
-  start: number;
-  end: number;
-  query: string;
-};
-
-export function mentionCandidateKey(candidate: AiSessionMentionCandidate) {
-  return `${candidate.kind}\u0000${candidate.path}`;
-}
-
 export function mentionCandidateIndex(candidates: AiSessionMentionCandidate[], activeKey: string) {
   if (!activeKey) return 0;
   const index = candidates.findIndex((candidate) => mentionCandidateKey(candidate) === activeKey);
@@ -25,44 +21,15 @@ export function mentionCandidateIndex(candidates: AiSessionMentionCandidate[], a
 }
 
 const STRUCTURED_KINDS = new Set(["plugin", "skill", "app"]);
-const KIND_ORDER = new Map([
-  ["plugin", 0],
-  ["skill", 1],
-  ["file", 2],
-  ["directory", 3],
-  ["app", 4],
-]);
-
-export function mentionTokenAt(value: string, cursor: number, trigger: string): AiSessionMentionToken | undefined {
-  if (!trigger || cursor < 0 || cursor > value.length) return undefined;
-  const start = value.lastIndexOf(trigger, cursor - 1);
-  if (start < 0 || (start > 0 && !/\s/.test(value[start - 1] || ""))) return undefined;
-  const beforeCursor = value.slice(start + trigger.length, cursor);
-  if (/\s/.test(beforeCursor)) return undefined;
-  let end = cursor;
-  while (end < value.length && !/\s/.test(value[end] || "")) end += 1;
-  return { start, end, query: beforeCursor };
-}
 
 export function reconcileMentionBindings(value: string, bindings: AiSessionMentionBinding[]) {
-  const used = new Set<number>();
-  return [...bindings]
-    .sort((left, right) => left.start - right.start)
-    .flatMap((binding) => {
-      const starts: number[] = [];
-      let from = 0;
-      while (from <= value.length - binding.token.length) {
-        const index = value.indexOf(binding.token, from);
-        if (index < 0) break;
-        if (!used.has(index)) starts.push(index);
-        from = index + Math.max(1, binding.token.length);
-      }
-      if (!starts.length) return [];
-      const start = starts.reduce((best, candidate) =>
-        Math.abs(candidate - binding.start) < Math.abs(best - binding.start) ? candidate : best);
-      used.add(start);
-      return [{ ...binding, start, end: start + binding.token.length }];
-    });
+  let end = 0;
+  return [...bindings].sort((left, right) => left.start - right.start).filter((binding) => {
+    if (!Number.isInteger(binding.start) || binding.start < end || !binding.token || /[\r\n]/.test(binding.token)
+      || binding.end !== binding.start + binding.token.length || value.slice(binding.start, binding.end) !== binding.token) return false;
+    end = binding.end;
+    return true;
+  });
 }
 
 export function replaceMentionToken(input: {
@@ -102,27 +69,12 @@ export function replaceMentionToken(input: {
   return { value, cursor: active.start + inserted.length, bindings: retained.sort((a, b) => a.start - b.start) };
 }
 
-export function referencesForBindings(value: string, bindings: AiSessionMentionBinding[]) {
-  const references: AiSessionReference[] = [];
-  const seen = new Set<string>();
-  for (const binding of reconcileMentionBindings(value, bindings)) {
-    const key = `${binding.reference.kind}\u0000${binding.reference.path}`;
-    if (!seen.has(key)) {
-      seen.add(key);
-      references.push(binding.reference);
-    }
-  }
-  return references;
+export function mentionMessageForBindings(value: string, bindings: AiSessionMentionBinding[]) {
+  return aiSessionMessageForMentionSpans(value, reconcileMentionBindings(value, bindings));
 }
 
-export function sortMentionCandidates(candidates: AiSessionMentionCandidate[], query: string) {
-  const normalized = query.trim().toLocaleLowerCase();
-  return [...candidates]
-    .filter((candidate) => !normalized || `${candidate.name}\n${candidate.description || ""}\n${candidate.path}`.toLocaleLowerCase().includes(normalized))
-    .sort((left, right) => {
-      const kind = (KIND_ORDER.get(left.kind) || 0) - (KIND_ORDER.get(right.kind) || 0);
-      return kind || left.name.localeCompare(right.name);
-    });
+export function referencesForBindings(value: string, bindings: AiSessionMentionBinding[]) {
+  return mentionMessageForBindings(value, bindings).references;
 }
 
 function mentionLabel(name: string) {

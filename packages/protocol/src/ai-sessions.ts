@@ -5,6 +5,9 @@ import { StoryIdSchema } from "./story-id.ts";
 
 export const AI_SESSION_MAX_MESSAGE_ATTACHMENTS = 6;
 export const AI_SESSION_MAX_REFERENCES = 20;
+export const AI_SESSION_MAX_MENTION_SPANS = 100;
+// Compatibility for v0.0.65 and mobile-v0.0.24: their strict user message readers only accept the legacy shape.
+export const AI_SESSION_MENTIONS_HEADER = "x-task-handoff-ai-session-mentions";
 export const AI_SESSION_MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 export const AI_SESSION_MAX_INLINE_FILE_BYTES = 500 * 1024;
 export const AI_SESSION_DEFAULT_MAX_FILE_ATTACHMENT_BYTES = AI_SESSION_MAX_INLINE_FILE_BYTES;
@@ -88,12 +91,6 @@ export const AiSessionConversationAttachmentContentStateSchema = z.enum(["availa
 
 export const AiSessionConversationAttachmentSchema = AiSessionMessageAttachmentBaseSchema.extend({
   contentState: AiSessionConversationAttachmentContentStateSchema.default("available"),
-}).strict();
-
-export const AiSessionUserMessageDetailSchema = z.object({
-  id: NonEmptyTrimmedTextSchema.max(240),
-  text: z.string(),
-  attachments: z.array(AiSessionConversationAttachmentSchema).max(AI_SESSION_MAX_MESSAGE_ATTACHMENTS).default([]),
 }).strict();
 
 export const AiSessionLifecycleSchema = z.enum([
@@ -462,6 +459,86 @@ export const AiSessionReferenceSchema = z.discriminatedUnion("kind", [
 
 export const AiSessionReferencesSchema = z.array(AiSessionReferenceSchema).max(AI_SESSION_MAX_REFERENCES).default([]);
 
+export const AiSessionMentionSpanSchema = z.object({
+  start: z.number().int().nonnegative(),
+  end: z.number().int().positive(),
+  reference: AiSessionReferenceSchema,
+}).strict();
+
+export const AiSessionMentionSpansSchema = z.array(AiSessionMentionSpanSchema).max(AI_SESSION_MAX_MENTION_SPANS);
+
+export type AiSessionMentionSpan = z.infer<typeof AiSessionMentionSpanSchema>;
+
+function splitsSurrogatePair(text: string, offset: number) {
+  const before = text.charCodeAt(offset - 1);
+  const after = text.charCodeAt(offset);
+  return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
+}
+
+export function aiSessionMentionSpansFitText(text: string, spans: readonly AiSessionMentionSpan[]) {
+  if (spans.length > AI_SESSION_MAX_MENTION_SPANS) return false;
+  let previousEnd = 0;
+  for (const { start, end } of spans) {
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < previousEnd || end <= start || end > text.length
+      || splitsSurrogatePair(text, start) || splitsSurrogatePair(text, end)) return false;
+    const label = text.slice(start, end);
+    if (!label.trim() || /[\r\n]/.test(label)) return false;
+    previousEnd = end;
+  }
+  return true;
+}
+
+export function aiSessionReferencesForMentions(spans: readonly AiSessionMentionSpan[]) {
+  const references: AiSessionReference[] = [];
+  const seen = new Set<string>();
+  for (const { reference } of spans) {
+    const key = `${reference.kind}\u0000${reference.path}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    references.push(reference);
+  }
+  return references;
+}
+
+export function readAiSessionMentionSpans(text: string, value: unknown) {
+  const spans = AiSessionMentionSpansSchema.safeParse(value);
+  return spans.success && spans.data.length && aiSessionMentionSpansFitText(text, spans.data) ? spans.data : undefined;
+}
+
+export function aiSessionMessageForMentionSpans(text: string, spans: readonly AiSessionMentionSpan[]) {
+  const message = text.trim();
+  const leading = text.length - text.trimStart().length;
+  const mentions = spans.flatMap(({ start, end, reference }) => (
+    start >= leading && end <= leading + message.length ? [{ start: start - leading, end: end - leading, reference }] : []
+  ));
+  return { message, mentions, references: aiSessionReferencesForMentions(mentions) };
+}
+
+export const AiSessionUserMessageDetailSchema = z.object({
+  id: NonEmptyTrimmedTextSchema.max(240),
+  text: z.string(),
+  attachments: z.array(AiSessionConversationAttachmentSchema).max(AI_SESSION_MAX_MESSAGE_ATTACHMENTS).default([]),
+  mentions: z.unknown().optional(),
+}).strict().transform(({ mentions, ...message }) => {
+  const spans = readAiSessionMentionSpans(message.text, mentions);
+  return { ...message, ...(spans ? { mentions: spans } : {}) };
+});
+
+export function projectAiSessionTurnMentions<Turn extends { userMessages?: AiSessionUserMessageDetail[] }>(turn: Turn, include: boolean): Turn {
+  if (include || !turn.userMessages?.some((message) => message.mentions)) return turn;
+  return { ...turn, userMessages: turn.userMessages.map(({ mentions: _mentions, ...message }) => message) };
+}
+
+const checkMentionInput = (input: { message: string; mentions?: AiSessionMentionSpan[]; references: AiSessionReference[] }, context: z.RefinementCtx) => {
+  if (!input.mentions?.length) return;
+  const references = new Set(input.references.map((reference) => `${reference.kind}\0${reference.path}`));
+  const targets = aiSessionReferencesForMentions(input.mentions);
+  if (!aiSessionMentionSpansFitText(input.message, input.mentions)
+    || targets.length !== references.size || targets.some((target) => !references.has(`${target.kind}\0${target.path}`))) {
+    context.addIssue({ code: "custom", path: ["mentions"], message: "Mention ranges must match the message and its references." });
+  }
+};
+
 export const AiSessionMentionKindSchema = z.enum(["plugin", "skill", "file", "directory", "app"]);
 export const AI_SESSION_MENTION_DESCRIPTION_MAX_LENGTH = 1000;
 
@@ -525,6 +602,7 @@ export const AiSessionCreationMentionFileSearchSchema = z.object({
 
 const AiSessionMessageBaseSchema = z.object({
   message: TrimmedTextSchema.max(20000),
+  mentions: AiSessionMentionSpansSchema.optional(),
   mode: AiSessionSendModeSchema.optional(),
   permissionMode: AiSessionPermissionModeSchema.optional(),
   // Compatibility for v0.0.33: 旧实例的 strict 入参不接受该增量字段，只有声明发送幂等能力的实例才据它去重。
@@ -535,6 +613,7 @@ export const AiSessionMessageInputSchema = AiSessionMessageBaseSchema.extend({
   attachments: z.array(AiSessionMessageAttachmentSchema).max(AI_SESSION_MAX_MESSAGE_ATTACHMENTS).default([]),
   references: AiSessionReferencesSchema,
 }).strict().superRefine((message, context) => {
+  checkMentionInput(message, context);
   if (!aiSessionMessageHasContent(message)) {
     context.addIssue({
       code: z.ZodIssueCode.custom,
@@ -556,6 +635,7 @@ export const AiSessionMessageRefInputSchema = AiSessionMessageBaseSchema.extend(
   attachments: z.array(AiSessionMessageAttachmentRefSchema).max(AI_SESSION_MAX_MESSAGE_ATTACHMENTS).default([]),
   references: AiSessionReferencesSchema,
 }).strict().superRefine((message, context) => {
+  checkMentionInput(message, context);
   if (!aiSessionMessageHasContent(message)) {
     context.addIssue({
       code: z.ZodIssueCode.custom,
@@ -838,6 +918,7 @@ export const AiSessionQueuedMessageSchema = z
     message: TrimmedTextSchema.max(20000),
     attachments: z.array(AiSessionMessageAttachmentMetaSchema).max(AI_SESSION_MAX_MESSAGE_ATTACHMENTS).default([]),
     references: AiSessionReferencesSchema,
+    mentions: AiSessionMentionSpansSchema.optional(),
     permissionMode: AiSessionPermissionModeSchema.optional(),
     status: z.enum(["queued", "sending", "failed"]).default("queued"),
     createdAt: DateTimeStringSchema,
@@ -866,6 +947,11 @@ export const AiSessionQueueSchema = z
   })
   .strict()
   .default({ revision: 0, pendingCount: 0, items: [] });
+
+export function projectAiSessionQueueMentions(queue: z.infer<typeof AiSessionQueueSchema>) {
+  if (!queue.items.some((item) => item.mentions)) return queue;
+  return { ...queue, items: queue.items.map(({ mentions: _mentions, ...item }) => item) };
+}
 
 export const AiSessionSourceSchema = z.enum([
   "control",

@@ -143,6 +143,9 @@ import {
   projectAiSessionActionResponse,
   AiSessionCreateInputSchema,
   AiSessionCreateRefInputSchema,
+  AI_SESSION_MENTIONS_HEADER,
+  projectAiSessionTurnMentions,
+  projectAiSessionQueueMentions,
   AiSessionCreateResultSchema,
   AiSessionModelSelectionInputSchema,
   AiSessionModelSelectionActionResponseSchema,
@@ -2451,7 +2454,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
         providerMeta: session.providerMeta,
         modelSelection: session.modelSelection,
         reasoningEffort: session.reasoningEffort,
-        queue: session.queue,
+        queue: projectAiSessionQueueMentions(session.queue),
         subAgents: session.subAgents,
       },
       turnIndex: {
@@ -2512,7 +2515,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     const turn = (session.turns || []).find((candidate) => candidate.id === request.params.turnId || candidate.providerTurnId === request.params.turnId);
     if (!turn) return reply.code(404).send({ error: { code: "AI_SESSION_TURN_NOT_FOUND", message: "AI session Turn not found." } });
     return { data: StoryAgentAiSessionInstanceTurnResultSchema.parse({
-      body: { sessionId: session.id, revision: aiSessionTurnBodyRevision(turn), turn },
+      body: { sessionId: session.id, revision: aiSessionTurnBodyRevision(turn), turn: projectAiSessionTurnMentions(turn, false) },
       timeline: await aiSessionController.turnTimeline(session.id, turn.id),
     }) };
   });
@@ -2868,10 +2871,13 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
         message: "AI session history entry not found.",
       }) });
     }
+    reply.header("Vary", AI_SESSION_MENTIONS_HEADER);
+    const includeMentions = request.headers[AI_SESSION_MENTIONS_HEADER] === "1";
     return { data: AiSessionHistoryDetailSchema.parse({
       ...detail,
       item: projectAiSessionHistoryItemForConsumer(detail.item, { subagents: request.query.hierarchy === "subagents" }),
-      turns: projectConversationAttachmentTurns(detail.item.id, detail.turns, aiSessionConversationAttachments),
+      turns: projectConversationAttachmentTurns(detail.item.id, detail.turns, aiSessionConversationAttachments)
+        ?.map((turn) => projectAiSessionTurnMentions(turn, includeMentions)),
     }) };
   });
 
@@ -3109,7 +3115,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       cwd: session.cwd,
       error: session.error,
       providerMeta: session.providerMeta,
-      queue: session.queue,
+      queue: projectAiSessionQueueMentions(session.queue),
       subAgents: session.subAgents,
     });
     return { data: AiSessionDetailReadSchema.parse({ kind: "updated", revision, detail }) };
@@ -3244,7 +3250,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     return {
       data: {
         sessionId: session.id,
-        turns: filtered,
+        turns: filtered.map((turn) => projectAiSessionTurnMentions(turn, false)),
         nextCursor: last ? { turnId: last.id, revision: last.revision } : afterTurnId ? { turnId: afterTurnId, revision: Number.isFinite(afterRevision) ? afterRevision : 0 } : undefined,
       },
     };
@@ -3256,11 +3262,12 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     const turn = (session.turns || [])
       .find((candidate) => candidate.id === request.params.turnId || candidate.providerTurnId === request.params.turnId);
     if (!turn) return reply.code(404).send({ error: { code: "AI_SESSION_TURN_NOT_FOUND", message: "AI session Turn not found." } });
+    reply.header("Vary", AI_SESSION_MENTIONS_HEADER);
     const revision = aiSessionTurnBodyRevision(turn);
     if (request.query.revision === revision) {
       return { data: AiSessionTurnBodyReadSchema.parse({ kind: "not-modified", revision }) };
     }
-    const body = AiSessionTurnBodySchema.parse({ sessionId: session.id, revision, turn });
+    const body = AiSessionTurnBodySchema.parse({ sessionId: session.id, revision, turn: projectAiSessionTurnMentions(turn, request.headers[AI_SESSION_MENTIONS_HEADER] === "1") });
     return { data: AiSessionTurnBodyReadSchema.parse({ kind: "updated", revision, body }) };
   });
 
@@ -3364,7 +3371,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     if (!session) {
       return reply.code(404).send({ error: { code: "AI_SESSION_NOT_FOUND", message: "AI session not found." } });
     }
-    return { data: session.queue };
+    return { data: projectAiSessionQueueMentions(session.queue) };
   });
 
   app.post<{ Params: { id: string; queueId: string } }>("/api/ai-sessions/:id/queue/:queueId/steer", async (request, reply) => {

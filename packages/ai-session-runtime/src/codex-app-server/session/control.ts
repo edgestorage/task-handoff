@@ -1,6 +1,6 @@
 import type { AiSessionPermissionMode, AiSessionReference, AiSessionStatus } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionActionResult, AiSessionSendInput } from "../../ai-session-control";
-import { aiSessionControlError } from "../../ai-session-control";
+import { acceptedAiSessionUserMessage, aiSessionControlError } from "../../ai-session-control";
 import { prepareCodexAiSessionAttachments, type CodexAttachmentInput } from "../../ai-session-attachments";
 import type { AiSessionRegistry } from "../../ai-session-registry";
 import {
@@ -33,7 +33,7 @@ export class CodexAppServerSessionControl {
       activeTurnId: result.turnId,
       providerTurnId: result.turnId,
       userPrompt: input.message,
-      userMessage: input.messageId ? { id: input.messageId, text: input.message, attachments: input.userMessageAttachments || [] } : undefined,
+      userMessage: acceptedAiSessionUserMessage(input),
       source: "control",
     }, { persistence: "strict" }) || session;
     return { session: updated, provider: "codex", action: result.started ? "send" : "steer", turnId: this.acknowledgedTurnId(updated, result.turnId), providerTurnId: result.turnId };
@@ -50,7 +50,7 @@ export class CodexAppServerSessionControl {
       activeTurnId: result.turnId,
       providerTurnId: result.turnId,
       userPrompt: input.message,
-      userMessage: input.messageId ? { id: input.messageId, text: input.message, attachments: input.userMessageAttachments || [] } : undefined,
+      userMessage: acceptedAiSessionUserMessage(input),
       source: "control",
     }, { persistence: "strict" }) || session;
     return { session: updated, provider: "codex", action: "send", turnId: this.acknowledgedTurnId(updated, result.turnId), providerTurnId: result.turnId };
@@ -67,7 +67,7 @@ export class CodexAppServerSessionControl {
       activeTurnId: result.turnId,
       providerTurnId: result.turnId,
       userPrompt: input.message,
-      userMessage: input.messageId ? { id: input.messageId, text: input.message, attachments: input.userMessageAttachments || [] } : undefined,
+      userMessage: acceptedAiSessionUserMessage(input),
       source: "control",
     }, { persistence: "strict" }) || session;
     return { session: updated, provider: "codex", action: "steer", turnId: updated.activeTurnId, providerTurnId: result.turnId };

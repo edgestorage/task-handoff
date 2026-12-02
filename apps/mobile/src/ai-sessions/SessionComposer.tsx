@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { BlurView } from 'expo-blur';
 import { TextInputWrapper, type PasteEventPayload } from 'expo-paste-input';
-import { Hand, Pencil, Plus, ShieldAlert, ShieldCheck, X } from 'lucide-react-native';
+import { Hand, Minimize2, Pencil, Plus, ScanSearch, ShieldAlert, ShieldCheck, Target, X } from 'lucide-react-native';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, {
   interpolate,
   useAnimatedStyle,
 } from 'react-native-reanimated';
-import { AI_SESSION_LONG_PASTE_CODE_POINT_THRESHOLD } from '@task-handoff/control-plane-client';
+import { AI_SESSION_LONG_PASTE_CODE_POINT_THRESHOLD, commandTokenAt, matchingCommands, replaceCommandToken, type AiSessionCommandCandidate } from '@task-handoff/control-plane-client';
 
 import { Icon } from '../components/Icon';
 import { useMobileTheme } from '../components/theme';
@@ -49,8 +49,11 @@ import {
 } from './composer-metrics';
 import { AttachmentMenu, ModelSettingsMenu, PermissionMenu, type PermissionOption } from './SessionComposerMenus';
 import type { SessionComposerProps } from './session-composer-types';
+import { NativeComposer } from '../../modules/task-handoff-composer';
+import { ComposerMentionMenu, ComposerOptionsScrollView, NativeComposerInput, useComposerMentionPicker, useComposerPicker, useNativeComposerInput } from './NativeComposerInput';
 
 const AnimatedTextInput = Animated.createAnimatedComponent(TextInput);
+const commandIcons = { review: ScanSearch, rename: Pencil, goal: Target, compact: Minimize2 };
 
 export function SessionComposer(props: SessionComposerProps) {
   const { dark, colors } = useMobileTheme();
@@ -75,9 +78,50 @@ export function SessionComposer(props: SessionComposerProps) {
   const [permissionLabelMeasurement, setPermissionLabelMeasurement] = useState<{ label: string; width: number }>();
   const expansion = props.expansion;
   const inputRef = useRef<TextInput>(null);
+  const [selectedCommandText, setSelectedCommandText] = useState<string>();
+  const editor = useNativeComposerInput({ enabled: Boolean(NativeComposer), text: props.value, mentions: props.mentions, onChange: (text, mentions) => {
+    if (selectedCommandText !== text) setSelectedCommandText(undefined);
+    props.onValueChange(text, mentions);
+  } });
+  const nativeSnapshot = editor.snapshot;
+  const focusNativeInput = editor.focus;
+  const [plainSelection, setSelection] = useState({ start: 0, end: 0 });
+  const selection = nativeSnapshot ?? plainSelection;
+  const commandTrigger = props.commandTrigger;
+  const canSuggest = props.focused && props.editable && !props.actionBusy && !props.editingLabel && !editor.composing;
+  const commandToken = commandTrigger && canSuggest
+    && selection.start === selection.end && selectedCommandText !== props.value
+    ? commandTokenAt(props.value, selection.end, commandTrigger) : undefined;
+  const commands = commandToken ? matchingCommands(commandToken.query) : [];
+  const selectCommand = (command: AiSessionCommandCandidate) => {
+    if (!commandTrigger || !commandToken || (props.sessionBusy && command.requiresIdle)) return;
+    const next = replaceCommandToken(props.value, selection.end, commandTrigger, command);
+    if (!next) return;
+    setSelectedCommandText(next.value);
+    if (NativeComposer) {
+      const suffixLength = props.value.length - commandToken.end;
+      const text = next.value.slice(commandToken.start, next.value.length - suffixLength);
+      if (nativeSnapshot) void editor.replace(nativeSnapshot.revision, commandToken.start, commandToken.end, JSON.stringify({ text })).then((accepted) => {
+        if (!accepted) setSelectedCommandText(undefined);
+      }).catch(() => setSelectedCommandText(undefined));
+      return;
+    }
+    props.onValueChange(next.value);
+    requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.setNativeProps({ selection: { start: next.cursor, end: next.cursor } });
+    });
+  };
+  const enabledCommands = commands.filter((command) => !props.sessionBusy || !command.requiresIdle);
+  const commandPicker = useComposerPicker(commands.length ? JSON.stringify([props.value, selection.end, commandTrigger]) : undefined, enabledCommands, selectCommand);
+  const mentions = useComposerMentionPicker({ editor, enabled: canSuggest && !commandToken, context: props.mentionContext, trigger: props.mentionTrigger });
   useEffect(() => {
     if (!props.focusRequestKey) return;
     const frame = requestAnimationFrame(() => {
+      if (NativeComposer) {
+        focusNativeInput(props.selectionRequestKey === props.focusRequestKey ? props.selectionEnd : undefined);
+        return;
+      }
       const input = inputRef.current;
       input?.focus();
       if (input && props.selectionRequestKey === props.focusRequestKey && props.selectionEnd !== undefined) {
@@ -85,7 +129,7 @@ export function SessionComposer(props: SessionComposerProps) {
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [props.focusRequestKey, props.selectionEnd, props.selectionRequestKey]);
+  }, [focusNativeInput, props.focusRequestKey, props.selectionEnd, props.selectionRequestKey]);
   const animatedContainerStyle = useAnimatedStyle(() => ({
     borderRadius: interpolate(expansion.value, [0, 1], [SESSION_COMPOSER_COLLAPSED_RADIUS, SESSION_COMPOSER_EXPANDED_RADIUS]),
     height: interpolate(expansion.value, [0, 1], [SESSION_COMPOSER_COLLAPSED_HEIGHT, props.expandedHeight.value]),
@@ -104,12 +148,12 @@ export function SessionComposer(props: SessionComposerProps) {
   const collapsedInputRight = sessionComposerCollapsedInputRight(modelControlsVisible);
   const animatedInputStyle = useAnimatedStyle(() => ({
     bottom: interpolate(expansion.value, [0, 1], [0, SESSION_COMPOSER_EXPANDED_INPUT_BOTTOM]),
-    left: interpolate(expansion.value, [0, 1], [collapsedInputLeft, 0]),
+    left: interpolate(expansion.value, [0, 1], [Platform.OS === 'android' ? 0 : collapsedInputLeft, 0]),
     paddingBottom: interpolate(expansion.value, [0, 1], [15, SESSION_COMPOSER_EXPANDED_INPUT_PADDING_BOTTOM]),
     paddingLeft: interpolate(expansion.value, [0, 1], [4, 14]),
     paddingRight: interpolate(expansion.value, [0, 1], [4, 14]),
     paddingTop: interpolate(expansion.value, [0, 1], [15, SESSION_COMPOSER_EXPANDED_INPUT_PADDING_TOP]),
-    right: interpolate(expansion.value, [0, 1], [collapsedInputRight, 0]),
+    right: interpolate(expansion.value, [0, 1], [Platform.OS === 'android' ? 0 : collapsedInputRight, 0]),
   }));
   // Android's expo-paste-input wrapper stretches children to its own bounds, so collapsed input
   // offsets must live on the wrapper there instead of on the TextInput.
@@ -120,7 +164,37 @@ export function SessionComposer(props: SessionComposerProps) {
       right: interpolate(expansion.value, [0, 1], [collapsedInputRight, 0]),
     };
   });
+  const actionDisabled = props.actionDisabled || editor.composing;
   return (
+    <>
+    <ComposerMentionMenu mentions={mentions} />
+    {commandPicker.visible ? <ComposerOptionsScrollView
+      accessibilityLabel={t('sessions.composer.commands')}
+      activeIndex={commandPicker.index < 0 ? -1 : commands.indexOf(enabledCommands[commandPicker.index]!)}
+      style={[styles.commandMenu, { backgroundColor: colors.surface, borderColor: colors.border }]}
+      testID="session-composer-commands"
+    >
+      {commands.map((command) => {
+        const CommandIcon = commandIcons[command.name];
+        const disabled = Boolean(props.sessionBusy && command.requiresIdle);
+        const selected = commandPicker.index >= 0 && command === enabledCommands[commandPicker.index];
+        return <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ disabled, selected }}
+          disabled={disabled}
+          key={command.name}
+          onPress={() => selectCommand(command)}
+          style={({ pressed }) => [styles.commandRow, disabled && styles.disabled, (pressed || selected) && { backgroundColor: colors.surfaceHover }]}
+          testID={`session-composer-command-${command.name}`}
+        >
+          <CommandIcon accessible={false} color={colors.textMuted} size={17} />
+          <View style={styles.commandText}>
+            <Text style={[styles.commandName, { color: colors.text }]}>{commandTrigger}{command.name}{command.argumentHintKey ? ` <${t(command.argumentHintKey)}>` : ''}</Text>
+            <Text style={[styles.commandDescription, { color: colors.textMuted }]}>{t(disabled ? 'sessions.composer.commandNeedsIdle' : command.descriptionKey)}</Text>
+          </View>
+        </Pressable>;
+      })}
+    </ComposerOptionsScrollView> : null}
     <Animated.View
       accessibilityState={{ expanded: props.focused }}
       onTouchStart={(event) => event.stopPropagation()}
@@ -163,25 +237,43 @@ export function SessionComposer(props: SessionComposerProps) {
           style={StyleSheet.absoluteFill}
           testID="session-message-paste-input"
         >
-          <AnimatedTextInput
+          {NativeComposer ? <Animated.View style={[styles.inputFrame, animatedInputStyle]}>
+            <NativeComposerInput
+              registerInput={editor.registerInput}
+              document={editor.document}
+              onSnapshot={editor.onSnapshot}
+              editable={props.editable && !props.actionBusy}
+              inputLabel={t('composer.message')}
+              placeholder={t('composer.placeholder')}
+              verticalAlignment={props.focused ? 'top' : 'center'}
+              onFocusChange={props.onFocusChange}
+              onMenuKey={commandPicker.onKey ?? mentions.onKey}
+              onContentHeight={(height) => props.onExpandedHeightChange(sessionComposerExpandedHeightForContentSize(height))}
+              testID="session-message-input"
+            />
+          </Animated.View> : <AnimatedTextInput
             ref={inputRef}
             accessibilityLabel={t('composer.message')}
             editable={props.editable && !props.actionBusy}
             multiline
             onBlur={() => props.onFocusChange(false)}
-            onChangeText={props.onValueChange}
+            onChangeText={(value) => {
+              setSelectedCommandText(undefined);
+              props.onValueChange(value);
+            }}
             onContentSizeChange={(event) => {
               props.onExpandedHeightChange(sessionComposerExpandedHeightForContentSize(event.nativeEvent.contentSize.height));
             }}
             onFocus={() => props.onFocusChange(true)}
+            onSelectionChange={({ nativeEvent }) => setSelection(nativeEvent.selection)}
             placeholder={t('composer.placeholder')}
             placeholderTextColor={colors.textPlaceholder}
             scrollEnabled={props.focused}
             style={[styles.input, styles.inputFrame, animatedInputStyle, { color: colors.text }]}
-            textAlignVertical="top"
+            textAlignVertical={props.focused ? 'top' : 'center'}
             testID="session-message-input"
             value={props.value}
-          />
+          />}
         </TextInputWrapper>
       </Animated.View>
       <View pointerEvents="box-none" style={styles.toolbar}>
@@ -248,14 +340,20 @@ export function SessionComposer(props: SessionComposerProps) {
               </Animated.View>}
             </PermissionMenu>
           </Animated.View> : null}
-          {permissionOptions.length ? <Text
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
-            onLayout={(event) => setPermissionLabelMeasurement({ label: currentPermissionLabel, width: event.nativeEvent.layout.width })}
-            style={styles.permissionTextMeasurement}
+          {permissionOptions.length ? <View
+            pointerEvents="none"
+            style={StyleSheet.absoluteFill}
+            testID="session-permission-label-measurement"
           >
-            {currentPermissionLabel}
-          </Text> : null}
+            <Text
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              onLayout={(event) => setPermissionLabelMeasurement({ label: currentPermissionLabel, width: event.nativeEvent.layout.width })}
+              style={styles.permissionTextMeasurement}
+            >
+              {currentPermissionLabel}
+            </Text>
+          </View> : null}
         </View>}
         <View style={styles.trailingTools}>
         {modelControlsVisible ? <ModelSettingsMenu noModelHint={noModelHint} provider={props.provider} cancelLabel={t('common.cancel')} disabled={Boolean(props.actionBusy || props.modelSelectionBusy || props.reasoningEffortBusy)} formatModelGroupSummary={(model, count) => t('sessions.modelGroupSummary', { model, count })} modelGroups={modelGroups} modelSelection={props.modelSelection} onModelChange={(selection) => props.onModelSelectionChange?.(selection)} onReasoningChange={(effort) => props.onReasoningEffortChange?.(effort)} reasoningEffort={props.reasoningEffort} reasoningEnabled={Boolean(props.reasoningEffortEnabled)} reasoningTitle={t('sessions.reasoningEffort')} title={t('sessions.model')}>
@@ -267,11 +365,11 @@ export function SessionComposer(props: SessionComposerProps) {
         <Pressable
           accessibilityLabel={primaryActionLabel}
           accessibilityRole="button"
-          accessibilityState={{ busy: props.actionBusy, disabled: props.actionDisabled }}
-          disabled={props.actionDisabled}
-          onPress={props.onAction}
+          accessibilityState={{ busy: props.actionBusy, disabled: actionDisabled }}
+          disabled={actionDisabled}
+          onPress={() => editor.runWhenCurrent(props.onAction)}
           testID="session-composer-action"
-          style={({ pressed }) => [styles.actionButton, { backgroundColor: props.action === 'stop' ? colors.destructiveButton : colors.primaryButton }, pressed && styles.pressed, props.actionDisabled && styles.disabled]}
+          style={({ pressed }) => [styles.actionButton, { backgroundColor: props.action === 'stop' ? colors.destructiveButton : colors.primaryButton }, pressed && styles.pressed, actionDisabled && styles.disabled]}
         >
           {props.actionBusy
             ? <ActivityIndicator color="#ffffff" size="small" testID="session-composer-action-loading" />
@@ -280,6 +378,7 @@ export function SessionComposer(props: SessionComposerProps) {
         </View>
       </View>
     </Animated.View>
+    </>
   );
 }
 
@@ -306,6 +405,11 @@ const styles = StyleSheet.create({
     shadowRadius: 16,
   },
   input: { fontSize: SESSION_COMPOSER_INPUT_FONT_SIZE, lineHeight: SESSION_COMPOSER_INPUT_LINE_HEIGHT },
+  commandMenu: { borderRadius: 8, borderWidth: StyleSheet.hairlineWidth, maxHeight: 176 },
+  commandRow: { alignItems: 'center', flexDirection: 'row', gap: 8, minHeight: 48, paddingHorizontal: 12, paddingVertical: 4 },
+  commandText: { flex: 1 },
+  commandName: { fontSize: 14, fontWeight: '500' },
+  commandDescription: { fontSize: 12 },
   inputFrame: { position: 'absolute', top: 0 },
   toolbar: { alignItems: 'center', bottom: 0, flexDirection: 'row', height: SESSION_COMPOSER_TOOLBAR_HEIGHT, justifyContent: 'space-between', left: 0, paddingHorizontal: 8, position: 'absolute', right: 0 },
   leadingTools: { alignItems: 'center', flexDirection: 'row' },

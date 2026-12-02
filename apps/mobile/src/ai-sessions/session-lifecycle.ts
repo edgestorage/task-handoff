@@ -1,6 +1,6 @@
 import type { ControlPlaneClient } from '@task-handoff/control-plane-client';
-import { directoryAiSessionProviderCapability, type ControlPlaneInstanceDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
-import { AiAgentKindSchema, type AiSessionCreateWorkspaceSelection, type AiSessionGitSelection, type AiSessionMessageAttachmentRef, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionReasoningEffort, type AiSessionSendMode } from '@task-handoff/protocol/ai-sessions';
+import { directoryAiSessionProviderCapability, supportsDirectoryAiSessionMessageMentions, type ControlPlaneInstanceDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
+import { AiAgentKindSchema, type AiSessionCreateWorkspaceSelection, type AiSessionGitSelection, type AiSessionMessageAttachmentRef, type AiSessionMessageRefInput, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionReasoningEffort, type AiSessionSendMode } from '@task-handoff/protocol/ai-sessions';
 import type { ValueStore } from '../platform/secure-storage';
 
 const CREATE_REQUEST_VERSION = 1;
@@ -19,7 +19,7 @@ export async function createMobileAiSession(client: ControlPlaneClient, input: {
   mode?: AiSessionSendMode;
   storyId?: string;
   clientRequestId: string;
-}) {
+} & Partial<Pick<AiSessionMessageRefInput, 'mentions' | 'references'>>) {
   if (!input.instance.ready || input.instance.connectionStatus !== 'online') throw lifecycleError('INSTANCE_OFFLINE', 'The instance is offline. Start or repair it from the desktop app.');
   if (!input.instance.availableAgents.some((agent) => agent.id === input.agent)) throw lifecycleError('AGENT_UNAVAILABLE', 'The selected agent is unavailable. Install or repair it from the desktop app.');
   const agent = AiAgentKindSchema.safeParse(input.agent);
@@ -39,7 +39,8 @@ export async function createMobileAiSession(client: ControlPlaneClient, input: {
     modelSelection: input.modelSelection,
     reasoningEffort: input.reasoningEffort,
     attachments: input.attachments ?? [],
-    references: [],
+    references: input.references ?? [],
+    ...(input.mentions?.length && supportsDirectoryAiSessionMessageMentions(input.instance.capabilities) ? { mentions: input.mentions } : {}),
     ...(input.storyId ? { storyId: input.storyId } : {}),
   });
 }
@@ -60,7 +61,7 @@ export class MobileAiSessionCreateRequestStore {
   getOrCreate(
     controlPlaneId: string,
     instanceId: string,
-    input: { agent: string; cwdFolderId?: string; gitSelection?: AiSessionGitSelection; workspaceSelection?: AiSessionCreateWorkspaceSelection; message: string; permissionMode?: AiSessionPermissionMode; modelSelection?: AiSessionModelSelection; attachments?: readonly { kind: string; name: string; size: number }[] },
+    input: { agent: string; cwdFolderId?: string; gitSelection?: AiSessionGitSelection; workspaceSelection?: AiSessionCreateWorkspaceSelection; message: string; permissionMode?: AiSessionPermissionMode; modelSelection?: AiSessionModelSelection; attachments?: readonly { kind: string; name: string; size: number }[] } & Partial<Pick<AiSessionMessageRefInput, 'mentions' | 'references'>>,
     createId: () => string,
   ) {
     return this.enqueue(async () => {

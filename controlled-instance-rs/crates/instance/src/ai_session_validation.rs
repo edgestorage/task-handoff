@@ -394,6 +394,7 @@ fn validate_create(body: &Value, reference_variant: bool) -> Result<Value, Vec<I
     if let Some(references) = references(object.get("references"), &mut issues) {
         normalized.insert("references".to_string(), Value::Array(references));
     }
+    normalize_mentions(object, &mut normalized, &mut issues);
     if normalized
         .get("message")
         .and_then(Value::as_str)
@@ -456,6 +457,7 @@ fn validate_create(body: &Value, reference_variant: bool) -> Result<Value, Vec<I
             "clientRequestId",
             "attachments",
             "references",
+            "mentions",
             "agent",
             "cwd",
             "cwdFolderId",
@@ -556,6 +558,7 @@ fn validate_message(body: &Value, reference_variant: bool) -> Result<Value, Vec<
     if let Some(references) = references(object.get("references"), &mut issues) {
         normalized.insert("references".to_string(), Value::Array(references));
     }
+    normalize_mentions(object, &mut normalized, &mut issues);
     if normalized
         .get("message")
         .and_then(Value::as_str)
@@ -583,6 +586,7 @@ fn validate_message(body: &Value, reference_variant: bool) -> Result<Value, Vec<
             "clientRequestId",
             "attachments",
             "references",
+            "mentions",
         ],
         &mut issues,
         &[] as &[String],
@@ -1310,6 +1314,30 @@ fn attachment_branch(
     }
 }
 
+fn normalize_mentions(input: &Map<String, Value>, output: &mut Map<String, Value>, issues: &mut Vec<Issue>) {
+    let Some(value) = input.get("mentions") else { return };
+    let Some(text) = output.get("message").and_then(Value::as_str) else { return };
+    let mentions = value.as_array().filter(|values| values.len() <= 100).and_then(|values| {
+        values.iter().map(|span| {
+            let mut span = span.as_object()?.clone();
+            let target = reference(span.get("reference")?, &[], &mut Vec::new())?;
+            span.insert("reference".to_string(), target);
+            Some(Value::Object(span))
+        }).collect::<Option<Vec<_>>>()
+    }).map(Value::Array);
+    let references = output.get("references").cloned()
+        .and_then(|value| serde_json::from_value::<Vec<controlled_instance_ai_session::AiSessionReference>>(value).ok());
+    if let (Some(mentions), Some(references)) = (mentions, references) {
+        if controlled_instance_ai_session::read_ai_session_mention_spans(text, &mentions)
+            .is_some_and(|spans| controlled_instance_ai_session::ai_session_mention_targets_match(&spans, &references))
+        {
+            output.insert("mentions".to_string(), mentions);
+            return;
+        }
+    }
+    issues.push(Issue::new(path(&["mentions"]), "Mention ranges must match the message and its references."));
+}
+
 fn references(value: Option<&Value>, issues: &mut Vec<Issue>) -> Option<Vec<Value>> {
     let Some(value) = value else {
         return Some(Vec::new());
@@ -1353,10 +1381,10 @@ fn reference(value: &Value, path: &[String], issues: &mut Vec<Issue>) -> Option<
         return None;
     };
     let kind = object.get("kind").and_then(Value::as_str);
-    let Some(kind @ ("skill" | "app" | "plugin")) = kind else {
+    let Some(kind @ ("skill" | "app" | "plugin" | "file" | "directory")) = kind else {
         issues.push(Issue::new(
             append_path(path, "kind"),
-            "Invalid discriminator value. Expected 'skill' | 'app' | 'plugin'",
+            "Invalid discriminator value. Expected 'skill' | 'app' | 'plugin' | 'file' | 'directory'",
         ));
         return None;
     };
@@ -1396,6 +1424,13 @@ fn reference(value: &Value, path: &[String], issues: &mut Vec<Issue>) -> Option<
             } else {
                 true
             }
+        }
+        "file" | "directory" => {
+            let valid = controlled_instance_ai_session::is_workspace_reference_path(&path_value);
+            if !valid {
+                issues.push(Issue::new(append_path(path, "path"), "File and directory paths must be relative to the session cwd."));
+            }
+            valid
         }
         _ => false,
     };
@@ -2086,7 +2121,7 @@ fn owned_path<P: AsRef<str>>(path: &[P]) -> Vec<String> {
 }
 
 fn trim_js_whitespace(value: &str) -> &str {
-    value.trim_matches(|character: char| character.is_whitespace() || character == '\u{feff}')
+    value.trim_matches(controlled_instance_core::text::is_js_whitespace)
 }
 
 fn zod_string_len(value: &str) -> usize {
@@ -2118,6 +2153,27 @@ fn prefixed_identifier(value: &str, prefix: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn mention_ranges_validate_first_messages_and_sends_against_utf16_and_targets() {
+        let target = json!({"kind": "file", "name": "README.md", "path": "docs/README.md"});
+        let mentions = json!([{"start": 3, "end": 13, "reference": target}]);
+        let body = json!({"message": "  😀 @README.md  ", "references": [target], "mentions": mentions});
+        let sent = normalize_ai_session_message_body(&body).unwrap();
+        assert_eq!(sent["message"], "😀 @README.md");
+        assert_eq!(sent["mentions"], mentions);
+        let mut created = body.clone();
+        created["agent"] = json!("codex");
+        created["cwd"] = json!({"type": "runtime-path", "path": "/workspace"});
+        created["clientRequestId"] = json!("mentions-create");
+        assert_eq!(normalize_ai_session_create_body(&created).unwrap()["mentions"], mentions);
+        let mut invalid = body.clone();
+        invalid["mentions"][0]["start"] = json!(1);
+        assert!(normalize_ai_session_message_body(&invalid).is_err());
+        invalid = body;
+        invalid["references"] = json!([]);
+        assert!(normalize_ai_session_message_body(&invalid).is_err());
+    }
 
     fn errors(value: Value) -> Vec<String> {
         normalize_ai_session_create_body(&value).expect_err("request should be rejected")

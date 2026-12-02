@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["TaskHandoffComposerModule"] },
+  "android": { "modules": ["expo.modules.taskhandoffcomposer.TaskHandoffComposerModule"] }
+}

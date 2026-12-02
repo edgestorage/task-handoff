@@ -17,6 +17,7 @@ require.extensions[".ts"] = (module, filename) => {
 
 const { AppRuntimeManager } = require("../packages/app-runtime/src/runtime.ts");
 const { createAiSessionRegistry } = require("../packages/ai-session-runtime/src/ai-session-registry.ts");
+const { acceptedAiSessionUserMessage } = require("../packages/ai-session-runtime/src/ai-session-control.ts");
 const { createWebApp } = require("../packages/controlled-instance/src/web/server.ts");
 
 const instanceId = "inst_queue_pause_route";
@@ -89,6 +90,9 @@ async function createRuntime() {
       supportsProviderReload: () => false,
       async startMessage(session, input) {
         sent.push(input.message);
+        if (input.mentions?.length) {
+          session = aiSessions.patch(session.id, { status: "running", phase: "thinking", activeTurnId: "turn_1", userPrompt: input.message, userMessage: acceptedAiSessionUserMessage(input) });
+        }
         return { session, provider: "codex", action: "send", turnId: "turn_1" };
       },
       async interrupt(session) {
@@ -138,5 +142,38 @@ test("the controlled-instance queue pause route reports an unknown session as no
   } finally {
     await app.close();
     restore();
+  }
+});
+
+test("an annotated queued send reaches the retained turn body without changing the v0.0.65 read shape", async () => {
+  const { aiSessions, app, restore, dataRoot } = await createRuntime();
+  try {
+    const session = aiSessions.start({ agent: "codex", creationSource: "ai-session", status: "running", phase: "thinking", activeTurnId: "turn_1" });
+    const message = "\u{1F600} @docs @docs";
+    const reference = { kind: "directory", name: "docs", path: "work/docs" };
+    const mentions = [{ start: 9, end: 14, reference }];
+    const pathForSession = `/api/ai-sessions/${session.id}`;
+    const sent = await app.inject({ method: "POST", url: `${pathForSession}/messages`, payload: { message, references: [reference], mentions, mode: "queue" } });
+    assert.equal(sent.statusCode, 200, sent.body);
+    assert.equal(sent.json().data.action, "queue");
+    const queue = await app.inject({ method: "GET", url: `${pathForSession}/queue` });
+    assert.equal("mentions" in queue.json().data.items[0], false);
+    const queued = aiSessions.get(session.id).queue.items[0];
+    assert.deepEqual(queued.mentions, mentions);
+    aiSessions.complete(session.id, "done");
+    assert.equal(await waitFor(() => !aiSessions.get(session.id).queue.items.length), true);
+    const route = `${pathForSession}/turns/turn_1`;
+    const plain = (await app.inject({ method: "GET", url: route })).json().data;
+    assert.deepEqual(plain.body.turn.userMessages[0], { id: queued.messageId, text: message, attachments: [] });
+    const headers = { "x-task-handoff-ai-session-mentions": "1" };
+    const rich = (await app.inject({ method: "GET", url: route, headers })).json().data;
+    assert.deepEqual(rich.body.turn.userMessages[0], { id: queued.messageId, text: message, attachments: [], mentions });
+    assert.equal(rich.revision, plain.revision);
+    const readAgain = await app.inject({ method: "GET", url: `${route}?revision=${rich.revision}`, headers });
+    assert.deepEqual(readAgain.json().data, { kind: "not-modified", revision: rich.revision });
+  } finally {
+    await app.close();
+    restore();
+    fs.rmSync(dataRoot, { recursive: true, force: true });
   }
 });

@@ -317,6 +317,9 @@ fn normalize_queue_item(value: &Value) -> Option<Value> {
     {
         item.insert("messageId".to_string(), Value::String(message_id));
     }
+    if let Some(mentions) = crate::mention_spans::retain_mention_spans(&message, record.get("mentions")) {
+        item.insert("mentions".to_string(), mentions);
+    }
     item.insert("message".to_string(), Value::String(message));
     item.insert("attachments".to_string(), Value::Array(attachments));
     item.insert("references".to_string(), Value::Array(references));
@@ -419,6 +422,7 @@ fn normalize_reference(value: &Value) -> Option<Value> {
         "plugin" => path.strip_prefix("plugin://").is_some_and(|id| {
             !id.is_empty() && !id.contains('/') && !id.chars().any(char::is_whitespace)
         }),
+        "file" | "directory" => crate::is_workspace_reference_path(&path),
         _ => false,
     };
     valid.then(|| serde_json::json!({ "kind": kind, "name": name, "path": path }))
@@ -698,13 +702,20 @@ fn normalize_user_messages(value: Option<&Value>) -> Result<Option<Vec<Value>>, 
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        let message = serde_json::json!({
+        let text = text.trim_matches(controlled_instance_core::text::is_js_whitespace);
+        let mut message = serde_json::json!({
             "id": id,
-            "text": text.trim(),
+            "text": text,
             "attachments": attachments,
         });
+        if let Some(mentions) = crate::mention_spans::retain_mention_spans(text, record.get("mentions")) {
+            message["mentions"] = mentions;
+        }
         if let Some((_, existing)) = by_id.iter_mut().find(|(known, _)| known == &id) {
             let replace = existing.as_ref().is_none_or(|existing| {
+                if existing.get("mentions").is_some() != message.get("mentions").is_some() {
+                    return message.get("mentions").is_some();
+                }
                 existing
                     .get("attachments")
                     .and_then(Value::as_array)

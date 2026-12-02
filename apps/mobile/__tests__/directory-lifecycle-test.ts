@@ -1,4 +1,5 @@
 import type { ControlPlaneClient } from '@task-handoff/control-plane-client';
+import { AiSessionCreateRefInputSchema, type AiSessionMentionSpan } from '@task-handoff/protocol/ai-sessions';
 import { ControlPlaneInstanceDirectoryEntrySchema, ControlPlaneNodeDirectoryEntrySchema } from '@task-handoff/protocol/control-plane-directory';
 
 import { createMobileAiSession, lifecycleGuidance, MobileAiSessionCreateRequestStore } from '../src/ai-sessions/session-lifecycle';
@@ -33,6 +34,17 @@ test('create owns stable idempotency identity and accepts created or already-cre
   expect(create.mock.calls[0][1].clientRequestId).toBe(create.mock.calls[1][1].clientRequestId);
   expect(create.mock.calls[0][1].cwdFolderId).toBe('folder-1');
   expect(create.mock.calls[0][1].permissionMode).toBe('full-access');
+});
+
+test('create gates mention positions on the directory capability and keeps the exact reference', async () => {
+  const create = jest.fn().mockResolvedValue({ disposition: 'created' });
+  const api = { aiSessions: { create } } as unknown as ControlPlaneClient;
+  const mention: AiSessionMentionSpan = { start: 6, end: 11, reference: { kind: 'file', name: 'file', path: 'folder/file' } };
+  const input = { instance, agent: 'codex', message: '@file @file', clientRequestId: 'mobile-request-1', mentions: [mention], references: [mention.reference] };
+  await createMobileAiSession(api, input);
+  await createMobileAiSession(api, { ...input, instance: { ...instance, capabilities: { ...instance.capabilities!, aiSessionMessageMentions: true } } });
+  expect(create.mock.calls[0][1]).not.toHaveProperty('mentions');
+  expect(AiSessionCreateRefInputSchema.parse(create.mock.calls[1][1])).toMatchObject({ mentions: [mention], references: [mention.reference] });
 });
 
 test('new session selection honors a requested instance and exposes readiness guidance', () => {

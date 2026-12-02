@@ -6,6 +6,7 @@ import type {
   AiSessionCreationSource,
   AiSessionMessageAttachment,
   AiSessionMessageAttachmentMeta,
+  AiSessionMentionSpan,
   AiSessionConversationAttachment,
   AiSessionPermissionMode,
   AiSessionLineage,
@@ -31,6 +32,7 @@ export type AiSessionSendInput = {
   clientRequestId?: string;
   attachments?: AiSessionMessageAttachment[];
   references?: AiSessionReference[];
+  mentions?: AiSessionMentionSpan[];
   permissionMode?: AiSessionPermissionMode;
   /** Internal controlled-instance identity; never accepted from the public wire model. */
   messageId?: string;
@@ -42,6 +44,13 @@ export type AiSessionSendInput = {
   /** Provider-private Story tool allowlist; never persisted or accepted from public wire input. */
   storyAgentTools?: AiSessionAgentToolName[];
 };
+
+export function acceptedAiSessionUserMessage(input: AiSessionSendInput, id = input.messageId) {
+  return id ? {
+    id, text: input.message, attachments: input.userMessageAttachments || [],
+    ...(input.mentions?.length ? { mentions: input.mentions } : {}),
+  } : undefined;
+}
 
 export type AiSessionApprovalDecision = AiSessionApprovalInput["decision"];
 export type { AiSessionActionResult } from "@task-handoff/protocol/ai-sessions";
@@ -386,7 +395,7 @@ export class AiSessionController {
     const mode = input.mode || "auto";
     const prepared = this.prepareMessage(session, { ...input, message });
     if (mode === "queue" || (mode === "auto" && isSessionBusy(session))) {
-      const queued = this.registry.enqueueMessage(session.id, message, prepared.attachments || [], input.references || [], input.permissionMode, prepared.messageId);
+      const queued = this.registry.enqueueMessage(session.id, message, prepared.attachments || [], input.references || [], input.permissionMode, prepared.messageId, input.mentions);
       if (!queued) {
         throw aiSessionControlError("AI_SESSION_NOT_FOUND", "AI session not found.", 404);
       }
@@ -519,6 +528,7 @@ export class AiSessionController {
         attachments: dispatch.attachments,
         userMessageAttachments: queuedConversationAttachments(item.attachments),
         references: item.references,
+        mentions: item.mentions,
         permissionMode: item.permissionMode,
       }, { rollbackAttachmentsOnError: false });
       const updated = this.registry.removeQueuedMessage(session.id, item.id);
@@ -542,6 +552,7 @@ export class AiSessionController {
       attachments: dispatch.attachments,
       userMessageAttachments: queuedConversationAttachments(item.attachments),
       references: item.references,
+      mentions: item.mentions,
     }, { rollbackAttachmentsOnError: false });
     const updated = this.registry.removeQueuedMessage(session.id, item.id);
     return { ...result, session: updated || result.session, action: "steer" as const, queueId: item.id };
@@ -598,7 +609,7 @@ export class AiSessionController {
     if (!aiSessionMessageHasContent({
       message,
       attachments: attachmentUpdate?.attachments || item.attachments,
-      references: item.references,
+      references: item.mentions?.length && item.message !== message.trim() ? [] : item.references,
     })) {
       if (replacementMessageId) this.registry.rollbackMessageAttachments(sessionId, replacementMessageId);
       throw aiSessionControlError("AI_SESSION_MESSAGE_EMPTY", "A message, attachment, or reference is required.");
@@ -717,6 +728,7 @@ function sendOperationFingerprint(sessionId: string, input: AiSessionSendInput) 
     input.permissionMode || null,
     input.references || [],
     input.attachments?.map((attachment) => attachment.id) || [],
+    ...(input.mentions?.length ? [input.mentions] : []),
   ])).digest("hex");
 }
 

@@ -1,6 +1,8 @@
 import { z } from "zod";
 import {
   AI_SESSION_ATTACHMENT_DRAFT_STREAM_CHUNK_BYTES,
+  AI_SESSION_MENTIONS_HEADER,
+  type AiSessionMentionSpan,
   AiSessionApprovalInputSchema,
   AiSessionActionCompatibleResponseSchema,
   AiSessionCreateRefInputSchema,
@@ -172,8 +174,8 @@ export function createControlPlaneAiSessionsApi(transport: ControlPlaneClientTra
       if (agents.length) query.set("agents", agents.join(","));
       return requestData(`/api/controlled-instances/${encodeURIComponent(instanceId)}/ai-sessions/history?${query}`, AiSessionHistoryListSchema, { signal });
     },
-    historyDetail(instanceId: string, aiSessionId: string, signal?: AbortSignal) {
-      return requestData(`/api/controlled-instances/${encodeURIComponent(instanceId)}/ai-sessions/history/${encodeURIComponent(aiSessionId)}?hierarchy=subagents`, AiSessionHistoryDetailSchema, { signal });
+    historyDetail(instanceId: string, aiSessionId: string, signal?: AbortSignal, mentions = false) {
+      return requestData(`/api/controlled-instances/${encodeURIComponent(instanceId)}/ai-sessions/history/${encodeURIComponent(aiSessionId)}?hierarchy=subagents`, AiSessionHistoryDetailSchema, { signal, ...(mentions ? { headers: { [AI_SESSION_MENTIONS_HEADER]: "1" } } : {}) });
     },
     detail(instanceId: string, aiSessionId: string, revision?: string, signal?: AbortSignal) {
       const query = revision ? `?revision=${encodeURIComponent(revision)}` : "";
@@ -183,9 +185,9 @@ export function createControlPlaneAiSessionsApi(transport: ControlPlaneClientTra
       const query = revision ? `?revision=${encodeURIComponent(revision)}` : "";
       return requestData(`${sessionRoute(instanceId, aiSessionId)}/turns${query}`, AiSessionTurnIndexReadSchema, { signal });
     },
-    turnBody(instanceId: string, aiSessionId: string, turnId: string, revision?: string, signal?: AbortSignal) {
+    turnBody(instanceId: string, aiSessionId: string, turnId: string, revision?: string, signal?: AbortSignal, mentions = false) {
       const query = revision ? `?revision=${encodeURIComponent(revision)}` : "";
-      return requestData(`${sessionRoute(instanceId, aiSessionId)}/turns/${encodeURIComponent(turnId)}${query}`, AiSessionTurnBodyReadSchema, { signal });
+      return requestData(`${sessionRoute(instanceId, aiSessionId)}/turns/${encodeURIComponent(turnId)}${query}`, AiSessionTurnBodyReadSchema, { signal, ...(mentions ? { headers: { [AI_SESSION_MENTIONS_HEADER]: "1" } } : {}) });
     },
     timeline(instanceId: string, aiSessionId: string, revision?: string, signal?: AbortSignal) {
       const query = revision ? `?revision=${encodeURIComponent(revision)}` : "";
@@ -265,6 +267,7 @@ export function createControlPlaneAiSessionsApi(transport: ControlPlaneClientTra
       mode?: AiSessionSendMode;
       attachments?: AiSessionMessageAttachmentRef[];
       references?: AiSessionReference[];
+      mentions?: AiSessionMentionSpan[];
       permissionMode?: AiSessionPermissionMode;
       clientRequestId?: string;
     }) {

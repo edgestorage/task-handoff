@@ -14,7 +14,7 @@
       class="ai-session-user-prompt-content"
       :class="{ expanded, 'has-overflow': hasOverflow }"
     >
-      <MarkdownContent v-if="content" :content="content" :code-tools="codeTools" />
+      <AiSessionUserMessageContent v-if="prompt.content" :content="prompt.content" :mentions="prompt.mentions" :code-tools="codeTools" :open-path="openPath" />
     </div>
     <footer class="ai-session-user-prompt-actions" :aria-label="t('sessions.timeline.turnActions')">
       <button
@@ -52,10 +52,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Check, ChevronDown, Copy } from "@lucide/vue";
-import MarkdownContent from "@task-handoff/web-theme/MarkdownContent.vue";
-import type { AiSessionUserMessageDetail } from "@task-handoff/protocol/ai-sessions";
+import type { AiSessionMentionSpan, AiSessionUserMessageDetail } from "@task-handoff/protocol/ai-sessions";
 import { Button } from "../ui/button";
 import AiSessionMessageAttachments from "./AiSessionMessageAttachments.vue";
+import AiSessionUserMessageContent from "./AiSessionUserMessageContent.vue";
 
 const props = withDefaults(defineProps<{
   codeTools?: { copiedLabel: string; copyLabel: string; plainTextLabel: string };
@@ -63,6 +63,7 @@ const props = withDefaults(defineProps<{
   instanceId?: string;
   sessionId?: string;
   userMessages?: AiSessionUserMessageDetail[];
+  openPath?: (path: string) => void;
   timestamp: string;
   tone?: "detail" | "board";
 }>(), {
@@ -94,6 +95,21 @@ const formattedDateTime = computed(() => formatTimestamp(props.timestamp, {
 const attachmentMessages = computed(() => props.instanceId && props.sessionId
   ? props.userMessages.filter((message) => message.attachments.length)
   : []);
+const prompt = computed(() => {
+  if (!props.userMessages.some((message) => message.mentions?.length)) return { content: props.content };
+  const mentions: AiSessionMentionSpan[] = [];
+  let content = "";
+  for (const message of props.userMessages) {
+    if (!message.text) continue;
+    if (content) content += "\n\n";
+    const offset = content.length;
+    for (const span of message.mentions || []) {
+      mentions.push({ ...span, start: span.start + offset, end: span.end + offset });
+    }
+    content += message.text;
+  }
+  return { content, mentions };
+});
 
 function formatTimestamp(value: string, options: Intl.DateTimeFormatOptions) {
   return value ? new Intl.DateTimeFormat(locale.value, options).format(new Date(value)) : "";
@@ -139,9 +155,9 @@ async function toggleExpanded() {
 }
 
 async function copyContent() {
-  if (!props.content || !navigator.clipboard?.writeText) return;
+  if (!prompt.value.content || !navigator.clipboard?.writeText) return;
   try {
-    await navigator.clipboard.writeText(props.content);
+    await navigator.clipboard.writeText(prompt.value.content);
   } catch {
     return;
   }
@@ -152,7 +168,7 @@ async function copyContent() {
   }, 1_500);
 }
 
-watch(() => props.content, () => {
+watch(() => prompt.value.content, () => {
   heightAnimation?.cancel();
   heightAnimation = undefined;
   if (contentElement.value) contentElement.value.style.maxHeight = "";

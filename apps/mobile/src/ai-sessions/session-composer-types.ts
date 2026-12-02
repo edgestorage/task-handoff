@@ -1,6 +1,7 @@
-import type { AiSessionModelSelection, AiSessionPermissionMode, AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
+import type { AiSessionMentionSpan, AiSessionModelSelection, AiSessionPermissionMode, AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
 import type { AiSessionModelGroup } from '@task-handoff/control-plane-client';
 import type { SharedValue } from 'react-native-reanimated';
+import type { ComposerMentionContext } from './use-composer-mentions';
 
 export type SessionComposerAction = 'save' | 'send' | 'stop';
 
@@ -10,6 +11,7 @@ export type SessionComposerProps = {
   actionBusy: boolean;
   actionDisabled: boolean;
   cancelEditLabel?: string;
+  commandTrigger?: string;
   editable: boolean;
   editingLabel?: string;
   expandedHeight: SharedValue<number>;
@@ -18,6 +20,9 @@ export type SessionComposerProps = {
   focused: boolean;
   focusRequestKey?: number;
   imageDisabled: boolean;
+  mentionContext?: ComposerMentionContext;
+  mentions?: AiSessionMentionSpan[];
+  mentionTrigger?: string;
   permissionMode: AiSessionPermissionMode;
   permissionModes: AiSessionPermissionMode[];
   provider?: string;
@@ -30,6 +35,7 @@ export type SessionComposerProps = {
   runtimeFileDisabled: boolean;
   selectionEnd?: number;
   selectionRequestKey?: number;
+  sessionBusy?: boolean;
   value: string;
   onAction(): void;
   onAddFile(): void;
@@ -43,5 +49,5 @@ export type SessionComposerProps = {
   onPermissionModeChange(mode: AiSessionPermissionMode): void;
   onModelSelectionChange?(selection: AiSessionModelSelection): void;
   onReasoningEffortChange?(effort: AiSessionReasoningEffort): void;
-  onValueChange(value: string): void;
+  onValueChange(value: string, mentions?: AiSessionMentionSpan[]): void;
 };

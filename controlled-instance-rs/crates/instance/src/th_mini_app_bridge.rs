@@ -1331,6 +1331,7 @@ impl ThMiniAppBridgeController {
                     client_request_id: Some(client_request_id),
                     attachments: Vec::new(),
                     references: Vec::new(),
+                    mentions: Vec::new(),
                     permission_mode: Some(AiSessionPermissionMode::Ask),
                 },
             })

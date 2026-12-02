@@ -13,11 +13,10 @@ import type { AiSessionModelGroup } from "@task-handoff/control-plane-client";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../ui/context-menu";
 import { Popover, PopoverContent } from "../ui/popover";
-import { Textarea } from "../ui/textarea";
 import { ScrollArea } from "../ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
-import { mentionCandidateIndex, mentionCandidateKey, mentionTokenAt, reconcileMentionBindings, replaceMentionToken, type AiSessionMentionBinding } from "./mentions";
-import { commandTokenAt, matchingCommands, parseAiSessionCommand, replaceCommandToken, type AiSessionCommandCandidate } from "./commands";
+import { mentionCandidateIndex, mentionCandidateKey, mentionTokenAt, replaceMentionToken, type AiSessionMentionBinding } from "./mentions";
+import { commandTokenAt, matchingCommands, parseAiSessionCommand, replaceCommandToken, type AiSessionCommandCandidate } from "@task-handoff/control-plane-client";
 import { useAiSessionMentions, type AiSessionMentionContext } from "./useAiSessionMentions";
 import { useAiSessionPermissionMode } from "../../apps/control-plane/useAiSessionPermissionMode";
 import { AI_SESSION_COMPOSER_MAX_ROWS, AI_SESSION_COMPOSER_MIN_ROWS, useAiSessionComposerMinRows } from "../../apps/control-plane/useAiSessionComposerMinRows";
@@ -28,6 +27,8 @@ import { AI_SESSION_DEFAULT_MAX_FILE_ATTACHMENT_BYTES } from "@task-handoff/prot
 import { scrollHorizontalOverflow, updateHorizontalOverflowFromEvent, vHorizontalOverflow } from "../../lib/horizontalOverflow";
 import AiSessionImagePreview from "./AiSessionImagePreview.vue";
 import AiSessionModelMenu from "./AiSessionModelMenu.vue";
+import AiSessionComposerInput from "./AiSessionComposerInput.vue";
+import type { composerDraft } from "./composerDocument";
 
 export type AiSessionComposerAttachment = {
   id: string;
@@ -100,17 +101,18 @@ const emit = defineEmits<{
 }>();
 const { locale, t } = useI18n();
 
-const draft = computed({
-  get: () => props.modelValue,
-  set: (value: string | number) => emit("update:modelValue", String(value)),
-});
-
 const MAX_ATTACHMENTS = 6;
 const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 const MAX_TOTAL_ATTACHMENT_BYTES = 40 * 1024 * 1024;
 const SUPPORTED_IMAGE_MIME = new Set(["image/bmp", "image/gif", "image/jpeg", "image/png", "image/webp"]);
 const composerEl = ref<HTMLFormElement>();
-const inputEl = ref<unknown>();
+const inputEl = ref<InstanceType<typeof AiSessionComposerInput>>();
+const inputKey = computed(() => {
+  const context = props.mentionContext;
+  return JSON.stringify([props.suggestionKey || props.permissionKey, props.editingLabel,
+    context?.instanceId, context?.provider, context?.cwd,
+    context?.kind === "session" ? context.sessionId : context?.cwdFolderId]);
+});
 const { composerMinRows, setComposerMinRows } = useAiSessionComposerMinRows();
 const attachments = computed(() => props.attachments || []);
 const mentionBindings = computed(() => props.mentionBindings || []);
@@ -171,7 +173,7 @@ const SUGGESTION_BADGE_FALLBACK_WIDTH = 132;
 const suggestionBadgeEl = ref<HTMLElement>();
 const suggestionBadgeWidth = ref(0);
 const suggestionInputStyle = computed(() => suggestionBadgeVisible.value
-  ? { paddingRight: `${(suggestionBadgeWidth.value || SUGGESTION_BADGE_FALLBACK_WIDTH) + 28}px` }
+  ? { "--ai-composer-input-padding-right": `${(suggestionBadgeWidth.value || SUGGESTION_BADGE_FALLBACK_WIDTH) + 28}px` }
   : undefined);
 let stopSuggestionBadgeResize: (() => void) | undefined;
 
@@ -305,7 +307,7 @@ function updateModelMenuOpen(open: boolean) {
 }
 
 function resizeInput() {
-  const element = textareaElement();
+  const element = inputEl.value?.element();
   if (!element) {
     return;
   }
@@ -322,20 +324,11 @@ function resizeInput() {
   element.style.overflowY = element.scrollHeight > availableHeight ? "auto" : "hidden";
 }
 
-function textareaElement() {
-  const value = inputEl.value as { $el?: Element } | HTMLTextAreaElement | undefined;
-  return value instanceof HTMLTextAreaElement
-    ? value
-    : value?.$el instanceof HTMLTextAreaElement
-      ? value.$el
-      : undefined;
-}
-
 let stopComposerHeightResize: (() => void) | undefined;
 
 function startComposerHeightResize(event: PointerEvent) {
   if (event.button !== 0) return;
-  const element = textareaElement();
+  const element = inputEl.value?.element();
   if (!element) return;
   const lineHeight = Number.parseFloat(getComputedStyle(element).lineHeight);
   if (!Number.isFinite(lineHeight) || lineHeight <= 0) return;
@@ -383,7 +376,7 @@ function handleComposerHeightKeydown(event: KeyboardEvent) {
 onBeforeUnmount(() => stopComposerHeightResize?.());
 
 function focus() {
-  void nextTick(() => textareaElement()?.focus());
+  void nextTick(() => inputEl.value?.focus());
 }
 
 defineExpose({ focus });
@@ -395,7 +388,7 @@ function retainFocusAfterAction() {
   void nextTick(() => {
     if (!props.busy && restoreFocusAfterAction) {
       restoreFocusAfterAction = false;
-      textareaElement()?.focus();
+      inputEl.value?.focus();
     }
   });
 }
@@ -654,13 +647,13 @@ function handleDrop(event: DragEvent) {
 function submit() {
   if (props.submitHidden) return;
   if (!props.busy && canRun.value) {
-    retainFocusAfterAction();
-    const command = editing.value ? undefined : parseAiSessionCommand(props.modelValue.trim(), commandTrigger.value, props.mentionContext?.provider);
+    const command = editing.value ? undefined : parseAiSessionCommand(props.modelValue, commandTrigger.value, props.mentionContext?.provider);
     if (command) {
       emit("command", command);
-      return;
+    } else {
+      emit("run", selectedPermission.value?.value);
     }
-    emit("run", selectedPermission.value?.value);
+    retainFocusAfterAction();
   }
 }
 
@@ -688,11 +681,17 @@ function handleInputKeydown(event: KeyboardEvent) {
     }
     return;
   }
+  const selectActive = (event.key === "Enter" || event.key === "Tab")
+    && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
   if (commandOpen.value) {
     const command = commandCandidates.value[activeCommandIndex.value];
-    if ((event.key === "Enter" || event.key === "Tab") && command && !(props.sessionBusy && command.requiresIdle)) {
-      event.preventDefault();
-      selectCommand(command);
+    if (selectActive) {
+      if (command && !(props.sessionBusy && command.requiresIdle)) {
+        event.preventDefault();
+        selectCommand(command);
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+      }
       return;
     }
     if (event.key === "Escape") {
@@ -703,9 +702,14 @@ function handleInputKeydown(event: KeyboardEvent) {
     if (event.key === "Tab") return;
   }
   if (mentions.open.value) {
-    if ((event.key === "Enter" || event.key === "Tab") && mentions.candidates.value[activeMentionIndex.value]) {
-      event.preventDefault();
-      selectMention(mentions.candidates.value[activeMentionIndex.value]!);
+    const candidate = mentions.candidates.value[activeMentionIndex.value];
+    if (selectActive) {
+      if (candidate) {
+        event.preventDefault();
+        selectMention(candidate);
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+      }
       return;
     }
     if (event.key === "Escape") {
@@ -743,14 +747,7 @@ function handleInputKeydown(event: KeyboardEvent) {
 function acceptNextInputSuggestion() {
   if (!suggestionVisible.value) return;
   rememberConsumedSuggestion(nextInputSuggestionKey.value);
-  draft.value = props.nextInputSuggestion!.text;
-  void nextTick(() => {
-    const element = textareaElement();
-    if (!element) return;
-    element.focus();
-    element.setSelectionRange(props.nextInputSuggestion!.text.length, props.nextInputSuggestion!.text.length);
-    resizeInput();
-  });
+  inputEl.value?.replaceRange(0, props.modelValue.length, props.nextInputSuggestion!.text);
 }
 
 function moveActiveMention(direction: 1 | -1) {
@@ -772,21 +769,14 @@ function moveActiveMention(direction: 1 | -1) {
   return true;
 }
 
-function handleComposerInput(event: Event) {
-  const element = event.target as HTMLTextAreaElement;
-  emit("update:mentionBindings", reconcileMentionBindings(element.value, mentionBindings.value));
-  updateOverlayMenu(element.value, element.selectionStart);
+function handleComposerInput(draft: ReturnType<typeof composerDraft>) {
+  emit("update:modelValue", draft.value);
+  emit("update:mentionBindings", draft.bindings);
   resizeInput();
 }
 
-function handleInputKeyup(event: KeyboardEvent) {
-  if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
-    updateOverlayMenu();
-  }
-}
-
-function updateOverlayMenu(value = props.modelValue, cursor = textareaElement()?.selectionStart ?? value.length) {
-  if (props.busy) {
+function updateOverlayMenu({ value, cursor, bindings }: ReturnType<typeof composerDraft>) {
+  if (props.busy || cursor === undefined) {
     mentions.close();
     commandOpen.value = false;
     return;
@@ -794,14 +784,14 @@ function updateOverlayMenu(value = props.modelValue, cursor = textareaElement()?
   const commandToken = commandTokenAt(value, cursor, commandTrigger.value);
   if (commandToken && props.mentionContext?.provider === "codex") {
     mentions.close();
+    if (!commandOpen.value || commandQuery.value !== commandToken.query) activeCommandIndex.value = 0;
     commandOpen.value = true;
     commandQuery.value = commandToken.query;
-    activeCommandIndex.value = 0;
     return;
   }
   commandOpen.value = false;
   const token = mentionTokenAt(value, cursor, mentionTrigger.value);
-  if (!token) {
+  if (!token || bindings.some((binding) => binding.start < token.end && binding.end > token.start)) {
     mentions.close();
     return;
   }
@@ -812,35 +802,24 @@ function updateOverlayMenu(value = props.modelValue, cursor = textareaElement()?
 function openCommandMenu() {
   if (commandLauncherDisabled.value) return;
   const trigger = commandTrigger.value;
-  emit("update:modelValue", trigger);
-  emit("update:mentionBindings", []);
+  inputEl.value?.replaceRange(0, props.modelValue.length, trigger);
   mentions.close();
   commandOpen.value = true;
   commandQuery.value = "";
   activeCommandIndex.value = 0;
-  void nextTick(() => {
-    const textarea = textareaElement();
-    textarea?.focus();
-    textarea?.setSelectionRange(trigger.length, trigger.length);
-    resizeInput();
-  });
 }
 
 function selectCommand(command: AiSessionCommandCandidate, event?: Event) {
   event?.preventDefault();
   if (props.busy) return;
   if (props.sessionBusy && command.requiresIdle) return;
-  const element = textareaElement();
-  const result = replaceCommandToken(element?.value ?? props.modelValue, element?.selectionStart ?? props.modelValue.length, commandTrigger.value, command);
-  if (!result) return;
-  emit("update:modelValue", result.value);
+  const draft = inputEl.value?.read();
+  if (draft?.cursor === undefined) return;
+  const active = commandTokenAt(draft.value, draft.cursor, commandTrigger.value);
+  const result = replaceCommandToken(draft.value, draft.cursor, commandTrigger.value, command);
+  if (!active || !result) return;
+  inputEl.value?.replaceRange(active.start, active.end, result.value.slice(active.start, result.cursor));
   commandOpen.value = false;
-  void nextTick(() => {
-    const textarea = textareaElement();
-    textarea?.focus();
-    textarea?.setSelectionRange(result.cursor, result.cursor);
-    resizeInput();
-  });
 }
 
 function commandIcon(command: AiSessionCommandCandidate) {
@@ -853,27 +832,24 @@ function commandIcon(command: AiSessionCommandCandidate) {
 function selectMention(candidate: AiSessionMentionCandidate, event?: Event) {
   event?.preventDefault();
   if (props.busy) return;
-  const element = textareaElement();
+  const draft = inputEl.value?.read();
+  if (draft?.cursor === undefined) return;
+  const active = mentionTokenAt(draft.value, draft.cursor, mentionTrigger.value);
+  if (!active || draft.bindings.some((binding) => binding.start < active.end && binding.end > active.start)) return;
   const result = replaceMentionToken({
-    value: element?.value ?? props.modelValue,
-    cursor: element?.selectionStart ?? props.modelValue.length,
+    value: draft.value,
+    cursor: draft.cursor,
     trigger: mentionTrigger.value,
     candidate,
-    bindings: mentionBindings.value,
+    bindings: [],
     bindReference: props.mentionContext
       ? supportsAiSessionMentionReferenceKind(props.mentionContext.mentions, candidate.kind)
       : false,
   });
   if (!result) return;
-  emit("update:modelValue", result.value);
-  emit("update:mentionBindings", result.bindings);
+  inputEl.value?.replaceRange(active.start, active.end, result.value.slice(active.start, result.cursor),
+    result.bindings.map((binding) => ({ ...binding, start: binding.start - active.start, end: binding.end - active.start })));
   mentions.close();
-  void nextTick(() => {
-    const textarea = textareaElement();
-    textarea?.focus();
-    textarea?.setSelectionRange(result.cursor, result.cursor);
-    resizeInput();
-  });
 }
 
 function mentionIcon(candidate: AiSessionMentionCandidate) {
@@ -995,19 +971,19 @@ watch(() => props.busy, (busy) => {
     <Popover :open="overlayOpen" @update:open="(open) => { if (!open) { mentions.close(); commandOpen = false; } }">
       <PopoverAnchor as-child>
         <div class="ai-session-composer__input-anchor">
-          <Textarea
+          <AiSessionComposerInput
+            :key="inputKey"
             ref="inputEl"
-            v-model="draft"
-            class="ai-session-composer__input"
+            :value="modelValue"
+            :bindings="mentionBindings"
             :style="suggestionInputStyle"
             :disabled="busy"
             :placeholder="displayedPlaceholder"
-            :aria-describedby="suggestionVisible ? suggestionHintId : undefined"
-            rows="1"
+            :described-by="suggestionVisible ? suggestionHintId : undefined"
             @keydown="handleInputKeydown"
-            @input="handleComposerInput"
-            @click="updateOverlayMenu()"
-            @keyup="handleInputKeyup"
+            @edit="handleComposerInput"
+            @cursor="updateOverlayMenu"
+            @ready="resizeInput"
             @paste="handlePaste"
           />
           <span v-if="suggestionVisible" :id="suggestionHintId" class="ai-session-composer__suggestion-hint">
@@ -1472,23 +1448,6 @@ watch(() => props.busy, (busy) => {
   opacity: 0.55;
 }
 
-.ai-session-composer__input {
-  min-height: calc(var(--ai-composer-min-rows, 2) * 1.45em + 20px);
-  max-height: none;
-  flex: 0 0 auto;
-  overflow: hidden;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  color: var(--ai-composer-text, currentColor);
-  font-size: 14px;
-  line-height: 1.45;
-  padding: 12px 18px 8px;
-  resize: none;
-  scrollbar-color: var(--ai-composer-scrollbar-thumb) transparent;
-  scrollbar-width: thin;
-}
-
 .ai-session-composer__input-anchor {
   min-width: 0;
   flex: 0 0 auto;
@@ -1628,15 +1587,15 @@ watch(() => props.busy, (busy) => {
   user-select: none;
 }
 
-.ai-session-composer__input::-webkit-scrollbar {
+:deep(.ai-session-composer__input)::-webkit-scrollbar {
   width: 10px;
 }
 
-.ai-session-composer__input::-webkit-scrollbar-track {
+:deep(.ai-session-composer__input)::-webkit-scrollbar-track {
   background: transparent;
 }
 
-.ai-session-composer__input::-webkit-scrollbar-thumb {
+:deep(.ai-session-composer__input)::-webkit-scrollbar-thumb {
   min-height: 32px;
   border: 1px solid transparent;
   border-radius: 999px;
@@ -1645,11 +1604,11 @@ watch(() => props.busy, (busy) => {
   transition: background-color 0.16s ease;
 }
 
-.ai-session-composer__input::-webkit-scrollbar-thumb:hover {
+:deep(.ai-session-composer__input)::-webkit-scrollbar-thumb:hover {
   background-color: var(--ai-composer-scrollbar-thumb-hover);
 }
 
-.ai-session-composer__input:focus-visible {
+:deep(.ai-session-composer__input):focus-visible {
   outline: none;
   box-shadow: none;
 }

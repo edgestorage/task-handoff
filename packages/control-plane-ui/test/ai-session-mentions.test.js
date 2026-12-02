@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   mentionCandidateIndex,
   mentionCandidateKey,
+  mentionMessageForBindings,
   mentionTokenAt,
   reconcileMentionBindings,
   referencesForBindings,
@@ -17,6 +18,7 @@ test("mentionTokenAt recognizes a token at the cursor and rejects embedded trigg
   assert.deepEqual(mentionTokenAt("ask @doc later", 8, "@"), { start: 4, end: 8, query: "doc" });
   assert.deepEqual(mentionTokenAt("ask @docs", 7, "@"), { start: 4, end: 9, query: "do" });
   assert.equal(mentionTokenAt("mail@example.com", 8, "@"), undefined);
+  assert.equal(mentionTokenAt("@docs", 0, "@"), undefined);
 });
 
 test("candidate replacement binds supported references and falls back to plain paths", () => {
@@ -51,9 +53,10 @@ test("candidate replacement binds supported references and falls back to plain p
   assert.deepEqual(legacyFile.bindings, []);
 });
 
-test("bindings follow paste shifts and disappear after token deletion", () => {
+test("stale offsets are discarded without rebinding an identical plain-text token", () => {
   const binding = { id: "one", token: "@Docs", start: 4, end: 9, reference: docs };
-  assert.deepEqual(reconcileMentionBindings("prefix ask @Docs", [binding])[0], { ...binding, start: 11, end: 16 });
+  assert.deepEqual(reconcileMentionBindings("prefix ask @Docs", [binding]), []);
+  assert.deepEqual(reconcileMentionBindings("ask @Docs", [binding]), [binding]);
   assert.deepEqual(reconcileMentionBindings("ask Docs", [binding]), []);
 });
 
@@ -63,6 +66,18 @@ test("same display names retain distinct canonical references", () => {
     { id: "two", token: "@Docs", start: 6, end: 11, reference: plugin },
   ];
   assert.deepEqual(referencesForBindings("@Docs @Docs", bindings), [docs, plugin]);
+});
+
+test("sending accounts for trimmed text and preserves only selected occurrences", () => {
+  const result = mentionMessageForBindings("\n \u{1F600} @Docs @Docs @Docs  ", [
+    { id: "one", token: "@Docs", start: 5, end: 10, reference: docs },
+    { id: "two", token: "@Docs", start: 17, end: 22, reference: docs },
+  ]);
+  assert.deepEqual(result, {
+    message: "\u{1F600} @Docs @Docs @Docs",
+    mentions: [{ start: 3, end: 8, reference: docs }, { start: 15, end: 20, reference: docs }],
+    references: [docs],
+  });
 });
 
 test("candidate ordering follows the popup category order", () => {

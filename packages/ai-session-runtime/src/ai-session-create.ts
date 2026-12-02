@@ -32,6 +32,7 @@ export type AiSessionCreateCoordinatorInput = {
   draftScopeType?: "session" | "create-request";
   draftScopeId?: string;
   references?: AiSessionReference[];
+  mentions?: import("@task-handoff/protocol/ai-sessions").AiSessionMentionSpan[];
   permissionMode?: AiSessionPermissionMode;
   clientRequestId: string;
   idempotencyFingerprint?: string;
@@ -190,6 +191,7 @@ export class AiSessionCreateCoordinator {
           draftScopeType: input.draftScopeType,
           draftScopeId: input.draftScopeId,
           references: input.references || [],
+          mentions: input.mentions,
           permissionMode: input.permissionMode,
         }),
         this.options.materializationTimeoutMs ?? 15_000,

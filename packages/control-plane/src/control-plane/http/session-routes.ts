@@ -27,6 +27,7 @@ import { errorDiagnostic } from "../common/helpers.ts";
 import { parseResponse } from "@task-handoff/protocol/response-validation";
 import { STORY_TEXT_PREVIEW_MAX_BYTES, StoryContentListSchema, StoryContentPreviewSchema } from "@task-handoff/protocol/stories";
 import { AiSessionCreationMentionFileSearchInputSchema } from "@task-handoff/protocol/repository";
+import { AI_SESSION_MENTIONS_HEADER } from "@task-handoff/protocol/ai-sessions";
 
 const AiSessionWorkspaceQuerySchema = z.object({ cwdFolderId: z.string().trim().min(1).max(120).optional() }).strict();
 const AiSessionProjectionQuerySchema = z.object({ revision: z.string().trim().min(1).max(64).optional() }).strict();
@@ -303,9 +304,10 @@ export function registerSessionRoutes({
     const history = await service.listAiSessionHistory(params.id, agents);
     return { data: { ...history, items: history.items.map((item) => projectAiSessionHistoryItemForConsumer(item, { subagents: request.query.hierarchy === "subagents" })) } };
   });
-  app.get<{ Querystring: { hierarchy?: string } }>("/api/controlled-instances/:id/ai-sessions/history/:sessionId", async (request) => {
+  app.get<{ Querystring: { hierarchy?: string } }>("/api/controlled-instances/:id/ai-sessions/history/:sessionId", async (request, reply) => {
     const params = InstanceSessionParamsSchema.parse(request.params);
-    const detail = await service.getAiSessionHistoryDetail(params.id, params.sessionId);
+    reply.header("Vary", AI_SESSION_MENTIONS_HEADER);
+    const detail = await service.getAiSessionHistoryDetail(params.id, params.sessionId, request.headers[AI_SESSION_MENTIONS_HEADER] === "1");
     return { data: { ...detail, item: projectAiSessionHistoryItemForConsumer(detail.item, { subagents: request.query.hierarchy === "subagents" }) } };
   });
   app.get("/api/controlled-instances/:id/ai-sessions/:sessionId", async (request) => {
@@ -318,10 +320,11 @@ export function registerSessionRoutes({
     const query = AiSessionProjectionQuerySchema.parse(request.query || {});
     return { data: await service.getAiSessionTurnIndex(params.id, params.sessionId, query.revision) };
   });
-  app.get("/api/controlled-instances/:id/ai-sessions/:sessionId/turns/:turnId", async (request) => {
+  app.get("/api/controlled-instances/:id/ai-sessions/:sessionId/turns/:turnId", async (request, reply) => {
     const params = InstanceSessionTurnParamsSchema.parse(request.params);
     const query = AiSessionProjectionQuerySchema.parse(request.query || {});
-    return { data: await service.getAiSessionTurnBody(params.id, params.sessionId, params.turnId, query.revision) };
+    reply.header("Vary", AI_SESSION_MENTIONS_HEADER);
+    return { data: await service.getAiSessionTurnBody(params.id, params.sessionId, params.turnId, query.revision, request.headers[AI_SESSION_MENTIONS_HEADER] === "1") };
   });
   app.post<{ Params: { id: string }; Querystring: Record<string, unknown> }>("/api/controlled-instances/:id/ai-session-attachments/draft-streams", async (request, reply) => {
     const params = IdParamsSchema.parse(request.params);
@@ -729,6 +732,7 @@ export function registerSessionRoutes({
         parsed.permissionMode,
         parsed.clientRequestId,
         { traceId, onTiming: (timing) => { upstreamTiming = timing; } },
+        parsed.mentions,
       );
     } catch (error) {
       finishTiming("failed");

@@ -5,17 +5,30 @@
 <script setup lang="ts">
 import "katex/dist/katex.min.css";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { handleMarkdownCodeCopy, isExternalWebHref, renderMarkdown, type MarkdownCodeTools } from "./markdown";
+import { handleMarkdownCodeCopy, isExternalWebHref, renderMarkdown, renderMarkdownWithInlineSlots, type MarkdownCodeTools, type MarkdownInlineSlot } from "./markdown";
 import { renderMermaid, type MermaidTheme } from "./mermaid";
 
 const props = defineProps<{
   codeTools?: MarkdownCodeTools;
   content?: unknown;
   resolveImageSrc?: (href: string) => string | undefined;
+  inlineSlots?: readonly MarkdownInlineSlot[];
 }>();
+const emit = defineEmits<{ inlineTargets: [targets: Array<{ index: number; element: HTMLElement }>] }>();
 
 const root = ref<HTMLElement>();
-const html = computed(() => renderMarkdown(props.content, { codeTools: props.codeTools, resolveImageSrc: props.resolveImageSrc }));
+const html = computed(() => {
+  const options = { codeTools: props.codeTools, resolveImageSrc: props.resolveImageSrc };
+  return props.inlineSlots?.length && typeof props.content === "string"
+    ? renderMarkdownWithInlineSlots(props.content, props.inlineSlots, options)
+    : renderMarkdown(props.content, options);
+});
+watch([root, html, () => Boolean(props.inlineSlots?.length)], ([element, _html, hasSlots], previous) => {
+  if (!hasSlots && !previous[2]) return;
+  emit("inlineTargets", hasSlots && element
+    ? [...element.querySelectorAll<HTMLElement>("[data-markdown-inline-slot]")].map((element) => ({ index: Number(element.dataset.markdownInlineSlot), element }))
+    : []);
+}, { flush: "post" });
 const mermaidSources = new WeakMap<Element, string>();
 let renderVersion = 0;
 let themeObserver: MutationObserver | undefined;

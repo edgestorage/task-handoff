@@ -9,6 +9,7 @@ import {
   AiSessionModelSelectionSchema,
   AiSessionReasoningEffortSchema,
   AiSessionQueuedMessageSchema,
+  readAiSessionMentionSpans,
   AiSessionReferenceSchema,
   AiSessionStatusSchema,
   AiSessionSubAgentSchema,
@@ -242,12 +243,15 @@ function normalizeQueuedMessage(value: unknown): AiSessionQueuedMessage | undefi
   if (typeof record.id !== "string" || typeof record.message !== "string" || typeof record.createdAt !== "string" || typeof record.updatedAt !== "string") {
     return undefined;
   }
+  const message = messageText(record.message);
+  const mentions = readAiSessionMentionSpans(message, record.mentions);
   const candidate = {
     id: compact(record.id, 120),
     ...(typeof record.messageId === "string" && record.messageId.trim() ? { messageId: compact(record.messageId, 240) } : {}),
-    message: messageText(record.message),
+    message,
     attachments: normalizeAiSessionMessageAttachmentMetas(record.attachments),
     references: normalizeAiSessionReferences(record.references),
+    ...(mentions ? { mentions } : {}),
     ...(record.permissionMode === "ask" || record.permissionMode === "auto-review" || record.permissionMode === "full-access"
       ? { permissionMode: record.permissionMode }
       : {}),

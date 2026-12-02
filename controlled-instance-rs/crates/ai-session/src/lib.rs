@@ -6,6 +6,7 @@ mod attachments;
 mod claude_control_sock;
 mod codex_app_server;
 mod history;
+mod mention_spans;
 mod next_input;
 mod opencode;
 mod persistence;
@@ -58,6 +59,8 @@ pub use codex_app_server::{
     CodexAppServerTargetResolver, CodexThreadSnapshot,
 };
 pub use history::{AiSessionHistoryError, AiSessionHistoryRetentionResult, AiSessionHistoryStore};
+pub use mention_spans::{AiSessionMentionSpan, AI_SESSION_MENTIONS_HEADER, ai_session_mention_targets_match, read_ai_session_mention_spans};
+pub use references::is_workspace_reference_path;
 pub use next_input::{
     ai_session_next_input_context, ai_session_next_input_messages_are_strict_prefix,
     ai_session_next_input_output_schema, ai_session_next_input_prompt,
@@ -899,7 +902,20 @@ impl AiSessionRuntime {
         permission_mode: Option<&str>,
         message_id: Option<&str>,
     ) -> Result<Option<EnqueuedAiSessionMessage>, AiSessionStoreError> {
-        let message = message.trim();
+        self.enqueue_annotated_message(id, message, attachments, references, permission_mode, message_id, &[])
+    }
+
+    fn enqueue_annotated_message(
+        &self,
+        id: &str,
+        message: &str,
+        attachments: Vec<Value>,
+        references: Vec<Value>,
+        permission_mode: Option<&str>,
+        message_id: Option<&str>,
+        mentions: &[AiSessionMentionSpan],
+    ) -> Result<Option<EnqueuedAiSessionMessage>, AiSessionStoreError> {
+        let message = message.trim_matches(controlled_instance_core::text::is_js_whitespace);
         if message.chars().count() > 20_000
             || (message.is_empty() && attachments.is_empty() && references.is_empty())
         {
@@ -925,6 +941,9 @@ impl AiSessionRuntime {
             item.insert("message".to_string(), Value::String(message.to_string()));
             item.insert("attachments".to_string(), Value::Array(attachments));
             item.insert("references".to_string(), Value::Array(references));
+            if !mentions.is_empty() {
+                item.insert("mentions".to_string(), serde_json::json!(mentions));
+            }
             if let Some(permission_mode) = permission_mode {
                 item.insert(
                     "permissionMode".to_string(),
@@ -1082,7 +1101,9 @@ impl AiSessionRuntime {
                 },
                 |values| !values.is_empty(),
             );
-            let references_present = item
+            let text_changed = item.get("message").and_then(Value::as_str) != Some(message);
+            let clear_mentions = text_changed && item.get("mentions").is_some();
+            let references_present = !clear_mentions && item
                 .get("references")
                 .and_then(Value::as_array)
                 .is_some_and(|values| !values.is_empty());
@@ -1103,6 +1124,10 @@ impl AiSessionRuntime {
                 return Err(AiSessionStoreError::QueueItemNotFound);
             };
             object.insert("message".to_string(), Value::String(message.to_string()));
+            if clear_mentions {
+                object.remove("mentions");
+                object.insert("references".to_string(), Value::Array(Vec::new()));
+            }
             if let Some(message_id) = message_id {
                 object.insert(
                     "messageId".to_string(),

@@ -145,6 +145,7 @@ mod tests {
                 client_request_id: Some("request-one".to_string()),
                 attachments: Vec::new(),
                 references: Vec::new(),
+                mentions: Vec::new(),
                 permission_mode: None,
             },
         }

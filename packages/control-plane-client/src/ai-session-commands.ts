@@ -2,8 +2,8 @@ import type { AiSessionCommandInput, AiSessionCommandName } from "@task-handoff/
 
 export type AiSessionCommandCandidate = {
   name: AiSessionCommandName;
-  descriptionKey: string;
-  argumentHintKey?: string;
+  descriptionKey: `sessions.composer.${AiSessionCommandName}`;
+  argumentHintKey?: "sessions.composer.threadName" | "sessions.composer.goalArgument";
   requiresIdle?: boolean;
 };
 
@@ -26,6 +26,10 @@ export function commandTokenAt(value: string, cursor: number, trigger: string) {
 export function matchingCommands(query: string) {
   const normalized = query.trim().toLocaleLowerCase();
   return AI_SESSION_COMMANDS.filter((command) => !normalized || command.name.startsWith(normalized));
+}
+
+export function aiSessionCommandRequiresIdle(name: AiSessionCommandName) {
+  return AI_SESSION_COMMANDS.some((candidate) => candidate.name === name && candidate.requiresIdle);
 }
 
 export function replaceCommandToken(value: string, cursor: number, trigger: string, command: AiSessionCommandCandidate) {
