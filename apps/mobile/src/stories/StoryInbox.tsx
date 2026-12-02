@@ -12,7 +12,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { MenuView, type MenuAction } from '../components/InlineMenuView';
-import { BookOpen, BotMessageSquare, MessageSquare } from 'lucide-react-native';
+import { BookOpen, MessageSquare } from 'lucide-react-native';
 import { aiSessionStatusGroup, nodeIsVisible, normalizeManualStoryOrder, reorderStoryKeys, storySessionAttentionByKey } from '@task-handoff/control-plane-client';
 import type { Story, StoryDocument } from '@task-handoff/protocol/stories';
 
@@ -25,6 +25,7 @@ import { EmptyState } from '../components/EmptyState';
 import { InitialSyncLoading } from '../components/InitialSyncLoading';
 import { ReorderDragHandle } from '../components/ReorderDragHandle';
 import { Icon } from '../components/Icon';
+import { ThAssistantIcon } from '../components/ThAssistantIcon';
 import {
   adaptiveContentContainerStyle,
   useAdaptiveContentLayout,
@@ -334,7 +335,7 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
       <View style={styles.storyRow}>
         <View style={styles.disclosure} />
         <View style={styles.storyLink}>
-          <View style={styles.storyIcon}><BotMessageSquare color={colors.textMuted} size={18} /></View>
+          <View style={styles.storyIcon}><ThAssistantIcon color={colors.textMuted} size={18} /></View>
           <View style={styles.rowCopy}>
             <Text numberOfLines={1} style={[styles.title, { color: colors.textMuted }]}>{t('stories.assistant.title')}</Text>
             <Text style={[styles.unavailable, { color: colors.noticeText }]}>{t('stories.assistant.unavailable')}</Text>
@@ -431,7 +432,7 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
           >
           <Pressable accessibilityLabel={attention ? `${displayTitle}, ${t(storyAttentionLabels[attention])}` : undefined} accessibilityRole="button" accessibilityState={{ disabled: storyUnavailable, selected: isSelected }} disabled={storyUnavailable} onPress={() => onOpen(story)} onPressIn={() => setPressedStoryKey(key)} onPressOut={() => setPressedStoryKey((current) => current === key ? undefined : current)} style={styles.storyLink}>
             <View style={styles.storyIcon} testID={`story-icon-${key}`}>
-              {isAssistant ? <BotMessageSquare color={storyIconColor} size={18} /> : <BookOpen color={storyIconColor} size={18} />}
+              {isAssistant ? <ThAssistantIcon color={storyIconColor} size={18} /> : <BookOpen color={storyIconColor} size={18} />}
               {attention ? <View style={[styles.storyAttentionBadge, { backgroundColor: attention === 'running' ? colors.surface : attentionColor, borderColor: colors.surface }]} testID={`story-attention-${key}`}>
                 {attention === 'running' ? <View style={[styles.storyAttentionRing, { borderColor: attentionColor }]} testID={`story-attention-ring-${key}`} /> : null}
               </View> : null}

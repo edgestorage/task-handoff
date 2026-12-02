@@ -430,6 +430,7 @@ describe('<StoryInbox />', () => {
       'story-row-node-a:story-a',
     ]);
     const assistantRow = within(screen.getByTestId('story-row-node-a:story-assistant'));
+    expect(assistantRow.getByTestId('th-assistant-icon', { includeHiddenElements: true })).toBeTruthy();
     expect(assistantRow.getByLabelText('menu-hide-assistant')).toBeTruthy();
     expect(assistantRow.queryByLabelText('menu-archive')).toBeNull();
     expect(assistantRow.queryByLabelText('menu-delete')).toBeNull();
@@ -496,6 +497,7 @@ describe('<StoryInbox />', () => {
 
     await waitFor(() => expect(screen.getByTestId('story-assistant-unavailable')).toBeTruthy());
     expect(screen.getByText('Assistant is unavailable')).toBeTruthy();
+    expect(within(screen.getByTestId('story-assistant-unavailable')).getByTestId('th-assistant-icon', { includeHiddenElements: true })).toBeTruthy();
     await screen.unmount();
   });
 

@@ -17,7 +17,7 @@ export const stories = {
   archived: "已归档",
   assistant: {
     title: "TH助手",
-    greet: "和 TH 助手打个招呼",
+    interact: "和 TH 助手互动",
     hide: "隐藏助手",
     showHidden: "显示已隐藏的助手",
     unavailable: "助手暂时不可用",

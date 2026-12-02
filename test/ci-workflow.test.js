@@ -62,9 +62,11 @@ test("CI shards Node tests and caches the remote desktop build", () => {
   const packageJson = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
   assert.match(workflow, /shard: \[1, 2\]/);
   assert.match(workflow, /name: Quality \/ Node tests \(\$\{\{ matrix\.shard \}\}\/2\)/);
-  assert.match(workflow, /remote-desktop-host-\$\{\{ runner\.os \}\}-1\.95\.0-\$\{\{ hashFiles\('remote-desktop-rs\/Cargo\.lock'\) \}\}/);
+  assert.match(workflow, /remote-desktop-host-\$\{\{ runner\.os \}\}-1\.95\.0-nasm-\$\{\{ hashFiles\('remote-desktop-rs\/Cargo\.lock'\) \}\}/);
   assert.match(workflow, /remote-desktop-rs\/target/);
   assert.match(workflow, /~\/\.cargo\/registry/);
+  assert.match(workflow, /apt-get install --no-install-recommends -y libxcb1-dev nasm/);
+  assert.match(workflow, /node scripts\/verify-openh264-assembly\.mjs remote-desktop-rs\/target\/debug/);
   assert.match(workflow, /TASK_HANDOFF_TEST_SHARD: \$\{\{ matrix\.shard \}\}\/2/);
   assert.match(workflow, /run: pnpm run test:node/);
   assert.equal(packageJson.scripts["test:node"], "node scripts/run-node-tests.mjs");

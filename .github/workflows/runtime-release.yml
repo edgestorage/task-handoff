@@ -27,6 +27,7 @@ permissions:
 env:
   TASK_HANDOFF_OFFICIAL_ACCOUNT_ENABLED: ${{ vars.TASK_HANDOFF_OFFICIAL_ACCOUNT_ENABLED || '1' }}
   TASK_HANDOFF_TH_MINI_APPS_ENABLED: ${{ vars.TASK_HANDOFF_TH_MINI_APPS_ENABLED || '0' }}
+  TASK_HANDOFF_TH_ASSISTANT_ENABLED: ${{ vars.TASK_HANDOFF_TH_ASSISTANT_ENABLED || '1' }}
   # Pulls the published Agent Skill into the node agent's shipped built-in
   # project at build time; off by default until the rollout variable is on.
   TASK_HANDOFF_BUILTIN_PROJECTS_ENABLED: ${{ vars.TASK_HANDOFF_BUILTIN_PROJECTS_ENABLED || '0' }}

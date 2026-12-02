@@ -592,9 +592,18 @@
       </section>
       <section v-else-if="showNewSession" class="session-ai-detail session-ai-new-detail">
         <div class="session-ai-new-start">
-          <div v-if="!creationEmbedded">
-            <slot name="new-session-portrait" />
-            <h1 v-if="!hideNewSessionTitle" class="session-ai-new-title">{{ t("sessions.panel.startIdea") }}</h1>
+          <div
+            v-if="!creationEmbedded"
+            ref="newSessionHeroEl"
+            class="session-ai-new-hero"
+            :class="{ 'is-resizing': newSessionHeroResizing }"
+          >
+            <Transition name="session-ai-new-hero">
+              <div v-if="newSessionHeroMode === 'assistant'" key="assistant" class="session-ai-new-hero-item">
+                <slot name="new-session-portrait" />
+              </div>
+              <h1 v-else key="title" class="session-ai-new-hero-item session-ai-new-title">{{ t("sessions.panel.startIdea") }}</h1>
+            </Transition>
           </div>
           <div v-if="!aiSessionLaunchableApps.length" class="session-ai-new-dialog session-ai-new-dialog-empty" role="status">
             <strong>{{ t("sessions.panel.noAgentsTitle") }}</strong>
@@ -2162,6 +2171,51 @@ const newSessionOpen = ref(false);
 const newSessionStoryId = ref(props.creationStoryId || "");
 const activeNewSessionStoryId = computed(() => props.creationOnly ? props.creationStoryId : newSessionStoryId.value || undefined);
 const initialCreationInstanceId = props.instance.id;
+const newSessionHeroEl = ref<HTMLElement>();
+const newSessionHeroResizing = ref(false);
+const newSessionHeroMode = computed(() => props.hideNewSessionTitle ? "assistant" : "title");
+let newSessionHeroResizeTimer: ReturnType<typeof setTimeout> | undefined;
+let newSessionHeroResizeRevision = 0;
+
+function finishNewSessionHeroResize() {
+  newSessionHeroResizeTimer = undefined;
+  newSessionHeroResizing.value = false;
+  const hero = newSessionHeroEl.value;
+  if (!hero) return;
+  hero.style.transition = "none";
+  hero.style.height = "";
+  void hero.offsetHeight;
+  hero.style.transition = "";
+}
+
+watch(newSessionHeroMode, async (_mode, previousMode) => {
+  const hero = newSessionHeroEl.value;
+  if (!hero || !previousMode) return;
+  const revision = ++newSessionHeroResizeRevision;
+  const from = hero.getBoundingClientRect().height;
+  newSessionHeroResizing.value = true;
+  await nextTick();
+  if (revision !== newSessionHeroResizeRevision || !newSessionHeroEl.value) return;
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    finishNewSessionHeroResize();
+    return;
+  }
+  const to = newSessionHeroEl.value.getBoundingClientRect().height;
+  if (Math.abs(to - from) < 1) {
+    finishNewSessionHeroResize();
+    return;
+  }
+  const target = newSessionHeroEl.value;
+  target.style.transition = "none";
+  target.style.height = `${from}px`;
+  void target.offsetHeight;
+  target.style.transition = "";
+  target.style.height = `${to}px`;
+  if (newSessionHeroResizeTimer) clearTimeout(newSessionHeroResizeTimer);
+  newSessionHeroResizeTimer = setTimeout(() => {
+    if (revision === newSessionHeroResizeRevision) finishNewSessionHeroResize();
+  }, 240);
+});
 const selectedForkTurn = computed(() => {
   const session = selectedSession.value;
   if (!session || session.actions?.fork !== true) return undefined;
@@ -4903,6 +4957,7 @@ onBeforeUnmount(() => {
   streamingResizeObserver?.disconnect();
   scrollFollow?.dispose();
   stopSidebarResize();
+  if (newSessionHeroResizeTimer) clearTimeout(newSessionHeroResizeTimer);
 });
 
 function openMarkdownFile(session: AiSessionSummary, filePath: string) {

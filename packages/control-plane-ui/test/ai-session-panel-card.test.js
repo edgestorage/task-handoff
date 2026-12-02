@@ -416,7 +416,11 @@ test("an unselected AI session defaults to the new-session surface", () => {
   assert.match(panel, /:data-selected="selectedListSessionId === session\.id"/);
   assert.doesNotMatch(panel, /:data-selected="selectedSession\?\.id === session\.id"/);
   assert.match(panel, /<section v-else-if="showNewSession" class="session-ai-detail session-ai-new-detail">/);
-  assert.match(panel, /<div v-if="!creationEmbedded">\s*<slot name="new-session-portrait" \/>\s*<h1 v-if="!hideNewSessionTitle" class="session-ai-new-title">\{\{ t\("sessions\.panel\.startIdea"\) \}\}<\/h1>/);
+  assert.match(panel, /<Transition name="session-ai-new-hero">\s*<div v-if="newSessionHeroMode === 'assistant'" key="assistant" class="session-ai-new-hero-item">\s*<slot name="new-session-portrait" \/>/);
+  assert.match(panel, /<h1 v-else key="title" class="session-ai-new-hero-item session-ai-new-title">\{\{ t\("sessions\.panel\.startIdea"\) \}\}<\/h1>/);
+  assert.match(panel, /watch\(newSessionHeroMode, async[\s\S]*target\.style\.height = `\$\{from\}px`[\s\S]*target\.style\.height = `\$\{to\}px`/);
+  assert.match(styles, /\.session-ai-new-hero\s*\{[^}]*transition: height 220ms/s);
+  assert.match(styles, /@media \(prefers-reduced-motion: reduce\) \{\s*\.session-ai-new-hero,/);
   assert.match(styles, /\.session-ai-new-start\s*\{[^}]*width: min\(760px, 100%\);[^}]*gap: 48px;/s);
   assert.match(styles, /\.session-ai-new-title\s*\{[^}]*text-align: center;/s);
   assert.match(styles, /\.session-ai-new-dialog\s*\{[^}]*box-shadow: var\(--shadow-soft\);/s);
