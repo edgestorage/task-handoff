@@ -1,8 +1,8 @@
-//! D3D11 BGRA -> scaled BT.709 NV12 -> hardware-only Media Foundation H.264.
+//! D3D11 BGRA -> scaled BT.709 NV12 -> hardware-only Media Foundation H.264/H.265.
 //! One input is submitted at a time; WGC and DXGI samples retain their textures
 //! through output completion. Only the compressed bitstream reaches CPU memory.
 use crate::{
-    codec::Limits,
+    codec::{Limits, VideoCodec},
     traits::{EncodedFrame, Geometry},
     video::Budget,
 };
@@ -16,7 +16,7 @@ use windows::{
     core::{ComInterface, Interface, GUID},
     Win32::{
         Foundation::{BOOL, RECT, RPC_E_CHANGED_MODE, VARIANT_BOOL},
-        Graphics::{Direct3D11::*, Dxgi::Common::*},
+        Graphics::{Direct3D::*, Direct3D11::*, Dxgi::Common::*},
         Media::MediaFoundation::*,
         System::{Com::*, Variant::*},
     },
@@ -54,37 +54,122 @@ fn startup() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Registration probe only; actual D3D11 device/driver support is checked when
-/// the stream opens. Unsupported devices retain the software fallback.
-pub fn available() -> bool {
-    (|| -> anyhow::Result<bool> {
-        let _apartment = Apartment::enter()?;
-        startup()?;
-        let output = MFT_REGISTER_TYPE_INFO {
-            guidMajorType: MFMediaType_Video,
-            guidSubtype: MFVideoFormat_H264,
-        };
-        let input = MFT_REGISTER_TYPE_INFO {
-            guidMajorType: MFMediaType_Video,
-            guidSubtype: MFVideoFormat_NV12,
-        };
-        let mut list = Activations {
-            ptr: std::ptr::null_mut(),
-            count: 0,
-        };
-        unsafe {
-            MFTEnumEx(
-                MFT_CATEGORY_VIDEO_ENCODER,
-                MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
-                Some(&input),
-                Some(&output),
-                &mut list.ptr,
-                &mut list.count,
-            )?;
-        }
-        Ok(list.count > 0)
-    })()
-    .unwrap_or(false)
+/// Prove that this machine can initialize the D3D11-aware MFT and emit one
+/// syntactically valid IDR. Registration alone can advertise an MFT that a
+/// particular adapter or driver cannot configure.
+pub fn available(codec: VideoCodec) -> bool {
+    static H264: OnceLock<bool> = OnceLock::new();
+    static H265: OnceLock<bool> = OnceLock::new();
+    match codec {
+        VideoCodec::H264 => *H264.get_or_init(|| probe_codec(codec).is_ok()),
+        VideoCodec::H265 => *H265.get_or_init(|| probe_codec(codec).is_ok()),
+    }
+}
+
+pub fn probe_codec(codec: VideoCodec) -> anyhow::Result<()> {
+    let _apartment = Apartment::enter()?;
+    startup()?;
+    let mut device = None;
+    unsafe {
+        D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_HARDWARE,
+            None,
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+            Some(&[D3D_FEATURE_LEVEL_11_0]),
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            None,
+        )?;
+    }
+    let device = device.context("hardware D3D11 device missing")?;
+    let bgra = vec![0u8; 320 * 180 * 4];
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: 320,
+        Height: 180,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: D3D11_USAGE_DEFAULT,
+        BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+        ..Default::default()
+    };
+    let data = D3D11_SUBRESOURCE_DATA {
+        pSysMem: bgra.as_ptr().cast(),
+        SysMemPitch: 320 * 4,
+        SysMemSlicePitch: 0,
+    };
+    let mut texture = None;
+    unsafe {
+        device.CreateTexture2D(&desc, Some(&data), Some(&mut texture))?;
+    }
+    let geometry = Geometry {
+        x: 0,
+        y: 0,
+        width: 320,
+        height: 180,
+        scale: 1.0,
+    };
+    let budget = Budget {
+        width: 320,
+        height: 180,
+        fps: 30,
+    };
+    let limits = Limits {
+        level: match codec {
+            VideoCodec::H264 => 40,
+            VideoCodec::H265 => 123,
+        },
+        max_fs: 4_096,
+        max_mbps: 1_000_000,
+        max_bitrate: 4_000_000,
+    };
+    let mut encoder = Encoder::new(&device, geometry, budget, 2_000_000, limits, codec)?;
+    let frame = encoder.encode(texture.as_ref().context("probe texture missing")?, true)?;
+    anyhow::ensure!(
+        frame.keyframe,
+        "hardware {} probe did not emit an IDR",
+        codec.as_str()
+    );
+    Ok(())
+}
+
+fn enumerate(codec: VideoCodec) -> anyhow::Result<Activations> {
+    let output = MFT_REGISTER_TYPE_INFO {
+        guidMajorType: MFMediaType_Video,
+        guidSubtype: output_subtype(codec),
+    };
+    let input = MFT_REGISTER_TYPE_INFO {
+        guidMajorType: MFMediaType_Video,
+        guidSubtype: MFVideoFormat_NV12,
+    };
+    let mut list = Activations {
+        ptr: std::ptr::null_mut(),
+        count: 0,
+    };
+    unsafe {
+        MFTEnumEx(
+            MFT_CATEGORY_VIDEO_ENCODER,
+            MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
+            Some(&input),
+            Some(&output),
+            &mut list.ptr,
+            &mut list.count,
+        )?;
+    }
+    Ok(list)
+}
+
+fn output_subtype(codec: VideoCodec) -> GUID {
+    match codec {
+        VideoCodec::H264 => MFVideoFormat_H264,
+        VideoCodec::H265 => MFVideoFormat_HEVC,
+    }
 }
 
 struct Activations {
@@ -139,6 +224,7 @@ impl Encoder {
         budget: Budget,
         bitrate: u32,
         limits: Limits,
+        codec: VideoCodec,
     ) -> anyhow::Result<Self> {
         let (tx, rx) = std::sync::mpsc::sync_channel::<Request>(1);
         let (ready, wait) = std::sync::mpsc::sync_channel(1);
@@ -147,7 +233,7 @@ impl Encoder {
             .name("desktop-mf-encoder".into())
             .spawn(move || {
                 let run = || -> anyhow::Result<Session> {
-                    Session::new(&native_device, geometry, budget, bitrate, limits)
+                    Session::new(&native_device, geometry, budget, bitrate, limits, codec)
                 };
                 let _apartment = match Apartment::enter() {
                     Ok(apartment) => apartment,
@@ -262,6 +348,7 @@ struct Session {
     last_timestamp: i64,
     input_credits: u32,
     limits: Limits,
+    video_codec: VideoCodec,
 }
 impl Session {
     pub fn new(
@@ -270,6 +357,7 @@ impl Session {
         budget: Budget,
         bitrate: u32,
         limits: Limits,
+        codec: VideoCodec,
     ) -> anyhow::Result<Self> {
         let _apartment = Apartment::enter()?;
         startup()?;
@@ -374,28 +462,7 @@ impl Session {
         unsafe {
             manager.ResetDevice(device, token)?;
         }
-        let output_info = MFT_REGISTER_TYPE_INFO {
-            guidMajorType: MFMediaType_Video,
-            guidSubtype: MFVideoFormat_H264,
-        };
-        let input_info = MFT_REGISTER_TYPE_INFO {
-            guidMajorType: MFMediaType_Video,
-            guidSubtype: MFVideoFormat_NV12,
-        };
-        let mut activations = Activations {
-            ptr: std::ptr::null_mut(),
-            count: 0,
-        };
-        unsafe {
-            MFTEnumEx(
-                MFT_CATEGORY_VIDEO_ENCODER,
-                MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
-                Some(&input_info),
-                Some(&output_info),
-                &mut activations.ptr,
-                &mut activations.count,
-            )?;
-        }
+        let activations = enumerate(codec)?;
         anyhow::ensure!(
             activations.count <= 128,
             "too many hardware encoder registrations"
@@ -404,18 +471,21 @@ impl Session {
             activations.count == 0 || !activations.ptr.is_null(),
             "hardware encoder list missing"
         );
-        let mut failure = anyhow::anyhow!("no hardware H.264 MFT available");
+        let mut failure = anyhow::anyhow!(
+            "no hardware {} MFT available",
+            codec.as_str().to_ascii_uppercase()
+        );
         for index in 0..activations.count as usize {
             let Some(activation) = (unsafe { &*activations.ptr.add(index) }).clone() else {
                 continue;
             };
             let activation = Activation(activation);
-            match configure(&activation.0, &manager, budget, bitrate, limits) {
-                Ok((transform, events, codec)) => {
+            match configure(&activation.0, &manager, budget, bitrate, limits, codec) {
+                Ok((transform, events, codec_api)) => {
                     return Ok(Self {
                         transform,
                         events,
-                        codec,
+                        codec: codec_api,
                         _activation: activation,
                         _manager: manager,
                         device: device.clone(),
@@ -429,12 +499,16 @@ impl Session {
                         last_timestamp: -1,
                         input_credits: 0,
                         limits,
+                        video_codec: codec,
                     })
                 }
                 Err(error) => failure = error,
             }
         }
-        Err(failure.context("hardware H.264 initialization failed"))
+        Err(failure.context(format!(
+            "hardware {} initialization failed",
+            codec.as_str().to_ascii_uppercase()
+        )))
     }
     pub fn encode(&mut self, texture: &ID3D11Texture2D, idr: bool) -> anyhow::Result<EncodedFrame> {
         let _apartment = Apartment::enter()?;
@@ -546,7 +620,7 @@ impl Session {
                 .context("wait for encoded hardware output")?
                 == METransformHaveOutput.0 as u32
             {
-                if let Some(frame) = self.output().context("read encoded hardware output")? {
+                if let Some(frame) = self.output(idr).context("read encoded hardware output")? {
                     anyhow::ensure!(
                         !idr || frame.keyframe,
                         "hardware encoder ignored IDR request"
@@ -587,7 +661,7 @@ impl Session {
             }
         }
     }
-    fn output(&mut self) -> anyhow::Result<Option<EncodedFrame>> {
+    fn output(&mut self, require_idr: bool) -> anyhow::Result<Option<EncodedFrame>> {
         let info = unsafe { self.transform.GetOutputStreamInfo(0)? };
         let sample = if info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 as u32 == 0 {
             anyhow::ensure!(
@@ -646,34 +720,14 @@ impl Session {
         unsafe {
             buffer.Unlock()?;
         }
+        let info = crate::annexb::inspect(&annex_b, self.video_codec, self.limits)?;
         anyhow::ensure!(
-            annex_b.starts_with(&[0, 0, 1]) || annex_b.starts_with(&[0, 0, 0, 1]),
-            "hardware H.264 framing unsupported"
+            !require_idr || info.independent,
+            "hardware encoder ignored independent IDR request"
         );
-        let keyframe = openh264::nal_units(&annex_b).any(|nal| nal_kind(nal) == Some(5));
-        if keyframe {
-            let has = |kind| openh264::nal_units(&annex_b).any(|nal| nal_kind(nal) == Some(kind));
-            anyhow::ensure!(has(7) && has(8), "hardware IDR parameter sets missing");
-            for nal in openh264::nal_units(&annex_b) {
-                if nal_kind(nal) == Some(7) {
-                    let offset = if nal.starts_with(&[0, 0, 0, 1]) {
-                        4
-                    } else if nal.starts_with(&[0, 0, 1]) {
-                        3
-                    } else {
-                        0
-                    };
-                    let sps = &nal[offset..];
-                    anyhow::ensure!(
-                        sps.len() >= 4 && sps[1] == 66 && sps[3] <= self.limits.level,
-                        "hardware SPS exceeds negotiated profile or level"
-                    );
-                }
-            }
-        }
         Ok(Some(EncodedFrame {
             annex_b,
-            keyframe,
+            keyframe: info.keyframe,
             duration: self.budget.frame_time(),
         }))
     }
@@ -689,16 +743,7 @@ impl Drop for Session {
         }
     }
 }
-fn nal_kind(nal: &[u8]) -> Option<u8> {
-    let prefix = if nal.starts_with(&[0, 0, 0, 1]) {
-        4
-    } else if nal.starts_with(&[0, 0, 1]) {
-        3
-    } else {
-        0
-    };
-    nal.get(prefix).map(|byte| byte & 31)
-}
+
 fn set_u32(codec: &ICodecAPI, key: &GUID, value: u32) -> windows::core::Result<()> {
     let mut variant = VARIANT::default();
     unsafe {
@@ -721,6 +766,7 @@ fn configure(
     budget: Budget,
     bitrate: u32,
     limits: Limits,
+    video_codec: VideoCodec,
 ) -> anyhow::Result<(IMFTransform, IMFMediaEventGenerator, ICodecAPI)> {
     unsafe {
         let transform: IMFTransform = activation.ActivateObject()?;
@@ -739,11 +785,16 @@ fn configure(
         let codec: ICodecAPI = transform.cast()?;
         set_bool(&codec, &CODECAPI_AVLowLatencyMode, true)?;
         set_u32(&codec, &CODECAPI_AVEncMPVDefaultBPictureCount, 0)?;
-        // Baseline profile excludes B frames; CBR is eAVEncCommonRateControlMode_CBR.
+        // CBR is eAVEncCommonRateControlMode_CBR. Both supported profiles are
+        // low-latency Main/Baseline streams without B pictures.
         set_u32(&codec, &CODECAPI_AVEncCommonRateControlMode, 0)?;
-        let output = media_type(MFVideoFormat_H264, budget)?;
+        let output = media_type(output_subtype(video_codec), budget)?;
         output.SetUINT32(&MF_MT_AVG_BITRATE, bitrate.min(limits.max_bitrate))?;
-        output.SetUINT32(&MF_MT_MPEG2_PROFILE, 66)?;
+        let profile = match video_codec {
+            VideoCodec::H264 => 66,
+            VideoCodec::H265 => 1,
+        };
+        output.SetUINT32(&MF_MT_MPEG2_PROFILE, profile)?;
         output.SetUINT32(&MF_MT_MPEG2_LEVEL, limits.level as u32)?;
         transform.SetOutputType(0, &output, 0)?;
         let input = media_type(MFVideoFormat_NV12, budget)?;

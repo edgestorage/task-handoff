@@ -53,12 +53,19 @@ impl VideoCodec {
 }
 
 /// Codecs the local native encoder can produce. H.265 is advertised only when
-/// VideoToolbox proves hardware HEVC encoding is available; otherwise the
-/// MediaEngine and capability document would promise a bitstream we cannot send.
+/// the platform's hardware encoder proves HEVC encoding is available; otherwise
+/// the MediaEngine and capability document would promise a bitstream we cannot
+/// send.
 pub fn local_video_codecs() -> Vec<VideoCodec> {
     #[cfg(target_os = "macos")]
     {
         if crate::platform::macos_encoder::hevc_supported() {
+            return vec![VideoCodec::H265, VideoCodec::H264];
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if crate::platform::windows_encoder::available(VideoCodec::H265) {
             return vec![VideoCodec::H265, VideoCodec::H264];
         }
     }

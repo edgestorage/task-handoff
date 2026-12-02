@@ -47,13 +47,10 @@ impl Encoder {
     ) -> anyhow::Result<Self> {
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         let _ = policy;
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
         anyhow::ensure!(codec == VideoCodec::H264, "native HEVC unavailable");
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        anyhow::ensure!(
-            codec == VideoCodec::H264 || cfg!(target_os = "macos"),
-            "native HEVC unavailable"
-        );
+        #[cfg(target_os = "linux")]
+        anyhow::ensure!(codec == VideoCodec::H264, "native HEVC unavailable");
         anyhow::ensure!(
             codec == VideoCodec::H264 || matches!(policy, Policy::Automatic),
             "HEVC has no software encoder"
@@ -204,6 +201,7 @@ impl Encoder {
                                     budget,
                                     self.bitrate(),
                                     self.limits,
+                                    self.codec,
                                 )?);
                             idr = true;
                         }
@@ -216,6 +214,9 @@ impl Encoder {
                 match result {
                     Ok(frame) => return Ok(Some(frame)),
                     Err(_) => {
+                        if self.codec == VideoCodec::H265 {
+                            anyhow::bail!("HEVC hardware encoder unavailable");
+                        }
                         eprintln!(
                             "desktop encoder: D3D11 hardware unavailable; stream uses OpenH264"
                         );
@@ -301,6 +302,9 @@ impl Encoder {
                     idr = true;
                 }
             }
+        }
+        if self.codec == VideoCodec::H265 {
+            anyhow::bail!("HEVC requires a D3D11 capture frame");
         }
         let yuv = frame.into_i420(budget)?;
         self.software.encode(&yuv, idr)

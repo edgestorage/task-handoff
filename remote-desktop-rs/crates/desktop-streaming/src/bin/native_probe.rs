@@ -114,7 +114,25 @@ async fn main() -> anyhow::Result<()> {
     };
     use std::time::{Duration, Instant};
 
-    if std::env::args().any(|arg| arg == "--hardware") {
+    let arguments = std::env::args().skip(1).collect::<Vec<_>>();
+    if arguments.iter().any(|arg| arg == "--codecs") {
+        use desktop_streaming::{
+            codec::{local_video_codecs, VideoCodec},
+            platform::windows_encoder,
+        };
+        let h264 = windows_encoder::probe_codec(VideoCodec::H264);
+        let h265 = windows_encoder::probe_codec(VideoCodec::H265);
+        println!(
+            "{}",
+            serde_json::json!({
+                "advertised": local_video_codecs().iter().map(|codec| codec.as_str()).collect::<Vec<_>>(),
+                "h264": h264.as_ref().map(|_| ()).map_err(|error| error.to_string()),
+                "h265": h265.as_ref().map(|_| ()).map_err(|error| error.to_string()),
+            })
+        );
+        return Ok(());
+    }
+    if arguments.iter().any(|arg| arg == "--hardware") {
         return windows_hardware_probe().await;
     }
 
@@ -216,13 +234,59 @@ async fn windows_hardware_probe() -> anyhow::Result<()> {
         Some(60),
     );
     let started = Instant::now();
-    let mut direct =
-        windows_encoder::Encoder::new(&device, first.geometry, initial_budget, 8_000_000, limits)?;
+    let mut direct = windows_encoder::Encoder::new(
+        &device,
+        first.geometry,
+        initial_budget,
+        8_000_000,
+        limits,
+        VideoCodec::H264,
+    )?;
     let startup_ms = started.elapsed().as_millis();
     let encoded = direct.encode(&texture, true)?;
     anyhow::ensure!(encoded.keyframe, "native hardware first IDR missing");
     drop(direct);
-    drop(first);
+    let hevc_limits = Limits {
+        level: 123,
+        max_fs: 8_704,
+        max_mbps: 1_000_000,
+        max_bitrate: 24_000_000,
+    };
+    let hevc_budget = Budget::select_with_limits_resolution_and_fps(
+        size.0,
+        size.1,
+        8_000_000,
+        hevc_limits,
+        None,
+        Some(60),
+    );
+    let mut hevc = Encoder::new(
+        8_000_000,
+        hevc_limits,
+        0,
+        Policy::Automatic,
+        VideoCodec::H265,
+    )?;
+    let hevc_frame = hevc
+        .encode(Frame::D3d11(first), hevc_budget, true)?
+        .ok_or_else(|| anyhow::anyhow!("HEVC hardware output missing"))?;
+    anyhow::ensure!(
+        hevc_frame.keyframe && hevc.name() == "mediafoundation" && !hevc.is_software(),
+        "HEVC hardware IDR missing"
+    );
+    use rtc::rtp::{codec::h265::HevcPayloader, packetizer::Payloader};
+    let mut hevc_packetizer = HevcPayloader::default();
+    let hevc_packets =
+        hevc_packetizer.payload(1_200, &bytes::Bytes::from(hevc_frame.annex_b.clone()))?;
+    anyhow::ensure!(!hevc_packets.is_empty(), "HEVC output did not packetize");
+    let hevc_probe = serde_json::json!({
+        "width": hevc_budget.width,
+        "height": hevc_budget.height,
+        "fps": hevc_budget.fps,
+        "bytes": hevc_frame.annex_b.len(),
+        "packets": hevc_packets.len(),
+        "keyframe": hevc_frame.keyframe,
+    });
     let mut encoder = Encoder::new(8_000_000, limits, 0, Policy::Automatic, VideoCodec::H264)?;
     let mut phases = Vec::new();
     for (width, height, fps) in [(1920, 1080, 60), (1280, 720, 30), (1920, 1080, 60)] {
@@ -302,7 +366,7 @@ async fn windows_hardware_probe() -> anyhow::Result<()> {
     capture.pause()?;
     println!(
         "{}",
-        serde_json::json!({"ok":true,"encoder":encoder.name(),"captureSize":[size.0,size.1],"startupMs":startup_ms,"softwareFallback":true,"phases":phases})
+        serde_json::json!({"ok":true,"encoder":encoder.name(),"captureSize":[size.0,size.1],"startupMs":startup_ms,"hevc":hevc_probe,"softwareFallback":true,"phases":phases})
     );
     Ok(())
 }

@@ -92,13 +92,19 @@ pub fn probe(mode: Mode, show_cursor: bool) -> RemoteDesktopCapabilities {
         vec!["auto".into(), "performance".into()]
     };
     let codecs = crate::codec::local_video_codecs();
-    capability.encoders = if codecs.contains(&crate::codec::VideoCodec::H265) {
-        vec!["videotoolbox".into(), "openh264".into()]
+    let supports_h265 = codecs.contains(&crate::codec::VideoCodec::H265);
+    capability.encoders = if supports_h265 {
+        if cfg!(target_os = "windows") {
+            vec!["mediafoundation".into(), "openh264".into()]
+        } else {
+            vec!["videotoolbox".into(), "openh264".into()]
+        }
     } else {
         vec!["openh264".into()]
     };
     #[cfg(target_os = "windows")]
-    if crate::platform::windows_encoder::available() {
+    if !supports_h265 && crate::platform::windows_encoder::available(crate::codec::VideoCodec::H264)
+    {
         capability.encoders.insert(0, "mediafoundation".into());
     }
     capability.input.backends = vec![if cfg!(target_os = "macos") {

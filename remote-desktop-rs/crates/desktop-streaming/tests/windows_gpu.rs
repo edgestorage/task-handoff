@@ -2,7 +2,10 @@
 //! Explicit GPU acceptance uses owned synthetic color bars; no desktop pixels.
 use anyhow::Context;
 use desktop_streaming::{
-    codec::Limits, platform::windows_encoder::Encoder, traits::Geometry, video::Budget,
+    codec::{Limits, VideoCodec},
+    platform::windows_encoder::Encoder,
+    traits::Geometry,
+    video::Budget,
 };
 use openh264::formats::YUVSource;
 use windows::Win32::Graphics::{Direct3D::*, Direct3D11::*, Dxgi::Common::*};
@@ -82,8 +85,15 @@ fn gpu_scaling_preserves_bt709_colors_and_emits_independent_requested_idrs() -> 
             fps: 60,
         },
     ] {
-        let mut encoder = Encoder::new(&device, geometry, budget, 4_000_000, limits)
-            .context("initialize synthetic hardware encoder")?;
+        let mut encoder = Encoder::new(
+            &device,
+            geometry,
+            budget,
+            4_000_000,
+            limits,
+            VideoCodec::H264,
+        )
+        .context("initialize synthetic hardware encoder")?;
         let mut decoder = openh264::decoder::Decoder::new()?;
         for index in 0..10 {
             if index == 5 {
@@ -145,5 +155,83 @@ fn gpu_scaling_preserves_bt709_colors_and_emits_independent_requested_idrs() -> 
             }
         }
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a Windows GPU with a D3D11-aware hardware HEVC encoder"]
+fn gpu_pipeline_emits_packetizable_main_profile_hevc() -> anyhow::Result<()> {
+    let mut device = None;
+    unsafe {
+        D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_HARDWARE,
+            None,
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+            Some(&[D3D_FEATURE_LEVEL_11_0]),
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            None,
+        )?;
+    }
+    let device = device.unwrap();
+    let bgra = vec![32u8; 640 * 360 * 4];
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: 640,
+        Height: 360,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: D3D11_USAGE_DEFAULT,
+        BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+        ..Default::default()
+    };
+    let data = D3D11_SUBRESOURCE_DATA {
+        pSysMem: bgra.as_ptr().cast(),
+        SysMemPitch: 640 * 4,
+        SysMemSlicePitch: 0,
+    };
+    let mut texture = None;
+    unsafe {
+        device.CreateTexture2D(&desc, Some(&data), Some(&mut texture))?;
+    }
+    let geometry = Geometry {
+        x: 0,
+        y: 0,
+        width: 640,
+        height: 360,
+        scale: 1.0,
+    };
+    let budget = Budget {
+        width: 640,
+        height: 360,
+        fps: 60,
+    };
+    let limits = Limits {
+        level: 123,
+        max_fs: 4_096,
+        max_mbps: 1_000_000,
+        max_bitrate: 8_000_000,
+    };
+    let mut encoder = Encoder::new(
+        &device,
+        geometry,
+        budget,
+        4_000_000,
+        limits,
+        VideoCodec::H265,
+    )?;
+    let idr = encoder.encode(texture.as_ref().unwrap(), true)?;
+    assert!(idr.keyframe, "requested HEVC IDR missing");
+    assert!(!idr.annex_b.is_empty());
+    use rtc::rtp::{codec::h265::HevcPayloader, packetizer::Payloader};
+    let mut packetizer = HevcPayloader::default();
+    let packets = packetizer.payload(1_200, &bytes::Bytes::from(idr.annex_b))?;
+    assert!(!packets.is_empty(), "HEVC encoder output did not packetize");
     Ok(())
 }

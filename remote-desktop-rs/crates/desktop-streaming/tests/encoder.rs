@@ -55,3 +55,22 @@ fn false_budget() -> Budget {
         fps: 10,
     }
 }
+
+#[cfg(target_os = "windows")]
+#[test]
+fn windows_hevc_failure_never_emits_h264_bytes_for_an_hevc_payload() {
+    let limits = Limits {
+        level: 123,
+        max_fs: 8_704,
+        max_mbps: 1_000_000,
+        max_bitrate: 8_000_000,
+    };
+    let mut encoder =
+        Encoder::new(2_000_000, limits, 0, Policy::Automatic, VideoCodec::H265).unwrap();
+    let yuv = scale_yuv(pattern(0, &SyntheticInput::default()), false_budget()).unwrap();
+    let error = match encoder.encode(Frame::I420(yuv), false_budget(), true) {
+        Ok(_) => panic!("HEVC silently fell back to a software H264 payload"),
+        Err(error) => error,
+    };
+    assert!(error.to_string().contains("requires a D3D11 capture frame"));
+}
