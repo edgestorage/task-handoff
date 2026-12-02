@@ -85,13 +85,39 @@ if (-not $SkipBuild) {
     throw "VcRuntimeDir does not contain vcruntime140.dll: $VcRuntimeDir"
   }
 
+  if ($env:OPENH264_NO_ASM) {
+    throw "OPENH264_NO_ASM must not be set for release builds; OpenH264 assembly is required for streaming performance."
+  }
+  $nasmExe = $env:NASM_PATH
+  if (-not $nasmExe) {
+    $nasm = Get-Command "nasm" -ErrorAction SilentlyContinue
+    if ($nasm) { $nasmExe = $nasm.Source }
+  }
+  if (-not $nasmExe) {
+    $nasmCandidates = @(
+      (Join-Path $env:USERPROFILE "tools/nasm/nasm.exe"),
+      (Join-Path ${env:ProgramFiles} "NASM/nasm.exe"),
+      (Join-Path $env:ProgramData "chocolatey/bin/nasm.exe")
+    )
+    $nasmToolRoot = Join-Path $env:USERPROFILE "tools/nasm"
+    if (Test-Path -LiteralPath $nasmToolRoot) {
+      $nasmCandidates += Get-ChildItem -LiteralPath $nasmToolRoot -Directory -ErrorAction SilentlyContinue |
+        ForEach-Object { Join-Path $_.FullName "nasm.exe" }
+    }
+    $nasmExe = $nasmCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+  }
+  if (-not $nasmExe -or -not (Test-Path -LiteralPath $nasmExe -PathType Leaf)) {
+    throw "nasm is required for the OpenH264 assembly build. Install NASM 2.16+ and add it to PATH, or set NASM_PATH to nasm.exe."
+  }
+  $nasmExe = (Resolve-Path -LiteralPath $nasmExe).Path
+
   foreach ($tool in "clang-cl", "llvm-lib", "lld-link") {
     if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
       throw "$tool is required on PATH for the MSVC build."
     }
   }
 
-  $pathParts = @((Join-Path $env:USERPROFILE ".cargo/bin"), (Join-Path $env:USERPROFILE "winlibs/mingw64/bin"))
+  $pathParts = @((Split-Path -Parent $nasmExe), (Join-Path $env:USERPROFILE ".cargo/bin"), (Join-Path $env:USERPROFILE "winlibs/mingw64/bin"))
   if ($VcRuntimeDir) { $pathParts += $VcRuntimeDir }
   $pathParts += $env:Path
   $env:Path = $pathParts -join ";"
@@ -134,9 +160,18 @@ if (-not $SkipBuild) {
 
   Write-Output "Building MSVC release $Version"
   $env:TASK_HANDOFF_REMOTE_DESKTOP_VERSION = $Version
+  Write-Output "Rebuilding OpenH264 release artifacts to guarantee NASM assembly"
+  & cargo "+$Toolchain" clean --manifest-path $manifest -p openh264-sys2 --release --target x86_64-pc-windows-msvc
+  if ($LASTEXITCODE -ne 0) { throw "Could not clean OpenH264 release artifacts (exit code $LASTEXITCODE)." }
   & cargo "+$Toolchain" build --locked --release --target x86_64-pc-windows-msvc --manifest-path $manifest -p desktop-streaming --bin task-handoff-desktop-streaming
   if ($LASTEXITCODE -ne 0) { throw "Cargo MSVC release build failed with exit code $LASTEXITCODE." }
 }
+
+$verifyScript = Join-Path $root "scripts/verify-openh264-assembly.mjs"
+$node = Get-Command "node" -ErrorAction SilentlyContinue
+if (-not $node) { throw "node is required to verify the OpenH264 assembly build." }
+& $node.Source $verifyScript (Join-Path $rustRoot "target/x86_64-pc-windows-msvc/release")
+if ($LASTEXITCODE -ne 0) { throw "OpenH264 assembly verification failed." }
 
 if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) {
   throw "MSVC binary is missing: $binary"

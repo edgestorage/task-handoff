@@ -6,8 +6,8 @@ use crate::{
 };
 use openh264::{
     encoder::{
-        BitRate, Encoder, EncoderConfig, FrameRate, Profile, QpRange, RateControlMode, UsageType,
-        VuiConfig,
+        BitRate, Complexity, Encoder, EncoderConfig, FrameRate, Profile, QpRange, RateControlMode,
+        UsageType, VuiConfig,
     },
     formats::YUVBuffer,
     OpenH264API, Timestamp,
@@ -113,6 +113,8 @@ impl SoftwareEncoder {
             .profile(Profile::Baseline)
             .level(limits.encoder_level())
             .usage_type(UsageType::ScreenContentRealTime)
+            .complexity(Complexity::Low)
+            .num_threads(2)
             .adaptive_quantization(false)
             .background_detection(false)
             .qp(QpRange::new(min_qp, 51))

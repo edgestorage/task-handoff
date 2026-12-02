@@ -9,6 +9,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as tar from "tar";
 import { packRemoteDesktopPackage, remoteDesktopExecutablePath } from "./remote-desktop-packages.mjs";
+import { inspectOpenH264Assembly } from "./verify-openh264-assembly.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const APP_ID = "remote-desktop";
@@ -21,6 +22,32 @@ function run(command, args, options = {}) {
   const result = spawnSync(command, args, { cwd: root, stdio: "inherit", ...options });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`${command} exited with status ${result.status ?? "unknown"}.`);
+}
+
+// openh264-sys2 silently falls back to a much slower C encoder when NASM is absent.
+function resolveNasm() {
+  const executable = process.platform === "win32" ? "nasm.exe" : "nasm";
+  const candidates = [];
+  if (process.env.NASM_PATH) candidates.push(process.env.NASM_PATH);
+  for (const entry of (process.env.PATH || "").split(path.delimiter)) {
+    if (entry) candidates.push(path.join(entry, executable));
+  }
+  if (process.platform === "win32") {
+    const toolRoot = path.join(os.homedir(), "tools", "nasm");
+    candidates.push(path.join(toolRoot, executable));
+    if (fs.existsSync(toolRoot)) {
+      for (const entry of fs.readdirSync(toolRoot, { withFileTypes: true })) {
+        if (entry.isDirectory()) candidates.push(path.join(toolRoot, entry.name, executable));
+      }
+    }
+    candidates.push("C:\\Program Files\\NASM\\nasm.exe", "C:\\ProgramData\\chocolatey\\bin\\nasm.exe");
+  } else {
+    candidates.push("/opt/homebrew/bin/nasm", "/usr/local/bin/nasm", "/usr/bin/nasm");
+  }
+  for (const candidate of candidates) {
+    if (fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) return candidate;
+  }
+  throw new Error("NASM 2.16+ is required to build the remote desktop component (Windows: choco install nasm; macOS: brew install nasm; Debian/Ubuntu: apt-get install nasm). Put it on PATH or set NASM_PATH.");
 }
 
 function parseArguments(argv) {
@@ -133,11 +160,38 @@ async function main() {
   const version = args.version || process.env.TASK_HANDOFF_VERSION || JSON.parse(fs.readFileSync(path.join(root, "packages", "controlled-instance", "package.json"), "utf8")).version;
   const toolchain = args.toolchain || process.env.RUSTUP_TOOLCHAIN || "1.95.0";
   const profile = args.debug ? "debug" : "release";
+  if (process.env.OPENH264_NO_ASM) throw new Error("OPENH264_NO_ASM must not be set; the remote desktop component requires OpenH264 assembly.");
+  const nasm = resolveNasm();
+  const nasmCheck = spawnSync(nasm, ["-v"], { encoding: "utf8" });
+  if (nasmCheck.error) throw nasmCheck.error;
+  if (nasmCheck.status !== 0) throw new Error(`NASM failed its version check: ${(nasmCheck.stderr || nasmCheck.stdout || "").trim()}`);
+  const buildEnv = {
+    ...process.env,
+    PATH: `${path.dirname(nasm)}${path.delimiter}${process.env.PATH || ""}`,
+  };
+  console.log(`[remote-desktop] using ${nasmCheck.stdout.trim()}`);
+
+  const targetDir = path.join(root, "remote-desktop-rs", "target", profile);
+  const existing = fs.existsSync(path.join(targetDir, "build"))
+    ? inspectOpenH264Assembly(targetDir)
+    : { ok: true, problems: [] };
+  if (!existing.ok) {
+    console.log("[remote-desktop] existing OpenH264 artifacts are not assembly-enabled; rebuilding them");
+    const cleanArgs = [`+${toolchain}`, "clean", "--manifest-path", path.join(root, "remote-desktop-rs", "Cargo.toml"), "-p", "openh264-sys2"];
+    if (!args.debug) cleanArgs.push("--release");
+    run("cargo", cleanArgs, { env: buildEnv });
+  }
+
   const cargoArgs = [`+${toolchain}`, "build", "--manifest-path", path.join(root, "remote-desktop-rs", "Cargo.toml"), "-p", "desktop-streaming", "--bin", COMPONENT_BIN];
   if (!args.debug) cargoArgs.push("--release");
   if (args.features) cargoArgs.push("--features", args.features);
   console.log(`[remote-desktop] building ${profile} for ${process.platform}/${process.arch} with Rust ${toolchain}`);
-  run("cargo", cargoArgs, { env: { ...process.env, TASK_HANDOFF_REMOTE_DESKTOP_VERSION: version } });
+  run("cargo", cargoArgs, { env: { ...buildEnv, TASK_HANDOFF_REMOTE_DESKTOP_VERSION: version } });
+  const verification = inspectOpenH264Assembly(targetDir);
+  if (!verification.ok) {
+    for (const problem of verification.problems) console.error(`[remote-desktop] ${problem}`);
+    throw new Error("OpenH264 was built without NASM assembly; refusing to package a degraded component.");
+  }
   const binary = path.join(root, "remote-desktop-rs", "target", profile, COMPONENT_BINARY);
   if (!fs.existsSync(binary)) throw new Error(`Cargo did not produce ${binary}.`);
   const packed = await packRemoteDesktopPackage({
