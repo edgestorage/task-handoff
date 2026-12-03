@@ -1,4 +1,4 @@
-import type { RemoteDesktopTransportDiagnostics } from './remote-desktop-transport.ts';
+import { remoteDesktopMonotonicNow, type RemoteDesktopTransportDiagnostics } from './remote-desktop-transport.ts';
 
 export type RemoteDesktopWebRTCStats = Omit<RemoteDesktopTransportDiagnostics, 'path'> & {
   path?: 'p2p' | 'turn';
@@ -8,6 +8,96 @@ export type RemoteDesktopWebRTCReceiveSample = {
   bytes: number;
   timestampMs: number;
 };
+
+export type RemoteDesktopSenderMetrics = {
+  encoder?: string;
+  estimatedBitrate: number;
+  pacedBitrate: number;
+  queuedBytes: number;
+  maxQueuedBytes: number;
+  queueResets: number;
+  frameBudgetDrops: number;
+  framesSent: number;
+  keyframesSent: number;
+  encodedWidth: number;
+  encodedHeight: number;
+  encodedFps: number;
+};
+
+export type RemoteDesktopSenderMetricsSnapshot = RemoteDesktopSenderMetrics & {
+  sampledAtMs: number;
+  frameRate?: number;
+  keyframeIntervalFrames?: number;
+};
+
+/** Parse the additive control-channel metric response. Required counters are
+ * validated here so a malformed report cannot turn a diagnostic into NaN. */
+export function parseRemoteDesktopSenderMetrics(value: unknown): RemoteDesktopSenderMetrics | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const source = value as Record<string, unknown>;
+  const estimatedBitrate = nonNegativeInteger(source.estimatedBitrate);
+  const pacedBitrate = nonNegativeInteger(source.pacedBitrate);
+  const queuedBytes = nonNegativeInteger(source.queuedBytes);
+  const maxQueuedBytes = nonNegativeInteger(source.maxQueuedBytes);
+  const queueResets = nonNegativeInteger(source.queueResets);
+  const frameBudgetDrops = nonNegativeInteger(source.frameBudgetDrops);
+  const framesSent = nonNegativeInteger(source.framesSent);
+  const keyframesSent = nonNegativeInteger(source.keyframesSent);
+  if (
+    estimatedBitrate === undefined
+    || pacedBitrate === undefined
+    || queuedBytes === undefined
+    || maxQueuedBytes === undefined
+    || queueResets === undefined
+    || frameBudgetDrops === undefined
+    || framesSent === undefined
+    || keyframesSent === undefined
+  ) return undefined;
+  const encoder = typeof source.encoder === 'string' && source.encoder.trim()
+    ? source.encoder.trim()
+    : undefined;
+  return {
+    ...(encoder ? { encoder } : {}),
+    estimatedBitrate,
+    pacedBitrate,
+    queuedBytes,
+    maxQueuedBytes,
+    queueResets,
+    frameBudgetDrops,
+    framesSent,
+    keyframesSent,
+    encodedWidth: nonNegativeInteger(source.encodedWidth) ?? 0,
+    encodedHeight: nonNegativeInteger(source.encodedHeight) ?? 0,
+    encodedFps: nonNegativeInteger(source.encodedFps) ?? 0,
+  };
+}
+
+/** Derive sender throughput and the observed GOP span from cumulative counters.
+ * These values stay client-side and never feed back into the media protocol. */
+export function projectRemoteDesktopSenderMetrics(
+  metrics: RemoteDesktopSenderMetrics,
+  previous: RemoteDesktopSenderMetricsSnapshot | undefined,
+  nowMs = remoteDesktopMonotonicNow(),
+): RemoteDesktopSenderMetricsSnapshot {
+  let frameRate: number | undefined;
+  let keyframeIntervalFrames = previous?.keyframeIntervalFrames;
+  if (previous && nowMs > previous.sampledAtMs) {
+    const frames = metrics.framesSent - previous.framesSent;
+    const keyframes = metrics.keyframesSent - previous.keyframesSent;
+    if (frames >= 0) {
+      frameRate = Math.round(frames * 10_000 / (nowMs - previous.sampledAtMs)) / 10;
+    }
+    if (frames > 0 && keyframes > 0) {
+      keyframeIntervalFrames = Math.round(frames / keyframes);
+    }
+  }
+  return {
+    ...metrics,
+    sampledAtMs: nowMs,
+    ...(frameRate !== undefined ? { frameRate } : {}),
+    ...(keyframeIntervalFrames !== undefined ? { keyframeIntervalFrames } : {}),
+  };
+}
 
 type StatsReport = {
   forEach(callback: (report: unknown) => void): void;
@@ -129,6 +219,11 @@ function roundTripTimeMs(pair: CandidatePairReport) {
   const responses = finiteNonNegative(pair.responsesReceived);
   if (total === undefined || !responses) return undefined;
   return Math.round((total / responses) * 1_000);
+}
+
+function nonNegativeInteger(value: unknown) {
+  const number = finiteNonNegative(value);
+  return number !== undefined && Number.isSafeInteger(number) ? number : undefined;
 }
 
 function receiveBandwidthMbps(

@@ -610,8 +610,10 @@ import { unavailableDesktopConnectionOptions } from "@task-handoff/protocol/cont
 import { useI18n } from "vue-i18n";
 import {
   isRecoverableRemoteDesktopInputResumeError,
+  parseRemoteDesktopSenderMetrics,
   parseRemoteDesktopWebRTCReceiveSample,
   parseRemoteDesktopWebRTCStats,
+  projectRemoteDesktopSenderMetrics,
   preferredRemoteDesktopVideoCodecs,
   remoteDesktopVideoCodecLabel,
   remoteDesktopInputResumeRetryDelayMs,
@@ -622,6 +624,7 @@ import {
   REMOTE_DESKTOP_INPUT_RESUME_ACK_TIMEOUT_MS,
   REMOTE_DESKTOP_RTT_INTERVAL_MS,
   type RemoteDesktopFallbackDiagnostics,
+  type RemoteDesktopSenderMetricsSnapshot,
   type RemoteDesktopWebRTCStats,
   type RemoteDesktopWebRTCReceiveSample,
 } from "@task-handoff/control-plane-client";
@@ -840,6 +843,7 @@ const transportUpgrading = ref(false);
 const fallbackReason = ref<"ice-failed" | "recovery-timeout" | undefined>();
 const webRTCRoute = ref<WebRTCRoute>("unknown");
 const webRTCCandidatePair = ref<RemoteDesktopWebRTCStats>();
+const senderMetrics = ref<RemoteDesktopSenderMetricsSnapshot>();
 const webrtcPeerConnected = ref(false);
 const webrtcPeerFailed = ref(false);
 const webCodecsSupported = ref<boolean | null>(null);
@@ -1149,6 +1153,47 @@ const webRTCEncodingDetail = computed(() => encodingDetailText(
 const activeEncodingDetail = computed(() => fallbackActive.value
   ? fallbackEncodingDetail.value
   : webRTCEncodingDetail.value);
+const senderEncodingDetail = computed(() => {
+  const metrics = senderMetrics.value;
+  if (!metrics) return "";
+  const parts: string[] = [];
+  if (metrics.encoder) {
+    parts.push(t("instances.remoteDesktop.transportSenderEncoder", { value: metrics.encoder }));
+  }
+  if (metrics.encodedWidth > 0 && metrics.encodedHeight > 0 && metrics.encodedFps > 0) {
+    parts.push(t("instances.remoteDesktop.transportSenderResolution", {
+      width: metrics.encodedWidth,
+      height: metrics.encodedHeight,
+      fps: metrics.encodedFps,
+    }));
+  }
+  if (metrics.frameRate !== undefined) {
+    parts.push(t("instances.remoteDesktop.transportSenderFrameRate", { value: metrics.frameRate }));
+  }
+  return parts.join(" · ");
+});
+const senderHealthDetail = computed(() => {
+  const metrics = senderMetrics.value;
+  if (!metrics) return "";
+  const parts: string[] = [];
+  if (metrics.keyframeIntervalFrames !== undefined) {
+    parts.push(t("instances.remoteDesktop.transportSenderKeyframes", { value: metrics.keyframeIntervalFrames }));
+  }
+  parts.push(t("instances.remoteDesktop.transportSenderCongestion", {
+    resets: metrics.queueResets,
+    drops: metrics.frameBudgetDrops,
+  }));
+  return parts.join(" · ");
+});
+const senderQueueDetail = computed(() => {
+  const metrics = senderMetrics.value;
+  if (!metrics) return "";
+  return t("instances.remoteDesktop.transportSenderQueue", {
+    bitrate: formatBandwidth(metrics.pacedBitrate / 1_000_000),
+    queued: formatQueueKiB(metrics.queuedBytes),
+    maximum: formatQueueKiB(metrics.maxQueuedBytes),
+  });
+});
 const transportIndicators = computed(() => {
   const fallbackConnecting = fallbackState.value === "switching" || fallbackState.value === "reconnecting";
   const fallbackSelected = fallbackActive.value || fallbackConnecting || transportUpgrading.value;
@@ -1206,7 +1251,7 @@ const transportIndicators = computed(() => {
               : t("instances.remoteDesktop.transportP2pConnecting")
             : t("instances.remoteDesktop.transportP2pIdle"),
       details: p2pState === "active"
-        ? [webRTCCandidateDetail.value, webRTCLatencyDetail.value, webRTCBandwidthDetail.value, activeEncodingDetail.value].filter(Boolean)
+        ? [webRTCCandidateDetail.value, webRTCLatencyDetail.value, webRTCBandwidthDetail.value, activeEncodingDetail.value, senderEncodingDetail.value, senderHealthDetail.value, senderQueueDetail.value].filter(Boolean)
         : [],
     },
     {
@@ -1221,7 +1266,7 @@ const transportIndicators = computed(() => {
           ? t("instances.remoteDesktop.fallbackSwitchingHint")
           : t("instances.remoteDesktop.transportWebSocketIdle"),
       details: websocketState === "active"
-        ? [websocketLatencyDetail.value, websocketBandwidthDetail.value, fallbackEncodingDetail.value].filter(Boolean)
+        ? [websocketLatencyDetail.value, websocketBandwidthDetail.value, fallbackEncodingDetail.value, senderEncodingDetail.value, senderHealthDetail.value, senderQueueDetail.value].filter(Boolean)
         : [],
     },
     {
@@ -1238,7 +1283,7 @@ const transportIndicators = computed(() => {
             ? t("instances.remoteDesktop.transportRelaySwitching")
             : t("instances.remoteDesktop.transportRelayIdle"),
       details: relayState === "active"
-        ? [webRTCCandidateDetail.value, webRTCLatencyDetail.value, webRTCBandwidthDetail.value, activeEncodingDetail.value].filter(Boolean)
+        ? [webRTCCandidateDetail.value, webRTCLatencyDetail.value, webRTCBandwidthDetail.value, activeEncodingDetail.value, senderEncodingDetail.value, senderHealthDetail.value, senderQueueDetail.value].filter(Boolean)
         : [],
     },
   ];
@@ -1957,6 +2002,7 @@ async function setupPeer() {
   webrtcPeerFailed.value = false;
   webRTCRoute.value = "unknown";
   webRTCCandidatePair.value = undefined;
+  senderMetrics.value = undefined;
   webRTCReceiveSample = undefined;
   const transceiver = peer.addTransceiver("video", { direction: "recvonly" });
   if (typeof RTCRtpReceiver !== "undefined" && typeof transceiver.setCodecPreferences === "function") {
@@ -1992,6 +2038,7 @@ async function setupPeer() {
         applyTransportResolution();
         resumeWanted();
         enableClipboardByDefault();
+        requestSenderMetrics();
       };
     } else {
       channel.onopen = () => recordRemoteDesktopDiagnostic("channel.open", { channel: label, readyState: channel.readyState });
@@ -2128,6 +2175,7 @@ function candidateTypeLabel(type: string) {
 }
 
 async function refreshWebRTCTransport(peer: RTCPeerConnection) {
+  requestSenderMetrics();
   try {
     const stats = await peer.getStats();
     const receiveSample = parseRemoteDesktopWebRTCReceiveSample(stats);
@@ -2150,6 +2198,15 @@ async function refreshWebRTCTransport(peer: RTCPeerConnection) {
 
 function formatBandwidth(value: number) {
   return value >= 100 ? String(Math.round(value)) : value.toFixed(1);
+}
+
+function requestSenderMetrics() {
+  const channel = controlChannel();
+  if (channel) wire(channel, "stream.metrics");
+}
+
+function formatQueueKiB(value: number) {
+  return (Math.round(value / 102.4) / 10).toFixed(1);
 }
 
 function encodingDetailText(codec: string | undefined, frameRate: number | undefined) {
@@ -2432,6 +2489,7 @@ function startFallbackDiagnostics() {
       fallbackNextPingAt = now + REMOTE_DESKTOP_RTT_INTERVAL_MS;
       probeFallbackRtt();
     }
+    requestSenderMetrics();
     publishFallbackDiagnostics();
   }, REMOTE_DESKTOP_DIAGNOSTICS_INTERVAL_MS);
 }
@@ -2854,6 +2912,13 @@ function handleControlValue(value: any, channel = "control") {
   }
   if (value.type === "window.resize.failed") {
     handleWindowResizeFailedValue(value);
+    return;
+  }
+  if (value.type === "stream.metrics.report") {
+    const metrics = parseRemoteDesktopSenderMetrics(value.payload);
+    if (metrics) {
+      senderMetrics.value = projectRemoteDesktopSenderMetrics(metrics, senderMetrics.value);
+    }
     return;
   }
   if (value.type === "input.resumed") {
@@ -4085,6 +4150,7 @@ function cleanup() {
   webrtcPeerFailed.value = false;
   webRTCRoute.value = "unknown";
   webRTCCandidatePair.value = undefined;
+  senderMetrics.value = undefined;
   webRTCReceiveSample = undefined;
   const element = video.value;
   if (element) element.srcObject = null;

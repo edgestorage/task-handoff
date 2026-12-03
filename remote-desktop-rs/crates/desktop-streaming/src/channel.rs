@@ -72,6 +72,10 @@ pub enum Control {
     Visibility { hidden: bool },
     #[serde(rename = "stream.keyframe")]
     Keyframe,
+    /// Additive diagnostic request. Older components reject an unknown unit
+    /// control error; newer components report the owning media peer's counters.
+    #[serde(rename = "stream.metrics")]
+    Metrics,
     #[serde(rename = "stream.resolution")]
     StreamResolution {
         #[serde(default, rename = "maxWidth")]

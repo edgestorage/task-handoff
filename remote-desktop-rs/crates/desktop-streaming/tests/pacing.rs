@@ -192,7 +192,7 @@ fn entire_frames_are_admitted_and_pacing_preserves_release_time() {
     assert_eq!(drain(&mut p).len(), 2);
     // The maintained pacer starts with a bounded burst, so use a frame larger
     // than that burst to exercise the release schedule rather than the burst.
-    p.handle_write(packet(now, 2, 3, true, vec![0x61; 4000]))
+    p.handle_write(packet(now, 2, 3, true, vec![0x61; 30_000]))
         .unwrap();
     p.handle_timeout(now).unwrap();
     assert!(drain(&mut p).is_empty());
@@ -229,6 +229,37 @@ fn byte_overflow_discards_whole_gop_and_old_retransmissions_until_fresh_idr() {
     p.handle_write(idr(now, 4, 4)).unwrap();
     p.handle_timeout(now).unwrap();
     assert_eq!(drain(&mut p).len(), 1);
+}
+#[test]
+fn startup_keyframe_budget_survives_windows_timer_quantization() {
+    let now = Instant::now();
+    let feedback = Arc::new(PacingFeedback::default());
+    let mut p = GopPacer::new(feedback.clone());
+    let fragments = 330u16;
+    for part in 0..fragments {
+        let seq = part + 1;
+        let marker = part + 1 == fragments;
+        let payload = match part {
+            0 => vec![24, 0, 1, 0x67, 0, 1, 0x68, 0, 1, 0x65],
+            _ if marker => vec![0x65; 1_000],
+            _ => vec![0x61; 1_000],
+        };
+        p.handle_write(packet(now, 1, seq, marker, payload))
+            .unwrap();
+    }
+
+    let mut delivered = 0;
+    // A Windows timer commonly advances in 15.6ms steps. A 330KB startup IDR
+    // at 8Mbps needs nearly the full 300KB admission window, so the old
+    // 300ms expiry could race its final fragment and discard the whole GOP.
+    for tick in 1..=26u32 {
+        p.handle_timeout(now + Duration::from_micros(tick as u64 * 15_600))
+            .unwrap();
+        delivered += drain(&mut p).len();
+    }
+    assert_eq!(delivered, fragments as usize);
+    assert_eq!(feedback.resets.load(Ordering::Relaxed), 0);
+    assert!(!feedback.request_idr.load(Ordering::SeqCst));
 }
 #[test]
 fn expiry_runs_without_new_media_and_preserves_rtcp() {
@@ -306,7 +337,7 @@ fn feedback_shrink_drops_pending_gop_and_timestamp_wrap_is_accepted() {
         10,
         2,
         true,
-        vec![0x61; 6000],
+        vec![0x61; keyframe_byte_budget(100_000.0) + 2_000],
     ))
     .unwrap();
     let mut feedback = TaggedPacket {
@@ -383,6 +414,46 @@ fn delayed_timer_wakes_can_sustain_the_feedback_rate_without_gop_resets() {
     assert!(feedback.max_queued_bytes.load(Ordering::Relaxed) <= 6000);
 }
 
+#[test]
+fn frame_sized_burst_survives_windows_timer_quantization() {
+    let now = Instant::now();
+    let feedback = Arc::new(PacingFeedback::default());
+    let mut p = GopPacer::new(feedback.clone());
+    let mut rate = TaggedPacket {
+        now,
+        transport: TransportContext::default(),
+        message: AttributedPacket::new(Packet::Rtcp(vec![])),
+    };
+    rate.message.add(Attribute::TargetBitrateChanged {
+        bits_per_second: 24_000_000.0,
+    });
+    p.handle_read(rate).unwrap();
+    p.handle_write(idr(now, 0, 0)).unwrap();
+    p.handle_timeout(now).unwrap();
+    drain(&mut p);
+
+    let mut released = 0;
+    // One 50KB frame every 16.7ms is 24Mbps. Model a 15.6ms Windows timer
+    // wake: each frame must fit in one token-bucket burst.
+    for frame in 1..=60u16 {
+        let at = now + Duration::from_micros(frame as u64 * 16_667);
+        let timestamp = frame as u32 * 3_000;
+        for part in 0..50u16 {
+            p.handle_write(packet(
+                at,
+                timestamp,
+                frame * 50 + part,
+                part == 49,
+                vec![0x41; 988],
+            ))
+            .unwrap();
+        }
+        p.handle_timeout(at).unwrap();
+        released += drain(&mut p).len();
+    }
+    assert_eq!(released, 60 * 50);
+    assert_eq!(feedback.resets.load(Ordering::Relaxed), 0);
+}
 #[test]
 fn format_change_discards_even_released_but_not_yet_polled_rtp() {
     let now = Instant::now();

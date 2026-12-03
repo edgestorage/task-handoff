@@ -2455,6 +2455,25 @@ impl Service {
                         .idr
                         .store(true, Ordering::SeqCst);
                 }
+                Control::Metrics => {
+                    let metrics = self
+                        .live
+                        .get(&id)
+                        .ok_or_else(|| anyhow::anyhow!("peer closed"))?
+                        .peer
+                        .metrics();
+                    self.live
+                        .get_mut(&id)
+                        .ok_or_else(|| anyhow::anyhow!("peer closed"))?
+                        .reply(
+                            Channel::Control,
+                            serde_json::json!({
+                                "type":"stream.metrics.report",
+                                "payload":metrics
+                            }),
+                        )
+                        .await?;
+                }
                 Control::TransportUpgrade => {
                     self.upgrade_transport(&id).await?;
                 }

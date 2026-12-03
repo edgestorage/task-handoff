@@ -233,5 +233,16 @@ fn gpu_pipeline_emits_packetizable_main_profile_hevc() -> anyhow::Result<()> {
     let mut packetizer = HevcPayloader::default();
     let packets = packetizer.payload(1_200, &bytes::Bytes::from(idr.annex_b))?;
     assert!(!packets.is_empty(), "HEVC encoder output did not packetize");
+
+    // The driver used to insert an IDR every 8-15 frames. Two seconds at
+    // 60 fps may contain one periodic IDR, but not a stream of them.
+    let periodic_keyframes = (0..120)
+        .filter_map(|_| encoder.encode(texture.as_ref().unwrap(), false).ok())
+        .filter(|frame| frame.keyframe)
+        .count();
+    assert!(
+        periodic_keyframes <= 1,
+        "configured GOP was ignored: {periodic_keyframes} keyframes in 120 frames"
+    );
     Ok(())
 }

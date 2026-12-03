@@ -6,7 +6,7 @@ use std::{
 };
 use webrtc::peer_connection::{
     MediaEngine, PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler,
-    RTCConfigurationBuilder,
+    RTCConfigurationBuilder, SettingEngineBuilder,
 };
 
 struct Handler;
@@ -22,6 +22,11 @@ async fn browser_offer() -> anyhow::Result<String> {
         .with_media_engine(media)
         .with_handler(Arc::new(Handler))
         .with_udp_addrs(vec!["127.0.0.1:0"])
+        .with_setting_engine(
+            SettingEngineBuilder::new()
+                .with_multicast_dns_mode(rtc::ice::mdns::MulticastDnsMode::Disabled)
+                .build(),
+        )
         .build()
         .await?;
     peer.add_transceiver_from_kind(RtpCodecKind::Video, None)

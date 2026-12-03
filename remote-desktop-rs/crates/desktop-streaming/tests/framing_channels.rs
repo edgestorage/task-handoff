@@ -81,6 +81,7 @@ fn unit_control_messages_accept_empty_payload_but_reject_content() {
         (1, "stream.keyframe"),
         (2, "session.stop"),
         (3, "control.request"),
+        (4, "stream.metrics"),
     ] {
         for payload in [None, Some(json!({}))] {
             let mut wire = json!({"v":"2026-11-05","seq":seq,"type":ty});

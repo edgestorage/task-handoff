@@ -182,8 +182,16 @@ fn select_budget(
     let budget = crate::video::Budget::select_with_limits_resolution_and_fps(
         capture.0, capture.1, bitrate, limits, resolution, frame_rate,
     );
-    if resolution.is_none() && software && budget.fps >= crate::video::MAX_FRAME_RATE {
-        budget.limit_pixels(crate::video::SOFTWARE_60_MAX_PIXELS)
+    if resolution.is_none() {
+        let budget = budget.limit_dimensions(
+            crate::video::HARDWARE_AUTOMATIC_MAX_WIDTH,
+            crate::video::HARDWARE_AUTOMATIC_MAX_HEIGHT,
+        );
+        if software && budget.fps >= crate::video::MAX_FRAME_RATE {
+            budget.limit_pixels(crate::video::SOFTWARE_60_MAX_PIXELS)
+        } else {
+            budget
+        }
     } else {
         budget
     }
@@ -203,6 +211,9 @@ pub struct MediaControl {
     pub frames_sent: AtomicU64,
     pub frame_budget_drops: AtomicU64,
     pub keyframes_sent: AtomicU64,
+    pub encoded_width: AtomicU64,
+    pub encoded_height: AtomicU64,
+    pub encoded_fps: AtomicU64,
     encoder_name: Mutex<Option<&'static str>>,
     fallback: Mutex<Option<mpsc::Sender<remote_desktop_protocol::fallback::EncodedFrame>>>,
 }
@@ -222,6 +233,9 @@ impl Default for MediaControl {
             frames_sent: AtomicU64::new(0),
             frame_budget_drops: AtomicU64::new(0),
             keyframes_sent: AtomicU64::new(0),
+            encoded_width: AtomicU64::new(0),
+            encoded_height: AtomicU64::new(0),
+            encoded_fps: AtomicU64::new(0),
             encoder_name: Mutex::new(None),
             fallback: Mutex::new(None),
         }
@@ -969,6 +983,9 @@ impl MediaPeer {
             frame_budget_drops: self.control.frame_budget_drops.load(Ordering::Relaxed),
             frames_sent: self.control.frames_sent.load(Ordering::Relaxed),
             keyframes_sent: self.control.keyframes_sent.load(Ordering::Relaxed),
+            encoded_width: self.control.encoded_width.load(Ordering::Relaxed),
+            encoded_height: self.control.encoded_height.load(Ordering::Relaxed),
+            encoded_fps: self.control.encoded_fps.load(Ordering::Relaxed),
         }
     }
     pub async fn clipboard_supported(&self) -> bool {
@@ -1017,6 +1034,10 @@ impl MediaPeer {
                 let mut index = 0;
                 let mut previous_sample = Instant::now();
                 let mut frame_pressure = crate::video::FramePressure::default();
+                let mut observed_pacing_resets =
+                    control.pacing.resets.load(Ordering::Relaxed);
+                let mut observed_budget_drops =
+                    control.frame_budget_drops.load(Ordering::Relaxed);
                 let mut quality = crate::video::SoftwareQuality::default();
                 let mut last_rate = Instant::now();
                 let process_start = Instant::now();
@@ -1208,7 +1229,6 @@ impl MediaPeer {
                     {
                         encoder.reconfigure(desired, format.limits, min_qp, format.codec)?;
                         last_rate = Instant::now();
-                        control.idr.store(true, Ordering::SeqCst);
                     }
                     let next_resolution = control.resolution_limit();
                     let next_frame_rate = control.frame_rate_limit();
@@ -1216,7 +1236,20 @@ impl MediaPeer {
                         resolution = next_resolution;
                         frame_rate = next_frame_rate;
                         frame_pressure = crate::video::FramePressure::default();
+                        observed_pacing_resets =
+                            control.pacing.resets.load(Ordering::Relaxed);
+                        observed_budget_drops =
+                            control.frame_budget_drops.load(Ordering::Relaxed);
                         control.idr.store(true, Ordering::SeqCst);
+                    }
+                    let pacing_resets = control.pacing.resets.load(Ordering::Relaxed);
+                    let budget_drops = control.frame_budget_drops.load(Ordering::Relaxed);
+                    if pacing_resets != observed_pacing_resets
+                        || budget_drops != observed_budget_drops
+                    {
+                        frame_pressure.note_congestion(Instant::now());
+                        observed_pacing_resets = pacing_resets;
+                        observed_budget_drops = budget_drops;
                     }
                     let next_budget = frame_pressure.fit(
                         select_budget(
@@ -1236,6 +1269,15 @@ impl MediaPeer {
                         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                         control.idr.store(true, Ordering::SeqCst);
                     }
+                    control
+                        .encoded_width
+                        .store(budget.width as u64, Ordering::Relaxed);
+                    control
+                        .encoded_height
+                        .store(budget.height as u64, Ordering::Relaxed);
+                    control
+                        .encoded_fps
+                        .store(budget.fps as u64, Ordering::Relaxed);
                     let input = control.input.lock().unwrap().clone();
                     index += 1;
                     #[allow(unused_assignments)]
@@ -1779,6 +1821,11 @@ mod negotiation_tests {
             .with_media_engine(media)
             .with_handler(Arc::new(OfferHandler))
             .with_udp_addrs(vec!["127.0.0.1:0"])
+            .with_setting_engine(
+                SettingEngineBuilder::new()
+                    .with_multicast_dns_mode(rtc::ice::mdns::MulticastDnsMode::Disabled)
+                    .build(),
+            )
             .build()
             .await?;
         peer.add_transceiver_from_kind(RtpCodecKind::Video, None)

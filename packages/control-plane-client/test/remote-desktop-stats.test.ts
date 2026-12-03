@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  parseRemoteDesktopSenderMetrics,
   parseRemoteDesktopWebRTCReceiveSample,
   parseRemoteDesktopWebRTCStats,
+  projectRemoteDesktopSenderMetrics,
 } from "../src/remote-desktop-stats.ts";
 
 function stats(values: Record<string, Record<string, unknown>>) {
@@ -141,4 +143,70 @@ test("inbound video exposes the negotiated codec and decoded frame rate", () => 
     codec: "video/H265",
     frameRate: 30,
   });
+});
+
+test("sender metrics validate counters and derive sender FPS and GOP span", () => {
+  const metrics = parseRemoteDesktopSenderMetrics({
+    encoder: "mediafoundation",
+    estimatedBitrate: 8_000_000,
+    pacedBitrate: 7_600_000,
+    queuedBytes: 12_000,
+    maxQueuedBytes: 40_000,
+    queueResets: 1,
+    frameBudgetDrops: 0,
+    framesSent: 120,
+    keyframesSent: 2,
+    encodedWidth: 1920,
+    encodedHeight: 1080,
+    encodedFps: 60,
+  });
+  assert.ok(metrics);
+  const first = projectRemoteDesktopSenderMetrics(metrics, undefined, 1_000);
+  assert.equal(first.frameRate, undefined);
+  assert.equal(first.keyframeIntervalFrames, undefined);
+
+  const second = projectRemoteDesktopSenderMetrics({
+    ...metrics,
+    framesSent: 240,
+    keyframesSent: 3,
+    queueResets: 2,
+  }, first, 3_000);
+  assert.equal(second.frameRate, 60);
+  assert.equal(second.keyframeIntervalFrames, 120);
+  assert.equal(second.queueResets, 2);
+});
+
+test("sender metrics preserve the last GOP span when a sample has no keyframe", () => {
+  const base = {
+    estimatedBitrate: 8_000_000,
+    pacedBitrate: 8_000_000,
+    queuedBytes: 0,
+    maxQueuedBytes: 20_000,
+    queueResets: 0,
+    frameBudgetDrops: 0,
+    framesSent: 100,
+    keyframesSent: 1,
+    encodedWidth: 1920,
+    encodedHeight: 1080,
+    encodedFps: 60,
+  };
+  const first = projectRemoteDesktopSenderMetrics(base, undefined, 1_000);
+  const sampled = { ...first, keyframeIntervalFrames: 90 };
+  const second = projectRemoteDesktopSenderMetrics({ ...base, framesSent: 220 }, sampled, 3_000);
+  assert.equal(second.frameRate, 60);
+  assert.equal(second.keyframeIntervalFrames, 90);
+});
+
+test("sender metrics reject malformed and negative counters", () => {
+  assert.equal(parseRemoteDesktopSenderMetrics({}), undefined);
+  assert.equal(parseRemoteDesktopSenderMetrics({
+    estimatedBitrate: -1,
+    pacedBitrate: 0,
+    queuedBytes: 0,
+    maxQueuedBytes: 0,
+    queueResets: 0,
+    frameBudgetDrops: 0,
+    framesSent: 0,
+    keyframesSent: 0,
+  }), undefined);
 });

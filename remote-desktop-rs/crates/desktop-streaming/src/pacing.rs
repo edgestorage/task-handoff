@@ -22,7 +22,10 @@ use crate::codec::VideoCodec;
 
 pub const QUEUE_AGE: Duration = Duration::from_millis(100);
 pub const QUEUE_BYTES: usize = 256 * 1024;
-pub const KEYFRAME_QUEUE_AGE: Duration = Duration::from_millis(300);
+pub const KEYFRAME_QUEUE_AGE: Duration = Duration::from_millis(500);
+/// Admit a larger startup keyframe than a regular inter frame, but finish its
+/// transmission within four frame intervals before the queue deadline.
+const KEYFRAME_RATE_WINDOW: Duration = Duration::from_millis(400);
 pub const KEYFRAME_QUEUE_BYTES: usize = 4 * 1024 * 1024;
 pub fn byte_budget(bitrate: f64) -> usize {
     ((bitrate * QUEUE_AGE.as_secs_f64() / 8.0) as usize)
@@ -30,15 +33,19 @@ pub fn byte_budget(bitrate: f64) -> usize {
         .min(QUEUE_BYTES)
 }
 pub fn keyframe_byte_budget(bitrate: f64) -> usize {
-    // An IDR is naturally larger than an inter frame. Allow a bounded burst
-    // long enough to transmit it plus the following queue window, while P
-    // frames keep the 100ms low-latency budget.
-    ((bitrate * KEYFRAME_QUEUE_AGE.as_secs_f64() / 8.0) as usize)
+    // An IDR is naturally larger than an inter frame. Allow one high-quality
+    // startup burst, while P frames keep the 100ms low-latency budget. The
+    // separate queue deadline below leaves timer and scheduling headroom.
+    ((bitrate * KEYFRAME_RATE_WINDOW.as_secs_f64() / 8.0) as usize)
         .saturating_add(1500)
         .min(KEYFRAME_QUEUE_BYTES)
 }
-const MIN_BURST_BITS: f64 = 12_000.0;
-const BURST_TIME: f64 = 0.005;
+const MIN_BURST_BITS: f64 = 120_000.0;
+// A complete 1080p60 frame can arrive as a single encoder burst. Size the token
+// bucket for one frame interval (20ms covers 60fps plus scheduling headroom) so
+// a slow timer wake does not serialize the frame across several 100ms windows
+// and turn an otherwise healthy sender into a queue-reset/IDR loop.
+const BURST_TIME: f64 = 0.020;
 const MAX_RECENT: usize = 64;
 #[derive(Default)]
 pub struct PacingFeedback {
@@ -281,9 +288,9 @@ impl Protocol<TaggedPacket, TaggedPacket, ()> for GopPacer {
         {
             if bits_per_second.is_finite() && *bits_per_second > 0.0 {
                 self.bucket.set_target_bitrate(*bits_per_second);
-                // A one-packet burst caps throughput at one packet per timer
-                // wake. Tokio/Linux timer quantization is ~1–2ms; a maintained
-                // 5ms token bucket can catch up without a100ms packet burst.
+                // Keep the bucket at one frame interval. Windows timer
+                // quantization can be ~15.6ms; a smaller burst would release
+                // only part of a frame per wake and accumulate a 100ms backlog.
                 self.bucket = self
                     .bucket
                     .clone()

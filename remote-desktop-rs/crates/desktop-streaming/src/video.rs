@@ -55,6 +55,12 @@ pub const MAX_FRAME_RATE: u32 = 60;
 /// 16:10 desktop lands near 1600x1000. Explicit client resolutions stay
 /// authoritative and are never capped here.
 pub const SOFTWARE_60_MAX_PIXELS: u64 = 1_600_000;
+/// Automatic hardware streams use the same 1080p ceiling as the conservative
+/// software target. Explicit viewer resolution choices remain authoritative,
+/// while high receiver estimates must not make an automatic stream jump to
+/// 1440p/4K and rebuild the encoder during congestion.
+pub const HARDWARE_AUTOMATIC_MAX_WIDTH: u32 = 1920;
+pub const HARDWARE_AUTOMATIC_MAX_HEIGHT: u32 = 1080;
 /// WebSocket fallback shares the product resolution cap and initial encoder
 /// budget with WebRTC, but defaults to 30 fps because N-1 viewers only probe
 /// level 4.0. An explicit frame-rate request may raise it to the product
@@ -211,6 +217,22 @@ impl Budget {
             budget.fps = budget.fps.min(frame_rate.max(1));
         }
         budget
+    }
+    /// Enforce a resolution ceiling while preserving aspect ratio and even
+    /// dimensions. Used only by automatic selection; explicit viewer choices
+    /// bypass it.
+    pub fn limit_dimensions(self, max_width: u32, max_height: u32) -> Self {
+        let ratio = (max_width as f64 / self.width.max(1) as f64)
+            .min(max_height as f64 / self.height.max(1) as f64)
+            .min(1.0);
+        if ratio >= 1.0 {
+            return self;
+        }
+        Self {
+            width: ((self.width as f64 * ratio) as u32 / 2 * 2).max(2),
+            height: ((self.height as f64 * ratio) as u32 / 2 * 2).max(2),
+            fps: self.fps,
+        }
     }
     /// Shrink the budget below max_pixels while preserving aspect ratio and
     /// even dimensions.
@@ -485,8 +507,10 @@ pub struct FramePressure {
     max_pixels: Option<u64>,
     last_change: Option<std::time::Instant>,
     probe_bitrate: u32,
+    probe_blocked_until: Option<std::time::Instant>,
 }
 impl FramePressure {
+    const PROBE_COOLDOWN: Duration = Duration::from_secs(15);
     fn wire_bytes(encoded_bytes: usize) -> usize {
         // Conservative RTP/FU-A/extension overhead, shared by quality/pixel
         // admission so neither can quietly exceed the pacer byte/time budget.
@@ -505,11 +529,19 @@ impl FramePressure {
         };
         Self::wire_bytes(encoded_bytes) <= budget
     }
+    /// Queue resets and rejected frames are stronger congestion evidence than
+    /// a large inter frame. Pause upward resolution probes long enough for the
+    /// pacer and receiver estimate to settle before testing another size.
+    pub fn note_congestion(&mut self, now: std::time::Instant) {
+        self.probe_blocked_until = Some(now + Self::PROBE_COOLDOWN);
+    }
     pub fn fit(&mut self, base: Budget, bitrate: u32, now: std::time::Instant) -> Budget {
         let base_pixels = base.width as u64 * base.height as u64;
         let has_rate_headroom = bitrate as u64 >= self.probe_bitrate as u64 * 5 / 4;
+        let probe_ready = self.probe_blocked_until.is_none_or(|until| now >= until);
         if self.max_pixels.is_some()
             && has_rate_headroom
+            && probe_ready
             && self
                 .last_change
                 .is_some_and(|at| now.saturating_duration_since(at) >= Duration::from_secs(5))
@@ -671,5 +703,76 @@ impl SoftwareQuality {
         self.floor = if self.floor < 24 { 24 } else { self.floor + 4 };
         self.changed = Some(now);
         true
+    }
+}
+
+#[cfg(test)]
+mod budget_policy_tests {
+    use super::{Budget, FramePressure};
+    use crate::codec::Limits;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn automatic_hardware_budget_is_capped_but_explicit_resolution_is_not() {
+        let limits = Limits {
+            level: 51,
+            max_fs: 36_864,
+            max_mbps: 983_040,
+            max_bitrate: 24_000_000,
+        };
+        let automatic = Budget::select_with_limits_resolution_and_fps(
+            2560, 1600, 24_000_000, limits, None, None,
+        )
+        .limit_dimensions(1920, 1080);
+        assert!(automatic.width <= 1920);
+        assert!(automatic.height <= 1080);
+        assert_eq!(automatic.fps, 60);
+
+        let explicit = Budget::select_with_limits_resolution_and_fps(
+            2560,
+            1600,
+            24_000_000,
+            limits,
+            Some((2560, 1600)),
+            Some(60),
+        );
+        assert!(explicit.width > 1920);
+        assert!(explicit.height > 1080);
+    }
+
+    #[test]
+    fn congestion_blocks_resolution_probe_until_the_cooldown_expires() {
+        let start = Instant::now();
+        let base = Budget {
+            width: 1920,
+            height: 1080,
+            fps: 60,
+        };
+        let mut pressure = FramePressure::default();
+        assert!(!pressure
+            .admit(100_000_000, base, 4_000_000, start, false)
+            .unwrap());
+        let reduced = pressure.fit(base, 4_000_000, start);
+        assert!(reduced.width < base.width);
+
+        pressure.note_congestion(start);
+        let held = pressure.fit(base, 8_000_000, start + Duration::from_secs(14));
+        assert_eq!(held, reduced, "congestion must suppress the probe");
+
+        let probed = pressure.fit(base, 8_000_000, start + Duration::from_secs(15));
+        assert!(probed.width > held.width);
+    }
+
+    #[test]
+    fn frame_rate_request_is_applied_to_automatic_budget() {
+        let budget = Budget::select_with_limits_resolution_and_fps(
+            1920,
+            1080,
+            8_000_000,
+            Limits::default(),
+            None,
+            Some(30),
+        );
+        assert_eq!(budget.fps, 30);
     }
 }

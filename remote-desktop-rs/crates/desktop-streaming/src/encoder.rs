@@ -140,17 +140,24 @@ impl Encoder {
         self.limits = limits;
         #[cfg(target_os = "windows")]
         {
-            self.windows_idr = true;
             if previous_limits != limits {
                 self.windows_hardware = None;
+                self.windows_idr = true;
             } else if self.bitrate() != previous_bitrate {
                 let bitrate = self.bitrate();
+                let mut updated_in_place = false;
                 if let Some(hardware) = &mut self.windows_hardware {
-                    if hardware.set_bitrate(bitrate).is_err() {
+                    if hardware.set_bitrate(bitrate).is_ok() {
+                        updated_in_place = true;
+                    } else {
                         self.windows_hardware = None;
                         self.windows_failed = true;
                     }
                 }
+                // A CBR rate-control update does not change the reference
+                // picture. Only request an IDR when the MFT had to be replaced
+                // or no active hardware encoder could accept the new rate.
+                self.windows_idr = !updated_in_place;
             }
         }
         #[cfg(any(target_os = "macos", target_os = "linux"))]

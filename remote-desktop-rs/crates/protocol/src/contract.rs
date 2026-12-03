@@ -184,6 +184,12 @@ pub struct MediaMetrics {
     pub frame_budget_drops: u64,
     pub frames_sent: u64,
     pub keyframes_sent: u64,
+    #[serde(default)]
+    pub encoded_width: u64,
+    #[serde(default)]
+    pub encoded_height: u64,
+    #[serde(default)]
+    pub encoded_fps: u64,
 }
 
 /// Ephemeral ICE configuration, owned by the signaling transport. Never logged,

@@ -24,6 +24,11 @@ use windows::{
 
 const MAX_BITSTREAM: u32 = 16 * 1024 * 1024;
 const DEADLINE: Duration = Duration::from_secs(2);
+/// Keep periodic IDRs at roughly two seconds at 60 fps. Receiver PLI/FIR,
+/// resolution changes and explicit keyframe requests still force an immediate
+/// IDR. Leaving this driver-defined produced IDRs every 8-15 frames, which
+/// recreated large decode dependencies and burst traffic under moderate load.
+const HARDWARE_GOP_FRAMES: u32 = 120;
 
 // Tokio blocking tasks may use different OS threads. Initialize COM at every
 // entry, and release only the apartment reference acquired by this entry.
@@ -799,6 +804,14 @@ fn configure(
         transform.SetOutputType(0, &output, 0)?;
         let input = media_type(MFVideoFormat_NV12, budget)?;
         transform.SetInputType(0, &input, 0)?;
+        // Configure this after both media types are selected. Some MFTs reject
+        // codec controls before they know the input and output profile.
+        set_u32(
+            &codec,
+            &CODECAPI_AVEncMPVGOPSize,
+            HARDWARE_GOP_FRAMES.min(budget.fps.saturating_mul(2)),
+        )
+        .context("hardware encoder rejected GOP configuration")?;
         let events: IMFMediaEventGenerator = transform.cast()?;
         transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
         transform.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
