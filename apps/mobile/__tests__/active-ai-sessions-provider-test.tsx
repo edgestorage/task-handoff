@@ -107,11 +107,14 @@ test('one root provider owns one AI session connection for multiple screens', as
   expect(subscribeProfiles).toHaveBeenCalledTimes(1);
   expect(connectEvents).toHaveBeenCalledWith(expect.objectContaining({
     topics: ['ai.sessions'],
-    aiSessionTransient: {
+    aiSessionTransient: expect.objectContaining({
       messageDeltas: { allInstances: false, instanceIds: ['instance-1'] },
+      messageSubscriptionRequests: [
+        { instanceId: 'instance-1', sessionId: 'session-1', requestId: expect.stringMatching(/^[0-9a-f]{32}$/) },
+      ],
       timelineAllSessions: false,
       timelineSessions: [{ instanceId: 'instance-1', sessionId: 'session-1' }],
-    },
+    }),
   }));
   const stableRuntimeRenderCount = runtimeRenders.mock.calls.length;
 

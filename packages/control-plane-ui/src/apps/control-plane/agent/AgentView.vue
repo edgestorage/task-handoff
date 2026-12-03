@@ -63,7 +63,7 @@
               <span v-if="isPending && !loadingNodeIds.length">{{ t("agents.list.loading") }}</span>
               <template v-else-if="unavailableNodeIds.length">
                 <span>{{ t("agents.list.unavailable") }}</span>
-                <Button variant="ghost" size="sm" @click="refetch"><RefreshCw :size="14" />{{ t("agents.list.retry") }}</Button>
+                <Button variant="ghost" size="sm" @click="refetch()"><RefreshCw :size="14" />{{ t("agents.list.retry") }}</Button>
               </template>
               <span v-else-if="!catalog.nodes.length">{{ t("agents.list.unsupported") }}</span>
               <span v-else>{{ filter.trim() ? t("agents.list.empty") : t("agents.list.noAgents") }}</span>

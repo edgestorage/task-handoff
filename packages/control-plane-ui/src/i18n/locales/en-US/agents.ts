@@ -15,6 +15,7 @@ export const agents = {
     unavailable: "Agent definitions are temporarily unavailable.",
     unsupported: "No accessible node supports agent definitions.",
     retry: "Retry",
+    retryNode: "Reload agents from {name}",
     create: "New agent",
   },
   viewMode: {

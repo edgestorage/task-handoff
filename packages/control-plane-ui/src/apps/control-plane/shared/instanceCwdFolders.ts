@@ -10,17 +10,18 @@ export function selectableInstanceCwdFolders(instance: InstanceBoardItem, folder
   return uniqueFolders.filter((folder) => isSameOrChildNodePath(folder.path, source.path));
 }
 
-/**
- * Splits selectable folders into product-shipped built-in projects and operator
- * projects. Built-in projects belong to the software rather than the user, so
- * the project picker renders them apart instead of mixing them into the list.
- * Folders without an origin are legacy records and stay user projects.
- */
-export function partitionInstanceCwdFolders<T extends { origin?: "user" | "builtin" }>(folders: T[]) {
+export function partitionInstanceCwdFolders<T extends { id: string; origin?: "user" | "builtin" }>(
+  folders: T[],
+  pinnedIds: readonly string[] = [],
+) {
+  const pinnedById = new Map<string, T | undefined>(pinnedIds.map((id) => [id, undefined]));
   const builtin: T[] = [];
   const user: T[] = [];
-  for (const folder of folders) (folder.origin === "builtin" ? builtin : user).push(folder);
-  return { builtin, user };
+  for (const folder of folders) {
+    if (pinnedById.has(folder.id)) pinnedById.set(folder.id, folder);
+    else (folder.origin === "builtin" ? builtin : user).push(folder);
+  }
+  return { pinned: [...pinnedById.values()].filter((folder) => folder !== undefined), builtin, user };
 }
 
 export function filterInstanceCwdFolders<T extends { name?: string; path: string; localizedNames?: Record<string, string> }>(

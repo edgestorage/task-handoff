@@ -12,6 +12,7 @@ import { ControlPlaneInstanceDirectoryCapabilitiesSchema } from '@task-handoff/p
 
 import { conversationDetailItems, conversationListOptions, detailItems, isSessionScrollNearBottom, latestAiSessionMessage, processedDurationLabel, sessionTurnPickerPage, SessionDetail } from '../src/ai-sessions/SessionDetail';
 import { appendConversationText, COMPOSER_BACKDROP_OPACITIES, composerBottomBackdropGeometry, moveQueueId, OFFLINE_NOTICE_DELAY_MS, queueActionIcon, queueDragPreview, queueItemsWithQueuedOrder, queueListScrollEnabled, sessionKeyboardAvoidingBehavior, SessionWorkspace } from '../src/ai-sessions/SessionWorkspace';
+import { RunningTurnCapsule } from '../src/ai-sessions/RunningTurnCapsule';
 import { MobileAiSessionActionCoordinator } from '../src/ai-sessions/actions';
 import { advanceStreamingMarkdownBlocks, CHARACTER_FADE_MS, hasUnclosedMarkdownFence, initialStreamingText, SafeMarkdown, shouldAnimateMarkdownText, safeMarkdownLink, sanitizeMarkdown, StreamingMarkdownText, streamingMarkdownStableCutoff } from '../src/components/SafeMarkdown';
 import { mobileMarkdownLinkTarget } from '../src/components/markdown-link-target';
@@ -805,6 +806,53 @@ test('detail pauses scroll following away from the bottom and resumes it from th
   scrollToOffset.mockRestore();
   frame.mockRestore();
   cancelFrame.mockRestore();
+});
+
+test('unread latest-turn capsule replaces the running spinner with a blue dot', async () => {
+  const onPress = jest.fn();
+  const screen = await render(<RunningTurnCapsule label="Back to latest message" onPress={onPress} unread />);
+
+  expect(screen.getByText('Back to latest message')).toBeTruthy();
+  expect(screen.getByTestId('session-latest-unread-dot', { includeHiddenElements: true })).toBeTruthy();
+  expect(screen.queryByTestId('session-status-spinner')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Back to latest message' }));
+  expect(onPress).toHaveBeenCalledTimes(1);
+  await screen.unmount();
+});
+
+test('read visibility changes only when the latest turn or conversation bottom is visible', async () => {
+  const onLatestVisibilityChange = jest.fn();
+  const twoTurnSession = ControlPlaneAiSessionSummarySchema.parse({
+    ...session,
+    status: 'idle',
+    turns: [
+      { id: 'turn-1', userPrompt: 'First', status: 'completed', revision: 1, startedAt: session.startedAt, updatedAt: session.updatedAt },
+      { id: 'turn-2', userPrompt: 'Second', status: 'completed', revision: 2, startedAt: session.startedAt, updatedAt: session.updatedAt },
+    ],
+  });
+  const screen = await render(<SessionDetail messages={[]} onLatestVisibilityChange={onLatestVisibilityChange} session={twoTurnSession} turnIndex={0} />);
+  await waitFor(() => expect(onLatestVisibilityChange).toHaveBeenLastCalledWith(false));
+
+  await screen.rerender(<SessionDetail messages={[]} onLatestVisibilityChange={onLatestVisibilityChange} session={twoTurnSession} turnIndex={1} />);
+  await waitFor(() => expect(onLatestVisibilityChange).toHaveBeenLastCalledWith(true));
+
+  const conversation = await render(<SessionDetail messages={[]} mode="conversation" onLatestVisibilityChange={onLatestVisibilityChange} session={twoTurnSession} />);
+  await waitFor(() => expect(onLatestVisibilityChange).toHaveBeenLastCalledWith(true));
+  const list = conversation.getByTestId('session-detail-scroll');
+  await fireEvent(list, 'layout', { nativeEvent: { layout: { height: 500 } } });
+  await fireEvent(list, 'contentSizeChange', 390, 1_200);
+  await fireEvent(list, 'scrollBeginDrag');
+  await fireEvent.scroll(list, {
+    nativeEvent: {
+      contentOffset: { x: 0, y: 300 },
+      contentSize: { height: 1_200, width: 390 },
+      layoutMeasurement: { height: 500, width: 390 },
+    },
+  });
+  await waitFor(() => expect(onLatestVisibilityChange).toHaveBeenLastCalledWith(false));
+
+  await conversation.unmount();
+  await screen.unmount();
 });
 
 test('compact mode does not force a scroll to the latest content when switching sessions', async () => {
@@ -2094,7 +2142,7 @@ test('returning to a mobile session applies only changed Timeline items from HTT
   mobileAiSessionStore.clearProfile(controlPlaneId);
 });
 
-test('entering a session and reconnecting refresh an already cached timeline without expanding it again', async () => {
+test('refocusing and reconnecting refresh an already cached timeline without expanding it again', async () => {
   const controlPlaneId = 'cp-timeline-auto-recovery';
   const instanceId = 'instance-timeline-auto-recovery';
   const current = ControlPlaneAiSessionSummarySchema.parse({
@@ -2128,7 +2176,10 @@ test('entering a session and reconnecting refresh an already cached timeline wit
     order: ['message-before', 'message-after'],
   }));
   const client = { aiSessions: { syncTurnTimeline } } as unknown as ControlPlaneClient;
+  let toggleFocus!: () => void;
   function Harness() {
+    const [focused, toggle] = useReducer((value: boolean) => !value, false);
+    toggleFocus = toggle;
     const [, rerender] = useReducer((value: number) => value + 1, 0);
     useEffect(() => mobileAiSessionStore.subscribeSession(controlPlaneId, instanceId, current.id, rerender), []);
     const currentTurn = current.turns![0];
@@ -2136,6 +2187,7 @@ test('entering a session and reconnecting refresh an already cached timeline wit
       client={client}
       controlPlaneId={controlPlaneId}
       detailMode="turn"
+      focused={focused}
       instanceCapabilities={{ aiSessionTimeline: { sessionReadAgents: [], turnReadAgents: ['codex'], liveItemAgents: [], toolActivityAgents: [] } }}
       instanceId={instanceId}
       messages={[]}
@@ -2147,13 +2199,17 @@ test('entering a session and reconnecting refresh an already cached timeline wit
     <Harness />
   </SafeAreaProvider>);
 
+  expect(syncTurnTimeline).not.toHaveBeenCalled();
+  await act(async () => toggleFocus());
   await waitFor(() => expect(syncTurnTimeline).toHaveBeenCalledTimes(1));
   expect(syncTurnTimeline).toHaveBeenCalledWith(instanceId, current.id, turn.id, []);
   await waitFor(() => expect(mobileAiSessionStore.timelineTurnState(controlPlaneId, instanceId, current.id, turn).items.map((item) => item.id)).toEqual([
     'message-before',
     'message-after',
   ]));
-  await act(async () => mobileAiSessionStore.recoverTimelines(controlPlaneId));
+  await act(async () => toggleFocus());
+  expect(syncTurnTimeline).toHaveBeenCalledTimes(1);
+  await act(async () => toggleFocus());
   await waitFor(() => expect(syncTurnTimeline).toHaveBeenCalledTimes(2));
   expect(syncTurnTimeline.mock.calls[1]).toEqual([
     instanceId,
@@ -2161,6 +2217,9 @@ test('entering a session and reconnecting refresh an already cached timeline wit
     turn.id,
     [{ id: 'message-after', revision: 'timeline-auto-item-2' }],
   ]);
+  await waitFor(() => expect(mobileAiSessionStore.timelineTurnState(controlPlaneId, instanceId, current.id, turn).status).toBe('ready'));
+  await act(async () => mobileAiSessionStore.recoverTimelines(controlPlaneId));
+  await waitFor(() => expect(syncTurnTimeline).toHaveBeenCalledTimes(3));
   expect(mobileAiSessionStore.timelineTurnState(controlPlaneId, instanceId, current.id, turn).status).toBe('ready');
   await screen.unmount();
   mobileAiSessionStore.clearProfile(controlPlaneId);

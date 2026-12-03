@@ -62,14 +62,7 @@ function updateCapabilities({ packaged, platform, env = process.env }) {
     return { check: true, download: true, install: true };
   }
   if (platform === "win32") {
-    return {
-      check: true,
-      download: false,
-      install: false,
-      reasonCode: "windows-signing-required",
-      // Compatibility for v0.0.21: older desktop UIs render the English reason directly.
-      reason: "Windows in-app installation will be enabled after the installer is code signed.",
-    };
+    return { check: true, download: true, install: true };
   }
   if (platform === "linux" && env.APPIMAGE) {
     return { check: true, download: true, install: true };

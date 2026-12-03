@@ -6,6 +6,7 @@ import * as vue from "vue";
 import { supportsAiSessionTimelineCapability } from "@task-handoff/protocol/control-plane";
 import { compactTimelineForTurn, conversationTimelineTurns, groupTimelineTurns, turnElapsedEnd, turnElapsedSeconds } from "../src/components/ai-session/timelineActivities.ts";
 import { useAiSessionTimelineStore } from "../src/apps/control-plane/useAiSessionTimelineStore.ts";
+import { useStreamingMessagesStore } from "../src/apps/control-plane/useStreamingMessagesStore.ts";
 
 const panelUrl = new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.vue", import.meta.url);
 const presentationSource = fs.readFileSync(new URL("../src/apps/control-plane/useAiSessionTimelinePresentation.ts", import.meta.url), "utf8");
@@ -35,6 +36,7 @@ function loadTimelinePresentation(readTimeline, readTurnTimeline, syncTimeline, 
     "../../components/ai-session/timelineActivities": { compactTimelineForTurn },
     "./useInstanceSessions": { aiSessionTurns: (session) => session?.turns || [] },
     "./useAiSessionTimelineStore": { useAiSessionTimelineStore },
+    "./useStreamingMessagesStore": { useStreamingMessagesStore },
     "./useAiSessionToolActivityWindow": {
       useAiSessionToolActivityWindow: () => ({
         conversationToolActivityWindows: vue.ref({}),
@@ -402,6 +404,26 @@ test("turn Timeline delta derives a tail append without the full order payload",
   store.cleanupInstance(instanceId);
 });
 
+test("turn Timeline deltas cannot promote live-only items into the authoritative order", () => {
+  const store = useAiSessionTimelineStore();
+  const instanceId = "instance-ordered-history";
+  const sessionId = "session-ordered-history";
+  const turn = { id: "turn-ordered-history", status: "running" };
+  const item = (id) => ({ id, turnId: turn.id, type: "ai-message", text: id });
+  try {
+    store.apply({ instanceId, sessionId, item: item("live-only") });
+    store.resolveTurnSyncSnapshot(instanceId, sessionId, turn, [{ item: item("old"), revision: "old-r1" }], "timeline-r1");
+    store.applyTurnSyncDelta(instanceId, sessionId, turn, {
+      kind: "delta", revision: "timeline-r2", removed: [], upserted: [{ item: item("new"), revision: "new-r2" }],
+    });
+
+    assert.deepEqual(store.authoritativeTurnItemIds(instanceId, sessionId, turn.id), ["old", "new"]);
+    assert.equal(store.turnState(instanceId, sessionId, turn).items.some((entry) => entry.id === "live-only"), true);
+  } finally {
+    store.cleanupInstance(instanceId);
+  }
+});
+
 test("not-modified Timeline reads preserve cached items and keep the revision", () => {
   const store = useAiSessionTimelineStore();
   const instanceId = "instance-not-modified";
@@ -436,6 +458,62 @@ test("not-modified Timeline reads preserve cached items and keep the revision", 
   assert.equal(store.turnState(instanceId, sessionId, turn).revision, "timeline-r2");
   store.cleanupInstance(instanceId);
 });
+
+for (const receivesNewDelta of [false, true]) {
+  test(`returning to a session ${receivesNewDelta ? "keeps a newer stream during recovery" : "restores a missed message from the Turn body"}`, async () => {
+    const timelineStore = useAiSessionTimelineStore();
+    const messages = useStreamingMessagesStore();
+    const instanceId = `instance-message-recovery-${receivesNewDelta}`;
+    const instance = {
+      id: instanceId,
+      capabilities: { features: { aiSessionTimeline: { turnReadAgents: ["codex"] } } },
+    };
+    const sessionId = "session-return";
+    const turn = { id: "local-turn", providerTurnId: "provider-turn", status: "running", revision: 1 };
+    const oldItem = { id: "msg-old", turnId: turn.providerTurnId, type: "ai-message", text: "previous message" };
+    const restoredItem = { id: "msg-restored", turnId: turn.providerTurnId, type: "ai-message", text: "message missed while away" };
+    const liveItem = { id: "msg-live", turnId: turn.providerTurnId, type: "ai-message", text: "new message still streaming" };
+    const identity = { instanceId, sessionId, turnId: turn.providerTurnId };
+    const append = (item) => messages.appendDelta({ identity: { ...identity, itemId: item.id }, streamId: "stream", delta: item.text });
+    const currentSession = vue.ref({ id: sessionId, agent: "codex", turns: [turn] });
+    const reads = [];
+    const recovery = Promise.withResolvers();
+    const usePresentation = loadTimelinePresentation(undefined, undefined, undefined, async (readInstanceId, readSessionId, turnId, knownItems) => {
+      reads.push({ readInstanceId, readSessionId, turnId, knownItems });
+      return recovery.promise;
+    });
+    const scope = vue.effectScope();
+    try {
+      append(oldItem);
+      scope.run(() => usePresentation({ instance, session: currentSession, promptIndex: 0 }));
+      await vue.nextTick();
+      assert.deepEqual(reads, []);
+
+      currentSession.value = { id: "session-away", agent: "codex", turns: [] };
+      await vue.nextTick();
+      const body = { ...turn, revision: 2, lastMessageItemId: restoredItem.id, lastMessage: restoredItem.text };
+      assert.equal(messages.applyAuthoritativeTurnBody(instanceId, sessionId, body), false);
+      currentSession.value = { id: sessionId, agent: "codex", turns: [body] };
+      await vue.nextTick();
+      assert.deepEqual(reads, [{ readInstanceId: instanceId, readSessionId: sessionId, turnId: turn.id, knownItems: [] }]);
+      if (receivesNewDelta) append(liveItem);
+      recovery.resolve({ kind: "snapshot", revision: "timeline-revision", items: [
+        { item: oldItem, revision: "old" }, { item: restoredItem, revision: "restored" },
+      ] });
+      await new Promise((resolve) => setImmediate(resolve));
+
+      const active = messages.activeMessage(instanceId, sessionId).value.value;
+      const expected = receivesNewDelta ? liveItem : restoredItem;
+      assert.equal(active.itemId, expected.id);
+      assert.equal(active.receivedText, expected.text);
+      assert.equal(reads.length, 1);
+    } finally {
+      scope.stop();
+      timelineStore.cleanupInstance(instanceId);
+      messages.cleanupInstance(instanceId);
+    }
+  });
+}
 
 test("returning to a session refreshes its cached Timeline through the HTTP revision read", async () => {
   const timelineStore = useAiSessionTimelineStore();

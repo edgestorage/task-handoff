@@ -92,7 +92,9 @@ fn merge_turns(existing: &[Value], incoming: &[Value]) -> Vec<Value> {
                         if let Some(index) =
                             messages.iter().position(|old| old["id"] == message["id"])
                         {
-                            if messages[index].get("mentions").is_none() || message.get("mentions").is_some() {
+                            if messages[index].get("mentions").is_none()
+                                || message.get("mentions").is_some()
+                            {
                                 messages[index] = message.clone();
                             }
                         } else {

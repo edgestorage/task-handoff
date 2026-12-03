@@ -113,18 +113,29 @@
                       <span class="control-plane-node-filter-menu-copy">
                         <strong>{{ node.name }}</strong>
                       </span>
-                      <span v-if="visibleNodeLoadState(node.id) === 'paused'" class="control-plane-node-filter-menu-load" data-state="paused">
-                        <Pause :size="13" aria-hidden="true" />
-                        <span>{{ nodeLoadLabel.paused }}</span>
-                      </span>
-                      <span v-else-if="visibleNodeLoadState(node.id) === 'loading'" class="control-plane-node-filter-menu-load">
-                        <LoaderCircle class="control-plane-node-filter-menu-spin" :size="13" aria-hidden="true" />
-                        <span>{{ nodeLoadLabel.loading }}</span>
-                      </span>
-                      <span v-else-if="visibleNodeLoadState(node.id) === 'unavailable'" class="control-plane-node-filter-menu-load" data-state="warning">
-                        <CircleAlert :size="13" aria-hidden="true" />
-                        <span>{{ nodeLoadLabel.unavailable }}</span>
-                      </span>
+                    </button>
+                    <span v-if="visibleNodeLoadState(node.id) === 'paused'" class="control-plane-node-filter-menu-load" data-state="paused">
+                      <Pause :size="13" aria-hidden="true" />
+                      <span>{{ nodeLoadLabel.paused }}</span>
+                    </span>
+                    <span v-else-if="visibleNodeLoadState(node.id) === 'loading'" class="control-plane-node-filter-menu-load">
+                      <LoaderCircle class="control-plane-node-filter-menu-spin" :size="13" aria-hidden="true" />
+                      <span>{{ nodeLoadLabel.loading }}</span>
+                    </span>
+                    <button
+                      v-else-if="visibleNodeLoadState(node.id) === 'unavailable'"
+                      type="button"
+                      class="control-plane-node-filter-menu-load control-plane-node-filter-menu-retry"
+                      data-state="warning"
+                      :title="nodeLoadRetryTitle(node.name)"
+                      :aria-label="nodeLoadRetryTitle(node.name)"
+                      :disabled="reloadingNodeIds.has(node.id)"
+                      @click.stop="reloadNodeCatalog(node.id)"
+                    >
+                      <LoaderCircle v-if="reloadingNodeIds.has(node.id)" class="control-plane-node-filter-menu-spin" :size="13" aria-hidden="true" />
+                      <CircleAlert v-else :size="13" aria-hidden="true" />
+                      <span>{{ nodeLoadLabel.unavailable }}</span>
+                      <RefreshCw v-if="!reloadingNodeIds.has(node.id)" :size="12" aria-hidden="true" />
                     </button>
                     <Checkbox
                       class="control-plane-node-filter-menu-checkbox"
@@ -1032,6 +1043,7 @@ const agentMode = computed(() => workbenchView.value === "agent");
 const storyCatalog = useStoryCatalog(storyMode);
 // Agent 视图的节点作用域取自它自己的权威目录；视图未打开时不发请求。
 const agentCatalog = useAgentCatalog({ enabled: agentMode });
+const reloadingNodeIds = ref<Set<string>>(new Set());
 // 顶部节点菜单展示当前视图目录的按节点加载态：Story 与 Agent 都按节点独立应答，
 // 先应答的节点先进入列表，尚未应答的节点在菜单里保持可见的加载/不可用提示。
 function visibleNodeLoadState(nodeId: string): NodeLoadState {
@@ -1044,6 +1056,25 @@ function visibleNodeLoadState(nodeId: string): NodeLoadState {
 const nodeLoadLabel = computed(() => (agentMode.value
   ? { loading: t("agents.list.loadingNode"), unavailable: t("agents.list.unavailableNode"), paused: t("common.status.paused") }
   : { loading: t("stories.nodeLoad.loading"), unavailable: t("stories.nodeLoad.unavailable"), paused: t("common.status.paused") }));
+function nodeLoadRetryTitle(nodeName: string) {
+  return agentMode.value
+    ? t("agents.list.retryNode", { name: nodeName })
+    : t("stories.nodeLoad.retryNode", { name: nodeName });
+}
+async function reloadNodeCatalog(nodeId: string) {
+  if (reloadingNodeIds.value.has(nodeId)) return;
+  const reloading = new Set(reloadingNodeIds.value);
+  reloading.add(nodeId);
+  reloadingNodeIds.value = reloading;
+  try {
+    if (agentMode.value) await agentCatalog.refetch(nodeId);
+    else await storyCatalog.refetch(nodeId);
+  } finally {
+    const remaining = new Set(reloadingNodeIds.value);
+    remaining.delete(nodeId);
+    reloadingNodeIds.value = remaining;
+  }
+}
 const storySelection = ref<StorySelection>();
 const nodeFilter = ref<NodeVisibilityFilter>(loadNodeVisibilityFilter());
 const nodeFilterOpen = ref(false);

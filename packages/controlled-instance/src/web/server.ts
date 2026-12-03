@@ -1188,7 +1188,8 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   const aiSessionProviders = new AiSessionProviderRegistry(aiSessionController, aiSessionDiscovery);
   const configuredDeltaCoalescingWindow = process.env.TASK_HANDOFF_AI_SESSION_DELTA_COALESCE_MS;
   const aiSessionMessageDeltas = new AiSessionMessageDeltaCoalescer({
-    emit: (payload) => events.publish(AiSessionEventType.MessageDelta, payload),
+    messageStreamId: aiSessionStreamId,
+    emit: (payload, position) => events.publish(AiSessionEventType.MessageDelta, payload, position),
     windowMs: configuredDeltaCoalescingWindow === undefined
       ? undefined
       : Number(configuredDeltaCoalescingWindow),
@@ -1880,6 +1881,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   };
   const publishAiSessionSnapshot = (reason: AiSessionEventReason = "provider-event") => {
     aiSessionMessageDeltas.flushAll("authoritative-event");
+    aiSessionMessageDeltas.pruneMessages((id, message) => isActiveMessage(id, message, true));
     const snapshot = withoutAgentRunMemberSessions(aiSessions.boundSnapshot(appSessionsWithSharedCodexAppServer()), agentRunMembers);
     const change = projectAiSessionAuthorityChange(lastAiSessionSnapshot, snapshot);
     if (change.kind !== "unchanged") {
@@ -2563,7 +2565,12 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       subagents: query.aiSessionHierarchy === "subagents",
       nextInputSuggestion: query.nextInputSuggestion === "1",
     };
-    events.connect(socket, { expectsTransientSubscription: query.aiSessionTransient === "1", aiSessionHierarchy: hierarchy });
+    events.connect(socket, {
+      instanceId,
+      expectsTransientSubscription: query.aiSessionTransient === "1",
+      aiSessionHierarchy: hierarchy,
+      hasActiveMessage: (sessionId) => aiSessionMessageDeltas.activeMessage(sessionId) !== null,
+    });
     events.send(socket, SessionStreamsHelloEventType, {
       protocolVersion: SESSION_STREAM_PROTOCOL_VERSION,
       streams: [
@@ -3254,6 +3261,20 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
         nextCursor: last ? { turnId: last.id, revision: last.revision } : afterTurnId ? { turnId: afterTurnId, revision: Number.isFinite(afterRevision) ? afterRevision : 0 } : undefined,
       },
     };
+  });
+
+  function isActiveMessage(id: string, message: { turnId: string; itemId: string }, includeCompletedItem = false) {
+    const session = aiSessions.get(id);
+    if (!session || (session.status !== "running" && session.status !== "waiting")) return false;
+    const activeTurn = session.turns?.find((turn) => turn.id === session.activeTurnId || turn.providerTurnId === session.activeTurnId);
+    return (!session.activeTurnId || session.activeTurnId === message.turnId || activeTurn?.providerTurnId === message.turnId || activeTurn?.id === message.turnId)
+      && (includeCompletedItem || !(activeTurn?.source === "realtime" && activeTurn.lastMessageItemId === message.itemId));
+  }
+
+  app.get<{ Params: { id: string } }>("/api/ai-sessions/:id/active-message", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const message = aiSessionMessageDeltas.activeMessage(request.params.id);
+    return { data: { message: message && isActiveMessage(request.params.id, message) ? message : null } };
   });
 
   app.get<{ Params: { id: string; turnId: string }; Querystring: { revision?: string } }>("/api/ai-sessions/:id/turns/:turnId", { errorHandler: (error, _request, reply) => sendAiSessionControlError(reply, error) }, async (request, reply) => {

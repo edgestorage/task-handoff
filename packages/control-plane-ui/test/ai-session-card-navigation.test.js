@@ -66,7 +66,7 @@ test("ai session board cards omit context already supplied by the grid group", (
 });
 
 test("reselecting the selected AI session card restores collapsed details", () => {
-  assert.match(board, /function selectCard\(key: string\) \{\s*if \(selectedCardKey\.value === key && detailCollapsed\.value\) \{\s*detailCollapsed\.value = false;\s*\}\s*selectedCardKey\.value = key;\s*void nextTick\(\(\) => floatingDockEl\.value\?\.focusComposer\(\)\);\s*\}/);
+  assert.match(board, /function selectCard\(key: string\) \{\s*if \(selectedCardKey\.value === key && detailCollapsed\.value\) \{\s*detailCollapsed\.value = false;\s*\}\s*if \(selectedCardKey\.value !== key\) selectedCardAtLatest\.value = false;\s*selectedCardKey\.value = key;\s*void nextTick\(\(\) => floatingDockEl\.value\?\.focusComposer\(\)\);\s*\}/);
 });
 
 test("selecting an AI board conversation focuses its floating composer", () => {

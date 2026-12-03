@@ -16,7 +16,10 @@ pub struct AiSessionMentionSpan {
     pub reference: AiSessionReference,
 }
 
-pub fn read_ai_session_mention_spans(text: &str, value: &Value) -> Option<Vec<AiSessionMentionSpan>> {
+pub fn read_ai_session_mention_spans(
+    text: &str,
+    value: &Value,
+) -> Option<Vec<AiSessionMentionSpan>> {
     let records = value.as_array()?;
     if records.len() > 100 {
         return None;
@@ -38,7 +41,9 @@ pub fn read_ai_session_mention_spans(text: &str, value: &Value) -> Option<Vec<Ai
         let start = *boundaries.get(span.start)?.as_ref()?;
         let end = *boundaries.get(span.end)?.as_ref()?;
         let label = &text[start..end];
-        if label.trim_matches(controlled_instance_core::text::is_js_whitespace).is_empty()
+        if label
+            .trim_matches(controlled_instance_core::text::is_js_whitespace)
+            .is_empty()
             || label.contains(['\r', '\n'])
             || !valid_reference(&span.reference)
         {
@@ -49,10 +54,17 @@ pub fn read_ai_session_mention_spans(text: &str, value: &Value) -> Option<Vec<Ai
     Some(spans)
 }
 
-pub fn ai_session_mention_targets_match(spans: &[AiSessionMentionSpan], references: &[AiSessionReference]) -> bool {
+pub fn ai_session_mention_targets_match(
+    spans: &[AiSessionMentionSpan],
+    references: &[AiSessionReference],
+) -> bool {
     let target = |reference: &AiSessionReference| (reference.kind.clone(), reference.path.clone());
-    spans.is_empty() || spans.iter().map(|span| target(&span.reference)).collect::<HashSet<_>>()
-        == references.iter().map(target).collect::<HashSet<_>>()
+    spans.is_empty()
+        || spans
+            .iter()
+            .map(|span| target(&span.reference))
+            .collect::<HashSet<_>>()
+            == references.iter().map(target).collect::<HashSet<_>>()
 }
 
 fn valid_reference(reference: &AiSessionReference) -> bool {
@@ -64,9 +76,16 @@ fn valid_reference(reference: &AiSessionReference) -> bool {
     match reference.kind.as_str() {
         "skill" => path.starts_with('/'),
         "file" | "directory" => is_workspace_reference_path(path),
-        kind @ ("app" | "plugin") => path.strip_prefix(kind).and_then(|suffix| suffix.strip_prefix("://")).is_some_and(|id| {
-            !id.is_empty() && !id.contains('/') && !id.chars().any(controlled_instance_core::text::is_js_whitespace)
-        }),
+        kind @ ("app" | "plugin") => path
+            .strip_prefix(kind)
+            .and_then(|suffix| suffix.strip_prefix("://"))
+            .is_some_and(|id| {
+                !id.is_empty()
+                    && !id.contains('/')
+                    && !id
+                        .chars()
+                        .any(controlled_instance_core::text::is_js_whitespace)
+            }),
         _ => false,
     }
 }

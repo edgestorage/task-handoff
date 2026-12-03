@@ -17,7 +17,17 @@ pub struct EventEnvelope<T = serde_json::Value> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub replay: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub message_position: Option<AiSessionMessagePosition>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub scope: Option<EventScope>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiSessionMessagePosition {
+    pub stream_id: String,
+    pub item_sequence: u64,
+    pub offset: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -41,6 +51,7 @@ impl<T> EventEnvelope<T> {
             r#type: event_type,
             payload,
             replay: None,
+            message_position: None,
             scope: None,
         }
     }
@@ -53,10 +64,34 @@ pub struct AiSessionTransientSubscription {
     pub replay_since: Option<String>,
     #[serde(default)]
     pub message_deltas: AiSessionMessageDeltaSubscription,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub message_subscription_requests: Vec<AiSessionMessageSubscriptionRequest>,
     #[serde(default)]
     pub timeline_all_sessions: bool,
     #[serde(default)]
     pub timeline_sessions: Vec<AiSessionTimelineSubscription>,
+}
+
+pub const AI_SESSION_MESSAGE_SUBSCRIPTION_READY: &str = "ai-session.message-subscription-ready";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiSessionMessageSubscriptionRequest {
+    pub instance_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    pub request_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiSessionMessageSubscriptionReady {
+    pub instance_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    pub request_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_active_message: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -145,6 +180,9 @@ pub fn encode_event(event: &EventEnvelope<Value>, compact: bool, replay: bool) -
     }
     if replay {
         encoded.insert("replay".to_string(), Value::Bool(true));
+    }
+    if let Some(position) = &event.message_position {
+        encoded.insert("messagePosition".to_string(), json!(position));
     }
     if let Some(scope) = &event.scope {
         let scope = serde_json::to_value(scope).unwrap_or_else(|_| json!({}));

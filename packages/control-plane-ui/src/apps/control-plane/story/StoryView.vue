@@ -131,9 +131,9 @@
                     :has-app-session="Boolean(entry.session.appSessionId)"
                     :can-open-app="Boolean(entry.session.appSessionId || entry.session.actions?.openApp)"
                     :can-open-terminal="Boolean(storyTerminalAppId(entry.instance))"
-                    :can-fork="false"
+                    :can-fork="entry.session.actions?.fork === true"
                     :can-rename="entry.session.actions?.rename === true"
-                    :is-forking="false"
+                    :is-forking="isForking(entry.instance.id, entry.session.id)"
                     :is-marking-unread="markingUnreadSessionId === entry.session.id"
                     :is-opening-terminal="launchingApp"
                     :is-stopping-app-session="closingSessionKey === entry.session.id"
@@ -147,6 +147,7 @@
                     :short-hash="shortHash"
                     :trigger-templates="triggerTemplates"
                     @close-session="closeSession(entry)"
+                    @fork-session="forkStorySession(story, entry, $event)"
                     @mark-unread="markSessionUnread(entry)"
                     @open-app="openStoryAiSessionApp(entry.instance, entry.session)"
                     @open-terminal="openStorySessionTerminal(entry)"
@@ -186,10 +187,22 @@
               <Pause :size="13" aria-hidden="true" />
               <span>{{ t("stories.nodeLoad.pausedNodes", { count: storyPausedNodeIds.length }) }}</span>
             </div>
-            <div v-if="storyUnavailableNodeIds.length" class="story-node-load" data-state="warning">
-              <CircleAlert :size="13" />
+            <button
+              v-if="storyUnavailableNodeIds.length"
+              type="button"
+              class="story-node-load story-node-load-retry"
+              data-state="warning"
+              :aria-label="t('stories.nodeLoad.retryUnavailableNodes')"
+              :title="t('stories.nodeLoad.retryUnavailableNodes')"
+              :disabled="retryingUnavailableStoryNodes"
+              @click="retryUnavailableStoryNodes"
+            >
+              <LoaderCircle v-if="retryingUnavailableStoryNodes" class="story-loading-spin" :size="13" aria-hidden="true" />
+              <CircleAlert v-else :size="13" aria-hidden="true" />
               <span>{{ t("stories.nodeLoad.unavailableNodes", { count: storyUnavailableNodeIds.length }) }}</span>
-            </div>
+              <span class="story-node-load-action">{{ retryingUnavailableStoryNodes ? t("common.actions.refreshing") : t("common.actions.retry") }}</span>
+              <RefreshCw v-if="!retryingUnavailableStoryNodes" :size="12" aria-hidden="true" />
+            </button>
           </div>
         </ScrollArea>
         </div>
@@ -199,7 +212,7 @@
 
       <main class="story-content" :class="{ 'story-session-pane': (selectedResource?.kind === 'session' || selectedResource?.kind === 'new-session') }">
         <template v-if="selectedResource?.kind === 'new-session'">
-          <AiSessionPanel v-if="newSessionInstance" class="story-session-creator" :active-session="creationActiveSession" :choose-project-folder="projectFolderChooserFor(newSessionInstance)" creation-only :creation-initial-agent="newSessionInitialAgent" :creation-story-id="selectedResource.story.id" :creation-initial-cwd="newSessionInitialCwd" :creation-initial-cwd-folder-id="newSessionInitialCwdFolderId" :creation-initial-worktree-session-id="newSessionInitialWorktreeSessionId" :creation-instances="newSessionCreationInstances" :creation-instance-disabled="(candidate) => !aiSessionLaunchableAppsForInstance(candidate, t).length" :creation-workspace-locked="Boolean(assistantBinding)" :hide-new-session-title="isAssistantStory(selectedResource.story)" :instance="newSessionInstance" :launchable-apps="launchableAppsForInstance(newSessionInstance, t)" :launching-app="launchingApp" :node-local-folders="nodeLocalFoldersByNodeId[newSessionInstance.nodeId] || []" :selected-ai-session="noSelectedAiSession" @open-settings="(instanceId, section) => emit('open-settings', instanceId, section)" @update:creation-instance="selectCreationInstance" @session-created="finishStorySessionCreation">
+          <AiSessionPanel v-if="newSessionInstance" class="story-session-creator" :active-session="creationActiveSession" :choose-project-folder="projectFolderChooserFor(newSessionInstance)" creation-only :creation-initial-agent="newSessionInitialAgent" :creation-story-id="selectedResource.story.id" :creation-initial-cwd="newSessionInitialCwd" :creation-initial-cwd-folder-id="newSessionInitialCwdFolderId" :creation-initial-worktree-session-id="newSessionInitialWorktreeSessionId" :creation-instances="newSessionCreationInstances" :creation-instance-disabled="(candidate) => !aiSessionLaunchableAppsForInstance(candidate, t).length" :creation-pinned-folder-ids="newSessionPinnedFolderIds" :creation-workspace-locked="Boolean(assistantBinding)" :hide-new-session-title="isAssistantStory(selectedResource.story)" :instance="newSessionInstance" :launchable-apps="launchableAppsForInstance(newSessionInstance, t)" :launching-app="launchingApp" :node-local-folders="nodeLocalFoldersByNodeId[newSessionInstance.nodeId] || []" :selected-ai-session="noSelectedAiSession" @open-settings="(instanceId, section) => emit('open-settings', instanceId, section)" @update:creation-instance="selectCreationInstance" @session-created="finishStorySessionCreation">
             <template v-if="isAssistantStory(selectedResource.story)" #new-session-portrait><ThAssistantPortrait /></template>
           </AiSessionPanel>
           <div v-else class="story-content-state">{{ t("stories.noAvailableInstance") }}</div>
@@ -450,6 +463,11 @@
     :session="renameSessionTarget?.session"
     @update:open="(open) => !open && (renameSessionTarget = undefined)"
   />
+  <AiSessionForkConfirmDialog
+    :open="Boolean(pendingBusyFork)"
+    @update:open="(open) => !open && (pendingBusyFork = undefined)"
+    @confirm="confirmBusyFork"
+  />
 
   <Dialog v-model:open="editorOpen">
     <DialogContent class="story-editor-dialog story-details-dialog"><DialogHeader class="story-dialog-header story-details-header"><div>
@@ -578,10 +596,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, provide, ref, watch, type CSSProperties } from "vue";
+import { computed, nextTick, onBeforeUnmount, provide, ref, watch, type CSSProperties } from "vue";
 import { useI18n } from "vue-i18n";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/vue-query";
-import { Archive, BookOpen, Boxes, CalendarClock, ChevronLeft, ChevronRight, CircleAlert, CircleHelp, CircleX, Download, Eye, EyeOff, FileText, History, Link, LoaderCircle, MessageSquare, MessageSquarePlus, MoreHorizontal, Pause, Pencil, Play, Plus, RotateCcw, Trash2, X } from "@lucide/vue";
+import { Archive, BookOpen, Boxes, CalendarClock, ChevronLeft, ChevronRight, CircleAlert, CircleHelp, CircleX, Download, Eye, EyeOff, FileText, History, Link, LoaderCircle, MessageSquare, MessageSquarePlus, MoreHorizontal, Pause, Pencil, Play, Plus, RefreshCw, RotateCcw, Trash2, X } from "@lucide/vue";
 import ThAssistantPortrait from "../../../components/ThAssistantPortrait.vue";
 import StoryProjectField from "./StoryProjectField.vue";
 import AiSessionStatusIndicator from "../../../components/ai-session/AiSessionStatusIndicator.vue";
@@ -602,6 +620,7 @@ import ControlPlaneSelectItem from "../shared/ControlPlaneSelectItem.vue";
 import { useResizablePane } from "../shared/useResizablePane";
 import { ContextMenu, ContextMenuTrigger } from "../../../components/ui/context-menu";
 import AiSessionCardContextMenu from "../../../components/ai-session/AiSessionCardContextMenu.vue";
+import AiSessionForkConfirmDialog from "../../../components/ai-session/AiSessionForkConfirmDialog.vue";
 import AiSessionRenameDialog from "../../../components/ai-session/AiSessionRenameDialog.vue";
 import { aiSessionStoryTarget, type AiSessionStoryTarget } from "../../../components/ai-session/storyTarget";
 import StoryTreeContextMenu from "./StoryTreeContextMenu.vue";
@@ -613,6 +632,7 @@ import StoryDecisionPanel from "./StoryDecisionPanel.vue";
 import { storyAutomationDayOfMonthLabel } from "./storyAutomationPresentation";
 import { closeAiSession, getAiSessionHistory, getStoryRetentionSettings, markAiSessionUnread, storyDecisionsQueryOptions, useAgentRunsQuery } from "../../../api/queries";
 import { useStoryCatalog } from "./useStoryCatalog";
+import { useStickyGroupHeaders } from "./useStickyGroupHeaders";
 import {
   assistantWorkspaceAvailability,
   excludeAssistantStories,
@@ -658,6 +678,7 @@ import { latestStoryDocuments, STORY_TREE_DOCUMENT_LIMIT } from "./storyDocument
 import { normalizeManualStoryOrder, reorderStoryKeys, reuseEqualStoryActivityTimes, sortStories, storyDropTargetAt, storySortKey, type StorySortMode } from "./storySort";
 import { isStoryOnline, isStorySessionOnline } from "./storyAvailability";
 import { useAiSessionTriggers } from "../useAiSessionTriggers";
+import { useAiSessionFork, type AiSessionForkMode } from "../useAiSessionFork";
 import { allNodesVisible, controlPlaneAgentCapabilities, latestStorySessionForCreation, loadStorySessionHistory, nodeIsVisible, storySessionAttentionByKey, storySessionHistoryTitle, storySessionRootsInForest, type NodeVisibilityFilter } from "@task-handoff/control-plane-client";
 import { isAiAgentId } from "../../../components/aiAgentIcon";
 import type { AgentDefinition } from "@task-handoff/protocol/agent-definitions";
@@ -744,63 +765,14 @@ const dropTargetKey = ref("");
 const dropPosition = ref<"before" | "after">("before");
 const storyReorderAnnouncement = ref("");
 const storySidebarEl = ref<HTMLElement>();
-const stickyStoryKey = ref("");
-let storyStickyFrame = 0;
-let storyScrollViewportElement: HTMLElement | undefined;
-let storyStickyResizeObserver: ResizeObserver | undefined;
-
-function scheduleStoryStickyUpdate() {
-  if (storyStickyFrame) return;
-  storyStickyFrame = requestAnimationFrame(() => {
-    storyStickyFrame = 0;
-    updateStoryStickyState();
-  });
-}
-
-function updateStoryStickyState() {
-  const viewport = storyScrollViewport();
-  const content = viewport?.querySelector<HTMLElement>(".story-sidebar-scroll-inner");
-  if (!viewport || !content) return;
-  if (viewport.scrollTop <= 0) {
-    stickyStoryKey.value = "";
-    return;
-  }
-  const viewportTop = viewport.getBoundingClientRect().top;
-  let nextKey = "";
-  for (const tree of content.querySelectorAll<HTMLElement>(".story-tree")) {
-    const key = tree.dataset.storyKey;
-    const row = tree.querySelector<HTMLElement>(".story-tree-story-row");
-    if (!key || !row) continue;
-    const treeRect = tree.getBoundingClientRect();
-    if (treeRect.top >= viewportTop - 0.5 || treeRect.bottom <= viewportTop) continue;
-    const rowHeight = row.getBoundingClientRect().height;
-    if (treeRect.height <= rowHeight + 0.5) continue;
-    nextKey = key;
-    break;
-  }
-  if (stickyStoryKey.value !== nextKey) stickyStoryKey.value = nextKey;
-}
-
-function bindStoryStickyObservers() {
-  const viewport = storyScrollViewport();
-  if (viewport !== storyScrollViewportElement) {
-    storyScrollViewportElement?.removeEventListener("scroll", scheduleStoryStickyUpdate);
-    storyScrollViewportElement = viewport;
-    viewport?.addEventListener("scroll", scheduleStoryStickyUpdate, { passive: true });
-  }
-  storyStickyResizeObserver?.disconnect();
-  storyStickyResizeObserver = undefined;
-  const content = viewport?.querySelector<HTMLElement>(".story-sidebar-scroll-inner");
-  if (viewport && content && typeof ResizeObserver !== "undefined") {
-    storyStickyResizeObserver = new ResizeObserver(scheduleStoryStickyUpdate);
-    storyStickyResizeObserver.observe(viewport);
-    storyStickyResizeObserver.observe(content);
-  }
-  scheduleStoryStickyUpdate();
-}
-
-onMounted(bindStoryStickyObservers);
-onUpdated(scheduleStoryStickyUpdate);
+const { activeKey: stickyStoryKey } = useStickyGroupHeaders({
+  root: () => storySidebarEl.value,
+  viewportSelector: ".story-sidebar-scroll [data-task-handoff-scroll-viewport]",
+  contentSelector: ".story-sidebar-scroll-inner",
+  groupSelector: ".story-tree",
+  headerSelector: ".story-tree-story-row",
+  keyDataset: "storyKey",
+});
 
 type PendingStoryPointer = {
   pointerId: number;
@@ -902,6 +874,8 @@ const storiesFetching = computed(() => storyCatalog.isFetching.value);
 const storyLoadingNodeIds = computed(() => storyCatalog.loadingNodeIds.value);
 const storyUnavailableNodeIds = computed(() => storyCatalog.unavailableNodeIds.value);
 const storyPausedNodeIds = computed(() => storyCatalog.pausedNodeIds.value);
+const retryingStoryNodeIds = ref<Set<string>>(new Set());
+const retryingUnavailableStoryNodes = computed(() => storyUnavailableNodeIds.value.some((nodeId) => retryingStoryNodeIds.value.has(nodeId)));
 const selectedResource = ref<Resource>(); const expandedStoryKeys = ref(storedExpandedStoryKeys()); const expandedDocumentStoryKeys = ref(new Set<string>()); const error = ref("");
 type StoryDetailSection = "actions" | "documents" | "sessions" | "automations" | "decisions";
 type StoryAutomationView = StoryAutomationStatus & { recentRuns: StoryAutomationRun[] };
@@ -1386,6 +1360,7 @@ async function showAssistant() {
   }
 }
 const closingSessionKey = ref("");
+const { isForking, pendingBusyFork, confirmBusyFork, requestFork } = useAiSessionFork();
 const markingUnreadSessionId = ref("");
 const renameSessionTarget = ref<SessionEntry>();
 const closingAllStoryKey = ref("");
@@ -1423,6 +1398,17 @@ function actionSessionPresetSummary(action: StoryAction) {
   return parts.join(" · ");
 }
 async function refreshStorySessions() { await queryClient.invalidateQueries({ queryKey: controlPlaneQueryKeys.instanceBoard }); }
+function forkStorySession(story: Story, entry: SessionEntry, mode: AiSessionForkMode) {
+  const sourceResourceKey = resourceKey(selectedResource.value);
+  return requestFork(entry.instance.id, entry.session, mode, (result) => {
+    const instance = targetInstance(entry.instance.id);
+    const session = instance?.aiSessions.sessions.find((candidate) => candidate.id === result.aiSessionId
+      && candidate.providerSessionId === result.providerSessionId && candidate.storyId === story.id);
+    return instance && session ? { instance, session } : undefined;
+  }, (forked) => {
+    if (resourceKey(selectedResource.value) === sourceResourceKey) selectSession(story, forked);
+  });
+}
 async function closeSession(entry: SessionEntry) {
   if (closingSessionKey.value) return;
   closingSessionKey.value = entry.session.id;
@@ -1539,6 +1525,20 @@ const newSessionCreationInstances = computed(() => {
   return story ? sessionInstancesForStory(story) : [];
 });
 const newSessionInstance = computed(() => storyInstances.value.find((instance) => instance.id === newSessionInstanceId.value));
+const newSessionStoryContext = computed(() => {
+  const resource = selectedResource.value;
+  if (resource?.kind !== "new-session" || resource.story.ownerNodeId !== newSessionInstance.value?.nodeId) return;
+  if (assistantBinding.value || newSessionInstance.value.source.type !== "local-folder") return;
+  const ownerNode = nodeById(resource.story.ownerNodeId);
+  if (!supportsNodeStoryContextProjects(nodeAgentCapabilitiesFromPublicNode(ownerNode?.capabilities))) return;
+  return resource.story;
+});
+const newSessionStoryContextQuery = useQuery({
+  queryKey: computed(() => controlPlaneQueryKeys.storyContextSettings(newSessionStoryContext.value?.ownerNodeId || "", newSessionStoryContext.value?.id || "")),
+  enabled: computed(() => Boolean(newSessionStoryContext.value)),
+  queryFn: ({ queryKey: [, , nodeId, storyId], signal }) => sharedControlPlaneClient.stories.contextSettings(storyId, nodeId, signal),
+});
+const newSessionPinnedFolderIds = computed(() => newSessionStoryContextQuery.data.value?.projectFolderIds);
 const creationActiveSession = computed<SessionTab>(() => ({ key: "ai", label: t("navigation.ai"), status: "running", kind: "ai", aiSessions: newSessionInstance.value?.aiSessions.sessions || [] }));
 const selectedSessionInstance = computed<InstanceWithAiSessions | undefined>(() => {
   const resource = selectedResource.value;
@@ -1777,6 +1777,28 @@ async function load(nodeId?: string) {
     const failure = results.find((result) => result?.error)?.error;
     if (failure) error.value = failure instanceof Error ? failure.message : String(failure);
   } catch (cause) { error.value = cause instanceof Error ? cause.message : String(cause); }
+}
+async function retryStoryNodes(nodeIds: readonly string[]) {
+  const targets = [...new Set(nodeIds)].filter((nodeId) => !retryingStoryNodeIds.value.has(nodeId));
+  if (!targets.length) return;
+  const retrying = new Set(retryingStoryNodeIds.value);
+  for (const nodeId of targets) retrying.add(nodeId);
+  retryingStoryNodeIds.value = retrying;
+  error.value = "";
+  try {
+    const results = (await Promise.all(targets.map((nodeId) => storyCatalog.refetch(nodeId)))).flat();
+    const failure = results.find((result) => result?.error)?.error;
+    if (failure) error.value = failure instanceof Error ? failure.message : String(failure);
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause);
+  } finally {
+    const remaining = new Set(retryingStoryNodeIds.value);
+    for (const nodeId of targets) remaining.delete(nodeId);
+    retryingStoryNodeIds.value = remaining;
+  }
+}
+async function retryUnavailableStoryNodes() {
+  await retryStoryNodes(storyUnavailableNodeIds.value);
 }
 watch(documentMarkdownSessionId, async (documentKey, _previousDocumentKey, onCleanup) => {
   previewText.value = "";
@@ -2409,11 +2431,6 @@ onBeforeUnmount(() => {
   cancelStoryPointerDrag();
   storyDetailHeadResizeObserver?.disconnect();
   storyDetailHeadResizeObserver = undefined;
-  if (storyStickyFrame) cancelAnimationFrame(storyStickyFrame);
-  storyStickyFrame = 0;
-  storyScrollViewportElement?.removeEventListener("scroll", scheduleStoryStickyUpdate);
-  storyStickyResizeObserver?.disconnect();
-  storyStickyResizeObserver = undefined;
 });
 </script>
 
@@ -2453,6 +2470,12 @@ onBeforeUnmount(() => {
 .story-sidebar-scroll :deep([data-task-handoff-scroll-viewport] > div) { width:100%; min-width:0 !important; }
 .story-node-load { display:flex; align-items:center; justify-content:center; gap:7px; padding:12px 10px 2px; color:var(--text-muted); font-size:12px; }
 .story-node-load[data-state="warning"] { color:var(--status-warning); }
+.story-node-load-retry { box-sizing:border-box; width:100%; border:0; background:transparent; cursor:pointer; font-family:inherit; line-height:1.3; }
+.story-node-load-retry:hover { color:color-mix(in srgb,var(--status-warning) 82%,var(--text-strong)); }
+.story-node-load-retry:focus-visible { border-radius:6px; outline:2px solid var(--focus-ring); outline-offset:-2px; }
+.story-node-load-retry:disabled { cursor:progress; opacity:.78; }
+.story-node-load-retry > svg { flex:0 0 auto; }
+.story-node-load-action { flex:0 0 auto; white-space:nowrap; text-decoration:underline; text-underline-offset:2px; }
 .story-loading-spin { color:var(--text-muted); animation:story-loading-spin 0.9s linear infinite; }
 @keyframes story-loading-spin { to { transform:rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .story-loading-spin { animation:none; } }
@@ -2487,7 +2510,7 @@ onBeforeUnmount(() => {
 .story-tree-sticky-active .story-tree-story-row::after { position:absolute; z-index:1; top:100%; right:0; left:0; height:14px; background:linear-gradient(180deg,var(--workspace-bg),rgb(from var(--workspace-bg) r g b / 0)); content:""; pointer-events:none; }
 .story-tree-disclosure-spacer { position:absolute; top:50%; left:4px; width:24px; height:24px; transform:translateY(-50%); }
 .story-tree-assistant-unavailable { cursor:default; opacity:.68; }
-.story-tree-assistant .story-assistant-glyph { color:var(--brand-accent); }
+.story-tree-assistant .story-assistant-glyph { color:var(--th-assistant-accent); }
 .story-assistant-state { flex:0 0 auto; margin-left:auto; color:var(--status-warning,var(--brand-accent)); font-size:12px; }
 .story-tree-story-row:hover,.story-tree-story-row:focus-within { --story-tree-row-bg:var(--sidebar-row-hover-bg,var(--surface-active)); }
 .story-tree-story-row:has(.story-tree-story.active) { --story-tree-row-bg:var(--sidebar-row-selected-bg,var(--surface-active)); }

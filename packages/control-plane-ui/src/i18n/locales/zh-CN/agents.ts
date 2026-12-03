@@ -18,6 +18,7 @@ export const agents = {
     unavailable: "Agent 定义暂时无法读取。",
     unsupported: "没有可访问节点支持 Agent 定义。",
     retry: "重试",
+    retryNode: "重新加载 {name} 的 Agent",
     create: "新建 Agent",
   },
   viewMode: {

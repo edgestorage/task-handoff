@@ -92,11 +92,13 @@ test("history resume waits for source and provider identity without requiring an
 });
 
 test("Fork creates an authoritative Direct AI session and waits for its event projection", async () => {
-  const [panel, board, card, cardMenu, projectionWait, queries, sharedClient] = await Promise.all([
+  const [panel, board, story, card, cardMenu, fork, projectionWait, queries, sharedClient] = await Promise.all([
     source("apps/control-plane/instance-detail/AiSessionPanel.vue"),
     source("apps/control-plane/ai-board/AiSessionBoardView.vue"),
+    source("apps/control-plane/story/StoryView.vue"),
     source("apps/control-plane/ai-board/AiSessionCard.vue"),
     source("components/ai-session/AiSessionCardContextMenu.vue"),
+    source("apps/control-plane/useAiSessionFork.ts"),
     source("apps/control-plane/ai-session-projection.ts"),
     source("api/queries.ts"),
     readFile(new URL("../../control-plane-client/src/ai-sessions.ts", import.meta.url), "utf8"),
@@ -113,13 +115,18 @@ test("Fork creates an authoritative Direct AI session and waits for its event pr
   assert.match(panel, /forkSession\(selectedSession, 'current', selectedForkTurn\.id\)/);
   assert.match(queries, /sharedAiSessionsApi\.fork\(instanceId, aiSessionId, input\)/);
   assert.match(sharedClient, /requestData\([^\n]+AiSessionForkResultSchema/);
-  for (const component of [panel, board]) {
+  for (const component of [panel, board, story]) {
     assert.match(component, /providerSessionId === result\.providerSessionId/);
-    assert.match(component, /waitForAiSessionProjection/);
-    assert.doesNotMatch(component, /for \(let attempt = 0; attempt < 25/);
-    assert.match(component, /workspace: \{ mode \}/);
-    assert.match(component, /requestKey = `[^`]+:\$\{mode\}(?::\$\{throughTurnId \|\| "latest"\})?`/);
+    assert.match(component, /useAiSessionFork\(\)/);
+    assert.match(component, /<AiSessionForkConfirmDialog[\s\S]*?@confirm="confirmBusyFork"/);
   }
+  assert.match(story, /:can-fork="entry\.session\.actions\?\.fork === true"/);
+  assert.match(story, /@fork-session="forkStorySession\(story, entry, \$event\)"/);
+  assert.match(story, /candidate\.storyId === story\.id/);
+  assert.match(story, /if \(resourceKey\(selectedResource\.value\) === sourceResourceKey\) selectSession\(story, forked\)/);
+  assert.match(fork, /waitForAiSessionProjection/);
+  assert.match(fork, /workspace: \{ mode \}/);
+  assert.doesNotMatch(fork, /refetch|invalidateQueries/);
   assert.doesNotMatch(panel, /registry\.put|optimistic/i);
   assert.doesNotMatch(board, /registry\.put|optimistic/i);
   assert.match(projectionWait, /watch\(read/);

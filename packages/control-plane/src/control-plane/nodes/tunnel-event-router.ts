@@ -1,3 +1,4 @@
+import { AiSessionMessageSubscriptionReadyEventType, AiSessionMessageSubscriptionReadySchema, normalizeEventEnvelope } from "@task-handoff/protocol/events";
 import {
   InstanceAppInventoryEventType,
   InstanceAppInventorySnapshotSchema,
@@ -219,6 +220,15 @@ export class NodeTunnelEventRouter {
       return true;
     }
 
+    if (eventType === AiSessionMessageSubscriptionReadyEventType) {
+      const ready = AiSessionMessageSubscriptionReadySchema.safeParse(payload);
+      if (!ready.success || ready.data.instanceId !== claimedInstanceId) return true;
+      this.enqueue(nodeId, ready.data.instanceId, () => {
+        this.options.events?.publish(eventType, ready.data, { scope: { nodeId, instanceId: ready.data.instanceId } });
+      });
+      return true;
+    }
+
     if (SESSION_EVENT_TYPES.has(eventType)) {
       const sessionEvent = parseSessionEvent(eventType, payload, claimedInstanceId);
       if (!sessionEvent) {
@@ -254,7 +264,7 @@ export class NodeTunnelEventRouter {
         this.options.events?.publish(eventType, sessionEvent.payload, {
           topic: envelope.topic,
           scope: eventScope,
-          sourceEvent: { id: envelope.id, createdAt: envelope.createdAt, replay: envelope.replay },
+          sourceEvent: { id: envelope.id, createdAt: envelope.createdAt, replay: envelope.replay, messagePosition: eventType === AiSessionEventType.MessageDelta ? normalizeEventEnvelope(event)?.messagePosition : undefined },
         });
       }, diagnostic);
       return true;

@@ -1314,28 +1314,53 @@ fn attachment_branch(
     }
 }
 
-fn normalize_mentions(input: &Map<String, Value>, output: &mut Map<String, Value>, issues: &mut Vec<Issue>) {
-    let Some(value) = input.get("mentions") else { return };
-    let Some(text) = output.get("message").and_then(Value::as_str) else { return };
-    let mentions = value.as_array().filter(|values| values.len() <= 100).and_then(|values| {
-        values.iter().map(|span| {
-            let mut span = span.as_object()?.clone();
-            let target = reference(span.get("reference")?, &[], &mut Vec::new())?;
-            span.insert("reference".to_string(), target);
-            Some(Value::Object(span))
-        }).collect::<Option<Vec<_>>>()
-    }).map(Value::Array);
-    let references = output.get("references").cloned()
-        .and_then(|value| serde_json::from_value::<Vec<controlled_instance_ai_session::AiSessionReference>>(value).ok());
+fn normalize_mentions(
+    input: &Map<String, Value>,
+    output: &mut Map<String, Value>,
+    issues: &mut Vec<Issue>,
+) {
+    let Some(value) = input.get("mentions") else {
+        return;
+    };
+    let Some(text) = output.get("message").and_then(Value::as_str) else {
+        return;
+    };
+    let mentions = value
+        .as_array()
+        .filter(|values| values.len() <= 100)
+        .and_then(|values| {
+            values
+                .iter()
+                .map(|span| {
+                    let mut span = span.as_object()?.clone();
+                    let target = reference(span.get("reference")?, &[], &mut Vec::new())?;
+                    span.insert("reference".to_string(), target);
+                    Some(Value::Object(span))
+                })
+                .collect::<Option<Vec<_>>>()
+        })
+        .map(Value::Array);
+    let references = output.get("references").cloned().and_then(|value| {
+        serde_json::from_value::<Vec<controlled_instance_ai_session::AiSessionReference>>(value)
+            .ok()
+    });
     if let (Some(mentions), Some(references)) = (mentions, references) {
         if controlled_instance_ai_session::read_ai_session_mention_spans(text, &mentions)
-            .is_some_and(|spans| controlled_instance_ai_session::ai_session_mention_targets_match(&spans, &references))
+            .is_some_and(|spans| {
+                controlled_instance_ai_session::ai_session_mention_targets_match(
+                    &spans,
+                    &references,
+                )
+            })
         {
             output.insert("mentions".to_string(), mentions);
             return;
         }
     }
-    issues.push(Issue::new(path(&["mentions"]), "Mention ranges must match the message and its references."));
+    issues.push(Issue::new(
+        path(&["mentions"]),
+        "Mention ranges must match the message and its references.",
+    ));
 }
 
 fn references(value: Option<&Value>, issues: &mut Vec<Issue>) -> Option<Vec<Value>> {
@@ -1428,7 +1453,10 @@ fn reference(value: &Value, path: &[String], issues: &mut Vec<Issue>) -> Option<
         "file" | "directory" => {
             let valid = controlled_instance_ai_session::is_workspace_reference_path(&path_value);
             if !valid {
-                issues.push(Issue::new(append_path(path, "path"), "File and directory paths must be relative to the session cwd."));
+                issues.push(Issue::new(
+                    append_path(path, "path"),
+                    "File and directory paths must be relative to the session cwd.",
+                ));
             }
             valid
         }
@@ -2158,7 +2186,8 @@ mod tests {
     fn mention_ranges_validate_first_messages_and_sends_against_utf16_and_targets() {
         let target = json!({"kind": "file", "name": "README.md", "path": "docs/README.md"});
         let mentions = json!([{"start": 3, "end": 13, "reference": target}]);
-        let body = json!({"message": "  😀 @README.md  ", "references": [target], "mentions": mentions});
+        let body =
+            json!({"message": "  😀 @README.md  ", "references": [target], "mentions": mentions});
         let sent = normalize_ai_session_message_body(&body).unwrap();
         assert_eq!(sent["message"], "😀 @README.md");
         assert_eq!(sent["mentions"], mentions);
@@ -2166,7 +2195,10 @@ mod tests {
         created["agent"] = json!("codex");
         created["cwd"] = json!({"type": "runtime-path", "path": "/workspace"});
         created["clientRequestId"] = json!("mentions-create");
-        assert_eq!(normalize_ai_session_create_body(&created).unwrap()["mentions"], mentions);
+        assert_eq!(
+            normalize_ai_session_create_body(&created).unwrap()["mentions"],
+            mentions
+        );
         let mut invalid = body.clone();
         invalid["mentions"][0]["start"] = json!(1);
         assert!(normalize_ai_session_message_body(&invalid).is_err());

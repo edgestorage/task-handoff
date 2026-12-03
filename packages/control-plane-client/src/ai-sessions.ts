@@ -50,6 +50,7 @@ import {
   AiSessionDetailReadSchema,
   AiSessionTurnIndexReadSchema,
   AiSessionTurnBodyReadSchema,
+  AiSessionActiveMessageReadSchema,
   AiSessionQueueMutationResponseSchema,
   AiSessionReadResultSchema,
   AiSessionsSnapshotSchema,
@@ -180,6 +181,9 @@ export function createControlPlaneAiSessionsApi(transport: ControlPlaneClientTra
     detail(instanceId: string, aiSessionId: string, revision?: string, signal?: AbortSignal) {
       const query = revision ? `?revision=${encodeURIComponent(revision)}` : "";
       return requestData(`${sessionRoute(instanceId, aiSessionId)}${query}`, AiSessionDetailReadSchema, { signal });
+    },
+    activeMessage(instanceId: string, aiSessionId: string, signal?: AbortSignal) {
+      return requestData(`${sessionRoute(instanceId, aiSessionId)}/active-message`, AiSessionActiveMessageReadSchema, { signal, cache: "no-store" });
     },
     turnIndex(instanceId: string, aiSessionId: string, revision?: string, signal?: AbortSignal) {
       const query = revision ? `?revision=${encodeURIComponent(revision)}` : "";

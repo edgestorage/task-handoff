@@ -18,6 +18,13 @@ test("Story context settings load when the editor opens for related projects", (
   assert.match(storyView, /if \(!storyContextSettingsQuery\.isEnabled\.value\) return;/);
 });
 
+test("new Story sessions use persisted related projects for the selected node's picker", () => {
+  assert.match(storyView, /:creation-pinned-folder-ids="newSessionPinnedFolderIds"/);
+  assert.match(storyView, /resource\?\.kind !== "new-session" \|\| resource\.story\.ownerNodeId !== newSessionInstance\.value\?\.nodeId/);
+  assert.match(storyView, /controlPlaneQueryKeys\.storyContextSettings\(newSessionStoryContext\.value\?\.ownerNodeId \|\| "", newSessionStoryContext\.value\?\.id \|\| ""\)/);
+  assert.match(storyView, /newSessionStoryContextQuery\.data\.value\?\.projectFolderIds/);
+});
+
 test("related projects render outside advanced settings while the prompt stays inside", () => {
   const advancedStart = storyView.indexOf('<CollapsibleContent class="story-advanced-motion">');
   const description = storyView.indexOf('{{ t("stories.editor.descriptionLabel") }}');

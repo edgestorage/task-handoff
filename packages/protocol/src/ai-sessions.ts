@@ -1491,6 +1491,24 @@ export const AiSessionMessageDeltaEventSchema = z
   })
   .strict();
 
+export const AiSessionMessagePositionSchema = z.object({
+  streamId: NonEmptyTrimmedTextSchema.max(240),
+  itemSequence: z.number().int().positive(),
+  offset: z.number().int().nonnegative(),
+});
+
+export const AiSessionActiveMessageReadSchema = z.object({
+  message: z.object({
+    turnId: NonEmptyTrimmedTextSchema.max(240),
+    itemId: NonEmptyTrimmedTextSchema.max(240),
+    text: z.string(),
+    position: AiSessionMessagePositionSchema,
+  }).nullable(),
+});
+
+export type AiSessionMessagePosition = z.infer<typeof AiSessionMessagePositionSchema>;
+export type AiSessionActiveMessageRead = z.infer<typeof AiSessionActiveMessageReadSchema>;
+
 export const AiSessionMessageDeltaCompactEventSchema = AiSessionMessageDeltaEventSchema
   .omit({ instanceId: true, nodeId: true, providerSessionId: true })
   .strict();

@@ -47,6 +47,7 @@ export type NewSessionFormProps = {
   error?: string;
   embedded?: boolean;
   header?: ReactNode;
+  hero?: ReactNode;
   attachmentsDisabled?: boolean;
   attachments: readonly ComposerAttachment[];
   submitLabel?: string;

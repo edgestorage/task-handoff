@@ -79,7 +79,9 @@ private struct MarkdownBlockContext {
   var kind: PresentationIntent.Kind?
   var listKind: PresentationIntent.Kind?
   var listIdentities: [Int] = []
+  var listItemIdentity: Int?
   var listOrdinal: Int?
+  var listDepth = 0
   var tableRowIdentity: Int?
   var tableCellColumn: Int?
   var tableIdentity: Int?
@@ -901,6 +903,8 @@ private struct NativeMarkdownTableContent {
 }
 
 private enum NativeMarkdownRenderer {
+  private static let listIndentStep: CGFloat = 24
+
   static func render(
     _ markdown: String,
     appearance: MarkdownAppearance,
@@ -967,6 +971,8 @@ private enum NativeMarkdownRenderer {
       let startsAfterTopLevelList = previousBlockContext?.listIdentities.first.map { listIdentity in
         !context.listIdentities.contains(listIdentity)
       } ?? false
+      let startsNewListItem = context.listItemIdentity != nil
+        && context.listItemIdentity != previousBlockContext?.listItemIdentity
       if let tableIdentity = context.tableIdentity {
         defer { previous = context }
         guard emittedTableIdentities.insert(tableIdentity).inserted,
@@ -1054,7 +1060,8 @@ private enum NativeMarkdownRenderer {
         appearance: appearance,
         compact: compact,
         width: width,
-        startsAfterTopLevelList: startsAfterTopLevelList
+        startsAfterTopLevelList: startsAfterTopLevelList,
+        startsNewListItem: startsNewListItem
       )
       sanitizeLinksAndImages(mutable, appearance: appearance)
       if let blockQuoteIdentity = context.blockQuoteIdentity {
@@ -1102,10 +1109,14 @@ private enum NativeMarkdownRenderer {
         if case .tableCell(let column) = component.kind { result.tableCellColumn = column }
         if case .codeBlock(let languageHint) = component.kind { result.languageHint = languageHint }
       case .orderedList, .unorderedList:
-        result.listKind = component.kind
+        if result.listKind == nil { result.listKind = component.kind }
         result.listIdentities.append(component.identity)
       case .listItem(let ordinal):
-        result.listOrdinal = ordinal
+        if result.listItemIdentity == nil {
+          result.listItemIdentity = component.identity
+          result.listOrdinal = ordinal
+        }
+        result.listDepth += 1
       case .tableHeaderRow:
         result.tableRowIdentity = component.identity
         result.isTableHeader = true
@@ -1136,15 +1147,33 @@ private enum NativeMarkdownRenderer {
       let sameTableRow = previous.tableRowIdentity != nil && previous.tableRowIdentity == next.tableRowIdentity
       result.append(NSAttributedString(string: sameTableRow ? "\t" : "\n", attributes: baseAttributes(appearance: appearance, compact: compact)))
     }
-    guard next.listOrdinal != nil else { return }
-    let indent = String(repeating: "  ", count: max(0, next.indentationLevel - 2))
+    guard next.listItemIdentity != nil,
+          next.listItemIdentity != previous?.listItemIdentity else { return }
     let marker: String
     if case .orderedList? = next.listKind {
       marker = "\(next.listOrdinal ?? 1).\t"
     } else {
       marker = "•\t"
     }
-    result.append(NSAttributedString(string: indent + marker, attributes: baseAttributes(appearance: appearance, compact: compact)))
+    var attributes = baseAttributes(appearance: appearance, compact: compact)
+    let baseIndent = listBaseIndent(next)
+    let contentIndent = listContentIndent(next)
+    let paragraph = (attributes[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle
+      ?? NSMutableParagraphStyle()
+    paragraph.firstLineHeadIndent = baseIndent
+    paragraph.headIndent = contentIndent
+    paragraph.tabStops = [NSTextTab(textAlignment: .left, location: contentIndent + 1)]
+    paragraph.paragraphSpacing = 3
+    attributes[.paragraphStyle] = paragraph
+    result.append(NSAttributedString(string: marker, attributes: attributes))
+  }
+
+  private static func listBaseIndent(_ context: MarkdownBlockContext) -> CGFloat {
+    CGFloat(max(0, context.listDepth - 1)) * listIndentStep
+  }
+
+  private static func listContentIndent(_ context: MarkdownBlockContext) -> CGFloat {
+    listBaseIndent(context) + listIndentStep
   }
 
   private static func codeBlockSpacing(compact: Bool) -> CGFloat {
@@ -1158,7 +1187,8 @@ private enum NativeMarkdownRenderer {
     appearance: MarkdownAppearance,
     compact: Bool,
     width: CGFloat,
-    startsAfterTopLevelList: Bool
+    startsAfterTopLevelList: Bool,
+    startsNewListItem: Bool
   ) {
     let range = NSRange(location: 0, length: value.length)
     guard range.length > 0 else { return }
@@ -1204,9 +1234,11 @@ private enum NativeMarkdownRenderer {
       break
     }
 
-    if context.listOrdinal != nil {
-      paragraph.firstLineHeadIndent = CGFloat(max(0, context.indentationLevel - 2)) * 18
-      paragraph.headIndent = paragraph.firstLineHeadIndent + 24
+    if context.listItemIdentity != nil {
+      let baseIndent = listBaseIndent(context)
+      let contentIndent = listContentIndent(context)
+      paragraph.firstLineHeadIndent = startsNewListItem ? baseIndent : contentIndent
+      paragraph.headIndent = contentIndent
       paragraph.tabStops = [NSTextTab(textAlignment: .left, location: paragraph.headIndent + 1)]
       paragraph.paragraphSpacing = 3
     }

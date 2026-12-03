@@ -285,6 +285,19 @@ test('native top-level lists keep bottom spacing before the next block', () => {
   expect(swiftSource).toContain('paragraph.paragraphSpacingBefore = compact ? 8 : 14');
 });
 
+test('native list markers only appear on the first block of each list item', () => {
+  expect(swiftSource).toContain('var listItemIdentity: Int?');
+  expect(swiftSource).toContain('var listDepth = 0');
+  expect(swiftSource).toContain('result.listItemIdentity = component.identity');
+  expect(swiftSource).toContain('let startsNewListItem = context.listItemIdentity != nil');
+  expect(swiftSource).toContain('next.listItemIdentity != previous?.listItemIdentity else { return }');
+  expect(swiftSource).toContain('private static let listIndentStep: CGFloat = 24');
+  expect(swiftSource).toContain('paragraph.firstLineHeadIndent = baseIndent');
+  expect(swiftSource).toContain('attributes[.paragraphStyle] = paragraph');
+  expect(swiftSource).toContain('paragraph.firstLineHeadIndent = startsNewListItem ? baseIndent : contentIndent');
+  expect(swiftSource).toContain('listBaseIndent(context) + listIndentStep');
+});
+
 test('native block views are positioned from TextKit layout fragments', () => {
   expect(swiftSource).toContain('layoutManager.textLayoutFragment(for: location)');
   expect(swiftSource).toContain('fragment.layoutFragmentFrame');

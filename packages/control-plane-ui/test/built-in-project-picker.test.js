@@ -5,15 +5,13 @@ import test from "node:test";
 const panel = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.vue", import.meta.url), "utf8");
 const nodeDetail = fs.readFileSync(new URL("../src/apps/control-plane/settings/NodeDetailPanel.vue", import.meta.url), "utf8");
 
-test("the project picker renders built-in projects apart from user projects", () => {
-  // Built-in entries render before a plain separator; the separator carries no
-  // group heading, and the user list is filtered to non-built-in folders.
+test("the project picker renders related projects first, then separate built-in and user groups", () => {
   assert.match(
     panel,
-    /v-for="folder in filteredNewSessionBuiltinFolders"[\s\S]*?<DropdownMenuSeparator v-if="filteredNewSessionBuiltinFolders\.length && filteredNewSessionFolders\.length" \/>[\s\S]*?v-for="folder in filteredNewSessionFolders"/,
+    /v-for="\(group, index\) in newSessionFolderGroups"[^>]*>\s*<DropdownMenuSeparator v-if="index > 0" \/>\s*<DropdownMenuItem v-for="folder in group\.folders"/,
   );
-  assert.match(panel, /partitionInstanceCwdFolders\(newSessionFolders\.value\)\.user/);
-  assert.match(panel, /partitionInstanceCwdFolders\(newSessionFolders\.value\)\.builtin/);
+  assert.match(panel, /partitionInstanceCwdFolders\(matchingFolders, props\.creationPinnedFolderIds\)/);
+  assert.match(panel, /\{ id: "pinned", folders: pinned \},\s*\{ id: "builtin", folders: builtin \},\s*\{ id: "user", folders: user \},\s*\]\.filter\(\(group\) => group\.folders\.length > 0\)/);
   assert.doesNotMatch(panel, /session-ai-project-group-label/);
 });
 

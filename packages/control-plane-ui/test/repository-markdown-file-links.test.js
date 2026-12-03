@@ -22,6 +22,10 @@ test("Markdown file paths resolve against the authoritative repository context",
     ...context,
     repositoryRoot: "C:/workspace/project",
   }), "README.md");
+  assert.equal(repositoryRelativeFilePath("/C:/workspace/project/README.md", {
+    ...context,
+    repositoryRoot: "C:/workspace/project",
+  }), "README.md");
   assert.equal(repositoryRelativeFilePath("FILE:///C:/WORKSPACE/PROJECT/README.md", {
     ...context,
     repositoryRoot: "C:/workspace/project",
@@ -36,6 +40,10 @@ test("Markdown link targets distinguish safe web links from file paths and unkno
   assert.deepEqual(classifyMarkdownLink("https://example.com/a"), { kind: "web", href: "https://example.com/a", url: "https://example.com/a" });
   assert.equal(classifyMarkdownLink("javascript:alert(1)").kind, "unsupported");
   assert.deepEqual(classifyMarkdownLink("README.md", context), { kind: "file", href: "README.md", path: "packages/ui/README.md" });
+  assert.deepEqual(classifyMarkdownLink("/C:/workspace/project/README.md", {
+    ...context,
+    repositoryRoot: "C:\\workspace\\project",
+  }), { kind: "file", href: "/C:/workspace/project/README.md", path: "README.md" });
 });
 
 test("Markdown file paths cannot escape or address a different repository", () => {

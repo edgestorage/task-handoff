@@ -729,7 +729,8 @@ impl AppState {
                 "ai-session.message-delta",
                 delta_window_ms,
             )
-            .map_err(anyhow::Error::msg)?,
+            .map_err(anyhow::Error::msg)?
+            .with_message_stream(ai_sessions.stream_id()),
         );
         let ai_session_timeline_item_deltas = Arc::new(
             AiSessionDeltaCoalescer::new(
@@ -2436,6 +2437,8 @@ impl AppState {
     ) -> Option<EventEnvelope<serde_json::Value>> {
         self.ai_session_message_deltas
             .flush_all(FlushReason::AuthoritativeEvent);
+        self.ai_session_message_deltas
+            .prune_messages(|id, message| self.is_active_ai_session_message(id, message, true));
         let mut authority = self
             .ai_session_authority
             .lock()
@@ -2456,6 +2459,48 @@ impl AppState {
         let prepared = prepared?;
         self.trigger_manager.handle_ai_sessions(&snapshot);
         Some(self.events.publish(prepared.event_type, prepared.payload))
+    }
+
+    pub(crate) fn is_active_ai_session_message(
+        &self,
+        session_id: &str,
+        message: &crate::ai_session_delta_coalescer::ActiveAiSessionMessage,
+        include_completed_item: bool,
+    ) -> bool {
+        let Some(session) = self.ai_sessions.get(session_id) else {
+            return false;
+        };
+        if !matches!(session.status.as_str(), "running" | "waiting") {
+            return false;
+        }
+        let Some(active_turn_id) = session.active_turn_id.as_deref() else {
+            return true;
+        };
+        let active_turn = session
+            .turns
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .find(|turn| {
+                turn.get("id").and_then(Value::as_str) == Some(active_turn_id)
+                    || turn.get("providerTurnId").and_then(Value::as_str) == Some(active_turn_id)
+            });
+        if !include_completed_item
+            && active_turn.is_some_and(|turn| {
+                turn.get("source").and_then(Value::as_str) == Some("realtime")
+                    && turn.get("lastMessageItemId").and_then(Value::as_str)
+                        == Some(message.item_id.as_str())
+            })
+        {
+            return false;
+        }
+        let message_turn_id = Some(message.turn_id.as_str());
+        active_turn_id == message.turn_id
+            || active_turn.is_some_and(|turn| {
+                let id = turn.get("id").and_then(Value::as_str);
+                let provider_id = turn.get("providerTurnId").and_then(Value::as_str);
+                id == message_turn_id || provider_id == message_turn_id
+            })
     }
 
     pub fn archive_ai_session(

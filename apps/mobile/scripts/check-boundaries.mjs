@@ -8,7 +8,7 @@ const expoConfig = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8
 const failures = [];
 
 const forbiddenDependencies = [
-  /^@task-handoff\/(?!protocol$|control-plane-client$|cloud-contracts(?:\/mobile)?$)/,
+  /^@task-handoff\/(?!protocol$|control-plane-client$|assistant-portrait$|cloud-contracts(?:\/mobile)?$)/,
   /^@auth0\//,
   /^@clerk\//,
   /^@supabase\//,

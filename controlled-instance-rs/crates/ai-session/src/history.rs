@@ -996,7 +996,9 @@ fn sanitize_user_message(value: &Value) -> Option<Value> {
         }
     };
     let mut message = Map::new();
-    if let Some(mentions) = crate::mention_spans::retain_mention_spans(&text, record.get("mentions")) {
+    if let Some(mentions) =
+        crate::mention_spans::retain_mention_spans(&text, record.get("mentions"))
+    {
         message.insert("mentions".to_string(), mentions);
     }
     message.insert("id".to_string(), Value::String(id));

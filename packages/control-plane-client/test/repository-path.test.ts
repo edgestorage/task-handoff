@@ -21,6 +21,17 @@ test("repository file paths resolve relative, absolute and file URLs against ses
   assert.deepEqual(repositoryFileLocation("README.md#L8C3-L12C9", context), { path: "packages/ui/README.md", line: 8, column: 3 });
 });
 
+test("repository file paths accept POSIX-style Windows drive prefixes", () => {
+  const windowsContext: RepositoryContext = {
+    ...context,
+    repositoryRoot: "C:\\workspace\\project",
+    cwdRelativePath: "packages\\ui",
+  };
+  assert.equal(repositoryRelativeFilePath("/C:/workspace/project/README.md", windowsContext), "README.md");
+  assert.equal(repositoryRelativeFilePath("/c:/WORKSPACE/PROJECT/docs/a%20b.md", windowsContext), "docs/a b.md");
+  assert.equal(repositoryRelativeFilePath("/C:/workspace/other/README.md", windowsContext), undefined);
+});
+
 test("repository file paths cannot escape the authoritative repository root", () => {
   assert.equal(repositoryRelativeFilePath("../../../secret.txt", context), undefined);
   assert.equal(repositoryRelativeFilePath("/workspace/other/secret.txt", context), undefined);

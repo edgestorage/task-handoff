@@ -21,7 +21,8 @@ use controlled_instance_protocol::{
     project_ai_session_stream_event_payload_for_consumer,
     project_ai_sessions_snapshot_for_consumer, AgentRunError, AgentRunMemberInstanceCloseResult,
     AgentRunMemberInstanceCreateResult, AgentRunMemberInstanceStatus, AgentRunResult,
-    AiSessionConsumerProjection, AiSessionConversationAttachment, AiSessionTransientSubscription,
+    AiSessionConsumerProjection, AiSessionConversationAttachment,
+    AiSessionMessageSubscriptionReady, AiSessionTransientSubscription,
     AiSessionWorkspaceMentionFileSearchInput, AiSessionWorkspaceSelection, ApiEnvelope, ApiError,
     ApiErrorEnvelope, AppDisplayOptions, AppInstallEnvironmentPrepareRequest,
     AppInstallSourceUpdate, AppLaunchRequest, AppManagementOperation,
@@ -457,6 +458,10 @@ pub fn router(state: AppState) -> Router {
             get(ai_session_message_attachment_content),
         )
         .route("/api/ai-sessions/{id}/timeline", get(ai_session_timeline))
+        .route(
+            "/api/ai-sessions/{id}/active-message",
+            get(ai_session_active_message),
+        )
         .route(
             "/api/ai-sessions/{id}/timeline/sync",
             post(sync_ai_session_timeline),
@@ -8884,11 +8889,18 @@ async fn story_context_closed_session_summaries(
 }
 
 fn requests_ai_session_mentions(headers: &HeaderMap) -> bool {
-    headers.get(controlled_instance_ai_session::AI_SESSION_MENTIONS_HEADER).is_some_and(|value| value == "1")
+    headers
+        .get(controlled_instance_ai_session::AI_SESSION_MENTIONS_HEADER)
+        .is_some_and(|value| value == "1")
 }
 
 fn vary_ai_session_mentions(mut response: Response) -> Response {
-    response.headers_mut().append(axum::http::header::VARY, axum::http::HeaderValue::from_static(controlled_instance_ai_session::AI_SESSION_MENTIONS_HEADER));
+    response.headers_mut().append(
+        axum::http::header::VARY,
+        axum::http::HeaderValue::from_static(
+            controlled_instance_ai_session::AI_SESSION_MENTIONS_HEADER,
+        ),
+    );
     response
 }
 
@@ -8986,7 +8998,11 @@ async fn ai_session_detail(
     let mut detail = serde_json::Map::new();
     detail.insert("id".to_string(), json!(session.id));
     let mut source = session.detail();
-    strip_mentions(source.get_mut("queue").and_then(|queue| queue.get_mut("items")));
+    strip_mentions(
+        source
+            .get_mut("queue")
+            .and_then(|queue| queue.get_mut("items")),
+    );
     if let Value::Object(fields) = source {
         detail.extend(fields);
     }
@@ -12930,6 +12946,22 @@ async fn ai_session_turns(
     .into_response()
 }
 
+async fn ai_session_active_message(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    let message = state
+        .ai_session_message_deltas
+        .active_message(&id)
+        .filter(|message| state.is_active_ai_session_message(&id, message, false));
+    (
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(ApiEnvelope {
+            data: json!({ "message": message }),
+        }),
+    )
+}
+
 async fn ai_session_turn(
     State(state): State<AppState>,
     Path((id, turn_id)): Path<(String, String)>,
@@ -12958,23 +12990,27 @@ async fn ai_session_turn(
     };
     let revision = controlled_instance_ai_session::ai_session_turn_body_revision(turn);
     if fastify_query_string(&query, "revision") == Some(revision.as_str()) {
-        return vary_ai_session_mentions(Json(ApiEnvelope {
-            data: json!({ "kind": "not-modified", "revision": revision }),
-        })
-        .into_response());
+        return vary_ai_session_mentions(
+            Json(ApiEnvelope {
+                data: json!({ "kind": "not-modified", "revision": revision }),
+            })
+            .into_response(),
+        );
     }
     let mut turn = controlled_instance_ai_session::sanitize_ai_session_protocol_value(turn);
     if !requests_ai_session_mentions(&headers) {
         strip_turn_mentions(&mut turn);
     }
-    vary_ai_session_mentions(Json(ApiEnvelope {
-        data: json!({
-            "kind": "updated",
-            "revision": revision,
-            "body": { "sessionId": session.id, "revision": revision, "turn": turn },
-        }),
-    })
-    .into_response())
+    vary_ai_session_mentions(
+        Json(ApiEnvelope {
+            data: json!({
+                "kind": "updated",
+                "revision": revision,
+                "body": { "sessionId": session.id, "revision": revision, "turn": turn },
+            }),
+        })
+        .into_response(),
+    )
 }
 
 #[allow(clippy::result_large_err)]
@@ -14854,7 +14890,11 @@ async fn story_ai_session_read(State(state): State<AppState>, Path(id): Path<Str
         Err(response) => return response,
     };
     let mut detail = session.detail();
-    strip_mentions(detail.get_mut("queue").and_then(|queue| queue.get_mut("items")));
+    strip_mentions(
+        detail
+            .get_mut("queue")
+            .and_then(|queue| queue.get_mut("items")),
+    );
     if let Some(detail) = detail.as_object_mut() {
         detail.insert("id".to_string(), Value::String(session.id.clone()));
         if let Some(selection) = session.model_selection.clone() {
@@ -15273,7 +15313,7 @@ async fn handle_events_socket(
                 match message {
                     Some(Ok(Message::Text(text))) => {
                         if let Some(next) = parse_subscription(text.as_str()) {
-                            subscription = next;
+                            let previous = std::mem::replace(&mut subscription, next);
                             if let Some(replay_since) = subscription
                                 .transient
                                 .as_ref()
@@ -15300,12 +15340,13 @@ async fn handle_events_socket(
                                     }
                                 }
                             }
+                            if !acknowledge_message_subscription(&wire, &events, &state.config.instance_id, &previous, &subscription, &state.ai_session_message_deltas) { return; }
                         }
                     },
                     Some(Ok(Message::Binary(bytes))) => {
                         let text = String::from_utf8_lossy(&bytes);
                         if let Some(next) = parse_subscription(&text) {
-                            subscription = next;
+                            let previous = std::mem::replace(&mut subscription, next);
                             if let Some(replay_since) = subscription
                                 .transient
                                 .as_ref()
@@ -15332,6 +15373,7 @@ async fn handle_events_socket(
                                     }
                                 }
                             }
+                            if !acknowledge_message_subscription(&wire, &events, &state.config.instance_id, &previous, &subscription, &state.ai_session_message_deltas) { return; }
                         }
                     },
                     Some(Ok(Message::Ping(payload))) => {
@@ -15389,6 +15431,59 @@ struct ClientSubscription {
     transient: Option<AiSessionTransientSubscription>,
     compact: bool,
     consumer: AiSessionConsumerProjection,
+}
+
+fn acknowledge_message_subscription(
+    wire: &EventWire,
+    events: &crate::events::EventBus,
+    instance_id: &str,
+    previous: &ClientSubscription,
+    subscription: &ClientSubscription,
+    message_deltas: &crate::ai_session_delta_coalescer::AiSessionDeltaCoalescer,
+) -> bool {
+    let Some(transient) = &subscription.transient else {
+        return true;
+    };
+    if !subscribed(
+        &subscription.topics,
+        "ai.sessions",
+        "ai-session.message-delta",
+    ) || (!transient.message_deltas.all_instances
+        && !transient
+            .message_deltas
+            .instance_ids
+            .iter()
+            .any(|id| id == instance_id))
+    {
+        return true;
+    }
+    transient
+        .message_subscription_requests
+        .iter()
+        .filter(|request| {
+            request.instance_id == instance_id
+                && !previous
+                    .transient
+                    .as_ref()
+                    .is_some_and(|scope| scope.message_subscription_requests.contains(request))
+        })
+        .all(|request| {
+            let has_active_message = request
+                .session_id
+                .as_deref()
+                .map(|session_id| message_deltas.active_message(session_id).is_some());
+            let ready = AiSessionMessageSubscriptionReady {
+                instance_id: request.instance_id.clone(),
+                session_id: request.session_id.clone(),
+                request_id: request.request_id.clone(),
+                has_active_message,
+            };
+            let event = events.new_event(
+                controlled_instance_protocol::AI_SESSION_MESSAGE_SUBSCRIPTION_READY,
+                json!(ready),
+            );
+            enqueue_wire_event(wire, &event, subscription.compact, false)
+        })
 }
 
 fn parse_subscription(message: &str) -> Option<ClientSubscription> {
@@ -15455,6 +15550,7 @@ fn parse_ai_session_transient_subscription(
         serde_json::from_value(value.clone()).ok()?;
     if subscription.message_deltas.instance_ids.len() > 1_000
         || subscription.timeline_sessions.len() > 1_000
+        || subscription.message_subscription_requests.len() > 1_000
     {
         return None;
     }
@@ -15471,6 +15567,25 @@ fn parse_ai_session_transient_subscription(
             || session.instance_id.chars().count() > 160
             || session.session_id.is_empty()
             || session.session_id.chars().count() > 120
+        {
+            return None;
+        }
+    }
+    for request in &mut subscription.message_subscription_requests {
+        request.instance_id = request.instance_id.trim().to_string();
+        if let Some(session_id) = &mut request.session_id {
+            *session_id = session_id.trim().to_string();
+            if session_id.is_empty() || session_id.encode_utf16().count() > 120 {
+                return None;
+            }
+        }
+        if request.instance_id.is_empty()
+            || request.instance_id.encode_utf16().count() > 160
+            || request.request_id.len() != 32
+            || !request
+                .request_id
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         {
             return None;
         }
@@ -19948,6 +20063,223 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn active_message_http_read_recovers_prefix_after_subscription_confirmation() {
+        let (state, _root) = test_state();
+        let mut session = ai_session_record("ses_0000000000001", "app-session-1");
+        session.agent = "codex".to_string();
+        session.provider_session_id = Some("provider-live".to_string());
+        session.active_turn_id = Some("turn-live".to_string());
+        session.status = "running".to_string();
+        state
+            .ai_sessions
+            .save(session.clone())
+            .expect("seed session");
+        state.publish_ai_session_transient_event(
+            "codex",
+            controlled_instance_ai_session::ProviderEvent::AgentMessageDelta {
+                provider_session_id: "provider-live".to_string(),
+                turn_id: "turn-live".to_string(),
+                item_id: "message-live".to_string(),
+                delta: "prefix 🌊".to_string(),
+            },
+        );
+        state
+            .ai_session_message_deltas
+            .flush_all(crate::ai_session_delta_coalescer::FlushReason::Manual);
+        let app = router(state.clone());
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let address = listener.local_addr().unwrap();
+        let served_app = app.clone();
+        let task = tokio::spawn(async move {
+            let _ = axum::serve(listener, served_app).await;
+        });
+        let (mut client, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{address}/api/events?aiSessionTransient=1"
+        ))
+        .await
+        .unwrap();
+        let request = json!({
+            "instanceId": state.config.instance_id,
+            "sessionId": "ses_0000000000001",
+            "requestId": "9".repeat(32)
+        });
+        let subscribe = json!({ "type": "subscribe", "topics": ["ai.sessions"],
+            "eventEnvelopeVersion": controlled_instance_protocol::COMPACT_EVENT_ENVELOPE_VERSION,
+            "aiSessionTransient": { "messageDeltas": { "allInstances": true }, "messageSubscriptionRequests": [&request] },
+        });
+        client
+            .send(tokio_tungstenite::tungstenite::Message::Text(
+                subscribe.to_string().into(),
+            ))
+            .await
+            .unwrap();
+        let ready = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let frame = client.next().await.unwrap().unwrap();
+                if let tokio_tungstenite::tungstenite::Message::Text(text) = frame {
+                    let event: Value = serde_json::from_str(&text).unwrap();
+                    assert_ne!(event["type"], "ai-session.message-delta");
+                    if event["type"]
+                        == controlled_instance_protocol::AI_SESSION_MESSAGE_SUBSCRIPTION_READY
+                    {
+                        break event;
+                    }
+                }
+            }
+        })
+        .await
+        .expect("subscription confirmation");
+        let mut expected_ready = request.clone();
+        expected_ready["hasActiveMessage"] = json!(true);
+        assert_eq!(ready["payload"], expected_ready);
+        assert_eq!(
+            ready["v"],
+            controlled_instance_protocol::COMPACT_EVENT_ENVELOPE_VERSION
+        );
+        let read = || {
+            Request::builder()
+                .uri("/api/ai-sessions/ses_0000000000001/active-message")
+                .body(Body::empty())
+                .expect("read active message request")
+        };
+        let response = app.clone().oneshot(read()).await.expect("read prefix");
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        let message = &body["data"]["message"];
+        assert_eq!(message["text"], "prefix 🌊");
+        assert_eq!(message["turnId"], "turn-live");
+        assert_eq!(message["itemId"], "message-live");
+        assert_eq!(message["position"]["offset"], 9);
+        assert_eq!(
+            message["position"]["streamId"],
+            state.ai_session_stream_info().0
+        );
+        state.publish_ai_session_transient_event(
+            "codex",
+            controlled_instance_ai_session::ProviderEvent::AgentMessageDelta {
+                provider_session_id: "provider-live".to_string(),
+                turn_id: "turn-live".to_string(),
+                item_id: "message-live".to_string(),
+                delta: " suffix".to_string(),
+            },
+        );
+        state
+            .ai_session_message_deltas
+            .flush_all(crate::ai_session_delta_coalescer::FlushReason::Manual);
+        let live = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                if let tokio_tungstenite::tungstenite::Message::Text(text) =
+                    client.next().await.unwrap().unwrap()
+                {
+                    let event: Value = serde_json::from_str(&text).unwrap();
+                    if event["type"] == "ai-session.message-delta" {
+                        break event;
+                    }
+                }
+            }
+        })
+        .await
+        .expect("positioned live delta");
+        assert_eq!(live["payload"]["turnId"], message["turnId"]);
+        assert_eq!(live["payload"]["itemId"], message["itemId"]);
+        assert_eq!(live["payload"]["delta"], " suffix");
+        assert_eq!(live["messagePosition"], message["position"]);
+        assert!(live.get("replay").is_none());
+
+        let replay_request = json!({
+            "instanceId": state.config.instance_id,
+            "sessionId": "ses_0000000000001",
+            "requestId": "8".repeat(32)
+        });
+        let mut with_replay = subscribe.clone();
+        with_replay["aiSessionTransient"]["replaySince"] =
+            json!(live["createdAt"].as_str().unwrap());
+        with_replay["aiSessionTransient"]["messageSubscriptionRequests"] = json!([replay_request]);
+        client
+            .send(tokio_tungstenite::tungstenite::Message::Binary(
+                with_replay.to_string().into_bytes().into(),
+            ))
+            .await
+            .unwrap();
+        let mut replayed = false;
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                if let tokio_tungstenite::tungstenite::Message::Text(text) =
+                    client.next().await.unwrap().unwrap()
+                {
+                    let event: Value = serde_json::from_str(&text).unwrap();
+                    if event["type"] == "ai-session.message-delta" && event["id"] == live["id"] {
+                        assert_eq!(event["replay"], true);
+                        assert_eq!(event["messagePosition"], live["messagePosition"]);
+                        replayed = true;
+                    }
+                    if event["payload"]["requestId"] == "8".repeat(32) {
+                        assert!(
+                            replayed,
+                            "explicit replay must precede the confirmation as on Node"
+                        );
+                        assert_eq!(event["payload"]["hasActiveMessage"], true);
+                        break;
+                    }
+                }
+            }
+        })
+        .await
+        .expect("explicit replay and subscription confirmation");
+        session.status = "idle".to_string();
+        state.ai_sessions.save(session).expect("complete session");
+        state.publish_ai_session_snapshot("provider-event");
+        assert!(state
+            .ai_session_message_deltas
+            .active_message("ses_0000000000001")
+            .is_none());
+        let idle_request = json!({
+            "instanceId": state.config.instance_id,
+            "sessionId": "ses_0000000000001",
+            "requestId": "7".repeat(32)
+        });
+        let mut idle_subscribe = subscribe.clone();
+        idle_subscribe["aiSessionTransient"]["messageSubscriptionRequests"] = json!([idle_request]);
+        client
+            .send(tokio_tungstenite::tungstenite::Message::Text(
+                idle_subscribe.to_string().into(),
+            ))
+            .await
+            .unwrap();
+        let idle_ready = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let frame = client.next().await.unwrap().unwrap();
+                if let tokio_tungstenite::tungstenite::Message::Text(text) = frame {
+                    let event: Value = serde_json::from_str(&text).unwrap();
+                    if event["type"]
+                        == controlled_instance_protocol::AI_SESSION_MESSAGE_SUBSCRIPTION_READY
+                        && event["payload"]["requestId"] == "7".repeat(32)
+                    {
+                        break event;
+                    }
+                }
+            }
+        })
+        .await
+        .expect("idle subscription confirmation");
+        assert_eq!(idle_ready["payload"]["hasActiveMessage"], false);
+        let response = app.oneshot(read()).await.expect("read idle session");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["data"], json!({ "message": null }));
+        drop(client);
+        task.abort();
+    }
+
+    #[tokio::test]
     async fn app_profile_routes_cover_crud_defaults_conflicts_and_busy_sessions() {
         let (state, _root) = test_state();
         let app = router(state.clone());
@@ -21227,18 +21559,38 @@ mod tests {
         assert!(state.archive_ai_session(id).expect("archive session"));
         let app = router(state);
         for (route, pointer) in [
-            (format!("/api/ai-sessions/{id}/turns/turn-1"), "/data/body/turn/userMessages/0"),
-            (format!("/api/ai-sessions/history/{id}"), "/data/turns/0/userMessages/0"),
+            (
+                format!("/api/ai-sessions/{id}/turns/turn-1"),
+                "/data/body/turn/userMessages/0",
+            ),
+            (
+                format!("/api/ai-sessions/history/{id}"),
+                "/data/turns/0/userMessages/0",
+            ),
         ] {
             let legacy = body_json(get_json(&app, &route).await).await;
             assert!(legacy.pointer(pointer).unwrap().get("mentions").is_none());
-            let response = app.clone().oneshot(Request::builder().uri(&route)
-                .header(controlled_instance_ai_session::AI_SESSION_MENTIONS_HEADER, "1")
-                .body(Body::empty()).unwrap()).await.unwrap();
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(&route)
+                        .header(
+                            controlled_instance_ai_session::AI_SESSION_MENTIONS_HEADER,
+                            "1",
+                        )
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
             assert_eq!(response.status(), StatusCode::OK);
             let annotated = body_json(response).await;
             assert_eq!(annotated.pointer(pointer).unwrap()["mentions"], mentions);
-            assert_eq!(annotated.pointer("/data/revision"), legacy.pointer("/data/revision"));
+            assert_eq!(
+                annotated.pointer("/data/revision"),
+                legacy.pointer("/data/revision")
+            );
         }
     }
 

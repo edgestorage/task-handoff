@@ -317,7 +317,9 @@ fn normalize_queue_item(value: &Value) -> Option<Value> {
     {
         item.insert("messageId".to_string(), Value::String(message_id));
     }
-    if let Some(mentions) = crate::mention_spans::retain_mention_spans(&message, record.get("mentions")) {
+    if let Some(mentions) =
+        crate::mention_spans::retain_mention_spans(&message, record.get("mentions"))
+    {
         item.insert("mentions".to_string(), mentions);
     }
     item.insert("message".to_string(), Value::String(message));
@@ -708,7 +710,9 @@ fn normalize_user_messages(value: Option<&Value>) -> Result<Option<Vec<Value>>, 
             "text": text,
             "attachments": attachments,
         });
-        if let Some(mentions) = crate::mention_spans::retain_mention_spans(text, record.get("mentions")) {
+        if let Some(mentions) =
+            crate::mention_spans::retain_mention_spans(text, record.get("mentions"))
+        {
             message["mentions"] = mentions;
         }
         if let Some((_, existing)) = by_id.iter_mut().find(|(known, _)| known == &id) {

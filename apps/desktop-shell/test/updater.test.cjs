@@ -89,7 +89,7 @@ test("desktop update settings persist silent download and default historical fil
 
 test("desktop update capabilities preserve platform installation boundaries", () => {
   assert.deepEqual(updateCapabilities({ packaged: true, platform: "darwin" }), { check: true, download: true, install: true });
-  assert.equal(updateCapabilities({ packaged: true, platform: "win32" }).reasonCode, "windows-signing-required");
+  assert.deepEqual(updateCapabilities({ packaged: true, platform: "win32" }), { check: true, download: true, install: true });
   assert.equal(updateCapabilities({ packaged: true, platform: "linux", env: { APPIMAGE: "/tmp/app.AppImage" } }).install, true);
   assert.equal(updateCapabilities({ packaged: true, platform: "linux", env: {} }).reasonCode, "appimage-required");
   assert.equal(updateCapabilities({ packaged: false, platform: "darwin" }).reasonCode, "development-build");

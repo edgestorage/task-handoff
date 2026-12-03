@@ -1,67 +1,86 @@
 <script setup lang="ts">
-import { AppWindow, File, Folder, Puzzle, WandSparkles, X } from "@lucide/vue";
-import { PopoverClose } from "reka-ui";
-import { useI18n } from "vue-i18n";
+import { AppWindow, File, Folder, Puzzle, WandSparkles } from "@lucide/vue";
 import type { AiSessionReference } from "@task-handoff/protocol/ai-sessions";
-import { Button } from "../ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
+import { computed } from "vue";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 
-defineProps<{ reference: AiSessionReference; openPath?: (path: string) => void }>();
+const props = defineProps<{ reference: AiSessionReference; openPath?: (path: string) => void }>();
 
-const { t } = useI18n();
 const icons = { app: AppWindow, directory: Folder, file: File, plugin: Puzzle, skill: WandSparkles };
+const openable = computed(() => Boolean(props.openPath && props.reference.kind === "file"));
+function activate() {
+  if (openable.value) props.openPath?.(props.reference.path);
+}
 </script>
 
 <template>
-  <Popover>
-    <PopoverTrigger class="ai-session-mention-label" :title="reference.path">
-      <component :is="icons[reference.kind]" :size="14" aria-hidden="true" />
-      <span>{{ reference.name }}</span>
-    </PopoverTrigger>
-    <PopoverContent align="start" :collision-padding="8" class="ai-session-mention-label__details" :aria-label="reference.name">
-      <div class="ai-session-mention-label__header">
-        <div class="ai-session-mention-label__name">{{ reference.name }}</div>
-        <PopoverClose as-child>
-          <Button variant="ghost" size="icon-sm" :aria-label="t('common.actions.close')" :title="t('common.actions.close')">
-            <X :size="14" aria-hidden="true" />
-          </Button>
-        </PopoverClose>
-      </div>
-      <div class="ai-session-mention-label__path">{{ reference.path }}</div>
-      <PopoverClose v-if="openPath && reference.kind === 'file'" as-child>
-        <Button class="ai-session-mention-label__open" variant="outline" size="sm" @click="openPath(reference.path)">
-          {{ t('sessions.markdown.openFile') }}
-        </Button>
-      </PopoverClose>
-    </PopoverContent>
-  </Popover>
+  <span class="ai-session-mention">
+    <TooltipProvider :delay-duration="120">
+      <Tooltip>
+        <TooltipTrigger as-child>
+          <component
+            :is="openable ? 'button' : 'span'"
+            class="ai-session-mention-label"
+            :type="openable ? 'button' : undefined"
+            :tabindex="openable ? undefined : 0"
+            @click="activate"
+          >
+            <component :is="icons[reference.kind]" :size="14" aria-hidden="true" />
+            <span>{{ reference.name }}</span>
+          </component>
+        </TooltipTrigger>
+        <TooltipContent class="ai-session-mention-tooltip" side="top" align="start" :side-offset="8">
+          <span class="ai-session-mention-tooltip__name">{{ reference.name }}</span>
+          <span class="ai-session-mention-tooltip__path">{{ reference.path }}</span>
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  </span>
 </template>
 
 <style scoped>
+.ai-session-mention {
+  display: inline-flex;
+  align-items: stretch;
+  max-inline-size: 100%;
+  height: 1lh;
+  vertical-align: top;
+}
 .ai-session-mention-label {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  height: 100%;
   max-inline-size: 100%;
   padding-inline: 4px;
   border: 1px solid var(--border);
   border-radius: 4px;
   background: var(--surface-hover);
+  color: inherit;
+  font: inherit;
   font-size: 12px;
-  line-height: 1.35;
-  vertical-align: baseline;
-  cursor: pointer;
+  line-height: 1;
 }
 .ai-session-mention-label svg { flex: none; }
 .ai-session-mention-label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-session-mention-label[type="button"] { cursor: pointer; }
 .ai-session-mention-label:focus-visible { outline: 1px solid var(--primary); }
-.ai-session-mention-label__details {
-  max-inline-size: var(--reka-popover-content-available-width);
+:global(.ai-session-mention-tooltip) {
+  display: grid;
+  max-width: min(360px, calc(100vw - 24px));
+  gap: 2px;
+}
+:global(.ai-session-mention-tooltip__name) {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+:global(.ai-session-mention-tooltip__path) {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
-.ai-session-mention-label__header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.ai-session-mention-label__header button { flex: none; }
-.ai-session-mention-label__name { font-size: 14px; font-weight: 500; }
-.ai-session-mention-label__path { color: var(--muted-foreground); font-size: 12px; }
-.ai-session-mention-label__open { margin-top: 8px; }
 </style>

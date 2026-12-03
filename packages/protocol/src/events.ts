@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { AiSessionHierarchyCapabilities } from "./ai-session-provider-capabilities.ts";
+import { AiSessionMessagePositionSchema, type AiSessionMessagePosition } from "./ai-sessions.ts";
 
 export type EventScope = {
   nodeId?: string;
@@ -17,6 +18,7 @@ export type EventEnvelope<T = unknown> = {
   payload: T;
   /** True only when a transient source replays an event after a demand cursor. */
   replay?: true;
+  messagePosition?: AiSessionMessagePosition;
   scope?: EventScope;
 };
 
@@ -29,6 +31,7 @@ export type CompactEventEnvelope<T = unknown> = {
   payload: T;
   topic?: string;
   replay?: true;
+  messagePosition?: AiSessionMessagePosition;
   scope?: EventScope;
 };
 
@@ -168,6 +171,7 @@ export function projectEventEnvelope<T>(
     payload: options.payload === undefined ? event.payload : options.payload,
     ...(event.topic !== eventTopic(event.type) ? { topic: event.topic } : {}),
     ...(event.replay ? { replay: true } : {}),
+    ...(event.messagePosition ? { messagePosition: event.messagePosition } : {}),
     ...(scope && Object.keys(scope).length ? { scope } : {}),
   };
 }
@@ -180,6 +184,7 @@ export function normalizeEventEnvelope(input: unknown, fallbackScope: EventScope
   const scope = record.scope && typeof record.scope === "object" && !Array.isArray(record.scope)
     ? record.scope as EventScope
     : {};
+  const messagePosition = type === "ai-session.message-delta" ? AiSessionMessagePositionSchema.safeParse(record.messagePosition) : undefined;
   return {
     v: 1,
     id: typeof record.id === "string" ? record.id : `event_${Date.now().toString(36)}`,
@@ -189,9 +194,25 @@ export function normalizeEventEnvelope(input: unknown, fallbackScope: EventScope
     createdAt: typeof record.createdAt === "string" ? record.createdAt : new Date().toISOString(),
     payload: "payload" in record ? record.payload : {},
     ...(record.replay === true ? { replay: true } : {}),
+    ...(messagePosition?.success ? { messagePosition: messagePosition.data } : {}),
     scope: { ...fallbackScope, ...scope },
   };
 }
+export const AiSessionMessageSubscriptionReadyEventType = "ai-session.message-subscription-ready";
+export const AiSessionMessageSubscriptionRequestSchema = z.object({
+  instanceId: z.string().trim().min(1).max(160),
+  // The connection already carries instance scope, but the confirmation is
+  // per selected Session. Older clients omit this field and retain the
+  // legacy "active-message state is unknown" recovery path.
+  sessionId: z.string().trim().min(1).max(120).optional(),
+  requestId: z.string().regex(/^[0-9a-f]{32}$/),
+});
+export const AiSessionMessageSubscriptionReadySchema = AiSessionMessageSubscriptionRequestSchema.extend({
+  // Additive capability: absence means the producer cannot report active
+  // message state, so consumers must keep performing the recovery read.
+  hasActiveMessage: z.boolean().optional(),
+});
+
 export const AiSessionTransientSubscriptionSchema = z.object({
   // Connection-scoped replay cursor. This is intentionally transient wire state:
   // it is owned by the consumer and must never be persisted on an AI Session.
@@ -200,6 +221,7 @@ export const AiSessionTransientSubscriptionSchema = z.object({
     allInstances: z.boolean().default(false),
     instanceIds: z.array(z.string().trim().min(1).max(160)).max(1_000).default([]),
   }).default({ allInstances: false, instanceIds: [] }),
+  messageSubscriptionRequests: z.array(AiSessionMessageSubscriptionRequestSchema).max(1_000).optional(),
   timelineAllSessions: z.boolean().default(false),
   timelineSessions: z.array(z.object({
     instanceId: z.string().trim().min(1).max(160),
@@ -208,11 +230,19 @@ export const AiSessionTransientSubscriptionSchema = z.object({
 });
 
 export type AiSessionTransientSubscription = z.infer<typeof AiSessionTransientSubscriptionSchema>;
+export type AiSessionMessageSubscriptionRequest = z.infer<typeof AiSessionMessageSubscriptionRequestSchema>;
+export type AiSessionMessageSubscriptionReady = z.infer<typeof AiSessionMessageSubscriptionReadySchema>;
 
 export function aiSessionTransientSubscriptionAccepts(
   subscription: AiSessionTransientSubscription | undefined,
   event: { type: string; payload?: unknown; scope?: { instanceId?: string } },
 ) {
+  if (event.type === AiSessionMessageSubscriptionReadyEventType) {
+    const ready = AiSessionMessageSubscriptionReadySchema.safeParse(event.payload);
+    return Boolean(ready.success && subscription?.messageSubscriptionRequests?.some((request) => (
+      request.instanceId === ready.data.instanceId && request.requestId === ready.data.requestId
+    )));
+  }
   // Compatibility for v0.0.21: absence of the additive subscription model
   // retains the full transient stream selected by legacy topics.
   if (!subscription) return true;

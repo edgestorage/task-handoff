@@ -107,6 +107,15 @@ impl EventBus {
     }
 
     pub fn publish(&self, event_type: impl Into<String>, payload: Value) -> EventEnvelope<Value> {
+        self.publish_positioned(event_type, payload, None)
+    }
+
+    pub fn publish_positioned(
+        &self,
+        event_type: impl Into<String>,
+        payload: Value,
+        message_position: Option<controlled_instance_protocol::AiSessionMessagePosition>,
+    ) -> EventEnvelope<Value> {
         // Sequence allocation and delivery share one boundary. A publisher
         // cannot reserve an older seq and deliver it after a newer bootstrap
         // or another publisher's event.
@@ -114,7 +123,8 @@ impl EventBus {
             .clients
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let event = self.allocate_event(event_type, payload);
+        let mut event = self.allocate_event(event_type, payload);
+        event.message_position = message_position;
         self.prune_settled_transient_replay(&event);
         self.retain_transient(&event);
         let _ = self.sender.send(event.clone());

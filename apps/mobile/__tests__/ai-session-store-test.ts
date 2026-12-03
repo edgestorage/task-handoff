@@ -8,6 +8,10 @@ import {
 import { AiSessionDetailSchema, AiSessionEventType, AiSessionStatusSchema, AiSessionTurnIndexSchema, type AiSessionStreamEvent } from '@task-handoff/protocol/ai-sessions';
 import { supportsDirectoryAiSessionTimelineCapability } from '@task-handoff/protocol/control-plane-directory';
 import { MobileControlPlaneTransportError, type MobileControlPlaneEventHandlers, type MobileControlPlaneTransport } from '../src/control-plane/transport';
+import { AiSessionMessageSubscriptionReadyEventType, type AiSessionMessageSubscriptionReady, type AiSessionTransientSubscription } from '@task-handoff/protocol/events';
+import type { AiSessionActiveMessageRead } from '@task-handoff/protocol/ai-sessions';
+
+jest.mock('expo-crypto', () => ({ randomUUID: () => jest.requireActual('node:crypto').randomUUID() }));
 
 function snapshot(instanceId: string, sessionId: string): ControlPlaneAiSessions {
   const updatedAt = '2026-08-05T00:00:00.000Z';
@@ -40,6 +44,225 @@ function snapshot(instanceId: string, sessionId: string): ControlPlaneAiSessions
     }],
   };
 }
+
+describe('active assistant message recovery', () => {
+  const instanceId = 'instance-recovery';
+  const sessionId = 'session-recovery';
+  const streamId = `stream-${instanceId}`;
+  const controlPlaneId = 'control-plane-recovery';
+  const generatedAt = '2026-08-05T00:00:00.000Z';
+  const activeTurnId = 'provider-turn';
+  const itemId = 'assistant-item';
+  const prefix = 'hello \u{1F30A}';
+
+  function projection(status: 'running' | 'idle', revision: number, generation = streamId) {
+    const data = snapshot(instanceId, sessionId);
+    const instance = data.instances[0];
+    instance.streamId = generation;
+    instance.revision = revision;
+    const session = instance.aiSessions.sessions[0];
+    session.status = status;
+    if (status === 'running') session.activeTurnId = activeTurnId;
+    return data;
+  }
+
+  const nextTick = () => new Promise<void>((resolve) => setImmediate(resolve));
+  const turn = { id: 'local-turn', providerTurnId: activeTurnId, phase: 'responding', revision: 2, startedAt: generatedAt, updatedAt: generatedAt } as const;
+
+  function indexTurn(store: MobileAiSessionStore) {
+    store.setSessionTurnIndex(controlPlaneId, instanceId, 'turns-1', {
+      sessionId,
+      revision: 'turns-1',
+      turns: [{ ...turn, status: 'running', bodyRevision: 'body-2' }],
+    });
+  }
+
+  async function harness(status: 'running' | 'idle' = 'running') {
+    const store = new MobileAiSessionStore();
+    const reads: { resolve(value: AiSessionActiveMessageRead): void; signal: AbortSignal }[] = [];
+    const activeMessage = jest.fn((_instance: string, _session: string, signal: AbortSignal) => new Promise<AiSessionActiveMessageRead>((resolve) => reads.push({ resolve, signal })));
+    const list = jest.fn(async () => projection(status, 1));
+    const client = { aiSessions: { list, activeMessage, sync: async () => { throw new MobileControlPlaneTransportError('NOT_FOUND', 'Missing route', false, 404); } } } as unknown as ControlPlaneClient;
+    const controller = new MobileAiSessionController(controlPlaneId, client, {} as MobileControlPlaneTransport, store);
+    const publish = jest.fn((_demand: AiSessionTransientSubscription) => jest.fn());
+    const watch = () => controller.watchActiveMessage(instanceId, sessionId, publish);
+    const ready = (request: AiSessionMessageSubscriptionReady = publish.mock.calls.at(-1)?.[0].messageSubscriptionRequests?.[0]!) => controller.applyEvent({
+      type: AiSessionMessageSubscriptionReadyEventType,
+      scope: { instanceId },
+      payload: request,
+    });
+    const delta = (text: string, offset: number, sequence = 1, item = itemId, generation = streamId) => controller.applyEvent({
+      type: AiSessionEventType.MessageDelta,
+      scope: { instanceId },
+      payload: { instanceId, sessionId, turnId: activeTurnId, itemId: item, delta: text, generatedAt },
+      messagePosition: { streamId: generation, offset, itemSequence: sequence },
+    });
+    const read = (text = prefix, generation = streamId) => ({ message: { turnId: activeTurnId, itemId, text, position: { streamId: generation, itemSequence: 1, offset: text.length } } });
+    const text = () => activeMobileStreamingMessage(store.sessionView(controlPlaneId, instanceId, sessionId).messages, { id: 'local-turn', providerTurnId: activeTurnId })?.receivedText;
+    await controller.start(undefined, { managed: true });
+    return { store, controller, activeMessage, reads, publish, watch, ready, delta, read, text };
+  }
+
+  test('switching back waits for the current confirmation and restores overlapping UTF-16 deltas once', async () => {
+    const app = await harness();
+    const leave = app.watch();
+    const previous = app.publish.mock.calls[0][0].messageSubscriptionRequests?.[0];
+    expect(previous?.sessionId).toBe(sessionId);
+    leave();
+    const leaveAgain = app.watch();
+    expect(app.ready(previous)).toBe(false);
+    app.delta(' suffix', prefix.length);
+    expect(app.text()).toBeUndefined();
+    expect(app.activeMessage).not.toHaveBeenCalled();
+    expect(app.ready()).toBe(true);
+    expect(app.ready()).toBe(true);
+    expect(app.activeMessage).toHaveBeenCalledTimes(1);
+    app.reads[0].resolve(app.read());
+    await nextTick();
+    app.delta(' suffix', prefix.length);
+    app.delta('!', (prefix + ' suffix').length);
+    expect(app.text()).toBe(prefix + ' suffix!');
+    expect(app.activeMessage).toHaveBeenCalledTimes(1);
+    leaveAgain();
+  });
+
+  test('an idle subscription confirmation skips the active-message recovery read', async () => {
+    const app = await harness('idle');
+    const leave = app.watch();
+    const request = app.publish.mock.calls[0][0].messageSubscriptionRequests?.[0]!;
+    expect(app.ready({ ...request, hasActiveMessage: false })).toBe(true);
+    expect(app.activeMessage).not.toHaveBeenCalled();
+    expect(app.text()).toBeUndefined();
+    leave();
+  });
+
+  test('an active or legacy subscription confirmation still recovers the message prefix', async () => {
+    const active = await harness();
+    const leaveActive = active.watch();
+    const activeRequest = active.publish.mock.calls[0][0].messageSubscriptionRequests?.[0]!;
+    expect(active.ready({ ...activeRequest, hasActiveMessage: true })).toBe(true);
+    expect(active.activeMessage).toHaveBeenCalledTimes(1);
+    leaveActive();
+
+    const legacy = await harness();
+    const leaveLegacy = legacy.watch();
+    expect(legacy.ready()).toBe(true);
+    expect(legacy.activeMessage).toHaveBeenCalledTimes(1);
+    leaveLegacy();
+  });
+
+  test('retains a prefix until the running snapshot arrives and does not reread on overlap', async () => {
+    const app = await harness('idle');
+    app.watch();
+    app.ready();
+    app.delta(' suffix', prefix.length);
+    app.reads[0].resolve(app.read());
+    await nextTick();
+    expect(app.text()).toBeUndefined();
+    expect(app.activeMessage).toHaveBeenCalledTimes(1);
+    app.store.replaceSnapshot(controlPlaneId, projection('running', 2));
+    expect(app.text()).toBe(prefix + ' suffix');
+    expect(app.activeMessage).toHaveBeenCalledTimes(1);
+  });
+
+  test('a server without subscription confirmation still streams legacy deltas', async () => {
+    const app = await harness();
+    app.watch();
+    for (const delta of [prefix, ' suffix']) {
+      expect(app.controller.applyEvent({
+        type: AiSessionEventType.MessageDelta,
+        scope: { instanceId },
+        payload: { instanceId, sessionId, turnId: activeTurnId, itemId, delta, generatedAt },
+      })).toBe(true);
+    }
+    expect(app.activeMessage).not.toHaveBeenCalled();
+    expect(app.text()).toBe(prefix + ' suffix');
+  });
+
+  test('an in-flight prefix cannot replace a newer item or reactivate a completed Turn', async () => {
+    const app = await harness();
+    app.watch();
+    app.ready();
+    app.delta('new item', 0, 2, 'next-item');
+    app.reads[0].resolve(app.read());
+    await nextTick();
+    expect(app.text()).toBe('new item');
+    indexTurn(app.store);
+    expect(app.store.setSessionTurn(controlPlaneId, instanceId, sessionId, 'body-2', {
+      ...turn, lastMessageItemId: 'next-item', lastMessage: 'final answer', status: 'completed',
+    })).toBe(true);
+    app.delta(' late', 8, 2, 'next-item');
+    expect(app.text()).toBeUndefined();
+    expect(app.store.session(controlPlaneId, instanceId, sessionId)?.turns?.[0].lastMessage).toBe('final answer');
+  });
+
+  test('a completed HTTP Turn takes precedence over a late active-message read', async () => {
+    const app = await harness();
+    app.watch();
+    app.ready();
+    app.delta(prefix, 0);
+    expect(app.text()).toBe(prefix);
+    indexTurn(app.store);
+    expect(app.store.setSessionTurn(controlPlaneId, instanceId, sessionId, 'body-2', {
+      ...turn, lastMessageItemId: itemId, lastMessage: prefix + ' final', status: 'completed',
+    })).toBe(true);
+    app.reads[0].resolve(app.read());
+    await nextTick();
+    expect(app.text()).toBeUndefined();
+    expect(app.store.session(controlPlaneId, instanceId, sessionId)?.turns?.[0].lastMessage).toBe(prefix + ' final');
+  });
+
+  test('a newer running body replaces stale text only after the HTTP timeline proves item order', async () => {
+    const app = await harness();
+    indexTurn(app.store);
+    app.delta('old stream', 0);
+    expect(app.store.setSessionTurn(controlPlaneId, instanceId, sessionId, 'body-2', {
+      ...turn, lastMessageItemId: 'next-item', lastMessage: 'new body', status: 'running',
+    })).toBe(true);
+    const timelineMessage = (id: string, text: string) => ({ id, turnId: turn.id, type: 'ai-message' as const, text });
+    app.store.applyTimelineItem(controlPlaneId, { instanceId, sessionId, providerSessionId: sessionId, generatedAt, item: timelineMessage('next-item', 'new body') });
+    expect(app.text()).toBe('old stream');
+    app.store.resolveTurnTimeline(controlPlaneId, instanceId, sessionId, turn, [timelineMessage(itemId, 'old stream'), timelineMessage('next-item', 'new body')]);
+    expect(app.text()).toBeUndefined();
+    expect(app.store.session(controlPlaneId, instanceId, sessionId)?.turns?.[0].lastMessage).toBe('new body');
+    app.delta('live new stream', 0, 3, 'new-live');
+    app.store.resolveTurnTimeline(controlPlaneId, instanceId, sessionId, turn, [timelineMessage(itemId, 'old stream'), timelineMessage('next-item', 'new body')]);
+    expect(app.text()).toBe('live new stream');
+  });
+
+  test('a running snapshot with an older body does not replace the current stream', async () => {
+    const app = await harness();
+    app.delta(prefix, 0);
+    const newerSnapshot = projection('running', 2);
+    newerSnapshot.instances[0].aiSessions.sessions[0].turns = [{
+      ...turn, status: 'running', lastMessageItemId: 'older-item', lastMessage: 'stale body',
+    }];
+    app.store.replaceSnapshot(controlPlaneId, newerSnapshot);
+    expect(app.text()).toBe(prefix);
+    app.delta(' suffix', prefix.length);
+    expect(app.text()).toBe(prefix + ' suffix');
+  });
+
+  test('disconnect aborts the read and reconnect activates a new generation and request', async () => {
+    const app = await harness();
+    app.watch();
+    const previous = app.publish.mock.calls[0][0].messageSubscriptionRequests?.[0];
+    app.ready();
+    app.controller.onConnectionError();
+    expect(app.reads[0].signal.aborted).toBe(true);
+    app.store.replaceSnapshot(controlPlaneId, projection('running', 2, 'new-stream'));
+    await app.controller.start(undefined, { managed: true });
+    app.store.replaceSnapshot(controlPlaneId, projection('running', 3, 'new-stream'));
+    expect(app.ready(previous)).toBe(false);
+    app.ready();
+    app.reads[0].resolve(app.read('stale prefix'));
+    app.reads[1].resolve(app.read('new generation', 'new-stream'));
+    await nextTick();
+    app.delta('stale event', 0, 3);
+    expect(app.text()).toBe('new generation');
+    app.controller.stop();
+  });
+});
 
 describe('MobileAiSessionStore identity isolation', () => {
   test('selected session detail restores compact snapshot turns, queue, and sub-agents', () => {

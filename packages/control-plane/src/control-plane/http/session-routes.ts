@@ -320,6 +320,11 @@ export function registerSessionRoutes({
     const query = AiSessionProjectionQuerySchema.parse(request.query || {});
     return { data: await service.getAiSessionTurnIndex(params.id, params.sessionId, query.revision) };
   });
+  app.get("/api/controlled-instances/:id/ai-sessions/:sessionId/active-message", async (request, reply) => {
+    const params = InstanceSessionParamsSchema.parse(request.params);
+    reply.header("Cache-Control", "no-store");
+    return { data: await service.getAiSessionActiveMessage(params.id, params.sessionId) };
+  });
   app.get("/api/controlled-instances/:id/ai-sessions/:sessionId/turns/:turnId", async (request, reply) => {
     const params = InstanceSessionTurnParamsSchema.parse(request.params);
     const query = AiSessionProjectionQuerySchema.parse(request.query || {});

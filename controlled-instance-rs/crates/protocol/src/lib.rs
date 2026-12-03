@@ -40,8 +40,10 @@ pub use config_sync::*;
 pub use embedded_browser_control::*;
 pub use event::{
     ai_session_transient_subscription_accepts, encode_event, event_topic,
-    AiSessionMessageDeltaSubscription, AiSessionTimelineSubscription,
+    AiSessionMessageDeltaSubscription, AiSessionMessagePosition, AiSessionMessageSubscriptionReady,
+    AiSessionMessageSubscriptionRequest, AiSessionTimelineSubscription,
     AiSessionTransientSubscription, EventEnvelope, EventScope,
+    AI_SESSION_MESSAGE_SUBSCRIPTION_READY,
 };
 pub use git_credentials::*;
 pub use id::{event_id, mint_entity_id};

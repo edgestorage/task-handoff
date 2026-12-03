@@ -89,7 +89,7 @@ export function SessionWorkspace({
   workspaceName,
   client,
   refresh,
-  onVisible,
+  onLatestVisibilityChange,
   onOpenBuiltinBrowser,
   onOpenFile,
   onOpenRemoteDesktopPreview,
@@ -102,6 +102,7 @@ export function SessionWorkspace({
   renderRemoteDesktopInlinePreview,
   detailMode: controlledDetailMode,
   onDetailModeChange,
+  focused = true,
   syncPhase = 'ready',
   loadError,
   onRetryLoad,
@@ -123,7 +124,7 @@ export function SessionWorkspace({
   workspaceName?: string;
   client?: ControlPlaneClient;
   refresh?(): Promise<void>;
-  onVisible?(): void;
+  onLatestVisibilityChange?(visible: boolean): void;
   onOpenBuiltinBrowser?(url: string): void | Promise<void>;
   onOpenFile?(href: string): void | Promise<void>;
   onOpenRemoteDesktopPreview?(): void;
@@ -136,6 +137,7 @@ export function SessionWorkspace({
   renderRemoteDesktopInlinePreview?(input: { instanceId: string; onOpenDetail(): void; sessionId: string }): ReactNode;
   detailMode?: SessionDetailMode;
   onDetailModeChange?(mode: SessionDetailMode): void;
+  focused?: boolean;
   syncPhase?: 'idle' | 'loading' | 'ready' | 'stale' | 'offline' | 'error';
   loadError?: string;
   onRetryLoad?(): void;
@@ -442,6 +444,10 @@ export function SessionWorkspace({
     timelineLoadInputs.current = { session, timelines };
   }, [session, timelines]);
   useEffect(() => {
+    if (!focused) {
+      timelineRefreshScope.current = undefined;
+      return;
+    }
     const timelineSession = timelineLoadInputs.current.session;
     const timelineStates = timelineLoadInputs.current.timelines;
     if (!client || !timelineSession || (!supportsTurnTimeline && !supportsSessionTimeline)) return;
@@ -544,7 +550,7 @@ export function SessionWorkspace({
       });
     }
     // Timeline store transitions deliberately do not restart in-flight reads.
-  }, [client, controlPlaneId, detailMode, instanceId, selectedTurnIndex, session?.id, supportsSessionTimeline, supportsTurnTimeline, timelineLoadRevision, timelineRecoveryRevision, timelineTurnSignature]);
+  }, [client, controlPlaneId, detailMode, focused, instanceId, selectedTurnIndex, session?.id, supportsSessionTimeline, supportsTurnTimeline, timelineLoadRevision, timelineRecoveryRevision, timelineTurnSignature]);
   useEffect(() => {
     queueOrderPreviewRef.current = undefined;
     setQueueOrderPreview(undefined);
@@ -638,9 +644,12 @@ export function SessionWorkspace({
     ? nextInputSuggestionErrorForSession(session, latestVisibleTurnId)
     : undefined;
   const latestTurnRunning = session.status === 'running' && (latestTurn ? latestTurn.status === 'running' : true);
-  const showLatestTurnRunningCapsule = detailMode === 'turn' && selectedTurnIndex < latestTurnIndex && latestTurnRunning;
+  const showLatestTurnCapsule = detailMode === 'turn'
+    && selectedTurnIndex < latestTurnIndex
+    && (latestTurnRunning || session.unread);
   const latestTurnActivity = latestTurnRunning ? sessionActivityText(session, t) : undefined;
   const latestTurnRunningLabel = latestTurnActivity || t('sessions.thinking');
+  const latestTurnCapsuleLabel = latestTurnRunning ? latestTurnRunningLabel : t('sessions.backToLatestMessage');
   const canInterrupt = canInterruptAiSession(session);
   const canPauseQueue = supportsDirectoryAiSessionQueuePause(instanceCapabilities);
   const supportsSendIdempotency = supportsDirectoryAiSessionSendIdempotency(instanceCapabilities);
@@ -1146,7 +1155,7 @@ export function SessionWorkspace({
           }}
           onRetryContent={onRetryLoad}
           onContinueFromTurn={continueFromTurn}
-          onVisible={onVisible}
+          onLatestVisibilityChange={onLatestVisibilityChange}
           onTurnIndexChange={requestTurnSelection}
           pendingTurnIndex={pendingTurnIndex}
           remoteDesktopTarget={remoteDesktopTarget}
@@ -1247,7 +1256,7 @@ export function SessionWorkspace({
           ))}
           </ScrollView>
         </View> : null}
-        {showLatestTurnRunningCapsule ? <RunningTurnCapsule label={latestTurnRunningLabel} onPress={() => requestTurnSelection(latestTurnIndex)} /> : null}
+        {showLatestTurnCapsule ? <RunningTurnCapsule label={latestTurnCapsuleLabel} onPress={() => requestTurnSelection(latestTurnIndex)} unread={!latestTurnRunning && session.unread} /> : null}
         {isLatestTurn && session.queue.items.length ? <View style={[styles.queueListFrame, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <View style={[styles.queueHeader, { borderBottomColor: colors.border }]}>
             <Text style={[styles.queueHeaderTitle, { color: colors.textMuted }]}>{t('workspace.queuedMessages')}</Text>

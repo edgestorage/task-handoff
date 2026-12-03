@@ -57,3 +57,23 @@ test("folders without an origin are legacy records and stay user projects", () =
   assert.deepEqual(builtin, []);
   assert.deepEqual(user.map((folder) => folder.id), ["legacy"]);
 });
+
+test("related projects appear once in Story order and leave other groups in catalog order", () => {
+  const catalog = [
+    { id: "user-a", path: "/workspace/a" },
+    { id: "linked-user", path: "/workspace/web" },
+    { id: "builtin", path: "/builtin/default", origin: "builtin" },
+    { id: "user-b", path: "/workspace/b" },
+    { id: "linked-builtin", path: "/builtin/web", origin: "builtin" },
+  ];
+  const pinnedIds = ["missing", "linked-builtin", "linked-user", "linked-builtin"];
+  const { pinned, builtin, user } = partitionInstanceCwdFolders(catalog, pinnedIds);
+  assert.deepEqual(pinned.map((folder) => folder.id), ["linked-builtin", "linked-user"]);
+  assert.deepEqual(builtin.map((folder) => folder.id), ["builtin"]);
+  assert.deepEqual(user.map((folder) => folder.id), ["user-a", "user-b"]);
+
+  const searchGroups = partitionInstanceCwdFolders(filterInstanceCwdFolders(catalog, "/workspace/"), pinnedIds);
+  assert.deepEqual(searchGroups.pinned.map((folder) => folder.id), ["linked-user"]);
+  assert.deepEqual(searchGroups.builtin, []);
+  assert.deepEqual(searchGroups.user.map((folder) => folder.id), ["user-a", "user-b"]);
+});

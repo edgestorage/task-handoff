@@ -171,6 +171,39 @@ function transcriptSubscription(sessionId, replaySince) {
   });
 }
 
+test("message subscription confirmation reports active-message availability", () => {
+  const events = new WebEventBus();
+  const client = socket();
+  events.connect(client.value, {
+    instanceId: "instance-a",
+    hasActiveMessage: (sessionId) => sessionId === "session-live",
+  });
+  const request = (sessionId, requestId) => ({
+    instanceId: "instance-a",
+    ...(sessionId ? { sessionId } : {}),
+    requestId,
+  });
+  const live = request("session-live", "1".repeat(32));
+  const idle = request("session-idle", "2".repeat(32));
+  const legacy = request(undefined, "3".repeat(32));
+  client.listeners.message(JSON.stringify({
+    type: "subscribe",
+    topics: ["ai.sessions"],
+    aiSessionTransient: {
+      messageDeltas: { allInstances: true, instanceIds: [] },
+      timelineAllSessions: false,
+      timelineSessions: [],
+      messageSubscriptionRequests: [live, idle, legacy],
+    },
+  }));
+
+  assert.deepEqual(client.sent.map((event) => event.payload), [
+    { ...live, hasActiveMessage: true },
+    { ...idle, hasActiveMessage: false },
+    legacy,
+  ]);
+});
+
 test("a settled timeline activity never enters the transient replay buffer", () => {
   const events = new WebEventBus();
   events.publish("ai-session.timeline-item", {

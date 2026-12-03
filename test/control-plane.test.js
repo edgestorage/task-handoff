@@ -712,6 +712,7 @@ test("app inventory protocol is strict and stored legacy app capability is disca
     logs: false,
     aiSessionWorkspaceSelection: false,
     aiSessionCreationMentions: false,
+    aiSessionMessageMentions: false,
     aiSessionWorkspaceCheckout: false,
     aiSessionPersistenceSettings: false,
     aiSessionNextInputSuggestion: false,

@@ -92,7 +92,7 @@ export function NewSessionForm(props: NewSessionFormProps) {
   const keyboardInsetStyle = useIosKeyboardInsetStyle(bottomAligned ? props.bottomInset : undefined);
   const adaptive = useAdaptiveContentLayout(640);
   const intro = props.header ?? <View style={[styles.intro, bottomAligned && styles.centeredIntro]} testID="new-session-intro">
-    <Text style={[styles.heading, { color: colors.text }]}>{t('sessions.startIdea')}</Text>
+    {props.hero ?? <Text style={[styles.heading, { color: colors.text }]}>{t('sessions.startIdea')}</Text>}
     <Text style={[styles.description, { color: colors.textMuted }]}>{t('sessions.ideaDescription')}</Text>
   </View>;
   const composer = <View style={styles.composerGroup}>

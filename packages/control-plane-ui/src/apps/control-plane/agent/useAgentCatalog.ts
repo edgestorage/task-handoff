@@ -88,14 +88,15 @@ export function useAgentCatalog(options: {
     || agentQueries.value.some((query) => query.isFetching)
     || orchestrationQueries.value.some((query) => query.isFetching));
 
-  async function refetch() {
+  async function refetch(nodeId?: string) {
+    const matches = (id: string) => (!nodeId || id === nodeId) && connectionEnabled(id);
     await Promise.all([
       nodesQuery.refetch(),
-      ...agentQueries.value.filter((_, index) => connectionEnabled(activeNodeIds.value[index])).map((query) => query.refetch()),
-      ...orchestrationQueries.value.filter((_, index) => connectionEnabled(activeNodeIds.value[index])).map((query) => query.refetch()),
-      ...folderQueries.value.filter((_, index) => connectionEnabled(activeNodeIds.value[index])).map((query) => query.refetch()),
-      ...storyEntryQueries.value.map((query) => query.refetch()),
-      ...(runsEnabled.value ? [runsQuery.refetch()] : []),
+      ...agentQueries.value.filter((_, index) => matches(activeNodeIds.value[index])).map((query) => query.refetch()),
+      ...orchestrationQueries.value.filter((_, index) => matches(activeNodeIds.value[index])).map((query) => query.refetch()),
+      ...folderQueries.value.filter((_, index) => matches(activeNodeIds.value[index])).map((query) => query.refetch()),
+      ...storyEntryQueries.value.filter((_, index) => matches(entryStories.value[index]?.ownerNodeId ?? "")).map((query) => query.refetch()),
+      ...(!nodeId && runsEnabled.value ? [runsQuery.refetch()] : []),
     ]);
   }
 

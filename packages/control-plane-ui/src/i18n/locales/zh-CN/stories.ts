@@ -13,6 +13,8 @@ export const stories = {
     unavailable: "无法读取",
     loadingNodes: "正在加载 {count} 个节点的 Story...",
     unavailableNodes: "{count} 个节点的 Story 暂时无法读取",
+    retryNode: "重新加载 {name} 的 Story",
+    retryUnavailableNodes: "重新加载无法读取的 Story",
   },
   archived: "已归档",
   assistant: {

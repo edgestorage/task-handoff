@@ -1,4 +1,6 @@
 use crate::events::EventBus;
+use controlled_instance_protocol::AiSessionMessagePosition;
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -80,6 +82,21 @@ struct PendingDeltaBatch {
     first_received_at: Instant,
     last_payload: Value,
     generation: u64,
+    position: Option<AiSessionMessagePosition>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveAiSessionMessage {
+    pub turn_id: String,
+    pub item_id: String,
+    text: String,
+    position: AiSessionMessagePosition,
+}
+
+struct ActiveMessageStream {
+    active: ActiveAiSessionMessage,
+    older_items: HashMap<String, AiSessionMessagePosition>,
 }
 
 #[derive(Default)]
@@ -88,6 +105,8 @@ struct CoalescerState {
     order: Vec<AiSessionDeltaKey>,
     diagnostics: CoalescerDiagnostics,
     next_generation: u64,
+    next_item_sequence: u64,
+    active_messages: HashMap<String, ActiveMessageStream>,
     closed: bool,
 }
 
@@ -95,6 +114,7 @@ struct CoalescerState {
 pub struct AiSessionDeltaCoalescer {
     window_ms: f64,
     event_type: &'static str,
+    message_stream_id: Option<Arc<str>>,
     events: EventBus,
     state: Arc<Mutex<CoalescerState>>,
 }
@@ -114,9 +134,32 @@ impl AiSessionDeltaCoalescer {
         Ok(Self {
             window_ms,
             event_type,
+            message_stream_id: None,
             events,
             state: Arc::new(Mutex::new(CoalescerState::default())),
         })
+    }
+
+    pub fn with_message_stream(mut self, stream_id: &str) -> Self {
+        self.message_stream_id = Some(Arc::from(stream_id));
+        self
+    }
+
+    pub fn active_message(&self, session_id: &str) -> Option<ActiveAiSessionMessage> {
+        self.state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .active_messages
+            .get(session_id)
+            .map(|stream| stream.active.clone())
+    }
+
+    pub fn prune_messages(&self, is_active: impl Fn(&str, &ActiveAiSessionMessage) -> bool) {
+        self.state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .active_messages
+            .retain(|id, stream| is_active(id, &stream.active));
     }
 
     pub fn push(
@@ -134,6 +177,7 @@ impl AiSessionDeltaCoalescer {
                 return Err("AI session delta coalescer is closed".to_string());
             }
             state.diagnostics.raw_delta_count += 1;
+            let position = self.record_message(&mut state, &key, &delta);
             if let Some(batch) = state.pending.get_mut(&key) {
                 batch.chunks.push(delta);
                 batch.last_payload = payload;
@@ -148,6 +192,7 @@ impl AiSessionDeltaCoalescer {
                         first_received_at: Instant::now(),
                         last_payload: payload,
                         generation,
+                        position,
                     },
                 );
                 state.order.push(key.clone());
@@ -162,6 +207,60 @@ impl AiSessionDeltaCoalescer {
             });
         }
         Ok(())
+    }
+
+    fn record_message(
+        &self,
+        state: &mut CoalescerState,
+        key: &AiSessionDeltaKey,
+        delta: &str,
+    ) -> Option<AiSessionMessagePosition> {
+        let stream_id = self.message_stream_id.as_deref()?;
+        let (turn_id, item_id) = (key.turn_id.as_deref()?, key.item_id.as_deref()?);
+        let offset_delta = delta.encode_utf16().count();
+        let current = state.active_messages.get_mut(&key.session_id);
+        let mut current_turn = current.filter(|stream| stream.active.turn_id == turn_id);
+        if let Some(stream) = current_turn.as_mut() {
+            if stream.active.item_id == item_id {
+                let position = stream.active.position.clone();
+                stream.active.text.push_str(delta);
+                stream.active.position.offset += offset_delta;
+                return Some(position);
+            }
+            if let Some(older) = stream.older_items.get_mut(item_id) {
+                let position = older.clone();
+                older.offset += offset_delta;
+                return Some(position);
+            }
+        }
+        state.next_item_sequence += 1;
+        let position = AiSessionMessagePosition {
+            stream_id: stream_id.to_string(),
+            item_sequence: state.next_item_sequence,
+            offset: 0,
+        };
+        let active = ActiveAiSessionMessage {
+            turn_id: turn_id.to_string(),
+            item_id: item_id.to_string(),
+            text: delta.to_string(),
+            position: AiSessionMessagePosition {
+                offset: offset_delta,
+                ..position.clone()
+            },
+        };
+        if let Some(stream) = current_turn {
+            let older = std::mem::replace(&mut stream.active, active);
+            stream.older_items.insert(older.item_id, older.position);
+        } else {
+            state.active_messages.insert(
+                key.session_id.clone(),
+                ActiveMessageStream {
+                    active,
+                    older_items: HashMap::new(),
+                },
+            );
+        }
+        Some(position)
     }
 
     pub fn flush(&self, key: &AiSessionDeltaKey, reason: FlushReason) -> bool {
@@ -236,7 +335,7 @@ impl AiSessionDeltaCoalescer {
         generation: Option<u64>,
         reason: FlushReason,
     ) -> bool {
-        let batch = {
+        {
             let mut state = self
                 .state
                 .lock()
@@ -261,11 +360,11 @@ impl AiSessionDeltaCoalescer {
                 .or_default() += 1;
             diagnostics.total_first_batch_wait_ms += wait_ms;
             diagnostics.max_first_batch_wait_ms = diagnostics.max_first_batch_wait_ms.max(wait_ms);
-            batch
-        };
-        let mut payload = batch.last_payload;
-        payload["delta"] = Value::String(batch.chunks.concat());
-        self.events.publish(self.event_type, payload);
+            let mut payload = batch.last_payload;
+            payload["delta"] = Value::String(batch.chunks.concat());
+            self.events
+                .publish_positioned(self.event_type, payload, batch.position);
+        }
         true
     }
 }
@@ -292,6 +391,81 @@ mod tests {
             Some("turn-1".into()),
             Some("item-1".into()),
         )
+    }
+
+    #[tokio::test]
+    async fn snapshot_and_coalesced_deltas_share_utf16_positions() {
+        let events = EventBus::default();
+        let mut receiver = events.subscribe();
+        let coalescer = AiSessionDeltaCoalescer::new(events, "ai-session.message-delta", None)
+            .unwrap()
+            .with_message_stream("stream");
+        let key = key("session");
+        for text in ["\u{1f600}", "more"] {
+            coalescer
+                .push(
+                    key.clone(),
+                    payload("session", text, "now"),
+                    text.to_string(),
+                )
+                .unwrap();
+        }
+        let active = coalescer.active_message("session").unwrap();
+        assert_eq!(active.text, "\u{1f600}more");
+        assert_eq!(active.position.offset, 6);
+        coalescer.flush_all(FlushReason::Manual);
+        assert_eq!(
+            receiver
+                .recv()
+                .await
+                .unwrap()
+                .message_position
+                .unwrap()
+                .offset,
+            0
+        );
+        coalescer
+            .push(
+                key.clone(),
+                payload("session", "suffix", "now"),
+                "suffix".into(),
+            )
+            .unwrap();
+        coalescer.flush_all(FlushReason::Manual);
+        assert_eq!(
+            receiver
+                .recv()
+                .await
+                .unwrap()
+                .message_position
+                .unwrap()
+                .offset,
+            6
+        );
+        let mut next_key = key.clone();
+        next_key.item_id = Some("item-2".into());
+        coalescer
+            .push(next_key, payload("session", "new", "now"), "new".into())
+            .unwrap();
+        coalescer
+            .push(key, payload("session", "late", "now"), "late".into())
+            .unwrap();
+        coalescer.flush_all(FlushReason::Manual);
+        assert_eq!(
+            receiver
+                .recv()
+                .await
+                .unwrap()
+                .message_position
+                .unwrap()
+                .item_sequence,
+            2
+        );
+        let late = receiver.recv().await.unwrap().message_position.unwrap();
+        assert_eq!((late.item_sequence, late.offset), (1, 12));
+        assert_eq!(coalescer.active_message("session").unwrap().text, "new");
+        coalescer.prune_messages(|_, _| false);
+        assert!(coalescer.active_message("session").is_none());
     }
 
     #[tokio::test]

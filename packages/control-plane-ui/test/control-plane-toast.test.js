@@ -6,6 +6,7 @@ const toasts = fs.readFileSync(new URL("../src/apps/control-plane/useControlPlan
 const toastSurface = fs.readFileSync(new URL("../src/components/ui/sonner/Sonner.vue", import.meta.url), "utf8");
 const sessionPanel = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.vue", import.meta.url), "utf8");
 const sessionBoard = fs.readFileSync(new URL("../src/apps/control-plane/ai-board/AiSessionBoardView.vue", import.meta.url), "utf8");
+const sessionFork = fs.readFileSync(new URL("../src/apps/control-plane/useAiSessionFork.ts", import.meta.url), "utf8");
 const storyView = fs.readFileSync(new URL("../src/apps/control-plane/story/StoryView.vue", import.meta.url), "utf8");
 const workbench = fs.readFileSync(new URL("../src/apps/control-plane/ControlPlaneWorkbench.vue", import.meta.url), "utf8");
 
@@ -35,11 +36,12 @@ test("long-running session actions use a delayed loading toast", () => {
   assert.match(toasts, /globalThis\.clearTimeout\(timer\)/);
   assert.match(toasts, /toast\.dismiss\(toastId\)/);
 
-  for (const source of [sessionPanel, sessionBoard]) {
+  for (const source of [sessionPanel, sessionBoard, storyView]) {
     assert.match(source, /showDelayedControlPlaneLoadingToast\(t\("sessions\.actions\.closingSession"\)\)/);
-    assert.match(source, /showDelayedControlPlaneLoadingToast\(t\("sessions\.actions\.forking"\)\)/);
     assert.match(source, /loadingToast\.dismiss\(\)/);
   }
+  assert.match(sessionFork, /showDelayedControlPlaneLoadingToast\(t\("sessions\.actions\.forking"\)\)/);
+  assert.match(sessionFork, /loadingToast\.dismiss\(\)/);
 });
 
 test("Story deletion failures use the global toast instead of the page error surface", () => {

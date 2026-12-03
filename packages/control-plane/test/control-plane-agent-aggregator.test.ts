@@ -264,6 +264,37 @@ test("Node tunnel translates Node Agent trust changes into the public Control Pl
   assert.deepEqual(published[0]?.scope, { nodeId: "node_one" });
 });
 
+test("Node tunnel preserves AI Session message subscription readiness metadata", async () => {
+  const events = new ControlPlaneEventBus();
+  const published: any[] = [];
+  events.on((event) => published.push(event));
+  const router = new NodeTunnelEventRouter({ events, validateInstanceScope: () => true });
+
+  router.handle("node_one", {
+    type: "node-agent.event.forwarded",
+    event: {
+      type: "ai-session.message-subscription-ready",
+      scope: { instanceId: "inst_target" },
+      payload: {
+        instanceId: "inst_target",
+        sessionId: "ses_target",
+        requestId: "a".repeat(32),
+        hasActiveMessage: false,
+      },
+    },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(published[0]?.type, "ai-session.message-subscription-ready");
+  assert.deepEqual(published[0]?.payload, {
+    instanceId: "inst_target",
+    sessionId: "ses_target",
+    requestId: "a".repeat(32),
+    hasActiveMessage: false,
+  });
+  assert.deepEqual(published[0]?.scope, { nodeId: "node_one", instanceId: "inst_target" });
+});
+
 test("Node tunnel routes Story changes to the stories invalidation topic without expanding the payload", () => {
   const events = new ControlPlaneEventBus();
   const published: any[] = [];

@@ -104,7 +104,7 @@ export function AiSessionDetailScreen({
   }, [contextKey]);
   const taskStatus = useTaskStatusSettings();
   const triggers = useActiveTriggers();
-  const sessionView = useActiveAiSessionView(controlPlaneId, instanceId, sessionId);
+  const sessionView = useActiveAiSessionView(controlPlaneId, instanceId, sessionId, screenFocused);
   const session = sessionView.session;
   const messages = sessionView.messages;
   const loadError = sessionView.readError && (
@@ -128,6 +128,8 @@ export function AiSessionDetailScreen({
   const [renameRequestId, setRenameRequestId] = useState(() => Crypto.randomUUID());
   const [remoteDesktopPreview, setRemoteDesktopPreview] = useState({ open: false, sessionId });
   const [remoteDesktopSourcePickerOpen, setRemoteDesktopSourcePickerOpen] = useState(false);
+  const [latestVisibility, setLatestVisibility] = useState({ sessionId: '', visible: false });
+  const markingReadKey = useRef('');
   const sessionPreviewPresentation = useSessionPreviewPresentation();
   const remoteDesktopPreviewOpen = remoteDesktopPreview.open
     && remoteDesktopPreview.sessionId === sessionId
@@ -165,10 +167,19 @@ export function AiSessionDetailScreen({
     removeSessionRemoteDesktopLink(controlPlaneId, instanceId, sessionId);
     closeRemoteDesktopControllersForSession(controlPlaneId, instanceId, sessionId);
   }, [controlPlaneId, instanceId, sessionId, setRemoteDesktopPreview, setRemoteDesktopSourcePickerOpen]);
-  const markVisible = useCallback(() => {
-    if (!client || !controlPlaneId || !session?.unread) return;
-    void client.aiSessions.markRead(instanceId, sessionId).catch(() => undefined);
-  }, [client, controlPlaneId, instanceId, session?.unread, sessionId]);
+  const reportLatestVisibility = useCallback((visible: boolean) => {
+    setLatestVisibility({ sessionId, visible });
+  }, [sessionId, setLatestVisibility]);
+  const latestVisible = latestVisibility.sessionId === sessionId && latestVisibility.visible;
+  const readKey = `${controlPlaneId || ''}:${instanceId}:${sessionId}`;
+  useEffect(() => {
+    if (!screenFocused || !client || !controlPlaneId || !session?.unread || !latestVisible) return;
+    if (markingReadKey.current === readKey) return;
+    markingReadKey.current = readKey;
+    void client.aiSessions.markRead(instanceId, sessionId).catch(() => undefined).finally(() => {
+      if (markingReadKey.current === readKey) markingReadKey.current = '';
+    });
+  }, [client, controlPlaneId, instanceId, latestVisible, readKey, screenFocused, session?.unread, sessionId]);
   const title = session?.title || session?.agent || 'AI Session';
   const openBuiltinBrowser = useCallback(async (url: string) => {
     const target = await openEmbeddedWebBrowserLink({
@@ -401,6 +412,7 @@ export function AiSessionDetailScreen({
   }, [embeddedHeader, embeddedHeaderRight, embeddedHeaderRightItems, fullScreenGestureEnabled, headerMenuKey, navigation, title]);
   const workspace = <SessionWorkspace
     actions={actions}
+    focused={screenFocused}
     controlPlaneId={controlPlaneId || '__booting__'}
     client={client}
     refresh={refresh}
@@ -415,7 +427,7 @@ export function AiSessionDetailScreen({
     instanceCapabilities={instance?.capabilities}
     messages={messages}
     nodeId={instance?.nodeId}
-    onVisible={markVisible}
+    onLatestVisibilityChange={reportLatestVisibility}
     onOpenBuiltinBrowser={openBuiltinBrowser}
     onOpenFile={openFileInResources}
     onOpenRemoteDesktopPreview={() => setRemoteDesktopPreview({ open: true, sessionId })}

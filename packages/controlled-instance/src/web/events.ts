@@ -1,16 +1,8 @@
 import { AiSessionEventType, AiSessionMessageDeltaEventSchema, AiSessionPatchEventSchema, AiSessionRemovedEventSchema, AiSessionSnapshotEventSchema, AiSessionTimelineItemDeltaEventSchema, compactAiSessionMessageDeltaEvent, compactAiSessionTimelineItemDeltaEvent, projectAiSessionStreamEventForConsumer, type AiSessionStreamEvent } from "@task-handoff/protocol/ai-sessions";
-import { COMPACT_EVENT_ENVELOPE_VERSION, AiSessionTransientSubscriptionSchema, aiSessionTransientSubscriptionAccepts, eventTopic, projectEventEnvelope, type AiSessionTransientSubscription, type EventEnvelope } from "@task-handoff/protocol/events";
+import { COMPACT_EVENT_ENVELOPE_VERSION, AiSessionMessageSubscriptionReadyEventType, AiSessionTransientSubscriptionSchema, aiSessionTransientSubscriptionAccepts, eventTopic, projectEventEnvelope, type AiSessionTransientSubscription, type EventEnvelope } from "@task-handoff/protocol/events";
 import { AiSessionHierarchyCapabilitiesSchema, type AiSessionHierarchyCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
 
-export type WebEvent<T = unknown> = {
-  v: 1;
-  id: string;
-  seq: number;
-  type: string;
-  topic: string;
-  createdAt: string;
-  payload: T;
-};
+export type WebEvent<T = unknown> = EventEnvelope<T>;
 
 type WebEventClient = {
   readyState: number;
@@ -91,7 +83,7 @@ export class WebEventBus {
     this.now = now;
   }
 
-  connect(socket: { readyState: number; OPEN: number; send: (value: string) => void; on: (event: "close" | "message", listener: (value?: unknown) => void) => void }, options: { expectsTransientSubscription?: boolean; aiSessionHierarchy?: unknown } = {}) {
+  connect(socket: { readyState: number; OPEN: number; send: (value: string) => void; on: (event: "close" | "message", listener: (value?: unknown) => void) => void }, options: { instanceId?: string; expectsTransientSubscription?: boolean; aiSessionHierarchy?: unknown; hasActiveMessage?: (sessionId: string) => boolean } = {}) {
     const client = socket as WebEventClient;
     client.topics = new Set(["*"]);
     if (options.expectsTransientSubscription) client.aiSessionTransient = AiSessionTransientSubscriptionSchema.parse({});
@@ -103,18 +95,32 @@ export class WebEventBus {
     socket.on("message", (value) => {
       const message = parseClientMessage(value);
       if (message?.type === "subscribe") {
+        const requestKey = (request: { instanceId: string; requestId: string; sessionId?: string }) => JSON.stringify([request.instanceId, request.requestId, request.sessionId ?? null]);
+        const previousRequests = new Set(client.aiSessionTransient?.messageSubscriptionRequests?.map(requestKey));
         client.topics = new Set(message.topics === undefined ? ["*"] : message.topics);
         client.aiSessionTransient = message.aiSessionTransient;
         client.eventEnvelopeVersion = message.eventEnvelopeVersion ?? 1;
         client.aiSessionHierarchy = message.aiSessionHierarchy;
         if (message.aiSessionTransient?.replaySince) this.replayTransient(client, message.aiSessionTransient.replaySince);
+        for (const request of message.aiSessionTransient?.messageSubscriptionRequests ?? []) {
+          if (!previousRequests.has(requestKey(request)) && request.instanceId === options.instanceId && subscribed(client.topics, "ai.sessions", AiSessionEventType.MessageDelta)
+            && aiSessionTransientSubscriptionAccepts(client.aiSessionTransient, { type: AiSessionEventType.MessageDelta, payload: request })) {
+            const hasActiveMessage = request.sessionId === undefined || !options.hasActiveMessage
+              ? undefined
+              : options.hasActiveMessage(request.sessionId);
+            const payload = hasActiveMessage === undefined ? request : { ...request, hasActiveMessage };
+            const frame = encodedEvent(this.createEvent(AiSessionMessageSubscriptionReadyEventType, payload), client.eventEnvelopeVersion);
+            if (!this.sendClient(client, frame.encoded, frame.bytes)) break;
+          }
+        }
       }
     });
   }
 
-  publish<T>(type: string, payload: T): WebEvent<T> {
+  publish<T>(type: string, payload: T, messagePosition?: EventEnvelope["messagePosition"]): WebEvent<T> {
     this.pruneSettledMessageReplay(type, payload);
     const event = this.createEvent(type, payload);
+    if (messagePosition) event.messagePosition = messagePosition;
     const topic = event.topic;
     const encoded = JSON.stringify(event);
     const encodedBytes = Buffer.byteLength(encoded, "utf8");

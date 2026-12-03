@@ -38,6 +38,7 @@ import {
   AiSessionTurnIndexReadSchema,
   AiSessionTurnBodySchema,
   AiSessionTurnBodyReadSchema,
+  AiSessionActiveMessageReadSchema,
   AiSessionQueueMutationResponseSchema,
   type AiSessionActionResponse,
   type AiSessionCommandInput,
@@ -265,6 +266,10 @@ export class AiSessionActionService {
       const body = AiSessionTurnBodySchema.parse({ sessionId: legacy.id, revision: legacyRevision, turn });
       return AiSessionTurnBodyReadSchema.parse({ kind: "updated", revision: legacyRevision, body });
     }
+  }
+
+  async activeMessage(instanceId: string, aiSessionId: string) {
+    return parseResponse(AiSessionActiveMessageReadSchema, await this.get(instanceId, sessionRoute(aiSessionId, "active-message")));
   }
 
   private async legacyStatus(instanceId: string, aiSessionId: string) {

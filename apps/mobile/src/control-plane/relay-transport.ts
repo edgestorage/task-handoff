@@ -29,6 +29,7 @@ import { diagnosticErrorDetails, diagnosticLog } from '../observability/diagnost
 import { traceDiagnosticTask } from '../observability/diagnostic-timing';
 import { isMobileDeviceTrustError } from './device-trust-error';
 import { openRelayRemoteDesktopWebSocket } from './relay-websocket';
+import { mergeMobileAiSessionTransientDemand } from './transport';
 
 type RelayEnvelope = { type: string; browserData?: RelayBrowserData; id?: string; status?: number; body?: unknown; binaryResponse?: unknown; bodyId?: number; responseId?: number; offset?: number; bytes?: Uint8Array; final?: boolean; event?: any; streamId?: string; data?: unknown; pendingEscape?: unknown; cols?: unknown; rows?: unknown; code?: number | null; signal?: string | null };
 export type RelaySessionRenewal = { leaseExpiresAt: string; generation: number; committed: boolean };
@@ -1781,18 +1782,7 @@ function aggregateTransientDemand(events: Iterable<MobileControlPlaneEventHandle
   if (![...topics].some((topic) => topic === 'ai.sessions' || topic === '*')) return undefined;
   const selected = [...events].filter((entry) => entry.topics?.some((topic) => topic === 'ai.sessions' || topic === '*'));
   if (selected.some((entry) => !entry.aiSessionTransient)) return undefined;
-  const instances = new Set<string>();
-  const sessions = new Map<string, { instanceId: string; sessionId: string }>();
-  let allInstances = false;
-  let timelineAllSessions = false;
-  for (const entry of selected) {
-    const demand = entry.aiSessionTransient!;
-    allInstances ||= demand.messageDeltas.allInstances;
-    timelineAllSessions ||= demand.timelineAllSessions;
-    for (const id of demand.messageDeltas.instanceIds) instances.add(id);
-    for (const session of demand.timelineSessions) sessions.set(`${session.instanceId}\0${session.sessionId}`, session);
-  }
-  return { messageDeltas: { allInstances, instanceIds: [...instances] }, timelineAllSessions, timelineSessions: [...sessions.values()] };
+  return mergeMobileAiSessionTransientDemand(selected.map((entry) => entry.aiSessionTransient!));
 }
 
 function idempotencyKey(operation: 'bootstrap' | 'confirm' | 'renew') {

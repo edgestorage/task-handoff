@@ -1234,6 +1234,13 @@ test('event topic updates are sent in place without reconnecting the channel', a
   await transport.request('/api/bootstrap', z.object({ data: z.object({ ok: z.literal(true) }) }));
   const connection = transport.connectEvents({ topics: ['ai.sessions'], onOpen() {}, onEvent() {}, onError() {}, onClose() {} });
   await Promise.resolve();
+  const request = { instanceId: 'instance-1', requestId: '2'.repeat(32) };
+  const demand = { messageDeltas: { allInstances: false, instanceIds: [request.instanceId] }, timelineAllSessions: false, timelineSessions: [], messageSubscriptionRequests: [request] };
+  connection.updateAiSessionTransient!(demand);
+  expect(channels[0].channel.send).toHaveBeenLastCalledWith(expect.objectContaining({
+    type: 'event-subscribe',
+    body: expect.objectContaining({ aiSessionTransient: demand }),
+  }));
   connection.updateTopics!(['nodes']);
   expect(channels[0].channel.send).toHaveBeenLastCalledWith(expect.objectContaining({
     type: 'event-subscribe',

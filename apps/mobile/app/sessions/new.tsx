@@ -2,6 +2,7 @@ import * as Crypto from 'expo-crypto';
 import { File } from 'expo-file-system';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AI_SESSION_DEFAULT_REASONING_EFFORT, aiSessionMessageForMentionSpans, type AiSessionMentionSpan, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
 import { normalizeAiSessionMentionCapabilities, normalizeAiSessionReasoningEffortCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
@@ -10,6 +11,7 @@ import { directoryAiSessionProviderCapability, supportsDirectoryAiSessionAttachm
 
 import { NewSessionForm } from '../../src/ai-sessions/NewSessionForm';
 import { NewWorktreeDialog } from '../../src/ai-sessions/NewWorktreeDialog';
+import { newSessionUsesAssistantPortrait } from '../../src/ai-sessions/assistant-story-hero';
 import { aiSessionFolderOptions, defaultAiSessionFolderId, initialAiSessionFolderId, initialInstanceId, instanceCreateGuidance, type AiSessionFolderOption } from '../../src/ai-sessions/new-session-types';
 import { createMobileAiSession, lifecycleGuidance } from '../../src/ai-sessions/session-lifecycle';
 import { aiSessionCreationPreferencesFor, getAiSessionCreationPreferences, rememberAiSessionCreationPreferences, subscribeAiSessionCreationPreferences } from '../../src/ai-sessions/creation-preferences';
@@ -21,9 +23,12 @@ import { mobileCreateRequestStore, mobilePermissionStore, mobileProfileStore, mo
 import { useActiveDirectories } from '../../src/directories/use-directories';
 import { mobileDirectoryStore } from '../../src/directories/store';
 import { useMobileToast } from '../../src/components/MobileToast';
+import { ThAssistantPortrait, useAssistantPortraitFollow } from '../../src/components/ThAssistantPortrait';
 import { useI18n } from '../../src/i18n';
 import { mobileSessionCreationInstanceStore, preferredSessionCreationInstanceId } from '../../src/session-creation/instance-selection';
 import { useInstanceScope } from '../../src/instance-scope/use-instance-scope';
+import { isMobileFeatureEnabled } from '../../src/platform/build-variant';
+import { useActiveStories } from '../../src/stories/use-active-stories';
 import {
   aiSessionGitSelection,
   aiSessionWorkspaceSelection,
@@ -46,6 +51,8 @@ export default function NewAiSessionRoute() {
   const toast = useMobileToast();
   const { cwd: requestedCwd, cwdFolderId: requestedCwdFolderId, instanceId: requestedInstanceId, storyId: requestedStoryId, message: requestedMessage, worktreeSessionId: requestedWorktreeSessionId } = useLocalSearchParams<{ cwd?: string; cwdFolderId?: string; instanceId?: string; storyId?: string; message?: string; worktreeSessionId?: string }>();
   const { controlPlaneId, state } = useActiveDirectories();
+  const { state: storyListState } = useActiveStories();
+  const assistantPortraitFollow = useAssistantPortraitFollow();
   const { scope } = useInstanceScope();
   const [selection, setSelection] = useState<{ instanceId?: string; agent?: string; folderId?: string }>({});
   const [useRequestedDefaults, setUseRequestedDefaults] = useState(true);
@@ -67,6 +74,11 @@ export default function NewAiSessionRoute() {
   useEffect(() => { attachmentsRef.current = attachments; }, [attachments]);
   const pastedTextSequence = useRef(0);
   const creationPreferences = useSyncExternalStore(subscribeAiSessionCreationPreferences, getAiSessionCreationPreferences, getAiSessionCreationPreferences);
+  const showAssistantPortrait = newSessionUsesAssistantPortrait(
+    requestedStoryId,
+    storyListState.localAssistant,
+    isMobileFeatureEnabled('thAssistant'),
+  );
   useEffect(() => () => {
     for (const attachment of attachmentsRef.current) {
       if (!attachment.local.temporary) continue;
@@ -385,6 +397,7 @@ export default function NewAiSessionRoute() {
 
   const form = <NewSessionForm
     key={selectedInstance?.id || 'no-instance'}
+    hero={showAssistantPortrait ? <ThAssistantPortrait follow={assistantPortraitFollow.follow} /> : undefined}
     instances={state.instances}
     nodes={state.nodes}
     selectedInstance={selectedInstance}
@@ -449,7 +462,7 @@ export default function NewAiSessionRoute() {
     onCreate={() => { void create(); }}
   />;
 
-  return <>{form}{workspaceMatchesSelection && workspaceState.workspace?.availability === 'available' ? <NewWorktreeDialog
+  const content = <>{form}{workspaceMatchesSelection && workspaceState.workspace?.availability === 'available' ? <NewWorktreeDialog
     branches={workspaceState.workspace.branches}
     busy={creatingWorktree}
     confirmLabel={t('sessions.useNewWorktree')}
@@ -461,6 +474,9 @@ export default function NewAiSessionRoute() {
     title={t('sessions.newWorktree')}
     visible={worktreeDialogOpen}
   /> : null}</>;
+  return showAssistantPortrait
+    ? <View style={{ flex: 1 }} {...assistantPortraitFollow.touchHandlers}>{content}</View>
+    : content;
 }
 
 /**

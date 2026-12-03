@@ -1,7 +1,7 @@
 import { computed, watch } from "vue";
 import { useQueryClient } from "@tanstack/vue-query";
-import type { AiSessionStreamEvent, AiSessionTimelineItemDeltaEvent, AiSessionTimelineItemEvent } from "@task-handoff/protocol/ai-sessions";
-import { applyControlPlaneAiSessionStreamEvent } from "@task-handoff/control-plane-client";
+import type { AiSessionMessagePosition, AiSessionStreamEvent, AiSessionTimelineItemDeltaEvent, AiSessionTimelineItemEvent } from "@task-handoff/protocol/ai-sessions";
+import { aiSessionActiveMessageDisposition, applyControlPlaneAiSessionStreamEvent } from "@task-handoff/control-plane-client";
 import { sharedAiSessionsApi } from "../../api/sharedClient";
 import {
   AiSessionEventType,
@@ -18,7 +18,7 @@ import {
   type InstanceWithAiSessions,
 } from "../../api/types";
 import { createSessionStreamRecovery, type SessionStreamRecoveryRetryOptions } from "./sessionStreamRecovery.ts";
-import { useStreamingMessagesStore } from "./useStreamingMessagesStore.ts";
+import { streamingSessionKey, useStreamingMessagesStore } from "./useStreamingMessagesStore.ts";
 import { useAiSessionTimelineStore } from "./useAiSessionTimelineStore.ts";
 
 export function useAiSessionStore(input: {
@@ -32,6 +32,7 @@ export function useAiSessionStore(input: {
   const aiSessionsApi = input.aiSessionsApi || sharedAiSessionsApi;
   const streamingMessages = useStreamingMessagesStore();
   const timelineItems = useAiSessionTimelineStore();
+  const deferredMessagePositions = new Map<string, AiSessionMessagePosition>();
   const acceptsInstance = (instanceId: string) => {
     const scope = input.queryKey()[1];
     return scope === "*" || scope === instanceId;
@@ -91,11 +92,47 @@ export function useAiSessionStore(input: {
     return applyEvent({ type: AiSessionEventType.Removed, payload });
   }
 
-  function applyMessageDelta(payload: AiSessionMessageDeltaEvent, options: { replay?: boolean } = {}) {
-    if (!payload?.instanceId || !payload.sessionId || !payload.delta || !acceptsInstance(payload.instanceId)) return false;
+  function messageStreamId(instanceId: string) {
     const instance = queryClient.getQueryData<ControlPlaneAiSessions>(input.queryKey())
-      ?.instances.find((entry) => entry.instanceId === payload.instanceId);
-    const streamId = streamRecovery.streamId(payload.instanceId) || instance?.streamId;
+      ?.instances.find((entry) => entry.instanceId === instanceId);
+    return streamRecovery.streamId(instanceId) || instance?.streamId;
+  }
+
+  async function recoverActiveMessage(instanceId: string, sessionId: string, signal: AbortSignal) {
+    if (signal.aborted || !acceptsInstance(instanceId)) return;
+    const startedWithStream = messageStreamId(instanceId);
+    const startedWithTurn = snapshotsByInstanceId.value.get(instanceId)?.sessions.find((session) => session.id === sessionId)?.activeTurnId;
+    const { message: snapshot } = await sharedAiSessionsApi.activeMessage(instanceId, sessionId, signal);
+    if (!snapshot || signal.aborted || snapshot.position.offset !== snapshot.text.length) return;
+    const message = snapshot;
+
+    function reconcile() {
+      if (!acceptsInstance(instanceId)) return true;
+      const streamId = messageStreamId(instanceId);
+      if (streamId !== message.position.streamId) return Boolean(streamId && streamId !== startedWithStream);
+      const entry = input.aiSessions()?.instances.find((candidate) => candidate.instanceId === instanceId);
+      if (entry?.streamId !== streamId) return false;
+      const current = entry.aiSessions.sessions.find((session) => session.id === sessionId);
+      const disposition = aiSessionActiveMessageDisposition(current, message, startedWithTurn);
+      if (disposition === "apply") streamingMessages.applyActiveMessage(instanceId, sessionId, streamId, message);
+      return disposition !== "defer";
+    }
+
+    if (reconcile()) return;
+    const key = streamingSessionKey(instanceId, sessionId);
+    deferredMessagePositions.set(key, message.position);
+    const stop = watch(input.aiSessions, () => { if (reconcile()) discard(); });
+    function discard() {
+      stop();
+      if (deferredMessagePositions.get(key) === message.position) deferredMessagePositions.delete(key);
+      signal.removeEventListener("abort", discard);
+    }
+    signal.addEventListener("abort", discard, { once: true });
+  }
+
+  function applyMessageDelta(payload: AiSessionMessageDeltaEvent, options: { replay?: boolean; position?: AiSessionMessagePosition } = {}) {
+    if (!payload?.instanceId || !payload.sessionId || !payload.delta || !acceptsInstance(payload.instanceId)) return false;
+    const streamId = messageStreamId(payload.instanceId);
     if (streamId) {
       streamingMessages.appendDelta({
         identity: {
@@ -108,6 +145,7 @@ export function useAiSessionStore(input: {
         delta: payload.delta,
         generatedAt: payload.generatedAt,
         replay: options.replay,
+        position: options.position,
       });
       return true;
     }
@@ -172,6 +210,10 @@ export function useAiSessionStore(input: {
     instanceWithAiSessions,
     applySnapshotEvent,
     applyMessageDelta,
+    recoverActiveMessage,
+    activeMessageNeedsRecovery: (instanceId: string, sessionId: string) => (
+      streamingMessages.activeMessageNeedsRecovery(instanceId, sessionId, deferredMessagePositions.get(streamingSessionKey(instanceId, sessionId)))
+    ),
     applyTimelineItem,
     applyTimelineItemDelta,
     recoverTimelineItems: timelineItems.recoverConnection,

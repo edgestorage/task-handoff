@@ -276,6 +276,7 @@ import AiAgentIcon from "../../../components/AiAgentIcon.vue";
 import { isAiAgentId, type AiAgentId } from "../../../components/aiAgentIcon";
 import { ScrollArea } from "../../../components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../../components/ui/tooltip";
+import { distanceFromBottom, STREAMING_SCROLL_FOLLOW_THRESHOLD } from "../../../lib/streaming-scroll-follow";
 import {
   aiSessionAppDisplayName,
   aiSessionBasename,
@@ -334,6 +335,7 @@ const emit = defineEmits<{
   editQueuedMessage: [payload: { queueId: string; message: string }];
   editGoal: [];
   latestPrompt: [];
+  latestVisibilityChange: [visible: boolean];
   loadTurnBodies: [];
   loadTurnTimeline: [turnId: string, force?: boolean];
   loadToolActivityWindow: [turnId: string];
@@ -424,12 +426,18 @@ const permissionModes = computed(() => directoryAiSessionProviderCapability(
   props.card.session.agent,
 )?.permissionModes || []);
 const promptStickyPlaceholderHeight = ref(0);
+const detailAtLatest = ref(false);
+const latestVisible = computed(() => props.timelineMode === "compact"
+  ? props.promptCount > 0 && props.promptIndex >= props.promptCount - 1
+  : detailAtLatest.value);
+watch(latestVisible, (visible) => emit("latestVisibilityChange", visible), { immediate: true });
 defineExpose({ focusComposer: () => composerEl.value?.focus() });
 let detailScrollViewport: HTMLElement | undefined;
 let detailScrollLayoutRevision = 0;
 let detailScrollLayoutPending = false;
 let promptStickyThreshold = 0;
 let promptResizeObserver: ResizeObserver | undefined;
+let contentResizeObserver: ResizeObserver | undefined;
 let activeResize:
   | {
       handle: ResizeHandle;
@@ -569,10 +577,13 @@ function updatePromptLayout() {
 
 function stopObservingDetailScroll() {
   detailScrollViewport?.removeEventListener("scroll", handleDetailScroll);
+  contentResizeObserver?.disconnect();
+  contentResizeObserver = undefined;
   detailScrollViewport = undefined;
   detailScrollLayoutRevision += 1;
   detailScrollLayoutPending = false;
   detailScrolled.value = false;
+  detailAtLatest.value = false;
   promptStickyPlaceholderHeight.value = 0;
   promptStickyThreshold = 0;
 }
@@ -582,12 +593,20 @@ function observeDetailScroll() {
   const viewport = dockRoot.value?.querySelector<HTMLElement>(".ai-board-floating-scroll [data-task-handoff-scroll-viewport]");
   if (!viewport) return;
   detailScrollViewport = viewport;
+  if (typeof ResizeObserver !== "undefined") {
+    const content = dockRoot.value?.querySelector<HTMLElement>(".ai-board-floating-content");
+    if (content) {
+      contentResizeObserver = new ResizeObserver(updateDetailAtLatest);
+      contentResizeObserver.observe(content);
+    }
+  }
   updatePromptStickyThreshold();
   viewport.addEventListener("scroll", handleDetailScroll, { passive: true });
   handleDetailScroll();
 }
 
 function handleDetailScroll() {
+  updateDetailAtLatest();
   if (detailScrollLayoutPending) return;
   const scrollTop = detailScrollViewport?.scrollTop || 0;
   if (!detailScrolled.value && promptStickyThreshold <= 0) {
@@ -600,6 +619,16 @@ function handleDetailScroll() {
     promptStickyPlaceholderHeight.value = 0;
     detailScrolled.value = false;
   }
+}
+
+function updateDetailAtLatest() {
+  const viewport = detailScrollViewport;
+  detailAtLatest.value = Boolean(
+    viewport
+    && viewport.clientHeight > 0
+    && viewport.scrollHeight > 0
+    && distanceFromBottom(viewport) <= STREAMING_SCROLL_FOLLOW_THRESHOLD,
+  );
 }
 
 async function enterDetailStickyLayout() {
@@ -646,7 +675,10 @@ watch(
     detailScrolled.value = false;
     promptStickyPlaceholderHeight.value = 0;
     promptStickyThreshold = 0;
-    void nextTick(observePrompt);
+    void nextTick(() => {
+      observePrompt();
+      observeDetailScroll();
+    });
   },
 );
 
@@ -672,6 +704,7 @@ onBeforeUnmount(() => {
   stopResize();
   stopObservingDetailScroll();
   promptResizeObserver?.disconnect();
+  contentResizeObserver?.disconnect();
   window.removeEventListener("resize", handleViewportResize);
 });
 </script>

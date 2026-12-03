@@ -5,6 +5,7 @@ import test from "node:test";
 const storyView = fs.readFileSync(new URL("../src/apps/control-plane/story/StoryView.vue", import.meta.url), "utf8");
 const agentView = fs.readFileSync(new URL("../src/apps/control-plane/agent/AgentView.vue", import.meta.url), "utf8");
 const resizablePane = fs.readFileSync(new URL("../src/apps/control-plane/shared/useResizablePane.ts", import.meta.url), "utf8");
+const stickyGroupHeaders = fs.readFileSync(new URL("../src/apps/control-plane/story/useStickyGroupHeaders.ts", import.meta.url), "utf8");
 
 test("Story uses the same solid workspace background as AI Session", () => {
   assert.match(storyView, /\.story-view \{[^}]*background:var\(--workspace-bg\);/);
@@ -53,11 +54,15 @@ test("Story sidebar puts creation and list options on one row", () => {
 test("Story group headers use one native sticky row with a conditional fade", () => {
   assert.doesNotMatch(storyView, /class="story-tree story-tree-pinned"/);
   assert.doesNotMatch(storyView, /story-tree-row-pinned/);
+  assert.match(storyView, /useStickyGroupHeaders\(\{/);
   assert.match(storyView, /\.story-tree \{ contain:paint; \}/);
   assert.match(storyView, /\.story-tree-story-row \{ position:sticky; z-index:2; top:0;/);
   assert.match(storyView, /'story-tree-sticky-active': stickyStoryKey === storySortKey\(story\)/);
   assert.match(storyView, /\.story-tree-sticky-active \.story-tree-story-row::after \{[\s\S]*?background:linear-gradient\(180deg,var\(--workspace-bg\),rgb\(from var\(--workspace-bg\) r g b \/ 0\)\);[^}]*pointer-events:none;/);
-  assert.match(storyView, /if \(viewport\.scrollTop <= 0\) \{\s*stickyStoryKey\.value = "";\s*return;\s*\}/);
+  assert.doesNotMatch(storyView, /onUpdated\(scheduleStoryStickyUpdate\)/);
+  assert.match(stickyGroupHeaders, /export function stickyGroupKeyAt\([\s\S]*?while \(low < high\)/);
+  assert.match(stickyGroupHeaders, /viewport\.addEventListener\("scroll", updateActiveKey/);
+  assert.match(stickyGroupHeaders, /new ResizeObserver\(scheduleMeasure\)/);
 });
 
 test("Story list sidebar animates only its expand and collapse", () => {

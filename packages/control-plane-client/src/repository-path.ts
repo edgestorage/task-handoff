@@ -22,6 +22,11 @@ function normalizeRelativePath(value: string) {
   return segments.join("/");
 }
 
+function normalizeWindowsDriveAlias(path: string, repositoryRoot: string | undefined) {
+  if (!repositoryRoot || !/^[a-z]:(?:\/|$)/i.test(repositoryRoot)) return path;
+  return path.replace(/^\/([a-z]:)(?=\/|$)/i, "$1");
+}
+
 export type RepositoryFileLocation = {
   column?: number;
   line?: number;
@@ -69,6 +74,7 @@ export function repositoryFileLocation(href: string, context: RepositoryContext)
   path = decodePath(path).replaceAll("\\", "/");
 
   const repositoryRoot = context.repositoryRoot?.replaceAll("\\", "/").replace(/\/+$/, "");
+  path = normalizeWindowsDriveAlias(path, repositoryRoot);
   const absolute = path.startsWith("/") || /^[a-z]:\//i.test(path);
   if (absolute) {
     if (!repositoryRoot) return undefined;

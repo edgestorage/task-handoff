@@ -10,6 +10,8 @@ export const stories = {
     unavailable: "Unavailable",
     loadingNodes: "Loading Stories from {count} nodes...",
     unavailableNodes: "Stories from {count} nodes are unavailable",
+    retryNode: "Reload Stories from {name}",
+    retryUnavailableNodes: "Reload unavailable Stories",
   },
   archived: "Archived",
   assistant: {

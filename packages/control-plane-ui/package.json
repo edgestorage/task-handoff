@@ -17,6 +17,7 @@
     "@lucide/vue": "^1.21.0",
     "@tanstack/vue-query": "^5.91.2",
     "@tanstack/vue-virtual": "^3.13.29",
+    "@task-handoff/assistant-portrait": "workspace:*",
     "@task-handoff/control-plane-client": "workspace:*",
     "@task-handoff/core": "workspace:*",
     "@task-handoff/protocol": "workspace:*",

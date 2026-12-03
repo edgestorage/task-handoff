@@ -315,7 +315,7 @@
                     :can-open-terminal="Boolean(terminalLaunchAppId)"
                     :can-fork="session.actions?.fork === true"
                     :can-rename="session.actions?.rename === true"
-                    :is-forking="forkingAiSessionId === session.id"
+                    :is-forking="isForking(instance.id, session.id)"
                     :is-marking-unread="markingUnreadSessionId === session.id"
                     :is-opening-terminal="launchingApp"
                     :is-stopping-app-session="stoppingAppSessionId === session.id"
@@ -675,24 +675,19 @@
                     :aria-label="t('sessions.panel.searchProjects')"
                   />
                   <ScrollArea type="auto" :horizontal="false" class="session-ai-project-list">
-                    <DropdownMenuItem v-for="folder in filteredNewSessionBuiltinFolders" :key="folder.id" class="session-ai-project-item session-ai-project-folder-item" @select="newSessionFolderId = folder.id">
-                      <Sparkles :size="15" />
-                      <span class="session-ai-project-folder-copy">
-                        <strong>{{ nodeLocalFolderDisplayName(folder, locale) }}</strong>
-                        <small>{{ folder.path }}</small>
-                      </span>
-                      <Check v-if="newSessionFolderId === folder.id" :size="15" />
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator v-if="filteredNewSessionBuiltinFolders.length && filteredNewSessionFolders.length" />
-                    <DropdownMenuItem v-for="folder in filteredNewSessionFolders" :key="folder.id" class="session-ai-project-item session-ai-project-folder-item" @select="newSessionFolderId = folder.id">
-                      <Folder :size="15" />
-                      <span class="session-ai-project-folder-copy">
-                        <strong>{{ nodeLocalFolderDisplayName(folder, locale) }}</strong>
-                        <small>{{ folder.path }}</small>
-                      </span>
-                      <Check v-if="newSessionFolderId === folder.id" :size="15" />
-                    </DropdownMenuItem>
-                    <p v-if="!filteredNewSessionFolders.length && !filteredNewSessionBuiltinFolders.length" class="session-ai-project-empty">{{ t("sessions.panel.noProjects") }}</p>
+                    <template v-for="(group, index) in newSessionFolderGroups" :key="group.id">
+                      <DropdownMenuSeparator v-if="index > 0" />
+                      <DropdownMenuItem v-for="folder in group.folders" :key="folder.id" class="session-ai-project-item session-ai-project-folder-item" @select="newSessionFolderId = folder.id">
+                        <Sparkles v-if="folder.origin === 'builtin'" :size="15" />
+                        <Folder v-else :size="15" />
+                        <span class="session-ai-project-folder-copy">
+                          <strong>{{ nodeLocalFolderDisplayName(folder, locale) }}</strong>
+                          <small>{{ folder.path }}</small>
+                        </span>
+                        <Check v-if="newSessionFolderId === folder.id" :size="15" />
+                      </DropdownMenuItem>
+                    </template>
+                    <p v-if="!newSessionFolderGroups.length" class="session-ai-project-empty">{{ t("sessions.panel.noProjects") }}</p>
                   </ScrollArea>
                   <template v-if="instance.source.type === 'local-folder'">
                     <DropdownMenuSeparator />
@@ -1017,7 +1012,7 @@
                 <DropdownMenuItem
                   v-if="selectedForkTurn"
                   class="session-ai-detail-actions-menu-item"
-                  :disabled="forkingAiSessionId === selectedSession.id"
+                  :disabled="isForking(instance.id, selectedSession.id)"
                   @select="forkSession(selectedSession, 'current', selectedForkTurn.id)"
                 >
                   <Split :size="14" />
@@ -1450,18 +1445,11 @@
       @confirm="confirmNewSessionWorktree"
       @update:open="setNewSessionWorktreeDialogOpen"
     />
-    <AlertDialog :open="Boolean(pendingBusyFork)" @update:open="(open) => !open && (pendingBusyFork = undefined)">
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{{ t("sessions.actions.forkBusyTitle") }}</AlertDialogTitle>
-          <AlertDialogDescription>{{ t("sessions.actions.forkBusyDescription") }}</AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>{{ t("common.actions.cancel") }}</AlertDialogCancel>
-          <AlertDialogAction @click="confirmBusyFork">{{ t("sessions.actions.forkConfirm") }}</AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <AiSessionForkConfirmDialog
+      :open="Boolean(pendingBusyFork)"
+      @update:open="(open) => !open && (pendingBusyFork = undefined)"
+      @confirm="confirmBusyFork"
+    />
     <AiSessionRenameDialog
       :instance-id="instance.id"
       :open="Boolean(renameSessionTarget)"
@@ -1500,6 +1488,7 @@ import { formatRelativeTime } from "../../../i18n/presentation";
 import type { SupportedLocale } from "../../../i18n/locale";
 import { translateApiError } from "../../../i18n/apiError";
 import { waitForAiSessionProjection } from "../ai-session-projection";
+import { useAiSessionFork, type AiSessionForkMode } from "../useAiSessionFork";
 import { ArrowLeft, Ban, Boxes, Check, ChevronDown, ChevronRight, CircleHelp, ExternalLink, Filter, Folder, FolderOpen, GitBranch, History, LoaderCircle, Mail, MessageSquare, MessageSquarePlus, Monitor, MoreHorizontal, PanelLeftOpen, Pencil, Plus, SearchX, Server, SlidersHorizontal, Sparkles, Split, Square, SquareTerminal, X } from "@lucide/vue";
 import { instanceStatusKeys, translateStatus } from "../../../i18n/status";
 import { useQueryClient } from "@tanstack/vue-query";
@@ -1514,9 +1503,9 @@ import AiSessionGoalBadge from "../../../components/ai-session/AiSessionGoalBadg
 import AiSessionStickyContext from "../../../components/ai-session/AiSessionStickyContext.vue";
 import AiAgentIcon from "../../../components/AiAgentIcon.vue";
 import { isAiAgentId, type AiAgentId } from "../../../components/aiAgentIcon";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../../components/ui/alert-dialog";
+import AiSessionForkConfirmDialog from "../../../components/ai-session/AiSessionForkConfirmDialog.vue";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
-import { bindAiSessionTrigger, checkoutAiSessionWorkspaceBranch, closeAiSession, createAiSession, createNodeLocalFolder, editAiSessionQueuedMessage, forkAiSession, getAiSessionHistory, getAiSessionHistoryDetail, getAiSessionWorkspace, interruptAiSession, listNodeFolderPlaces, listNodeFolderTree, listNodeLocalFolders, markAiSessionRead, markAiSessionUnread, openAiSessionApp, removeAiSessionQueuedMessage, reorderAiSessionQueuedMessages, resolveAiSessionApproval, resumeAiSession, retryAiSessionQueuedMessage, sendAiSessionMessage, setAiSessionQueuePaused, steerAiSessionQueuedMessage, unbindAiSessionTrigger, updateAiSessionModelSelection, updateAiSessionReasoningEffort, updateControlledInstance, updateNodeLocalFolder, uploadAiSessionAttachment, useControlPlaneSettingsQuery, useControlPlaneTriggersQuery, useModelsQuery, useStoriesQuery } from "../../../api/queries";
+import { bindAiSessionTrigger, checkoutAiSessionWorkspaceBranch, closeAiSession, createAiSession, createNodeLocalFolder, editAiSessionQueuedMessage, getAiSessionHistory, getAiSessionHistoryDetail, getAiSessionWorkspace, interruptAiSession, listNodeFolderPlaces, listNodeFolderTree, listNodeLocalFolders, markAiSessionRead, markAiSessionUnread, openAiSessionApp, removeAiSessionQueuedMessage, reorderAiSessionQueuedMessages, resolveAiSessionApproval, resumeAiSession, retryAiSessionQueuedMessage, sendAiSessionMessage, setAiSessionQueuePaused, steerAiSessionQueuedMessage, unbindAiSessionTrigger, updateAiSessionModelSelection, updateAiSessionReasoningEffort, updateControlledInstance, updateNodeLocalFolder, uploadAiSessionAttachment, useControlPlaneSettingsQuery, useControlPlaneTriggersQuery, useModelsQuery, useStoriesQuery } from "../../../api/queries";
 import { createRepositoryWorkspaceWorktree, getRepositoryContext } from "../../../api/repository";
 import { controlPlaneQueryKeys } from "../../../api/queryKeys.ts";
 import { executeAiSessionCommand } from "../../../api/ai-session-commands";
@@ -1736,6 +1725,7 @@ const props = defineProps<{
   creationEmbedded?: boolean;
   creationMode?: "session" | "preset";
   creationOnly?: boolean;
+  creationPinnedFolderIds?: readonly string[];
   creationSubmitDisabled?: boolean;
   creationSubmitting?: boolean;
   creationStoryId?: string;
@@ -2139,17 +2129,6 @@ async function setTimelineViewMode(value: unknown) {
   handleDetailScroll();
 }
 
-watch(() => ({
-  id: selectedSession.value?.id,
-  unread: selectedSession.value?.unread,
-  updatedAt: selectedSession.value?.updatedAt,
-}), (current, previous) => {
-  if (!current.id || !current.unread) return;
-  const opened = current.id !== previous?.id;
-  const newActivity = previous?.unread === false && current.updatedAt !== previous.updatedAt;
-  if (!opened && !newActivity) return;
-  void markAiSessionRead(props.instance.id, current.id).catch(() => undefined);
-}, { immediate: true });
 const repositoryAiAgent = computed<"codex" | "claude" | "opencode" | undefined>(() => {
   const agent = selectedSession.value?.agent;
   return agent === "codex" || agent === "claude" || agent === "opencode" ? agent : undefined;
@@ -2480,16 +2459,14 @@ const newProjectPicker = useNodeStorageFolderPicker({
     await queryClient.invalidateQueries({ queryKey: ["control-plane-node-local-folders", props.instance.nodeId] });
   },
 });
-const filteredNewSessionFolders = computed(() => {
-  return filterInstanceCwdFolders(partitionInstanceCwdFolders(newSessionFolders.value).user, newSessionFolderQuery.value, locale.value as string);
-});
-// Built-in projects are product-shipped, so they are not mixed into the user's
-// project list; the menu renders them above a plain separator instead.
-const newSessionBuiltinFolders = computed(() => {
-  return partitionInstanceCwdFolders(newSessionFolders.value).builtin;
-});
-const filteredNewSessionBuiltinFolders = computed(() => {
-  return filterInstanceCwdFolders(newSessionBuiltinFolders.value, newSessionFolderQuery.value, locale.value as string);
+const newSessionFolderGroups = computed(() => {
+  const matchingFolders = filterInstanceCwdFolders(newSessionFolders.value, newSessionFolderQuery.value, locale.value as string);
+  const { pinned, builtin, user } = partitionInstanceCwdFolders(matchingFolders, props.creationPinnedFolderIds);
+  return [
+    { id: "pinned", folders: pinned },
+    { id: "builtin", folders: builtin },
+    { id: "user", folders: user },
+  ].filter((group) => group.folders.length > 0);
 });
 const filteredNewSessionBranches = computed(() => {
   const query = newSessionBranchQuery.value.trim().toLowerCase();
@@ -2745,6 +2722,26 @@ const detailLayoutAnchor = createLayoutScrollAnchor(
 const isFollowingLatest = ref(true);
 const isSmoothFollowingLatest = ref(false);
 const detailCanScroll = ref(false);
+const selectedSessionShowsLatest = computed(() => {
+  const session = selectedSession.value;
+  if (!session) return false;
+  if (effectiveTimelineViewMode.value === "full") return isFollowingLatest.value;
+  return promptIndexFor(session) >= latestPromptIndex(session);
+});
+let markingReadSessionId = "";
+watch(() => ({
+  id: selectedSession.value?.id,
+  unread: selectedSession.value?.unread,
+  updatedAt: selectedSession.value?.updatedAt,
+  showsLatest: selectedSessionShowsLatest.value,
+}), (current) => {
+  if (!current.id || !current.unread || !current.showsLatest) return;
+  if (markingReadSessionId === current.id) return;
+  markingReadSessionId = current.id;
+  void markAiSessionRead(props.instance.id, current.id).catch(() => undefined).finally(() => {
+    if (markingReadSessionId === current.id) markingReadSessionId = "";
+  });
+}, { immediate: true });
 const compactTurnNavigationActive = ref(false);
 let compactTurnWheelDelta = 0;
 let compactTurnWheelResetTimer: ReturnType<typeof setTimeout> | undefined;
@@ -2754,9 +2751,7 @@ const stoppingAppSessionId = ref("");
 const markingUnreadSessionId = ref("");
 const renameSessionTarget = ref<AiSessionSummary>();
 const openingAiSessionId = ref("");
-const forkingAiSessionId = ref("");
-const forkRequestIds = new Map<string, string>();
-const pendingBusyFork = ref<{ session: AiSessionSummary; mode: "current" | "managed-worktree"; throughTurnId?: string }>();
+const { isForking, pendingBusyFork, confirmBusyFork, requestFork } = useAiSessionFork();
 const triggerBusyKey = ref("");
 const triggers = useControlPlaneTriggersQuery();
 const triggerTemplates = computed(() => triggers.data.value?.triggers || []);
@@ -4579,42 +4574,13 @@ function onStoryAssignFailed(_target: AiSessionStoryTarget, error: unknown) {
   showControlPlaneToast(translateApiError(error, t, t("sessions.actions.storyAssignFailed")), "error");
 }
 
-async function forkSession(session: AiSessionSummary, mode: "current" | "managed-worktree" = "current", throughTurnId?: string) {
-  if (!throughTurnId && (session.status === "running" || session.status === "waiting")) {
-    pendingBusyFork.value = { session, mode };
-    return;
-  }
-  await performFork(session, mode, throughTurnId);
-}
-
-function confirmBusyFork() {
-  const pending = pendingBusyFork.value;
-  pendingBusyFork.value = undefined;
-  if (pending) void performFork(pending.session, pending.mode, pending.throughTurnId);
-}
-
-async function performFork(session: AiSessionSummary, mode: "current" | "managed-worktree", throughTurnId?: string) {
-  if (forkingAiSessionId.value || session.actions?.fork !== true) return;
-  forkingAiSessionId.value = session.id;
-  const requestKey = `${session.id}:${mode}:${throughTurnId || "latest"}`;
-  const clientRequestId = forkRequestIds.get(requestKey) || createBrowserUuid();
-  forkRequestIds.set(requestKey, clientRequestId);
-  const loadingToast = showDelayedControlPlaneLoadingToast(t("sessions.actions.forking"));
-  try {
-    const result = await forkAiSession(props.instance.id, session.id, { clientRequestId, ...(throughTurnId ? { throughTurnId } : {}), workspace: { mode } });
-    const forked = await waitForAiSessionProjection(() => props.instance.aiSessions?.sessions.find(
-      (candidate) => candidate.id === result.aiSessionId && candidate.providerSessionId === result.providerSessionId,
-    ));
-    if (!forked) throw new Error(t("sessions.panel.forkProjectionPending"));
-    selectSession(forked.id);
-    forkRequestIds.delete(requestKey);
-  } catch (error) {
-    loadingToast.dismiss();
-    showControlPlaneToast(translateApiError(error, t, t("sessions.panel.forkFailed")), "error");
-  } finally {
-    loadingToast.dismiss();
-    forkingAiSessionId.value = "";
-  }
+function forkSession(session: AiSessionSummary, mode: AiSessionForkMode, throughTurnId?: string) {
+  const instanceId = props.instance.id;
+  return requestFork(instanceId, session, mode, (result) => props.instance.id === instanceId
+    ? props.instance.aiSessions?.sessions.find(
+        (candidate) => candidate.id === result.aiSessionId && candidate.providerSessionId === result.providerSessionId,
+      )
+    : undefined, (forked) => selectSession(forked.id), throughTurnId);
 }
 
 function boundTriggers(session: AiSessionSummary) {

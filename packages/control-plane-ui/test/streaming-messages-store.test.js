@@ -78,6 +78,46 @@ test("received text advances directly for the renderer", () => {
   assert.equal(entry.value.status, "streaming");
 });
 
+test("switching back restores a missing prefix and merges a batch overlapping the HTTP snapshot", () => {
+  const store = createStreamingMessagesStore();
+  const message = identity();
+  const position = (offset) => ({ streamId: "stream_1", itemSequence: 1, offset });
+  const push = (offset, delta) => store.appendDelta({ identity: message, streamId: "stream_1", position: position(offset), delta });
+  push(3, "bc bc");
+  assert.equal(store.activeMessage(message.instanceId, message.sessionId).value, undefined);
+  assert.equal(store.activeMessageNeedsRecovery(message.instanceId, message.sessionId), true);
+  assert.equal(store.applyActiveMessage(message.instanceId, message.sessionId, "stream_1", { ...message, text: "😀abc", position: position(5) }), true);
+  push(3, "bc bc");
+  push(8, " bc");
+  assert.equal(store.message(message).value.receivedText, "😀abc bc bc");
+  assert.equal(store.activeMessageNeedsRecovery(message.instanceId, message.sessionId), false);
+});
+
+test("a positioned snapshot cannot displace a newer item, even before its prefix is loaded", () => {
+  const store = createStreamingMessagesStore();
+  const older = identity();
+  const newer = identity({ itemId: "item_2" });
+  const position = (itemSequence, offset) => ({ streamId: "stream_1", itemSequence, offset });
+  store.appendDelta({ identity: newer, streamId: "stream_1", position: position(2, 3), delta: " remainder" });
+  assert.equal(store.applyActiveMessage(older.instanceId, older.sessionId, "stream_1", { ...older, text: "older", position: position(1, 5) }), false);
+  store.applyActiveMessage(newer.instanceId, newer.sessionId, "stream_1", { ...newer, text: "new", position: position(2, 3) });
+  assert.equal(store.activeMessage(newer.instanceId, newer.sessionId).value.value.receivedText, "new remainder");
+});
+
+test("terminal Turn authority wins over a positioned read and late deltas", () => {
+  const store = createStreamingMessagesStore();
+  const message = identity();
+  const position = (offset) => ({ streamId: "stream_1", itemSequence: 1, offset });
+  store.appendDelta({ identity: message, streamId: "stream_1", position: position(4), delta: " suffix" });
+  store.applyAuthoritativeTurnBody(message.instanceId, message.sessionId, {
+    id: message.turnId, status: "completed", revision: 2, lastMessageItemId: message.itemId, lastMessage: "full suffix",
+  });
+  assert.equal(store.applyActiveMessage(message.instanceId, message.sessionId, "stream_1", { ...message, text: "full", position: position(4) }), false);
+  store.appendDelta({ identity: message, streamId: "stream_1", position: position(0), delta: "full" });
+  assert.equal(store.activeMessageNeedsRecovery(message.instanceId, message.sessionId), false);
+  assert.equal(store.message(message)?.value.status === "streaming", false);
+});
+
 test("authoritative completion corrects received text and sets its terminal state", () => {
   const store = createStreamingMessagesStore();
   const id = identity();
@@ -202,6 +242,40 @@ test("a running Turn body cannot reactivate an older assistant item in the same 
   assert.equal(previousEntry.value.receivedText, "previous authoritative response");
   assert.equal(store.activeMessage("instance_1", "session_1").value, currentEntry);
   assert.equal(currentEntry.value.receivedText, "current response");
+});
+
+test("a running Turn body restores a missed assistant item proven newer by the Timeline", () => {
+  const store = createStreamingMessagesStore();
+  const previous = identity({ turnId: "provider-turn", itemId: "item_previous" });
+  const replacement = identity({ turnId: "provider-turn", itemId: "item_restored" });
+  const previousEntry = store.appendDelta({ identity: previous, streamId: "stream_1", delta: "previous response" });
+  const body = {
+    id: "turn_1", providerTurnId: "provider-turn", status: "running", revision: 3,
+    lastMessageItemId: replacement.itemId, lastMessage: "restored response", updatedAt: "2026-07-18T00:00:04.000Z",
+  };
+
+  assert.equal(store.applyAuthoritativeTurnBody(previous.instanceId, previous.sessionId, body, [previous.itemId, replacement.itemId]), true);
+  const active = store.activeMessage(previous.instanceId, previous.sessionId);
+  assert.equal(active.value, store.message(replacement));
+  assert.equal(active.value.value.receivedText, "restored response");
+  assert.equal(previousEntry.value.receivedText, "previous response");
+
+  store.appendDelta({ identity: replacement, streamId: "stream_1", delta: " continued", generatedAt: "2026-07-18T00:00:05.000Z" });
+  assert.equal(active.value.value.receivedText, "restored response continued");
+});
+
+test("a running Turn body for an unseen item cannot interrupt a stream absent from the Timeline", () => {
+  const store = createStreamingMessagesStore();
+  const live = identity({ itemId: "item_streaming" });
+  const liveEntry = store.appendDelta({ identity: live, streamId: "stream_1", delta: "partial live text" });
+  const body = {
+    id: live.turnId, status: "running", revision: 3,
+    lastMessageItemId: "item_missed", lastMessage: "an earlier response", updatedAt: "2026-07-18T00:00:04.000Z",
+  };
+
+  assert.equal(store.applyAuthoritativeTurnBody(live.instanceId, live.sessionId, body, [body.lastMessageItemId]), false);
+  assert.equal(store.activeMessage(live.instanceId, live.sessionId).value, liveEntry);
+  assert.equal(liveEntry.value.receivedText, "partial live text");
 });
 
 test("a new instance stream discards every stale message projection", () => {

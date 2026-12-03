@@ -1,10 +1,10 @@
-import { Pressable, StyleSheet, Text } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { useMobileTheme } from '../components/theme';
 import { mobileWebType } from '../components/mobile-web-typography';
 import { SessionStatusIndicator } from './SessionStatusIndicator';
 
-export function RunningTurnCapsule({ label, onPress }: { label: string; onPress(): void }) {
+export function RunningTurnCapsule({ label, onPress, unread = false }: { label: string; onPress(): void; unread?: boolean }) {
   const { colors } = useMobileTheme();
   return <Pressable
     accessibilityLabel={label}
@@ -17,7 +17,9 @@ export function RunningTurnCapsule({ label, onPress }: { label: string; onPress(
     ]}
     testID="session-latest-running-capsule"
   >
-    <SessionStatusIndicator group="active" label={label} size={14} />
+    {unread
+      ? <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.unreadDot, { backgroundColor: colors.primary }]} testID="session-latest-unread-dot" />
+      : <SessionStatusIndicator group="active" label={label} size={14} />}
     <Text numberOfLines={1} style={[styles.label, { color: colors.textMuted }]}>{label}</Text>
   </Pressable>;
 }
@@ -45,6 +47,11 @@ const styles = StyleSheet.create({
     fontSize: mobileWebType.small,
     fontWeight: '400',
     lineHeight: mobileWebType.smallLine,
+  },
+  unreadDot: {
+    borderRadius: 4,
+    height: 8,
+    width: 8,
   },
   pressed: { opacity: 0.68 },
 });

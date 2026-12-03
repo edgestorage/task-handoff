@@ -4795,7 +4795,9 @@ mod tests {
             .expect("provider acknowledgement");
         assert_eq!(dispatched.action.queue_id, queued.action.queue_id);
         assert_eq!(
-            provider.start_calls.load(std::sync::atomic::Ordering::Relaxed),
+            provider
+                .start_calls
+                .load(std::sync::atomic::Ordering::Relaxed),
             1
         );
         assert!(dispatched.session.queue.items.is_empty());

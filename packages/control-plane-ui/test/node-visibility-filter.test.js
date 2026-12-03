@@ -215,7 +215,7 @@ test("Story list renders nodes as they answer and hints at the remaining nodes",
   assert.doesNotMatch(storyView, /useStoriesQuery/);
   assert.doesNotMatch(storyView, /story-loading-overlay/);
   assert.match(storyView, /<div v-if="storyLoadingNodeIds\.length" class="story-node-load" role="status" aria-live="polite">[\s\S]*stories\.nodeLoad\.loadingNodes/);
-  assert.match(storyView, /<div v-if="storyUnavailableNodeIds\.length" class="story-node-load" data-state="warning">[\s\S]*stories\.nodeLoad\.unavailableNodes/);
+  assert.match(storyView, /<button[\s\S]*?v-if="storyUnavailableNodeIds\.length"[\s\S]*?class="story-node-load story-node-load-retry"[\s\S]*?stories\.nodeLoad\.unavailableNodes/);
   assert.match(storyView, /v-if="!stories\.length && !storiesPending && !localAssistantPlaceholderVisible" class="story-empty"/);
   assert.match(storyView, /async function load\(nodeId\?: string\) \{[\s\S]*storyCatalog\.refetch\(nodeId\)/);
   assert.match(storyView, /await load\(story\.ownerNodeId\);/);

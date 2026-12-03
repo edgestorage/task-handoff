@@ -22,6 +22,7 @@ import type { MobileControlPlaneProfile } from './profile';
 import { mobileProfileStore, mobileSecureStore } from './runtime';
 import {
   MOBILE_CONTROL_PLANE_CLOSED_MESSAGE,
+  mergeMobileAiSessionTransientDemand,
   MobileControlPlaneTransportError,
   mobileControlPlaneClosedErrorCode,
 } from './transport';
@@ -542,21 +543,7 @@ export class MobileControlPlaneConnectionCoordinator {
   }
 
   private aggregateTransientDemand(): AiSessionTransientSubscription {
-    const instanceIds = new Set<string>();
-    const timelineSessions = new Map<string, { instanceId: string; sessionId: string }>();
-    let allInstances = false;
-    let timelineAllSessions = false;
-    for (const demand of this.transientDemands.values()) {
-      allInstances ||= demand.messageDeltas.allInstances;
-      timelineAllSessions ||= demand.timelineAllSessions;
-      for (const instanceId of demand.messageDeltas.instanceIds) instanceIds.add(instanceId);
-      for (const session of demand.timelineSessions) timelineSessions.set(`${session.instanceId}\0${session.sessionId}`, session);
-    }
-    return {
-      messageDeltas: { allInstances, instanceIds: [...instanceIds] },
-      timelineAllSessions,
-      timelineSessions: [...timelineSessions.values()],
-    };
+    return mergeMobileAiSessionTransientDemand(this.transientDemands.values());
   }
 
   private scheduleReconnect(epoch: number, abortController: AbortController, cause?: unknown) {

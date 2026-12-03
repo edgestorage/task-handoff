@@ -32,6 +32,7 @@ type ActiveAiSessions = {
   client?: ControlPlaneClient;
   controlPlaneId?: string;
   refresh(): Promise<void>;
+  watchActiveMessage?(instanceId: string, sessionId: string): () => void;
   state: ReturnType<typeof mobileAiSessionStore.profile>;
 };
 
@@ -103,7 +104,11 @@ function ActiveAiSessionsBoundary({ children }: { children: ReactNode }) {
     if (!controller) throw new Error('The active Control Plane AI Sessions are unavailable.');
     await controller.refresh();
   }, [controller]);
-  const runtimeValue = useMemo(() => ({ actions, client: runtime.api, controlPlaneId: runtime.controlPlaneId, refresh }), [actions, refresh, runtime.api, runtime.controlPlaneId]);
+  const coordinator = runtime.coordinator;
+  const watchActiveMessage = useMemo(() => controller && coordinator
+    ? (instanceId: string, sessionId: string) => controller.watchActiveMessage(instanceId, sessionId, (demand) => coordinator.registerAiSessionTransientDemand(demand))
+    : undefined, [controller, coordinator]);
+  const runtimeValue = useMemo(() => ({ actions, client: runtime.api, controlPlaneId: runtime.controlPlaneId, refresh, watchActiveMessage }), [actions, refresh, runtime.api, runtime.controlPlaneId, watchActiveMessage]);
   const value = useMemo(() => ({ ...runtimeValue, state }), [runtimeValue, state]);
   return createElement(ActiveAiSessionsRuntimeContext.Provider, { value: runtimeValue },
     createElement(ActiveAiSessionsContext.Provider, { value }, children),
@@ -133,8 +138,9 @@ export function useActiveAiSessionsSnapshot() {
   );
 }
 
-export function useActiveAiSessionView(controlPlaneId: string | undefined, instanceId: string, sessionId: string) {
+export function useActiveAiSessionView(controlPlaneId: string | undefined, instanceId: string, sessionId: string, focused = true) {
   const runtime = useMobileControlPlaneRuntime();
+  const active = useActiveAiSessionsRuntime();
   const viewKey = JSON.stringify([controlPlaneId || '', instanceId, sessionId]);
   const summary = useSyncExternalStore(
     (listener) => controlPlaneId
@@ -171,17 +177,9 @@ export function useActiveAiSessionView(controlPlaneId: string | undefined, insta
     setBodyRetry((value) => value + 1);
   }, []);
   useEffect(() => {
-    if (!controlPlaneId || runtime.controlPlaneId !== controlPlaneId || !instanceId || !sessionId || !runtime.coordinator) return;
-    const dispose = runtime.coordinator.registerAiSessionTransientDemand({
-      messageDeltas: { allInstances: false, instanceIds: [instanceId] },
-      timelineAllSessions: false,
-      timelineSessions: [{ instanceId, sessionId }],
-    });
-    // Persistent AI Session events already keep the store authoritative. This
-    // only opens the live transient window; history recovers through the
-    // Timeline/Turn HTTP sync reads instead of a WebSocket replay cursor.
-    return dispose;
-  }, [controlPlaneId, instanceId, runtime.controlPlaneId, runtime.coordinator, sessionId]);
+    if (!focused || !controlPlaneId || active.controlPlaneId !== controlPlaneId || !instanceId || !sessionId) return;
+    return active.watchActiveMessage?.(instanceId, sessionId);
+  }, [active.controlPlaneId, active.watchActiveMessage, controlPlaneId, focused, instanceId, sessionId]);
   useEffect(() => {
     if (!controlPlaneId || runtime.controlPlaneId !== controlPlaneId || !runtime.api || !detailRevision) return;
     const abort = new AbortController();

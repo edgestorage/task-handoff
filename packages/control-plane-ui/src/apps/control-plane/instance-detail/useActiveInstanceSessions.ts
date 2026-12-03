@@ -1,5 +1,5 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch, type ComputedRef, type Ref } from "vue";
-import { launchAppSession, markAiSessionRead, stopAppSession } from "../../../api/queries";
+import { launchAppSession, stopAppSession } from "../../../api/queries";
 import type { AiSessionSummary, InstanceBoardItem, InstanceBoardItemWithAppSessions, InstanceWithAiSessions } from "../../../api/types";
 import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-apps";
 import {
@@ -730,11 +730,11 @@ export function useActiveInstanceSessions({
   }
 
   function selectAiSessionAppTab(instanceId: string, tab: SessionTab, session?: AiSessionSummary) {
-    const alreadySelected = selectedSessionKeys[instanceId] === tab.key && focusedSessionPanes[instanceId] === "left";
     selectedSessionKeys[instanceId] = tab.key;
     focusedSessionPanes[instanceId] = "left";
     rememberSessionKey(instanceId, tab.key);
-    if (session?.unread && !alreadySelected) void markAiSessionRead(instanceId, session.id).catch(() => undefined);
+    // Opening the session's app surface does not display its conversation, so it
+    // cannot mark the last turn as read. The conversation surface owns that transition.
   }
 
   function openRepositoryWorkspace(target: RepositoryWorkspaceTabTarget) {

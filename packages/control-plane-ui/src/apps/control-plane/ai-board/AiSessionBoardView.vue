@@ -219,6 +219,7 @@
           :tool-activity-windows="conversationToolActivityWindows"
           :supports-tool-activity="supportsToolActivity"
           @latest-prompt="backToLatestPrompt(selectedCard)"
+          @latest-visibility-change="selectedCardAtLatest = $event"
           @load-turn-bodies="loadAllSelectedCardTurns"
           @select-prompt="setPromptIndex(selectedCard, $event)"
           @next-prompt="nextPrompt(selectedCard)"
@@ -250,18 +251,11 @@
           @update:mention-bindings="messageMentionBindings = $event"
         />
       </Transition>
-      <AlertDialog :open="Boolean(pendingBusyFork)" @update:open="(open) => !open && (pendingBusyFork = undefined)">
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{{ t("sessions.actions.forkBusyTitle") }}</AlertDialogTitle>
-            <AlertDialogDescription>{{ t("sessions.actions.forkBusyDescription") }}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{{ t("common.actions.cancel") }}</AlertDialogCancel>
-            <AlertDialogAction @click="confirmBusyFork">{{ t("sessions.actions.forkConfirm") }}</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <AiSessionForkConfirmDialog
+        :open="Boolean(pendingBusyFork)"
+        @update:open="(open) => !open && (pendingBusyFork = undefined)"
+        @confirm="confirmBusyFork"
+      />
       <AiSessionRenameDialog
         :instance-id="renameSessionTarget?.instance.id || ''"
         :open="Boolean(renameSessionTarget)"
@@ -278,11 +272,11 @@ import { useI18n } from "vue-i18n";
 import { compareNaturalText, compareTechnicalIdentifiers } from "../../../i18n/presentation";
 import type { SupportedLocale } from "../../../i18n/locale";
 import { translateApiError } from "../../../i18n/apiError";
-import { waitForAiSessionProjection } from "../ai-session-projection";
+import { useAiSessionFork, type AiSessionForkMode } from "../useAiSessionFork";
 import { useEventListener } from "@vueuse/core";
 import { ArrowUpDown, Bot, Boxes, Columns3, Folder, LayoutGrid, Search, Server, SlidersHorizontal, Ungroup } from "@lucide/vue";
 import { useQueryClient } from "@tanstack/vue-query";
-import { closeAiSession, editAiSessionQueuedMessage, forkAiSession, interruptAiSession, markAiSessionRead, markAiSessionUnread, openAiSessionApp, removeAiSessionQueuedMessage, reorderAiSessionQueuedMessages, resolveAiSessionApproval, retryAiSessionQueuedMessage, sendAiSessionMessage, setAiSessionQueuePaused, steerAiSessionQueuedMessage, updateAiSessionModelSelection, updateAiSessionReasoningEffort, uploadAiSessionAttachment, useControlPlaneSettingsQuery, useModelsQuery } from "../../../api/queries";
+import { closeAiSession, editAiSessionQueuedMessage, interruptAiSession, markAiSessionRead, markAiSessionUnread, openAiSessionApp, removeAiSessionQueuedMessage, reorderAiSessionQueuedMessages, resolveAiSessionApproval, retryAiSessionQueuedMessage, sendAiSessionMessage, setAiSessionQueuePaused, steerAiSessionQueuedMessage, updateAiSessionModelSelection, updateAiSessionReasoningEffort, uploadAiSessionAttachment, useControlPlaneSettingsQuery, useModelsQuery } from "../../../api/queries";
 import { controlPlaneQueryKeys } from "../../../api/queryKeys.ts";
 import { executeAiSessionCommand } from "../../../api/ai-session-commands";
 import { AI_SESSION_DEFAULT_REASONING_EFFORT, type AiSessionCommandInput, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
@@ -297,7 +291,7 @@ import { prepareQueuedMessageEditAttachments, queuedMessageComposerAttachments, 
 import { mentionMessageForBindings, type AiSessionMentionBinding } from "../../../components/ai-session/mentions";
 import { desktopRuntimePathAccess } from "../../../components/ai-session/useAiSessionMentions";
 import { Button } from "../../../components/ui/button";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../../components/ui/alert-dialog";
+import AiSessionForkConfirmDialog from "../../../components/ai-session/AiSessionForkConfirmDialog.vue";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -381,6 +375,7 @@ const gridGroupBy = ref<AiBoardGridGroupBy>(loadGridGroupBy());
 const gridSortByStatus = ref(loadGridSortByStatus());
 const selectedCardKey = ref("");
 const detailCollapsed = ref(false);
+const selectedCardAtLatest = ref(false);
 const messageDraft = ref("");
 const messageMentionBindings = ref<AiSessionMentionBinding[]>([]);
 const floatingDockEl = ref<InstanceType<typeof AiSessionFloatingDock>>();
@@ -404,10 +399,8 @@ const modelSelectionPendingSessionId = ref("");
 const reasoningEffortPending = ref<{ sessionId: string; target: AiSessionReasoningEffort }>();
 const stoppingAppSessionKey = ref("");
 const markingUnreadSessionKey = ref("");
-const forkingSessionKey = ref("");
+const { forkingSessionKey, pendingBusyFork, confirmBusyFork, requestFork } = useAiSessionFork();
 const renameSessionTarget = ref<AiBoardCard>();
-const forkRequestIds = new Map<string, string>();
-const pendingBusyFork = ref<{ card: AiBoardCard; mode: "current" | "managed-worktree"; throughTurnId?: string }>();
 const queryClient = useQueryClient();
 const controlPlaneSettings = useControlPlaneSettingsQuery();
 const mentionTrigger = computed(() => controlPlaneSettings.data.value?.mentionTrigger || "@");
@@ -919,6 +912,7 @@ function selectCard(key: string) {
   if (selectedCardKey.value === key && detailCollapsed.value) {
     detailCollapsed.value = false;
   }
+  if (selectedCardKey.value !== key) selectedCardAtLatest.value = false;
   selectedCardKey.value = key;
   void nextTick(() => floatingDockEl.value?.focusComposer());
 }
@@ -927,6 +921,7 @@ function clearSelectedCard() {
   queueComposerEdit.value = undefined;
   goalComposerEdit.value = undefined;
   selectedCardKey.value = "";
+  selectedCardAtLatest.value = false;
   messageDraft.value = "";
   messageAttachments.value = [];
 }
@@ -1293,44 +1288,12 @@ async function markCardUnread(card: AiBoardCard) {
   }
 }
 
-async function forkCardSession(card: AiBoardCard, mode: "current" | "managed-worktree" = "current", throughTurnId?: string) {
-  if (!throughTurnId && (card.session.status === "running" || card.session.status === "waiting")) {
-    pendingBusyFork.value = { card, mode, throughTurnId };
-    return;
-  }
-  await performCardFork(card, mode, throughTurnId);
-}
-
-function confirmBusyFork() {
-  const pending = pendingBusyFork.value;
-  pendingBusyFork.value = undefined;
-  if (pending) void performCardFork(pending.card, pending.mode, pending.throughTurnId);
-}
-
-async function performCardFork(card: AiBoardCard, mode: "current" | "managed-worktree", throughTurnId?: string) {
-  if (forkingSessionKey.value || card.session.actions?.fork !== true) return;
-  forkingSessionKey.value = card.key;
-  const requestKey = `${card.key}:${mode}:${throughTurnId || "latest"}`;
-  const clientRequestId = forkRequestIds.get(requestKey) || createBrowserUuid();
-  forkRequestIds.set(requestKey, clientRequestId);
-  const loadingToast = showDelayedControlPlaneLoadingToast(t("sessions.actions.forking"));
-  try {
-    const result = await forkAiSession(card.instance.id, card.session.id, { clientRequestId, ...(throughTurnId ? { throughTurnId } : {}), workspace: { mode } });
-    const forkedCard = await waitForAiSessionProjection(() => allCards.value.find(
-      (candidate) => candidate.instance.id === card.instance.id
-        && candidate.session.id === result.aiSessionId
-        && candidate.session.providerSessionId === result.providerSessionId,
-    ));
-    if (!forkedCard) throw new Error(t("sessions.panel.forkProjectionPending"));
-    selectCard(forkedCard.key);
-    forkRequestIds.delete(requestKey);
-  } catch (error) {
-    loadingToast.dismiss();
-    showControlPlaneToast(translateApiError(error, t, t("sessions.panel.forkFailed")), "error");
-  } finally {
-    loadingToast.dismiss();
-    forkingSessionKey.value = "";
-  }
+function forkCardSession(card: AiBoardCard, mode: AiSessionForkMode, throughTurnId?: string) {
+  return requestFork(card.instance.id, card.session, mode, (result) => allCards.value.find(
+    (candidate) => candidate.instance.id === card.instance.id
+      && candidate.session.id === result.aiSessionId
+      && candidate.session.providerSessionId === result.providerSessionId,
+  ), (forkedCard) => selectCard(forkedCard.key), throughTurnId);
 }
 
 async function openCardApp(instance: InstanceWithAiSessions, session?: AiSessionSummary) {
@@ -1415,26 +1378,27 @@ watch(() => selectedCard.value?.session.goal, (goal) => {
   if (goalComposerEdit.value && !goal) cancelGoalComposerEdit();
 }, { immediate: true });
 
+const selectedCardShowsLatest = computed(() => {
+  const card = selectedCard.value;
+  if (!card) return false;
+  if (effectiveTimelineViewMode.value === "full") return selectedCardAtLatest.value;
+  return promptIndexFor(card) >= promptCount(card.session) - 1;
+});
+let markingReadSessionId = "";
 watch(() => ({
   key: selectedCard.value?.key,
   unread: selectedCard.value?.session.unread,
   updatedAt: selectedCard.value?.session.updatedAt,
-}), (current, previous) => {
+  showsLatest: !detailCollapsed.value && selectedCardShowsLatest.value,
+}), (current) => {
   const card = selectedCard.value;
-  if (!card || detailCollapsed.value || !current.unread) return;
-  const opened = current.key !== previous?.key;
-  const newActivity = previous?.unread === false && current.updatedAt !== previous.updatedAt;
-  if (opened || newActivity) {
-    void markAiSessionRead(card.instance.id, card.session.id).catch(() => undefined);
-  }
-});
-
-watch(detailCollapsed, (collapsed, previous) => {
-  const card = selectedCard.value;
-  if (previous && !collapsed && card?.session.unread) {
-    void markAiSessionRead(card.instance.id, card.session.id).catch(() => undefined);
-  }
-});
+  if (!card || !current.unread || !current.showsLatest) return;
+  if (markingReadSessionId === card.session.id) return;
+  markingReadSessionId = card.session.id;
+  void markAiSessionRead(card.instance.id, card.session.id).catch(() => undefined).finally(() => {
+    if (markingReadSessionId === card.session.id) markingReadSessionId = "";
+  });
+}, { immediate: true });
 
 watch([() => selectedCard.value?.session.id, messageDraft, messageMentionBindings], ([sessionId, draft, bindings]) => {
   if (sessionId && !queueComposerEdit.value && !goalComposerEdit.value) {

@@ -1,4 +1,4 @@
-import { computed, ref, toValue, watch, type MaybeRefOrGetter } from "vue";
+import { computed, ref, toValue, watch, watchEffect, type MaybeRefOrGetter } from "vue";
 import { useI18n } from "vue-i18n";
 import { supportsAiSessionTimelineCapability } from "@task-handoff/protocol/control-plane";
 import type { AiSessionSummary, InstanceWithAiSessions } from "../../api/types";
@@ -8,6 +8,7 @@ import { compactTimelineForTurn } from "../../components/ai-session/timelineActi
 import { aiSessionTurns } from "./useInstanceSessions";
 import { useAiSessionTimelineStore } from "./useAiSessionTimelineStore";
 import { useAiSessionToolActivityWindow } from "./useAiSessionToolActivityWindow";
+import { useStreamingMessagesStore } from "./useStreamingMessagesStore";
 
 const activeTurnTimelineLoads = new Map<string, Promise<void>>();
 const activeSessionTimelineLoads = new Map<string, Promise<void>>();
@@ -36,6 +37,7 @@ export function useAiSessionTimelinePresentation(options: {
 }) {
   const { t } = useI18n();
   const timelineStore = useAiSessionTimelineStore();
+  const streamingMessages = useStreamingMessagesStore();
   const instance = computed(() => toValue(options.instance));
   const session = computed(() => toValue(options.session));
   const promptIndex = computed(() => toValue(options.promptIndex));
@@ -243,6 +245,34 @@ export function useAiSessionTimelinePresentation(options: {
     },
     { immediate: true, flush: "post" },
   );
+
+  let messageOrderRequest = "";
+  watchEffect(() => {
+    const currentInstance = instance.value;
+    const current = session.value;
+    const turn = current && aiSessionTurns(current).at(-1);
+    if (!currentInstance || !current || !turn) {
+      messageOrderRequest = "";
+      return;
+    }
+    const instanceId = currentInstance.id;
+    const conflict = streamingMessages.runningTurnMessageConflict(instanceId, current.id, turn);
+    if (!conflict) {
+      messageOrderRequest = "";
+      return;
+    }
+    const orderedIds = timelineStore.authoritativeTurnItemIds(instanceId, current.id, turn.id);
+    if (orderedIds?.includes(conflict.itemId)) {
+      streamingMessages.applyAuthoritativeTurnBody(instanceId, current.id, turn, orderedIds);
+      return;
+    }
+    if (!supportsTurnRead.value || streamingMessages.message({ ...conflict.active, itemId: conflict.itemId })) return;
+    const requestKey = timelineLoadKey(instanceId, current.id, turn.id, conflict.itemId);
+    if (messageOrderRequest === requestKey || timelineStore.turnState(instanceId, current.id, turn).status === "loading"
+      || timelineStore.sessionState(instanceId, current.id).status === "loading") return;
+    messageOrderRequest = requestKey;
+    void loadTurnTimeline(turn.id, true);
+  }, { flush: "post" });
 
   return {
     conversationToolActivityWindows,

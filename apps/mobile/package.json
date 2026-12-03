@@ -11,6 +11,8 @@
     "@expo/vector-icons": "^15.1.1",
     "@legendapp/list": "3.7.0",
     "@react-native-menu/menu": "^2.0.0",
+    "@shopify/react-native-skia": "2.6.2",
+    "@task-handoff/assistant-portrait": "workspace:*",
     "@task-handoff/cloud-contracts": "workspace:*",
     "@task-handoff/control-plane-client": "workspace:*",
     "@task-handoff/protocol": "workspace:*",

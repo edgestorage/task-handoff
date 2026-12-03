@@ -15,6 +15,7 @@ import {
   MOBILE_EVENT_KEEPALIVE_INTERVAL_MS,
   MobileControlPlaneTransportError,
   mobileEventKeepaliveFrame,
+  mergeMobileAiSessionTransientDemand,
   normalizeMobileControlPlaneEvent,
   type MobileAppSessionTtyConnection,
   type MobileAppSessionTtyHandlers,
@@ -518,18 +519,7 @@ function aggregateTransientDemand(subscribers: Iterable<MobileControlPlaneEventH
   if (![...topics].some((topic) => topic === 'ai.sessions' || topic === '*')) return undefined;
   const selected = [...subscribers].filter((entry) => (entry.topics ?? DEFAULT_EVENT_TOPICS).some((topic) => topic === 'ai.sessions' || topic === '*'));
   if (selected.some((entry) => !entry.aiSessionTransient)) return undefined;
-  const instanceIds = new Set<string>();
-  const timelineSessions = new Map<string, { instanceId: string; sessionId: string }>();
-  let allInstances = false;
-  let timelineAllSessions = false;
-  for (const entry of selected) {
-    const demand = entry.aiSessionTransient!;
-    allInstances ||= demand.messageDeltas.allInstances;
-    timelineAllSessions ||= demand.timelineAllSessions;
-    for (const id of demand.messageDeltas.instanceIds) instanceIds.add(id);
-    for (const session of demand.timelineSessions) timelineSessions.set(`${session.instanceId}\0${session.sessionId}`, session);
-  }
-  return { messageDeltas: { allInstances, instanceIds: [...instanceIds] }, timelineAllSessions, timelineSessions: [...timelineSessions.values()] };
+  return mergeMobileAiSessionTransientDemand(selected.map((entry) => entry.aiSessionTransient!));
 }
 
 async function parseJson(response: Response) {

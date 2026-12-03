@@ -3087,6 +3087,10 @@ export class ControlPlaneService {
     return this.aiSessionActionService.turnBody(instanceId, sessionId, turnId, revision, mentions);
   }
 
+  getAiSessionActiveMessage(instanceId: string, sessionId: string) {
+    return this.aiSessionActionService.activeMessage(instanceId, sessionId);
+  }
+
   steerAiSessionQueuedMessage(instanceId: string, sessionId: string, queueId: string) {
     return this.aiSessionActionService.steerQueuedMessage(instanceId, sessionId, queueId);
   }

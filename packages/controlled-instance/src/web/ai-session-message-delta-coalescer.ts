@@ -1,4 +1,4 @@
-import type { AiSessionMessageDeltaEvent } from "@task-handoff/protocol/ai-sessions";
+import type { AiSessionActiveMessageRead, AiSessionMessageDeltaEvent, AiSessionMessagePosition } from "@task-handoff/protocol/ai-sessions";
 
 export const DEFAULT_AI_SESSION_MESSAGE_DELTA_WINDOW_MS = 32;
 export const MIN_AI_SESSION_MESSAGE_DELTA_WINDOW_MS = 20;
@@ -37,7 +37,8 @@ export interface AiSessionMessageDeltaCoalescerDiagnostics {
 }
 
 export interface AiSessionMessageDeltaCoalescerOptions<T extends AiSessionMessageDeltaEvent = AiSessionMessageDeltaEvent> {
-  emit(payload: T): void;
+  emit(payload: T, position?: AiSessionMessagePosition): void;
+  messageStreamId?: string;
   windowMs?: number;
   clock?: AiSessionMessageDeltaCoalescerClock;
 }
@@ -46,8 +47,12 @@ interface PendingDeltaBatch<T extends AiSessionMessageDeltaEvent> {
   chunks: string[];
   firstReceivedAtMs: number;
   lastPayload: T;
+  position?: AiSessionMessagePosition;
   timer: unknown;
 }
+
+type ActiveMessage = NonNullable<AiSessionActiveMessageRead["message"]>;
+type MessageStream = { active: ActiveMessage; olderItems: Map<string, AiSessionMessagePosition> };
 
 const systemClock: AiSessionMessageDeltaCoalescerClock = {
   now: () => Date.now(),
@@ -77,7 +82,10 @@ export class AiSessionMessageDeltaCoalescer<T extends AiSessionMessageDeltaEvent
   readonly windowMs: number;
 
   private readonly clock: AiSessionMessageDeltaCoalescerClock;
-  private readonly emit: (payload: T) => void;
+  private readonly emit: AiSessionMessageDeltaCoalescerOptions<T>["emit"];
+  private readonly messageStreamId?: string;
+  private readonly activeMessages = new Map<string, MessageStream>();
+  private nextItemSequence = 0;
   private readonly pending = new Map<string, PendingDeltaBatch<T>>();
   private readonly diagnosticState: AiSessionMessageDeltaCoalescerDiagnostics = {
     rawDeltaCount: 0,
@@ -92,6 +100,7 @@ export class AiSessionMessageDeltaCoalescer<T extends AiSessionMessageDeltaEvent
 
   constructor(options: AiSessionMessageDeltaCoalescerOptions<T>) {
     this.emit = options.emit;
+    this.messageStreamId = options.messageStreamId;
     this.clock = options.clock ?? systemClock;
     this.windowMs = validateWindowMs(options.windowMs ?? DEFAULT_AI_SESSION_MESSAGE_DELTA_WINDOW_MS);
   }
@@ -111,6 +120,7 @@ export class AiSessionMessageDeltaCoalescer<T extends AiSessionMessageDeltaEvent
 
     this.diagnosticState.rawDeltaCount += 1;
     const key = messageKey(payload);
+    const position = this.recordMessage(payload);
     const existing = this.pending.get(key);
     if (existing) {
       existing.chunks.push(payload.delta);
@@ -122,12 +132,43 @@ export class AiSessionMessageDeltaCoalescer<T extends AiSessionMessageDeltaEvent
       chunks: [payload.delta],
       firstReceivedAtMs: this.clock.now(),
       lastPayload: payload,
+      position,
       timer: undefined,
     };
     batch.timer = this.clock.setTimeout(() => {
       this.flushByKey(key, "window");
     }, this.windowMs);
     this.pending.set(key, batch);
+  }
+
+  activeMessage(sessionId: string) {
+    return this.activeMessages.get(sessionId)?.active ?? null;
+  }
+
+  pruneMessages(isActive: (sessionId: string, message: ActiveMessage) => boolean) {
+    for (const [sessionId, stream] of this.activeMessages) {
+      if (!isActive(sessionId, stream.active)) this.activeMessages.delete(sessionId);
+    }
+  }
+
+  private recordMessage(payload: T): AiSessionMessagePosition | undefined {
+    if (!this.messageStreamId || !payload.turnId || !payload.itemId) return;
+    const stored = this.activeMessages.get(payload.sessionId);
+    const stream = stored?.active.turnId === payload.turnId ? stored : undefined;
+    const older = stream?.olderItems.get(payload.itemId);
+    if (stream && older) {
+      stream.olderItems.set(payload.itemId, { ...older, offset: older.offset + payload.delta.length });
+      return older;
+    }
+    const current = stream?.active;
+    const sameItem = current?.itemId === payload.itemId;
+    if (stream && current && !sameItem) stream.olderItems.set(current.itemId, current.position);
+    const position = sameItem ? current.position : { streamId: this.messageStreamId, itemSequence: ++this.nextItemSequence, offset: 0 };
+    const text = (sameItem ? current.text : "") + payload.delta;
+    const active = { turnId: payload.turnId, itemId: payload.itemId, text, position: { ...position, offset: text.length } };
+    if (stream) stream.active = active;
+    else this.activeMessages.set(payload.sessionId, { active, olderItems: new Map() });
+    return position;
   }
 
   flush(payload: AiSessionMessageDeltaKey, reason: AiSessionMessageDeltaFlushReason = "manual"): boolean {
@@ -180,7 +221,7 @@ export class AiSessionMessageDeltaCoalescer<T extends AiSessionMessageDeltaEvent
     this.emit({
       ...batch.lastPayload,
       delta: batch.chunks.join(""),
-    });
+    }, batch.position);
     return true;
   }
 }

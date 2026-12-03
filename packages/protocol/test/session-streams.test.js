@@ -65,6 +65,8 @@ import {
   emptyAppSessionsSnapshot,
 } from "../src/app-sessions.ts";
 import {
+  AiSessionMessageSubscriptionReadyEventType,
+  AiSessionMessageSubscriptionReadySchema,
   AiSessionTransientSubscriptionSchema,
   aiSessionTransientSubscriptionAccepts,
   SESSION_STREAM_PROTOCOL_VERSION,
@@ -863,4 +865,36 @@ test("AI transient subscriptions separate list deltas from session detail timeli
     type: AiSessionEventType.TimelineItem,
     payload: { instanceId: "instance-a", sessionId: "session-a" },
   }), true);
+});
+
+test("AI message subscription confirmations carry an additive active-message signal", () => {
+  const request = {
+    instanceId: "instance-a",
+    sessionId: "session-a",
+    requestId: "a".repeat(32),
+  };
+  assert.deepEqual(AiSessionMessageSubscriptionReadySchema.parse({
+    ...request,
+    hasActiveMessage: false,
+  }), {
+    ...request,
+    hasActiveMessage: false,
+  });
+  assert.equal(AiSessionMessageSubscriptionReadySchema.parse({
+    instanceId: "instance-a",
+    requestId: "a".repeat(32),
+  }).hasActiveMessage, undefined);
+
+  const subscription = AiSessionTransientSubscriptionSchema.parse({
+    messageDeltas: { instanceIds: ["instance-a"] },
+    messageSubscriptionRequests: [request],
+  });
+  assert.equal(aiSessionTransientSubscriptionAccepts(subscription, {
+    type: AiSessionMessageSubscriptionReadyEventType,
+    payload: { ...request, hasActiveMessage: true },
+  }), true);
+  assert.equal(aiSessionTransientSubscriptionAccepts(subscription, {
+    type: AiSessionMessageSubscriptionReadyEventType,
+    payload: { ...request, requestId: "b".repeat(32), hasActiveMessage: true },
+  }), false);
 });

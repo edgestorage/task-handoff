@@ -44,6 +44,28 @@ test("coalesces one message in order and uses the last delta metadata", () => {
   assert.equal(coalescer.pendingCount, 0);
 });
 
+test("the recovery snapshot includes queued text and its exact UTF-16 position", () => {
+  const frames = [];
+  const { coalescer } = setup({ messageStreamId: "stream", emit: (payload, position) => frames.push({ payload, position }) });
+  coalescer.push(delta({ delta: "\u{1f600}" }));
+  assert.deepEqual(coalescer.activeMessage("session-1"), {
+    turnId: "turn-1", itemId: "item-1", text: "\u{1f600}", position: { streamId: "stream", itemSequence: 1, offset: 2 },
+  });
+  coalescer.push(delta({ delta: "more" }));
+  coalescer.flushAll();
+  coalescer.push(delta({ delta: "suffix" }));
+  coalescer.flushAll();
+  assert.deepEqual(frames.map(({ position }) => position.offset), [0, 6]);
+  coalescer.push(delta({ itemId: "item-2", delta: "new" }));
+  coalescer.push(delta({ delta: "late" }));
+  coalescer.flushAll();
+  assert.equal(coalescer.activeMessage("session-1").position.itemSequence, 2);
+  assert.equal(coalescer.activeMessage("session-1").text, "new");
+  assert.deepEqual(frames.at(-1).position, { streamId: "stream", itemSequence: 1, offset: 12 });
+  coalescer.pruneMessages(() => false);
+  assert.equal(coalescer.activeMessage("session-1"), null);
+});
+
 test("isolates every field in the instance, session, turn, and item key", () => {
   for (const differentIdentity of [
     { instanceId: "instance-2" },

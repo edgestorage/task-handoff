@@ -7,6 +7,7 @@ import {
   type AiSessionTransientSubscription,
   type EventScope,
 } from '@task-handoff/protocol/events';
+import type { AiSessionMessagePosition } from '@task-handoff/protocol/ai-sessions';
 
 import type {
   MobileControlPlaneCapabilities,
@@ -22,6 +23,7 @@ export type MobileControlPlaneProbe = {
 export type MobileControlPlaneEvent = {
   id?: string;
   replay?: boolean;
+  messagePosition?: AiSessionMessagePosition;
   type: string;
   topic?: string;
   payload?: unknown;
@@ -43,6 +45,27 @@ export function mobileEventKeepaliveFrame(now: () => Date = () => new Date()) {
 export function normalizeMobileControlPlaneEvent(input: unknown, fallbackScope?: EventScope): MobileControlPlaneEvent | undefined {
   const parsed = EventWireEnvelopeSchema.safeParse(input);
   return parsed.success ? normalizeEventEnvelope(parsed.data, fallbackScope) : undefined;
+}
+
+export function mergeMobileAiSessionTransientDemand(demands: Iterable<AiSessionTransientSubscription>): AiSessionTransientSubscription {
+  const instances = new Set<string>();
+  const sessions = new Map<string, AiSessionTransientSubscription['timelineSessions'][number]>();
+  const requests = new Map<string, NonNullable<AiSessionTransientSubscription['messageSubscriptionRequests']>[number]>();
+  let allInstances = false;
+  let timelineAllSessions = false;
+  for (const demand of demands) {
+    allInstances ||= demand.messageDeltas.allInstances;
+    timelineAllSessions ||= demand.timelineAllSessions;
+    for (const id of demand.messageDeltas.instanceIds) instances.add(id);
+    for (const session of demand.timelineSessions) sessions.set(JSON.stringify([session.instanceId, session.sessionId]), session);
+    for (const request of demand.messageSubscriptionRequests ?? []) requests.set(JSON.stringify([request.instanceId, request.requestId]), request);
+  }
+  return {
+    messageDeltas: { allInstances, instanceIds: [...instances] },
+    timelineAllSessions,
+    timelineSessions: [...sessions.values()],
+    ...(requests.size ? { messageSubscriptionRequests: [...requests.values()] } : {}),
+  };
 }
 
 export type MobileControlPlaneEventHandlers = {

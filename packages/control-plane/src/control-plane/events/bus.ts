@@ -1,4 +1,4 @@
-import { COMPACT_EVENT_ENVELOPE_VERSION, AiSessionTransientSubscriptionSchema, EventKeepalivePingSchema, aiSessionTransientSubscriptionAccepts, eventTopic, projectEventEnvelope, type AiSessionTransientSubscription, type EventEnvelope, type EventScope } from "@task-handoff/protocol/events";
+import { COMPACT_EVENT_ENVELOPE_VERSION, AiSessionMessageSubscriptionReadyEventType, AiSessionTransientSubscriptionSchema, EventKeepalivePingSchema, aiSessionTransientSubscriptionAccepts, eventTopic, projectEventEnvelope, type AiSessionTransientSubscription, type EventEnvelope, type EventScope } from "@task-handoff/protocol/events";
 import { AiSessionEventTopic, AiSessionEventType, AiSessionMessageDeltaEventSchema, AiSessionPatchEventSchema, AiSessionRemovedEventSchema, AiSessionSnapshotEventSchema, AiSessionTimelineItemDeltaEventSchema, compactAiSessionMessageDeltaEvent, compactAiSessionTimelineItemDeltaEvent, projectAiSessionStreamEventForConsumer, type AiSessionStreamEvent } from "@task-handoff/protocol/ai-sessions";
 import { AiSessionHierarchyCapabilitiesSchema, type AiSessionHierarchyCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import type { ControlPlanePermissionId } from "@task-handoff/protocol/control-plane-access";
@@ -124,7 +124,7 @@ export class ControlPlaneEventBus {
     });
   }
 
-  publish<T>(type: string, payload: T, options: { scope?: EventScope; topic?: string; sourceEvent?: Pick<EventEnvelope, "id" | "createdAt" | "replay">; audienceUserId?: string } = {}): ControlPlaneEvent<T> {
+  publish<T>(type: string, payload: T, options: { scope?: EventScope; topic?: string; sourceEvent?: Pick<EventEnvelope, "id" | "createdAt" | "replay" | "messagePosition">; audienceUserId?: string } = {}): ControlPlaneEvent<T> {
     const event = this.createEvent(type, payload, options);
     if (NODE_DERIVED_EVENT_TOPICS.has(event.topic) && !event.scope?.nodeId && !event.scope?.instanceId) {
       this.droppedUnscopedNodeEvents += 1;
@@ -261,6 +261,7 @@ export class ControlPlaneEventBus {
     let timelineAllSessions = false;
     const instanceIds = new Set<string>();
     const timelineSessions = new Map<string, { instanceId: string; sessionId: string }>();
+    const messageSubscriptionRequests = new Map<string, NonNullable<AiSessionTransientSubscription["messageSubscriptionRequests"]>[number]>();
     let replaySince: string | undefined;
     for (const client of this.clients) {
       if (!client.subscriptionReceived) continue;
@@ -274,6 +275,9 @@ export class ControlPlaneEventBus {
       replaySince = earlierReplaySince(replaySince, client.aiSessionTransient.replaySince);
       for (const instanceId of client.aiSessionTransient.messageDeltas.instanceIds) instanceIds.add(instanceId);
       for (const entry of client.aiSessionTransient.timelineSessions) timelineSessions.set(JSON.stringify([entry.instanceId, entry.sessionId]), entry);
+      for (const entry of client.aiSessionTransient.messageSubscriptionRequests ?? []) {
+        if (!client.instanceIds || client.instanceIds.has(entry.instanceId)) messageSubscriptionRequests.set(JSON.stringify([entry.instanceId, entry.requestId]), entry);
+      }
     }
     for (const subscription of this.externalTransientDemands.values()) {
       if (!subscription) {
@@ -285,10 +289,12 @@ export class ControlPlaneEventBus {
       replaySince = earlierReplaySince(replaySince, subscription.replaySince);
       for (const instanceId of subscription.messageDeltas.instanceIds) instanceIds.add(instanceId);
       for (const entry of subscription.timelineSessions) timelineSessions.set(JSON.stringify([entry.instanceId, entry.sessionId]), entry);
+      for (const entry of subscription.messageSubscriptionRequests ?? []) messageSubscriptionRequests.set(JSON.stringify([entry.instanceId, entry.requestId]), entry);
     }
     return {
       legacyAll,
       ...(replaySince ? { replaySince } : {}),
+      ...(messageSubscriptionRequests.size ? { messageSubscriptionRequests: [...messageSubscriptionRequests.values()].slice(0, 1_000) } : {}),
       messageDeltas: { allInstances: legacyAll || allInstances, instanceIds: [...instanceIds] },
       timelineAllSessions: legacyAll || timelineAllSessions,
       timelineSessions: [...timelineSessions.values()],
@@ -322,7 +328,7 @@ export class ControlPlaneEventBus {
     return event;
   }
 
-  private createEvent<T>(type: string, payload: T, options: { scope?: EventScope; topic?: string; sourceEvent?: Pick<EventEnvelope, "id" | "createdAt" | "replay"> } = {}): EventEnvelope<T> {
+  private createEvent<T>(type: string, payload: T, options: { scope?: EventScope; topic?: string; sourceEvent?: Pick<EventEnvelope, "id" | "createdAt" | "replay" | "messagePosition"> } = {}): EventEnvelope<T> {
     return {
       v: 1,
       id: options.sourceEvent?.id || eventId(),
@@ -332,6 +338,7 @@ export class ControlPlaneEventBus {
       createdAt: options.sourceEvent?.createdAt || new Date().toISOString(),
       payload,
       ...(options.sourceEvent?.replay ? { replay: true } : {}),
+      ...(options.sourceEvent?.messagePosition ? { messagePosition: options.sourceEvent.messagePosition } : {}),
       scope: normalizedEventScope(options.scope, payload),
     };
   }
@@ -406,7 +413,7 @@ export function acceptsResourceMetricInstance(metricInstanceIds: ReadonlySet<str
 }
 
 function subscribedAiSessionTransient(client: EventSocket, event: EventEnvelope) {
-  if (event.type !== AiSessionEventType.MessageDelta && event.type !== AiSessionEventType.TimelineItem && event.type !== AiSessionEventType.TimelineItemDelta) return true;
+  if (event.type !== AiSessionEventType.MessageDelta && event.type !== AiSessionEventType.TimelineItem && event.type !== AiSessionEventType.TimelineItemDelta && event.type !== AiSessionMessageSubscriptionReadyEventType) return true;
   if (!client.subscriptionReceived) return false;
   return aiSessionTransientSubscriptionAccepts(client.aiSessionTransient, event);
 }
@@ -486,6 +493,7 @@ function authorizedTransientSubscription(client: EventSocket, subscription: AiSe
     },
     timelineAllSessions: false,
     timelineSessions: subscription.timelineSessions.filter((entry) => allowed.has(entry.instanceId)),
+    ...(subscription.messageSubscriptionRequests ? { messageSubscriptionRequests: subscription.messageSubscriptionRequests.filter((entry) => allowed.has(entry.instanceId)) } : {}),
   };
 }
 

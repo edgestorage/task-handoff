@@ -4,6 +4,9 @@ import type {
 } from '@task-handoff/control-plane-client';
 import {
   AiSessionTerminalTurnAuthorityStore,
+  AiSessionPositionedMessage,
+  aiSessionActiveMessageDisposition,
+  aiSessionMessageMatchesTurn,
   aiSessionAuthoritativeMessageStatus,
   aiSessionMessageKey,
   appendAiSessionMessageDelta,
@@ -16,7 +19,9 @@ import {
   AiSessionEventType,
   mergeAiSessionTimelineItems,
   type AiSessionDetail,
+  type AiSessionActiveMessageRead,
   type AiSessionMessageDeltaEvent,
+  type AiSessionMessagePosition,
   type AiSessionStreamApplyResult,
   type AiSessionStreamEvent,
   type AiSessionTimelineItem,
@@ -89,6 +94,7 @@ type StoredTurnTimelineState = MobileTurnTimelineState & {
   controlPlaneId: string;
   instanceId: string;
   sessionId: string;
+  authoritativeItemIds: readonly string[];
 };
 
 export const MOBILE_MESSAGE_TURN_LIMIT = 50;
@@ -100,14 +106,15 @@ const MOBILE_PENDING_TIMELINE_DELTA_LIMIT = 500;
 
 export function activeMobileStreamingMessage(
   messages: readonly MobileStreamingMessage[],
-  turnId: string,
+  turn: string | Pick<AiSessionTurn, 'id' | 'providerTurnId'>,
 ) {
   // Message entries retain their creation order in the profile projection. Like
   // the Web active-message ref, a delta for an older item must not reactivate it.
-  return messages.filter((message) => message.turnId === turnId).at(-1);
+  return messages.filter((message) => aiSessionMessageMatchesTurn(message, typeof turn === 'string' ? { id: turn } : turn)).at(-1);
 }
 
 type Listener = () => void;
+type ActiveMessage = NonNullable<AiSessionActiveMessageRead['message']>;
 
 export class MobileAiSessionStore {
   private readonly profiles = new Map<string, MobileAiSessionProfileState>();
@@ -120,6 +127,7 @@ export class MobileAiSessionStore {
   private readonly sessionViewKeysByControlPlane = new Map<string, Set<string>>();
   private readonly messageTurnsByControlPlane = new Map<string, Set<string>>();
   private readonly terminalTurnAuthorities = new AiSessionTerminalTurnAuthorityStore();
+  private readonly positionedMessages = new Map<string, { streamId: string; head: AiSessionPositionedMessage; at: string }>();
   private readonly timelineStates = new Map<string, StoredTurnTimelineState>();
   private readonly timelineSessionRevisions = new Map<string, string>();
   private readonly timelineSessionOrder = new Map<string, string[]>();
@@ -145,6 +153,10 @@ export class MobileAiSessionStore {
 
   snapshot(controlPlaneId: string) {
     return this.profile(controlPlaneId).snapshot;
+  }
+
+  messageStreamId(controlPlaneId: string, instanceId: string) {
+    return this.snapshot(controlPlaneId)?.instances.find((instance) => instance.instanceId === instanceId)?.streamId;
   }
 
   sessionSummary(controlPlaneId: string, instanceId: string, sessionId: string) {
@@ -232,7 +244,7 @@ export class MobileAiSessionStore {
     const key = mobileSessionSubscriptionKey(controlPlaneId, instanceId, sessionId);
     if (!this.conversations.setTurn(mobileConversationInstanceKey(controlPlaneId, instanceId), sessionId, revision, turn, authoritativeRevision)) return false;
     const terminal = turn.status === 'completed' || turn.status === 'failed';
-    if (terminal && turn.lastMessage !== undefined) {
+    if (terminal) {
       this.terminalTurnAuthorities.record(
         mobileTerminalAuthorityKey(controlPlaneId, instanceId, sessionId),
         [turn.id, turn.providerTurnId],
@@ -240,10 +252,36 @@ export class MobileAiSessionStore {
         turn.revision,
         turn.completedAt ?? turn.updatedAt,
       );
+      const head = this.positionedMessages.get(key)?.head;
+      if (head && aiSessionMessageMatchesTurn(head.identity, turn)) head.settle();
+      this.removeTurnMessages(controlPlaneId, instanceId, sessionId, turn);
+    } else {
+      this.reconcileRunningTurnBody(controlPlaneId, instanceId, sessionId, turn);
     }
     this.sessionViewCache.delete(key);
     for (const listener of this.sessionListeners.get(key) ?? []) listener();
     return true;
+  }
+
+  private removeTurnMessages(controlPlaneId: string, instanceId: string, sessionId: string, turn: AiSessionTurn, before?: ReadonlySet<string>) {
+    const current = this.profile(controlPlaneId);
+    const messages = Object.fromEntries(Object.entries(current.messages).filter(([, message]) => (
+      message.instanceId !== instanceId || message.sessionId !== sessionId || !aiSessionMessageMatchesTurn(message, turn)
+      || (before !== undefined && !before.has(message.itemId))
+    )));
+    this.profiles.set(controlPlaneId, { ...current, messages });
+    this.messageTurnsByControlPlane.set(controlPlaneId, indexMessageTurns(messages));
+  }
+
+  private reconcileRunningTurnBody(controlPlaneId: string, instanceId: string, sessionId: string, turn: AiSessionTurn) {
+    if ((turn.status !== 'running' && turn.status !== 'waiting') || !turn.lastMessageItemId || turn.lastMessage === undefined) return;
+    const order = this.storedTimelineState(controlPlaneId, instanceId, sessionId, turn)?.authoritativeItemIds ?? [];
+    const index = order.indexOf(turn.lastMessageItemId);
+    if (index < 1) return;
+    const earlierItems = new Set(order.slice(0, index));
+    const head = this.positionedMessages.get(mobileSessionSubscriptionKey(controlPlaneId, instanceId, sessionId))?.head;
+    if (head && aiSessionMessageMatchesTurn(head.identity, turn) && earlierItems.has(head.identity.itemId)) head.settle();
+    this.removeTurnMessages(controlPlaneId, instanceId, sessionId, turn, earlierItems);
   }
 
   clearSessionDetail(controlPlaneId: string, instanceId: string, sessionId: string) {
@@ -266,11 +304,30 @@ export class MobileAiSessionStore {
       this.terminalTurnAuthorities.deleteWhere((key) => terminalAuthorityKeyOwner(key) === controlPlaneId);
       this.recordSnapshotTerminalAuthorities(controlPlaneId, authoritativeSnapshot);
     }
+    const messages = reconcileStreamingMessages(current.messages, authoritativeSnapshot, current.snapshot);
+    for (const [key, positioned] of this.positionedMessages) {
+      const [owner, instanceId, sessionId] = JSON.parse(key) as [string, string, string];
+      if (owner !== controlPlaneId) continue;
+      const instance = authoritativeSnapshot.instances.find((entry) => entry.instanceId === instanceId);
+      const session = instance?.aiSessions.sessions.find((entry) => entry.id === sessionId);
+      if (!session || instance?.streamId !== positioned.streamId) {
+        this.positionedMessages.delete(key);
+        continue;
+      }
+      const { head, at } = positioned;
+      const disposition = aiSessionActiveMessageDisposition(session, head.identity);
+      if (disposition === 'discard') head.settle();
+      if (disposition !== 'apply' || !head.text) continue;
+      const messageKey = aiSessionMessageKey(head.identity);
+      const message = positionedMessageValue(head, at, messages[messageKey]);
+      delete messages[messageKey];
+      messages[messageKey] = message;
+    }
     const next = {
       ...current,
       controlPlaneId,
       snapshot: authoritativeSnapshot,
-      messages: reconcileStreamingMessages(current.messages, authoritativeSnapshot),
+      messages: trimMobileStreamingMessages(messages),
       sync: { phase: 'ready' as const, lastSyncedAt: authoritativeSnapshot.updatedAt },
     };
     this.profiles.set(controlPlaneId, next);
@@ -349,7 +406,45 @@ export class MobileAiSessionStore {
     return result;
   }
 
-  appendMessageDelta(controlPlaneId: string, event: AiSessionMessageDeltaEvent, options: { replay?: boolean } = {}) {
+  activeMessageNeedsRecovery(controlPlaneId: string, instanceId: string, sessionId: string, deferred?: AiSessionMessagePosition) {
+    const positioned = this.positionedMessages.get(mobileSessionSubscriptionKey(controlPlaneId, instanceId, sessionId));
+    return positioned?.head.needsRecovery(deferred?.streamId === positioned.streamId ? deferred : undefined) ?? false;
+  }
+
+  restoreActiveMessage(controlPlaneId: string, instanceId: string, sessionId: string, snapshot: ActiveMessage) {
+    if (snapshot.position.offset !== snapshot.text.length) return;
+    const identity = { instanceId, sessionId, turnId: snapshot.turnId, itemId: snapshot.itemId };
+    const positioned = this.positionedMessage(controlPlaneId, identity, snapshot.position, new Date().toISOString());
+    if (!positioned) return;
+    positioned.head.restore(snapshot.text);
+    this.publishPositionedMessage(controlPlaneId, positioned.head, positioned.at);
+  }
+
+  private positionedMessage(controlPlaneId: string, identity: AiSessionPositionedMessage['identity'], position: AiSessionMessagePosition, at: string) {
+    const { instanceId, sessionId, turnId } = identity;
+    const owner = mobileSessionSubscriptionKey(controlPlaneId, instanceId, sessionId);
+    if (position.streamId !== this.messageStreamId(controlPlaneId, instanceId)
+      || this.terminalTurnAuthorities.get(owner, turnId)) return;
+    const session = this.session(controlPlaneId, instanceId, sessionId);
+    if (aiSessionActiveMessageDisposition(session, identity) === 'discard') return;
+    const current = this.positionedMessages.get(owner);
+    const head = AiSessionPositionedMessage.select(current?.streamId === position.streamId ? current.head : undefined, identity, position.itemSequence);
+    if (!head) return;
+    const next = { head, streamId: position.streamId, at };
+    this.positionedMessages.set(owner, next);
+    return next;
+  }
+
+  private publishPositionedMessage(controlPlaneId: string, head: AiSessionPositionedMessage, at: string) {
+    const { instanceId, sessionId } = head.identity;
+    if (!head.text || aiSessionActiveMessageDisposition(this.session(controlPlaneId, instanceId, sessionId), head.identity) !== 'apply') return;
+    const existing = this.profile(controlPlaneId).messages[aiSessionMessageKey(head.identity)];
+    const next = positionedMessageValue(head, at, existing);
+    if (next !== existing) return this.publishMessage(controlPlaneId, next);
+    return existing;
+  }
+
+  appendMessageDelta(controlPlaneId: string, event: AiSessionMessageDeltaEvent, options: { replay?: boolean; position?: AiSessionMessagePosition } = {}) {
     const current = this.profile(controlPlaneId);
     const identity = {
       instanceId: event.instanceId,
@@ -359,6 +454,12 @@ export class MobileAiSessionStore {
     };
     const key = aiSessionMessageKey(identity);
     const existingMessage = current.messages[key];
+    if (options.position) {
+      const positioned = this.positionedMessage(controlPlaneId, identity, options.position, event.generatedAt);
+      if (!positioned) return existingMessage;
+      positioned.head.append(options.position.offset, event.delta);
+      return this.publishPositionedMessage(controlPlaneId, positioned.head, positioned.at);
+    }
     if (options.replay && existingMessage?.receivedAt && event.generatedAt <= existingMessage.receivedAt) return existingMessage;
     const authority = this.terminalTurnAuthorities.get(
       mobileTerminalAuthorityKey(controlPlaneId, event.instanceId, event.sessionId),
@@ -398,11 +499,17 @@ export class MobileAiSessionStore {
         updated = appendAiSessionMessageDelta(existing, event.delta, event.generatedAt);
       }
     }
+    return this.publishMessage(controlPlaneId, updated);
+  }
+
+  private publishMessage(controlPlaneId: string, updated: MobileStreamingMessage) {
+    const current = this.profile(controlPlaneId);
+    const key = aiSessionMessageKey(updated);
     const candidateMessages = {
       ...current.messages,
       [key]: { ...updated, receivedText: updated.receivedText.slice(0, 200_000) },
     };
-    const turnKey = mobileMessageTurnKey(identity);
+    const turnKey = mobileMessageTurnKey(updated);
     const indexedTurns = this.messageTurnsByControlPlane.get(controlPlaneId) ?? indexMessageTurns(current.messages);
     const addsTurn = !indexedTurns.has(turnKey);
     const messages = addsTurn ? trimMobileStreamingMessages(candidateMessages) : candidateMessages;
@@ -410,7 +517,7 @@ export class MobileAiSessionStore {
       this.messageTurnsByControlPlane.set(controlPlaneId, indexMessageTurns(messages));
     }
     this.profiles.set(controlPlaneId, { ...current, messages });
-    const affectedSessions = new Set([mobileSessionSubscriptionKey(controlPlaneId, event.instanceId, event.sessionId)]);
+    const affectedSessions = new Set([mobileSessionSubscriptionKey(controlPlaneId, updated.instanceId, updated.sessionId)]);
     if (addsTurn) {
       for (const [previousKey, previous] of Object.entries(current.messages)) {
         if (!messages[previousKey]) {
@@ -560,9 +667,9 @@ export class MobileAiSessionStore {
     const revisions = this.timelineRevisions(controlPlaneId, instanceId, sessionId);
     const state = this.storedTimelineState(controlPlaneId, instanceId, sessionId, turn);
     const known: AiSessionTimelineItemRevision[] = [];
-    for (const item of state?.items ?? []) {
-      const revision = revisions.get(item.id);
-      if (revision) known.push({ id: item.id, revision });
+    for (const id of state?.authoritativeItemIds ?? []) {
+      const revision = revisions.get(id);
+      if (revision) known.push({ id, revision });
     }
     return known.length > 10_000 ? [] : known;
   }
@@ -588,7 +695,7 @@ export class MobileAiSessionStore {
       status: 'ready',
       items,
       ...(revision ? { revision } : {}),
-    });
+    }, snapshot.map((item) => item.id));
   }
 
   resolveTurnTimelineNotModified(controlPlaneId: string, instanceId: string, sessionId: string, turn: Pick<AiSessionTurn, 'id' | 'providerTurnId'>, revision: string) {
@@ -626,7 +733,7 @@ export class MobileAiSessionStore {
     const current = this.storedTimelineState(controlPlaneId, instanceId, sessionId, turn);
     const existing = new Map((current?.items ?? []).map((item) => [item.id, item]));
     const upserted = new Map(delta.upserted.map((entry) => [entry.item.id, entry.item]));
-    const items = mobileTimelineOrderAfterDelta(current?.items.map((item) => item.id) ?? [], delta)
+    const items = mobileTimelineOrderAfterDelta(current?.authoritativeItemIds ?? [], delta)
       .map((id) => upserted.get(id) ?? existing.get(id))
       .filter((item): item is AiSessionTimelineItem => Boolean(item));
     this.resolveTurnTimeline(controlPlaneId, instanceId, sessionId, turn, items, delta.revision);
@@ -805,6 +912,9 @@ export class MobileAiSessionStore {
   }
 
   clearProfile(controlPlaneId: string) {
+    for (const key of this.positionedMessages.keys()) {
+      if ((JSON.parse(key) as [string])[0] === controlPlaneId) this.positionedMessages.delete(key);
+    }
     const instances = this.snapshot(controlPlaneId)?.instances || [];
     const deleted = this.profiles.delete(controlPlaneId);
     for (const instance of instances) {
@@ -973,15 +1083,20 @@ export class MobileAiSessionStore {
     return identities.flatMap((identity) => [...(this.liveTimelineItems.get(mobileTimelineTurnKey(controlPlaneId, instanceId, sessionId, identity))?.values() ?? [])]);
   }
 
-  private setTurnTimeline(controlPlaneId: string, instanceId: string, sessionId: string, turn: Pick<AiSessionTurn, 'id' | 'providerTurnId'>, state: MobileTurnTimelineState) {
+  private setTurnTimeline(controlPlaneId: string, instanceId: string, sessionId: string, turn: Pick<AiSessionTurn, 'id' | 'providerTurnId'>, state: MobileTurnTimelineState, authoritativeItemIds?: readonly string[]) {
     const key = mobileTimelineTurnKey(controlPlaneId, instanceId, sessionId, turn.id);
+    const order = authoritativeItemIds ?? this.timelineStates.get(key)?.authoritativeItemIds ?? [];
     this.timelineStates.delete(key);
-    this.timelineStates.set(key, { ...state, controlPlaneId, instanceId, sessionId });
+    this.timelineStates.set(key, { ...state, controlPlaneId, instanceId, sessionId, authoritativeItemIds: order });
     while (this.timelineStates.size > MOBILE_TIMELINE_TURN_LIMIT) {
       const oldestKey = this.timelineStates.keys().next().value as string;
       this.timelineStates.delete(oldestKey);
       this.liveTimelineItems.delete(oldestKey);
       this.evictedTimelineItemIds.delete(oldestKey);
+    }
+    if (authoritativeItemIds) {
+      const body = this.session(controlPlaneId, instanceId, sessionId)?.turns?.find((candidate) => candidate.id === turn.id);
+      if (body) this.reconcileRunningTurnBody(controlPlaneId, instanceId, sessionId, body);
     }
     this.notifyTimelineSession(controlPlaneId, instanceId, sessionId);
   }
@@ -1032,13 +1147,16 @@ function preserveNewerAiSessionEntries(
 function reconcileStreamingMessages(
   messages: Readonly<Record<string, MobileStreamingMessage>>,
   snapshot: ControlPlaneAiSessions,
+  previous?: ControlPlaneAiSessions,
 ) {
   const next: Record<string, MobileStreamingMessage> = {};
   for (const [key, message] of Object.entries(messages)) {
-    const session = snapshot.instances.find((entry) => entry.instanceId === message.instanceId)
-      ?.aiSessions.sessions.find((candidate) => candidate.id === message.sessionId);
+    const instance = snapshot.instances.find((entry) => entry.instanceId === message.instanceId);
+    const previousInstance = previous?.instances.find((entry) => entry.instanceId === message.instanceId);
+    if (previousInstance && previousInstance.streamId !== instance?.streamId) continue;
+    const session = instance?.aiSessions.sessions.find((candidate) => candidate.id === message.sessionId);
     if (!session) continue;
-    const turn = session.turns?.find((candidate) => candidate.id === message.turnId);
+    const turn = session.turns?.find((candidate) => aiSessionMessageMatchesTurn(message, candidate));
     const authoritativeText = turn?.lastMessageItemId === message.itemId ? turn.lastMessage : undefined;
     const status = aiSessionAuthoritativeMessageStatus(session, turn?.status);
     if (status !== 'streaming') continue;
@@ -1073,7 +1191,13 @@ function reconcileStreamingMessages(
       };
     }
   }
-  return trimMobileStreamingMessages(next);
+  return next;
+}
+
+function positionedMessageValue(head: AiSessionPositionedMessage, at: string, existing?: MobileStreamingMessage): MobileStreamingMessage {
+  const text = head.text.slice(0, 200_000);
+  if (existing && (existing.receivedText === text || (existing.authoritativeText?.length ?? 0) >= text.length)) return existing;
+  return { ...head.identity, receivedText: text, status: 'streaming', receivedAt: at, updatedAt: at };
 }
 
 export function trimMobileStreamingMessages(messages: Readonly<Record<string, MobileStreamingMessage>>) {

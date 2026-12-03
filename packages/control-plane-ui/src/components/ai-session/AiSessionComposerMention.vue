@@ -16,9 +16,11 @@ const reference = computed(() => props.node.attrs.reference as AiSessionReferenc
 
 <style scoped>
 .ai-session-composer-mention {
-  display: inline-block;
+  display: inline-flex;
+  align-items: stretch;
   max-inline-size: 100%;
-  vertical-align: baseline;
+  height: 1lh;
+  vertical-align: top;
 }
 .ProseMirror-selectednode .ai-session-composer-mention { outline: 1px solid var(--primary); }
 </style>

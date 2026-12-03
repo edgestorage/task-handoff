@@ -281,7 +281,8 @@ describe('DirectControlPlaneTransport', () => {
       probeImpl: async () => target,
       webSocketFactory: factory,
     });
-    const aiSessionTransient = { messageDeltas: { allInstances: false, instanceIds: [] }, timelineAllSessions: false, timelineSessions: [] };
+    const request = { instanceId: 'instance-1', requestId: '1'.repeat(32) };
+    const aiSessionTransient = { messageDeltas: { allInstances: false, instanceIds: [request.instanceId] }, timelineAllSessions: false, timelineSessions: [], messageSubscriptionRequests: [request] };
     const first = transport.connectEvents({ topics: ['ai.sessions'], aiSessionTransient, onOpen: jest.fn(), onEvent: firstEvent, onError: jest.fn(), onClose: jest.fn() });
     const second = transport.connectEvents({ topics: ['nodes'], onOpen: jest.fn(), onEvent: secondEvent, onError: jest.fn(), onClose: jest.fn() });
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -289,8 +290,10 @@ describe('DirectControlPlaneTransport', () => {
     expect(factory).toHaveBeenCalledTimes(1);
     listeners.get('open')?.({});
     expect(socket.send).toHaveBeenLastCalledWith(JSON.stringify({ v: 1, type: 'subscribe', eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION, aiSessionHierarchy: { subagents: true, nextInputSuggestion: true }, topics: ['ai.sessions', 'nodes'], metricInstanceIds: [], aiSessionTransient }));
-    listeners.get('message')?.({ data: JSON.stringify({ v: 1, id: 'event-2', seq: 2, type: 'streams.hello', topic: 'system', createdAt: '2026-08-26T00:00:01.000Z', payload: {} }) });
+    const messagePosition = { streamId: 'generation-1', itemSequence: 5, offset: 9 };
+    listeners.get('message')?.({ data: JSON.stringify({ v: COMPACT_EVENT_ENVELOPE_VERSION, id: 'event-2', type: 'ai-session.message-delta', createdAt: '2026-08-26T00:00:01.000Z', payload: {}, scope: { instanceId: request.instanceId }, messagePosition }) });
     expect(firstEvent).toHaveBeenCalledTimes(1);
+    expect(firstEvent).toHaveBeenCalledWith(expect.objectContaining({ messagePosition }));
     expect(secondEvent).toHaveBeenCalledTimes(1);
     first.close();
     expect(socket.close).not.toHaveBeenCalled();

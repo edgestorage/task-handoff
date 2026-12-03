@@ -14,6 +14,7 @@ type StoredTurnTimelineState = AiSessionTurnTimelineState & {
   instanceId: string;
   sessionId: string;
   identities: string[];
+  authoritativeItemIds?: readonly string[];
   turnRevision?: number;
 };
 type SessionTimelineState = { status: AiSessionTurnTimelineStatus; error?: string; revision?: string };
@@ -88,7 +89,7 @@ function knownSessionTimelineItems(instanceId: string, sessionId: string, turns:
   const storedOrder = sessionTimelineOrder.get(sessionKey(instanceId, sessionId));
   const ids = storedOrder || turns.flatMap((turn) => {
     const state = turnStates.get(turnKey(instanceId, sessionId, turn.id));
-    return state?.items.map((item) => item.id) || [];
+    return state?.authoritativeItemIds || [];
   });
   const known: AiSessionTimelineItemRevision[] = [];
   for (const id of ids) {
@@ -106,9 +107,9 @@ function knownTurnTimelineItems(instanceId: string, sessionId: string, turn: Tur
   const state = turnStates.get(turnKey(instanceId, sessionId, turn.id));
   if (!state) return [];
   const known: AiSessionTimelineItemRevision[] = [];
-  for (const item of state.items) {
-    const revision = revisions.get(item.id);
-    if (revision) known.push({ id: item.id, revision });
+  for (const id of state.authoritativeItemIds || []) {
+    const revision = revisions.get(id);
+    if (revision) known.push({ id, revision });
   }
   return known.length > 10_000 ? [] : known;
 }
@@ -128,7 +129,7 @@ function timelineOrderAfterDelta(previousOrder: readonly string[], delta: Timeli
 
 function storedSessionOrder(instanceId: string, sessionId: string, turns: readonly AiSessionTurn[]) {
   return sessionTimelineOrder.get(sessionKey(instanceId, sessionId)) || turns.flatMap((turn) => (
-    turnStates.get(turnKey(instanceId, sessionId, turn.id))?.items.map((item) => item.id) || []
+    turnStates.get(turnKey(instanceId, sessionId, turn.id))?.authoritativeItemIds || []
   ));
 }
 
@@ -257,6 +258,11 @@ function turnState(instanceId: string, sessionId: string, turn: TurnIdentity): A
   };
 }
 
+function authoritativeTurnItemIds(instanceId: string, sessionId: string, turnId: string) {
+  void revision.value;
+  return turnStates.get(turnKey(instanceId, sessionId, turnId))?.authoritativeItemIds;
+}
+
 function realtimeTurnState(instanceId: string, sessionId: string, turn: TurnIdentity): AiSessionTurnTimelineState {
   void revision.value;
   return {
@@ -265,7 +271,7 @@ function realtimeTurnState(instanceId: string, sessionId: string, turn: TurnIden
   };
 }
 
-function setTurnState(instanceId: string, sessionId: string, turn: TurnIdentity, state: AiSessionTurnTimelineState) {
+function setTurnState(instanceId: string, sessionId: string, turn: TurnIdentity, state: AiSessionTurnTimelineState, authoritativeItemIds?: readonly string[]) {
   const key = turnKey(instanceId, sessionId, turn.id);
   const existing = turnStates.get(key);
   if (storedTurnRevisionIsNewer(existing, turn)) return false;
@@ -275,6 +281,7 @@ function setTurnState(instanceId: string, sessionId: string, turn: TurnIdentity,
     instanceId,
     sessionId,
     identities: turnIdentities(turn),
+    authoritativeItemIds: authoritativeItemIds ?? existing?.authoritativeItemIds,
     ...(turn.revision !== undefined ? { turnRevision: turn.revision } : {}),
   });
   while (turnStates.size > MAX_CACHED_TURNS) {
@@ -298,7 +305,14 @@ function beginTurnLoad(instanceId: string, sessionId: string, turn: TurnIdentity
   });
 }
 
-function resolveTurn(instanceId: string, sessionId: string, turn: TurnIdentity, turnItems: readonly AiSessionTimelineItem[], timelineRevision?: string) {
+function resolveTurn(
+  instanceId: string,
+  sessionId: string,
+  turn: TurnIdentity,
+  turnItems: readonly AiSessionTimelineItem[],
+  timelineRevision?: string,
+  authoritativeItemIds = turnItems.map((item) => item.id),
+) {
   if (storedTurnRevisionIsNewer(turnStates.get(turnKey(instanceId, sessionId, turn.id)), turn)) return false;
   const identities = turnIdentities(turn);
   const merged = mergeAiSessionTimelineItems(turnItems, liveItemsForTurn(instanceId, sessionId, identities));
@@ -307,7 +321,7 @@ function resolveTurn(instanceId: string, sessionId: string, turn: TurnIdentity, 
     status: "ready",
     items: merged,
     ...(timelineRevision ? { revision: timelineRevision } : {}),
-  });
+  }, authoritativeItemIds);
   if (resolved) {
     for (const delta of [...pendingDeltas.values()]) {
       if (delta.instanceId === instanceId && delta.sessionId === sessionId && identities.includes(delta.turnId)) applyDelta(delta);
@@ -512,10 +526,11 @@ function applyTurnSyncDelta(instanceId: string, sessionId: string, turn: TurnIde
   const state = turnStates.get(turnKey(instanceId, sessionId, turn.id));
   const existingById = new Map((state?.items || []).map((item) => [item.id, item]));
   const upsertedById = new Map(delta.upserted.map((entry) => [entry.item.id, entry.item]));
+  const authoritativeItemIds = timelineOrderAfterDelta(state?.authoritativeItemIds || [], delta);
   const nextItems = timelineOrderAfterDelta(state?.items.map((item) => item.id) || [], delta)
     .map((id) => upsertedById.get(id) || existingById.get(id))
     .filter((item): item is AiSessionTimelineItem => Boolean(item));
-  resolveTurn(instanceId, sessionId, turn, nextItems, delta.revision);
+  resolveTurn(instanceId, sessionId, turn, nextItems, delta.revision, authoritativeItemIds);
 }
 
 function rejectSession(instanceId: string, sessionId: string, error: string) {
@@ -558,6 +573,7 @@ function recoverConnection() {
 export function useAiSessionTimelineStore() {
   return {
     apply,
+    authoritativeTurnItemIds,
     applyDelta,
     applySessionSyncDelta,
     applyTurnSyncDelta,

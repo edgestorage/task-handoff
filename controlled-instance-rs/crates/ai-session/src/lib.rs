@@ -59,8 +59,10 @@ pub use codex_app_server::{
     CodexAppServerTargetResolver, CodexThreadSnapshot,
 };
 pub use history::{AiSessionHistoryError, AiSessionHistoryRetentionResult, AiSessionHistoryStore};
-pub use mention_spans::{AiSessionMentionSpan, AI_SESSION_MENTIONS_HEADER, ai_session_mention_targets_match, read_ai_session_mention_spans};
-pub use references::is_workspace_reference_path;
+pub use mention_spans::{
+    ai_session_mention_targets_match, read_ai_session_mention_spans, AiSessionMentionSpan,
+    AI_SESSION_MENTIONS_HEADER,
+};
 pub use next_input::{
     ai_session_next_input_context, ai_session_next_input_messages_are_strict_prefix,
     ai_session_next_input_output_schema, ai_session_next_input_prompt,
@@ -92,6 +94,7 @@ pub use provider::{
     ProviderMessageInput, ProviderResumeResult,
 };
 pub use provider_snapshot::ProviderSessionSnapshot;
+pub use references::is_workspace_reference_path;
 pub use timeline::{
     ai_session_timeline_item_revision, ai_session_timeline_revision,
     ai_session_tool_activity_window, sync_ai_session_timeline_items, validate_known_timeline_items,
@@ -902,7 +905,15 @@ impl AiSessionRuntime {
         permission_mode: Option<&str>,
         message_id: Option<&str>,
     ) -> Result<Option<EnqueuedAiSessionMessage>, AiSessionStoreError> {
-        self.enqueue_annotated_message(id, message, attachments, references, permission_mode, message_id, &[])
+        self.enqueue_annotated_message(
+            id,
+            message,
+            attachments,
+            references,
+            permission_mode,
+            message_id,
+            &[],
+        )
     }
 
     fn enqueue_annotated_message(
@@ -1103,10 +1114,11 @@ impl AiSessionRuntime {
             );
             let text_changed = item.get("message").and_then(Value::as_str) != Some(message);
             let clear_mentions = text_changed && item.get("mentions").is_some();
-            let references_present = !clear_mentions && item
-                .get("references")
-                .and_then(Value::as_array)
-                .is_some_and(|values| !values.is_empty());
+            let references_present = !clear_mentions
+                && item
+                    .get("references")
+                    .and_then(Value::as_array)
+                    .is_some_and(|values| !values.is_empty());
             if message.is_empty() && !attachments_present && !references_present {
                 return Err(AiSessionStoreError::QueueItemNotEditable);
             }

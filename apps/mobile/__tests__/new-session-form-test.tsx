@@ -1,7 +1,7 @@
 import 'react-native-gesture-handler/jestSetup';
 import { act, fireEvent, render, within } from '@testing-library/react-native';
 import { useState } from 'react';
-import { DeviceEventEmitter, Dimensions, StyleSheet } from 'react-native';
+import { DeviceEventEmitter, Dimensions, StyleSheet, View } from 'react-native';
 import { withTiming } from 'react-native-reanimated';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import type { ControlPlaneInstanceDirectoryEntry, ControlPlaneNodeDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
@@ -456,5 +456,36 @@ describe('<NewSessionForm />', () => {
     />);
 
     expect(screen.queryByText('Full access')).toBeNull();
+  });
+
+  test('replaces the start title with a Story-specific hero while keeping guidance', async () => {
+    const screen = await render(<NewSessionForm
+      instances={[instance]}
+      nodes={[node]}
+      selectedInstance={instance}
+      folders={[{ id: 'folder-1', cwdFolderId: 'folder-1', name: 'Mobile', path: '/workspace/mobile' }]}
+      selectedInstanceId={instance.id}
+      selectedAgent="codex"
+      selectedFolderId="folder-1"
+      message=""
+      permissionMode="ask"
+      busy={false}
+      disabled
+      attachments={[]}
+      hero={<View testID="assistant-story-hero" />}
+      onInstanceChange={jest.fn()}
+      onAgentChange={jest.fn()}
+      onFolderChange={jest.fn()}
+      onMessageChange={jest.fn()}
+      onAddImage={jest.fn()}
+      onAddFile={jest.fn()}
+      onRemoveAttachment={jest.fn()}
+      onPermissionModeChange={jest.fn()}
+      onCreate={jest.fn()}
+    />);
+
+    expect(screen.getByTestId('assistant-story-hero')).toBeTruthy();
+    expect(screen.queryByText('Start with an idea')).toBeNull();
+    expect(screen.getByText('Tell the agent what you want to build, fix, or explore.')).toBeTruthy();
   });
 });

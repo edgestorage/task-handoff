@@ -9,7 +9,8 @@
       :title="t('sessions.panel.backLatestTurn')"
       @click="$emit('latest')"
     >
-      <AiSessionStatusIndicator class="ai-session-running-capsule__spinner" status="running" />
+      <AiSessionStatusIndicator v-if="latestTurnRunning" class="ai-session-running-capsule__spinner" status="running" />
+      <span v-else class="ai-session-running-capsule__unread" aria-hidden="true" />
       <span>{{ label }}</span>
     </button>
   </Transition>
@@ -46,8 +47,10 @@ const latestTurnRunning = computed(() => {
 });
 const visible = computed(() => props.timelineMode === "compact"
   && props.promptIndex < props.promptCount - 1
-  && latestTurnRunning.value);
-const label = computed(() => props.session ? aiSessionActivityText(props.session, t) : "");
+  && (latestTurnRunning.value || Boolean(props.session?.unread)));
+const label = computed(() => latestTurnRunning.value
+  ? (props.session ? aiSessionActivityText(props.session, t) : "")
+  : t("sessions.panel.backLatestMessage"));
 </script>
 
 <style scoped>
@@ -102,6 +105,15 @@ const label = computed(() => props.session ? aiSessionActivityText(props.session
 
 .ai-session-running-capsule__spinner {
   flex: 0 0 auto;
+}
+
+.ai-session-running-capsule__unread {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: var(--status-info);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--status-info) 18%, transparent);
 }
 
 .ai-session-running-capsule-enter-active,

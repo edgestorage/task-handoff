@@ -176,11 +176,19 @@ defineExpose({ element: () => editor.value?.view.dom, focus: () => editor.value?
   overflow-wrap: anywhere;
 }
 .ai-session-composer-input :deep(.tiptap p) { margin: 0; }
+.ai-session-composer-input :deep(img.ProseMirror-separator) {
+  display: inline !important;
+  border: none !important;
+  margin: 0 !important;
+  width: 0 !important;
+  height: 0 !important;
+}
 .ai-session-composer-input :deep(.tiptap[data-placeholder])::before {
   position: absolute;
-  inset-inline: 18px var(--ai-composer-input-padding-right, 18px);
+  inset: 0;
   overflow: hidden;
-  color: var(--muted-foreground);
+  padding: inherit;
+  color: hsl(var(--muted-foreground));
   content: attr(data-placeholder);
   pointer-events: none;
 }

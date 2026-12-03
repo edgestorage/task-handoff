@@ -4,8 +4,9 @@ import type {
   AiSessionRemovedEvent,
   AiSessionSnapshotEvent,
 } from "../../api/types";
-import type { AiSessionSummary, AiSessionsSnapshot, AiSessionTurn } from "@task-handoff/protocol/ai-sessions";
+import type { AiSessionActiveMessageRead, AiSessionMessagePosition, AiSessionSummary, AiSessionsSnapshot, AiSessionTurn } from "@task-handoff/protocol/ai-sessions";
 import {
+  AiSessionPositionedMessage,
   AiSessionTerminalTurnAuthorityStore,
   aiSessionAuthoritativeMessageStatus,
   aiSessionMessageKey,
@@ -57,6 +58,7 @@ type AppendDeltaInput = {
   delta: string;
   generatedAt?: string;
   replay?: boolean;
+  position?: AiSessionMessagePosition;
 };
 
 type StreamingMessagesStoreOptions = {
@@ -97,6 +99,7 @@ export function createStreamingMessagesStore(options: StreamingMessagesStoreOpti
   const activeMessages = new Map<string, ShallowRef<StreamingMessageRef | undefined>>();
   const activeSessionKeysByInstance = new Map<string, Set<string>>();
   const activeStreams = new Map<string, string>();
+  const positionedMessages = new Map<string, AiSessionPositionedMessage>();
   // A terminal Turn body owns the final item. Late deltas for an older item
   // must not reactivate it, and late replays of the final item's complete text
   // must not be appended to the authoritative snapshot.
@@ -121,6 +124,13 @@ export function createStreamingMessagesStore(options: StreamingMessagesStoreOpti
     if (!input.delta) return message(input.identity);
     activateStream(input.identity.instanceId, input.streamId);
     const authority = terminalTurnAuthorities.get(streamingSessionKey(input.identity.instanceId, input.identity.sessionId), input.identity.turnId);
+    if (input.position) {
+      if (authority || input.position.streamId !== input.streamId) return message(input.identity);
+      const head = positionedMessage(input.identity, input.position.itemSequence);
+      if (!head) return message(input.identity);
+      head.append(input.position.offset, input.delta);
+      return exposePositionedMessage(head, input.streamId, input.generatedAt || now());
+    }
     if (authority && (!authority.itemId || authority.itemId !== input.identity.itemId)) {
       // The Turn is terminal and another item owns the final response. A late
       // delta for an older assistant item must not replace or reactivate it.
@@ -163,6 +173,48 @@ export function createStreamingMessagesStore(options: StreamingMessagesStoreOpti
     return entry;
   }
 
+  function positionedMessage(identity: StreamingMessageIdentity, sequence: number) {
+    const owner = streamingSessionKey(identity.instanceId, identity.sessionId);
+    const head = AiSessionPositionedMessage.select(positionedMessages.get(owner), identity, sequence);
+    if (head) positionedMessages.set(owner, head);
+    return head;
+  }
+
+  function exposePositionedMessage(head: AiSessionPositionedMessage, streamId: string, at: string) {
+    if (!head.text) return;
+    const entry = ensureMessage(head.identity, streamId, at);
+    if (entry.value.authoritativeText !== undefined && entry.value.authoritativeText.length >= head.text.length) return entry;
+    if (entry.value.receivedText !== head.text) {
+      entry.value = { ...entry.value, receivedText: head.text, authoritativeText: undefined, status: "streaming", receivedAt: at, updatedAt: at, settledAt: undefined };
+    }
+    activeMessage(head.identity.instanceId, head.identity.sessionId).value = entry;
+    return entry;
+  }
+
+  function applyActiveMessage(instanceId: string, sessionId: string, streamId: string, snapshot: NonNullable<AiSessionActiveMessageRead["message"]>) {
+    if (snapshot.position.streamId !== streamId || snapshot.position.offset !== snapshot.text.length
+      || (activeStreams.has(instanceId) && activeStreams.get(instanceId) !== streamId)
+      || terminalTurnAuthorities.get(streamingSessionKey(instanceId, sessionId), snapshot.turnId)) return false;
+    activateStream(instanceId, streamId);
+    const identity = { instanceId, sessionId, turnId: snapshot.turnId, itemId: snapshot.itemId };
+    const head = positionedMessage(identity, snapshot.position.itemSequence);
+    if (!head) return false;
+    head.restore(snapshot.text);
+    exposePositionedMessage(head, streamId, now());
+    return true;
+  }
+
+  function activeMessageNeedsRecovery(instanceId: string, sessionId: string, deferred?: AiSessionMessagePosition) {
+    const head = positionedMessages.get(streamingSessionKey(instanceId, sessionId));
+    return head?.needsRecovery(deferred?.streamId === activeStreams.get(instanceId) ? deferred : undefined) ?? false;
+  }
+
+  function settlePositionedMessage(instanceId: string, sessionId: string, turnIds: ReadonlySet<string>) {
+    const head = positionedMessages.get(streamingSessionKey(instanceId, sessionId));
+    if (!head || !turnIds.has(head.identity.turnId)) return;
+    head.settle();
+  }
+
   function settleAuthoritative(input: AuthoritativeMessage) {
     activateStream(input.identity.instanceId, input.streamId);
     const at = input.generatedAt || now();
@@ -180,7 +232,15 @@ export function createStreamingMessagesStore(options: StreamingMessagesStoreOpti
     return entry;
   }
 
-  function applyAuthoritativeTurnBody(instanceId: string, sessionId: string, turn: AiSessionTurn) {
+  function runningTurnMessageConflict(instanceId: string, sessionId: string, turn: AiSessionTurn) {
+    if (turn.status !== "running" && turn.status !== "waiting") return undefined;
+    if (!turn.lastMessageItemId || turn.lastMessage === undefined) return undefined;
+    const active = activeMessage(instanceId, sessionId).value?.value;
+    if (!active || !messageMatchesTurn(active, turn) || active.itemId === turn.lastMessageItemId) return undefined;
+    return { active, itemId: turn.lastMessageItemId };
+  }
+
+  function applyAuthoritativeTurnBody(instanceId: string, sessionId: string, turn: AiSessionTurn, orderedItemIds: readonly string[] = []) {
     const ownerKey = streamingSessionKey(instanceId, sessionId);
     const identities = new Set([turn.id, turn.providerTurnId].filter((value): value is string => Boolean(value)));
     const candidates = [...(keysBySession.get(ownerKey) || [])]
@@ -197,19 +257,31 @@ export function createStreamingMessagesStore(options: StreamingMessagesStoreOpti
       turn.revision,
       turn.completedAt || turn.updatedAt,
     ))) return false;
+    if (terminal) {
+      settlePositionedMessage(instanceId, sessionId, identities);
+      terminalTurnAuthorities.record(ownerKey, [turn.id, turn.providerTurnId], turn.lastMessageItemId, turn.revision, turn.completedAt || turn.updatedAt);
+    }
     const authoritativeItemId = turn.lastMessageItemId;
+    const current = active.value?.value;
+    const currentPosition = activeMatchesTurn && current ? orderedItemIds.indexOf(current.itemId) : -1;
+    const bodyPosition = authoritativeItemId ? orderedItemIds.indexOf(authoritativeItemId) : -1;
+    const bodySupersedesActive = currentPosition >= 0 && bodyPosition > currentPosition;
     let target = authoritativeItemId
       ? candidates.find((entry) => entry.value.itemId === authoritativeItemId)
       : candidates.sort((left, right) => right.value.updatedAt.localeCompare(left.value.updatedAt))[0];
 
-    if (!target && terminal && authoritativeItemId && candidates.length && (!active.value || activeMatchesTurn)) {
+    if (!target && authoritativeItemId && candidates.length && (!current || activeMatchesTurn)
+      && (terminal || (bodySupersedesActive && turn.lastMessage !== undefined))) {
       const streamId = activeStreams.get(instanceId) || candidates[0]!.value.streamId;
-      target = ensureMessage({ instanceId, sessionId, turnId: turn.id, itemId: authoritativeItemId }, streamId, turn.updatedAt || now());
+      target = ensureMessage({ instanceId, sessionId, turnId: current?.turnId || turn.id, itemId: authoritativeItemId }, streamId, turn.updatedAt || now());
     }
     if (!target || (!terminal && turn.lastMessage === undefined)) return false;
 
     const generatedAt = turn.completedAt || turn.updatedAt || now();
-    if (!terminal && target.value.receivedAt && generatedAt <= target.value.receivedAt) return false;
+    if (!terminal && target.value.receivedAt && generatedAt <= target.value.receivedAt) {
+      if (bodySupersedesActive) active.value = target;
+      return bodySupersedesActive;
+    }
     settleAuthoritative({
       identity: target.value,
       streamId: target.value.streamId,
@@ -222,16 +294,7 @@ export function createStreamingMessagesStore(options: StreamingMessagesStoreOpti
     // provider does not project the new assistant item until it completes.
     // Settle the item named by the body without reactivating it over a newer
     // item in the same Turn. A terminal body owns the final item selection.
-    if (!active.value || active.value === target || (terminal && activeMatchesTurn)) active.value = target;
-    if (terminal && turn.lastMessage !== undefined) {
-      terminalTurnAuthorities.record(
-        streamingSessionKey(instanceId, sessionId),
-        [turn.id, turn.providerTurnId],
-        authoritativeItemId,
-        turn.revision,
-        turn.completedAt || turn.updatedAt,
-      );
-    }
+    if (!active.value || active.value === target || bodySupersedesActive || (terminal && activeMatchesTurn)) active.value = target;
     return true;
   }
 
@@ -288,6 +351,7 @@ export function createStreamingMessagesStore(options: StreamingMessagesStoreOpti
   function cleanupSession(instanceId: string, sessionId: string) {
     const sessionKey = streamingSessionKey(instanceId, sessionId);
     terminalTurnAuthorities.delete(sessionKey);
+    positionedMessages.delete(sessionKey);
     const keys = keysBySession.get(sessionKey);
     if (!keys) {
       dropActiveMessage(instanceId, sessionKey);
@@ -308,6 +372,9 @@ export function createStreamingMessagesStore(options: StreamingMessagesStoreOpti
     }
     activeSessionKeysByInstance.delete(instanceId);
     activeStreams.delete(instanceId);
+    for (const [owner, head] of positionedMessages) {
+      if (head.identity.instanceId === instanceId) positionedMessages.delete(owner);
+    }
     terminalTurnAuthorities.deleteWhere((key) => {
       const [owner] = JSON.parse(key) as [string, string];
       return owner === instanceId;
@@ -322,6 +389,7 @@ export function createStreamingMessagesStore(options: StreamingMessagesStoreOpti
     activeMessages.clear();
     activeSessionKeysByInstance.clear();
     activeStreams.clear();
+    positionedMessages.clear();
     terminalTurnAuthorities.clear();
   }
 
@@ -354,6 +422,9 @@ export function createStreamingMessagesStore(options: StreamingMessagesStoreOpti
     const current = activeStreams.get(instanceId);
     if (current === streamId) return false;
     if (current !== undefined) {
+      for (const [owner, head] of positionedMessages) {
+        if (head.identity.instanceId === instanceId) positionedMessages.delete(owner);
+      }
       for (const key of [...(keysByInstance.get(instanceId) || [])]) deleteMessage(key, false);
       clearActiveMessagesForInstance(instanceId);
       terminalTurnAuthorities.deleteWhere((key) => {
@@ -366,6 +437,7 @@ export function createStreamingMessagesStore(options: StreamingMessagesStoreOpti
   }
 
   function reconcileSession(instanceId: string, streamId: string, session: AiSessionSummary, generatedAt: string) {
+    const owner = streamingSessionKey(instanceId, session.id);
     let target = reconciliationTarget(instanceId, session);
     const activeTurn = session.turns?.find((candidate) => candidate.id === session.activeTurnId)
       || session.turns?.at(-1);
@@ -377,29 +449,26 @@ export function createStreamingMessagesStore(options: StreamingMessagesStoreOpti
     const authoritativeItemId = turn?.lastMessageItemId || session.lastMessageItemId;
     const status = aiSessionAuthoritativeMessageStatus(session, turn?.status);
     const terminal = status === "complete" || status === "failed";
-    const authorityIdentities = turn
+    const authorityIdentities = new Set((turn
       ? [turn.id, turn.providerTurnId]
-      : [target?.value.turnId || session.activeTurnId];
-    const existingAuthority = authorityIdentities
-      .map((identity) => identity ? terminalTurnAuthorities.get(streamingSessionKey(instanceId, session.id), identity) : undefined)
-      .find(Boolean);
+      : [target?.value.turnId, session.activeTurnId || session.latestTurnRef?.id]).filter((id): id is string => Boolean(id)));
+    const authority = [...authorityIdentities].map((identity) => terminalTurnAuthorities.get(owner, identity)).find(Boolean);
+    if (authority && (!terminal || (turn && aiSessionTerminalAuthorityIsOlder(
+      authority, turn.revision, turn.completedAt || turn.updatedAt,
+    )))) return;
+    if (terminal) {
+      const head = positionedMessages.get(owner);
+      if (head && authoritativeItemId === head.identity.itemId) authorityIdentities.add(head.identity.turnId);
+      settlePositionedMessage(instanceId, session.id, authorityIdentities);
+      terminalTurnAuthorities.record(owner, [...authorityIdentities], authoritativeItemId ?? target?.value.itemId, turn?.revision, turn?.completedAt || turn?.updatedAt);
+    }
     // The current list projection deliberately omits turns and compacts the
     // top-level lastMessage for previews. It may advance lifecycle state, but
     // it is not authoritative conversation content and must never replace the
     // complete text accumulated from message-delta events.
     if (session.turns === undefined) {
       if (target) {
-        if (existingAuthority && !terminal) return;
         settleProjectedStatus(target, status, generatedAt);
-        if (terminal) {
-          terminalTurnAuthorities.record(
-            streamingSessionKey(instanceId, session.id),
-            [target.value.turnId],
-            authoritativeItemId ?? target.value.itemId,
-            undefined,
-            undefined,
-          );
-        }
       } else if (session.activeTurnId) {
         // Summary-only patches still establish an authoritative Turn boundary.
         // Keep the previous Turn cached for history, but never expose it as the
@@ -408,11 +477,6 @@ export function createStreamingMessagesStore(options: StreamingMessagesStoreOpti
       }
       return;
     }
-    if (existingAuthority && (!terminal || (turn && aiSessionTerminalAuthorityIsOlder(
-      existingAuthority,
-      turn.revision,
-      turn.completedAt || turn.updatedAt,
-    )))) return;
     const text = turn?.lastMessage ?? (activeTurn ? undefined : session.lastMessage);
     if (target?.value.itemId && authoritativeItemId && target.value.itemId !== authoritativeItemId) {
       if (status === "streaming") return;
@@ -446,15 +510,6 @@ export function createStreamingMessagesStore(options: StreamingMessagesStoreOpti
       status,
       generatedAt,
     });
-    if (terminal) {
-      terminalTurnAuthorities.record(
-        streamingSessionKey(instanceId, session.id),
-        turn ? [turn.id, turn.providerTurnId] : [target.value.turnId],
-        authoritativeItemId,
-        turn?.revision,
-        turn?.completedAt || turn?.updatedAt,
-      );
-    }
   }
 
   function reconciliationTarget(instanceId: string, session: AiSessionSummary) {
@@ -463,11 +518,12 @@ export function createStreamingMessagesStore(options: StreamingMessagesStoreOpti
     const candidates = [...keys]
       .map((key) => messages.get(key))
       .filter((entry): entry is StreamingMessageRef => Boolean(entry));
-    const turnId = session.activeTurnId || session.turns?.at(-1)?.id;
+    const turnId = session.activeTurnId || session.turns?.at(-1)?.id || session.latestTurnRef?.id;
     const matching = turnId
       ? candidates.filter((entry) => {
           const turn = session.turns?.find((candidate) => candidate.id === turnId);
-          return entry.value.turnId === turnId || entry.value.turnId === turn?.providerTurnId;
+          return entry.value.turnId === turnId || entry.value.turnId === turn?.providerTurnId
+            || (!session.activeTurnId && !session.turns && entry.value.itemId === session.lastMessageItemId);
         })
       : candidates;
     if (turnId && !matching.length) return undefined;
@@ -512,6 +568,9 @@ export function createStreamingMessagesStore(options: StreamingMessagesStoreOpti
     message,
     activeMessage,
     appendDelta,
+    applyActiveMessage,
+    activeMessageNeedsRecovery,
+    runningTurnMessageConflict,
     applyAuthoritativeTurnBody,
     settleAuthoritative,
     applySnapshot,
@@ -526,7 +585,7 @@ export function createStreamingMessagesStore(options: StreamingMessagesStoreOpti
   };
 }
 
-function streamingSessionKey(instanceId: string, sessionId: string) {
+export function streamingSessionKey(instanceId: string, sessionId: string) {
   return JSON.stringify([instanceId, sessionId]);
 }
 

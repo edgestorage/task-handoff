@@ -879,8 +879,12 @@ export class NodeAgentInstanceEventForwarder {
     }
     const subscriptions = [...this.outputs].map((output) => this.outputSubscriptions.get(output));
     const legacyAll = subscriptions.some((entry) => entry === undefined);
+    const messageSubscriptionRequests = subscriptions.flatMap((entry) => entry?.messageSubscriptionRequests ?? [])
+      .filter((entry) => entry.instanceId === instanceId).slice(0, 1_000);
     if (legacyAll) {
-      this.sendInstanceSubscriptionFrame(socket, JSON.stringify({ v: 1, type: "subscribe", eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION, aiSessionHierarchy: { subagents: true, nextInputSuggestion: true }, topics: [AiSessionEventTopic, "app.sessions", "apps", "instances"] }));
+      this.sendInstanceSubscriptionFrame(socket, JSON.stringify({ v: 1, type: "subscribe", eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION, aiSessionHierarchy: { subagents: true, nextInputSuggestion: true }, topics: [AiSessionEventTopic, "app.sessions", "apps", "instances"],
+        ...(messageSubscriptionRequests.length ? { aiSessionTransient: { messageDeltas: { allInstances: true }, timelineAllSessions: true, messageSubscriptionRequests } } : {}),
+      }));
       return;
     }
     const messageDeltas = subscriptions.some((entry) => entry!.messageDeltas.allInstances || entry!.messageDeltas.instanceIds.includes(instanceId));
@@ -906,6 +910,7 @@ export class NodeAgentInstanceEventForwarder {
       ],
       aiSessionTransient: {
         ...(replaySince ? { replaySince } : {}),
+        ...(messageSubscriptionRequests.length ? { messageSubscriptionRequests } : {}),
         messageDeltas: { allInstances: messageDeltas, instanceIds: [] },
         timelineAllSessions,
         timelineSessions: timelineSessionIds.map((sessionId) => ({ instanceId, sessionId })),
@@ -921,7 +926,6 @@ export class NodeAgentInstanceEventForwarder {
 
   private outputAccepts(output: WebSocket, event: ForwardedInstanceEvent) {
     const subscription = this.outputSubscriptions.get(output);
-    if (!subscription) return true;
     return aiSessionTransientSubscriptionAccepts(subscription, event);
   }
 

@@ -64,17 +64,24 @@ test("Story node menu surfaces per-node loading and unavailability", () => {
   assert.match(workbench, /const storyCatalog = useStoryCatalog\(storyMode\);/);
   assert.match(workbench, /function visibleNodeLoadState\(nodeId: string\): NodeLoadState \{[\s\S]*?agentCatalog\.nodeLoadState\(nodeId\);[\s\S]*?storyCatalog\.nodeLoadState\(nodeId\);/);
   assert.match(workbench, /v-else-if="visibleNodeLoadState\(node\.id\) === 'loading'" class="control-plane-node-filter-menu-load"[\s\S]*nodeLoadLabel\.loading/);
-  assert.match(workbench, /v-else-if="visibleNodeLoadState\(node\.id\) === 'unavailable'" class="control-plane-node-filter-menu-load" data-state="warning"[\s\S]*nodeLoadLabel\.unavailable/);
+  assert.match(workbench, /v-else-if="visibleNodeLoadState\(node\.id\) === 'unavailable'"[\s\S]*class="control-plane-node-filter-menu-load control-plane-node-filter-menu-retry"[\s\S]*nodeLoadLabel\.unavailable/);
+  assert.match(workbench, /@click\.stop="reloadNodeCatalog\(node\.id\)"/);
+  assert.match(workbench, /async function reloadNodeCatalog\(nodeId: string\) \{[\s\S]*storyCatalog\.refetch\(nodeId\)/);
   assert.match(workbench, /t\("stories\.nodeLoad\.loading"\), unavailable: t\("stories\.nodeLoad\.unavailable"\)/);
   assert.match(workbench, /t\("agents\.list\.loadingNode"\), unavailable: t\("agents\.list\.unavailableNode"\)/);
-  assert.match(workbenchStyles, /:global\(\.control-plane-node-filter-menu-main\) \{\n  display: grid;\n  grid-template-columns: 8px minmax\(0, 1fr\) auto;/);
+  assert.match(workbenchStyles, /:global\(\.control-plane-node-filter-menu-main\) \{\n  display: grid;\n  grid-template-columns: 8px minmax\(0, 1fr\);/);
   assert.match(workbenchStyles, /:global\(\.control-plane-node-filter-menu-load\) \{[\s\S]*font-size: 12px;/);
   assert.match(workbenchStyles, /:global\(\.control-plane-node-filter-menu-load\[data-state="warning"\]\) \{\n  color: var\(--status-warning\);/);
+  assert.match(workbenchStyles, /:global\(\.control-plane-node-filter-menu-retry\) \{[\s\S]*cursor: pointer;/);
+  assert.match(workbenchStyles, /:global\(\.control-plane-node-filter-menu-retry\) \{[\s\S]*font-size: 12px;/);
 });
 
 test("Story list footer hints at nodes that are still loading or unavailable", () => {
   assert.match(storyView, /\.story-node-load \{ display:flex; align-items:center; justify-content:center; gap:7px; padding:12px 10px 2px; color:var\(--text-muted\); font-size:12px; \}/);
   assert.match(storyView, /\.story-node-load\[data-state="warning"\] \{ color:var\(--status-warning\); \}/);
+  assert.match(storyView, /<button[\s\S]*?v-if="storyUnavailableNodeIds\.length"[\s\S]*?class="story-node-load story-node-load-retry"[\s\S]*?@click="retryUnavailableStoryNodes"/);
+  assert.match(storyView, /\.story-node-load-action \{ flex:0 0 auto; white-space:nowrap;/);
+  assert.match(storyView, /async function retryStoryNodes\(nodeIds: readonly string\[\]\) \{[\s\S]*?storyCatalog\.refetch\(nodeId\)/);
   assert.match(storyView, /const storyLoadingNodeIds = computed\(\(\) => storyCatalog\.loadingNodeIds\.value\);/);
   assert.match(storyView, /const storyUnavailableNodeIds = computed\(\(\) => storyCatalog\.unavailableNodeIds\.value\);/);
 });

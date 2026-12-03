@@ -24,7 +24,6 @@
             @click="pagesOpen = !pagesOpen"
           >
             <Layers :size="15" />
-            <span v-if="openPages.length" class="embedded-browser-pages-count" aria-hidden="true">{{ openPages.length }}</span>
           </Button>
         </PopoverAnchor>
         <PopoverContent class="embedded-browser-pages-menu p-0" align="end" side="bottom" :side-offset="6" :collision-padding="10">
@@ -1350,9 +1349,7 @@ async function revokeCreationContextForOwnPanel(panel: EmbeddedBrowserCreationPa
 .embedded-browser { display: grid; width: 100%; height: 100%; grid-template-rows: 40px minmax(0, 1fr); min-width: 0; min-height: 0; overflow: hidden; pointer-events: auto; background: var(--surface); }
 .embedded-browser-toolbar { display: flex; align-items: center; gap: 2px; min-width: 0; border-bottom: 1px solid var(--line); padding: 4px 6px; }
 .embedded-browser-toolbar button { width: 30px; height: 30px; flex: 0 0 30px; }
-.embedded-browser-pages { position: relative; }
 .embedded-browser-pages-active, .embedded-browser-device-toggle-active, .embedded-browser-agent-access-active { color: var(--text); background: var(--surface-hover); }
-.embedded-browser-pages-count { position: absolute; top: 1px; right: 0; min-width: 13px; height: 13px; border-radius: 999px; background: var(--brand-accent-fill); color: var(--brand-accent-fill-foreground); font-size: 9px; font-weight: 500; line-height: 13px; text-align: center; }
 .embedded-browser-pages-menu { display: flex; width: min(360px, var(--reka-popover-content-available-width)); max-height: min(480px, var(--reka-popover-content-available-height)); flex-direction: column; overflow: hidden; }
 .embedded-browser-pages-context { display: grid; flex: 0 0 auto; gap: 2px; padding-bottom: 5px; }
 .embedded-browser-pages-section { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; border-top: 1px solid var(--line); }

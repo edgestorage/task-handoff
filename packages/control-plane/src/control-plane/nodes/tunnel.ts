@@ -339,6 +339,7 @@ export class ControlPlaneNodeAgentTunnelTransport implements NodeAgentTransport 
         ...(subscription.metricInstanceIds === undefined ? {} : { metricInstanceIds: subscription.metricInstanceIds }),
         aiSessionTransient: {
           ...(demand.replaySince ? { replaySince: demand.replaySince } : {}),
+          ...(demand.messageSubscriptionRequests?.length ? { messageSubscriptionRequests: demand.messageSubscriptionRequests } : {}),
           messageDeltas: demand.messageDeltas,
           timelineAllSessions: demand.timelineAllSessions,
           timelineSessions: demand.timelineSessions,
@@ -1014,6 +1015,7 @@ export class ControlPlaneNodeEventSubscriber {
       ...(metricInstanceIds === undefined ? {} : { metricInstanceIds }),
       aiSessionTransient: {
         ...(demand.replaySince ? { replaySince: demand.replaySince } : {}),
+        ...(demand.messageSubscriptionRequests?.length ? { messageSubscriptionRequests: demand.messageSubscriptionRequests } : {}),
         messageDeltas: demand.messageDeltas,
         timelineAllSessions: demand.timelineAllSessions,
         timelineSessions: demand.timelineSessions,

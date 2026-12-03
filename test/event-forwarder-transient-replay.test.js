@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
+const path = require('node:path');
 const test = require('node:test');
 const WebSocket = require('ws');
 const { withAttachmentApp } = require('./fixtures/attachment-route-parity.js');
@@ -13,10 +14,21 @@ eventsModule.WebEventBus = class CapturingWebEventBus extends OriginalWebEventBu
     capturedBus = this;
   }
 };
+const coalescerModule = require('../packages/controlled-instance/src/web/ai-session-message-delta-coalescer.ts');
+const OriginalCoalescer = coalescerModule.AiSessionMessageDeltaCoalescer;
+let capturedMessages;
+coalescerModule.AiSessionMessageDeltaCoalescer = class CapturingMessageCoalescer extends OriginalCoalescer {
+  constructor(options) {
+    super(options);
+    if (options.messageStreamId) capturedMessages = this;
+  }
+};
+const { createAiSessionRegistry } = require('../packages/ai-session-runtime/src/ai-session-registry.ts');
 
 const { NodeAgentInstanceEventForwarder } = require('../packages/node-agent/src/events.ts');
 const { ControlPlaneEventBus } = require('../packages/control-plane/src/control-plane/events/bus.ts');
 const { ControlPlaneNodeAgentTunnelTransport } = require('../packages/control-plane/src/control-plane/nodes/tunnel.ts');
+const { AiSessionMessageSubscriptionReadyEventType, COMPACT_EVENT_ENVELOPE_VERSION } = require('@task-handoff/protocol/events');
 
 const INSTANCE_ID = 'inst_transient_replay';
 const REPLAY_SINCE = '2026-11-20T00:00:00.000Z';
@@ -81,6 +93,65 @@ function attachOutput(forwarder, nodeId, tunnel, options = { expectsTransientSub
   forwarder.start();
   return { output, frames };
 }
+
+test('message subscription is acknowledged by the instance and only the requesting browser receives it', async () => {
+  let registry;
+  await withAttachmentApp(async app => {
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const base = `http://127.0.0.1:${app.server.address().port}`;
+    const bus = new ControlPlaneEventBus();
+    const tunnel = new ControlPlaneNodeAgentTunnelTransport(bus, {
+      validateInstanceScope: (nodeId, instanceId) => nodeId === 'node_owner' && instanceId === INSTANCE_ID,
+    });
+    const forwarder = createForwarder(base);
+    const output = new ForwarderOutput('node_owner', tunnel, []);
+    const browser = new ForwarderOutput('browser', { handleMessage() {} }, []);
+    const otherBrowser = new ForwarderOutput('other', { handleMessage() {} }, []);
+    bus.connect(browser);
+    bus.connect(otherBrowser);
+    forwarder.addOutput(output, { expectsTransientSubscription: true });
+    const stopDemand = bus.onAiSessionTransientDemand((demand) => {
+      forwarder.setOutputSubscription(output, demand, COMPACT_EVENT_ENVELOPE_VERSION);
+    });
+    forwarder.start();
+    const request = { instanceId: INSTANCE_ID, requestId: '1'.repeat(32) };
+    const session = registry.start({ agent: 'codex', creationSource: 'ai-session', status: 'running' });
+    const delta = { instanceId: INSTANCE_ID, sessionId: session.id, turnId: 'turn', itemId: 'item', generatedAt: new Date().toISOString() };
+    try {
+      capturedMessages.push({ ...delta, delta: 'prefix' });
+      capturedMessages.flushAll();
+      browser.emit('message', JSON.stringify({ type: 'subscribe', eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION, aiSessionTransient: {
+        messageDeltas: { instanceIds: [INSTANCE_ID] }, messageSubscriptionRequests: [request],
+      } }));
+      const ready = await waitFor(() => browser.frames.find(frame => frame.type === AiSessionMessageSubscriptionReadyEventType), 'instance subscription confirmation');
+      assert.deepEqual(ready.payload, request);
+      assert.ok(!otherBrowser.frames.some(frame => frame.type === AiSessionMessageSubscriptionReadyEventType));
+      assert.ok(!browser.frames.some(frame => frame.type === 'ai-session.message-delta'));
+      const snapshot = await app.inject({ method: 'GET', url: `/api/ai-sessions/${session.id}/active-message` });
+      assert.equal(snapshot.statusCode, 200);
+      assert.equal(snapshot.headers['cache-control'], 'no-store');
+      const message = snapshot.json().data.message;
+      assert.equal(message.text, 'prefix');
+      assert.equal(message.position.offset, 6);
+      capturedMessages.push({ ...delta, delta: ' suffix' });
+      capturedMessages.flushAll();
+      const live = await waitFor(() => browser.frames.find(frame => frame.type === 'ai-session.message-delta'), 'positioned live message');
+      assert.deepEqual(live.messagePosition, message.position);
+      assert.equal(live.payload.delta, ' suffix');
+      assert.equal(Object.hasOwn(live.payload, 'messagePosition'), false);
+    } finally {
+      stopDemand();
+      browser.close();
+      otherBrowser.close();
+      output.close();
+      forwarder.stop();
+    }
+  }, (root) => {
+    process.env.TASK_HANDOFF_INSTANCE_ID = INSTANCE_ID;
+    registry = createAiSessionRegistry({ dir: path.join(root, 'ai-sessions') });
+    return { aiSessionRegistry: registry };
+  });
+});
 
 test('thctl approval invalidation crosses the shared instance stream', async () => {
   await withAttachmentApp(async app => {

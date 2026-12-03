@@ -1,7 +1,7 @@
 import { onBeforeUnmount, onMounted, toValue, watch, type MaybeRefOrGetter } from "vue";
 import { useQueryClient } from "@tanstack/vue-query";
 import { StandardReconnectBackoff } from "@task-handoff/core/core/reconnect";
-import { COMPACT_EVENT_ENVELOPE_VERSION, EventKeepalivePongSchema, SessionStreamsHelloEventType, SessionStreamsHelloSchema, normalizeEventEnvelope } from "@task-handoff/protocol/events";
+import { AiSessionMessageSubscriptionReadyEventType, AiSessionMessageSubscriptionReadySchema, COMPACT_EVENT_ENVELOPE_VERSION, EventKeepalivePongSchema, SessionStreamsHelloEventType, SessionStreamsHelloSchema, normalizeEventEnvelope } from "@task-handoff/protocol/events";
 import {
   InstanceAppInventoryEventType,
   InstanceAppInventorySnapshotSchema,
@@ -17,7 +17,7 @@ import {
   type InstanceLifecycleHeartbeat,
   type NodeJoinedEvent,
 } from "@task-handoff/protocol/control-plane";
-import { AiSessionEventType as ProtocolAiSessionEventType, AiSessionTimelineItemDeltaEventSchema, AiSessionTimelineItemEventSchema, normalizeAiSessionMessageDeltaEvent, normalizeAiSessionTimelineItemDeltaEvent, type AiSessionTimelineItemDeltaEvent, type AiSessionTimelineItemEvent } from "@task-handoff/protocol/ai-sessions";
+import { AiSessionEventType as ProtocolAiSessionEventType, AiSessionTimelineItemDeltaEventSchema, AiSessionTimelineItemEventSchema, normalizeAiSessionMessageDeltaEvent, normalizeAiSessionTimelineItemDeltaEvent, type AiSessionMessagePosition, type AiSessionTimelineItemDeltaEvent, type AiSessionTimelineItemEvent } from "@task-handoff/protocol/ai-sessions";
 import { safeParseResponse } from "@task-handoff/protocol/response-validation";
 import { ThctlInstanceConnectionsChangedEventSchema, type ThctlInstanceConnectionsChangedEvent } from "@task-handoff/protocol/thctl-instance-connections";
 import { ControlPlaneNodeFleetUpdatedEventSchema } from "@task-handoff/protocol/control-plane-directory";
@@ -53,6 +53,7 @@ import {
 type EventMessage = {
   id?: string;
   replay?: boolean;
+  messagePosition?: AiSessionMessagePosition;
   type?: string;
   topic?: string;
   payload?: unknown;
@@ -73,7 +74,9 @@ export function useControlPlaneEvents(input: {
   enabled?: MaybeRefOrGetter<boolean>;
   aiSessions: {
     applyEvent: (event: AiSessionDeltaResponse["events"][number]) => boolean;
-    applyMessageDelta: (payload: AiSessionMessageDeltaEvent, options?: { replay?: boolean }) => boolean;
+    applyMessageDelta: (payload: AiSessionMessageDeltaEvent, options?: { replay?: boolean; position?: AiSessionMessagePosition }) => boolean;
+    recoverActiveMessage: (instanceId: string, sessionId: string, signal: AbortSignal) => Promise<void>;
+    activeMessageNeedsRecovery: (instanceId: string, sessionId: string) => boolean;
     applyTimelineItem: (payload: AiSessionTimelineItemEvent) => boolean;
     applyTimelineItemDelta: (payload: AiSessionTimelineItemDeltaEvent) => boolean;
     recoverTimelineItems: () => void;
@@ -155,6 +158,38 @@ export function useControlPlaneEvents(input: {
   ));
   let hasOpened = false;
   const seenTransientEventIds = new Set<string>();
+  const messageSubscriptions = new Map<string, {
+    requestId: string;
+    confirmed: boolean;
+    gapDuringRead: boolean;
+    recovery?: { controller: AbortController; reading: boolean };
+  }>();
+
+  function clearMessageSubscriptions() {
+    for (const subscription of messageSubscriptions.values()) subscription.recovery?.controller.abort();
+    messageSubscriptions.clear();
+  }
+
+  function recoverActiveMessage(instanceId: string, sessionId: string, force = false) {
+    const key = JSON.stringify([instanceId, sessionId]);
+    const subscription = messageSubscriptions.get(key);
+    if (!subscription?.confirmed || (!force && !input.aiSessions.activeMessageNeedsRecovery(instanceId, sessionId))) return;
+    if (subscription.recovery?.reading && !force) {
+      subscription.gapDuringRead = true;
+      return;
+    }
+    subscription.recovery?.controller.abort();
+    const recovery = { controller: new AbortController(), reading: true };
+    subscription.recovery = recovery;
+    subscription.gapDuringRead = false;
+    void input.aiSessions.recoverActiveMessage(instanceId, sessionId, recovery.controller.signal).then(() => {
+      if (subscription.recovery !== recovery || recovery.controller.signal.aborted) return;
+      recovery.reading = false;
+      if (subscription.gapDuringRead) recoverActiveMessage(instanceId, sessionId);
+    }).catch(() => {
+      if (subscription.recovery === recovery) subscription.recovery = undefined;
+    });
+  }
 
   function connect() {
     if (input.enabled !== undefined && !toValue(input.enabled)) return;
@@ -177,9 +212,12 @@ export function useControlPlaneEvents(input: {
       }
       if (recovering) input.aiSessions.recoverTimelineItems();
     });
-    current.addEventListener("message", (event) => handleMessage(String(event.data)));
+    current.addEventListener("message", (event) => {
+      if (socket === current) handleMessage(String(event.data));
+    });
     current.addEventListener("close", () => {
       if (socket !== current) return;
+      clearMessageSubscriptions();
       input.onAuthoritativeState?.(false);
       stopKeepalive();
       stopAuthoritativeRecovery();
@@ -201,6 +239,26 @@ export function useControlPlaneEvents(input: {
     const scopedMessageDeltaDemanded = Boolean(instanceId) && (
       messageDeltaDemand.allInstances || messageDeltaDemand.instanceIds.includes(instanceId)
     );
+    const selectedSessions = aiSessionTimelineDemand.value.filter((entry) => (
+      (!instanceId || instanceId === entry.instanceId)
+      && (messageDeltaDemand.allInstances || messageDeltaDemand.instanceIds.includes(entry.instanceId))
+    ));
+    const selectedKeys = new Set(selectedSessions.map((entry) => JSON.stringify([entry.instanceId, entry.sessionId])));
+    for (const [key, subscription] of messageSubscriptions) {
+      if (selectedKeys.has(key)) continue;
+      subscription.recovery?.controller.abort();
+      messageSubscriptions.delete(key);
+    }
+    const messageSubscriptionRequests = selectedSessions.map((entry) => {
+      const key = JSON.stringify([entry.instanceId, entry.sessionId]);
+      let subscription = messageSubscriptions.get(key);
+      if (!subscription) {
+        const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+        subscription = { requestId, confirmed: false, gapDuringRead: false };
+        messageSubscriptions.set(key, subscription);
+      }
+      return { instanceId: entry.instanceId, sessionId: entry.sessionId, requestId: subscription.requestId };
+    });
     target.send(JSON.stringify({
       v: 1,
       type: "subscribe",
@@ -215,6 +273,7 @@ export function useControlPlaneEvents(input: {
           : messageDeltaDemand,
         timelineAllSessions: false,
         timelineSessions: aiSessionTimelineDemand.value.filter((entry) => !instanceId || entry.instanceId === instanceId),
+        ...(messageSubscriptionRequests.length ? { messageSubscriptionRequests } : {}),
       },
     }));
   }
@@ -373,10 +432,27 @@ export function useControlPlaneEvents(input: {
     if (event.type?.startsWith("git.provisioning.")) {
       return input.gitProvisioningProgress?.applyEvent(event.type, event.payload) || false;
     }
+    if (event.type === AiSessionMessageSubscriptionReadyEventType) {
+      const ready = AiSessionMessageSubscriptionReadySchema.safeParse(event.payload);
+      if (!ready.success) return false;
+      for (const [key, subscription] of messageSubscriptions) {
+        if (subscription.requestId !== ready.data.requestId) continue;
+        const [instanceId, sessionId] = JSON.parse(key) as [string, string];
+        if (instanceId !== ready.data.instanceId) continue;
+        if (ready.data.sessionId !== undefined && sessionId !== ready.data.sessionId) continue;
+        subscription.confirmed = true;
+        if (ready.data.hasActiveMessage !== false) recoverActiveMessage(instanceId, sessionId, true);
+        break;
+      }
+      return true;
+    }
     if (event.type === AiSessionEventType.MessageDelta) {
       if (event.id && seenTransientEventIds.has(event.id)) return true;
       if (event.id) rememberTransientEventId(event.id);
-      return input.aiSessions.applyMessageDelta(event.payload as AiSessionMessageDeltaEvent, { replay: event.replay });
+      const payload = event.payload as AiSessionMessageDeltaEvent;
+      const applied = input.aiSessions.applyMessageDelta(payload, { replay: event.replay, position: event.messagePosition });
+      if (applied && event.messagePosition) recoverActiveMessage(payload.instanceId, payload.sessionId);
+      return applied;
     }
     if (event.type === AiSessionEventType.TimelineItem) {
       if (event.id && seenTransientEventIds.has(event.id)) return true;
@@ -529,6 +605,7 @@ export function useControlPlaneEvents(input: {
       return;
     }
     closing = true;
+    clearMessageSubscriptions();
     input.onAuthoritativeState?.(false);
     stopAuthoritativeRecovery();
     socket?.close();
@@ -538,6 +615,7 @@ export function useControlPlaneEvents(input: {
   watch(() => toValue(input.instanceId || ""), () => {
     if (!socket) return;
     closing = true;
+    clearMessageSubscriptions();
     input.onAuthoritativeState?.(false);
     stopAuthoritativeRecovery();
     stopKeepalive();
@@ -548,9 +626,6 @@ export function useControlPlaneEvents(input: {
   });
   watch([aiSessionMessageDeltaDemand, aiSessionTimelineDemand], () => {
     sendSubscription(socket);
-    // Transient demand only controls the live WebSocket stream. Timeline and
-    // message history recover through their HTTP sync/snapshot reads, so a
-    // demand expansion never asks the transport to replay an old event window.
   }, { deep: false });
   watch(() => JSON.stringify(toValue(input.resourceMetricInstanceIds || [])), () => {
     // Metrics scope is independent from AI transient replay. Re-sending an old
@@ -559,6 +634,7 @@ export function useControlPlaneEvents(input: {
   });
   onBeforeUnmount(() => {
     closing = true;
+    clearMessageSubscriptions();
     input.onAuthoritativeState?.(false);
     reconnectBackoff.reset();
     stopAuthoritativeRecovery();

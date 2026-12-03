@@ -94,7 +94,7 @@ export function SessionDetail({
   onAddToConversation,
   onOpenBuiltinBrowser,
   onOpenFile,
-  onVisible,
+  onLatestVisibilityChange,
   turnIndex,
   pendingTurnIndex,
   turnLoading = false,
@@ -135,7 +135,7 @@ export function SessionDetail({
   onAddToConversation?(text: string): void;
   onOpenBuiltinBrowser?(url: string): void | Promise<void>;
   onOpenFile?(href: string): void | Promise<void>;
-  onVisible?(): void;
+  onLatestVisibilityChange?(visible: boolean): void;
   turnIndex?: number;
   pendingTurnIndex?: number;
   turnLoading?: boolean;
@@ -195,6 +195,7 @@ export function SessionDetail({
   const resetSessionId = useRef<string | undefined>(undefined);
   const isLatest = selectedIndex >= latestIndex;
   const showsLatest = selectedMode === 'conversation' || isLatest;
+  const latestVisible = selectedMode === 'conversation' ? atBottom : isLatest;
   const activityText = session ? sessionActivityText(session, t) : undefined;
   const timelineVisible = timelineEnabled || Object.values(timelines).some((timeline) => timeline.items.length > 0);
   const items = useMemo(() => contentLoading ? [] : selectedMode === 'conversation'
@@ -314,8 +315,8 @@ export function SessionDetail({
     if (followingRef.current && !isSessionScrollNearBottom(scrollMetrics.current)) scheduleScrollToBottom(false);
   }, [scheduleScrollToBottom]);
   useEffect(() => {
-    if (session) onVisible?.();
-  }, [onVisible, session]);
+    onLatestVisibilityChange?.(latestVisible);
+  }, [latestVisible, onLatestVisibilityChange]);
   useLayoutEffect(() => {
     if (resetSessionId.current === projectionId) return;
     resetSessionId.current = projectionId;
@@ -649,7 +650,7 @@ export function detailItems(
     if (turn.userPrompt?.trim() && !items.some((item) => item.role === 'user')) {
       items.unshift({ id: `${turn.id}:user`, role: 'user', text: turn.userPrompt, actions: { timestamp: turn.startedAt } });
     }
-    const streamed = isLatest ? activeMobileStreamingMessage(messages, turn.id) : undefined;
+    const streamed = isLatest ? activeMobileStreamingMessage(messages, turn) : undefined;
     const hasStreamedText = Boolean(streamed?.receivedText.trim());
     const response = hasStreamedText ? streamed!.receivedText : turn.lastMessage?.trim() || turn.summary?.trim();
     if (response) {
@@ -1061,7 +1062,7 @@ export function latestAiSessionMessage(
   const turns = aiSessionDisplayTurns(session);
   for (let index = turns.length - 1; index >= 0; index -= 1) {
     const turn = turns[index];
-    const streamed = activeMobileStreamingMessage(messages, turn.id)?.receivedText.trim();
+    const streamed = activeMobileStreamingMessage(messages, turn)?.receivedText.trim();
     const message = streamed || turn.lastMessage?.trim() || turn.summary?.trim();
     if (message) return message;
   }
