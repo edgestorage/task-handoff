@@ -23,6 +23,7 @@ import {
   sanitizeStoredProject,
   supportsAiSessionFileSizeLimitSettings,
   supportsAiSessionPersistenceSettings,
+  supportsAiSessionTerminalSnapshot,
   supportsAiSessionNextInputSuggestion,
   supportsAiSessionNextInputSuggestionModelSelection,
   supportsAiSessionNextInputSuggestionReasoningEffort,
@@ -72,6 +73,7 @@ import {
 import {
   AiSessionDeltaResponseSchema,
   AiSessionsStateSchema,
+  AiSessionTerminalSnapshotSchema,
   AiSessionTranscriptSchema,
   type AiSessionCommandInput,
   type AiSessionDeltaResponse,
@@ -2662,8 +2664,8 @@ export class ControlPlaneService {
     return this.aiSessionActionService.listHistory(instanceId, agents);
   }
 
-  getAiSessionHistoryDetail(instanceId: string, aiSessionId: string, mentions = false) {
-    return this.aiSessionActionService.historyDetail(instanceId, aiSessionId, mentions);
+  getAiSessionHistoryDetail(instanceId: string, aiSessionId: string, mentions = false, resourceMentions = false) {
+    return this.aiSessionActionService.historyDetail(instanceId, aiSessionId, mentions, resourceMentions);
   }
 
   getAiSessionTimeline(instanceId: string, aiSessionId: string, revision?: string) {
@@ -3025,6 +3027,20 @@ export class ControlPlaneService {
     return parseResponse(AppSessionLogsSchema, await this.instanceRequest(instance, `/apps/sessions/${encodeURIComponent(sessionId)}/logs${query}`));
   }
 
+  async appSessionTerminalSnapshot(instanceId: string, sessionId: string, tail: number) {
+    const instance = await this.requireOnlineControlledInstance(instanceId, "reading app session terminal snapshots");
+    if (!supportsAiSessionTerminalSnapshot(instance.capabilities)) {
+      throw Object.assign(new Error("This controlled instance does not support read-only Terminal snapshots."), {
+        statusCode: 409,
+        code: "APP_TERMINAL_SNAPSHOT_UNSUPPORTED",
+      });
+    }
+    return parseResponse(AiSessionTerminalSnapshotSchema, await this.instanceRequest(
+      instance,
+      `/apps/sessions/${encodeURIComponent(sessionId)}/terminal-snapshot?tail=${encodeURIComponent(String(tail))}`,
+    ));
+  }
+
   /** 截图是 PNG 二进制，必须走流式实例代理而不是 JSON 请求通道。 */
   appSessionScreenshot(instanceId: string, sessionId: string) {
     return this.proxyInstanceHttp(instanceId, `/api/apps/sessions/${encodeURIComponent(sessionId)}/screenshot`, { method: "GET" });
@@ -3066,6 +3082,10 @@ export class ControlPlaneService {
     return this.aiSessionActionService.mentionCatalog(instanceId, sessionId);
   }
 
+  aiSessionResourceMentionCatalog(instanceId: string, sessionId: string, query: string) {
+    return this.aiSessionActionService.resourceMentionCatalog(instanceId, sessionId, query);
+  }
+
   searchAiSessionMentionFiles(instanceId: string, sessionId: string, query: string) {
     return this.aiSessionActionService.searchMentionFiles(instanceId, sessionId, query);
   }
@@ -3074,20 +3094,20 @@ export class ControlPlaneService {
     return this.aiSessionActionService.executeCommand(instanceId, sessionId, input);
   }
 
-  aiSessionQueue(instanceId: string, sessionId: string) {
-    return this.aiSessionActionService.queue(instanceId, sessionId);
+  aiSessionQueue(instanceId: string, sessionId: string, resourceMentions = false) {
+    return this.aiSessionActionService.queue(instanceId, sessionId, resourceMentions);
   }
 
-  getAiSessionDetail(instanceId: string, sessionId: string, revision?: string) {
-    return this.aiSessionActionService.detail(instanceId, sessionId, revision);
+  getAiSessionDetail(instanceId: string, sessionId: string, revision?: string, resourceMentions = false) {
+    return this.aiSessionActionService.detail(instanceId, sessionId, revision, resourceMentions);
   }
 
   getAiSessionTurnIndex(instanceId: string, sessionId: string, revision?: string) {
     return this.aiSessionActionService.turnIndex(instanceId, sessionId, revision);
   }
 
-  getAiSessionTurnBody(instanceId: string, sessionId: string, turnId: string, revision?: string, mentions = false) {
-    return this.aiSessionActionService.turnBody(instanceId, sessionId, turnId, revision, mentions);
+  getAiSessionTurnBody(instanceId: string, sessionId: string, turnId: string, revision?: string, mentions = false, resourceMentions = false) {
+    return this.aiSessionActionService.turnBody(instanceId, sessionId, turnId, revision, mentions, resourceMentions);
   }
 
   getAiSessionActiveMessage(instanceId: string, sessionId: string) {

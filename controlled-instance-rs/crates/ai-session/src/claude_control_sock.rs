@@ -388,6 +388,7 @@ impl AiSessionControlProvider for ClaudeControlSockProvider {
             hierarchy: Some(AiSessionHierarchyCapabilities {
                 subagents: false,
                 next_input_suggestion: false,
+                resource_mentions: true,
             }),
             mentions: Some(AiSessionMentionCapabilities::workspace_and_skills()),
         }
@@ -1014,6 +1015,28 @@ mod tests {
         assert_eq!(
             claude_message_text(&session, &input).expect("message"),
             "Review these\n\n文件路径：src/main.ts\n目录路径：src/nested\n"
+        );
+    }
+
+    #[test]
+    fn resource_dispatch_context_reaches_claude_as_text_without_native_mentions() {
+        let root = TempDir::new().expect("tempdir");
+        let session = session("a1b2c3d4", &root.path().join("socket"));
+        let context = "[Referenced resources - metadata only]\nTerminal: Build terminal\n- reference: terminal://ins_resource_dispatch/app_build\n[/Referenced resources]";
+        let message = format!("Inspect resources\n\n{context}");
+        let input = ProviderMessage {
+            message: message.clone(),
+            attachments: Vec::new(),
+            references: Vec::new(),
+            permission_mode: None,
+            message_id: Some("msg_resource_context".to_string()),
+            user_message_attachments: Vec::new(),
+            story_agent_tools: None,
+        };
+
+        assert_eq!(
+            claude_message_text(&session, &input).expect("resource context message"),
+            format!("{message}\n")
         );
     }
 

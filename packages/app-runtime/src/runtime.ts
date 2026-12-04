@@ -16,7 +16,7 @@ import { builtinManagedAppRegistry } from "./managed-app-definitions";
 import type { ManagedAppRegistry } from "./managed-app-definitions/registry";
 import type { ManagedAppPreparedTtyLaunch, ManagedAppProfileRecord, ManagedAppProfilesRuntime, ManagedAppRuntimeExtension, ManagedAppRuntimeHost } from "./managed-app-definitions/types";
 import { formatGuiScale, guiAppHomeDir, guiScaleFromEnv, guiVncBackend, type GuiVncBackend } from "./runtime-utils";
-import type { AppAutomationStatus, AppCatalogItem, AppDisplayTarget, AppLaunchOptions, AppSession, AppSessionStatus } from "./types";
+import type { AppAutomationStatus, AppCatalogItem, AppDisplayTarget, AppLaunchOptions, AppSession, AppSessionStatus, AppTerminalSnapshot } from "./types";
 import { enforceInstanceLogBudget, RotatingLogWriter } from "./log-retention";
 import { TerminalScreenState } from "./terminal-screen-state";
 
@@ -1554,6 +1554,27 @@ export class AppRuntimeManager extends EventEmitter {
     return {
       host: session.metadata.web.host,
       port: session.metadata.web.port,
+    };
+  }
+
+  terminalSnapshot(id: string, options: { tailLines: number; maxBytes: number }): AppTerminalSnapshot {
+    const metadata = this.getSession(id);
+    if (!metadata) {
+      throw Object.assign(new Error("App session not found."), { code: "APP_SESSION_NOT_FOUND" });
+    }
+    const session = this.sessions.get(id);
+    if (!session || metadata.status !== "running" || metadata.kind !== "tty" || !metadata.tty || !session.terminalScreen) {
+      throw Object.assign(new Error("Terminal snapshot is unavailable for this App session."), { code: "APP_TERMINAL_SNAPSHOT_UNAVAILABLE" });
+    }
+    const snapshot = session.terminalScreen.plainTextSnapshot(options);
+    return {
+      title: metadata.title.trim() || metadata.appId,
+      status: metadata.status,
+      ...(metadata.workspace.cwd.trim() ? { cwd: metadata.workspace.cwd } : {}),
+      content: snapshot.content,
+      lineCount: snapshot.lineCount,
+      columnCount: snapshot.columnCount,
+      truncated: snapshot.truncated,
     };
   }
 

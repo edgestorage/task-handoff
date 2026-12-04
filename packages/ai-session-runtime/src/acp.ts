@@ -517,7 +517,7 @@ export class AcpSessionProvider implements AiSessionControlProvider {
     const references = workspaceAiSessionReferences(resolveAiSessionReferences({ agent: this.agent, cwd }, input.references, { allowStructured: false }));
     const pathReferences: typeof files = [];
     const content: ContentBlock[] = [];
-    const text = appendAiSessionReferencePaths(input.message, references).trim();
+    const text = appendAiSessionReferencePaths(input.providerMessage ?? input.message, references).trim();
     if (text) content.push({ type: "text", text });
     for (const reference of references) {
       if (reference.kind !== "file") continue;

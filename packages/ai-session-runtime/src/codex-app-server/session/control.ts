@@ -26,7 +26,7 @@ export class CodexAppServerSessionControl {
     const threadId = this.requireThreadId(session);
     const client = await this.options.readyThreadClient(threadId);
     const references = await this.validateReferences(session, input.references || []);
-    const prepared = prepareCodexAiSessionAttachments(appendAiSessionReferencePaths(input.message, references), input.attachments, session.cwd);
+    const prepared = prepareCodexAiSessionAttachments(appendAiSessionReferencePaths(input.providerMessage ?? input.message, references), input.attachments, session.cwd);
     const result = await this.steerOrStartTurnForCompatibility(client, threadId, session, prepared.message, references, input.permissionMode, prepared.inputs);
     const updated = this.options.registry.applyRealtimeEvent(session.id, {
       kind: result.started ? "send-ack" : "user-message",
@@ -43,7 +43,7 @@ export class CodexAppServerSessionControl {
     const threadId = this.requireThreadId(session);
     const client = await this.options.readyThreadClient(threadId);
     const references = await this.validateReferences(session, input.references || []);
-    const prepared = prepareCodexAiSessionAttachments(appendAiSessionReferencePaths(input.message, references), input.attachments, session.cwd);
+    const prepared = prepareCodexAiSessionAttachments(appendAiSessionReferencePaths(input.providerMessage ?? input.message, references), input.attachments, session.cwd);
     const result = await this.startTurn(client, threadId, prepared.message, references, input.permissionMode, prepared.inputs);
     const updated = this.options.registry.applyRealtimeEvent(session.id, {
       kind: "send-ack",
@@ -60,7 +60,7 @@ export class CodexAppServerSessionControl {
     const threadId = this.requireThreadId(session);
     const client = await this.options.readyThreadClient(threadId);
     const references = await this.validateReferences(session, input.references || []);
-    const prepared = prepareCodexAiSessionAttachments(appendAiSessionReferencePaths(input.message, references), input.attachments, session.cwd);
+    const prepared = prepareCodexAiSessionAttachments(appendAiSessionReferencePaths(input.providerMessage ?? input.message, references), input.attachments, session.cwd);
     const result = await this.steerTurn(client, threadId, session, prepared.message, references, prepared.inputs);
     const updated = this.options.registry.applyRealtimeEvent(session.id, {
       kind: "user-message",

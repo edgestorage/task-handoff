@@ -1,5 +1,14 @@
 export type AppKind = "tty" | "gui" | "web";
 export type AppSessionStatus = "created" | "running" | "stopping" | "stopped" | "exited" | "failed";
+export type AppTerminalSnapshot = {
+  title: string;
+  status: AppSessionStatus;
+  cwd?: string;
+  content: string;
+  lineCount: number;
+  columnCount: number;
+  truncated: boolean;
+};
 export type AppDisplayTarget = {
   mode: "isolated" | "shared";
   id?: string;

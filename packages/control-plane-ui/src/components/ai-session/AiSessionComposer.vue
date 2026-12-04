@@ -4,9 +4,8 @@ import { useI18n } from "vue-i18n";
 import { supportsAiSessionMentionReferenceKind } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import { formatBytes, formatNumber } from "../../i18n/presentation";
 import type { SupportedLocale } from "../../i18n/locale";
-import { AppWindow, ArrowUp, Box, Check, Copy, CornerDownRight, File, FileText, Folder, Hand, LoaderCircle, Minimize2, Pencil, Plus, Puzzle, ScanSearch, ShieldAlert, ShieldCheck, Square, Target, TriangleAlert, WandSparkles, X } from "@lucide/vue";
+import { AppWindow, ArrowUp, Box, Check, Copy, CornerDownRight, File, FileText, Folder, Hand, LoaderCircle, MessagesSquare, Minimize2, Pencil, Plus, Puzzle, ScanSearch, ShieldAlert, ShieldCheck, Square, SquareTerminal, Target, TriangleAlert, WandSparkles, X } from "@lucide/vue";
 import { PopoverAnchor } from "reka-ui";
-import type { AiSessionMentionCandidate } from "../../api/types";
 import type { AiSessionCommandInput, AiSessionPermissionMode } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionModelSelection, AiSessionNextInputSuggestion, AiSessionNextInputSuggestionError, AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionModelGroup } from "@task-handoff/control-plane-client";
@@ -15,7 +14,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } 
 import { Popover, PopoverContent } from "../ui/popover";
 import { ScrollArea } from "../ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
-import { mentionCandidateIndex, mentionCandidateKey, mentionTokenAt, replaceMentionToken, type AiSessionMentionBinding } from "./mentions";
+import { mentionCandidateIndex, mentionCandidateKey, mentionTokenAt, replaceMentionToken, type AiSessionMentionBinding, type ComposerMentionCandidate } from "./mentions";
 import { commandTokenAt, matchingCommands, parseAiSessionCommand, replaceCommandToken, type AiSessionCommandCandidate } from "@task-handoff/control-plane-client";
 import { useAiSessionMentions, type AiSessionMentionContext } from "./useAiSessionMentions";
 import { useAiSessionPermissionMode } from "../../apps/control-plane/useAiSessionPermissionMode";
@@ -198,12 +197,22 @@ watch(suggestionBadgeVisible, async (visible) => {
 }, { immediate: true });
 
 onBeforeUnmount(() => stopSuggestionBadgeResize?.());
-const mentionKinds = ["plugin", "skill", "file", "directory", "app"] as const;
-const groupedMentionCandidates = computed(() => mentionKinds.map((kind) => ({
-  kind,
-  label: t(`sessions.composer.${kind === "plugin" ? "plugins" : kind === "skill" ? "skills" : kind === "file" ? "files" : kind === "directory" ? "directories" : "apps"}`),
-  candidates: mentions.candidates.value.filter((candidate) => candidate.kind === kind),
-  diagnostics: mentions.diagnostics.value.filter((diagnostic) => diagnostic.category === (kind === "skill" ? "skills" : kind === "plugin" ? "plugins" : kind === "app" ? "apps" : "files")),
+const mentionGroups = [
+  { kind: "plugin", labelKey: "sessions.composer.plugins", diagnosticCategory: "plugins" },
+  { kind: "skill", labelKey: "sessions.composer.skills", diagnosticCategory: "skills" },
+  { kind: "file", labelKey: "sessions.composer.files", diagnosticCategory: "files" },
+  { kind: "directory", labelKey: "sessions.composer.directories", diagnosticCategory: "files" },
+  { kind: "app", labelKey: "sessions.composer.apps", diagnosticCategory: "apps" },
+  { kind: "terminal", labelKey: "sessions.composer.terminal" },
+  { kind: "ai-session", labelKey: "sessions.composer.aiSessions" },
+] as const;
+const groupedMentionCandidates = computed(() => mentionGroups.map((group) => ({
+  kind: group.kind,
+  label: t(group.labelKey),
+  candidates: mentions.candidates.value.filter((candidate) => candidate.kind === group.kind),
+  diagnostics: "diagnosticCategory" in group
+    ? mentions.diagnostics.value.filter((diagnostic) => diagnostic.category === group.diagnosticCategory)
+    : [],
 })).filter((group) => group.candidates.length || group.diagnostics.length));
 const overlayListHeight = computed(() => {
   if (commandOpen.value) return commandCandidates.value.length ? 30 + commandCandidates.value.length * 36 : 40;
@@ -829,7 +838,7 @@ function commandIcon(command: AiSessionCommandCandidate) {
   return Minimize2;
 }
 
-function selectMention(candidate: AiSessionMentionCandidate, event?: Event) {
+function selectMention(candidate: ComposerMentionCandidate, event?: Event) {
   event?.preventDefault();
   if (props.busy) return;
   const draft = inputEl.value?.read();
@@ -852,21 +861,34 @@ function selectMention(candidate: AiSessionMentionCandidate, event?: Event) {
   mentions.close();
 }
 
-function mentionIcon(candidate: AiSessionMentionCandidate) {
+function mentionIcon(candidate: ComposerMentionCandidate) {
   if (candidate.kind === "plugin") return Puzzle;
   if (candidate.kind === "skill") return WandSparkles;
   if (candidate.kind === "file") return File;
   if (candidate.kind === "directory") return Folder;
   if (candidate.kind === "app") return AppWindow;
+  if (candidate.kind === "terminal") return SquareTerminal;
+  if (candidate.kind === "ai-session") return MessagesSquare;
   return Box;
 }
 
-function activateMentionCandidate(candidate: AiSessionMentionCandidate) {
+function mentionIconUrl(candidate: ComposerMentionCandidate) {
+  return "icon" in candidate ? candidate.icon : undefined;
+}
+
+function mentionCandidatePreview(candidate: ComposerMentionCandidate) {
+  if (candidate.kind === "terminal" || candidate.kind === "ai-session") {
+    return [candidate.status, candidate.cwd].filter(Boolean).join(" · ");
+  }
+  return candidate.description || candidate.path;
+}
+
+function activateMentionCandidate(candidate: ComposerMentionCandidate) {
   const index = mentions.candidates.value.findIndex((item) => item.kind === candidate.kind && item.path === candidate.path);
   if (index >= 0) activeMentionKey.value = mentionCandidateKey(candidate);
 }
 
-function isActiveMention(candidate: AiSessionMentionCandidate) {
+function isActiveMention(candidate: ComposerMentionCandidate) {
   const active = mentions.candidates.value[activeMentionIndex.value];
   return active?.kind === candidate.kind && active.path === candidate.path;
 }
@@ -1070,6 +1092,7 @@ watch(() => props.busy, (busy) => {
           </template>
           <div v-else-if="mentions.loading.value && !mentions.candidates.value.length" class="ai-session-mention-popover__state">{{ t("sessions.composer.loading") }}</div>
           <div v-else-if="mentions.error.value && !mentions.candidates.value.length" class="ai-session-mention-popover__state ai-session-mention-popover__state--error">{{ mentions.error.value }}</div>
+          <div v-else-if="mentions.resourceError.value && !groupedMentionCandidates.length" class="ai-session-mention-popover__state ai-session-mention-popover__state--error">{{ mentions.resourceError.value }}</div>
           <div v-else-if="!groupedMentionCandidates.length" class="ai-session-mention-popover__state">{{ t("sessions.composer.noMatches") }}</div>
           <section v-for="group in groupedMentionCandidates" :key="group.kind" class="ai-session-mention-popover__group" role="group" :aria-label="group.label">
             <div class="ai-session-mention-popover__group-label">{{ group.label }}</div>
@@ -1086,16 +1109,17 @@ watch(() => props.busy, (busy) => {
                 @click="selectMention(candidate, $event)"
               >
                 <span class="ai-session-mention-popover__icon">
-                  <img v-if="candidate.icon" :src="candidate.icon" alt="" />
+                  <img v-if="mentionIconUrl(candidate)" :src="mentionIconUrl(candidate)" alt="" />
                   <component :is="mentionIcon(candidate)" v-else :size="12" />
                 </span>
                 <span class="ai-session-mention-popover__copy">
                   <strong>{{ candidate.name }}</strong>
-                  <span>{{ candidate.description || candidate.path }}</span>
+                  <span>{{ mentionCandidatePreview(candidate) }}</span>
                 </span>
               </button>
             <p v-for="diagnostic in group.diagnostics" :key="diagnostic.code" class="ai-session-mention-popover__diagnostic">{{ diagnostic.message }}</p>
           </section>
+          <p v-if="mentions.resourceError.value && groupedMentionCandidates.length" class="ai-session-mention-popover__diagnostic">{{ mentions.resourceError.value }}</p>
         </ScrollArea>
       </PopoverContent>
     </Popover>

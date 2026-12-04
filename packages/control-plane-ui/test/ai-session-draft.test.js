@@ -69,4 +69,15 @@ test("AI session drafts migrate text-only records and preserve valid bindings", 
   assert.deepEqual(loadAiSessionDraftPayload("modern", now + 3), { value: "@docs", bindings });
   persistAiSessionDraft("modern", "prefix @docs", now + 4);
   assert.deepEqual(loadAiSessionDraftPayload("modern", now + 5), { value: "prefix @docs", bindings });
+
+  const resourceBindings = [{
+    id: "terminal",
+    token: "@Build-shell",
+    start: 0,
+    end: 12,
+    reference: { kind: "terminal", name: "Build shell", path: "terminal://ins_0000000000001/app_0000000000001" },
+    preview: { status: "running", cwd: "/workspace" },
+  }];
+  persistAiSessionDraftPayload("resource", "@Build-shell", resourceBindings, now + 6);
+  assert.deepEqual(loadAiSessionDraftPayload("resource", now + 7), { value: "@Build-shell", bindings: resourceBindings });
 });

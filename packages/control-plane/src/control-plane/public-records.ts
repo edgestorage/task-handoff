@@ -126,6 +126,7 @@ export function publicInstanceDirectory(item: InstanceBoardResult["items"][numbe
       aiSessionAttachmentOnlyMessages: item.capabilities.features.aiSessionAttachmentOnlyMessages,
       aiSessionSendIdempotency: item.capabilities.features.aiSessionSendIdempotency,
       aiSessionMessageMentions: item.capabilities.features.aiSessionMessageMentions,
+      aiSessionResourceMentions: item.capabilities.features.aiSessionResourceMentions,
       aiSessionCreationMentions: item.capabilities.features.aiSessionCreationMentions,
       instanceShell: item.capabilities.features.instanceShell,
       remoteDesktop: item.capabilities.features.remoteDesktop,

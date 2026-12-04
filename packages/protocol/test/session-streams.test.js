@@ -956,7 +956,7 @@ test("AI session sender provenance stays internal to queue reads", () => {
   }, consumer);
   assert.equal(snapshot.sessions[0].lastMessageControlPlaneId, undefined);
   assert.equal(snapshot.sessions[0].queue.items[0].senderControlPlaneId, undefined);
-  assert.equal(snapshot.sessions[0].queue.items[0].mentions, undefined);
+  assert.deepEqual(snapshot.sessions[0].queue.items[0].mentions, queue.items[0].mentions);
 
   const stream = projectAiSessionStreamEventForConsumer({
     type: AiSessionEventType.Patch,

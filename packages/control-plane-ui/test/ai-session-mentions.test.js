@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import test from "node:test";
 import {
   mentionCandidateIndex,
@@ -10,9 +11,25 @@ import {
   replaceMentionToken,
   sortMentionCandidates,
 } from "../src/components/ai-session/mentions.ts";
+import { aiSessionMentionSessionId, terminalMentionAppSessionId } from "../src/components/ai-session/resourceMentionNavigation.ts";
 
 const docs = { kind: "skill", name: "Docs", path: "/workspace/docs/SKILL.md" };
 const plugin = { kind: "plugin", name: "Docs", path: "plugin://docs" };
+const mentionLoader = fs.readFileSync(new URL("../src/components/ai-session/useAiSessionMentions.ts", import.meta.url), "utf8");
+const queries = fs.readFileSync(new URL("../src/api/queries.ts", import.meta.url), "utf8");
+const events = fs.readFileSync(new URL("../src/apps/control-plane/useControlPlaneEvents.ts", import.meta.url), "utf8");
+
+test("session mention context unwraps the instance capability document before provider queries", () => {
+  assert.match(mentionLoader, /normalizeControlledInstanceCapabilities\(input\.capabilities\)\.features/);
+  assert.match(mentionLoader, /directoryAiSessionComposerMentionCapabilities\(features, input\.provider\)/);
+});
+
+test("AI Session reads and live events opt in to resource mention spans", () => {
+  assert.match(queries, /historyDetail\(instanceId, aiSessionId, undefined, true, true\)/);
+  assert.match(queries, /detail\(instanceId, aiSessionId, revision, signal, true\)/);
+  assert.match(queries, /turnBody\(instanceId, aiSessionId, turnId, revision, signal, true, true\)/);
+  assert.match(events, /aiSessionHierarchy: \{ subagents: true, nextInputSuggestion: true, resourceMentions: true \}/);
+});
 
 test("mentionTokenAt recognizes a token at the cursor and rejects embedded triggers", () => {
   assert.deepEqual(mentionTokenAt("ask @doc later", 8, "@"), { start: 4, end: 8, query: "doc" });
@@ -68,6 +85,80 @@ test("same display names retain distinct canonical references", () => {
   assert.deepEqual(referencesForBindings("@Docs @Docs", bindings), [docs, plugin]);
 });
 
+test("resource selection stores local status and cwd preview without polluting the reference", () => {
+  const terminal = {
+    kind: "terminal",
+    name: "Build shell",
+    path: "terminal://ins_0000000000001/app_0000000000001",
+    status: "running",
+    cwd: "/workspace",
+  };
+  const result = replaceMentionToken({ value: "run @bu", cursor: 7, trigger: "@", candidate: terminal, bindings: [], bindReference: true });
+  const [selected] = result.bindings;
+  assert.deepEqual(result.bindings, [{
+    id: selected.id,
+    token: "@Build-shell",
+    start: 4,
+    end: 16,
+    reference: { kind: "terminal", name: "Build shell", path: terminal.path },
+    preview: { status: "running", cwd: "/workspace" },
+  }]);
+  assert.deepEqual(referencesForBindings(result.value, result.bindings), [{
+    kind: "terminal",
+    name: "Build shell",
+    path: terminal.path,
+  }]);
+});
+
+test("Terminal selection preserves surrounding text, shifts later bindings, and deduplicates canonical references", () => {
+  const terminal = {
+    kind: "terminal",
+    name: "Build shell",
+    path: "terminal://ins_0000000000001/app_0000000000001",
+    status: "running",
+    cwd: "/workspace",
+  };
+  const first = replaceMentionToken({ value: "@Docs run @bu then", cursor: 13, trigger: "@", candidate: terminal, bindings: [] });
+  assert.equal(first.value, "@Docs run @Build-shell then");
+  assert.deepEqual(referencesForBindings(first.value, first.bindings), [terminalReference(terminal)]);
+
+  const second = replaceMentionToken({
+    value: `${first.value} @Build-shell`,
+    cursor: first.value.length + 13,
+    trigger: "@",
+    candidate: terminal,
+    bindings: first.bindings,
+  });
+  assert.equal(second.value, "@Docs run @Build-shell then @Build-shell ");
+  assert.deepEqual(second.bindings.map(({ token, start, end }) => ({ token, start, end })), [
+    { token: "@Build-shell", start: 10, end: 22 },
+    { token: "@Build-shell", start: 28, end: 40 },
+  ]);
+  const message = mentionMessageForBindings(second.value, second.bindings);
+  assert.equal(message.message, "@Docs run @Build-shell then @Build-shell");
+  assert.deepEqual(message.references, [terminalReference(terminal)]);
+  assert.deepEqual(message.mentions.map(({ start, end }) => ({ start, end })), [
+    { start: 10, end: 22 },
+    { start: 28, end: 40 },
+  ]);
+});
+
+test("editing around a Terminal label cannot retain a stale offset as a different target", () => {
+  const terminal = {
+    kind: "terminal",
+    name: "Build shell",
+    path: "terminal://ins_0000000000001/app_0000000000001",
+  };
+  const binding = { id: "terminal", token: "@Build-shell", start: 4, end: 16, reference: terminal };
+  assert.deepEqual(reconcileMentionBindings("Run @Build-shell now", [binding]), [binding]);
+  assert.deepEqual(reconcileMentionBindings("Do not run @Build-shell now", [binding]), []);
+  assert.deepEqual(referencesForBindings("Do not run @Build-shell now", [binding]), []);
+});
+
+function terminalReference(candidate) {
+  return { kind: candidate.kind, name: candidate.name, path: candidate.path };
+}
+
 test("sending accounts for trimmed text and preserves only selected occurrences", () => {
   const result = mentionMessageForBindings("\n \u{1F600} @Docs @Docs @Docs  ", [
     { id: "one", token: "@Docs", start: 5, end: 10, reference: docs },
@@ -104,4 +195,75 @@ test("active mention selection follows candidate identity when filtering reorder
   const filtered = sortMentionCandidates(candidates, "docs");
   assert.equal(filtered[mentionCandidateIndex(filtered, activeKey)], selected);
   assert.equal(mentionCandidateIndex(filtered, "missing\u0000candidate"), 0);
+});
+
+test("sent Terminal mentions navigate only to a running TTY in the same instance", () => {
+  const reference = {
+    kind: "terminal",
+    name: "Build shell",
+    path: "terminal://ins_0000000000001/app_0000000000001",
+  };
+  const instance = {
+    id: "ins_0000000000001",
+    apps: { sessions: [{
+      id: "app_0000000000001",
+      kind: "tty",
+      status: "running",
+    }] },
+  };
+  assert.equal(terminalMentionAppSessionId(instance, reference), "app_0000000000001");
+  assert.equal(terminalMentionAppSessionId({ ...instance, id: "ins_0000000000002" }, reference), undefined);
+  assert.equal(terminalMentionAppSessionId({
+    ...instance,
+    apps: { sessions: [{ ...instance.apps.sessions[0], status: "stopped" }] },
+  }, reference), undefined);
+  assert.equal(terminalMentionAppSessionId({
+    ...instance,
+    apps: { sessions: [{ ...instance.apps.sessions[0], kind: "gui" }] },
+  }, reference), undefined);
+  assert.equal(terminalMentionAppSessionId({ ...instance, apps: { sessions: [] } }, reference), undefined);
+});
+
+test("AI Session selection keeps its canonical target and cross-session metadata preview", () => {
+  const candidate = {
+    kind: "ai-session",
+    name: "Planner",
+    path: "session://ins_0000000000001/ses_0000000000001",
+    status: "waiting",
+    cwd: "/workspace/plan",
+  };
+  const result = replaceMentionToken({ value: "compare @pl", cursor: 11, trigger: "@", candidate, bindings: [] });
+  const [selected] = result.bindings;
+  assert.deepEqual(result.bindings, [{
+    id: selected.id,
+    token: "@Planner",
+    start: 8,
+    end: 16,
+    reference: { kind: "ai-session", name: "Planner", path: candidate.path },
+    preview: { status: "waiting", cwd: "/workspace/plan" },
+  }]);
+  assert.deepEqual(referencesForBindings(result.value, result.bindings), [{
+    kind: "ai-session",
+    name: "Planner",
+    path: candidate.path,
+  }]);
+});
+
+test("sent AI Session mentions navigate only to an existing session in the same instance", () => {
+  const reference = {
+    kind: "ai-session",
+    name: "Planner",
+    path: "session://ins_0000000000001/ses_0000000000001",
+  };
+  const instance = {
+    id: "ins_0000000000001",
+    aiSessions: { sessions: [{ id: "ses_0000000000001", title: "Planner" }] },
+  };
+  assert.equal(aiSessionMentionSessionId(instance, reference), "ses_0000000000001");
+  assert.equal(aiSessionMentionSessionId({ ...instance, id: "ins_0000000000002" }, reference), undefined);
+  assert.equal(aiSessionMentionSessionId({ ...instance, aiSessions: { sessions: [] } }, reference), undefined);
+  assert.equal(aiSessionMentionSessionId({
+    ...instance,
+    aiSessions: { sessions: [{ id: "ses_0000000000002", title: "Planner" }] },
+  }, reference), undefined);
 });

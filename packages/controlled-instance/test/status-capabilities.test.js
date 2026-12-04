@@ -36,9 +36,9 @@ test("provider capability documents expose only supported structured mention dom
   const openCode = server.indexOf('agent: "opencode"', claude);
   const acp = server.indexOf("capability: () => ({", openCode);
 
-  assert.match(server.slice(start, claude), /mentions: \{[^}]*files: true,[^}]*directories: true,[^}]*skills: true,[^}]*plugins: true,[^}]*apps: true,/s);
-  assert.match(server.slice(claude, openCode), /mentions: \{[^}]*files: true,[^}]*directories: true,[^}]*skills: true,[^}]*plugins: false,[^}]*apps: false,/s);
-  assert.match(server.slice(openCode, acp), /mentions: \{[^}]*files: true,[^}]*directories: true,[^}]*skills: true,[^}]*plugins: false,[^}]*apps: false,/s);
+  assert.match(server.slice(start, claude), /mentions: \{[^}]*files: true,[^}]*directories: true,[^}]*skills: true,[^}]*plugins: true,[^}]*apps: true,[^}]*terminal: true,[^}]*aiSessions: true,/s);
+  assert.match(server.slice(claude, openCode), /mentions: \{[^}]*files: true,[^}]*directories: true,[^}]*skills: true,[^}]*plugins: false,[^}]*apps: false,[^}]*terminal: true,[^}]*aiSessions: true,/s);
+  assert.match(server.slice(openCode, acp), /mentions: \{[^}]*files: true,[^}]*directories: true,[^}]*skills: true,[^}]*plugins: false,[^}]*apps: false,[^}]*terminal: true,[^}]*aiSessions: true,/s);
   assert.match(server.slice(acp), /mentions: \{[^}]*files: true,[^}]*directories: true,[^}]*skills: false,[^}]*plugins: false,[^}]*apps: false,/s);
 });
 

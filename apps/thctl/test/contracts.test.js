@@ -25,7 +25,7 @@ const DECLARED_COMMANDS = [
   "ai-session checkout", "ai-session transcript", "ai-session story-content", "ai-session story-content read",
   "app-session list",
   "app-session show", "app-session start", "app-session stop", "app-session rename", "app-session access",
-  "app-session revoke-access", "app-session restart", "app-session logs", "app-session screenshot",
+  "app-session revoke-access", "app-session restart", "app-session logs", "app-session terminal", "app-session screenshot",
   "app-profile list", "app-profile create",
   "app-profile rename", "app-profile set-default", "app-profile remove", "node list", "node show",
   "node rename", "node create", "node remove", "node check",
@@ -129,6 +129,17 @@ test("schema export is generated from the same declarations as the command tree"
   assert.match(markdown, /### `instance stop`/);
   assert.match(markdown, /"type": "object"/);
   assert.equal(exportContractDocument().commands.length, DECLARED_COMMANDS.length);
+});
+
+test("app-session terminal exports the bounded snapshot contract", () => {
+  const [command] = exportContractDocument({ leaf: findLeaf("app-session terminal") }).commands;
+  assert.equal(command.implemented, true);
+  assert.equal(command.write, false);
+  assert.equal(command.options[0].flags, "--tail <lines>");
+  assert.equal(command.inputSchema.properties.tail.maximum, 2000);
+  assert.equal(command.outputSchema.properties.content.maxLength, 256 * 1024);
+  assert.equal(command.outputSchema.properties.requestedLines.maximum, 2000);
+  assert.equal(command.outputSchema.properties.truncated.type, "boolean");
 });
 
 test("unimplemented commands fail with the not-implemented exit code and never call the network", async () => {

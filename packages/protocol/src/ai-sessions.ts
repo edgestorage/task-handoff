@@ -8,6 +8,14 @@ export const AI_SESSION_MAX_REFERENCES = 20;
 export const AI_SESSION_MAX_MENTION_SPANS = 100;
 // Compatibility for v0.0.65 and mobile-v0.0.24: their strict user message readers only accept the legacy shape.
 export const AI_SESSION_MENTIONS_HEADER = "x-task-handoff-ai-session-mentions";
+export const AI_SESSION_RESOURCE_MENTIONS_HEADER = "x-task-handoff-ai-session-resource-mentions";
+export const AI_SESSION_RESOURCE_MENTIONS_QUERY_PARAM = "resourceMentions";
+export const AI_SESSION_RESOURCE_MENTION_MAX_CANDIDATES = 100;
+export const AI_SESSION_RESOURCE_MENTION_DESCRIPTION_MAX_LENGTH = 1000;
+export const AI_SESSION_RESOURCE_MENTION_SUMMARY_MAX_LENGTH = 1000;
+export const AI_SESSION_TERMINAL_SNAPSHOT_DEFAULT_TAIL_LINES = 200;
+export const AI_SESSION_TERMINAL_SNAPSHOT_MAX_TAIL_LINES = 2000;
+export const AI_SESSION_TERMINAL_SNAPSHOT_MAX_BYTES = 256 * 1024;
 export const AI_SESSION_MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 export const AI_SESSION_MAX_INLINE_FILE_BYTES = 500 * 1024;
 export const AI_SESSION_DEFAULT_MAX_FILE_ATTACHMENT_BYTES = AI_SESSION_MAX_INLINE_FILE_BYTES;
@@ -417,7 +425,63 @@ export const AiSessionRenameResultSchema = z.object({
   title: TrimmedTextSchema.max(120),
 }).strict();
 
-export const AiSessionReferenceKindSchema = z.enum(["skill", "app", "plugin", "file", "directory"]);
+export const AiSessionLegacyReferenceKindSchema = z.enum(["skill", "app", "plugin", "file", "directory"]);
+export const AiSessionResourceMentionKindSchema = z.enum(["terminal", "ai-session"]);
+export const AiSessionReferenceKindSchema = z.enum(["skill", "app", "plugin", "file", "directory", "terminal", "ai-session"]);
+
+export type AiSessionResourceMentionKind = z.infer<typeof AiSessionResourceMentionKindSchema>;
+
+const AI_SESSION_RESOURCE_MENTION_SCHEMES: Record<AiSessionResourceMentionKind, string> = {
+  terminal: "terminal",
+  "ai-session": "session",
+};
+
+function isAiSessionResourceId(value: string) {
+  return value.length > 0
+    && Array.from(value).length <= 240
+    && !/[\s/\\?#\0]/u.test(value);
+}
+
+export function parseAiSessionResourceMentionPath(
+  kind: AiSessionResourceMentionKind,
+  value: string,
+): { instanceId: string; resourceId: string } | undefined {
+  const prefix = `${AI_SESSION_RESOURCE_MENTION_SCHEMES[kind]}://`;
+  if (!value.startsWith(prefix)) return undefined;
+  const segments = value.slice(prefix.length).split("/");
+  if (segments.length !== 2) return undefined;
+  const [instanceId, resourceId] = segments;
+  if (!instanceId || !resourceId || Array.from(instanceId).length > 160) return undefined;
+  if (!isAiSessionResourceId(instanceId) || !isAiSessionResourceId(resourceId)) return undefined;
+  return { instanceId, resourceId };
+}
+
+export function createAiSessionResourceMentionPath(
+  kind: AiSessionResourceMentionKind,
+  instanceId: string,
+  resourceId: string,
+) {
+  if (!isAiSessionResourceId(instanceId) || !isAiSessionResourceId(resourceId) || Array.from(instanceId).length > 160) {
+    throw new Error("AI Session resource IDs must be non-empty and contain no whitespace, slashes, query, or fragment characters.");
+  }
+  return `${AI_SESSION_RESOURCE_MENTION_SCHEMES[kind]}://${instanceId}/${resourceId}`;
+}
+
+export function isAiSessionResourceMentionPath(kind: AiSessionResourceMentionKind, value: string) {
+  return parseAiSessionResourceMentionPath(kind, value) !== undefined;
+}
+
+export function aiSessionResourceReferenceMatchesInstance(
+  reference: Pick<AiSessionReference, "kind" | "path">,
+  instanceId: string,
+) {
+  if (!isAiSessionResourceMentionKind(reference.kind)) return false;
+  return parseAiSessionResourceMentionPath(reference.kind, reference.path)?.instanceId === instanceId;
+}
+
+export function isAiSessionResourceMentionKind(kind: string): kind is AiSessionResourceMentionKind {
+  return kind === "terminal" || kind === "ai-session";
+}
 
 // Skill paths name a file on the target runtime host, which may be POSIX or
 // Windows. Accept POSIX absolute paths, drive-letter paths (C:\... or C:/...) and
@@ -465,6 +529,20 @@ export const AiSessionReferenceSchema = z.discriminatedUnion("kind", [
   AiSessionReferenceBaseSchema.extend({
     kind: z.literal("directory"),
     path: AiSessionWorkspaceReferencePathSchema,
+  }).strict(),
+  AiSessionReferenceBaseSchema.extend({
+    kind: z.literal("terminal"),
+    path: NonEmptyTrimmedTextSchema.max(4096).refine(
+      (value) => isAiSessionResourceMentionPath("terminal", value),
+      "Terminal paths must use terminal://<instanceId>/<appSessionId>.",
+    ),
+  }).strict(),
+  AiSessionReferenceBaseSchema.extend({
+    kind: z.literal("ai-session"),
+    path: NonEmptyTrimmedTextSchema.max(4096).refine(
+      (value) => isAiSessionResourceMentionPath("ai-session", value),
+      "AI Session paths must use session://<instanceId>/<aiSessionId>.",
+    ),
   }).strict(),
 ]);
 
@@ -535,9 +613,28 @@ export const AiSessionUserMessageDetailSchema = z.object({
   return { ...message, ...(spans ? { mentions: spans } : {}) };
 });
 
-export function projectAiSessionTurnMentions<Turn extends { userMessages?: AiSessionUserMessageDetail[] }>(turn: Turn, include: boolean): Turn {
-  if (include || !turn.userMessages?.some((message) => message.mentions)) return turn;
-  return { ...turn, userMessages: turn.userMessages.map(({ mentions: _mentions, ...message }) => message) };
+export function projectAiSessionTurnMentions<Turn extends { userMessages?: AiSessionUserMessageDetail[] }>(
+  turn: Turn,
+  includeLegacyMentions: boolean,
+  includeResourceMentions = false,
+): Turn {
+  if (includeResourceMentions || !turn.userMessages?.some((message) => message.mentions)) return turn;
+  let changed = false;
+  const userMessages = turn.userMessages.map((message) => {
+    if (!message.mentions) return message;
+    const mentions = includeLegacyMentions
+      ? message.mentions.filter((span) => !isAiSessionResourceMentionKind(span.reference.kind))
+      : [];
+    if (mentions.length) {
+      if (mentions.length === message.mentions.length) return message;
+      changed = true;
+      return { ...message, mentions };
+    }
+    changed = true;
+    const { mentions: _mentions, ...withoutMentions } = message;
+    return withoutMentions as AiSessionUserMessageDetail;
+  });
+  return changed ? { ...turn, userMessages } : turn;
 }
 
 const checkMentionInput = (input: { message: string; mentions?: AiSessionMentionSpan[]; references: AiSessionReference[] }, context: z.RefinementCtx) => {
@@ -552,6 +649,20 @@ const checkMentionInput = (input: { message: string; mentions?: AiSessionMention
 
 export const AiSessionMentionKindSchema = z.enum(["plugin", "skill", "file", "directory", "app"]);
 export const AI_SESSION_MENTION_DESCRIPTION_MAX_LENGTH = 1000;
+export const AiSessionResourceMentionStatusSchema = z.enum([
+  "created",
+  "starting",
+  "running",
+  "waiting",
+  "idle",
+  "stopping",
+  "stopped",
+  "exited",
+  "failed",
+  "closed",
+  "terminated",
+  "unknown",
+]);
 
 export const AiSessionMentionCandidateSchema = z.object({
   kind: AiSessionMentionKindSchema,
@@ -587,6 +698,70 @@ export const AiSessionMentionCatalogSchema = z.object({
   candidates: z.array(AiSessionMentionCandidateSchema).max(1000).default([]),
   diagnostics: z.array(AiSessionMentionDiagnosticSchema).max(20).default([]),
 }).strict();
+
+export const AiSessionResourceMentionCandidateSchema = z.object({
+  kind: AiSessionResourceMentionKindSchema,
+  name: NonEmptyTrimmedTextSchema.max(240),
+  description: TrimmedTextSchema.max(AI_SESSION_RESOURCE_MENTION_DESCRIPTION_MAX_LENGTH).optional(),
+  path: NonEmptyTrimmedTextSchema.max(4096),
+  status: AiSessionResourceMentionStatusSchema,
+  cwd: NonEmptyTrimmedTextSchema.max(4096),
+  summary: TrimmedTextSchema.max(AI_SESSION_RESOURCE_MENTION_SUMMARY_MAX_LENGTH).optional(),
+}).strict().superRefine((candidate, context) => {
+  if (!isAiSessionResourceMentionPath(candidate.kind, candidate.path)) {
+    context.addIssue({
+      code: "custom",
+      path: ["path"],
+      message: candidate.kind === "terminal"
+        ? "Terminal paths must use terminal://<instanceId>/<appSessionId>."
+        : "AI Session paths must use session://<instanceId>/<aiSessionId>.",
+    });
+  }
+});
+
+export const AiSessionResourceMentionCatalogSchema = z.object({
+  sessionId: NonEmptyTrimmedTextSchema.max(120),
+  cwd: NonEmptyTrimmedTextSchema.max(4096),
+  query: TrimmedTextSchema.max(240),
+  candidates: z.array(AiSessionResourceMentionCandidateSchema).max(AI_SESSION_RESOURCE_MENTION_MAX_CANDIDATES).default([]),
+}).strict();
+
+export const AiSessionResourceMentionQuerySchema = z.object({
+  query: TrimmedTextSchema.max(240).default(""),
+}).strict();
+
+export const AiSessionTerminalSnapshotQuerySchema = z.object({
+  tail: z.coerce.number().int().positive().max(AI_SESSION_TERMINAL_SNAPSHOT_MAX_TAIL_LINES).default(AI_SESSION_TERMINAL_SNAPSHOT_DEFAULT_TAIL_LINES),
+}).strict();
+
+function utf8ByteLength(value: string) {
+  return new TextEncoder().encode(value).length;
+}
+
+export const AiSessionTerminalSnapshotSchema = z.object({
+  instanceId: NonEmptyTrimmedTextSchema.max(160),
+  appSessionId: NonEmptyTrimmedTextSchema.max(160),
+  title: NonEmptyTrimmedTextSchema.max(240),
+  status: AiSessionResourceMentionStatusSchema,
+  cwd: TrimmedTextSchema.max(4096).optional(),
+  content: z.string().max(AI_SESSION_TERMINAL_SNAPSHOT_MAX_BYTES).refine(
+    (value) => utf8ByteLength(value) <= AI_SESSION_TERMINAL_SNAPSHOT_MAX_BYTES,
+    `Terminal snapshots must be ${AI_SESSION_TERMINAL_SNAPSHOT_MAX_BYTES} bytes or less.`,
+  ),
+  requestedLines: z.number().int().positive().max(AI_SESSION_TERMINAL_SNAPSHOT_MAX_TAIL_LINES),
+  lineCount: z.number().int().nonnegative(),
+  columnCount: z.number().int().positive(),
+  byteCount: z.number().int().nonnegative().max(AI_SESSION_TERMINAL_SNAPSHOT_MAX_BYTES),
+  truncated: z.boolean(),
+  capturedAt: DateTimeStringSchema,
+}).strict().superRefine((snapshot, context) => {
+  if (snapshot.byteCount !== utf8ByteLength(snapshot.content)) {
+    context.addIssue({ code: "custom", path: ["byteCount"], message: "Terminal snapshot byteCount must match content." });
+  }
+  if (snapshot.lineCount < (snapshot.content ? snapshot.content.split("\n").length : 0)) {
+    context.addIssue({ code: "custom", path: ["lineCount"], message: "Terminal snapshot lineCount cannot be less than content lines." });
+  }
+});
 
 export const AiSessionMentionFileSearchInputSchema = z.object({
   query: TrimmedTextSchema.max(240).default(""),
@@ -976,16 +1151,50 @@ export const AiSessionQueueSchema = z
   .strict()
   .default({ revision: 0, pendingCount: 0, items: [] });
 
-export function projectAiSessionQueueForPublicRead(queue: z.infer<typeof AiSessionQueueSchema>) {
-  if (!queue.items.some((item) => item.mentions || item.senderControlPlaneId)) return queue;
+export function projectAiSessionQueueMentions(
+  queue: z.infer<typeof AiSessionQueueSchema>,
+  includeLegacyMentions = false,
+  includeResourceMentions = false,
+) {
+  if (!queue.items.some((item) => item.mentions || (!includeResourceMentions && item.references.some((reference) => isAiSessionResourceMentionKind(reference.kind))))) return queue;
   return {
     ...queue,
-    items: queue.items.map(({ mentions: _mentions, senderControlPlaneId: _senderControlPlaneId, ...item }) => item),
+    items: queue.items.map((item) => {
+      const references = includeResourceMentions
+        ? item.references
+        : item.references.filter((reference) => !isAiSessionResourceMentionKind(reference.kind));
+      if (!item.mentions) return references === item.references ? item : { ...item, references };
+      const mentions = includeResourceMentions
+        ? item.mentions
+        : includeLegacyMentions
+          ? item.mentions.filter((span) => !isAiSessionResourceMentionKind(span.reference.kind))
+          : [];
+      if (mentions.length) return references === item.references && mentions === item.mentions ? item : { ...item, references, mentions };
+      const { mentions: _mentions, ...withoutMentions } = item;
+      return { ...withoutMentions, references };
+    }),
   };
 }
 
-/** @deprecated Use projectAiSessionQueueForPublicRead. */
-export const projectAiSessionQueueMentions = projectAiSessionQueueForPublicRead;
+function stripAiSessionQueueSenderProvenance(queue: z.infer<typeof AiSessionQueueSchema>) {
+  if (!queue.items.some((item) => item.senderControlPlaneId)) return queue;
+  return {
+    ...queue,
+    items: queue.items.map(({ senderControlPlaneId: _senderControlPlaneId, ...item }) => item),
+  };
+}
+
+export function projectAiSessionQueueForPublicRead(queue: z.infer<typeof AiSessionQueueSchema>) {
+  return stripAiSessionQueueSenderProvenance(projectAiSessionQueueMentions(queue, false, false));
+}
+
+function projectAiSessionRoutingForPublicRead<T extends {
+  lastMessageControlPlaneId?: string;
+}>(session: T): T {
+  if (session.lastMessageControlPlaneId === undefined) return session;
+  const { lastMessageControlPlaneId: _lastMessageControlPlaneId, ...publicSession } = session;
+  return publicSession as T;
+}
 
 /** Removes trusted-routing metadata that must never cross the public session boundary. */
 export function projectAiSessionForPublicRead<T extends {
@@ -1700,7 +1909,22 @@ export const AiSessionsSyncResponseSchema = z
 type AiSessionHierarchyConsumer = {
   subagents?: boolean;
   nextInputSuggestion?: boolean;
+  resourceMentions?: boolean;
 } | undefined;
+
+function consumerRetainsAllAiSessionFields(consumer: AiSessionHierarchyConsumer) {
+  return consumer?.subagents === true
+    && consumer.nextInputSuggestion === true
+    && consumer.resourceMentions === true;
+}
+
+function sessionNeedsConsumerProjection(session: {
+  lastMessageControlPlaneId?: string;
+  queue?: z.infer<typeof AiSessionQueueSchema>;
+}) {
+  return session.lastMessageControlPlaneId !== undefined
+    || session.queue?.items.some((item) => item.senderControlPlaneId !== undefined) === true;
+}
 
 function projectSessionForConsumer<T extends {
   lineage?: z.infer<typeof AiSessionLineageSchema>;
@@ -1712,7 +1936,7 @@ function projectSessionForConsumer<T extends {
   session: T,
   consumer: AiSessionHierarchyConsumer,
 ): T {
-  let projected: T = projectAiSessionForPublicRead(session);
+  let projected: T = projectAiSessionRoutingForPublicRead(session);
   // Compatibility for v0.0.28: preserve child records but flatten their relation.
   if (!consumer?.subagents && session.lineage?.kind === "subagent") {
     const { lineage: _lineage, ...flatSession } = projected;
@@ -1730,6 +1954,12 @@ function projectSessionForConsumer<T extends {
     } = projected;
     projected = withoutSuggestion as T;
   }
+  if (projected.queue) {
+    const queue = stripAiSessionQueueSenderProvenance(
+      projectAiSessionQueueMentions(projected.queue, true, consumer?.resourceMentions === true),
+    );
+    if (queue !== projected.queue) projected = { ...projected, queue } as T;
+  }
   return projected;
 }
 
@@ -1738,6 +1968,9 @@ export function projectAiSessionsSnapshotForConsumer<T extends AiSessionsSnapsho
   snapshot: T,
   consumer: AiSessionHierarchyConsumer,
 ): T {
+  if (consumerRetainsAllAiSessionFields(consumer) && !snapshot.sessions.some(sessionNeedsConsumerProjection)) {
+    return snapshot;
+  }
   return {
     ...snapshot,
     sessions: snapshot.sessions.map((session) => projectSessionForConsumer(session, consumer)),
@@ -1749,6 +1982,15 @@ export function projectAiSessionDeltaForConsumer(
   delta: z.infer<typeof AiSessionDeltaResponseSchema>,
   consumer: AiSessionHierarchyConsumer,
 ): z.infer<typeof AiSessionDeltaResponseSchema> {
+  if (consumerRetainsAllAiSessionFields(consumer) && !delta.events.some((event) => {
+    if (event.type === AiSessionEventType.Removed) return false;
+    if (event.type === AiSessionEventType.Snapshot) {
+      return event.payload.snapshot.sessions.some(sessionNeedsConsumerProjection);
+    }
+    return event.payload.upserted.some(sessionNeedsConsumerProjection);
+  })) {
+    return delta;
+  }
   return AiSessionDeltaResponseSchema.parse({
     ...delta,
     events: delta.events.map((event) => {
@@ -1781,6 +2023,14 @@ export function projectAiSessionStreamEventForConsumer(
   consumer: AiSessionHierarchyConsumer,
 ): AiSessionStreamEvent {
   if (event.type === AiSessionEventType.Removed) return event;
+  if (consumerRetainsAllAiSessionFields(consumer)) {
+    if (event.type === AiSessionEventType.Snapshot && !event.payload.snapshot.sessions.some(sessionNeedsConsumerProjection)) {
+      return event;
+    }
+    if (event.type === AiSessionEventType.Patch && !event.payload.upserted.some(sessionNeedsConsumerProjection)) {
+      return event;
+    }
+  }
   if (event.type === AiSessionEventType.Snapshot) {
     return {
       ...event,
@@ -2068,6 +2318,12 @@ export type AiSessionMentionKind = z.infer<typeof AiSessionMentionKindSchema>;
 export type AiSessionMentionCandidate = z.infer<typeof AiSessionMentionCandidateSchema>;
 export type AiSessionMentionDiagnostic = z.infer<typeof AiSessionMentionDiagnosticSchema>;
 export type AiSessionMentionCatalog = z.infer<typeof AiSessionMentionCatalogSchema>;
+export type AiSessionResourceMentionCandidate = z.infer<typeof AiSessionResourceMentionCandidateSchema>;
+export type AiSessionResourceMentionCatalog = z.infer<typeof AiSessionResourceMentionCatalogSchema>;
+export type AiSessionResourceMentionQuery = z.infer<typeof AiSessionResourceMentionQuerySchema>;
+export type AiSessionResourceMentionStatus = z.infer<typeof AiSessionResourceMentionStatusSchema>;
+export type AiSessionTerminalSnapshotQuery = z.infer<typeof AiSessionTerminalSnapshotQuerySchema>;
+export type AiSessionTerminalSnapshot = z.infer<typeof AiSessionTerminalSnapshotSchema>;
 export type AiSessionMentionFileSearchInput = z.infer<typeof AiSessionMentionFileSearchInputSchema>;
 export type AiSessionMentionFileSearch = z.infer<typeof AiSessionMentionFileSearchSchema>;
 export type AiSessionCreationMentionFileSearch = z.infer<typeof AiSessionCreationMentionFileSearchSchema>;

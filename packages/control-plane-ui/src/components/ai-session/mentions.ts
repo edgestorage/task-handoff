@@ -1,10 +1,9 @@
 import {
   aiSessionMessageForMentionSpans,
-  type AiSessionMentionCandidate,
   type AiSessionReference,
 } from "@task-handoff/protocol/ai-sessions";
-import { mentionCandidateKey, mentionTokenAt } from "@task-handoff/control-plane-client";
-export { mentionCandidateKey, mentionTokenAt, sortMentionCandidates, type AiSessionMentionToken } from "@task-handoff/control-plane-client";
+import { mentionCandidateKey, mentionTokenAt, type ComposerMentionCandidate } from "@task-handoff/control-plane-client";
+export { mentionCandidateKey, mentionTokenAt, mergeMentionCandidates, sortMentionCandidates, type AiSessionMentionToken, type ComposerMentionCandidate } from "@task-handoff/control-plane-client";
 
 export type AiSessionMentionBinding = {
   id: string;
@@ -12,15 +11,16 @@ export type AiSessionMentionBinding = {
   start: number;
   end: number;
   reference: AiSessionReference;
+  preview?: { status: string; cwd: string };
 };
 
-export function mentionCandidateIndex(candidates: AiSessionMentionCandidate[], activeKey: string) {
+export function mentionCandidateIndex(candidates: readonly ComposerMentionCandidate[], activeKey: string) {
   if (!activeKey) return 0;
   const index = candidates.findIndex((candidate) => mentionCandidateKey(candidate) === activeKey);
   return index >= 0 ? index : 0;
 }
 
-const STRUCTURED_KINDS = new Set(["plugin", "skill", "app"]);
+const STRUCTURED_KINDS = new Set(["plugin", "skill", "app", "terminal", "ai-session"]);
 
 export function reconcileMentionBindings(value: string, bindings: AiSessionMentionBinding[]) {
   let end = 0;
@@ -36,7 +36,7 @@ export function replaceMentionToken(input: {
   value: string;
   cursor: number;
   trigger: string;
-  candidate: AiSessionMentionCandidate;
+  candidate: ComposerMentionCandidate;
   bindings: AiSessionMentionBinding[];
   bindReference?: boolean;
 }) {
@@ -64,6 +64,9 @@ export function replaceMentionToken(input: {
         name: input.candidate.name,
         path: input.candidate.path,
       } as AiSessionReference,
+      ...(input.candidate.kind === "terminal" || input.candidate.kind === "ai-session"
+        ? { preview: { status: input.candidate.status, cwd: input.candidate.cwd } }
+        : {}),
     });
   }
   return { value, cursor: active.start + inserted.length, bindings: retained.sort((a, b) => a.start - b.start) };

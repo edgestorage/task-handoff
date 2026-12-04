@@ -180,6 +180,8 @@ pub struct FeatureCapabilities {
     pub ai_session_send_idempotency: bool,
     #[serde(default)]
     pub ai_session_message_mentions: bool,
+    #[serde(default)]
+    pub ai_session_resource_mentions: bool,
     pub ai_session_queue_pause: bool,
     #[serde(default)]
     pub ai_session_attachment_only_messages: bool,
@@ -317,6 +319,10 @@ pub struct AiSessionMentionCapabilities {
     pub skills: bool,
     pub plugins: bool,
     pub apps: bool,
+    #[serde(default, deserialize_with = "deserialize_resource_capability")]
+    pub terminal: bool,
+    #[serde(default, deserialize_with = "deserialize_resource_capability")]
+    pub ai_sessions: bool,
     #[serde(deserialize_with = "deserialize_mention_references")]
     pub references: AiSessionMentionReferenceCapabilities,
 }
@@ -329,9 +335,13 @@ impl AiSessionMentionCapabilities {
             skills: false,
             plugins: false,
             apps: false,
+            terminal: false,
+            ai_sessions: false,
             references: AiSessionMentionReferenceCapabilities {
                 files: true,
                 directories: true,
+                terminal: false,
+                ai_sessions: false,
             },
         }
     }
@@ -343,9 +353,13 @@ impl AiSessionMentionCapabilities {
             skills: true,
             plugins: false,
             apps: false,
+            terminal: true,
+            ai_sessions: true,
             references: AiSessionMentionReferenceCapabilities {
                 files: true,
                 directories: true,
+                terminal: true,
+                ai_sessions: true,
             },
         }
     }
@@ -357,9 +371,13 @@ impl AiSessionMentionCapabilities {
             skills: true,
             plugins: true,
             apps: true,
+            terminal: true,
+            ai_sessions: true,
             references: AiSessionMentionReferenceCapabilities {
                 files: true,
                 directories: true,
+                terminal: true,
+                ai_sessions: true,
             },
         }
     }
@@ -370,6 +388,18 @@ impl AiSessionMentionCapabilities {
 pub struct AiSessionMentionReferenceCapabilities {
     pub files: bool,
     pub directories: bool,
+    #[serde(default, deserialize_with = "deserialize_resource_capability")]
+    pub terminal: bool,
+    #[serde(default, deserialize_with = "deserialize_resource_capability")]
+    pub ai_sessions: bool,
+}
+
+fn deserialize_resource_capability<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<Value>::deserialize(deserializer)?;
+    Ok(matches!(value, Some(Value::Bool(true))))
 }
 
 fn deserialize_mention_references<'de, D>(
@@ -379,9 +409,20 @@ where
     D: serde::Deserializer<'de>,
 {
     let value = Option::<Value>::deserialize(deserializer)?;
-    Ok(value
+    let resource_flags = value.as_ref().and_then(Value::as_object).map(|object| {
+        (
+            matches!(object.get("terminal"), Some(Value::Bool(true))),
+            matches!(object.get("aiSessions"), Some(Value::Bool(true))),
+        )
+    });
+    let mut references: AiSessionMentionReferenceCapabilities = value
         .and_then(|value| serde_json::from_value(value).ok())
-        .unwrap_or_default())
+        .unwrap_or_default();
+    if let Some((terminal, ai_sessions)) = resource_flags {
+        references.terminal = terminal;
+        references.ai_sessions = ai_sessions;
+    }
+    Ok(references)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -409,6 +450,8 @@ pub struct AiSessionHierarchyCapabilities {
     pub subagents: bool,
     #[serde(default)]
     pub next_input_suggestion: bool,
+    #[serde(default, deserialize_with = "deserialize_resource_capability")]
+    pub resource_mentions: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -496,11 +539,24 @@ mod tests {
             serde_json::from_value(serde_json::json!({ "subagents": true })).expect("legacy");
         assert!(legacy.subagents);
         assert!(!legacy.next_input_suggestion);
-        let current: AiSessionHierarchyCapabilities = serde_json::from_value(
-            serde_json::json!({ "subagents": true, "nextInputSuggestion": true }),
-        )
+        assert!(!legacy.resource_mentions);
+        let current: AiSessionHierarchyCapabilities = serde_json::from_value(serde_json::json!({
+            "subagents": true,
+            "nextInputSuggestion": true,
+            "resourceMentions": true
+        }))
         .expect("current");
         assert!(current.next_input_suggestion);
+        assert!(current.resource_mentions);
+        let malformed: AiSessionHierarchyCapabilities = serde_json::from_value(serde_json::json!({
+            "subagents": true,
+            "nextInputSuggestion": true,
+            "resourceMentions": "yes"
+        }))
+        .expect("malformed resource capability is isolated");
+        assert!(malformed.subagents);
+        assert!(malformed.next_input_suggestion);
+        assert!(!malformed.resource_mentions);
     }
 
     #[test]
@@ -619,7 +675,9 @@ mod tests {
                 "skills": true,
                 "plugins": true,
                 "apps": true,
-                "references": { "files": true, "directories": true, "future": true },
+                "terminal": true,
+                "aiSessions": true,
+                "references": { "files": true, "directories": true, "terminal": true, "aiSessions": true, "future": true },
                 "future": true
             }
         }))
@@ -632,8 +690,12 @@ mod tests {
         assert_eq!(serialized["mentions"]["skills"], true);
         assert_eq!(serialized["mentions"]["plugins"], true);
         assert_eq!(serialized["mentions"]["apps"], true);
+        assert_eq!(serialized["mentions"]["terminal"], true);
+        assert_eq!(serialized["mentions"]["aiSessions"], true);
         assert_eq!(serialized["mentions"]["references"]["files"], true);
         assert_eq!(serialized["mentions"]["references"]["directories"], true);
+        assert_eq!(serialized["mentions"]["references"]["terminal"], true);
+        assert_eq!(serialized["mentions"]["references"]["aiSessions"], true);
         assert!(serialized["mentions"]["references"].get("future").is_none());
         assert!(serialized["mentions"].get("future").is_none());
     }
@@ -666,6 +728,48 @@ mod tests {
         assert_eq!(provider.actions.history_resume, Some(true));
         assert_eq!(provider.permission_modes, vec!["default"]);
         assert!(provider.timeline.live_items);
+    }
+
+    #[test]
+    fn malformed_provider_resource_mentions_disable_only_that_category() {
+        let provider: AiSessionProviderCapability = serde_json::from_value(serde_json::json!({
+            "agent": "codex",
+            "actions": {
+                "create": true,
+                "send": true,
+                "queue": true,
+                "steer": true,
+                "interrupt": true,
+                "archive": true,
+                "delete": true,
+                "fork": true,
+                "rename": true,
+                "approvalDecisions": []
+            },
+            "permissionModes": ["default"],
+            "timeline": { "sessionRead": true, "turnRead": true, "liveItems": true },
+            "mentions": {
+                "files": true,
+                "terminal": "yes",
+                "aiSessions": true,
+                "references": {
+                    "files": true,
+                    "directories": true,
+                    "terminal": "yes",
+                    "aiSessions": true
+                }
+            }
+        }))
+        .expect("malformed resource mentions do not reject the provider");
+
+        let mentions = provider.mentions.expect("mentions");
+        assert!(mentions.files);
+        assert!(!mentions.terminal);
+        assert!(mentions.ai_sessions);
+        assert!(mentions.references.files);
+        assert!(mentions.references.directories);
+        assert!(!mentions.references.terminal);
+        assert!(mentions.references.ai_sessions);
     }
 
     #[test]

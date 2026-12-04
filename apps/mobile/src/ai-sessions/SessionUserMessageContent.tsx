@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { Alert, Text } from 'react-native';
+import { aiSessionMentionTargetSessionId, terminalMentionTargetId } from '@task-handoff/control-plane-client';
 import type { AiSessionMentionSpan, AiSessionReference } from '@task-handoff/protocol/ai-sessions';
 
 import { useMobileToast } from '../components/MobileToast';
@@ -7,11 +8,16 @@ import { SafeMarkdown } from '../components/SafeMarkdown';
 import { useMobileTheme } from '../components/theme';
 import { useI18n } from '../i18n';
 
-export function SessionUserMessageContent({ text, mentions, onOpenBuiltinBrowser, onOpenFile }: {
+export function SessionUserMessageContent({ text, mentions, appSessions, aiSessions, instanceId, onOpenBuiltinBrowser, onOpenFile, onOpenTerminal, onOpenAiSession }: {
   text: string;
   mentions?: readonly AiSessionMentionSpan[];
+  appSessions?: readonly Record<string, unknown>[];
+  aiSessions?: readonly Record<string, unknown>[];
+  instanceId?: string;
   onOpenBuiltinBrowser?(url: string): void | Promise<void>;
   onOpenFile?(href: string): void | Promise<void>;
+  onOpenTerminal?(sessionId: string): void | Promise<void>;
+  onOpenAiSession?(sessionId: string): void | Promise<void>;
 }) {
   const { colors } = useMobileTheme();
   const { t } = useI18n();
@@ -19,13 +25,37 @@ export function SessionUserMessageContent({ text, mentions, onOpenBuiltinBrowser
   const inlineSlots = useMemo(() => {
     if (!mentions?.length) return undefined;
     const preview = (reference: AiSessionReference) => {
-      Alert.alert(reference.name, reference.path, [
+      const terminalSessionId = reference.kind === 'terminal' && instanceId
+        ? terminalMentionTargetId(instanceId, appSessions ?? [], reference)
+        : undefined;
+      const aiSessionId = reference.kind === 'ai-session' && instanceId
+        ? aiSessionMentionTargetSessionId(instanceId, aiSessions ?? [], reference)
+        : undefined;
+      const unavailable = reference.kind === 'terminal'
+        ? t('sessions.linkActions.terminalUnavailable')
+        : reference.kind === 'ai-session' ? t('sessions.linkActions.aiSessionUnavailable') : undefined;
+      const message = unavailable && !terminalSessionId && !aiSessionId
+        ? `${reference.path}\n\n${unavailable}`
+        : reference.path;
+      Alert.alert(reference.name, message, [
         { text: t('common.cancel'), style: 'cancel' },
         ...(reference.kind === 'file' && onOpenFile ? [{
           text: t('sessions.linkActions.openFile'),
           onPress: () => {
             const path = reference.path.split('/').map(encodeURIComponent).join('/');
             void Promise.resolve().then(() => onOpenFile(path)).catch(() => toast.show({ title: t('sessions.linkActions.openFileFailed'), tone: 'error' }));
+          },
+        }] : []),
+        ...(terminalSessionId && onOpenTerminal ? [{
+          text: t('sessions.linkActions.openTerminal'),
+          onPress: () => {
+            void Promise.resolve().then(() => onOpenTerminal(terminalSessionId)).catch(() => toast.show({ title: t('sessions.linkActions.openTerminalFailed'), tone: 'error' }));
+          },
+        }] : []),
+        ...(aiSessionId && onOpenAiSession ? [{
+          text: t('sessions.linkActions.openAiSession'),
+          onPress: () => {
+            void Promise.resolve().then(() => onOpenAiSession(aiSessionId)).catch(() => toast.show({ title: t('sessions.linkActions.openAiSessionFailed'), tone: 'error' }));
           },
         }] : []),
       ]);
@@ -44,6 +74,6 @@ export function SessionUserMessageContent({ text, mentions, onOpenBuiltinBrowser
         >{reference.name}</Text> : null;
       },
     };
-  }, [colors.primary, colors.surfaceHover, mentions, onOpenFile, t, toast]);
+  }, [aiSessions, appSessions, colors.primary, colors.surfaceHover, instanceId, mentions, onOpenAiSession, onOpenFile, onOpenTerminal, t, toast]);
   return <SafeMarkdown inlineSlots={inlineSlots} nativeSelectable={false} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} trimEnd>{text}</SafeMarkdown>;
 }

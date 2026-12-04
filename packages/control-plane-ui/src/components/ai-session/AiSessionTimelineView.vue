@@ -33,7 +33,13 @@
             v-if="message.text.trim()"
             class="ai-session-timeline-message"
           >
-            <AiSessionUserMessageContent :content="message.text" :mentions="message.mentions" :code-tools="markdownCodeTools" :open-path="fileLinks ? (path) => emit('openFile', path) : undefined" />
+            <AiSessionUserMessageContent
+              :content="message.text"
+              :mentions="message.mentions"
+              :code-tools="markdownCodeTools"
+              :open-path="fileLinks ? (path) => emit('openFile', path) : undefined"
+              :reference-action="referenceAction"
+            />
           </article>
           <footer class="ai-session-user-message-actions" :aria-label="t('sessions.timeline.turnActions')">
             <time
@@ -131,7 +137,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useI18n } from "vue-i18n";
 import { Check, Copy } from "@lucide/vue";
 import MarkdownContent from "@task-handoff/web-theme/MarkdownContent.vue";
-import type { AiSessionHistoryTurn, AiSessionTurn, AiSessionMentionSpan } from "@task-handoff/protocol/ai-sessions";
+import type { AiSessionHistoryTurn, AiSessionReference, AiSessionTurn, AiSessionMentionSpan } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionSummary } from "../../api/types";
 import type { AiSessionTurnTimelineState } from "../../apps/control-plane/useAiSessionTimelineStore";
 import type { AiSessionToolActivityWindowState } from "../../apps/control-plane/useAiSessionToolActivityWindow";
@@ -140,6 +146,7 @@ import AiSessionResult from "./AiSessionResult.vue";
 import AiSessionTurnActions from "./AiSessionTurnActions.vue";
 import AiSessionMessageAttachments from "./AiSessionMessageAttachments.vue";
 import AiSessionUserMessageContent from "./AiSessionUserMessageContent.vue";
+import type { AiSessionMentionReferenceAction } from "./resourceMentionNavigation";
 import type { TimelineMessage, TimelineTurnNode } from "./timelineActivities";
 import { compactTimelineForTurn, turnElapsedEnd } from "./timelineActivities";
 
@@ -159,6 +166,7 @@ const props = withDefaults(defineProps<{
   toolActivityWindows?: Record<string, AiSessionToolActivityWindowState>;
   supportsToolActivity?: boolean;
   runtimePathAccess?: "desktop-local";
+  referenceAction?: (reference: AiSessionReference) => AiSessionMentionReferenceAction | undefined;
 }>(), {
   allowSavePreset: true,
   approvalDecisions: () => ["allow", "deny", "skip"],

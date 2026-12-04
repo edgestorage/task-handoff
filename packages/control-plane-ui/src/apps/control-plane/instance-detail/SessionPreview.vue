@@ -360,6 +360,7 @@
           @instance-context-menu-command="$emit('instanceContextMenuCommand', $event)"
           @launch-app="(target, appId, cwdFolderId, options) => $emit('launchApp', target, appId, cwdFolderId, options)"
           @open-ai-session-app="(target, session) => $emit('openAiSessionApp', target, session)"
+          @open-app-session="(instanceId, sessionId) => $emit('openAppSession', instanceId, sessionId)"
           @open-repository-workspace="$emit('openRepositoryWorkspace', $event)"
           @open-settings="(instanceId, section) => $emit('openSettings', instanceId, section)"
           @open-launch-menu="updateAppLaunchMenuOpen(pane.id, true)"
@@ -535,6 +536,7 @@ const emit = defineEmits<{
   closeSessionSplit: [];
   setSessionSplitRatio: [ratio: number];
   openAiSessionApp: [instance: InstanceBoardItem, session?: AiSessionSummary];
+  openAppSession: [instanceId: string, sessionId: string];
   openThMiniAppsCatalog: [];
   openRepositoryWorkspace: [target: { initialView: "files" | "changes"; sessionId: string; sessionKind: RepositorySessionKind }];
   openSettings: [instanceId: string, section?: "general" | "ai" | "browser" | "models" | "apps"];

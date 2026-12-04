@@ -12,7 +12,12 @@ export function composerFragment(schema: Schema, value: string, bindings: AiSess
   let offset = 0;
   for (const binding of reconcileMentionBindings(value, bindings)) {
     appendText(value.slice(offset, binding.start));
-    nodes.push(schema.nodes.aiSessionMention!.create({ id: binding.id, token: binding.token, reference: binding.reference }));
+    nodes.push(schema.nodes.aiSessionMention!.create({
+      id: binding.id,
+      token: binding.token,
+      reference: binding.reference,
+      ...(binding.preview ? { preview: binding.preview } : {}),
+    }));
     offset = binding.end;
   }
   appendText(value.slice(offset));
@@ -33,7 +38,14 @@ export function composerDraft(doc: Node, position?: number) {
     const text = nodeText(node);
     value += text;
     if (node.type.name === "aiSessionMention") {
-      bindings.push({ id: node.attrs.id, token: text, reference: node.attrs.reference, start, end: value.length });
+      bindings.push({
+        id: node.attrs.id,
+        token: text,
+        reference: node.attrs.reference,
+        start,
+        end: value.length,
+        ...(node.attrs.preview ? { preview: node.attrs.preview } : {}),
+      });
     }
     if (position !== undefined && position > offset + 1) {
       cursor = start + (node.isText ? Math.min(text.length, position - offset - 1) : text.length);

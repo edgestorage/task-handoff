@@ -22,6 +22,8 @@ import {
   ManagedAppUpdateCheckSchema,
 } from "@task-handoff/protocol/control-plane";
 import {
+  AI_SESSION_TERMINAL_SNAPSHOT_DEFAULT_TAIL_LINES,
+  AI_SESSION_TERMINAL_SNAPSHOT_MAX_TAIL_LINES,
   AiSessionActionCompatibleResponseSchema,
   AiSessionCloseResultSchema,
   AiSessionCommandResultSchema,
@@ -40,6 +42,7 @@ import {
   AiSessionRenameResultSchema,
   AiSessionResumeResultSchema,
   AiSessionStoryActionResponseSchema,
+  AiSessionTerminalSnapshotSchema,
   AiSessionTranscriptSchema,
   AiSessionTimelineSchema,
   AiSessionTurnBodyReadSchema,
@@ -115,7 +118,7 @@ import {
   aiSessionTranscript,
   aiSessionWorkspace,
 } from "./commands/ai-session.ts";
-import { appSessionAccess, appSessionList, appSessionLogs, appSessionRename, appSessionRestart, appSessionRevokeAccess, appSessionScreenshot, appSessionShow, appSessionStart, appSessionStop } from "./commands/app-session.ts";
+import { appSessionAccess, appSessionList, appSessionLogs, appSessionRename, appSessionRestart, appSessionRevokeAccess, appSessionScreenshot, appSessionShow, appSessionStart, appSessionStop, appSessionTerminal } from "./commands/app-session.ts";
 import { appProfileCreate, appProfileList, appProfileRemove, appProfileRename, appProfileSetDefault } from "./commands/app-profile.ts";
 import { eventsCommand } from "./commands/events.ts";
 import { instanceAppCatalog, instanceAppCatalogCustom, instanceAppCatalogCustomUpdate, instanceAppCheckUpdate, instanceAppInstall, instanceAppJob, instanceAppList, instanceAppUninstall, instanceAppUpdate, instanceCreate, instanceDelete, instanceList, instanceRename, instanceRestart, instanceShow, instanceStart, instanceStop, instanceUpdate } from "./commands/instance.ts";
@@ -1069,6 +1072,26 @@ const appSessionGroup = group("app-session", "Inspect and control app sessions",
     input: inputOf({ instanceId: z.string(), appSessionId: z.string(), maxBytes: z.number().optional() }),
     output: AppSessionLogsSchema,
     handler: appSessionLogs,
+  },
+  {
+    id: "app-session terminal", group: "app-session", name: "terminal", stage: "B",
+    summary: "Read a bounded plain-text snapshot of a TTY app session",
+    args: [
+      { name: "instanceId", description: "Controlled instance ID", required: true },
+      { name: "appSessionId", description: "App session ID", required: true },
+    ],
+    options: [{
+      flags: "--tail <lines>",
+      description: `Trailing screen lines to return (1..${AI_SESSION_TERMINAL_SNAPSHOT_MAX_TAIL_LINES}, default ${AI_SESSION_TERMINAL_SNAPSHOT_DEFAULT_TAIL_LINES})`,
+    }],
+    input: inputOf({
+      instanceId: z.string(),
+      appSessionId: z.string(),
+      tail: z.number().int().positive().max(AI_SESSION_TERMINAL_SNAPSHOT_MAX_TAIL_LINES).optional(),
+    }),
+    output: AiSessionTerminalSnapshotSchema,
+    examples: ["thctl app-session terminal <instanceId> <appSessionId> --tail 200"],
+    handler: appSessionTerminal,
   },
   {
     id: "app-session screenshot", group: "app-session", name: "screenshot", stage: "B",

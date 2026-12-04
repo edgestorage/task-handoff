@@ -64,6 +64,58 @@ test("app-session logs reads the instance log tail", async () => {
   assert.match(invalid.stderr(), /CLI_INVALID_OPTION/);
 });
 
+test("app-session terminal prints a bounded plain-text snapshot and keeps the wire model", async () => {
+  const { store, fake } = await signedIn();
+  const wire = await run(fake, store, ["app-session", "terminal", "instance_fake001", "appsess_fake001", "--tail", "2", "--json"]);
+  assert.equal(wire.code, 0, wire.stderr());
+  const snapshot = JSON.parse(wire.stdout());
+  assert.equal(snapshot.instanceId, "instance_fake001");
+  assert.equal(snapshot.appSessionId, "appsess_fake001");
+  assert.equal(snapshot.requestedLines, 2);
+  assert.equal(snapshot.lineCount, 5);
+  assert.equal(snapshot.columnCount, 80);
+  assert.equal(snapshot.byteCount, Buffer.byteLength(snapshot.content));
+  assert.equal(snapshot.truncated, true);
+  assert.doesNotMatch(snapshot.content, /\u001b\[/);
+  const call = fake.state.calls.filter((entry) => entry.path.endsWith("/terminal-snapshot")).at(-1);
+  assert.equal(call?.method, "GET");
+  assert.equal(call?.search, "?tail=2");
+
+  const text = await run(fake, store, ["app-session", "terminal", "instance_fake001", "appsess_fake001", "--tail", "2", "--table"]);
+  assert.equal(text.code, 0, text.stderr());
+  assert.match(text.stdout(), /fake terminal line 2/);
+  assert.match(text.stdout(), /5 line\(s\), 80 column\(s\).*truncated/);
+  assert.doesNotMatch(text.stdout(), /\u001b\[/);
+
+  const missing = await run(fake, store, ["app-session", "terminal", "instance_fake001", "appsess_missing1"]);
+  assert.equal(missing.code, 7);
+  assert.match(missing.stderr(), /APP_SESSION_NOT_FOUND/);
+
+  const stopped = await run(fake, store, ["app-session", "terminal", "instance_fake001", "appsess_stopped1"]);
+  assert.equal(stopped.code, 8);
+  assert.match(stopped.stderr(), /APP_TERMINAL_SNAPSHOT_UNAVAILABLE/);
+
+  const invalidZero = await run(fake, store, ["app-session", "terminal", "instance_fake001", "appsess_fake001", "--tail", "0"]);
+  assert.equal(invalidZero.code, 2);
+  assert.match(invalidZero.stderr(), /CLI_INVALID_OPTION/);
+
+  const invalidLarge = await run(fake, store, ["app-session", "terminal", "instance_fake001", "appsess_fake001", "--tail", "2001"]);
+  assert.equal(invalidLarge.code, 2);
+  assert.match(invalidLarge.stderr(), /1 and 2000/);
+});
+
+test("app-session terminal normalizes a missing route to a capability error", async () => {
+  const { store, fake } = await signedIn();
+  const fetchImpl = async (input, init) => {
+    if (new URL(String(input)).pathname.endsWith("/terminal-snapshot")) return new Response("", { status: 404 });
+    return fake.fetchImpl(input, init);
+  };
+  const output = await run(fake, store, ["app-session", "terminal", "instance_fake001", "appsess_fake001"], { fetchImpl });
+  assert.equal(output.code, 14);
+  assert.match(output.stderr(), /CLI_CAPABILITY_MISSING/);
+  assert.match(output.stderr(), /app-session terminal/);
+});
+
 test("app-session screenshot saves the PNG and surfaces unavailable GUI sessions", async () => {
   const { store, fake } = await signedIn();
   const target = path.join(store.directory, "shot.png");

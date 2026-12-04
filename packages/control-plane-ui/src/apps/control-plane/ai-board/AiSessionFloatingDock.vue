@@ -108,6 +108,7 @@
                 tone="board"
                 :user-messages="promptUserMessages"
                 :open-path="(path) => emit('openFile', path)"
+                :reference-action="resourceMentionReferenceAction"
               />
             </section>
 
@@ -138,6 +139,7 @@
               :tool-activity-windows="toolActivityWindows"
               :supports-tool-activity="supportsToolActivity"
               :runtime-path-access="desktopRuntimePathAccess(card.instance)"
+              :reference-action="resourceMentionReferenceAction"
               file-links
               activity-interactive
               @edit-queued-message="$emit('editQueuedMessage', $event)"
@@ -264,7 +266,7 @@ import AiSessionConversationContent from "../../../components/ai-session/AiSessi
 import type { AiSessionTurnTimelineState } from "../useAiSessionTimelineStore";
 import type { AiSessionToolActivityWindowState } from "../useAiSessionToolActivityWindow";
 import type { AiSessionMentionBinding } from "../../../components/ai-session/mentions";
-import type { AiSessionCommandInput, AiSessionModelSelection, AiSessionNextInputSuggestion, AiSessionNextInputSuggestionError, AiSessionPermissionMode, AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
+import type { AiSessionCommandInput, AiSessionModelSelection, AiSessionNextInputSuggestion, AiSessionNextInputSuggestionError, AiSessionPermissionMode, AiSessionReasoningEffort, AiSessionReference } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionModelGroup } from "@task-handoff/control-plane-client";
 import { directoryAiSessionProviderCapability } from "@task-handoff/protocol/control-plane-directory";
 import type { AiSessionMentionContext } from "../../../components/ai-session/useAiSessionMentions";
@@ -285,6 +287,7 @@ import {
   displayAiSessionTitle,
 } from "../useInstanceSessions";
 import type { AiBoardCard } from "./aiBoardTypes";
+import { aiSessionMentionSessionId, terminalMentionAppSessionId, type AiSessionMentionReferenceAction } from "../../../components/ai-session/resourceMentionNavigation";
 
 const { t } = useI18n();
 const { queuePlacement } = useAiSessionQueuePlacement();
@@ -341,6 +344,8 @@ const emit = defineEmits<{
   loadToolActivityWindow: [turnId: string];
   nextPrompt: [];
   openAiSessionApp: [instance: InstanceWithAiSessions, session?: AiSessionSummary];
+  openAppSession: [sessionId: string];
+  selectAiSession: [instanceId: string, sessionId: string];
   openFile: [path: string];
   previousPrompt: [];
   selectPrompt: [index: number];
@@ -420,6 +425,24 @@ const agentDisplayName = computed(() => {
 function retainedPromptUserMessages() {
   const turn = aiSessionTurns(props.conversationSession)[props.promptIndex];
   return turn && "userMessages" in turn && Array.isArray(turn.userMessages) ? turn.userMessages : [];
+}
+
+function resourceMentionReferenceAction(reference: AiSessionReference): AiSessionMentionReferenceAction | undefined {
+  if (reference.kind === "terminal") {
+    const sessionId = terminalMentionAppSessionId(props.card.instance, reference);
+    return {
+      available: Boolean(sessionId),
+      ...(sessionId ? { open: () => emit("openAppSession", sessionId) } : {}),
+    };
+  }
+  if (reference.kind === "ai-session") {
+    const sessionId = aiSessionMentionSessionId(props.card.instance, reference);
+    return {
+      available: Boolean(sessionId),
+      ...(sessionId ? { open: () => emit("selectAiSession", props.card.instance.id, sessionId) } : {}),
+    };
+  }
+  return undefined;
 }
 const permissionModes = computed(() => directoryAiSessionProviderCapability(
   props.card.instance.capabilities?.features,

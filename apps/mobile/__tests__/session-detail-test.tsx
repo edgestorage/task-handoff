@@ -772,6 +772,214 @@ test('user messages restore only the selected occurrence and open its exact work
   alert.mockRestore();
 });
 
+test('sent terminal mentions open the exact running tty app session', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  const onOpenTerminal = jest.fn();
+  const reference = {
+    kind: 'terminal' as const,
+    name: 'Build shell',
+    path: 'terminal://instance-1/app-terminal',
+  };
+  const annotated = {
+    ...session,
+    currentTool: undefined,
+    subAgents: [],
+    turns: [AiSessionTurnSchema.parse({ ...session.turns![0], userMessages: [{
+      id: 'message-terminal', text: '@Build shell', attachments: [], mentions: [{ start: 0, end: 12, reference }],
+    }] })],
+  };
+  const screen = await render(<SessionDetail
+    appSessions={[{ id: 'app-terminal', kind: 'tty', status: 'running' }]}
+    instanceId="instance-1"
+    messages={[]}
+    onOpenTerminal={onOpenTerminal}
+    session={annotated}
+  />);
+
+  await fireEvent.press(screen.getByTestId('session-user-mention'));
+  expect(alert).toHaveBeenCalledWith('Build shell', reference.path, expect.any(Array));
+  expect(onOpenTerminal).not.toHaveBeenCalled();
+  const actions = alert.mock.calls[0][2];
+  const open = actions?.find((button) => button.text === 'Open Terminal');
+  expect(open).toBeDefined();
+  open?.onPress?.();
+  await waitFor(() => expect(onOpenTerminal).toHaveBeenCalledWith('app-terminal'));
+  await screen.unmount();
+  alert.mockRestore();
+});
+
+test('sent AI Session mentions open the exact session from the same instance', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  const onOpenAiSession = jest.fn();
+  const reference = {
+    kind: 'ai-session' as const,
+    name: 'Planner',
+    path: 'session://instance-1/session-planner',
+  };
+  const annotated = {
+    ...session,
+    currentTool: undefined,
+    subAgents: [],
+    turns: [AiSessionTurnSchema.parse({ ...session.turns![0], userMessages: [{
+      id: 'message-ai-session', text: '@Planner', attachments: [], mentions: [{ start: 0, end: 8, reference }],
+    }] })],
+  };
+  const screen = await render(<SessionDetail
+    aiSessions={[{ id: 'session-planner', title: 'Planner' }]}
+    instanceId="instance-1"
+    messages={[]}
+    onOpenAiSession={onOpenAiSession}
+    session={annotated}
+  />);
+
+  await fireEvent.press(screen.getByTestId('session-user-mention'));
+  expect(alert).toHaveBeenCalledWith('Planner', reference.path, expect.any(Array));
+  expect(onOpenAiSession).not.toHaveBeenCalled();
+  const actions = alert.mock.calls[0][2];
+  const open = actions?.find((button) => button.text === 'Open AI Session');
+  expect(open).toBeDefined();
+  open?.onPress?.();
+  await waitFor(() => expect(onOpenAiSession).toHaveBeenCalledWith('session-planner'));
+  await screen.unmount();
+  alert.mockRestore();
+});
+
+test.each([
+  ['missing', 'session://instance-1/session-planner', []],
+  ['cross-instance', 'session://other-instance/session-planner', [{ id: 'session-planner' }]],
+] as const)('sent %s AI Session mentions stay unavailable without navigation', async (_case, path, aiSessions) => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  const onOpenAiSession = jest.fn();
+  const reference = { kind: 'ai-session' as const, name: 'Planner', path };
+  const annotated = {
+    ...session,
+    currentTool: undefined,
+    subAgents: [],
+    turns: [AiSessionTurnSchema.parse({ ...session.turns![0], userMessages: [{
+      id: 'message-ai-session', text: '@Planner', attachments: [], mentions: [{ start: 0, end: 8, reference }],
+    }] })],
+  };
+  const screen = await render(<SessionDetail
+    aiSessions={aiSessions}
+    instanceId="instance-1"
+    messages={[]}
+    onOpenAiSession={onOpenAiSession}
+    session={annotated}
+  />);
+
+  await fireEvent.press(screen.getByTestId('session-user-mention'));
+  expect(alert).toHaveBeenCalledWith('Planner', `${path}\n\nAI Session unavailable`, expect.any(Array));
+  expect(alert.mock.calls[0][2]?.map((button) => button.text)).toEqual(['Cancel']);
+  expect(onOpenAiSession).not.toHaveBeenCalled();
+  await screen.unmount();
+  alert.mockRestore();
+});
+
+test('AI Session mention activation follows the current instance after switching sessions', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  const onOpenAiSession = jest.fn();
+  const reference = { kind: 'ai-session' as const, name: 'Planner', path: 'session://instance-1/session-planner' };
+  const annotated = {
+    ...session,
+    currentTool: undefined,
+    subAgents: [],
+    turns: [AiSessionTurnSchema.parse({ ...session.turns![0], userMessages: [{
+      id: 'message-ai-session', text: '@Planner', attachments: [], mentions: [{ start: 0, end: 8, reference }],
+    }] })],
+  };
+  const aiSessions = [{ id: 'session-planner' }];
+  const screen = await render(<SessionDetail
+    aiSessions={aiSessions}
+    instanceId="instance-1"
+    messages={[]}
+    onOpenAiSession={onOpenAiSession}
+    session={annotated}
+  />);
+  await screen.rerender(<SessionDetail
+    aiSessions={aiSessions}
+    instanceId="instance-2"
+    messages={[]}
+    onOpenAiSession={onOpenAiSession}
+    session={annotated}
+  />);
+
+  await fireEvent.press(screen.getByTestId('session-user-mention'));
+  expect(alert).toHaveBeenCalledWith('Planner', `${reference.path}\n\nAI Session unavailable`, expect.any(Array));
+  expect(alert.mock.calls[0][2]?.map((button) => button.text)).toEqual(['Cancel']);
+  expect(onOpenAiSession).not.toHaveBeenCalled();
+  await screen.unmount();
+  alert.mockRestore();
+});
+
+test.each([
+  ['stopped', 'terminal://instance-1/app-terminal', [{ id: 'app-terminal', kind: 'tty', status: 'stopped' }]],
+  ['missing', 'terminal://instance-1/app-terminal', []],
+  ['cross-instance', 'terminal://other-instance/app-terminal', [{ id: 'app-terminal', kind: 'tty', status: 'running' }]],
+  ['non-tty', 'terminal://instance-1/app-terminal', [{ id: 'app-terminal', kind: 'browser', status: 'running' }]],
+] as const)('sent %s terminal mentions stay unavailable without navigation', async (_case, path, appSessions) => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  const onOpenTerminal = jest.fn();
+  const reference = { kind: 'terminal' as const, name: 'Build shell', path };
+  const annotated = {
+    ...session,
+    currentTool: undefined,
+    subAgents: [],
+    turns: [AiSessionTurnSchema.parse({ ...session.turns![0], userMessages: [{
+      id: 'message-terminal', text: '@Build shell', attachments: [], mentions: [{ start: 0, end: 12, reference }],
+    }] })],
+  };
+  const screen = await render(<SessionDetail
+    appSessions={appSessions}
+    instanceId="instance-1"
+    messages={[]}
+    onOpenTerminal={onOpenTerminal}
+    session={annotated}
+  />);
+
+  await fireEvent.press(screen.getByTestId('session-user-mention'));
+  expect(alert).toHaveBeenCalledWith('Build shell', `${path}\n\nTerminal unavailable`, expect.any(Array));
+  const actions = alert.mock.calls[0][2];
+  expect(actions?.map((button) => button.text)).toEqual(['Cancel']);
+  expect(onOpenTerminal).not.toHaveBeenCalled();
+  await screen.unmount();
+  alert.mockRestore();
+});
+
+test('terminal mention activation follows the current instance after switching sessions', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  const onOpenTerminal = jest.fn();
+  const reference = { kind: 'terminal' as const, name: 'Build shell', path: 'terminal://instance-1/app-terminal' };
+  const annotated = {
+    ...session,
+    currentTool: undefined,
+    subAgents: [],
+    turns: [AiSessionTurnSchema.parse({ ...session.turns![0], userMessages: [{
+      id: 'message-terminal', text: '@Build shell', attachments: [], mentions: [{ start: 0, end: 12, reference }],
+    }] })],
+  };
+  const appSessions = [{ id: 'app-terminal', kind: 'tty', status: 'running' }];
+  const screen = await render(<SessionDetail
+    appSessions={appSessions}
+    instanceId="instance-1"
+    messages={[]}
+    onOpenTerminal={onOpenTerminal}
+    session={annotated}
+  />);
+  await screen.rerender(<SessionDetail
+    appSessions={appSessions}
+    instanceId="instance-2"
+    messages={[]}
+    onOpenTerminal={onOpenTerminal}
+    session={annotated}
+  />);
+
+  await fireEvent.press(screen.getByTestId('session-user-mention'));
+  expect(alert).toHaveBeenCalledWith('Build shell', `${reference.path}\n\nTerminal unavailable`, expect.any(Array));
+  expect(alert.mock.calls[0][2]?.map((button) => button.text)).toEqual(['Cancel']);
+  await screen.unmount();
+  alert.mockRestore();
+});
+
 test.each(['`@README.md`', '[@README.md](https://example.com)'])('leaves annotated Markdown code or links unchanged: %s', async (text) => {
   const annotated = {
     ...session,
@@ -1277,7 +1485,7 @@ test('compact workspace keeps the committed Turn visible and applies only the la
 
   screen.getByText('Third prompt');
   screen.getByText('3 / 3');
-  await waitFor(() => expect(turnBody).toHaveBeenCalledWith(instanceId, compact.id, 'turn-2', undefined, undefined, true));
+  await waitFor(() => expect(turnBody).toHaveBeenCalledWith(instanceId, compact.id, 'turn-2', undefined, undefined, true, true));
   await fireEvent.press(screen.getByRole('button', { name: 'Previous turn' }));
   await waitFor(() => expect(screen.getByTestId('session-turn-loading-indicator')).toBeTruthy());
   expect(screen.getByTestId('session-turn-loading-overlay')).toBeTruthy();
@@ -1286,7 +1494,7 @@ test('compact workspace keeps the committed Turn visible and applies only the la
   screen.getByText('3 / 3');
 
   await fireEvent.press(screen.getByRole('button', { name: 'Previous turn' }));
-  await waitFor(() => expect(turnBody).toHaveBeenCalledWith(instanceId, compact.id, 'turn-1', undefined, undefined, true));
+  await waitFor(() => expect(turnBody).toHaveBeenCalledWith(instanceId, compact.id, 'turn-1', undefined, undefined, true, true));
   await act(async () => {
     resolveSecond({ kind: 'updated', revision: 'body-2', body: { sessionId: compact.id, revision: 'body-2', turn: turnBodies[1] } });
     await secondRead;
@@ -1461,7 +1669,7 @@ test('compact workspace does not render the list summary before the initial Turn
       updatedAt: compact.updatedAt,
     }],
   })));
-  await waitFor(() => expect(turnBody).toHaveBeenCalledWith(instanceId, compact.id, 'turn-initial', undefined, undefined, true));
+  await waitFor(() => expect(turnBody).toHaveBeenCalledWith(instanceId, compact.id, 'turn-initial', undefined, undefined, true, true));
   expect(screen.queryByText('List summary prompt')).toBeNull();
 
   await act(async () => {

@@ -883,7 +883,7 @@ export class NodeAgentInstanceEventForwarder {
     const messageSubscriptionRequests = subscriptions.flatMap((entry) => entry?.messageSubscriptionRequests ?? [])
       .filter((entry) => entry.instanceId === instanceId).slice(0, 1_000);
     if (legacyAll) {
-      this.sendInstanceSubscriptionFrame(socket, JSON.stringify({ v: 1, type: "subscribe", eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION, aiSessionHierarchy: { subagents: true, nextInputSuggestion: true }, topics: [AiSessionEventTopic, "app.sessions", "apps", "instances", "browser"],
+      this.sendInstanceSubscriptionFrame(socket, JSON.stringify({ v: 1, type: "subscribe", eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION, aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true }, topics: [AiSessionEventTopic, "app.sessions", "apps", "instances", "browser"],
         ...(messageSubscriptionRequests.length ? { aiSessionTransient: { messageDeltas: { allInstances: true }, timelineAllSessions: true, messageSubscriptionRequests } } : {}),
       }));
       return;
@@ -898,7 +898,7 @@ export class NodeAgentInstanceEventForwarder {
       v: 1,
       type: "subscribe",
       eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION,
-      aiSessionHierarchy: { subagents: true, nextInputSuggestion: true },
+      aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true },
       topics: [
         AiSessionEventType.Snapshot,
         AiSessionEventType.Patch,
@@ -1200,6 +1200,7 @@ function instanceEventUrl(instance: ControlledInstance) {
     // Compatibility for v0.0.28: absence asks a current producer for flat sessions.
     url.searchParams.set("aiSessionHierarchy", "subagents");
     url.searchParams.set("nextInputSuggestion", "1");
+    url.searchParams.set("resourceMentions", "1");
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     return url.toString();
   } catch {

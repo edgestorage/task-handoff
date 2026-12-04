@@ -262,6 +262,7 @@ impl SessionTitleError {
                 | AppRuntimeError::ScreenshotUnavailable(message)
                 | AppRuntimeError::ScreenshotFailed(message)
                 | AppRuntimeError::AutomationUnavailable(message)
+                | AppRuntimeError::TerminalSnapshotUnavailable(message)
                 | AppRuntimeError::ResourceExhausted(message)
                 | AppRuntimeError::ResumeInvalid(message)
                 | AppRuntimeError::ResumeUnsupported(message)

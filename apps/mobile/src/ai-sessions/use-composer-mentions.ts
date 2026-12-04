@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { mentionCandidateKey, sortMentionCandidates, type ControlPlaneClient } from '@task-handoff/control-plane-client';
-import { supportsAiSessionMentionKind, type AiSessionMentionCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
-import type { AiSessionMentionCandidate, AiSessionMentionDiagnostic } from '@task-handoff/protocol/ai-sessions';
+import { mergeMentionCandidates, type ComposerMentionCandidate, type ControlPlaneClient } from '@task-handoff/control-plane-client';
+import { supportsAiSessionComposerMentionKind, type AiSessionMentionCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
+import type { AiSessionMentionCandidate, AiSessionMentionDiagnostic, AiSessionResourceMentionCandidate } from '@task-handoff/protocol/ai-sessions';
 
 type CreationSearchInput = Parameters<ControlPlaneClient['aiSessions']['creationMentionFiles']>[1];
 
@@ -10,8 +10,8 @@ export type ComposerMentionContext = MentionContextBase & (
   { sessionId: string; creation?: never } | { sessionId?: never; creation: Omit<CreationSearchInput, 'query'> }
 );
 
-type Results = { candidates?: AiSessionMentionCandidate[]; diagnostics?: AiSessionMentionDiagnostic[]; failed?: boolean };
-type Loaded = Results & { client: ControlPlaneClient; key: string };
+type Results<T extends ComposerMentionCandidate> = { candidates?: T[]; diagnostics?: AiSessionMentionDiagnostic[]; failed?: boolean };
+type Loaded<T extends ComposerMentionCandidate> = Results<T> & { client: ControlPlaneClient; key: string };
 
 export function useComposerMentions(context: ComposerMentionContext | undefined, query: string | undefined) {
   const { client, instanceId, sessionId, cwd, capabilities, creation } = context ?? {};
@@ -23,10 +23,13 @@ export function useComposerMentions(context: ComposerMentionContext | undefined,
   const enabled = query !== undefined && Boolean(client && instanceId && cwd);
   const catalogEnabled = enabled && Boolean(sessionId && (capabilities?.skills || capabilities?.plugins || capabilities?.apps));
   const filesEnabled = enabled && Boolean(capabilities?.files || capabilities?.directories);
+  const resourcesEnabled = enabled && Boolean(sessionId && (capabilities?.terminal || capabilities?.aiSessions));
   const scope = JSON.stringify([instanceId, sessionId, cwd, capabilities, creation]);
   const fileKey = JSON.stringify([scope, query]);
-  const [catalog, setCatalog] = useState<Loaded>();
-  const [files, setFiles] = useState<Loaded>();
+  const resourceKey = JSON.stringify([scope, query]);
+  const [catalog, setCatalog] = useState<Loaded<AiSessionMentionCandidate>>();
+  const [files, setFiles] = useState<Loaded<AiSessionMentionCandidate>>();
+  const [resources, setResources] = useState<Loaded<AiSessionResourceMentionCandidate>>();
 
   useEffect(() => {
     if (!catalogEnabled || !client || !instanceId || !sessionId) return;
@@ -56,19 +59,33 @@ export function useComposerMentions(context: ComposerMentionContext | undefined,
     return () => { abort.abort(); clearTimeout(timer); };
   }, [client, fileKey, filesEnabled, folderId, instanceId, query, repositoryContextId, selectionType, sessionId, worktreeId]);
 
+  useEffect(() => {
+    if (!resourcesEnabled || !client || !instanceId || !sessionId || query === undefined) return;
+    const abort = new AbortController();
+    const timer = setTimeout(() => {
+      void client.aiSessions.resourceMentionCatalog(instanceId, sessionId, query, abort.signal).then((result) => {
+        if (!abort.signal.aborted && result.query === query) setResources({ ...result, key: resourceKey, client });
+      }).catch(() => { if (!abort.signal.aborted) setResources({ failed: true, key: resourceKey, client }); });
+    }, 180);
+    return () => { abort.abort(); clearTimeout(timer); };
+  }, [client, instanceId, query, resourceKey, resourcesEnabled, sessionId]);
+
   const activeCatalog = catalogEnabled && catalog?.key === scope && catalog.client === client ? catalog : undefined;
   const activeFiles = filesEnabled && files?.key === fileKey && files.client === client ? files : undefined;
-  const candidates = new Map<string, AiSessionMentionCandidate>();
-  if (capabilities) {
-    for (const candidate of [...sortMentionCandidates(activeCatalog?.candidates ?? [], query ?? ''), ...activeFiles?.candidates ?? []]) {
-      if (supportsAiSessionMentionKind(capabilities, candidate.kind)) candidates.set(mentionCandidateKey(candidate), candidate);
-    }
-  }
+  const activeResources = resourcesEnabled && resources?.key === resourceKey && resources.client === client ? resources : undefined;
+  const candidates = capabilities
+    ? mergeMentionCandidates<ComposerMentionCandidate>(
+        [activeCatalog?.candidates ?? [], activeFiles?.candidates ?? [], activeResources?.candidates ?? []],
+        query ?? '',
+        (kind) => supportsAiSessionComposerMentionKind(capabilities, kind),
+      )
+    : [];
   return {
-    candidates: [...candidates.values()],
-    loading: catalogEnabled && !activeCatalog || filesEnabled && !activeFiles,
+    candidates,
+    loading: catalogEnabled && !activeCatalog || filesEnabled && !activeFiles || resourcesEnabled && !activeResources,
     catalogFailed: Boolean(activeCatalog?.failed),
     filesFailed: Boolean(activeFiles?.failed),
+    resourcesFailed: Boolean(activeResources?.failed),
     diagnostics: [...activeCatalog?.diagnostics ?? [], ...activeFiles?.diagnostics ?? []],
   };
 }

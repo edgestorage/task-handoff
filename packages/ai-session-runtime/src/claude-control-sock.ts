@@ -133,7 +133,7 @@ export class ClaudeControlSockSessionBridge implements AiSessionControlProvider,
     const short = this.requireShort(session);
     const references = resolveAiSessionReferences(session, input.references, { allowStructured: true });
     assertStructuredReferenceKinds(this.agent, references, new Set(["skill"]));
-    let providerMessage = appendAiSessionReferencePaths(input.message, references);
+    let providerMessage = appendAiSessionReferencePaths(input.providerMessage ?? input.message, references);
     if (structuredAiSessionReferences(references).length) {
       const catalog = await this.skillMentions.catalog(session);
       assertStructuredReferencesAvailable(this.agent, references, catalog);

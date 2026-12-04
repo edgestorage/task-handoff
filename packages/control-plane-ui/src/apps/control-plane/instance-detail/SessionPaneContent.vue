@@ -103,6 +103,7 @@
       @instance-context-menu-command="$emit('instanceContextMenuCommand', $event)"
       @launch-app="(target, appId, cwdFolderId, options) => $emit('launchApp', target, appId, cwdFolderId, options)"
       @open-ai-session-app="(target, aiSession) => $emit('openAiSessionApp', target, aiSession)"
+      @open-app-session="(instanceId, sessionId) => $emit('openAppSession', instanceId, sessionId)"
       @open-repository-workspace="$emit('openRepositoryWorkspace', $event)"
       @open-settings="(instanceId, section) => $emit('openSettings', instanceId, section)"
       @select-ai-session="(instanceId, sessionId) => $emit('selectAiSession', instanceId, sessionId)"
@@ -211,6 +212,7 @@ defineEmits<{
   instanceContextMenuCommand: [event: InstanceContextMenuCommandEvent];
   launchApp: [instance: InstanceBoardItem, appId: string, cwdFolderId?: string, options?: Record<string, unknown>];
   openAiSessionApp: [instance: InstanceBoardItem, session?: AiSessionSummary];
+  openAppSession: [instanceId: string, sessionId: string];
   openRepositoryWorkspace: [target: RepositoryWorkspaceTabTarget];
   openSettings: [instanceId: string, section?: "ai" | "apps" | "models"];
   openLaunchMenu: [];

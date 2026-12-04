@@ -6,11 +6,12 @@ import AiSessionMentionLabel from "./AiSessionMentionLabel.vue";
 
 const props = defineProps(nodeViewProps);
 const reference = computed(() => props.node.attrs.reference as AiSessionReference);
+const preview = computed(() => props.node.attrs.preview as { status: string; cwd: string } | undefined);
 </script>
 
 <template>
   <NodeViewWrapper as="span" class="ai-session-composer-mention" contenteditable="false">
-    <AiSessionMentionLabel :reference="reference" />
+    <AiSessionMentionLabel :reference="reference" :preview="preview" />
   </NodeViewWrapper>
 </template>
 

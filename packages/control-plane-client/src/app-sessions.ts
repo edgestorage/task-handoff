@@ -7,6 +7,7 @@ import {
   AppSessionRecordSchema,
   AppSessionsSnapshotSchema,
 } from "@task-handoff/protocol/app-sessions";
+import { AiSessionTerminalSnapshotQuerySchema, AiSessionTerminalSnapshotSchema } from "@task-handoff/protocol/ai-sessions";
 import type { ControlPlaneClientTransport } from "./transport.ts";
 import { binaryUnsupported } from "./errors.ts";
 
@@ -96,6 +97,14 @@ export function createControlPlaneAppSessionsApi(transport: ControlPlaneClientTr
       return requestData(
         `/api/controlled-instances/${encodeURIComponent(instanceId)}/apps/sessions/${encodeURIComponent(sessionId)}/logs${query}`,
         AppSessionLogsSchema,
+        { signal },
+      );
+    },
+    terminalSnapshot(instanceId: string, sessionId: string, tail?: number, signal?: AbortSignal) {
+      const query = tail === undefined ? "" : `?tail=${encodeURIComponent(String(AiSessionTerminalSnapshotQuerySchema.parse({ tail }).tail))}`;
+      return requestData(
+        `/api/controlled-instances/${encodeURIComponent(instanceId)}/apps/sessions/${encodeURIComponent(sessionId)}/terminal-snapshot${query}`,
+        AiSessionTerminalSnapshotSchema,
         { signal },
       );
     },

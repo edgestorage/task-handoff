@@ -21,8 +21,8 @@ use controlled_instance_protocol::{
     project_ai_session_stream_event_payload_for_consumer,
     project_ai_sessions_snapshot_for_consumer, AgentRunError, AgentRunMemberInstanceCloseResult,
     AgentRunMemberInstanceCreateResult, AgentRunMemberInstanceStatus, AgentRunResult,
-    AiSessionConsumerProjection, AiSessionConversationAttachment,
-    AiSessionMessageSubscriptionReady, AiSessionTransientSubscription,
+    AiSessionConsumerProjection, AiSessionConversationAttachment, AiSessionMessageSubscriptionReady,
+    AiSessionResourceMentionStatus, AiSessionTerminalSnapshot, AiSessionTransientSubscription,
     AiSessionWorkspaceMentionFileSearchInput, AiSessionWorkspaceSelection, ApiEnvelope, ApiError,
     ApiErrorEnvelope, AppDisplayOptions, AppInstallEnvironmentPrepareRequest,
     AppInstallSourceUpdate, AppLaunchRequest, AppManagementOperation,
@@ -43,7 +43,9 @@ use controlled_instance_protocol::{
     TriggerAiSessionStatus, TriggerCreateInput, TriggerDeploymentCreateInput,
     TriggerDeploymentOrigin, TriggerPatchInput, TriggerPolicyInput, TriggerRunInput,
     TriggerScheduleKind, TriggerSource, TriggerTarget, TriggerWhenBusy,
-    COMPACT_EVENT_ENVELOPE_VERSION, TTY_STREAM_PROTOCOL_VERSION,
+    AI_SESSION_TERMINAL_SNAPSHOT_DEFAULT_TAIL_LINES, AI_SESSION_TERMINAL_SNAPSHOT_MAX_BYTES,
+    AI_SESSION_TERMINAL_SNAPSHOT_MAX_TAIL_LINES, COMPACT_EVENT_ENVELOPE_VERSION,
+    TTY_STREAM_PROTOCOL_VERSION,
 };
 use controlled_instance_workspace::{
     branch_mutation_result, checkout_branch, checkout_branch_for_ai_session, commit_repository,
@@ -211,6 +213,7 @@ where
 
 use crate::{
     ai_session_open_app::AiSessionOpenAppOutcome,
+    ai_session_resource_mentions::build_resource_mention_catalog,
     ai_session_validation::{
         normalize_agent_run_member_create_body, normalize_ai_session_command_body,
         normalize_ai_session_create_body, normalize_ai_session_fork_body,
@@ -353,6 +356,10 @@ pub fn router(state: AppState) -> Router {
             get(app_session_automation),
         )
         .route("/api/apps/sessions/{id}/logs", get(app_session_logs))
+        .route(
+            "/api/apps/sessions/{id}/terminal-snapshot",
+            get(app_session_terminal_snapshot),
+        )
         .route("/api/apps/sessions/{id}/tty", get(app_session_tty))
         .route("/api/apps/sessions/{id}/vnc", get(app_session_vnc))
         .route(
@@ -411,6 +418,10 @@ pub fn router(state: AppState) -> Router {
             put(update_ai_session_reasoning_effort),
         )
         .route("/api/ai-sessions/{id}/mentions", get(ai_session_mentions))
+        .route(
+            "/api/ai-sessions/{id}/mentions/resources",
+            get(ai_session_resource_mentions),
+        )
         .route(
             "/api/ai-sessions/{id}/mentions/files",
             post(search_ai_session_mention_files),
@@ -2396,6 +2407,10 @@ fn fastify_query_ai_session_consumer(
         subagents: fastify_query_subagents(query),
         next_input_suggestion: matches!(
             query.get("nextInputSuggestion"),
+            Some(Value::String(value)) if value == "1"
+        ),
+        resource_mentions: matches!(
+            query.get("resourceMentions"),
             Some(Value::String(value)) if value == "1"
         ),
     }
@@ -6896,6 +6911,73 @@ async fn app_session_screenshot(State(state): State<AppState>, Path(id): Path<St
     app_session_png(&state, &id).await
 }
 
+async fn app_session_terminal_snapshot(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    RawQuery(raw): RawQuery,
+) -> Response {
+    let query = parse_query_object(raw.as_deref().unwrap_or_default());
+    if let Some(key) = query.keys().find(|key| key.as_str() != "tail") {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "APP_TERMINAL_SNAPSHOT_INVALID",
+            &format!("tail: Unrecognized key: \"{key}\""),
+        );
+    }
+    let tail = match query.get("tail") {
+        None => AI_SESSION_TERMINAL_SNAPSHOT_DEFAULT_TAIL_LINES,
+        Some(Value::String(value)) => match parse_js_number(value) {
+            Some(number)
+                if number.is_finite()
+                    && number.fract() == 0.0
+                    && number >= 1.0
+                    && number <= AI_SESSION_TERMINAL_SNAPSHOT_MAX_TAIL_LINES as f64 =>
+            {
+                number as usize
+            }
+            _ => {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "APP_TERMINAL_SNAPSHOT_INVALID",
+                    &format!(
+                        "tail: Expected an integer between 1 and {AI_SESSION_TERMINAL_SNAPSHOT_MAX_TAIL_LINES}"
+                    ),
+                )
+            }
+        },
+        Some(_) => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "APP_TERMINAL_SNAPSHOT_INVALID",
+                "tail: Expected string, received array",
+            )
+        }
+    };
+    let snapshot =
+        match state
+            .app_runtime
+            .terminal_snapshot(&id, tail, AI_SESSION_TERMINAL_SNAPSHOT_MAX_BYTES)
+        {
+            Ok(snapshot) => snapshot,
+            Err(error) => return app_runtime_error(error),
+        };
+    let data = AiSessionTerminalSnapshot {
+        instance_id: state.config.instance_id.clone(),
+        app_session_id: id,
+        title: snapshot.title,
+        status: AiSessionResourceMentionStatus::Running,
+        cwd: snapshot.cwd,
+        byte_count: snapshot.content.len(),
+        content: snapshot.content,
+        requested_lines: tail,
+        line_count: snapshot.line_count,
+        column_count: snapshot.column_count,
+        truncated: snapshot.truncated,
+        captured_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+    };
+    Json(ApiEnvelope { data }).into_response()
+}
+
 async fn app_session_snapshot(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     app_session_png(&state, &id).await
 }
@@ -8663,7 +8745,9 @@ fn app_runtime_error(error: controlled_instance_app_runtime::AppRuntimeError) ->
         "BROWSER_PROFILE_BUSY"
         | "BROWSER_PROFILE_NAME_CONFLICT"
         | "BROWSER_PROFILE_DEFAULT_PROTECTED" => StatusCode::CONFLICT,
-        "APP_SCREENSHOT_UNAVAILABLE" | "APP_AUTOMATION_UNAVAILABLE" => StatusCode::CONFLICT,
+        "APP_SCREENSHOT_UNAVAILABLE"
+        | "APP_AUTOMATION_UNAVAILABLE"
+        | "APP_TERMINAL_SNAPSHOT_UNAVAILABLE" => StatusCode::CONFLICT,
         _ => StatusCode::BAD_REQUEST,
     };
     let mut payload = json!({
@@ -8782,9 +8866,11 @@ async fn ai_session_history_detail(
                 Ok(turns) => turns,
                 Err(error) => return ai_session_attachment_error(error),
             };
-            if !requests_ai_session_mentions(&headers) {
+            let include_mentions = requests_ai_session_mentions(&headers);
+            let include_resource_mentions = requests_ai_session_resource_mentions(&headers, &query);
+            if !include_mentions || !include_resource_mentions {
                 for turn in &mut detail.turns {
-                    strip_turn_mentions(turn);
+                    project_turn_mentions(turn, include_mentions, include_resource_mentions);
                 }
             }
             vary_ai_session_mentions(Json(ApiEnvelope { data: detail }).into_response())
@@ -8920,6 +9006,16 @@ fn requests_ai_session_mentions(headers: &HeaderMap) -> bool {
         .is_some_and(|value| value == "1")
 }
 
+fn requests_ai_session_resource_mentions(
+    headers: &HeaderMap,
+    query: &serde_json::Map<String, Value>,
+) -> bool {
+    headers
+        .get(controlled_instance_ai_session::AI_SESSION_RESOURCE_MENTIONS_HEADER)
+        .is_some_and(|value| value == "1")
+        || fastify_query_string(query, "resourceMentions") == Some("1")
+}
+
 fn vary_ai_session_mentions(mut response: Response) -> Response {
     response.headers_mut().append(
         axum::http::header::VARY,
@@ -8927,11 +9023,21 @@ fn vary_ai_session_mentions(mut response: Response) -> Response {
             controlled_instance_ai_session::AI_SESSION_MENTIONS_HEADER,
         ),
     );
+    response.headers_mut().append(
+        axum::http::header::VARY,
+        axum::http::HeaderValue::from_static(
+            controlled_instance_ai_session::AI_SESSION_RESOURCE_MENTIONS_HEADER,
+        ),
+    );
     response
 }
 
-fn strip_turn_mentions(turn: &mut Value) {
-    strip_mentions(turn.get_mut("userMessages"));
+fn project_turn_mentions(turn: &mut Value, include_legacy: bool, include_resources: bool) {
+    project_message_mentions(
+        turn.get_mut("userMessages"),
+        include_legacy,
+        include_resources,
+    );
 }
 
 fn strip_mentions(items: Option<&mut Value>) {
@@ -8940,6 +9046,102 @@ fn strip_mentions(items: Option<&mut Value>) {
             item.remove("mentions");
             item.remove("senderControlPlaneId");
         }
+    }
+}
+
+fn project_message_mentions(
+    items: Option<&mut Value>,
+    include_legacy: bool,
+    include_resources: bool,
+) {
+    if !include_legacy {
+        strip_mentions(items);
+        return;
+    }
+    if include_resources {
+        return;
+    }
+    for item in items.and_then(Value::as_array_mut).into_iter().flatten() {
+        let Some(item) = item.as_object_mut() else {
+            continue;
+        };
+        let remove_mentions =
+            if let Some(mentions) = item.get_mut("mentions").and_then(Value::as_array_mut) {
+                mentions.retain(|span| {
+                    !matches!(
+                        span.get("reference")
+                            .and_then(|reference| reference.get("kind"))
+                            .and_then(Value::as_str),
+                        Some("terminal" | "ai-session")
+                    )
+                });
+                mentions.is_empty()
+            } else {
+                false
+            };
+        if remove_mentions {
+            item.remove("mentions");
+        }
+    }
+}
+
+fn project_queue_mentions(
+    queue: Option<&mut Value>,
+    include_legacy: bool,
+    include_resources: bool,
+) {
+    let Some(items) = queue
+        .and_then(|queue| queue.get_mut("items"))
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    for item in items {
+        let Some(item) = item.as_object_mut() else {
+            continue;
+        };
+        if !include_resources {
+            if let Some(references) = item.get_mut("references").and_then(Value::as_array_mut) {
+                references.retain(|reference| {
+                    !matches!(
+                        reference.get("kind").and_then(Value::as_str),
+                        Some("terminal" | "ai-session")
+                    )
+                });
+            }
+        }
+        project_message_mentions_value(item, include_legacy, include_resources);
+    }
+}
+
+fn project_message_mentions_value(
+    item: &mut serde_json::Map<String, Value>,
+    include_legacy: bool,
+    include_resources: bool,
+) {
+    if !include_legacy {
+        item.remove("mentions");
+        return;
+    }
+    if include_resources {
+        return;
+    }
+    let remove_mentions =
+        if let Some(mentions) = item.get_mut("mentions").and_then(Value::as_array_mut) {
+            mentions.retain(|span| {
+                !matches!(
+                    span.get("reference")
+                        .and_then(|reference| reference.get("kind"))
+                        .and_then(Value::as_str),
+                    Some("terminal" | "ai-session")
+                )
+            });
+            mentions.is_empty()
+        } else {
+            false
+        };
+    if remove_mentions {
+        item.remove("mentions");
     }
 }
 
@@ -9010,6 +9212,7 @@ async fn ai_session_detail(
     State(state): State<AppState>,
     Path(id): Path<String>,
     FastifyQuery(query): FastifyQuery,
+    headers: HeaderMap,
 ) -> Response {
     let session = match ai_session_conversation(&state, &id) {
         Ok(session) => session,
@@ -9025,18 +9228,20 @@ async fn ai_session_detail(
     let mut detail = serde_json::Map::new();
     detail.insert("id".to_string(), json!(session.id));
     let mut source = session.detail();
-    strip_mentions(
-        source
-            .get_mut("queue")
-            .and_then(|queue| queue.get_mut("items")),
+    project_queue_mentions(
+        source.get_mut("queue"),
+        false,
+        requests_ai_session_resource_mentions(&headers, &query),
     );
     if let Value::Object(fields) = source {
         detail.extend(fields);
     }
-    Json(ApiEnvelope {
-        data: json!({ "kind": "updated", "revision": revision, "detail": detail }),
-    })
-    .into_response()
+    vary_ai_session_mentions(
+        Json(ApiEnvelope {
+            data: json!({ "kind": "updated", "revision": revision, "detail": detail }),
+        })
+        .into_response(),
+    )
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -11840,6 +12045,72 @@ async fn ai_session_mentions(State(state): State<AppState>, Path(id): Path<Strin
     }
 }
 
+async fn ai_session_resource_mentions(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    RawQuery(raw): RawQuery,
+) -> Response {
+    let Some(session) = state.ai_sessions.get(&id) else {
+        return ai_session_was_not_found();
+    };
+    let query = parse_query_object(raw.as_deref().unwrap_or_default());
+    if let Some(key) = query.keys().find(|key| key.as_str() != "query") {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "AI_SESSION_CONTROL_INVALID",
+            &format!("query: Unrecognized key: \"{key}\""),
+        );
+    }
+    let raw_query = match query.get("query") {
+        None => "",
+        Some(Value::String(value)) => value.as_str(),
+        Some(_) => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "AI_SESSION_CONTROL_INVALID",
+                "query: Expected string, received array",
+            );
+        }
+    };
+    let raw_query = raw_query.trim();
+    if raw_query.chars().count() > 240 {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "AI_SESSION_CONTROL_INVALID",
+            "query: Too big: expected string to have <=240 characters",
+        );
+    }
+    if session
+        .cwd
+        .as_deref()
+        .map(str::trim)
+        .filter(|cwd| !cwd.is_empty())
+        .is_none()
+    {
+        return api_error(
+            StatusCode::CONFLICT,
+            "AI_SESSION_CWD_NOT_FOUND",
+            "AI session has no accessible working directory.",
+        );
+    }
+    let ai_sessions = state.ai_sessions.list();
+    let Some(catalog) = build_resource_mention_catalog(
+        &session.id,
+        session.cwd.as_deref(),
+        &state.config.instance_id,
+        raw_query,
+        &state.app_runtime.list_sessions(),
+        &ai_sessions,
+    ) else {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "AI_SESSION_CONTROL_INVALID",
+            "instanceId must contain no whitespace or URI delimiters.",
+        );
+    };
+    Json(ApiEnvelope { data: catalog }).into_response()
+}
+
 #[derive(Debug, serde::Deserialize, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AiSessionMentionFileSearchRequest {
@@ -12950,7 +13221,7 @@ async fn ai_session_turns(
         })
         .map(|(_, turn)| {
             let mut turn = turn.clone();
-            strip_turn_mentions(&mut turn);
+            project_turn_mentions(&mut turn, false, false);
             turn
         })
         .collect::<Vec<_>>();
@@ -13037,8 +13308,10 @@ async fn ai_session_turn(
         );
     }
     let mut turn = controlled_instance_ai_session::sanitize_ai_session_protocol_value(turn);
-    if !requests_ai_session_mentions(&headers) {
-        strip_turn_mentions(&mut turn);
+    let include_mentions = requests_ai_session_mentions(&headers);
+    let include_resource_mentions = requests_ai_session_resource_mentions(&headers, &query);
+    if !include_mentions || !include_resource_mentions {
+        project_turn_mentions(&mut turn, include_mentions, include_resource_mentions);
     }
     vary_ai_session_mentions(
         Json(ApiEnvelope {
@@ -13305,12 +13578,21 @@ fn transcript_tail_lines(value: Option<&str>) -> usize {
         .clamp(1.0, 1000.0) as usize
 }
 
-async fn ai_session_queue(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+async fn ai_session_queue(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    FastifyQuery(query): FastifyQuery,
+    headers: HeaderMap,
+) -> Response {
     match state.ai_sessions.queue(&id) {
         Some(queue) => {
             let mut data = json!(queue);
-            strip_mentions(data.get_mut("items"));
-            Json(ApiEnvelope { data }).into_response()
+            project_queue_mentions(
+                Some(&mut data),
+                requests_ai_session_mentions(&headers),
+                requests_ai_session_resource_mentions(&headers, &query),
+            );
+            vary_ai_session_mentions(Json(ApiEnvelope { data }).into_response())
         }
         None => ai_session_not_found(),
     }
@@ -14933,11 +15215,7 @@ async fn story_ai_session_read(State(state): State<AppState>, Path(id): Path<Str
         Err(response) => return response,
     };
     let mut detail = session.detail();
-    strip_mentions(
-        detail
-            .get_mut("queue")
-            .and_then(|queue| queue.get_mut("items")),
-    );
+    project_queue_mentions(detail.get_mut("queue"), false, false);
     if let Some(detail) = detail.as_object_mut() {
         detail.insert("id".to_string(), Value::String(session.id.clone()));
         if let Some(selection) = session.model_selection.clone() {
@@ -15011,7 +15289,7 @@ async fn story_ai_session_turn_read(
     };
     let revision = controlled_instance_ai_session::ai_session_turn_body_revision(&turn);
     let mut turn = controlled_instance_ai_session::sanitize_ai_session_protocol_value(&turn);
-    strip_turn_mentions(&mut turn);
+    project_turn_mentions(&mut turn, false, false);
     Json(ApiEnvelope {
         data: json!({
             "body": { "sessionId": session.id, "revision": revision, "turn": turn },
@@ -15150,6 +15428,7 @@ async fn events(
     let consumer = AiSessionConsumerProjection {
         subagents: fastify_query_string(&query, "aiSessionHierarchy") == Some("subagents"),
         next_input_suggestion: fastify_query_string(&query, "nextInputSuggestion") == Some("1"),
+        resource_mentions: fastify_query_string(&query, "resourceMentions") == Some("1"),
     };
     websocket_upgrade_with_client_subprotocol(websocket, &headers).on_upgrade(move |socket| {
         handle_events_socket(
@@ -15558,6 +15837,11 @@ fn parse_subscription(message: &str) -> Option<ClientSubscription> {
                 Some(_) => return None,
             },
             next_input_suggestion: match hierarchy.get("nextInputSuggestion") {
+                None => false,
+                Some(Value::Bool(enabled)) => *enabled,
+                Some(_) => return None,
+            },
+            resource_mentions: match hierarchy.get("resourceMentions") {
                 None => false,
                 Some(Value::Bool(enabled)) => *enabled,
                 Some(_) => return None,
@@ -16186,6 +16470,7 @@ mod tests {
     };
     use controlled_instance_workspace::ConfigSyncEnvironment;
     use http_body_util::BodyExt;
+    use std::collections::BTreeMap;
     use std::sync::Arc;
     use tower::ServiceExt;
 
@@ -20855,6 +21140,111 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn app_session_terminal_snapshot_is_bounded_and_typed() {
+        let (state, _root) = test_state();
+        let app = router(state.clone());
+        let session = state
+            .app_runtime
+            .start(
+                "terminal-tty",
+                AppLaunchOptions {
+                    env: BTreeMap::from([("SHELL".to_string(), "/bin/sh".to_string())]),
+                    args: vec![
+                        "-c".to_string(),
+                        "printf 'snapshot-one\\nsnapshot-two\\nsnapshot-three\\n'; sleep 5"
+                            .to_string(),
+                    ],
+                    ..AppLaunchOptions::default()
+                },
+            )
+            .await
+            .expect("tty session");
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+
+        let response = get_json(
+            &app,
+            &format!("/api/apps/sessions/{}/terminal-snapshot?tail=2", session.id),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let response = body_json(response).await;
+        let data = &response["data"];
+        assert_eq!(data["instanceId"], state.config.instance_id);
+        assert_eq!(data["appSessionId"], session.id);
+        assert_eq!(data["title"], session.title);
+        assert_eq!(data["status"], "running");
+        assert_eq!(data["cwd"], session.workspace.cwd);
+        assert_eq!(data["content"], "snapshot-two\nsnapshot-three");
+        assert_eq!(data["requestedLines"], 2);
+        assert_eq!(data["lineCount"], 3);
+        assert_eq!(data["columnCount"], 120);
+        assert_eq!(
+            data["byteCount"],
+            data["content"].as_str().expect("content").len()
+        );
+        assert_eq!(data["truncated"], true);
+        assert!(data["capturedAt"]
+            .as_str()
+            .is_some_and(|value| chrono::DateTime::parse_from_rfc3339(value).is_ok()));
+
+        for query in ["tail=0", "tail=2001", "tail=nope", "tail=1&extra=1"] {
+            let invalid = get_json(
+                &app,
+                &format!(
+                    "/api/apps/sessions/{}/terminal-snapshot?{query}",
+                    session.id
+                ),
+            )
+            .await;
+            assert_eq!(invalid.status(), StatusCode::BAD_REQUEST, "{query}");
+            assert_eq!(
+                body_json(invalid).await["error"]["code"],
+                "APP_TERMINAL_SNAPSHOT_INVALID",
+                "{query}"
+            );
+        }
+
+        let missing = get_json(&app, "/api/apps/sessions/missing/terminal-snapshot").await;
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            body_json(missing).await["error"]["code"],
+            "APP_SESSION_NOT_FOUND"
+        );
+
+        let mut non_tty = app_session_record("app_non_tty_snapshot", "browser", "running");
+        non_tty.kind = "web".to_string();
+        non_tty.tty = None;
+        state.app_runtime.insert_session(non_tty);
+        let non_tty = get_json(
+            &app,
+            "/api/apps/sessions/app_non_tty_snapshot/terminal-snapshot",
+        )
+        .await;
+        assert_eq!(non_tty.status(), StatusCode::CONFLICT);
+        assert_eq!(
+            body_json(non_tty).await["error"]["code"],
+            "APP_TERMINAL_SNAPSHOT_UNAVAILABLE"
+        );
+
+        state
+            .app_runtime
+            .stop_session(&session.id)
+            .await
+            .expect("stop tty");
+        let stopped = get_json(
+            &app,
+            &format!("/api/apps/sessions/{}/terminal-snapshot", session.id),
+        )
+        .await;
+        assert_eq!(stopped.status(), StatusCode::CONFLICT);
+        assert_eq!(
+            body_json(stopped).await["error"]["code"],
+            "APP_TERMINAL_SNAPSHOT_UNAVAILABLE"
+        );
+    }
+
     #[tokio::test]
     async fn web_and_node_agent_auth_are_separate() {
         let (mut state, _root) = test_state();
@@ -21438,6 +21828,7 @@ mod tests {
             controlled_instance_protocol::AiSessionConsumerProjection {
                 subagents: false,
                 next_input_suggestion: false,
+                resource_mentions: false,
             },
         );
         assert_eq!(
@@ -23134,6 +23525,126 @@ mod tests {
             .ai_session_attachments
             .cancel_draft(AiSessionAttachmentScopeType::Session, session_id, &draft.id)
             .expect("cancel recovered draft"));
+    }
+
+    #[tokio::test]
+    async fn ai_session_resource_mentions_return_running_tty_candidates_only() {
+        let (state, root) = test_state_standalone();
+        let workspace = root.path().join("workspace");
+        std::fs::create_dir_all(&workspace).expect("workspace");
+        let mut session = ai_session_record("ses_resource_mentions", "aps_resource_mentions");
+        session.cwd = Some(workspace.display().to_string());
+        state.ai_sessions.save(session).expect("save session");
+        let mut planner = ai_session_record("ses_resource_planner", "aps_resource_planner");
+        planner.title = Some("Planner".to_string());
+        planner.cwd = Some("/workspace/planner".to_string());
+        planner.status = "waiting".to_string();
+        planner.phase = "approval".to_string();
+        planner.summary = Some("Waiting for review".to_string());
+        planner.updated_at = "2026-12-03T04:00:00.000Z".to_string();
+        state.ai_sessions.save(planner).expect("save planner");
+
+        let mut running = app_session_record("app_new", "terminal-tty", "running");
+        running.title = "Build shell".to_string();
+        running.workspace.cwd = "/workspace/build".to_string();
+        running.updated_at = "2026-12-03T03:00:00.000Z".to_string();
+        state.app_runtime.insert_session(running);
+        let mut old = app_session_record("app_old", "bash", "running");
+        old.title = "Old shell".to_string();
+        old.workspace.cwd = "/workspace/old".to_string();
+        old.updated_at = "2026-12-03T01:00:00.000Z".to_string();
+        state.app_runtime.insert_session(old);
+        state.app_runtime.insert_session(app_session_record(
+            "app_stopped",
+            "terminal-tty",
+            "stopped",
+        ));
+        let app = router(state);
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/ai-sessions/ses_resource_mentions/mentions/resources?query=BUILD")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("resource mentions");
+        assert_eq!(response.status(), StatusCode::OK);
+        let response = body_json(response).await;
+        assert_eq!(response["data"]["sessionId"], "ses_resource_mentions");
+        assert_eq!(response["data"]["query"], "BUILD");
+        assert_eq!(response["data"]["candidates"].as_array().unwrap().len(), 1);
+        let candidate = &response["data"]["candidates"][0];
+        assert_eq!(candidate["path"], "terminal://ins_0000000000000/app_new");
+        assert_eq!(candidate["kind"], "terminal");
+        assert_eq!(candidate["name"], "Build shell");
+        assert_eq!(candidate["description"], "terminal-tty");
+        assert_eq!(candidate["status"], "running");
+        assert_eq!(candidate["cwd"], "/workspace/build");
+        assert!(candidate.get("summary").is_none());
+
+        let ai_session = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/ai-sessions/ses_resource_mentions/mentions/resources?query=REVIEW")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("AI Session resource mentions");
+        assert_eq!(ai_session.status(), StatusCode::OK);
+        let response = body_json(ai_session).await;
+        assert_eq!(response["data"]["candidates"].as_array().unwrap().len(), 1);
+        let candidate = &response["data"]["candidates"][0];
+        assert_eq!(
+            candidate["path"],
+            "session://ins_0000000000000/ses_resource_planner"
+        );
+        assert_eq!(candidate["kind"], "ai-session");
+        assert_eq!(candidate["name"], "Planner");
+        assert_eq!(candidate["description"], "codex · approval");
+        assert_eq!(candidate["status"], "waiting");
+        assert_eq!(candidate["cwd"], "/workspace/planner");
+        assert_eq!(candidate["summary"], "Waiting for review");
+        assert!(response["data"]["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|candidate| candidate["path"]
+                != "session://ins_0000000000000/ses_resource_mentions"));
+
+        let oversized = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/api/ai-sessions/ses_resource_mentions/mentions/resources?query={}",
+                        "x".repeat(241)
+                    ))
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("oversized query");
+        assert_eq!(oversized.status(), StatusCode::BAD_REQUEST);
+
+        let missing = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/ai-sessions/ais_missing/mentions/resources")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("missing session");
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            body_json(missing).await["error"]["code"],
+            "AI_SESSION_NOT_FOUND"
+        );
     }
 
     #[tokio::test]

@@ -289,7 +289,7 @@ describe('DirectControlPlaneTransport', () => {
 
     expect(factory).toHaveBeenCalledTimes(1);
     listeners.get('open')?.({});
-    expect(socket.send).toHaveBeenLastCalledWith(JSON.stringify({ v: 1, type: 'subscribe', eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION, aiSessionHierarchy: { subagents: true, nextInputSuggestion: true }, topics: ['ai.sessions', 'nodes'], metricInstanceIds: [], aiSessionTransient }));
+    expect(socket.send).toHaveBeenLastCalledWith(JSON.stringify({ v: 1, type: 'subscribe', eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION, aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true }, topics: ['ai.sessions', 'nodes'], metricInstanceIds: [], aiSessionTransient }));
     const messagePosition = { streamId: 'generation-1', itemSequence: 5, offset: 9 };
     listeners.get('message')?.({ data: JSON.stringify({ v: COMPACT_EVENT_ENVELOPE_VERSION, id: 'event-2', type: 'ai-session.message-delta', createdAt: '2026-08-26T00:00:01.000Z', payload: {}, scope: { instanceId: request.instanceId }, messagePosition }) });
     expect(firstEvent).toHaveBeenCalledTimes(1);
@@ -297,7 +297,7 @@ describe('DirectControlPlaneTransport', () => {
     expect(secondEvent).toHaveBeenCalledTimes(1);
     first.close();
     expect(socket.close).not.toHaveBeenCalled();
-    expect(socket.send).toHaveBeenLastCalledWith(JSON.stringify({ v: 1, type: 'subscribe', eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION, aiSessionHierarchy: { subagents: true, nextInputSuggestion: true }, topics: ['nodes'], metricInstanceIds: [] }));
+    expect(socket.send).toHaveBeenLastCalledWith(JSON.stringify({ v: 1, type: 'subscribe', eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION, aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true }, topics: ['nodes'], metricInstanceIds: [] }));
     second.close();
     expect(socket.close).toHaveBeenCalledTimes(1);
   });

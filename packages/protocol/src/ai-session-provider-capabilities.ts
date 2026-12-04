@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AiSessionMentionKind } from "./ai-sessions.ts";
+import { isAiSessionResourceMentionKind, type AiSessionReferenceKind, type AiSessionResourceMentionKind } from "./ai-sessions.ts";
 
 const AiSessionCapabilityAgentSchema = z.string().trim().min(1).max(120);
 
@@ -36,7 +36,8 @@ export const AiSessionReasoningEffortCapabilitiesSchema = z.object({
 export const AiSessionHierarchyCapabilitiesSchema = z.object({
   subagents: z.boolean().default(false),
   nextInputSuggestion: z.boolean().default(false),
-}).strip().default({ subagents: false, nextInputSuggestion: false });
+  resourceMentions: z.boolean().default(false).catch(false),
+}).strip().default({ subagents: false, nextInputSuggestion: false, resourceMentions: false });
 
 function emptyMentionCapabilities() {
   return {
@@ -45,14 +46,18 @@ function emptyMentionCapabilities() {
     skills: false,
     plugins: false,
     apps: false,
-    references: { files: false, directories: false },
+    terminal: false,
+    aiSessions: false,
+    references: { files: false, directories: false, terminal: false, aiSessions: false },
   };
 }
 
 export const AiSessionMentionReferenceCapabilitiesSchema = z.object({
   files: z.boolean().default(false),
   directories: z.boolean().default(false),
-}).strip().default({ files: false, directories: false });
+  terminal: z.boolean().default(false).catch(false),
+  aiSessions: z.boolean().default(false).catch(false),
+}).strip().default({ files: false, directories: false, terminal: false, aiSessions: false });
 
 export const AiSessionMentionCapabilitiesSchema = z.object({
   files: z.boolean().default(false),
@@ -60,10 +65,14 @@ export const AiSessionMentionCapabilitiesSchema = z.object({
   skills: z.boolean().default(false),
   plugins: z.boolean().default(false),
   apps: z.boolean().default(false),
+  // Compatibility for resource mentions: absent means unsupported. A malformed
+  // resource flag disables only that resource category, not legacy mentions.
+  terminal: z.boolean().default(false).catch(false),
+  aiSessions: z.boolean().default(false).catch(false),
   // Compatibility for newly added workspace references: instances that only
   // advertise mention candidates still expect file and directory selections as
   // plain path text. Malformed values disable only reference binding.
-  references: AiSessionMentionReferenceCapabilitiesSchema.catch({ files: false, directories: false }),
+  references: AiSessionMentionReferenceCapabilitiesSchema.catch({ files: false, directories: false, terminal: false, aiSessions: false }),
 }).strip().default(emptyMentionCapabilities);
 
 export const AiSessionProviderCapabilitySchema = z.object({
@@ -156,29 +165,60 @@ export function hasAiSessionMentions(capabilities: AiSessionMentionCapabilities)
     || capabilities.directories
     || capabilities.skills
     || capabilities.plugins
-    || capabilities.apps;
+    || capabilities.apps
+    || capabilities.terminal
+    || capabilities.aiSessions;
 }
 
 export function supportsAiSessionMentionKind(
   capabilities: AiSessionMentionCapabilities,
-  kind: AiSessionMentionKind,
+  kind: AiSessionReferenceKind,
 ) {
   if (kind === "file") return capabilities.files;
   if (kind === "directory") return capabilities.directories;
   if (kind === "skill") return capabilities.skills;
   if (kind === "plugin") return capabilities.plugins;
-  return capabilities.apps;
+  if (kind === "app") return capabilities.apps;
+  return supportsAiSessionResourceMentionKind(capabilities, kind);
 }
 
 export function supportsAiSessionMentionReferenceKind(
   capabilities: AiSessionMentionCapabilities,
-  kind: AiSessionMentionKind,
+  kind: AiSessionReferenceKind,
 ) {
   if (kind === "file") return capabilities.references.files;
   if (kind === "directory") return capabilities.references.directories;
+  if (kind === "terminal" || kind === "ai-session") {
+    return supportsAiSessionResourceMentionReferenceKind(capabilities, kind);
+  }
   // Skill, plugin, and app references predate the additive workspace-reference
   // capability, so their existing mention support remains authoritative.
   return supportsAiSessionMentionKind(capabilities, kind);
+}
+
+/** Resource candidates must also bind a structured reference; never fall back to their URI as plain text. */
+export function supportsAiSessionComposerMentionKind(
+  capabilities: AiSessionMentionCapabilities,
+  kind: AiSessionReferenceKind,
+) {
+  if (!supportsAiSessionMentionKind(capabilities, kind)) return false;
+  return !isAiSessionResourceMentionKind(kind) || supportsAiSessionMentionReferenceKind(capabilities, kind);
+}
+
+export function supportsAiSessionResourceMentionKind(
+  capabilities: AiSessionMentionCapabilities,
+  kind: AiSessionResourceMentionKind,
+) {
+  return kind === "terminal" ? capabilities.terminal : capabilities.aiSessions;
+}
+
+export function supportsAiSessionResourceMentionReferenceKind(
+  capabilities: AiSessionMentionCapabilities,
+  kind: AiSessionResourceMentionKind,
+) {
+  if (kind === "terminal") return capabilities.references.terminal;
+  if (kind === "ai-session") return capabilities.references.aiSessions;
+  return false;
 }
 
 export function supportsAiSessionSubagentHierarchy(capability: unknown) {

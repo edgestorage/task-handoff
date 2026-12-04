@@ -738,6 +738,9 @@ test("app inventory protocol is strict and stored legacy app capability is disca
     aiSessionQueuePause: false,
     // Compatibility for v0.0.59: a stored pre-upgrade instance requires text.
     aiSessionAttachmentOnlyMessages: false,
+    // Compatibility for v0.0.66: stored instances without inline or resource mention support normalize them to unsupported.
+    aiSessionMessageMentions: false,
+    aiSessionResourceMentions: false,
     aiSessionTimeline: { sessionReadAgents: [], turnReadAgents: [], liveItemAgents: [], toolActivityAgents: [] },
     aiSessionConversationAttachments: { metadataAgents: [], contentAgents: [], uploadAgents: [], retentionSettings: false, fileSizeLimitSettings: false },
     aiSessionProviders: [],
@@ -2937,6 +2940,17 @@ test("control plane mutation route policies never degrade privileged operations 
     assert.equal(can(viewer, access.action, access.resource), false, `${method} App Session access lease viewer`);
     assert.equal(can(operator, access.action, access.resource), true, `${method} App Session access lease operator`);
   }
+
+  const terminalSnapshot = routeAuthorization("GET", "/api/controlled-instances/:id/apps/sessions/:sessionId/terminal-snapshot");
+  assert.equal(terminalSnapshot.action, "read");
+  assert.equal(terminalSnapshot.resource.type, "app-session");
+  assert.equal(can(viewer, terminalSnapshot.action, terminalSnapshot.resource), true);
+  const withoutAppSessionRead = { ...viewer, permissionIds: viewer.permissionIds.filter((id) => id !== "app-sessions:read") };
+  assert.equal(can(withoutAppSessionRead, terminalSnapshot.action, terminalSnapshot.resource), false);
+  const proxiedTerminalSnapshot = routeAuthorization("GET", "/instances/instance-1/api/apps/sessions/session-1/terminal-snapshot");
+  assert.equal(proxiedTerminalSnapshot.action, "read");
+  assert.equal(proxiedTerminalSnapshot.resource.type, "app-session");
+  assert.equal(proxiedTerminalSnapshot.resource.instanceId, "instance-1");
 
   const triggerTemplateUpdate = routeAuthorization("PUT", "/api/triggers/:configHash");
   assert.equal(triggerTemplateUpdate.resource.type, "trigger-template");
@@ -21008,7 +21022,7 @@ test("control plane chat gateway does not duplicate ai session pending notificat
 test("control plane aggregates ai session pending routes and proxies ai session actions", async (t) => {
   const requests = [];
   const mock = createMockNodeAgentFetch({
-    proxy: ({ url, init, body }) => {
+    proxy: ({ url, init, body, instance }) => {
       requests.push({
         url,
         method: init.method || "GET",
@@ -21061,6 +21075,49 @@ test("control plane aggregates ai session pending routes and proxies ai session 
           candidates: [{ kind: "file", name: "Exact Name.ts", path: "src/Exact Name.ts" }],
           complete: true,
         } }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (body?.path === "/api/ai-sessions/ais_waiting/mentions/resources?query=Build" && body.method === "GET") {
+        return new Response(JSON.stringify({ data: {
+          sessionId: "ais_waiting",
+          cwd: "/workspace/exact",
+          query: "Build",
+          candidates: [{
+            kind: "terminal",
+            name: "Build shell",
+            description: "terminal-tty",
+            path: "terminal://inst_0000000000001/app_build",
+            status: "running",
+            cwd: "/workspace/build",
+          }],
+        } }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (body?.path === "/api/apps/sessions/app_waiting/terminal-snapshot?tail=2" && body.method === "GET") {
+        return new Response(JSON.stringify({ data: {
+          instanceId: instance.id,
+          appSessionId: "app_waiting",
+          title: "Build shell",
+          status: "running",
+          cwd: "/workspace/build",
+          content: "one\ntwo",
+          requestedLines: 2,
+          lineCount: 2,
+          columnCount: 120,
+          byteCount: 7,
+          truncated: false,
+          capturedAt: "2026-12-03T00:00:00.000Z",
+        } }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (body?.path === "/api/apps/sessions/app_missing/terminal-snapshot?tail=200" && body.method === "GET") {
+        return new Response(JSON.stringify({ error: { code: "APP_SESSION_NOT_FOUND", message: "App session not found." } }), {
+          status: 404,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (body?.path === "/api/apps/sessions/app_stopped/terminal-snapshot?tail=200" && body.method === "GET") {
+        return new Response(JSON.stringify({ error: { code: "APP_TERMINAL_SNAPSHOT_UNAVAILABLE", message: "Terminal snapshot is unavailable for this App session." } }), {
+          status: 409,
+          headers: { "content-type": "application/json" },
+        });
       }
       if (body?.path === "/api/ai-sessions/ais_waiting/messages") {
         const timestamp = new Date().toISOString();
@@ -21202,11 +21259,14 @@ test("control plane aggregates ai session pending routes and proxies ai session 
       status: "running",
       health: "ok",
       connectionStatus: "online",
-      capabilities: { features: { aiSessionTimeline: {
-        sessionReadAgents: ["codex"],
-        turnReadAgents: ["codex"],
-        liveItemAgents: ["codex"],
-      } } },
+      capabilities: { features: {
+        aiSessionResourceMentions: true,
+        aiSessionTimeline: {
+          sessionReadAgents: ["codex"],
+          turnReadAgents: ["codex"],
+          liveItemAgents: ["codex"],
+        },
+      } },
       apps: {
         runningCount: 1,
       },
@@ -21255,6 +21315,29 @@ test("control plane aggregates ai session pending routes and proxies ai session 
   const mentionFiles = await json(app, "POST", `/api/controlled-instances/${created.body.data.id}/ai-sessions/ais_waiting/mentions/files`, { query: "Exact Name" });
   assert.equal(mentionFiles.statusCode, 200);
   assert.equal(mentionFiles.body.data.candidates[0].path, "src/Exact Name.ts");
+  const resourceMentions = await json(app, "GET", `/api/controlled-instances/${created.body.data.id}/ai-sessions/ais_waiting/mentions/resources?query=${encodeURIComponent("  Build  ")}`);
+  assert.equal(resourceMentions.statusCode, 200, JSON.stringify(resourceMentions.body));
+  assert.equal(resourceMentions.body.data.query, "Build");
+  assert.equal(resourceMentions.body.data.candidates[0].path, "terminal://inst_0000000000001/app_build");
+  const terminalSnapshot = await json(app, "GET", `/api/controlled-instances/${created.body.data.id}/apps/sessions/app_waiting/terminal-snapshot?tail=2`);
+  assert.equal(terminalSnapshot.statusCode, 200, JSON.stringify(terminalSnapshot.body));
+  assert.equal(terminalSnapshot.body.data.instanceId, created.body.data.id);
+  assert.equal(terminalSnapshot.body.data.content, "one\ntwo");
+  const missingTerminal = await json(app, "GET", `/api/controlled-instances/${created.body.data.id}/apps/sessions/app_missing/terminal-snapshot`);
+  assert.equal(missingTerminal.statusCode, 404);
+  assert.equal(missingTerminal.body.error.code, "APP_SESSION_NOT_FOUND");
+  const stoppedTerminal = await json(app, "GET", `/api/controlled-instances/${created.body.data.id}/apps/sessions/app_stopped/terminal-snapshot`);
+  assert.equal(stoppedTerminal.statusCode, 409);
+  assert.equal(stoppedTerminal.body.error.code, "APP_TERMINAL_SNAPSHOT_UNAVAILABLE");
+  const invalidTerminal = await json(app, "GET", `/api/controlled-instances/${created.body.data.id}/apps/sessions/app_waiting/terminal-snapshot?tail=0`);
+  assert.equal(invalidTerminal.statusCode, 400);
+  assert.equal(invalidTerminal.body.error.code, "APP_TERMINAL_SNAPSHOT_INVALID");
+  const terminalForwards = requests.filter((request) => request.body.path.includes("/terminal-snapshot"));
+  assert.deepEqual(terminalForwards.map((request) => [request.body.method, request.body.path]), [
+    ["GET", "/api/apps/sessions/app_waiting/terminal-snapshot?tail=2"],
+    ["GET", "/api/apps/sessions/app_missing/terminal-snapshot?tail=200"],
+    ["GET", "/api/apps/sessions/app_stopped/terminal-snapshot?tail=200"],
+  ]);
   const references = [{ kind: "plugin", name: "Exact / Plugin", path: "plugin://exact-plugin" }];
   const mentionMessage = await json(app, "POST", `/api/controlled-instances/${created.body.data.id}/ai-sessions/ais_waiting/messages`, { message: "Use @Exact", references });
   assert.equal(mentionMessage.statusCode, 200);
@@ -21267,10 +21350,19 @@ test("control plane aggregates ai session pending routes and proxies ai session 
     mock.requests.filter((request) => request.path === "/instances" && request.method === "GET").length,
     instanceReadsBeforeAiActions,
   );
-  const mentionForwards = requests.filter((request) => request.body.path.includes("/ai-sessions/ais_waiting/")).slice(-3);
+  const snapshotCapableInstance = mock.instances.get(created.body.data.id);
+  mock.instances.set(created.body.data.id, { ...snapshotCapableInstance, capabilities: { features: {} } });
+  await json(app, "GET", `/api/controlled-instances/${created.body.data.id}`);
+  const unsupportedTerminal = await json(app, "GET", `/api/controlled-instances/${created.body.data.id}/apps/sessions/app_waiting/terminal-snapshot`);
+  assert.equal(unsupportedTerminal.statusCode, 409);
+  assert.equal(unsupportedTerminal.body.error.code, "APP_TERMINAL_SNAPSHOT_UNSUPPORTED");
+  mock.instances.set(created.body.data.id, snapshotCapableInstance);
+  await json(app, "GET", `/api/controlled-instances/${created.body.data.id}`);
+  const mentionForwards = requests.filter((request) => request.body.path.includes("/ai-sessions/ais_waiting/")).slice(-4);
   assert.deepEqual(mentionForwards.map((request) => [request.body.method, request.body.path, request.body.body ? JSON.parse(request.body.body) : undefined]), [
     ["GET", "/api/ai-sessions/ais_waiting/mentions", undefined],
     ["POST", "/api/ai-sessions/ais_waiting/mentions/files", { query: "Exact Name" }],
+    ["GET", "/api/ai-sessions/ais_waiting/mentions/resources?query=Build", undefined],
     ["POST", "/api/ai-sessions/ais_waiting/messages", { message: "Use @Exact", references, permissionMode: "ask" }],
   ]);
 

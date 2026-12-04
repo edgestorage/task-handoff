@@ -11,12 +11,16 @@ const {
   classifyAiSessionPastedText,
   aiSessionElapsedSeconds,
   applyControlPlaneAiSessionStreamEvent,
+  aiSessionMentionTargetSessionId,
   aiSessionConversationBoundaryReady,
   AiSessionConversationCache,
   createControlPlaneClient,
   isAiSessionApprovalPending,
+  mentionCandidateKey,
+  mergeMentionCandidates,
   mergeAiSessionSummaryWithDetail,
   mergeAiSessionSummaryTurnsWithDetail,
+  sortMentionCandidates,
   sortedAiSessions,
   sortedAiSessionInboxEntries,
 } = require("../src/index.ts");
@@ -449,6 +453,100 @@ test("shared AI Session projection reads send the cached revision", async () => 
   ]);
 });
 
+test("shared AI Session resource mention reads trim and encode the catalog query", async () => {
+  const requests = [];
+  const transport = {
+    async request(path, schema) {
+      requests.push(path);
+      return schema.parse({ data: {
+        sessionId: "session two",
+        cwd: "/workspace/build",
+        query: "Build shell",
+        candidates: [{
+          kind: "terminal",
+          name: "Build shell",
+          description: "terminal-tty",
+          path: "terminal://instance%2Fone/app_build",
+          status: "running",
+          cwd: "/workspace/build",
+        }],
+      } });
+    },
+  };
+  const api = createControlPlaneClient(transport);
+
+  const catalog = await api.aiSessions.resourceMentionCatalog("instance/one", "session two", "  Build shell  ");
+
+  assert.equal(catalog.query, "Build shell");
+  assert.deepEqual(requests, [
+    "/api/controlled-instances/instance%2Fone/ai-sessions/session%20two/mentions/resources?query=Build%20shell",
+  ]);
+  assert.throws(() => api.aiSessions.resourceMentionCatalog("instance", "session", "x".repeat(241)));
+});
+
+test("shared composer mention merge deduplicates resource and legacy candidates behind one capability filter", () => {
+  const plugin = { kind: "plugin", name: "Plugin", path: "plugin://plugin" };
+  const skill = { kind: "skill", name: "Docs", path: "/workspace/docs/SKILL.md" };
+  const file = { kind: "file", name: "index.ts", path: "src/index.ts" };
+  const directory = { kind: "directory", name: "src", path: "src" };
+  const app = { kind: "app", name: "App", path: "app://app" };
+  const terminal = {
+    kind: "terminal",
+    name: "Build shell",
+    path: "terminal://ins_0000000000001/app_0000000000001",
+    status: "running",
+    cwd: "/workspace",
+  };
+  const aiSession = {
+    kind: "ai-session",
+    name: "Planner",
+    path: "session://ins_0000000000001/ses_0000000000001",
+    status: "waiting",
+    cwd: "/workspace",
+  };
+
+  assert.deepEqual(
+    sortMentionCandidates([aiSession, terminal, app, directory, file, skill, plugin], "").map((item) => item.kind),
+    ["plugin", "skill", "file", "directory", "app", "terminal", "ai-session"],
+  );
+
+  const merged = mergeMentionCandidates(
+    [[aiSession, terminal, app], [plugin, skill, file, directory], [terminal]],
+    "",
+    (kind) => kind !== "ai-session",
+  );
+  assert.deepEqual(merged.map((item) => item.kind), ["plugin", "skill", "file", "directory", "app", "terminal"]);
+  assert.equal(new Set(merged.map(mentionCandidateKey)).size, merged.length);
+  assert.deepEqual(
+    mergeMentionCandidates([[aiSession, terminal]], "build", () => true).map((item) => item.path),
+    [terminal.path],
+  );
+});
+
+test("sent AI Session mentions resolve only through the canonical current-instance path", () => {
+  const aiSessions = [{ id: "ses_0000000000001", title: "Planner" }];
+  assert.equal(aiSessionMentionTargetSessionId("ins_0000000000001", aiSessions, {
+    kind: "ai-session",
+    path: "session://ins_0000000000001/ses_0000000000001",
+  }), "ses_0000000000001");
+  assert.equal(aiSessionMentionTargetSessionId("ins_0000000000002", aiSessions, {
+    kind: "ai-session",
+    path: "session://ins_0000000000001/ses_0000000000001",
+  }), undefined);
+  assert.equal(aiSessionMentionTargetSessionId("ins_0000000000001", aiSessions, {
+    kind: "ai-session",
+    path: "session://ins_0000000000001/missing",
+  }), undefined);
+  assert.equal(aiSessionMentionTargetSessionId("ins_0000000000001", aiSessions, {
+    kind: "ai-session",
+    path: "session://ins_0000000000001/not a session",
+  }), undefined);
+  assert.equal(aiSessionMentionTargetSessionId("ins_0000000000001", aiSessions, {
+    kind: "terminal",
+    path: "session://ins_0000000000001/ses_0000000000001",
+  }), undefined);
+});
+
 test("recovering a newer turn revision fetches and caches the accepted mention positions", async () => {
   const cache = new AiSessionConversationCache();
   const instanceId = "instance-1";
@@ -872,6 +970,20 @@ test("shared App Session client owns aggregate, launch, stop, restart, rename, a
       requests.push({ path, init });
       if (path.includes("sinceRevision")) return schema.parse({ data: { streamId: "stream-1", instanceId: "instance-1", sinceRevision: 4, latestRevision: 4, earliestRetainedRevision: 0, syncRequired: false, events: [] } });
       if (path.endsWith("/access")) return schema.parse({ data: init.method === "DELETE" ? { revoked: true } : { mode: "vnc", url: "/apps/access/vnc?token=lease", token: "lease", expiresAt: "2026-08-07T00:15:00.000Z" } });
+      if (path.endsWith("/terminal-snapshot?tail=2")) return schema.parse({ data: {
+        instanceId: "instance-1",
+        appSessionId: "session-1",
+        title: "Terminal",
+        status: "running",
+        cwd: "/workspace",
+        content: "one\ntwo",
+        requestedLines: 2,
+        lineCount: 2,
+        columnCount: 80,
+        byteCount: 7,
+        truncated: false,
+        capturedAt: "2026-08-07T00:00:00.000Z",
+      } });
       if (path.includes("/apps/sessions")) return schema.parse({ data: { id: "app-session-1", appId: "terminal-tty", kind: "tty", status: "running", bindings: [] } });
       return schema.parse({ data: { updatedAt: "2026-08-07T00:00:00.000Z", instances: [] } });
     },
@@ -882,6 +994,7 @@ test("shared App Session client owns aggregate, launch, stop, restart, rename, a
   await api.appSessions.stop("instance/1", "session/1");
   await api.appSessions.restart("instance/1", "session/1");
   await api.appSessions.rename("instance/1", "session/1", "  Terminal  ");
+  const snapshot = await api.appSessions.terminalSnapshot("instance/1", "session/1", 2);
   const access = await api.appSessions.access("instance/1", "session/1");
   await api.appSessions.revokeAccess("instance/1", "session/1", access.token);
   await api.appSessions.delta("instance/1", "stream/1", 4);
@@ -891,6 +1004,7 @@ test("shared App Session client owns aggregate, launch, stop, restart, rename, a
     "/api/controlled-instances/instance%2F1/apps/sessions/session%2F1/stop",
     "/api/controlled-instances/instance%2F1/apps/sessions/session%2F1/restart",
     "/api/controlled-instances/instance%2F1/apps/sessions/session%2F1",
+    "/api/controlled-instances/instance%2F1/apps/sessions/session%2F1/terminal-snapshot?tail=2",
     "/api/controlled-instances/instance%2F1/apps/sessions/session%2F1/access",
     "/api/controlled-instances/instance%2F1/apps/sessions/session%2F1/access",
     "/api/app-sessions?instanceId=instance%2F1&streamId=stream%2F1&sinceRevision=4",
@@ -903,10 +1017,13 @@ test("shared App Session client owns aggregate, launch, stop, restart, rename, a
   assert.deepEqual(JSON.parse(requests[3].init.body), {});
   assert.equal(requests[4].init.method, "PATCH");
   assert.deepEqual(JSON.parse(requests[4].init.body), { title: "Terminal" });
-  assert.equal(requests[5].init.method, "POST");
-  assert.deepEqual(JSON.parse(requests[5].init.body), {});
-  assert.equal(requests[6].init.method, "DELETE");
-  assert.deepEqual(JSON.parse(requests[6].init.body), { token: "lease" });
+  assert.equal(snapshot.content, "one\ntwo");
+  assert.equal(requests[5].init.signal, undefined);
+  assert.equal(requests[6].init.method, "POST");
+  assert.deepEqual(JSON.parse(requests[6].init.body), {});
+  assert.equal(requests[7].init.method, "DELETE");
+  assert.deepEqual(JSON.parse(requests[7].init.body), { token: "lease" });
+  assert.throws(() => api.appSessions.terminalSnapshot("instance/1", "session/1", 0));
 });
 
 test("shared auth client owns Web and mobile authentication contracts", async () => {

@@ -257,6 +257,94 @@ test("terminal screen snapshots restore the authoritative TUI cursor after a fil
   assert.deepEqual(restoredCursor, { x: 4, y: 3 });
 });
 
+test("terminal plain-text snapshots strip ANSI, join wrapped lines, and bound the tail", () => {
+  const screen = new TerminalScreenState(5, 4);
+  try {
+    screen.write("\x1b[31mabcdefghij\x1b[0m\r\nplain\r\n\r\nlast");
+    assert.deepEqual(screen.plainTextSnapshot({ tailLines: 200, maxBytes: 256 * 1024 }), {
+      content: "abcdefghij\nplain\n\nlast",
+      lineCount: 4,
+      columnCount: 5,
+      truncated: false,
+    });
+    assert.deepEqual(screen.plainTextSnapshot({ tailLines: 2, maxBytes: 256 * 1024 }), {
+      content: "\nlast",
+      lineCount: 4,
+      columnCount: 5,
+      truncated: true,
+    });
+    const byteLimited = screen.plainTextSnapshot({ tailLines: 200, maxBytes: 4 });
+    assert.equal(byteLimited.content, "last");
+    assert.equal(Buffer.byteLength(byteLimited.content, "utf8"), 4);
+    assert.equal(byteLimited.truncated, true);
+  } finally {
+    screen.dispose();
+  }
+});
+
+test("app runtime terminal snapshots are one-shot, read-only, and reject unavailable sessions", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-tty-snapshot-"));
+
+  withEnv({ TASK_HANDOFF_CODEX_APP_SERVER_DISABLED: "1" }, () => {
+    const runtime = new AppRuntimeManager(pathsFor(root));
+    const pty = fakePty();
+    let writes = 0;
+    let resizes = 0;
+    pty.write = () => { writes += 1; };
+    pty.resize = () => { resizes += 1; };
+    runtime.hasCommand = () => true;
+    runtime.spawnTerminalPty = () => pty;
+    const session = runtime.start("terminal-tty");
+    const entry = runtime.sessions.get(session.id);
+    pty.emit("data", "\x1b[32mone\x1b[0m\r\ntwo\r\nthree\r\nfour");
+
+    assert.deepEqual(runtime.terminalSnapshot(session.id, { tailLines: 2, maxBytes: 256 * 1024 }), {
+      title: "Terminal",
+      status: "running",
+      cwd: session.workspace.cwd,
+      content: "three\nfour",
+      lineCount: 4,
+      columnCount: 120,
+      truncated: true,
+    });
+    assert.equal(entry.clients.size, 0);
+    assert.equal(writes, 0);
+    assert.equal(resizes, 0);
+
+    runtime.stop(session.id);
+    assert.throws(
+      () => runtime.terminalSnapshot(session.id, { tailLines: 200, maxBytes: 256 * 1024 }),
+      (error) => error?.code === "APP_TERMINAL_SNAPSHOT_UNAVAILABLE",
+    );
+    assert.throws(
+      () => runtime.terminalSnapshot("missing", { tailLines: 200, maxBytes: 256 * 1024 }),
+      (error) => error?.code === "APP_SESSION_NOT_FOUND",
+    );
+
+    runtime.sessions.set("app_non_tty_snapshot", {
+      metadata: {
+        id: "app_non_tty_snapshot",
+        appId: "browser",
+        title: "Browser",
+        kind: "web",
+        status: "running",
+        createdAt: "2026-12-03T00:00:00.000Z",
+        updatedAt: "2026-12-03T00:00:00.000Z",
+        workspace: { cwd: root },
+      },
+      processes: [],
+      terminalScreen: new TerminalScreenState(80, 24),
+      clients: new Set(),
+    });
+    assert.throws(
+      () => runtime.terminalSnapshot("app_non_tty_snapshot", { tailLines: 200, maxBytes: 256 * 1024 }),
+      (error) => error?.code === "APP_TERMINAL_SNAPSHOT_UNAVAILABLE",
+    );
+  });
+
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test("detaching a tty client keeps the PTY running and restores a screen snapshot on reattach", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-tty-reattach-"));
 

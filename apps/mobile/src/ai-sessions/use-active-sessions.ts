@@ -184,7 +184,7 @@ export function useActiveAiSessionView(controlPlaneId: string | undefined, insta
     if (!controlPlaneId || runtime.controlPlaneId !== controlPlaneId || !runtime.api || !detailRevision) return;
     const abort = new AbortController();
     const cachedDetailRevision = mobileAiSessionStore.sessionDetailRevision(controlPlaneId, instanceId, sessionId);
-    void runtime.api.aiSessions.detail(instanceId, sessionId, cachedDetailRevision, abort.signal).then((read) => {
+    void runtime.api.aiSessions.detail(instanceId, sessionId, cachedDetailRevision, abort.signal, true).then((read) => {
       if (abort.signal.aborted) return;
       const current = mobileAiSessionStore.sessionSummary(controlPlaneId, instanceId, sessionId);
       if (read.kind === 'updated' && current && read.revision === aiSessionDetailCacheRevision(current)) {
@@ -219,7 +219,7 @@ export function useActiveAiSessionView(controlPlaneId: string | undefined, insta
       if (!latest) return;
       const cachedRevision = mobileAiSessionStore.sessionTurnRevision(controlPlaneId, instanceId, sessionId, latest.id);
       try {
-        const bodyRead = await runtime.api!.aiSessions.turnBody(instanceId, sessionId, latest.id, cachedRevision, abort.signal, true);
+        const bodyRead = await runtime.api!.aiSessions.turnBody(instanceId, sessionId, latest.id, cachedRevision, abort.signal, true, true);
         if (!abort.signal.aborted && bodyRead.kind === 'updated' && latest.bodyRevision === bodyRead.revision) {
           mobileAiSessionStore.setSessionTurn(controlPlaneId, instanceId, sessionId, bodyRead.revision, bodyRead.body.turn);
         }
@@ -241,7 +241,7 @@ export function useActiveAiSessionView(controlPlaneId: string | undefined, insta
     if (!controlPlaneId || runtime.controlPlaneId !== controlPlaneId || !runtime.api || !latest) return;
     const abort = new AbortController();
     const cachedRevision = mobileAiSessionStore.sessionTurnRevision(controlPlaneId, instanceId, sessionId, latest.id);
-    void runtime.api.aiSessions.turnBody(instanceId, sessionId, latest.id, cachedRevision, abort.signal, true).then((read) => {
+    void runtime.api.aiSessions.turnBody(instanceId, sessionId, latest.id, cachedRevision, abort.signal, true, true).then((read) => {
       if (abort.signal.aborted) return;
       const current = mobileAiSessionStore.sessionSummary(controlPlaneId, instanceId, sessionId)?.latestTurnRef;
       if (read.kind === 'updated' && current?.id === latest.id && current.bodyRevision === read.revision) {

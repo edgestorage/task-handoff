@@ -77,11 +77,11 @@ test("typing preserves the active mention and reloads candidate data silently", 
 });
 
 test("mentions are enabled only by the provider capability document", () => {
-  assert.match(mentionLoader, /supportsAiSessionMentionKind\(current\.mentions, candidate\.kind\)/);
+  assert.match(mentionLoader, /supportsAiSessionComposerMentionKind\(current\.mentions, kind\)/);
   assert.match(mentionLoader, /const catalogEnabled = Boolean\(sessionContext[\s\S]*sessionContext\.mentions\.skills \|\| sessionContext\.mentions\.plugins \|\| sessionContext\.mentions\.apps\)\);/);
   assert.match(mentionLoader, /const filesEnabled = current\.mentions\.files \|\| current\.mentions\.directories;/);
-  assert.match(panel, /const mentions = normalizeAiSessionMentionCapabilities\([\s\S]*directoryAiSessionProviderCapability\(props\.instance\.capabilities\?\.features, session\.agent\)/);
-  assert.match(board, /const mentions = normalizeAiSessionMentionCapabilities\([\s\S]*directoryAiSessionProviderCapability\(card\.instance\.capabilities\?\.features, card\.session\.agent\)/);
+  assert.match(panel, /return aiSessionSessionMentionContext\(\{[\s\S]*capabilities: props\.instance\.capabilities/);
+  assert.match(board, /return aiSessionSessionMentionContext\(\{[\s\S]*capabilities: card\.instance\.capabilities/);
   assert.match(mentionLoader, /if \(!supportsAiSessionCreationMentions\(input\.capabilities\)\) return undefined;/);
   assert.match(mentionLoader, /searchAiSessionCreationMentionFiles\(current\.instanceId/);
   assert.match(panel, /const newSessionMentionContext = computed\(\(\) => \{[\s\S]*aiSessionCreationMentionContext\(\{[\s\S]*capabilities: props\.instance\.capabilities/);
@@ -92,11 +92,27 @@ test("mentions are enabled only by the provider capability document", () => {
 });
 
 test("structured mention groups are capability-driven and creation stays workspace-only", () => {
-  assert.match(composer, /const mentionKinds = \["plugin", "skill", "file", "directory", "app"\] as const;/);
-  assert.match(composer, /candidates: mentions\.candidates\.value\.filter\(\(candidate\) => candidate\.kind === kind\)/);
-  assert.match(mentionLoader, /\.filter\(\(candidate\) => supportsAiSessionMentionKind\(current\.mentions, candidate\.kind\)\)/);
+  assert.match(composer, /\{ kind: "terminal", labelKey: "sessions\.composer\.terminal" \}/);
+  assert.match(composer, /\{ kind: "ai-session", labelKey: "sessions\.composer\.aiSessions" \}/);
+  assert.match(composer, /candidates: mentions\.candidates\.value\.filter\(\(candidate\) => candidate\.kind === group\.kind\)/);
+  assert.match(mentionLoader, /mergeMentionCandidates<ComposerMentionCandidate>\([\s\S]*supportsAiSessionComposerMentionKind/);
   assert.match(mentionLoader, /skills: false,[\s\S]*plugins: false,[\s\S]*apps: false,/);
   assert.doesNotMatch(mentionLoader, /current\.provider\s*[!=]==?\s*["']codex["']/);
+});
+
+test("resource mention candidates stay isolated, cancellable, and capability-gated", () => {
+  assert.match(mentionLoader, /getAiSessionResourceMentionCatalog\(/);
+  assert.match(mentionLoader, /const resourcesEnabled = Boolean\(sessionContext[\s\S]*sessionContext\.mentions\.terminal \|\| sessionContext\.mentions\.aiSessions/);
+  assert.match(mentionLoader, /resourceController\?\.abort\(\)/);
+  assert.match(mentionLoader, /result\.query === nextQuery/);
+  assert.match(mentionLoader, /isCurrent\(requestRevision, signature\) && result\.query === nextQuery/);
+  assert.match(mentionLoader, /resourceError\.value = translateApiError/);
+  assert.match(mentionLoader, /resourceError\.value = "";/);
+  assert.match(composer, /mentionGroups = \[[\s\S]*"terminal"[\s\S]*"ai-session"/);
+  assert.match(composer, /if \(candidate\.kind === "terminal"\) return SquareTerminal;/);
+  assert.match(composer, /if \(candidate\.kind === "ai-session"\) return MessagesSquare;/);
+  assert.match(composer, /\[candidate\.status, candidate\.cwd\]\.filter\(Boolean\)\.join\(" · "\)/);
+  assert.match(composer, /mentions\.resourceError\.value/);
 });
 
 test("the composer offers steer while the session is running and no action request is in flight", () => {

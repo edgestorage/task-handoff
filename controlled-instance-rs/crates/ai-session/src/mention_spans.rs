@@ -7,6 +7,7 @@ use std::collections::HashSet;
 
 // Compatibility for v0.0.65 and mobile-v0.0.24: strict readers require the legacy message shape by default.
 pub const AI_SESSION_MENTIONS_HEADER: &str = "x-task-handoff-ai-session-mentions";
+pub const AI_SESSION_RESOURCE_MENTIONS_HEADER: &str = "x-task-handoff-ai-session-resource-mentions";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -86,6 +87,13 @@ fn valid_reference(reference: &AiSessionReference) -> bool {
                         .chars()
                         .any(controlled_instance_core::text::is_js_whitespace)
             }),
+        "terminal" | "ai-session" => {
+            controlled_instance_protocol::parse_ai_session_resource_mention_path(
+                &reference.kind,
+                path,
+            )
+            .is_some()
+        }
         _ => false,
     }
 }

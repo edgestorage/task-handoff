@@ -13,6 +13,14 @@ pub struct TerminalScreenSnapshot {
     pub rows: u16,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalPlainTextSnapshot {
+    pub content: String,
+    pub line_count: usize,
+    pub column_count: usize,
+    pub truncated: bool,
+}
+
 pub struct TerminalScreenState {
     terminal: Terminal,
     pending_escape: PendingEscapeSequence,
@@ -88,6 +96,66 @@ impl TerminalScreenState {
             rows: self.rows,
         }
     }
+
+    pub fn plain_text_snapshot(
+        &self,
+        tail_lines: usize,
+        max_bytes: usize,
+    ) -> TerminalPlainTextSnapshot {
+        let mut lines: Vec<String> = Vec::new();
+        let mut continue_previous = false;
+        for line in self.terminal.screen().all_lines() {
+            let mut text = String::new();
+            for cell in line.cells() {
+                if cell.width() == 0 {
+                    continue;
+                }
+                text.push(cell.char());
+            }
+            let text = text.trim_end().to_string();
+            if continue_previous && !lines.is_empty() {
+                if let Some(previous) = lines.last_mut() {
+                    previous.push_str(&text);
+                }
+            } else {
+                lines.push(text);
+            }
+            continue_previous = line.is_wrapped();
+        }
+        while lines.last().is_some_and(String::is_empty) {
+            lines.pop();
+        }
+        let line_count = lines.len();
+        let start = line_count.saturating_sub(tail_lines.max(1));
+        let mut content = lines[start..].join("\n");
+        let mut truncated = start > 0;
+        if let Some(value) = truncate_utf8_tail(&content, max_bytes) {
+            content = value.to_string();
+            truncated = true;
+        }
+        TerminalPlainTextSnapshot {
+            content,
+            line_count,
+            column_count: usize::from(self.cols),
+            truncated,
+        }
+    }
+}
+
+fn truncate_utf8_tail(value: &str, max_bytes: usize) -> Option<&str> {
+    if value.len() <= max_bytes {
+        return None;
+    }
+    let mut retained = 0;
+    let mut start = value.len();
+    for (index, character) in value.char_indices().rev() {
+        if retained + character.len_utf8() > max_bytes {
+            break;
+        }
+        retained += character.len_utf8();
+        start = index;
+    }
+    Some(&value[start..])
 }
 
 fn sgr(pen: Pen) -> String {
@@ -321,5 +389,45 @@ mod tests {
         assert_eq!((snapshot.cols, snapshot.rows), (6, 3));
         assert!(snapshot.data.contains("abcdef"));
         assert!(snapshot.data.contains("ghij"));
+    }
+
+    #[test]
+    fn plain_text_snapshots_strip_ansi_and_join_wrapped_lines() {
+        let mut screen = TerminalScreenState::new(5, 4);
+        screen.write("\x1b[31mabcdefghij\x1b[0m\r\nplain");
+        let snapshot = screen.plain_text_snapshot(200, 256 * 1024);
+        assert_eq!(snapshot.content, "abcdefghij\nplain");
+        assert_eq!(snapshot.line_count, 2);
+        assert_eq!(snapshot.column_count, 5);
+        assert!(!snapshot.truncated);
+    }
+
+    #[test]
+    fn plain_text_snapshots_take_the_bounded_tail() {
+        let mut screen = TerminalScreenState::new(20, 4);
+        screen.write("one\r\ntwo\r\nthree\r\nfour");
+        let snapshot = screen.plain_text_snapshot(2, 256 * 1024);
+        assert_eq!(snapshot.content, "three\nfour");
+        assert_eq!(snapshot.line_count, 4);
+        assert!(snapshot.truncated);
+    }
+
+    #[test]
+    fn plain_text_snapshots_truncate_at_a_utf8_boundary() {
+        let mut screen = TerminalScreenState::new(20, 4);
+        screen.write("prefix\r\n中中中中");
+        let snapshot = screen.plain_text_snapshot(200, 7);
+        assert_eq!(snapshot.content, "中中");
+        assert_eq!(snapshot.content.len(), 6);
+        assert!(snapshot.truncated);
+    }
+
+    #[test]
+    fn plain_text_snapshots_drop_only_trailing_blank_lines() {
+        let mut screen = TerminalScreenState::new(20, 5);
+        screen.write("first\r\n\r\nthird");
+        let snapshot = screen.plain_text_snapshot(200, 256 * 1024);
+        assert_eq!(snapshot.content, "first\n\nthird");
+        assert_eq!(snapshot.line_count, 3);
     }
 }

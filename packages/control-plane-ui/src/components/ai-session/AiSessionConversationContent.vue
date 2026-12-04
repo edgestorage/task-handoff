@@ -53,6 +53,7 @@
           :tool-activity-windows="toolActivityWindows"
           :supports-tool-activity="supportsToolActivity"
           :runtime-path-access="runtimePathAccess"
+          :reference-action="referenceAction"
           @edit-queued-message="$emit('editQueuedMessage', $event)"
           @open-file="$emit('openFile', $event)"
           @add-to-conversation="$emit('addToConversation', $event)"
@@ -145,6 +146,7 @@ import { RotateCcw, TriangleAlert } from "@lucide/vue";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import type { AiSessionSummary } from "../../api/types";
+import type { AiSessionReference } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionTurnTimelineState } from "../../apps/control-plane/useAiSessionTimelineStore";
 import type { AiSessionToolActivityWindowState } from "../../apps/control-plane/useAiSessionToolActivityWindow";
 import { aiSessionTurns, displayAiSessionResponse } from "../../apps/control-plane/useInstanceSessions";
@@ -154,6 +156,7 @@ import AiSessionResult from "./AiSessionResult.vue";
 import AiSessionTimelineView from "./AiSessionTimelineView.vue";
 import AiSessionTurnActions from "./AiSessionTurnActions.vue";
 import { Button } from "../ui/button";
+import type { AiSessionMentionReferenceAction } from "./resourceMentionNavigation";
 
 type AiSessionDetailState = "loading" | "ready" | "error";
 
@@ -178,6 +181,7 @@ const props = withDefaults(defineProps<{
   toolActivityWindows?: Record<string, AiSessionToolActivityWindowState>;
   supportsToolActivity?: boolean;
   runtimePathAccess?: "desktop-local";
+  referenceAction?: (reference: AiSessionReference) => AiSessionMentionReferenceAction | undefined;
 }>(), {
   activityInteractive: true,
   allowSavePreset: true,

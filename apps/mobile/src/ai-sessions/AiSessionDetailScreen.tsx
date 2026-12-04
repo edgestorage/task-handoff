@@ -14,7 +14,8 @@ import { latestAiSessionMessage, sessionActivityText, type SessionDetailMode } f
 import { getAiSessionViewPreferences, subscribeAiSessionViewPreferences, updateAiSessionViewPreferences } from './session-view-preferences';
 import { workspaceLabel } from './InboxModel';
 import { mobileAiSessionBusyKey } from './actions';
-import { useActiveAiSessionView, useActiveAiSessionsRuntime } from './use-active-sessions';
+import { useActiveAiSessionView, useActiveAiSessionsRuntime, useActiveAiSessionsSnapshot } from './use-active-sessions';
+import { useActiveAppSessions } from '../app-sessions/use-active-app-sessions';
 import { openEmbeddedWebBrowserLink } from '../browser/link-opener';
 import { mobileDraftStore, mobilePermissionStore, mobileProfileStore, mobileSecureStore } from '../control-plane/runtime';
 import { useMobileControlPlaneRuntime } from '../control-plane/use-mobile-control-plane-runtime';
@@ -60,6 +61,8 @@ export function AiSessionDetailScreen({
   const navigation = useNavigation();
   const screenFocused = useIsFocused();
   const { actions, client, controlPlaneId, refresh } = useActiveAiSessionsRuntime();
+  const aiSessionsSnapshot = useActiveAiSessionsSnapshot();
+  const appSessions = useActiveAppSessions();
   const runtime = useMobileControlPlaneRuntime();
   const directories = useActiveDirectories();
   const { colors } = useMobileTheme();
@@ -413,6 +416,8 @@ export function AiSessionDetailScreen({
   const workspace = <SessionWorkspace
     actions={actions}
     focused={screenFocused}
+    aiSessions={aiSessionsSnapshot?.instances.find((entry) => entry.instanceId === instanceId)?.aiSessions.sessions ?? []}
+    appSessions={appSessions.state.snapshot?.instances.find((entry) => entry.instanceId === instanceId)?.appSessions.sessions ?? []}
     controlPlaneId={controlPlaneId || '__booting__'}
     client={client}
     refresh={refresh}
@@ -430,6 +435,14 @@ export function AiSessionDetailScreen({
     onLatestVisibilityChange={reportLatestVisibility}
     onOpenBuiltinBrowser={openBuiltinBrowser}
     onOpenFile={openFileInResources}
+    onOpenTerminal={(targetSessionId) => {
+      router.push({ pathname: '/app-sessions/[instanceId]/[sessionId]', params: { instanceId, sessionId: targetSessionId } });
+    }}
+    onOpenAiSession={(targetSessionId) => {
+      if (targetSessionId === sessionId) return;
+      if (onOpenSession) onOpenSession(instanceId, targetSessionId);
+      else router.push({ pathname: '/sessions/[instanceId]/[sessionId]', params: { instanceId, sessionId: targetSessionId } });
+    }}
     onOpenRemoteDesktopPreview={() => setRemoteDesktopPreview({ open: true, sessionId })}
     onOpenRemoteDesktopDetail={openRemoteDesktopDetails}
     onChangeRemoteDesktopSource={changeRemoteDesktopSource}

@@ -716,6 +716,27 @@ export function createFakeControlPlane(options = {}) {
         ],
       } });
     }
+    if (method === "GET" && /^\/api\/controlled-instances\/[^/]+\/apps\/sessions\/[^/]+\/terminal-snapshot$/.test(path)) {
+      const sessionId = path.split("/").at(-2);
+      if (sessionId === "appsess_missing1") return errorResponse(404, "APP_SESSION_NOT_FOUND", "App session was not found.");
+      if (sessionId === "appsess_stopped1") return errorResponse(409, "APP_TERMINAL_SNAPSHOT_UNAVAILABLE", "Terminal snapshot is unavailable for this App session.");
+      const requestedLines = Number(parsed.searchParams.get("tail") || 200);
+      const content = "fake terminal line 1\nfake terminal line 2";
+      return json(200, { data: {
+        instanceId: instanceEntry.id,
+        appSessionId: sessionId,
+        title: "Fake terminal session",
+        status: "running",
+        cwd: "/workspace/fake",
+        content,
+        requestedLines,
+        lineCount: 5,
+        columnCount: 80,
+        byteCount: Buffer.byteLength(content),
+        truncated: requestedLines < 5,
+        capturedAt: now,
+      } });
+    }
     if (method === "GET" && /^\/api\/controlled-instances\/[^/]+\/apps\/sessions\/[^/]+\/screenshot$/.test(path)) {
       const sessionId = path.split("/").at(-2);
       if (sessionId === appSession.id) return errorResponse(409, "APP_SCREENSHOT_UNAVAILABLE", "Screenshots are only available for GUI sessions.");

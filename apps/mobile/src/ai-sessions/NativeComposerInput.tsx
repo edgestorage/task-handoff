@@ -1,16 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View, type NativeSyntheticEvent, type ScrollViewProps, type StyleProp, type ViewStyle } from 'react-native';
-import { File, Folder, LayoutGrid, Puzzle, Zap } from 'lucide-react-native';
-import { mentionCandidateKey, mentionTokenAt } from '@task-handoff/control-plane-client';
+import { File, Folder, LayoutGrid, MessagesSquare, Puzzle, SquareTerminal, Zap } from 'lucide-react-native';
+import { mentionCandidateKey, mentionTokenAt, type ComposerMentionCandidate } from '@task-handoff/control-plane-client';
 import { supportsAiSessionMentionReferenceKind } from '@task-handoff/protocol/ai-session-provider-capabilities';
-import { AI_SESSION_MAX_MENTION_SPANS, AI_SESSION_MAX_REFERENCES, AiSessionReferenceSchema, aiSessionReferencesForMentions, readAiSessionMentionSpans, type AiSessionMentionCandidate, type AiSessionMentionSpan } from '@task-handoff/protocol/ai-sessions';
+import { AI_SESSION_MAX_MENTION_SPANS, AI_SESSION_MAX_REFERENCES, AiSessionReferenceSchema, aiSessionReferencesForMentions, readAiSessionMentionSpans, type AiSessionMentionSpan } from '@task-handoff/protocol/ai-sessions';
 
 import { NativeComposer, type NativeComposerHandle, type NativeComposerMenuKey, type NativeComposerSnapshot } from '../../modules/task-handoff-composer';
 import { useI18n } from '../i18n';
 import { useMobileTheme } from '../components/theme';
 import { useComposerMentions, type ComposerMentionContext } from './use-composer-mentions';
 
-const mentionIcons = { file: File, directory: Folder, skill: Zap, app: LayoutGrid, plugin: Puzzle };
+const mentionIcons = {
+  file: File,
+  directory: Folder,
+  skill: Zap,
+  app: LayoutGrid,
+  plugin: Puzzle,
+  terminal: SquareTerminal,
+  'ai-session': MessagesSquare,
+};
 
 export function useNativeComposerInput({ enabled, text, mentions, onChange }: {
   enabled: boolean;
@@ -142,7 +150,7 @@ export function useComposerMentionPicker({ editor, enabled, context, trigger }: 
   const [dismissed, setDismissed] = useState<number>();
   const openToken = snapshot?.revision !== dismissed ? token : undefined;
   const menu = useComposerMentions(context, openToken?.query);
-  const select = (candidate: AiSessionMentionCandidate) => {
+  const select = (candidate: ComposerMentionCandidate) => {
     if (!openToken || !context || !trigger || !snapshot) return;
     const bind = supportsAiSessionMentionReferenceKind(context.capabilities, candidate.kind);
     const label = bind ? `${trigger}${candidate.name.trim().replace(/\s+/g, '-')}` : candidate.path;
@@ -188,8 +196,9 @@ export function ComposerMentionMenu({ mentions }: { mentions: ReturnType<typeof 
     {menu.loading ? <ActivityIndicator color={colors.primary} style={styles.row} /> : null}
     {menu.catalogFailed ? <Text style={[styles.status, { color: colors.textMuted }]}>{t('sessions.composer.mentionUnavailable')}</Text> : null}
     {menu.filesFailed ? <Text style={[styles.status, { color: colors.textMuted }]}>{t('sessions.composer.fileSearchUnavailable')}</Text> : null}
+    {menu.resourcesFailed ? <Text style={[styles.status, { color: colors.textMuted }]}>{t('sessions.composer.resourceMentionUnavailable')}</Text> : null}
     {menu.diagnostics.map((item) => <Text key={`${item.category}:${item.code}`} style={[styles.status, { color: colors.textMuted }]}>{item.message}</Text>)}
-    {!menu.loading && !menu.candidates.length && !menu.catalogFailed && !menu.filesFailed && !menu.diagnostics.length
+    {!menu.loading && !menu.candidates.length && !menu.catalogFailed && !menu.filesFailed && !menu.resourcesFailed && !menu.diagnostics.length
       ? <Text style={[styles.status, { color: colors.textMuted }]}>{t('sessions.composer.mentionEmpty')}</Text> : null}
   </ComposerOptionsScrollView>;
 }

@@ -189,6 +189,9 @@ function apiRouteAuthorization(method: string, path: string): { action: ControlP
     }
     if (/^\/api\/controlled-instances\/[^/]+\/(?:shell|browser-access)$/.test(path)) return { action: "interactive-access", resource: { type: "instance" } };
     if (/\/apps\/sessions\/[^/]+\/access$/.test(path)) return { action: "interactive-access", resource: { type: "app-session" } };
+    if (method === "GET" && /\/apps\/sessions\/[^/]+\/terminal-snapshot$/.test(path)) {
+      return { action: "read", resource: { type: "app-session" } };
+    }
     // 自定义应用目录可能携带启动环境变量；读取与写入都要求实例 update 权限，不能按普通 read 放开。
     if (/\/apps\/catalog\/custom$/.test(path)) return { action: "update", resource: { type: "instance" } };
     if (path.includes("/ai-sessions")) {
@@ -249,6 +252,9 @@ function instanceProxyAuthorization(method: string, instanceId: string, apiPath:
   }
   if ((method === "GET" || method === "HEAD") && /^\/api\/apps\/sessions\/[^/]+\/tty$/.test(apiPath)) {
     return { action: "interactive-access", resource: { type: "app-session", instanceId } };
+  }
+  if ((method === "GET" || method === "HEAD") && /^\/api\/apps\/sessions\/[^/]+\/terminal-snapshot$/.test(apiPath)) {
+    return { action: "read", resource: { type: "app-session", instanceId } };
   }
   return undefined;
 }

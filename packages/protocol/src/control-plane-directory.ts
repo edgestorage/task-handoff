@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { AI_SESSION_DEFAULT_MAX_FILE_ATTACHMENT_BYTES, AiSessionPermissionModeSchema, InstanceBoardAiSummarySchema } from "./ai-sessions.ts";
-import { AiSessionProviderCapabilitiesSchema } from "./ai-session-provider-capabilities.ts";
+import {
+  AiSessionProviderCapabilitiesSchema,
+  normalizeAiSessionMentionCapabilities,
+  type AiSessionMentionCapabilities,
+} from "./ai-session-provider-capabilities.ts";
 import { InstanceShellCapabilitiesSchema, INSTANCE_SHELL_PROTOCOL_VERSION, type InstanceShellCapabilities } from "./instance-shell.ts";
 import {
   RemoteDesktopCapabilitiesSchema,
@@ -56,6 +60,9 @@ export const ControlPlaneInstanceDirectoryCapabilitiesSchema = z.object({
   // projection, so clients must not replay an uncertain send automatically.
   aiSessionSendIdempotency: z.boolean().optional(),
   aiSessionMessageMentions: z.preprocess((value) => typeof value === 'boolean' ? value : undefined, z.boolean().optional()),
+  // Compatibility for the resource mention rollout: absence keeps Terminal and
+  // AI Session discovery disabled without affecting legacy mentions.
+  aiSessionResourceMentions: z.preprocess((value) => typeof value === 'boolean' ? value : undefined, z.boolean().optional()),
   aiSessionCreationMentions: z.preprocess((value) => typeof value === 'boolean' ? value : undefined, z.boolean().optional()),
   // Compatibility for v0.0.46: normalize a malformed additive sub-capability
   // to absent so it cannot disable unrelated directory feature queries.
@@ -125,6 +132,11 @@ export function supportsDirectoryAiSessionMessageMentions(capabilities: unknown)
   return parsed.success && parsed.data.aiSessionMessageMentions === true;
 }
 
+export function supportsDirectoryAiSessionResourceMentions(capabilities: unknown) {
+  const parsed = ControlPlaneInstanceDirectoryCapabilitiesSchema.safeParse(capabilities);
+  return parsed.success && parsed.data.aiSessionResourceMentions === true;
+}
+
 export function supportsDirectoryAiSessionCreationMentions(capabilities: unknown) {
   const parsed = ControlPlaneInstanceDirectoryCapabilitiesSchema.safeParse(capabilities);
   return parsed.success && parsed.data.aiSessionCreationMentions === true;
@@ -152,6 +164,32 @@ export function supportsDirectoryThMiniApps(capabilities: unknown) {
 export function directoryAiSessionProviderCapability(capabilities: unknown, agent: string) {
   const parsed = ControlPlaneInstanceDirectoryCapabilitiesSchema.safeParse(capabilities);
   return parsed.success ? parsed.data.aiSessionProviders?.find((provider) => provider.agent === agent) : undefined;
+}
+
+/**
+ * Composer resource categories open only when the instance projects the feature
+ * and the provider can both discover candidates and bind their structured
+ * references. A candidate-only provider must not turn the resource URI into a
+ * plain-text token.
+ */
+export function directoryAiSessionComposerMentionCapabilities(
+  capabilities: unknown,
+  agent: string,
+): AiSessionMentionCapabilities {
+  const provider = normalizeAiSessionMentionCapabilities(directoryAiSessionProviderCapability(capabilities, agent));
+  const resourceMentions = supportsDirectoryAiSessionResourceMentions(capabilities);
+  const terminal = resourceMentions && provider.terminal && provider.references.terminal;
+  const aiSessions = resourceMentions && provider.aiSessions && provider.references.aiSessions;
+  return {
+    ...provider,
+    terminal,
+    aiSessions,
+    references: {
+      ...provider.references,
+      terminal,
+      aiSessions,
+    },
+  };
 }
 
 export function supportsDirectoryAiSessionTimelineCapability(

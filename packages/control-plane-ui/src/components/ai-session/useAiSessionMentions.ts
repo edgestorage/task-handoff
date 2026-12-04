@@ -4,13 +4,15 @@ import type { AiSessionMentionCandidate, AiSessionMentionCatalog, AiSessionMenti
 import {
   hasAiSessionMentions,
   normalizeAiSessionMentionCapabilities,
-  supportsAiSessionMentionKind,
+  supportsAiSessionComposerMentionKind,
   type AiSessionMentionCapabilities,
 } from "@task-handoff/protocol/ai-session-provider-capabilities";
-import { supportsAiSessionCreationMentions } from "@task-handoff/protocol/control-plane";
+import { normalizeControlledInstanceCapabilities, supportsAiSessionCreationMentions } from "@task-handoff/protocol/control-plane";
+import { directoryAiSessionComposerMentionCapabilities } from "@task-handoff/protocol/control-plane-directory";
 import type { AiSessionWorkspaceSelection } from "@task-handoff/protocol/repository";
-import { getAiSessionMentionCatalog, searchAiSessionCreationMentionFiles, searchAiSessionMentionFiles } from "../../api/queries";
-import { sortMentionCandidates } from "./mentions";
+import type { AiSessionResourceMentionCandidate } from "@task-handoff/protocol/ai-sessions";
+import { getAiSessionMentionCatalog, getAiSessionResourceMentionCatalog, searchAiSessionCreationMentionFiles, searchAiSessionMentionFiles } from "../../api/queries";
+import { mergeMentionCandidates, type ComposerMentionCandidate } from "./mentions";
 import type { Translate } from "../../i18n/status.ts";
 import { translateApiError } from "../../i18n/apiError.ts";
 
@@ -43,6 +45,30 @@ export function desktopRuntimePathAccess(instance: Pick<InstanceBoardItem, "node
   return instance.runtime?.type === "local" && instance.node?.labels[CONTROL_PLANE_LOCAL_NODE_LABEL] === "true"
     ? "desktop-local" as const
     : undefined;
+}
+
+export function aiSessionSessionMentionContext(input: {
+  instanceId: string;
+  sessionId: string;
+  provider: string;
+  cwd: string;
+  capabilities: unknown;
+  runtimeType?: "docker" | "kubernetes" | "local" | "wsl";
+  runtimePathAccess?: "desktop-local";
+}): AiSessionSessionMentionContext | undefined {
+  const features = normalizeControlledInstanceCapabilities(input.capabilities).features;
+  const mentions = directoryAiSessionComposerMentionCapabilities(features, input.provider);
+  if (!hasAiSessionMentions(mentions)) return undefined;
+  return {
+    kind: "session",
+    instanceId: input.instanceId,
+    sessionId: input.sessionId,
+    provider: input.provider,
+    cwd: input.cwd,
+    mentions,
+    runtimeType: input.runtimeType,
+    runtimePathAccess: input.runtimePathAccess,
+  };
 }
 
 export function aiSessionCreationMentionContext(input: {
@@ -88,24 +114,35 @@ export function useAiSessionMentions(context: MaybeRefOrGetter<AiSessionMentionC
   const query = ref("");
   const catalog = ref<AiSessionMentionCatalog>();
   const fileCandidates = ref<AiSessionMentionCandidate[]>([]);
+  const resourceCandidates = ref<AiSessionResourceMentionCandidate[]>([]);
   const diagnostics = ref<AiSessionMentionDiagnostic[]>([]);
   const loadingCatalog = ref(false);
   const loadingFiles = ref(false);
+  const loadingResources = ref(false);
   const error = ref("");
+  const resourceError = ref("");
   let revision = 0;
   let catalogSignature = "";
   let catalogLoadedAt = 0;
   let fileSearchSignature = "";
   let debounceTimer: ReturnType<typeof setTimeout> | undefined;
   let fileController: AbortController | undefined;
+  let resourceDebounceTimer: ReturnType<typeof setTimeout> | undefined;
+  let resourceController: AbortController | undefined;
 
   const candidates = computed(() => {
     const current = toValue(context);
     if (!current) return [];
-    return sortMentionCandidates([
-      ...(catalog.value?.candidates || []),
-      ...fileCandidates.value,
-    ], query.value).filter((candidate) => supportsAiSessionMentionKind(current.mentions, candidate.kind));
+    const sources: ComposerMentionCandidate[][] = [
+      catalog.value?.candidates ?? [],
+      fileCandidates.value,
+      resourceCandidates.value,
+    ];
+    return mergeMentionCandidates<ComposerMentionCandidate>(
+      sources,
+      query.value,
+      (kind) => supportsAiSessionComposerMentionKind(current.mentions, kind),
+    );
   });
 
   async function show(nextQuery: string) {
@@ -123,6 +160,8 @@ export function useAiSessionMentions(context: MaybeRefOrGetter<AiSessionMentionC
     const catalogEnabled = Boolean(sessionContext
       && (sessionContext.mentions.skills || sessionContext.mentions.plugins || sessionContext.mentions.apps));
     const filesEnabled = current.mentions.files || current.mentions.directories;
+    const resourcesEnabled = Boolean(sessionContext
+      && (sessionContext.mentions.terminal || sessionContext.mentions.aiSessions));
     const reusingCatalog = catalogSignature === signature && Boolean(catalog.value);
     if (!catalogEnabled) {
       catalog.value = undefined;
@@ -154,6 +193,11 @@ export function useAiSessionMentions(context: MaybeRefOrGetter<AiSessionMentionC
       fileCandidates.value = [];
       fileSearchSignature = signature;
       loadingFiles.value = false;
+    }
+    if (resourcesEnabled) {
+      scheduleResourceSearch(requestRevision, signature, nextQuery);
+    } else {
+      clearResourceSearch();
     }
     await catalogRequest;
   }
@@ -216,6 +260,48 @@ export function useAiSessionMentions(context: MaybeRefOrGetter<AiSessionMentionC
     }, 180);
   }
 
+  function scheduleResourceSearch(requestRevision: number, signature: string, nextQuery: string) {
+    if (resourceDebounceTimer) clearTimeout(resourceDebounceTimer);
+    resourceController?.abort();
+    resourceCandidates.value = [];
+    resourceError.value = "";
+    loadingResources.value = true;
+    resourceDebounceTimer = setTimeout(async () => {
+      const current = toValue(context);
+      if (!current || current.kind !== "session" || !isCurrent(requestRevision, signature)) return;
+      const controller = new AbortController();
+      resourceController = controller;
+      try {
+        const result = await getAiSessionResourceMentionCatalog(
+          current.instanceId,
+          current.sessionId,
+          nextQuery,
+          controller.signal,
+        );
+        if (isCurrent(requestRevision, signature) && result.query === nextQuery) {
+          resourceCandidates.value = result.candidates;
+          resourceError.value = "";
+        }
+      } catch (caught) {
+        if (!controller.signal.aborted && isCurrent(requestRevision, signature)) {
+          resourceError.value = translateApiError(caught, t, t("sessions.composer.resourceMentionUnavailable"));
+        }
+      } finally {
+        if (isCurrent(requestRevision, signature)) loadingResources.value = false;
+      }
+    }, 180);
+  }
+
+  function clearResourceSearch() {
+    if (resourceDebounceTimer) clearTimeout(resourceDebounceTimer);
+    resourceDebounceTimer = undefined;
+    resourceController?.abort();
+    resourceController = undefined;
+    resourceCandidates.value = [];
+    resourceError.value = "";
+    loadingResources.value = false;
+  }
+
   function close() {
     open.value = false;
     revision += 1;
@@ -223,6 +309,7 @@ export function useAiSessionMentions(context: MaybeRefOrGetter<AiSessionMentionC
     debounceTimer = undefined;
     fileController?.abort();
     fileController = undefined;
+    clearResourceSearch();
     loadingCatalog.value = false;
     loadingFiles.value = false;
   }
@@ -239,6 +326,8 @@ export function useAiSessionMentions(context: MaybeRefOrGetter<AiSessionMentionC
     fileSearchSignature = "";
     catalog.value = undefined;
     fileCandidates.value = [];
+    resourceCandidates.value = [];
+    resourceError.value = "";
     diagnostics.value = [];
   });
   onBeforeUnmount(close);
@@ -248,9 +337,10 @@ export function useAiSessionMentions(context: MaybeRefOrGetter<AiSessionMentionC
     close,
     diagnostics,
     error,
-    loading: computed(() => loadingCatalog.value || loadingFiles.value),
+    loading: computed(() => loadingCatalog.value || loadingFiles.value || loadingResources.value),
     open,
     query,
+    resourceError,
     show,
   };
 }

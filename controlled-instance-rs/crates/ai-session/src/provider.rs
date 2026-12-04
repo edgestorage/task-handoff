@@ -1,5 +1,6 @@
 use crate::codex_app_server::CodexSubAgentTracker;
 use crate::references::resolve_references;
+use crate::resource_mentions::build_resource_dispatch_context;
 use crate::{
     AiSession, AiSessionAttachmentDraftStreams, AiSessionConversationAttachmentStore,
     AiSessionMessageAttachmentInput, AiSessionRuntime, AiSessionStoreError,
@@ -13,7 +14,7 @@ use controlled_instance_protocol::{
     AiSessionCommandResult, AiSessionConversationAttachment, AiSessionGoal, AiSessionHistoryItem,
     AiSessionMentionCatalog, AiSessionMentionFileSearch, AiSessionMessageAttachmentMeta,
     AiSessionProviderCapability, AiSessionProviderTimelineCapabilities, AiSessionQueue,
-    AiSessionTimeline, AiSessionTurnTimeline, BROWSER_AGENT_TOOL_NAMES,
+    AiSessionTimeline, AiSessionTurnTimeline, AppSession, BROWSER_AGENT_TOOL_NAMES,
 };
 use futures_util::FutureExt;
 use serde::{Deserialize, Serialize};
@@ -872,6 +873,19 @@ pub struct AiSessionController {
     tool_activity: Mutex<HashMap<(String, String), ToolActivityTracker>>,
     sub_agents: Mutex<HashMap<(String, String), CodexSubAgentTracker>>,
     sub_agent_lifecycles: Mutex<HashMap<(String, String), Value>>,
+    resource_dispatch: RwLock<Option<ResourceDispatchSource>>,
+}
+
+#[derive(Clone)]
+struct ResourceDispatchSource {
+    instance_id: String,
+    app_sessions: Arc<dyn Fn() -> Vec<AppSession> + Send + Sync>,
+    ai_sessions: Arc<dyn Fn() -> Vec<AiSession> + Send + Sync>,
+}
+
+struct PreparedProviderDispatch {
+    references: Vec<AiSessionReference>,
+    context: Option<String>,
 }
 
 #[derive(Default)]
@@ -1004,10 +1018,78 @@ impl AiSessionController {
             tool_activity: Mutex::new(HashMap::new()),
             sub_agents: Mutex::new(HashMap::new()),
             sub_agent_lifecycles: Mutex::new(HashMap::new()),
+            resource_dispatch: RwLock::new(None),
         });
         controller.restore_queued_attachment_owners();
         controller.restore_completed_creates();
         controller
+    }
+
+    pub fn set_terminal_resource_dispatch_source(
+        &self,
+        instance_id: String,
+        app_sessions: Arc<dyn Fn() -> Vec<AppSession> + Send + Sync>,
+    ) {
+        self.set_resource_dispatch_source(instance_id, app_sessions, Arc::new(Vec::new));
+    }
+
+    pub fn set_resource_dispatch_source(
+        &self,
+        instance_id: String,
+        app_sessions: Arc<dyn Fn() -> Vec<AppSession> + Send + Sync>,
+        ai_sessions: Arc<dyn Fn() -> Vec<AiSession> + Send + Sync>,
+    ) {
+        *self
+            .resource_dispatch
+            .write()
+            .expect("resource dispatch lock") = Some(ResourceDispatchSource {
+            instance_id,
+            app_sessions,
+            ai_sessions,
+        });
+    }
+
+    fn prepare_provider_dispatch(
+        &self,
+        current_session_id: &str,
+        references: &[AiSessionReference],
+    ) -> Result<PreparedProviderDispatch, ProviderError> {
+        if !references
+            .iter()
+            .any(|reference| matches!(reference.kind.as_str(), "terminal" | "ai-session"))
+        {
+            return Ok(PreparedProviderDispatch {
+                references: references.to_vec(),
+                context: None,
+            });
+        }
+        let source = self
+            .resource_dispatch
+            .read()
+            .expect("resource dispatch lock")
+            .clone()
+            .ok_or_else(|| {
+                ProviderError::new(
+                    "AI_SESSION_REFERENCE_UNAVAILABLE",
+                    "Resource references require a controlled-instance identity.",
+                    409,
+                )
+            })?;
+        let context = build_resource_dispatch_context(
+            &source.instance_id,
+            current_session_id,
+            &(source.app_sessions)(),
+            &(source.ai_sessions)(),
+            references,
+        )?;
+        Ok(PreparedProviderDispatch {
+            references: references
+                .iter()
+                .filter(|reference| !matches!(reference.kind.as_str(), "terminal" | "ai-session"))
+                .cloned()
+                .collect(),
+            context,
+        })
     }
 
     fn restore_queued_attachment_owners(&self) {
@@ -2391,8 +2473,10 @@ impl AiSessionController {
         // in the source controller. Only an attempted send owns compensation.
         let provider = self.provider(&session.agent)?;
         let result = async {
+            let dispatch =
+                self.prepare_provider_dispatch(&session.id, &input.message.references)?;
             let references = self
-                .validate_references(session, &input.message.references)
+                .validate_references(session, &dispatch.references)
                 .await?;
             let requested_selection = session
                 .model_selection
@@ -2411,8 +2495,13 @@ impl AiSessionController {
                 normalized_session.model_selection = serde_json::to_value(selection).ok();
             }
             let session = &normalized_session;
-            let mut message = provider_message(input, staged);
-            message.references = references;
+            let mut provider_input = input.clone();
+            provider_input.message.references = references;
+            if let Some(context) = dispatch.context {
+                provider_input.message.message =
+                    message_with_dispatch_context(&input.message.message, &context);
+            }
+            let message = provider_message(&provider_input, staged);
             let action = provider.start_message(session, message).await?;
             let updated = self.apply_action_ack(
                 session,
@@ -2453,11 +2542,18 @@ impl AiSessionController {
         // in the source controller. Only an attempted send owns compensation.
         let provider = self.provider(&session.agent)?;
         let result = async {
+            let dispatch =
+                self.prepare_provider_dispatch(&session.id, &input.message.references)?;
             let references = self
-                .validate_references(session, &input.message.references)
+                .validate_references(session, &dispatch.references)
                 .await?;
-            let mut message = provider_message(input, staged);
-            message.references = references;
+            let mut provider_input = input.clone();
+            provider_input.message.references = references;
+            if let Some(context) = dispatch.context {
+                provider_input.message.message =
+                    message_with_dispatch_context(&input.message.message, &context);
+            }
+            let message = provider_message(&provider_input, staged);
             let action = provider.steer_message(session, message).await?;
             let updated = self.apply_action_ack(
                 session,
@@ -4032,6 +4128,15 @@ fn provider_message(
     }
 }
 
+fn message_with_dispatch_context(message: &str, context: &str) -> String {
+    let message = message.trim_matches(controlled_instance_core::text::is_js_whitespace);
+    if message.is_empty() {
+        context.to_string()
+    } else {
+        format!("{message}\n\n{context}")
+    }
+}
+
 fn message_input_has_content(input: &AiSessionMessageInput) -> bool {
     message_has_content(&input.message, &input.attachments, &input.references)
 }
@@ -4563,6 +4668,839 @@ mod tests {
             None,
         );
         (runtime, controller, directory)
+    }
+
+    const TERMINAL_RESOURCE_INSTANCE_ID: &str = "ins_terminal_dispatch";
+
+    fn terminal_resource_session(id: &str, overrides: Value) -> AppSession {
+        let mut value = json!({
+            "id": id,
+            "appId": "terminal-tty",
+            "title": format!("Terminal {id}"),
+            "kind": "tty",
+            "status": "running",
+            "createdAt": "2026-12-03T00:00:00.000Z",
+            "updatedAt": "2026-12-03T00:00:00.000Z",
+            "workspace": { "cwd": format!("/workspace/{id}") },
+            "paths": { "sessionDir": "/tmp/session", "logDir": "/tmp/log" }
+        });
+        if let (Some(object), Some(overrides)) = (value.as_object_mut(), overrides.as_object()) {
+            for (key, value) in overrides {
+                object.insert(key.clone(), value.clone());
+            }
+        }
+        serde_json::from_value(value).expect("terminal app session")
+    }
+
+    fn terminal_resource_reference(id: &str, instance_id: &str) -> AiSessionReference {
+        AiSessionReference {
+            kind: "terminal".to_string(),
+            name: "Build terminal".to_string(),
+            path: format!("terminal://{instance_id}/{id}"),
+        }
+    }
+
+    #[derive(Default)]
+    struct TerminalResourceProvider {
+        messages: std::sync::Mutex<Vec<ProviderMessage>>,
+    }
+
+    #[async_trait]
+    impl AiSessionControlProvider for TerminalResourceProvider {
+        fn agent(&self) -> &str {
+            "codex"
+        }
+
+        fn capability(&self) -> AiSessionProviderCapability {
+            AiSessionProviderCapability {
+                agent: "codex".to_string(),
+                actions: AiSessionProviderActions::default(),
+                permission_modes: Vec::new(),
+                timeline: AiSessionProviderTimelineCapabilities::default(),
+                model_selection: None,
+                reasoning_effort: None,
+                hierarchy: None,
+                mentions: None,
+            }
+        }
+
+        async fn start_message(
+            &self,
+            _session: &AiSession,
+            input: ProviderMessage,
+        ) -> Result<ProviderAction, ProviderError> {
+            self.messages
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(input);
+            Ok(ProviderAction {
+                provider_turn_id: Some("turn-terminal-dispatch".to_string()),
+                ..ProviderAction::simple("send")
+            })
+        }
+
+        async fn steer_message(
+            &self,
+            _session: &AiSession,
+            input: ProviderMessage,
+        ) -> Result<ProviderAction, ProviderError> {
+            self.messages
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(input);
+            Ok(ProviderAction {
+                provider_turn_id: Some("turn-terminal-steer".to_string()),
+                ..ProviderAction::simple("steer")
+            })
+        }
+    }
+
+    fn terminal_resource_app_sessions(
+        sessions: Vec<AppSession>,
+    ) -> Arc<std::sync::Mutex<Vec<AppSession>>> {
+        Arc::new(std::sync::Mutex::new(sessions))
+    }
+
+    fn set_terminal_resource_app_sessions(
+        sessions: &std::sync::Mutex<Vec<AppSession>>,
+        value: Vec<AppSession>,
+    ) {
+        *sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = value;
+    }
+
+    fn set_terminal_resource_dispatch_source(
+        controller: &AiSessionController,
+        sessions: Arc<std::sync::Mutex<Vec<AppSession>>>,
+    ) {
+        controller.set_terminal_resource_dispatch_source(
+            TERMINAL_RESOURCE_INSTANCE_ID.to_string(),
+            Arc::new(move || {
+                sessions
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone()
+            }),
+        );
+    }
+
+    fn set_resource_dispatch_sources(
+        controller: &AiSessionController,
+        app_sessions: Arc<std::sync::Mutex<Vec<AppSession>>>,
+        ai_sessions: Arc<std::sync::Mutex<Vec<AiSession>>>,
+    ) {
+        controller.set_resource_dispatch_source(
+            TERMINAL_RESOURCE_INSTANCE_ID.to_string(),
+            Arc::new(move || {
+                app_sessions
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone()
+            }),
+            Arc::new(move || {
+                ai_sessions
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone()
+            }),
+        );
+    }
+
+    #[tokio::test]
+    async fn terminal_resource_mentions_dispatch_context_without_rewriting_user_text() {
+        let (runtime, controller, _directory) = test_controller();
+        let provider = Arc::new(TerminalResourceProvider::default());
+        controller.register_provider(provider.clone());
+        let app_sessions = terminal_resource_app_sessions(vec![terminal_resource_session(
+            "app_terminal_1",
+            json!({}),
+        )]);
+        set_terminal_resource_dispatch_source(&controller, app_sessions);
+        let mut session = test_session();
+        session.status = "idle".to_string();
+        session.phase = "unknown".to_string();
+        session.active_turn_id = None;
+        runtime.save(session.clone()).expect("save idle session");
+
+        let result = controller
+            .send_message(
+                &session.id,
+                ProviderMessageInput {
+                    message_id: None,
+                    message: AiSessionMessageInput {
+                        message: String::new(),
+                        references: vec![terminal_resource_reference(
+                            "app_terminal_1",
+                            TERMINAL_RESOURCE_INSTANCE_ID,
+                        )],
+                        ..Default::default()
+                    },
+                    attachments: Vec::new(),
+                },
+            )
+            .await
+            .expect("dispatch terminal reference");
+
+        let messages = provider
+            .messages
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert_eq!(messages.len(), 1);
+        assert!(messages[0]
+            .message
+            .starts_with("[Referenced resources - metadata only]"));
+        assert!(messages[0]
+            .message
+            .contains("Terminal: Terminal app_terminal_1"));
+        assert!(messages[0].message.contains(
+            "- read: thctl app-session terminal ins_terminal_dispatch app_terminal_1 --tail 200"
+        ));
+        assert!(messages[0].references.is_empty());
+        drop(messages);
+
+        assert!(!result
+            .session
+            .user_prompt
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Referenced resources"));
+        assert!(!serde_json::to_string(&result.session.turns)
+            .expect("turns")
+            .contains("Referenced resources"));
+    }
+
+    #[tokio::test]
+    async fn terminal_resource_mentions_steer_uses_current_authoritative_state() {
+        let (runtime, controller, _directory) = test_controller();
+        let provider = Arc::new(TerminalResourceProvider::default());
+        controller.register_provider(provider.clone());
+        let app_sessions = terminal_resource_app_sessions(vec![terminal_resource_session(
+            "app_terminal_1",
+            json!({
+                "title": "renamed after queueing",
+                "workspace": { "cwd": "/workspace/current" }
+            }),
+        )]);
+        set_terminal_resource_dispatch_source(&controller, app_sessions);
+
+        controller
+            .send_message(
+                "ses_0000000000001",
+                ProviderMessageInput {
+                    message_id: None,
+                    message: AiSessionMessageInput {
+                        message: "Inspect this".to_string(),
+                        mode: Some(AiSessionSendMode::Steer),
+                        references: vec![terminal_resource_reference(
+                            "app_terminal_1",
+                            TERMINAL_RESOURCE_INSTANCE_ID,
+                        )],
+                        ..Default::default()
+                    },
+                    attachments: Vec::new(),
+                },
+            )
+            .await
+            .expect("steer terminal reference");
+
+        let messages = provider
+            .messages
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert_eq!(messages.len(), 1);
+        assert!(messages[0]
+            .message
+            .starts_with("Inspect this\n\n[Referenced resources"));
+        assert!(messages[0]
+            .message
+            .contains("Terminal: renamed after queueing"));
+        assert!(messages[0].message.contains("- cwd: /workspace/current"));
+        assert!(messages[0].references.is_empty());
+        assert_eq!(
+            runtime
+                .get("ses_0000000000001")
+                .expect("session")
+                .user_prompt
+                .as_deref(),
+            Some("Inspect this")
+        );
+    }
+
+    #[tokio::test]
+    async fn terminal_resource_mentions_queue_failure_retries_with_fresh_resolution() {
+        let (runtime, controller, _directory) = test_controller();
+        let provider = Arc::new(TerminalResourceProvider::default());
+        controller.register_provider(provider.clone());
+        let app_sessions = terminal_resource_app_sessions(vec![terminal_resource_session(
+            "app_terminal_1",
+            json!({}),
+        )]);
+        set_terminal_resource_dispatch_source(&controller, app_sessions.clone());
+        let reference =
+            terminal_resource_reference("app_terminal_1", TERMINAL_RESOURCE_INSTANCE_ID);
+
+        let queued = controller
+            .send_message(
+                "ses_0000000000001",
+                ProviderMessageInput {
+                    message_id: None,
+                    message: AiSessionMessageInput {
+                        message: String::new(),
+                        mode: Some(AiSessionSendMode::Queue),
+                        references: vec![reference.clone()],
+                        ..Default::default()
+                    },
+                    attachments: Vec::new(),
+                },
+            )
+            .await
+            .expect("queue terminal reference");
+        let queue_id = queued.action.queue_id.expect("queue id");
+        assert_eq!(
+            queued.session.queue.items[0]["references"],
+            json!([reference])
+        );
+
+        runtime
+            .update("ses_0000000000001", |session| {
+                session.status = "idle".to_string();
+                session.phase = "unknown".to_string();
+                session.active_turn_id = None;
+                Ok(true)
+            })
+            .expect("idle session");
+        set_terminal_resource_app_sessions(
+            &app_sessions,
+            vec![terminal_resource_session(
+                "app_terminal_1",
+                json!({ "status": "stopped" }),
+            )],
+        );
+        let error = controller
+            .send_next_queued_message("ses_0000000000001")
+            .await
+            .expect_err("stopped terminal must fail");
+        assert_eq!(error.code, "AI_SESSION_REFERENCE_UNAVAILABLE");
+        let item = runtime
+            .get("ses_0000000000001")
+            .expect("session")
+            .queue
+            .items
+            .into_iter()
+            .find(|item| item["id"] == queue_id.as_str())
+            .expect("failed queue item");
+        assert_eq!(item["status"], "failed");
+        assert!(item["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("not available"));
+
+        runtime
+            .retry_queue_item("ses_0000000000001", &queue_id)
+            .expect("retry queue item");
+        set_terminal_resource_app_sessions(
+            &app_sessions,
+            vec![terminal_resource_session("app_terminal_1", json!({}))],
+        );
+        let dispatched = controller
+            .send_next_queued_message("ses_0000000000001")
+            .await
+            .expect("dispatch retry")
+            .expect("provider acknowledgement");
+        assert_eq!(
+            dispatched.action.queue_id.as_deref(),
+            Some(queue_id.as_str())
+        );
+        assert!(dispatched.session.queue.items.is_empty());
+        assert!(!dispatched
+            .session
+            .user_prompt
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Referenced resources"));
+        assert!(!serde_json::to_string(&dispatched.session.turns)
+            .expect("turns")
+            .contains("Referenced resources"));
+        let messages = provider
+            .messages
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert_eq!(messages.len(), 1);
+        assert!(messages[0]
+            .message
+            .contains("Terminal: Terminal app_terminal_1"));
+    }
+
+    #[tokio::test]
+    async fn terminal_resource_mentions_reject_unavailable_targets_before_provider_dispatch() {
+        let (_runtime, controller, _directory) = test_controller();
+        let provider = Arc::new(TerminalResourceProvider::default());
+        controller.register_provider(provider.clone());
+        let app_sessions = terminal_resource_app_sessions(vec![terminal_resource_session(
+            "app_terminal_1",
+            json!({}),
+        )]);
+        set_terminal_resource_dispatch_source(&controller, app_sessions.clone());
+        let mut session = test_session();
+        session.status = "idle".to_string();
+        session.phase = "unknown".to_string();
+        session.active_turn_id = None;
+        _runtime.save(session.clone()).expect("save idle session");
+
+        for (target, reference) in [
+            (
+                vec![terminal_resource_session("app_terminal_1", json!({}))],
+                terminal_resource_reference("app_terminal_1", "ins_other"),
+            ),
+            (
+                vec![terminal_resource_session(
+                    "app_terminal_1",
+                    json!({ "status": "stopped" }),
+                )],
+                terminal_resource_reference("app_terminal_1", TERMINAL_RESOURCE_INSTANCE_ID),
+            ),
+            (
+                vec![terminal_resource_session(
+                    "app_terminal_1",
+                    json!({ "kind": "web" }),
+                )],
+                terminal_resource_reference("app_terminal_1", TERMINAL_RESOURCE_INSTANCE_ID),
+            ),
+            (
+                Vec::new(),
+                terminal_resource_reference("app_terminal_1", TERMINAL_RESOURCE_INSTANCE_ID),
+            ),
+        ] {
+            set_terminal_resource_app_sessions(&app_sessions, target);
+            let error = controller
+                .send_message(
+                    &session.id,
+                    ProviderMessageInput::from_wire(&AiSessionMessageInput {
+                        message: "Inspect".to_string(),
+                        references: vec![reference],
+                        ..Default::default()
+                    }),
+                )
+                .await
+                .expect_err("unavailable terminal target");
+            assert_eq!(error.code, "AI_SESSION_REFERENCE_UNAVAILABLE");
+            assert_eq!(error.status_code, 409);
+        }
+        assert!(provider
+            .messages
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn resource_mentions_require_a_dispatch_source() {
+        let (_runtime, controller, _directory) = test_controller();
+        let provider = Arc::new(TerminalResourceProvider::default());
+        controller.register_provider(provider);
+        let mut session = test_session();
+        session.status = "idle".to_string();
+        session.phase = "unknown".to_string();
+        session.active_turn_id = None;
+        _runtime.save(session.clone()).expect("save idle session");
+
+        let error = controller
+            .send_message(
+                &session.id,
+                ProviderMessageInput::from_wire(&AiSessionMessageInput {
+                    message: "Inspect".to_string(),
+                    references: vec![terminal_resource_reference(
+                        "app_terminal_1",
+                        TERMINAL_RESOURCE_INSTANCE_ID,
+                    )],
+                    ..Default::default()
+                }),
+            )
+            .await
+            .expect_err("missing terminal authority");
+        assert_eq!(error.code, "AI_SESSION_REFERENCE_UNAVAILABLE");
+
+        let error = controller
+            .send_message(
+                &session.id,
+                ProviderMessageInput::from_wire(&AiSessionMessageInput {
+                    message: "Inspect".to_string(),
+                    references: vec![AiSessionReference {
+                        kind: "ai-session".to_string(),
+                        name: "Related session".to_string(),
+                        path: format!(
+                            "session://{TERMINAL_RESOURCE_INSTANCE_ID}/ses_0000000000002"
+                        ),
+                    }],
+                    ..Default::default()
+                }),
+            )
+            .await
+            .expect_err("AI Session references need dispatch authority");
+        assert_eq!(error.code, "AI_SESSION_REFERENCE_UNAVAILABLE");
+        assert_eq!(error.status_code, 409);
+    }
+
+    fn ai_resource_session(id: &str) -> AiSession {
+        let mut session = test_session();
+        session.id = id.to_string();
+        session.agent = "claude".to_string();
+        session.app_session_id = None;
+        session.provider_session_id = Some(format!("provider-{id}"));
+        session.active_turn_id = None;
+        session.title = Some(format!("Session {id}"));
+        session.cwd = Some(format!("/workspace/{id}"));
+        session.status = "waiting".to_string();
+        session.phase = "approval".to_string();
+        session.summary = Some("Waiting for review".to_string());
+        session.updated_at = "2026-12-03T04:00:00.000Z".to_string();
+        session.turns = Some(vec![
+            json!({
+                "id": "turn_old",
+                "status": "completed",
+                "userPrompt": "older history must not be prefetched",
+                "summary": "older history must not be prefetched"
+            }),
+            json!({
+                "id": "turn_latest",
+                "status": "waiting",
+                "userPrompt": "Review the release",
+                "summary": "Waiting for approval"
+            }),
+        ]);
+        session
+    }
+
+    fn ai_resource_reference(id: &str, instance_id: &str) -> AiSessionReference {
+        AiSessionReference {
+            kind: "ai-session".to_string(),
+            name: "Related session".to_string(),
+            path: format!("session://{instance_id}/{id}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn ai_session_resource_mentions_dispatch_bounded_context_without_rewriting_text() {
+        let (runtime, controller, _directory) = test_controller();
+        let provider = Arc::new(TerminalResourceProvider::default());
+        controller.register_provider(provider.clone());
+        let target = ai_resource_session("ses_target");
+        let ai_sessions = Arc::new(std::sync::Mutex::new(vec![target]));
+        set_resource_dispatch_sources(
+            &controller,
+            terminal_resource_app_sessions(Vec::new()),
+            ai_sessions,
+        );
+        let mut current = test_session();
+        current.status = "idle".to_string();
+        current.phase = "unknown".to_string();
+        current.active_turn_id = None;
+        runtime.save(current.clone()).expect("save idle session");
+
+        let result = controller
+            .send_message(
+                &current.id,
+                ProviderMessageInput::from_wire(&AiSessionMessageInput {
+                    message: String::new(),
+                    references: vec![ai_resource_reference(
+                        "ses_target",
+                        TERMINAL_RESOURCE_INSTANCE_ID,
+                    )],
+                    ..Default::default()
+                }),
+            )
+            .await
+            .expect("dispatch AI Session reference");
+
+        let messages = provider
+            .messages
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert_eq!(messages.len(), 1);
+        let message = &messages[0];
+        assert!(message
+            .message
+            .starts_with("[Referenced resources - metadata only]"));
+        assert!(message.message.contains("AI Session: Session ses_target"));
+        assert!(message.message.contains("- agent: claude"));
+        assert!(message.message.contains("- status: waiting"));
+        assert!(message.message.contains("- phase: approval"));
+        assert!(message.message.contains("- cwd: /workspace/ses_target"));
+        assert!(message.message.contains("- summary: Waiting for review"));
+        assert!(message.message.contains(
+            "- latest turn: turn_latest waiting: prompt: Review the release result: Waiting for approval"
+        ));
+        assert!(message
+            .message
+            .contains("- read: thctl ai-session show ins_terminal_dispatch ses_target --json"));
+        assert!(message.message.contains(
+            "- transcript: thctl ai-session transcript ins_terminal_dispatch ses_target --tail 200"
+        ));
+        assert!(!message
+            .message
+            .contains("older history must not be prefetched"));
+        assert!(message.references.is_empty());
+        assert!(!result
+            .session
+            .user_prompt
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Referenced resources"));
+    }
+
+    #[tokio::test]
+    async fn ai_session_resource_mentions_reject_unavailable_targets_before_dispatch() {
+        let (runtime, controller, _directory) = test_controller();
+        let provider = Arc::new(TerminalResourceProvider::default());
+        controller.register_provider(provider.clone());
+        let ai_sessions = Arc::new(std::sync::Mutex::new(vec![ai_resource_session(
+            "ses_target",
+        )]));
+        set_resource_dispatch_sources(
+            &controller,
+            terminal_resource_app_sessions(Vec::new()),
+            ai_sessions.clone(),
+        );
+        let mut current = test_session();
+        current.status = "idle".to_string();
+        current.phase = "unknown".to_string();
+        current.active_turn_id = None;
+        runtime.save(current.clone()).expect("save idle session");
+
+        for reference in [
+            ai_resource_reference("ses_target", "ins_other"),
+            ai_resource_reference("ses_missing", TERMINAL_RESOURCE_INSTANCE_ID),
+            ai_resource_reference(&current.id, TERMINAL_RESOURCE_INSTANCE_ID),
+        ] {
+            let error = controller
+                .send_message(
+                    &current.id,
+                    ProviderMessageInput::from_wire(&AiSessionMessageInput {
+                        message: "Inspect".to_string(),
+                        references: vec![reference],
+                        ..Default::default()
+                    }),
+                )
+                .await
+                .expect_err("unavailable AI Session target");
+            assert_eq!(error.code, "AI_SESSION_REFERENCE_UNAVAILABLE");
+            assert_eq!(error.status_code, 409);
+        }
+        assert!(provider
+            .messages
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn queued_ai_session_references_fail_retryably_and_resolve_again() {
+        let (runtime, controller, _directory) = test_controller();
+        let provider = Arc::new(TerminalResourceProvider::default());
+        controller.register_provider(provider.clone());
+        let target = ai_resource_session("ses_target");
+        let ai_sessions = Arc::new(std::sync::Mutex::new(vec![target.clone()]));
+        set_resource_dispatch_sources(
+            &controller,
+            terminal_resource_app_sessions(Vec::new()),
+            ai_sessions.clone(),
+        );
+        let reference = ai_resource_reference("ses_target", TERMINAL_RESOURCE_INSTANCE_ID);
+
+        let queued = controller
+            .send_message(
+                "ses_0000000000001",
+                ProviderMessageInput::from_wire(&AiSessionMessageInput {
+                    message: String::new(),
+                    mode: Some(AiSessionSendMode::Queue),
+                    references: vec![reference.clone()],
+                    ..Default::default()
+                }),
+            )
+            .await
+            .expect("queue AI Session reference");
+        let queue_id = queued.action.queue_id.expect("queue id");
+        assert_eq!(
+            queued.session.queue.items[0]["references"],
+            json!([reference])
+        );
+
+        runtime
+            .update("ses_0000000000001", |session| {
+                session.status = "idle".to_string();
+                session.phase = "unknown".to_string();
+                session.active_turn_id = None;
+                Ok(true)
+            })
+            .expect("idle session");
+        ai_sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+        let error = controller
+            .send_next_queued_message("ses_0000000000001")
+            .await
+            .expect_err("missing AI Session must fail");
+        assert_eq!(error.code, "AI_SESSION_REFERENCE_UNAVAILABLE");
+        let item = runtime
+            .get("ses_0000000000001")
+            .expect("session")
+            .queue
+            .items
+            .into_iter()
+            .find(|item| item["id"] == queue_id.as_str())
+            .expect("failed queue item");
+        assert_eq!(item["status"], "failed");
+        assert!(item["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("not available"));
+
+        runtime
+            .retry_queue_item("ses_0000000000001", &queue_id)
+            .expect("retry queue item");
+        ai_sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(target);
+        let dispatched = controller
+            .send_next_queued_message("ses_0000000000001")
+            .await
+            .expect("dispatch retry")
+            .expect("provider acknowledgement");
+        assert_eq!(
+            dispatched.action.queue_id.as_deref(),
+            Some(queue_id.as_str())
+        );
+        assert!(dispatched.session.queue.items.is_empty());
+        let messages = provider
+            .messages
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert_eq!(messages.len(), 1);
+        assert!(messages[0]
+            .message
+            .contains("AI Session: Session ses_target"));
+    }
+
+    #[tokio::test]
+    async fn paused_ai_session_references_survive_restart_and_resolve_on_resume() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let sessions_dir = directory.path().join("sessions");
+        let runtime = Arc::new(AiSessionRuntime::new("test", Some(sessions_dir.clone())));
+        let mut current = test_session();
+        current.status = "running".to_string();
+        current.phase = "thinking".to_string();
+        runtime.save(current.clone()).expect("save current session");
+        let target = ai_resource_session("ses_0000000000002");
+        runtime.save(target.clone()).expect("save target session");
+
+        let attachments = Arc::new(AiSessionConversationAttachmentStore::new(directory.path()));
+        let controller = AiSessionController::new(
+            runtime.clone(),
+            attachments.clone(),
+            Arc::new(attachments.draft_streams()),
+            None,
+        );
+        let provider = Arc::new(TerminalResourceProvider::default());
+        controller.register_provider(provider.clone());
+        let ai_sessions = Arc::new(std::sync::Mutex::new(vec![target.clone()]));
+        set_resource_dispatch_sources(
+            &controller,
+            terminal_resource_app_sessions(Vec::new()),
+            ai_sessions,
+        );
+        runtime
+            .set_queue_paused(&current.id, true)
+            .expect("pause queue");
+        let reference = ai_resource_reference("ses_0000000000002", TERMINAL_RESOURCE_INSTANCE_ID);
+        let queued = controller
+            .send_message(
+                &current.id,
+                ProviderMessageInput::from_wire(&AiSessionMessageInput {
+                    message: "Inspect after restart".to_string(),
+                    mode: Some(AiSessionSendMode::Queue),
+                    references: vec![reference.clone()],
+                    ..Default::default()
+                }),
+            )
+            .await
+            .expect("queue paused AI Session reference");
+        let queue_id = queued.action.queue_id.expect("queue id");
+        assert_eq!(
+            queued.session.queue.items[0]["references"],
+            json!([reference])
+        );
+        assert_eq!(queued.session.queue.paused, Some(true));
+        assert!(controller
+            .send_next_queued_message(&current.id)
+            .await
+            .expect("paused queue")
+            .is_none());
+
+        drop(controller);
+        drop(attachments);
+        drop(runtime);
+
+        let runtime = Arc::new(AiSessionRuntime::new("test", Some(sessions_dir)));
+        let restored = runtime.get(&current.id).expect("reloaded current session");
+        assert_eq!(restored.queue.paused, Some(true));
+        assert_eq!(restored.queue.items[0]["references"], json!([reference]));
+        let reloaded_target = runtime
+            .get("ses_0000000000002")
+            .expect("reloaded target session");
+        let attachments = Arc::new(AiSessionConversationAttachmentStore::new(directory.path()));
+        let controller = AiSessionController::new(
+            runtime.clone(),
+            attachments.clone(),
+            Arc::new(attachments.draft_streams()),
+            None,
+        );
+        let provider = Arc::new(TerminalResourceProvider::default());
+        controller.register_provider(provider.clone());
+        set_resource_dispatch_sources(
+            &controller,
+            terminal_resource_app_sessions(Vec::new()),
+            Arc::new(std::sync::Mutex::new(vec![reloaded_target])),
+        );
+        runtime
+            .update(&current.id, |session| {
+                session.status = "idle".to_string();
+                session.phase = "unknown".to_string();
+                session.active_turn_id = None;
+                Ok(true)
+            })
+            .expect("idle session");
+        runtime
+            .set_queue_paused(&current.id, false)
+            .expect("resume queue");
+
+        let dispatched = controller
+            .send_next_queued_message(&current.id)
+            .await
+            .expect("dispatch after restart")
+            .expect("provider acknowledgement");
+        assert_eq!(
+            dispatched.action.queue_id.as_deref(),
+            Some(queue_id.as_str())
+        );
+        assert!(dispatched.session.queue.items.is_empty());
+        let messages = provider
+            .messages
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert_eq!(messages.len(), 1);
+        assert!(messages[0]
+            .message
+            .contains("AI Session: Session ses_0000000000002"));
+        assert!(messages[0].references.is_empty());
+        assert!(!dispatched
+            .session
+            .user_prompt
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Referenced resources"));
     }
 
     #[test]

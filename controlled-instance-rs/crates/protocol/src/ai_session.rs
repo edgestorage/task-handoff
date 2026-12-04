@@ -9,6 +9,12 @@ pub const AI_SESSION_NEXT_INPUT_SUGGESTION_MAX_CHARS: usize = 160;
 pub const AI_SESSION_NEXT_INPUT_SUGGESTION_ERROR_MAX_CHARS: usize = 1000;
 pub const AI_SESSION_SENDER_CONTROL_PLANE_HEADER: &str =
     "x-task-handoff-ai-session-sender-control-plane-id";
+pub const AI_SESSION_RESOURCE_MENTION_MAX_CANDIDATES: usize = 100;
+pub const AI_SESSION_RESOURCE_MENTION_DESCRIPTION_MAX_LENGTH: usize = 1000;
+pub const AI_SESSION_RESOURCE_MENTION_SUMMARY_MAX_LENGTH: usize = 1000;
+pub const AI_SESSION_TERMINAL_SNAPSHOT_DEFAULT_TAIL_LINES: usize = 200;
+pub const AI_SESSION_TERMINAL_SNAPSHOT_MAX_TAIL_LINES: usize = 2000;
+pub const AI_SESSION_TERMINAL_SNAPSHOT_MAX_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -246,6 +252,7 @@ fn has_subagent_lineage(lineage: Option<&Value>) -> bool {
 pub struct AiSessionConsumerProjection {
     pub subagents: bool,
     pub next_input_suggestion: bool,
+    pub resource_mentions: bool,
 }
 
 pub fn project_ai_sessions_snapshot_for_consumer(
@@ -262,6 +269,11 @@ pub fn project_ai_sessions_snapshot_for_consumer(
         if !consumer.next_input_suggestion {
             session.next_input_suggestion = None;
             session.next_input_suggestion_error = None;
+        }
+        if !consumer.resource_mentions {
+            for item in &mut session.queue.items {
+                project_ai_session_queue_item_resource_mentions(item);
+            }
         }
     }
     snapshot
@@ -297,6 +309,48 @@ fn project_ai_session_summary_value(summary: &mut Value, consumer: AiSessionCons
     if !consumer.next_input_suggestion {
         object.remove("nextInputSuggestion");
         object.remove("nextInputSuggestionError");
+    }
+    if !consumer.resource_mentions {
+        if let Some(items) = object
+            .get_mut("queue")
+            .and_then(|queue| queue.get_mut("items"))
+            .and_then(Value::as_array_mut)
+        {
+            for item in items {
+                project_ai_session_queue_item_resource_mentions(item);
+            }
+        }
+    }
+}
+
+fn project_ai_session_queue_item_resource_mentions(item: &mut Value) {
+    let Some(record) = item.as_object_mut() else {
+        return;
+    };
+    if let Some(references) = record.get_mut("references").and_then(Value::as_array_mut) {
+        references.retain(|reference| {
+            !matches!(
+                reference.get("kind").and_then(Value::as_str),
+                Some("terminal" | "ai-session")
+            )
+        });
+    }
+    let remove_mentions =
+        if let Some(mentions) = record.get_mut("mentions").and_then(Value::as_array_mut) {
+            mentions.retain(|span| {
+                !matches!(
+                    span.get("reference")
+                        .and_then(|reference| reference.get("kind"))
+                        .and_then(Value::as_str),
+                    Some("terminal" | "ai-session")
+                )
+            });
+            mentions.is_empty()
+        } else {
+            false
+        };
+    if remove_mentions {
+        record.remove("mentions");
     }
 }
 
@@ -452,6 +506,169 @@ pub struct AiSessionMentionCatalog {
     pub candidates: Vec<AiSessionMentionCandidate>,
     #[serde(default)]
     pub diagnostics: Vec<AiSessionMentionDiagnostic>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+pub enum AiSessionResourceMentionKind {
+    #[serde(rename = "terminal")]
+    Terminal,
+    #[serde(rename = "ai-session")]
+    AiSession,
+}
+
+impl AiSessionResourceMentionKind {
+    pub const fn scheme(self) -> &'static str {
+        match self {
+            Self::Terminal => "terminal",
+            Self::AiSession => "session",
+        }
+    }
+}
+
+fn valid_resource_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.chars().count() <= 240
+        && !value.chars().any(|character| {
+            is_js_whitespace(character) || matches!(character, '/' | '\\' | '?' | '#' | '\0')
+        })
+}
+
+fn is_js_whitespace(character: char) -> bool {
+    matches!(
+        character,
+        '\t'..='\r'
+            | ' '
+            | '\u{a0}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200a}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{202f}'
+            | '\u{205f}'
+            | '\u{3000}'
+            | '\u{feff}'
+    )
+}
+
+pub fn parse_ai_session_resource_mention_path(kind: &str, value: &str) -> Option<(String, String)> {
+    let scheme = match kind {
+        "terminal" => "terminal",
+        "ai-session" => "session",
+        _ => return None,
+    };
+    let remainder = value.strip_prefix(&format!("{scheme}://"))?;
+    let mut segments = remainder.split('/');
+    let instance_id = segments.next()?;
+    let resource_id = segments.next()?;
+    if segments.next().is_some()
+        || !valid_resource_id(instance_id)
+        || instance_id.chars().count() > 160
+        || !valid_resource_id(resource_id)
+    {
+        return None;
+    }
+    Some((instance_id.to_string(), resource_id.to_string()))
+}
+
+pub fn create_ai_session_resource_mention_path(
+    kind: AiSessionResourceMentionKind,
+    instance_id: &str,
+    resource_id: &str,
+) -> Option<String> {
+    if !valid_resource_id(instance_id)
+        || instance_id.chars().count() > 160
+        || !valid_resource_id(resource_id)
+    {
+        return None;
+    }
+    Some(format!("{}://{instance_id}/{resource_id}", kind.scheme()))
+}
+
+pub fn ai_session_resource_mention_matches_instance(
+    kind: &str,
+    path: &str,
+    instance_id: &str,
+) -> bool {
+    parse_ai_session_resource_mention_path(kind, path)
+        .is_some_and(|(target_instance_id, _)| target_instance_id == instance_id)
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum AiSessionResourceMentionStatus {
+    Created,
+    Starting,
+    Running,
+    Waiting,
+    Idle,
+    Stopping,
+    Stopped,
+    Exited,
+    Failed,
+    Closed,
+    Terminated,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiSessionResourceMentionCandidate {
+    pub kind: AiSessionResourceMentionKind,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub path: String,
+    pub status: AiSessionResourceMentionStatus,
+    pub cwd: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiSessionResourceMentionCatalog {
+    pub session_id: String,
+    pub cwd: String,
+    pub query: String,
+    #[serde(default)]
+    pub candidates: Vec<AiSessionResourceMentionCandidate>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiSessionTerminalSnapshotQuery {
+    #[serde(default = "default_terminal_snapshot_tail_lines")]
+    pub tail: usize,
+}
+
+impl Default for AiSessionTerminalSnapshotQuery {
+    fn default() -> Self {
+        Self {
+            tail: default_terminal_snapshot_tail_lines(),
+        }
+    }
+}
+
+fn default_terminal_snapshot_tail_lines() -> usize {
+    AI_SESSION_TERMINAL_SNAPSHOT_DEFAULT_TAIL_LINES
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiSessionTerminalSnapshot {
+    pub instance_id: String,
+    pub app_session_id: String,
+    pub title: String,
+    pub status: AiSessionResourceMentionStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    pub content: String,
+    pub requested_lines: usize,
+    pub line_count: usize,
+    pub column_count: usize,
+    pub byte_count: usize,
+    pub truncated: bool,
+    pub captured_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -725,6 +942,164 @@ mod tests {
         assert_eq!(command, serde_json::json!({ "command": "compact" }));
     }
 
+    #[test]
+    fn resource_mentions_keep_canonical_paths_and_node_wire_shapes() {
+        assert_eq!(
+            create_ai_session_resource_mention_path(
+                AiSessionResourceMentionKind::Terminal,
+                "ins_0000000000001",
+                "app_0000000000001",
+            ),
+            Some("terminal://ins_0000000000001/app_0000000000001".to_string())
+        );
+        assert_eq!(
+            create_ai_session_resource_mention_path(
+                AiSessionResourceMentionKind::AiSession,
+                "ins_0000000000001",
+                "ses_0000000000001",
+            ),
+            Some("session://ins_0000000000001/ses_0000000000001".to_string())
+        );
+        assert_eq!(
+            parse_ai_session_resource_mention_path(
+                "terminal",
+                "terminal://ins_0000000000001/app_0000000000001"
+            ),
+            Some((
+                "ins_0000000000001".to_string(),
+                "app_0000000000001".to_string()
+            ))
+        );
+        for path in [
+            "terminal://ins_0000000000001",
+            "terminal://ins_0000000000001/app_1/extra",
+            "terminal://ins_0000000000001/app 1",
+            "terminal://ins_0000000000001/app?1",
+            "terminal://ins_0000000000001/app#1",
+            "terminal://ins_0000000000001/app\\1",
+            "terminal://ins_0000000000001/app\u{feff}1",
+            "terminal://ins\u{feff}0000000000001/app_1",
+            "session://ins_0000000000001/ses_1",
+        ] {
+            assert_eq!(
+                parse_ai_session_resource_mention_path("terminal", path),
+                None,
+                "{path}"
+            );
+        }
+        assert!(ai_session_resource_mention_matches_instance(
+            "ai-session",
+            "session://ins_0000000000001/ses_0000000000001",
+            "ins_0000000000001"
+        ));
+        assert!(!ai_session_resource_mention_matches_instance(
+            "ai-session",
+            "session://ins_0000000000001/ses_0000000000001",
+            "ins_0000000000002"
+        ));
+
+        let candidate: AiSessionResourceMentionCandidate =
+            serde_json::from_value(serde_json::json!({
+                "kind": "ai-session",
+                "name": "Planner",
+                "path": "session://ins_0000000000001/ses_0000000000001",
+                "status": "waiting",
+                "cwd": "/workspace",
+                "summary": "waiting for review"
+            }))
+            .expect("resource candidate");
+        let candidate = serde_json::to_value(candidate).expect("candidate serializes");
+        assert_eq!(candidate["kind"], "ai-session");
+        assert_eq!(candidate["status"], "waiting");
+        assert!(candidate.get("description").is_none());
+
+        let query: AiSessionTerminalSnapshotQuery =
+            serde_json::from_value(serde_json::json!({})).expect("default query");
+        assert_eq!(query.tail, AI_SESSION_TERMINAL_SNAPSHOT_DEFAULT_TAIL_LINES);
+        let snapshot = AiSessionTerminalSnapshot {
+            instance_id: "ins_0000000000001".to_string(),
+            app_session_id: "app_0000000000001".to_string(),
+            title: "Build terminal".to_string(),
+            status: AiSessionResourceMentionStatus::Running,
+            cwd: Some("/workspace".to_string()),
+            content: "one\ntwo".to_string(),
+            requested_lines: 200,
+            line_count: 2,
+            column_count: 80,
+            byte_count: 7,
+            truncated: false,
+            captured_at: "2026-12-03T00:00:00.000Z".to_string(),
+        };
+        assert_eq!(
+            serde_json::to_value(snapshot).expect("snapshot serializes")["appSessionId"],
+            "app_0000000000001"
+        );
+    }
+
+    #[test]
+    fn resource_mentions_are_stripped_from_queue_projection_by_default() {
+        let mut summary = summary_value("ses_0000000000002", None);
+        summary["queue"] = serde_json::json!({
+            "revision": 3,
+            "pendingCount": 1,
+            "items": [{
+                "id": "queue_1",
+                "message": "@docs @term",
+                "references": [
+                    { "kind": "skill", "name": "docs", "path": "/workspace/.agents/skills/docs/SKILL.md" },
+                    { "kind": "terminal", "name": "Build", "path": "terminal://ins_0000000000001/app_0000000000001" }
+                ],
+                "mentions": [
+                    { "start": 0, "end": 5, "reference": { "kind": "skill", "name": "docs", "path": "/workspace/.agents/skills/docs/SKILL.md" } },
+                    { "start": 6, "end": 11, "reference": { "kind": "terminal", "name": "Build", "path": "terminal://ins_0000000000001/app_0000000000001" } }
+                ],
+                "createdAt": "2026-12-03T00:00:00.000Z",
+                "updatedAt": "2026-12-03T00:00:00.000Z"
+            }]
+        });
+        let mut payload = serde_json::json!({
+            "meta": { "revision": 2 },
+            "snapshot": {
+                "runningCount": 1,
+                "waitingCount": 0,
+                "staleCount": 0,
+                "sessions": [summary],
+                "updatedAt": "2026-12-03T00:00:00.000Z"
+            }
+        });
+        let retained_payload = payload.clone();
+        project_ai_session_stream_event_payload_for_consumer(
+            "ai-session.snapshot",
+            &mut payload,
+            AiSessionConsumerProjection {
+                subagents: true,
+                next_input_suggestion: true,
+                resource_mentions: false,
+            },
+        );
+        let item = &payload["snapshot"]["sessions"][0]["queue"]["items"][0];
+        assert_eq!(item["references"].as_array().expect("references").len(), 1);
+        assert_eq!(item["references"][0]["kind"], "skill");
+        assert_eq!(item["mentions"].as_array().expect("mentions").len(), 1);
+        assert_eq!(item["mentions"][0]["reference"]["kind"], "skill");
+
+        let mut retained = retained_payload;
+        project_ai_session_stream_event_payload_for_consumer(
+            "ai-session.snapshot",
+            &mut retained,
+            AiSessionConsumerProjection {
+                subagents: true,
+                next_input_suggestion: true,
+                resource_mentions: true,
+            },
+        );
+        let item = &retained["snapshot"]["sessions"][0]["queue"]["items"][0];
+        assert_eq!(item["references"].as_array().expect("references").len(), 2);
+        assert_eq!(item["references"][1]["kind"], "terminal");
+        assert_eq!(item["mentions"].as_array().expect("mentions").len(), 2);
+        assert_eq!(item["mentions"][1]["reference"]["kind"], "terminal");
+    }
+
     fn summary_value(id: &str, lineage: Option<Value>) -> Value {
         serde_json::json!({
             "id": id,
@@ -776,6 +1151,7 @@ mod tests {
             AiSessionConsumerProjection {
                 subagents: false,
                 next_input_suggestion: false,
+                resource_mentions: false,
             },
         );
         assert!(flat.sessions[0].lineage.is_none());
@@ -786,6 +1162,7 @@ mod tests {
             AiSessionConsumerProjection {
                 subagents: true,
                 next_input_suggestion: true,
+                resource_mentions: true,
             },
         );
         assert_eq!(nested.sessions[0].lineage, subagent);
@@ -832,6 +1209,7 @@ mod tests {
             AiSessionConsumerProjection {
                 subagents: true,
                 next_input_suggestion: true,
+                resource_mentions: false,
             },
         );
         let projected_session = &snapshot_payload["snapshot"]["sessions"][0];
@@ -865,6 +1243,7 @@ mod tests {
             AiSessionConsumerProjection {
                 subagents: false,
                 next_input_suggestion: false,
+                resource_mentions: false,
             },
         );
         assert!(delta["events"][0]["payload"]["upserted"][0]

@@ -89,6 +89,13 @@ export type TerminalScreenSnapshot = {
   rows: number;
 };
 
+export type TerminalPlainTextSnapshot = {
+  content: string;
+  lineCount: number;
+  columnCount: number;
+  truncated: boolean;
+};
+
 export class TerminalScreenState {
   private readonly terminal: SynchronousHeadlessTerminal;
   private readonly serializer = new SerializeAddon();
@@ -132,7 +139,48 @@ export class TerminalScreenState {
     };
   }
 
+  plainTextSnapshot({ tailLines, maxBytes }: { tailLines: number; maxBytes: number }): TerminalPlainTextSnapshot {
+    const lines = this.plainTextLines();
+    const lineCount = lines.length;
+    const selected = lines.slice(Math.max(0, lineCount - Math.max(1, tailLines)));
+    let content = selected.join("\n");
+    let truncated = selected.length < lineCount;
+    const byteLimited = truncateUtf8Tail(content, maxBytes);
+    if (byteLimited.truncated) {
+      content = byteLimited.value;
+      truncated = true;
+    }
+    return {
+      content,
+      lineCount,
+      columnCount: this.terminal.cols,
+      truncated,
+    };
+  }
+
+  private plainTextLines() {
+    const buffer = this.terminal.buffer.active;
+    const lines: string[] = [];
+    for (let index = 0; index < buffer.length; index += 1) {
+      const line = buffer.getLine(index);
+      if (!line) continue;
+      const text = line.translateToString(true);
+      if (line.isWrapped && lines.length > 0) lines[lines.length - 1] += text;
+      else lines.push(text);
+    }
+    while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+    return lines;
+  }
+
   dispose() {
     this.terminal.dispose();
   }
+}
+
+function truncateUtf8Tail(value: string, maxBytes: number) {
+  const encoded = Buffer.from(value, "utf8");
+  if (encoded.length <= maxBytes) return { value, truncated: false };
+  let start = encoded.length - maxBytes;
+  while (start < encoded.length && (encoded[start] & 0xc0) === 0x80) start += 1;
+  return { value: encoded.subarray(start).toString("utf8"), truncated: true };
 }

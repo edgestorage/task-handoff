@@ -270,6 +270,7 @@ export function controlledInstanceCapabilities(
       repositoryWorktreeMoveToMain: true,
       aiSessionSendIdempotency: true,
       aiSessionMessageMentions: true,
+      aiSessionResourceMentions: true,
       aiSessionQueuePause: true,
       aiSessionAttachmentOnlyMessages: true,
       aiSessionTimeline: availableTimeline,

@@ -62,11 +62,15 @@ test("Claude projects workspace references into the daemon reply text", async ()
       },
     );
 
-    await bridge.startMessage(current, { message: "Review these", references });
+    await bridge.startMessage(current, {
+      message: "Review these",
+      providerMessage: "Review these\n\n[provider dispatch context]",
+      references,
+    });
 
     assert.equal(calls.length, 1);
     assert.equal(calls[0].short, "a1b2c3d4");
-    assert.equal(calls[0].text, "Review these\n\n文件路径：src/main.ts\n目录路径：src/nested\n");
+    assert.equal(calls[0].text, "Review these\n\n[provider dispatch context]\n\n文件路径：src/main.ts\n目录路径：src/nested\n");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -86,12 +90,17 @@ test("OpenCode projects workspace references into the prompt text part", async (
     bridge.client = {
       promptAsync: async (...args) => promptCalls.push(args),
     };
-    await bridge.startMessage(current, { message: "Review these", messageId: "msg_references", references });
+    await bridge.startMessage(current, {
+      message: "Review these",
+      providerMessage: "Review these\n\n[provider dispatch context]",
+      messageId: "msg_references",
+      references,
+    });
 
     assert.equal(promptCalls.length, 1);
     assert.deepEqual(promptCalls[0][3], [{
       type: "text",
-      text: "Review these\n\n文件路径：src/main.ts\n目录路径：src/nested",
+      text: "Review these\n\n[provider dispatch context]\n\n文件路径：src/main.ts\n目录路径：src/nested",
     }]);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

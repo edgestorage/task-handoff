@@ -196,6 +196,7 @@ function defaultControlledInstanceFeatures() {
     appInstallEnvironment: emptyAppInstallEnvironmentCapabilities(),
     aiSessionSendIdempotency: false,
     aiSessionMessageMentions: false,
+    aiSessionResourceMentions: false,
     aiSessionQueuePause: false,
     aiSessionAttachmentOnlyMessages: false,
     aiSessionTimeline: emptyAiSessionTimelineCapabilities(),
@@ -391,6 +392,8 @@ export const ControlledInstanceFeatureCapabilitiesSchema = z.object({
   aiSessionSendIdempotency: z.boolean().optional(),
   // Compatibility for v0.0.65: only instances declaring this capability accept mention positions on writes.
   aiSessionMessageMentions: z.boolean().optional(),
+  // Additive capability: absence means resource mention discovery and spans are unsupported.
+  aiSessionResourceMentions: z.boolean().optional(),
   // Compatibility for v0.0.35: absence means the AI Session queue route does
   // not expose the pause/resume control.
   aiSessionQueuePause: z.boolean().optional(),
@@ -471,6 +474,7 @@ type NormalizedControlledInstanceCapabilities = ControlledInstanceCapabilities &
     repositoryWorktreeMoveToMain: boolean;
     aiSessionSendIdempotency: boolean;
     aiSessionMessageMentions: boolean;
+    aiSessionResourceMentions: boolean;
     aiSessionAttachmentOnlyMessages: boolean;
     privateModelCatalog: boolean;
     browserTunnel: boolean;
@@ -521,6 +525,7 @@ export function normalizeControlledInstanceCapabilities(capabilities: unknown): 
     "repositoryWorktreeMoveToMain",
     "aiSessionSendIdempotency",
     "aiSessionMessageMentions",
+    "aiSessionResourceMentions",
     "aiSessionQueuePause",
     "aiSessionAttachmentOnlyMessages",
   ] as const) {
@@ -730,6 +735,19 @@ export function supportsAiSessionSendIdempotency(capabilities: unknown) {
 
 export function supportsAiSessionMessageMentions(capabilities: unknown) {
   return normalizeControlledInstanceCapabilities(capabilities).features.aiSessionMessageMentions;
+}
+
+export function supportsAiSessionResourceMentions(capabilities: unknown) {
+  return normalizeControlledInstanceCapabilities(capabilities).features.aiSessionResourceMentions;
+}
+
+/**
+ * Terminal snapshots ship with the resource mention capability. Keep this
+ * derived until an instance can expose one without the other; a second wire
+ * flag would create two authorities for the same rollout boundary.
+ */
+export function supportsAiSessionTerminalSnapshot(capabilities: unknown) {
+  return supportsAiSessionResourceMentions(capabilities);
 }
 
 export function supportsAiSessionQueuePause(capabilities: unknown) {

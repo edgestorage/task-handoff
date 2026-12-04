@@ -19,7 +19,9 @@ test("AI Session mentions capability is additive and N-1 safe", () => {
     skills: false,
     plugins: false,
     apps: false,
-    references: { files: false, directories: false },
+    terminal: false,
+    aiSessions: false,
+    references: { files: false, directories: false, terminal: false, aiSessions: false },
   });
   assert.equal(hasAiSessionMentions(normalizeAiSessionMentionCapabilities(legacy)), false);
 
@@ -67,7 +69,7 @@ test("workspace reference binding is independently additive for N-1 instances", 
     },
   });
   assert.equal(malformed.files, true);
-  assert.deepEqual(malformed.references, { files: false, directories: false });
+  assert.deepEqual(malformed.references, { files: false, directories: false, terminal: false, aiSessions: false });
 });
 
 test("malformed mentions disable only the mention feature domain", () => {

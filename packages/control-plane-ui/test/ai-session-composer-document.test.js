@@ -11,7 +11,7 @@ const schema = new Schema({ nodes: {
   paragraph: { content: "inline*" },
   text: { group: "inline" },
   hardBreak: { group: "inline", inline: true },
-  aiSessionMention: { group: "inline", inline: true, atom: true, attrs: { id: {}, token: {}, reference: {} } },
+  aiSessionMention: { group: "inline", inline: true, atom: true, attrs: { id: {}, token: {}, reference: {}, preview: { default: null } } },
 } });
 
 const reference = { kind: "file", name: "README.md", path: "docs/README.md" };
@@ -42,4 +42,31 @@ test("plain paste never creates mention nodes and keeps line breaks", () => {
   const next = composerDraft(shifted.doc);
   assert.equal(next.value, "@README.md\n@README.md" + value);
   assert.deepEqual(next.bindings, [{ ...binding, start: 25, end: 35 }]);
+});
+
+test("resource draft labels keep their presentation preview and delete as one atom", () => {
+  const resource = {
+    kind: "terminal",
+    name: "Build shell",
+    path: "terminal://ins_0000000000001/app_0000000000001",
+  };
+  const resourceBinding = {
+    id: "terminal",
+    token: "@Build-shell",
+    start: 4,
+    end: 16,
+    reference: resource,
+    preview: { status: "running", cwd: "/workspace" },
+  };
+  const resourceValue = "Run @Build-shell now";
+  const resourceDoc = schema.node("doc", null, [schema.node("paragraph", null, composerFragment(schema, resourceValue, [resourceBinding]))]);
+  assert.deepEqual(composerDraft(resourceDoc).bindings, [resourceBinding]);
+
+  const state = EditorState.create({ doc: resourceDoc, plugins: [history()] });
+  const deleted = state.apply(closeHistory(state.tr.delete(composerPosition(resourceDoc, 4), composerPosition(resourceDoc, 16))));
+  assert.deepEqual(composerDraft(deleted.doc).bindings, []);
+  assert.equal(composerDraft(deleted.doc).value, "Run  now");
+  assert.equal(undo(deleted, (transaction) => {
+    assert.deepEqual(composerDraft(deleted.apply(transaction).doc).bindings, [resourceBinding]);
+  }), true);
 });

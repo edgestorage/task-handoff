@@ -1,5 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
-import { AiSessionConversationAttachmentSchema, aiSessionMessageHasContent, sameAiSessionModelSelection } from "@task-handoff/protocol/ai-sessions";
+import {
+  AiSessionConversationAttachmentSchema,
+  aiSessionMessageHasContent,
+  isAiSessionResourceMentionKind,
+  sameAiSessionModelSelection,
+} from "@task-handoff/protocol/ai-sessions";
 import type {
   AiSessionActionResult,
   AiSessionApprovalInput,
@@ -24,6 +29,7 @@ import { aiSessionToolActivityWindow } from "./ai-session-tool-activity-window.t
 import type { AiSessionAgentToolName } from "@task-handoff/protocol/ai-session-agent-tools";
 import type { AiSessionRegistry } from "./ai-session-registry";
 import { aiSessionAttachmentMetas } from "./ai-session/persistence";
+import { buildResourceDispatchContext } from "./ai-session-resource-mentions";
 
 export type AiSessionSendInput = {
   message: string;
@@ -34,6 +40,8 @@ export type AiSessionSendInput = {
   references?: AiSessionReference[];
   mentions?: AiSessionMentionSpan[];
   permissionMode?: AiSessionPermissionMode;
+  /** Internal provider-only text with dispatch context; never persisted as user-visible text. */
+  providerMessage?: string;
   /** Internal controlled-instance identity; never accepted from the public wire model. */
   messageId?: string;
   userMessageAttachments?: AiSessionConversationAttachment[];
@@ -136,6 +144,11 @@ export type AiSessionProviderTimelineCapabilities = {
   liveItems: boolean;
 };
 
+export type AiSessionControllerOptions = {
+  instanceId?: string;
+  appSessions?: () => readonly unknown[];
+};
+
 export interface AiSessionControlProvider {
   readonly agent: string;
   createSession?(input: AiSessionProviderCreateInput): Promise<AiSessionProviderCreateResult>;
@@ -220,6 +233,7 @@ export class AiSessionController {
   constructor(
     private readonly registry: AiSessionRegistry,
     private readonly resolveStoryAgentTools?: (session: AiSessionStatus) => Promise<AiSessionAgentToolName[]>,
+    private readonly options: AiSessionControllerOptions = {},
   ) {}
 
   register(provider: AiSessionControlProvider) {
@@ -439,8 +453,9 @@ export class AiSessionController {
         : this.resolveStoryAgentTools
         ? await this.resolveStoryAgentTools(session)
         : undefined;
+      const providerInput = this.prepareProviderDispatch(session, input);
       const result = await start.call(provider, session, {
-        ...input,
+        ...providerInput,
         ...(storyAgentTools !== undefined ? { storyAgentTools } : {}),
       });
       const updated = this.registry.recordAcceptedMessageSender(session.id, input.senderControlPlaneId);
@@ -482,7 +497,7 @@ export class AiSessionController {
       throw aiSessionControlError("AI_SESSION_STEER_UNSUPPORTED", `${session.agent} sessions do not support turn steering.`, 400);
     }
     try {
-      const result = await steer.call(provider, session, input);
+      const result = await steer.call(provider, session, this.prepareProviderDispatch(session, input));
       const updated = this.registry.recordAcceptedMessageSender(session.id, input.senderControlPlaneId);
       if (input.messageId) this.registry.commitMessageAttachments(session.id, input.messageId, result?.turnId || session.activeTurnId);
       return updated ? { ...result, session: updated } : result;
@@ -511,6 +526,25 @@ export class AiSessionController {
       messageId,
       attachments: staged.providerAttachments,
       userMessageAttachments: staged.attachments,
+    };
+  }
+
+  private prepareProviderDispatch(session: AiSessionStatus, input: AiSessionSendInput): AiSessionSendInput {
+    const references = input.references || [];
+    if (!references.some((reference) => isAiSessionResourceMentionKind(reference.kind))) return input;
+    const context = buildResourceDispatchContext({
+      instanceId: this.options.instanceId || "",
+      currentSessionId: session.id,
+      appSessions: this.options.appSessions?.() || [],
+      aiSessions: this.registry.list(),
+      references,
+    });
+    return {
+      ...input,
+      references: references.filter((reference) => !isAiSessionResourceMentionKind(reference.kind)),
+      ...(context ? {
+        providerMessage: [input.message.trim(), context].filter(Boolean).join("\n\n"),
+      } : {}),
     };
   }
 

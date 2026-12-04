@@ -14,6 +14,7 @@ mod persistence_settings;
 mod provider;
 mod provider_snapshot;
 mod references;
+mod resource_mentions;
 mod skill_mentions;
 mod timeline;
 mod title;
@@ -61,7 +62,7 @@ pub use codex_app_server::{
 pub use history::{AiSessionHistoryError, AiSessionHistoryRetentionResult, AiSessionHistoryStore};
 pub use mention_spans::{
     ai_session_mention_targets_match, read_ai_session_mention_spans, AiSessionMentionSpan,
-    AI_SESSION_MENTIONS_HEADER,
+    AI_SESSION_MENTIONS_HEADER, AI_SESSION_RESOURCE_MENTIONS_HEADER,
 };
 pub use next_input::{
     ai_session_next_input_context, ai_session_next_input_messages_are_strict_prefix,
@@ -95,6 +96,11 @@ pub use provider::{
 };
 pub use provider_snapshot::ProviderSessionSnapshot;
 pub use references::is_workspace_reference_path;
+pub use resource_mentions::{
+    build_terminal_resource_dispatch_context, normalize_terminal_resource_target,
+    TerminalResourceTarget, AI_SESSION_TERMINAL_DISPATCH_CONTEXT_MAX_LENGTH,
+    AI_SESSION_TERMINAL_DISPATCH_ITEM_MAX_LENGTH,
+};
 pub use timeline::{
     ai_session_timeline_item_revision, ai_session_timeline_revision,
     ai_session_tool_activity_window, sync_ai_session_timeline_items, validate_known_timeline_items,

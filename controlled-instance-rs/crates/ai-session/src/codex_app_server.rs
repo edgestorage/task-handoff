@@ -2999,6 +2999,7 @@ impl AiSessionControlProvider for CodexAppServerProvider {
             hierarchy: Some(AiSessionHierarchyCapabilities {
                 subagents: true,
                 next_input_suggestion: true,
+                resource_mentions: true,
             }),
             mentions: Some(AiSessionMentionCapabilities::all()),
         }
@@ -6279,6 +6280,45 @@ mod tests {
                 "path": "/tmp/review/SKILL.md",
             })]
         );
+    }
+
+    #[test]
+    fn resource_dispatch_context_reaches_codex_as_text_without_native_mentions() {
+        let context = "[Referenced resources - metadata only]\nAI Session: Planner\n- reference: session://ins_resource_dispatch/ses_target\n[/Referenced resources]";
+        let message = format!("Inspect resources\n\n{context}");
+        let input = ProviderMessage {
+            message: message.clone(),
+            attachments: Vec::new(),
+            references: Vec::new(),
+            permission_mode: None,
+            message_id: Some("msg_resource_context".to_string()),
+            user_message_attachments: Vec::new(),
+            story_agent_tools: None,
+        };
+        let session: AiSession = serde_json::from_value(json!({
+            "id": "session_resource_context",
+            "agent": "codex",
+            "cwd": std::env::temp_dir().display().to_string(),
+            "status": "idle",
+            "phase": "unknown"
+        }))
+        .expect("session");
+
+        let (projected, inputs) =
+            prepare_inputs(&session, &input).expect("resource context inputs");
+
+        assert_eq!(projected, message);
+        assert_eq!(
+            inputs,
+            vec![json!({
+                "type": "text",
+                "text": message,
+                "text_elements": [],
+            })]
+        );
+        assert!(!inputs
+            .iter()
+            .any(|input| input.get("type").and_then(Value::as_str) == Some("mention")));
     }
 
     #[cfg(unix)]

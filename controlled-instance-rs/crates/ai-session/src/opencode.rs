@@ -2406,6 +2406,7 @@ impl AiSessionControlProvider for OpenCodeSessionProvider {
             hierarchy: Some(AiSessionHierarchyCapabilities {
                 subagents: true,
                 next_input_suggestion: true,
+                resource_mentions: true,
             }),
             mentions: Some(AiSessionMentionCapabilities::workspace_and_skills()),
         }
@@ -4504,6 +4505,45 @@ mod tests {
                 "text": "Review these\n\n文件路径：src/main.ts\n目录路径：src/nested"
             })]
         );
+    }
+
+    #[tokio::test]
+    async fn resource_dispatch_context_reaches_opencode_as_one_text_part_without_native_mentions() {
+        let root = tempfile::tempdir().unwrap();
+        let session: AiSession = serde_json::from_value(json!({
+            "id": "session_resource_context",
+            "agent": "opencode",
+            "providerSessionId": "provider_resource_context",
+            "cwd": root.path().to_string_lossy(),
+            "status": "idle",
+            "phase": "unknown"
+        }))
+        .unwrap();
+        let provider = OpenCodeSessionProvider::new(Arc::new(TestConnection {
+            endpoint: "http://127.0.0.1:1".to_string(),
+            roots: vec![root.path().to_path_buf()],
+        }));
+        let context = "[Referenced resources - metadata only]\nAI Session: Planner\n- reference: session://ins_resource_dispatch/ses_target\n[/Referenced resources]";
+        let message = format!("Inspect resources\n\n{context}");
+        let input = ProviderMessage {
+            message: message.clone(),
+            attachments: Vec::new(),
+            references: Vec::new(),
+            permission_mode: None,
+            message_id: Some("msg_resource_context".to_string()),
+            user_message_attachments: Vec::new(),
+            story_agent_tools: None,
+        };
+        let references = resolve_references(&session, &input.references, true).unwrap();
+        let parts = provider
+            .prompt_parts(&session, &input, &references)
+            .await
+            .unwrap();
+
+        assert_eq!(parts, vec![json!({ "type": "text", "text": message })]);
+        assert!(!parts
+            .iter()
+            .any(|part| part.get("type").and_then(Value::as_str) == Some("mention")));
     }
 
     #[tokio::test]

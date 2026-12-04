@@ -99,6 +99,7 @@ test("ACP projects workspace references as path text and file resource links", {
     const session = registry.start({ ...created, agent: "gemini" });
     await provider.startMessage(session, {
       message: "Review these",
+      providerMessage: "Review these\n\n[provider dispatch context]",
       references: [
         { kind: "file", name: "main.ts", path: "src/main.ts" },
         { kind: "directory", name: "nested", path: "src/nested" },
@@ -112,7 +113,7 @@ test("ACP projects workspace references as path text and file resource links", {
     const prompt = captured(capture).find((request) => request.method === "session/prompt");
     assert.deepEqual(prompt.params.prompt[0], {
       type: "text",
-      text: "Review these\n\n文件路径：src/main.ts\n目录路径：src/nested",
+      text: "Review these\n\n[provider dispatch context]\n\n文件路径：src/main.ts\n目录路径：src/nested",
     });
     assert.deepEqual(prompt.params.prompt[1], {
       type: "resource_link",

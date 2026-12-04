@@ -1,6 +1,7 @@
 import { z } from "zod";
 import fs from "node:fs";
 import path from "node:path";
+import { AI_SESSION_TERMINAL_SNAPSHOT_MAX_TAIL_LINES } from "@task-handoff/protocol/ai-sessions";
 import { ThctlError, usageError } from "../errors.ts";
 import { openConnection, performWrite, type CliContext, type CliInvocation } from "../runtime.ts";
 import { optionString, parseWithSchema, readTokenFromStdin, requireArgument } from "./support.ts";
@@ -205,6 +206,24 @@ export async function appSessionLogs(context: CliContext, invocation: CliInvocat
   };
 }
 
+/** 当前屏幕的一次性只读快照；表格模式只输出纯文本，--json 保留服务端 wire 模型。 */
+export async function appSessionTerminal(context: CliContext, invocation: CliInvocation) {
+  const instanceId = requireArgument(invocation, "instanceId");
+  const appSessionId = requireArgument(invocation, "appSessionId");
+  const tail = optionalPositiveInteger(
+    optionString(invocation, "tail"),
+    "tail",
+    AI_SESSION_TERMINAL_SNAPSHOT_MAX_TAIL_LINES,
+  );
+  const connection = await openConnection(context);
+  const snapshot = await connection.client.appSessions.terminalSnapshot(instanceId, appSessionId, tail, context.signal);
+  if (context.output.json) return { data: snapshot };
+  return {
+    data: snapshot.content,
+    message: `Terminal \`${snapshot.appSessionId}\` (${snapshot.status}): ${snapshot.lineCount} line(s), ${snapshot.columnCount} column(s), ${snapshot.byteCount} byte(s)${snapshot.truncated ? ", truncated" : ""}; requested ${snapshot.requestedLines} trailing line(s), captured at ${snapshot.capturedAt}.`,
+  };
+}
+
 const APP_SESSION_SCREENSHOT_COLUMNS = [
   { key: "path", header: "path", width: 50 },
   { key: "size", header: "size" },
@@ -242,11 +261,12 @@ export async function appSessionScreenshot(context: CliContext, invocation: CliI
   };
 }
 
-function optionalPositiveInteger(value: string | undefined, option: string) {
+function optionalPositiveInteger(value: string | undefined, option: string, maximum?: number) {
   if (value === undefined) return undefined;
   const parsed = Number(value);
-  if (!Number.isInteger(parsed) || parsed <= 0) {
-    throw usageError("CLI_INVALID_OPTION", `--${option} must be a positive integer.`, { option, value });
+  if (!Number.isInteger(parsed) || parsed <= 0 || (maximum !== undefined && parsed > maximum)) {
+    const expectation = maximum === undefined ? "a positive integer" : `an integer between 1 and ${maximum}`;
+    throw usageError("CLI_INVALID_OPTION", `--${option} must be ${expectation}.`, { option, value, ...(maximum === undefined ? {} : { maximum }) });
   }
   return parsed;
 }

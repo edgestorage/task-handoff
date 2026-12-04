@@ -1296,6 +1296,7 @@ mod tests {
                     next_input_suggestion: entry["nextInputSuggestion"]
                         .as_bool()
                         .expect("nextInputSuggestion"),
+                    resource_mentions: entry["resourceMentions"].as_bool().unwrap_or(false),
                 },
             );
             let projected = &projected.sessions[0];

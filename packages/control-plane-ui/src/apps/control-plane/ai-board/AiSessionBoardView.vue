@@ -228,6 +228,8 @@
           @open-suggestion-settings="emit('openInstanceSettings', selectedCard.instance.id, 'ai')"
           @select-reasoning-effort="selectSelectedSessionReasoningEffort"
           @open-ai-session-app="openCardApp"
+          @open-app-session="(sessionId) => emit('openAppSession', selectedCard.instance.id, sessionId)"
+          @select-ai-session="selectCardBySession"
           @open-file="emit('openSessionFile', selectedCard.instance.id, selectedCard.session, $event)"
           @previous-prompt="previousPrompt(selectedCard)"
           @edit-queued-message="editSelectedQueuedMessage"
@@ -280,7 +282,7 @@ import { closeAiSession, editAiSessionQueuedMessage, interruptAiSession, markAiS
 import { controlPlaneQueryKeys } from "../../../api/queryKeys.ts";
 import { executeAiSessionCommand } from "../../../api/ai-session-commands";
 import { AI_SESSION_DEFAULT_REASONING_EFFORT, type AiSessionCommandInput, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
-import { hasAiSessionMentions, normalizeAiSessionMentionCapabilities, normalizeAiSessionModelSelectionCapabilities, normalizeAiSessionReasoningEffortCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
+import { normalizeAiSessionModelSelectionCapabilities, normalizeAiSessionReasoningEffortCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import { directoryAiSessionProviderCapability } from "@task-handoff/protocol/control-plane-directory";
 import { aiSessionModelSelectionAllowed, deriveAiSessionModelGroups } from "@task-handoff/control-plane-client";
 import { aiSessionApprovalDecisions } from "../action-inbox/aiSessionApprovals";
@@ -289,7 +291,7 @@ import { supportsAiSessionAttachmentOnlyMessages, supportsAiSessionMessageMentio
 import type { AiSessionComposerAttachment } from "../../../components/ai-session/AiSessionComposer.vue";
 import { prepareQueuedMessageEditAttachments, queuedMessageComposerAttachments, uploadAiSessionComposerAttachment } from "../../../components/ai-session/attachmentUpload";
 import { mentionMessageForBindings, type AiSessionMentionBinding } from "../../../components/ai-session/mentions";
-import { desktopRuntimePathAccess } from "../../../components/ai-session/useAiSessionMentions";
+import { aiSessionSessionMentionContext, desktopRuntimePathAccess } from "../../../components/ai-session/useAiSessionMentions";
 import { Button } from "../../../components/ui/button";
 import AiSessionForkConfirmDialog from "../../../components/ai-session/AiSessionForkConfirmDialog.vue";
 import {
@@ -359,6 +361,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   openAiSessionApp: [instance: InstanceWithAiSessions, session?: AiSessionSummary];
+  openAppSession: [instanceId: string, sessionId: string];
   openSessionFile: [instanceId: string, session: AiSessionSummary, path: string];
   openInstanceSettings: [instanceId: string, section: "ai" | "models"];
   resolveApproval: [instance: InstanceWithAiSessions, session: AiSessionSummary, decision: "allow" | "deny" | "skip"];
@@ -408,20 +411,15 @@ const commandTrigger = computed(() => controlPlaneSettings.data.value?.commandTr
 const mentionContext = computed(() => {
   const card = selectedCard.value;
   if (!card?.session.cwd) return undefined;
-  const mentions = normalizeAiSessionMentionCapabilities(
-    directoryAiSessionProviderCapability(card.instance.capabilities?.features, card.session.agent),
-  );
-  if (!hasAiSessionMentions(mentions)) return undefined;
-  return {
-    kind: "session" as const,
+  return aiSessionSessionMentionContext({
     instanceId: card.instance.id,
     sessionId: card.session.id,
     provider: card.session.agent,
     cwd: card.session.cwd,
-    mentions,
+    capabilities: card.instance.capabilities,
     runtimeType: card.instance.runtime?.type,
     runtimePathAccess: desktopRuntimePathAccess(card.instance),
-  };
+  });
 });
 const {
   boundTriggers,
@@ -915,6 +913,13 @@ function selectCard(key: string) {
   if (selectedCardKey.value !== key) selectedCardAtLatest.value = false;
   selectedCardKey.value = key;
   void nextTick(() => floatingDockEl.value?.focusComposer());
+}
+
+function selectCardBySession(instanceId: string, sessionId: string) {
+  const card = allCards.value.find((candidate) => (
+    candidate.instance.id === instanceId && candidate.session.id === sessionId
+  ));
+  if (card) selectCard(card.key);
 }
 
 function clearSelectedCard() {

@@ -14,7 +14,14 @@
       class="ai-session-user-prompt-content"
       :class="{ expanded, 'has-overflow': hasOverflow }"
     >
-      <AiSessionUserMessageContent v-if="prompt.content" :content="prompt.content" :mentions="prompt.mentions" :code-tools="codeTools" :open-path="openPath" />
+      <AiSessionUserMessageContent
+        v-if="prompt.content"
+        :content="prompt.content"
+        :mentions="prompt.mentions"
+        :code-tools="codeTools"
+        :open-path="openPath"
+        :reference-action="referenceAction"
+      />
     </div>
     <footer class="ai-session-user-prompt-actions" :aria-label="t('sessions.timeline.turnActions')">
       <button
@@ -52,10 +59,11 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Check, ChevronDown, Copy } from "@lucide/vue";
-import type { AiSessionMentionSpan, AiSessionUserMessageDetail } from "@task-handoff/protocol/ai-sessions";
+import type { AiSessionMentionSpan, AiSessionReference, AiSessionUserMessageDetail } from "@task-handoff/protocol/ai-sessions";
 import { Button } from "../ui/button";
 import AiSessionMessageAttachments from "./AiSessionMessageAttachments.vue";
 import AiSessionUserMessageContent from "./AiSessionUserMessageContent.vue";
+import type { AiSessionMentionReferenceAction } from "./resourceMentionNavigation";
 
 const props = withDefaults(defineProps<{
   codeTools?: { copiedLabel: string; copyLabel: string; plainTextLabel: string };
@@ -64,6 +72,7 @@ const props = withDefaults(defineProps<{
   sessionId?: string;
   userMessages?: AiSessionUserMessageDetail[];
   openPath?: (path: string) => void;
+  referenceAction?: (reference: AiSessionReference) => AiSessionMentionReferenceAction | undefined;
   timestamp: string;
   tone?: "detail" | "board";
 }>(), {

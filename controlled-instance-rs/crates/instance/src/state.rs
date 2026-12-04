@@ -595,6 +595,13 @@ impl AppState {
                     .join("ai-session-create-operations.json"),
             ),
         );
+        let terminal_resource_app_runtime = app_runtime.clone();
+        let resource_dispatch_ai_sessions = ai_sessions.clone();
+        ai_session_controller.set_resource_dispatch_source(
+            config.instance_id.clone(),
+            Arc::new(move || terminal_resource_app_runtime.list_sessions()),
+            Arc::new(move || resource_dispatch_ai_sessions.list()),
+        );
         ai_session_controller.register_provider(ai_session_codex.clone());
         ai_session_controller.register_provider(ai_session_claude.clone());
         // Provider registration is independent from executable availability.
@@ -3144,6 +3151,7 @@ fn controlled_instance_capabilities(
     }
     capabilities.features.ai_session_send_idempotency = true;
     capabilities.features.ai_session_message_mentions = true;
+    capabilities.features.ai_session_resource_mentions = true;
     capabilities.features.ai_session_queue_pause = true;
     capabilities.features.ai_session_attachment_only_messages = true;
     capabilities.features.private_model_catalog = true;

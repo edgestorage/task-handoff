@@ -559,6 +559,7 @@
         :loading="board.isLoading.value"
         :node-local-folders-by-node-id="nodeLocalFoldersByNodeId"
         @open-ai-session-app="openAiSessionAppFromBoard"
+        @open-app-session="focusAppSessionById"
         @open-session-file="openAiSessionFileFromBoard"
         @open-instance-settings="openInstanceSettings"
         @resolve-approval="resolveAiSessionApprovalAction"
@@ -639,6 +640,7 @@
         @launch-app="launchSelectedApp"
         @new-instance="newInstanceOpen = true"
         @open-ai-session-app="openAiSessionApp"
+        @open-app-session="focusAppSessionById"
         @open-th-mini-apps-catalog="openActiveThMiniAppsCatalog"
         @open-config-sync="openConfigSync"
         @open-repository-workspace="openRepositoryWorkspace"
@@ -1241,6 +1243,7 @@ const instanceNodeAction = (node: Node) => nodeConnectionAction(node.id);
 const signingOut = ref(false);
 const aiApprovalBusyKey = ref("");
 const boardSessionKeys = reactive<Record<string, string>>({});
+const pendingFocusedAppSession = ref<{ instanceId: string; sessionId: string }>();
 const desktopBridge = (window as Window & { taskHandoffDesktop?: DesktopBridge }).taskHandoffDesktop;
 const controlPlaneSettings = useControlPlaneSettingsQuery();
 watch(
@@ -2871,12 +2874,29 @@ async function openThMiniAppFromSettings(instanceId: string, appId: string) {
   await launchBoardSelectedApp(instance, appId);
 }
 
+function applyPendingFocusedAppSession() {
+  const pending = pendingFocusedAppSession.value;
+  if (!pending || activeInstanceId.value !== pending.instanceId) return;
+  if (!sessionTabs.value.some((session) => session.key === pending.sessionId)) return;
+  selectSession(pending.sessionId);
+  pendingFocusedAppSession.value = undefined;
+}
+
+watch(
+  [activeInstanceId, () => sessionTabs.value.map((session) => session.key).join("\n")],
+  applyPendingFocusedAppSession,
+);
+
 // Profile 运行会话的唯一权威入口：切换实例视图并聚焦该会话，不发起新的启动请求。
-function focusAppSession(instance: InstanceBoardItem, sessionId: string) {
+async function focusAppSession(instance: InstanceBoardItem, sessionId: string) {
+  const instanceChanged = activeInstanceId.value !== instance.id;
   setActiveInstance(instance.id);
   workbenchView.value = "instance";
   boardSessionKeys[instance.id] = sessionId;
   closeFloatingLayers();
+  pendingFocusedAppSession.value = { instanceId: instance.id, sessionId };
+  if (instanceChanged) await nextTick();
+  applyPendingFocusedAppSession();
   void refresh();
 }
 

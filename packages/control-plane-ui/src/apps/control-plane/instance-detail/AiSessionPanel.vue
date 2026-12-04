@@ -552,6 +552,7 @@
               :instance-id="instance.id"
               :conversation-session-id="historyDetail.item.id"
               :stored-turns="historyDetail.turns"
+              :reference-action="resourceMentionReferenceAction"
               @sticky-user-message-change="timelineStickyUserMessage = $event"
             />
           </section>
@@ -1107,6 +1108,7 @@
                     :timestamp="displayedPromptSnapshot.timestamp"
                     :user-messages="displayedPromptSnapshot.userMessages"
                     :open-path="selectedSession.id === displayedPromptSnapshot.sessionId ? (path) => openMarkdownFile(selectedSession, path) : undefined"
+                    :reference-action="resourceMentionReferenceAction"
                   />
                 </section>
               </Transition>
@@ -1132,6 +1134,7 @@
             :tool-activity-windows="conversationToolActivityWindows"
             :supports-tool-activity="supportsToolActivity"
             :runtime-path-access="desktopRuntimePathAccess(instance)"
+            :reference-action="resourceMentionReferenceAction"
             activity-interactive
             @layout-will-change="beginDetailLayoutAnchor"
             @layout-committed="commitDetailLayoutAnchor"
@@ -1509,7 +1512,7 @@ import { bindAiSessionTrigger, checkoutAiSessionWorkspaceBranch, closeAiSession,
 import { createRepositoryWorkspaceWorktree, getRepositoryContext } from "../../../api/repository";
 import { controlPlaneQueryKeys } from "../../../api/queryKeys.ts";
 import { executeAiSessionCommand } from "../../../api/ai-session-commands";
-import { AI_SESSION_DEFAULT_REASONING_EFFORT, type AiSessionCommandInput, type AiSessionCreateWorkspaceSelection, type AiSessionGitSelection, type AiSessionHistoryDetail, type AiSessionHistoryItem, type AiSessionMessageAttachmentRef, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionReasoningEffort, type AiSessionUserMessageDetail } from "@task-handoff/protocol/ai-sessions";
+import { AI_SESSION_DEFAULT_REASONING_EFFORT, type AiSessionCommandInput, type AiSessionCreateWorkspaceSelection, type AiSessionGitSelection, type AiSessionHistoryDetail, type AiSessionHistoryItem, type AiSessionMessageAttachmentRef, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionReasoningEffort, type AiSessionReference, type AiSessionUserMessageDetail } from "@task-handoff/protocol/ai-sessions";
 import {
   aiSessionAncestorIds,
   aiSessionRootNode,
@@ -1518,7 +1521,7 @@ import {
   flattenAiSessionForest,
 } from "@task-handoff/protocol/ai-session-hierarchy";
 import type { StorySessionPreset } from "@task-handoff/protocol/stories";
-import { hasAiSessionMentions, normalizeAiSessionMentionCapabilities, normalizeAiSessionModelSelectionCapabilities, normalizeAiSessionReasoningEffortCapabilities, supportsAiSessionHistoryResume } from "@task-handoff/protocol/ai-session-provider-capabilities";
+import { normalizeAiSessionModelSelectionCapabilities, normalizeAiSessionReasoningEffortCapabilities, supportsAiSessionHistoryResume } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import type { AiSessionWorkspaceSelection, RepositoryAiSessionWorkspace, RepositoryAiSessionWorkspaceBranch, RepositoryWorktree } from "@task-handoff/protocol/repository";
 import { directoryAiSessionProviderCapability } from "@task-handoff/protocol/control-plane-directory";
 import { supportsAiSessionAttachmentOnlyMessages, supportsAiSessionMessageMentions, supportsAiSessionQueuePause, supportsAiSessionWorkspaceCheckout } from "@task-handoff/protocol/control-plane";
@@ -1547,9 +1550,10 @@ import { useAiSessionQueuePlacement } from "../useAiSessionQueuePlacement";
 import { useAiSessionConversationProjection } from "../useAiSessionConversationProjection";
 import { useAiSessionMessageDeltaDemand, useAiSessionTimelineDemand } from "../useAiSessionEventDemand";
 import AiSessionTimelineView from "../../../components/ai-session/AiSessionTimelineView.vue";
+import { aiSessionMentionSessionId, terminalMentionAppSessionId, type AiSessionMentionReferenceAction } from "../../../components/ai-session/resourceMentionNavigation";
 import StoryPresetActionDialog from "../story/StoryPresetActionDialog.vue";
 import { mentionMessageForBindings, type AiSessionMentionBinding } from "../../../components/ai-session/mentions";
-import { aiSessionCreationMentionContext, desktopRuntimePathAccess } from "../../../components/ai-session/useAiSessionMentions";
+import { aiSessionCreationMentionContext, aiSessionSessionMentionContext, desktopRuntimePathAccess } from "../../../components/ai-session/useAiSessionMentions";
 import AiSessionTurnNavigator from "../../../components/ai-session/AiSessionTurnNavigator.vue";
 import { Button } from "../../../components/ui/button";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../../../components/ui/dropdown-menu";
@@ -1750,6 +1754,7 @@ const emit = defineEmits<{
   instanceContextMenuCommand: [command: InstanceContextMenuCommand];
   launchApp: [instance: InstanceBoardItem, appId: string, cwdFolderId?: string, options?: Record<string, unknown>];
   openAiSessionApp: [instance: InstanceBoardItem, session?: AiSessionSummary];
+  openAppSession: [instanceId: string, sessionId: string];
   openRepositoryWorkspace: [target: RepositoryWorkspaceTabTarget];
   selectAiSession: [instanceId: string, sessionId: string];
   sessionCreated: [instanceId: string, sessionId: string];
@@ -2639,20 +2644,15 @@ const commandTrigger = computed(() => controlPlaneSettings.data.value?.commandTr
 const mentionContext = computed(() => {
   const session = selectedSession.value;
   if (!session?.cwd) return undefined;
-  const mentions = normalizeAiSessionMentionCapabilities(
-    directoryAiSessionProviderCapability(props.instance.capabilities?.features, session.agent),
-  );
-  if (!hasAiSessionMentions(mentions)) return undefined;
-  return {
-    kind: "session" as const,
+  return aiSessionSessionMentionContext({
     instanceId: props.instance.id,
     sessionId: session.id,
     provider: session.agent,
     cwd: session.cwd,
-    mentions,
+    capabilities: props.instance.capabilities,
     runtimeType: props.instance.runtime?.type,
     runtimePathAccess: desktopRuntimePathAccess(props.instance),
-  };
+  });
 });
 const newSessionMentionWorkspaceSelection = computed<AiSessionWorkspaceSelection | undefined>(() => {
   if (newSessionWorkspaceMode.value !== "worktree") return undefined;
@@ -4477,6 +4477,24 @@ function openSessionTerminal(session: AiSessionSummary) {
   const appId = terminalLaunchAppId.value;
   if (!appId || props.launchingApp || !session.cwd) return;
   emit("launchApp", props.instance, appId, undefined, { cwd: session.cwd });
+}
+
+function resourceMentionReferenceAction(reference: AiSessionReference): AiSessionMentionReferenceAction | undefined {
+  if (reference.kind === "terminal") {
+    const appSessionId = terminalMentionAppSessionId(props.instance, reference);
+    return {
+      available: Boolean(appSessionId),
+      ...(appSessionId ? { open: () => emit("openAppSession", props.instance.id, appSessionId) } : {}),
+    };
+  }
+  if (reference.kind === "ai-session") {
+    const sessionId = aiSessionMentionSessionId(props.instance, reference);
+    return {
+      available: Boolean(sessionId),
+      ...(sessionId ? { open: () => emit("selectAiSession", props.instance.id, sessionId) } : {}),
+    };
+  }
+  return undefined;
 }
 
 function openSelectedSessionRemoteDesktop() {

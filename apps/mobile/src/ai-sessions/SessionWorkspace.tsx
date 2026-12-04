@@ -8,8 +8,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { aiSessionCommandRequiresIdle, aiSessionMessageText, canInterruptAiSession, isAiSessionApprovalPending, parseAiSessionCommand, type AiSessionModelGroup, type ControlPlaneAiSessionSummary, type ControlPlaneClient } from '@task-handoff/control-plane-client';
 import { AI_SESSION_DEFAULT_REASONING_EFFORT, AiSessionCommandInputSchema, aiSessionMessageForMentionSpans, type AiSessionCommandInput, type AiSessionGoal, type AiSessionMentionCandidate, type AiSessionPermissionMode, type AiSessionQueuedMessage, type AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
-import { directoryAiSessionProviderCapability, supportsDirectoryAiSessionAttachmentOnlyMessages, supportsDirectoryAiSessionMessageMentions, supportsDirectoryAiSessionQueuePause, supportsDirectoryAiSessionSendIdempotency, supportsDirectoryAiSessionTimelineCapability, type ControlPlaneInstanceDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
-import { hasAiSessionMentions, normalizeAiSessionMentionCapabilities, normalizeAiSessionReasoningEffortCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
+import { directoryAiSessionComposerMentionCapabilities, directoryAiSessionProviderCapability, supportsDirectoryAiSessionAttachmentOnlyMessages, supportsDirectoryAiSessionMessageMentions, supportsDirectoryAiSessionQueuePause, supportsDirectoryAiSessionSendIdempotency, supportsDirectoryAiSessionTimelineCapability, type ControlPlaneInstanceDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
+import { hasAiSessionMentions, normalizeAiSessionReasoningEffortCapabilities } from '@task-handoff/protocol/ai-session-provider-capabilities';
 import { StoryDecisionChangedEventType, type StoryDecision } from '@task-handoff/protocol/stories';
 
 import { mobileAiSessionBusyKey, MobileAiSessionActionCoordinator, MobileAiSessionDraftStore, type MobileActionResult, type MobileAiSessionDraft, type MobileAiSessionGoalCommand } from './actions';
@@ -78,6 +78,8 @@ export function SessionWorkspace({
   nodeId,
   session,
   messages,
+  appSessions,
+  aiSessions,
   timelines = {},
   instanceCapabilities,
   actions,
@@ -92,6 +94,8 @@ export function SessionWorkspace({
   onLatestVisibilityChange,
   onOpenBuiltinBrowser,
   onOpenFile,
+  onOpenTerminal,
+  onOpenAiSession,
   onOpenRemoteDesktopPreview,
   onOpenRemoteDesktopDetail,
   onChangeRemoteDesktopSource,
@@ -113,6 +117,8 @@ export function SessionWorkspace({
   nodeId?: string;
   session?: ControlPlaneAiSessionSummary;
   messages: readonly MobileStreamingMessage[];
+  appSessions?: readonly Record<string, unknown>[];
+  aiSessions?: readonly Record<string, unknown>[];
   timelines?: Readonly<Record<string, MobileTurnTimelineState>>;
   instanceCapabilities?: ControlPlaneInstanceDirectoryEntry['capabilities'];
   actions?: MobileAiSessionActionCoordinator;
@@ -127,6 +133,8 @@ export function SessionWorkspace({
   onLatestVisibilityChange?(visible: boolean): void;
   onOpenBuiltinBrowser?(url: string): void | Promise<void>;
   onOpenFile?(href: string): void | Promise<void>;
+  onOpenTerminal?(sessionId: string): void | Promise<void>;
+  onOpenAiSession?(sessionId: string): void | Promise<void>;
   onOpenRemoteDesktopPreview?(): void;
   onOpenRemoteDesktopDetail?(): void;
   onChangeRemoteDesktopSource?(): void;
@@ -360,7 +368,7 @@ export function SessionWorkspace({
     const existing = turnBodyRequests.current.get(requestKey);
     if (existing) return existing;
     const cachedRevision = mobileAiSessionStore.sessionTurnRevision(controlPlaneId, instanceId, sessionId, needed.id);
-    const request = client.aiSessions.turnBody(instanceId, sessionId, needed.id, cachedRevision, undefined, true).then((read) => {
+    const request = client.aiSessions.turnBody(instanceId, sessionId, needed.id, cachedRevision, undefined, true, true).then((read) => {
       if (currentTurnScope.current !== requestScope) return false;
       const currentIndex = mobileAiSessionStore.sessionTurnIndex(controlPlaneId, instanceId, sessionId)?.turns
         .find((candidate) => candidate.id === needed.id || candidate.providerTurnId === needed.id);
@@ -589,7 +597,7 @@ export function SessionWorkspace({
   const queueDragStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: queueDragOffsetY.value }],
   }));
-  if (!session) return <View style={[styles.fill, adaptive.contentStyle]}><SessionDetail instanceName={instanceName} messages={messages} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} recovering={syncPhase !== 'ready'} session={session} workspaceName={workspaceName} /></View>;
+  if (!session) return <View style={[styles.fill, adaptive.contentStyle]}><SessionDetail aiSessions={aiSessions} appSessions={appSessions} instanceId={instanceId} instanceName={instanceName} messages={messages} onOpenAiSession={onOpenAiSession} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} onOpenTerminal={onOpenTerminal} recovering={syncPhase !== 'ready'} session={session} workspaceName={workspaceName} /></View>;
   const selectedTurn = session.turns?.[selectedTurnIndex];
   const selectedTurnBodyFailure = selectedTurn && turnBodyFailure && turnBodyFailure.sessionId === sessionId && turnBodyFailure.turnId === selectedTurn.id
     ? turnBodyFailure.message
@@ -1075,8 +1083,8 @@ export function SessionWorkspace({
   };
   const currentSettings = composerSettings?.client === client && composerSettings?.controlPlaneId === controlPlaneId ? composerSettings : undefined;
   const commandTrigger = session.agent === 'codex' ? currentSettings?.commandTrigger : undefined;
-  const mentionCapabilities = normalizeAiSessionMentionCapabilities(providerCapability);
-  const mentionContext = client && session.cwd && hasAiSessionMentions(mentionCapabilities)
+  const mentionCapabilities = session ? directoryAiSessionComposerMentionCapabilities(instanceCapabilities, session.agent) : undefined;
+  const mentionContext = client && session.cwd && mentionCapabilities && hasAiSessionMentions(mentionCapabilities)
     ? { client, instanceId, sessionId: session.id, cwd: session.cwd, capabilities: mentionCapabilities } : undefined;
   const command = commandTrigger && !activeQueueEdit && !activeGoalEdit ? parseAiSessionCommand(draft, commandTrigger, session.agent) : undefined;
   const parsedCommand = command ? AiSessionCommandInputSchema.safeParse(command) : undefined;
@@ -1125,6 +1133,8 @@ export function SessionWorkspace({
       <KeyboardAvoidingView behavior={sessionKeyboardAvoidingBehavior(Platform.OS)} style={[styles.fill, { backgroundColor: colors.background }]} testID="session-workspace">
       <View onTouchStart={Keyboard.dismiss} style={[styles.fill, { backgroundColor: colors.background }]} testID="session-content">
         <SessionDetail
+          aiSessions={aiSessions}
+          appSessions={appSessions}
           client={client}
           instanceId={instanceId}
           bottomInset={composerOverlayHeight}
@@ -1142,6 +1152,8 @@ export function SessionWorkspace({
           toolActivityWindows={toolActivity.windows}
           onOpenBuiltinBrowser={onOpenBuiltinBrowser}
           onOpenFile={onOpenFile}
+          onOpenTerminal={onOpenTerminal}
+          onOpenAiSession={onOpenAiSession}
           onOpenRemoteDesktopPreview={onOpenRemoteDesktopPreview}
           onOpenRemoteDesktopDetail={onOpenRemoteDesktopDetail}
           onChangeRemoteDesktopSource={onChangeRemoteDesktopSource}

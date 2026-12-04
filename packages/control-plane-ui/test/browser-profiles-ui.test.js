@@ -156,6 +156,8 @@ test("every launcher surface focuses the running profile session instead of rela
   assert.match(workbench, /@focus-app-session="\(instanceId, sessionId\) => storyResourceSidebar\.focusApp\(instanceId, sessionId\)"/);
   assert.match(workbench, /@open-app-session="focusAppSessionById"/);
   assert.match(workbench, /function focusAppSession\(instance: InstanceBoardItem, sessionId: string\)[\s\S]*boardSessionKeys\[instance\.id\] = sessionId/);
+  assert.match(workbench, /function applyPendingFocusedAppSession\(\)[\s\S]*selectSession\(pending\.sessionId\)/);
+  assert.match(workbench, /pendingFocusedAppSession\.value = \{ instanceId: instance\.id, sessionId \};[\s\S]*applyPendingFocusedAppSession\(\)/);
   assert.match(workbench, /closeFloatingLayers\(\);[\s\S]*void refresh\(\);/);
   assert.match(workbench, /focusAppSession,\n  notifyError: \(message: string\) => showToast\(message, errorToast\),/);
   assert.match(sessionHook, /error\.code !== "BROWSER_PROFILE_BUSY"/);

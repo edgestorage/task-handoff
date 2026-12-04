@@ -160,11 +160,16 @@ function parseBinding(value: unknown): AiSessionMentionBinding[] {
   if (!reference.success || typeof binding.id !== "string" || typeof binding.token !== "string"
     || !Number.isInteger(binding.start) || !Number.isInteger(binding.end)
     || (binding.start as number) < 0 || (binding.end as number) <= (binding.start as number)) return [];
+  const preview = binding.preview && typeof binding.preview === "object"
+    && typeof binding.preview.status === "string" && typeof binding.preview.cwd === "string"
+    ? { status: binding.preview.status.slice(0, 64), cwd: binding.preview.cwd.slice(0, 4096) }
+    : undefined;
   return [{
     id: binding.id,
     token: binding.token,
     start: binding.start as number,
     end: binding.end as number,
     reference: reference.data,
+    ...(preview ? { preview } : {}),
   }];
 }

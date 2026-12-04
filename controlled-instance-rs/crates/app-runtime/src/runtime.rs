@@ -69,6 +69,17 @@ pub struct AppSessionWorkspacePresence {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppTerminalSnapshot {
+    pub title: String,
+    pub status: String,
+    pub cwd: Option<String>,
+    pub content: String,
+    pub line_count: usize,
+    pub column_count: usize,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppProfileLocation {
     pub id: String,
     pub name: String,
@@ -257,6 +268,8 @@ pub enum AppRuntimeError {
     #[error("{0}")]
     AutomationUnavailable(String),
     #[error("{0}")]
+    TerminalSnapshotUnavailable(String),
+    #[error("{0}")]
     ResourceExhausted(String),
     #[error("{0}")]
     ResumeInvalid(String),
@@ -300,6 +313,7 @@ impl AppRuntimeError {
             Self::ScreenshotUnavailable(_) => "APP_SCREENSHOT_UNAVAILABLE",
             Self::ScreenshotFailed(_) => "APP_SCREENSHOT_FAILED",
             Self::AutomationUnavailable(_) => "APP_AUTOMATION_UNAVAILABLE",
+            Self::TerminalSnapshotUnavailable(_) => "APP_TERMINAL_SNAPSHOT_UNAVAILABLE",
             Self::ResourceExhausted(_) => "APP_RESOURCE_EXHAUSTED",
             Self::ResumeInvalid(_) => "APP_RESUME_INVALID",
             Self::ResumeUnsupported(_) => "APP_RESUME_UNSUPPORTED",
@@ -3549,6 +3563,67 @@ impl AppRuntime {
         })
     }
 
+    pub fn terminal_snapshot(
+        &self,
+        id: &str,
+        tail_lines: usize,
+        max_bytes: usize,
+    ) -> Result<AppTerminalSnapshot, AppRuntimeError> {
+        let persisted = self.get_session(id).ok_or_else(|| {
+            AppRuntimeError::SessionNotFound("App session not found.".to_string())
+        })?;
+        let entry = self
+            .inner
+            .sessions
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(id)
+            .cloned();
+        let Some(entry) = entry else {
+            return Err(AppRuntimeError::TerminalSnapshotUnavailable(
+                "Terminal snapshot is unavailable for this App session.".to_string(),
+            ));
+        };
+        let session = entry
+            .metadata
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        if session.status != "running" || session.kind != "tty" || session.tty.is_none() {
+            return Err(AppRuntimeError::TerminalSnapshotUnavailable(
+                "Terminal snapshot is unavailable for this App session.".to_string(),
+            ));
+        }
+        let terminal = entry
+            .terminal
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let snapshot = terminal
+            .as_ref()
+            .ok_or_else(|| {
+                AppRuntimeError::TerminalSnapshotUnavailable(
+                    "Terminal snapshot is unavailable for this App session.".to_string(),
+                )
+            })?
+            .plain_text_snapshot(tail_lines, max_bytes);
+        let title = session.title.trim();
+        Ok(AppTerminalSnapshot {
+            title: if title.is_empty() {
+                session.app_id
+            } else {
+                title.to_string()
+            },
+            status: session.status,
+            cwd: Some(persisted.workspace.cwd)
+                .map(|cwd| cwd.trim().to_string())
+                .filter(|cwd| !cwd.is_empty()),
+            content: snapshot.content,
+            line_count: snapshot.line_count,
+            column_count: snapshot.column_count,
+            truncated: snapshot.truncated,
+        })
+    }
+
     pub fn web_target(&self, id: &str) -> Option<(String, u16)> {
         let session = self.live_session(id)?;
         if session.status != "running" {
@@ -6678,6 +6753,67 @@ mod tests {
             (DEFAULT_TTY_COLS, DEFAULT_TTY_ROWS)
         );
         let _ = runtime.stop_session(&session.id).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn one_shot_terminal_snapshots_do_not_attach_a_client() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let runtime = AppRuntime::new(storage(root.path()), root.path());
+        let session = runtime
+            .start(
+                "terminal-tty",
+                AppLaunchOptions {
+                    env: BTreeMap::from([("SHELL".to_string(), "/bin/sh".to_string())]),
+                    args: vec![
+                        "-c".to_string(),
+                        "printf 'snapshot-one\\nsnapshot-two\\nsnapshot-three\\n'; sleep 5"
+                            .to_string(),
+                    ],
+                    ..AppLaunchOptions::default()
+                },
+            )
+            .await
+            .expect("tty session");
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        let entry = runtime
+            .inner
+            .sessions
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&session.id)
+            .cloned()
+            .expect("session entry");
+        let receivers = entry.clients.receiver_count();
+        let snapshot = runtime
+            .terminal_snapshot(&session.id, 2, 256 * 1024)
+            .expect("terminal snapshot");
+        assert_eq!(snapshot.content, "snapshot-two\nsnapshot-three");
+        assert_eq!(snapshot.line_count, 3);
+        assert_eq!(snapshot.column_count, usize::from(DEFAULT_TTY_COLS));
+        assert!(snapshot.truncated);
+        assert_eq!(entry.clients.receiver_count(), receivers);
+        let _ = runtime.stop_session(&session.id).await;
+    }
+
+    #[test]
+    fn terminal_snapshots_require_a_running_tty_session() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let runtime = AppRuntime::new(storage(root.path()), root.path());
+        let missing = runtime
+            .terminal_snapshot("missing", 200, 256 * 1024)
+            .expect_err("missing snapshot");
+        assert_eq!(missing.code(), "APP_SESSION_NOT_FOUND");
+
+        let mut non_tty = session_with_allocated_ports();
+        non_tty.id = "app_non_tty_snapshot".to_string();
+        non_tty.kind = "web".to_string();
+        non_tty.tty = None;
+        runtime.insert_session(non_tty);
+        let unavailable = runtime
+            .terminal_snapshot("app_non_tty_snapshot", 200, 256 * 1024)
+            .expect_err("non-tty snapshot");
+        assert_eq!(unavailable.code(), "APP_TERMINAL_SNAPSHOT_UNAVAILABLE");
     }
 
     #[tokio::test]

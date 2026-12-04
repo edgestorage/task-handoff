@@ -1,4 +1,4 @@
-import { memo, Profiler, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ProfilerOnRenderCallback, type ReactNode } from 'react';
+import { createContext, memo, Profiler, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ProfilerOnRenderCallback, type ReactNode } from 'react';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
@@ -127,6 +127,16 @@ export function sameDetailItem(left: DetailItem, right: DetailItem) {
     && left.actions?.continuable === right.actions?.continuable;
 }
 
+type ResourceMentionNavigation = {
+  appSessions?: readonly Record<string, unknown>[];
+  aiSessions?: readonly Record<string, unknown>[];
+  instanceId?: string;
+  onOpenTerminal?(sessionId: string): void | Promise<void>;
+  onOpenAiSession?(sessionId: string): void | Promise<void>;
+};
+
+const ResourceMentionNavigationContext = createContext<ResourceMentionNavigation>({});
+
 export function SessionDetail({
   client,
   instanceId,
@@ -160,6 +170,10 @@ export function SessionDetail({
   recovering = false,
   keyboardViewportRevision = 0,
   instanceName,
+  appSessions,
+  aiSessions,
+  onOpenTerminal,
+  onOpenAiSession,
   onOpenRemoteDesktopPreview,
   onOpenRemoteDesktopDetail,
   onChangeRemoteDesktopSource,
@@ -202,6 +216,10 @@ export function SessionDetail({
   recovering?: boolean;
   keyboardViewportRevision?: number;
   instanceName?: string;
+  appSessions?: readonly Record<string, unknown>[];
+  aiSessions?: readonly Record<string, unknown>[];
+  onOpenTerminal?(sessionId: string): void | Promise<void>;
+  onOpenAiSession?(sessionId: string): void | Promise<void>;
   onOpenRemoteDesktopPreview?(): void;
   onOpenRemoteDesktopDetail?(): void;
   onChangeRemoteDesktopSource?(): void;
@@ -213,6 +231,13 @@ export function SessionDetail({
 }) {
   const { colors } = useMobileTheme();
   const { locale, t } = useI18n();
+  const resourceMentionNavigation = useMemo<ResourceMentionNavigation>(() => ({
+    appSessions,
+    aiSessions,
+    instanceId,
+    onOpenTerminal,
+    onOpenAiSession,
+  }), [aiSessions, appSessions, instanceId, onOpenAiSession, onOpenTerminal]);
   const previewPresentation = useSessionPreviewPresentation();
   const canExpandRemoteDesktopInline = previewPresentation === 'expanded' && Boolean(renderRemoteDesktopInlinePreview);
   const remoteDesktopExpansionKey = `${previewPresentation}:${session?.id || ''}`;
@@ -537,6 +562,7 @@ export function SessionDetail({
   ><MemoizedDetailItemContent conversation={selectedMode === 'conversation'} item={item} onAddToConversation={onAddToConversation} onContinueFromTurn={onContinueFromTurn} onLoadTimeline={onLoadTimeline} onLoadToolActivity={toolActivityEnabled ? onLoadToolActivity : undefined} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} onRetryTimeline={onRetryTimeline} trimEnd={trimEndItemIds.has(item.id)} /></View>;
   return (
     <SessionDisclosureProvider scope={`${instanceId ?? ''}\u0000${session.id}`}>
+    <ResourceMentionNavigationContext.Provider value={resourceMentionNavigation}>
     <SessionAttachmentContext.Provider value={instanceId && session ? { client, instanceId, sessionId: session.id } : undefined}>
     <Profiler id="detail" onRender={recordDetailRender}>
       <>
@@ -637,6 +663,7 @@ export function SessionDetail({
       </>
     </Profiler>
     </SessionAttachmentContext.Provider>
+    </ResourceMentionNavigationContext.Provider>
     </SessionDisclosureProvider>
   );
 }
@@ -875,6 +902,7 @@ function DetailItemContent({
 }) {
   const { colors } = useMobileTheme();
   const { t } = useI18n();
+  const resourceMentionNavigation = useContext(ResourceMentionNavigationContext);
   if (item.role === 'activity') return <TimelineActivityGroup activities={item.activities ?? []} disclosureKey={item.disclosureKey ?? item.id} />;
   if (item.role === 'history') return <TimelineHistory disclosureKey={item.id} error={item.historyError} items={item.history ?? []} onAddToConversation={onAddToConversation} onLoad={item.turn && onLoadTimeline ? () => onLoadTimeline(item.turn!) : undefined} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} onRetry={item.turn && onRetryTimeline ? () => onRetryTimeline(item.turn!) : undefined} status={item.historyStatus} turn={item.turn} />;
   if (item.role === 'current') return <TimelineCurrentActivity item={item} onLoad={item.turn && onLoadToolActivity ? () => onLoadToolActivity(item.turn!) : undefined} onAddToConversation={onAddToConversation} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} />;
@@ -882,7 +910,17 @@ function DetailItemContent({
     {item.messageId && item.attachments?.length ? <MessageAttachments attachments={item.attachments} messageId={item.messageId} /> : null}
     {item.text?.trim() ? <View style={[conversation ? styles.conversationUser : styles.promptBlock, { backgroundColor: colors.workbenchSelectionBackground }]} testID="session-user-message">
       <CollapsibleUserMessage contentKey={item.text} key={item.id}>
-        <SessionUserMessageContent mentions={item.mentions} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} text={item.text} />
+        <SessionUserMessageContent
+          aiSessions={resourceMentionNavigation.aiSessions}
+          appSessions={resourceMentionNavigation.appSessions}
+          instanceId={resourceMentionNavigation.instanceId}
+          mentions={item.mentions}
+          onOpenAiSession={resourceMentionNavigation.onOpenAiSession}
+          onOpenBuiltinBrowser={onOpenBuiltinBrowser}
+          onOpenFile={onOpenFile}
+          onOpenTerminal={resourceMentionNavigation.onOpenTerminal}
+          text={item.text}
+        />
       </CollapsibleUserMessage>
     </View> : null}
     <MessageActions item={item} onContinueFromTurn={onContinueFromTurn} />

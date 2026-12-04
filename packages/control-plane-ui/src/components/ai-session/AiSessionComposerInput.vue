@@ -38,6 +38,7 @@ const Mention = Node.create({
     id: { default: null, rendered: false },
     token: { default: "", rendered: false },
     reference: { default: null, rendered: false },
+    preview: { default: null, rendered: false },
   }),
   renderHTML: ({ node }) => ["span", {}, node.attrs.token],
   renderText: ({ node }) => node.attrs.token,

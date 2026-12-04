@@ -1092,7 +1092,7 @@ async function promptParts(cwd: string, input: AiSessionSendInput, references: A
     }
     parts.push({ type: "file", mime: attachment.mime, filename: attachment.name, url: pathToFileURL(attachment.source.path).href });
   }
-  const referencedMessage = appendAiSessionReferencePaths(input.message, references);
+  const referencedMessage = appendAiSessionReferencePaths(input.providerMessage ?? input.message, references);
   const text = pathReferences.length ? appendAttachmentPaths(referencedMessage, pathReferences) : referencedMessage;
   return text.trim() ? [{ type: "text", text }, ...parts] : parts;
 }
