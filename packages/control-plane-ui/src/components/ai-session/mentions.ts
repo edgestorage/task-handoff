@@ -5,13 +5,21 @@ import {
 import { mentionCandidateKey, mentionTokenAt, type ComposerMentionCandidate } from "@task-handoff/control-plane-client";
 export { mentionCandidateKey, mentionTokenAt, mergeMentionCandidates, sortMentionCandidates, type AiSessionMentionToken, type ComposerMentionCandidate } from "@task-handoff/control-plane-client";
 
+export type AiSessionMentionPreview = {
+  status: string;
+  cwd?: string;
+  url?: string;
+  targetId?: string;
+  pageHost?: string;
+};
+
 export type AiSessionMentionBinding = {
   id: string;
   token: string;
   start: number;
   end: number;
   reference: AiSessionReference;
-  preview?: { status: string; cwd: string };
+  preview?: AiSessionMentionPreview;
 };
 
 export function mentionCandidateIndex(candidates: readonly ComposerMentionCandidate[], activeKey: string) {
@@ -20,7 +28,7 @@ export function mentionCandidateIndex(candidates: readonly ComposerMentionCandid
   return index >= 0 ? index : 0;
 }
 
-const STRUCTURED_KINDS = new Set(["plugin", "skill", "app", "terminal", "ai-session"]);
+const STRUCTURED_KINDS = new Set(["plugin", "skill", "app", "terminal", "ai-session", "browser-tab"]);
 
 export function reconcileMentionBindings(value: string, bindings: AiSessionMentionBinding[]) {
   let end = 0;
@@ -64,9 +72,7 @@ export function replaceMentionToken(input: {
         name: input.candidate.name,
         path: input.candidate.path,
       } as AiSessionReference,
-      ...(input.candidate.kind === "terminal" || input.candidate.kind === "ai-session"
-        ? { preview: { status: input.candidate.status, cwd: input.candidate.cwd } }
-        : {}),
+      ...mentionCandidatePreview(input.candidate),
     });
   }
   return { value, cursor: active.start + inserted.length, bindings: retained.sort((a, b) => a.start - b.start) };
@@ -98,9 +104,7 @@ export function insertMentionCandidate(input: {
           name: input.candidate.name,
           path: input.candidate.path,
         } as AiSessionReference,
-        ...(input.candidate.kind === "terminal" || input.candidate.kind === "ai-session"
-          ? { preview: { status: input.candidate.status, cwd: input.candidate.cwd } }
-          : {}),
+        ...mentionCandidatePreview(input.candidate),
       }
     : undefined;
   return {
@@ -121,4 +125,21 @@ export function referencesForBindings(value: string, bindings: AiSessionMentionB
 
 function mentionLabel(name: string) {
   return name.trim().replace(/\s+/g, "-");
+}
+
+function mentionCandidatePreview(candidate: ComposerMentionCandidate) {
+  if (candidate.kind === "terminal" || candidate.kind === "ai-session") {
+    return { preview: { status: candidate.status, cwd: candidate.cwd } };
+  }
+  if (candidate.kind === "browser-tab") {
+    return {
+      preview: {
+        status: candidate.status,
+        url: candidate.url,
+        targetId: candidate.targetId,
+        pageHost: candidate.pageHost,
+      },
+    };
+  }
+  return {};
 }

@@ -3,6 +3,7 @@ import {
   AI_SESSION_ATTACHMENT_DRAFT_STREAM_CHUNK_BYTES,
   AI_SESSION_MENTIONS_HEADER,
   AI_SESSION_RESOURCE_MENTIONS_HEADER,
+  AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER,
   type AiSessionMentionSpan,
   AiSessionApprovalInputSchema,
   AiSessionActionCompatibleResponseSchema,
@@ -25,6 +26,8 @@ import {
   AiSessionMentionFileSearchSchema,
   AiSessionResourceMentionCatalogSchema,
   AiSessionResourceMentionQuerySchema,
+  AiSessionBrowserTargetMentionCatalogSchema,
+  AiSessionBrowserTargetMentionQuerySchema,
   AiSessionCreationMentionFileSearchSchema,
   AiSessionMessageRefInputSchema,
   AiSessionModelSelectionActionResponseSchema,
@@ -178,17 +181,19 @@ export function createControlPlaneAiSessionsApi(transport: ControlPlaneClientTra
       if (agents.length) query.set("agents", agents.join(","));
       return requestData(`/api/controlled-instances/${encodeURIComponent(instanceId)}/ai-sessions/history?${query}`, AiSessionHistoryListSchema, { signal });
     },
-    historyDetail(instanceId: string, aiSessionId: string, signal?: AbortSignal, mentions = false, resourceMentions = false) {
+    historyDetail(instanceId: string, aiSessionId: string, signal?: AbortSignal, mentions = false, resourceMentions = false, browserTargetMentions = false) {
       const headers = {
         ...(mentions ? { [AI_SESSION_MENTIONS_HEADER]: "1" } : {}),
         ...(resourceMentions ? { [AI_SESSION_RESOURCE_MENTIONS_HEADER]: "1" } : {}),
+        ...(browserTargetMentions ? { [AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER]: "1" } : {}),
       };
       return requestData(`/api/controlled-instances/${encodeURIComponent(instanceId)}/ai-sessions/history/${encodeURIComponent(aiSessionId)}?hierarchy=subagents`, AiSessionHistoryDetailSchema, { signal, ...(Object.keys(headers).length ? { headers } : {}) });
     },
-    detail(instanceId: string, aiSessionId: string, revision?: string, signal?: AbortSignal, resourceMentions = false) {
+    detail(instanceId: string, aiSessionId: string, revision?: string, signal?: AbortSignal, resourceMentions = false, browserTargetMentions = false) {
       const query = new URLSearchParams();
       if (revision) query.set("revision", revision);
       if (resourceMentions) query.set("resourceMentions", "1");
+      if (browserTargetMentions) query.set("browserTargetMentions", "1");
       return requestData(`${sessionRoute(instanceId, aiSessionId)}${query.size ? `?${query}` : ""}`, AiSessionDetailReadSchema, { signal });
     },
     activeMessage(instanceId: string, aiSessionId: string, signal?: AbortSignal) {
@@ -198,13 +203,16 @@ export function createControlPlaneAiSessionsApi(transport: ControlPlaneClientTra
       const query = revision ? `?revision=${encodeURIComponent(revision)}` : "";
       return requestData(`${sessionRoute(instanceId, aiSessionId)}/turns${query}`, AiSessionTurnIndexReadSchema, { signal });
     },
-    turnBody(instanceId: string, aiSessionId: string, turnId: string, revision?: string, signal?: AbortSignal, mentions = false, resourceMentions = false) {
-      const query = revision ? `?revision=${encodeURIComponent(revision)}` : "";
+    turnBody(instanceId: string, aiSessionId: string, turnId: string, revision?: string, signal?: AbortSignal, mentions = false, resourceMentions = false, browserTargetMentions = false) {
+      const query = new URLSearchParams();
+      if (revision) query.set("revision", revision);
+      if (browserTargetMentions) query.set("browserTargetMentions", "1");
       const headers = {
         ...(mentions ? { [AI_SESSION_MENTIONS_HEADER]: "1" } : {}),
         ...(resourceMentions ? { [AI_SESSION_RESOURCE_MENTIONS_HEADER]: "1" } : {}),
+        ...(browserTargetMentions ? { [AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER]: "1" } : {}),
       };
-      return requestData(`${sessionRoute(instanceId, aiSessionId)}/turns/${encodeURIComponent(turnId)}${query}`, AiSessionTurnBodyReadSchema, { signal, ...(Object.keys(headers).length ? { headers } : {}) });
+      return requestData(`${sessionRoute(instanceId, aiSessionId)}/turns/${encodeURIComponent(turnId)}${query.size ? `?${query}` : ""}`, AiSessionTurnBodyReadSchema, { signal, ...(Object.keys(headers).length ? { headers } : {}) });
     },
     timeline(instanceId: string, aiSessionId: string, revision?: string, signal?: AbortSignal) {
       const query = revision ? `?revision=${encodeURIComponent(revision)}` : "";
@@ -378,6 +386,11 @@ export function createControlPlaneAiSessionsApi(transport: ControlPlaneClientTra
       const { query: normalizedQuery } = AiSessionResourceMentionQuerySchema.parse({ query });
       const suffix = normalizedQuery ? `?query=${encodeURIComponent(normalizedQuery)}` : "";
       return requestData(`${sessionRoute(instanceId, sessionId)}/mentions/resources${suffix}`, AiSessionResourceMentionCatalogSchema, { signal });
+    },
+    browserTargetMentionCatalog(instanceId: string, sessionId: string, query = "", signal?: AbortSignal) {
+      const { query: normalizedQuery } = AiSessionBrowserTargetMentionQuerySchema.parse({ query });
+      const suffix = normalizedQuery ? `?query=${encodeURIComponent(normalizedQuery)}` : "";
+      return requestData(`${sessionRoute(instanceId, sessionId)}/mentions/browser-targets${suffix}`, AiSessionBrowserTargetMentionCatalogSchema, { signal });
     },
     transcript(instanceId: string, sessionId: string, tail?: number, signal?: AbortSignal) {
       const query = tail === undefined ? "" : `?tail=${encodeURIComponent(String(tail))}`;

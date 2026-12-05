@@ -2673,8 +2673,8 @@ export class ControlPlaneService {
     return this.aiSessionActionService.listHistory(instanceId, agents);
   }
 
-  getAiSessionHistoryDetail(instanceId: string, aiSessionId: string, mentions = false, resourceMentions = false) {
-    return this.aiSessionActionService.historyDetail(instanceId, aiSessionId, mentions, resourceMentions);
+  getAiSessionHistoryDetail(instanceId: string, aiSessionId: string, mentions = false, resourceMentions = false, browserTargetMentions = false) {
+    return this.aiSessionActionService.historyDetail(instanceId, aiSessionId, mentions, resourceMentions, browserTargetMentions);
   }
 
   getAiSessionTimeline(instanceId: string, aiSessionId: string, revision?: string) {
@@ -3141,6 +3141,10 @@ export class ControlPlaneService {
     }));
   }
 
+  aiSessionBrowserTargetMentionCatalog(instanceId: string, sessionId: string, query: string) {
+    return this.aiSessionActionService.browserTargetMentionCatalog(instanceId, sessionId, query);
+  }
+
   searchAiSessionMentionFiles(instanceId: string, sessionId: string, query: string) {
     return this.aiSessionActionService.searchMentionFiles(instanceId, sessionId, query);
   }
@@ -3149,20 +3153,20 @@ export class ControlPlaneService {
     return this.aiSessionActionService.executeCommand(instanceId, sessionId, input);
   }
 
-  aiSessionQueue(instanceId: string, sessionId: string, resourceMentions = false) {
-    return this.aiSessionActionService.queue(instanceId, sessionId, resourceMentions);
+  aiSessionQueue(instanceId: string, sessionId: string, resourceMentions = false, browserTargetMentions = false) {
+    return this.aiSessionActionService.queue(instanceId, sessionId, resourceMentions, browserTargetMentions);
   }
 
-  getAiSessionDetail(instanceId: string, sessionId: string, revision?: string, resourceMentions = false) {
-    return this.aiSessionActionService.detail(instanceId, sessionId, revision, resourceMentions);
+  getAiSessionDetail(instanceId: string, sessionId: string, revision?: string, resourceMentions = false, browserTargetMentions = false) {
+    return this.aiSessionActionService.detail(instanceId, sessionId, revision, resourceMentions, browserTargetMentions);
   }
 
   getAiSessionTurnIndex(instanceId: string, sessionId: string, revision?: string) {
     return this.aiSessionActionService.turnIndex(instanceId, sessionId, revision);
   }
 
-  getAiSessionTurnBody(instanceId: string, sessionId: string, turnId: string, revision?: string, mentions = false, resourceMentions = false) {
-    return this.aiSessionActionService.turnBody(instanceId, sessionId, turnId, revision, mentions, resourceMentions);
+  getAiSessionTurnBody(instanceId: string, sessionId: string, turnId: string, revision?: string, mentions = false, resourceMentions = false, browserTargetMentions = false) {
+    return this.aiSessionActionService.turnBody(instanceId, sessionId, turnId, revision, mentions, resourceMentions, browserTargetMentions);
   }
 
   getAiSessionActiveMessage(instanceId: string, sessionId: string) {

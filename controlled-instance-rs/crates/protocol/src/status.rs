@@ -182,6 +182,8 @@ pub struct FeatureCapabilities {
     pub ai_session_message_mentions: bool,
     #[serde(default)]
     pub ai_session_resource_mentions: bool,
+    #[serde(default)]
+    pub ai_session_browser_target_mentions: bool,
     pub ai_session_queue_pause: bool,
     #[serde(default)]
     pub ai_session_attachment_only_messages: bool,
@@ -323,6 +325,8 @@ pub struct AiSessionMentionCapabilities {
     pub terminal: bool,
     #[serde(default, deserialize_with = "deserialize_resource_capability")]
     pub ai_sessions: bool,
+    #[serde(default, deserialize_with = "deserialize_resource_capability")]
+    pub browser_tabs: bool,
     #[serde(deserialize_with = "deserialize_mention_references")]
     pub references: AiSessionMentionReferenceCapabilities,
 }
@@ -337,11 +341,13 @@ impl AiSessionMentionCapabilities {
             apps: false,
             terminal: false,
             ai_sessions: false,
+            browser_tabs: false,
             references: AiSessionMentionReferenceCapabilities {
                 files: true,
                 directories: true,
                 terminal: false,
                 ai_sessions: false,
+                browser_tabs: false,
             },
         }
     }
@@ -355,11 +361,13 @@ impl AiSessionMentionCapabilities {
             apps: false,
             terminal: true,
             ai_sessions: true,
+            browser_tabs: true,
             references: AiSessionMentionReferenceCapabilities {
                 files: true,
                 directories: true,
                 terminal: true,
                 ai_sessions: true,
+                browser_tabs: true,
             },
         }
     }
@@ -373,11 +381,13 @@ impl AiSessionMentionCapabilities {
             apps: true,
             terminal: true,
             ai_sessions: true,
+            browser_tabs: true,
             references: AiSessionMentionReferenceCapabilities {
                 files: true,
                 directories: true,
                 terminal: true,
                 ai_sessions: true,
+                browser_tabs: true,
             },
         }
     }
@@ -392,6 +402,8 @@ pub struct AiSessionMentionReferenceCapabilities {
     pub terminal: bool,
     #[serde(default, deserialize_with = "deserialize_resource_capability")]
     pub ai_sessions: bool,
+    #[serde(default, deserialize_with = "deserialize_resource_capability")]
+    pub browser_tabs: bool,
 }
 
 fn deserialize_resource_capability<'de, D>(deserializer: D) -> Result<bool, D::Error>
@@ -413,14 +425,16 @@ where
         (
             matches!(object.get("terminal"), Some(Value::Bool(true))),
             matches!(object.get("aiSessions"), Some(Value::Bool(true))),
+            matches!(object.get("browserTabs"), Some(Value::Bool(true))),
         )
     });
     let mut references: AiSessionMentionReferenceCapabilities = value
         .and_then(|value| serde_json::from_value(value).ok())
         .unwrap_or_default();
-    if let Some((terminal, ai_sessions)) = resource_flags {
+    if let Some((terminal, ai_sessions, browser_tabs)) = resource_flags {
         references.terminal = terminal;
         references.ai_sessions = ai_sessions;
+        references.browser_tabs = browser_tabs;
     }
     Ok(references)
 }
@@ -452,6 +466,8 @@ pub struct AiSessionHierarchyCapabilities {
     pub next_input_suggestion: bool,
     #[serde(default, deserialize_with = "deserialize_resource_capability")]
     pub resource_mentions: bool,
+    #[serde(default, deserialize_with = "deserialize_resource_capability")]
+    pub browser_target_mentions: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -677,7 +693,8 @@ mod tests {
                 "apps": true,
                 "terminal": true,
                 "aiSessions": true,
-                "references": { "files": true, "directories": true, "terminal": true, "aiSessions": true, "future": true },
+                "browserTabs": true,
+                "references": { "files": true, "directories": true, "terminal": true, "aiSessions": true, "browserTabs": true, "future": true },
                 "future": true
             }
         }))
@@ -692,10 +709,12 @@ mod tests {
         assert_eq!(serialized["mentions"]["apps"], true);
         assert_eq!(serialized["mentions"]["terminal"], true);
         assert_eq!(serialized["mentions"]["aiSessions"], true);
+        assert_eq!(serialized["mentions"]["browserTabs"], true);
         assert_eq!(serialized["mentions"]["references"]["files"], true);
         assert_eq!(serialized["mentions"]["references"]["directories"], true);
         assert_eq!(serialized["mentions"]["references"]["terminal"], true);
         assert_eq!(serialized["mentions"]["references"]["aiSessions"], true);
+        assert_eq!(serialized["mentions"]["references"]["browserTabs"], true);
         assert!(serialized["mentions"]["references"].get("future").is_none());
         assert!(serialized["mentions"].get("future").is_none());
     }

@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::EmbeddedBrowserPageHost;
+
 pub const AI_SESSION_SNAPSHOT_LIMIT: usize = 150;
 pub const AI_SESSION_HISTORY_DEFAULT_LIMIT: usize = 50;
 pub const AI_SESSION_HISTORY_MAX_LIMIT: usize = 500;
@@ -12,6 +14,8 @@ pub const AI_SESSION_SENDER_CONTROL_PLANE_HEADER: &str =
 pub const AI_SESSION_RESOURCE_MENTION_MAX_CANDIDATES: usize = 100;
 pub const AI_SESSION_RESOURCE_MENTION_DESCRIPTION_MAX_LENGTH: usize = 1000;
 pub const AI_SESSION_RESOURCE_MENTION_SUMMARY_MAX_LENGTH: usize = 1000;
+pub const AI_SESSION_BROWSER_TARGET_MENTION_MAX_CANDIDATES: usize = 100;
+pub const AI_SESSION_BROWSER_TARGET_MENTION_DESCRIPTION_MAX_LENGTH: usize = 1000;
 pub const AI_SESSION_TERMINAL_SNAPSHOT_DEFAULT_TAIL_LINES: usize = 200;
 pub const AI_SESSION_TERMINAL_SNAPSHOT_MAX_TAIL_LINES: usize = 2000;
 pub const AI_SESSION_TERMINAL_SNAPSHOT_MAX_BYTES: usize = 256 * 1024;
@@ -253,6 +257,7 @@ pub struct AiSessionConsumerProjection {
     pub subagents: bool,
     pub next_input_suggestion: bool,
     pub resource_mentions: bool,
+    pub browser_target_mentions: bool,
 }
 
 pub fn project_ai_sessions_snapshot_for_consumer(
@@ -270,9 +275,13 @@ pub fn project_ai_sessions_snapshot_for_consumer(
             session.next_input_suggestion = None;
             session.next_input_suggestion_error = None;
         }
-        if !consumer.resource_mentions {
+        if !consumer.resource_mentions || !consumer.browser_target_mentions {
             for item in &mut session.queue.items {
-                project_ai_session_queue_item_resource_mentions(item);
+                project_ai_session_queue_item_resource_mentions(
+                    item,
+                    consumer.resource_mentions,
+                    consumer.browser_target_mentions,
+                );
             }
         }
     }
@@ -310,30 +319,38 @@ fn project_ai_session_summary_value(summary: &mut Value, consumer: AiSessionCons
         object.remove("nextInputSuggestion");
         object.remove("nextInputSuggestionError");
     }
-    if !consumer.resource_mentions {
+    if !consumer.resource_mentions || !consumer.browser_target_mentions {
         if let Some(items) = object
             .get_mut("queue")
             .and_then(|queue| queue.get_mut("items"))
             .and_then(Value::as_array_mut)
         {
             for item in items {
-                project_ai_session_queue_item_resource_mentions(item);
+                project_ai_session_queue_item_resource_mentions(
+                    item,
+                    consumer.resource_mentions,
+                    consumer.browser_target_mentions,
+                );
             }
         }
     }
 }
 
-fn project_ai_session_queue_item_resource_mentions(item: &mut Value) {
+fn project_ai_session_queue_item_resource_mentions(
+    item: &mut Value,
+    include_legacy_resource_mentions: bool,
+    include_browser_target_mentions: bool,
+) {
+    let include = |kind: Option<&str>| match kind {
+        Some("browser-tab") => include_browser_target_mentions,
+        Some("terminal" | "ai-session") => include_legacy_resource_mentions,
+        _ => true,
+    };
     let Some(record) = item.as_object_mut() else {
         return;
     };
     if let Some(references) = record.get_mut("references").and_then(Value::as_array_mut) {
-        references.retain(|reference| {
-            !matches!(
-                reference.get("kind").and_then(Value::as_str),
-                Some("terminal" | "ai-session")
-            )
-        });
+        references.retain(|reference| include(reference.get("kind").and_then(Value::as_str)));
     }
     let remove_mentions =
         if let Some(mentions) = record.get_mut("mentions").and_then(Value::as_array_mut) {
@@ -342,7 +359,7 @@ fn project_ai_session_queue_item_resource_mentions(item: &mut Value) {
                     span.get("reference")
                         .and_then(|reference| reference.get("kind"))
                         .and_then(Value::as_str),
-                    Some("terminal" | "ai-session")
+                    Some(kind) if !include(Some(kind))
                 )
             });
             mentions.is_empty()
@@ -514,6 +531,8 @@ pub enum AiSessionResourceMentionKind {
     Terminal,
     #[serde(rename = "ai-session")]
     AiSession,
+    #[serde(rename = "browser-tab")]
+    BrowserTab,
 }
 
 impl AiSessionResourceMentionKind {
@@ -521,6 +540,7 @@ impl AiSessionResourceMentionKind {
         match self {
             Self::Terminal => "terminal",
             Self::AiSession => "session",
+            Self::BrowserTab => "browser-tab",
         }
     }
 }
@@ -554,6 +574,7 @@ pub fn parse_ai_session_resource_mention_path(kind: &str, value: &str) -> Option
     let scheme = match kind {
         "terminal" => "terminal",
         "ai-session" => "session",
+        "browser-tab" => "browser-tab",
         _ => return None,
     };
     let remainder = value.strip_prefix(&format!("{scheme}://"))?;
@@ -632,6 +653,36 @@ pub struct AiSessionResourceMentionCatalog {
     pub query: String,
     #[serde(default)]
     pub candidates: Vec<AiSessionResourceMentionCandidate>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum AiSessionBrowserTargetMentionStatus {
+    Ready,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiSessionBrowserTargetMentionCandidate {
+    pub kind: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub path: String,
+    pub target_id: String,
+    pub url: String,
+    pub status: AiSessionBrowserTargetMentionStatus,
+    pub page_host: EmbeddedBrowserPageHost,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AiSessionBrowserTargetMentionCatalog {
+    pub session_id: String,
+    pub query: String,
+    #[serde(default)]
+    pub candidates: Vec<AiSessionBrowserTargetMentionCandidate>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1075,6 +1126,7 @@ mod tests {
                 subagents: true,
                 next_input_suggestion: true,
                 resource_mentions: false,
+                browser_target_mentions: false,
             },
         );
         let item = &payload["snapshot"]["sessions"][0]["queue"]["items"][0];
@@ -1091,6 +1143,7 @@ mod tests {
                 subagents: true,
                 next_input_suggestion: true,
                 resource_mentions: true,
+                browser_target_mentions: false,
             },
         );
         let item = &retained["snapshot"]["sessions"][0]["queue"]["items"][0];
@@ -1098,6 +1151,122 @@ mod tests {
         assert_eq!(item["references"][1]["kind"], "terminal");
         assert_eq!(item["mentions"].as_array().expect("mentions").len(), 2);
         assert_eq!(item["mentions"][1]["reference"]["kind"], "terminal");
+    }
+
+    #[test]
+    fn browser_target_paths_are_instance_scoped_and_keep_target_identity() {
+        let first = create_ai_session_resource_mention_path(
+            AiSessionResourceMentionKind::BrowserTab,
+            "ins_0000000000001",
+            "tab_0000000000001",
+        )
+        .expect("browser target path");
+        let second = create_ai_session_resource_mention_path(
+            AiSessionResourceMentionKind::BrowserTab,
+            "ins_0000000000001",
+            "tab_0000000000002",
+        )
+        .expect("second browser target path");
+        assert_eq!(first, "browser-tab://ins_0000000000001/tab_0000000000001");
+        assert_ne!(first, second);
+        assert_eq!(
+            parse_ai_session_resource_mention_path("browser-tab", &first),
+            Some((
+                "ins_0000000000001".to_string(),
+                "tab_0000000000001".to_string()
+            ))
+        );
+        for invalid in [
+            "browser-tab://ins_0000000000001",
+            "browser-tab://ins_0000000000001/tab_1/extra",
+            "browser-tab://ins_0000000000001/tab 1",
+            "browser-tab://ins_0000000000001/tab\\1",
+            "terminal://ins_0000000000001/tab_1",
+        ] {
+            assert_eq!(
+                parse_ai_session_resource_mention_path("browser-tab", invalid),
+                None,
+                "{invalid}"
+            );
+        }
+    }
+
+    #[test]
+    fn browser_target_mentions_require_a_separate_projection_opt_in() {
+        let mut summary = summary_value("ses_0000000000002", None);
+        summary["queue"] = serde_json::json!({
+            "revision": 3,
+            "pendingCount": 1,
+            "items": [{
+                "id": "queue_1",
+                "message": "@docs @term @tab",
+                "references": [
+                    { "kind": "skill", "name": "docs", "path": "/workspace/.agents/skills/docs/SKILL.md" },
+                    { "kind": "terminal", "name": "Build", "path": "terminal://ins_0000000000001/app_0000000000001" },
+                    { "kind": "browser-tab", "name": "API docs", "path": "browser-tab://ins_0000000000001/tab_0000000000001" }
+                ],
+                "mentions": [
+                    { "start": 0, "end": 5, "reference": { "kind": "skill", "name": "docs", "path": "/workspace/.agents/skills/docs/SKILL.md" } },
+                    { "start": 6, "end": 11, "reference": { "kind": "terminal", "name": "Build", "path": "terminal://ins_0000000000001/app_0000000000001" } },
+                    { "start": 12, "end": 16, "reference": { "kind": "browser-tab", "name": "API docs", "path": "browser-tab://ins_0000000000001/tab_0000000000001" } }
+                ],
+                "createdAt": "2026-12-03T00:00:00.000Z",
+                "updatedAt": "2026-12-03T00:00:00.000Z"
+            }]
+        });
+        let payload = serde_json::json!({
+            "meta": { "revision": 2 },
+            "snapshot": {
+                "runningCount": 1,
+                "waitingCount": 0,
+                "staleCount": 0,
+                "sessions": [summary],
+                "updatedAt": "2026-12-03T00:00:00.000Z"
+            }
+        });
+        let projected = |resource_mentions, browser_target_mentions| {
+            let mut value = payload.clone();
+            project_ai_session_stream_event_payload_for_consumer(
+                "ai-session.snapshot",
+                &mut value,
+                AiSessionConsumerProjection {
+                    subagents: true,
+                    next_input_suggestion: true,
+                    resource_mentions,
+                    browser_target_mentions,
+                },
+            );
+            value["snapshot"]["sessions"][0]["queue"]["items"][0].clone()
+        };
+
+        let legacy = projected(false, false);
+        assert_eq!(
+            legacy["references"].as_array().expect("references").len(),
+            1
+        );
+        assert_eq!(legacy["references"][0]["kind"], "skill");
+
+        let resources = projected(true, false);
+        assert_eq!(
+            resources["references"]
+                .as_array()
+                .expect("references")
+                .len(),
+            2
+        );
+        assert_eq!(resources["references"][1]["kind"], "terminal");
+
+        let browser = projected(false, true);
+        assert_eq!(
+            browser["references"].as_array().expect("references").len(),
+            2
+        );
+        assert_eq!(browser["references"][1]["kind"], "browser-tab");
+        assert_eq!(browser["mentions"][1]["reference"]["kind"], "browser-tab");
+
+        let all = projected(true, true);
+        assert_eq!(all["references"].as_array().expect("references").len(), 3);
+        assert_eq!(all["mentions"].as_array().expect("mentions").len(), 3);
     }
 
     fn summary_value(id: &str, lineage: Option<Value>) -> Value {
@@ -1152,6 +1321,7 @@ mod tests {
                 subagents: false,
                 next_input_suggestion: false,
                 resource_mentions: false,
+                browser_target_mentions: false,
             },
         );
         assert!(flat.sessions[0].lineage.is_none());
@@ -1163,6 +1333,7 @@ mod tests {
                 subagents: true,
                 next_input_suggestion: true,
                 resource_mentions: true,
+                browser_target_mentions: false,
             },
         );
         assert_eq!(nested.sessions[0].lineage, subagent);
@@ -1210,6 +1381,7 @@ mod tests {
                 subagents: true,
                 next_input_suggestion: true,
                 resource_mentions: false,
+                browser_target_mentions: false,
             },
         );
         let projected_session = &snapshot_payload["snapshot"]["sessions"][0];
@@ -1244,6 +1416,7 @@ mod tests {
                 subagents: false,
                 next_input_suggestion: false,
                 resource_mentions: false,
+                browser_target_mentions: false,
             },
         );
         assert!(delta["events"][0]["payload"]["upserted"][0]

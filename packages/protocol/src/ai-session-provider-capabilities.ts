@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isAiSessionResourceMentionKind, type AiSessionReferenceKind, type AiSessionResourceMentionKind } from "./ai-sessions.ts";
+import { isAiSessionResourceMentionKind, type AiSessionReferenceKind, type AiSessionResourceReferenceKind } from "./ai-sessions.ts";
 
 const AiSessionCapabilityAgentSchema = z.string().trim().min(1).max(120);
 
@@ -37,7 +37,8 @@ export const AiSessionHierarchyCapabilitiesSchema = z.object({
   subagents: z.boolean().default(false),
   nextInputSuggestion: z.boolean().default(false),
   resourceMentions: z.boolean().default(false).catch(false),
-}).strip().default({ subagents: false, nextInputSuggestion: false, resourceMentions: false });
+  browserTargetMentions: z.boolean().default(false).catch(false),
+}).strip().default({ subagents: false, nextInputSuggestion: false, resourceMentions: false, browserTargetMentions: false });
 
 function emptyMentionCapabilities() {
   return {
@@ -48,7 +49,8 @@ function emptyMentionCapabilities() {
     apps: false,
     terminal: false,
     aiSessions: false,
-    references: { files: false, directories: false, terminal: false, aiSessions: false },
+    browserTabs: false,
+    references: { files: false, directories: false, terminal: false, aiSessions: false, browserTabs: false },
   };
 }
 
@@ -57,7 +59,8 @@ export const AiSessionMentionReferenceCapabilitiesSchema = z.object({
   directories: z.boolean().default(false),
   terminal: z.boolean().default(false).catch(false),
   aiSessions: z.boolean().default(false).catch(false),
-}).strip().default({ files: false, directories: false, terminal: false, aiSessions: false });
+  browserTabs: z.boolean().default(false).catch(false),
+}).strip().default({ files: false, directories: false, terminal: false, aiSessions: false, browserTabs: false });
 
 export const AiSessionMentionCapabilitiesSchema = z.object({
   files: z.boolean().default(false),
@@ -69,10 +72,11 @@ export const AiSessionMentionCapabilitiesSchema = z.object({
   // resource flag disables only that resource category, not legacy mentions.
   terminal: z.boolean().default(false).catch(false),
   aiSessions: z.boolean().default(false).catch(false),
+  browserTabs: z.boolean().default(false).catch(false),
   // Compatibility for newly added workspace references: instances that only
   // advertise mention candidates still expect file and directory selections as
   // plain path text. Malformed values disable only reference binding.
-  references: AiSessionMentionReferenceCapabilitiesSchema.catch({ files: false, directories: false, terminal: false, aiSessions: false }),
+  references: AiSessionMentionReferenceCapabilitiesSchema.catch({ files: false, directories: false, terminal: false, aiSessions: false, browserTabs: false }),
 }).strip().default(emptyMentionCapabilities);
 
 export const AiSessionProviderCapabilitySchema = z.object({
@@ -167,7 +171,8 @@ export function hasAiSessionMentions(capabilities: AiSessionMentionCapabilities)
     || capabilities.plugins
     || capabilities.apps
     || capabilities.terminal
-    || capabilities.aiSessions;
+    || capabilities.aiSessions
+    || capabilities.browserTabs;
 }
 
 export function supportsAiSessionMentionKind(
@@ -188,7 +193,7 @@ export function supportsAiSessionMentionReferenceKind(
 ) {
   if (kind === "file") return capabilities.references.files;
   if (kind === "directory") return capabilities.references.directories;
-  if (kind === "terminal" || kind === "ai-session") {
+  if (kind === "terminal" || kind === "ai-session" || kind === "browser-tab") {
     return supportsAiSessionResourceMentionReferenceKind(capabilities, kind);
   }
   // Skill, plugin, and app references predate the additive workspace-reference
@@ -207,18 +212,20 @@ export function supportsAiSessionComposerMentionKind(
 
 export function supportsAiSessionResourceMentionKind(
   capabilities: AiSessionMentionCapabilities,
-  kind: AiSessionResourceMentionKind,
+  kind: AiSessionResourceReferenceKind,
 ) {
-  return kind === "terminal" ? capabilities.terminal : capabilities.aiSessions;
+  if (kind === "terminal") return capabilities.terminal;
+  if (kind === "ai-session") return capabilities.aiSessions;
+  return capabilities.browserTabs;
 }
 
 export function supportsAiSessionResourceMentionReferenceKind(
   capabilities: AiSessionMentionCapabilities,
-  kind: AiSessionResourceMentionKind,
+  kind: AiSessionResourceReferenceKind,
 ) {
   if (kind === "terminal") return capabilities.references.terminal;
   if (kind === "ai-session") return capabilities.references.aiSessions;
-  return false;
+  return capabilities.references.browserTabs;
 }
 
 export function supportsAiSessionSubagentHierarchy(capability: unknown) {

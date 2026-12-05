@@ -389,6 +389,7 @@ impl AiSessionControlProvider for ClaudeControlSockProvider {
                 subagents: false,
                 next_input_suggestion: false,
                 resource_mentions: true,
+                browser_target_mentions: true,
             }),
             mentions: Some(AiSessionMentionCapabilities::workspace_and_skills()),
         }

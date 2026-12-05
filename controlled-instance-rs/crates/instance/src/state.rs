@@ -597,10 +597,13 @@ impl AppState {
         );
         let terminal_resource_app_runtime = app_runtime.clone();
         let resource_dispatch_ai_sessions = ai_sessions.clone();
+        let browser_control = Arc::new(BrowserControlService::new());
+        let resource_dispatch_browser_control = browser_control.clone();
         ai_session_controller.set_resource_dispatch_source(
             config.instance_id.clone(),
             Arc::new(move || terminal_resource_app_runtime.list_sessions()),
             Arc::new(move || resource_dispatch_ai_sessions.list()),
+            Arc::new(move || resource_dispatch_browser_control.all_pages()),
         );
         ai_session_controller.register_provider(ai_session_codex.clone());
         ai_session_controller.register_provider(ai_session_claude.clone());
@@ -718,7 +721,6 @@ impl AppState {
             app_runtime.clone(),
         );
         let events = EventBus::default();
-        let browser_control = Arc::new(BrowserControlService::new());
         let browser_control_relay = BrowserControlRelayRegistry::default();
         let delta_window_ms = std::env::var("TASK_HANDOFF_AI_SESSION_DELTA_COALESCE_MS")
             .ok()
@@ -3152,6 +3154,7 @@ fn controlled_instance_capabilities(
     capabilities.features.ai_session_send_idempotency = true;
     capabilities.features.ai_session_message_mentions = true;
     capabilities.features.ai_session_resource_mentions = true;
+    capabilities.features.ai_session_browser_target_mentions = true;
     capabilities.features.ai_session_queue_pause = true;
     capabilities.features.ai_session_attachment_only_messages = true;
     capabilities.features.private_model_catalog = true;

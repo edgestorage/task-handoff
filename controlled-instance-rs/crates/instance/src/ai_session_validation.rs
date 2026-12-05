@@ -1406,7 +1406,11 @@ fn reference(value: &Value, path: &[String], issues: &mut Vec<Issue>) -> Option<
         return None;
     };
     let kind = object.get("kind").and_then(Value::as_str);
-    let Some(kind @ ("skill" | "app" | "plugin" | "file" | "directory")) = kind else {
+    let Some(
+        kind @ ("skill" | "app" | "plugin" | "file" | "directory" | "terminal" | "ai-session"
+        | "browser-tab"),
+    ) = kind
+    else {
         issues.push(Issue::new(
             append_path(path, "kind"),
             "Invalid discriminator value. Expected 'skill' | 'app' | 'plugin' | 'file' | 'directory'",
@@ -1456,6 +1460,28 @@ fn reference(value: &Value, path: &[String], issues: &mut Vec<Issue>) -> Option<
                 issues.push(Issue::new(
                     append_path(path, "path"),
                     "File and directory paths must be relative to the session cwd.",
+                ));
+            }
+            valid
+        }
+        "terminal" | "ai-session" | "browser-tab" => {
+            let valid = controlled_instance_protocol::parse_ai_session_resource_mention_path(
+                kind,
+                &path_value,
+            )
+            .is_some();
+            if !valid {
+                issues.push(Issue::new(
+                    append_path(path, "path"),
+                    match kind {
+                        "terminal" => {
+                            "Terminal paths must use terminal://<instanceId>/<appSessionId>."
+                        }
+                        "ai-session" => {
+                            "AI Session paths must use session://<instanceId>/<aiSessionId>."
+                        }
+                        _ => "Browser tab paths must use browser-tab://<instanceId>/<targetId>.",
+                    },
                 ));
             }
             valid

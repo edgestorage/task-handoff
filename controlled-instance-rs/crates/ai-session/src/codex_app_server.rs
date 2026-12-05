@@ -3000,6 +3000,7 @@ impl AiSessionControlProvider for CodexAppServerProvider {
                 subagents: true,
                 next_input_suggestion: true,
                 resource_mentions: true,
+                browser_target_mentions: true,
             }),
             mentions: Some(AiSessionMentionCapabilities::all()),
         }

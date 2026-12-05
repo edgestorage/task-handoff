@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { aiSessionControlError } from "./ai-session-errors";
 import {
   AiSessionConversationAttachmentSchema,
   aiSessionMessageHasContent,
@@ -147,6 +148,7 @@ export type AiSessionProviderTimelineCapabilities = {
 export type AiSessionControllerOptions = {
   instanceId?: string;
   appSessions?: () => readonly unknown[];
+  browserPages?: () => readonly unknown[];
 };
 
 export interface AiSessionControlProvider {
@@ -537,6 +539,7 @@ export class AiSessionController {
       currentSessionId: session.id,
       appSessions: this.options.appSessions?.() || [],
       aiSessions: this.registry.list(),
+      browserPages: this.options.browserPages?.() || [],
       references,
     });
     return {
@@ -772,9 +775,4 @@ function sendOperationFingerprint(sessionId: string, input: AiSessionSendInput) 
   ])).digest("hex");
 }
 
-export function aiSessionControlError(code: string, message: string, statusCode = 400) {
-  const error = new Error(message) as Error & { code: string; statusCode: number };
-  error.code = code;
-  error.statusCode = statusCode;
-  return error;
-}
+export { aiSessionControlError } from "./ai-session-errors";

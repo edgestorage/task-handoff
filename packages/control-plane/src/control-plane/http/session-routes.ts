@@ -27,12 +27,13 @@ import { errorDiagnostic } from "../common/helpers.ts";
 import { parseResponse } from "@task-handoff/protocol/response-validation";
 import { STORY_TEXT_PREVIEW_MAX_BYTES, StoryContentListSchema, StoryContentPreviewSchema } from "@task-handoff/protocol/stories";
 import { AiSessionCreationMentionFileSearchInputSchema } from "@task-handoff/protocol/repository";
-import { AI_SESSION_MENTIONS_HEADER, AI_SESSION_RESOURCE_MENTIONS_HEADER, AiSessionTerminalSnapshotQuerySchema } from "@task-handoff/protocol/ai-sessions";
+import { AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER, AI_SESSION_MENTIONS_HEADER, AI_SESSION_RESOURCE_MENTIONS_HEADER, AiSessionBrowserTargetMentionQuerySchema, AiSessionTerminalSnapshotQuerySchema } from "@task-handoff/protocol/ai-sessions";
 
 const AiSessionWorkspaceQuerySchema = z.object({ cwdFolderId: z.string().trim().min(1).max(120).optional() }).strict();
 const AiSessionProjectionQuerySchema = z.object({
   revision: z.string().trim().min(1).max(64).optional(),
   resourceMentions: z.enum(["1"]).optional(),
+  browserTargetMentions: z.enum(["1"]).optional(),
 }).strict();
 const AiSessionTranscriptQuerySchema = z.object({ tail: z.coerce.number().int().min(1).max(1000).optional() }).strict();
 const AppSessionLogsQuerySchema = z.object({ maxBytes: z.coerce.number().int().min(1024).max(512 * 1024).optional() }).strict();
@@ -324,22 +325,29 @@ export function registerSessionRoutes({
     const history = await service.listAiSessionHistory(params.id, agents);
     return { data: { ...history, items: history.items.map((item) => projectAiSessionHistoryItemForConsumer(item, { subagents: request.query.hierarchy === "subagents" })) } };
   });
-  app.get<{ Querystring: { hierarchy?: string; resourceMentions?: string } }>("/api/controlled-instances/:id/ai-sessions/history/:sessionId", async (request, reply) => {
+  app.get<{ Querystring: { hierarchy?: string; resourceMentions?: string; browserTargetMentions?: string } }>("/api/controlled-instances/:id/ai-sessions/history/:sessionId", async (request, reply) => {
     const params = InstanceSessionParamsSchema.parse(request.params);
-    reply.header("Vary", `${AI_SESSION_MENTIONS_HEADER}, ${AI_SESSION_RESOURCE_MENTIONS_HEADER}`);
+    reply.header("Vary", `${AI_SESSION_MENTIONS_HEADER}, ${AI_SESSION_RESOURCE_MENTIONS_HEADER}, ${AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER}`);
     const detail = await service.getAiSessionHistoryDetail(
       params.id,
       params.sessionId,
       request.headers[AI_SESSION_MENTIONS_HEADER] === "1",
       request.headers[AI_SESSION_RESOURCE_MENTIONS_HEADER] === "1" || request.query.resourceMentions === "1",
+      request.headers[AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER] === "1" || request.query.browserTargetMentions === "1",
     );
     return { data: { ...detail, item: projectAiSessionHistoryItemForConsumer(detail.item, { subagents: request.query.hierarchy === "subagents" }) } };
   });
-  app.get<{ Querystring: { revision?: string; resourceMentions?: string } }>("/api/controlled-instances/:id/ai-sessions/:sessionId", async (request, reply) => {
+  app.get<{ Querystring: { revision?: string; resourceMentions?: string; browserTargetMentions?: string } }>("/api/controlled-instances/:id/ai-sessions/:sessionId", async (request, reply) => {
     const params = InstanceSessionParamsSchema.parse(request.params);
     const query = AiSessionProjectionQuerySchema.parse(request.query || {});
-    reply.header("Vary", AI_SESSION_RESOURCE_MENTIONS_HEADER);
-    return { data: await service.getAiSessionDetail(params.id, params.sessionId, query.revision, request.headers[AI_SESSION_RESOURCE_MENTIONS_HEADER] === "1" || query.resourceMentions === "1") };
+    reply.header("Vary", `${AI_SESSION_RESOURCE_MENTIONS_HEADER}, ${AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER}`);
+    return { data: await service.getAiSessionDetail(
+      params.id,
+      params.sessionId,
+      query.revision,
+      request.headers[AI_SESSION_RESOURCE_MENTIONS_HEADER] === "1" || query.resourceMentions === "1",
+      request.headers[AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER] === "1" || query.browserTargetMentions === "1",
+    ) };
   });
   app.get("/api/controlled-instances/:id/ai-sessions/:sessionId/turns", async (request) => {
     const params = InstanceSessionParamsSchema.parse(request.params);
@@ -351,11 +359,19 @@ export function registerSessionRoutes({
     reply.header("Cache-Control", "no-store");
     return { data: await service.getAiSessionActiveMessage(params.id, params.sessionId) };
   });
-  app.get<{ Querystring: { revision?: string; resourceMentions?: string } }>("/api/controlled-instances/:id/ai-sessions/:sessionId/turns/:turnId", async (request, reply) => {
+  app.get<{ Querystring: { revision?: string; resourceMentions?: string; browserTargetMentions?: string } }>("/api/controlled-instances/:id/ai-sessions/:sessionId/turns/:turnId", async (request, reply) => {
     const params = InstanceSessionTurnParamsSchema.parse(request.params);
     const query = AiSessionProjectionQuerySchema.parse(request.query || {});
-    reply.header("Vary", `${AI_SESSION_MENTIONS_HEADER}, ${AI_SESSION_RESOURCE_MENTIONS_HEADER}`);
-    return { data: await service.getAiSessionTurnBody(params.id, params.sessionId, params.turnId, query.revision, request.headers[AI_SESSION_MENTIONS_HEADER] === "1", request.headers[AI_SESSION_RESOURCE_MENTIONS_HEADER] === "1" || query.resourceMentions === "1") };
+    reply.header("Vary", `${AI_SESSION_MENTIONS_HEADER}, ${AI_SESSION_RESOURCE_MENTIONS_HEADER}, ${AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER}`);
+    return { data: await service.getAiSessionTurnBody(
+      params.id,
+      params.sessionId,
+      params.turnId,
+      query.revision,
+      request.headers[AI_SESSION_MENTIONS_HEADER] === "1",
+      request.headers[AI_SESSION_RESOURCE_MENTIONS_HEADER] === "1" || query.resourceMentions === "1",
+      request.headers[AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER] === "1" || query.browserTargetMentions === "1",
+    ) };
   });
   app.post<{ Params: { id: string }; Querystring: Record<string, unknown> }>("/api/controlled-instances/:id/ai-session-attachments/draft-streams", async (request, reply) => {
     const params = IdParamsSchema.parse(request.params);
@@ -813,6 +829,11 @@ export function registerSessionRoutes({
     const visibleInstanceIds = requestCachedVisibleInstanceIds(service, request);
     return { data: await service.aiSessionResourceMentionCatalog(params.id, params.sessionId, query, visibleInstanceIds) };
   });
+  app.get<{ Querystring: { query?: string } }>("/api/controlled-instances/:id/ai-sessions/:sessionId/mentions/browser-targets", async (request) => {
+    const params = InstanceSessionParamsSchema.parse(request.params);
+    const { query } = AiSessionBrowserTargetMentionQuerySchema.parse(request.query || {});
+    return { data: await service.aiSessionBrowserTargetMentionCatalog(params.id, params.sessionId, query) };
+  });
   app.post("/api/controlled-instances/:id/ai-sessions/:sessionId/mentions/files", async (request) => {
     const params = InstanceSessionParamsSchema.parse(request.params);
     const input = AiSessionMentionFileSearchInputSchema.parse(request.body || {});
@@ -825,10 +846,15 @@ export function registerSessionRoutes({
     events.publish("instance.ai-session.command-executed", { instanceId: params.id, sessionId: params.sessionId, command: input.command });
     return { data: result };
   });
-  app.get<{ Querystring: { resourceMentions?: string } }>("/api/controlled-instances/:id/ai-sessions/:sessionId/queue", async (request, reply) => {
+  app.get<{ Querystring: { resourceMentions?: string; browserTargetMentions?: string } }>("/api/controlled-instances/:id/ai-sessions/:sessionId/queue", async (request, reply) => {
     const params = InstanceSessionParamsSchema.parse(request.params);
-    reply.header("Vary", AI_SESSION_RESOURCE_MENTIONS_HEADER);
-    return { data: await service.aiSessionQueue(params.id, params.sessionId, request.headers[AI_SESSION_RESOURCE_MENTIONS_HEADER] === "1" || request.query.resourceMentions === "1") };
+    reply.header("Vary", `${AI_SESSION_MENTIONS_HEADER}, ${AI_SESSION_RESOURCE_MENTIONS_HEADER}, ${AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER}`);
+    return { data: await service.aiSessionQueue(
+      params.id,
+      params.sessionId,
+      request.headers[AI_SESSION_RESOURCE_MENTIONS_HEADER] === "1" || request.query.resourceMentions === "1",
+      request.headers[AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER] === "1" || request.query.browserTargetMentions === "1",
+    ) };
   });
   app.post("/api/controlled-instances/:id/ai-sessions/:sessionId/queue/:queueId/steer", async (request) => {
     const params = InstanceSessionQueueParamsSchema.parse(request.params);
@@ -874,11 +900,12 @@ export function registerSessionRoutes({
   });
 
   app.get("/api/ai-sessions", async (request, reply) => {
-    const query = request.query as { refresh?: string; sinceRevision?: string; instanceId?: string; streamId?: string; hierarchy?: string; nextInputSuggestion?: string; resourceMentions?: string };
+    const query = request.query as { refresh?: string; sinceRevision?: string; instanceId?: string; streamId?: string; hierarchy?: string; nextInputSuggestion?: string; resourceMentions?: string; browserTargetMentions?: string };
     const hierarchy = {
       subagents: query.hierarchy === "subagents",
       nextInputSuggestion: query.nextInputSuggestion === "1",
       resourceMentions: query.resourceMentions === "1",
+      browserTargetMentions: query.browserTargetMentions === "1",
     };
     if (query.instanceId) await assertRequestInstanceVisible(service, request, query.instanceId);
     if (query.sinceRevision !== undefined) {
@@ -912,11 +939,12 @@ export function registerSessionRoutes({
   });
 
   app.post("/api/ai-sessions/sync", async (request) => {
-    const query = request.query as { hierarchy?: string; nextInputSuggestion?: string; resourceMentions?: string };
+    const query = request.query as { hierarchy?: string; nextInputSuggestion?: string; resourceMentions?: string; browserTargetMentions?: string };
     const hierarchy = {
       subagents: query.hierarchy === "subagents",
       nextInputSuggestion: query.nextInputSuggestion === "1",
       resourceMentions: query.resourceMentions === "1",
+      browserTargetMentions: query.browserTargetMentions === "1",
     };
     const input = AiSessionsSyncRequestSchema.parse(request.body || {});
     const descriptors = await aiSessionAggregator.streamDescriptors();

@@ -1297,6 +1297,9 @@ mod tests {
                         .as_bool()
                         .expect("nextInputSuggestion"),
                     resource_mentions: entry["resourceMentions"].as_bool().unwrap_or(false),
+                    browser_target_mentions: entry["browserTargetMentions"]
+                        .as_bool()
+                        .unwrap_or(false),
                 },
             );
             let projected = &projected.sessions[0];

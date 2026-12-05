@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  AI_SESSION_BROWSER_TARGET_MENTION_MAX_CANDIDATES,
   AI_SESSION_RESOURCE_MENTION_MAX_CANDIDATES,
   AI_SESSION_TERMINAL_SNAPSHOT_MAX_BYTES,
+  AiSessionBrowserTargetMentionCatalogSchema,
+  AiSessionBrowserTargetMentionCandidateSchema,
+  AiSessionBrowserTargetMentionQuerySchema,
   AiSessionReferenceSchema,
   AiSessionQueueSchema,
   AiSessionResourceMentionCandidateSchema,
@@ -12,7 +16,9 @@ import {
   AiSessionUserMessageDetailSchema,
   aiSessionReferencesForMentions,
   aiSessionResourceReferenceMatchesInstance,
+  createAiSessionBrowserTargetMentionPath,
   createAiSessionResourceMentionPath,
+  parseAiSessionBrowserTargetMentionPath,
   parseAiSessionResourceMentionPath,
   projectAiSessionQueueMentions,
   projectAiSessionTurnMentions,
@@ -28,9 +34,10 @@ import {
 import {
   ControlPlaneInstanceDirectoryCapabilitiesSchema,
   directoryAiSessionComposerMentionCapabilities,
+  supportsDirectoryAiSessionBrowserTargetMentions,
   supportsDirectoryAiSessionResourceMentions,
 } from "../src/control-plane-directory.ts";
-import { supportsAiSessionResourceMentions, supportsAiSessionTerminalSnapshot } from "../src/control-plane.ts";
+import { supportsAiSessionBrowserTargetMentions, supportsAiSessionResourceMentions, supportsAiSessionTerminalSnapshot } from "../src/control-plane.ts";
 
 const terminalReference = {
   kind: "terminal" as const,
@@ -46,6 +53,11 @@ const skillReference = {
   kind: "skill" as const,
   name: "docs",
   path: "/workspace/.agents/skills/docs/SKILL.md",
+};
+const browserTargetReference = {
+  kind: "browser-tab" as const,
+  name: "API docs",
+  path: "browser-tab://ins_0000000000001/tab_0000000000001",
 };
 
 test("resource references use strict canonical instance-scoped URIs", () => {
@@ -75,6 +87,137 @@ test("resource references use strict canonical instance-scoped URIs", () => {
   }
   assert.equal(AiSessionReferenceSchema.safeParse({ ...terminalReference, kind: "unknown" }).success, false);
   assert.equal(AiSessionReferenceSchema.safeParse({ ...terminalReference, path: `terminal://ins/${"x".repeat(4096)}` }).success, false);
+});
+
+test("browser target references use canonical instance and TargetId scoped URIs", () => {
+  assert.deepEqual(AiSessionReferenceSchema.parse(browserTargetReference), browserTargetReference);
+  assert.deepEqual(parseAiSessionBrowserTargetMentionPath(browserTargetReference.path), {
+    instanceId: "ins_0000000000001",
+    resourceId: "tab_0000000000001",
+  });
+  assert.equal(aiSessionResourceReferenceMatchesInstance(browserTargetReference, "ins_0000000000001"), true);
+  assert.equal(aiSessionResourceReferenceMatchesInstance(browserTargetReference, "ins_0000000000002"), false);
+  assert.equal(
+    createAiSessionBrowserTargetMentionPath("ins_0000000000001", "tab_0000000000001"),
+    browserTargetReference.path,
+  );
+  assert.notEqual(
+    createAiSessionBrowserTargetMentionPath("ins_0000000000001", "tab_0000000000001"),
+    createAiSessionBrowserTargetMentionPath("ins_0000000000001", "tab_0000000000002"),
+  );
+
+  for (const path of [
+    "browser-tab://ins_0000000000001",
+    "browser-tab://ins_0000000000001/tab_1/extra",
+    "browser-tab://ins_0000000000001/tab 1",
+    "browser-tab://ins_0000000000001/tab_1?query",
+    "browser-tab://ins_0000000000001/tab_1#fragment",
+    "browser-tab://ins_0000000000001/tab\\1",
+    "browser-tab://ins\uFEFF0000000000001/tab_1",
+    "terminal://ins_0000000000001/tab_1",
+  ]) {
+    assert.equal(AiSessionReferenceSchema.safeParse({ ...browserTargetReference, path }).success, false, path);
+  }
+});
+
+test("browser target candidates require matching canonical paths and bounded catalogs", () => {
+  const candidate = {
+    kind: "browser-tab",
+    name: "API docs",
+    description: "main-page-pool · https://example.com/docs",
+    path: browserTargetReference.path,
+    targetId: "tab_0000000000001",
+    url: "https://example.com/docs",
+    status: "ready",
+    pageHost: "main-page-pool",
+  };
+  assert.deepEqual(AiSessionBrowserTargetMentionCandidateSchema.parse(candidate), candidate);
+  assert.equal(AiSessionBrowserTargetMentionCandidateSchema.safeParse({ ...candidate, targetId: "tab_other" }).success, false);
+  assert.equal(AiSessionBrowserTargetMentionCandidateSchema.safeParse({ ...candidate, path: terminalReference.path }).success, false);
+  assert.equal(AiSessionBrowserTargetMentionCandidateSchema.safeParse({ ...candidate, url: " " }).success, false);
+  assert.equal(AiSessionBrowserTargetMentionCatalogSchema.safeParse({
+    sessionId: "ses_0000000000001",
+    query: "",
+    candidates: Array.from({ length: AI_SESSION_BROWSER_TARGET_MENTION_MAX_CANDIDATES + 1 }, () => candidate),
+  }).success, false);
+  assert.deepEqual(AiSessionBrowserTargetMentionQuerySchema.parse({ query: "  docs  " }), { query: "docs" });
+  assert.equal(AiSessionBrowserTargetMentionQuerySchema.safeParse({ query: "docs", extra: true }).success, false);
+});
+
+test("browser target capabilities are additive and require discovery plus reference binding", () => {
+  const legacy = { agent: "codex", actions: {}, timeline: {} };
+  const absent = normalizeAiSessionMentionCapabilities(legacy);
+  assert.equal(absent.browserTabs, false);
+  assert.equal(absent.references.browserTabs, false);
+  assert.equal(supportsAiSessionMentionKind(absent, "browser-tab"), false);
+  assert.equal(supportsAiSessionMentionReferenceKind(absent, "browser-tab"), false);
+  assert.equal(supportsAiSessionBrowserTargetMentions({ features: {} }), false);
+  assert.equal(supportsAiSessionBrowserTargetMentions({ features: { aiSessionBrowserTargetMentions: true } }), true);
+  assert.equal(supportsAiSessionBrowserTargetMentions({ features: { aiSessionBrowserTargetMentions: "yes" } }), false);
+
+  const provider = {
+    agent: "codex",
+    actions: {},
+    timeline: {},
+    mentions: {
+      files: true,
+      browserTabs: true,
+      references: { files: true, browserTabs: true },
+    },
+  };
+  const enabled = ControlPlaneInstanceDirectoryCapabilitiesSchema.parse({
+    aiSessionBrowserTargetMentions: true,
+    aiSessionProviders: [provider],
+  });
+  assert.equal(supportsDirectoryAiSessionBrowserTargetMentions(enabled), true);
+  const mentions = directoryAiSessionComposerMentionCapabilities(enabled, "codex");
+  assert.equal(mentions.browserTabs, true);
+  assert.equal(mentions.references.browserTabs, true);
+  assert.equal(supportsAiSessionComposerMentionKind(mentions, "browser-tab"), true);
+
+  const candidateOnly = ControlPlaneInstanceDirectoryCapabilitiesSchema.parse({
+    aiSessionBrowserTargetMentions: true,
+    aiSessionProviders: [{ ...provider, mentions: { browserTabs: true, references: { browserTabs: false } } }],
+  });
+  const candidateOnlyMentions = directoryAiSessionComposerMentionCapabilities(candidateOnly, "codex");
+  assert.equal(candidateOnlyMentions.browserTabs, false);
+  assert.equal(supportsAiSessionComposerMentionKind(candidateOnlyMentions, "browser-tab"), false);
+});
+
+test("legacy projections hide browser targets until separately enabled", () => {
+  const text = "@docs @term @planner @tab";
+  const mentions = [
+    { start: 0, end: 5, reference: skillReference },
+    { start: 6, end: 11, reference: terminalReference },
+    { start: 12, end: 20, reference: aiSessionReference },
+    { start: 21, end: 25, reference: browserTargetReference },
+  ];
+  const message = AiSessionUserMessageDetailSchema.parse({ id: "message", text, attachments: [], mentions });
+  const turn = { userMessages: [message] };
+  assert.deepEqual(projectAiSessionTurnMentions(turn, true, true).userMessages?.[0]?.mentions, mentions.slice(0, 3));
+  assert.deepEqual(projectAiSessionTurnMentions(turn, true, true, true).userMessages?.[0]?.mentions, mentions);
+  assert.deepEqual(projectAiSessionTurnMentions(turn, true, false, true).userMessages?.[0]?.mentions, [mentions[0], mentions[3]]);
+  assert.deepEqual(projectAiSessionTurnMentions(turn, false, true, true).userMessages?.[0]?.mentions, mentions);
+
+  const queue = AiSessionQueueSchema.parse({
+    revision: 3,
+    pendingCount: 1,
+    items: [{
+      id: "queue_1",
+      message: text,
+      references: [skillReference, terminalReference, aiSessionReference, browserTargetReference],
+      mentions,
+      createdAt: "2026-12-03T00:00:00.000Z",
+      updatedAt: "2026-12-03T00:00:00.000Z",
+    }],
+  });
+  const resourcesOnly = projectAiSessionQueueMentions(queue, true, true, false);
+  assert.deepEqual(resourcesOnly.items[0]?.references, [skillReference, terminalReference, aiSessionReference]);
+  assert.deepEqual(resourcesOnly.items[0]?.mentions, mentions.slice(0, 3));
+  assert.deepEqual(projectAiSessionQueueMentions(queue, true, true, true), queue);
+  const browserOnly = projectAiSessionQueueMentions(queue, true, false, true);
+  assert.deepEqual(browserOnly.items[0]?.references, [skillReference, browserTargetReference]);
+  assert.deepEqual(browserOnly.items[0]?.mentions, [mentions[0], mentions[3]]);
 });
 
 test("resource candidates and terminal snapshots are bounded wire models", () => {
@@ -285,7 +428,7 @@ test("legacy projections strip resource spans and references unless explicitly o
     nextInputSuggestion: true,
     resourceMentions: true,
   });
-  assert.equal(retained, snapshot);
+  assert.deepEqual(retained, snapshot);
 });
 
 test("resource claim models round-trip through JSON without hidden fields", () => {

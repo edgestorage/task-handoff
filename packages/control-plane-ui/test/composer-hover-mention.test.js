@@ -3,6 +3,7 @@ import fs from "node:fs";
 import test from "node:test";
 import {
   aiSessionHoverMentionCandidate,
+  browserTargetHoverMentionCandidate,
   composerHoverMentionSupported,
   createComposerHoverMentionController,
   terminalHoverMentionCandidate,
@@ -15,6 +16,7 @@ const resourceSidebar = fs.readFileSync(new URL("../src/apps/control-plane/story
 const resourceTabStrip = fs.readFileSync(new URL("../src/apps/control-plane/story/StoryResourceTabStrip.vue", import.meta.url), "utf8");
 const instancePanel = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.vue", import.meta.url), "utf8");
 const sessionPreview = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/SessionPreview.vue", import.meta.url), "utf8");
+const embeddedBrowser = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/EmbeddedBrowserTab.vue", import.meta.url), "utf8");
 
 const terminalCandidate = {
   kind: "terminal",
@@ -30,6 +32,16 @@ const aiSessionCandidate = {
   path: "session://inst_0000000000001/ais_0000000000001",
   status: "idle",
   cwd: "/workspace",
+};
+const browserTargetCandidate = {
+  kind: "browser-tab",
+  name: "API docs",
+  description: "main-page-pool · https://example.com/docs",
+  path: "browser-tab://inst_0000000000001/browser_tab_0000000000001",
+  targetId: "browser_tab_0000000000001",
+  url: "https://example.com/docs",
+  status: "ready",
+  pageHost: "main-page-pool",
 };
 
 test("hover mention candidates use canonical AI Session and Terminal paths", () => {
@@ -71,6 +83,13 @@ test("hover mention candidates use canonical AI Session and Terminal paths", () 
     status: "stopped",
     source: { workspace: { cwd: "/workspace" } },
   }), undefined);
+  assert.deepEqual(browserTargetHoverMentionCandidate({
+    instanceId: "inst_0000000000001",
+    targetId: "browser_tab_0000000000001",
+    title: "API docs",
+    url: "https://example.com/docs",
+    pageHost: "main-page-pool",
+  }), browserTargetCandidate);
 });
 
 test("hover mention controller waits, replaces active intent, and ignores unrelated cancels", async () => {
@@ -106,7 +125,8 @@ test("hover mention eligibility rejects unsupported and out-of-scope resources",
       apps: false,
       terminal: true,
       aiSessions: true,
-      references: { files: false, directories: false, terminal: true, aiSessions: true },
+      browserTabs: true,
+      references: { files: false, directories: false, terminal: true, aiSessions: true, browserTabs: true },
     },
   };
   assert.equal(composerHoverMentionSupported(aiSessionCandidate, context), true);
@@ -118,6 +138,11 @@ test("hover mention eligibility rejects unsupported and out-of-scope resources",
   assert.equal(composerHoverMentionSupported({
     ...terminalCandidate,
     path: "terminal://inst_0000000000002/app_0000000000001",
+  }, context), false);
+  assert.equal(composerHoverMentionSupported(browserTargetCandidate, context), true);
+  assert.equal(composerHoverMentionSupported({
+    ...browserTargetCandidate,
+    path: "browser-tab://inst_0000000000002/browser_tab_0000000000001",
   }, context), false);
   assert.equal(composerHoverMentionSupported(aiSessionCandidate, {
     ...context,
@@ -147,6 +172,11 @@ test("resource surfaces publish hover mention intents through one workbench cont
   assert.match(instancePanel, /@pointerenter="scheduleSessionHoverMention\(session\)"[\s\S]*@pointerleave="cancelSessionHoverMention\(session\)"/);
   assert.match(sessionPreview, /@mouseenter="enterSessionTab\(\$event, session\)"[\s\S]*@mouseleave="leaveSessionTab\(session\)"/);
   assert.match(sessionPreview, /terminalHoverMentionCandidate\([\s\S]*instanceId: props\.instance\.id/);
+  assert.match(embeddedBrowser, /@mouseenter="enterBrowserMentionZone"[\s\S]*@mouseleave="leaveBrowserMentionZone"/);
+  assert.match(embeddedBrowser, /browserTargetHoverMentionCandidate\(\{[\s\S]*instanceId: props\.instanceId,[\s\S]*targetId: currentBrowserTargetId\.value/);
+  assert.match(embeddedBrowser, /hoverMentions\?\.schedule\(browserMentionKey\(\), candidate\)/);
+  assert.match(embeddedBrowser, /currentBrowserTargetId\.value = result\.tab\.tabRef/);
+  assert.match(embeddedBrowser, /currentPageHost\.value = result\.tab\.pageHost/);
 });
 
 function delay(ms) {

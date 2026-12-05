@@ -1,5 +1,5 @@
 <template>
-  <div class="embedded-browser" :class="{ 'start-page-active': showStartPage, 'capture-active': captureActive }" :data-state="state">
+  <div class="embedded-browser" :class="{ 'start-page-active': showStartPage, 'capture-active': captureActive }" :data-state="state" @mouseenter="enterBrowserMentionZone" @mouseleave="leaveBrowserMentionZone">
     <div class="embedded-browser-toolbar">
       <Button variant="ghost" size="icon" :disabled="!canGoBack" :title="t('sessions.browser.back')" :aria-label="t('sessions.browser.back')" @click="goBack">
         <ArrowLeft :size="15" />
@@ -381,6 +381,11 @@ import { normalizeDesktopBrowserUrl } from "./browserAddressSuggestions";
 import { useBrowserStartPageData } from "./useBrowserStartPageData";
 import { translateApiError } from "../../../i18n/apiError";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
+import {
+  browserTargetHoverMentionCandidate,
+  composerHoverMentionKey,
+  useComposerHoverMentionController,
+} from "../../../components/ai-session/hoverMention";
 
 type GuestWebView = HTMLElement & {
   loadURL(url: string): Promise<void>;
@@ -410,12 +415,16 @@ const deviceStage = ref<HTMLElement>();
 const addressBar = ref<InstanceType<typeof BrowserAddressBar>>();
 const context = ref<{ contextId: string; partition: string }>();
 const address = ref("");
+const currentPageTitle = ref("");
+const currentPageHost = ref<"renderer-webview" | "main-page-pool">();
+const currentBrowserTargetId = ref("");
 const error = ref("");
 const errorDetail = ref("");
 const state = ref<"preparing" | "ready" | "error">("preparing");
 const browserTabReady = ref(false);
 const deviceMode = ref(false);
 const deviceControlBusy = ref(false);
+const hoverMentions = useComposerHoverMentionController();
 const selectedDevicePresetId = ref(DEFAULT_BROWSER_DEVICE_PRESET.id);
 const selectedDeviceZoomId = ref<string>(BROWSER_DEVICE_ZOOM_FIT);
 const deviceScale = ref(1);
@@ -523,6 +532,7 @@ function resetLoadFailure() {
 }
 
 function publishTabPatch(patch: { title?: string; url?: string; status?: string }) {
+  if (patch.title?.trim()) currentPageTitle.value = patch.title.trim();
   emit("updateTab", patch);
   if (!registeredTabRef) return;
   void updateDesktopBrowserTab({ tabRef: registeredTabRef, ...patch }).then((result) => {
@@ -530,6 +540,26 @@ function publishTabPatch(patch: { title?: string; url?: string; status?: string 
   }).catch((cause) => {
     if (!disposed) logDesktopBrowserDiagnostic(`browser tab update failed error=${cause instanceof Error ? cause.message : String(cause)}`, props.instanceId);
   });
+}
+
+function browserMentionKey() {
+  return composerHoverMentionKey("embedded-browser-page", props.instanceId, props.pageKey || "", currentBrowserTargetId.value);
+}
+
+function enterBrowserMentionZone() {
+  if (!currentBrowserTargetId.value || !currentPageHost.value) return;
+  const candidate = browserTargetHoverMentionCandidate({
+    instanceId: props.instanceId,
+    targetId: currentBrowserTargetId.value,
+    title: currentPageTitle.value || guest.value?.getTitle?.() || address.value,
+    url: address.value || guest.value?.getURL?.() || "about:blank",
+    pageHost: currentPageHost.value,
+  });
+  if (candidate) hoverMentions?.schedule(browserMentionKey(), candidate);
+}
+
+function leaveBrowserMentionZone() {
+  hoverMentions?.cancel(browserMentionKey());
 }
 
 function resolveGuestWebContentsId() {
@@ -594,6 +624,9 @@ async function registerGuestTab(webContentsId: number) {
     }
     guestRegistrationAttempts = 0;
     registeredTabRef = result.tab.tabRef;
+    currentBrowserTargetId.value = result.tab.tabRef;
+    currentPageHost.value = result.tab.pageHost;
+    currentPageTitle.value = result.tab.title?.trim() || view?.getTitle?.()?.trim() || "";
     browserTabReady.value = true;
     logDesktopBrowserDiagnostic(`browser tab registered tabRef=${registeredTabRef} pageHost=${result.tab.pageHost}`, props.instanceId);
     if (deviceMode.value) void applyDeviceMetrics();
@@ -607,6 +640,9 @@ async function registerGuestTab(webContentsId: number) {
 function unregisterGuestTab() {
   const webContentsId = guest.value?.getWebContentsId?.();
   registeredTabRef = undefined;
+  leaveBrowserMentionZone();
+  currentBrowserTargetId.value = "";
+  currentPageHost.value = undefined;
   browserTabReady.value = false;
   if (guestRegistrationRetryTimer !== undefined) {
     window.clearTimeout(guestRegistrationRetryTimer);

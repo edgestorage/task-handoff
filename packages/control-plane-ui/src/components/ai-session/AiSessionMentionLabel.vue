@@ -1,28 +1,31 @@
 <script setup lang="ts">
-import { AppWindow, File, Folder, MessagesSquare, Puzzle, SquareTerminal, WandSparkles, X } from "@lucide/vue";
+import { AppWindow, File, Folder, Globe2, MessagesSquare, Puzzle, SquareTerminal, WandSparkles, X } from "@lucide/vue";
 import { PopoverClose } from "reka-ui";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import type { AiSessionReference } from "@task-handoff/protocol/ai-sessions";
+import { parseAiSessionBrowserTargetMentionPath, type AiSessionReference } from "@task-handoff/protocol/ai-sessions";
 import { Button } from "../ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
+import type { AiSessionMentionPreview } from "./mentions";
 import type { AiSessionMentionReferenceAction } from "./resourceMentionNavigation";
 
 const props = defineProps<{
   reference: AiSessionReference;
-  preview?: { status: string; cwd: string };
+  preview?: AiSessionMentionPreview;
   openPath?: (path: string) => void;
   referenceAction?: (reference: AiSessionReference) => AiSessionMentionReferenceAction | undefined;
 }>();
 
 const { t } = useI18n();
-const usesPopover = computed(() => props.reference.kind === "terminal");
+const usesPopover = computed(() => props.reference.kind === "terminal" || props.reference.kind === "browser-tab");
 const resourceAction = computed(() => props.reference.kind === "terminal" || props.reference.kind === "ai-session"
   ? props.referenceAction?.(props.reference)
   : undefined);
 const unavailableLabel = computed(() => props.reference.kind === "ai-session"
   ? t("sessions.composer.aiSessionUnavailable")
+  : props.reference.kind === "browser-tab"
+  ? t("sessions.composer.browserTabUnavailable")
   : t("sessions.composer.terminalUnavailable"));
 const openLabel = computed(() => props.reference.kind === "ai-session"
   ? t("sessions.composer.openAiSession")
@@ -32,6 +35,9 @@ const actionable = computed(() => openable.value || (props.reference.kind === "a
   && Boolean(resourceAction.value?.available && resourceAction.value.open)));
 const aiSessionUnavailable = computed(() => props.reference.kind === "ai-session"
   && Boolean(resourceAction.value && !resourceAction.value.available));
+const browserTargetId = computed(() => props.reference.kind === "browser-tab"
+  ? parseAiSessionBrowserTargetMentionPath(props.reference.path)?.resourceId
+  : undefined);
 const icons = {
   app: AppWindow,
   directory: Folder,
@@ -40,6 +46,7 @@ const icons = {
   skill: WandSparkles,
   terminal: SquareTerminal,
   "ai-session": MessagesSquare,
+  "browser-tab": Globe2,
 };
 
 function activate() {
@@ -51,7 +58,7 @@ function activate() {
 <template>
   <span class="ai-session-mention">
     <Popover v-if="usesPopover">
-      <PopoverTrigger class="ai-session-mention-label" :data-kind="reference.kind" :title="preview ? `${reference.name} · ${preview.status} · ${preview.cwd}` : reference.path">
+      <PopoverTrigger class="ai-session-mention-label" :data-kind="reference.kind" :title="preview ? `${reference.name} · ${preview.status} · ${preview.url || preview.cwd || ''}` : reference.path">
         <component :is="icons[reference.kind]" :size="14" aria-hidden="true" />
         <span>{{ reference.name }}</span>
       </PopoverTrigger>
@@ -66,7 +73,11 @@ function activate() {
         </div>
         <div v-if="preview" class="ai-session-mention-label__preview">
           <span>{{ preview.status }}</span>
-          <span>{{ preview.cwd }}</span>
+          <span v-if="preview.pageHost">{{ preview.pageHost }}</span>
+          <span v-if="preview.url || preview.cwd">{{ preview.url || preview.cwd }}</span>
+        </div>
+        <div v-if="reference.kind === 'browser-tab' && browserTargetId" class="ai-session-mention-label__preview">
+          <span>{{ t("sessions.composer.browserTargetId", { targetId: browserTargetId }) }}</span>
         </div>
         <div class="ai-session-mention-label__path">{{ reference.path }}</div>
         <span v-if="resourceAction && !resourceAction.available" class="ai-session-mention-label__unavailable" role="status">

@@ -2407,6 +2407,7 @@ impl AiSessionControlProvider for OpenCodeSessionProvider {
                 subagents: true,
                 next_input_suggestion: true,
                 resource_mentions: true,
+                browser_target_mentions: true,
             }),
             mentions: Some(AiSessionMentionCapabilities::workspace_and_skills()),
         }

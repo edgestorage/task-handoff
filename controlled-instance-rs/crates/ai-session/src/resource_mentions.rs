@@ -4,6 +4,7 @@ use controlled_instance_core::text::is_js_whitespace;
 use controlled_instance_protocol::{
     create_ai_session_resource_mention_path, normalize_app_session_status,
     parse_ai_session_resource_mention_path, AiSessionResourceMentionKind, AppSession,
+    EmbeddedBrowserPage, EmbeddedBrowserPageHost,
 };
 
 use crate::{AiSession, AiSessionReference, ProviderError};
@@ -15,6 +16,7 @@ const TERMINAL_DISPATCH_STATUS_MAX_LENGTH: usize = 40;
 const TERMINAL_DISPATCH_UPDATED_AT_MAX_LENGTH: usize = 64;
 const TERMINAL_DISPATCH_PATH_MAX_LENGTH: usize = 600;
 const TERMINAL_DISPATCH_READ_TAIL_LINES: usize = 200;
+const BROWSER_TARGET_DISPATCH_URL_MAX_LENGTH: usize = 1000;
 const AI_SESSION_DISPATCH_AGENT_MAX_LENGTH: usize = 80;
 const AI_SESSION_DISPATCH_PHASE_MAX_LENGTH: usize = 40;
 const AI_SESSION_DISPATCH_CWD_MAX_LENGTH: usize = 1000;
@@ -54,6 +56,15 @@ pub struct AiSessionResourceTarget {
     pub cwd: String,
     pub summary: Option<String>,
     pub updated_at: Option<String>,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrowserTargetResourceTarget {
+    pub id: String,
+    pub title: String,
+    pub url: String,
+    pub page_host: EmbeddedBrowserPageHost,
     pub path: String,
 }
 
@@ -149,6 +160,47 @@ pub fn normalize_ai_session_resource_target(
     })
 }
 
+pub fn normalize_browser_target_resource_target(
+    page: &EmbeddedBrowserPage,
+    instance_id: &str,
+) -> Option<BrowserTargetResourceTarget> {
+    if page.state.trim() != "ready" {
+        return None;
+    }
+    if page.instance_id.trim() != instance_id {
+        return None;
+    }
+    let id = page.tab_ref.trim();
+    if id.is_empty() || id.chars().count() > 240 {
+        return None;
+    }
+    let url = if page.url.trim().is_empty() {
+        "about:blank".to_string()
+    } else {
+        page.url.trim().to_string()
+    };
+    if url.chars().count() > 4096 {
+        return None;
+    }
+    let path = create_ai_session_resource_mention_path(
+        AiSessionResourceMentionKind::BrowserTab,
+        instance_id,
+        id,
+    )?;
+    let title = if page.title.trim().is_empty() {
+        url_hostname(&url).unwrap_or_else(|| id.to_string())
+    } else {
+        page.title.trim().to_string()
+    };
+    Some(BrowserTargetResourceTarget {
+        id: id.to_string(),
+        title,
+        url,
+        page_host: page.page_host,
+        path,
+    })
+}
+
 pub fn build_resource_dispatch_context(
     instance_id: &str,
     current_session_id: &str,
@@ -156,9 +208,32 @@ pub fn build_resource_dispatch_context(
     ai_sessions: &[AiSession],
     references: &[AiSessionReference],
 ) -> Result<Option<String>, ProviderError> {
+    build_resource_dispatch_context_with_browser(
+        instance_id,
+        current_session_id,
+        app_sessions,
+        ai_sessions,
+        &[],
+        references,
+    )
+}
+
+pub fn build_resource_dispatch_context_with_browser(
+    instance_id: &str,
+    current_session_id: &str,
+    app_sessions: &[AppSession],
+    ai_sessions: &[AiSession],
+    browser_pages: &[EmbeddedBrowserPage],
+    references: &[AiSessionReference],
+) -> Result<Option<String>, ProviderError> {
     let resource_references = references
         .iter()
-        .filter(|reference| matches!(reference.kind.as_str(), "terminal" | "ai-session"))
+        .filter(|reference| {
+            matches!(
+                reference.kind.as_str(),
+                "terminal" | "ai-session" | "browser-tab"
+            )
+        })
         .collect::<Vec<_>>();
     if resource_references.is_empty() {
         return Ok(None);
@@ -188,6 +263,14 @@ pub fn build_resource_dispatch_context(
                     target,
                     latest_turn: ai_session_latest_turn_context(session),
                 });
+        }
+    }
+    let mut browser_target_by_id = HashMap::new();
+    for page in browser_pages {
+        if let Some(target) = normalize_browser_target_resource_target(page, instance_id) {
+            browser_target_by_id
+                .entry(target.id.clone())
+                .or_insert(target);
         }
     }
 
@@ -231,6 +314,43 @@ pub fn build_resource_dispatch_context(
             blocks.push(ResourceDispatchBlock {
                 kind: "terminal",
                 text: terminal_dispatch_block(target, instance_id)?,
+            });
+            continue;
+        }
+
+        if reference.kind == "browser-tab" {
+            let Some((target_instance_id, resource_id)) =
+                parse_ai_session_resource_mention_path("browser-tab", &reference.path)
+            else {
+                return Err(ProviderError::new(
+                    "AI_SESSION_REFERENCE_INVALID",
+                    "Browser tab reference path is invalid.",
+                    400,
+                ));
+            };
+            if target_instance_id != instance_id {
+                return Err(ProviderError::new(
+                    "AI_SESSION_REFERENCE_UNAVAILABLE",
+                    format!(
+                        "Browser tab reference belongs to another instance: {}",
+                        reference.name
+                    ),
+                    409,
+                ));
+            }
+            let target = browser_target_by_id.get(&resource_id).ok_or_else(|| {
+                ProviderError::new(
+                    "AI_SESSION_REFERENCE_UNAVAILABLE",
+                    format!(
+                        "Browser tab reference is not available in the current instance: {}",
+                        reference.name
+                    ),
+                    409,
+                )
+            })?;
+            blocks.push(ResourceDispatchBlock {
+                kind: "browser-tab",
+                text: browser_target_dispatch_block(target)?,
             });
             continue;
         }
@@ -445,6 +565,48 @@ fn ai_session_dispatch_block(
     Ok(block)
 }
 
+fn browser_target_dispatch_block(
+    target: &BrowserTargetResourceTarget,
+) -> Result<String, ProviderError> {
+    let block = [
+        format!(
+            "Browser tab: {}",
+            truncate_dispatch_text(&target.title, RESOURCE_MENTION_NAME_MAX_LENGTH)
+        ),
+        format!(
+            "- targetId: {}",
+            truncate_dispatch_text(&target.id, 240)
+        ),
+        "- status: ready".to_string(),
+        format!("- page host: {}", page_host_text(target.page_host)),
+        format!(
+            "- url: {}",
+            truncate_dispatch_text(&target.url, BROWSER_TARGET_DISPATCH_URL_MAX_LENGTH)
+        ),
+        format!(
+            "- reference: {}",
+            truncate_dispatch_text(&target.path, TERMINAL_DISPATCH_PATH_MAX_LENGTH)
+        ),
+        "- control: call browser_cdp_access for this targetId before using CDP; this mention does not grant browser access.".to_string(),
+    ]
+    .join("\n");
+    if char_count(&block) > AI_SESSION_RESOURCE_DISPATCH_ITEM_MAX_LENGTH {
+        return Err(ProviderError::new(
+            "AI_SESSION_REFERENCE_INVALID",
+            "Browser tab reference metadata exceeds the context limit.",
+            409,
+        ));
+    }
+    Ok(block)
+}
+
+fn page_host_text(page_host: EmbeddedBrowserPageHost) -> &'static str {
+    match page_host {
+        EmbeddedBrowserPageHost::RendererWebview => "renderer-webview",
+        EmbeddedBrowserPageHost::MainPagePool => "main-page-pool",
+    }
+}
+
 fn cross_instance_ai_session_block(
     reference: &AiSessionReference,
 ) -> Result<String, ProviderError> {
@@ -561,6 +723,8 @@ fn resource_reference_noun(blocks: &[ResourceDispatchBlock], count: usize) -> St
         "Terminal reference"
     } else if blocks.iter().all(|block| block.kind == "ai-session") {
         "AI Session reference"
+    } else if blocks.iter().all(|block| block.kind == "browser-tab") {
+        "browser tab reference"
     } else {
         "resource reference"
     };
@@ -602,6 +766,15 @@ fn truncate_dispatch_text(value: &str, max_length: usize) -> String {
         "{}{TERMINAL_DISPATCH_TRUNCATION_MARKER}",
         prefix.trim_end_matches(is_js_whitespace)
     )
+}
+
+fn url_hostname(value: &str) -> Option<String> {
+    let rest = value.split_once("://")?.1;
+    let host = rest.split(['/', '?', '#']).next()?.trim();
+    if host.is_empty() {
+        return None;
+    }
+    Some(host.rsplit('@').next().unwrap_or(host).to_string())
 }
 
 fn non_empty(value: &str) -> Option<String> {
@@ -698,6 +871,34 @@ mod tests {
         }
     }
 
+    fn browser_page(tab_ref: &str, overrides: serde_json::Value) -> EmbeddedBrowserPage {
+        let mut value = json!({
+            "sourceRef": "source_1",
+            "generation": 1,
+            "tabRef": tab_ref,
+            "instanceId": INSTANCE_ID,
+            "pageHost": "main-page-pool",
+            "title": format!("Tab {tab_ref}"),
+            "url": "https://example.com/docs",
+            "state": "ready",
+            "revision": 1
+        });
+        if let (Some(object), Some(overrides)) = (value.as_object_mut(), overrides.as_object()) {
+            for (key, value) in overrides {
+                object.insert(key.clone(), value.clone());
+            }
+        }
+        serde_json::from_value(value).expect("embedded browser page")
+    }
+
+    fn browser_reference(id: &str, instance_id: &str) -> AiSessionReference {
+        AiSessionReference {
+            kind: "browser-tab".to_string(),
+            name: "API docs".to_string(),
+            path: format!("browser-tab://{instance_id}/{id}"),
+        }
+    }
+
     #[test]
     fn terminal_dispatch_context_matches_node_shape_and_bounds() {
         let context = build_terminal_resource_dispatch_context(
@@ -784,6 +985,61 @@ mod tests {
         ));
         assert!(context.contains("Terminal: Terminal app_terminal_1"));
         assert!(char_count(&context) <= AI_SESSION_RESOURCE_DISPATCH_CONTEXT_MAX_LENGTH);
+    }
+
+    #[test]
+    fn browser_target_dispatch_uses_live_target_metadata_without_granting_cdp_access() {
+        let context = build_resource_dispatch_context_with_browser(
+            INSTANCE_ID,
+            "ses_current",
+            &[],
+            &[],
+            &[browser_page(
+                "tab_1",
+                json!({
+                    "title": "API docs",
+                    "url": "https://example.com/docs#intro"
+                }),
+            )],
+            &[browser_reference("tab_1", INSTANCE_ID)],
+        )
+        .expect("context")
+        .expect("browser context");
+
+        assert!(context.contains("Browser tab: API docs"));
+        assert!(context.contains("- targetId: tab_1"));
+        assert!(context.contains("- page host: main-page-pool"));
+        assert!(context.contains("- url: https://example.com/docs#intro"));
+        assert!(context.contains("browser_cdp_access"));
+        assert!(context.contains("does not grant browser access"));
+    }
+
+    #[test]
+    fn browser_target_dispatch_rejects_closed_and_cross_instance_targets() {
+        let closed = browser_page("tab_closed", json!({ "state": "unavailable" }));
+        let error = build_resource_dispatch_context_with_browser(
+            INSTANCE_ID,
+            "ses_current",
+            &[],
+            &[],
+            &[closed],
+            &[browser_reference("tab_closed", INSTANCE_ID)],
+        )
+        .expect_err("closed target");
+        assert_eq!(error.code, "AI_SESSION_REFERENCE_UNAVAILABLE");
+        assert!(error.message.contains("not available"));
+
+        let error = build_resource_dispatch_context_with_browser(
+            INSTANCE_ID,
+            "ses_current",
+            &[],
+            &[],
+            &[browser_page("tab_1", json!({}))],
+            &[browser_reference("tab_1", "ins_other")],
+        )
+        .expect_err("cross-instance target");
+        assert_eq!(error.code, "AI_SESSION_REFERENCE_UNAVAILABLE");
+        assert!(error.message.contains("another instance"));
     }
 
     #[test]

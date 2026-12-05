@@ -102,7 +102,7 @@ fn normalize_reference(
         "app" => prefixed_reference_id(&reference.path, "app://"),
         "plugin" => prefixed_reference_id(&reference.path, "plugin://"),
         "file" | "directory" => is_workspace_reference_path(&reference.path),
-        "terminal" | "ai-session" => {
+        "terminal" | "ai-session" | "browser-tab" => {
             controlled_instance_protocol::parse_ai_session_resource_mention_path(
                 &reference.kind,
                 &reference.path,

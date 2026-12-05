@@ -743,11 +743,11 @@ export function getAiSessionHistory(instanceId: string) {
 }
 
 export function getAiSessionHistoryDetail(instanceId: string, aiSessionId: string) {
-  return sharedAiSessionsApi.historyDetail(instanceId, aiSessionId, undefined, true, true);
+  return sharedAiSessionsApi.historyDetail(instanceId, aiSessionId, undefined, true, true, true);
 }
 
 export function getAiSessionDetail(instanceId: string, aiSessionId: string, revision?: string, signal?: AbortSignal) {
-  return sharedAiSessionsApi.detail(instanceId, aiSessionId, revision, signal, true);
+  return sharedAiSessionsApi.detail(instanceId, aiSessionId, revision, signal, true, true);
 }
 
 export function getAiSessionTurnIndex(instanceId: string, aiSessionId: string, revision?: string, signal?: AbortSignal) {
@@ -755,7 +755,7 @@ export function getAiSessionTurnIndex(instanceId: string, aiSessionId: string, r
 }
 
 export function getAiSessionTurnBody(instanceId: string, aiSessionId: string, turnId: string, revision?: string, signal?: AbortSignal) {
-  return sharedAiSessionsApi.turnBody(instanceId, aiSessionId, turnId, revision, signal, true, true);
+  return sharedAiSessionsApi.turnBody(instanceId, aiSessionId, turnId, revision, signal, true, true, true);
 }
 
 export function getAiSessionTimeline(instanceId: string, aiSessionId: string, revision?: string, signal?: AbortSignal) {
@@ -1030,6 +1030,10 @@ export function getAiSessionMentionCatalog(instanceId: string, sessionId: string
 
 export function getAiSessionResourceMentionCatalog(instanceId: string, sessionId: string, query: string, signal?: AbortSignal) {
   return sharedAiSessionsApi.resourceMentionCatalog(instanceId, sessionId, query, signal);
+}
+
+export function getAiSessionBrowserTargetMentionCatalog(instanceId: string, sessionId: string, query: string, signal?: AbortSignal) {
+  return sharedAiSessionsApi.browserTargetMentionCatalog(instanceId, sessionId, query, signal);
 }
 
 export function searchAiSessionMentionFiles(instanceId: string, sessionId: string, query: string, signal?: AbortSignal) {

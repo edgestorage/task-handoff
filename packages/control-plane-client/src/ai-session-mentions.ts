@@ -2,13 +2,14 @@ import type {
   AiSessionMentionCandidate,
   AiSessionReference,
   AiSessionReferenceKind,
+  AiSessionBrowserTargetMentionCandidate,
   AiSessionResourceMentionCandidate,
 } from '@task-handoff/protocol/ai-sessions';
 import { parseAiSessionResourceMentionPath } from '@task-handoff/protocol/ai-sessions';
 import { normalizeAppSessionStatus } from '@task-handoff/protocol/app-sessions';
 
 export type AiSessionMentionToken = { start: number; end: number; query: string };
-export type ComposerMentionCandidate = AiSessionMentionCandidate | AiSessionResourceMentionCandidate;
+export type ComposerMentionCandidate = AiSessionMentionCandidate | AiSessionResourceMentionCandidate | AiSessionBrowserTargetMentionCandidate;
 
 const kindOrder: Record<AiSessionReferenceKind, number> = {
   plugin: 0,
@@ -18,6 +19,7 @@ const kindOrder: Record<AiSessionReferenceKind, number> = {
   app: 4,
   terminal: 5,
   'ai-session': 6,
+  'browser-tab': 7,
 };
 
 export function mentionCandidateKey(candidate: Pick<ComposerMentionCandidate, 'kind' | 'path'>) {

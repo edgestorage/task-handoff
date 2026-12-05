@@ -1,19 +1,27 @@
 import {
+  AI_SESSION_BROWSER_TARGET_MENTION_DESCRIPTION_MAX_LENGTH,
+  AI_SESSION_BROWSER_TARGET_MENTION_MAX_CANDIDATES,
   AI_SESSION_RESOURCE_MENTION_DESCRIPTION_MAX_LENGTH,
   AI_SESSION_RESOURCE_MENTION_MAX_CANDIDATES,
   AI_SESSION_RESOURCE_MENTION_SUMMARY_MAX_LENGTH,
+  AiSessionBrowserTargetMentionCatalogSchema,
   AiSessionResourceMentionCatalogSchema,
   AiSessionResourceMentionStatusSchema,
+  createAiSessionBrowserTargetMentionPath,
   createAiSessionResourceMentionPath,
+  parseAiSessionBrowserTargetMentionPath,
   parseAiSessionResourceMentionPath,
   type AiSessionReference,
+  type AiSessionBrowserTargetMentionCandidate,
+  type AiSessionBrowserTargetMentionCatalog,
   type AiSessionResourceMentionCandidate,
   type AiSessionResourceMentionCatalog,
   type AiSessionResourceMentionStatus,
   type AiSessionStatus,
 } from "@task-handoff/protocol/ai-sessions";
 import { normalizeAppSessionStatus } from "@task-handoff/protocol/app-sessions";
-import { aiSessionControlError } from "./ai-session-control.ts";
+import { EmbeddedBrowserPageHostSchema, type EmbeddedBrowserPageHost } from "@task-handoff/protocol/embedded-browser-control";
+import { aiSessionControlError } from "./ai-session-errors.ts";
 
 const RESOURCE_MENTION_NAME_MAX_LENGTH = 240;
 const RESOURCE_MENTION_QUERY_MAX_LENGTH = 240;
@@ -49,6 +57,13 @@ export type ResourceMentionCatalogInput = {
   query?: string;
 };
 
+export type BrowserTargetMentionCatalogInput = {
+  sessionId: string;
+  instanceId: string;
+  pages: readonly unknown[];
+  query?: string;
+};
+
 export type TerminalResourceDispatchContextInput = {
   instanceId: string;
   appSessions: readonly unknown[];
@@ -58,6 +73,7 @@ export type TerminalResourceDispatchContextInput = {
 export type ResourceDispatchContextInput = TerminalResourceDispatchContextInput & {
   currentSessionId: string;
   aiSessions: readonly unknown[];
+  browserPages?: readonly unknown[];
 };
 
 export type TerminalResourceTarget = {
@@ -82,6 +98,15 @@ export type AiSessionResourceTarget = {
   path: string;
 };
 
+export type BrowserTargetResourceTarget = {
+  id: string;
+  title: string;
+  url: string;
+  status: "ready";
+  pageHost: EmbeddedBrowserPageHost;
+  path: string;
+};
+
 type RankedResourceCandidate = {
   candidate: AiSessionResourceMentionCandidate;
   id: string;
@@ -94,7 +119,7 @@ type AiSessionDispatchTarget = AiSessionResourceTarget & {
 };
 
 type ResourceDispatchBlock = {
-  kind: "terminal" | "ai-session";
+  kind: "terminal" | "ai-session" | "browser-tab";
   text: string;
 };
 
@@ -131,6 +156,96 @@ export function buildResourceMentionCatalog(input: ResourceMentionCatalogInput):
     query,
     candidates: ranked.slice(0, AI_SESSION_RESOURCE_MENTION_MAX_CANDIDATES).map((entry) => entry.candidate),
   });
+}
+
+/**
+ * Builds the browser-target catalog from the controlled instance's
+ * authoritative ready page registry. Discovery never reads page content,
+ * creates a CDP token, or takes a writer lease.
+ */
+export function buildBrowserTargetMentionCatalog(
+  input: BrowserTargetMentionCatalogInput,
+): AiSessionBrowserTargetMentionCatalog {
+  // Validate the instance identity once instead of silently returning an empty
+  // catalog when the canonical URI prefix cannot be built.
+  createAiSessionBrowserTargetMentionPath(input.instanceId, "candidate");
+  const query = truncateText(stringValue(input.query), RESOURCE_MENTION_QUERY_MAX_LENGTH);
+  const normalizedQuery = query.toLowerCase();
+  const candidates = input.pages.flatMap((value) => {
+    const candidate = browserTargetCandidate(value, input.instanceId);
+    if (!candidate || (normalizedQuery && !candidate.search.some((field) => field.toLowerCase().includes(normalizedQuery)))) {
+      return [];
+    }
+    return [candidate];
+  });
+  candidates.sort((left, right) => compareText(left.id, right.id));
+  return AiSessionBrowserTargetMentionCatalogSchema.parse({
+    sessionId: input.sessionId,
+    query,
+    candidates: candidates.slice(0, AI_SESSION_BROWSER_TARGET_MENTION_MAX_CANDIDATES).map((entry) => entry.candidate),
+  });
+}
+
+function browserTargetCandidate(
+  value: unknown,
+  instanceId: string,
+): { id: string; candidate: AiSessionBrowserTargetMentionCandidate; search: string[] } | undefined {
+  const target = normalizeBrowserTargetResourceTarget(value, instanceId);
+  if (!target) return undefined;
+  return {
+    id: target.id,
+    candidate: {
+      kind: "browser-tab",
+      name: truncateText(target.title, RESOURCE_MENTION_NAME_MAX_LENGTH),
+      description: truncateText(
+        `${target.pageHost} · ${target.url}`,
+        AI_SESSION_BROWSER_TARGET_MENTION_DESCRIPTION_MAX_LENGTH,
+      ),
+      path: target.path,
+      targetId: target.id,
+      url: target.url,
+      status: target.status,
+      pageHost: target.pageHost,
+    },
+    search: [target.title, target.url, target.id, target.pageHost],
+  };
+}
+
+function normalizeBrowserTargetResourceTarget(
+  value: unknown,
+  instanceId: string,
+): BrowserTargetResourceTarget | undefined {
+  const record = objectRecord(value);
+  if (!record || stringValue(record.state) !== "ready") return undefined;
+  if (stringValue(record.instanceId) !== instanceId) return undefined;
+  const id = stringValue(record.tabRef);
+  if (!id || codePointLength(id) > RESOURCE_MENTION_ID_MAX_LENGTH) return undefined;
+  const pageHost = EmbeddedBrowserPageHostSchema.safeParse(record.pageHost);
+  if (!pageHost.success) return undefined;
+  const url = stringValue(record.url) || "about:blank";
+  if (codePointLength(url) > RESOURCE_MENTION_CWD_MAX_LENGTH) return undefined;
+  let path: string;
+  try {
+    path = createAiSessionBrowserTargetMentionPath(instanceId, id);
+  } catch {
+    return undefined;
+  }
+  return {
+    id,
+    title: stringValue(record.title) || urlHostname(url) || id,
+    url,
+    status: "ready",
+    pageHost: pageHost.data,
+    path,
+  };
+}
+
+function urlHostname(value: string) {
+  try {
+    return new URL(value).hostname;
+  } catch {
+    return "";
+  }
 }
 
 function terminalCandidate(value: unknown, instanceId: string): RankedResourceCandidate | undefined {
@@ -240,7 +355,7 @@ export function normalizeAiSessionResourceTarget(
  */
 export function buildResourceDispatchContext(input: ResourceDispatchContextInput): string | undefined {
   const resourceReferences = input.references.filter((reference) =>
-    reference.kind === "terminal" || reference.kind === "ai-session"
+    reference.kind === "terminal" || reference.kind === "ai-session" || reference.kind === "browser-tab"
   );
   if (!resourceReferences.length) return undefined;
   if (!input.instanceId) {
@@ -263,6 +378,11 @@ export function buildResourceDispatchContext(input: ResourceDispatchContextInput
     if (target && record && !aiSessionById.has(target.id)) {
       aiSessionById.set(target.id, { ...target, latestTurn: aiSessionLatestTurnContext(record) });
     }
+  }
+  const browserTargetById = new Map<string, BrowserTargetResourceTarget>();
+  for (const value of input.browserPages || []) {
+    const target = normalizeBrowserTargetResourceTarget(value, input.instanceId);
+    if (target && !browserTargetById.has(target.id)) browserTargetById.set(target.id, target);
   }
 
   const seen = new Set<string>();
@@ -292,6 +412,30 @@ export function buildResourceDispatchContext(input: ResourceDispatchContextInput
         );
       }
       blocks.push({ kind: "terminal", text: terminalDispatchBlock(target, input.instanceId) });
+      continue;
+    }
+
+    if (reference.kind === "browser-tab") {
+      const parsed = parseAiSessionBrowserTargetMentionPath(reference.path);
+      if (!parsed) {
+        throw aiSessionControlError("AI_SESSION_REFERENCE_INVALID", "Browser tab reference path is invalid.", 400);
+      }
+      if (parsed.instanceId !== input.instanceId) {
+        throw aiSessionControlError(
+          "AI_SESSION_REFERENCE_UNAVAILABLE",
+          `Browser tab reference belongs to another instance: ${reference.name}`,
+          409,
+        );
+      }
+      const target = browserTargetById.get(parsed.resourceId);
+      if (!target) {
+        throw aiSessionControlError(
+          "AI_SESSION_REFERENCE_UNAVAILABLE",
+          `Browser tab reference is not available in the current instance: ${reference.name}`,
+          409,
+        );
+      }
+      blocks.push({ kind: "browser-tab", text: browserTargetDispatchBlock(target) });
       continue;
     }
 
@@ -372,6 +516,31 @@ function terminalDispatchBlock(target: TerminalResourceTarget, instanceId: strin
     throw aiSessionControlError(
       "AI_SESSION_REFERENCE_INVALID",
       "Terminal reference metadata exceeds the context limit.",
+      409,
+    );
+  }
+  return block;
+}
+
+function browserTargetDispatchBlock(target: BrowserTargetResourceTarget) {
+  const title = truncateDispatchText(target.title, RESOURCE_MENTION_NAME_MAX_LENGTH);
+  const url = truncateDispatchText(target.url, TERMINAL_DISPATCH_CWD_MAX_LENGTH);
+  const pageHost = truncateDispatchText(target.pageHost, TERMINAL_DISPATCH_STATUS_MAX_LENGTH);
+  const path = truncateDispatchText(target.path, TERMINAL_DISPATCH_PATH_MAX_LENGTH);
+  const targetId = truncateDispatchText(target.id, RESOURCE_MENTION_ID_MAX_LENGTH);
+  const block = [
+    `Browser tab: ${title}`,
+    `- targetId: ${targetId}`,
+    `- status: ${target.status}`,
+    `- page host: ${pageHost}`,
+    `- url: ${url}`,
+    `- reference: ${path}`,
+    "- control: call browser_cdp_access for this targetId before using CDP; this mention does not grant browser access.",
+  ].join("\n");
+  if (codePointLength(block) > AI_SESSION_RESOURCE_DISPATCH_ITEM_MAX_LENGTH) {
+    throw aiSessionControlError(
+      "AI_SESSION_REFERENCE_INVALID",
+      "Browser tab reference metadata exceeds the context limit.",
       409,
     );
   }
@@ -465,6 +634,8 @@ function resourceReferenceNoun(blocks: readonly ResourceDispatchBlock[], count: 
     ? "Terminal reference"
     : blocks.every((block) => block.kind === "ai-session")
     ? "AI Session reference"
+    : blocks.every((block) => block.kind === "browser-tab")
+    ? "browser tab reference"
     : "resource reference";
   return `${noun}${count === 1 ? "" : "s"}`;
 }

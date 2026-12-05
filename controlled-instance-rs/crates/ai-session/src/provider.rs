@@ -1,6 +1,6 @@
 use crate::codex_app_server::CodexSubAgentTracker;
 use crate::references::resolve_references;
-use crate::resource_mentions::build_resource_dispatch_context;
+use crate::resource_mentions::build_resource_dispatch_context_with_browser;
 use crate::{
     AiSession, AiSessionAttachmentDraftStreams, AiSessionConversationAttachmentStore,
     AiSessionMessageAttachmentInput, AiSessionRuntime, AiSessionStoreError,
@@ -14,7 +14,8 @@ use controlled_instance_protocol::{
     AiSessionCommandResult, AiSessionConversationAttachment, AiSessionGoal, AiSessionHistoryItem,
     AiSessionMentionCatalog, AiSessionMentionFileSearch, AiSessionMessageAttachmentMeta,
     AiSessionProviderCapability, AiSessionProviderTimelineCapabilities, AiSessionQueue,
-    AiSessionTimeline, AiSessionTurnTimeline, AppSession, BROWSER_AGENT_TOOL_NAMES,
+    AiSessionTimeline, AiSessionTurnTimeline, AppSession, EmbeddedBrowserPage,
+    BROWSER_AGENT_TOOL_NAMES,
 };
 use futures_util::FutureExt;
 use serde::{Deserialize, Serialize};
@@ -881,6 +882,7 @@ struct ResourceDispatchSource {
     instance_id: String,
     app_sessions: Arc<dyn Fn() -> Vec<AppSession> + Send + Sync>,
     ai_sessions: Arc<dyn Fn() -> Vec<AiSession> + Send + Sync>,
+    browser_pages: Arc<dyn Fn() -> Vec<EmbeddedBrowserPage> + Send + Sync>,
 }
 
 struct PreparedProviderDispatch {
@@ -1030,7 +1032,12 @@ impl AiSessionController {
         instance_id: String,
         app_sessions: Arc<dyn Fn() -> Vec<AppSession> + Send + Sync>,
     ) {
-        self.set_resource_dispatch_source(instance_id, app_sessions, Arc::new(Vec::new));
+        self.set_resource_dispatch_source(
+            instance_id,
+            app_sessions,
+            Arc::new(Vec::new),
+            Arc::new(Vec::new),
+        );
     }
 
     pub fn set_resource_dispatch_source(
@@ -1038,6 +1045,7 @@ impl AiSessionController {
         instance_id: String,
         app_sessions: Arc<dyn Fn() -> Vec<AppSession> + Send + Sync>,
         ai_sessions: Arc<dyn Fn() -> Vec<AiSession> + Send + Sync>,
+        browser_pages: Arc<dyn Fn() -> Vec<EmbeddedBrowserPage> + Send + Sync>,
     ) {
         *self
             .resource_dispatch
@@ -1046,6 +1054,7 @@ impl AiSessionController {
             instance_id,
             app_sessions,
             ai_sessions,
+            browser_pages,
         });
     }
 
@@ -1054,10 +1063,12 @@ impl AiSessionController {
         current_session_id: &str,
         references: &[AiSessionReference],
     ) -> Result<PreparedProviderDispatch, ProviderError> {
-        if !references
-            .iter()
-            .any(|reference| matches!(reference.kind.as_str(), "terminal" | "ai-session"))
-        {
+        if !references.iter().any(|reference| {
+            matches!(
+                reference.kind.as_str(),
+                "terminal" | "ai-session" | "browser-tab"
+            )
+        }) {
             return Ok(PreparedProviderDispatch {
                 references: references.to_vec(),
                 context: None,
@@ -1075,17 +1086,23 @@ impl AiSessionController {
                     409,
                 )
             })?;
-        let context = build_resource_dispatch_context(
+        let context = build_resource_dispatch_context_with_browser(
             &source.instance_id,
             current_session_id,
             &(source.app_sessions)(),
             &(source.ai_sessions)(),
+            &(source.browser_pages)(),
             references,
         )?;
         Ok(PreparedProviderDispatch {
             references: references
                 .iter()
-                .filter(|reference| !matches!(reference.kind.as_str(), "terminal" | "ai-session"))
+                .filter(|reference| {
+                    !matches!(
+                        reference.kind.as_str(),
+                        "terminal" | "ai-session" | "browser-tab"
+                    )
+                })
                 .cloned()
                 .collect(),
             context,
@@ -4804,6 +4821,7 @@ mod tests {
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .clone()
             }),
+            Arc::new(Vec::new),
         );
     }
 
@@ -5250,7 +5268,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ai_session_resource_mentions_reject_unavailable_targets_before_dispatch() {
+    async fn ai_session_resource_mentions_forward_cross_instance_targets_and_reject_unavailable_same_instance_targets(
+    ) {
         let (runtime, controller, _directory) = test_controller();
         let provider = Arc::new(TerminalResourceProvider::default());
         controller.register_provider(provider.clone());
@@ -5269,7 +5288,6 @@ mod tests {
         runtime.save(current.clone()).expect("save idle session");
 
         for reference in [
-            ai_resource_reference("ses_target", "ins_other"),
             ai_resource_reference("ses_missing", TERMINAL_RESOURCE_INSTANCE_ID),
             ai_resource_reference(&current.id, TERMINAL_RESOURCE_INSTANCE_ID),
         ] {
@@ -5287,11 +5305,27 @@ mod tests {
             assert_eq!(error.code, "AI_SESSION_REFERENCE_UNAVAILABLE");
             assert_eq!(error.status_code, 409);
         }
-        assert!(provider
+        controller
+            .send_message(
+                &current.id,
+                ProviderMessageInput::from_wire(&AiSessionMessageInput {
+                    message: "Inspect".to_string(),
+                    references: vec![ai_resource_reference("ses_target", "ins_other")],
+                    ..Default::default()
+                }),
+            )
+            .await
+            .expect("cross-instance AI Session reference");
+        let messages = provider
             .messages
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .is_empty());
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert_eq!(messages.len(), 1);
+        assert!(messages[0].message.contains("AI Session: Related session"));
+        assert!(messages[0]
+            .message
+            .contains("- reference: session://ins_other/ses_target"));
+        assert!(messages.iter().all(|message| message.references.is_empty()));
     }
 
     #[tokio::test]

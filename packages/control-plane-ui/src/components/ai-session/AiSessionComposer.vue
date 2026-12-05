@@ -4,7 +4,7 @@ import { useI18n } from "vue-i18n";
 import { supportsAiSessionMentionReferenceKind } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import { formatBytes, formatNumber } from "../../i18n/presentation";
 import type { SupportedLocale } from "../../i18n/locale";
-import { AppWindow, ArrowUp, Box, Check, Copy, CornerDownRight, File, FileText, Folder, Hand, LoaderCircle, MessagesSquare, Minimize2, Pencil, Plus, Puzzle, ScanSearch, ShieldAlert, ShieldCheck, Square, SquareTerminal, Target, TriangleAlert, WandSparkles, X } from "@lucide/vue";
+import { AppWindow, ArrowUp, Box, Check, Copy, CornerDownRight, File, FileText, Folder, Globe2, Hand, LoaderCircle, MessagesSquare, Minimize2, Pencil, Plus, Puzzle, ScanSearch, ShieldAlert, ShieldCheck, Square, SquareTerminal, Target, TriangleAlert, WandSparkles, X } from "@lucide/vue";
 import { PopoverAnchor } from "reka-ui";
 import type { AiSessionCommandInput, AiSessionPermissionMode } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionModelSelection, AiSessionNextInputSuggestion, AiSessionNextInputSuggestionError, AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
@@ -244,6 +244,7 @@ const mentionGroups = [
   { kind: "app", labelKey: "sessions.composer.apps", diagnosticCategory: "apps" },
   { kind: "terminal", labelKey: "sessions.composer.terminal" },
   { kind: "ai-session", labelKey: "sessions.composer.aiSessions" },
+  { kind: "browser-tab", labelKey: "sessions.composer.browserTabs" },
 ] as const;
 const groupedMentionCandidates = computed(() => mentionGroups.map((group) => ({
   kind: group.kind,
@@ -945,6 +946,7 @@ function mentionIcon(candidate: ComposerMentionCandidate) {
   if (candidate.kind === "app") return AppWindow;
   if (candidate.kind === "terminal") return SquareTerminal;
   if (candidate.kind === "ai-session") return MessagesSquare;
+  if (candidate.kind === "browser-tab") return Globe2;
   return Box;
 }
 
@@ -955,6 +957,9 @@ function mentionIconUrl(candidate: ComposerMentionCandidate) {
 function mentionCandidatePreview(candidate: ComposerMentionCandidate) {
   if (candidate.kind === "terminal" || candidate.kind === "ai-session") {
     return [candidate.status, candidate.cwd].filter(Boolean).join(" · ");
+  }
+  if (candidate.kind === "browser-tab") {
+    return [candidate.status, candidate.pageHost, candidate.url].filter(Boolean).join(" · ");
   }
   return candidate.description || candidate.path;
 }

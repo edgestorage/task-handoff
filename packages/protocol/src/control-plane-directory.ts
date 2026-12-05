@@ -63,6 +63,9 @@ export const ControlPlaneInstanceDirectoryCapabilitiesSchema = z.object({
   // Compatibility for the resource mention rollout: absence keeps Terminal and
   // AI Session discovery disabled without affecting legacy mentions.
   aiSessionResourceMentions: z.preprocess((value) => typeof value === 'boolean' ? value : undefined, z.boolean().optional()),
+  // Compatibility for the browser target mention rollout: absence keeps browser
+  // tab discovery and spans disabled without affecting resource mentions.
+  aiSessionBrowserTargetMentions: z.preprocess((value) => typeof value === 'boolean' ? value : undefined, z.boolean().optional()),
   aiSessionCreationMentions: z.preprocess((value) => typeof value === 'boolean' ? value : undefined, z.boolean().optional()),
   // Compatibility for v0.0.46: normalize a malformed additive sub-capability
   // to absent so it cannot disable unrelated directory feature queries.
@@ -137,6 +140,11 @@ export function supportsDirectoryAiSessionResourceMentions(capabilities: unknown
   return parsed.success && parsed.data.aiSessionResourceMentions === true;
 }
 
+export function supportsDirectoryAiSessionBrowserTargetMentions(capabilities: unknown) {
+  const parsed = ControlPlaneInstanceDirectoryCapabilitiesSchema.safeParse(capabilities);
+  return parsed.success && parsed.data.aiSessionBrowserTargetMentions === true;
+}
+
 export function supportsDirectoryAiSessionCreationMentions(capabilities: unknown) {
   const parsed = ControlPlaneInstanceDirectoryCapabilitiesSchema.safeParse(capabilities);
   return parsed.success && parsed.data.aiSessionCreationMentions === true;
@@ -180,14 +188,19 @@ export function directoryAiSessionComposerMentionCapabilities(
   const resourceMentions = supportsDirectoryAiSessionResourceMentions(capabilities);
   const terminal = resourceMentions && provider.terminal && provider.references.terminal;
   const aiSessions = resourceMentions && provider.aiSessions && provider.references.aiSessions;
+  const browserTabs = supportsDirectoryAiSessionBrowserTargetMentions(capabilities)
+    && provider.browserTabs
+    && provider.references.browserTabs;
   return {
     ...provider,
     terminal,
     aiSessions,
+    browserTabs,
     references: {
       ...provider.references,
       terminal,
       aiSessions,
+      browserTabs,
     },
   };
 }

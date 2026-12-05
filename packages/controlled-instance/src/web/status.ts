@@ -271,6 +271,7 @@ export function controlledInstanceCapabilities(
       aiSessionSendIdempotency: true,
       aiSessionMessageMentions: true,
       aiSessionResourceMentions: true,
+      aiSessionBrowserTargetMentions: true,
       aiSessionQueuePause: true,
       aiSessionAttachmentOnlyMessages: true,
       aiSessionTimeline: availableTimeline,

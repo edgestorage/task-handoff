@@ -197,6 +197,7 @@ function defaultControlledInstanceFeatures() {
     aiSessionSendIdempotency: false,
     aiSessionMessageMentions: false,
     aiSessionResourceMentions: false,
+    aiSessionBrowserTargetMentions: false,
     aiSessionQueuePause: false,
     aiSessionAttachmentOnlyMessages: false,
     aiSessionTimeline: emptyAiSessionTimelineCapabilities(),
@@ -394,6 +395,8 @@ export const ControlledInstanceFeatureCapabilitiesSchema = z.object({
   aiSessionMessageMentions: z.boolean().optional(),
   // Additive capability: absence means resource mention discovery and spans are unsupported.
   aiSessionResourceMentions: z.boolean().optional(),
+  // Additive capability: absence means browser target mention discovery and spans are unsupported.
+  aiSessionBrowserTargetMentions: z.boolean().optional(),
   // Compatibility for v0.0.35: absence means the AI Session queue route does
   // not expose the pause/resume control.
   aiSessionQueuePause: z.boolean().optional(),
@@ -475,6 +478,7 @@ type NormalizedControlledInstanceCapabilities = ControlledInstanceCapabilities &
     aiSessionSendIdempotency: boolean;
     aiSessionMessageMentions: boolean;
     aiSessionResourceMentions: boolean;
+    aiSessionBrowserTargetMentions: boolean;
     aiSessionAttachmentOnlyMessages: boolean;
     privateModelCatalog: boolean;
     browserTunnel: boolean;
@@ -526,6 +530,7 @@ export function normalizeControlledInstanceCapabilities(capabilities: unknown): 
     "aiSessionSendIdempotency",
     "aiSessionMessageMentions",
     "aiSessionResourceMentions",
+    "aiSessionBrowserTargetMentions",
     "aiSessionQueuePause",
     "aiSessionAttachmentOnlyMessages",
   ] as const) {
@@ -739,6 +744,10 @@ export function supportsAiSessionMessageMentions(capabilities: unknown) {
 
 export function supportsAiSessionResourceMentions(capabilities: unknown) {
   return normalizeControlledInstanceCapabilities(capabilities).features.aiSessionResourceMentions;
+}
+
+export function supportsAiSessionBrowserTargetMentions(capabilities: unknown) {
+  return normalizeControlledInstanceCapabilities(capabilities).features.aiSessionBrowserTargetMentions;
 }
 
 /**

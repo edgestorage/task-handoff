@@ -3,10 +3,11 @@ import { computed } from "vue";
 import { NodeViewWrapper, nodeViewProps } from "@tiptap/vue-3";
 import type { AiSessionReference } from "@task-handoff/protocol/ai-sessions";
 import AiSessionMentionLabel from "./AiSessionMentionLabel.vue";
+import type { AiSessionMentionPreview } from "./mentions";
 
 const props = defineProps(nodeViewProps);
 const reference = computed(() => props.node.attrs.reference as AiSessionReference);
-const preview = computed(() => props.node.attrs.preview as { status: string; cwd: string } | undefined);
+const preview = computed(() => props.node.attrs.preview as AiSessionMentionPreview | undefined);
 </script>
 
 <template>

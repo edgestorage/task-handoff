@@ -1,7 +1,10 @@
+use controlled_instance_ai_session::normalize_browser_target_resource_target;
 use controlled_instance_protocol::{
     create_ai_session_resource_mention_path, normalize_app_session_status,
-    AiSessionResourceMentionCandidate, AiSessionResourceMentionCatalog,
-    AiSessionResourceMentionKind, AiSessionResourceMentionStatus, AppSession,
+    AiSessionBrowserTargetMentionCandidate, AiSessionBrowserTargetMentionCatalog,
+    AiSessionBrowserTargetMentionStatus, AiSessionResourceMentionCandidate,
+    AiSessionResourceMentionCatalog, AiSessionResourceMentionKind, AiSessionResourceMentionStatus,
+    AppSession, EmbeddedBrowserPage, EmbeddedBrowserPageHost,
 };
 
 const RESOURCE_MENTION_NAME_MAX_LENGTH: usize = 240;
@@ -10,6 +13,8 @@ const RESOURCE_MENTION_CWD_MAX_LENGTH: usize = 4096;
 const RESOURCE_MENTION_ID_MAX_LENGTH: usize = 240;
 const RESOURCE_MENTION_DESCRIPTION_MAX_LENGTH: usize = 1000;
 const RESOURCE_MENTION_MAX_CANDIDATES: usize = 100;
+const BROWSER_TARGET_MENTION_MAX_CANDIDATES: usize = 100;
+const BROWSER_TARGET_MENTION_DESCRIPTION_MAX_LENGTH: usize = 1000;
 
 #[derive(Debug)]
 struct RankedResourceCandidate {
@@ -70,6 +75,70 @@ pub(crate) fn build_resource_mention_catalog(
             .map(|entry| entry.candidate)
             .collect(),
     })
+}
+
+pub(crate) fn build_browser_target_mention_catalog(
+    session_id: &str,
+    instance_id: &str,
+    query: &str,
+    pages: &[EmbeddedBrowserPage],
+) -> Option<AiSessionBrowserTargetMentionCatalog> {
+    create_ai_session_resource_mention_path(
+        AiSessionResourceMentionKind::BrowserTab,
+        instance_id,
+        "candidate",
+    )?;
+    let query = truncate_text(query.trim(), RESOURCE_MENTION_QUERY_MAX_LENGTH);
+    let normalized_query = query.to_lowercase();
+    let mut candidates = pages
+        .iter()
+        .filter_map(|page| {
+            normalize_browser_target_resource_target(page, instance_id)
+                .map(|target| (target.id.clone(), target))
+        })
+        .filter(|(_, target)| {
+            let search = [
+                target.title.to_lowercase(),
+                target.url.to_lowercase(),
+                target.id.to_lowercase(),
+            ];
+            normalized_query.is_empty()
+                || search.iter().any(|field| field.contains(&normalized_query))
+        })
+        .collect::<Vec<_>>();
+    candidates.sort_by(|(left, _), (right, _)| left.cmp(right));
+    Some(AiSessionBrowserTargetMentionCatalog {
+        session_id: session_id.to_string(),
+        query,
+        candidates: candidates
+            .into_iter()
+            .take(BROWSER_TARGET_MENTION_MAX_CANDIDATES)
+            .map(|(_, target)| AiSessionBrowserTargetMentionCandidate {
+                kind: "browser-tab".to_string(),
+                name: truncate_text(&target.title, RESOURCE_MENTION_NAME_MAX_LENGTH),
+                description: Some(truncate_text(
+                    &format!(
+                        "{} · {}",
+                        browser_page_host_text(target.page_host),
+                        target.url
+                    ),
+                    BROWSER_TARGET_MENTION_DESCRIPTION_MAX_LENGTH,
+                )),
+                path: target.path,
+                target_id: target.id,
+                url: target.url,
+                status: AiSessionBrowserTargetMentionStatus::Ready,
+                page_host: target.page_host,
+            })
+            .collect(),
+    })
+}
+
+fn browser_page_host_text(page_host: EmbeddedBrowserPageHost) -> &'static str {
+    match page_host {
+        EmbeddedBrowserPageHost::RendererWebview => "renderer-webview",
+        EmbeddedBrowserPageHost::MainPagePool => "main-page-pool",
+    }
 }
 
 fn terminal_candidate(session: &AppSession, instance_id: &str) -> Option<RankedResourceCandidate> {
@@ -237,6 +306,26 @@ mod tests {
         .expect("catalog")
     }
 
+    fn browser_page(tab_ref: &str, overrides: serde_json::Value) -> EmbeddedBrowserPage {
+        let mut value = json!({
+            "sourceRef": "source_1",
+            "generation": 1,
+            "tabRef": tab_ref,
+            "instanceId": INSTANCE_ID,
+            "pageHost": "main-page-pool",
+            "title": format!("Tab {tab_ref}"),
+            "url": "https://example.com/docs",
+            "state": "ready",
+            "revision": 1
+        });
+        if let (Some(object), Some(overrides)) = (value.as_object_mut(), overrides.as_object()) {
+            for (key, value) in overrides {
+                object.insert(key.clone(), value.clone());
+            }
+        }
+        serde_json::from_value(value).expect("embedded browser page")
+    }
+
     #[test]
     fn terminal_catalog_filters_eligibility_and_orders_stably() {
         let sessions = vec![
@@ -391,6 +480,71 @@ mod tests {
         assert_eq!(
             catalog.candidates.last().expect("last").path,
             format!("terminal://{INSTANCE_ID}/app_006")
+        );
+    }
+
+    #[test]
+    fn browser_catalog_filters_ready_targets_and_searches_identity_title_and_url() {
+        let pages = vec![
+            browser_page("browser_tab_a", json!({ "title": "API docs" })),
+            browser_page(
+                "browser_tab_b",
+                json!({ "title": "", "url": "https://example.com/docs?target=b" }),
+            ),
+            browser_page("browser_tab_closed", json!({ "state": "unavailable" })),
+            browser_page(
+                "browser_tab_other_instance",
+                json!({ "instanceId": "ins_other" }),
+            ),
+        ];
+        let catalog =
+            build_browser_target_mention_catalog("ses_0000000000001", INSTANCE_ID, "", &pages)
+                .expect("catalog");
+
+        assert_eq!(
+            catalog
+                .candidates
+                .iter()
+                .map(|candidate| candidate.target_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["browser_tab_a", "browser_tab_b"]
+        );
+        assert_eq!(catalog.candidates[1].name, "example.com");
+        assert_eq!(catalog.candidates[0].kind, "browser-tab");
+        assert_eq!(
+            catalog.candidates[0].status,
+            AiSessionBrowserTargetMentionStatus::Ready
+        );
+        assert_eq!(
+            catalog.candidates[0].page_host,
+            EmbeddedBrowserPageHost::MainPagePool
+        );
+
+        assert_eq!(
+            build_browser_target_mention_catalog(
+                "ses_0000000000001",
+                INSTANCE_ID,
+                " TAB_A ",
+                &pages,
+            )
+            .expect("filtered catalog")
+            .candidates
+            .iter()
+            .map(|candidate| candidate.target_id.as_str())
+            .collect::<Vec<_>>(),
+            vec!["browser_tab_a"]
+        );
+        assert_eq!(
+            build_browser_target_mention_catalog(
+                "ses_0000000000001",
+                INSTANCE_ID,
+                "EXAMPLE.COM",
+                &pages,
+            )
+            .expect("url catalog")
+            .candidates
+            .len(),
+            2
         );
     }
 }

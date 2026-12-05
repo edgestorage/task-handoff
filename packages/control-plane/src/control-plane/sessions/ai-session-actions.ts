@@ -2,6 +2,7 @@ import {
   AI_SESSION_MENTIONS_HEADER,
   AI_SESSION_SENDER_CONTROL_PLANE_HEADER,
   AI_SESSION_RESOURCE_MENTIONS_HEADER,
+  AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER,
   type AiSessionMentionSpan,
   AI_SESSION_MAX_MESSAGE_ATTACHMENT_BYTES,
   AiSessionActionCompatibleResponseSchema,
@@ -22,6 +23,7 @@ import {
   AiSessionMentionCatalogSchema,
   AiSessionMentionFileSearchSchema,
   AiSessionResourceMentionCatalogSchema,
+  AiSessionBrowserTargetMentionCatalogSchema,
   AiSessionCreationMentionFileSearchSchema,
   AiSessionQueueSchema,
   projectAiSessionQueueForPublicRead,
@@ -77,7 +79,7 @@ import {
   type AiSessionRenameResult,
   type AiSessionTurn,
 } from "@task-handoff/protocol/ai-sessions";
-import { supportsAiSessionMessageMentions } from "@task-handoff/protocol/control-plane";
+import { supportsAiSessionBrowserTargetMentions, supportsAiSessionMessageMentions } from "@task-handoff/protocol/control-plane";
 import {
   aiSessionProviderCapability,
   aiSessionTimelineCapabilityAgents,
@@ -90,7 +92,7 @@ import {
   type ControlledInstance,
   type NodeRuntime,
 } from "@task-handoff/protocol/control-plane";
-import { normalizeAiSessionModelSelectionCapabilities, normalizeAiSessionReasoningEffortCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
+import { normalizeAiSessionMentionCapabilities, normalizeAiSessionModelSelectionCapabilities, normalizeAiSessionReasoningEffortCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import { parseResponse } from "@task-handoff/protocol/response-validation";
 import { clientRequestTraceId, TRACE_ID_HEADER, type RequestTimingDiagnostics } from "@task-handoff/runtime-shared/http/server-timing";
 import {
@@ -213,13 +215,13 @@ export class AiSessionActionService {
     return parseResponse(AiSessionHistoryListSchema, await this.get(instanceId, `/ai-sessions/history?${query}`));
   }
 
-  async historyDetail(instanceId: string, aiSessionId: string, mentions = false, resourceMentions = false): Promise<AiSessionHistoryDetail> {
-    return parseResponse(AiSessionHistoryDetailSchema, await this.get(instanceId, `/ai-sessions/history/${encodeURIComponent(aiSessionId)}?hierarchy=subagents`, mentions, resourceMentions));
+  async historyDetail(instanceId: string, aiSessionId: string, mentions = false, resourceMentions = false, browserTargetMentions = false): Promise<AiSessionHistoryDetail> {
+    return parseResponse(AiSessionHistoryDetailSchema, await this.get(instanceId, `/ai-sessions/history/${encodeURIComponent(aiSessionId)}?hierarchy=subagents`, mentions, resourceMentions, browserTargetMentions));
   }
 
-  async detail(instanceId: string, aiSessionId: string, revision?: string, resourceMentions = false) {
+  async detail(instanceId: string, aiSessionId: string, revision?: string, resourceMentions = false, browserTargetMentions = false) {
     const query = revision ? `?revision=${encodeURIComponent(revision)}` : "";
-    const response = await this.get(instanceId, `/ai-sessions/${encodeURIComponent(aiSessionId)}${query}`, false, resourceMentions);
+    const response = await this.get(instanceId, `/ai-sessions/${encodeURIComponent(aiSessionId)}${query}`, false, resourceMentions, browserTargetMentions);
     const current = AiSessionDetailReadSchema.safeParse(response);
     if (current.success) return current.data;
     // Compatibility for v0.0.23: project the legacy full status into the new
@@ -260,10 +262,10 @@ export class AiSessionActionService {
     }
   }
 
-  async turnBody(instanceId: string, aiSessionId: string, turnId: string, revision?: string, mentions = false, resourceMentions = false) {
+  async turnBody(instanceId: string, aiSessionId: string, turnId: string, revision?: string, mentions = false, resourceMentions = false, browserTargetMentions = false) {
     const query = revision ? `?revision=${encodeURIComponent(revision)}` : "";
     try {
-      return parseResponse(AiSessionTurnBodyReadSchema, await this.get(instanceId, `${sessionRoute(aiSessionId, "turns")}/${encodeURIComponent(turnId)}${query}`, mentions, resourceMentions));
+      return parseResponse(AiSessionTurnBodyReadSchema, await this.get(instanceId, `${sessionRoute(aiSessionId, "turns")}/${encodeURIComponent(turnId)}${query}`, mentions, resourceMentions, browserTargetMentions));
     } catch (error) {
       if (!splitAiSessionReadUnavailable(error)) throw error;
       const legacy = await this.legacyStatus(instanceId, aiSessionId);
@@ -622,6 +624,23 @@ export class AiSessionActionService {
     return parseResponse(AiSessionResourceMentionCatalogSchema, await this.get(instanceId, sessionRoute(sessionId, suffix)));
   }
 
+  async browserTargetMentionCatalog(instanceId: string, sessionId: string, query: string) {
+    const instance = await this.options.requireInstance(instanceId);
+    const session = instance.aiSessions.sessions.find((candidate) => candidate.id === sessionId);
+    const mentions = session
+      ? normalizeAiSessionMentionCapabilities(aiSessionProviderCapability(instance.capabilities, session.agent))
+      : undefined;
+    if (!supportsAiSessionBrowserTargetMentions(instance.capabilities)
+      || (mentions && (!mentions.browserTabs || !mentions.references.browserTabs))) {
+      throw Object.assign(new Error("Browser tab mentions are not supported for this instance."), {
+        statusCode: 404,
+        code: "AI_SESSION_BROWSER_TARGET_MENTIONS_UNSUPPORTED",
+      });
+    }
+    const suffix = query ? `mentions/browser-targets?query=${encodeURIComponent(query)}` : "mentions/browser-targets";
+    return parseResponse(AiSessionBrowserTargetMentionCatalogSchema, await this.get(instanceId, sessionRoute(sessionId, suffix)));
+  }
+
   async searchMentionFiles(instanceId: string, sessionId: string, query: string) {
     return parseResponse(AiSessionMentionFileSearchSchema, await this.post(instanceId, sessionRoute(sessionId, "mentions/files"), { query }));
   }
@@ -660,8 +679,8 @@ export class AiSessionActionService {
     }));
   }
 
-  async queue(instanceId: string, sessionId: string, resourceMentions = false) {
-    return parseResponse(AiSessionQueueSchema, await this.get(instanceId, sessionRoute(sessionId, "queue"), false, resourceMentions));
+  async queue(instanceId: string, sessionId: string, resourceMentions = false, browserTargetMentions = false) {
+    return parseResponse(AiSessionQueueSchema, await this.get(instanceId, sessionRoute(sessionId, "queue"), false, resourceMentions, browserTargetMentions));
   }
 
   async steerQueuedMessage(instanceId: string, sessionId: string, queueId: string) {
@@ -733,10 +752,11 @@ export class AiSessionActionService {
     }
   }
 
-  private async get(instanceId: string, route: string, mentions = false, resourceMentions = false) {
+  private async get(instanceId: string, route: string, mentions = false, resourceMentions = false, browserTargetMentions = false) {
     const headers = {
       ...(mentions ? { [AI_SESSION_MENTIONS_HEADER]: "1" } : {}),
       ...(resourceMentions ? { [AI_SESSION_RESOURCE_MENTIONS_HEADER]: "1" } : {}),
+      ...(browserTargetMentions ? { [AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER]: "1" } : {}),
     };
     return this.options.request(await this.options.requireInstance(instanceId), route, Object.keys(headers).length ? { headers } : undefined);
   }

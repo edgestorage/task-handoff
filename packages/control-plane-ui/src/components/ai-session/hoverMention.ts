@@ -4,7 +4,9 @@ import {
   AI_SESSION_RESOURCE_MENTION_DESCRIPTION_MAX_LENGTH,
   AI_SESSION_RESOURCE_MENTION_SUMMARY_MAX_LENGTH,
   AiSessionResourceMentionStatusSchema,
+  createAiSessionBrowserTargetMentionPath,
   createAiSessionResourceMentionPath,
+  parseAiSessionBrowserTargetMentionPath,
   parseAiSessionResourceMentionPath,
   type AiSessionResourceMentionStatus,
 } from "@task-handoff/protocol/ai-sessions";
@@ -99,6 +101,10 @@ export function composerHoverMentionSupported(
     const parsed = parseAiSessionResourceMentionPath("terminal", candidate.path);
     if (!parsed || parsed.instanceId !== context.instanceId) return false;
   }
+  if (candidate.kind === "browser-tab") {
+    const parsed = parseAiSessionBrowserTargetMentionPath(candidate.path);
+    if (!parsed || parsed.instanceId !== context.instanceId) return false;
+  }
   return true;
 }
 
@@ -157,6 +163,34 @@ export function terminalHoverMentionCandidate(input: {
   };
 }
 
+export function browserTargetHoverMentionCandidate(input: {
+  instanceId: string;
+  targetId: string;
+  title?: string;
+  url?: string;
+  pageHost: "renderer-webview" | "main-page-pool";
+}): ComposerMentionCandidate | undefined {
+  const targetId = input.targetId.trim();
+  if (!targetId) return undefined;
+  let path: string;
+  try {
+    path = createAiSessionBrowserTargetMentionPath(input.instanceId, targetId);
+  } catch {
+    return undefined;
+  }
+  const url = input.url?.trim() || "about:blank";
+  return {
+    kind: "browser-tab",
+    name: truncate(input.title?.trim() || urlHostname(url) || targetId, 240),
+    description: truncate(`${input.pageHost} · ${url}`, AI_SESSION_RESOURCE_MENTION_DESCRIPTION_MAX_LENGTH),
+    path,
+    targetId,
+    url,
+    status: "ready",
+    pageHost: input.pageHost,
+  };
+}
+
 function resourceMentionPath(kind: "terminal" | "ai-session", instanceId: string, resourceId: string) {
   try {
     return createAiSessionResourceMentionPath(kind, instanceId, resourceId);
@@ -170,6 +204,14 @@ function appSessionCwd(source: Record<string, unknown> | undefined) {
   const tty = objectRecord(source?.tty);
   const launch = objectRecord(source?.launch);
   return stringValue(workspace?.cwd) || stringValue(tty?.cwd) || stringValue(launch?.cwd);
+}
+
+function urlHostname(value: string) {
+  try {
+    return new URL(value).hostname;
+  } catch {
+    return "";
+  }
 }
 
 function objectRecord(value: unknown) {

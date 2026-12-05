@@ -484,6 +484,39 @@ test("shared AI Session resource mention reads trim and encode the catalog query
   assert.throws(() => api.aiSessions.resourceMentionCatalog("instance", "session", "x".repeat(241)));
 });
 
+test("shared AI Session browser target reads trim and encode the catalog query", async () => {
+  const requests = [];
+  const transport = {
+    async request(path, schema) {
+      requests.push(path);
+      return schema.parse({ data: {
+        sessionId: "session two",
+        query: "API docs",
+        candidates: [{
+          kind: "browser-tab",
+          name: "API docs",
+          description: "main-page-pool · https://example.com/docs",
+          path: "browser-tab://ins_0000000000001/browser_tab_0000000000001",
+          targetId: "browser_tab_0000000000001",
+          url: "https://example.com/docs",
+          status: "ready",
+          pageHost: "main-page-pool",
+        }],
+      } });
+    },
+  };
+  const api = createControlPlaneClient(transport);
+
+  const catalog = await api.aiSessions.browserTargetMentionCatalog("instance/one", "session two", "  API docs  ");
+
+  assert.equal(catalog.query, "API docs");
+  assert.equal(catalog.candidates[0].targetId, "browser_tab_0000000000001");
+  assert.deepEqual(requests, [
+    "/api/controlled-instances/instance%2Fone/ai-sessions/session%20two/mentions/browser-targets?query=API%20docs",
+  ]);
+  assert.throws(() => api.aiSessions.browserTargetMentionCatalog("instance", "session", "x".repeat(241)));
+});
+
 test("shared composer mention merge deduplicates resource and legacy candidates behind one capability filter", () => {
   const plugin = { kind: "plugin", name: "Plugin", path: "plugin://plugin" };
   const skill = { kind: "skill", name: "Docs", path: "/workspace/docs/SKILL.md" };

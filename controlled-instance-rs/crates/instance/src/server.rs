@@ -21,21 +21,21 @@ use controlled_instance_protocol::{
     project_ai_session_stream_event_payload_for_consumer,
     project_ai_sessions_snapshot_for_consumer, AgentRunError, AgentRunMemberInstanceCloseResult,
     AgentRunMemberInstanceCreateResult, AgentRunMemberInstanceStatus, AgentRunResult,
-    AiSessionConsumerProjection, AiSessionConversationAttachment, AiSessionMessageSubscriptionReady,
-    AiSessionResourceMentionStatus, AiSessionTerminalSnapshot, AiSessionTransientSubscription,
-    AiSessionWorkspaceMentionFileSearchInput, AiSessionWorkspaceSelection, ApiEnvelope, ApiError,
-    ApiErrorEnvelope, AppDisplayOptions, AppInstallEnvironmentPrepareRequest,
-    AppInstallSourceUpdate, AppLaunchRequest, AppManagementOperation,
-    AppManagementOperationRequest, ConfigSyncDirection, ConfigSyncPreset, ConfigSyncRequest,
-    ManagedModelEnvironment, RepositoryAiSessionLaunchResult, RepositoryAiSessionWorkspace,
-    RepositoryAiSessionWorkspaceBranch, RepositoryAiSessionWorkspaceBranchKind,
-    RepositoryAiSessionWorkspaceCheckout, RepositoryAiSessionWorkspaceCheckoutRequest,
-    RepositoryAiSessionWorkspaceInspectRequest, RepositoryAvailability, RepositoryChangeScope,
-    RepositoryCheckoutBranchRequest, RepositoryCommitRequest, RepositoryCreateBranchRequest,
-    RepositoryCreateFileRequest, RepositoryCreateTrackingBranchRequest,
-    RepositoryCreateWorktreeAiSessionRequest, RepositoryCreateWorktreeRequest,
-    RepositoryDeleteBranchRequest, RepositoryDeleteFileRequest, RepositoryFetchRequest,
-    RepositoryMoveWorktreePreflightRequest, RepositoryMoveWorktreeRequest,
+    AiSessionConsumerProjection, AiSessionConversationAttachment,
+    AiSessionMessageSubscriptionReady, AiSessionResourceMentionStatus, AiSessionTerminalSnapshot,
+    AiSessionTransientSubscription, AiSessionWorkspaceMentionFileSearchInput,
+    AiSessionWorkspaceSelection, ApiEnvelope, ApiError, ApiErrorEnvelope, AppDisplayOptions,
+    AppInstallEnvironmentPrepareRequest, AppInstallSourceUpdate, AppLaunchRequest,
+    AppManagementOperation, AppManagementOperationRequest, ConfigSyncDirection, ConfigSyncPreset,
+    ConfigSyncRequest, ManagedModelEnvironment, RepositoryAiSessionLaunchResult,
+    RepositoryAiSessionWorkspace, RepositoryAiSessionWorkspaceBranch,
+    RepositoryAiSessionWorkspaceBranchKind, RepositoryAiSessionWorkspaceCheckout,
+    RepositoryAiSessionWorkspaceCheckoutRequest, RepositoryAiSessionWorkspaceInspectRequest,
+    RepositoryAvailability, RepositoryChangeScope, RepositoryCheckoutBranchRequest,
+    RepositoryCommitRequest, RepositoryCreateBranchRequest, RepositoryCreateFileRequest,
+    RepositoryCreateTrackingBranchRequest, RepositoryCreateWorktreeAiSessionRequest,
+    RepositoryCreateWorktreeRequest, RepositoryDeleteBranchRequest, RepositoryDeleteFileRequest,
+    RepositoryFetchRequest, RepositoryMoveWorktreePreflightRequest, RepositoryMoveWorktreeRequest,
     RepositoryPublishRequest, RepositoryPullRequest, RepositoryPushRequest,
     RepositoryRemoveWorktreeRequest, RepositoryRenameFileRequest, RepositoryRuntimePathInput,
     RepositorySessionKind, RepositoryStartAiSessionRequest, RepositoryWriteFileRequest,
@@ -213,7 +213,9 @@ where
 
 use crate::{
     ai_session_open_app::AiSessionOpenAppOutcome,
-    ai_session_resource_mentions::build_resource_mention_catalog,
+    ai_session_resource_mentions::{
+        build_browser_target_mention_catalog, build_resource_mention_catalog,
+    },
     ai_session_validation::{
         normalize_agent_run_member_create_body, normalize_ai_session_command_body,
         normalize_ai_session_create_body, normalize_ai_session_fork_body,
@@ -421,6 +423,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/ai-sessions/{id}/mentions/resources",
             get(ai_session_resource_mentions),
+        )
+        .route(
+            "/api/ai-sessions/{id}/mentions/browser-targets",
+            get(ai_session_browser_target_mentions),
         )
         .route(
             "/api/ai-sessions/{id}/mentions/files",
@@ -2411,6 +2417,10 @@ fn fastify_query_ai_session_consumer(
         ),
         resource_mentions: matches!(
             query.get("resourceMentions"),
+            Some(Value::String(value)) if value == "1"
+        ),
+        browser_target_mentions: matches!(
+            query.get("browserTargetMentions"),
             Some(Value::String(value)) if value == "1"
         ),
     }
@@ -8868,10 +8878,15 @@ async fn ai_session_history_detail(
             };
             let include_mentions = requests_ai_session_mentions(&headers);
             let include_resource_mentions = requests_ai_session_resource_mentions(&headers, &query);
-            if !include_mentions || !include_resource_mentions {
-                for turn in &mut detail.turns {
-                    project_turn_mentions(turn, include_mentions, include_resource_mentions);
-                }
+            let include_browser_target_mentions =
+                requests_ai_session_browser_target_mentions(&headers, &query);
+            for turn in &mut detail.turns {
+                project_turn_mentions(
+                    turn,
+                    include_mentions,
+                    include_resource_mentions,
+                    include_browser_target_mentions,
+                );
             }
             vary_ai_session_mentions(Json(ApiEnvelope { data: detail }).into_response())
         }
@@ -9016,6 +9031,16 @@ fn requests_ai_session_resource_mentions(
         || fastify_query_string(query, "resourceMentions") == Some("1")
 }
 
+fn requests_ai_session_browser_target_mentions(
+    headers: &HeaderMap,
+    query: &serde_json::Map<String, Value>,
+) -> bool {
+    headers
+        .get(controlled_instance_ai_session::AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER)
+        .is_some_and(|value| value == "1")
+        || fastify_query_string(query, "browserTargetMentions") == Some("1")
+}
+
 fn vary_ai_session_mentions(mut response: Response) -> Response {
     response.headers_mut().append(
         axum::http::header::VARY,
@@ -9029,36 +9054,52 @@ fn vary_ai_session_mentions(mut response: Response) -> Response {
             controlled_instance_ai_session::AI_SESSION_RESOURCE_MENTIONS_HEADER,
         ),
     );
+    response.headers_mut().append(
+        axum::http::header::VARY,
+        axum::http::HeaderValue::from_static(
+            controlled_instance_ai_session::AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER,
+        ),
+    );
     response
 }
 
-fn project_turn_mentions(turn: &mut Value, include_legacy: bool, include_resources: bool) {
+fn include_ai_session_mention_kind(
+    kind: Option<&str>,
+    include_legacy: bool,
+    include_resources: bool,
+    include_browser_targets: bool,
+) -> bool {
+    match kind {
+        Some("browser-tab") => include_browser_targets,
+        Some("terminal" | "ai-session") => include_resources,
+        _ => include_legacy || include_resources,
+    }
+}
+
+fn project_turn_mentions(
+    turn: &mut Value,
+    include_legacy: bool,
+    include_resources: bool,
+    include_browser_targets: bool,
+) {
+    if include_resources && include_browser_targets {
+        return;
+    }
     project_message_mentions(
         turn.get_mut("userMessages"),
         include_legacy,
         include_resources,
+        include_browser_targets,
     );
-}
-
-fn strip_mentions(items: Option<&mut Value>) {
-    for item in items.and_then(Value::as_array_mut).into_iter().flatten() {
-        if let Some(item) = item.as_object_mut() {
-            item.remove("mentions");
-            item.remove("senderControlPlaneId");
-        }
-    }
 }
 
 fn project_message_mentions(
     items: Option<&mut Value>,
     include_legacy: bool,
     include_resources: bool,
+    include_browser_targets: bool,
 ) {
-    if !include_legacy {
-        strip_mentions(items);
-        return;
-    }
-    if include_resources {
+    if include_resources && include_browser_targets {
         return;
     }
     for item in items.and_then(Value::as_array_mut).into_iter().flatten() {
@@ -9068,11 +9109,13 @@ fn project_message_mentions(
         let remove_mentions =
             if let Some(mentions) = item.get_mut("mentions").and_then(Value::as_array_mut) {
                 mentions.retain(|span| {
-                    !matches!(
+                    include_ai_session_mention_kind(
                         span.get("reference")
                             .and_then(|reference| reference.get("kind"))
                             .and_then(Value::as_str),
-                        Some("terminal" | "ai-session")
+                        include_legacy,
+                        include_resources,
+                        include_browser_targets,
                     )
                 });
                 mentions.is_empty()
@@ -9089,7 +9132,11 @@ fn project_queue_mentions(
     queue: Option<&mut Value>,
     include_legacy: bool,
     include_resources: bool,
+    include_browser_targets: bool,
 ) {
+    if include_resources && include_browser_targets {
+        return;
+    }
     let Some(items) = queue
         .and_then(|queue| queue.get_mut("items"))
         .and_then(Value::as_array_mut)
@@ -9100,17 +9147,23 @@ fn project_queue_mentions(
         let Some(item) = item.as_object_mut() else {
             continue;
         };
-        if !include_resources {
-            if let Some(references) = item.get_mut("references").and_then(Value::as_array_mut) {
-                references.retain(|reference| {
-                    !matches!(
-                        reference.get("kind").and_then(Value::as_str),
-                        Some("terminal" | "ai-session")
-                    )
-                });
-            }
+        item.remove("senderControlPlaneId");
+        if let Some(references) = item.get_mut("references").and_then(Value::as_array_mut) {
+            references.retain(|reference| {
+                include_ai_session_mention_kind(
+                    reference.get("kind").and_then(Value::as_str),
+                    true,
+                    include_resources,
+                    include_browser_targets,
+                )
+            });
         }
-        project_message_mentions_value(item, include_legacy, include_resources);
+        project_message_mentions_value(
+            item,
+            include_legacy,
+            include_resources,
+            include_browser_targets,
+        );
     }
 }
 
@@ -9118,22 +9171,21 @@ fn project_message_mentions_value(
     item: &mut serde_json::Map<String, Value>,
     include_legacy: bool,
     include_resources: bool,
+    include_browser_targets: bool,
 ) {
-    if !include_legacy {
-        item.remove("mentions");
-        return;
-    }
-    if include_resources {
+    if include_resources && include_browser_targets {
         return;
     }
     let remove_mentions =
         if let Some(mentions) = item.get_mut("mentions").and_then(Value::as_array_mut) {
             mentions.retain(|span| {
-                !matches!(
+                include_ai_session_mention_kind(
                     span.get("reference")
                         .and_then(|reference| reference.get("kind"))
                         .and_then(Value::as_str),
-                    Some("terminal" | "ai-session")
+                    include_legacy,
+                    include_resources,
+                    include_browser_targets,
                 )
             });
             mentions.is_empty()
@@ -9232,6 +9284,7 @@ async fn ai_session_detail(
         source.get_mut("queue"),
         false,
         requests_ai_session_resource_mentions(&headers, &query),
+        requests_ai_session_browser_target_mentions(&headers, &query),
     );
     if let Value::Object(fields) = source {
         detail.extend(fields);
@@ -12109,6 +12162,70 @@ async fn ai_session_resource_mentions(
     Json(ApiEnvelope { data: catalog }).into_response()
 }
 
+async fn ai_session_browser_target_mentions(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    RawQuery(raw): RawQuery,
+) -> Response {
+    let Some(session) = state.ai_sessions.get(&id) else {
+        return ai_session_was_not_found();
+    };
+    let supported = state
+        .ai_session_controller
+        .provider_capabilities()
+        .into_iter()
+        .find(|provider| provider.agent == session.agent)
+        .and_then(|provider| provider.mentions)
+        .is_some_and(|mentions| mentions.browser_tabs && mentions.references.browser_tabs);
+    if !supported {
+        return api_error(
+            StatusCode::NOT_FOUND,
+            "AI_SESSION_BROWSER_TARGET_MENTIONS_UNSUPPORTED",
+            "Browser tab mentions are not supported for this provider.",
+        );
+    }
+    let query = parse_query_object(raw.as_deref().unwrap_or_default());
+    if let Some(key) = query.keys().find(|key| key.as_str() != "query") {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "AI_SESSION_CONTROL_INVALID",
+            &format!("query: Unrecognized key: \"{key}\""),
+        );
+    }
+    let raw_query = match query.get("query") {
+        None => "",
+        Some(Value::String(value)) => value.as_str(),
+        Some(_) => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "AI_SESSION_CONTROL_INVALID",
+                "query: Expected string, received array",
+            );
+        }
+    };
+    let raw_query = raw_query.trim();
+    if raw_query.chars().count() > 240 {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "AI_SESSION_CONTROL_INVALID",
+            "query: Too big: expected string to have <=240 characters",
+        );
+    }
+    let Some(catalog) = build_browser_target_mention_catalog(
+        &session.id,
+        &state.config.instance_id,
+        raw_query,
+        &state.browser_control.all_pages(),
+    ) else {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "AI_SESSION_CONTROL_INVALID",
+            "instanceId must contain no whitespace or URI delimiters.",
+        );
+    };
+    Json(ApiEnvelope { data: catalog }).into_response()
+}
+
 #[derive(Debug, serde::Deserialize, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AiSessionMentionFileSearchRequest {
@@ -13219,7 +13336,7 @@ async fn ai_session_turns(
         })
         .map(|(_, turn)| {
             let mut turn = turn.clone();
-            project_turn_mentions(&mut turn, false, false);
+            project_turn_mentions(&mut turn, false, false, false);
             turn
         })
         .collect::<Vec<_>>();
@@ -13308,9 +13425,14 @@ async fn ai_session_turn(
     let mut turn = controlled_instance_ai_session::sanitize_ai_session_protocol_value(turn);
     let include_mentions = requests_ai_session_mentions(&headers);
     let include_resource_mentions = requests_ai_session_resource_mentions(&headers, &query);
-    if !include_mentions || !include_resource_mentions {
-        project_turn_mentions(&mut turn, include_mentions, include_resource_mentions);
-    }
+    let include_browser_target_mentions =
+        requests_ai_session_browser_target_mentions(&headers, &query);
+    project_turn_mentions(
+        &mut turn,
+        include_mentions,
+        include_resource_mentions,
+        include_browser_target_mentions,
+    );
     vary_ai_session_mentions(
         Json(ApiEnvelope {
             data: json!({
@@ -13589,6 +13711,7 @@ async fn ai_session_queue(
                 Some(&mut data),
                 requests_ai_session_mentions(&headers),
                 requests_ai_session_resource_mentions(&headers, &query),
+                requests_ai_session_browser_target_mentions(&headers, &query),
             );
             vary_ai_session_mentions(Json(ApiEnvelope { data }).into_response())
         }
@@ -15213,7 +15336,7 @@ async fn story_ai_session_read(State(state): State<AppState>, Path(id): Path<Str
         Err(response) => return response,
     };
     let mut detail = session.detail();
-    project_queue_mentions(detail.get_mut("queue"), false, false);
+    project_queue_mentions(detail.get_mut("queue"), false, false, false);
     if let Some(detail) = detail.as_object_mut() {
         detail.insert("id".to_string(), Value::String(session.id.clone()));
         if let Some(selection) = session.model_selection.clone() {
@@ -15287,7 +15410,7 @@ async fn story_ai_session_turn_read(
     };
     let revision = controlled_instance_ai_session::ai_session_turn_body_revision(&turn);
     let mut turn = controlled_instance_ai_session::sanitize_ai_session_protocol_value(&turn);
-    project_turn_mentions(&mut turn, false, false);
+    project_turn_mentions(&mut turn, false, false, false);
     Json(ApiEnvelope {
         data: json!({
             "body": { "sessionId": session.id, "revision": revision, "turn": turn },
@@ -15427,6 +15550,7 @@ async fn events(
         subagents: fastify_query_string(&query, "aiSessionHierarchy") == Some("subagents"),
         next_input_suggestion: fastify_query_string(&query, "nextInputSuggestion") == Some("1"),
         resource_mentions: fastify_query_string(&query, "resourceMentions") == Some("1"),
+        browser_target_mentions: fastify_query_string(&query, "browserTargetMentions") == Some("1"),
     };
     websocket_upgrade_with_client_subprotocol(websocket, &headers).on_upgrade(move |socket| {
         handle_events_socket(
@@ -15840,6 +15964,11 @@ fn parse_subscription(message: &str) -> Option<ClientSubscription> {
                 Some(_) => return None,
             },
             resource_mentions: match hierarchy.get("resourceMentions") {
+                None => false,
+                Some(Value::Bool(enabled)) => *enabled,
+                Some(_) => return None,
+            },
+            browser_target_mentions: match hierarchy.get("browserTargetMentions") {
                 None => false,
                 Some(Value::Bool(enabled)) => *enabled,
                 Some(_) => return None,
@@ -21827,6 +21956,7 @@ mod tests {
                 subagents: false,
                 next_input_suggestion: false,
                 resource_mentions: false,
+                browser_target_mentions: false,
             },
         );
         assert_eq!(

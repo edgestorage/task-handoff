@@ -10,8 +10,8 @@ import {
 import { normalizeControlledInstanceCapabilities, supportsAiSessionCreationMentions } from "@task-handoff/protocol/control-plane";
 import { directoryAiSessionComposerMentionCapabilities } from "@task-handoff/protocol/control-plane-directory";
 import type { AiSessionWorkspaceSelection } from "@task-handoff/protocol/repository";
-import type { AiSessionResourceMentionCandidate } from "@task-handoff/protocol/ai-sessions";
-import { getAiSessionMentionCatalog, getAiSessionResourceMentionCatalog, searchAiSessionCreationMentionFiles, searchAiSessionMentionFiles } from "../../api/queries";
+import type { AiSessionBrowserTargetMentionCandidate, AiSessionResourceMentionCandidate } from "@task-handoff/protocol/ai-sessions";
+import { getAiSessionBrowserTargetMentionCatalog, getAiSessionMentionCatalog, getAiSessionResourceMentionCatalog, searchAiSessionCreationMentionFiles, searchAiSessionMentionFiles } from "../../api/queries";
 import { mergeMentionCandidates, type ComposerMentionCandidate } from "./mentions";
 import type { Translate } from "../../i18n/status.ts";
 import { translateApiError } from "../../i18n/apiError.ts";
@@ -115,12 +115,15 @@ export function useAiSessionMentions(context: MaybeRefOrGetter<AiSessionMentionC
   const catalog = ref<AiSessionMentionCatalog>();
   const fileCandidates = ref<AiSessionMentionCandidate[]>([]);
   const resourceCandidates = ref<AiSessionResourceMentionCandidate[]>([]);
+  const browserTargetCandidates = ref<AiSessionBrowserTargetMentionCandidate[]>([]);
   const diagnostics = ref<AiSessionMentionDiagnostic[]>([]);
   const loadingCatalog = ref(false);
   const loadingFiles = ref(false);
   const loadingResources = ref(false);
+  const loadingBrowserTargets = ref(false);
   const error = ref("");
   const resourceError = ref("");
+  const browserTargetError = ref("");
   let revision = 0;
   let catalogSignature = "";
   let catalogLoadedAt = 0;
@@ -129,6 +132,8 @@ export function useAiSessionMentions(context: MaybeRefOrGetter<AiSessionMentionC
   let fileController: AbortController | undefined;
   let resourceDebounceTimer: ReturnType<typeof setTimeout> | undefined;
   let resourceController: AbortController | undefined;
+  let browserTargetDebounceTimer: ReturnType<typeof setTimeout> | undefined;
+  let browserTargetController: AbortController | undefined;
 
   const candidates = computed(() => {
     const current = toValue(context);
@@ -137,12 +142,13 @@ export function useAiSessionMentions(context: MaybeRefOrGetter<AiSessionMentionC
       catalog.value?.candidates ?? [],
       fileCandidates.value,
       resourceCandidates.value,
+      browserTargetCandidates.value,
     ];
     return mergeMentionCandidates<ComposerMentionCandidate>(
       sources,
       query.value,
       (kind) => supportsAiSessionComposerMentionKind(current.mentions, kind),
-      { serverFilteredSourceIndexes: [2] },
+      { serverFilteredSourceIndexes: [2, 3] },
     );
   });
 
@@ -163,6 +169,7 @@ export function useAiSessionMentions(context: MaybeRefOrGetter<AiSessionMentionC
     const filesEnabled = current.mentions.files || current.mentions.directories;
     const resourcesEnabled = Boolean(sessionContext
       && (sessionContext.mentions.terminal || sessionContext.mentions.aiSessions));
+    const browserTargetsEnabled = Boolean(sessionContext && sessionContext.mentions.browserTabs);
     const reusingCatalog = catalogSignature === signature && Boolean(catalog.value);
     if (!catalogEnabled) {
       catalog.value = undefined;
@@ -199,6 +206,11 @@ export function useAiSessionMentions(context: MaybeRefOrGetter<AiSessionMentionC
       scheduleResourceSearch(requestRevision, signature, nextQuery);
     } else {
       clearResourceSearch();
+    }
+    if (browserTargetsEnabled) {
+      scheduleBrowserTargetSearch(requestRevision, signature, nextQuery);
+    } else {
+      clearBrowserTargetSearch();
     }
     await catalogRequest;
   }
@@ -303,6 +315,48 @@ export function useAiSessionMentions(context: MaybeRefOrGetter<AiSessionMentionC
     loadingResources.value = false;
   }
 
+  function scheduleBrowserTargetSearch(requestRevision: number, signature: string, nextQuery: string) {
+    if (browserTargetDebounceTimer) clearTimeout(browserTargetDebounceTimer);
+    browserTargetController?.abort();
+    browserTargetCandidates.value = [];
+    browserTargetError.value = "";
+    loadingBrowserTargets.value = true;
+    browserTargetDebounceTimer = setTimeout(async () => {
+      const current = toValue(context);
+      if (!current || current.kind !== "session" || !isCurrent(requestRevision, signature)) return;
+      const controller = new AbortController();
+      browserTargetController = controller;
+      try {
+        const result = await getAiSessionBrowserTargetMentionCatalog(
+          current.instanceId,
+          current.sessionId,
+          nextQuery,
+          controller.signal,
+        );
+        if (isCurrent(requestRevision, signature) && result.query === nextQuery) {
+          browserTargetCandidates.value = result.candidates;
+          browserTargetError.value = "";
+        }
+      } catch (caught) {
+        if (!controller.signal.aborted && isCurrent(requestRevision, signature)) {
+          browserTargetError.value = translateApiError(caught, t, t("sessions.composer.browserTargetMentionUnavailable"));
+        }
+      } finally {
+        if (isCurrent(requestRevision, signature)) loadingBrowserTargets.value = false;
+      }
+    }, 180);
+  }
+
+  function clearBrowserTargetSearch() {
+    if (browserTargetDebounceTimer) clearTimeout(browserTargetDebounceTimer);
+    browserTargetDebounceTimer = undefined;
+    browserTargetController?.abort();
+    browserTargetController = undefined;
+    browserTargetCandidates.value = [];
+    browserTargetError.value = "";
+    loadingBrowserTargets.value = false;
+  }
+
   function close() {
     open.value = false;
     revision += 1;
@@ -311,6 +365,7 @@ export function useAiSessionMentions(context: MaybeRefOrGetter<AiSessionMentionC
     fileController?.abort();
     fileController = undefined;
     clearResourceSearch();
+    clearBrowserTargetSearch();
     loadingCatalog.value = false;
     loadingFiles.value = false;
   }
@@ -329,6 +384,9 @@ export function useAiSessionMentions(context: MaybeRefOrGetter<AiSessionMentionC
     fileCandidates.value = [];
     resourceCandidates.value = [];
     resourceError.value = "";
+    browserTargetCandidates.value = [];
+    browserTargetError.value = "";
+    loadingBrowserTargets.value = false;
     diagnostics.value = [];
   });
   onBeforeUnmount(close);
@@ -338,10 +396,11 @@ export function useAiSessionMentions(context: MaybeRefOrGetter<AiSessionMentionC
     close,
     diagnostics,
     error,
-    loading: computed(() => loadingCatalog.value || loadingFiles.value || loadingResources.value),
+    loading: computed(() => loadingCatalog.value || loadingFiles.value || loadingResources.value || loadingBrowserTargets.value),
     open,
     query,
     resourceError,
+    browserTargetError,
     show,
   };
 }
