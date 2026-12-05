@@ -12093,14 +12093,12 @@ async fn ai_session_resource_mentions(
             "AI session has no accessible working directory.",
         );
     }
-    let ai_sessions = state.ai_sessions.list();
     let Some(catalog) = build_resource_mention_catalog(
         &session.id,
         session.cwd.as_deref(),
         &state.config.instance_id,
         raw_query,
         &state.app_runtime.list_sessions(),
-        &ai_sessions,
     ) else {
         return api_error(
             StatusCode::BAD_REQUEST,
@@ -23535,15 +23533,6 @@ mod tests {
         let mut session = ai_session_record("ses_resource_mentions", "aps_resource_mentions");
         session.cwd = Some(workspace.display().to_string());
         state.ai_sessions.save(session).expect("save session");
-        let mut planner = ai_session_record("ses_resource_planner", "aps_resource_planner");
-        planner.title = Some("Planner".to_string());
-        planner.cwd = Some("/workspace/planner".to_string());
-        planner.status = "waiting".to_string();
-        planner.phase = "approval".to_string();
-        planner.summary = Some("Waiting for review".to_string());
-        planner.updated_at = "2026-12-03T04:00:00.000Z".to_string();
-        state.ai_sessions.save(planner).expect("save planner");
-
         let mut running = app_session_record("app_new", "terminal-tty", "running");
         running.title = "Build shell".to_string();
         running.workspace.cwd = "/workspace/build".to_string();
@@ -23597,24 +23586,7 @@ mod tests {
             .expect("AI Session resource mentions");
         assert_eq!(ai_session.status(), StatusCode::OK);
         let response = body_json(ai_session).await;
-        assert_eq!(response["data"]["candidates"].as_array().unwrap().len(), 1);
-        let candidate = &response["data"]["candidates"][0];
-        assert_eq!(
-            candidate["path"],
-            "session://ins_0000000000000/ses_resource_planner"
-        );
-        assert_eq!(candidate["kind"], "ai-session");
-        assert_eq!(candidate["name"], "Planner");
-        assert_eq!(candidate["description"], "codex · approval");
-        assert_eq!(candidate["status"], "waiting");
-        assert_eq!(candidate["cwd"], "/workspace/planner");
-        assert_eq!(candidate["summary"], "Waiting for review");
-        assert!(response["data"]["candidates"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|candidate| candidate["path"]
-                != "session://ins_0000000000000/ses_resource_mentions"));
+        assert_eq!(response["data"]["candidates"].as_array().unwrap().len(), 0);
 
         let oversized = app
             .clone()

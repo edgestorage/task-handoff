@@ -59,9 +59,9 @@
                   v-for="session in previewSessionTabs(tabGroup.id, tabGroup.appTabs)"
                   :key="session.key"
                   class="session-tab-sortable-shell"
-                  @mouseenter="showSessionTabDetail($event, session)"
+                  @mouseenter="enterSessionTab($event, session)"
                   @pointermove="showSessionTabDetail($event, session)"
-                  @mouseleave="scheduleSessionTabDetailClose"
+                  @mouseleave="leaveSessionTab(session)"
                   @focusin="showSessionTabDetail($event, session)"
                   @focusout="scheduleSessionTabDetailClose"
                 >
@@ -451,6 +451,7 @@ import ResourceTabStrip from "../shared/ResourceTabStrip.vue";
 import ResourceTabViewport from "../shared/ResourceTabViewport.vue";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
 import { pruneTerminalPreviewCache } from "../useTerminalPreview";
+import { composerHoverMentionKey, terminalHoverMentionCandidate, useComposerHoverMentionController } from "../../../components/ai-session/hoverMention";
 import type { InstanceContextMenuCommandEvent } from "../shared/instanceContextMenu";
 import {
   appDisplayName,
@@ -470,6 +471,7 @@ import type { SessionPaneId } from "./useActiveInstanceSessions";
 import type { NativeNodeFolderPicker } from "../nodePath";
 
 const { t } = useI18n();
+const hoverMentions = useComposerHoverMentionController();
 
 type DesktopWindowBridge = {
   getWindowAlwaysOnTop?: () => Promise<{ ok: boolean; alwaysOnTop: boolean }>;
@@ -674,6 +676,30 @@ function showSessionTabDetail(event: Event, session: SessionTab) {
     sessionTabDetailVisible.value = true;
     sessionTabDetailOpenTimer = undefined;
   }, SESSION_TAB_DETAIL_DELAY_MS);
+}
+
+function sessionTabHoverMentionKey(session: SessionTab) {
+  return composerHoverMentionKey("instance-session-tab", props.instance.id, session.key);
+}
+
+function enterSessionTab(event: Event, session: SessionTab) {
+  showSessionTabDetail(event, session);
+  if (session.kind !== "terminal") return;
+  const candidate = terminalHoverMentionCandidate({
+    instanceId: props.instance.id,
+    sessionId: typeof session.source?.id === "string" ? session.source.id : session.key,
+    appId: typeof session.source?.appId === "string" ? session.source.appId : session.label,
+    label: session.label,
+    title: session.title,
+    status: session.status,
+    source: session.source,
+  });
+  if (candidate) hoverMentions?.schedule(sessionTabHoverMentionKey(session), candidate);
+}
+
+function leaveSessionTab(session: SessionTab) {
+  hoverMentions?.cancel(sessionTabHoverMentionKey(session));
+  scheduleSessionTabDetailClose();
 }
 
 function formatResourceMetrics(metrics: InstanceResourceMetrics | undefined, currentTime: number, locale: SupportedLocale, translate: typeof t) {

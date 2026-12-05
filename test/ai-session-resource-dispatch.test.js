@@ -138,14 +138,13 @@ test("resource dispatch context combines Terminal and AI Session metadata in one
   assert.ok(context.length <= AI_SESSION_RESOURCE_DISPATCH_CONTEXT_MAX_LENGTH);
 });
 
-test("resource dispatch rejects cross-instance, missing, current, and inaccessible AI Sessions", () => {
+test("resource dispatch rejects missing, current, and inaccessible AI Sessions", () => {
   const base = {
     instanceId,
     currentSessionId: "ses_current",
     appSessions: [],
   };
   const cases = [
-    [[aiSession("ses_target")], reference("ses_target", "ins_other"), /another instance/],
     [[aiSession("ses_target")], reference("ses_missing"), /not available/],
     [[aiSession("ses_current")], reference("ses_current"), /current session/],
     [[aiSession("ses_target", { cwd: "" })], reference("ses_target"), /not available/],
@@ -160,6 +159,22 @@ test("resource dispatch rejects cross-instance, missing, current, and inaccessib
       (error) => error?.code === "AI_SESSION_REFERENCE_UNAVAILABLE" && expected.test(error.message),
     );
   }
+});
+
+test("resource dispatch forwards cross-instance AI Sessions as canonical URIs", () => {
+  const context = buildResourceDispatchContext({
+    instanceId,
+    currentSessionId: "ses_current",
+    appSessions: [],
+    aiSessions: [],
+    references: [reference("ses_target", "ins_other")],
+  });
+  assert.match(context, /AI Session: Target session/);
+  assert.match(context, /- reference: session:\/\/ins_other\/ses_target/);
+  assert.doesNotMatch(context, /- agent:/);
+  assert.doesNotMatch(context, /- summary:/);
+  assert.doesNotMatch(context, /thctl ai-session show/);
+  assert.doesNotMatch(context, /thctl ai-session transcript/);
 });
 
 test("empty user text with only an AI Session reference dispatches provider-only context", async () => {

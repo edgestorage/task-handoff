@@ -78,6 +78,7 @@ export function useComposerMentions(context: ComposerMentionContext | undefined,
         [activeCatalog?.candidates ?? [], activeFiles?.candidates ?? [], activeResources?.candidates ?? []],
         query ?? '',
         (kind) => supportsAiSessionComposerMentionKind(capabilities, kind),
+      { serverFilteredSourceIndexes: [2] },
       )
     : [];
   return {

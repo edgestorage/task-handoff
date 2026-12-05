@@ -183,8 +183,10 @@
                   @keydown.enter.prevent="selectSession(session.id)"
                   @keydown.space.prevent="selectSession(session.id)"
                   @mouseenter="showSessionListPreview($event, session)"
+                  @pointerenter="scheduleSessionHoverMention(session)"
                   @pointermove="showSessionListPreview($event, session)"
                   @mouseleave="scheduleSessionListPreviewClose"
+                  @pointerleave="cancelSessionHoverMention(session)"
                   @focusin="showSessionListPreview($event, session)"
                   @focusout="scheduleSessionListPreviewClose"
                 >
@@ -218,6 +220,8 @@
                   :data-selected="selectedListSessionId === session.id"
                   :data-unread="session.unread ? 'true' : undefined"
                   :data-app-session-origin="session.creationSource === 'app-session' ? 'true' : undefined"
+                  @pointerenter="scheduleSessionHoverMention(session)"
+                  @pointerleave="cancelSessionHoverMention(session)"
                 >
                 <span v-if="session.unread" class="ai-session-unread-dot" :aria-label="t('sessions.actions.unread')" :title="t('sessions.actions.unread')" />
                 <AiSessionCardMarks :agent="session.agent" :creation-source="session.creationSource" />
@@ -1550,10 +1554,11 @@ import { useAiSessionQueuePlacement } from "../useAiSessionQueuePlacement";
 import { useAiSessionConversationProjection } from "../useAiSessionConversationProjection";
 import { useAiSessionMessageDeltaDemand, useAiSessionTimelineDemand } from "../useAiSessionEventDemand";
 import AiSessionTimelineView from "../../../components/ai-session/AiSessionTimelineView.vue";
-import { aiSessionMentionSessionId, terminalMentionAppSessionId, type AiSessionMentionReferenceAction } from "../../../components/ai-session/resourceMentionNavigation";
+import { aiSessionMentionNavigationTarget, aiSessionMentionSessionId, terminalMentionAppSessionId, type AiSessionMentionReferenceAction } from "../../../components/ai-session/resourceMentionNavigation";
 import StoryPresetActionDialog from "../story/StoryPresetActionDialog.vue";
 import { mentionMessageForBindings, type AiSessionMentionBinding } from "../../../components/ai-session/mentions";
 import { aiSessionCreationMentionContext, aiSessionSessionMentionContext, desktopRuntimePathAccess } from "../../../components/ai-session/useAiSessionMentions";
+import { aiSessionHoverMentionCandidate, composerHoverMentionKey, useComposerHoverMentionController } from "../../../components/ai-session/hoverMention";
 import AiSessionTurnNavigator from "../../../components/ai-session/AiSessionTurnNavigator.vue";
 import { Button } from "../../../components/ui/button";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../../../components/ui/dropdown-menu";
@@ -1763,6 +1768,7 @@ const emit = defineEmits<{
   "update:creationSubmitReady": [ready: boolean];
 }>();
 const { locale, t } = useI18n();
+const hoverMentions = useComposerHoverMentionController();
 const markdownCodeTools = computed(() => ({
   copiedLabel: t("sessions.markdown.copied"),
   copyLabel: t("sessions.markdown.copy"),
@@ -3376,6 +3382,23 @@ function showSessionListPreview(event: Event, session: AiSessionSummary) {
   }, SESSION_LIST_PREVIEW_DELAY_MS);
 }
 
+function sessionHoverMentionKey(session: AiSessionSummary) {
+  return composerHoverMentionKey("instance-session", props.instance.id, session.id);
+}
+
+function scheduleSessionHoverMention(session: AiSessionSummary) {
+  const candidate = aiSessionHoverMentionCandidate({
+    instanceId: props.instance.id,
+    instanceName: props.instance.name,
+    session,
+  });
+  if (candidate) hoverMentions?.schedule(sessionHoverMentionKey(session), candidate);
+}
+
+function cancelSessionHoverMention(session: AiSessionSummary) {
+  hoverMentions?.cancel(sessionHoverMentionKey(session));
+}
+
 function selectSession(sessionId: string) {
   newSessionOpen.value = false;
   sessionListOverlayOpen.value = false;
@@ -4489,9 +4512,13 @@ function resourceMentionReferenceAction(reference: AiSessionReference): AiSessio
   }
   if (reference.kind === "ai-session") {
     const sessionId = aiSessionMentionSessionId(props.instance, reference);
+    if (sessionId) {
+      return { available: true, open: () => emit("selectAiSession", props.instance.id, sessionId) };
+    }
+    const target = aiSessionMentionNavigationTarget(reference);
     return {
-      available: Boolean(sessionId),
-      ...(sessionId ? { open: () => emit("selectAiSession", props.instance.id, sessionId) } : {}),
+      available: Boolean(target),
+      ...(target ? { open: () => emit("selectAiSession", target.instanceId, target.sessionId) } : {}),
     };
   }
   return undefined;

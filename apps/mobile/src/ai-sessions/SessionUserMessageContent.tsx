@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { Alert, Text } from 'react-native';
 import { aiSessionMentionTargetSessionId, terminalMentionTargetId } from '@task-handoff/control-plane-client';
-import type { AiSessionMentionSpan, AiSessionReference } from '@task-handoff/protocol/ai-sessions';
+import { parseAiSessionResourceMentionPath, type AiSessionMentionSpan, type AiSessionReference } from '@task-handoff/protocol/ai-sessions';
 
 import { useMobileToast } from '../components/MobileToast';
 import { SafeMarkdown } from '../components/SafeMarkdown';
@@ -17,7 +17,7 @@ export function SessionUserMessageContent({ text, mentions, appSessions, aiSessi
   onOpenBuiltinBrowser?(url: string): void | Promise<void>;
   onOpenFile?(href: string): void | Promise<void>;
   onOpenTerminal?(sessionId: string): void | Promise<void>;
-  onOpenAiSession?(sessionId: string): void | Promise<void>;
+  onOpenAiSession?(instanceId: string, sessionId: string): void | Promise<void>;
 }) {
   const { colors } = useMobileTheme();
   const { t } = useI18n();
@@ -28,9 +28,13 @@ export function SessionUserMessageContent({ text, mentions, appSessions, aiSessi
       const terminalSessionId = reference.kind === 'terminal' && instanceId
         ? terminalMentionTargetId(instanceId, appSessions ?? [], reference)
         : undefined;
-      const aiSessionId = reference.kind === 'ai-session' && instanceId
-        ? aiSessionMentionTargetSessionId(instanceId, aiSessions ?? [], reference)
+      const parsedAiSession = reference.kind === 'ai-session'
+        ? parseAiSessionResourceMentionPath('ai-session', reference.path)
         : undefined;
+      const aiSessionId = parsedAiSession && instanceId && parsedAiSession.instanceId === instanceId
+        ? aiSessionMentionTargetSessionId(instanceId, aiSessions ?? [], reference)
+        : parsedAiSession?.resourceId;
+      const aiSessionInstanceId = parsedAiSession?.instanceId;
       const unavailable = reference.kind === 'terminal'
         ? t('sessions.linkActions.terminalUnavailable')
         : reference.kind === 'ai-session' ? t('sessions.linkActions.aiSessionUnavailable') : undefined;
@@ -52,10 +56,10 @@ export function SessionUserMessageContent({ text, mentions, appSessions, aiSessi
             void Promise.resolve().then(() => onOpenTerminal(terminalSessionId)).catch(() => toast.show({ title: t('sessions.linkActions.openTerminalFailed'), tone: 'error' }));
           },
         }] : []),
-        ...(aiSessionId && onOpenAiSession ? [{
+        ...(aiSessionId && aiSessionInstanceId && onOpenAiSession ? [{
           text: t('sessions.linkActions.openAiSession'),
           onPress: () => {
-            void Promise.resolve().then(() => onOpenAiSession(aiSessionId)).catch(() => toast.show({ title: t('sessions.linkActions.openAiSessionFailed'), tone: 'error' }));
+            void Promise.resolve().then(() => onOpenAiSession(aiSessionInstanceId, aiSessionId)).catch(() => toast.show({ title: t('sessions.linkActions.openAiSessionFailed'), tone: 'error' }));
           },
         }] : []),
       ]);

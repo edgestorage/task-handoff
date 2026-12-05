@@ -21,9 +21,9 @@
             @select="handleSelect($event, item.key)"
             @close="$emit('close', item.key)"
             @pointerdown="startPointer($event, item)"
-            @mouseenter="showTabDetail($event, item)"
+            @mouseenter="enterTab($event, item)"
             @pointermove="showTabDetail($event, item)"
-            @mouseleave="scheduleTabDetailClose"
+            @mouseleave="leaveTab(item)"
             @focusin="showTabDetail($event, item)"
             @focusout="scheduleTabDetailClose"
           >
@@ -98,7 +98,9 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from "vue";
 import { useI18n } from "vue-i18n";
 import { AppWindow, Boxes, FileDiff, FolderTree, GitBranch, Globe2, LayoutGrid, Monitor, Pencil, Star, Terminal, X } from "@lucide/vue";
+import type { ComposerMentionCandidate } from "@task-handoff/control-plane-client";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "../../../components/ui/context-menu";
+import { composerHoverMentionKey, useComposerHoverMentionController } from "../../../components/ai-session/hoverMention";
 import { translateApiError } from "../../../i18n/apiError";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
 import ResourceTabItem from "../shared/ResourceTabItem.vue";
@@ -116,6 +118,7 @@ export type StoryResourceTabItem = {
   closeLabel: string;
   kind: "terminal" | "app" | "th-mini-app" | "th-mini-app-catalog" | "remote-desktop" | "embedded-browser" | "files" | "changes-review" | "worktrees";
   status?: string;
+  mentionCandidate?: ComposerMentionCandidate;
   closing?: boolean;
   rename?: "enabled" | "unavailable";
   favorite?: { selected: boolean; disabled: boolean; toggle: () => void };
@@ -129,6 +132,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ select: [key: string]; close: [key: string]; reorder: [sourceKey: string, targetKey: string, placement: StoryResourceDropPlacement] }>();
 const { t } = useI18n();
+const hoverMentions = useComposerHoverMentionController();
 const viewport = ref<InstanceType<typeof ResourceTabViewport>>();
 const draggingKey = ref("");
 const dropTarget = ref<StoryResourceDropTarget>();
@@ -171,6 +175,20 @@ let tabDetailCloseTimer: ReturnType<typeof setTimeout> | undefined;
 let tabDetailClosedAt = 0;
 let pending: { pointerId: number; item: StoryResourceTabItem; tab: HTMLElement; startX: number; startY: number; offsetX: number; offsetY: number; width: number; height: number } | undefined;
 let moved = false;
+
+function tabMentionKey(item: StoryResourceTabItem) {
+  return composerHoverMentionKey("story-resource-tab", item.key);
+}
+
+function enterTab(event: Event, item: StoryResourceTabItem) {
+  showTabDetail(event, item);
+  if (item.mentionCandidate) hoverMentions?.schedule(tabMentionKey(item), item.mentionCandidate);
+}
+
+function leaveTab(item: StoryResourceTabItem) {
+  hoverMentions?.cancel(tabMentionKey(item));
+  scheduleTabDetailClose();
+}
 
 function cancelTabDetailClose() {
   if (tabDetailCloseTimer) clearTimeout(tabDetailCloseTimer);

@@ -1,5 +1,5 @@
 import { aiSessionMentionTargetSessionId, terminalMentionTargetId } from "@task-handoff/control-plane-client";
-import type { AiSessionReference } from "@task-handoff/protocol/ai-sessions";
+import { parseAiSessionResourceMentionPath, type AiSessionReference } from "@task-handoff/protocol/ai-sessions";
 
 export type AiSessionMentionReferenceAction = {
   available: boolean;
@@ -38,4 +38,18 @@ export function aiSessionMentionSessionId(
   reference: AiSessionReference,
 ): string | undefined {
   return aiSessionMentionTargetSessionId(instance.id, instance.aiSessions.sessions, reference);
+}
+
+/**
+ * Resolves the instance and session encoded in a canonical AI Session URI.
+ * Cross-instance targets are selected from the Control Plane projection by the
+ * workbench, so this helper deliberately does not require the current
+ * instance's session list.
+ */
+export function aiSessionMentionNavigationTarget(
+  reference: AiSessionReference,
+): { instanceId: string; sessionId: string } | undefined {
+  if (reference.kind !== "ai-session") return undefined;
+  const parsed = parseAiSessionResourceMentionPath("ai-session", reference.path);
+  return parsed ? { instanceId: parsed.instanceId, sessionId: parsed.resourceId } : undefined;
 }

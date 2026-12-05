@@ -438,10 +438,10 @@ export function AiSessionDetailScreen({
     onOpenTerminal={(targetSessionId) => {
       router.push({ pathname: '/app-sessions/[instanceId]/[sessionId]', params: { instanceId, sessionId: targetSessionId } });
     }}
-    onOpenAiSession={(targetSessionId) => {
-      if (targetSessionId === sessionId) return;
-      if (onOpenSession) onOpenSession(instanceId, targetSessionId);
-      else router.push({ pathname: '/sessions/[instanceId]/[sessionId]', params: { instanceId, sessionId: targetSessionId } });
+    onOpenAiSession={(targetInstanceId, targetSessionId) => {
+      if (targetInstanceId === instanceId && targetSessionId === sessionId) return;
+      if (onOpenSession) onOpenSession(targetInstanceId, targetSessionId);
+      else router.push({ pathname: '/sessions/[instanceId]/[sessionId]', params: { instanceId: targetInstanceId, sessionId: targetSessionId } });
     }}
     onOpenRemoteDesktopPreview={() => setRemoteDesktopPreview({ open: true, sessionId })}
     onOpenRemoteDesktopDetail={openRemoteDesktopDetails}

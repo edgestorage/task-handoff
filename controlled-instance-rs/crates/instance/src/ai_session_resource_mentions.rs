@@ -1,4 +1,3 @@
-use controlled_instance_ai_session::AiSession;
 use controlled_instance_protocol::{
     create_ai_session_resource_mention_path, normalize_app_session_status,
     AiSessionResourceMentionCandidate, AiSessionResourceMentionCatalog,
@@ -10,7 +9,6 @@ const RESOURCE_MENTION_QUERY_MAX_LENGTH: usize = 240;
 const RESOURCE_MENTION_CWD_MAX_LENGTH: usize = 4096;
 const RESOURCE_MENTION_ID_MAX_LENGTH: usize = 240;
 const RESOURCE_MENTION_DESCRIPTION_MAX_LENGTH: usize = 1000;
-const RESOURCE_MENTION_SUMMARY_MAX_LENGTH: usize = 1000;
 const RESOURCE_MENTION_MAX_CANDIDATES: usize = 100;
 
 #[derive(Debug)]
@@ -21,15 +19,15 @@ struct RankedResourceCandidate {
     search: Vec<String>,
 }
 
-/// Builds the session-scoped resource catalog from the controlled instance's
-/// authoritative App Session and AI Session lists.
+/// Builds the session-scoped Terminal catalog from the controlled instance's
+/// authoritative App Session list. AI Sessions are owned by the Control Plane
+/// projection because mentions may target sessions on other instances.
 pub(crate) fn build_resource_mention_catalog(
     session_id: &str,
     session_cwd: Option<&str>,
     instance_id: &str,
     query: &str,
     app_sessions: &[AppSession],
-    ai_sessions: &[AiSession],
 ) -> Option<AiSessionResourceMentionCatalog> {
     let cwd = truncate_text(
         session_cwd.unwrap_or_default().trim(),
@@ -51,11 +49,6 @@ pub(crate) fn build_resource_mention_catalog(
     let mut ranked = app_sessions
         .iter()
         .filter_map(|session| terminal_candidate(session, instance_id))
-        .chain(
-            ai_sessions
-                .iter()
-                .filter_map(|session| ai_session_candidate(session, instance_id, session_id)),
-        )
         .filter(|candidate| {
             normalized_query.is_empty() || resource_candidate_matches(candidate, &normalized_query)
         })
@@ -138,71 +131,6 @@ fn terminal_candidate(session: &AppSession, instance_id: &str) -> Option<RankedR
     })
 }
 
-fn ai_session_candidate(
-    session: &AiSession,
-    instance_id: &str,
-    current_session_id: &str,
-) -> Option<RankedResourceCandidate> {
-    let id = session.id.trim();
-    if id.is_empty()
-        || id == current_session_id
-        || id.chars().count() > RESOURCE_MENTION_ID_MAX_LENGTH
-    {
-        return None;
-    }
-    let cwd = session.cwd.as_deref().map(str::trim).unwrap_or_default();
-    if cwd.is_empty() || cwd.chars().count() > RESOURCE_MENTION_CWD_MAX_LENGTH {
-        return None;
-    }
-    let path = create_ai_session_resource_mention_path(
-        AiSessionResourceMentionKind::AiSession,
-        instance_id,
-        id,
-    )?;
-    let agent = truncate_text(session.agent.trim(), 80);
-    let summary = trim_non_empty(session.summary.as_deref())
-        .map(|value| truncate_marked_text(value, RESOURCE_MENTION_SUMMARY_MAX_LENGTH));
-    let title = trim_non_empty(session.title.as_deref())
-        .or_else(|| trim_non_empty(session.user_prompt.as_deref()))
-        .or_else(|| trim_non_empty(session.summary.as_deref()))
-        .unwrap_or(id);
-    let status = resource_mention_status(session.status.trim());
-    let phase = if session.phase.trim().is_empty() {
-        "unknown"
-    } else {
-        session.phase.trim()
-    };
-    let description = [agent.as_str(), phase]
-        .into_iter()
-        .filter(|value| !value.is_empty() && *value != "unknown")
-        .collect::<Vec<_>>()
-        .join(" · ");
-    Some(RankedResourceCandidate {
-        id: id.to_string(),
-        updated_at: chrono::DateTime::parse_from_rfc3339(session.updated_at.trim())
-            .map(|value| value.timestamp_millis())
-            .unwrap_or(i64::MIN),
-        search: vec![
-            title.to_string(),
-            agent,
-            phase.to_string(),
-            cwd.to_string(),
-            resource_mention_status_text(status).to_string(),
-            summary.clone().unwrap_or_default(),
-        ],
-        candidate: AiSessionResourceMentionCandidate {
-            kind: AiSessionResourceMentionKind::AiSession,
-            name: truncate_text(title, RESOURCE_MENTION_NAME_MAX_LENGTH),
-            description: (!description.is_empty())
-                .then(|| truncate_text(&description, RESOURCE_MENTION_DESCRIPTION_MAX_LENGTH)),
-            path,
-            status,
-            cwd: cwd.to_string(),
-            summary,
-        },
-    })
-}
-
 fn resource_candidate_matches(candidate: &RankedResourceCandidate, query: &str) -> bool {
     candidate
         .search
@@ -250,10 +178,6 @@ fn resource_mention_status(status: &str) -> AiSessionResourceMentionStatus {
     }
 }
 
-fn trim_non_empty(value: Option<&str>) -> Option<&str> {
-    value.map(str::trim).filter(|value| !value.is_empty())
-}
-
 fn resource_mention_status_text(status: AiSessionResourceMentionStatus) -> &'static str {
     match status {
         AiSessionResourceMentionStatus::Created => "created",
@@ -273,19 +197,6 @@ fn resource_mention_status_text(status: AiSessionResourceMentionStatus) -> &'sta
 
 fn truncate_text(value: &str, max_length: usize) -> String {
     value.chars().take(max_length).collect()
-}
-
-fn truncate_marked_text(value: &str, max_length: usize) -> String {
-    let normalized = value.split_whitespace().collect::<Vec<_>>().join(" ");
-    if normalized.chars().count() <= max_length {
-        return normalized;
-    }
-    let marker = "...[truncated]";
-    let prefix = normalized
-        .chars()
-        .take(max_length.saturating_sub(marker.chars().count()))
-        .collect::<String>();
-    format!("{}{marker}", prefix.trim_end())
 }
 
 #[cfg(test)]
@@ -322,27 +233,8 @@ mod tests {
             INSTANCE_ID,
             query,
             sessions,
-            &[],
         )
         .expect("catalog")
-    }
-
-    fn ai_session(id: &str, patch: serde_json::Value) -> AiSession {
-        let mut value = json!({
-            "id": id,
-            "agent": "codex",
-            "cwd": format!("/workspace/{id}"),
-            "status": "waiting",
-            "phase": "approval",
-            "startedAt": "2026-12-03T00:00:00.000Z",
-            "updatedAt": "2026-12-03T00:00:00.000Z"
-        });
-        if let (Some(target), Some(source)) = (value.as_object_mut(), patch.as_object()) {
-            for (key, value) in source {
-                target.insert(key.clone(), value.clone());
-            }
-        }
-        serde_json::from_value(value).expect("AI Session")
     }
 
     #[test]
@@ -500,110 +392,5 @@ mod tests {
             catalog.candidates.last().expect("last").path,
             format!("terminal://{INSTANCE_ID}/app_006")
         );
-    }
-
-    #[test]
-    fn resource_catalog_includes_accessible_ai_sessions_and_excludes_the_edited_session() {
-        let app_sessions = vec![terminal(
-            "app_build",
-            json!({
-                "title": "Build shell",
-                "updatedAt": "2026-12-03T03:00:00.000Z"
-            }),
-        )];
-        let ai_sessions = vec![
-            ai_session(
-                "ses_planner",
-                json!({
-                    "title": "Planner",
-                    "cwd": "/workspace/planner",
-                    "status": "waiting",
-                    "phase": "approval",
-                    "summary": "Waiting for review",
-                    "updatedAt": "2026-12-03T04:00:00.000Z"
-                }),
-            ),
-            ai_session(
-                "ses_idle",
-                json!({
-                    "agent": "claude",
-                    "cwd": "/workspace/idle",
-                    "status": "idle",
-                    "phase": "unknown",
-                    "title": null,
-                    "userPrompt": "Summarize the release notes",
-                    "updatedAt": "2026-12-03T02:00:00.000Z"
-                }),
-            ),
-            ai_session(
-                "ses_0000000000001",
-                json!({
-                    "title": "Current session",
-                    "updatedAt": "2026-12-03T06:00:00.000Z"
-                }),
-            ),
-            ai_session(
-                "ses_no_cwd",
-                json!({
-                    "title": "No workspace",
-                    "cwd": null,
-                    "updatedAt": "2026-12-03T05:00:00.000Z"
-                }),
-            ),
-        ];
-
-        let catalog = build_resource_mention_catalog(
-            "ses_0000000000001",
-            Some("/workspace/current"),
-            INSTANCE_ID,
-            "",
-            &app_sessions,
-            &ai_sessions,
-        )
-        .expect("catalog");
-        assert_eq!(
-            catalog
-                .candidates
-                .iter()
-                .map(|candidate| candidate.path.as_str())
-                .collect::<Vec<_>>(),
-            vec![
-                format!("session://{INSTANCE_ID}/ses_planner"),
-                format!("terminal://{INSTANCE_ID}/app_build"),
-                format!("session://{INSTANCE_ID}/ses_idle"),
-            ]
-        );
-        let planner = &catalog.candidates[0];
-        assert_eq!(planner.kind, AiSessionResourceMentionKind::AiSession);
-        assert_eq!(planner.name, "Planner");
-        assert_eq!(planner.description.as_deref(), Some("codex · approval"));
-        assert_eq!(planner.status, AiSessionResourceMentionStatus::Waiting);
-        assert_eq!(planner.cwd, "/workspace/planner");
-        assert_eq!(planner.summary.as_deref(), Some("Waiting for review"));
-        assert_eq!(catalog.candidates[2].name, "Summarize the release notes");
-        assert_eq!(catalog.candidates[2].description.as_deref(), Some("claude"));
-
-        let query = |value: &str| {
-            build_resource_mention_catalog(
-                "ses_0000000000001",
-                Some("/workspace/current"),
-                INSTANCE_ID,
-                value,
-                &app_sessions,
-                &ai_sessions,
-            )
-            .expect("catalog")
-            .candidates
-            .into_iter()
-            .map(|candidate| candidate.name)
-            .collect::<Vec<_>>()
-        };
-        assert_eq!(query("APPROVAL"), vec!["Planner"]);
-        assert_eq!(query("REVIEW"), vec!["Planner"]);
-        assert_eq!(
-            query("/workspace/idle"),
-            vec!["Summarize the release notes"]
-        );
-        assert_eq!(query("IDLE"), vec!["Summarize the release notes"]);
     }
 }

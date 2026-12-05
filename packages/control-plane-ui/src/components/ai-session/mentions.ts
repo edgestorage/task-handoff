@@ -72,6 +72,45 @@ export function replaceMentionToken(input: {
   return { value, cursor: active.start + inserted.length, bindings: retained.sort((a, b) => a.start - b.start) };
 }
 
+export function insertMentionCandidate(input: {
+  value: string;
+  cursor: number;
+  trigger: string;
+  candidate: ComposerMentionCandidate;
+  bindReference?: boolean;
+}) {
+  const cursor = Math.max(0, Math.min(input.cursor, input.value.length));
+  const structured = STRUCTURED_KINDS.has(input.candidate.kind) || input.bindReference === true;
+  const token = structured ? `${input.trigger}${mentionLabel(input.candidate.name)}` : input.candidate.path;
+  const prefix = cursor > 0 && !/\s/.test(input.value[cursor - 1] || "") ? " " : "";
+  const suffix = cursor >= input.value.length || !/\s/.test(input.value[cursor] || "") ? " " : "";
+  const inserted = `${prefix}${token}${suffix}`;
+  const tokenStart = cursor + prefix.length;
+  const tokenEnd = tokenStart + token.length;
+  const binding: AiSessionMentionBinding | undefined = structured
+    ? {
+        id: `mention_${Date.now()}_${Math.random().toString(16).slice(2)}`,
+        token,
+        start: tokenStart,
+        end: tokenEnd,
+        reference: {
+          kind: input.candidate.kind as AiSessionReference["kind"],
+          name: input.candidate.name,
+          path: input.candidate.path,
+        } as AiSessionReference,
+        ...(input.candidate.kind === "terminal" || input.candidate.kind === "ai-session"
+          ? { preview: { status: input.candidate.status, cwd: input.candidate.cwd } }
+          : {}),
+      }
+    : undefined;
+  return {
+    value: `${input.value.slice(0, cursor)}${inserted}${input.value.slice(cursor)}`,
+    cursor: cursor + inserted.length,
+    inserted,
+    binding,
+  };
+}
+
 export function mentionMessageForBindings(value: string, bindings: AiSessionMentionBinding[]) {
   return aiSessionMessageForMentionSpans(value, reconcileMentionBindings(value, bindings));
 }

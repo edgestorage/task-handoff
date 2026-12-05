@@ -134,7 +134,7 @@ export function SessionWorkspace({
   onOpenBuiltinBrowser?(url: string): void | Promise<void>;
   onOpenFile?(href: string): void | Promise<void>;
   onOpenTerminal?(sessionId: string): void | Promise<void>;
-  onOpenAiSession?(sessionId: string): void | Promise<void>;
+  onOpenAiSession?(instanceId: string, sessionId: string): void | Promise<void>;
   onOpenRemoteDesktopPreview?(): void;
   onOpenRemoteDesktopDetail?(): void;
   onChangeRemoteDesktopSource?(): void;

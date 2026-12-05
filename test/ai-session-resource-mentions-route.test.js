@@ -249,10 +249,10 @@ test("resource catalog truncates labels, caps candidates at 100, and ignores ove
   }
 });
 
-test("resource catalog includes accessible AI Sessions from the current instance and excludes the edited session", async () => {
+test("resource catalog leaves AI Session candidates to the Control Plane projection", async () => {
   const runtime = await createRuntime();
   try {
-    const planner = runtime.aiSessions.start({
+    runtime.aiSessions.start({
       agent: "codex",
       creationSource: "ai-session",
       providerSessionId: "thread_planner",
@@ -262,21 +262,6 @@ test("resource catalog includes accessible AI Sessions from the current instance
       phase: "approval",
       summary: "Waiting for review",
     }, { timestamp: "2026-12-03T04:00:00.000Z" });
-    const idle = runtime.aiSessions.start({
-      agent: "claude",
-      creationSource: "ai-session",
-      providerSessionId: "thread_idle",
-      userPrompt: "Summarize the release notes",
-      cwd: "/workspace/idle",
-      status: "idle",
-    }, { timestamp: "2026-12-03T02:00:00.000Z" });
-    runtime.aiSessions.start({
-      agent: "codex",
-      creationSource: "ai-session",
-      providerSessionId: "thread_no_cwd",
-      title: "No workspace",
-      status: "running",
-    }, { timestamp: "2026-12-03T05:00:00.000Z" });
     runtime.setSessions([
       terminal("app_build", {
         title: "Build shell",
@@ -286,49 +271,9 @@ test("resource catalog includes accessible AI Sessions from the current instance
 
     const catalog = await resourceCatalog(runtime.app, runtime.session.id);
     assert.deepEqual(catalog.candidates.map((candidate) => candidate.path), [
-      `session://${instanceId}/${planner.id}`,
       `terminal://${instanceId}/app_build`,
-      `session://${instanceId}/${idle.id}`,
     ]);
-    assert.equal(catalog.candidates.some((candidate) => candidate.path === `session://${instanceId}/${runtime.session.id}`), false);
-
-    assert.deepEqual(catalog.candidates[0], {
-      kind: "ai-session",
-      name: "Planner",
-      description: "codex · approval",
-      path: `session://${instanceId}/${planner.id}`,
-      status: "waiting",
-      cwd: "/workspace/planner",
-      summary: "Waiting for review",
-    });
-    assert.deepEqual(
-      catalog.candidates[2],
-      {
-        kind: "ai-session",
-        name: "Summarize the release notes",
-        description: "claude",
-        path: `session://${instanceId}/${idle.id}`,
-        status: "idle",
-        cwd: "/workspace/idle",
-      },
-    );
-
-    assert.deepEqual(
-      (await resourceCatalog(runtime.app, runtime.session.id, "APPROVAL")).candidates.map((candidate) => candidate.name),
-      ["Planner"],
-    );
-    assert.deepEqual(
-      (await resourceCatalog(runtime.app, runtime.session.id, "REVIEW")).candidates.map((candidate) => candidate.name),
-      ["Planner"],
-    );
-    assert.deepEqual(
-      (await resourceCatalog(runtime.app, runtime.session.id, "/workspace/idle")).candidates.map((candidate) => candidate.name),
-      ["Summarize the release notes"],
-    );
-    assert.deepEqual(
-      (await resourceCatalog(runtime.app, runtime.session.id, "idle")).candidates.map((candidate) => candidate.name),
-      ["Summarize the release notes"],
-    );
+    assert.deepEqual((await resourceCatalog(runtime.app, runtime.session.id, "REVIEW")).candidates, []);
   } finally {
     await runtime.close();
   }

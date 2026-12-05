@@ -46,7 +46,6 @@ export type ResourceMentionCatalogInput = {
   session: Pick<AiSessionStatus, "id" | "cwd">;
   instanceId: string;
   appSessions: readonly unknown[];
-  aiSessions?: readonly unknown[];
   query?: string;
 };
 
@@ -100,9 +99,11 @@ type ResourceDispatchBlock = {
 };
 
 /**
- * Builds the session-scoped resource catalog from the controlled instance's
- * authoritative App Session and AI Session lists. Records may come from
- * persisted metadata, so malformed entries are ignored individually.
+ * Builds the session-scoped Terminal catalog from the controlled instance's
+ * authoritative App Session list. AI Sessions are owned by the Control Plane
+ * projection because mentions may target sessions on other instances.
+ * Records may come from persisted metadata, so malformed entries are ignored
+ * individually.
  */
 export function buildResourceMentionCatalog(input: ResourceMentionCatalogInput): AiSessionResourceMentionCatalog {
   const cwd = truncateText(stringValue(input.session.cwd), RESOURCE_MENTION_CWD_MAX_LENGTH);
@@ -118,12 +119,6 @@ export function buildResourceMentionCatalog(input: ResourceMentionCatalogInput):
   const ranked: RankedResourceCandidate[] = [];
   for (const value of input.appSessions) {
     const candidate = terminalCandidate(value, input.instanceId);
-    if (!candidate) continue;
-    if (normalizedQuery && !resourceCandidateMatches(candidate, normalizedQuery)) continue;
-    ranked.push(candidate);
-  }
-  for (const value of input.aiSessions || []) {
-    const candidate = aiSessionCandidate(value, input.instanceId, input.session.id);
     if (!candidate) continue;
     if (normalizedQuery && !resourceCandidateMatches(candidate, normalizedQuery)) continue;
     ranked.push(candidate);
@@ -154,32 +149,6 @@ function terminalCandidate(value: unknown, instanceId: string): RankedResourceCa
       cwd: target.cwd,
     },
     search: [target.title, target.appId, target.cwd, target.status],
-  };
-}
-
-function aiSessionCandidate(
-  value: unknown,
-  instanceId: string,
-  currentSessionId: string,
-): RankedResourceCandidate | undefined {
-  const target = normalizeAiSessionResourceTarget(value, instanceId, currentSessionId);
-  if (!target) return undefined;
-  const updatedAt = Date.parse(target.updatedAt || "");
-  return {
-    id: target.id,
-    updatedAt: Number.isFinite(updatedAt) ? updatedAt : Number.NEGATIVE_INFINITY,
-    candidate: {
-      kind: "ai-session",
-      name: truncateText(target.title, RESOURCE_MENTION_NAME_MAX_LENGTH),
-      ...(agentPhaseDescription(target) ? {
-        description: truncateText(agentPhaseDescription(target), AI_SESSION_RESOURCE_MENTION_DESCRIPTION_MAX_LENGTH),
-      } : {}),
-      path: target.path,
-      status: target.status,
-      cwd: target.cwd,
-      ...(target.summary ? { summary: target.summary } : {}),
-    },
-    search: [target.title, target.agent, target.phase, target.cwd, target.status, target.summary || ""],
   };
 }
 
@@ -330,19 +299,19 @@ export function buildResourceDispatchContext(input: ResourceDispatchContextInput
     if (!parsed) {
       throw aiSessionControlError("AI_SESSION_REFERENCE_INVALID", "AI Session reference path is invalid.", 400);
     }
-    if (parsed.instanceId !== input.instanceId) {
-      throw aiSessionControlError(
-        "AI_SESSION_REFERENCE_UNAVAILABLE",
-        `AI Session reference belongs to another instance: ${reference.name}`,
-        409,
-      );
-    }
-    if (parsed.resourceId === input.currentSessionId) {
+    if (parsed.instanceId === input.instanceId && parsed.resourceId === input.currentSessionId) {
       throw aiSessionControlError(
         "AI_SESSION_REFERENCE_UNAVAILABLE",
         `AI Session reference cannot target the current session: ${reference.name}`,
         409,
       );
+    }
+    if (parsed.instanceId !== input.instanceId) {
+      // Cross-instance metadata belongs to the Control Plane. The controlled
+      // instance only forwards the canonical target; the agent decides when to
+      // read it through thctl.
+      blocks.push({ kind: "ai-session", text: crossInstanceAiSessionBlock(reference) });
+      continue;
     }
     const target = aiSessionById.get(parsed.resourceId);
     if (!target) {
@@ -442,6 +411,23 @@ function aiSessionDispatchBlock(target: AiSessionDispatchTarget, instanceId: str
   return block;
 }
 
+function crossInstanceAiSessionBlock(reference: Pick<AiSessionReference, "name" | "path">) {
+  const title = truncateDispatchText(reference.name, RESOURCE_MENTION_NAME_MAX_LENGTH);
+  const path = truncateDispatchText(reference.path, TERMINAL_DISPATCH_PATH_MAX_LENGTH);
+  const block = [
+    `AI Session: ${title}`,
+    `- reference: ${path}`,
+  ].join("\n");
+  if (codePointLength(block) > AI_SESSION_RESOURCE_DISPATCH_ITEM_MAX_LENGTH) {
+    throw aiSessionControlError(
+      "AI_SESSION_REFERENCE_INVALID",
+      "AI Session reference metadata exceeds the context limit.",
+      409,
+    );
+  }
+  return block;
+}
+
 function aiSessionLatestTurnContext(record: Record<string, unknown>) {
   const turns = Array.isArray(record.turns) ? record.turns : [];
   for (let index = turns.length - 1; index >= 0; index -= 1) {
@@ -485,10 +471,6 @@ function resourceReferenceNoun(blocks: readonly ResourceDispatchBlock[], count: 
 
 function resourceCandidateMatches(candidate: RankedResourceCandidate, normalizedQuery: string) {
   return candidate.search.some((field) => field.toLowerCase().includes(normalizedQuery));
-}
-
-function agentPhaseDescription(target: AiSessionResourceTarget) {
-  return [target.agent, target.phase !== "unknown" ? target.phase : ""].filter(Boolean).join(" · ");
 }
 
 function appSessionCwd(record: Record<string, unknown>) {

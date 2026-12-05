@@ -38,11 +38,19 @@ export function mentionTokenAt(value: string, cursor: number, trigger: string): 
 export function sortMentionCandidates<T extends Pick<ComposerMentionCandidate, 'kind' | 'name' | 'description' | 'path'>>(
   candidates: readonly T[],
   query: string,
+  trustedKeys?: ReadonlySet<string>,
 ) {
   const normalized = query.trim().toLocaleLowerCase();
   return candidates
-    .filter((candidate) => !normalized || `${candidate.name}\n${candidate.description || ''}\n${candidate.path}`.toLocaleLowerCase().includes(normalized))
-    .sort((left, right) => kindOrder[left.kind] - kindOrder[right.kind] || left.name.localeCompare(right.name));
+    .filter((candidate) => trustedKeys?.has(mentionCandidateKey(candidate))
+      || !normalized
+      || `${candidate.name}\n${candidate.description || ''}\n${candidate.path}`.toLocaleLowerCase().includes(normalized))
+    .sort((left, right) => (
+      kindOrder[left.kind] - kindOrder[right.kind]
+      // AI Sessions arrive ordered by recency; preserve that order instead of
+      // re-sorting the recent window alphabetically.
+      || (left.kind === 'ai-session' ? 0 : left.name.localeCompare(right.name))
+    ));
 }
 
 /** Merge provider catalog, file search, and resource discovery behind one capability filter. */
@@ -50,14 +58,23 @@ export function mergeMentionCandidates<T extends Pick<ComposerMentionCandidate, 
   sources: readonly (readonly T[])[],
   query: string,
   supports: (kind: AiSessionReferenceKind) => boolean,
+  options: { serverFilteredSourceIndexes?: readonly number[] } = {},
 ) {
   const merged = new Map<string, T>();
-  for (const source of sources) {
+  const trustedKeys = new Set<string>();
+  const serverFilteredSourceIndexes = new Set(options.serverFilteredSourceIndexes ?? []);
+  for (const [sourceIndex, source] of sources.entries()) {
     for (const candidate of source) {
-      if (supports(candidate.kind)) merged.set(mentionCandidateKey(candidate), candidate);
+      if (!supports(candidate.kind)) continue;
+      const key = mentionCandidateKey(candidate);
+      merged.set(key, candidate);
+      // When the server already applied a richer query (for example AI Session
+      // summary/status/cwd), the client must not re-filter it by display text.
+      if (serverFilteredSourceIndexes.has(sourceIndex)) trustedKeys.add(key);
+      else trustedKeys.delete(key);
     }
   }
-  return sortMentionCandidates([...merged.values()], query);
+  return sortMentionCandidates([...merged.values()], query, trustedKeys);
 }
 
 /** Resolve a sent Terminal label only against the authoritative App Session projection. */

@@ -189,6 +189,7 @@ import type { AiSessionSummary, InstanceBoardItem, InstanceWithAiSessions, NodeL
 import { canUseDesktopBrowserContext } from "../../../lib/desktopBridge";
 import { DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator } from "../../../components/ui/dropdown-menu";
 import { ScrollArea } from "../../../components/ui/scroll-area";
+import { terminalHoverMentionCandidate } from "../../../components/ai-session/hoverMention";
 import SessionRemoteDesktopSurface from "../../../components/remote-desktop/SessionRemoteDesktopSurface.vue";
 import { remoteDesktopAvailable } from "../remoteDesktopCapability";
 import { sessionRemoteDesktopLinkFor } from "../instance-detail/sessionRemoteDesktopLinks";
@@ -471,11 +472,23 @@ const tabItems = computed<StoryResourceTabItem[]>(() => props.resources.map((res
     : resource.kind === "remote-desktop" ? t("instances.remoteDesktop.title")
     : app?.title || app?.label || resource.sessionId;
   const favorite = tabFavoriteOption(resource, label, app?.source?.appId);
+  const mentionCandidate = app?.kind === "terminal"
+    ? terminalHoverMentionCandidate({
+        instanceId: resource.instanceId,
+        sessionId: typeof app.source?.id === "string" ? app.source.id : app.key,
+        appId: typeof app.source?.appId === "string" ? app.source.appId : app.label,
+        label: app.label,
+        title: app.title,
+        status: app.status,
+        source: app.source,
+      })
+    : undefined;
   return {
     key: storyResourceKey(resource), label, instanceLabel, description: `${label} · ${instanceLabel}`,
     closeLabel: resource.kind === "app-session" ? t("stories.resources.stopApp") : t("stories.resources.closeTab"),
     kind: resource.kind === "repository" ? resource.page : resource.kind === "th-mini-app" ? "th-mini-app" : resource.kind === "th-mini-app-catalog" ? "th-mini-app-catalog" : resource.kind === "embedded-browser" || resource.kind === "remote-desktop" ? resource.kind : app?.kind === "terminal" ? "terminal" : "app",
     status: resource.kind === "embedded-browser" ? resource.status : app?.status,
+    ...(mentionCandidate ? { mentionCandidate } : {}),
     closing: props.closingKey === storyResourceKey(resource), rename: storyResourceRenameState(resource, instance),
     ...(favorite ? { favorite: {
       selected: isFavorite(favorite),

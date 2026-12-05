@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import fs from "node:fs";
 import crypto from "node:crypto";
 import { Readable, Transform } from "node:stream";
@@ -20,7 +20,7 @@ import {
   InstanceSessionTurnParamsSchema,
   InstanceSessionQueueParamsSchema,
 } from "./route-params.ts";
-import { assertRequestInstanceVisible, requestVisibleInstanceIds } from "./access-projection.ts";
+import { assertRequestInstanceVisible, requestCanAccessInstance, requestVisibleInstanceIds } from "./access-projection.ts";
 import { controlPlaneRequestActor } from "./request-actor.ts";
 import { nodeJson } from "./node-agent-request.ts";
 import { errorDiagnostic } from "../common/helpers.ts";
@@ -157,6 +157,12 @@ async function attachmentChunkBuffer(body: Readable | Buffer | Uint8Array | unde
   }
   if (size === 0) throw Object.assign(new Error("Attachment chunk body is required."), { statusCode: 400, code: "AI_SESSION_ATTACHMENT_CHUNK_REQUIRED" });
   return chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, size);
+}
+
+function requestCachedVisibleInstanceIds(service: ControlPlaneService, request: FastifyRequest) {
+  return new Set(service.cachedControlledInstanceAccess()
+    .filter((instance) => requestCanAccessInstance(request, instance))
+    .map((instance) => instance.id));
 }
 
 export function registerSessionRoutes({
@@ -627,6 +633,14 @@ export function registerSessionRoutes({
     const startedAt = performance.now();
     const params = IdParamsSchema.parse(request.params);
     const parsed = AiSessionCreateRefInputSchema.parse(request.body || {});
+    if (parsed.references.some((reference) => reference.kind === "ai-session")) {
+      await service.assertAiSessionReferencesAvailable(
+        params.id,
+        "",
+        parsed.references,
+        requestCachedVisibleInstanceIds(service, request),
+      );
+    }
     const legacyRefs = parsed.attachments.filter((attachment) => attachment.source.type !== "upload-ref" || !attachment.id.startsWith("cia_"));
     const legacyAttachments = aiSessionAttachments.resolveRefs(legacyRefs, params.id, parsed.clientRequestId);
     const resolvedById = new Map(legacyAttachments.map((attachment) => [attachment.id, attachment]));
@@ -716,6 +730,14 @@ export function registerSessionRoutes({
     const startedAt = performance.now();
     const params = InstanceSessionParamsSchema.parse(request.params);
     const parsed = AiSessionMessageRefInputSchema.parse(request.body || {});
+    if (parsed.references.some((reference) => reference.kind === "ai-session")) {
+      await service.assertAiSessionReferencesAvailable(
+        params.id,
+        params.sessionId,
+        parsed.references,
+        requestCachedVisibleInstanceIds(service, request),
+      );
+    }
     const traceId = normalizedTraceId(
       request.headers[TRACE_ID_HEADER],
       parsed.clientRequestId ? clientRequestTraceId(parsed.clientRequestId) : String(request.id),
@@ -788,7 +810,8 @@ export function registerSessionRoutes({
   app.get<{ Querystring: { query?: string } }>("/api/controlled-instances/:id/ai-sessions/:sessionId/mentions/resources", async (request) => {
     const params = InstanceSessionParamsSchema.parse(request.params);
     const { query } = AiSessionResourceMentionQuerySchema.parse(request.query || {});
-    return { data: await service.aiSessionResourceMentionCatalog(params.id, params.sessionId, query) };
+    const visibleInstanceIds = requestCachedVisibleInstanceIds(service, request);
+    return { data: await service.aiSessionResourceMentionCatalog(params.id, params.sessionId, query, visibleInstanceIds) };
   });
   app.post("/api/controlled-instances/:id/ai-sessions/:sessionId/mentions/files", async (request) => {
     const params = InstanceSessionParamsSchema.parse(request.params);

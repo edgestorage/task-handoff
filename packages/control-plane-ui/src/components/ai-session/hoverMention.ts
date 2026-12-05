@@ -1,0 +1,186 @@
+import { inject, onBeforeUnmount, provide, shallowRef, type InjectionKey, type Ref } from "vue";
+import type { ComposerMentionCandidate } from "@task-handoff/control-plane-client";
+import {
+  AI_SESSION_RESOURCE_MENTION_DESCRIPTION_MAX_LENGTH,
+  AI_SESSION_RESOURCE_MENTION_SUMMARY_MAX_LENGTH,
+  AiSessionResourceMentionStatusSchema,
+  createAiSessionResourceMentionPath,
+  parseAiSessionResourceMentionPath,
+  type AiSessionResourceMentionStatus,
+} from "@task-handoff/protocol/ai-sessions";
+import { supportsAiSessionMentionReferenceKind } from "@task-handoff/protocol/ai-session-provider-capabilities";
+import { normalizeAppSessionStatus } from "@task-handoff/protocol/app-sessions";
+import type { AiSessionSummary } from "../../api/types";
+import type { AiSessionMentionContext } from "./useAiSessionMentions";
+
+export const COMPOSER_HOVER_MENTION_DELAY_MS = 1_000;
+
+export type ComposerHoverMentionController = {
+  candidate: Readonly<Ref<ComposerMentionCandidate | undefined>>;
+  schedule: (key: string, candidate: ComposerMentionCandidate) => void;
+  cancel: (key?: string) => void;
+  clear: () => void;
+  dispose: () => void;
+};
+
+/**
+ * Hover-to-mention is resource-kind agnostic: any surface that can produce a
+ * ComposerMentionCandidate can publish it here. Adding a future resource kind
+ * only needs a candidate adapter plus any target validation in
+ * composerHoverMentionSupported; the controller and composer do not need to
+ * grow per-kind timers or state.
+ */
+
+const composerHoverMentionControllerKey: InjectionKey<ComposerHoverMentionController> = Symbol("composer-hover-mention");
+
+export function createComposerHoverMentionController(
+  delayMs = COMPOSER_HOVER_MENTION_DELAY_MS,
+): ComposerHoverMentionController {
+  const candidate = shallowRef<ComposerMentionCandidate>();
+  let activeKey = "";
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  function clearTimer() {
+    if (timer) clearTimeout(timer);
+    timer = undefined;
+  }
+
+  function clear() {
+    clearTimer();
+    activeKey = "";
+    candidate.value = undefined;
+  }
+
+  function cancel(key?: string) {
+    if (key && key !== activeKey) return;
+    clear();
+  }
+
+  function schedule(key: string, next: ComposerMentionCandidate) {
+    if (!key) return;
+    clearTimer();
+    activeKey = key;
+    candidate.value = undefined;
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (activeKey === key) candidate.value = next;
+    }, delayMs);
+  }
+
+  return { candidate, schedule, cancel, clear, dispose: clear };
+}
+
+export function provideComposerHoverMentionController() {
+  const controller = createComposerHoverMentionController();
+  provide(composerHoverMentionControllerKey, controller);
+  onBeforeUnmount(controller.dispose);
+  return controller;
+}
+
+export function useComposerHoverMentionController() {
+  return inject(composerHoverMentionControllerKey, undefined);
+}
+
+export function composerHoverMentionKey(source: string, ...parts: string[]) {
+  return [source, ...parts].join(":");
+}
+
+export function composerHoverMentionSupported(
+  candidate: ComposerMentionCandidate,
+  context: AiSessionMentionContext | undefined,
+) {
+  if (!context || !supportsAiSessionMentionReferenceKind(context.mentions, candidate.kind)) return false;
+  if (candidate.kind === "ai-session") {
+    const parsed = parseAiSessionResourceMentionPath("ai-session", candidate.path);
+    if (!parsed) return false;
+    if (context.kind === "session" && parsed.instanceId === context.instanceId && parsed.resourceId === context.sessionId) return false;
+  }
+  if (candidate.kind === "terminal") {
+    const parsed = parseAiSessionResourceMentionPath("terminal", candidate.path);
+    if (!parsed || parsed.instanceId !== context.instanceId) return false;
+  }
+  return true;
+}
+
+export function aiSessionHoverMentionCandidate(input: {
+  instanceId: string;
+  instanceName?: string;
+  session: AiSessionSummary;
+}): ComposerMentionCandidate | undefined {
+  const id = input.session.id.trim();
+  const cwd = input.session.cwd.trim();
+  if (!id || !cwd) return undefined;
+  const path = resourceMentionPath("ai-session", input.instanceId, id);
+  if (!path) return undefined;
+  const name = truncate(input.session.title?.trim() || input.session.userPrompt?.trim() || input.session.summary?.trim() || id, 240);
+  const phase = input.session.phase?.trim() || "unknown";
+  const description = truncate([
+    input.instanceName?.trim() || input.instanceId,
+    input.session.agent,
+    phase !== "unknown" ? phase : "",
+  ].filter(Boolean).join(" · "), AI_SESSION_RESOURCE_MENTION_DESCRIPTION_MAX_LENGTH);
+  const parsedStatus = AiSessionResourceMentionStatusSchema.safeParse(input.session.status);
+  return {
+    kind: "ai-session",
+    name,
+    ...(description ? { description } : {}),
+    path,
+    status: parsedStatus.success ? parsedStatus.data : "unknown",
+    cwd,
+    ...(input.session.summary?.trim() ? { summary: truncate(input.session.summary.trim(), AI_SESSION_RESOURCE_MENTION_SUMMARY_MAX_LENGTH) } : {}),
+  };
+}
+
+export function terminalHoverMentionCandidate(input: {
+  instanceId: string;
+  sessionId: string;
+  appId: string;
+  label?: string;
+  title?: string;
+  status?: string;
+  source?: Record<string, unknown>;
+}): ComposerMentionCandidate | undefined {
+  if (normalizeAppSessionStatus(input.status) !== "running") return undefined;
+  const id = input.sessionId.trim();
+  const appId = input.appId.trim();
+  const cwd = appSessionCwd(input.source);
+  if (!id || !appId || !cwd) return undefined;
+  const path = resourceMentionPath("terminal", input.instanceId, id);
+  if (!path) return undefined;
+  return {
+    kind: "terminal",
+    name: truncate(input.title?.trim() || input.label?.trim() || appId, 240),
+    description: truncate(appId, AI_SESSION_RESOURCE_MENTION_DESCRIPTION_MAX_LENGTH),
+    path,
+    status: "running" as AiSessionResourceMentionStatus,
+    cwd,
+  };
+}
+
+function resourceMentionPath(kind: "terminal" | "ai-session", instanceId: string, resourceId: string) {
+  try {
+    return createAiSessionResourceMentionPath(kind, instanceId, resourceId);
+  } catch {
+    return undefined;
+  }
+}
+
+function appSessionCwd(source: Record<string, unknown> | undefined) {
+  const workspace = objectRecord(source?.workspace);
+  const tty = objectRecord(source?.tty);
+  const launch = objectRecord(source?.launch);
+  return stringValue(workspace?.cwd) || stringValue(tty?.cwd) || stringValue(launch?.cwd);
+}
+
+function objectRecord(value: unknown) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+function stringValue(value: unknown) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function truncate(value: string, maxLength: number) {
+  const characters = Array.from(value);
+  return characters.length <= maxLength ? value : characters.slice(0, maxLength).join("");
+}

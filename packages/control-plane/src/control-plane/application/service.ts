@@ -157,6 +157,11 @@ import {
   TH_MINI_APP_DEBUG_CONTROL_PLANE_HEADER,
 } from "@task-handoff/protocol/th-mini-app-debug";
 import { AiSessionActionService } from "../sessions/ai-session-actions.ts";
+import {
+  assertAiSessionReferenceTargets,
+  buildControlPlaneAiSessionMentionCandidates,
+  mergeAiSessionResourceMentionCatalog,
+} from "../sessions/ai-session-resource-mentions.ts";
 import { clientRequestTraceId, type RequestTimingDiagnostics } from "@task-handoff/runtime-shared/http/server-timing";
 export { assertAiSessionRuntimePathSupport } from "../sessions/ai-session-actions.ts";
 import fs from "node:fs";
@@ -1672,6 +1677,10 @@ export class ControlPlaneService {
     };
   }
 
+  cachedControlledInstanceAccess() {
+    return this.readCachedNodeInstances().items.map((instance) => ({ id: instance.id, nodeId: instance.nodeId }));
+  }
+
   async instanceResourceMetrics(instanceId: string) {
     const instance = await this.requireNodeInstance(instanceId);
     return this.nodeAgentGateway.instanceResourceMetrics(this.requireNode(instance.nodeId), instance.id);
@@ -3078,12 +3087,58 @@ export class ControlPlaneService {
     );
   }
 
+  async assertAiSessionReferencesAvailable(
+    instanceId: string,
+    sessionId: string,
+    references: readonly AiSessionReference[],
+    visibleInstanceIds: ReadonlySet<string>,
+  ) {
+    if (!references.some((reference) => reference.kind === "ai-session")) return;
+    const snapshot = await this.listAiSessions();
+    assertAiSessionReferenceTargets({
+      references,
+      currentInstanceId: instanceId,
+      currentSessionId: sessionId,
+      visibleInstanceIds,
+      sessions: snapshot.instances.flatMap((entry) => entry.aiSessions.sessions.map((session) => ({
+        instanceId: entry.instanceId,
+        session,
+      }))),
+    });
+  }
+
   aiSessionMentionCatalog(instanceId: string, sessionId: string) {
     return this.aiSessionActionService.mentionCatalog(instanceId, sessionId);
   }
 
-  aiSessionResourceMentionCatalog(instanceId: string, sessionId: string, query: string) {
-    return this.aiSessionActionService.resourceMentionCatalog(instanceId, sessionId, query);
+  async aiSessionResourceMentionCatalog(
+    instanceId: string,
+    sessionId: string,
+    query: string,
+    visibleInstanceIds?: ReadonlySet<string>,
+  ) {
+    const terminal = await this.aiSessionActionService.resourceMentionCatalog(instanceId, sessionId, query);
+    let aiSessions: Awaited<ReturnType<ControlPlaneService["listAiSessions"]>> | undefined;
+    try {
+      aiSessions = await this.listAiSessions();
+    } catch (error) {
+      this.logWarn({ instanceId, sessionId, error: errorMessage(error) }, "Control Plane AI Session mention catalog refresh failed");
+    }
+    if (!aiSessions) return terminal;
+    const instanceNames = new Map(this.readCachedNodeInstances().items.map((instance) => [instance.id, instance.name]));
+    const sources = aiSessions.instances
+      .filter((entry) => entry.instanceId === instanceId || !visibleInstanceIds || visibleInstanceIds.has(entry.instanceId))
+      .flatMap((entry) => entry.aiSessions.sessions.map((session) => ({
+        instanceId: entry.instanceId,
+        instanceName: instanceNames.get(entry.instanceId),
+        session,
+      })));
+    return mergeAiSessionResourceMentionCatalog(terminal, buildControlPlaneAiSessionMentionCandidates({
+      currentInstanceId: instanceId,
+      currentSessionId: sessionId,
+      query,
+      sessions: sources,
+    }));
   }
 
   searchAiSessionMentionFiles(instanceId: string, sessionId: string, query: string) {

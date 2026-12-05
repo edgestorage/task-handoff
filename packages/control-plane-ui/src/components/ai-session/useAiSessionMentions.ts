@@ -142,6 +142,7 @@ export function useAiSessionMentions(context: MaybeRefOrGetter<AiSessionMentionC
       sources,
       query.value,
       (kind) => supportsAiSessionComposerMentionKind(current.mentions, kind),
+      { serverFilteredSourceIndexes: [2] },
     );
   });
 

@@ -8,10 +8,11 @@ import {
   mentionTokenAt,
   reconcileMentionBindings,
   referencesForBindings,
+  insertMentionCandidate,
   replaceMentionToken,
   sortMentionCandidates,
 } from "../src/components/ai-session/mentions.ts";
-import { aiSessionMentionSessionId, terminalMentionAppSessionId } from "../src/components/ai-session/resourceMentionNavigation.ts";
+import { aiSessionMentionNavigationTarget, aiSessionMentionSessionId, terminalMentionAppSessionId } from "../src/components/ai-session/resourceMentionNavigation.ts";
 
 const docs = { kind: "skill", name: "Docs", path: "/workspace/docs/SKILL.md" };
 const plugin = { kind: "plugin", name: "Docs", path: "plugin://docs" };
@@ -108,6 +109,24 @@ test("resource selection stores local status and cwd preview without polluting t
     name: "Build shell",
     path: terminal.path,
   }]);
+});
+
+test("hover mention insertion adds a bound resource mention at the cursor", () => {
+  const terminal = {
+    kind: "terminal",
+    name: "Build shell",
+    path: "terminal://ins_0000000000001/app_0000000000001",
+    status: "running",
+    cwd: "/workspace",
+  };
+  const result = insertMentionCandidate({ value: "run now", cursor: 3, trigger: "@", candidate: terminal, bindReference: true });
+  assert.equal(result.value, "run @Build-shell now");
+  assert.equal(result.cursor, 16);
+  assert.deepEqual(referencesForBindings(result.value, result.binding ? [result.binding] : []), [terminalReference(terminal)]);
+
+  const atEnd = insertMentionCandidate({ value: "run", cursor: 3, trigger: "@", candidate: terminal, bindReference: true });
+  assert.equal(atEnd.value, "run @Build-shell ");
+  assert.equal(atEnd.cursor, 17);
 });
 
 test("Terminal selection preserves surrounding text, shifts later bindings, and deduplicates canonical references", () => {
@@ -266,4 +285,18 @@ test("sent AI Session mentions navigate only to an existing session in the same 
     ...instance,
     aiSessions: { sessions: [{ id: "ses_0000000000002", title: "Planner" }] },
   }, reference), undefined);
+});
+
+test("cross-instance AI Session mentions navigate by canonical URI", () => {
+  const reference = {
+    kind: "ai-session",
+    name: "Remote planner",
+    path: "session://ins_0000000000002/ses_0000000000002",
+  };
+  assert.deepEqual(aiSessionMentionNavigationTarget(reference), {
+    instanceId: "ins_0000000000002",
+    sessionId: "ses_0000000000002",
+  });
+  assert.equal(aiSessionMentionNavigationTarget({ ...reference, path: "session://missing" }), undefined);
+  assert.equal(aiSessionMentionNavigationTarget({ ...reference, kind: "terminal" }), undefined);
 });

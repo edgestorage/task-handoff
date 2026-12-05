@@ -132,7 +132,7 @@ type ResourceMentionNavigation = {
   aiSessions?: readonly Record<string, unknown>[];
   instanceId?: string;
   onOpenTerminal?(sessionId: string): void | Promise<void>;
-  onOpenAiSession?(sessionId: string): void | Promise<void>;
+  onOpenAiSession?(instanceId: string, sessionId: string): void | Promise<void>;
 };
 
 const ResourceMentionNavigationContext = createContext<ResourceMentionNavigation>({});
@@ -219,7 +219,7 @@ export function SessionDetail({
   appSessions?: readonly Record<string, unknown>[];
   aiSessions?: readonly Record<string, unknown>[];
   onOpenTerminal?(sessionId: string): void | Promise<void>;
-  onOpenAiSession?(sessionId: string): void | Promise<void>;
+  onOpenAiSession?(instanceId: string, sessionId: string): void | Promise<void>;
   onOpenRemoteDesktopPreview?(): void;
   onOpenRemoteDesktopDetail?(): void;
   onChangeRemoteDesktopSource?(): void;

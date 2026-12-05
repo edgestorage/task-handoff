@@ -244,17 +244,7 @@ pub fn build_resource_dispatch_context(
                 400,
             ));
         };
-        if target_instance_id != instance_id {
-            return Err(ProviderError::new(
-                "AI_SESSION_REFERENCE_UNAVAILABLE",
-                format!(
-                    "AI Session reference belongs to another instance: {}",
-                    reference.name
-                ),
-                409,
-            ));
-        }
-        if resource_id == current_session_id {
+        if target_instance_id == instance_id && resource_id == current_session_id {
             return Err(ProviderError::new(
                 "AI_SESSION_REFERENCE_UNAVAILABLE",
                 format!(
@@ -263,6 +253,16 @@ pub fn build_resource_dispatch_context(
                 ),
                 409,
             ));
+        }
+        if target_instance_id != instance_id {
+            // Cross-instance metadata belongs to the Control Plane. The
+            // controlled instance only forwards the canonical target; the
+            // agent decides when to read it through thctl.
+            blocks.push(ResourceDispatchBlock {
+                kind: "ai-session",
+                text: cross_instance_ai_session_block(reference)?,
+            });
+            continue;
         }
         let target = ai_session_by_id.get(&resource_id).ok_or_else(|| {
             ProviderError::new(
@@ -432,6 +432,30 @@ fn ai_session_dispatch_block(
         format!(
             "- transcript: thctl ai-session transcript {instance_id} {} --tail {AI_SESSION_DISPATCH_READ_TAIL_LINES}",
             target.target.id
+        ),
+    ]
+    .join("\n");
+    if char_count(&block) > AI_SESSION_RESOURCE_DISPATCH_ITEM_MAX_LENGTH {
+        return Err(ProviderError::new(
+            "AI_SESSION_REFERENCE_INVALID",
+            "AI Session reference metadata exceeds the context limit.",
+            409,
+        ));
+    }
+    Ok(block)
+}
+
+fn cross_instance_ai_session_block(
+    reference: &AiSessionReference,
+) -> Result<String, ProviderError> {
+    let block = [
+        format!(
+            "AI Session: {}",
+            truncate_dispatch_text(&reference.name, RESOURCE_MENTION_NAME_MAX_LENGTH)
+        ),
+        format!(
+            "- reference: {}",
+            truncate_dispatch_text(&reference.path, TERMINAL_DISPATCH_PATH_MAX_LENGTH)
         ),
     ]
     .join("\n");
@@ -763,13 +787,8 @@ mod tests {
     }
 
     #[test]
-    fn resource_dispatch_rejects_cross_instance_missing_current_and_inaccessible_ai_sessions() {
+    fn resource_dispatch_rejects_missing_current_and_inaccessible_ai_sessions() {
         for (sessions, reference, message) in [
-            (
-                vec![ai_session("ses_target", json!({}))],
-                ai_session_reference("ses_target", "ins_other"),
-                "another instance",
-            ),
             (
                 vec![ai_session("ses_target", json!({}))],
                 ai_session_reference("ses_missing", INSTANCE_ID),
@@ -797,6 +816,22 @@ mod tests {
             assert_eq!(error.code, "AI_SESSION_REFERENCE_UNAVAILABLE");
             assert!(error.message.contains(message), "{}", error.message);
         }
+    }
+
+    #[test]
+    fn resource_dispatch_forwards_cross_instance_ai_sessions_as_canonical_uris() {
+        let reference = ai_session_reference("ses_target", "ins_other");
+        let context =
+            build_resource_dispatch_context(INSTANCE_ID, "ses_current", &[], &[], &[reference])
+                .expect("context")
+                .expect("resource context");
+
+        assert!(context.contains("AI Session: Target session"));
+        assert!(context.contains("- reference: session://ins_other/ses_target"));
+        assert!(!context.contains("- agent:"));
+        assert!(!context.contains("- summary:"));
+        assert!(!context.contains("thctl ai-session show"));
+        assert!(!context.contains("thctl ai-session transcript"));
     }
 
     #[test]

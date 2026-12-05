@@ -509,6 +509,12 @@ test("shared composer mention merge deduplicates resource and legacy candidates 
     sortMentionCandidates([aiSession, terminal, app, directory, file, skill, plugin], "").map((item) => item.kind),
     ["plugin", "skill", "file", "directory", "app", "terminal", "ai-session"],
   );
+  const olderAiSession = { ...aiSession, name: "Alpha", path: "session://ins_0000000000001/ses_0000000000002" };
+  const newerAiSession = { ...aiSession, name: "Zeta", path: "session://ins_0000000000001/ses_0000000000003" };
+  assert.deepEqual(
+    sortMentionCandidates([newerAiSession, olderAiSession], "").map((item) => item.path),
+    [newerAiSession.path, olderAiSession.path],
+  );
 
   const merged = mergeMentionCandidates(
     [[aiSession, terminal, app], [plugin, skill, file, directory], [terminal]],
@@ -520,6 +526,15 @@ test("shared composer mention merge deduplicates resource and legacy candidates 
   assert.deepEqual(
     mergeMentionCandidates([[aiSession, terminal]], "build", () => true).map((item) => item.path),
     [terminal.path],
+  );
+  const summaryMatch = { ...aiSession, name: "Planner", summary: "Release review" };
+  assert.deepEqual(
+    mergeMentionCandidates([[], [summaryMatch]], "review", () => true, { serverFilteredSourceIndexes: [1] }).map((item) => item.path),
+    [summaryMatch.path],
+  );
+  assert.deepEqual(
+    mergeMentionCandidates([[], [summaryMatch]], "review", () => true),
+    [],
   );
 });
 

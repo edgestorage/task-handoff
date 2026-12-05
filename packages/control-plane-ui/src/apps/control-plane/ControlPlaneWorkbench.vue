@@ -655,7 +655,7 @@
         @set-session-split-ratio="setSessionSplitRatio"
         @run-action="runInstanceAction"
         @save-template="openSaveEnvironmentTemplate"
-        @select-ai-session="selectAiSession"
+        @select-ai-session="selectAiSessionTarget"
         @select-session="selectSession"
         @stop-session="stopSelectedAppSession"
         @update:instance-sidebar-visible="setInstancesSidebarVisible"
@@ -854,6 +854,7 @@ import { canUseDesktopThMiniAppDebug } from "../../lib/desktopBridge";
 import WorkbenchLayoutContextMenu from "./shared/WorkbenchLayoutContextMenu.vue";
 import { closeAiSessionBatch } from "./closeAiSessionBatch";
 import type { InstanceContextMenuCommandEvent } from "./shared/instanceContextMenu";
+import { provideComposerHoverMentionController } from "../../components/ai-session/hoverMention";
 
 type ProjectFolderSelection = string | { path: string; ownerNodeId?: string };
 
@@ -946,6 +947,7 @@ const queryClient = useQueryClient();
 const { locale, t } = useI18n();
 const sessionDesktopSurfaces = createSessionRemoteDesktopSurfaces();
 provide(sessionRemoteDesktopSurfacesKey, sessionDesktopSurfaces);
+provideComposerHoverMentionController();
 const authSession = useAuthSessionQuery();
 const currentAccess = useCurrentAccessQuery(computed(() => Boolean(authSession.data.value?.authenticated)));
 const canManageUsers = computed(() => currentAccess.data.value?.permissionIds.includes("users:manage") === true);
@@ -2999,6 +3001,21 @@ async function selectInstance(id: string) {
   window.history.replaceState(null, "", buildInstanceDetailPath(id));
   await nextTick();
   window.requestAnimationFrame(() => finishInstanceSwitch(switchSequence));
+}
+
+function selectAiSessionTarget(instanceId: string, sessionId: string) {
+  selectAiSession(instanceId, sessionId);
+  if (standaloneMode.value || activeInstanceId.value === instanceId) return;
+  const target = boardInstancesWithAiSessions.value
+    .find((instance) => instance.id === instanceId)
+    ?.aiSessions?.sessions.some((session) => session.id === sessionId);
+  if (!target) {
+    showToast(t("sessions.composer.aiSessionUnavailable"), errorToast);
+    return;
+  }
+  setActiveInstance(instanceId);
+  workbenchView.value = "instance";
+  closeFloatingLayers();
 }
 
 function beginInstanceSwitch() {

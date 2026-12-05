@@ -62,15 +62,15 @@ test("a suggestion error is only selected for the current settled turn and never
 
 test("the composer only shows a suggestion after explicit placeholder, busy, draft, attachment and consumption gates", () => {
   assert.match(composer, /const suggestionVisible = computed\(\(\) => Boolean\([\s\S]*!props\.placeholder[\s\S]*props\.nextInputSuggestion\?\.text[\s\S]*!props\.busy[\s\S]*!props\.sessionBusy[\s\S]*!editing\.value[\s\S]*!props\.modelValue[\s\S]*!attachments\.value\.length[\s\S]*!consumedSuggestions\.has\(nextInputSuggestionKey\.value\)[\s\S]*\)\);/);
-  assert.match(composer, /const displayedPlaceholder = computed\(\(\) => \(\s*props\.placeholder\s*\|\| \(suggestionVisible\.value \? props\.nextInputSuggestion!\.text : t\("sessions\.composer\.followUp"\)\)\s*\)\);/);
+  assert.match(composer, /const displayedPlaceholder = computed\(\(\) => \(\s*props\.placeholder\s*\|\| \(suggestionVisible\.value && !hoverMentionVisible\.value \? props\.nextInputSuggestion!\.text : t\("sessions\.composer\.followUp"\)\)\s*\)\);/);
   assert.match(composer, /:style="suggestionInputStyle"/);
-  assert.match(composer, /:described-by="suggestionVisible \? suggestionHintId : undefined"/);
+  assert.match(composer, /:described-by="inputHintDescribedBy"/);
   assert.match(composer, /t\('sessions\.composer\.acceptSuggestionHint'\)/);
-  assert.match(composer, /<button\s+v-else-if="suggestionVisible"\s+ref="suggestionBadgeEl"\s+type="button"\s+class="ai-session-composer__suggestion-badge"\s+:aria-label="t\('sessions\.composer\.acceptSuggestionHint'\)"\s+:title="t\('sessions\.composer\.acceptSuggestionHint'\)"\s+@click="acceptNextInputSuggestion"/);
+  assert.match(composer, /<button\s+v-else\s+ref="inputHintBadgeEl"\s+type="button"\s+class="ai-session-composer__suggestion-badge"\s+:aria-label="t\('sessions\.composer\.acceptSuggestionHint'\)"\s+:title="t\('sessions\.composer\.acceptSuggestionHint'\)"\s+@click="acceptNextInputSuggestion"/);
   assert.match(composer, /t\('sessions\.composer\.suggestionLabel'\)/);
   assert.match(composer, /<kbd class="ai-session-composer__suggestion-key">\{\{ t\('sessions\.composer\.suggestionKey'\) \}\}<\/kbd>/);
-  assert.match(composer, /const suggestionInputStyle = computed\(\(\) => suggestionBadgeVisible\.value[\s\S]*?"--ai-composer-input-padding-right": `\$\{\(suggestionBadgeWidth\.value \|\| SUGGESTION_BADGE_FALLBACK_WIDTH\) \+ 28\}px`/);
-  assert.match(composer, /new ResizeObserver\(measureSuggestionBadge\)/);
+  assert.match(composer, /const suggestionInputStyle = computed\(\(\) => inputHintBadgeActive\.value[\s\S]*?"--ai-composer-input-padding-right": `\$\{\(inputHintBadgeWidth\.value \|\| INPUT_HINT_BADGE_FALLBACK_WIDTH\) \+ 28\}px`/);
+  assert.match(composer, /new ResizeObserver\(measureInputHintBadge\)/);
 });
 
 test("generation errors render a red badge with a reason tooltip and open AI settings", () => {
@@ -82,6 +82,16 @@ test("generation errors render a red badge with a reason tooltip and open AI set
   assert.match(composer, /<TooltipContent class="ai-session-composer__suggestion-error-tooltip"[\s\S]*\{\{ nextInputSuggestionError!\.message \}\}[\s\S]*suggestionErrorHint/);
   assert.match(composer, /\.ai-session-composer__suggestion-badge--error \{[\s\S]*hsl\(var\(--destructive\)\)/);
   assert.match(enSessions, /suggestionErrorLabel: "Generation failed", suggestionErrorHint: "Click to open AI settings"/);
+});
+
+test("AI suggestion and hover mention share one mutually exclusive fading hint slot", () => {
+  assert.match(composer, /const inputHintBadgeMode = computed<"hover-mention" \| "suggestion-error" \| "suggestion" \| undefined>\(\(\) => \{[\s\S]*if \(hoverMentionVisible\.value\) return "hover-mention";[\s\S]*if \(suggestionErrorVisible\.value\) return "suggestion-error";[\s\S]*if \(suggestionVisible\.value\) return "suggestion";/);
+  assert.match(composer, /<Transition\s+name="ai-session-composer__input-hint"\s+mode="out-in"[\s\S]*?@after-enter="bindInputHintBadgeMeasure"[\s\S]*?@after-leave="releaseInputHintBadgeMeasure"[\s\S]*?>/);
+  assert.match(composer, /<div v-if="inputHintBadgeMode" :key="inputHintBadgeMode" class="ai-session-composer__input-hint">/);
+  assert.match(composer, /\.ai-session-composer__input-hint-enter-active,[\s\S]*?\.ai-session-composer__input-hint-leave-active \{[\s\S]*?transition: opacity 140ms ease;/);
+  assert.match(composer, /\.ai-session-composer__input-hint-enter-from,[\s\S]*?\.ai-session-composer__input-hint-leave-to \{[\s\S]*?opacity: 0;/);
+  assert.match(composer, /suggestionVisible\.value && !hoverMentionVisible\.value \? suggestionHintId : ""/);
+  assert.match(composer, /onMounted\(async \(\) => \{[\s\S]*?bindInputHintBadgeMeasure\(\);/);
 });
 
 test("Tab accepts a suggestion after command and mention handling without sending", () => {

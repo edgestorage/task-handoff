@@ -3395,7 +3395,6 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
         session,
         instanceId,
         appSessions: listAppSessions(),
-        aiSessions: aiSessions.list(),
         query,
       }) };
     } catch (error: unknown) {

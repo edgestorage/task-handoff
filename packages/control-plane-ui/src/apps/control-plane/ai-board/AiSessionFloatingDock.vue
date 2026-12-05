@@ -287,7 +287,7 @@ import {
   displayAiSessionTitle,
 } from "../useInstanceSessions";
 import type { AiBoardCard } from "./aiBoardTypes";
-import { aiSessionMentionSessionId, terminalMentionAppSessionId, type AiSessionMentionReferenceAction } from "../../../components/ai-session/resourceMentionNavigation";
+import { aiSessionMentionNavigationTarget, aiSessionMentionSessionId, terminalMentionAppSessionId, type AiSessionMentionReferenceAction } from "../../../components/ai-session/resourceMentionNavigation";
 
 const { t } = useI18n();
 const { queuePlacement } = useAiSessionQueuePlacement();
@@ -437,9 +437,13 @@ function resourceMentionReferenceAction(reference: AiSessionReference): AiSessio
   }
   if (reference.kind === "ai-session") {
     const sessionId = aiSessionMentionSessionId(props.card.instance, reference);
+    if (sessionId) {
+      return { available: true, open: () => emit("selectAiSession", props.card.instance.id, sessionId) };
+    }
+    const target = aiSessionMentionNavigationTarget(reference);
     return {
-      available: Boolean(sessionId),
-      ...(sessionId ? { open: () => emit("selectAiSession", props.card.instance.id, sessionId) } : {}),
+      available: Boolean(target),
+      ...(target ? { open: () => emit("selectAiSession", target.instanceId, target.sessionId) } : {}),
     };
   }
   return undefined;

@@ -57,6 +57,14 @@ test("AI session card and detail menus open Terminal at the authoritative sessio
   assert.match(styles, /\.session-ai-detail-actions-menu \.session-ai-detail-actions-menu-item\) \{[\s\S]*font-size: 13px;/);
 });
 
+test("session detail metadata keeps the same stacked layout in the tooltip and menu", () => {
+  assert.match(styles, /:global\(\.session-ai-detail-info-menu\) \{[^}]*width: auto;[^}]*max-width: min\(520px/s);
+  assert.match(styles, /:global\(\.session-ai-detail-info-menu dl\) \{[^}]*gap: 10px;/s);
+  assert.match(styles, /:global\(\.session-ai-detail-info-menu dl > div\) \{[^}]*gap: 3px;[^}]*min-width: 0;/s);
+  assert.doesNotMatch(styles, /:global\(\.session-ai-detail-info-menu dl > div\) \{[^}]*grid-template-columns/s);
+  assert.match(styles, /:global\(\.session-ai-detail-info-menu dd\) \{[^}]*font-size: 12px;[^}]*line-height: 1\.35;/s);
+});
+
 test("AI session detail menu icons match the card context menu", () => {
   for (const icon of ["ExternalLink", "SquareTerminal", "Split"]) {
     assert.match(panel, new RegExp(`<${icon} :size="14" \\/>`));

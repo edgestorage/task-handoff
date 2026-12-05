@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { supportsAiSessionMentionReferenceKind } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import { formatBytes, formatNumber } from "../../i18n/presentation";
@@ -14,7 +14,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } 
 import { Popover, PopoverContent } from "../ui/popover";
 import { ScrollArea } from "../ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
-import { mentionCandidateIndex, mentionCandidateKey, mentionTokenAt, replaceMentionToken, type AiSessionMentionBinding, type ComposerMentionCandidate } from "./mentions";
+import { insertMentionCandidate, mentionCandidateIndex, mentionCandidateKey, mentionTokenAt, replaceMentionToken, type AiSessionMentionBinding, type ComposerMentionCandidate } from "./mentions";
 import { commandTokenAt, matchingCommands, parseAiSessionCommand, replaceCommandToken, type AiSessionCommandCandidate } from "@task-handoff/control-plane-client";
 import { useAiSessionMentions, type AiSessionMentionContext } from "./useAiSessionMentions";
 import { useAiSessionPermissionMode } from "../../apps/control-plane/useAiSessionPermissionMode";
@@ -28,6 +28,7 @@ import AiSessionImagePreview from "./AiSessionImagePreview.vue";
 import AiSessionModelMenu from "./AiSessionModelMenu.vue";
 import AiSessionComposerInput from "./AiSessionComposerInput.vue";
 import type { composerDraft } from "./composerDocument";
+import { composerHoverMentionSupported, useComposerHoverMentionController } from "./hoverMention";
 
 export type AiSessionComposerAttachment = {
   id: string;
@@ -106,6 +107,7 @@ const MAX_TOTAL_ATTACHMENT_BYTES = 40 * 1024 * 1024;
 const SUPPORTED_IMAGE_MIME = new Set(["image/bmp", "image/gif", "image/jpeg", "image/png", "image/webp"]);
 const composerEl = ref<HTMLFormElement>();
 const inputEl = ref<InstanceType<typeof AiSessionComposerInput>>();
+const inputFocused = ref(false);
 const inputKey = computed(() => {
   const context = props.mentionContext;
   return JSON.stringify([props.suggestionKey || props.permissionKey, props.editingLabel,
@@ -128,7 +130,17 @@ const previewAttachment = ref<AiSessionComposerAttachment>();
 const pastedTextSequence = ref(0);
 const editing = computed(() => Boolean(props.editingLabel));
 const overlayOpen = computed(() => !editing.value && !props.busy && (mentions.open.value || commandOpen.value));
+const hoverMentions = useComposerHoverMentionController();
+const hoverMentionCandidate = computed(() => hoverMentions?.candidate.value);
+const hoverMentionVisible = computed(() => Boolean(
+  inputFocused.value
+  && hoverMentionCandidate.value
+  && !props.busy
+  && !overlayOpen.value
+  && composerHoverMentionSupported(hoverMentionCandidate.value, props.mentionContext),
+));
 const suggestionHintId = `ai-session-suggestion-hint-${Math.random().toString(36).slice(2)}`;
+const hoverMentionHintId = `ai-session-hover-mention-hint-${Math.random().toString(36).slice(2)}`;
 const consumedSuggestions = new Set<string>();
 function rememberConsumedSuggestion(key: string) {
   consumedSuggestions.add(key);
@@ -164,39 +176,66 @@ const suggestionErrorVisible = computed(() => Boolean(
   && !attachments.value.length
 ));
 const suggestionBadgeVisible = computed(() => suggestionVisible.value || suggestionErrorVisible.value);
+const inputHintBadgeMode = computed<"hover-mention" | "suggestion-error" | "suggestion" | undefined>(() => {
+  if (hoverMentionVisible.value) return "hover-mention";
+  if (suggestionErrorVisible.value) return "suggestion-error";
+  if (suggestionVisible.value) return "suggestion";
+  return undefined;
+});
+const inputHintBadgeVisible = computed(() => Boolean(inputHintBadgeMode.value));
+const inputHintBadgeActive = ref(false);
 const displayedPlaceholder = computed(() => (
   props.placeholder
-  || (suggestionVisible.value ? props.nextInputSuggestion!.text : t("sessions.composer.followUp"))
+  || (suggestionVisible.value && !hoverMentionVisible.value ? props.nextInputSuggestion!.text : t("sessions.composer.followUp"))
 ));
-const SUGGESTION_BADGE_FALLBACK_WIDTH = 132;
-const suggestionBadgeEl = ref<HTMLElement>();
-const suggestionBadgeWidth = ref(0);
-const suggestionInputStyle = computed(() => suggestionBadgeVisible.value
-  ? { "--ai-composer-input-padding-right": `${(suggestionBadgeWidth.value || SUGGESTION_BADGE_FALLBACK_WIDTH) + 28}px` }
+const inputHintDescribedBy = computed(() => [
+  suggestionVisible.value && !hoverMentionVisible.value ? suggestionHintId : "",
+  hoverMentionVisible.value ? hoverMentionHintId : "",
+].filter(Boolean).join(" ") || undefined);
+const INPUT_HINT_BADGE_FALLBACK_WIDTH = 132;
+const inputHintBadgeEl = ref<HTMLElement>();
+const inputHintBadgeWidth = ref(0);
+const suggestionInputStyle = computed(() => inputHintBadgeActive.value
+  ? { "--ai-composer-input-padding-right": `${(inputHintBadgeWidth.value || INPUT_HINT_BADGE_FALLBACK_WIDTH) + 28}px` }
   : undefined);
-let stopSuggestionBadgeResize: (() => void) | undefined;
+let stopInputHintBadgeResize: (() => void) | undefined;
 
-function measureSuggestionBadge() {
-  const width = suggestionBadgeEl.value?.getBoundingClientRect().width ?? 0;
-  suggestionBadgeWidth.value = width > 0 ? Math.ceil(width) : 0;
+function measureInputHintBadge() {
+  const width = inputHintBadgeEl.value?.getBoundingClientRect().width ?? 0;
+  inputHintBadgeWidth.value = width > 0 ? Math.ceil(width) : 0;
 }
 
-watch(suggestionBadgeVisible, async (visible) => {
-  stopSuggestionBadgeResize?.();
-  stopSuggestionBadgeResize = undefined;
-  if (!visible) {
-    suggestionBadgeWidth.value = 0;
-    return;
-  }
-  await nextTick();
-  measureSuggestionBadge();
-  if (typeof ResizeObserver === "undefined" || !suggestionBadgeEl.value) return;
-  const observer = new ResizeObserver(measureSuggestionBadge);
-  observer.observe(suggestionBadgeEl.value);
-  stopSuggestionBadgeResize = () => observer.disconnect();
+function bindInputHintBadgeMeasure() {
+  stopInputHintBadgeResize?.();
+  stopInputHintBadgeResize = undefined;
+  measureInputHintBadge();
+  if (typeof ResizeObserver === "undefined" || !inputHintBadgeEl.value) return;
+  const observer = new ResizeObserver(measureInputHintBadge);
+  observer.observe(inputHintBadgeEl.value);
+  stopInputHintBadgeResize = () => observer.disconnect();
+}
+
+function releaseInputHintBadgeMeasure() {
+  stopInputHintBadgeResize?.();
+  stopInputHintBadgeResize = undefined;
+  // mode="out-in" also emits after-leave while switching between two visible
+  // hint variants; keep the current padding until the replacement is measured.
+  if (inputHintBadgeVisible.value) return;
+  inputHintBadgeWidth.value = 0;
+  inputHintBadgeActive.value = false;
+}
+
+watch(inputHintBadgeVisible, (visible) => {
+  if (visible) inputHintBadgeActive.value = true;
 }, { immediate: true });
 
-onBeforeUnmount(() => stopSuggestionBadgeResize?.());
+onMounted(async () => {
+  if (!inputHintBadgeVisible.value) return;
+  await nextTick();
+  bindInputHintBadgeMeasure();
+});
+
+onBeforeUnmount(() => stopInputHintBadgeResize?.());
 const mentionGroups = [
   { kind: "plugin", labelKey: "sessions.composer.plugins", diagnosticCategory: "plugins" },
   { kind: "skill", labelKey: "sessions.composer.skills", diagnosticCategory: "skills" },
@@ -736,10 +775,25 @@ function handleInputKeydown(event: KeyboardEvent) {
     && !event.metaKey
     && !event.isComposing
     && suggestionVisible.value
+    && !hoverMentionVisible.value
   ) {
     event.preventDefault();
     event.stopPropagation();
     acceptNextInputSuggestion();
+    return;
+  }
+  if (
+    event.key === "Tab"
+    && !event.shiftKey
+    && !event.altKey
+    && !event.ctrlKey
+    && !event.metaKey
+    && !event.isComposing
+    && hoverMentionVisible.value
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+    acceptHoverMention();
     return;
   }
   if (event.key !== "Enter" || event.shiftKey || event.isComposing) {
@@ -757,6 +811,28 @@ function acceptNextInputSuggestion() {
   if (!suggestionVisible.value) return;
   rememberConsumedSuggestion(nextInputSuggestionKey.value);
   inputEl.value?.replaceRange(0, props.modelValue.length, props.nextInputSuggestion!.text);
+}
+
+function acceptHoverMention() {
+  const candidate = hoverMentionCandidate.value;
+  if (!hoverMentionVisible.value || !candidate) return;
+  const draft = inputEl.value?.read();
+  if (draft?.cursor === undefined) return;
+  const result = insertMentionCandidate({
+    value: draft.value,
+    cursor: draft.cursor,
+    trigger: mentionTrigger.value,
+    candidate,
+    bindReference: props.mentionContext
+      ? supportsAiSessionMentionReferenceKind(props.mentionContext.mentions, candidate.kind)
+      : false,
+  });
+  if (!result) return;
+  const binding = result.binding
+    ? { ...result.binding, start: result.binding.start - draft.cursor, end: result.binding.end - draft.cursor }
+    : undefined;
+  inputEl.value?.replaceRange(draft.cursor, draft.cursor, result.inserted, binding ? [binding] : []);
+  hoverMentions?.clear();
 }
 
 function moveActiveMention(direction: 1 | -1) {
@@ -1001,7 +1077,9 @@ watch(() => props.busy, (busy) => {
             :style="suggestionInputStyle"
             :disabled="busy"
             :placeholder="displayedPlaceholder"
-            :described-by="suggestionVisible ? suggestionHintId : undefined"
+            :described-by="inputHintDescribedBy"
+            @focusin="inputFocused = true"
+            @focusout="inputFocused = false"
             @keydown="handleInputKeydown"
             @edit="handleComposerInput"
             @cursor="updateOverlayMenu"
@@ -1011,41 +1089,67 @@ watch(() => props.busy, (busy) => {
           <span v-if="suggestionVisible" :id="suggestionHintId" class="ai-session-composer__suggestion-hint">
             {{ t('sessions.composer.acceptSuggestionHint') }}
           </span>
-          <TooltipProvider v-if="suggestionErrorVisible" :delay-duration="200">
-            <Tooltip>
-              <TooltipTrigger as-child>
-                <button
-                  ref="suggestionBadgeEl"
-                  type="button"
-                  class="ai-session-composer__suggestion-badge ai-session-composer__suggestion-badge--error"
-                  :aria-label="t('sessions.composer.suggestionErrorAria', { reason: nextInputSuggestionError!.message })"
-                  :title="nextInputSuggestionError!.message"
-                  @click="emit('openSuggestionSettings')"
-                >
-                  <TriangleAlert :size="12" class="ai-session-composer__suggestion-icon" />
-                  <span class="ai-session-composer__suggestion-label">{{ t('sessions.composer.suggestionErrorLabel') }}</span>
-                </button>
-              </TooltipTrigger>
-              <TooltipContent class="ai-session-composer__suggestion-error-tooltip" side="top" align="end" :side-offset="8">
-                <strong>{{ t('sessions.composer.suggestionErrorLabel') }}</strong>
-                <span>{{ nextInputSuggestionError!.message }}</span>
-                <small>{{ t('sessions.composer.suggestionErrorHint') }}</small>
-              </TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
-          <button
-            v-else-if="suggestionVisible"
-            ref="suggestionBadgeEl"
-            type="button"
-            class="ai-session-composer__suggestion-badge"
-            :aria-label="t('sessions.composer.acceptSuggestionHint')"
-            :title="t('sessions.composer.acceptSuggestionHint')"
-            @click="acceptNextInputSuggestion"
+          <span v-if="hoverMentionVisible" :id="hoverMentionHintId" class="ai-session-composer__suggestion-hint">
+            {{ t('sessions.composer.acceptHoverMentionHint', { name: hoverMentionCandidate!.name }) }}
+          </span>
+          <Transition
+            name="ai-session-composer__input-hint"
+            mode="out-in"
+            @after-enter="bindInputHintBadgeMeasure"
+            @after-leave="releaseInputHintBadgeMeasure"
           >
-            <WandSparkles :size="12" class="ai-session-composer__suggestion-icon" />
-            <span class="ai-session-composer__suggestion-label">{{ t('sessions.composer.suggestionLabel') }}</span>
-            <kbd class="ai-session-composer__suggestion-key">{{ t('sessions.composer.suggestionKey') }}</kbd>
-          </button>
+            <div v-if="inputHintBadgeMode" :key="inputHintBadgeMode" class="ai-session-composer__input-hint">
+              <button
+                v-if="inputHintBadgeMode === 'hover-mention'"
+                ref="inputHintBadgeEl"
+                type="button"
+                class="ai-session-composer__suggestion-badge ai-session-composer__mention-hint"
+                :aria-label="t('sessions.composer.acceptHoverMentionHint', { name: hoverMentionCandidate!.name })"
+                :title="t('sessions.composer.acceptHoverMentionHint', { name: hoverMentionCandidate!.name })"
+                @mousedown.prevent
+                @click="acceptHoverMention"
+              >
+                <component :is="mentionIcon(hoverMentionCandidate!)" :size="12" class="ai-session-composer__suggestion-icon" />
+                <span class="ai-session-composer__mention-hint-name">{{ hoverMentionCandidate!.name }}</span>
+                <kbd class="ai-session-composer__suggestion-key">{{ t('sessions.composer.suggestionKey') }}</kbd>
+              </button>
+              <TooltipProvider v-else-if="inputHintBadgeMode === 'suggestion-error'" :delay-duration="200">
+                <Tooltip>
+                  <TooltipTrigger as-child>
+                    <button
+                      ref="inputHintBadgeEl"
+                      type="button"
+                      class="ai-session-composer__suggestion-badge ai-session-composer__suggestion-badge--error"
+                      :aria-label="t('sessions.composer.suggestionErrorAria', { reason: nextInputSuggestionError!.message })"
+                      :title="nextInputSuggestionError!.message"
+                      @click="emit('openSuggestionSettings')"
+                    >
+                      <TriangleAlert :size="12" class="ai-session-composer__suggestion-icon" />
+                      <span class="ai-session-composer__suggestion-label">{{ t('sessions.composer.suggestionErrorLabel') }}</span>
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent class="ai-session-composer__suggestion-error-tooltip" side="top" align="end" :side-offset="8">
+                    <strong>{{ t('sessions.composer.suggestionErrorLabel') }}</strong>
+                    <span>{{ nextInputSuggestionError!.message }}</span>
+                    <small>{{ t('sessions.composer.suggestionErrorHint') }}</small>
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+              <button
+                v-else
+                ref="inputHintBadgeEl"
+                type="button"
+                class="ai-session-composer__suggestion-badge"
+                :aria-label="t('sessions.composer.acceptSuggestionHint')"
+                :title="t('sessions.composer.acceptSuggestionHint')"
+                @click="acceptNextInputSuggestion"
+              >
+                <WandSparkles :size="12" class="ai-session-composer__suggestion-icon" />
+                <span class="ai-session-composer__suggestion-label">{{ t('sessions.composer.suggestionLabel') }}</span>
+                <kbd class="ai-session-composer__suggestion-key">{{ t('sessions.composer.suggestionKey') }}</kbd>
+              </button>
+            </div>
+          </Transition>
         </div>
       </PopoverAnchor>
       <PopoverContent
@@ -1489,10 +1593,25 @@ watch(() => props.busy, (busy) => {
   border: 0;
 }
 
-.ai-session-composer__suggestion-badge {
+.ai-session-composer__input-hint {
   position: absolute;
   top: 8px;
   right: 14px;
+  display: flex;
+  align-items: center;
+}
+
+.ai-session-composer__input-hint-enter-active,
+.ai-session-composer__input-hint-leave-active {
+  transition: opacity 140ms ease;
+}
+
+.ai-session-composer__input-hint-enter-from,
+.ai-session-composer__input-hint-leave-to {
+  opacity: 0;
+}
+
+.ai-session-composer__suggestion-badge {
   display: inline-flex;
   height: 24px;
   align-items: center;
@@ -1514,6 +1633,30 @@ watch(() => props.busy, (busy) => {
 .ai-session-composer__suggestion-badge:is(:hover, :focus-visible) {
   background: var(--surface-hover, color-mix(in srgb, var(--ai-composer-bg, var(--background)) 76%, #000));
   outline: none;
+}
+
+.ai-session-composer__mention-hint {
+  border: 1px solid color-mix(in srgb, var(--ai-composer-text, currentColor) 14%, transparent);
+  background: color-mix(in srgb, var(--ai-composer-text, currentColor) 4%, transparent);
+  color: var(--ai-composer-muted, currentColor);
+  opacity: 0.82;
+}
+
+.ai-session-composer__mention-hint:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--ai-composer-text, currentColor) 8%, transparent);
+  color: var(--ai-composer-text, currentColor);
+  opacity: 1;
+}
+
+.ai-session-composer__mention-hint .ai-session-composer__suggestion-icon {
+  color: currentColor;
+}
+
+.ai-session-composer__mention-hint-name {
+  max-width: min(180px, 36vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ai-session-composer__suggestion-badge:focus-visible {

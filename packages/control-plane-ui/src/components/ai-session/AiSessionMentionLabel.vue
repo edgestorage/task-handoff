@@ -17,8 +17,10 @@ const props = defineProps<{
 }>();
 
 const { t } = useI18n();
-const isResource = computed(() => props.reference.kind === "terminal" || props.reference.kind === "ai-session");
-const resourceAction = computed(() => isResource.value ? props.referenceAction?.(props.reference) : undefined);
+const usesPopover = computed(() => props.reference.kind === "terminal");
+const resourceAction = computed(() => props.reference.kind === "terminal" || props.reference.kind === "ai-session"
+  ? props.referenceAction?.(props.reference)
+  : undefined);
 const unavailableLabel = computed(() => props.reference.kind === "ai-session"
   ? t("sessions.composer.aiSessionUnavailable")
   : t("sessions.composer.terminalUnavailable"));
@@ -26,6 +28,10 @@ const openLabel = computed(() => props.reference.kind === "ai-session"
   ? t("sessions.composer.openAiSession")
   : t("sessions.composer.openTerminal"));
 const openable = computed(() => Boolean(props.openPath && props.reference.kind === "file"));
+const actionable = computed(() => openable.value || (props.reference.kind === "ai-session"
+  && Boolean(resourceAction.value?.available && resourceAction.value.open)));
+const aiSessionUnavailable = computed(() => props.reference.kind === "ai-session"
+  && Boolean(resourceAction.value && !resourceAction.value.available));
 const icons = {
   app: AppWindow,
   directory: Folder,
@@ -38,12 +44,13 @@ const icons = {
 
 function activate() {
   if (openable.value) props.openPath?.(props.reference.path);
+  else if (props.reference.kind === "ai-session" && resourceAction.value?.available) resourceAction.value.open?.();
 }
 </script>
 
 <template>
   <span class="ai-session-mention">
-    <Popover v-if="isResource">
+    <Popover v-if="usesPopover">
       <PopoverTrigger class="ai-session-mention-label" :data-kind="reference.kind" :title="preview ? `${reference.name} · ${preview.status} · ${preview.cwd}` : reference.path">
         <component :is="icons[reference.kind]" :size="14" aria-hidden="true" />
         <span>{{ reference.name }}</span>
@@ -76,10 +83,10 @@ function activate() {
       <Tooltip>
         <TooltipTrigger as-child>
           <component
-            :is="openable ? 'button' : 'span'"
+            :is="actionable ? 'button' : 'span'"
             class="ai-session-mention-label"
-            :type="openable ? 'button' : undefined"
-            :tabindex="openable ? undefined : 0"
+            :type="actionable ? 'button' : undefined"
+            :tabindex="actionable ? undefined : 0"
             @click="activate"
           >
             <component :is="icons[reference.kind]" :size="14" aria-hidden="true" />
@@ -89,6 +96,7 @@ function activate() {
         <TooltipContent class="ai-session-mention-tooltip" side="top" align="start" :side-offset="8">
           <span class="ai-session-mention-tooltip__name">{{ reference.name }}</span>
           <span class="ai-session-mention-tooltip__path">{{ reference.path }}</span>
+          <span v-if="aiSessionUnavailable" class="ai-session-mention-tooltip__unavailable" role="status">{{ unavailableLabel }}</span>
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>
@@ -139,6 +147,11 @@ function activate() {
   font-weight: 400;
   line-height: 1.45;
   overflow-wrap: anywhere;
+}
+:global(.ai-session-mention-tooltip__unavailable) {
+  color: hsl(var(--destructive));
+  font-size: 12px;
+  line-height: 1.45;
 }
 .ai-session-mention-label__details {
   max-inline-size: var(--reka-popover-content-available-width);

@@ -75,7 +75,7 @@ test("Story and instance detail adapt their existing tabs through the shared str
   assert.match(tabStrip, /function movePointer[\s\S]*Math\.hypot[\s\S]*scrollAtPointer/);
   assert.match(tabStrip, /<ContextMenu>[\s\S]*<ContextMenuTrigger as-child>[\s\S]*<ResourceTabItem/);
   assert.match(tabStrip, /<ContextMenuContent[\s\S]*@select="\$emit\('close', item\.key\)"/);
-  assert.match(tabStrip, /@mouseenter="showTabDetail\(\$event, item\)"[\s\S]*@mouseleave="scheduleTabDetailClose"/);
+  assert.match(tabStrip, /@mouseenter="enterTab\(\$event, item\)"[\s\S]*@mouseleave="leaveTab\(item\)"/);
   assert.match(tabStrip, /function showTabDetail[\s\S]*setTimeout/);
   assert.match(sharedTabViewport, /function scrollAtPointer/);
   assert.match(sessionPreview, /<ResourceTabStrip[\s\S]*:items="previewSessionTabs\(tabGroup\.id, tabGroup\.appTabs\)"[\s\S]*@select="\$emit\('selectSession', \$event, tabGroup\.id\)"/);
