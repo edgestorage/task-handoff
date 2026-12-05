@@ -6840,6 +6840,7 @@ mod tests {
             summary: None,
             last_message: None,
             last_message_item_id: None,
+            last_message_control_plane_id: None,
             current_tool: None,
             tool_calls_since_last_message: 0,
             sub_agents: Vec::new(),
@@ -7118,6 +7119,41 @@ mod tests {
         )
         .expect("snapshot");
         assert!(!snapshot.paginated_history);
+    }
+
+    #[test]
+    fn thread_results_are_authoritative_while_notifications_preserve_existing_turns() {
+        let authoritative = thread_from_result(
+            json!({
+                "thread": {
+                    "id": "thread-1",
+                    "cwd": "/workspace",
+                    "status": { "type": "idle" },
+                    "turns": [{
+                        "id": "turn-1",
+                        "status": "completed",
+                        "items": [{ "type": "agentMessage", "id": "item-1", "text": "Forked answer" }]
+                    }]
+                }
+            }),
+            PathBuf::new(),
+            false,
+        )
+        .expect("thread result");
+        assert!(authoritative.turns_authoritative);
+        assert_eq!(authoritative.turns.as_array().map(Vec::len), Some(1));
+
+        let notification = thread_snapshot(
+            &json!({
+                "id": "thread-1",
+                "cwd": "/workspace",
+                "status": { "type": "idle" },
+                "turns": []
+            }),
+            PathBuf::new(),
+        )
+        .expect("thread notification");
+        assert!(!notification.turns_authoritative);
     }
 
     #[test]

@@ -6,6 +6,10 @@ const swiftSource = fs.readFileSync(
   path.join(mobileRoot, 'modules/task-handoff-markdown/ios/TaskHandoffMarkdownView.swift'),
   'utf8',
 );
+const streamingSource = fs.readFileSync(
+  path.join(mobileRoot, 'modules/task-handoff-markdown/ios/TaskHandoffMarkdownStreaming.swift'),
+  'utf8',
+);
 const nativeBlocksSource = fs.readFileSync(
   path.join(mobileRoot, 'plugins/native-markdown/TaskHandoffNativeMarkdownBlocks.swift'),
   'utf8',
@@ -327,6 +331,42 @@ test('native Markdown reuses block views by stable key during streaming', () => 
   expect(nativeBlocksSource).toContain('if streaming {');
 });
 
+test('native Markdown reuses syntax highlighting and avoids redundant layout work', () => {
+  expect(nativeBlocksSource).toContain('private final class NativeMarkdownHighlighterCache');
+  expect(nativeBlocksSource).toContain('if let cached = highlighters[key]');
+  expect(nativeBlocksSource).not.toContain('guard let highlighter = Highlighter() else {');
+  expect(swiftSource).toContain('if textView.frame != bounds {');
+  expect(swiftSource).not.toContain('    } else {\n      updateMeasuredHeight()\n    }');
+});
+
+test('native Markdown freezes conservative stable blocks and parses only the mutable tail', () => {
+  expect(streamingSource).toContain('struct NativeMarkdownStreamBlock');
+  expect(streamingSource).toContain('static func advance(');
+  expect(streamingSource).toContain('NativeMarkdownStreamSplitter.stableCutoff');
+  expect(streamingSource).toContain('referenceDefinition');
+  expect(streamingSource).toContain('openFence');
+  expect(streamingSource).toContain('isListMarker');
+  expect(streamingSource).toContain('isSafeFollowingBlock');
+  expect(streamingSource).toContain('containsReferenceSensitiveSyntax');
+  expect(swiftSource).toContain('private final class NativeMarkdownRenderCache');
+  expect(swiftSource).toContain('stableAttributed[block.id]');
+  expect(swiftSource).toContain('if rewritten { stableAttributed.removeAll(keepingCapacity: true) }');
+  expect(swiftSource).toContain('streamKey: "\\(streamKey):stable:\\(block.id)"');
+  expect(swiftSource).toContain('streamKey: "\\(streamKey):tail:\\(state.nextBlockId)"');
+});
+
+test('native Markdown coalesces render work and appends revealed ranges', () => {
+  expect(swiftSource).toContain('private var renderInFlight = false');
+  expect(swiftSource).toContain('private var renderRequested = false');
+  expect(swiftSource).toContain('startPendingRenderIfNeeded()');
+  expect(swiftSource).toContain('textView.textStorage.append(target.attributedSubstring(from: range))');
+  expect(swiftSource).toContain('private func scheduleMeasuredHeightUpdate()');
+  expect(swiftSource).toContain('appliesSourcePositionAttributes: false');
+  expect(swiftSource).toContain('precedingBlockContexts(contexts)');
+  expect(swiftSource).not.toContain('layoutManager.ensureLayout(for: layoutManager.documentRange)');
+  expect(swiftSource).not.toContain('contexts[..<index].last');
+});
+
 test('native block quotes draw one continuous bar with SafeMarkdown indentation', () => {
   expect(swiftSource).not.toContain('▏');
   expect(swiftSource).toContain('NativeMarkdownBlockQuoteView');
@@ -359,7 +399,11 @@ test('the demo can switch between native and React Native Markdown with shared c
 test('the demo streams the same Markdown source for both renderers', () => {
   expect(demoSource).toContain('markdown-demo-stream');
   expect(demoSource).toContain('const startStreaming = useCallback');
-  expect(demoSource).toContain('setMarkdownValue(graphemes.slice(0, cursor).join(\'\'))');
+  expect(demoSource).toContain('visible += graphemes.slice(cursor, next).join(\'\')');
+  expect(demoSource).toContain('createMarkdownDemoLongSource');
+  expect(demoSource).toContain('markdown-demo-fixture-long');
+  expect(demoSource).toContain("if (code) body.push('', code);");
+  expect(demoSource).toContain("if (table) body.push('', table);");
   expect(demoSource).toContain('streaming={streaming}');
   expect(demoSource).toContain('streamKey={streamKey}');
 });

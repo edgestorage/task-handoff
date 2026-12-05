@@ -4,6 +4,7 @@ import {
   THCTL_INSTANCE_CONNECTIONS_CONTROL_PLANE_HEADER,
   THCTL_INSTANCE_CONNECTIONS_USER_HEADER,
 } from "@task-handoff/protocol/thctl-instance-connections";
+import { AI_SESSION_SENDER_CONTROL_PLANE_HEADER, isAiSessionSenderControlPlanePath } from "@task-handoff/protocol/ai-sessions";
 import { plainHeaders } from "../common/helpers.ts";
 import type { NodeAgentTransport, NodeAgentWebSocket } from "../nodes/client.ts";
 import { appendServerTiming, serverTimingDuration, TRACE_ID_HEADER, type RequestTimingDiagnostics } from "@task-handoff/runtime-shared/http/server-timing";
@@ -11,6 +12,7 @@ import { appendServerTiming, serverTimingDuration, TRACE_ID_HEADER, type Request
 export type ControlledInstanceGatewayOptions = {
   requireNode: (nodeId: string) => Node;
   nodeAgentTransport: (node: Node) => NodeAgentTransport;
+  controlPlaneId?: () => string;
 };
 
 export type ControlledInstanceProxyHttpInit = Omit<RequestInit, "body"> & {
@@ -20,10 +22,19 @@ export type ControlledInstanceProxyHttpInit = Omit<RequestInit, "body"> & {
 export class ControlledInstanceGateway {
   private readonly requireNode: ControlledInstanceGatewayOptions["requireNode"];
   private readonly nodeAgentTransport: ControlledInstanceGatewayOptions["nodeAgentTransport"];
+  private readonly controlPlaneId?: ControlledInstanceGatewayOptions["controlPlaneId"];
 
   constructor(options: ControlledInstanceGatewayOptions) {
     this.requireNode = options.requireNode;
     this.nodeAgentTransport = options.nodeAgentTransport;
+    this.controlPlaneId = options.controlPlaneId;
+  }
+
+  private senderHeaders(path: string) {
+    const controlPlaneId = this.controlPlaneId?.();
+    return controlPlaneId && isAiSessionSenderControlPlanePath(path)
+      ? { [AI_SESSION_SENDER_CONTROL_PLANE_HEADER]: controlPlaneId }
+      : {};
   }
 
   async request(
@@ -40,6 +51,7 @@ export class ControlledInstanceGateway {
     assertInstanceAcceptsTraffic(instance);
     const node = this.requireNode(instance.nodeId);
     const applicationHeaders = plainHeaders(init.headers);
+    const path = `/api/${route.replace(/^\/+/, "")}`;
     const startedAt = performance.now();
     const response = await this.nodeAgentTransport(node).request(node, `/instances/${encodeURIComponent(instance.id)}/proxy`, {
       method: "POST",
@@ -48,9 +60,9 @@ export class ControlledInstanceGateway {
         ...(applicationHeaders[TRACE_ID_HEADER] ? { [TRACE_ID_HEADER]: applicationHeaders[TRACE_ID_HEADER] } : {}),
       },
       body: JSON.stringify({
-        path: `/api/${route.replace(/^\/+/, "")}`,
+        path,
         method: init.method || "GET",
-        headers: applicationHeaders,
+        headers: { ...applicationHeaders, ...this.senderHeaders(path) },
         body: requestBody(init.body),
       }),
     });
@@ -100,6 +112,7 @@ export class ControlledInstanceGateway {
     }
     assertInstanceAcceptsTraffic(instance);
     const node = this.requireNode(instance.nodeId);
+    const headers = { ...plainHeaders(init.headers), ...this.senderHeaders(path) };
     const response = await this.nodeAgentTransport(node).requestStream(node, `/instances/${encodeURIComponent(instance.id)}/proxy/stream`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -107,7 +120,7 @@ export class ControlledInstanceGateway {
       body: JSON.stringify({
         path,
         method: init.method || "GET",
-        headers: plainHeaders(init.headers),
+        headers,
         ...rawProxyBody(init.body),
       }),
     });

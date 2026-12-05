@@ -74,7 +74,7 @@ fn valid_reference(reference: &AiSessionReference) -> bool {
         return false;
     }
     match reference.kind.as_str() {
-        "skill" => path.starts_with('/'),
+        "skill" => controlled_instance_protocol::is_absolute_skill_path(path),
         "file" | "directory" => is_workspace_reference_path(path),
         kind @ ("app" | "plugin") => path
             .strip_prefix(kind)

@@ -2565,6 +2565,66 @@ test("ai session controller starts idle messages without queuing", async () => {
   assert.equal(registry.get(session.id).queue.pendingCount, 0);
 });
 
+test("ai session records the accepted message sender only after provider success", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-ai-session-sender-"));
+  const registry = createAiSessionRegistry({ dir: path.join(root, "ai-sessions") });
+  const session = registry.start({ agent: "codex", appSessionId: "app-sender" });
+  const controller = new AiSessionController(registry);
+  controller.register({
+    agent: "codex",
+    async startMessage(current) {
+      return { session: current, provider: "codex", action: "send", turnId: "turn-sender" };
+    },
+  });
+
+  await controller.sendMessage(session.id, { message: "accepted", senderControlPlaneId: "cpl_sender" });
+  assert.equal(registry.get(session.id)?.lastMessageControlPlaneId, "cpl_sender");
+});
+
+test("ai session keeps the previous sender when the provider rejects a message", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-ai-session-sender-failure-"));
+  const registry = createAiSessionRegistry({ dir: path.join(root, "ai-sessions") });
+  const session = registry.start({ agent: "codex", appSessionId: "app-sender-failure" });
+  const controller = new AiSessionController(registry);
+  controller.register({
+    agent: "codex",
+    async startMessage() {
+      throw new Error("provider rejected");
+    },
+  });
+
+  await assert.rejects(() => controller.sendMessage(session.id, { message: "rejected", senderControlPlaneId: "cpl_rejected" }));
+  assert.equal(registry.get(session.id)?.lastMessageControlPlaneId, undefined);
+});
+
+test("queued messages dispatch with the sender captured at enqueue time", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-ai-session-sender-queue-"));
+  const registry = createAiSessionRegistry({ dir: path.join(root, "ai-sessions") });
+  const session = registry.start({
+    agent: "codex",
+    appSessionId: "app-sender-queue",
+    activeTurnId: "turn-running",
+    status: "running",
+    phase: "thinking",
+  });
+  const dispatched = [];
+  const controller = new AiSessionController(registry);
+  controller.register({
+    agent: "codex",
+    async startMessage(current, input) {
+      dispatched.push(input.senderControlPlaneId);
+      return { session: current, provider: "codex", action: "send", turnId: "turn-queued" };
+    },
+  });
+
+  await controller.sendMessage(session.id, { message: "queued", senderControlPlaneId: "cpl_queued" });
+  assert.equal(registry.get(session.id)?.queue.items[0]?.senderControlPlaneId, "cpl_queued");
+  registry.complete(session.id, "done");
+  await controller.sendNextQueuedMessage(session.id);
+  assert.deepEqual(dispatched, ["cpl_queued"]);
+  assert.equal(registry.get(session.id)?.lastMessageControlPlaneId, "cpl_queued");
+});
+
 test("ai session controller can steer queued messages into active turns", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-ai-session-queue-steer-"));
   const registry = createAiSessionRegistry({ dir: path.join(root, "ai-sessions") });
@@ -8907,6 +8967,250 @@ test("Codex resume and fork preserve the session provider and model", async () =
   ]);
   assert.deepEqual(forked.modelSelection, source.modelSelection);
   assert.equal(forked.reasoningEffort, "xhigh");
+});
+
+test("Codex thread/started metadata does not clear forked history", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-codex-fork-history-"));
+  const registry = createAiSessionRegistry({ dir: path.join(root, "ai-sessions") });
+  const source = registry.start({
+    agent: "codex",
+    creationSource: "ai-session",
+    providerSessionId: "thread_fork_source",
+    cwd: "/workspace",
+    status: "idle",
+  });
+  class FakeCodexForkHistoryClient extends EventEmitter {
+    async start() {}
+    stop() {}
+    async listLoadedThreadIds() { return [source.providerSessionId]; }
+    threadForkCapabilities() { return { fullHistory: true, throughTurn: true }; }
+    async forkThread(options) {
+      assert.equal(options.threadId, source.providerSessionId);
+      assert.equal(options.lastTurnId, "turn_parent");
+      return {
+        id: "thread_fork_child",
+        cwd: "/workspace",
+        historyMode: "paginated",
+        status: { type: "idle" },
+        turns: [{
+          id: "turn_parent",
+          status: "completed",
+          items: [
+            { type: "userMessage", id: "item_user_parent", content: [{ type: "text", text: "Forked prompt" }] },
+            { type: "agentMessage", id: "item_agent_parent", text: "Forked answer" },
+          ],
+        }],
+      };
+    }
+  }
+
+  const fake = new FakeCodexForkHistoryClient();
+  const bridge = new CodexAppServerSessionBridge(registry, fake);
+  const forked = await bridge.forkSession({ source, providerThroughTurnId: "turn_parent" });
+
+  const project = () => registry.getByProviderSessionId("codex", forked.providerSessionId);
+  assert.equal(project().turns.length, 1);
+  assert.equal(project().turns[0].userPrompt, "Forked prompt");
+
+  fake.emit("event", codexNotification("thread/started", {
+    thread: {
+      id: forked.providerSessionId,
+      cwd: "/workspace",
+      historyMode: "paginated",
+      status: { type: "idle" },
+      turns: [],
+    },
+  }));
+
+  const session = project();
+  assert.equal(session.turns.length, 1);
+  assert.equal(session.turns[0].id, "turn_parent");
+  assert.equal(session.userPrompt, "Forked prompt");
+  assert.equal(session.lastMessage, "Forked answer");
+  const summary = registry.snapshot().sessions.find((candidate) => candidate.id === session.id);
+  assert.equal(summary.turnCount, 1);
+  assert.equal(summary.latestTurnRef.id, "turn_parent");
+});
+
+test("Codex sync repairs a fork whose inherited turns were cleared", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-codex-fork-repair-"));
+  const registry = createAiSessionRegistry({ dir: path.join(root, "ai-sessions") });
+  const broken = registry.applyAdapterSnapshot({
+    source: "adapter-snapshot",
+    agent: "codex",
+    creationSource: "ai-session",
+    providerSessionId: "thread_fork_broken",
+    cwd: "/workspace",
+    status: "idle",
+    userPrompt: "Forked prompt",
+    lastMessage: "Forked answer",
+    lineage: { kind: "fork", parentProviderSessionId: "thread_parent", throughTurnId: "turn_parent" },
+    turns: [],
+  });
+  assert.equal(broken.turns.length, 0);
+
+  class FakeCodexForkRepairClient extends EventEmitter {
+    async start() {}
+    stop() {}
+    async listLoadedThreadIds() { return []; }
+    async readThread(threadId, options) {
+      assert.equal(threadId, broken.providerSessionId);
+      assert.equal(options.includeTurns, true);
+      return {
+        id: threadId,
+        cwd: "/workspace",
+        historyMode: "paginated",
+        status: { type: "idle" },
+        turns: [{
+          id: "turn_parent",
+          status: "completed",
+          items: [
+            { type: "userMessage", id: "item_user_parent", content: [{ type: "text", text: "Forked prompt" }] },
+            { type: "agentMessage", id: "item_agent_parent", text: "Forked answer" },
+          ],
+        }],
+      };
+    }
+  }
+
+  const bridge = new CodexAppServerSessionBridge(registry, new FakeCodexForkRepairClient(), { projectUnboundThreads: false });
+  await bridge.sync();
+
+  const repaired = registry.get(broken.id);
+  assert.equal(repaired.turns.length, 1);
+  assert.equal(repaired.turns[0].id, "turn_parent");
+  assert.equal(repaired.userPrompt, "Forked prompt");
+  assert.equal(repaired.lastMessage, "Forked answer");
+  const summary = registry.snapshot().sessions.find((candidate) => candidate.id === broken.id);
+  assert.equal(summary.turnCount, 1);
+  assert.equal(summary.latestTurnRef.id, "turn_parent");
+});
+
+test("Codex sync backfills inherited turns of a fork that already has new turns", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-codex-fork-backfill-"));
+  const registry = createAiSessionRegistry({ dir: path.join(root, "ai-sessions") });
+  const broken = registry.applyAdapterSnapshot({
+    source: "adapter-snapshot",
+    agent: "codex",
+    creationSource: "ai-session",
+    providerSessionId: "thread_fork_partial",
+    cwd: "/workspace",
+    status: "idle",
+    userPrompt: "Post-fork prompt",
+    lastMessage: "Post-fork answer",
+    lineage: { kind: "fork", parentProviderSessionId: "thread_parent", throughTurnId: "turn_parent" },
+    turns: [{
+      id: "turn_post_fork",
+      status: "completed",
+      revision: 1,
+      userPrompt: "Post-fork prompt",
+      lastMessage: "Post-fork answer",
+      startedAt: "2026-12-04T18:00:00.000Z",
+      updatedAt: "2026-12-04T18:00:01.000Z",
+      completedAt: "2026-12-04T18:00:01.000Z",
+    }],
+  });
+  assert.equal(broken.turns.length, 1);
+
+  class FakeCodexForkBackfillClient extends EventEmitter {
+    async start() {}
+    stop() {}
+    async listLoadedThreadIds() { return []; }
+    async readThread(threadId, options) {
+      assert.equal(threadId, broken.providerSessionId);
+      assert.equal(options.includeTurns, true);
+      return {
+        id: threadId,
+        cwd: "/workspace",
+        historyMode: "paginated",
+        status: { type: "idle" },
+        turns: [
+          {
+            id: "turn_parent",
+            status: "completed",
+            items: [
+              { type: "userMessage", id: "item_user_parent", content: [{ type: "text", text: "Forked prompt" }] },
+              { type: "agentMessage", id: "item_agent_parent", text: "Forked answer" },
+            ],
+          },
+          {
+            id: "turn_post_fork",
+            status: "completed",
+            items: [
+              { type: "userMessage", id: "item_user_post", content: [{ type: "text", text: "Post-fork prompt" }] },
+              { type: "agentMessage", id: "item_agent_post", text: "Post-fork answer" },
+            ],
+          },
+        ],
+      };
+    }
+  }
+
+  const bridge = new CodexAppServerSessionBridge(registry, new FakeCodexForkBackfillClient(), { projectUnboundThreads: false });
+  await bridge.sync();
+
+  const repaired = registry.get(broken.id);
+  assert.deepEqual(repaired.turns.map((turn) => turn.id), ["turn_parent", "turn_post_fork"]);
+  assert.equal(repaired.turns[0].userPrompt, "Forked prompt");
+  assert.equal(repaired.turns[0].lastMessage, "Forked answer");
+  const summary = registry.snapshot().sessions.find((candidate) => candidate.id === broken.id);
+  assert.equal(summary.turnCount, 2);
+  assert.equal(summary.latestTurnRef.id, "turn_post_fork");
+});
+
+test("Codex App binding metadata read does not clear existing turns", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-codex-bind-history-"));
+  const registry = createAiSessionRegistry({ dir: path.join(root, "ai-sessions") });
+  const session = registry.start({
+    agent: "codex",
+    providerSessionId: "thread_bind_history",
+    cwd: "/workspace",
+    status: "running",
+    turns: [{
+      id: "turn_history",
+      status: "completed",
+      revision: 1,
+      userPrompt: "Existing prompt",
+      lastMessage: "Existing answer",
+      startedAt: "2026-12-04T18:00:00.000Z",
+      updatedAt: "2026-12-04T18:00:01.000Z",
+      completedAt: "2026-12-04T18:00:01.000Z",
+    }],
+  });
+  class FakeCodexBindingClient extends EventEmitter {
+    async start() {}
+    stop() {}
+    async listLoadedThreadIds() { return []; }
+    async readThread(threadId, options) {
+      assert.equal(threadId, session.providerSessionId);
+      assert.equal(options.includeTurns, false);
+      return {
+        id: threadId,
+        cwd: "/workspace",
+        historyMode: "paginated",
+        status: { type: "idle" },
+        turns: [],
+      };
+    }
+  }
+
+  const bridge = new CodexAppServerSessionBridge(registry, new FakeCodexBindingClient(), { projectUnboundThreads: false });
+  await bridge.sync([{
+    id: "app_history_binding",
+    appId: "codex",
+    status: "running",
+    ai: {
+      appServer: { transport: "unix", socketPath: "/tmp/task-handoff-test-codex.sock" },
+      threadIds: [session.providerSessionId],
+    },
+  }]);
+
+  const updated = registry.get(session.id);
+  assert.equal(updated.appSessionId, "app_history_binding");
+  assert.equal(updated.turns.length, 1);
+  assert.equal(updated.turns[0].id, "turn_history");
+  assert.equal(updated.turns[0].userPrompt, "Existing prompt");
+  assert.equal(updated.turns[0].lastMessage, "Existing answer");
 });
 
 test("controlled instance materializes its selected Claude model in settings.json", () => {

@@ -548,6 +548,7 @@ test("snapshot, delta, creation and result contracts are bounded and source-fenc
   const pendingRequest = {
     requestRef: "breq_one",
     requesterSessionRef: "session_one",
+    expectedControlPlaneId: "cpl_expected",
     revision: 0,
     createdAt: accessExpiresAt,
     expiresAt: accessExpiresAt,
@@ -555,7 +556,7 @@ test("snapshot, delta, creation and result contracts are bounded and source-fenc
   assert.deepEqual(EmbeddedBrowserAccessViewSchema.parse({
     active: false,
     revision: 2,
-    pendingRequest,
+    pendingRequest: { ...pendingRequest, futureField: true },
   }).pendingRequest, pendingRequest);
   assert.equal(EmbeddedBrowserAccessRequestChangedEventSchema.parse({
     type: "browser.access.request.changed",

@@ -161,6 +161,7 @@ pub(crate) fn project_new_codex_session(
         next_input_suggestion: None,
         next_input_suggestion_error: None,
         last_message_item_id: summary.last_message_item_id.clone(),
+        last_message_control_plane_id: None,
         current_tool: None,
         tool_calls_since_last_message: 0,
         sub_agents: summary.sub_agents.clone(),

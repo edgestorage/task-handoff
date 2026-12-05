@@ -36,6 +36,7 @@ const { createDesktopServiceLifecycle } = require("./desktop-service-lifecycle.c
 const { createDesktopServiceSupervisor } = require("./desktop-service-supervisor.cjs");
 const { createDesktopWindowManager } = require("./desktop-window-manager.cjs");
 const { installDesktopApplicationMenu } = require("./desktop-application-menu.cjs");
+const { changeDesktopZoom, getDesktopZoomState } = require("./desktop-zoom.cjs");
 const { activateExistingDesktopWindow } = require("./desktop-window-activation.cjs");
 const { createDesktopTray } = require("./desktop-tray.cjs");
 const { createDesktopDockMenu } = require("./desktop-dock-menu.cjs");
@@ -729,6 +730,11 @@ function broadcastDesktopClipboardChange(input) {
     if (!target || target.isDestroyed()) continue;
     try { target.webContents.send("task-handoff:clipboard-changed", input); } catch { /* window is going away */ }
   }
+}
+
+function sendControlPlaneZoomChange(contents, state) {
+  if (!contents || contents.isDestroyed()) return;
+  try { contents.send("task-handoff:window-zoom-changed", state); } catch { /* window is going away */ }
 }
 
 function browserDiagnosticUrl(value) {
@@ -1878,6 +1884,27 @@ ipcMain.handle("task-handoff:set-window-chrome-density", (event, density) => {
   return { ok: true };
 });
 
+function senderControlPlaneWindow(event) {
+  const targetWindow = BrowserWindow.fromWebContents(event.sender);
+  if (!targetWindow || targetWindow.isDestroyed()) return undefined;
+  if (targetWindow === mainWindow || controlPlaneWindows.metadata(targetWindow)) return targetWindow;
+  return undefined;
+}
+
+ipcMain.handle("task-handoff:get-window-zoom", (event) => {
+  const targetWindow = senderControlPlaneWindow(event);
+  const state = targetWindow ? getDesktopZoomState(targetWindow.webContents) : undefined;
+  return state ? { ok: true, ...state } : { ok: false, code: "not-control-plane-window" };
+});
+
+ipcMain.handle("task-handoff:change-window-zoom", (event, action) => {
+  const targetWindow = senderControlPlaneWindow(event);
+  const state = targetWindow ? changeDesktopZoom(targetWindow.webContents, action) : undefined;
+  if (!state) return { ok: false, code: targetWindow ? "invalid-zoom-action" : "not-control-plane-window" };
+  sendControlPlaneZoomChange(targetWindow.webContents, state);
+  return { ok: true, ...state };
+});
+
 ipcMain.handle("task-handoff:desktop-update-get-state", () => desktopUpdater?.getState());
 ipcMain.handle("task-handoff:desktop-update-check", () => desktopUpdater?.check());
 ipcMain.handle("task-handoff:desktop-update-download", () => desktopUpdater?.download());
@@ -1950,6 +1977,7 @@ if (!ownsDesktopInstanceLock) {
       platform: process.platform,
       locale: app.getLocale(),
       getWindow: activeControlPlaneWindow,
+      onZoomChanged: (state, contents) => sendControlPlaneZoomChange(contents, state),
     });
     initializeDesktopBrowserControl();
     thMiniAppDebugPreloadPath = path.join(__dirname, "th-mini-app-debug-preload.cjs");

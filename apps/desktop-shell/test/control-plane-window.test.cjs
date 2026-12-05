@@ -109,6 +109,14 @@ test("preload API delegates privileged desktop operations through IPC", async ()
   await api.getWindowAlwaysOnTop();
   await api.setWindowAlwaysOnTop(true);
   await api.setWindowChromeDensity("compact");
+  await api.zoom.getState();
+  await api.zoom.change("in");
+  let zoomState;
+  const stopZoomChanged = api.zoom.onChanged((next) => { zoomState = next; });
+  listeners.get("task-handoff:window-zoom-changed")({}, { factor: 1.05, canZoomIn: true, canZoomOut: true });
+  assert.deepEqual(zoomState, { factor: 1.05, canZoomIn: true, canZoomOut: true });
+  stopZoomChanged();
+  assert.equal(listeners.has("task-handoff:window-zoom-changed"), false);
   let settingsOpened = 0;
   const stopOpenSettings = api.onOpenSettings(() => { settingsOpened += 1; });
   listeners.get("task-handoff:open-settings")();
@@ -127,6 +135,8 @@ test("preload API delegates privileged desktop operations through IPC", async ()
     ["task-handoff:get-window-always-on-top"],
     ["task-handoff:set-window-always-on-top", true],
     ["task-handoff:set-window-chrome-density", "compact"],
+    ["task-handoff:get-window-zoom"],
+    ["task-handoff:change-window-zoom", "in"],
     ["task-handoff:set-diagnostic-logs-enabled", true],
     ["task-handoff:desktop-update-check"],
     ["task-handoff:desktop-update-set-silent-download", false],
@@ -163,4 +173,11 @@ test("only registered instance detail windows can control their own always-on-to
   assert.match(mainSource, /function senderInstanceDetailWindow\(event\)[\s\S]*?BrowserWindow\.fromWebContents\(event\.sender\)[\s\S]*?controlPlaneWindows\.metadata\(targetWindow\)\?\.kind === "instance-detail"/);
   assert.match(mainSource, /ipcMain\.handle\("task-handoff:get-window-always-on-top"[\s\S]*?targetWindow\.isAlwaysOnTop\(\)/);
   assert.match(mainSource, /ipcMain\.handle\("task-handoff:set-window-always-on-top"[\s\S]*?typeof enabled !== "boolean"[\s\S]*?targetWindow\.setAlwaysOnTop\(enabled\)[\s\S]*?targetWindow\.isAlwaysOnTop\(\)/);
+});
+
+test("desktop zoom control is limited to control plane windows and notifies only the changed window", () => {
+  assert.match(mainSource, /function senderControlPlaneWindow\(event\)[\s\S]*?targetWindow === mainWindow \|\| controlPlaneWindows\.metadata\(targetWindow\)/);
+  assert.match(mainSource, /ipcMain\.handle\("task-handoff:get-window-zoom"[\s\S]*?getDesktopZoomState\(targetWindow\.webContents\)/);
+  assert.match(mainSource, /ipcMain\.handle\("task-handoff:change-window-zoom"[\s\S]*?changeDesktopZoom\(targetWindow\.webContents, action\)[\s\S]*?sendControlPlaneZoomChange\(targetWindow\.webContents, state\)/);
+  assert.match(mainSource, /onZoomChanged: \(state, contents\) => sendControlPlaneZoomChange\(contents, state\)/);
 });

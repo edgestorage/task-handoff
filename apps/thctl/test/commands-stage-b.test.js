@@ -192,6 +192,16 @@ test("ai-session mentions, upload and attachment move files and mention candidat
     references: [{ kind: "skill", name: "imagegen", path: "/skills/imagegen" }],
   });
 
+  const windowsReference = "C:\\Users\\me\\.agents\\skills\\docs\\SKILL.md";
+  const windowsSent = await run(fake, store, [
+    "ai-session", "send", "instance_fake001", "ais_fake0000001", "see windows skill",
+    "--reference", windowsReference, "--yes", "--json",
+  ]);
+  assert.equal(windowsSent.code, 0, windowsSent.stderr());
+  assert.deepEqual(fake.state.calls.filter((call) => call.path.endsWith("/messages")).at(-1)?.body.references, [
+    { kind: "skill", name: "SKILL.md", path: windowsReference },
+  ]);
+
   const invalidReference = await run(fake, store, ["ai-session", "send", "instance_fake001", "ais_fake0000001", "x", "--reference", "relative/path", "--yes"]);
   assert.equal(invalidReference.code, 2);
   assert.match(invalidReference.stderr(), /CLI_INVALID_OPTION/);

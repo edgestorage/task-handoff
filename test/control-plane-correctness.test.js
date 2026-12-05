@@ -466,6 +466,7 @@ test("AI session create, Open App, and close proxy strict controlled-instance re
   const instance = { config: { defaultCodexPermissionMode: "auto-review" } };
   const service = new AiSessionActionService({
     requireInstance: async () => instance,
+    controlPlaneId: () => "cpl_test",
     request: async (_instance, route, init) => {
       requests.push({ route, body: init?.body ? JSON.parse(init.body) : undefined });
       if (route === "/ai-sessions") return { disposition: "created", aiSessionId: "ai-direct", providerSessionId: "thread-direct", creationSource: "ai-session" };
@@ -503,6 +504,7 @@ test("AI session workspace identity is capability-gated for v0.0.21 controlled i
   let instance = legacy;
   const service = new AiSessionActionService({
     requireInstance: async () => instance,
+    controlPlaneId: () => "cpl_test",
     request: async (_instance, route, init) => {
       requests.push({ route, body: init?.body ? JSON.parse(init.body) : undefined });
       if (route.endsWith("/inspect")) return { availability: "not-worktree", dirty: false, branches: [] };

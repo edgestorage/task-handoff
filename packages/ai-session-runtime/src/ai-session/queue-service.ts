@@ -69,6 +69,7 @@ export class AiSessionQueueService {
     permissionMode?: AiSessionPermissionMode,
     messageId?: string,
     mentions?: AiSessionQueuedMessage["mentions"],
+    senderControlPlaneId?: string,
   ): AiSessionEnqueueResult | undefined {
     if (!aiSessionMessageHasContent({ message, attachments, references })) return undefined;
     const timestamp = this.now();
@@ -79,6 +80,7 @@ export class AiSessionQueueService {
       attachments: aiSessionAttachmentMetas(attachments),
       references,
       ...(mentions?.length ? { mentions } : {}),
+      ...(senderControlPlaneId ? { senderControlPlaneId } : {}),
       ...(permissionMode ? { permissionMode } : {}),
       status: "queued",
       createdAt: timestamp,

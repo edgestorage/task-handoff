@@ -53,6 +53,7 @@ import { RepositoryFileError, RepositoryFileService } from "./files";
 import { RepositorySessionResolver, type ResolvedRepository } from "./context";
 import { RepositoryMutationQueue } from "./mutation-queue";
 import { ManagedWorktreeRegistry, RepositoryWorktreeService } from "./worktrees";
+import { aiSessionSenderControlPlaneId } from "../ai-session-sender.ts";
 
 type RegisterRepositoryRoutesOptions = {
   appRuntime: AppRuntimeManager;
@@ -115,7 +116,7 @@ export function registerRepositoryRoutes(app: FastifyInstance, options: Register
   const workspaceLaunches = new Map<string, { fingerprint: string; promise: Promise<AiSessionCreateResult> }>();
   const workspaceMentions = options.workspaceMentions || new WorkspaceMentionSource();
 
-  const createAiSessionWorkspace = async (input: unknown): Promise<AiSessionCreateResult> => {
+  const createAiSessionWorkspace = async (input: unknown, senderControlPlaneId?: string): Promise<AiSessionCreateResult> => {
     const referenced = RepositoryWorkspaceAiSessionCreateRefSchema.safeParse(input || {});
     const body = referenced.success ? referenced.data : RepositoryWorkspaceAiSessionCreateSchema.parse(input || {});
     const fingerprint = aiSessionCreateRequestFingerprint(body);
@@ -127,7 +128,7 @@ export function registerRepositoryRoutes(app: FastifyInstance, options: Register
       return await active.promise;
     }
     const cwd = authorizedWorkspaceCwd(body.cwd.path, options.workspaceRoots);
-    const launch = createWorkspaceAiSession(servicesForWorkspace(cwd), options.aiSessionCreate, body, fingerprint, options.resolveStoryCreateAppendedPrompt, (durationMs) => {
+    const launch = createWorkspaceAiSession(servicesForWorkspace(cwd), options.aiSessionCreate, body, fingerprint, senderControlPlaneId, options.resolveStoryCreateAppendedPrompt, (durationMs) => {
       app.log.info({ traceId: body.clientRequestId, clientRequestId: body.clientRequestId, stage: "workspace-prepare", durationMs }, "ai-session.create.workspace");
     })
       .finally(() => workspaceLaunches.delete(body.clientRequestId));
@@ -236,7 +237,7 @@ export function registerRepositoryRoutes(app: FastifyInstance, options: Register
 
   app.post<{ Body: unknown }>("/api/repository/ai-session-workspace/create", async (request, reply) => {
     try {
-      return { data: await createAiSessionWorkspace(request.body) };
+      return { data: await createAiSessionWorkspace(request.body, aiSessionSenderControlPlaneId(request.headers)) };
     } catch (error) { return sendRepositoryError(reply, sanitizeAiSessionLaunchError(error)); }
   });
 
@@ -455,6 +456,7 @@ export function registerRepositoryRoutes(app: FastifyInstance, options: Register
         message: body.message,
         permissionMode: body.permissionMode,
         clientRequestId: body.clientRequestId,
+        senderControlPlaneId: aiSessionSenderControlPlaneId(request.headers),
       });
       return { data: { aiSessionId: created.aiSessionId, providerSessionId: created.providerSessionId, worktreeId, disposition: "started" as const } };
     } catch (error) { return sendRepositoryError(reply, sanitizeAiSessionLaunchError(error)); }
@@ -478,6 +480,7 @@ export function registerRepositoryRoutes(app: FastifyInstance, options: Register
           message: body.message,
           permissionMode: body.permissionMode,
           clientRequestId: body.clientRequestId,
+          senderControlPlaneId: aiSessionSenderControlPlaneId(request.headers),
         });
         return { data: { aiSessionId: session.aiSessionId, providerSessionId: session.providerSessionId, worktreeId: created.worktreeId, disposition: "started" as const } };
       } catch (launchError) {
@@ -633,6 +636,7 @@ async function createWorkspaceAiSession(
   coordinator: AiSessionCreateCoordinator,
   body: z.infer<typeof RepositoryWorkspaceAiSessionCreateSchema> | z.infer<typeof RepositoryWorkspaceAiSessionCreateRefSchema>,
   idempotencyFingerprint: string,
+  senderControlPlaneId?: string,
   resolveStoryCreateAppendedPrompt?: (storyId?: string) => Promise<string | undefined>,
   onPrepared?: (durationMs: number) => void,
 ) {
@@ -722,6 +726,7 @@ async function createWorkspaceAiSession(
       ...input,
       ...(appendedPrompt ? { appendedPrompt } : {}),
       cwd: workspace,
+      ...(senderControlPlaneId ? { senderControlPlaneId } : {}),
       attachments,
       ...(draftAttachmentIds.length ? {
         draftAttachmentIds,

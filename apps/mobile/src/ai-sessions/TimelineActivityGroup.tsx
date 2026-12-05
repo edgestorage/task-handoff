@@ -35,19 +35,23 @@ import { mobileWebMetric, mobileWebType } from '../components/mobile-web-typogra
 import { CodeDiffRows } from '../repository/RepositoryDiffView';
 import { sourceLanguageForPath } from '../repository/sourceLanguage';
 import { AnimatedDisclosure, DisclosureChevron, DisclosureChevronDown } from './AnimatedDisclosure';
+import { useSessionDisclosure } from './session-disclosure-state';
 
 const maxFileDiffPreviewLines = 300;
 
 export function TimelineActivityGroup({
   activities,
+  disclosureKey,
   summaryVisible = true,
 }: {
   activities: readonly AiSessionTimelineActivity[];
+  disclosureKey?: string;
   summaryVisible?: boolean;
 }) {
   const { colors } = useMobileTheme();
   const { t } = useI18n();
-  const [expanded, setExpanded] = useState(false);
+  const groupKey = disclosureKey ?? `timeline-activity-group:${activities[0]?.turnId ?? ''}:${activities[0]?.id ?? ''}`;
+  const [expanded, toggleExpanded] = useSessionDisclosure(groupKey);
   if (!activities.length) return null;
   const summaryAvailable = summaryVisible && activities.length > 1;
   const activityList = <View style={styles.activityList} testID="timeline-activity-list">{activities.map((activity) => (
@@ -60,7 +64,7 @@ export function TimelineActivityGroup({
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded }}
-        onPress={() => setExpanded((value) => !value)}
+        onPress={toggleExpanded}
         style={styles.groupHeader}
       >
         <View testID="timeline-activity-group-icon"><ListTree color={colors.textMuted} size={mobileWebMetric(15)} /></View>
@@ -79,7 +83,7 @@ function TimelineActivity({ activity }: { activity: AiSessionTimelineActivity })
   const isFileChange = activity.activityKind === 'fileChange';
   const input = aiSessionActivityDetailInput(activity);
   const hasDetails = Boolean(input || activity.output || activity.exitCode !== undefined || (isFileChange && activity.paths?.length));
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, toggleExpanded] = useSessionDisclosure(`timeline-activity:${activity.turnId}:${activity.id}`);
   const failed = activity.status === 'failed';
   const ActivityIcon = timelineActivityIcon(activity.activityKind);
   const title = activity.activityKind === 'commandExecution'
@@ -98,7 +102,7 @@ function TimelineActivity({ activity }: { activity: AiSessionTimelineActivity })
     {ActivityIcon && hasDetails ? <DisclosureChevron color={colors.textMuted} expanded={expanded} size={mobileWebMetric(15)} /> : null}
   </>;
   return <View style={styles.activity}>
-    {hasDetails ? <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded((value) => !value)} style={styles.activityHeader}>{content}</Pressable>
+    {hasDetails ? <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={toggleExpanded} style={styles.activityHeader}>{content}</Pressable>
       : <View style={styles.activityHeader}>{content}</View>}
     <AnimatedDisclosure expanded={expanded} spacing={mobileWebMetric(7)}><View style={[styles.details, { borderTopColor: colors.border }]}>
       {activity.activityKind === 'commandExecution'
@@ -162,23 +166,28 @@ function TimelineFileChanges({ activity }: { activity: AiSessionTimelineActivity
   if (!changes.length && (activity.input || activity.output || activity.exitCode !== undefined)) {
     return <TimelineTextResult title={activityLabel(activity, t)} input={activity.input} output={activity.output} exitCode={activity.exitCode} />;
   }
-  const files = changes.length ? changes : (activity.paths ?? []).map((path) => ({ path, diff: '' }));
+  const files: AiSessionFileChange[] = changes.length ? changes : (activity.paths ?? []).map((path) => ({ path, diff: '' }));
   return <TimelineResultCard>
-    {files.map((change, index) => <TimelineFileChange change={change} divided={index > 0} key={JSON.stringify([change.path, index])} />)}
+    {files.map((change, index) => <TimelineFileChange
+      change={change}
+      disclosureKey={`timeline-file-change:${activity.turnId}:${activity.id}:${change.path}:${change.movePath ?? ''}`}
+      divided={index > 0}
+      key={JSON.stringify([change.path, index])}
+    />)}
   </TimelineResultCard>;
 }
 
-function TimelineFileChange({ change, divided }: { change: AiSessionFileChange; divided: boolean }) {
+function TimelineFileChange({ change, disclosureKey, divided }: { change: AiSessionFileChange; disclosureKey: string; divided: boolean }) {
   const { colors } = useMobileTheme();
   const { t } = useI18n();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, toggleExpanded] = useSessionDisclosure(disclosureKey);
   const lines = useMemo(() => parseAiSessionDiff(change.diff), [change.diff]);
   const path = change.movePath ? `${change.path} → ${change.movePath}` : change.path;
   const additions = lines.filter((line) => line.kind === 'addition').length;
   const deletions = lines.filter((line) => line.kind === 'deletion').length;
   return <View style={divided && [styles.fileChangeDivider, { borderColor: colors.border }]}>
     <View style={styles.fileChangeHeader}>
-      <Pressable accessibilityLabel={path} accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded((value) => !value)} style={({ pressed }) => [styles.fileChangeToggle, pressed && styles.pressed]}>
+      <Pressable accessibilityLabel={path} accessibilityRole="button" accessibilityState={{ expanded }} onPress={toggleExpanded} style={({ pressed }) => [styles.fileChangeToggle, pressed && styles.pressed]}>
         <DisclosureChevron color={colors.textMuted} expanded={expanded} size={mobileWebMetric(15)} />
         <Text ellipsizeMode="middle" numberOfLines={2} style={[styles.resultHeaderText, styles.filePath, { color: colors.text }]}>{path}</Text>
         {additions ? <Text style={[styles.resultHeaderText, { color: colors.sessionActive }]}>+{additions}</Text> : null}

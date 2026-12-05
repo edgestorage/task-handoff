@@ -1025,13 +1025,12 @@ const workbenchViewOptions = computed<Array<{ value: WorkbenchView; label: strin
 const workbenchViewSwitcherStyle = computed<Record<string, string>>(() => {
   const count = workbenchViewOptions.value.length;
   const width = count * 76 + 4;
-  const itemWidth = (width - 4) / count;
   const activeIndex = Math.max(0, workbenchViewOptions.value.findIndex((option) => option.value === workbenchView.value));
   return {
     "--workbench-view-count": String(count),
     "--workbench-view-width": `${width}px`,
-    "--workbench-view-item-width": `${itemWidth}px`,
-    "--workbench-view-active-offset": `${activeIndex * itemWidth}px`,
+    "--workbench-view-item-width": `calc((100% - 4px) / ${count})`,
+    "--workbench-view-active-offset": activeIndex === 0 ? "0px" : `calc((100% - 4px) / ${count} * ${activeIndex})`,
   };
 });
 const instanceViewMode = computed(() => workbenchView.value === "instance");
@@ -1310,6 +1309,7 @@ const aiSessionStore = useAiSessionStore({
 });
 const boardInstancesWithAiSessions = aiSessionStore.boardInstancesWithAiSessions;
 const operationApprovalStore = useOperationApprovalStore();
+const currentControlPlaneId = ref<string>();
 const operationApprovalsAccessible = computed(() => canReadOperationApprovals(authSession.data.value));
 const deviceTrustStore = useDeviceTrustStore();
 const thMiniAppCatalog = useThMiniAppCatalog();
@@ -1325,7 +1325,11 @@ watch(() => [authSession.data.value?.user?.id, operationApprovalsAccessible.valu
   if (userId && authSession.data.value?.enabled && manageSettings) void deviceTrustStore.recover().catch(() => undefined);
 }, { immediate: true });
 const storyDecisionInbox = useStoryDecisionInbox(() => !standaloneMode.value);
-const browserAccessRequests = useBrowserAccessRequests(() => boardInstancesWithAiSessions.value, () => !standaloneMode.value);
+const browserAccessRequests = useBrowserAccessRequests(
+  () => boardInstancesWithAiSessions.value,
+  () => !standaloneMode.value,
+  { currentControlPlaneId: () => currentControlPlaneId.value },
+);
 const thMiniAppDebugRequests = useThMiniAppDebugRequests(
   () => boardInstancesWithAiSessions.value,
   () => !standaloneMode.value && canUseDesktopThMiniAppDebug(),
@@ -1494,17 +1498,31 @@ async function decideActionInboxThctlConnection(
 async function decideActionInboxThMiniAppDebug(
   item: Extract<ActionInboxItem, { type: "th-mini-app-debug-request" }>,
   decision: "approve" | "deny",
-) {
-  if (thMiniAppDebugBusyKey.value) return;
+  options: { expectedControlPlaneId?: string } = {},
+): Promise<boolean> {
+  if (thMiniAppDebugBusyKey.value) return false;
   actionInboxError.value = "";
   thMiniAppDebugBusyKey.value = item.key;
   try {
     if (decision === "deny") {
       await thMiniAppDebugRequests.deny(item);
-      return;
+      return true;
     }
+    const stillMatchesExpected = () => {
+      if (!options.expectedControlPlaneId) return true;
+      if (currentControlPlaneId.value !== options.expectedControlPlaneId) return false;
+      const latest = thMiniAppDebugRequestItems.value.find((current) => (
+        current.request.requestRef === item.request.requestRef
+      ));
+      return latest?.request.expectedControlPlaneId === options.expectedControlPlaneId;
+    };
+    if (!stillMatchesExpected()) return false;
     if (!canUseDesktopThMiniAppDebug()) throw new Error(t("sessions.tabs.thMiniAppDebugUnavailable"));
     await thMiniAppCatalog.ensure([item.instanceId]);
+    // Catalog loading can outlive a Control Plane switch. Never claim through a
+    // different Control Plane, or a request whose expected sender changed while
+    // this attempt was waiting.
+    if (!stillMatchesExpected()) return false;
     const app = thMiniAppCatalog.app(item.instanceId, item.request.binding.appId);
     if (!app) throw new Error(t("sessions.tabs.thMiniAppLoadFailed"));
     const claim = await sharedControlPlaneClient.thMiniApps.claimDebugRequest(
@@ -1522,13 +1540,46 @@ async function decideActionInboxThMiniAppDebug(
       revision: claim.binding.revision,
       frontendDigest: claim.binding.frontendDigest,
     });
+    return true;
   } catch (error) {
     actionInboxError.value = errorText(error);
     await thMiniAppDebugRequests.refresh(item.instanceId).catch(() => undefined);
+    return true;
   } finally {
     thMiniAppDebugBusyKey.value = "";
   }
 }
+
+const autoClaimedThMiniAppDebugRequests = new Set<string>();
+function thMiniAppDebugAutoClaimKey(item: Extract<ActionInboxItem, { type: "th-mini-app-debug-request" }>) {
+  return `${item.request.requestRef}:${item.request.expectedControlPlaneId || ""}:${item.request.updatedAt}`;
+}
+let thMiniAppAutoClaimQueue = Promise.resolve();
+watch([thMiniAppDebugRequestItems, currentControlPlaneId], ([items, controlPlaneId]) => {
+  const pendingAttempts = new Set(items.map(thMiniAppDebugAutoClaimKey));
+  for (const attemptKey of autoClaimedThMiniAppDebugRequests) {
+    if (!pendingAttempts.has(attemptKey)) autoClaimedThMiniAppDebugRequests.delete(attemptKey);
+  }
+  if (!controlPlaneId || !canUseDesktopThMiniAppDebug()) return;
+  for (const item of items) {
+    const requestRef = item.request.requestRef;
+    const attemptKey = thMiniAppDebugAutoClaimKey(item);
+    if (item.request.expectedControlPlaneId !== controlPlaneId || autoClaimedThMiniAppDebugRequests.has(attemptKey)) continue;
+    // The approval handler is intentionally single-flight. Serialize matching
+    // requests so a second request is not dropped by that busy guard.
+    thMiniAppAutoClaimQueue = thMiniAppAutoClaimQueue.then(async () => {
+      if (currentControlPlaneId.value !== item.request.expectedControlPlaneId) return;
+      const latest = thMiniAppDebugRequestItems.value.find((current) => current.request.requestRef === requestRef);
+      if (!latest
+        || latest.request.expectedControlPlaneId !== item.request.expectedControlPlaneId
+        || latest.request.updatedAt !== item.request.updatedAt
+        || autoClaimedThMiniAppDebugRequests.has(attemptKey)) return;
+      autoClaimedThMiniAppDebugRequests.add(attemptKey);
+      const handled = await decideActionInboxThMiniAppDebug(item, "approve", { expectedControlPlaneId: controlPlaneId });
+      if (!handled) autoClaimedThMiniAppDebugRequests.delete(attemptKey);
+    }).catch(() => undefined);
+  }
+}, { immediate: true });
 
 async function decideActionInboxStoryDecision(item: Extract<ActionInboxItem, { type: "story-decision" }>, input: { optionId?: string; response?: string }) {
   if (storyDecisionBusyKey.value) return;
@@ -2537,6 +2588,9 @@ onBeforeUnmount(() => {
 });
 
 onMounted(async () => {
+  void sharedControlPlaneClient.auth.identity()
+    .then((identity) => { currentControlPlaneId.value = identity.data.payload.controlPlaneId; })
+    .catch(() => undefined);
   window.addEventListener("task-handoff:open-instance-git-credentials", openActiveInstanceGitCredentials);
   if (!standaloneMode.value) return;
   await nextTick();

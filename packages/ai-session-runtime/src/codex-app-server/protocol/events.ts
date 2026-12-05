@@ -6,7 +6,10 @@ import { asRecord } from "./values";
 export function codexNotification(method: string, params: JsonValue): CodexAppServerEvent | undefined {
   if (method === "thread/started") {
     const thread = params.thread && typeof params.thread === "object" ? params.thread as CodexThread : undefined;
-    return thread ? { type: "thread", thread } : undefined;
+    // `thread/started` announces provider identity and lifecycle. Its empty
+    // `turns` array is not a history read: fork notifications arrive after the
+    // full fork response and must not clear the inherited turns.
+    return thread ? { type: "thread", thread, historyAuthoritative: false } : undefined;
   }
   if (method === "thread/status/changed" && typeof params.threadId === "string") return { type: "thread-status", threadId: params.threadId, status: (params.status || {}) as CodexThreadStatus };
   if (method === "thread/closed" && typeof params.threadId === "string") return { type: "thread-closed", threadId: params.threadId };

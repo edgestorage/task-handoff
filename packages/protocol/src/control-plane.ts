@@ -3461,6 +3461,40 @@ export const InstanceLifecycleHeartbeatSchema = z.object({
 
 export type InstanceLifecycleHeartbeat = z.infer<typeof InstanceLifecycleHeartbeatSchema>;
 
+/** One liveness budget for the board reader and every current client projection. */
+export const INSTANCE_LIVENESS_TIMEOUT_MS = 30_000;
+
+export type InstanceLivenessState = "fresh" | "expired" | "unknown";
+
+export function instanceLivenessAt(lastHeartbeatAt: string | undefined, nowMs: number): InstanceLivenessState {
+  if (!lastHeartbeatAt) return "unknown";
+  const heartbeatAt = Date.parse(lastHeartbeatAt);
+  if (!Number.isFinite(heartbeatAt)) return "unknown";
+  return Math.max(0, nowMs - heartbeatAt) > INSTANCE_LIVENESS_TIMEOUT_MS ? "expired" : "fresh";
+}
+
+export function projectInstanceConnectionStatus(input: {
+  current: z.infer<typeof ControlledInstanceSchema.shape.connectionStatus>;
+  nodeConnectionEnabled?: boolean;
+  liveness: InstanceLivenessState;
+}) {
+  if (input.nodeConnectionEnabled === false) return "offline" as const;
+  // A heartbeat proves the instance process is alive, but it cannot prove that the
+  // instance web endpoint is reachable. Keep the more specific failure until the
+  // instance publishes an authoritative reachable snapshot.
+  if (input.liveness === "fresh" && input.current === "endpoint-unreachable") return input.current;
+  if (input.liveness === "fresh") return "online" as const;
+  if (input.liveness === "expired") return "offline" as const;
+  return input.current;
+}
+
+/** Keep observation clocks monotonic when a newer revision arrives out of order. */
+export function laterTimestamp(left: string | undefined, right: string | undefined) {
+  if (left === undefined) return right;
+  if (right === undefined) return left;
+  return right > left ? right : left;
+}
+
 /**
  * Snapshot fields a directory consumer acts on. Any change here needs the full
  * snapshot; everything else is heartbeat-only liveness. `revision`, `updatedAt`, and

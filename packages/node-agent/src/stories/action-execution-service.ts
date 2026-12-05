@@ -1,4 +1,5 @@
 import { modelSelectionForInstance, type ControlledInstance } from "@task-handoff/protocol/control-plane";
+import { AI_SESSION_SENDER_CONTROL_PLANE_HEADER } from "@task-handoff/protocol/ai-sessions";
 import { StoryAutomationInstanceCreateInputSchema, StoryAutomationInstanceCreateResultSchema } from "@task-handoff/protocol/story-automation-instance";
 import type { z } from "zod";
 import { StoryActionRunResultSchema } from "@task-handoff/protocol/stories";
@@ -94,7 +95,7 @@ export class StoryActionExecutionService {
     });
   }
 
-  async dispatch(input: StoryAutomationExecutionInput, clientRequestId: string) {
+  async dispatch(input: StoryAutomationExecutionInput, clientRequestId: string, senderControlPlaneId?: string) {
     const instance = this.state.requireInstance(input.targetInstanceId);
     if (!instance.registrationToken) throw actionError("STORY_ACTION_INSTANCE_CREDENTIAL_MISSING", "Target instance has no registration credential.", 503);
     const request = this.request(input, clientRequestId);
@@ -107,7 +108,11 @@ export class StoryActionExecutionService {
     try {
       response = await this.fetchImpl(`${await this.resolveInstanceWeb(instance)}/api/internal/node-agent/story-automation/ai-sessions`, {
         method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${instance.registrationToken}` },
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${instance.registrationToken}`,
+          ...(senderControlPlaneId ? { [AI_SESSION_SENDER_CONTROL_PLANE_HEADER]: senderControlPlaneId } : {}),
+        },
         body: JSON.stringify(body),
       });
     } catch (cause) {
@@ -118,9 +123,9 @@ export class StoryActionExecutionService {
     return StoryAutomationInstanceCreateResultSchema.parse(payload.data);
   }
 
-  async run(storyId: string, actionId: string, clientRequestId: string): Promise<z.infer<typeof StoryActionRunResultSchema>> {
+  async run(storyId: string, actionId: string, clientRequestId: string, senderControlPlaneId?: string): Promise<z.infer<typeof StoryActionRunResultSchema>> {
     const input = await this.resolve(storyId, actionId);
-    const result = await this.dispatch(input, clientRequestId);
+    const result = await this.dispatch(input, clientRequestId, senderControlPlaneId);
     return { targetInstanceId: input.targetInstanceId, aiSessionId: result.aiSessionId };
   }
 

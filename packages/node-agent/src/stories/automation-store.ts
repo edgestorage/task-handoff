@@ -124,6 +124,7 @@ export class StoryAutomationStore {
     scheduledFor: string;
     executionKey: string;
     requestFingerprint: string;
+    senderControlPlaneId?: string;
     executionInput: StoryAutomationExecutionInput;
   }) {
     const parsedInput = StoryAutomationExecutionInputSchema.parse(input.executionInput);
@@ -203,12 +204,19 @@ function storedRun(record: StoryAutomationRunRecord): StoredStoryAutomationRun {
     startedAt: record.startedAt || undefined,
     completedAt: record.completedAt || undefined,
     error: record.error ? StoredStoryAutomationErrorSchema.parse(record.error) : undefined,
+    senderControlPlaneId: record.senderControlPlaneId || undefined,
     executionInput: StoryAutomationExecutionInputSchema.parse(record.executionInput),
   });
 }
 
 function publicRun(record: StoryAutomationRunRecord): StoryAutomationRun {
-  const { executionKey: _executionKey, requestFingerprint: _requestFingerprint, executionInput: _executionInput, ...run } = storedRun(record);
+  const {
+    executionKey: _executionKey,
+    requestFingerprint: _requestFingerprint,
+    senderControlPlaneId: _senderControlPlaneId,
+    executionInput: _executionInput,
+    ...run
+  } = storedRun(record);
   return StoryAutomationRunSchema.parse(run);
 }
 

@@ -43,6 +43,25 @@ type DesktopClipboardBridge = {
   onChanged?: (listener: (input: { text?: string }) => void) => () => void;
 };
 
+export type DesktopZoomAction = "in" | "out" | "reset" | { type: "set"; level: number };
+export type DesktopZoomState = {
+  factor: number;
+  factorStep: number;
+  level: number;
+  minLevel: number;
+  maxLevel: number;
+  step: number;
+  canZoomIn: boolean;
+  canZoomOut: boolean;
+};
+export type DesktopZoomResult = (DesktopZoomState & { ok: true }) | { ok: false; code?: string };
+
+type DesktopZoomBridge = {
+  getState?: () => Promise<unknown>;
+  change?: (action: DesktopZoomAction) => Promise<unknown>;
+  onChanged?: (listener: (state: unknown) => void) => () => void;
+};
+
 export type DesktopBrowserPageHost = "renderer-webview" | "main-page-pool";
 
 export type DesktopBrowserPageHostCapabilities = {
@@ -137,6 +156,7 @@ type DesktopBridge = {
   onBrowserDeviceMetricsChanged?: (listener: (input: DesktopBrowserDeviceMetrics) => void) => () => void;
   logBrowserDiagnostic?: (input: { message: string; instanceId?: string }) => void;
   clipboard?: DesktopClipboardBridge;
+  zoom?: DesktopZoomBridge;
 };
 
 export type DesktopThMiniAppDebugSurfaceResult = {
@@ -371,5 +391,61 @@ export async function writeDesktopClipboardText(text: string) {
 export function onDesktopClipboardChanged(listener: (text: string) => void) {
   return desktopBridge()?.clipboard?.onChanged?.(input => {
     if (typeof input?.text === "string") listener(input.text);
+  });
+}
+
+function sanitizeDesktopZoomState(input: unknown): DesktopZoomState | undefined {
+  if (!input || typeof input !== "object") return undefined;
+  const state = input as Partial<DesktopZoomState>;
+  if (typeof state.factor !== "number" || !Number.isFinite(state.factor) || state.factor <= 0) return undefined;
+  if (typeof state.factorStep !== "number" || !Number.isFinite(state.factorStep) || state.factorStep <= 0) return undefined;
+  if (typeof state.level !== "number" || !Number.isFinite(state.level)) return undefined;
+  if (typeof state.minLevel !== "number" || !Number.isFinite(state.minLevel)) return undefined;
+  if (typeof state.maxLevel !== "number" || !Number.isFinite(state.maxLevel) || state.maxLevel < state.minLevel) return undefined;
+  if (typeof state.step !== "number" || !Number.isFinite(state.step) || state.step <= 0) return undefined;
+  if (typeof state.canZoomIn !== "boolean" || typeof state.canZoomOut !== "boolean") return undefined;
+  return {
+    factor: state.factor,
+    factorStep: state.factorStep,
+    level: state.level,
+    minLevel: state.minLevel,
+    maxLevel: state.maxLevel,
+    step: state.step,
+    canZoomIn: state.canZoomIn,
+    canZoomOut: state.canZoomOut,
+  };
+}
+
+function normalizeDesktopZoomResult(input: unknown): DesktopZoomResult {
+  if (!input || typeof input !== "object") return { ok: false, code: "invalid-response" };
+  const result = input as { ok?: unknown; code?: unknown };
+  if (result.ok !== true) return { ok: false, ...(typeof result.code === "string" ? { code: result.code } : {}) };
+  const state = sanitizeDesktopZoomState(input);
+  return state ? { ok: true, ...state } : { ok: false, code: "invalid-response" };
+}
+
+export function canUseDesktopZoom() {
+  const bridge = desktopBridge()?.zoom;
+  return typeof bridge?.getState === "function"
+    && typeof bridge.change === "function"
+    && typeof bridge.onChanged === "function";
+}
+
+export async function getDesktopZoomState(): Promise<DesktopZoomResult> {
+  const getState = desktopBridge()?.zoom?.getState;
+  if (!getState) return { ok: false, code: "desktop-bridge-unavailable" };
+  return normalizeDesktopZoomResult(await getState());
+}
+
+export async function changeDesktopZoom(action: DesktopZoomAction): Promise<DesktopZoomResult> {
+  const change = desktopBridge()?.zoom?.change;
+  if (!change) return { ok: false, code: "desktop-bridge-unavailable" };
+  return normalizeDesktopZoomResult(await change(action));
+}
+
+export function onDesktopZoomChanged(listener: (state: DesktopZoomState) => void) {
+  return desktopBridge()?.zoom?.onChanged?.((input) => {
+    const state = sanitizeDesktopZoomState(input);
+    if (state) listener(state);
   });
 }

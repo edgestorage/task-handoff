@@ -41,6 +41,8 @@ export type AiSessionCreateCoordinatorInput = {
   storyId?: Story["id"];
   /** Internal exact tool set. When present it supersedes Story policy resolution. */
   agentTools?: AiSessionAgentToolName[];
+  /** Internal Control Plane provenance; never accepted from public wire input. */
+  senderControlPlaneId?: string;
 };
 
 export type AiSessionCreateTiming = {
@@ -193,6 +195,7 @@ export class AiSessionCreateCoordinator {
           references: input.references || [],
           mentions: input.mentions,
           permissionMode: input.permissionMode,
+          senderControlPlaneId: input.senderControlPlaneId,
         }),
         this.options.materializationTimeoutMs ?? 15_000,
       ));
@@ -336,7 +339,12 @@ export function assertAiSessionCreateRequestFingerprint(expected: string | undef
 }
 
 function createFingerprintInput(input: AiSessionCreateCoordinatorInput) {
-  const { clientRequestId: _clientRequestId, idempotencyFingerprint: _idempotencyFingerprint, ...value } = input;
+  const {
+    clientRequestId: _clientRequestId,
+    idempotencyFingerprint: _idempotencyFingerprint,
+    senderControlPlaneId: _senderControlPlaneId,
+    ...value
+  } = input;
   return value;
 }
 

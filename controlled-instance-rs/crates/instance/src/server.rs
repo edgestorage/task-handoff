@@ -1633,6 +1633,7 @@ async fn compensate_worktree_launch(
 async fn create_workspace_ai_session(
     state: &AppState,
     mut input: controlled_instance_ai_session::AiSessionCreateInput,
+    sender_control_plane_id: Option<&str>,
 ) -> Result<controlled_instance_ai_session::AiSessionCreateResult, WorkspaceAiSessionCreateError> {
     if input.cwd.runtime_path_type != "runtime-path" {
         return Err(RepositoryOperationError::new(
@@ -1641,9 +1642,13 @@ async fn create_workspace_ai_session(
         )
         .into());
     }
-    let options = story_context_managed_create_options(state, input.story_id.as_deref())
+    let mut options = story_context_managed_create_options(state, input.story_id.as_deref())
         .await
         .map_err(WorkspaceAiSessionCreateError::Provider)?;
+    options.sender_control_plane_id = sender_control_plane_id
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(ToString::to_string);
     let source_cwd = authorized_workspace_cwd(
         state,
         &RepositoryRuntimePathInput {
@@ -2025,6 +2030,7 @@ impl From<RepositoryOperationError> for WorkspaceAiSessionCreateError {
 
 async fn repository_ai_session_workspace_create(
     State(state): State<AppState>,
+    headers: HeaderMap,
     payload: Result<JsonValueBody, JsonRejection>,
 ) -> Response {
     let JsonValueBody(value) = match payload {
@@ -2036,7 +2042,13 @@ async fn repository_ai_session_workspace_create(
             Ok(input) => input,
             Err(response) => return response,
         };
-    match create_workspace_ai_session(&state, input).await {
+    match create_workspace_ai_session(
+        &state,
+        input,
+        ai_session_sender_control_plane_id(&headers).as_deref(),
+    )
+    .await
+    {
         Ok(result) => repository_data(result),
         Err(WorkspaceAiSessionCreateError::Repository(error)) => repository_error(error),
         Err(WorkspaceAiSessionCreateError::Provider(error)) => ai_session_launch_error(error),
@@ -2047,6 +2059,7 @@ async fn repository_start_ai_session(
     State(state): State<AppState>,
     OriginalUri(uri): OriginalUri,
     Path(id): Path<String>,
+    headers: HeaderMap,
     payload: Result<JsonValueBody, JsonRejection>,
 ) -> Response {
     let JsonValueBody(value) = match payload {
@@ -2142,7 +2155,13 @@ async fn repository_start_ai_session(
             permission_mode,
         },
     };
-    match state.ai_session_controller.create_session(input).await {
+    let mut options = controlled_instance_ai_session::AiSessionManagedCreateOptions::default();
+    options.sender_control_plane_id = ai_session_sender_control_plane_id(&headers);
+    match state
+        .ai_session_controller
+        .create_managed_session(input, options)
+        .await
+    {
         Ok(created) => repository_data(RepositoryAiSessionLaunchResult {
             ai_session_id: created.ai_session_id,
             provider_session_id: created.provider_session_id,
@@ -2157,6 +2176,7 @@ async fn repository_create_worktree_ai_session(
     State(state): State<AppState>,
     OriginalUri(uri): OriginalUri,
     Path(id): Path<String>,
+    headers: HeaderMap,
     payload: Result<JsonValueBody, JsonRejection>,
 ) -> Response {
     let JsonValueBody(value) = match payload {
@@ -2227,7 +2247,13 @@ async fn repository_create_worktree_ai_session(
             permission_mode,
         },
     };
-    match state.ai_session_controller.create_session(input).await {
+    let mut options = controlled_instance_ai_session::AiSessionManagedCreateOptions::default();
+    options.sender_control_plane_id = ai_session_sender_control_plane_id(&headers);
+    match state
+        .ai_session_controller
+        .create_managed_session(input, options)
+        .await
+    {
         Ok(session) => repository_data(RepositoryAiSessionLaunchResult {
             ai_session_id: session.ai_session_id,
             provider_session_id: session.provider_session_id,
@@ -8912,6 +8938,7 @@ fn strip_mentions(items: Option<&mut Value>) {
     for item in items.and_then(Value::as_array_mut).into_iter().flatten() {
         if let Some(item) = item.as_object_mut() {
             item.remove("mentions");
+            item.remove("senderControlPlaneId");
         }
     }
 }
@@ -12057,6 +12084,7 @@ pub fn ai_session_action_response(
 
 async fn create_ai_session(
     State(state): State<AppState>,
+    headers: HeaderMap,
     payload: Result<JsonValueBody, JsonRejection>,
 ) -> Response {
     let JsonValueBody(body) = match payload {
@@ -12104,11 +12132,12 @@ async fn create_ai_session(
             "A message, attachment, or reference is required; message must be at most 20000 characters.",
         );
     }
-    let options =
+    let mut options =
         match story_context_managed_create_options(&state, request.story_id.as_deref()).await {
             Ok(options) => options,
             Err(error) => return ai_session_provider_error(error),
         };
+    options.sender_control_plane_id = ai_session_sender_control_plane_id(&headers);
     match state
         .ai_session_controller
         .create_managed_session(request, options)
@@ -12170,7 +12199,7 @@ async fn send_ai_session_message(
             }
         };
     ai_session_message_timing(
-        send_ai_session_message_inner(state, id, Ok(Json(request))).await,
+        send_ai_session_message_inner(state, id, headers, Ok(Json(request))).await,
         started,
         trace_id.as_deref(),
     )
@@ -12182,6 +12211,14 @@ fn valid_ai_session_trace_id(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b':' | b'-'))
+}
+
+fn ai_session_sender_control_plane_id(headers: &HeaderMap) -> Option<String> {
+    let value = headers
+        .get(controlled_instance_protocol::AI_SESSION_SENDER_CONTROL_PLANE_HEADER)
+        .and_then(|value| value.to_str().ok())?
+        .trim();
+    (!value.is_empty() && value.chars().count() <= 160).then(|| value.to_string())
 }
 
 fn ai_session_message_timing(
@@ -12211,6 +12248,7 @@ fn ai_session_message_timing(
 async fn send_ai_session_message_inner(
     state: AppState,
     id: String,
+    headers: HeaderMap,
     payload: Result<Json<controlled_instance_ai_session::AiSessionMessageInput>, JsonRejection>,
 ) -> Response {
     let Json(request) = match payload {
@@ -12237,7 +12275,8 @@ async fn send_ai_session_message_inner(
         .ai_session_controller
         .send_message(
             &id,
-            controlled_instance_ai_session::ProviderMessageInput::from_wire(&request),
+            controlled_instance_ai_session::ProviderMessageInput::from_wire(&request)
+                .with_sender(ai_session_sender_control_plane_id(&headers).as_deref()),
         )
         .await
     {
@@ -14500,13 +14539,15 @@ fn closed_ai_session_response(
 async fn send_private_ai_session_message(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    headers: HeaderMap,
     payload: Result<Json<controlled_instance_ai_session::AiSessionMessageInput>, JsonRejection>,
 ) -> Response {
-    send_ai_session_message_inner(state, id, payload).await
+    send_ai_session_message_inner(state, id, headers, payload).await
 }
 
 async fn create_story_automation_ai_session(
     State(state): State<AppState>,
+    headers: HeaderMap,
     payload: Result<JsonValueBody, JsonRejection>,
 ) -> Response {
     let JsonValueBody(body) = match payload {
@@ -14567,8 +14608,9 @@ async fn create_story_automation_ai_session(
         return ai_session_provider_error(error);
     }
     let workspace_selected = input.git_selection.is_some() || input.workspace_selection.is_some();
+    let sender_control_plane_id = ai_session_sender_control_plane_id(&headers);
     let result = if workspace_selected {
-        match create_workspace_ai_session(&state, input).await {
+        match create_workspace_ai_session(&state, input, sender_control_plane_id.as_deref()).await {
             Ok(result) => result,
             Err(WorkspaceAiSessionCreateError::Repository(error)) => {
                 return repository_error(error);
@@ -14578,11 +14620,12 @@ async fn create_story_automation_ai_session(
             }
         }
     } else {
-        let options =
+        let mut options =
             match story_context_managed_create_options(&state, input.story_id.as_deref()).await {
                 Ok(options) => options,
                 Err(error) => return ai_session_provider_error(error),
             };
+        options.sender_control_plane_id = sender_control_plane_id;
         match state
             .ai_session_controller
             .create_managed_session(input, options)
@@ -22694,6 +22737,7 @@ mod tests {
                 "message": "First",
                 "attachments": [],
                 "references": [],
+                "senderControlPlaneId": "cpl_private",
                 "status": "queued",
                 "createdAt": "2026-11-02T00:00:00.000Z",
                 "updatedAt": "2026-11-02T00:00:00.000Z"
@@ -22734,6 +22778,9 @@ mod tests {
         let queue = body_json(queue).await;
         assert_eq!(queue["data"]["revision"], 3);
         assert_eq!(queue["data"]["pendingCount"], 2);
+        assert!(queue["data"]["items"][0]
+            .get("senderControlPlaneId")
+            .is_none());
 
         let edited = app
             .clone()

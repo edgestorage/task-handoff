@@ -705,6 +705,9 @@ pub struct EmbeddedBrowserLease {
 pub struct EmbeddedBrowserAccessRequestView {
     pub request_ref: String,
     pub requester_session_ref: String,
+    // Routing hint refreshed by later AI Session requests while pending.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_control_plane_id: Option<String>,
     pub revision: u64,
     pub created_at: String,
     pub expires_at: String,

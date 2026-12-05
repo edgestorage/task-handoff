@@ -76,6 +76,7 @@ type DebugRequestRecord = {
   requesterSessionId: string;
   requesterKind: "ai-session" | "host";
   controlPlaneId?: string;
+  expectedControlPlaneId?: string;
   state: ThMiniAppDebugRequestState;
   createdAtMs: number;
   updatedAtMs: number;
@@ -248,7 +249,7 @@ export class ThMiniAppDebugService {
     this.onInstanceEventDemandChanged = options.onInstanceEventDemandChanged;
   }
 
-  async access(instanceId: string, sessionId: string, input: unknown): Promise<ThMiniAppDebugAccessResult> {
+  async access(instanceId: string, sessionId: string, input: unknown, expectedControlPlaneId?: string): Promise<ThMiniAppDebugAccessResult> {
     const parsed = ThMiniAppDebugAccessInputSchema.parse(input);
     this.state.requireInstance(instanceId);
     this.prune();
@@ -271,6 +272,7 @@ export class ThMiniAppDebugService {
           requestRef: parsed.requestRef,
         });
       }
+      this.adoptExpectedControlPlane(request, expectedControlPlaneId);
       await this.waitForAccess(request);
       return this.projectAccess(request);
     }
@@ -293,10 +295,14 @@ export class ThMiniAppDebugService {
         ...(record.backend ? { backendDigest: record.backend.digest } : {}),
       });
       const key = requestKey(binding, requesterActorRef);
+      const expected = expectedControlPlaneId?.trim() || undefined;
       const existing = this.requestsByKey.get(key);
-      if (existing && !TERMINAL_REQUEST_STATES.has(existing.state)) return this.projectAccess(existing);
+      if (existing && !TERMINAL_REQUEST_STATES.has(existing.state)) {
+        this.adoptExpectedControlPlane(existing, expected);
+        return this.projectAccess(existing);
+      }
       if (existing) this.requestsByKey.delete(key);
-      const request = this.createRequest(binding, requesterActorRef, sessionId, "ai-session");
+      const request = this.createRequest(binding, requesterActorRef, sessionId, "ai-session", expected);
       this.publishRequest(request);
       await this.waitForAccess(request);
       return this.projectAccess(request);
@@ -761,6 +767,7 @@ export class ThMiniAppDebugService {
     requesterActorRef: string,
     requesterSessionId: string,
     requesterKind: "ai-session" | "host",
+    expectedControlPlaneId?: string,
   ) {
     const now = this.now();
     const request: DebugRequestRecord = {
@@ -769,6 +776,7 @@ export class ThMiniAppDebugService {
       requesterActorRef,
       requesterSessionId,
       requesterKind,
+      ...(expectedControlPlaneId ? { expectedControlPlaneId } : {}),
       state: "pending",
       createdAtMs: now,
       updatedAtMs: now,
@@ -861,6 +869,7 @@ export class ThMiniAppDebugService {
       requestRef: request.requestRef,
       binding: request.binding,
       ...(request.controlPlaneId ? { controlPlaneId: request.controlPlaneId } : {}),
+      ...(request.expectedControlPlaneId ? { expectedControlPlaneId: request.expectedControlPlaneId } : {}),
       state: request.state,
       createdAt: new Date(request.createdAtMs).toISOString(),
       updatedAt: new Date(request.updatedAtMs).toISOString(),
@@ -868,6 +877,14 @@ export class ThMiniAppDebugService {
       ...(request.debugSessionRef ? { debugSessionRef: request.debugSessionRef } : {}),
       ...(request.targetRef ? { targetRef: request.targetRef } : {}),
     });
+  }
+
+  private adoptExpectedControlPlane(request: DebugRequestRecord, expectedControlPlaneId: string | undefined) {
+    const expected = expectedControlPlaneId?.trim() || undefined;
+    if (!expected || request.state !== "pending" || request.expectedControlPlaneId === expected) return;
+    request.expectedControlPlaneId = expected;
+    request.updatedAtMs = Math.max(this.now(), request.updatedAtMs + 1);
+    this.publishRequest(request);
   }
 
   private projectSession(session: DebugSessionRecord): ThMiniAppDebugSession {
@@ -1298,6 +1315,7 @@ export class ThMiniAppDebugService {
       revision: request.binding.revision,
       state: request.state,
       expiresAt: new Date(request.expiresAtMs).toISOString(),
+      ...(request.expectedControlPlaneId ? { expectedControlPlaneId: request.expectedControlPlaneId } : {}),
     });
     this.notifyRequestWaiters(request.requestRef);
   }

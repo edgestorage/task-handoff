@@ -1,3 +1,5 @@
+const { changeDesktopZoom, DESKTOP_ZOOM_LEVEL_STEP } = require("./desktop-zoom.cjs");
+
 const APPLICATION_MENU_LABELS = Object.freeze({
   zh: Object.freeze({
     view: "视图",
@@ -21,19 +23,12 @@ const APPLICATION_MENU_LABELS = Object.freeze({
   }),
 });
 
-// Electron zoom levels are logarithmic: factor = 1.2 ^ level. A 1.05 factor
-// step therefore maps to the level delta below.
-const ZOOM_FACTOR_STEP = 1.05;
-const ZOOM_LEVEL_STEP = Math.log(ZOOM_FACTOR_STEP) / Math.log(1.2);
-const MIN_ZOOM_LEVEL = -8;
-const MAX_ZOOM_LEVEL = 9;
-
 function desktopApplicationMenuLabels(locale) {
   const language = String(locale || "en").toLowerCase().startsWith("zh") ? "zh" : "en";
   return APPLICATION_MENU_LABELS[language];
 }
 
-function buildDesktopApplicationMenuTemplate({ platform, locale, getWindow } = {}) {
+function buildDesktopApplicationMenuTemplate({ platform, locale, getWindow, onZoomChanged } = {}) {
   const labels = desktopApplicationMenuLabels(locale);
   const activeWindow = () => {
     const window = typeof getWindow === "function" ? getWindow() : undefined;
@@ -51,6 +46,10 @@ function buildDesktopApplicationMenuTemplate({ platform, locale, getWindow } = {
     const window = activeWindow();
     if (window) action(window);
   };
+  const withZoom = (action) => withWebContents((contents) => {
+    const state = changeDesktopZoom(contents, action);
+    if (state) onZoomChanged?.(state, contents);
+  });
   const isMac = platform === "darwin";
 
   return [
@@ -68,20 +67,16 @@ function buildDesktopApplicationMenuTemplate({ platform, locale, getWindow } = {
           click: withWebContents((contents) => contents.toggleDevTools()),
         },
         { type: "separator" },
-        { label: labels.actualSize, accelerator: "CmdOrCtrl+0", click: withWebContents((contents) => contents.setZoomLevel(0)) },
+        { label: labels.actualSize, accelerator: "CmdOrCtrl+0", click: withZoom("reset") },
         {
           label: labels.zoomIn,
           accelerator: "CmdOrCtrl+Plus",
-          click: withWebContents((contents) =>
-            contents.setZoomLevel(Math.min(MAX_ZOOM_LEVEL, contents.getZoomLevel() + ZOOM_LEVEL_STEP)),
-          ),
+          click: withZoom("in"),
         },
         {
           label: labels.zoomOut,
           accelerator: "CmdOrCtrl+-",
-          click: withWebContents((contents) =>
-            contents.setZoomLevel(Math.max(MIN_ZOOM_LEVEL, contents.getZoomLevel() - ZOOM_LEVEL_STEP)),
-          ),
+          click: withZoom("out"),
         },
         { type: "separator" },
         {
@@ -102,6 +97,6 @@ function installDesktopApplicationMenu(options) {
 module.exports = {
   buildDesktopApplicationMenuTemplate,
   desktopApplicationMenuLabels,
-  desktopApplicationMenuZoomLevelStep: ZOOM_LEVEL_STEP,
+  desktopApplicationMenuZoomLevelStep: DESKTOP_ZOOM_LEVEL_STEP,
   installDesktopApplicationMenu,
 };

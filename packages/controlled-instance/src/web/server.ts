@@ -17,6 +17,7 @@ import fastifyStatic from "@fastify/static";
 import websocket from "@fastify/websocket";
 import Fastify from "fastify";
 import type { FastifyServerOptions } from "fastify";
+import { aiSessionSenderControlPlaneId } from "../ai-session-sender.ts";
 import { proxyFetch } from "httpxy";
 import { z } from "zod";
 import { appendJsonl, processSnapshot } from "@task-handoff/core/core/diagnostics";
@@ -1066,7 +1067,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     pluginPath: fs.existsSync(bundledOpenCodeStoryPlugin) ? bundledOpenCodeStoryPlugin : undefined,
     issueBrowserCdpAccess: async (session) => {
       if (!browserControl.access().active) {
-        const request = browserControl.requestInstanceAccess(session.id);
+        const request = browserControl.requestInstanceAccess(session.id, session.lastMessageControlPlaneId);
         if (request) {
           const decision = await browserControl.waitForAccessDecision(request.requestRef, EMBEDDED_BROWSER_ACCESS_WAIT_MS);
           if (decision.status !== "granted") {
@@ -2320,7 +2321,10 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   app.post<{ Params: { id: string }; Body: unknown }>("/api/internal/node-agent/ai-sessions/:id/messages", nodeAgentProcessRoute, async (request, reply) => {
     try {
       const body = AiSessionMessageInputSchema.parse(request.body || {});
-      const result = AiSessionActionResultSchema.parse(await aiSessionController.sendMessage(request.params.id, body));
+      const result = AiSessionActionResultSchema.parse(await aiSessionController.sendMessage(request.params.id, {
+        ...body,
+        senderControlPlaneId: aiSessionSenderControlPlaneId(request.headers),
+      }));
       publishAiSessionSnapshot("control-action");
       return { data: projectAiSessionActionResponse(result) };
     } catch (error: unknown) {
@@ -2331,9 +2335,10 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   app.post<{ Body: unknown }>("/api/internal/node-agent/story-automation/ai-sessions", nodeAgentProcessRoute, async (request, reply) => {
     try {
       const body = await applyAssistantStorySessionPolicy(StoryAutomationInstanceCreateInputSchema.parse(request.body || {}));
+      const senderControlPlaneId = aiSessionSenderControlPlaneId(request.headers);
       let result: AiSessionCreateResult;
       if (body.gitSelection || body.workspaceSelection) {
-        result = await repositoryAiSessionWorkspace.createAiSessionWorkspace({ ...body, attachments: [], references: [] });
+        result = await repositoryAiSessionWorkspace.createAiSessionWorkspace({ ...body, attachments: [], references: [] }, senderControlPlaneId);
       } else {
         const appendedPrompt = await resolveStoryCreateAppendedPrompt(body.storyId);
         result = await aiSessionCreate.create({
@@ -2342,6 +2347,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
           cwd: body.cwd.path,
           attachments: [],
           references: [],
+          senderControlPlaneId,
           idempotencyFingerprint: aiSessionCreateRequestFingerprint(body),
         });
       }
@@ -2963,6 +2969,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       const appendedPrompt = await resolveStoryCreateAppendedPrompt(body.storyId);
       const result = AiSessionCreateResultSchema.parse(await aiSessionCreate.create({
         ...body,
+        senderControlPlaneId: aiSessionSenderControlPlaneId(request.headers),
         ...(appendedPrompt ? { appendedPrompt } : {}),
         cwd: body.cwd.path,
         attachments,
@@ -3328,6 +3335,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       }
       const result = AiSessionActionResultSchema.parse(await aiSessionController.sendMessage(request.params.id, {
         ...body,
+        senderControlPlaneId: aiSessionSenderControlPlaneId(request.headers),
         attachments,
         ...(draftAttachmentIds.length ? {
           draftAttachmentIds,

@@ -162,6 +162,45 @@ test("an AI Session can request instance access and wait for the approval center
   assert.deepEqual(states, ["pending", "approved"]);
 });
 
+test("a pending access request adopts a newer expected Control Plane without changing identity", () => {
+  const service = new BrowserControlService();
+  const changes: Array<Record<string, unknown>> = [];
+  service.subscribe((event) => {
+    if (event.type === "browser.access.request.changed") changes.push(event.payload);
+  });
+
+  const first = service.requestInstanceAccess("session_one", "control_plane_a");
+  assert.ok(first);
+  assert.equal(first.expectedControlPlaneId, "control_plane_a");
+  assert.equal(first.revision, 0);
+
+  const duplicate = service.requestInstanceAccess("session_one", "control_plane_a");
+  assert.equal(duplicate?.requestRef, first.requestRef);
+  assert.equal(duplicate?.revision, first.revision);
+  assert.equal(changes.length, 1);
+
+  const updated = service.requestInstanceAccess("session_two", "control_plane_b");
+  assert.ok(updated);
+  assert.equal(updated?.requestRef, first.requestRef);
+  assert.equal(updated?.requesterSessionRef, "session_one");
+  assert.equal(updated?.expectedControlPlaneId, "control_plane_b");
+  assert.equal(updated?.revision, first.revision + 1);
+  assert.deepEqual(service.access().pendingRequest, updated);
+  assert.deepEqual(changes.at(-1), {
+    requestRef: first.requestRef,
+    state: "pending",
+    revision: first.revision + 1,
+  });
+
+  const withoutExpected = service.requestInstanceAccess("session_three");
+  assert.equal(withoutExpected?.expectedControlPlaneId, "control_plane_b");
+  assert.equal(withoutExpected?.revision, first.revision + 1);
+  assert.equal(changes.length, 2);
+
+  assert.equal(errorCode(() => service.grantInstanceAccess({ requestRef: first.requestRef, expectedRevision: first.revision })), "BROWSER_ACCESS_REQUEST_STALE");
+  assert.equal(service.grantInstanceAccess({ requestRef: first.requestRef, expectedRevision: updated.revision }).active, true);
+});
+
 test("denying an access request wakes the waiting tool call", async () => {
   const service = new BrowserControlService();
   const request = service.requestInstanceAccess("session_one");

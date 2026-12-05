@@ -1011,6 +1011,10 @@ export type EmbeddedBrowserLease = z.infer<typeof EmbeddedBrowserLeaseSchema>;
 export const EmbeddedBrowserAccessRequestViewSchema = z.object({
   requestRef: z.string().trim().min(1).max(240),
   requesterSessionRef: z.string().trim().min(1).max(240),
+  // Routing hint updated by the latest AI Session request while this approval
+  // is pending. It is not an authorization claim; a non-matching Control Plane
+  // may still approve.
+  expectedControlPlaneId: z.string().trim().min(1).max(160).optional(),
   revision: z.number().int().nonnegative(),
   createdAt: z.string().datetime(),
   expiresAt: z.string().datetime(),

@@ -122,6 +122,8 @@ import {
   registerInstanceProxyRoutes,
 } from "./instances/proxy-routes.ts";
 import { browserControlIdentityHeaders } from "./instances/browser-control-proxy-headers.ts";
+import { AI_SESSION_SENDER_CONTROL_PLANE_HEADER, isAiSessionSenderControlPlanePath } from "@task-handoff/protocol/ai-sessions";
+import { trustedAiSessionSenderControlPlaneId } from "./instances/ai-session-sender.ts";
 import { registerThctlInstanceConnectionRoutes } from "./instances/thctl-instance-connection-routes.ts";
 import { THCTL_APP_ID, ThctlManagedAppConvergence } from "./instances/thctl-managed-app-convergence.ts";
 import { nodeLocalInstanceWebBase } from "./instance-target.ts";
@@ -206,6 +208,7 @@ declare module "fastify" {
 
   interface FastifyRequest {
     nodeAgentAuthKeyId?: string;
+    nodeAgentLocalManagerAuth?: boolean;
   }
 }
 
@@ -217,6 +220,7 @@ const DEFAULT_STORY_DRAIN_DIAGNOSTIC_MS = 30_000;
 const NODE_AGENT_PROCESS_START_IDENTITY = processStartIdentity(process.pid);
 // Container IPC is a separate trust boundary from the full-access local control socket.
 const containerIpcRequests = new WeakSet<http.IncomingMessage>();
+
 function optionalEnv(name: string) {
   const value = process.env[name]?.trim();
   return value || undefined;
@@ -1563,6 +1567,23 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
   app.decorate("nodeAgentRuntimeMetrics", runtimeMetrics);
   const diagnosticLogsEnabled = nodeAgentDiagnosticLogsEnabled();
   const pairedHmac = new NodeAgentPairedHmacVerifier(identity, nodeId, remoteSecretOverride, remoteKeyIdOverride);
+  const controlPlaneIdForRequest = (request: unknown) => {
+    const keyId = (request as { nodeAgentAuthKeyId?: string }).nodeAgentAuthKeyId;
+    if (!keyId) return undefined;
+    return identity.listControlPlanePairings(keyId).find((pairing) => pairing.keyId === keyId)?.id;
+  };
+  const senderControlPlaneIdForRequest = (request: unknown) => {
+    const authenticatedControlPlaneId = controlPlaneIdForRequest(request);
+    const localRequest = request as {
+      headers?: Record<string, string | string[] | undefined>;
+      nodeAgentLocalManagerAuth?: boolean;
+    };
+    return trustedAiSessionSenderControlPlaneId({
+      headers: localRequest.headers || {},
+      authenticatedControlPlaneId,
+      localManagerAuth: localRequest.nodeAgentLocalManagerAuth === true,
+    });
+  };
   const logDiagnostic = (data: Record<string, unknown>, message: string) => {
     if (diagnosticLogsEnabled) {
       app.log.info(data, message);
@@ -1967,6 +1988,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
         Object.assign(error, { statusCode: 401, code: "NODE_AGENT_UNAUTHORIZED" });
         throw error;
       }
+      request.nodeAgentLocalManagerAuth = true;
       return;
     }
     if (isPairingCompleteRoute(request.url)) {
@@ -1990,6 +2012,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
       Object.assign(error, { statusCode: 401, code: "NODE_AGENT_UNAUTHORIZED" });
       throw error;
     }
+    request.nodeAgentLocalManagerAuth = true;
   });
 
   app.addHook("onClose", async () => {
@@ -2246,6 +2269,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     contextSettings: storyContextSettings,
     contextResolution: storyContextResolution,
     decisions: storyDecisions,
+    senderControlPlaneIdForRequest,
     agentRuns,
     ...(thMiniAppsEnabled ? { thMiniApps, ...(thMiniAppDebug ? { thMiniAppDebug } : {}) } : {}),
     onToolPolicyInvalidated: (event) => storyToolPolicyInvalidation.notify(event),
@@ -2464,12 +2488,21 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     metrics: instanceProxyMetrics,
     instanceBase: (id) => resolveInstanceWeb(state.requireInstance(id)),
     syncModelEnvironment: (id) => syncAssignedModelEnvironment(fetchImpl, state, id, lifecycleLoggers.warn, resolveInstanceWeb),
-    httpUpstreamHeaders: (id, proxyPath) => {
-      if (!isEmbeddedBrowserControlProxyPath(proxyPath)) return {};
-      const token = state.requireInstance(id).registrationToken;
-      if (!token) throw Object.assign(new Error("Instance registration token is unavailable."), { code: "INSTANCE_REGISTRATION_TOKEN_MISSING" });
-      return { authorization: `Bearer ${token}` };
+    httpUpstreamHeaders: (id, proxyPath, request) => {
+      if (isEmbeddedBrowserControlProxyPath(proxyPath)) {
+        const token = state.requireInstance(id).registrationToken;
+        if (!token) throw Object.assign(new Error("Instance registration token is unavailable."), { code: "INSTANCE_REGISTRATION_TOKEN_MISSING" });
+        return { authorization: `Bearer ${token}` };
+      }
+      if (isAiSessionSenderControlPlanePath(proxyPath)) {
+        const controlPlaneId = controlPlaneIdForRequest(request);
+        return controlPlaneId ? { [AI_SESSION_SENDER_CONTROL_PLANE_HEADER]: controlPlaneId } : {};
+      }
+      return {};
     },
+    preserveAiSessionSenderHeader: (request, proxyPath) => (
+      request.nodeAgentLocalManagerAuth === true && isAiSessionSenderControlPlanePath(proxyPath)
+    ),
     webSocketUpstreamHeaders: (id, proxyPath, requestHeaders) => {
       if (proxyPath === "/api/internal/instance-shell") {
         const token = state.requireInstance(id).registrationToken;
@@ -2495,11 +2528,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     },
     fetchImpl,
     diagnostic: logDiagnostic,
-    controlPlaneIdForRequest: (request) => {
-      const keyId = (request as { nodeAgentAuthKeyId?: string }).nodeAgentAuthKeyId;
-      if (!keyId) return undefined;
-      return identity.listControlPlanePairings(keyId).find((pairing) => pairing.keyId === keyId)?.id;
-    },
+    controlPlaneIdForRequest,
   });
 
   return app;

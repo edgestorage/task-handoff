@@ -548,7 +548,14 @@ impl StoryToolService {
         }
         let value = self
             .node_agent
-            .invoke_th_mini_app_agent_tool(&session.id, tool.as_str(), forwarded)
+            .invoke_th_mini_app_agent_tool(
+                &session.id,
+                tool.as_str(),
+                forwarded,
+                (tool == AiSessionAgentToolName::ThMiniAppDebugAccess)
+                    .then_some(session.last_message_control_plane_id.as_deref())
+                    .flatten(),
+            )
             .await
             .map_err(StoryToolError::from)?;
         crate::story_agent_tool_bridge::validate_tool_output(tool.as_str(), &value)

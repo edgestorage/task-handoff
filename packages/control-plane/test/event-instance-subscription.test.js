@@ -607,3 +607,24 @@ test("unscoped node-derived events fail closed for restricted members and remain
     },
   });
 });
+
+test("browser events remain inside the member's authorized instance scope", () => {
+  const events = new ControlPlaneEventBus();
+  const client = socket();
+  events.connect(client.value, {
+    authorization: {
+      userId: "user-a",
+      authorizationRevision: 1,
+      permissionIds: ["instances:read"],
+      allowedNodeIds: new Set(["node-a"]),
+      allowedInstanceIds: new Set(["instance-a"]),
+    },
+  });
+  client.listeners.message(JSON.stringify({ type: "subscribe", topics: ["browser"] }));
+  events.publish("browser.access.request.changed", { opaque: true }, { topic: "browser" });
+  events.publish("browser.access.request.changed", { opaque: true }, { topic: "browser", scope: { instanceId: "instance-b" } });
+  events.publish("browser.access.request.changed", { opaque: true }, { topic: "browser", scope: { instanceId: "instance-a" } });
+  assert.equal(client.sent.length, 1);
+  assert.deepEqual(client.sent[0].scope, { instanceId: "instance-a" });
+  assert.equal(events.authorizationDiagnostics().droppedUnscopedNodeEvents, 1);
+});

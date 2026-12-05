@@ -5,6 +5,7 @@ import {
   getBrowserControlAccess,
   grantBrowserControlAccess,
 } from "../../../api/browserControl";
+import { ensureDesktopBrowserAgentControl } from "../../../lib/desktopBridge";
 import {
   BROWSER_ACCESS_REQUEST_CHANGED_EVENT,
   type BrowserCreationEventDetail,
@@ -29,10 +30,13 @@ export type BrowserAccessRequestItem = {
 export function useBrowserAccessRequests(
   instances: () => readonly BrowserAccessRequestInstance[],
   enabled: () => boolean = () => true,
+  options: { currentControlPlaneId?: () => string | undefined } = {},
 ) {
   const items = ref<BrowserAccessRequestItem[]>([]);
   const requestEpochs = new Map<string, number>();
   const inFlight = new Map<string, Promise<void>>();
+  const autoApprovalAttempts = new Set<string>();
+  const deniedRequestRefs = new Set<string>();
   let recoveryEpoch = 0;
 
   function itemFor(instance: BrowserAccessRequestInstance, request: EmbeddedBrowserAccessRequestView | undefined) {
@@ -44,6 +48,35 @@ export function useBrowserAccessRequests(
       instanceName: instance.name,
       request,
     };
+  }
+
+  async function maybeAutoApprove(instance: BrowserAccessRequestInstance, item: BrowserAccessRequestItem) {
+    const expected = item.request.expectedControlPlaneId;
+    const current = options.currentControlPlaneId?.();
+    if (!expected || !current || expected !== current || deniedRequestRefs.has(item.request.requestRef)) return;
+    const attemptKey = `${item.request.requestRef}:${item.request.revision}`;
+    if (autoApprovalAttempts.has(attemptKey)) return;
+    autoApprovalAttempts.add(attemptKey);
+    try {
+      // The request can only be satisfied when this desktop actually exposes a
+      // CDP-capable embedded browser for the instance. If registration fails,
+      // leave the request in the inbox for explicit human approval.
+      const control = await ensureDesktopBrowserAgentControl(instance.id);
+      if (
+        !control.ok
+        || !enabled()
+        || options.currentControlPlaneId?.() !== expected
+        || deniedRequestRefs.has(item.request.requestRef)
+      ) return;
+      await grantBrowserControlAccess(instance.id, {
+        requestRef: item.request.requestRef,
+        expectedRevision: item.request.revision,
+      });
+      if (enabled()) await refreshInstance(instance, { force: true });
+    } catch {
+      // Keep the pending card. A failed automatic attempt must not hide the
+      // manual approval path or keep retrying against a stale revision.
+    }
   }
 
   async function refreshInstance(instance: BrowserAccessRequestInstance, options: { force?: boolean } = {}) {
@@ -66,6 +99,7 @@ export function useBrowserAccessRequests(
           ...items.value.filter((entry) => entry.instanceId !== instance.id),
           ...(item ? [item] : []),
         ];
+        if (item) void maybeAutoApprove(instance, item);
       } catch {
         // A missing instance, revoked permission, or an older instance without
         // Target CDP simply contributes no approval item.
@@ -112,6 +146,7 @@ export function useBrowserAccessRequests(
   }
 
   async function deny(item: BrowserAccessRequestItem) {
+    deniedRequestRefs.add(item.request.requestRef);
     await denyBrowserControlAccessRequest(item.instanceId, item.request.requestRef, item.request.revision);
     const instance = instances().find((entry) => entry.id === item.instanceId);
     if (instance) await refreshInstance(instance, { force: true });
@@ -127,6 +162,22 @@ export function useBrowserAccessRequests(
     () => browserAccessRecoveryKey(instances(), enabled()),
     () => void recover(),
   );
+  watch(
+    () => options.currentControlPlaneId?.(),
+    (controlPlaneId) => {
+      if (controlPlaneId) void recover();
+    },
+  );
+  watch(items, (current) => {
+    const pendingRequestRefs = new Set(current.map((item) => item.request.requestRef));
+    const pendingAttempts = new Set(current.map((item) => `${item.request.requestRef}:${item.request.revision}`));
+    for (const requestRef of deniedRequestRefs) {
+      if (!pendingRequestRefs.has(requestRef)) deniedRequestRefs.delete(requestRef);
+    }
+    for (const attemptKey of autoApprovalAttempts) {
+      if (!pendingAttempts.has(attemptKey)) autoApprovalAttempts.delete(attemptKey);
+    }
+  }, { immediate: true });
 
   return { items, recover, approve, deny };
 }

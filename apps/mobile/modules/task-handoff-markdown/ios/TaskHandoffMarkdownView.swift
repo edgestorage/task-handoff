@@ -296,6 +296,7 @@ final class TaskHandoffMarkdownView: ExpoView, UITextViewDelegate {
 
   private let textView: UITextView
   private let parserQueue = DispatchQueue(label: "com.taskhandoff.markdown.parser", qos: .userInitiated)
+  private let renderCache = NativeMarkdownRenderCache()
   private var appearance = MarkdownAppearance()
   private var markdown = ""
   private var streamKey: String?
@@ -304,9 +305,14 @@ final class TaskHandoffMarkdownView: ExpoView, UITextViewDelegate {
   private var trimEnd = false
   private var labels = MarkdownLabels()
   private var renderGeneration = 0
+  private var renderInFlight = false
+  private var renderRequested = false
   private var renderedStreamKey: String?
   private var target = NSAttributedString()
+  private var targetStableLength = 0
   private var visibleLength = 0
+  private var appliedStableLength = 0
+  private var appliedConfiguration: NativeMarkdownRenderConfiguration?
   private var fadeSpans: [MarkdownFadeSpan] = []
   private var revealTimer: CADisplayLink?
   private var applyingSelection = false
@@ -317,6 +323,7 @@ final class TaskHandoffMarkdownView: ExpoView, UITextViewDelegate {
   private var quoteViews: [Int: NativeMarkdownBlockQuoteView] = [:]
   private var blockOverlaySyncScheduled = false
   private var syncingBlockOverlays = false
+  private var measuredHeightUpdateScheduled = false
   private var selectionDismissTap: UITapGestureRecognizer?
 
   required init(appContext: AppContext? = nil) {
@@ -343,13 +350,13 @@ final class TaskHandoffMarkdownView: ExpoView, UITextViewDelegate {
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    textView.frame = bounds
+    if textView.frame != bounds {
+      textView.frame = bounds
+    }
     let width = bounds.width
     if width > 0, abs(width - lastMeasuredWidth) > 0.5 {
       lastMeasuredWidth = width
       scheduleRender()
-    } else {
-      updateMeasuredHeight()
     }
     scheduleBlockOverlaySync()
   }
@@ -432,59 +439,70 @@ final class TaskHandoffMarkdownView: ExpoView, UITextViewDelegate {
 
   private func scheduleRender() {
     renderGeneration += 1
+    renderRequested = true
+    startPendingRenderIfNeeded()
+  }
+
+  private func startPendingRenderIfNeeded() {
+    guard !renderInFlight, renderRequested else { return }
+    renderRequested = false
+    renderInFlight = true
     let generation = renderGeneration
     let source = markdown
-    let appearance = appearance
-    let compact = compact
-    let trimEnd = trimEnd
-    let labels = labels
+    let configuration = NativeMarkdownRenderConfiguration(
+      appearance: appearance,
+      compact: compact,
+      labels: labels,
+      trimEnd: trimEnd,
+      width: max(lastMeasuredWidth, bounds.width)
+    )
     let streamKey = streamKey
     let streaming = streaming
-    let width = max(lastMeasuredWidth, bounds.width)
     parserQueue.async { [weak self] in
-      let rendered = NativeMarkdownRenderer.render(
+      guard let self else { return }
+      let rendered = self.renderCache.render(
         source,
-        appearance: appearance,
-        labels: labels,
-        compact: compact,
-        trimEnd: trimEnd,
-        streamKey: streamKey,
+        configuration: configuration,
         streaming: streaming,
-        width: width
+        streamKey: streamKey
       )
-      DispatchQueue.main.async {
-        guard let self, self.renderGeneration == generation else { return }
-        self.accept(rendered)
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        self.renderInFlight = false
+        if self.renderGeneration == generation {
+          self.accept(rendered)
+        }
+        self.startPendingRenderIfNeeded()
       }
     }
   }
 
-  private func accept(_ rendered: NSAttributedString) {
+  private func accept(_ rendered: NativeMarkdownRenderedDocument) {
     let streamChanged = renderedStreamKey != streamKey
+    let styleChanged = appliedConfiguration != rendered.configuration
     renderedStreamKey = streamKey
-    target = rendered
+    target = rendered.attributed
+    targetStableLength = rendered.stableLength
+    appliedConfiguration = rendered.configuration
 
     if selectionHolding {
       return
     }
-    if streamChanged || !streaming {
-      visibleLength = rendered.length
+    let currentlyVisible = textView.attributedText?.string ?? ""
+    if streamChanged || !streaming || styleChanged || !rendered.attributed.string.hasPrefix(currentlyVisible) {
+      visibleLength = rendered.attributed.length
+      appliedStableLength = min(targetStableLength, visibleLength)
       fadeSpans.removeAll()
-      applyVisibleTarget()
+      replaceVisibleStorage()
       stopRevealTimer()
+      scheduleMeasuredHeightUpdate()
+      scheduleBlockOverlaySync()
       return
     }
 
-    let currentlyVisible = textView.attributedText?.string ?? ""
-    guard rendered.string.hasPrefix(currentlyVisible) else {
-      visibleLength = rendered.length
-      fadeSpans.removeAll()
-      applyVisibleTarget()
-      stopRevealTimer()
-      return
-    }
-    visibleLength = min(visibleLength, rendered.length)
-    applyVisibleTarget()
+    visibleLength = min(visibleLength, target.length)
+    reconcileVisibleTail()
+    appliedStableLength = min(targetStableLength, visibleLength)
     startRevealTimerIfNeeded()
   }
 
@@ -514,36 +532,107 @@ final class TaskHandoffMarkdownView: ExpoView, UITextViewDelegate {
       let range = (target.string as NSString).rangeOfComposedCharacterSequences(
         for: NSRange(location: visibleLength, length: min(step, backlog))
       )
+      appendVisibleRange(range)
       visibleLength = min(target.length, NSMaxRange(range))
+      appliedStableLength = min(targetStableLength, visibleLength)
       fadeSpans.append(MarkdownFadeSpan(range: range, startedAt: now))
     }
-    fadeSpans.removeAll { now - $0.startedAt >= 0.16 }
-    applyVisibleTarget()
+    updateFadeSpans(at: now)
     if visibleLength >= target.length, fadeSpans.isEmpty {
       stopRevealTimer()
+      scheduleMeasuredHeightUpdate()
+      scheduleBlockOverlaySync()
     }
   }
 
-  private func applyVisibleTarget() {
+  private func reconcileVisibleTail() {
+    let tailStart = min(appliedStableLength, visibleLength)
+    guard tailStart < visibleLength, tailStart < target.length else { return }
+    replaceVisibleRange(NSRange(location: tailStart, length: visibleLength - tailStart))
+    fadeSpans.removeAll()
+  }
+
+  private func replaceVisibleStorage() {
     let selected = textView.selectedRange
-    let next = NSMutableAttributedString(
-      attributedString: target.attributedSubstring(from: NSRange(location: 0, length: min(visibleLength, target.length)))
-    )
-    applyFade(to: next)
+    let length = min(visibleLength, target.length)
+    let next = target.attributedSubstring(from: NSRange(location: 0, length: length))
     applyingSelection = true
     textView.textStorage.setAttributedString(next)
     if selected.location <= next.length {
       textView.selectedRange = NSRange(location: selected.location, length: min(selected.length, next.length - selected.location))
     }
     applyingSelection = false
-    updateMeasuredHeight()
+  }
+
+  private func replaceVisibleRange(_ range: NSRange) {
+    guard range.location >= 0,
+          range.length >= 0,
+          NSMaxRange(range) <= visibleLength,
+          NSMaxRange(range) <= target.length else { return }
+    let selected = textView.selectedRange
+    applyingSelection = true
+    textView.textStorage.replaceCharacters(
+      in: range,
+      with: target.attributedSubstring(from: range)
+    )
+    if selected.location <= textView.textStorage.length {
+      textView.selectedRange = NSRange(
+        location: selected.location,
+        length: min(selected.length, textView.textStorage.length - selected.location)
+      )
+    }
+    applyingSelection = false
+  }
+
+  private func appendVisibleRange(_ range: NSRange) {
+    guard range.length > 0,
+          range.location >= 0,
+          NSMaxRange(range) <= target.length else { return }
+    let selected = textView.selectedRange
+    applyingSelection = true
+    textView.textStorage.beginEditing()
+    textView.textStorage.append(target.attributedSubstring(from: range))
+    textView.textStorage.endEditing()
+    if selected.location <= textView.textStorage.length {
+      textView.selectedRange = NSRange(
+        location: selected.location,
+        length: min(selected.length, textView.textStorage.length - selected.location)
+      )
+    }
+    applyingSelection = false
+    scheduleMeasuredHeightUpdate()
     scheduleBlockOverlaySync()
+  }
+
+  private func updateFadeSpans(at now: CFTimeInterval) {
+    guard !fadeSpans.isEmpty else { return }
+    var active: [MarkdownFadeSpan] = []
+    active.reserveCapacity(fadeSpans.count)
+    for span in fadeSpans {
+      let progress = max(0, min(1, (now - span.startedAt) / 0.16))
+      let range = NSIntersectionRange(
+        span.range,
+        NSRange(location: 0, length: min(visibleLength, target.length))
+      )
+      if range.length > 0 {
+        target.enumerateAttribute(.foregroundColor, in: range) { raw, colorRange, _ in
+          guard let color = raw as? UIColor, NSMaxRange(colorRange) <= textView.textStorage.length else { return }
+          textView.textStorage.addAttribute(
+            .foregroundColor,
+            value: color.withAlphaComponent(CGFloat(progress)),
+            range: colorRange
+          )
+        }
+      }
+      if progress < 1 { active.append(span) }
+    }
+    fadeSpans = active
   }
 
   private func scheduleBlockOverlaySync() {
     guard !blockOverlaySyncScheduled else { return }
     blockOverlaySyncScheduled = true
-    DispatchQueue.main.async { [weak self] in
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
       guard let self else { return }
       self.blockOverlaySyncScheduled = false
       self.syncBlockOverlays()
@@ -568,7 +657,6 @@ final class TaskHandoffMarkdownView: ExpoView, UITextViewDelegate {
       attachments.append((attachment, range.location))
     }
 
-    layoutManager.ensureLayout(for: layoutManager.documentRange)
     var active = Set<String>()
     for (attachment, characterIndex) in attachments {
       let blockKey = attachment.blockKey
@@ -715,19 +803,6 @@ final class TaskHandoffMarkdownView: ExpoView, UITextViewDelegate {
     return fallback
   }
 
-  private func applyFade(to value: NSMutableAttributedString) {
-    let now = CACurrentMediaTime()
-    for span in fadeSpans {
-      let range = NSIntersectionRange(span.range, NSRange(location: 0, length: value.length))
-      guard range.length > 0 else { continue }
-      let progress = max(0, min(1, (now - span.startedAt) / 0.16))
-      value.enumerateAttribute(.foregroundColor, in: range) { raw, colorRange, _ in
-        guard let color = raw as? UIColor else { return }
-        value.addAttribute(.foregroundColor, value: color.withAlphaComponent(CGFloat(progress)), range: colorRange)
-      }
-    }
-  }
-
   private func updateMeasuredHeight() {
     let width = bounds.width
     guard width > 0 else { return }
@@ -735,6 +810,39 @@ final class TaskHandoffMarkdownView: ExpoView, UITextViewDelegate {
     guard measured.isFinite, abs(measured - lastMeasuredHeight) > 0.5 else { return }
     lastMeasuredHeight = measured
     setShadowNodeSize(Float(width), height: Float(max(1, measured)))
+  }
+
+  private func scheduleMeasuredHeightUpdate() {
+    guard !measuredHeightUpdateScheduled else { return }
+    measuredHeightUpdateScheduled = true
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.066) { [weak self] in
+      guard let self else { return }
+      self.measuredHeightUpdateScheduled = false
+      self.updateMeasuredHeight()
+    }
+  }
+
+  private func finishFadeSpans() {
+    guard !fadeSpans.isEmpty else { return }
+    for span in fadeSpans {
+      let range = NSIntersectionRange(
+        span.range,
+        NSRange(location: 0, length: min(visibleLength, target.length))
+      )
+      guard range.length > 0 else { continue }
+      target.enumerateAttribute(.foregroundColor, in: range) { raw, colorRange, _ in
+        guard let color = raw as? UIColor, NSMaxRange(colorRange) <= textView.textStorage.length else { return }
+        textView.textStorage.addAttribute(.foregroundColor, value: color, range: colorRange)
+      }
+    }
+    fadeSpans.removeAll()
+  }
+
+  private func resumeRevealAfterSelection() {
+    visibleLength = min(visibleLength, target.length)
+    reconcileVisibleTail()
+    appliedStableLength = min(targetStableLength, visibleLength)
+    startRevealTimerIfNeeded()
   }
 
   func textViewDidChangeSelection(_ textView: UITextView) {
@@ -745,10 +853,10 @@ final class TaskHandoffMarkdownView: ExpoView, UITextViewDelegate {
     if holding {
       installSelectionDismissTap()
       stopRevealTimer()
+      finishFadeSpans()
     } else {
       if !textView.isFirstResponder { removeSelectionDismissTap() }
-      applyVisibleTarget()
-      startRevealTimerIfNeeded()
+      resumeRevealAfterSelection()
     }
   }
 
@@ -759,8 +867,8 @@ final class TaskHandoffMarkdownView: ExpoView, UITextViewDelegate {
   func textViewDidEndEditing(_ textView: UITextView) {
     selectionHolding = false
     removeSelectionDismissTap()
-    applyVisibleTarget()
-    startRevealTimerIfNeeded()
+    finishFadeSpans()
+    resumeRevealAfterSelection()
   }
 
   func textView(
@@ -902,6 +1010,118 @@ private struct NativeMarkdownTableContent {
   }
 }
 
+private struct NativeMarkdownRenderConfiguration: Equatable {
+  let appearance: MarkdownAppearance
+  let compact: Bool
+  let labels: MarkdownLabels
+  let trimEnd: Bool
+  let width: CGFloat
+}
+
+private struct NativeMarkdownRenderedDocument {
+  let attributed: NSAttributedString
+  let configuration: NativeMarkdownRenderConfiguration
+  let stableLength: Int
+}
+
+private final class NativeMarkdownRenderCache {
+  private var configuration: NativeMarkdownRenderConfiguration?
+  private var streamKey: String?
+  private var state = NativeMarkdownStreamState.empty
+  private var stableAttributed: [Int: NSAttributedString] = [:]
+
+  func render(
+    _ source: String,
+    configuration: NativeMarkdownRenderConfiguration,
+    streaming: Bool,
+    streamKey: String?
+  ) -> NativeMarkdownRenderedDocument {
+    guard streaming, let streamKey else {
+      reset()
+      let attributed = NativeMarkdownRenderer.render(
+        source,
+        appearance: configuration.appearance,
+        labels: configuration.labels,
+        compact: configuration.compact,
+        trimEnd: configuration.trimEnd,
+        streamKey: streamKey,
+        streaming: false,
+        width: configuration.width
+      )
+      return NativeMarkdownRenderedDocument(
+        attributed: attributed,
+        configuration: configuration,
+        stableLength: attributed.length
+      )
+    }
+
+    if self.configuration != configuration || self.streamKey != streamKey {
+      reset()
+    }
+    self.configuration = configuration
+    self.streamKey = streamKey
+
+    let rewritten = !state.source.isEmpty && !source.hasPrefix(state.source)
+    state = NativeMarkdownStreamState.advance(state, to: source)
+    // A non-prefix update can reuse block ids for different content. Do not let
+    // attributed chunks from the previous stream source survive that rewrite.
+    if rewritten { stableAttributed.removeAll(keepingCapacity: true) }
+    let result = NSMutableAttributedString()
+    var activeIds = Set<Int>()
+    var stableLength = 0
+    for block in state.stableBlocks {
+      activeIds.insert(block.id)
+      let attributed = stableAttributed[block.id] ?? renderChunk(
+        block.source,
+        configuration: configuration,
+        streamKey: "\(streamKey):stable:\(block.id)"
+      )
+      stableAttributed[block.id] = attributed
+      result.append(attributed)
+      stableLength += attributed.length
+    }
+    stableAttributed = stableAttributed.filter { activeIds.contains($0.key) }
+
+    if !state.tailSource.isEmpty {
+      result.append(renderChunk(
+        state.tailSource,
+        configuration: configuration,
+        streamKey: "\(streamKey):tail:\(state.nextBlockId)"
+      ))
+    }
+
+    return NativeMarkdownRenderedDocument(
+      attributed: result,
+      configuration: configuration,
+      stableLength: stableLength
+    )
+  }
+
+  private func renderChunk(
+    _ source: String,
+    configuration: NativeMarkdownRenderConfiguration,
+    streamKey: String
+  ) -> NSAttributedString {
+    NativeMarkdownRenderer.render(
+      source,
+      appearance: configuration.appearance,
+      labels: configuration.labels,
+      compact: configuration.compact,
+      trimEnd: false,
+      streamKey: streamKey,
+      streaming: true,
+      width: configuration.width
+    )
+  }
+
+  private func reset() {
+    configuration = nil
+    streamKey = nil
+    state = .empty
+    stableAttributed.removeAll(keepingCapacity: true)
+  }
+}
+
 private enum NativeMarkdownRenderer {
   private static let listIndentStep: CGFloat = 24
 
@@ -924,7 +1144,7 @@ private enum NativeMarkdownRenderer {
           interpretedSyntax: .full,
           failurePolicy: .returnPartiallyParsedIfPossible,
           languageCode: nil,
-          appliesSourcePositionAttributes: true
+          appliesSourcePositionAttributes: false
         )
       )
     } catch {
@@ -939,6 +1159,7 @@ private enum NativeMarkdownRenderer {
     var tables: [Int: NativeMarkdownTableContent] = [:]
     let runs = Array(parsed.runs)
     let contexts = runs.map { blockContext($0.presentationIntent) }
+    let precedingBlockContexts = precedingBlockContexts(contexts)
     let streamIdentity = streamKey ?? "static"
     var blockOrdinal = 0
     func nextBlockKey(_ kind: NativeMarkdownBlockKind) -> String {
@@ -967,7 +1188,7 @@ private enum NativeMarkdownRenderer {
 
     for (index, run) in runs.enumerated() {
       let context = contexts[index]
-      let previousBlockContext = contexts[..<index].last { $0.identity != context.identity }
+      let previousBlockContext = precedingBlockContexts[index]
       let startsAfterTopLevelList = previousBlockContext?.listIdentities.first.map { listIdentity in
         !context.listIdentities.contains(listIdentity)
       } ?? false
@@ -1131,6 +1352,27 @@ private enum NativeMarkdownRenderer {
       @unknown default:
         break
       }
+    }
+    return result
+  }
+
+  private static func precedingBlockContexts(
+    _ contexts: [MarkdownBlockContext]
+  ) -> [MarkdownBlockContext?] {
+    var result = [MarkdownBlockContext?](repeating: nil, count: contexts.count)
+    var currentIdentity: Int?
+    var hasCurrentIdentity = false
+    var lastContextOfCurrentBlock: MarkdownBlockContext?
+    var contextBeforeCurrentBlock: MarkdownBlockContext?
+    for index in contexts.indices {
+      let context = contexts[index]
+      if !hasCurrentIdentity || context.identity != currentIdentity {
+        contextBeforeCurrentBlock = lastContextOfCurrentBlock
+        currentIdentity = context.identity
+        hasCurrentIdentity = true
+      }
+      result[index] = contextBeforeCurrentBlock
+      lastContextOfCurrentBlock = context
     }
     return result
   }

@@ -81,3 +81,72 @@ test("instance websocket proxy forwards browser control identity headers upstrea
     await app.close();
   }
 });
+
+test("local management proxy preserves sender provenance only for AI Session paths", async () => {
+  const app = Fastify();
+  const upstreamHeaders: Array<Record<string, string>> = [];
+  registerInstanceProxyRoutes(app, {
+    fetchImpl: async (_url, init) => {
+      upstreamHeaders.push(init?.headers as Record<string, string>);
+      return new Response(JSON.stringify({ data: { ok: true } }), { headers: { "content-type": "application/json" } });
+    },
+    metrics: createInstanceProxyMetrics(),
+    instanceBase: async () => "http://127.0.0.1:9",
+    syncModelEnvironment: async () => undefined,
+    preserveAiSessionSenderHeader: (_request, path) => path === "/api/ai-sessions",
+    diagnostic: () => undefined,
+  });
+
+  await app.listen({ host: "127.0.0.1", port: 0 });
+  const { port } = app.server.address() as AddressInfo;
+  const proxy = (path: string, sender: string) => fetch(`http://127.0.0.1:${port}/api/node-agent/instances/inst_test/proxy/raw`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      path,
+      method: "POST",
+      headers: { "x-task-handoff-ai-session-sender-control-plane-id": sender },
+    }),
+  });
+  try {
+    await proxy("/api/ai-sessions", "cpl_local");
+    await proxy("/api/ai-sessions/session/read", "cpl_spoofed");
+    assert.equal(upstreamHeaders[0]?.["x-task-handoff-ai-session-sender-control-plane-id"], "cpl_local");
+    assert.equal(upstreamHeaders[1]?.["x-task-handoff-ai-session-sender-control-plane-id"], undefined);
+  } finally {
+    await app.close();
+  }
+});
+
+test("trusted upstream headers replace a caller-supplied sender id", async () => {
+  const app = Fastify();
+  let upstreamHeaders: Record<string, string> | undefined;
+  registerInstanceProxyRoutes(app, {
+    fetchImpl: async (_url, init) => {
+      upstreamHeaders = init?.headers as Record<string, string>;
+      return new Response("{}", { headers: { "content-type": "application/json" } });
+    },
+    metrics: createInstanceProxyMetrics(),
+    instanceBase: async () => "http://127.0.0.1:9",
+    syncModelEnvironment: async () => undefined,
+    httpUpstreamHeaders: () => ({ "x-task-handoff-ai-session-sender-control-plane-id": "cpl_trusted" }),
+    diagnostic: () => undefined,
+  });
+
+  await app.listen({ host: "127.0.0.1", port: 0 });
+  const { port } = app.server.address() as AddressInfo;
+  try {
+    await fetch(`http://127.0.0.1:${port}/api/node-agent/instances/inst_test/proxy/raw`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        path: "/api/ai-sessions",
+        method: "POST",
+        headers: { "x-task-handoff-ai-session-sender-control-plane-id": "cpl_forged" },
+      }),
+    });
+    assert.equal(upstreamHeaders?.["x-task-handoff-ai-session-sender-control-plane-id"], "cpl_trusted");
+  } finally {
+    await app.close();
+  }
+});

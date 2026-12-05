@@ -62,7 +62,7 @@ export type CodexSubAgentUpdate = Omit<AiSessionSubAgent, "updatedAt"> & {
   observedAt?: string;
 };
 export type CodexAppServerEvent =
-  | { type: "thread"; thread: CodexThread }
+  | { type: "thread"; thread: CodexThread; historyAuthoritative?: boolean }
   | { type: "thread-status"; threadId: string; status: CodexThreadStatus }
   | { type: "thread-closed"; threadId: string }
   | { type: "thread-name"; threadId: string; name: string }

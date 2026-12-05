@@ -1,4 +1,4 @@
-import { Profiler, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ProfilerOnRenderCallback, type ReactNode } from 'react';
+import { memo, Profiler, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ProfilerOnRenderCallback, type ReactNode } from 'react';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
@@ -34,6 +34,7 @@ import { formatSessionTurnTime } from '../session-time';
 import { useSessionPreviewPresentation } from '../remote-desktop/session-preview-presentation';
 import { mobileWebMetric, mobileWebType } from '../components/mobile-web-typography';
 import { AnimatedDisclosure, DisclosureChevron, DisclosureChevronDown } from './AnimatedDisclosure';
+import { SessionDisclosureProvider, useSessionDisclosure } from './session-disclosure-state';
 import { getAiSessionViewPreferences, subscribeAiSessionViewPreferences, updateAiSessionViewPreferences } from './session-view-preferences';
 
 import { MessageAttachments, SessionAttachmentContext } from './MessageAttachments';
@@ -66,6 +67,7 @@ type DetailItem = {
   attachments?: AiSessionConversationAttachment[];
   mentions?: AiSessionMentionSpan[];
   activities?: AiSessionTimelineActivity[];
+  disclosureKey?: string;
   history?: DetailItem[];
   historyStatus?: MobileTurnTimelineState['status'];
   historyError?: string;
@@ -75,6 +77,55 @@ type DetailItem = {
   actions?: { timestamp?: string; continuable?: boolean };
 };
 export type SessionDetailMode = 'conversation' | 'turn';
+
+function sameDetailTurn(left?: DetailTurn, right?: DetailTurn) {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return left.id === right.id
+    && left.providerTurnId === right.providerTurnId
+    && left.status === right.status
+    && left.startedAt === right.startedAt
+    && left.updatedAt === right.updatedAt
+    && left.completedAt === right.completedAt;
+}
+
+function sameDetailValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return Array.isArray(left) && Array.isArray(right)
+      && left.length === right.length
+      && left.every((value, index) => sameDetailValue(value, right[index]));
+  }
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false;
+  const leftRecord = left as Record<string, unknown>;
+  const rightRecord = right as Record<string, unknown>;
+  const leftKeys = Object.keys(leftRecord);
+  return leftKeys.length === Object.keys(rightRecord).length
+    && leftKeys.every((key) => Object.prototype.hasOwnProperty.call(rightRecord, key)
+      && sameDetailValue(leftRecord[key], rightRecord[key]));
+}
+
+export function sameDetailItem(left: DetailItem, right: DetailItem) {
+  if (left === right) return true;
+  return left.id === right.id
+    && left.role === right.role
+    && left.streamKey === right.streamKey
+    && left.streaming === right.streaming
+    && left.text === right.text
+    && left.messageId === right.messageId
+    && sameDetailValue(left.attachments, right.attachments)
+    && sameDetailValue(left.mentions, right.mentions)
+    && sameDetailValue(left.activities, right.activities)
+    && left.disclosureKey === right.disclosureKey
+    && sameDetailValue(left.history, right.history)
+    && left.historyStatus === right.historyStatus
+    && left.historyError === right.historyError
+    && left.activityStatus === right.activityStatus
+    && sameDetailTurn(left.turn, right.turn)
+    && left.interactive === right.interactive
+    && left.actions?.timestamp === right.actions?.timestamp
+    && left.actions?.continuable === right.actions?.continuable;
+}
 
 export function SessionDetail({
   client,
@@ -483,8 +534,9 @@ export function SessionDetail({
   const listEmptyComponent = contentLoading ? null : <EmptyState icon="chatbubble-outline" iconSize={26} message={t('sessions.noMessages')} style={styles.conversationEmpty} />;
   const renderDetailItem = ({ item }: { item: DetailItem }) => <View
     testID={`session-detail-item-${item.role}`}
-  ><DetailItemContent conversation={selectedMode === 'conversation'} item={item} onAddToConversation={onAddToConversation} onContinueFromTurn={onContinueFromTurn} onLoadTimeline={onLoadTimeline} onLoadToolActivity={toolActivityEnabled ? onLoadToolActivity : undefined} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} onRetryTimeline={onRetryTimeline} trimEnd={trimEndItemIds.has(item.id)} /></View>;
+  ><MemoizedDetailItemContent conversation={selectedMode === 'conversation'} item={item} onAddToConversation={onAddToConversation} onContinueFromTurn={onContinueFromTurn} onLoadTimeline={onLoadTimeline} onLoadToolActivity={toolActivityEnabled ? onLoadToolActivity : undefined} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} onRetryTimeline={onRetryTimeline} trimEnd={trimEndItemIds.has(item.id)} /></View>;
   return (
+    <SessionDisclosureProvider scope={`${instanceId ?? ''}\u0000${session.id}`}>
     <SessionAttachmentContext.Provider value={instanceId && session ? { client, instanceId, sessionId: session.id } : undefined}>
     <Profiler id="detail" onRender={recordDetailRender}>
       <>
@@ -585,6 +637,7 @@ export function SessionDetail({
       </>
     </Profiler>
     </SessionAttachmentContext.Provider>
+    </SessionDisclosureProvider>
   );
 }
 
@@ -715,7 +768,12 @@ function turnTimelineDetailItems(turn: DetailTurn, timeline: readonly AiSessionT
       }
       const previous = items.at(-1);
       if (previous?.role === 'activity') previous.activities!.push(item);
-      else items.push({ id: `timeline-activities:${item.id}`, role: 'activity', activities: [item] });
+      else items.push({
+        id: `timeline-activities:${item.id}`,
+        role: 'activity',
+        activities: [item],
+        disclosureKey: `${turn.id}:activities:${previous?.id ?? 'start'}`,
+      });
     } else items.push({
       id: `timeline:${item.id}`,
       role: item.type === 'user-message' ? 'user' : 'assistant',
@@ -770,7 +828,7 @@ function appendCurrentActivity(items: DetailItem[], text: string, turn: DetailTu
   const notices = items.slice(splitIndex).filter((item) => item.role === 'error' || item.role === 'warning');
   const activityHistory: DetailItem[] = window
     ? window.status === 'ready' && window.items.length
-      ? [{ id: `${turn.id}:tool-window`, role: 'activity', activities: [...window.items] }]
+      ? [{ id: `${turn.id}:tool-window`, role: 'activity', activities: [...window.items], disclosureKey: `${turn.id}:tool-window` }]
       : []
     : trailing;
   const currentActivity: DetailItem = {
@@ -817,13 +875,13 @@ function DetailItemContent({
 }) {
   const { colors } = useMobileTheme();
   const { t } = useI18n();
-  if (item.role === 'activity') return <TimelineActivityGroup activities={item.activities ?? []} />;
-  if (item.role === 'history') return <TimelineHistory error={item.historyError} items={item.history ?? []} onAddToConversation={onAddToConversation} onLoad={item.turn && onLoadTimeline ? () => onLoadTimeline(item.turn!) : undefined} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} onRetry={item.turn && onRetryTimeline ? () => onRetryTimeline(item.turn!) : undefined} status={item.historyStatus} turn={item.turn} />;
+  if (item.role === 'activity') return <TimelineActivityGroup activities={item.activities ?? []} disclosureKey={item.disclosureKey ?? item.id} />;
+  if (item.role === 'history') return <TimelineHistory disclosureKey={item.id} error={item.historyError} items={item.history ?? []} onAddToConversation={onAddToConversation} onLoad={item.turn && onLoadTimeline ? () => onLoadTimeline(item.turn!) : undefined} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} onRetry={item.turn && onRetryTimeline ? () => onRetryTimeline(item.turn!) : undefined} status={item.historyStatus} turn={item.turn} />;
   if (item.role === 'current') return <TimelineCurrentActivity item={item} onLoad={item.turn && onLoadToolActivity ? () => onLoadToolActivity(item.turn!) : undefined} onAddToConversation={onAddToConversation} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} />;
   if (item.role === 'user') return <View style={styles.userMessage}>
     {item.messageId && item.attachments?.length ? <MessageAttachments attachments={item.attachments} messageId={item.messageId} /> : null}
     {item.text?.trim() ? <View style={[conversation ? styles.conversationUser : styles.promptBlock, { backgroundColor: colors.workbenchSelectionBackground }]} testID="session-user-message">
-      <CollapsibleUserMessage key={item.id}>
+      <CollapsibleUserMessage contentKey={item.text} key={item.id}>
         <SessionUserMessageContent mentions={item.mentions} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} text={item.text} />
       </CollapsibleUserMessage>
     </View> : null}
@@ -835,6 +893,20 @@ function DetailItemContent({
   if (item.role === 'warning') return <RetryWarning text={item.text ?? ''} />;
   return <View style={[styles.errorBlock, { backgroundColor: colors.errorSoft }]}><Icon color={colors.error} name="alert-circle" size={16} /><View style={styles.errorText}><Text style={[styles.role, { color: colors.error }]}>{t('sessions.error')}</Text><MarkdownContent onAddToConversation={onAddToConversation} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile}>{item.text ?? ''}</MarkdownContent></View></View>;
 }
+
+const MemoizedDetailItemContent = memo(DetailItemContent, (previous, next) => (
+  previous.conversation === next.conversation
+  && previous.timelineNested === next.timelineNested
+  && previous.trimEnd === next.trimEnd
+  && sameDetailItem(previous.item, next.item)
+  && previous.onAddToConversation === next.onAddToConversation
+  && previous.onContinueFromTurn === next.onContinueFromTurn
+  && previous.onLoadTimeline === next.onLoadTimeline
+  && previous.onLoadToolActivity === next.onLoadToolActivity
+  && previous.onOpenBuiltinBrowser === next.onOpenBuiltinBrowser
+  && previous.onOpenFile === next.onOpenFile
+  && previous.onRetryTimeline === next.onRetryTimeline
+));
 
 function MessageActions({ item, onContinueFromTurn }: { item: DetailItem; onContinueFromTurn?(turn: DetailTurn): void }) {
   const { colors } = useMobileTheme();
@@ -868,6 +940,7 @@ function MessageActions({ item, onContinueFromTurn }: { item: DetailItem; onCont
 }
 
 function TimelineHistory({
+  disclosureKey,
   error,
   items,
   onAddToConversation,
@@ -878,6 +951,7 @@ function TimelineHistory({
   status = 'ready',
   turn,
 }: {
+  disclosureKey: string;
   error?: string;
   items: readonly DetailItem[];
   onAddToConversation?(text: string): void;
@@ -890,11 +964,11 @@ function TimelineHistory({
 }) {
   const { colors } = useMobileTheme();
   const { t } = useI18n();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, toggleExpanded] = useSessionDisclosure(disclosureKey);
   const processedLabel = useProcessedLabel(turn, t);
   const toggleHistory = () => {
     const next = !expanded;
-    setExpanded(next);
+    toggleExpanded();
     if (next && ['idle', 'stale'].includes(status)) onLoad?.();
   };
   if (!items.length && status === 'idle') return <Pressable accessibilityLabel={t('sessions.timelineDetails')} accessibilityRole="button" onPress={toggleHistory} style={styles.timelineHistoryHeader} testID="session-timeline-load-button">
@@ -905,7 +979,7 @@ function TimelineHistory({
     <ActivityIndicator animating color={colors.textMuted} size="small" testID="session-timeline-loading-indicator" />
     <Text style={[styles.timelineHistoryTitle, { color: colors.textMuted }]}>{processedLabel} · {t('sessions.timelineLoading')}</Text>
   </View>;
-  if (!items.length && status === 'error') return <Pressable accessibilityRole="button" onPress={() => { setExpanded(true); onRetry?.(); }} style={styles.timelineHistoryHeader}>
+  if (!items.length && status === 'error') return <Pressable accessibilityRole="button" onPress={() => { if (!expanded) toggleExpanded(); onRetry?.(); }} style={styles.timelineHistoryHeader}>
     <ChevronRight color={colors.textMuted} size={mobileWebMetric(15)} />
     <Text style={[styles.timelineHistoryTitle, { color: colors.textMuted }]}>{processedLabel} · {t('sessions.timelineLoadFailed')}</Text>
     {error ? <Text numberOfLines={1} style={[styles.timelineHistoryError, { color: colors.textMuted }]}>{error}</Text> : null}
@@ -920,7 +994,7 @@ function TimelineHistory({
       <Text style={[styles.timelineHistoryTitle, { color: colors.textMuted }]}>{processedLabel}</Text>
     </Pressable>
     <AnimatedDisclosure expanded={expanded} spacing={mobileWebMetric(12)}>
-      <View style={[styles.timelineHistoryItems, { borderLeftColor: colors.border }]} testID="session-timeline-history-items">{items.map((item) => <DetailItemContent conversation={false} item={item} key={item.id} onAddToConversation={onAddToConversation} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} timelineNested />)}</View>
+      <View style={[styles.timelineHistoryItems, { borderLeftColor: colors.border }]} testID="session-timeline-history-items">{items.map((item) => <MemoizedDetailItemContent conversation={false} item={item} key={item.id} onAddToConversation={onAddToConversation} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} timelineNested />)}</View>
     </AnimatedDisclosure>
   </View>;
 }
@@ -965,8 +1039,8 @@ function TimelineCurrentActivity({ item, onLoad, onAddToConversation, onOpenBuil
   const interactive = Boolean(item.interactive);
   const status = item.activityStatus ?? 'idle';
   const failed = status === 'error';
-  const revealed = Boolean(interactive && preferredExpanded && (status === 'ready' || !onLoad));
-  const loading = Boolean(interactive && preferredExpanded && !revealed && status !== 'error');
+  const revealed = Boolean(interactive && preferredExpanded);
+  const loading = Boolean(interactive && preferredExpanded && status !== 'ready' && status !== 'error' && onLoad);
   const onLoadRef = useRef(onLoad);
   useEffect(() => {
     onLoadRef.current = onLoad;
@@ -999,9 +1073,16 @@ function TimelineCurrentActivity({ item, onLoad, onAddToConversation, onOpenBuil
     {interactive ? <Pressable accessibilityRole="button" accessibilityState={{ busy: loading, expanded: revealed }} onPress={toggleExpanded} style={styles.currentActivityHeader}>{content}</Pressable>
       : <View style={styles.currentActivityHeader}>{content}</View>}
     {failed ? <Text accessibilityLiveRegion="polite" style={[styles.currentActivityError, { color: colors.textMuted }]}>{t('sessions.timelineLoadFailed')}</Text> : null}
-    <AnimatedDisclosure expanded={revealed} spacing={mobileWebMetric(6)} testID="session-current-activity-disclosure"><View style={styles.currentActivityItems} testID="session-current-activity-items">{nodes.length ? nodes.map((node) => node.role === 'activity'
-      ? <TimelineActivityGroup activities={node.activities ?? []} key={node.id} summaryVisible={false} />
-      : <DetailItemContent conversation={false} item={node} key={node.id} onAddToConversation={onAddToConversation} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} timelineNested />) : <Text style={[styles.currentActivityEmpty, { color: colors.textMuted }]}>{t('sessions.timelineNoActivities')}</Text>}</View></AnimatedDisclosure>
+    <AnimatedDisclosure expanded={revealed} spacing={mobileWebMetric(6)} testID="session-current-activity-disclosure">
+      <View style={styles.currentActivityItems} testID="session-current-activity-items">
+        {loading ? <View accessibilityState={{ busy: true }} style={styles.currentActivityLoading} testID="session-current-activity-loading-content"><ActivityIndicator animating color={colors.textMuted} size="small" /></View>
+          : nodes.length ? nodes.map((node) => node.role === 'activity'
+            ? <TimelineActivityGroup activities={node.activities ?? []} disclosureKey={node.id} key={node.id} summaryVisible={false} />
+            : <MemoizedDetailItemContent conversation={false} item={node} key={node.id} onAddToConversation={onAddToConversation} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} timelineNested />)
+            : status === 'error' ? null
+              : <Text style={[styles.currentActivityEmpty, { color: colors.textMuted }]}>{t('sessions.timelineNoActivities')}</Text>}
+      </View>
+    </AnimatedDisclosure>
   </View>;
 }
 
@@ -1265,6 +1346,7 @@ const styles = StyleSheet.create({
   currentActivityEmpty: { fontSize: mobileWebType.small, lineHeight: mobileWebType.smallLine },
   currentActivityError: { fontSize: mobileWebType.small, lineHeight: mobileWebType.smallLine },
   currentActivityItems: { gap: mobileWebMetric(6) },
+  currentActivityLoading: { alignItems: 'center', minHeight: mobileWebType.bodyLine, justifyContent: 'center' },
   conversationEmpty: { paddingVertical: 32 },
   userMessage: { alignSelf: 'flex-end', maxWidth: '90%', minWidth: 0 },
   assistantMessage: { alignSelf: 'stretch', minWidth: 0 },

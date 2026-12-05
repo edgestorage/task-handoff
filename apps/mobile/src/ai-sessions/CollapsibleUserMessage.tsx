@@ -1,5 +1,5 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
+import { Pressable, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 import Animated, { Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
@@ -9,16 +9,34 @@ import { useI18n } from '../i18n';
 import { DisclosureChevron } from './AnimatedDisclosure';
 
 /** Measure the full Markdown, keeping its links and block formatting intact. */
-export function CollapsibleUserMessage({ children }: { children: ReactNode }) {
+export function CollapsibleUserMessage({ children, contentKey }: { children: ReactNode; contentKey?: string }) {
   const { colors } = useMobileTheme();
   const { t } = useI18n();
   const { fontScale } = useWindowDimensions();
   const [expanded, setExpanded] = useState(false);
-  const [contentHeight, setContentHeight] = useState(0);
+  const [measurement, setMeasurement] = useState<{
+    contentKey?: string;
+    fontScale: number;
+    height: number;
+    width: number;
+  }>();
   const gradientId = useId();
   const progress = useSharedValue(0);
   const collapsedHeight = SAFE_MARKDOWN_BODY_LINE_HEIGHT * fontScale * 4;
-  const overflowing = contentHeight > collapsedHeight + 1;
+  const measuring = !measurement
+    || measurement.contentKey !== contentKey
+    || measurement.fontScale !== fontScale;
+  const contentHeight = measuring ? 0 : measurement.height;
+  const overflowing = !measuring && contentHeight > collapsedHeight + 1;
+
+  const measureContent = useCallback((event: LayoutChangeEvent) => {
+    const { height, width } = event.nativeEvent.layout;
+    if (measuring) {
+      setMeasurement({ contentKey, fontScale, height, width });
+      return;
+    }
+    if (Math.abs(width - measurement.width) > 0.5) setMeasurement(undefined);
+  }, [contentKey, fontScale, measurement, measuring]);
 
   useEffect(() => {
     progress.value = withTiming(expanded ? 1 : 0, {
@@ -36,8 +54,8 @@ export function CollapsibleUserMessage({ children }: { children: ReactNode }) {
   // Keep the toggle directly inside the padded bubble so its hitSlop can use
   // that padding instead of being clipped by an extra wrapper's bounds.
   return <>
-    <Animated.View style={[styles.viewport, viewportStyle]} testID="user-message-viewport">
-      <View onLayout={(event) => setContentHeight(event.nativeEvent.layout.height)} style={styles.content} testID="user-message-full-content">
+    <Animated.View style={[styles.viewport, measuring && styles.measuring, !measuring && viewportStyle]} testID="user-message-viewport">
+      <View onLayout={measureContent} style={styles.content} testID="user-message-full-content">
         {children}
       </View>
       {overflowing ? <Animated.View
@@ -61,7 +79,7 @@ export function CollapsibleUserMessage({ children }: { children: ReactNode }) {
     {overflowing ? <Pressable
       accessibilityRole="button"
       accessibilityState={{ expanded }}
-      hitSlop={10}
+      hitSlop={11}
       onPress={() => setExpanded((value) => !value)}
       style={({ pressed }) => [styles.toggle, pressed && styles.pressed]}
     >
@@ -73,10 +91,11 @@ export function CollapsibleUserMessage({ children }: { children: ReactNode }) {
 
 const styles = StyleSheet.create({
   viewport: { overflow: 'hidden' },
+  measuring: { opacity: 0 },
   // Keep the measured child at its natural height even inside the clipped viewport.
   content: { flexShrink: 0 },
   fade: { position: 'absolute', bottom: 0, left: 0, right: 0 },
-  toggle: { alignSelf: 'flex-end', flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 4, minHeight: 28, minWidth: 48 },
+  toggle: { alignSelf: 'flex-end', flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 4, minHeight: 22, minWidth: 48 },
   label: { fontSize: 12, fontWeight: '400' },
   pressed: { opacity: 0.65 },
 });

@@ -229,6 +229,50 @@ test("debug access waits for a host without polling and exposes only an opaque r
   assert.equal(harness.published.filter((event) => event.type === "th-mini-app.debug.request.changed").length, 1);
 });
 
+test("a pending debug request adopts a newer expected Control Plane", async () => {
+  const harness = createHarness();
+  const first = await harness.service.access(instanceId, sessionId, { appId, expectedRevision: record.revision }, controlPlaneId);
+  assert.equal(first.status, "pending");
+
+  harness.advance(1_000);
+  const updated = await harness.service.access(instanceId, sessionId, { appId, expectedRevision: record.revision }, otherControlPlaneId);
+  assert.equal(updated.status, "pending");
+  assert.equal(updated.requestRef, first.requestRef);
+  const request = harness.service.requestSnapshot(instanceId, controlPlaneId).requests[0];
+  assert.equal(request?.requestRef, first.requestRef);
+  assert.equal(request?.expectedControlPlaneId, otherControlPlaneId);
+  assert.equal(request?.updatedAt, new Date(Date.parse(timestamp) + 1_000).toISOString());
+  assert.deepEqual(
+    harness.published
+      .filter((event) => event.type === "th-mini-app.debug.request.changed")
+      .map((event) => event.expectedControlPlaneId),
+    [controlPlaneId, otherControlPlaneId],
+  );
+
+  harness.advance(1_000);
+  const thirdControlPlaneId = "cpl_third";
+  const polled = await harness.service.access(instanceId, sessionId, { requestRef: first.requestRef }, thirdControlPlaneId);
+  assert.equal(polled.requestRef, first.requestRef);
+  assert.equal(harness.service.request(first.requestRef!)?.expectedControlPlaneId, thirdControlPlaneId);
+  assert.equal(
+    harness.service.request(first.requestRef!)?.updatedAt,
+    new Date(Date.parse(timestamp) + 2_000).toISOString(),
+  );
+
+  harness.advance(1_000);
+  const withoutExpected = await harness.service.access(instanceId, sessionId, { appId, expectedRevision: record.revision });
+  assert.equal(withoutExpected.requestRef, first.requestRef);
+  assert.equal(harness.service.request(withoutExpected.requestRef!)?.expectedControlPlaneId, thirdControlPlaneId);
+  assert.equal(
+    harness.service.request(withoutExpected.requestRef!)?.updatedAt,
+    new Date(Date.parse(timestamp) + 2_000).toISOString(),
+  );
+  assert.equal(
+    harness.published.filter((event) => event.type === "th-mini-app.debug.request.changed").length,
+    3,
+  );
+});
+
 test("host request creation is idempotent and only one host can claim it", async () => {
   const harness = createHarness();
   const first = await harness.service.requestHost(instanceId, appId, { expectedRevision: record.revision }, hostActorRef);

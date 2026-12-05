@@ -33,6 +33,7 @@ import {
   StoryAgentActionRunInputSchema,
   sanitizeStoryAgentToolPolicySettings,
 } from "@task-handoff/protocol/story-agent-tools";
+import { AI_SESSION_SENDER_CONTROL_PLANE_HEADER } from "@task-handoff/protocol/ai-sessions";
 import {
   nodeAgentCapabilitiesFromPublicNode,
   supportsNodeAssistantStories,
@@ -203,11 +204,19 @@ export function registerStoryRoutes(app: FastifyInstance, service: ControlPlaneS
       input: StoryDecisionDecideInputSchema,
     }).strict().parse(request.body);
     await requireStoryOnNode(service, storyId, body.nodeId);
+    await service.prepareNodeAgentSenderIdentity(body.nodeId);
     return { data: StoryDecisionSchema.parse(await nodeJson(
       service,
       body.nodeId,
       `/stories/${encodeURIComponent(storyId)}/decisions/${encodeURIComponent(decisionId)}/decide`,
-      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body.input) },
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [AI_SESSION_SENDER_CONTROL_PLANE_HEADER]: service.proxyPrivateStore.controlPlaneId(),
+        },
+        body: JSON.stringify(body.input),
+      },
     )) };
   });
 
@@ -233,11 +242,19 @@ export function registerStoryRoutes(app: FastifyInstance, service: ControlPlaneS
       input: StoryAgentActionRunInputSchema.omit({ actionId: true }),
     }).strict().parse(request.body);
     await requireStoryOnNode(service, storyId, body.nodeId);
+    await service.prepareNodeAgentSenderIdentity(body.nodeId);
     return { data: StoryActionRunResultSchema.parse(await nodeJson(
       service,
       body.nodeId,
       `/stories/${encodeURIComponent(storyId)}/actions/${encodeURIComponent(actionId)}/run`,
-      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body.input) },
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [AI_SESSION_SENDER_CONTROL_PLANE_HEADER]: service.proxyPrivateStore.controlPlaneId(),
+        },
+        body: JSON.stringify(body.input),
+      },
     )) };
   });
 
@@ -311,8 +328,14 @@ export function registerStoryRoutes(app: FastifyInstance, service: ControlPlaneS
   app.post("/api/stories/:storyId/automations/:automationId/run", async (request) => {
     const { storyId, automationId } = StoryAutomationRouteSchema.parse(request.params);
     const body = z.object({ nodeId: z.string().trim().min(1).max(120), input: StoryAutomationManualRunInputSchema }).strict().parse(request.body);
+    await service.prepareNodeAgentSenderIdentity(body.nodeId);
     return { data: StoryAutomationRunSchema.parse(await nodeJson(service, body.nodeId, `/stories/${encodeURIComponent(storyId)}/automations/${encodeURIComponent(automationId)}/run`, {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body.input),
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [AI_SESSION_SENDER_CONTROL_PLANE_HEADER]: service.proxyPrivateStore.controlPlaneId(),
+      },
+      body: JSON.stringify(body.input),
     })) };
   });
 

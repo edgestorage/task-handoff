@@ -154,6 +154,11 @@ test("node joined events invalidate authoritative topology", () => {
   );
 });
 
+test("browser events are consumed by browser surfaces without global query invalidation", () => {
+  assert.deepEqual(controlPlaneEventDomains([{ type: "browser.access.request.changed", topic: "browser" }]), []);
+  assert.deepEqual(controlPlaneDomainQueryKeys(controlPlaneEventDomains([{ type: "browser.access.request.changed", topic: "browser" }])), []);
+});
+
 
 test("TURN configuration and account events recover their own authoritative snapshots", () => {
   assert.deepEqual(controlPlaneEventDomains([{ type: "desktop-turn.updated", topic: "system" }]), ["desktopTurn"]);

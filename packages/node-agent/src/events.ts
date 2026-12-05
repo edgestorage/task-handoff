@@ -872,6 +872,7 @@ export class NodeAgentInstanceEventForwarder {
         topics: [
           ...(needsAiSessionAuthority ? [AiSessionEventTopic] : []),
           "apps",
+          "browser",
           "thctl.instance-connections.changed",
         ],
       }));
@@ -882,7 +883,7 @@ export class NodeAgentInstanceEventForwarder {
     const messageSubscriptionRequests = subscriptions.flatMap((entry) => entry?.messageSubscriptionRequests ?? [])
       .filter((entry) => entry.instanceId === instanceId).slice(0, 1_000);
     if (legacyAll) {
-      this.sendInstanceSubscriptionFrame(socket, JSON.stringify({ v: 1, type: "subscribe", eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION, aiSessionHierarchy: { subagents: true, nextInputSuggestion: true }, topics: [AiSessionEventTopic, "app.sessions", "apps", "instances"],
+      this.sendInstanceSubscriptionFrame(socket, JSON.stringify({ v: 1, type: "subscribe", eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION, aiSessionHierarchy: { subagents: true, nextInputSuggestion: true }, topics: [AiSessionEventTopic, "app.sessions", "apps", "instances", "browser"],
         ...(messageSubscriptionRequests.length ? { aiSessionTransient: { messageDeltas: { allInstances: true }, timelineAllSessions: true, messageSubscriptionRequests } } : {}),
       }));
       return;
@@ -907,6 +908,7 @@ export class NodeAgentInstanceEventForwarder {
         "app.sessions",
         "apps",
         "instances",
+        "browser",
       ],
       aiSessionTransient: {
         ...(replaySince ? { replaySince } : {}),

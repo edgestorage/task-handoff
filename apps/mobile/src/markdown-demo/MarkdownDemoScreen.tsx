@@ -13,6 +13,7 @@ import { useI18n } from '../i18n';
 import { openSystemLink } from '../platform/links';
 
 type MarkdownDensity = 'standard' | 'compact';
+type MarkdownFixture = 'default' | 'long';
 type MarkdownRenderer = 'native' | 'safe';
 
 export const markdownDemoSource = [
@@ -82,15 +83,57 @@ export const markdownDemoSource = [
   '页面底部保留最后一行，用来检查段落间距和滚动边界。原生 Markdown 渲染会继续沿用当前会话页的样式与安全链路。',
 ].join('\n');
 
-export function MarkdownDemoScreen() {
+export function createMarkdownDemoLongSource(minimumLength = 60_000) {
+  const sections: string[] = ['# 长文本流式性能测试', '', '用于验证原生 Markdown 在长回复中的解析、布局和滚动稳定性。'];
+  let section = 0;
+  while (sections.join('\n\n').length < minimumLength) {
+    section += 1;
+    const code = section % 4 === 0 ? [
+      '```ts',
+      `type Section${section} = { index: number; label: string };`,
+      `export const section${section}: Section${section} = { index: ${section}, label: 'Section ${section}' };`,
+      '```',
+    ].join('\n') : '';
+    const table = section % 7 === 0 ? [
+      '| 项目 | 状态 | 说明 |',
+      '| --- | --- | --- |',
+      `| Section ${section} | streaming | 长文本中的表格仍保持横向滚动 |`,
+      `| Delta ${section} | stable | 已完成块不再重复解析 |`,
+    ].join('\n') : '';
+    const body = [
+      `## 第 ${section} 节`,
+      '',
+      `这是一段用于压力测试的长正文。它会包含 **粗体**、*斜体*、\`inline code\` 和 [链接](https://example.com/section-${section})。当输出持续增长时，已完成的段落应保持稳定，只有当前尾部需要重新解析。第 ${section} 节还会重复较长中文内容，用来模拟真实 AI 回复中的说明、步骤和结论。`,
+      '',
+      `- 第 ${section} 节检查项一：流式追加不重建整段 attributed string。`,
+      `- 第 ${section} 节检查项二：高度与附件布局按节流频率更新。`,
+      `- 第 ${section} 节检查项三：历史内容在持续输出时保持可滚动和可选择。`,
+    ];
+    if (code) body.push('', code);
+    if (table) body.push('', table);
+    body.push('', '---');
+    sections.push(body.join('\n'));
+  }
+  return sections.join('\n\n');
+}
+
+export function MarkdownDemoScreen({
+  autoStream = false,
+  initialFixture = 'default',
+}: {
+  autoStream?: boolean;
+  initialFixture?: MarkdownFixture;
+} = {}) {
   const { colors } = useMobileTheme();
   const { t } = useI18n();
   const insets = useSafeAreaInsets();
+  const longSource = useMemo(() => createMarkdownDemoLongSource(), []);
   const [density, setDensity] = useState<MarkdownDensity>('standard');
+  const [fixture, setFixture] = useState<MarkdownFixture>(initialFixture);
   const [renderer, setRenderer] = useState<MarkdownRenderer>('native');
-  const [markdownValue, setMarkdownValue] = useState(markdownDemoSource);
+  const [markdownValue, setMarkdownValue] = useState(initialFixture === 'long' ? longSource : markdownDemoSource);
   const [streaming, setStreaming] = useState(false);
-  const [streamKey, setStreamKey] = useState('markdown-demo-static');
+  const [streamKey, setStreamKey] = useState(`markdown-demo-${initialFixture}-static`);
   const [markdownWidth, setMarkdownWidth] = useState(0);
   const [nativeLinkMenu, setNativeLinkMenu] = useState<{ anchor: FloatingMenuAnchor; url: string }>();
   const scrollRef = useRef<ScrollView>(null);
@@ -124,10 +167,26 @@ export function MarkdownDemoScreen() {
     if (streamTimer.current) clearTimeout(streamTimer.current);
   }, []);
 
+  const selectFixture = useCallback((next: MarkdownFixture) => {
+    if (streamTimer.current) clearTimeout(streamTimer.current);
+    streamTimer.current = undefined;
+    const source = next === 'long' ? longSource : markdownDemoSource;
+    setFixture(next);
+    setMarkdownValue(source);
+    setStreaming(false);
+    setStreamKey(`markdown-demo-${next}-${Date.now()}`);
+    setNativeLinkMenu(undefined);
+    scrollRef.current?.scrollTo({ animated: false, y: 0 });
+  }, [longSource]);
+
   const startStreaming = useCallback(() => {
     if (streamTimer.current) clearTimeout(streamTimer.current);
-    const graphemes = Array.from(markdownDemoSource);
+    const source = fixture === 'long' ? longSource : markdownDemoSource;
+    const graphemes = Array.from(source);
+    const chunkSize = fixture === 'long' ? 180 : 6;
+    const delayMs = fixture === 'long' ? 16 : 28;
     let cursor = 0;
+    let visible = '';
     setMarkdownValue('');
     setStreamKey(`markdown-demo-${Date.now()}`);
     setStreaming(true);
@@ -135,17 +194,27 @@ export function MarkdownDemoScreen() {
     scrollRef.current?.scrollTo({ animated: false, y: 0 });
 
     const appendChunk = () => {
-      cursor = Math.min(graphemes.length, cursor + 6);
-      setMarkdownValue(graphemes.slice(0, cursor).join(''));
+      const next = Math.min(graphemes.length, cursor + chunkSize);
+      visible += graphemes.slice(cursor, next).join('');
+      cursor = next;
+      setMarkdownValue(visible);
       if (cursor >= graphemes.length) {
         streamTimer.current = undefined;
         setStreaming(false);
         return;
       }
-      streamTimer.current = setTimeout(appendChunk, 28);
+      streamTimer.current = setTimeout(appendChunk, delayMs);
     };
     streamTimer.current = setTimeout(appendChunk, 120);
-  }, []);
+  }, [fixture, longSource]);
+
+  const autoStreamPending = useRef(autoStream);
+  useEffect(() => {
+    if (!autoStreamPending.current) return;
+    autoStreamPending.current = false;
+    const timer = setTimeout(startStreaming, 300);
+    return () => clearTimeout(timer);
+  }, [startStreaming]);
 
   return (
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
@@ -173,13 +242,24 @@ export function MarkdownDemoScreen() {
             testID="markdown-demo-density"
             value={density}
           />
+          <AnimatedSegmentedControl<MarkdownFixture>
+            accessibilityLabel="Markdown 测试内容"
+            labelStyle={styles.segmentLabel}
+            onChange={selectFixture}
+            options={[
+              { label: '示例', testID: 'markdown-demo-fixture-default', value: 'default' },
+              { label: '长文本', testID: 'markdown-demo-fixture-long', value: 'long' },
+            ]}
+            testID="markdown-demo-fixture"
+            value={fixture}
+          />
         </View>
 
         <View style={[styles.preview, { backgroundColor: colors.background, borderColor: colors.border }]} testID="markdown-demo-preview">
           <View style={[styles.previewHeader, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
             <Text style={[styles.previewTitle, { color: colors.text }]}>Assistant response</Text>
             <Text style={[styles.previewMeta, { color: colors.textMuted }]}>
-              {streaming ? 'Streaming' : renderer === 'native' ? 'Native iOS' : 'SafeMarkdown'} · {density === 'standard' ? '16 pt' : '13 pt'}
+              {streaming ? 'Streaming' : renderer === 'native' ? 'Native iOS' : 'SafeMarkdown'} · {density === 'standard' ? '16 pt' : '13 pt'} · {markdownValue.length.toLocaleString()} chars
             </Text>
           </View>
           <View

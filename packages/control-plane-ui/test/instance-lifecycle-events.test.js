@@ -110,17 +110,24 @@ test("instance lifecycle snapshots patch one board item and reject stale revisio
 
 test("instance lifecycle heartbeats refresh the heartbeat clock without rewriting snapshot fields", () => {
   const queryClient = new QueryClient();
-  const target = boardInstance("inst_target", 1, "running");
+  const target = {
+    ...boardInstance("inst_target", 1, "running"),
+    connectionStatus: "offline",
+    lastHeartbeatAt: "2026-07-25T00:00:01.000Z",
+  };
   const untouched = boardInstance("inst_other", 4, "running");
   queryClient.setQueryData(controlPlaneQueryKeys.instanceBoard, { data: [target, untouched] });
   queryClient.setQueryData(controlPlaneQueryKeys.instanceDirectory, [{
     id: "inst_target",
     status: "running",
-    connectionStatus: "online",
+    connectionStatus: "offline",
     ready: true,
     observedAt: "2026-07-25T00:00:01.000Z",
+    lastHeartbeatAt: "2026-07-25T00:00:01.000Z",
     workspace: { status: "ready" },
   }]);
+  let invalidations = 0;
+  queryClient.invalidateQueries = async () => { invalidations += 1; };
 
   assert.equal(applyInstanceLifecycleHeartbeat(queryClient, {
     instanceId: "inst_target",
@@ -132,12 +139,15 @@ test("instance lifecycle heartbeats refresh the heartbeat clock without rewritin
   assert.equal(updated.data[0].updatedAt, "2026-07-25T00:00:30.000Z");
   assert.equal(updated.data[0].lastHeartbeatAt, "2026-07-25T00:00:30.000Z");
   assert.equal(updated.data[0].stateRevision, 2);
+  assert.equal(updated.data[0].connectionStatus, "online");
   // Liveness must never rewrite the directory fields only a snapshot owns.
   assert.equal(updated.data[0].status, "running");
   assert.equal(updated.data[0].workspace.status, "unknown");
   assert.equal(updated.data[1], untouched);
   assert.deepEqual(queryClient.getQueryData(controlPlaneQueryKeys.instanceDirectory)[0].workspace, { status: "ready" });
   assert.equal(queryClient.getQueryData(controlPlaneQueryKeys.instanceDirectory)[0].observedAt, "2026-07-25T00:00:30.000Z");
+  assert.equal(queryClient.getQueryData(controlPlaneQueryKeys.instanceDirectory)[0].connectionStatus, "online");
+  assert.equal(invalidations, 0, "heartbeat liveness must not invalidate or refetch the board");
 
   // A stale or unknown instance stays untouched instead of resurrecting a projection.
   assert.equal(applyInstanceLifecycleHeartbeat(queryClient, {
@@ -146,6 +156,94 @@ test("instance lifecycle heartbeats refresh the heartbeat clock without rewritin
     updatedAt: "2026-07-25T00:00:31.000Z",
   }), false);
   assert.equal(queryClient.getQueryData(controlPlaneQueryKeys.instanceBoard).data[0].stateRevision, 2);
+});
+
+test("equal revision heartbeats advance newer liveness and reject stale replays", () => {
+  const queryClient = new QueryClient();
+  queryClient.setQueryData(controlPlaneQueryKeys.instanceBoard, { data: [{
+    ...boardInstance("inst_target", 2, "running"),
+    connectionStatus: "offline",
+    updatedAt: "2026-07-25T00:00:10.000Z",
+    lastHeartbeatAt: "2026-07-25T00:00:10.000Z",
+  }] });
+
+  assert.equal(applyInstanceLifecycleHeartbeat(queryClient, {
+    instanceId: "inst_target",
+    revision: 2,
+    updatedAt: "2026-07-25T00:00:20.000Z",
+    lastHeartbeatAt: "2026-07-25T00:00:20.000Z",
+  }), true);
+  assert.equal(queryClient.getQueryData(controlPlaneQueryKeys.instanceBoard).data[0].connectionStatus, "online");
+  assert.equal(queryClient.getQueryData(controlPlaneQueryKeys.instanceBoard).data[0].lastHeartbeatAt, "2026-07-25T00:00:20.000Z");
+
+  applyInstanceLifecycleHeartbeat(queryClient, {
+    instanceId: "inst_target",
+    revision: 1,
+    updatedAt: "2026-07-25T00:00:30.000Z",
+    lastHeartbeatAt: "2026-07-25T00:00:30.000Z",
+  });
+  assert.equal(queryClient.getQueryData(controlPlaneQueryKeys.instanceBoard).data[0].lastHeartbeatAt, "2026-07-25T00:00:20.000Z");
+
+  applyInstanceLifecycleHeartbeat(queryClient, {
+    instanceId: "inst_target",
+    revision: 2,
+    updatedAt: "2026-07-25T00:00:15.000Z",
+    lastHeartbeatAt: "2026-07-25T00:00:15.000Z",
+  });
+  assert.equal(queryClient.getQueryData(controlPlaneQueryKeys.instanceBoard).data[0].lastHeartbeatAt, "2026-07-25T00:00:20.000Z");
+});
+
+test("heartbeats preserve a paused node projection", () => {
+  const queryClient = new QueryClient();
+  const pausedNode = { id: "node_paused", connectionEnabled: false };
+  queryClient.setQueryData(controlPlaneQueryKeys.nodes, [pausedNode]);
+  queryClient.setQueryData(controlPlaneQueryKeys.instanceBoard, { data: [{
+    ...boardInstance("inst_target", 1, "running"),
+    nodeId: pausedNode.id,
+    node: pausedNode,
+    connectionStatus: "offline",
+    updatedAt: "2026-07-25T00:00:01.000Z",
+  }] });
+  queryClient.setQueryData(controlPlaneQueryKeys.instanceDirectory, [{
+    id: "inst_target",
+    nodeId: pausedNode.id,
+    status: "running",
+    connectionStatus: "offline",
+    observedAt: "2026-07-25T00:00:01.000Z",
+  }]);
+
+  applyInstanceLifecycleHeartbeat(queryClient, {
+    instanceId: "inst_target",
+    revision: 2,
+    updatedAt: "2026-07-25T00:00:30.000Z",
+    lastHeartbeatAt: "2026-07-25T00:00:30.000Z",
+  });
+  assert.equal(queryClient.getQueryData(controlPlaneQueryKeys.instanceBoard).data[0].connectionStatus, "offline");
+  assert.equal(queryClient.getQueryData(controlPlaneQueryKeys.instanceDirectory)[0].connectionStatus, "offline");
+});
+
+test("heartbeats preserve an unreachable endpoint", () => {
+  const queryClient = new QueryClient();
+  queryClient.setQueryData(controlPlaneQueryKeys.instanceBoard, { data: [{
+    ...boardInstance("inst_target", 1, "running"),
+    connectionStatus: "endpoint-unreachable",
+    updatedAt: "2026-07-25T00:00:01.000Z",
+  }] });
+  queryClient.setQueryData(controlPlaneQueryKeys.instanceDirectory, [{
+    id: "inst_target",
+    status: "running",
+    connectionStatus: "endpoint-unreachable",
+    observedAt: "2026-07-25T00:00:01.000Z",
+  }]);
+
+  applyInstanceLifecycleHeartbeat(queryClient, {
+    instanceId: "inst_target",
+    revision: 2,
+    updatedAt: "2026-07-25T00:00:30.000Z",
+    lastHeartbeatAt: "2026-07-25T00:00:30.000Z",
+  });
+  assert.equal(queryClient.getQueryData(controlPlaneQueryKeys.instanceBoard).data[0].connectionStatus, "endpoint-unreachable");
+  assert.equal(queryClient.getQueryData(controlPlaneQueryKeys.instanceDirectory)[0].connectionStatus, "endpoint-unreachable");
 });
 
 test("instance lifecycle snapshots patch both global and scoped board caches", () => {

@@ -1,5 +1,5 @@
 import type { ControlPlaneInstanceResourceEntry } from '@task-handoff/control-plane-client';
-import type { NodeStateProjectionEvent } from '@task-handoff/protocol/control-plane';
+import { laterTimestamp, projectInstanceConnectionStatus, type NodeStateProjectionEvent } from '@task-handoff/protocol/control-plane';
 import type {
   ControlPlaneInstanceLifecycleDirectoryEvent,
   ControlPlaneInstanceLifecycleHeartbeatDirectoryEvent,
@@ -174,16 +174,27 @@ export class MobileDirectoryStore {
    */
   applyInstanceLifecycleHeartbeat(controlPlaneId: string, heartbeat: ControlPlaneInstanceLifecycleHeartbeatDirectoryEvent) {
     const revisionKey = `${controlPlaneId}\u0000${heartbeat.instanceId}`;
-    if ((this.lifecycleRevisions.get(revisionKey) ?? -1) >= heartbeat.revision) return false;
+    const currentRevision = this.lifecycleRevisions.get(revisionKey) ?? -1;
+    if (currentRevision > heartbeat.revision) return false;
     const current = this.profile(controlPlaneId);
     const target = current.instances.find((instance) => instance.id === heartbeat.instanceId);
-    if (!target || heartbeat.updatedAt < target.observedAt) return false;
+    if (!target) return false;
+    if (currentRevision === heartbeat.revision) {
+      if (heartbeat.updatedAt < target.observedAt) return false;
+      if (heartbeat.updatedAt === target.observedAt && (heartbeat.lastHeartbeatAt || '') <= (target.lastHeartbeatAt || '')) return false;
+    }
     this.lifecycleRevisions.set(revisionKey, heartbeat.revision);
+    const nodeConnectionEnabled = current.nodes.find((node) => node.id === target.nodeId)?.connectionEnabled;
     this.set(controlPlaneId, {
       instances: current.instances.map((instance) => instance.id === heartbeat.instanceId ? {
         ...instance,
-        observedAt: heartbeat.updatedAt,
-        ...(heartbeat.lastHeartbeatAt === undefined ? {} : { lastHeartbeatAt: heartbeat.lastHeartbeatAt }),
+        observedAt: laterTimestamp(instance.observedAt, heartbeat.updatedAt) || instance.observedAt,
+        lastHeartbeatAt: laterTimestamp(instance.lastHeartbeatAt, heartbeat.lastHeartbeatAt),
+        connectionStatus: projectInstanceConnectionStatus({
+          current: instance.connectionStatus,
+          nodeConnectionEnabled,
+          liveness: 'fresh',
+        }),
       } : instance),
     });
     return true;

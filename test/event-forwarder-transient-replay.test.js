@@ -223,6 +223,48 @@ test('thctl approval invalidation reaches legacy and subscribed Control Plane ou
   });
 });
 
+test('browser access approval requests cross the shared instance stream', async () => {
+  await withAttachmentApp(async app => {
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    const base = `http://127.0.0.1:${app.server.address().port}`;
+    const bus = new ControlPlaneEventBus();
+    const events = [];
+    bus.on(event => events.push(event));
+    const tunnel = new ControlPlaneNodeAgentTunnelTransport(bus, {
+      validateInstanceScope: (nodeId, instanceId) => nodeId === 'node_owner' && instanceId === INSTANCE_ID,
+    });
+    const forwarder = createForwarder(base);
+    const output = attachOutput(forwarder, 'node_owner', tunnel);
+    try {
+      await waitFor(() => output.frames.find(frame => frame.type === 'node-agent.streams.hello'), 'instance stream handshake');
+      const request = {
+        requestRef: 'breq_browser_access',
+        state: 'pending',
+        revision: 0,
+        requesterSessionRef: 'session_browser',
+        createdAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      };
+      capturedBus.publish('browser.access.request.changed', {
+        type: 'browser.access.request.changed',
+        requestRef: request.requestRef,
+        state: request.state,
+        revision: request.revision,
+      });
+      const received = await waitFor(
+        () => events.find(event => event.type === 'browser.access.request.changed' && event.payload.requestRef === request.requestRef),
+        'browser access approval request',
+      );
+      assert.equal(received.topic, 'browser');
+      assert.deepEqual(received.scope, { instanceId: INSTANCE_ID, nodeId: 'node_owner' });
+      assert.equal(received.payload.state, 'pending');
+    } finally {
+      output.output.close();
+      forwarder.stop();
+    }
+  });
+});
+
 test('U02.2 replayed transient delta crosses forwarder only for the owning node', async () => {
   await withAttachmentApp(async app => {
     await app.listen({ host: '127.0.0.1', port: 0 });

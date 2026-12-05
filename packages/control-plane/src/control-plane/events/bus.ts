@@ -427,6 +427,7 @@ const NODE_DERIVED_EVENT_TOPICS = new Set([
   "ai.sessions",
   "apps",
   "agents",
+  "browser",
 ]);
 
 function authorizedEvent(client: EventSocket, event: EventEnvelope) {

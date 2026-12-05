@@ -23,6 +23,8 @@ import {
   AI_SESSION_HISTORY_MAX_ITEMS,
   AiSessionMessageDeltaEventSchema,
   compactAiSessionMessageDeltaEvent,
+  isAiSessionSenderControlPlanePath,
+  projectAiSessionQueueForPublicRead,
   normalizeAiSessionMessageDeltaEvent,
   AiSessionTimelineItemDeltaEventSchema,
   compactAiSessionTimelineItemDeltaEvent,
@@ -38,6 +40,7 @@ import {
   AiSessionQueueReorderInputSchema,
   AiSessionReferenceSchema,
   AiSessionRealtimeInputSchema,
+  isAiSessionAbsoluteSkillPath,
   AiSessionStatusSchema,
   AiSessionDetailSchema,
   AiSessionDetailReadSchema,
@@ -55,6 +58,7 @@ import {
   normalizeAiSessionLineage,
   projectAiSessionDeltaForConsumer,
   projectAiSessionHistoryItemForConsumer,
+  projectAiSessionStreamEventForConsumer,
   projectAiSessionsSnapshotForConsumer,
 } from "../src/ai-sessions.ts";
 import {
@@ -390,6 +394,18 @@ test("AI session mention schemas enforce canonical references and safe file resu
   assert.deepEqual(AiSessionMessageRefInputSchema.parse({ message: "Use mentions", references }).references, references);
   assert.equal(AiSessionReferenceSchema.safeParse({ kind: "app", name: "GitHub", path: "plugin://github" }).success, false);
   assert.equal(AiSessionReferenceSchema.safeParse({ kind: "skill", name: "Docs", path: "relative/SKILL.md" }).success, false);
+  for (const path of [
+    "C:\\Users\\me\\.agents\\skills\\docs\\SKILL.md",
+    "C:/Users/me/.agents/skills/docs/SKILL.md",
+    "\\\\server\\share\\skills\\docs\\SKILL.md",
+    "\\\\server/share/skills/docs/SKILL.md",
+  ]) {
+    assert.equal(AiSessionReferenceSchema.safeParse({ kind: "skill", name: "Docs", path }).success, true, path);
+    assert.equal(AiSessionMentionCandidateSchema.safeParse({ kind: "skill", name: "Docs", path }).success, true, path);
+  }
+  for (const path of ["docs/SKILL.md", "C:relative", "\\\\server", "\\server\\share\\SKILL.md"]) {
+    assert.equal(isAiSessionAbsoluteSkillPath(path), false, path);
+  }
   assert.equal(AiSessionReferenceSchema.safeParse({ kind: "file", name: "secret", path: "../secret" }).success, false);
   assert.equal(AiSessionReferenceSchema.safeParse({ kind: "directory", name: "src", path: "/workspace/src" }).success, false);
   assert.equal(AiSessionReferenceSchema.safeParse({ kind: "file", name: "main", path: "src\\main.ts" }).success, false);
@@ -897,4 +913,74 @@ test("AI message subscription confirmations carry an additive active-message sig
     type: AiSessionMessageSubscriptionReadyEventType,
     payload: { ...request, requestId: "b".repeat(32), hasActiveMessage: true },
   }), false);
+});
+
+test("AI session sender provenance stays internal to queue reads", () => {
+  const queue = {
+    revision: 2,
+    pendingCount: 1,
+    items: [{
+      id: "queue_1",
+      message: "hello",
+      attachments: [],
+      references: [],
+      status: "queued",
+      createdAt: "2026-12-05T00:00:00.000Z",
+      updatedAt: "2026-12-05T00:00:00.000Z",
+      mentions: [{ start: 0, end: 5, reference: { kind: "file", name: "a.ts", path: "a.ts" } }],
+      senderControlPlaneId: "cpl_private",
+    }],
+  };
+  const projected = projectAiSessionQueueForPublicRead(queue);
+  assert.equal(projected.items[0].senderControlPlaneId, undefined);
+  assert.equal(projected.items[0].mentions, undefined);
+  assert.equal(queue.items[0].senderControlPlaneId, "cpl_private");
+
+  const session = AiSessionStatusSchema.parse({
+    id: "session-a",
+    agent: "codex",
+    status: "idle",
+    phase: "unknown",
+    startedAt: now,
+    updatedAt: now,
+    queue,
+    lastMessageControlPlaneId: "cpl_private",
+  });
+  const consumer = { subagents: true, nextInputSuggestion: true };
+  const snapshot = projectAiSessionsSnapshotForConsumer({
+    runningCount: 0,
+    waitingCount: 0,
+    staleCount: 0,
+    sessions: [session],
+    updatedAt: now,
+  }, consumer);
+  assert.equal(snapshot.sessions[0].lastMessageControlPlaneId, undefined);
+  assert.equal(snapshot.sessions[0].queue.items[0].senderControlPlaneId, undefined);
+  assert.equal(snapshot.sessions[0].queue.items[0].mentions, undefined);
+
+  const stream = projectAiSessionStreamEventForConsumer({
+    type: AiSessionEventType.Patch,
+    payload: {
+      meta: { streamId: "stream-a", instanceId: "instance-a", revision: 2, previousRevision: 1, traceId: "trace-a", generatedAt: now, reason: "provider-event" },
+      upserted: [session],
+      removed: [],
+    },
+  }, consumer);
+  assert.equal(stream.payload.upserted[0].lastMessageControlPlaneId, undefined);
+  assert.equal(stream.payload.upserted[0].queue.items[0].senderControlPlaneId, undefined);
+});
+
+test("only message-accepting instance paths carry sender provenance", () => {
+  for (const path of [
+    "/api/ai-sessions",
+    "/api/ai-sessions/ses_1/messages",
+    "/api/internal/node-agent/ai-sessions/ses_1/messages",
+    "/api/internal/node-agent/story-automation/ai-sessions",
+    "/api/repository/ai-session-workspace/create",
+    "/api/ai-sessions/ses_1/repository/ai-sessions",
+    "/api/ai-sessions/ses_1/repository/worktrees/ai-sessions",
+  ]) assert.equal(isAiSessionSenderControlPlanePath(path), true, path);
+  for (const path of ["/api/ai-sessions/ses_1/read", "/api/events", "/api/browser-control/access"]) {
+    assert.equal(isAiSessionSenderControlPlanePath(path), false, path);
+  }
 });

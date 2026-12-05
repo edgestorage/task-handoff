@@ -769,13 +769,41 @@ impl BrowserControlService {
         &self,
         session_ref: &str,
     ) -> Option<EmbeddedBrowserAccessRequestView> {
+        self.request_instance_access_for(session_ref, None)
+    }
+
+    pub fn request_instance_access_for(
+        &self,
+        session_ref: &str,
+        expected_control_plane_id: Option<&str>,
+    ) -> Option<EmbeddedBrowserAccessRequestView> {
         let now = Utc::now();
+        let expected_control_plane_id = expected_control_plane_id
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
         let mut inner = self.lock();
         expire_access_request_if_needed(&mut inner, now);
         if inner.access.active {
             return None;
         }
         if let Some(request_ref) = inner.pending_access_request_ref.clone() {
+            let updated = inner
+                .access_requests
+                .get_mut(&request_ref)
+                .filter(|record| record.state == AccessRequestState::Pending)
+                .and_then(|record| {
+                    let expected = expected_control_plane_id?;
+                    if record.view.expected_control_plane_id.as_deref() == Some(expected) {
+                        return None;
+                    }
+                    record.view.expected_control_plane_id = Some(expected.to_string());
+                    record.view.revision = record.view.revision.saturating_add(1);
+                    Some(record.view.clone())
+                });
+            if let Some(view) = updated {
+                record_access_request_event(&mut inner, &view, "pending");
+                return Some(view);
+            }
             if let Some(record) = inner.access_requests.get(&request_ref) {
                 if record.state == AccessRequestState::Pending {
                     return Some(record.view.clone());
@@ -785,6 +813,7 @@ impl BrowserControlService {
         let view = EmbeddedBrowserAccessRequestView {
             request_ref: mint_entity_id("breq"),
             requester_session_ref: session_ref.to_string(),
+            expected_control_plane_id: expected_control_plane_id.map(ToString::to_string),
             revision: 0,
             created_at: now.to_rfc3339_opts(SecondsFormat::Millis, true),
             expires_at: (now
@@ -2708,6 +2737,7 @@ fn synthetic_access_request(request_ref: &str) -> EmbeddedBrowserAccessRequestVi
     EmbeddedBrowserAccessRequestView {
         request_ref: request_ref.to_string(),
         requester_session_ref: String::new(),
+        expected_control_plane_id: None,
         revision: 0,
         created_at: now.to_rfc3339_opts(SecondsFormat::Millis, true),
         expires_at: now.to_rfc3339_opts(SecondsFormat::Millis, true),
@@ -3816,6 +3846,66 @@ mod tests {
         assert_eq!(
             service.validate_cdp_token(&service.issue_cdp_token("session_1").unwrap().0),
             Some("session_1".to_string())
+        );
+    }
+
+    #[test]
+    fn pending_access_request_adopts_a_newer_expected_control_plane() {
+        let service = BrowserControlService::new();
+        let first = service
+            .request_instance_access_for("session_1", Some("control_plane_a"))
+            .unwrap();
+        assert_eq!(
+            first.expected_control_plane_id.as_deref(),
+            Some("control_plane_a")
+        );
+        service.take_events();
+
+        let duplicate = service
+            .request_instance_access_for("session_1", Some("control_plane_a"))
+            .unwrap();
+        assert_eq!(duplicate.request_ref, first.request_ref);
+        assert_eq!(duplicate.revision, first.revision);
+        assert!(service.take_events().is_empty());
+
+        let updated = service
+            .request_instance_access_for("session_2", Some("control_plane_b"))
+            .unwrap();
+        assert_eq!(updated.request_ref, first.request_ref);
+        assert_eq!(updated.requester_session_ref, "session_1");
+        assert_eq!(
+            updated.expected_control_plane_id.as_deref(),
+            Some("control_plane_b")
+        );
+        assert_eq!(updated.revision, first.revision + 1);
+        let events = service.take_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event_type, "browser.access.request.changed");
+        assert_eq!(events[0].payload["state"], "pending");
+        assert_eq!(events[0].payload["revision"], first.revision + 1);
+
+        let without_expected = service
+            .request_instance_access_for("session_3", None)
+            .unwrap();
+        assert_eq!(
+            without_expected.expected_control_plane_id.as_deref(),
+            Some("control_plane_b")
+        );
+        assert_eq!(without_expected.revision, first.revision + 1);
+        assert!(service.take_events().is_empty());
+
+        assert_eq!(
+            service
+                .grant_instance_access_with(Some(&first.request_ref), Some(first.revision))
+                .unwrap_err()
+                .code,
+            "BROWSER_ACCESS_REQUEST_STALE"
+        );
+        assert!(
+            service
+                .grant_instance_access_with(Some(&first.request_ref), Some(updated.revision))
+                .unwrap()
+                .active
         );
     }
 

@@ -245,6 +245,9 @@ pub fn event_topic(event_type: &str) -> &'static str {
     if event_type.starts_with("agent.") {
         return "agents";
     }
+    if event_type.starts_with("browser.") {
+        return "browser";
+    }
     "system"
 }
 
@@ -271,6 +274,9 @@ mod tests {
     fn topics_match_the_node_projection() {
         assert_eq!(event_topic("app-session.updated"), "app.sessions");
         assert_eq!(event_topic("trigger.updated"), "triggers");
+        assert_eq!(event_topic("browser.access.request.changed"), "browser");
+        assert_eq!(event_topic("browser.access.changed"), "browser");
+        assert_eq!(event_topic("browser.registry.changed"), "browser");
         assert_eq!(event_topic("unknown.updated"), "system");
     }
 

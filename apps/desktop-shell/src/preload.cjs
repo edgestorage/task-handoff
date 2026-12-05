@@ -59,6 +59,15 @@ contextBridge.exposeInMainWorld("taskHandoffDesktop", {
   },
   setWindowChromeTheme: (theme) => ipcRenderer.invoke("task-handoff:set-window-chrome-theme", theme),
   setWindowChromeDensity: (density) => ipcRenderer.invoke("task-handoff:set-window-chrome-density", density),
+  zoom: {
+    getState: () => ipcRenderer.invoke("task-handoff:get-window-zoom"),
+    change: (action) => ipcRenderer.invoke("task-handoff:change-window-zoom", action),
+    onChanged: (listener) => {
+      const handler = (_event, state) => listener(state);
+      ipcRenderer.on("task-handoff:window-zoom-changed", handler);
+      return () => ipcRenderer.removeListener("task-handoff:window-zoom-changed", handler);
+    },
+  },
   chooseProjectFolder: () => ipcRenderer.invoke("task-handoff:choose-project-folder"),
   openLocalPath: (localPath) => ipcRenderer.invoke("task-handoff:open-local-path", localPath),
   revealLocalPath: (localPath) => ipcRenderer.invoke("task-handoff:reveal-local-path", localPath),

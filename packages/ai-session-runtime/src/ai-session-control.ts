@@ -43,6 +43,8 @@ export type AiSessionSendInput = {
   draftScopeId?: string;
   /** Provider-private Story tool allowlist; never persisted or accepted from public wire input. */
   storyAgentTools?: AiSessionAgentToolName[];
+  /** Internal Control Plane provenance; never accepted from public wire input. */
+  senderControlPlaneId?: string;
 };
 
 export function acceptedAiSessionUserMessage(input: AiSessionSendInput, id = input.messageId) {
@@ -395,7 +397,7 @@ export class AiSessionController {
     const mode = input.mode || "auto";
     const prepared = this.prepareMessage(session, { ...input, message });
     if (mode === "queue" || (mode === "auto" && isSessionBusy(session))) {
-      const queued = this.registry.enqueueMessage(session.id, message, prepared.attachments || [], input.references || [], input.permissionMode, prepared.messageId, input.mentions);
+      const queued = this.registry.enqueueMessage(session.id, message, prepared.attachments || [], input.references || [], input.permissionMode, prepared.messageId, input.mentions, input.senderControlPlaneId);
       if (!queued) {
         throw aiSessionControlError("AI_SESSION_NOT_FOUND", "AI session not found.", 404);
       }
@@ -441,8 +443,9 @@ export class AiSessionController {
         ...input,
         ...(storyAgentTools !== undefined ? { storyAgentTools } : {}),
       });
+      const updated = this.registry.recordAcceptedMessageSender(session.id, input.senderControlPlaneId);
       if (input.messageId) this.registry.commitMessageAttachments(session.id, input.messageId, result?.turnId);
-      return result;
+      return updated ? { ...result, session: updated } : result;
     } catch (error) {
       if (input.messageId && options.rollbackAttachmentsOnError !== false) {
         this.registry.rollbackMessageAttachments(session.id, input.messageId);
@@ -480,8 +483,9 @@ export class AiSessionController {
     }
     try {
       const result = await steer.call(provider, session, input);
+      const updated = this.registry.recordAcceptedMessageSender(session.id, input.senderControlPlaneId);
       if (input.messageId) this.registry.commitMessageAttachments(session.id, input.messageId, result?.turnId || session.activeTurnId);
-      return result;
+      return updated ? { ...result, session: updated } : result;
     } catch (error) {
       if (input.messageId && options.rollbackAttachmentsOnError !== false) {
         this.registry.rollbackMessageAttachments(session.id, input.messageId);
@@ -530,6 +534,7 @@ export class AiSessionController {
         references: item.references,
         mentions: item.mentions,
         permissionMode: item.permissionMode,
+        senderControlPlaneId: item.senderControlPlaneId,
       }, { rollbackAttachmentsOnError: false });
       const updated = this.registry.removeQueuedMessage(session.id, item.id);
       return { ...result, session: updated || result.session, queueId: item.id };
@@ -553,6 +558,7 @@ export class AiSessionController {
       userMessageAttachments: queuedConversationAttachments(item.attachments),
       references: item.references,
       mentions: item.mentions,
+      senderControlPlaneId: item.senderControlPlaneId,
     }, { rollbackAttachmentsOnError: false });
     const updated = this.registry.removeQueuedMessage(session.id, item.id);
     return { ...result, session: updated || result.session, action: "steer" as const, queueId: item.id };

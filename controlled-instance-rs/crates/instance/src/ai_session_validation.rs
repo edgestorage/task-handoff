@@ -1418,7 +1418,7 @@ fn reference(value: &Value, path: &[String], issues: &mut Vec<Issue>) -> Option<
     let path_value = required_text(object, "path", &append_path(path, "path"), 1, 4096, issues)?;
     let valid_path = match kind {
         "skill" => {
-            if !path_value.starts_with('/') {
+            if !controlled_instance_protocol::is_absolute_skill_path(&path_value) {
                 issues.push(Issue::new(
                     append_path(path, "path"),
                     "Skill paths must be absolute.",
@@ -2351,6 +2351,31 @@ mod tests {
             }))
             .expect_err("unknown reference keys should fail"),
             vec!["references.0: Unrecognized key: \"extra\""]
+        );
+    }
+
+    #[test]
+    fn skill_references_accept_absolute_paths_from_windows_hosts() {
+        for path in [
+            "/workspace/skills/docs/SKILL.md",
+            "C:\\Users\\me\\.agents\\skills\\docs\\SKILL.md",
+            "C:/Users/me/.agents/skills/docs/SKILL.md",
+            "\\\\server\\share\\skills\\docs\\SKILL.md",
+        ] {
+            let normalized = normalize_ai_session_message_body(&json!({
+                "message": "hello",
+                "references": [{ "kind": "skill", "name": "docs", "path": path }]
+            }))
+            .unwrap_or_else(|issues| panic!("{path}: {issues:?}"));
+            assert_eq!(normalized["references"][0]["path"], path);
+        }
+        assert_eq!(
+            normalize_ai_session_message_body(&json!({
+                "message": "hello",
+                "references": [{ "kind": "skill", "name": "docs", "path": "docs/SKILL.md" }]
+            }))
+            .expect_err("relative skill path should fail"),
+            vec!["references.0.path: Skill paths must be absolute."]
         );
     }
 

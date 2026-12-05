@@ -1,5 +1,6 @@
 import {
   AI_SESSION_MENTIONS_HEADER,
+  AI_SESSION_SENDER_CONTROL_PLANE_HEADER,
   type AiSessionMentionSpan,
   AI_SESSION_MAX_MESSAGE_ATTACHMENT_BYTES,
   AiSessionActionCompatibleResponseSchema,
@@ -21,6 +22,7 @@ import {
   AiSessionMentionFileSearchSchema,
   AiSessionCreationMentionFileSearchSchema,
   AiSessionQueueSchema,
+  projectAiSessionQueueForPublicRead,
   AiSessionQueueEditInputSchema,
   AiSessionQueuePauseInputSchema,
   AiSessionQueueReorderInputSchema,
@@ -114,6 +116,10 @@ type AiSessionActionServiceOptions = {
    * an older snapshot.
    */
   syncInstanceModels?: (instanceId: string) => Promise<void>;
+  /** Current Control Plane identity written as trusted message provenance. */
+  controlPlaneId: () => string;
+  /** Bind legacy HMAC pairings to the current Control Plane before using the pairing id as attribution. */
+  prepareInstanceForControlPlane?: (instance: ControlledInstance) => Promise<void>;
 };
 
 // The instance reports a stale or missing catalog either with the switch-scoped
@@ -150,7 +156,7 @@ function projectAiSessionDetail(session: AiSessionStatus) {
     cwd: session.cwd,
     error: session.error,
     providerMeta: session.providerMeta,
-    queue: session.queue,
+    queue: projectAiSessionQueueForPublicRead(session.queue),
     subAgents: session.subAgents,
   });
 }
@@ -412,6 +418,7 @@ export class AiSessionActionService {
   ): Promise<AiSessionCreateResult> {
     assertAiSessionAttachmentsWithinLimit((input.attachments || []).filter((attachment): attachment is AiSessionMessageAttachment => attachment.source.type !== "upload-ref"));
     const instance = await this.options.requireInstance(instanceId);
+    await this.options.prepareInstanceForControlPlane?.(instance);
     if (input.modelSelection) {
       const capability = normalizeAiSessionModelSelectionCapabilities(aiSessionProviderCapability(instance.capabilities, input.agent));
       if (!capability.selectModelAtCreate) {
@@ -434,7 +441,11 @@ export class AiSessionActionService {
     const reasoningCapability = normalizeAiSessionReasoningEffortCapabilities(aiSessionProviderCapability(instance.capabilities, input.agent));
     const result = parseResponse(AiSessionCreateResultSchema, await this.requestWithModelCatalogResync(instance, route, {
       method: "POST",
-      headers: { "content-type": "application/json", [TRACE_ID_HEADER]: clientRequestTraceId(input.clientRequestId) },
+      headers: {
+        "content-type": "application/json",
+        [TRACE_ID_HEADER]: clientRequestTraceId(input.clientRequestId),
+        [AI_SESSION_SENDER_CONTROL_PLANE_HEADER]: this.options.controlPlaneId(),
+      },
       body: JSON.stringify({
         ...baseInput,
         ...(mentions?.length && supportsAiSessionMessageMentions(instance.capabilities) ? { mentions } : {}),
@@ -571,6 +582,7 @@ export class AiSessionActionService {
     const materializedAttachments = attachments.filter((attachment): attachment is AiSessionMessageAttachment => attachment.source.type !== "upload-ref");
     assertAiSessionAttachmentsWithinLimit(materializedAttachments);
     const instance = await this.options.requireInstance(instanceId);
+    await this.options.prepareInstanceForControlPlane?.(instance);
     if (attachments.some((attachment) => attachment.source.type === "runtime-path")) {
       const runtime = await this.options.requireRuntime(instance.nodeId, instance.runtimeId);
       assertAiSessionRuntimePathSupport(materializedAttachments, runtime.type);
@@ -583,6 +595,7 @@ export class AiSessionActionService {
       headers: {
         "content-type": "application/json",
         ...(diagnostics?.traceId ? { [TRACE_ID_HEADER]: diagnostics.traceId } : {}),
+        [AI_SESSION_SENDER_CONTROL_PLANE_HEADER]: this.options.controlPlaneId(),
       },
       body: JSON.stringify({
         message,

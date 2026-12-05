@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
   STORY_DEFAULT_MAX_FILE_BYTES,
@@ -71,6 +71,7 @@ import {
   ThMiniAppAgentUpdateInputSchema,
 } from "@task-handoff/protocol/th-mini-app-agent-tools";
 import {
+  TH_MINI_APP_DEBUG_EXPECTED_CONTROL_PLANE_HEADER,
   ThMiniAppDebugAccessInputSchema,
   ThMiniAppDebugAccessResultSchema,
 } from "@task-handoff/protocol/th-mini-app-debug";
@@ -117,6 +118,7 @@ type NodeStoryRouteOptions = {
   aiSessionProjection?: AiSessionProjectionReader;
   agentRuns?: AgentRunService;
   decisions?: StoryDecisionCommandService;
+  senderControlPlaneIdForRequest?: (request: FastifyRequest) => string | undefined;
   contextSettings?: StoryContextSettingsService;
   contextResolution?: StoryContextResolutionService;
   thMiniApps?: ThMiniAppService;
@@ -367,7 +369,12 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
     const { storyId, actionId } = StoryActionParamsSchema.parse(request.params);
     if (!options.actionExecution) throw Object.assign(new Error("Story Action execution is unavailable."), { code: "STORY_ACTION_EXECUTION_UNAVAILABLE", statusCode: 503 });
     const input = StoryAgentActionRunInputSchema.omit({ actionId: true }).parse(request.body || {});
-    return { data: StoryActionRunResultSchema.parse(await options.actionExecution.run(storyId, actionId, input.clientRequestId)) };
+    return { data: StoryActionRunResultSchema.parse(await options.actionExecution.run(
+      storyId,
+      actionId,
+      input.clientRequestId,
+      options.senderControlPlaneIdForRequest?.(request),
+    )) };
   });
 
   app.put("/api/node-agent/stories/:storyId/settings/agent-tools", async (request) => {
@@ -398,7 +405,12 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
     const { storyId, decisionId } = StoryDecisionParamsSchema.parse(request.params);
     if (!options.decisions) throw Object.assign(new Error("Story decisions are unavailable."), { code: "STORY_DECISION_UNAVAILABLE", statusCode: 503 });
     const input = StoryDecisionDecideInputSchema.parse(request.body || {});
-    return { data: StoryDecisionSchema.parse(await options.decisions.decide(storyId, decisionId, input)) };
+    return { data: StoryDecisionSchema.parse(await options.decisions.decide(
+      storyId,
+      decisionId,
+      input,
+      options.senderControlPlaneIdForRequest?.(request),
+    )) };
   });
 
   app.post("/api/node-agent/stories/:storyId/decisions/:decisionId/cancel", async (request) => {
@@ -484,7 +496,11 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
     app.post("/api/node-agent/stories/:storyId/automations/:automationId/run", async (request) => {
       const { storyId, automationId } = StoryAutomationParamsSchema.parse(request.params);
       await requireScopedAutomation(storyId, automationId);
-      return { data: await scheduler.manualRun(automationId, StoryAutomationManualRunInputSchema.parse(request.body)) };
+      const input = StoryAutomationManualRunInputSchema.parse(request.body);
+      const senderControlPlaneId = options.senderControlPlaneIdForRequest?.(request);
+      return { data: senderControlPlaneId
+        ? await scheduler.manualRun(automationId, input, senderControlPlaneId)
+        : await scheduler.manualRun(automationId, input) };
     });
 
     app.get("/api/node-agent/stories/:storyId/automations/:automationId/runs", async (request) => {
@@ -627,7 +643,14 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
         };
       }
       const input = ThMiniAppDebugAccessInputSchema.parse(body.input ?? {});
-      return { data: await options.thMiniAppDebug.access(id, sessionId, input) };
+      const expectedHeader = request.headers[TH_MINI_APP_DEBUG_EXPECTED_CONTROL_PLANE_HEADER];
+      const expectedControlPlaneId = (Array.isArray(expectedHeader) ? expectedHeader[0] : expectedHeader)?.trim();
+      return { data: await options.thMiniAppDebug.access(
+        id,
+        sessionId,
+        input,
+        expectedControlPlaneId && expectedControlPlaneId.length <= 160 ? expectedControlPlaneId : undefined,
+      ) };
     }
     const input = ThMiniAppAgentUpdateInputSchema.parse(body.input ?? {});
     const updated = await options.thMiniApps.update(id, input.appId, {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import test from "node:test";
 import { supportedThMiniAppCapabilities } from "@task-handoff/protocol/th-mini-apps";
 import {
@@ -69,4 +70,18 @@ test("debug request recovery keys follow visible debug-capable instances and the
   ];
   assert.equal(thMiniAppDebugRequestRecoveryKey(instances, false), "disabled");
   assert.equal(thMiniAppDebugRequestRecoveryKey(instances, true), JSON.stringify(["instance_one", "instance_two"]));
+});
+
+test("Workbench auto-claims only requests expected by the current CDP-capable Control Plane", () => {
+  const workbench = fs.readFileSync(new URL("../src/apps/control-plane/ControlPlaneWorkbench.vue", import.meta.url), "utf8");
+  assert.match(workbench, /item\.request\.expectedControlPlaneId !== controlPlaneId/);
+  assert.match(workbench, /currentControlPlaneId\.value !== item\.request\.expectedControlPlaneId/);
+  assert.match(workbench, /await thMiniAppCatalog\.ensure\(\[item\.instanceId\]\);[\s\S]*?if \(!stillMatchesExpected\(\)\) return false/);
+  assert.match(workbench, /canUseDesktopThMiniAppDebug\(\)/);
+  assert.match(workbench, /decideActionInboxThMiniAppDebug\(item, "approve", \{ expectedControlPlaneId: controlPlaneId \}\)/);
+  assert.match(workbench, /latest\.request\.expectedControlPlaneId !== item\.request\.expectedControlPlaneId/);
+  assert.match(workbench, /latest\.request\.updatedAt !== item\.request\.updatedAt/);
+  assert.match(workbench, /if \(!handled\) autoClaimedThMiniAppDebugRequests\.delete\(attemptKey\)/);
+  assert.match(workbench, /autoClaimedThMiniAppDebugRequests\.delete\(attemptKey\)[\s\S]*?item\.request\.expectedControlPlaneId !== controlPlaneId/);
+  assert.match(workbench, /auth\.identity\(\)[\s\S]*?currentControlPlaneId\.value = identity\.data\.payload\.controlPlaneId/);
 });

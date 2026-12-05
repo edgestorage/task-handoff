@@ -308,8 +308,49 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
     try {
       await this.discovery.sync(ready.client, () => this.connection.isCurrent(ready));
       await this.projectAppSessionBindings(ready, () => this.connection.isCurrent(ready));
+      await this.repairIncompleteForkHistory(ready, () => this.connection.isCurrent(ready));
     } catch {
       this.connection.markUnhealthy(ready);
+    }
+  }
+
+  /**
+   * Older fork projections could inherit the provider summary while an empty
+   * `thread/started` snapshot cleared their inherited turns. Later turns can be
+   * appended to such a session, so an empty timeline is not the only symptom:
+   * a fork that no longer contains its lineage cut turn is incomplete too. Fork
+   * history is authoritative in the provider, so a bounded read repairs those
+   * persisted sessions without fabricating turn counts or bodies locally.
+   */
+  private async repairIncompleteForkHistory(ready: CodexAppServerConnection, isCurrent: () => boolean) {
+    const incompleteForks = this.registry.list().filter((session) => {
+      if (session.agent !== "codex" || session.lineage?.kind !== "fork" || !session.providerSessionId) {
+        return false;
+      }
+      const turns = session.turns || [];
+      if (!turns.length) {
+        return Boolean(session.userPrompt?.trim() || session.lastMessage?.trim());
+      }
+      const throughTurnId = session.lineage.throughTurnId;
+      return Boolean(throughTurnId) && !turns.some((turn) => (
+        turn.id === throughTurnId || turn.providerTurnId === throughTurnId
+      ));
+    });
+    for (const session of incompleteForks) {
+      if (!isCurrent()) return;
+      try {
+        const thread = await ready.client.readThread?.(session.providerSessionId as string, { includeTurns: true });
+        if (!thread || !isCurrent()) continue;
+        this.recordTimelineHistorySource(thread);
+        this.projector.applyThreadSnapshot(thread, { creationSource: session.creationSource });
+      } catch (error) {
+        this.options.onDiagnostic?.({
+          code: "AI_SESSION_FORK_HISTORY_REPAIR_FAILED",
+          sessionId: session.id,
+          providerSessionId: session.providerSessionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
   }
 
@@ -339,7 +380,9 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
         if (!isCurrent()) return;
         const thread = subscribed || await ready.client.readThread?.(threadId, { includeTurns: false });
         if (thread && isCurrent()) {
-          this.upsertThread(thread, { bindAppSession: true });
+          // `thread/read` without turns returns `turns: []`. Only a resume
+          // response carries authoritative history for this projection.
+          this.upsertThread(thread, { bindAppSession: true, historyAuthoritative: Boolean(subscribed) });
         }
       } catch {
         // A thread that is still loading will be retried on the next app
@@ -1055,6 +1098,7 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
       this.upsertThread(event.thread, {
         bindAppSession: true,
         creationSource: this.directCreateRequests > 0 ? "ai-session" : undefined,
+        historyAuthoritative: event.historyAuthoritative,
       });
       return;
     }
@@ -1073,7 +1117,11 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
     }
   }
 
-  private upsertThread(thread: CodexThread, options: { bindAppSession: boolean; creationSource?: AiSessionStatus["creationSource"] }) {
+  private upsertThread(thread: CodexThread, options: {
+    bindAppSession: boolean;
+    creationSource?: AiSessionStatus["creationSource"];
+    historyAuthoritative?: boolean;
+  }) {
     const id = typeof thread.id === "string" ? thread.id : undefined;
     if (!id || thread.ephemeral === true) {
       return;
@@ -1084,7 +1132,11 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
     if (this.options.projectUnboundThreads === false && !existing && !appSessionId && !options.creationSource) {
       return;
     }
-    const context = { appSessionId, creationSource: options.creationSource };
+    const context = {
+      appSessionId,
+      creationSource: options.creationSource,
+      historyAuthoritative: options.historyAuthoritative,
+    };
     this.projector.applyThreadSnapshot(thread, context);
   }
 

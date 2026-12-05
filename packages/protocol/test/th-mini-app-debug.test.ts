@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   DesktopThMiniAppDebugCapabilitiesSchema,
   TH_MINI_APP_DEBUG_CONTROL_PLANE_HEADER,
+  TH_MINI_APP_DEBUG_EXPECTED_CONTROL_PLANE_HEADER,
   TH_MINI_APP_DEBUG_MCP_TOOL,
   TH_MINI_APP_DEBUG_PROFILE,
   TH_MINI_APP_DEBUG_PROTOCOL_VERSION,
@@ -20,11 +21,13 @@ import {
   ThMiniAppDebugHostServerMessageSchema,
   ThMiniAppDebugInvocationTraceSchema,
   ThMiniAppDebugRequestBindingSchema,
+  ThMiniAppDebugRequestBindingInputSchema,
   ThMiniAppDebugRequestSnapshotSchema,
   ThMiniAppDebugRequestSchema,
   ThMiniAppDebugSessionActivateInputSchema,
   ThMiniAppDebugSessionSchema,
   ThMiniAppDebugSessionBindingSchema,
+  ThMiniAppDebugSessionBindingInputSchema,
   ThMiniAppDebugSessionReadySchema,
   ThMiniAppDebugHostRegistrationSchema,
   queryDesktopThMiniAppDebugCapabilities,
@@ -37,6 +40,7 @@ const digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef012345678
 test("debug request approval window and Control Plane header are stable", () => {
   assert.equal(TH_MINI_APP_DEBUG_REQUEST_TTL_MS, 5 * 60_000);
   assert.equal(TH_MINI_APP_DEBUG_CONTROL_PLANE_HEADER, "x-task-handoff-control-plane-id");
+  assert.equal(TH_MINI_APP_DEBUG_EXPECTED_CONTROL_PLANE_HEADER, "x-task-handoff-th-mini-app-debug-expected-control-plane-id");
   assert.deepEqual(ThMiniAppDebugDenyResultSchema.parse({
     requestRef: "debug_request_1",
     denied: true,
@@ -58,10 +62,18 @@ const binding = {
   actorRef: "user_1",
 };
 
-test("TH Mini App debug session binding is strict and revision-scoped", () => {
+test("TH Mini App debug session inputs are strict while read models tolerate additions", () => {
   assert.equal(ThMiniAppDebugSessionBindingSchema.safeParse(binding).success, true);
   assert.equal(ThMiniAppDebugSessionBindingSchema.safeParse({ ...binding, revision: 0 }).success, false);
-  assert.equal(ThMiniAppDebugSessionBindingSchema.safeParse({ ...binding, webContentsId: 42 }).success, false);
+  assert.equal(ThMiniAppDebugSessionBindingInputSchema.safeParse({ ...binding, webContentsId: 42 }).success, false);
+  assert.deepEqual(ThMiniAppDebugSessionBindingSchema.parse({ ...binding, webContentsId: 42 }), binding);
+  assert.equal(ThMiniAppDebugRequestBindingInputSchema.safeParse({
+    instanceId: binding.instanceId,
+    appId: binding.appId,
+    revision: binding.revision,
+    frontendDigest: binding.frontendDigest,
+    future: true,
+  }).success, false);
 });
 
 test("TH Mini App debug access accepts exactly one request mode and rejects identity overrides", () => {
@@ -91,7 +103,7 @@ test("TH Mini App debug ready result exposes one target and no host identity", (
     profile: TH_MINI_APP_DEBUG_PROFILE,
   };
   assert.deepEqual(ThMiniAppDebugAccessResultSchema.parse(ready), ready);
-  assert.equal(ThMiniAppDebugAccessResultSchema.safeParse({ ...ready, webContentsId: 42 }).success, false);
+  assert.deepEqual(ThMiniAppDebugAccessResultSchema.parse({ ...ready, webContentsId: 42 }), ready);
   assert.equal(ThMiniAppDebugAccessResultSchema.safeParse({
     status: "pending",
     requestRef: "request_1",
@@ -188,12 +200,12 @@ test("TH Mini App debug claims are host-bound and return the same revision bindi
     binding: requestBinding,
     expiresAt: "2026-11-29T12:05:00.000Z",
   }).success, true);
-  assert.equal(ThMiniAppDebugClaimResultSchema.safeParse({
+  assert.deepEqual(ThMiniAppDebugClaimResultSchema.parse({
     requestRef: "request_1",
     debugSessionRef: "debug_1",
-    binding,
+    binding: { ...requestBinding, openingLeaseId: "lease_1" },
     expiresAt: "2026-11-29T12:05:00.000Z",
-  }).success, false, "claim happens before the lease, Bridge, and view exist");
+  }).binding, requestBinding, "read models tolerate future fields while preserving the claimed revision binding");
 });
 
 test("a claimed request is activated into one complete session binding", () => {
@@ -224,6 +236,11 @@ test("shared TH Mini App debug fixtures cover both language boundaries", () => {
   assert.deepEqual(ThMiniAppDebugSessionBindingSchema.parse(valid.binding), valid.binding);
   assert.deepEqual(ThMiniAppDebugSessionSchema.parse(valid.session), valid.session);
   assert.deepEqual(ThMiniAppDebugRequestSchema.parse(valid.request), valid.request);
+  assert.deepEqual(ThMiniAppDebugRequestSchema.parse({
+    ...valid.request,
+    expectedControlPlaneId: "cpl_expected",
+    futureField: true,
+  }), { ...valid.request, expectedControlPlaneId: "cpl_expected" });
   assert.deepEqual(ThMiniAppDebugRequestSnapshotSchema.parse({
     instanceId: valid.request.binding.instanceId,
     requests: [valid.request],

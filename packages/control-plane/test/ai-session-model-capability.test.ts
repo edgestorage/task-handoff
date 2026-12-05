@@ -15,6 +15,7 @@ test("v0.0.23 controlled instance disables only explicit model selection at crea
   const requests: Array<{ route: string; body: Record<string, unknown> }> = [];
   const service = new AiSessionActionService({
     requireInstance: async () => legacyInstance,
+    controlPlaneId: () => "cpl_test",
     requireRuntime: async () => ({} as NodeRuntime),
     request: async (_instance, route, init) => {
       requests.push({ route, body: JSON.parse(String(init?.body || "{}")) });
@@ -57,6 +58,7 @@ test("v0.0.31 controlled instance disables only rename and does not receive the 
   } as unknown as ControlledInstance;
   const service = new AiSessionActionService({
     requireInstance: async () => legacySessionInstance,
+    controlPlaneId: () => "cpl_test",
     requireRuntime: async () => ({} as NodeRuntime),
     request: async (_instance, route) => { requests.push(route); return {}; },
   });
@@ -79,6 +81,7 @@ test("send forwards clientRequestId only to controlled instances that support id
   } as unknown as ControlledInstance;
   const current = new AiSessionActionService({
     requireInstance: async () => currentInstance,
+    controlPlaneId: () => "cpl_test",
     requireRuntime: async () => ({} as NodeRuntime),
     request: async (_instance, _route, init) => {
       bodies.push(JSON.parse(String(init?.body || "{}")));
@@ -87,6 +90,7 @@ test("send forwards clientRequestId only to controlled instances that support id
   });
   const legacy = new AiSessionActionService({
     requireInstance: async () => legacyInstance,
+    controlPlaneId: () => "cpl_test",
     requireRuntime: async () => ({} as NodeRuntime),
     request: async (_instance, _route, init) => {
       bodies.push(JSON.parse(String(init?.body || "{}")));
@@ -126,6 +130,7 @@ test("modelUpstreamName is withheld from instances that predate the stable-ident
   const requests: Array<Record<string, unknown>> = [];
   const service = new AiSessionActionService({
     requireInstance: async () => instanceWithModelSelection(undefined),
+    controlPlaneId: () => "cpl_test",
     requireRuntime: async () => ({} as NodeRuntime),
     request: async (_instance, _route, init) => {
       requests.push(JSON.parse(String(init?.body || "{}")));
@@ -147,6 +152,7 @@ test("modelUpstreamName reaches instances that advertise stable identity", async
   const requests: Array<Record<string, unknown>> = [];
   const service = new AiSessionActionService({
     requireInstance: async () => instanceWithModelSelection(true),
+    controlPlaneId: () => "cpl_test",
     requireRuntime: async () => ({} as NodeRuntime),
     request: async (_instance, _route, init) => {
       requests.push(JSON.parse(String(init?.body || "{}")));
@@ -169,6 +175,7 @@ test("a model switch also withholds modelUpstreamName from a pre-split instance"
   const session = { id: "session_identity", agent: "codex", status: "idle", actions: { send: true }, modelSelection: { modelEntityId: "mdl_a", modelName: "model-a" } };
   const service = new AiSessionActionService({
     requireInstance: async () => instanceWithModelSelection(undefined, [session]),
+    controlPlaneId: () => "cpl_test",
     requireRuntime: async () => ({} as NodeRuntime),
     request: async (_instance, _route, init) => {
       requests.push(JSON.parse(String(init?.body || "{}")));

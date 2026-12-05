@@ -17,6 +17,8 @@ test("topbar navigation uses fill states without nested control borders", async 
   assert.match(workbench, /:class="\{ active: !settingsMode && workbenchView === option\.value \}"/);
   assert.match(workbench, /:aria-pressed="!settingsMode && workbenchView === option\.value"/);
   assert.match(workbench, /const width = count \* 76 \+ 4;/);
+  assert.match(workbench, /"--workbench-view-item-width": `calc\(\(100% - 4px\) \/ \$\{count\}\)`/);
+  assert.match(workbench, /"--workbench-view-active-offset": activeIndex === 0 \? "0px" : `calc\(\(100% - 4px\) \/ \$\{count\} \* \$\{activeIndex\}\)`/);
   assert.match(appStyles, /:root:not\(\.dark\):not\(\[data-theme="dark"\]\),[\s\S]*?--workbench-view-switcher-bg: var\(--surface-hover\);[\s\S]*?--workbench-view-selection-bg: var\(--surface-active\);[\s\S]*?--workbench-view-selection-fg: #1c1c1e;/);
   assert.match(appStyles, /:root\.dark,[\s\S]*?:root\[data-theme="dark"\] \{[\s\S]*?--workbench-view-switcher-bg: var\(--control-plane-pill-bg\);[\s\S]*?--workbench-view-selection-bg: var\(--surface-active\);[\s\S]*?--workbench-view-selection-fg: var\(--control-plane-heading\);/);
   assert.match(styles, /\.workbench-view-switcher \{[^}]*height: 34px;[^}]*width: 308px;[^}]*border: 0;[^}]*background: transparent;[^}]*box-shadow: none;/);
@@ -27,4 +29,9 @@ test("topbar navigation uses fill states without nested control borders", async 
   assert.match(styles, /\.control-plane-settings-trigger\.inline-flex,\s*\.control-plane-user-trigger\.inline-flex \{[^}]*height: 32px;[^}]*margin-left: 12px;[^}]*border: 0;[^}]*background: transparent;[^}]*box-shadow: none;[^}]*padding-inline: 9px;/);
   assert.match(styles, /\.control-plane-settings-trigger\.inline-flex::before,\s*\.control-plane-user-trigger\.inline-flex::before \{[^}]*left: -8px;[^}]*width: 1px;[^}]*height: 16px;/);
   assert.match(styles, /\.control-plane-shell\[data-header-density="compact"\] \.control-plane-settings-trigger\.inline-flex,[\s\S]*?\.control-plane-shell\[data-header-density="compact"\] \.control-plane-user-trigger\.inline-flex \{\s*height: 30px;/);
+});
+
+test("compact topbar keeps the view switcher from crowding out instance selection", async () => {
+  const styles = await source("apps/control-plane/ControlPlaneWorkbench.css");
+  assert.match(styles, /@media \(max-width: 520px\) \{[\s\S]*?\.workbench-view-switcher,\s*\.workbench-view-switcher\[data-option-count\] \{\s*width: 120px;/);
 });

@@ -441,12 +441,15 @@ export class ControlPlaneService {
     this.controlledInstanceGateway = new ControlledInstanceGateway({
       requireNode: (nodeId) => this.requireNode(nodeId),
       nodeAgentTransport: (node) => this.nodeAgentTransportResolver.resolve(node),
+      controlPlaneId: () => this.proxyPrivateStore.controlPlaneId(),
     });
     this.aiSessionActionService = new AiSessionActionService({
       requireInstance: (instanceId) => this.requireControlledInstance(instanceId, true) as Promise<ControlledInstance>,
       request: (instance, route, init, onTiming) => this.instanceRequest(instance, route, init, onTiming),
       requireRuntime: (nodeId, runtimeId) => this.requireNodeRuntimeOnNode(nodeId, runtimeId),
       syncInstanceModels: (instanceId) => this.syncInstanceModels(instanceId),
+      controlPlaneId: () => this.proxyPrivateStore.controlPlaneId(),
+      prepareInstanceForControlPlane: (instance) => this.ensureControlPlanePairingIdentity(instance),
     });
     this.projects = new JsonCollection(paths.projectsDir, { ...storeOptions(ProjectSchema), sanitize: sanitizeStoredProject });
     this.modelService = new ControlPlaneModelService({
@@ -3138,14 +3141,18 @@ export class ControlPlaneService {
 
   async thctlInstanceConnectionsRequest(instanceId: string, path: string, init: ProxyHttpInit = {}) {
     const instance = await this.requireControlledInstance(instanceId, true) as ControlledInstance;
-    await this.ensureThctlPairingIdentity(instance);
+    await this.ensureControlPlanePairingIdentity(instance);
     return this.controlledInstanceGateway.thctlInstanceConnectionsRequest(instance, path, init);
   }
 
   async thctlInstanceConnectionsWebSocket(instanceId: string, socket: NodeAgentWebSocket, path: string, protocols?: string | string[], headers: Record<string, string> = {}) {
     const instance = await this.requireControlledInstance(instanceId, true) as ControlledInstance;
-    await this.ensureThctlPairingIdentity(instance);
+    await this.ensureControlPlanePairingIdentity(instance);
     this.controlledInstanceGateway.thctlInstanceConnectionsWebSocket(instance, socket, path, protocols, headers);
+  }
+
+  async prepareNodeAgentSenderIdentity(nodeId: string) {
+    await this.ensureNodeAgentPairingIdentity(this.requireNode(nodeId));
   }
 
   /**
@@ -3154,8 +3161,11 @@ export class ControlPlaneService {
    * pairing, so bind it once to the current identity before thctl traffic uses
    * the pairing id as an authorization boundary.
    */
-  private ensureThctlPairingIdentity(instance: ControlledInstance) {
-    const node = this.requireNode(instance.nodeId);
+  private ensureControlPlanePairingIdentity(instance: ControlledInstance) {
+    return this.ensureNodeAgentPairingIdentity(this.requireNode(instance.nodeId));
+  }
+
+  private ensureNodeAgentPairingIdentity(node: Node) {
     if (node.auth.mode !== "paired-hmac" || !node.auth.keyId) return Promise.resolve();
     const controlPlaneId = this.proxyPrivateStore.controlPlaneId();
     const key = `${node.id}\0${node.auth.keyId}\0${controlPlaneId}`;

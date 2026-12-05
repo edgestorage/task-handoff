@@ -61,6 +61,7 @@ export type AiSessionPatch = Partial<
     | "completedAt"
     | "error"
     | "queue"
+    | "lastMessageControlPlaneId"
     | "unread"
     | "nextInputSuggestion"
     | "nextInputSuggestionError"
@@ -214,6 +215,7 @@ const AI_SESSION_BUSINESS_KEYS = [
   "error",
   "counters",
   "queue",
+  "lastMessageControlPlaneId",
   "unread",
   "nextInputSuggestion",
   "nextInputSuggestionError",

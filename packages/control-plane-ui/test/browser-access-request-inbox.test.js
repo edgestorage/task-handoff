@@ -21,7 +21,14 @@ test("Agent browser access requests are approved from the shared approval center
   assert.match(store, /grantBrowserControlAccess\(item\.instanceId, \{/);
   assert.match(store, /denyBrowserControlAccessRequest/);
   assert.match(store, /BROWSER_ACCESS_REQUEST_CHANGED_EVENT/);
-  assert.match(workbench, /useBrowserAccessRequests\(\(\) => boardInstancesWithAiSessions\.value, \(\) => !standaloneMode\.value\)/);
+  assert.match(workbench, /useBrowserAccessRequests\([\s\S]*?currentControlPlaneId: \(\) => currentControlPlaneId\.value/);
+  assert.match(store, /expected !== current/);
+  assert.match(store, /options\.currentControlPlaneId\?\.\(\) !== expected/);
+  assert.match(store, /ensureDesktopBrowserAgentControl\(instance\.id\)/);
+  assert.match(store, /deniedRequestRefs\.has\(item\.request\.requestRef\)/);
+  assert.match(store, /pendingRequestRefs/);
+  assert.match(store, /autoApprovalAttempts\.delete\(attemptKey\)/);
+  assert.match(store, /deniedRequestRefs\.delete\(requestRef\)/);
   assert.match(workbench, /decideActionInboxBrowserAccess/);
   assert.match(events, /event\.type === "browser\.access\.request\.changed"/);
   assert.match(api, /access-requests\/\$\{encodeURIComponent\(requestRef\)\}\/deny/);

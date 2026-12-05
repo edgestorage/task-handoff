@@ -1,9 +1,10 @@
 import { instanceEndpointAccess } from "@task-handoff/core/core/instance-endpoint-access";
 import { Readable, Transform } from "node:stream";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import WebSocket from "ws";
 import { bridgeWebSockets } from "@task-handoff/protocol/websocket-bridge";
 import { INSTANCE_SHELL_WEBSOCKET_SUBPROTOCOL } from "@task-handoff/protocol/instance-shell";
+import { AI_SESSION_SENDER_CONTROL_PLANE_HEADER } from "@task-handoff/protocol/ai-sessions";
 import { ProxyRequestSchema } from "../schemas.ts";
 import {
   INSTANCE_PROXY_REQUEST_BODY_LIMIT,
@@ -48,7 +49,9 @@ type Options = {
   metrics: ProxyMetrics;
   instanceBase(id: string): string | Promise<string>;
   syncModelEnvironment(id: string): Promise<unknown>;
-  httpUpstreamHeaders?(id: string, path: string): Record<string, string> | Promise<Record<string, string>>;
+  httpUpstreamHeaders?(id: string, path: string, request: FastifyRequest): Record<string, string> | Promise<Record<string, string>>;
+  /** Only loopback/local-token management requests may forward a Control Plane sender id. */
+  preserveAiSessionSenderHeader?(request: FastifyRequest, path: string): boolean;
   webSocketUpstreamHeaders?(
     id: string,
     path: string,
@@ -65,6 +68,14 @@ type Options = {
 
 function normalizedPath(path: string) {
   return path.startsWith("/") ? path : `/${path}`;
+}
+
+function trustedProxyRequestHeaders(headers: Record<string, string>, preserveSenderHeader = false) {
+  // The node-agent is the only trusted writer of sender provenance. Drop any
+  // caller-supplied value first, then let the trusted upstream hook add it from
+  // the authenticated pairing identity.
+  if (preserveSenderHeader) return headers;
+  return Object.fromEntries(Object.entries(headers).filter(([name]) => name.toLowerCase() !== AI_SESSION_SENDER_CONTROL_PLANE_HEADER));
 }
 
 function tooLarge(reply: { code(statusCode: number): { send(payload: unknown): unknown } }, maxBytes: number) {
@@ -113,11 +124,14 @@ export function registerInstanceProxyRoutes(app: FastifyInstance, options: Optio
     const proxyPath = normalizedPath(parsed.path);
     if (instanceEndpointAccess(proxyPath) !== "generic") return reply.code(403).send({ error:{code:"INSTANCE_ENDPOINT_PRIVATE",message:"This endpoint requires its dedicated managed transport."} });
     if (parsed.method === "POST" && proxyPath === "/api/apps/sessions") await options.syncModelEnvironment(id);
-    const upstreamHeaders = await options.httpUpstreamHeaders?.(id, proxyPath) || {};
+    const upstreamHeaders = await options.httpUpstreamHeaders?.(id, proxyPath, request) || {};
     diagnostic({ instanceId: id, action: "proxy", method: parsed.method, path: proxyPath, instanceBase }, "node instance proxy requested");
     const response = await fetchInstanceUpstream(fetchImpl, `${instanceBase}${proxyPath}`, {
       method: parsed.method,
-      headers: { ...parsed.headers, ...upstreamHeaders },
+      headers: {
+        ...trustedProxyRequestHeaders(parsed.headers, options.preserveAiSessionSenderHeader?.(request, proxyPath) === true),
+        ...upstreamHeaders,
+      },
       body: proxyRequestBody(parsed),
     }, { instanceId: id, method: parsed.method, path: proxyPath, diagnostic });
     const contentType = response.headers.get("content-type") || "application/octet-stream";
@@ -162,11 +176,14 @@ export function registerInstanceProxyRoutes(app: FastifyInstance, options: Optio
       const instanceBase = await options.instanceBase(id);
       const proxyPath = normalizedPath(parsed.path);
       if (instanceEndpointAccess(proxyPath) !== "generic") { finalize("aborted"); return reply.code(403).send({ error:{code:"INSTANCE_ENDPOINT_PRIVATE",message:"This endpoint requires its dedicated managed transport."} }); }
-      const upstreamHeaders = await options.httpUpstreamHeaders?.(id, proxyPath) || {};
+      const upstreamHeaders = await options.httpUpstreamHeaders?.(id, proxyPath, request) || {};
       diagnostic({ instanceId: id, action: "proxy.stream", method: parsed.method, path: proxyPath, instanceBase }, "node instance streaming proxy requested");
       const response = await fetchInstanceUpstream(fetchImpl, `${instanceBase}${proxyPath}`, {
         method: parsed.method,
-        headers: { ...parsed.headers, ...upstreamHeaders },
+        headers: {
+          ...trustedProxyRequestHeaders(parsed.headers, options.preserveAiSessionSenderHeader?.(request, proxyPath) === true),
+          ...upstreamHeaders,
+        },
         body: proxyRequestBody(parsed),
         signal: controller.signal,
       }, { instanceId: id, method: parsed.method, path: proxyPath, diagnostic });
@@ -213,11 +230,14 @@ export function registerInstanceProxyRoutes(app: FastifyInstance, options: Optio
     const instanceBase = await options.instanceBase(id);
     const proxyPath = normalizedPath(parsed.path);
     if (instanceEndpointAccess(proxyPath) !== "generic") return reply.code(403).send({ error:{code:"INSTANCE_ENDPOINT_PRIVATE",message:"This endpoint requires its dedicated managed transport."} });
-    const upstreamHeaders = await options.httpUpstreamHeaders?.(id, proxyPath) || {};
+    const upstreamHeaders = await options.httpUpstreamHeaders?.(id, proxyPath, request) || {};
     diagnostic({ instanceId: id, action: "proxy.raw", method: parsed.method, path: proxyPath, instanceBase }, "node instance raw proxy requested");
     const response = await fetchInstanceUpstream(fetchImpl, `${instanceBase}${proxyPath}`, {
       method: parsed.method,
-      headers: { ...parsed.headers, ...upstreamHeaders },
+      headers: {
+        ...trustedProxyRequestHeaders(parsed.headers, options.preserveAiSessionSenderHeader?.(request, proxyPath) === true),
+        ...upstreamHeaders,
+      },
       body: proxyRequestBody(parsed),
     }, { instanceId: id, method: parsed.method, path: proxyPath, diagnostic });
     const declaredLength = Number(response.headers.get("content-length"));

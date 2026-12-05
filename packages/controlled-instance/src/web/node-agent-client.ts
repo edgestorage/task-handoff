@@ -280,11 +280,13 @@ export class NodeAgentRegistrationClient {
     return STORY_AGENT_TOOL_SCHEMAS[tool].output.parse(result);
   }
 
-  async invokeThMiniAppAgentTool(sessionId: string, tool: ThMiniAppAgentToolName, args: unknown) {
+  async invokeThMiniAppAgentTool(sessionId: string, tool: ThMiniAppAgentToolName, args: unknown, headers?: Record<string, string>) {
     const input = TH_MINI_APP_AGENT_TOOL_SCHEMAS[tool].input.parse(args ?? {});
     const result = await this.request(
       `node-agent/instances/${encodeURIComponent(this.requiredInstanceId())}/ai-sessions/${encodeURIComponent(sessionId)}/th-mini-app-agent-tools/${encodeURIComponent(tool)}`,
       { input },
+      "POST",
+      headers,
     );
     return TH_MINI_APP_AGENT_TOOL_SCHEMAS[tool].output.parse(result);
   }
@@ -534,10 +536,10 @@ export class NodeAgentRegistrationClient {
     return running;
   }
 
-  private async request(path: string, body: Record<string, unknown>, method = "POST") {
+  private async request(path: string, body: Record<string, unknown>, method = "POST", extraHeaders?: Record<string, string>) {
     const response = await this.rawRequest(path, {
       method,
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...extraHeaders },
       ...(method === "GET" || method === "HEAD" ? {} : { body: JSON.stringify(stripUndefined(body)) }),
     });
     const payload = (await response.json().catch(() => ({}))) as { data?: Record<string, unknown> };

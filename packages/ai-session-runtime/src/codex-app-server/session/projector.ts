@@ -28,6 +28,7 @@ type ThreadProjectionContext = {
   appSessionId?: string;
   creationSource?: AiSessionStatus["creationSource"];
   lineage?: AiSessionLineage;
+  historyAuthoritative?: boolean;
 };
 
 export class CodexAppServerSessionProjector {
@@ -212,7 +213,7 @@ export class CodexAppServerSessionProjector {
     const existing = this.options.findSession(threadId);
     const lifecycle = this.options.attachApprovalLifecycle(existing?.id, lifecycleForStatus(thread.status || {}));
     const history = summarizeThreadTurns(thread);
-    const historyAuthoritative = Array.isArray(thread.turns);
+    const historyAuthoritative = context.historyAuthoritative !== false && Array.isArray(thread.turns);
     const sessionStatus = lifecycle.status === "running" || lifecycle.status === "waiting"
       ? lifecycle.status
       : history.latestTurnStatus === "failed" ? "failed" : lifecycle.status;

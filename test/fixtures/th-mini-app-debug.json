@@ -53,6 +53,7 @@
         "backendDigest": "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
       },
       "controlPlaneId": "control_plane_1",
+      "expectedControlPlaneId": "cpl_expected",
       "state": "ready",
       "createdAt": "2026-11-29T12:00:00.000Z",
       "updatedAt": "2026-11-29T12:00:02.000Z",

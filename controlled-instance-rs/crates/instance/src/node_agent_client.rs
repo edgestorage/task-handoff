@@ -739,20 +739,46 @@ impl NodeAgentClient {
         session_id: &str,
         tool: &str,
         input: Value,
+        expected_control_plane_id: Option<&str>,
     ) -> Result<Value, NodeAgentClientError> {
         let instance_id = self.required_instance_id()?;
-        let response = self
-            .request(
-                Method::POST,
-                &format!(
-                    "node-agent/instances/{}/ai-sessions/{}/th-mini-app-agent-tools/{}",
-                    encode_path(&instance_id),
-                    encode_path(session_id),
-                    encode_path(tool)
-                ),
-                Some(json!({ "input": input })),
+        let path = format!(
+            "node-agent/instances/{}/ai-sessions/{}/th-mini-app-agent-tools/{}",
+            encode_path(&instance_id),
+            encode_path(session_id),
+            encode_path(tool)
+        );
+        let body = Some(json!({ "input": input }));
+        let response = if let Some(expected_control_plane_id) = expected_control_plane_id
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            let base_url = self
+                .node_agent_url()
+                .ok_or(NodeAgentClientError::Disabled)?
+                .trim_end_matches('/')
+                .to_string();
+            let token = self
+                .inner
+                .config
+                .registration_token
+                .as_deref()
+                .ok_or(NodeAgentClientError::Disabled)?;
+            self.send_request(
+                self.inner
+                    .http
+                    .request(Method::POST, format!("{base_url}/api/{path}"))
+                    .bearer_auth(token)
+                    .header(
+                        controlled_instance_protocol::TH_MINI_APP_DEBUG_EXPECTED_CONTROL_PLANE_HEADER,
+                        expected_control_plane_id,
+                    )
+                    .json(&body),
             )
-            .await?;
+            .await?
+        } else {
+            self.request(Method::POST, &path, body).await?
+        };
         response_data(response).await
     }
 

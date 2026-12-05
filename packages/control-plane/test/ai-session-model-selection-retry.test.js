@@ -37,6 +37,7 @@ function staleCatalogError() {
 function serviceFor(instance, request, syncs) {
   return new AiSessionActionService({
     requireInstance: async () => instance,
+    controlPlaneId: () => "cpl_test",
     requireRuntime: async () => ({}),
     syncInstanceModels: async (instanceId) => { syncs.push(instanceId); },
     request,
@@ -185,6 +186,7 @@ test("a stale catalog is surfaced as-is when the service cannot re-push the assi
   let calls = 0;
   const service = new AiSessionActionService({
     requireInstance: async () => instance,
+    controlPlaneId: () => "cpl_test",
     requireRuntime: async () => ({}),
     request: async () => {
       calls += 1;

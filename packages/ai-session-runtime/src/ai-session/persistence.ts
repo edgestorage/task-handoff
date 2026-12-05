@@ -35,7 +35,7 @@ const PERSISTED_AI_SESSION_FIELD_NAMES = [
   "id", "agent", "creationSource", "appSessionId", "appId", "providerSessionId", "lineage", "providerMeta", "modelSelection", "reasoningEffort", "storyId", "appBindingKeys", "actions",
   "activeTurnId", "title", "cwd", "cwdFolderId", "userPrompt", "turns", "status", "phase", "summary", "lastMessage", "lastMessageItemId",
   "currentTool", "toolCallsSinceLastMessage", "subAgents", "goal", "transcriptPath", "transcriptSize", "startedAt", "updatedAt",
-  "completedAt", "error", "counters", "queue", "nextInputSuggestion", "nextInputSuggestionError", "unread",
+  "completedAt", "error", "counters", "queue", "lastMessageControlPlaneId", "nextInputSuggestion", "nextInputSuggestionError", "unread",
 ] as const satisfies readonly (keyof AiSessionStatus)[];
 
 const PERSISTED_SESSION_FIELDS = new Set<string>(PERSISTED_AI_SESSION_FIELD_NAMES);
@@ -252,6 +252,9 @@ function normalizeQueuedMessage(value: unknown): AiSessionQueuedMessage | undefi
     attachments: normalizeAiSessionMessageAttachmentMetas(record.attachments),
     references: normalizeAiSessionReferences(record.references),
     ...(mentions ? { mentions } : {}),
+    ...(typeof record.senderControlPlaneId === "string" && record.senderControlPlaneId.trim()
+      ? { senderControlPlaneId: compact(record.senderControlPlaneId, 160) }
+      : {}),
     ...(record.permissionMode === "ask" || record.permissionMode === "auto-review" || record.permissionMode === "full-access"
       ? { permissionMode: record.permissionMode }
       : {}),
@@ -392,6 +395,9 @@ export function decodePersistedAiSession(value: unknown): AiSessionStatus | unde
     ...(typeof record.error === "string" && record.error ? { error: compact(record.error, 4000) } : {}),
     counters: normalizeAiSessionCounters(record.counters as Partial<AiSessionStatus["counters"]> | undefined),
     queue: normalizeAiSessionQueue(record.queue),
+    ...(typeof record.lastMessageControlPlaneId === "string" && record.lastMessageControlPlaneId.trim()
+      ? { lastMessageControlPlaneId: compact(record.lastMessageControlPlaneId, 160) }
+      : {}),
     ...(nextInputSuggestion ? { nextInputSuggestion } : {}),
     ...(nextInputSuggestionError ? { nextInputSuggestionError } : {}),
     unread: record.unread === true,

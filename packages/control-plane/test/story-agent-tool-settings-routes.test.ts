@@ -2,14 +2,20 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import Fastify from "fastify";
 import { registerStoryRoutes } from "../src/control-plane/http/story-routes.ts";
+import { AI_SESSION_SENDER_CONTROL_PLANE_HEADER } from "@task-handoff/protocol/ai-sessions";
 
 const revision = "b".repeat(64);
 const timestamp = "2026-09-19T00:00:00.000Z";
 
 function fixture(ownerNodeId = "node_one") {
   const requests: Array<{ route: string; init: RequestInit }> = [];
+  const prepared: string[] = [];
   const app = Fastify();
   const service = {
+    proxyPrivateStore: { controlPlaneId: () => "cpl_test" },
+    async prepareNodeAgentSenderIdentity(nodeId: string) {
+      prepared.push(nodeId);
+    },
     requireNode(nodeId: string) {
       return {
         id: nodeId,
@@ -39,6 +45,33 @@ function fixture(ownerNodeId = "node_one") {
               aiSessionId: "session_one",
             } }), { headers: { "content-type": "application/json" } });
           }
+          if (route === "/stories/story_one/decisions/decision_one/decide") {
+            return new Response(JSON.stringify({ data: {
+              id: "decision_one",
+              storyId: "story_one",
+              sessionId: "session_one",
+              question: "Continue?",
+              options: [],
+              allowFreeText: true,
+              status: "decided",
+              revision: 2,
+              response: "Yes",
+              createdAt: timestamp,
+              updatedAt: timestamp,
+              decidedAt: timestamp,
+            } }), { headers: { "content-type": "application/json" } });
+          }
+          if (route === "/stories/story_one/automations/automation_one/run") {
+            return new Response(JSON.stringify({ data: {
+              id: "automation_run_one",
+              automationId: "automation_one",
+              eventType: "manual",
+              status: "queued",
+              scheduledFor: timestamp,
+              targetInstanceId: "instance_one",
+              queuedAt: timestamp,
+            } }), { headers: { "content-type": "application/json" } });
+          }
           return new Response(JSON.stringify({ data: {
             policy: { content: true, actions: false, automations: false, aiSessions: false, decisions: false, future: true },
             revision,
@@ -49,7 +82,7 @@ function fixture(ownerNodeId = "node_one") {
     },
   };
   registerStoryRoutes(app, service as never);
-  return { app, requests };
+  return { app, requests, prepared };
 }
 
 test("Control Plane verifies Story ownership and normalizes Agent Tool settings", async () => {
@@ -153,7 +186,7 @@ test("Control Plane normalizes v0.0.35 Agent Tool reads and strips unsupported d
 });
 
 test("Control Plane verifies Story ownership before forwarding Action execution", async () => {
-  const { app, requests } = fixture();
+  const { app, requests, prepared } = fixture();
   const response = await app.inject({
     method: "POST",
     url: "/api/stories/story_one/actions/action_one/run",
@@ -167,5 +200,35 @@ test("Control Plane verifies Story ownership before forwarding Action execution"
     "/stories/story_one/actions/action_one/run",
   ]);
   assert.deepEqual(JSON.parse(String(requests[1]?.init.body)), { clientRequestId: "request_one" });
+  assert.equal(new Headers(requests[1]?.init.headers).get(AI_SESSION_SENDER_CONTROL_PLANE_HEADER), "cpl_test");
+  assert.deepEqual(prepared, ["node_one"]);
+  await app.close();
+});
+
+test("Control Plane prepares sender identity before forwarding a Decision", async () => {
+  const { app, requests, prepared } = fixture();
+  const response = await app.inject({
+    method: "POST",
+    url: "/api/stories/story_one/decisions/decision_one/decide",
+    payload: { nodeId: "node_one", input: { response: "Yes", expectedRevision: 1 } },
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(prepared, ["node_one"]);
+  assert.equal(new Headers(requests[1]?.init.headers).get(AI_SESSION_SENDER_CONTROL_PLANE_HEADER), "cpl_test");
+  await app.close();
+});
+
+test("Control Plane prepares sender identity before forwarding a manual Automation run", async () => {
+  const { app, requests, prepared } = fixture();
+  const response = await app.inject({
+    method: "POST",
+    url: "/api/stories/story_one/automations/automation_one/run",
+    payload: { nodeId: "node_one", input: { clientRequestId: "request_one" } },
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(prepared, ["node_one"]);
+  assert.equal(new Headers(requests[0]?.init.headers).get(AI_SESSION_SENDER_CONTROL_PLANE_HEADER), "cpl_test");
   await app.close();
 });

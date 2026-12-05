@@ -143,6 +143,7 @@ test("running AI sessions use one theme-aware loading ring across list and board
   assert.doesNotMatch(statusIndicator, /LoaderCircle|<svg|<circle/);
   assert.match(statusIndicator, /width: 12px;[\s\S]*height: 12px;[\s\S]*border: 1\.5px solid var\(--ai-session-running-track\);[\s\S]*\.ai-session-status-indicator__spinner::after[\s\S]*inset: -1\.5px;[\s\S]*border: 1\.5px solid currentColor;[\s\S]*border-top-color: transparent;[\s\S]*animation: ai-session-status-spin 1600ms linear infinite;/);
   assert.match(statusIndicator, /data-size="compact"[\s\S]*width: 12px;[\s\S]*height: 12px;/);
+  assert.match(statusIndicator, /data-size="large"[\s\S]*width: 14px;[\s\S]*height: 14px;[\s\S]*data-size="large"[\s\S]*width: 13px;[\s\S]*height: 13px;/);
   assert.match(styles, /\.session-ai-state\s*\{[\s\S]*grid-template-columns: 12px minmax\(0, 1fr\);[\s\S]*gap: 8px;/);
   assert.match(boardCard, /\.ai-board-instance\s*\{[\s\S]*grid-template-columns: 12px minmax\(0, 1fr\);[\s\S]*gap: 9px;/);
   assert.match(statusIndicator, /vertical-align: middle;/);

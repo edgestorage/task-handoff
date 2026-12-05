@@ -94,6 +94,10 @@ function runtimeFixture(input: { nodeRelay: boolean; handles: string[]; connecto
   const runtime = new CloudConnectivityBackgroundRuntime({
     state,
     identity,
+    accountSession: {
+      pendingRequest: () => undefined,
+      refreshCredential: () => false,
+    } as any,
     webSocket: FakeSocket as any,
     nodeRelayReconcileIntervalMs: input.nodeRelayReconcileIntervalMs,
     nodeRelayClaimGraceMs: input.nodeRelayClaimGraceMs,

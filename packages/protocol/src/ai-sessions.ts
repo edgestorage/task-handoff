@@ -419,6 +419,17 @@ export const AiSessionRenameResultSchema = z.object({
 
 export const AiSessionReferenceKindSchema = z.enum(["skill", "app", "plugin", "file", "directory"]);
 
+// Skill paths name a file on the target runtime host, which may be POSIX or
+// Windows. Accept POSIX absolute paths, drive-letter paths (C:\... or C:/...) and
+// UNC shares (\\server\share\...) so a Windows-hosted instance can report and
+// consume its own absolute skill locations.
+export function isAiSessionAbsoluteSkillPath(value: string) {
+  if (!value || value.includes("\0")) return false;
+  if (value.startsWith("/")) return true;
+  if (/^[A-Za-z]:[\\/]/.test(value)) return true;
+  return /^\\\\[^\\/]+[\\/][^\\/]+/.test(value);
+}
+
 export function isAiSessionWorkspaceReferencePath(value: string) {
   if (!value || value.includes("\\") || value.includes("\0")) return false;
   if (value.startsWith("/") || /^[A-Za-z]:/.test(value)) return false;
@@ -437,7 +448,7 @@ const AiSessionReferenceBaseSchema = z.object({
 export const AiSessionReferenceSchema = z.discriminatedUnion("kind", [
   AiSessionReferenceBaseSchema.extend({
     kind: z.literal("skill"),
-    path: NonEmptyTrimmedTextSchema.max(4096).refine((value) => value.startsWith("/"), "Skill paths must be absolute."),
+    path: NonEmptyTrimmedTextSchema.max(4096).refine(isAiSessionAbsoluteSkillPath, "Skill paths must be absolute."),
   }).strict(),
   AiSessionReferenceBaseSchema.extend({
     kind: z.literal("app"),
@@ -549,7 +560,7 @@ export const AiSessionMentionCandidateSchema = z.object({
   path: NonEmptyTrimmedTextSchema.max(4096),
   icon: TrimmedTextSchema.max(4096).optional(),
 }).strict().superRefine((candidate, context) => {
-  if (candidate.kind === "skill" && !candidate.path.startsWith("/")) {
+  if (candidate.kind === "skill" && !isAiSessionAbsoluteSkillPath(candidate.path)) {
     context.addIssue({ code: "custom", path: ["path"], message: "Skill paths must be absolute." });
   }
   if (candidate.kind === "app" && !/^app:\/\/[^\s/]+$/.test(candidate.path)) {
@@ -924,6 +935,8 @@ export const AiSessionQueuedMessageSchema = z
     createdAt: DateTimeStringSchema,
     updatedAt: DateTimeStringSchema,
     error: TrimmedTextSchema.max(4000).optional(),
+    /** Internal dispatch provenance. Never accepted from or returned to public callers. */
+    senderControlPlaneId: NonEmptyTrimmedTextSchema.max(160).optional(),
   })
   .strict()
   .superRefine((message, context) => {
@@ -935,6 +948,21 @@ export const AiSessionQueuedMessageSchema = z
       });
     }
   });
+
+/** Internal trusted hop header. Node-agent replaces it from the HMAC pairing. */
+export const AI_SESSION_SENDER_CONTROL_PLANE_HEADER = "x-task-handoff-ai-session-sender-control-plane-id";
+
+/** Paths whose request body can create or accept an AI Session provider message. */
+export function isAiSessionSenderControlPlanePath(value: string) {
+  const path = value.split("?")[0]!.replace(/^\/+/, "/");
+  return path === "/api/ai-sessions"
+    || path === "/api/repository/ai-session-workspace/create"
+    || /^\/api\/ai-sessions\/[^/]+\/messages$/.test(path)
+    || /^\/api\/internal\/node-agent\/ai-sessions\/[^/]+\/messages$/.test(path)
+    || path === "/api/internal/node-agent/story-automation/ai-sessions"
+    || /^\/api\/ai-sessions\/[^/]+\/repository\/ai-sessions$/.test(path)
+    || /^\/api\/ai-sessions\/[^/]+\/repository\/worktrees\/ai-sessions$/.test(path);
+}
 
 export const AiSessionQueueSchema = z
   .object({
@@ -948,9 +976,28 @@ export const AiSessionQueueSchema = z
   .strict()
   .default({ revision: 0, pendingCount: 0, items: [] });
 
-export function projectAiSessionQueueMentions(queue: z.infer<typeof AiSessionQueueSchema>) {
-  if (!queue.items.some((item) => item.mentions)) return queue;
-  return { ...queue, items: queue.items.map(({ mentions: _mentions, ...item }) => item) };
+export function projectAiSessionQueueForPublicRead(queue: z.infer<typeof AiSessionQueueSchema>) {
+  if (!queue.items.some((item) => item.mentions || item.senderControlPlaneId)) return queue;
+  return {
+    ...queue,
+    items: queue.items.map(({ mentions: _mentions, senderControlPlaneId: _senderControlPlaneId, ...item }) => item),
+  };
+}
+
+/** @deprecated Use projectAiSessionQueueForPublicRead. */
+export const projectAiSessionQueueMentions = projectAiSessionQueueForPublicRead;
+
+/** Removes trusted-routing metadata that must never cross the public session boundary. */
+export function projectAiSessionForPublicRead<T extends {
+  lastMessageControlPlaneId?: string;
+  queue?: z.infer<typeof AiSessionQueueSchema>;
+}>(session: T): T {
+  if (session.lastMessageControlPlaneId === undefined && session.queue === undefined) return session;
+  const { lastMessageControlPlaneId: _lastMessageControlPlaneId, queue, ...publicSession } = session;
+  return {
+    ...publicSession,
+    ...(queue ? { queue: projectAiSessionQueueForPublicRead(queue) } : {}),
+  } as T;
 }
 
 export const AiSessionSourceSchema = z.enum([
@@ -1076,6 +1123,8 @@ export const AiSessionStatusSchema = z
     error: TrimmedTextSchema.max(4000).optional(),
     counters: AiSessionCountersSchema,
     queue: AiSessionQueueSchema,
+    /** Internal provenance for approvals initiated by this session's latest accepted message. */
+    lastMessageControlPlaneId: NonEmptyTrimmedTextSchema.max(160).optional(),
     nextInputSuggestion: AiSessionNextInputSuggestionSchema.optional(),
     nextInputSuggestionError: AiSessionNextInputSuggestionErrorSchema.optional(),
     // Owned by the controlled-instance AI session runtime: set when a turn
@@ -1657,11 +1706,13 @@ function projectSessionForConsumer<T extends {
   lineage?: z.infer<typeof AiSessionLineageSchema>;
   nextInputSuggestion?: z.infer<typeof AiSessionNextInputSuggestionSchema>;
   nextInputSuggestionError?: z.infer<typeof AiSessionNextInputSuggestionErrorSchema>;
+  lastMessageControlPlaneId?: string;
+  queue?: z.infer<typeof AiSessionQueueSchema>;
 }>(
   session: T,
   consumer: AiSessionHierarchyConsumer,
 ): T {
-  let projected: T = session;
+  let projected: T = projectAiSessionForPublicRead(session);
   // Compatibility for v0.0.28: preserve child records but flatten their relation.
   if (!consumer?.subagents && session.lineage?.kind === "subagent") {
     const { lineage: _lineage, ...flatSession } = projected;
@@ -1687,7 +1738,6 @@ export function projectAiSessionsSnapshotForConsumer<T extends AiSessionsSnapsho
   snapshot: T,
   consumer: AiSessionHierarchyConsumer,
 ): T {
-  if (consumer?.subagents && consumer.nextInputSuggestion) return snapshot;
   return {
     ...snapshot,
     sessions: snapshot.sessions.map((session) => projectSessionForConsumer(session, consumer)),
@@ -1699,7 +1749,6 @@ export function projectAiSessionDeltaForConsumer(
   delta: z.infer<typeof AiSessionDeltaResponseSchema>,
   consumer: AiSessionHierarchyConsumer,
 ): z.infer<typeof AiSessionDeltaResponseSchema> {
-  if (consumer?.subagents && consumer.nextInputSuggestion) return delta;
   return AiSessionDeltaResponseSchema.parse({
     ...delta,
     events: delta.events.map((event) => {
@@ -1731,7 +1780,7 @@ export function projectAiSessionStreamEventForConsumer(
   event: AiSessionStreamEvent,
   consumer: AiSessionHierarchyConsumer,
 ): AiSessionStreamEvent {
-  if ((consumer?.subagents && consumer.nextInputSuggestion) || event.type === AiSessionEventType.Removed) return event;
+  if (event.type === AiSessionEventType.Removed) return event;
   if (event.type === AiSessionEventType.Snapshot) {
     return {
       ...event,

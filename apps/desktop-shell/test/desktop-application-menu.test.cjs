@@ -106,6 +106,34 @@ test("zoom menu items change the zoom factor by 1.05 per step", () => {
   assert.equal(minned.webContents.getZoomLevel(), -8);
 });
 
+test("zoom menu actions publish the resulting shared zoom state", () => {
+  const events = [];
+  const window = fakeWindow({ zoomLevel: 0 });
+  const menu = viewMenu(
+    buildDesktopApplicationMenuTemplate({
+      platform: "darwin",
+      locale: "en-US",
+      getWindow: () => window,
+      onZoomChanged: (state, contents) => events.push({ state, contents }),
+    }),
+  );
+
+  menu.find((item) => item.label === "Zoom In").click();
+  menu.find((item) => item.label === "Zoom Out").click();
+  menu.find((item) => item.label === "Actual Size").click();
+
+  assert.equal(events.length, 3);
+  assert.equal(events[0].contents, window.webContents);
+  assert.ok(Math.abs(events[0].state.factor - 1.05) < 1e-9);
+  assert.equal(events[0].state.level, desktopApplicationMenuZoomLevelStep);
+  assert.equal(events[0].state.canZoomIn, true);
+  assert.equal(events[0].state.canZoomOut, true);
+  assert.equal(events[1].state.factor, 1);
+  assert.equal(events[1].state.level, 0);
+  assert.equal(events[2].state.factor, 1);
+  assert.equal(events[2].state.level, 0);
+});
+
 test("application menu resolves the active Control Plane window at click time", () => {
   const first = fakeWindow();
   const second = fakeWindow();

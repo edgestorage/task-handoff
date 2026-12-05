@@ -182,6 +182,8 @@ pub struct AiSession {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_message_item_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_message_control_plane_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_tool: Option<Value>,
     #[serde(default)]
     pub tool_calls_since_last_message: u64,
@@ -294,6 +296,7 @@ impl AiSession {
             summary: None,
             last_message: item.last_message.clone(),
             last_message_item_id: None,
+            last_message_control_plane_id: None,
             current_tool: None,
             tool_calls_since_last_message: 0,
             sub_agents: Vec::new(),
@@ -913,6 +916,7 @@ impl AiSessionRuntime {
             permission_mode,
             message_id,
             &[],
+            None,
         )
     }
 
@@ -925,6 +929,7 @@ impl AiSessionRuntime {
         permission_mode: Option<&str>,
         message_id: Option<&str>,
         mentions: &[AiSessionMentionSpan],
+        sender_control_plane_id: Option<&str>,
     ) -> Result<Option<EnqueuedAiSessionMessage>, AiSessionStoreError> {
         let message = message.trim_matches(controlled_instance_core::text::is_js_whitespace);
         if message.chars().count() > 20_000
@@ -954,6 +959,15 @@ impl AiSessionRuntime {
             item.insert("references".to_string(), Value::Array(references));
             if !mentions.is_empty() {
                 item.insert("mentions".to_string(), serde_json::json!(mentions));
+            }
+            if let Some(sender_control_plane_id) = sender_control_plane_id
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                item.insert(
+                    "senderControlPlaneId".to_string(),
+                    Value::String(sender_control_plane_id.to_string()),
+                );
             }
             if let Some(permission_mode) = permission_mode {
                 item.insert(
@@ -1596,6 +1610,7 @@ mod tests {
             summary: None,
             last_message: None,
             last_message_item_id: None,
+            last_message_control_plane_id: None,
             current_tool: None,
             tool_calls_since_last_message: 0,
             sub_agents: Vec::new(),

@@ -14,7 +14,7 @@
 import type { AiSessionStatus } from "@task-handoff/protocol/ai-sessions";
 
 withDefaults(defineProps<{
-  size?: "compact" | "default";
+  size?: "compact" | "default" | "large";
   status: AiSessionStatus["status"];
 }>(), {
   size: "default",
@@ -34,6 +34,11 @@ withDefaults(defineProps<{
 .ai-session-status-indicator[data-size="compact"] {
   width: 12px;
   height: 12px;
+}
+
+.ai-session-status-indicator[data-size="large"] {
+  width: 14px;
+  height: 14px;
 }
 
 .ai-session-status-indicator__spinner {
@@ -61,6 +66,11 @@ withDefaults(defineProps<{
 .ai-session-status-indicator[data-size="compact"] .ai-session-status-indicator__spinner {
   width: 12px;
   height: 12px;
+}
+
+.ai-session-status-indicator[data-size="large"] .ai-session-status-indicator__spinner {
+  width: 13px;
+  height: 13px;
 }
 
 .ai-session-status-indicator__dot {

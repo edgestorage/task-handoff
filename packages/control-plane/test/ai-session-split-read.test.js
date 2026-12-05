@@ -27,6 +27,7 @@ const legacy = AiSessionStatusSchema.parse({
 function serviceFor(request) {
   return new AiSessionActionService({
     requireInstance: async () => ({ id: "instance-1" }),
+    controlPlaneId: () => "cpl_test",
     requireRuntime: async () => ({ type: "local" }),
     request,
   });
@@ -101,6 +102,7 @@ test("v0.0.65 instances receive legacy sends; annotated turn reads are explicitl
       id: "instance-1", config: {}, aiSessions: { sessions: [legacy] },
       capabilities: { features: supported ? { aiSessionMessageMentions: true } : {} },
     }),
+    controlPlaneId: () => "cpl_test",
     requireRuntime: async () => ({ type: "local" }),
     request: async (_instance, route, init) => {
       calls.push({ route, init });

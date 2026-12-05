@@ -146,6 +146,9 @@ export function eventTopic(type: string) {
   if (type.startsWith("th-mini-app.")) {
     return "th-mini-apps";
   }
+  if (type.startsWith("browser.")) {
+    return "browser";
+  }
   if (type.startsWith("agent.")) {
     return "agents";
   }

@@ -757,11 +757,21 @@ export class AiSessionRegistry {
     }));
   }
 
-  enqueueMessage(id: string, message: string, attachments: AiSessionMessageAttachment[] = [], references: AiSessionReference[] = [], permissionMode?: AiSessionPermissionMode, messageId?: string, mentions?: AiSessionQueuedMessage["mentions"]) {
+  enqueueMessage(id: string, message: string, attachments: AiSessionMessageAttachment[] = [], references: AiSessionReference[] = [], permissionMode?: AiSessionPermissionMode, messageId?: string, mentions?: AiSessionQueuedMessage["mentions"], senderControlPlaneId?: string) {
     const current = this.get(id);
     if (!current) return undefined;
-    const result = this.queueService.enqueueMessage(current, message, attachments, references, permissionMode, messageId, mentions);
+    const result = this.queueService.enqueueMessage(current, message, attachments, references, permissionMode, messageId, mentions, senderControlPlaneId);
     return result ? { ...result, session: this.put(result.session) } : undefined;
+  }
+
+  recordAcceptedMessageSender(id: string, senderControlPlaneId: string | undefined) {
+    const current = this.get(id);
+    if (!current) return undefined;
+    if (current.lastMessageControlPlaneId === senderControlPlaneId) return current;
+    // The sender is provenance for approvals, not conversation activity. Keep
+    // the session's last activity clock stable so control-plane attribution
+    // cannot reorder or refresh otherwise unchanged sessions.
+    return this.update(id, { lastMessageControlPlaneId: senderControlPlaneId }, { preserveUpdatedAt: true });
   }
 
   queuedMessages(id: string) {

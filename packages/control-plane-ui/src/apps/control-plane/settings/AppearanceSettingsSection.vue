@@ -17,6 +17,13 @@
               </ControlPlaneSelect>
             </div>
           </div>
+          <div v-if="zoomAvailable" class="setting-row compact-row">
+            <div class="setting-copy"><strong>{{ t("settings.appearance.zoom") }}</strong><p>{{ t("settings.appearance.zoomDescription") }}</p></div>
+            <div class="zoom-control row-control" role="group" :aria-label="t('settings.appearance.zoom')">
+              <Slider class="zoom-slider" :model-value="[zoomLevel]" :min="zoomMinLevel" :max="zoomMaxLevel" :step="zoomStep" :disabled="!zoomReady || zoomBusy" :aria-label="t('settings.appearance.zoom')" @update:model-value="previewZoomFromSlider" @value-commit="commitZoomFromSlider" />
+              <Button variant="outline" size="sm" class="zoom-value" :disabled="!zoomReady || zoomBusy" :aria-label="t('settings.appearance.zoomReset')" :title="t('settings.appearance.zoomReset')" @click="resetZoom">{{ zoomPercent }}%</Button>
+            </div>
+          </div>
           <div class="setting-row compact-row">
             <div class="setting-copy"><strong>{{ t("settings.appearance.theme") }}</strong><p>{{ t("settings.appearance.themeDescription") }}</p></div>
             <div class="theme-choice-group row-control" :aria-label="t('settings.appearance.theme')">
@@ -139,6 +146,7 @@ import { COLOR_THEME_IDS, type ColorTheme, type ThemePreference } from "../../..
 import { Button } from "../../../components/ui/button";
 import { Checkbox } from "../../../components/ui/checkbox";
 import { ScrollArea } from "../../../components/ui/scroll-area";
+import { Slider } from "../../../components/ui/slider";
 import { ToggleGroup, ToggleGroupItem } from "../../../components/ui/toggle-group";
 import { useControlPlaneLocale, type LocalePreference } from "../../../i18n/index.ts";
 import { useAiSessionQueuePlacement } from "../useAiSessionQueuePlacement";
@@ -147,6 +155,7 @@ import ControlPlaneInput from "../shared/ControlPlaneInput.vue";
 import ControlPlaneSelect from "../shared/ControlPlaneSelect.vue";
 import ControlPlaneSelectItem from "../shared/ControlPlaneSelectItem.vue";
 import type { DesktopUpdateState } from "./useDesktopUpdates";
+import { useControlPlaneZoom } from "./useControlPlaneZoom";
 import { translateStatus, updateJobStatusKeys } from "../../../i18n/status.ts";
 
 const props = defineProps<{ publicBaseUrl: string; publicBaseUrlMessage?: string; mentionTrigger: string; commandTrigger: string; commandTriggerError?: string; mentionTriggerError?: string; savingTriggerSettings?: boolean; triggerSettingsAtDefaults: boolean; triggerSettingsDirty: boolean; triggerSettingsMessage?: string; triggerSettingsMessageError?: boolean; savingPublicBaseUrl?: boolean; serverUpdatesAvailable: boolean; serverUnavailableReason: string; serverCurrentVersion?: string; serverUpdateChannel: UpdateChannel; serverUpdateCheck?: UpdateCheckResult; serverUpdateJob?: UpdateJob; checkingServerUpdate: boolean; applyingServerUpdate: boolean; desktopUpdatesAvailable: boolean; desktopUpdateState?: DesktopUpdateState; themePreference: ThemePreference; colorTheme: ColorTheme; diagnosticLogs: boolean; savingDiagnosticLogs: boolean; exportingDiagnosticLogs: boolean }>();
@@ -154,6 +163,9 @@ const { t } = useI18n();
 const { preference, setPreference } = useControlPlaneLocale();
 const { queuePlacement, setQueuePlacement } = useAiSessionQueuePlacement();
 const { presentation: sessionRemoteDesktopPreviewPresentation, setSessionRemoteDesktopPreviewPresentation } = useSessionRemoteDesktopPreviewPresentation();
+const { available: zoomAvailable, busy: zoomBusy, ready: zoomReady, percent: zoomPercent, level: zoomLevel, minLevel: zoomMinLevel, maxLevel: zoomMaxLevel, step: zoomStep, previewZoom, commitZoom, resetZoom } = useControlPlaneZoom();
+function previewZoomFromSlider(value: number[] | undefined) { const level = value?.[0]; if (typeof level === "number") previewZoom(level); }
+function commitZoomFromSlider(value: number[]) { const level = value[0]; if (typeof level === "number") void commitZoom(level); }
 const colorThemes = COLOR_THEME_IDS.map((id) => ({ id, labelKey: `settings.appearance.colorThemes.${id}` }));
 function updateLocalePreference(value: string) { if (value === "system" || value === "en-US" || value === "zh-CN") setPreference(value satisfies LocalePreference); }
 const emit = defineEmits<{ detectPublicBaseUrl: []; checkServerUpdate: []; applyServerUpdate: []; checkDesktopUpdate: []; downloadDesktopUpdate: []; installDesktopUpdate: []; openDesktopRelease: []; savePublicBaseUrl: []; resetTriggers: []; saveTriggers: []; "update:commandTrigger": [value: string]; "update:mentionTrigger": [value: string]; "update:publicBaseUrl": [value: string]; "update:serverUpdateChannel": [value: string]; "update:desktopUpdateChannel": [value: string]; "update:desktopSilentDownload": [enabled: boolean]; "update:themePreference": [theme: ThemePreference]; "update:colorTheme": [theme: ColorTheme]; "update:diagnosticLogs": [enabled: boolean]; exportDiagnosticLogs: [] }>();
@@ -192,6 +204,9 @@ const desktopUpdateSummary = computed(() => { const state = props.desktopUpdateS
 .setting-copy small, .setting-note { color: var(--text-muted); font-size: 12px; line-height: 1.5; }
 .row-control { justify-self: end; }
 .language-select, .update-channel-select { width: 180px; }
+.zoom-control { display: grid; width: min(100%, 320px); grid-template-columns: minmax(120px, 1fr) auto; align-items: center; gap: 10px; }
+.zoom-slider { min-width: 0; }
+.zoom-value { min-width: 62px; font-variant-numeric: tabular-nums; }
 .theme-choice-group, .row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .theme-choice-group :deep(button.active) { background: var(--surface-active); border-color: var(--accent); color: var(--text-strong); }
 .theme-color-choice-group { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }

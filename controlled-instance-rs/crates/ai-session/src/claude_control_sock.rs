@@ -719,6 +719,7 @@ mod tests {
             summary: None,
             last_message: None,
             last_message_item_id: None,
+            last_message_control_plane_id: None,
             current_tool: None,
             tool_calls_since_last_message: 0,
             sub_agents: Vec::new(),

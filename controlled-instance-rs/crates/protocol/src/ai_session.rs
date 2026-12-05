@@ -7,6 +7,8 @@ pub const AI_SESSION_HISTORY_MAX_LIMIT: usize = 500;
 pub const AI_SESSION_HISTORY_MAX_ITEMS: usize = 10_000;
 pub const AI_SESSION_NEXT_INPUT_SUGGESTION_MAX_CHARS: usize = 160;
 pub const AI_SESSION_NEXT_INPUT_SUGGESTION_ERROR_MAX_CHARS: usize = 1000;
+pub const AI_SESSION_SENDER_CONTROL_PLANE_HEADER: &str =
+    "x-task-handoff-ai-session-sender-control-plane-id";
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -251,6 +253,9 @@ pub fn project_ai_sessions_snapshot_for_consumer(
     consumer: AiSessionConsumerProjection,
 ) -> AiSessionsSnapshot {
     for session in &mut snapshot.sessions {
+        for item in &mut session.queue.items {
+            project_ai_session_queue_item_for_public_read(item);
+        }
         if !consumer.subagents && has_subagent_lineage(session.lineage.as_ref()) {
             session.lineage = None;
         }
@@ -276,6 +281,16 @@ fn project_ai_session_summary_value(summary: &mut Value, consumer: AiSessionCons
     let Some(object) = summary.as_object_mut() else {
         return;
     };
+    object.remove("lastMessageControlPlaneId");
+    if let Some(items) = object
+        .get_mut("queue")
+        .and_then(|queue| queue.get_mut("items"))
+        .and_then(Value::as_array_mut)
+    {
+        for item in items {
+            project_ai_session_queue_item_for_public_read(item);
+        }
+    }
     if !consumer.subagents && has_subagent_lineage(object.get("lineage")) {
         object.remove("lineage");
     }
@@ -283,6 +298,14 @@ fn project_ai_session_summary_value(summary: &mut Value, consumer: AiSessionCons
         object.remove("nextInputSuggestion");
         object.remove("nextInputSuggestionError");
     }
+}
+
+fn project_ai_session_queue_item_for_public_read(item: &mut Value) {
+    let Some(object) = item.as_object_mut() else {
+        return;
+    };
+    object.remove("mentions");
+    object.remove("senderControlPlaneId");
 }
 
 pub fn project_ai_session_stream_event_payload_for_consumer(
@@ -335,6 +358,35 @@ pub fn project_ai_session_delta_for_consumer(
             project_ai_session_stream_event_payload_for_consumer(&event_type, payload, consumer);
         }
     }
+}
+
+// Skill paths name a file on the target runtime host, which may be POSIX or
+// Windows. Accept POSIX absolute paths, drive-letter paths (C:\... or C:/...) and
+// UNC shares (\\server\share\...) so a Windows-hosted instance can report and
+// consume its own absolute skill locations.
+pub fn is_absolute_skill_path(value: &str) -> bool {
+    if value.is_empty() || value.contains('\0') {
+        return false;
+    }
+    if value.starts_with('/') {
+        return true;
+    }
+    let bytes = value.as_bytes();
+    if bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'/' | b'\\')
+    {
+        return true;
+    }
+    let rest = value
+        .strip_prefix("\\\\")
+        .or_else(|| value.strip_prefix("//"));
+    rest.is_some_and(|rest| {
+        let mut parts = rest.split(['\\', '/']);
+        parts.next().is_some_and(|server| !server.is_empty())
+            && parts.next().is_some_and(|share| !share.is_empty())
+    })
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -607,6 +659,29 @@ mod tests {
     }
 
     #[test]
+    fn absolute_skill_paths_accept_posix_drive_letter_and_unc_hosts() {
+        for value in [
+            "/workspace/.agents/skills/docs/SKILL.md",
+            "C:\\Users\\me\\.agents\\skills\\docs\\SKILL.md",
+            "C:/Users/me/.agents/skills/docs/SKILL.md",
+            "\\\\server\\share\\skills\\docs\\SKILL.md",
+            "//server/share/skills/docs/SKILL.md",
+        ] {
+            assert!(is_absolute_skill_path(value), "{value}");
+        }
+        for value in [
+            "",
+            "docs/SKILL.md",
+            "C:relative",
+            "\\\\server",
+            "\\server\\share\\SKILL.md",
+            "/workspace/\0",
+        ] {
+            assert!(!is_absolute_skill_path(value), "{value:?}");
+        }
+    }
+
+    #[test]
     fn mention_and_command_models_keep_the_node_wire_shape() {
         let catalog: AiSessionMentionCatalog = serde_json::from_value(serde_json::json!({
             "sessionId": "ses_0000000000000",
@@ -655,6 +730,12 @@ mod tests {
             "id": id,
             "agent": "codex",
             "lineage": lineage,
+            "lastMessageControlPlaneId": "cpl_private",
+            "queue": {
+                "revision": 0,
+                "pendingCount": 1,
+                "items": [{ "id": "queue_1", "senderControlPlaneId": "cpl_private", "mentions": [] }]
+            },
             "startedAt": "2026-11-02T00:00:00.000Z",
             "updatedAt": "2026-11-02T00:00:00.000Z"
         })
@@ -709,6 +790,9 @@ mod tests {
         );
         assert_eq!(nested.sessions[0].lineage, subagent);
         assert!(nested.sessions[0].next_input_suggestion_error.is_some());
+        assert!(nested.sessions[0].queue.items[0]
+            .get("senderControlPlaneId")
+            .is_none());
 
         let history: AiSessionHistoryItem = serde_json::from_value(serde_json::json!({
             "id": "ses_child",
@@ -746,12 +830,18 @@ mod tests {
             "ai-session.snapshot",
             &mut snapshot_payload,
             AiSessionConsumerProjection {
-                subagents: false,
-                next_input_suggestion: false,
+                subagents: true,
+                next_input_suggestion: true,
             },
         );
-        assert!(snapshot_payload["snapshot"]["sessions"][0]
-            .get("lineage")
+        let projected_session = &snapshot_payload["snapshot"]["sessions"][0];
+        assert!(projected_session.get("lineage").is_some());
+        assert!(projected_session.get("lastMessageControlPlaneId").is_none());
+        assert!(projected_session["queue"]["items"][0]
+            .get("senderControlPlaneId")
+            .is_none());
+        assert!(projected_session["queue"]["items"][0]
+            .get("mentions")
             .is_none());
 
         let mut delta = serde_json::json!({

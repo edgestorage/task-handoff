@@ -92,6 +92,7 @@ fn decode_session(value: &Value) -> Option<AiSession> {
         summary: optional_text(record.get("summary"), 1000),
         last_message: optional_message_text(record.get("lastMessage")),
         last_message_item_id: optional_text(record.get("lastMessageItemId"), 240),
+        last_message_control_plane_id: optional_text(record.get("lastMessageControlPlaneId"), 160),
         current_tool: normalize_tool(record.get("currentTool")),
         tool_calls_since_last_message: normalize_non_negative_integer(
             record.get("toolCallsSinceLastMessage"),
@@ -322,6 +323,17 @@ fn normalize_queue_item(value: &Value) -> Option<Value> {
     {
         item.insert("mentions".to_string(), mentions);
     }
+    if let Some(sender) = record
+        .get("senderControlPlaneId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        item.insert(
+            "senderControlPlaneId".to_string(),
+            Value::String(compact(sender, 160)),
+        );
+    }
     item.insert("message".to_string(), Value::String(message));
     item.insert("attachments".to_string(), Value::Array(attachments));
     item.insert("references".to_string(), Value::Array(references));
@@ -417,7 +429,7 @@ fn normalize_reference(value: &Value) -> Option<Value> {
     let name = required_trimmed_text(record.get("name"), 240)?;
     let path = required_trimmed_text(record.get("path"), 4096)?;
     let valid = match kind {
-        "skill" => path.starts_with('/'),
+        "skill" => controlled_instance_protocol::is_absolute_skill_path(&path),
         "app" => path.strip_prefix("app://").is_some_and(|id| {
             !id.is_empty() && !id.contains('/') && !id.chars().any(char::is_whitespace)
         }),

@@ -5,6 +5,7 @@ import { StoryAutomationStore } from "../src/stories/automation-store.ts";
 import { StoryActionExecutionService } from "../src/stories/action-execution-service.ts";
 import { StoryScheduler } from "../src/stories/scheduler.ts";
 import { createStoryDatabaseFixture, seedStoryAction } from "./story-database-fixture.ts";
+import { AI_SESSION_SENDER_CONTROL_PLANE_HEADER } from "@task-handoff/protocol/ai-sessions";
 
 async function waitFor(predicate: () => boolean | Promise<boolean>) {
   for (let attempt = 0; attempt < 80; attempt += 1) {
@@ -73,6 +74,22 @@ test("Story Scheduler returns the same manual run for a repeated clientRequestId
     const second = await context.scheduler.manualRun(context.automation.id, { clientRequestId: "manual_retry" });
     assert.equal(second?.id, first?.id);
     assert.equal((await context.store.runsFor(context.automation.id)).length, 1);
+    await context.scheduler.stop();
+  } finally { await context.close(); }
+});
+
+test("Story Scheduler persists and forwards the manual run sender Control Plane", async () => {
+  const observed: Array<string | null> = [];
+  const context = await fixture(async (_url, init) => {
+    observed.push(new Headers(init?.headers).get(AI_SESSION_SENDER_CONTROL_PLANE_HEADER));
+    return new Response(JSON.stringify({ data: { disposition: "created", aiSessionId: "session_sender" } }), { status: 200, headers: { "content-type": "application/json" } });
+  });
+  try {
+    await context.scheduler.start();
+    const run = await context.scheduler.manualRun(context.automation.id, { clientRequestId: "manual_sender" }, "cpl_sender");
+    await waitFor(async () => (await context.store.run(run!.id))?.status === "running");
+    assert.equal((await context.repository.runs.get(run!.id))?.senderControlPlaneId, "cpl_sender");
+    assert.deepEqual(observed, ["cpl_sender"]);
     await context.scheduler.stop();
   } finally { await context.close(); }
 });

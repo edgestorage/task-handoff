@@ -715,17 +715,29 @@ export class BrowserControlService {
     });
   }
 
-  requestInstanceAccess(sessionRef: string): EmbeddedBrowserAccessRequestView | undefined {
+  requestInstanceAccess(sessionRef: string, expectedControlPlaneId?: string): EmbeddedBrowserAccessRequestView | undefined {
     const now = nowMs();
+    const expected = expectedControlPlaneId?.trim() || undefined;
     this.expireAccessRequestIfNeeded(now);
     if (this.accessState.active) return undefined;
     if (this.pendingAccessRequestRef) {
       const pending = this.accessRequests.get(this.pendingAccessRequestRef);
-      if (pending?.state === "pending") return pending.view;
+      if (pending?.state === "pending") {
+        if (expected && pending.view.expectedControlPlaneId !== expected) {
+          pending.view = EmbeddedBrowserAccessRequestViewSchema.parse({
+            ...pending.view,
+            expectedControlPlaneId: expected,
+            revision: pending.view.revision + 1,
+          });
+          this.recordAccessRequestEvent(pending.view, "pending");
+        }
+        return pending.view;
+      }
     }
     const view = EmbeddedBrowserAccessRequestViewSchema.parse({
       requestRef: createEntityId("breq"),
       requesterSessionRef: sessionRef,
+      ...(expected ? { expectedControlPlaneId: expected } : {}),
       revision: 0,
       createdAt: rfc3339(now),
       expiresAt: rfc3339(now + EMBEDDED_BROWSER_ACCESS_REQUEST_TTL_MS),

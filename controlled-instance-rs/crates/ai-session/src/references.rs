@@ -98,7 +98,7 @@ fn normalize_reference(
         ));
     }
     let valid = match reference.kind.as_str() {
-        "skill" => reference.path.starts_with('/'),
+        "skill" => controlled_instance_protocol::is_absolute_skill_path(&reference.path),
         "app" => prefixed_reference_id(&reference.path, "app://"),
         "plugin" => prefixed_reference_id(&reference.path, "plugin://"),
         "file" | "directory" => is_workspace_reference_path(&reference.path),

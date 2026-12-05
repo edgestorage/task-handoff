@@ -700,6 +700,10 @@ CREATE TABLE na_assistant_story_defaults (
 );
 `;
 
+const storyAutomationSenderProvenance = `
+ALTER TABLE na_story_automation_runs ADD COLUMN sender_control_plane_id TEXT;
+`;
+
 // All Node Agent domains share this immutable migration sequence.
 export const nodeAgentMigrations = [
   migration("0001_story_domain", initialStoryDomain),
@@ -734,4 +738,5 @@ export const nodeAgentMigrations = [
   migration("0026_th_mini_app_unified_manifest", thMiniAppUnifiedManifest),
   migration("0027_th_mini_app_single_manifest_revision", thMiniAppSingleManifestRevision, { foreignKeysOff: true }),
   migration("0028_assistant_story_domain", assistantStoryDomain),
+  migration("0029_story_automation_sender_provenance", storyAutomationSenderProvenance),
 ] as const;

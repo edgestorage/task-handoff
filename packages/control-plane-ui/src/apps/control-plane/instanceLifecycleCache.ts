@@ -1,5 +1,5 @@
 import type { QueryClient, QueryFilters } from "@tanstack/vue-query";
-import type { InstanceAppInventorySnapshot, InstanceLifecycleHeartbeat, InstanceLifecycleSnapshot, NodeStateProjectionEvent } from "@task-handoff/protocol/control-plane";
+import { laterTimestamp, projectInstanceConnectionStatus, type InstanceAppInventorySnapshot, type InstanceLifecycleHeartbeat, type InstanceLifecycleSnapshot, type NodeStateProjectionEvent } from "@task-handoff/protocol/control-plane";
 import type { ControlPlaneNodeFleetState } from "@task-handoff/protocol/control-plane-directory";
 import type { InstanceBoardItem, InstanceBoardPayload } from "../../api/types";
 import type { Node } from "../../api/types";
@@ -83,25 +83,54 @@ export function applyInstanceLifecycleHeartbeat(queryClient: QueryClient, heartb
   updateInstanceBoardData(queryClient, (instances) => instances.map((instance) => {
     if (instance.id !== heartbeat.instanceId) return instance;
     matched = true;
-    if ((instance.stateRevision || 0) >= heartbeat.revision) return instance;
+    if (!acceptLifecycleHeartbeat(instance, heartbeat)) return instance;
     return {
       ...instance,
       stateRevision: heartbeat.revision,
-      updatedAt: heartbeat.updatedAt,
-      ...(heartbeat.lastHeartbeatAt === undefined ? {} : { lastHeartbeatAt: heartbeat.lastHeartbeatAt }),
+      updatedAt: laterTimestamp(instance.updatedAt, heartbeat.updatedAt) || heartbeat.updatedAt,
+      lastHeartbeatAt: laterTimestamp(instance.lastHeartbeatAt, heartbeat.lastHeartbeatAt),
+      connectionStatus: projectInstanceConnectionStatus({
+        current: instance.connectionStatus,
+        nodeConnectionEnabled: instance.node?.connectionEnabled ?? nodeConnectionEnabledForInstance(queryClient, instance.nodeId),
+        liveness: "fresh",
+      }),
     };
   }));
   queryClient.setQueryData<ControlPlaneInstanceResourceEntry[]>(controlPlaneQueryKeys.instanceDirectory, (current) => current?.map((instance) => {
     if (instance.id !== heartbeat.instanceId) return instance;
     matched = true;
-    if (instance.observedAt && heartbeat.updatedAt < instance.observedAt) return instance;
+    if (!acceptDirectoryHeartbeat(instance, heartbeat)) return instance;
     return {
       ...instance,
-      observedAt: heartbeat.updatedAt,
-      ...(heartbeat.lastHeartbeatAt === undefined ? {} : { lastHeartbeatAt: heartbeat.lastHeartbeatAt }),
+      observedAt: laterTimestamp(instance.observedAt, heartbeat.updatedAt) || instance.observedAt,
+      lastHeartbeatAt: laterTimestamp(instance.lastHeartbeatAt, heartbeat.lastHeartbeatAt),
+      connectionStatus: projectInstanceConnectionStatus({
+        current: instance.connectionStatus,
+        nodeConnectionEnabled: nodeConnectionEnabledForInstance(queryClient, instance.nodeId),
+        liveness: "fresh",
+      }),
     };
   }));
   return matched;
+}
+
+function acceptLifecycleHeartbeat(instance: InstanceBoardItem, heartbeat: InstanceLifecycleHeartbeat) {
+  const currentRevision = instance.stateRevision || 0;
+  if (currentRevision > heartbeat.revision) return false;
+  if (currentRevision < heartbeat.revision) return true;
+  if (heartbeat.updatedAt > instance.updatedAt) return true;
+  if (heartbeat.updatedAt < instance.updatedAt) return false;
+  return (heartbeat.lastHeartbeatAt || "") > (instance.lastHeartbeatAt || "");
+}
+
+function acceptDirectoryHeartbeat(instance: ControlPlaneInstanceResourceEntry, heartbeat: InstanceLifecycleHeartbeat) {
+  if (heartbeat.updatedAt > instance.observedAt) return true;
+  if (heartbeat.updatedAt < instance.observedAt) return false;
+  return (heartbeat.lastHeartbeatAt || "") > (instance.lastHeartbeatAt || "");
+}
+
+function nodeConnectionEnabledForInstance(queryClient: QueryClient, nodeId: string) {
+  return queryClient.getQueryData<Node[]>(controlPlaneQueryKeys.nodes)?.find((node) => node.id === nodeId)?.connectionEnabled;
 }
 
 export function applyNodeFleetState(queryClient: QueryClient, state: ControlPlaneNodeFleetState) {

@@ -9,6 +9,7 @@ test("create timing keeps the v0.0.28 request body unchanged and forwards existi
   const received = [];
   const service = new AiSessionActionService({
     requireInstance: async () => ({ id: "instance", config: {}, capabilities: {} }),
+    controlPlaneId: () => "cpl_test",
     requireRuntime: async () => ({ type: "local" }),
     request: async (_instance, route, init, onTiming) => {
       sent = { route, headers: init.headers, body: JSON.parse(init.body) };

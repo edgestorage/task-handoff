@@ -400,6 +400,8 @@ pub struct AiSessionManagedCreateOptions {
     pub agent_tools: Option<Vec<String>>,
     pub appended_prompt: Option<String>,
     pub materialization_timeout: Option<std::time::Duration>,
+    /// Internal Control Plane provenance for the first accepted message.
+    pub sender_control_plane_id: Option<String>,
 }
 
 #[async_trait::async_trait]
@@ -1437,6 +1439,7 @@ impl AiSessionController {
                 409,
             ));
         }
+        let sender_control_plane_id = options.sender_control_plane_id.clone();
         let created = provider
             .create_session(ProviderCreateInput {
                 cwd: cwd.clone(),
@@ -1544,6 +1547,7 @@ impl AiSessionController {
                 summary: None,
                 last_message: None,
                 last_message_item_id: None,
+                last_message_control_plane_id: None,
                 current_tool: None,
                 tool_calls_since_last_message: 0,
                 sub_agents: Vec::new(),
@@ -1570,7 +1574,8 @@ impl AiSessionController {
             timeout,
             self.send_prepared(
                 &session,
-                ProviderMessageInput::from_wire(&input.message),
+                ProviderMessageInput::from_wire(&input.message)
+                    .with_sender(sender_control_plane_id.as_deref()),
                 false,
             ),
         )
@@ -2000,6 +2005,7 @@ impl AiSessionController {
             summary: None,
             last_message: None,
             last_message_item_id: None,
+            last_message_control_plane_id: None,
             current_tool: None,
             tool_calls_since_last_message: 0,
             sub_agents: Vec::new(),
@@ -2358,6 +2364,7 @@ impl AiSessionController {
                     .map(AiSessionPermissionMode::as_str),
                 Some(&staged.message_id),
                 &input.message.mentions,
+                input.sender_control_plane_id.as_deref(),
             )?
             .ok_or_else(|| {
                 ProviderError::new("AI_SESSION_NOT_FOUND", "AI session not found.", 404)
@@ -2414,6 +2421,7 @@ impl AiSessionController {
                 &staged.message_id,
                 &staged.attachments,
                 &input.message.mentions,
+                input.sender_control_plane_id.as_deref(),
             );
             provider.message_acknowledged(session, &action, updated.is_ok());
             let updated = updated?;
@@ -2458,6 +2466,7 @@ impl AiSessionController {
                 &staged.message_id,
                 &staged.attachments,
                 &input.message.mentions,
+                input.sender_control_plane_id.as_deref(),
             )?;
             // The provider has accepted this message. Preserve its authoritative
             // acknowledgement if publishing the local attachment owner fails.
@@ -2984,6 +2993,7 @@ impl AiSessionController {
         message_id: &str,
         user_attachments: &[AiSessionConversationAttachment],
         mentions: &[crate::AiSessionMentionSpan],
+        sender_control_plane_id: Option<&str>,
     ) -> Result<AiSession, ProviderError> {
         let source = self.provider(&session.agent)?.acknowledgement_source();
         let now = now_iso();
@@ -3015,6 +3025,10 @@ impl AiSessionController {
                     session.error = None;
                 }
                 session.user_prompt = Some(message.to_string());
+                session.last_message_control_plane_id = sender_control_plane_id
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(ToString::to_string);
                 session.actions = Some(self.session_actions_for(session, Some(&session.status)));
                 if let Some(turn_id) = turn_id.as_deref() {
                     if !observed_turn {
@@ -3129,6 +3143,7 @@ impl AiSessionController {
                     summary: None,
                     last_message: None,
                     last_message_item_id: None,
+                    last_message_control_plane_id: None,
                     current_tool: None,
                     tool_calls_since_last_message: 0,
                     sub_agents: Vec::new(),
@@ -3912,6 +3927,8 @@ pub struct ProviderMessageInput {
     pub message: AiSessionMessageInput,
     pub attachments: Vec<ProviderAttachment>,
     pub message_id: Option<String>,
+    /// Internal Control Plane provenance; never part of the public wire input.
+    pub sender_control_plane_id: Option<String>,
 }
 
 impl ProviderMessageInput {
@@ -3920,7 +3937,16 @@ impl ProviderMessageInput {
             message: message.clone(),
             attachments: Vec::new(),
             message_id: None,
+            sender_control_plane_id: None,
         }
+    }
+
+    pub fn with_sender(mut self, sender_control_plane_id: Option<&str>) -> Self {
+        self.sender_control_plane_id = sender_control_plane_id
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(ToString::to_string);
+        self
     }
 
     pub fn from_queue_item(item: &Value) -> Result<Self, ProviderError> {
@@ -3976,6 +4002,12 @@ impl ProviderMessageInput {
             message_id: item
                 .get("messageId")
                 .and_then(Value::as_str)
+                .map(ToString::to_string),
+            sender_control_plane_id: item
+                .get("senderControlPlaneId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
                 .map(ToString::to_string),
         })
     }
@@ -4496,6 +4528,7 @@ mod tests {
             summary: None,
             last_message: None,
             last_message_item_id: None,
+            last_message_control_plane_id: None,
             current_tool: None,
             tool_calls_since_last_message: 0,
             sub_agents: Vec::new(),
@@ -4770,6 +4803,7 @@ mod tests {
                         ..Default::default()
                     },
                     attachments: Vec::new(),
+                    sender_control_plane_id: None,
                 },
             )
             .await
@@ -4815,6 +4849,138 @@ mod tests {
         assert_eq!(
             turn["userMessages"],
             json!([{ "id": message_id, "text": message, "attachments": [], "mentions": mentions }])
+        );
+    }
+
+    #[tokio::test]
+    async fn accepted_messages_record_the_control_plane_sender() {
+        let (runtime, controller, _directory) = test_controller();
+        let mut session = test_session();
+        session.status = "idle".to_string();
+        session.phase = "unknown".to_string();
+        session.active_turn_id = None;
+        runtime.save(session.clone()).expect("save idle session");
+        controller.register_provider(Arc::new(MaterializationProvider {
+            start_turn_id: Some("turn-accepted".to_string()),
+            ..Default::default()
+        }));
+
+        let result = controller
+            .send_message(
+                &session.id,
+                ProviderMessageInput {
+                    message_id: None,
+                    message: AiSessionMessageInput {
+                        message: "accepted".to_string(),
+                        ..Default::default()
+                    },
+                    attachments: Vec::new(),
+                    sender_control_plane_id: Some("cpl_accepted".to_string()),
+                },
+            )
+            .await
+            .expect("accepted send");
+
+        assert_eq!(
+            result.session.last_message_control_plane_id.as_deref(),
+            Some("cpl_accepted")
+        );
+        assert_eq!(
+            runtime
+                .get(&session.id)
+                .and_then(|session| session.last_message_control_plane_id)
+                .as_deref(),
+            Some("cpl_accepted")
+        );
+    }
+
+    #[tokio::test]
+    async fn rejected_messages_keep_the_previous_control_plane_sender() {
+        let (runtime, controller, _directory) = test_controller();
+        let mut session = test_session();
+        session.status = "idle".to_string();
+        session.phase = "unknown".to_string();
+        session.active_turn_id = None;
+        session.last_message_control_plane_id = Some("cpl_previous".to_string());
+        runtime.save(session.clone()).expect("save idle session");
+        controller.register_provider(Arc::new(MaterializationProvider {
+            start_error: true,
+            ..Default::default()
+        }));
+
+        controller
+            .send_message(
+                &session.id,
+                ProviderMessageInput {
+                    message_id: None,
+                    message: AiSessionMessageInput {
+                        message: "rejected".to_string(),
+                        ..Default::default()
+                    },
+                    attachments: Vec::new(),
+                    sender_control_plane_id: Some("cpl_rejected".to_string()),
+                },
+            )
+            .await
+            .expect_err("provider rejection");
+
+        assert_eq!(
+            runtime
+                .get(&session.id)
+                .and_then(|session| session.last_message_control_plane_id)
+                .as_deref(),
+            Some("cpl_previous")
+        );
+    }
+
+    #[tokio::test]
+    async fn queued_dispatch_uses_the_sender_captured_at_enqueue_time() {
+        let (runtime, controller, _directory) = test_controller();
+        let session = test_session();
+        runtime.save(session.clone()).expect("save busy session");
+        controller.register_provider(Arc::new(MaterializationProvider {
+            start_turn_id: Some("turn-queued-sender".to_string()),
+            ..Default::default()
+        }));
+
+        let queued = controller
+            .send_message(
+                &session.id,
+                ProviderMessageInput {
+                    message_id: None,
+                    message: AiSessionMessageInput {
+                        message: "queued".to_string(),
+                        ..Default::default()
+                    },
+                    attachments: Vec::new(),
+                    sender_control_plane_id: Some("cpl_queued".to_string()),
+                },
+            )
+            .await
+            .expect("queue while busy");
+        assert_eq!(queued.action.action, "queue");
+        assert_eq!(
+            queued.session.queue.items[0]["senderControlPlaneId"],
+            "cpl_queued"
+        );
+        runtime
+            .update(&session.id, |session| {
+                session.status = "idle".to_string();
+                session.phase = "unknown".to_string();
+                session.active_turn_id = None;
+                Ok(true)
+            })
+            .expect("return to idle");
+
+        let dispatched = controller
+            .send_next_queued_message(&session.id)
+            .await
+            .expect("dispatch queued message")
+            .expect("provider acknowledgement");
+        assert!(dispatched.session.queue.items.is_empty());
+        assert_eq!(
+            dispatched.session.last_message_control_plane_id.as_deref(),
+            Some("cpl_queued")
         );
     }
 
@@ -5762,6 +5928,7 @@ mod tests {
                 ..Default::default()
             },
             attachments: Vec::new(),
+            sender_control_plane_id: None,
         };
 
         let first = controller.send_message("ses_0000000000001", input.clone());

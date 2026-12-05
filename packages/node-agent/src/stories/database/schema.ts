@@ -143,6 +143,7 @@ export const automationRuns = sqliteTable("na_story_automation_runs", {
   completedAt: text("completed_at"),
   executionKey: text("execution_key").notNull(),
   requestFingerprint: text("request_fingerprint").notNull(),
+  senderControlPlaneId: text("sender_control_plane_id"),
   executionInput: text("execution_input_json", { mode: "json" }).$type<StoryAutomationExecutionInput>().notNull(),
 }, (table) => [
   uniqueIndex("na_story_automation_runs_execution_key_uq").on(table.executionKey),

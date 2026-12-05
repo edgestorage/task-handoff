@@ -45,6 +45,7 @@ function serviceFor(sent) {
   const instance = instanceFor();
   return new AiSessionActionService({
     requireInstance: async () => instance,
+    controlPlaneId: () => "cpl_test",
     requireRuntime: async () => ({ type: "local" }),
     request: async (_instance, route, init) => {
       sent.push({ route, traceId: init.headers[TRACE_ID_HEADER] });

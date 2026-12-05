@@ -413,17 +413,21 @@ private final class NativeMarkdownBlockView: UIView {
     let baseLineHeight: CGFloat = compact ? 20 : 25
     let baseFont = UIFont(name: "Menlo", size: baseSize) ?? UIFont.monospacedSystemFont(ofSize: baseSize, weight: .regular)
     let font = UIFontMetrics.default.scaledFont(for: baseFont)
-    guard let highlighter = Highlighter() else {
-      return NSAttributedString(string: source, attributes: [.font: font, .foregroundColor: foreground])
-    }
     let isDark = backgroundColor?.resolvedColor(with: traitCollection).isDark ?? false
-    _ = highlighter.setTheme(isDark ? "github-dark" : "github", withFont: font.fontName, ofSize: font.pointSize)
-    highlighter.theme.lineSpacing = max(0, baseLineHeight * font.pointSize / baseSize - font.lineHeight)
+    let lineSpacing = max(0, baseLineHeight * font.pointSize / baseSize - font.lineHeight)
+    guard let highlighter = NativeMarkdownHighlighterCache.shared.highlighter(
+      themeName: isDark ? "github-dark" : "github",
+      font: font,
+      lineSpacing: lineSpacing
+    ) else {
+      return fallbackAttributedCode(font: font)
+    }
     let normalized = normalizedHighlightLanguage(language)
-    return highlighter.highlight(source, as: normalized) ?? NSAttributedString(
-      string: source,
-      attributes: [.font: font, .foregroundColor: foreground]
-    )
+    return highlighter.highlight(source, as: normalized) ?? fallbackAttributedCode(font: font)
+  }
+
+  private func fallbackAttributedCode(font: UIFont) -> NSAttributedString {
+    NSAttributedString(string: source, attributes: [.font: font, .foregroundColor: foreground])
   }
 
   private func addMermaidView(appearance: [String: String]) {
@@ -683,6 +687,24 @@ private final class NativeMarkdownTableView: UIView, UIScrollViewDelegate {
     let separator = UIView(frame: frame)
     separator.backgroundColor = color
     parent.addSubview(separator)
+  }
+}
+
+private final class NativeMarkdownHighlighterCache {
+  static let shared = NativeMarkdownHighlighterCache()
+
+  private var highlighters: [String: Highlighter] = [:]
+
+  func highlighter(themeName: String, font: UIFont, lineSpacing: CGFloat) -> Highlighter? {
+    let key = "\(themeName)|\(font.fontName)|\(font.pointSize)|\(lineSpacing)"
+    if let cached = highlighters[key] { return cached }
+    guard let highlighter = Highlighter(),
+          highlighter.setTheme(themeName, withFont: font.fontName, ofSize: font.pointSize) else {
+      return nil
+    }
+    highlighter.theme.lineSpacing = lineSpacing
+    highlighters[key] = highlighter
+    return highlighter
   }
 }
 

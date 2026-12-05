@@ -132,6 +132,8 @@ test("public instance directory preserves the additive thctl connection capabili
     contractVersion: "2",
     providers: ["codex", "opencode"],
     authorizationScopes: ["instance"],
+    defaultSelection: false,
+    activeConnect: false,
     streamTransport: {
       supported: true,
       protocolVersion: THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION,

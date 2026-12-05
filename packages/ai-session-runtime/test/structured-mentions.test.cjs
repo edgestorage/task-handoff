@@ -15,6 +15,7 @@ require.extensions[".ts"] = (module, filename) => {
   module._compile(output.outputText, filename);
 };
 
+const { AiSessionMentionCatalogSchema } = require("@task-handoff/protocol/ai-sessions");
 const { ClaudeControlSockSessionBridge } = require("../src/claude-control-sock.ts");
 const { OpenCodeSessionBridge } = require("../src/opencode.ts");
 const {
@@ -76,6 +77,42 @@ test("Claude skill roots preserve project-first priority and isolate malformed c
       name: "quoted",
       description: "short",
     });
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Windows-hosted skill catalogs keep their absolute path through validation", async () => {
+  const root = temporaryRoot();
+  const skillPath = "C:\\Users\\me\\.agents\\skills\\docs\\SKILL.md";
+  const current = session("claude", root, {
+    providerMeta: { short: "a1b2c3d4", controlSock: path.join(root, "control.sock") },
+  });
+  const calls = [];
+  const catalog = AiSessionMentionCatalogSchema.parse({
+    sessionId: current.id,
+    providerSessionId: current.providerSessionId,
+    cwd: "C:\\Users\\me\\project",
+    candidates: [{ kind: "skill", name: "docs", description: "Read docs", path: skillPath }],
+    diagnostics: [],
+  });
+  try {
+    const bridge = new ClaudeControlSockSessionBridge(
+      { applyRealtimeEvent: () => current },
+      {
+        list: async () => ({ ok: true, jobs: [] }),
+        reply: async (short, text, options) => {
+          calls.push({ short, text, options });
+          return { ok: true };
+        },
+        kill: async () => ({ ok: true }),
+        subscribe: () => () => {},
+      },
+      { skillMentions: { catalog: async () => catalog } },
+    );
+
+    await bridge.startMessage(current, { message: "Review the change", references: [skillReference("docs", skillPath)] });
+    assert.equal(calls[0].text, "/docs\n\nReview the change\n");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

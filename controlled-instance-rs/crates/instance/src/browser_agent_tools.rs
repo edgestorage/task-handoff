@@ -42,7 +42,14 @@ pub async fn invoke(
     })?;
 
     if !state.browser_control.access().active {
-        if let Some(request) = state.browser_control.request_instance_access(&session.id) {
+        if let Some(request) = state.browser_control.request_instance_access_for(
+            &session.id,
+            session.last_message_control_plane_id.as_deref(),
+        ) {
+            // Approval lives in the Control Plane action inbox, so the request
+            // must reach the instance event stream immediately rather than wait
+            // for the next HTTP route to drain the browser event queue.
+            crate::browser_control_routes::publish_browser_events(state);
             let decision = state
                 .browser_control
                 .wait_for_access_decision(

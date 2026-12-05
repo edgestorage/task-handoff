@@ -13,6 +13,7 @@ import {
   type StoryDecisionExpiredReason,
 } from "@task-handoff/protocol/stories";
 import { supportsAiSessionSendIdempotency, type ControlledInstance } from "@task-handoff/protocol/control-plane";
+import { AI_SESSION_SENDER_CONTROL_PLANE_HEADER } from "@task-handoff/protocol/ai-sessions";
 import type { NodeAgentState } from "../state.ts";
 import type { NodeAgentRepository, StoryDecisionRecord } from "../persistence/repository.ts";
 import type { StoryDecisionChangedEvent } from "@task-handoff/protocol/stories";
@@ -95,7 +96,7 @@ export class StoryDecisionCommandService {
     return decision;
   }
 
-  async decide(storyId: string, decisionId: string, input: StoryDecisionDecideInput) {
+  async decide(storyId: string, decisionId: string, input: StoryDecisionDecideInput, senderControlPlaneId?: string) {
     const parsed = StoryDecisionDecideInputSchema.parse(input);
     await this.assertStoryMutable(storyId);
     const decision = await this.requireDecision(storyId, decisionId);
@@ -122,8 +123,8 @@ export class StoryDecisionCommandService {
     const message = composeDecisionResponse(decision, parsed);
     const idempotentSend = supportsAiSessionSendIdempotency(target.capabilities);
     const turnId = idempotentSend
-      ? await this.dispatchResponse(target, decision, message, decision.id)
-      : await this.dispatchWithResumingLedger(target, decision, message, parsed.retry === true);
+      ? await this.dispatchResponse(target, decision, message, decision.id, senderControlPlaneId)
+      : await this.dispatchWithResumingLedger(target, decision, message, parsed.retry === true, senderControlPlaneId);
     const timestamp = new Date().toISOString();
     const updated = await this.repository.transaction(async (repository) => {
       const record = await repository.decisions.get(decisionId);
@@ -158,6 +159,7 @@ export class StoryDecisionCommandService {
     decision: StoryDecisionRecord,
     message: string,
     retry: boolean,
+    senderControlPlaneId?: string,
   ) {
     if (decision.resumeState === "resuming" && !retry) {
       throw Object.assign(
@@ -179,7 +181,7 @@ export class StoryDecisionCommandService {
     const attemptedAt = new Date().toISOString();
     await this.repository.decisions.update(decision.id, { resumeState: "resuming", resumeAttemptedAt: attemptedAt });
     try {
-      return await this.dispatchResponse(target, decision, message);
+      return await this.dispatchResponse(target, decision, message, undefined, senderControlPlaneId);
     } catch (error) {
       // 除传输层不确定外，收到明确拒绝说明消息未送达，可安全清除账本让调用方直接重试。
       if ((error as { code?: string }).code !== "STORY_DECISION_DISPATCH_UNAVAILABLE") {
@@ -238,13 +240,17 @@ export class StoryDecisionCommandService {
     return results;
   }
 
-  private async dispatchResponse(instance: ControlledInstance, decision: StoryDecision, message: string, clientRequestId?: string) {
+  private async dispatchResponse(instance: ControlledInstance, decision: StoryDecision, message: string, clientRequestId?: string, senderControlPlaneId?: string) {
     if (!instance.registrationToken) throw decisionError("STORY_DECISION_SESSION_UNAVAILABLE", "The AI Session instance is unavailable.", 503);
     let response: Response;
     try {
       response = await this.fetchImpl(`${await this.resolveInstanceWeb(instance)}/api/internal/node-agent/ai-sessions/${encodeURIComponent(decision.sessionId)}/messages`, {
         method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${instance.registrationToken}` },
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${instance.registrationToken}`,
+          ...(senderControlPlaneId ? { [AI_SESSION_SENDER_CONTROL_PLANE_HEADER]: senderControlPlaneId } : {}),
+        },
         body: JSON.stringify(clientRequestId ? { message, clientRequestId } : { message }),
       });
     } catch (cause) {

@@ -13,6 +13,7 @@ import {
   AiSessionReasoningEffortSchema,
   AiSessionReferenceSchema,
   AiSessionSendModeSchema,
+  isAiSessionAbsoluteSkillPath,
   type AiSessionApprovalInput,
   type AiSessionMentionKind,
   type AiSessionPermissionMode,
@@ -871,13 +872,20 @@ function parseReference(value: string): AiSessionReference {
   const explicit = /^(app|plugin):\/\/[^\s/]+$/.exec(value);
   const candidate = explicit
     ? { kind: explicit[1] as "app" | "plugin", name: value.slice(explicit[1].length + 3), path: value }
-    : value.startsWith("/")
-      ? { kind: "skill" as const, name: path.basename(value), path: value }
+    : isAiSessionAbsoluteSkillPath(value)
+      ? { kind: "skill" as const, name: referenceNameFromPath(value), path: value }
       : undefined;
   if (!candidate) {
     throw usageError("CLI_INVALID_OPTION", "Each --reference must be an absolute skill path or an app:// or plugin:// URI.", { option: "reference", value });
   }
   return parseWithSchema(AiSessionReferenceSchema, candidate, `--reference ${value}`);
+}
+
+function referenceNameFromPath(value: string) {
+  // The target runtime host may be Windows even when thctl runs on POSIX.
+  return /^[A-Za-z]:[\\/]/.test(value) || value.startsWith("\\\\")
+    ? path.win32.basename(value)
+    : path.posix.basename(value);
 }
 
 function parseReasoningEffort(value: string, option = "effort") {

@@ -1,5 +1,7 @@
 import {
   CONTROL_PLANE_PROTOCOL_VERSION,
+  instanceLivenessAt,
+  projectInstanceConnectionStatus,
   type ControlledInstance,
   type SelectableImage,
   type InstanceImageSnapshot,
@@ -60,7 +62,11 @@ function boardInstance(input: {
 }) {
   const heartbeatAgeMs = input.instance.lastHeartbeatAt ? input.currentTime - Date.parse(input.instance.lastHeartbeatAt) : undefined;
   const nodeDisconnected = input.node?.connectionEnabled === false;
-  const connectionStatus = nodeDisconnected ? "offline" : heartbeatAgeMs !== undefined && heartbeatAgeMs > 30_000 ? "offline" : input.instance.connectionStatus;
+  const connectionStatus = projectInstanceConnectionStatus({
+    current: input.instance.connectionStatus,
+    nodeConnectionEnabled: input.node?.connectionEnabled,
+    liveness: instanceLivenessAt(input.instance.lastHeartbeatAt, input.currentTime),
+  });
   const item = publicInstanceWithAccess(input.instance);
   return {
     ...item,

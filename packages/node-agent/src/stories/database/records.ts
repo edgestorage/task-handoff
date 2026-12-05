@@ -24,6 +24,7 @@ export const StoredStoryAutomationErrorSchema = StoryAutomationErrorSchema;
 export const StoredStoryAutomationRunSchema = StoryAutomationRunSchema.extend({
   executionKey: z.string().trim().min(1).max(160),
   requestFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  senderControlPlaneId: z.string().trim().min(1).max(160).optional(),
   executionInput: StoryAutomationExecutionInputSchema,
 }).strict();
 

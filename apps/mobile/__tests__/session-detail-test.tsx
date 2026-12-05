@@ -7,10 +7,10 @@ import { Alert, Animated, Dimensions, FlatList, Keyboard, PixelRatio, Platform, 
 import { BookOpen, Brain, CircleHelp, ClipboardCheck, CornerDownRight, Download, FilePenLine, FileSearch, FolderOpen, ListTodo, Minimize2, Pencil, RotateCcw, Search, SquareTerminal, Trash2 } from 'lucide-react-native';
 import { SafeAreaInsetsContext, SafeAreaProvider } from 'react-native-safe-area-context';
 import { ControlPlaneAiSessionSummarySchema, type ControlPlaneClient } from '@task-handoff/control-plane-client';
-import { AiSessionDetailSchema, AiSessionTurnIndexSchema, AiSessionTurnSchema } from '@task-handoff/protocol/ai-sessions';
+import { AiSessionDetailSchema, AiSessionTurnIndexSchema, AiSessionTurnSchema, type AiSessionTimelineActivity } from '@task-handoff/protocol/ai-sessions';
 import { ControlPlaneInstanceDirectoryCapabilitiesSchema } from '@task-handoff/protocol/control-plane-directory';
 
-import { conversationDetailItems, conversationListOptions, detailItems, isSessionScrollNearBottom, latestAiSessionMessage, processedDurationLabel, sessionTurnPickerPage, SessionDetail } from '../src/ai-sessions/SessionDetail';
+import { conversationDetailItems, conversationListOptions, detailItems, isSessionScrollNearBottom, latestAiSessionMessage, processedDurationLabel, sameDetailItem, sessionTurnPickerPage, SessionDetail } from '../src/ai-sessions/SessionDetail';
 import { appendConversationText, COMPOSER_BACKDROP_OPACITIES, composerBottomBackdropGeometry, moveQueueId, OFFLINE_NOTICE_DELAY_MS, queueActionIcon, queueDragPreview, queueItemsWithQueuedOrder, queueListScrollEnabled, sessionKeyboardAvoidingBehavior, SessionWorkspace } from '../src/ai-sessions/SessionWorkspace';
 import { RunningTurnCapsule } from '../src/ai-sessions/RunningTurnCapsule';
 import { MobileAiSessionActionCoordinator } from '../src/ai-sessions/actions';
@@ -22,6 +22,7 @@ import type { ValueStore } from '../src/platform/secure-storage';
 import { mobileAiSessionStore, MobileAiSessionStore } from '../src/ai-sessions/store';
 import { MobileToastProvider } from '../src/components/MobileToast';
 import { TimelineActivityGroup, timelineActivityIcon } from '../src/ai-sessions/TimelineActivityGroup';
+import { SessionDisclosureProvider } from '../src/ai-sessions/session-disclosure-state';
 import { mobileWebMetric, mobileWebType } from '../src/components/mobile-web-typography';
 import { mobileLightColors } from '../src/components/theme';
 import { setSessionPreviewPresentation } from '../src/remote-desktop/session-preview-presentation';
@@ -346,6 +347,28 @@ test('timeline activity groups keep a parent disclosure only for multiple activi
   await screen.unmount();
 });
 
+test('session disclosures survive activity updates and virtualized row remounts', async () => {
+  const activity = (id: string, title: string): AiSessionTimelineActivity => ({ id, turnId: 'turn-1', type: 'activity', activityKind: 'reasoning', title, status: 'completed' });
+  const activities = [activity('reasoning-1', 'First thought'), activity('reasoning-2', 'Second thought')];
+  const updated = [...activities, activity('reasoning-3', 'Third thought')];
+  const view = (next: readonly AiSessionTimelineActivity[]) => <SessionDisclosureProvider scope="session-1">
+    <TimelineActivityGroup activities={next} disclosureKey="timeline-activities:group" />
+  </SessionDisclosureProvider>;
+  const screen = await render(view(activities));
+
+  await fireEvent.press(screen.getByRole('button', { name: /2 activities/ }));
+  screen.getByText('First thought');
+  await screen.rerender(view(updated));
+  screen.getByText('First thought');
+  expect(screen.getByRole('button', { name: /3 activities/ }).props.accessibilityState).toEqual(expect.objectContaining({ expanded: true }));
+
+  await screen.rerender(view([]));
+  await screen.rerender(view(updated));
+  screen.getByText('First thought');
+  expect(screen.getByRole('button', { name: /3 activities/ }).props.accessibilityState).toEqual(expect.objectContaining({ expanded: true }));
+  await screen.unmount();
+});
+
 test('expanded command activities render the Web command card with copy support', async () => {
   const write = jest.spyOn(Clipboard, 'setStringAsync').mockResolvedValue(true);
   const screen = await render(<TimelineActivityGroup activities={[{
@@ -525,6 +548,35 @@ test('detail preserves turn and streaming message identity order', () => {
   const items = detailItems(session, [{ instanceId: 'instance-1', sessionId: 'session-1', turnId: 'turn-1', itemId: 'item-1', receivedText: 'Streaming result', status: 'streaming', updatedAt: '2026-08-05T00:01:00.000Z' }]);
   expect(items.map((item) => [item.role, item.text])).toEqual([['user', 'Please **test** this'], ['assistant', 'Streaming result']]);
   expect(items[1]).toEqual(expect.objectContaining({ streamKey: 'turn-1:item-1', streaming: true }));
+});
+
+test('streaming detail comparison skips unchanged history rows and updates the live row', () => {
+  const history = { id: 'history-1', role: 'assistant' as const, text: 'Settled answer', actions: { timestamp: '2026-08-05T00:00:00.000Z' } };
+  const streaming = { id: 'stream-1', role: 'assistant' as const, text: 'Live', streaming: true, streamKey: 'turn-1:item-1' };
+  const nextHistory = { ...history };
+  const nextStreaming = { ...streaming, text: 'Live answer' };
+
+  expect(sameDetailItem(history, nextHistory)).toBe(true);
+  expect(sameDetailItem(streaming, nextStreaming)).toBe(false);
+});
+
+test('detail comparison follows array contents instead of reference identity', () => {
+  const item = {
+    id: 'user-1',
+    role: 'user' as const,
+    text: 'Review these files',
+    attachments: [{ id: 'att_1', kind: 'file' as const, name: 'a.ts', mime: 'text/plain', size: 12, contentState: 'available' as const }],
+    activities: [{ type: 'activity' as const, id: 'activity_1', turnId: 'turn_1', activityKind: 'commandExecution', title: 'Ran tests' }],
+    history: [{ id: 'history-row', role: 'assistant' as const, text: 'Earlier answer' }],
+  };
+  const same = {
+    ...item,
+    attachments: item.attachments.map((attachment) => ({ ...attachment })),
+    activities: item.activities.map((activity) => ({ ...activity })),
+    history: item.history.map((entry) => ({ ...entry })),
+  };
+  expect(sameDetailItem(item, same)).toBe(true);
+  expect(sameDetailItem(item, { ...same, activities: [{ ...same.activities[0], title: 'Ran lint' }] })).toBe(false);
 });
 
 test('resource activity selects the latest streamed or historical AI message', () => {
@@ -1493,6 +1545,26 @@ test('inactive turns retain tools in history before a final timeline message arr
   expect(conversation.filter((item) => item.role === 'current').map((item) => item.turn?.id)).toEqual(['turn-2']);
 });
 
+test('activity group disclosure identity survives replacing the first activity', () => {
+  const completed = ControlPlaneAiSessionSummarySchema.parse({
+    ...session, status: 'idle', currentTool: undefined, subAgents: [],
+    turns: [{ ...session.turns![0], status: 'completed', lastMessage: 'Done' }],
+  });
+  const group = (firstId: string) => detailItems(completed, [], 0, undefined, {
+    'turn-1': {
+      status: 'ready',
+      items: [
+        { id: firstId, turnId: 'turn-1', type: 'activity', activityKind: 'reasoning', title: 'First', status: 'completed' },
+        { id: 'reasoning-second', turnId: 'turn-1', type: 'activity', activityKind: 'reasoning', title: 'Second', status: 'completed' },
+        { id: 'answer', turnId: 'turn-1', type: 'ai-message', text: 'Done' },
+      ],
+    },
+  }).find((item) => item.role === 'history')?.history?.find((item) => item.role === 'activity');
+
+  expect(group('reasoning-first')?.disclosureKey).toBe('turn-1:activities:start');
+  expect(group('reasoning-replacement')?.disclosureKey).toBe('turn-1:activities:start');
+});
+
 test('timeline detail follows the Web three-part layout around the final AI response', async () => {
   const timelineSession = ControlPlaneAiSessionSummarySchema.parse({
     ...session,
@@ -1559,8 +1631,8 @@ test('current tool activity waits for its loaded window before expanding', async
 
   await fireEvent.press(trigger);
   expect(load).toHaveBeenCalledWith(expect.objectContaining({ id: 'turn-1' }));
-  expect(trigger.props.accessibilityState).toEqual(expect.objectContaining({ busy: true, expanded: false }));
-  expect(screen.queryByTestId('session-current-activity-items')).toBeNull();
+  expect(trigger.props.accessibilityState).toEqual(expect.objectContaining({ busy: true, expanded: true }));
+  screen.getByTestId('session-current-activity-loading-content');
 
   await screen.rerender(<SessionDetail
     messages={[]}
@@ -1570,8 +1642,8 @@ test('current tool activity waits for its loaded window before expanding', async
     timelines={timelines}
     toolActivityWindows={{ 'turn-1': { status: 'loading', items: [], total: 0, truncated: false } }}
   />);
-  expect(screen.getByRole('button', { name: 'shell · pnpm test' }).props.accessibilityState).toEqual(expect.objectContaining({ busy: true, expanded: false }));
-  expect(screen.queryByTestId('session-current-activity-items')).toBeNull();
+  expect(screen.getByRole('button', { name: 'shell · pnpm test' }).props.accessibilityState).toEqual(expect.objectContaining({ busy: true, expanded: true }));
+  screen.getByTestId('session-current-activity-loading-content');
 
   await screen.rerender(<SessionDetail
     messages={[]}
@@ -1589,6 +1661,18 @@ test('current tool activity waits for its loaded window before expanding', async
   await waitFor(() => expect(screen.getByRole('button', { name: 'shell · pnpm test' }).props.accessibilityState).toEqual(expect.objectContaining({ busy: false, expanded: true })));
   screen.getByTestId('session-current-activity-items');
   screen.getByText('Running command');
+  expect(screen.queryByTestId('session-current-activity-loading-content')).toBeNull();
+
+  await screen.rerender(<SessionDetail
+    messages={[]}
+    onLoadToolActivity={load}
+    session={session}
+    timelineEnabled
+    timelines={timelines}
+    toolActivityWindows={{ 'turn-1': { status: 'loading', items: [], total: 0, truncated: false } }}
+  />);
+  expect(screen.getByRole('button', { name: 'shell · pnpm test' }).props.accessibilityState).toEqual(expect.objectContaining({ busy: true, expanded: true }));
+  screen.getByTestId('session-current-activity-loading-content');
   expect(load).toHaveBeenCalledTimes(1);
   await screen.unmount();
 });

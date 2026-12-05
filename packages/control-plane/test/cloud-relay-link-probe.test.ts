@@ -14,6 +14,8 @@ function fakeIdentity() {
   return { publicIdentity: () => ({ controlPlaneId: "control_plane_test", publicKey: "key", fingerprint: "sha256:fingerprint" }), signCloudOutboundRegistration: () => "signature" };
 }
 
+const accountSession = { pendingRequest: () => undefined, refreshCredential: () => false } as any;
+
 type Responders = Record<string, () => Promise<any> | any>;
 
 function probeFixture(options: { responses: Responders; fetchImpl?: () => Promise<any>; report?: (links: readonly RelayLinkMeasurement[]) => void; serviceOrigin?: string }) {
@@ -146,7 +148,7 @@ test("the runtime reports its own Relay RTT hints over the control channel once 
   };
   const probed: string[] = [];
   const runtime = new CloudConnectivityBackgroundRuntime({
-    state, identity, webSocket: FakeSocket as any,
+    state, identity, accountSession, webSocket: FakeSocket as any,
     relayLinkProbeIntervalMs: 10,
     fetch: (async (url: URL) => { probed.push(String(url)); return probeResponse("relay_a"); }) as unknown as typeof fetch,
   });
@@ -167,6 +169,7 @@ test("an unbound Control Plane never probes and never reports", async () => {
   const runtime = new CloudConnectivityBackgroundRuntime({
     state: { snapshot: () => ({ status: "unbound", remoteAccessEnabled: false, serviceOrigin: "https://cloud.example.test" }), backgroundCredential: () => undefined, nextConnectionEpoch: () => 1 } as any,
     identity: fakeIdentity() as any,
+    accountSession,
     relayLinkProbeIntervalMs: 5,
     fetch: (async (url: URL) => { probed.push(String(url)); return probeResponse("relay_a"); }) as unknown as typeof fetch,
   });
@@ -220,7 +223,7 @@ test("a pushed node allocation starts attaching through the event path", async (
   };
   const observedRelayUrls: string[] = [];
   const runtime = new CloudConnectivityBackgroundRuntime({
-    state, identity, webSocket: FakeSocket as any,
+    state, identity, accountSession, webSocket: FakeSocket as any,
     fetch: (async () => probeResponse("relay_a")) as unknown as typeof fetch,
     relayLinks: {
       start() {},

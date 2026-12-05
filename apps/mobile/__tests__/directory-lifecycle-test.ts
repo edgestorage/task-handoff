@@ -397,7 +397,12 @@ test('node projection events recover the board for a node the directory has neve
 
 test('lifecycle heartbeats refresh the heartbeat clock without a directory re-fetch', async () => {
   const store = new MobileDirectoryStore();
-  const running = { ...instance, availableActions: ['stop', 'restart'] as const };
+  const running = {
+    ...instance,
+    connectionStatus: 'offline' as const,
+    lastHeartbeatAt: '2026-08-05T00:00:01.000Z',
+    availableActions: ['stop', 'restart'] as const,
+  };
   let handlers: { onEvent(event: unknown): void } | undefined;
   const instanceBoard = jest.fn().mockResolvedValue([running]);
   const api = { resources: { nodes: jest.fn().mockResolvedValue([]), instanceBoard } } as unknown as ControlPlaneClient;
@@ -419,6 +424,7 @@ test('lifecycle heartbeats refresh the heartbeat clock without a directory re-fe
   const patched = store.profile('cp-heartbeat').instances[0];
   expect(patched.lastHeartbeatAt).toBe('2026-08-05T00:00:09.000Z');
   expect(patched.observedAt).toBe('2026-08-05T00:00:09.000Z');
+  expect(patched.connectionStatus).toBe('online');
   expect(patched.observedAt).not.toBe(observedAt);
   // Liveness carries no provisioning phases, so it must not touch the derived actions.
   expect(patched.availableActions).toEqual(['stop', 'restart']);
@@ -426,6 +432,101 @@ test('lifecycle heartbeats refresh the heartbeat clock without a directory re-fe
   await new Promise((resolve) => setTimeout(resolve, 150));
   expect(instanceBoard).toHaveBeenCalledTimes(1);
   controller.stop();
+});
+
+test('equal revision heartbeats advance newer liveness and reject stale replays', () => {
+  const store = new MobileDirectoryStore();
+  store.set('cp-heartbeat-order', {
+    instances: [{
+      ...instance,
+      connectionStatus: 'offline',
+      observedAt: '2026-08-05T00:00:10.000Z',
+      lastHeartbeatAt: '2026-08-05T00:00:10.000Z',
+    }],
+    phase: 'ready',
+  });
+  store.applyInstanceLifecycle('cp-heartbeat-order', {
+    instanceId: instance.id,
+    revision: 9,
+    updatedAt: '2026-08-05T00:00:10.000Z',
+    status: 'running',
+    health: 'ok',
+    connectionStatus: 'offline',
+    ready: true,
+    workspace: { gitProvisioning: { phase: 'ready' } },
+  });
+
+  expect(store.applyInstanceLifecycleHeartbeat('cp-heartbeat-order', {
+    instanceId: instance.id,
+    revision: 9,
+    updatedAt: '2026-08-05T00:00:20.000Z',
+    lastHeartbeatAt: '2026-08-05T00:00:20.000Z',
+  })).toBe(true);
+  expect(store.profile('cp-heartbeat-order').instances[0].connectionStatus).toBe('online');
+
+  expect(store.applyInstanceLifecycleHeartbeat('cp-heartbeat-order', {
+    instanceId: instance.id,
+    revision: 8,
+    updatedAt: '2026-08-05T00:00:30.000Z',
+    lastHeartbeatAt: '2026-08-05T00:00:30.000Z',
+  })).toBe(false);
+  expect(store.profile('cp-heartbeat-order').instances[0].lastHeartbeatAt).toBe('2026-08-05T00:00:20.000Z');
+
+  expect(store.applyInstanceLifecycleHeartbeat('cp-heartbeat-order', {
+    instanceId: instance.id,
+    revision: 9,
+    updatedAt: '2026-08-05T00:00:15.000Z',
+    lastHeartbeatAt: '2026-08-05T00:00:15.000Z',
+  })).toBe(false);
+  expect(store.profile('cp-heartbeat-order').instances[0].lastHeartbeatAt).toBe('2026-08-05T00:00:20.000Z');
+});
+
+test('mobile heartbeats preserve a paused node projection', () => {
+  const store = new MobileDirectoryStore();
+  const pausedNode = ControlPlaneNodeDirectoryEntrySchema.parse({
+    id: instance.nodeId,
+    name: 'Paused Node',
+    connectionEnabled: false,
+    status: 'offline',
+    health: 'failed',
+    connectionMode: 'reverse-wss',
+    connectionPhase: 'offline',
+    observedAt: '2026-08-05T00:00:00.000Z',
+    capabilities: [],
+  });
+  store.set('cp-heartbeat-paused', {
+    nodes: [pausedNode],
+    instances: [{ ...instance, connectionStatus: 'offline', observedAt: '2026-08-05T00:00:01.000Z' }],
+    phase: 'ready',
+  });
+
+  expect(store.applyInstanceLifecycleHeartbeat('cp-heartbeat-paused', {
+    instanceId: instance.id,
+    revision: 2,
+    updatedAt: '2026-08-05T00:00:09.000Z',
+    lastHeartbeatAt: '2026-08-05T00:00:09.000Z',
+  })).toBe(true);
+  expect(store.profile('cp-heartbeat-paused').instances[0].connectionStatus).toBe('offline');
+});
+
+test('mobile heartbeats preserve an unreachable endpoint', () => {
+  const store = new MobileDirectoryStore();
+  store.set('cp-heartbeat-unreachable', {
+    instances: [{
+      ...instance,
+      connectionStatus: 'endpoint-unreachable',
+      observedAt: '2026-08-05T00:00:01.000Z',
+    }],
+    phase: 'ready',
+  });
+
+  expect(store.applyInstanceLifecycleHeartbeat('cp-heartbeat-unreachable', {
+    instanceId: instance.id,
+    revision: 2,
+    updatedAt: '2026-08-05T00:00:09.000Z',
+    lastHeartbeatAt: '2026-08-05T00:00:09.000Z',
+  })).toBe(true);
+  expect(store.profile('cp-heartbeat-unreachable').instances[0].connectionStatus).toBe('endpoint-unreachable');
 });
 
 test('lifecycle snapshots derive retry and start availability and recover only unknown instances', async () => {

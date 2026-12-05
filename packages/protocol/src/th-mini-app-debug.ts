@@ -11,6 +11,7 @@ export const TH_MINI_APP_DEBUG_DEFAULT_WAIT_MS = 2_000;
 export const TH_MINI_APP_DEBUG_MAX_CDP_MESSAGE_BYTES = 2 * 1024 * 1024;
 export const TH_MINI_APP_DEBUG_TRACE_METHOD = "ThMiniAppDebug.trace";
 export const TH_MINI_APP_DEBUG_CONTROL_PLANE_HEADER = "x-task-handoff-control-plane-id";
+export const TH_MINI_APP_DEBUG_EXPECTED_CONTROL_PLANE_HEADER = "x-task-handoff-th-mini-app-debug-expected-control-plane-id";
 
 const TH_MINI_APP_DEBUG_CDP_ALLOWED_DOMAINS = new Set([
   "Accessibility",
@@ -62,7 +63,7 @@ const DebugMessageSchema = z.string().trim().min(1).max(2_000);
 export const ThMiniAppDebugErrorCodeSchema = z.string().trim().min(1).max(120);
 export type ThMiniAppDebugErrorCode = z.infer<typeof ThMiniAppDebugErrorCodeSchema>;
 
-export const ThMiniAppDebugSessionBindingSchema = z
+export const ThMiniAppDebugSessionBindingInputSchema = z
   .object({
     instanceId: z.string().trim().min(1).max(160),
     appId: ThMiniAppIdSchema,
@@ -75,6 +76,7 @@ export const ThMiniAppDebugSessionBindingSchema = z
     actorRef: DebugRefSchema,
   })
   .strict();
+export const ThMiniAppDebugSessionBindingSchema = ThMiniAppDebugSessionBindingInputSchema.strip();
 export type ThMiniAppDebugSessionBinding = z.infer<typeof ThMiniAppDebugSessionBindingSchema>;
 
 /**
@@ -82,7 +84,7 @@ export type ThMiniAppDebugSessionBinding = z.infer<typeof ThMiniAppDebugSessionB
  * exists. Lease, Bridge, view, and actor identities are added only after the
  * claim opens the surface and creates the full session binding.
  */
-export const ThMiniAppDebugRequestBindingSchema = z
+export const ThMiniAppDebugRequestBindingInputSchema = z
   .object({
     instanceId: z.string().trim().min(1).max(160),
     appId: ThMiniAppIdSchema,
@@ -91,6 +93,7 @@ export const ThMiniAppDebugRequestBindingSchema = z
     backendDigest: ThMiniAppDigestSchema.optional(),
   })
   .strict();
+export const ThMiniAppDebugRequestBindingSchema = ThMiniAppDebugRequestBindingInputSchema.strip();
 export type ThMiniAppDebugRequestBinding = z.infer<typeof ThMiniAppDebugRequestBindingSchema>;
 
 export const ThMiniAppDebugSessionStatusSchema = z.enum([
@@ -115,13 +118,13 @@ export const ThMiniAppDebugSessionSchema = z
     updatedAt: z.string().datetime(),
     expiresAt: z.string().datetime(),
   })
-  .strict();
+  .strip();
 export type ThMiniAppDebugSession = z.infer<typeof ThMiniAppDebugSessionSchema>;
 
 export const ThMiniAppDebugSessionCreateInputSchema = z
   .object({
     requestRef: DebugRefSchema,
-    binding: ThMiniAppDebugSessionBindingSchema,
+    binding: ThMiniAppDebugSessionBindingInputSchema,
   })
   .strict();
 export type ThMiniAppDebugSessionCreateInput = z.infer<typeof ThMiniAppDebugSessionCreateInputSchema>;
@@ -178,7 +181,7 @@ export const ThMiniAppDebugAccessReadySchema = z
     protocolVersion: z.literal(TH_MINI_APP_DEBUG_PROTOCOL_VERSION),
     profile: z.literal(TH_MINI_APP_DEBUG_PROFILE),
   })
-  .strict();
+  .strip();
 export type ThMiniAppDebugAccessReady = z.infer<typeof ThMiniAppDebugAccessReadySchema>;
 
 export const ThMiniAppDebugAccessPendingSchema = z
@@ -188,7 +191,7 @@ export const ThMiniAppDebugAccessPendingSchema = z
     expiresAt: z.string().datetime(),
     message: DebugMessageSchema,
   })
-  .strict();
+  .strip();
 export type ThMiniAppDebugAccessPending = z.infer<typeof ThMiniAppDebugAccessPendingSchema>;
 
 const accessFailureBase = {
@@ -203,23 +206,23 @@ export const ThMiniAppDebugAccessResultSchema = z.discriminatedUnion("status", [
     status: z.literal("unsupported"),
     ...accessFailureBase,
     requestRef: DebugRefSchema.optional(),
-  }).strict(),
+  }).strip(),
   z.object({
     status: z.literal("denied"),
     ...accessFailureBase,
     requestRef: DebugRefSchema.optional(),
-  }).strict(),
+  }).strip(),
   z.object({
     status: z.literal("expired"),
     ...accessFailureBase,
     requestRef: DebugRefSchema,
-  }).strict(),
+  }).strip(),
   z.object({
     status: z.literal("failed"),
     ...accessFailureBase,
     requestRef: DebugRefSchema.optional(),
     retryable: z.boolean().default(false),
-  }).strict(),
+  }).strip(),
 ]);
 export type ThMiniAppDebugAccessResult = z.infer<typeof ThMiniAppDebugAccessResultSchema>;
 
@@ -262,6 +265,7 @@ export const ThMiniAppDebugRequestSchema = z
     requestRef: DebugRefSchema,
     binding: ThMiniAppDebugRequestBindingSchema,
     controlPlaneId: DebugRefSchema.optional(),
+    expectedControlPlaneId: DebugRefSchema.optional(),
     state: ThMiniAppDebugRequestStateSchema,
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime(),
@@ -269,7 +273,7 @@ export const ThMiniAppDebugRequestSchema = z
     debugSessionRef: DebugRefSchema.optional(),
     targetRef: DebugRefSchema.optional(),
   })
-  .strict();
+  .strip();
 export type ThMiniAppDebugRequest = z.infer<typeof ThMiniAppDebugRequestSchema>;
 
 /** Authoritative reconnect snapshot for requests a host may claim. Terminal
@@ -280,7 +284,7 @@ export const ThMiniAppDebugRequestSnapshotSchema = z
     instanceId: z.string().trim().min(1).max(160),
     requests: z.array(ThMiniAppDebugRequestSchema).max(100),
   })
-  .strict();
+  .strip();
 export type ThMiniAppDebugRequestSnapshot = z.infer<typeof ThMiniAppDebugRequestSnapshotSchema>;
 
 /** Trusted Electron UI creates a host-owned request before claiming it. */
@@ -306,7 +310,7 @@ export const ThMiniAppDebugClaimResultSchema = z
     binding: ThMiniAppDebugRequestBindingSchema,
     expiresAt: z.string().datetime(),
   })
-  .strict();
+  .strip();
 export type ThMiniAppDebugClaimResult = z.infer<typeof ThMiniAppDebugClaimResultSchema>;
 
 /** Denying an AI-owned request only consumes the current Control Plane's
@@ -316,7 +320,7 @@ export const ThMiniAppDebugDenyResultSchema = z
     requestRef: DebugRefSchema,
     denied: z.literal(true),
   })
-  .strict();
+  .strip();
 export type ThMiniAppDebugDenyResult = z.infer<typeof ThMiniAppDebugDenyResultSchema>;
 
 /** The trusted UI activates a claimed request after it has created the new
@@ -340,7 +344,7 @@ export const ThMiniAppDebugHostRegistrationSchema = z
     hostRelayPath: z.string().trim().regex(/^\/(?!\/)/).max(4_096),
     expiresAt: z.string().datetime(),
   })
-  .strict();
+  .strip();
 export type ThMiniAppDebugHostRegistration = z.infer<typeof ThMiniAppDebugHostRegistrationSchema>;
 
 export const ThMiniAppDebugSessionReadySchema = z
@@ -350,7 +354,7 @@ export const ThMiniAppDebugSessionReadySchema = z
     cdpWebSocketUrl: z.string().url().max(4_096),
     cdpToken: z.string().trim().min(1).max(512),
   })
-  .strict();
+  .strip();
 export type ThMiniAppDebugSessionReady = z.infer<typeof ThMiniAppDebugSessionReadySchema>;
 
 export const ThMiniAppDebugHostClientMessageSchema = z.discriminatedUnion("type", [
@@ -372,7 +376,7 @@ export const ThMiniAppDebugHostClientMessageSchema = z.discriminatedUnion("type"
       code: z.number().int(),
       message: z.string().min(1).max(4_000),
       data: z.unknown().optional(),
-    }).strict().optional(),
+    }).strip().optional(),
   }).strict(),
   z.object({
     type: z.literal("bridge-request"),
@@ -392,8 +396,9 @@ export const ThMiniAppDebugRequestChangedEventSchema = z
     revision: z.number().int().positive(),
     state: ThMiniAppDebugRequestStateSchema,
     expiresAt: z.string().datetime(),
+    expectedControlPlaneId: DebugRefSchema.optional(),
   })
-  .strict();
+  .strip();
 export type ThMiniAppDebugRequestChangedEvent = z.infer<typeof ThMiniAppDebugRequestChangedEventSchema>;
 
 export const ThMiniAppDebugSessionChangedEventSchema = z
@@ -407,7 +412,7 @@ export const ThMiniAppDebugSessionChangedEventSchema = z
     status: ThMiniAppDebugSessionStatusSchema,
     expiresAt: z.string().datetime(),
   })
-  .strict();
+  .strip();
 export type ThMiniAppDebugSessionChangedEvent = z.infer<typeof ThMiniAppDebugSessionChangedEventSchema>;
 
 export const ThMiniAppDebugCdpCommandSchema = z
@@ -419,7 +424,7 @@ export const ThMiniAppDebugCdpCommandSchema = z
     debugSessionRef: DebugRefSchema,
     targetRef: DebugRefSchema,
   })
-  .strict();
+  .strip();
 export type ThMiniAppDebugCdpCommand = z.infer<typeof ThMiniAppDebugCdpCommandSchema>;
 
 export const ThMiniAppDebugCdpHelloSchema = z
@@ -430,7 +435,7 @@ export const ThMiniAppDebugCdpHelloSchema = z
     targetRef: DebugRefSchema,
     profile: z.literal(TH_MINI_APP_DEBUG_PROFILE),
   })
-  .strict();
+  .strip();
 
 export const ThMiniAppDebugCdpResponseSchema = z
   .object({
@@ -441,9 +446,9 @@ export const ThMiniAppDebugCdpResponseSchema = z
       code: z.number().int(),
       message: z.string().min(1).max(4_000),
       data: z.unknown().optional(),
-    }).strict().optional(),
+    }).strip().optional(),
   })
-  .strict();
+  .strip();
 
 /** Envelope-level protocol failures that cannot be correlated to a command ID. */
 export const ThMiniAppDebugCdpErrorSchema = z
@@ -454,7 +459,7 @@ export const ThMiniAppDebugCdpErrorSchema = z
     message: DebugMessageSchema,
     data: z.unknown().optional(),
   })
-  .strict();
+  .strip();
 
 export const ThMiniAppDebugCdpEventSchema = z
   .object({
@@ -465,7 +470,7 @@ export const ThMiniAppDebugCdpEventSchema = z
     method: z.string().trim().min(1).max(240),
     params: z.unknown().optional(),
   })
-  .strict();
+  .strip();
 
 export const ThMiniAppDebugCdpRevokedSchema = z
   .object({
@@ -473,7 +478,7 @@ export const ThMiniAppDebugCdpRevokedSchema = z
     code: ThMiniAppDebugErrorCodeSchema,
     message: DebugMessageSchema,
   })
-  .strict();
+  .strip();
 
 export const ThMiniAppDebugCdpServerMessageSchema = z.discriminatedUnion("type", [
   ThMiniAppDebugCdpHelloSchema,
@@ -491,7 +496,7 @@ export const ThMiniAppDebugHostCallTraceSchema = z
     capability: z.union([ThMiniAppCapabilitySchema, z.literal("app")]),
     outcome: z.enum(["allowed", "denied", "failed"]),
   })
-  .strict();
+  .strip();
 export type ThMiniAppDebugHostCallTrace = z.infer<typeof ThMiniAppDebugHostCallTraceSchema>;
 
 export const ThMiniAppDebugStderrTraceSchema = z
@@ -499,7 +504,7 @@ export const ThMiniAppDebugStderrTraceSchema = z
     at: z.string().datetime(),
     line: z.string().max(2_000),
   })
-  .strict();
+  .strip();
 export type ThMiniAppDebugStderrTrace = z.infer<typeof ThMiniAppDebugStderrTraceSchema>;
 
 export const ThMiniAppDebugInvocationTraceStartSchema = z
@@ -510,7 +515,7 @@ export const ThMiniAppDebugInvocationTraceStartSchema = z
     at: z.string().datetime(),
     inputBytes: z.number().int().nonnegative(),
   })
-  .strict();
+  .strip();
 
 export const ThMiniAppDebugInvocationTraceEndSchema = z
   .object({
@@ -529,7 +534,7 @@ export const ThMiniAppDebugInvocationTraceEndSchema = z
     hostCallsTruncated: z.boolean(),
     stderrTruncated: z.boolean(),
   })
-  .strict();
+  .strip();
 export type ThMiniAppDebugInvocationTraceStart = z.infer<typeof ThMiniAppDebugInvocationTraceStartSchema>;
 export type ThMiniAppDebugInvocationTraceEnd = z.infer<typeof ThMiniAppDebugInvocationTraceEndSchema>;
 
@@ -546,27 +551,27 @@ export const ThMiniAppDebugHostServerMessageSchema = z.discriminatedUnion("type"
     targetRef: DebugRefSchema,
     protocolVersion: z.literal(TH_MINI_APP_DEBUG_PROTOCOL_VERSION),
     profile: z.literal(TH_MINI_APP_DEBUG_PROFILE),
-  }).strict(),
+  }).strip(),
   z.object({
     type: z.literal("command"),
     id: z.number().int().nonnegative(),
     method: z.string().trim().min(1).max(240),
     params: z.unknown().optional(),
-  }).strict(),
+  }).strip(),
   z.object({
     type: z.literal("bridge-response"),
     requestId: DebugRefSchema,
     response: ThMiniAppSdkResponseSchema,
-  }).strict(),
+  }).strip(),
   z.object({
     type: z.literal("trace"),
     trace: ThMiniAppDebugInvocationTraceSchema,
-  }).strict(),
+  }).strip(),
   z.object({
     type: z.literal("revoked"),
     code: ThMiniAppDebugErrorCodeSchema,
     message: DebugMessageSchema,
-  }).strict(),
+  }).strip(),
 ]);
 export type ThMiniAppDebugHostServerMessage = z.infer<typeof ThMiniAppDebugHostServerMessageSchema>;
 

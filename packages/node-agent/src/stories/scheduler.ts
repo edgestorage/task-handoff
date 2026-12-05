@@ -169,13 +169,13 @@ export class StoryScheduler {
     return deleted;
   }
 
-  async manualRun(id: string, input: StoryAutomationManualRunInput) {
+  async manualRun(id: string, input: StoryAutomationManualRunInput, senderControlPlaneId?: string) {
     const automation = await this.requireAutomation(id);
     const scheduledFor = this.now().toISOString();
     const executionKey = schedulerExecutionKey(id, "manual", input.clientRequestId);
     const existing = await this.automations.runByExecutionKey(executionKey);
     if (existing) return this.automations.run(existing.id);
-    const run = await this.prepareRun(automation, "manual", scheduledFor, executionKey);
+    const run = await this.prepareRun(automation, "manual", scheduledFor, executionKey, senderControlPlaneId);
     this.runtime.submit(id, { runId: run.id }, automation.policy);
     return this.automations.run(run.id);
   }
@@ -228,7 +228,13 @@ export class StoryScheduler {
     await this.publishStatus(current.id, "status");
   }
 
-  private async prepareRun(automation: StoryAutomation, eventType: StoryAutomationRun["eventType"], scheduledFor: string, executionKey: string) {
+  private async prepareRun(
+    automation: StoryAutomation,
+    eventType: StoryAutomationRun["eventType"],
+    scheduledFor: string,
+    executionKey: string,
+    senderControlPlaneId?: string,
+  ) {
     const executionInput = await this.executionInput(automation);
     const request = this.actionExecution.request(executionInput, executionKey);
     return this.automations.createRun({
@@ -237,6 +243,7 @@ export class StoryScheduler {
       scheduledFor,
       executionKey,
       requestFingerprint: fingerprint(request),
+      ...(senderControlPlaneId ? { senderControlPlaneId } : {}),
       executionInput,
     });
   }
@@ -258,7 +265,7 @@ export class StoryScheduler {
     if (run.status === "dispatching") {
       try {
         try {
-          const result = await this.actionExecution.dispatch(run.executionInput, run.executionKey);
+          const result = await this.actionExecution.dispatch(run.executionInput, run.executionKey, run.senderControlPlaneId);
           run = await this.automations.transition(run.id, "running", { aiSessionId: result.aiSessionId });
           await this.publishRun(run);
         } catch (error) {

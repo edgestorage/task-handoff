@@ -6,6 +6,8 @@ pub const TH_MINI_APP_DEBUG_PROTOCOL_VERSION: &str = "2026-11-29";
 pub const TH_MINI_APP_DEBUG_PROFILE: &str = "th-mini-app-cdp@1";
 pub const TH_MINI_APP_DEBUG_MCP_TOOL: &str = "th_mini_app_debug_access";
 pub const TH_MINI_APP_DEBUG_REQUEST_TTL_MS: u64 = 5 * 60_000;
+pub const TH_MINI_APP_DEBUG_EXPECTED_CONTROL_PLANE_HEADER: &str =
+    "x-task-handoff-th-mini-app-debug-expected-control-plane-id";
 pub const TH_MINI_APP_DEBUG_ACCESS_TTL_MS: u64 = 10 * 60_000;
 pub const TH_MINI_APP_DEBUG_DEFAULT_WAIT_MS: u64 = 2_000;
 pub const TH_MINI_APP_DEBUG_MAX_CDP_MESSAGE_BYTES: usize = 2 * 1024 * 1024;
@@ -61,7 +63,7 @@ pub fn supports_th_mini_app_debug_cdp_method(input: &str) -> bool {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct ThMiniAppDebugSessionBinding {
     pub instance_id: String,
     pub app_id: String,
@@ -78,7 +80,7 @@ pub struct ThMiniAppDebugSessionBinding {
 /// A debug request exists before an Electron surface, opening lease, Bridge
 /// session, view, or host actor does, so it binds only authoritative App data.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct ThMiniAppDebugRequestBinding {
     pub instance_id: String,
     pub app_id: String,
@@ -135,6 +137,8 @@ pub struct ThMiniAppDebugRequest {
     pub binding: ThMiniAppDebugRequestBinding,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub control_plane_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_control_plane_id: Option<String>,
     pub state: ThMiniAppDebugRequestState,
     pub created_at: String,
     pub updated_at: String,
@@ -229,7 +233,7 @@ pub struct ThMiniAppDebugSessionActivateInput {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct ThMiniAppDebugHostRegistration {
     pub host_token: String,
     pub host_relay_path: String,
@@ -237,7 +241,7 @@ pub struct ThMiniAppDebugHostRegistration {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct ThMiniAppDebugSessionReady {
     pub debug_session: ThMiniAppDebugSession,
     pub host: ThMiniAppDebugHostRegistration,
@@ -246,7 +250,7 @@ pub struct ThMiniAppDebugSessionReady {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct ThMiniAppDebugHostResponseError {
     pub code: i64,
     pub message: String,
@@ -290,8 +294,7 @@ pub enum ThMiniAppDebugHostClientMessage {
 #[serde(
     tag = "type",
     rename_all = "camelCase",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
+    rename_all_fields = "camelCase"
 )]
 pub enum ThMiniAppDebugHostServerMessage {
     Ready {
@@ -431,7 +434,7 @@ pub struct ThMiniAppDebugCdpEvent {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct ThMiniAppDebugCdpError {
     #[serde(rename = "type")]
     pub kind: String,
@@ -452,7 +455,7 @@ pub enum ThMiniAppDebugHostCallOutcome {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct ThMiniAppDebugHostCallTrace {
     pub at: String,
     pub operation: String,
@@ -461,14 +464,14 @@ pub struct ThMiniAppDebugHostCallTrace {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct ThMiniAppDebugStderrTrace {
     pub at: String,
     pub line: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct ThMiniAppDebugBridgeTrace {
     pub host_calls: Vec<ThMiniAppDebugHostCallTrace>,
     pub stderr: Vec<ThMiniAppDebugStderrTrace>,
@@ -477,7 +480,7 @@ pub struct ThMiniAppDebugBridgeTrace {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct ThMiniAppBridgeDebugInvokeResult {
     pub outcome: ThMiniAppBridgeInvokeResult,
     pub trace: ThMiniAppDebugBridgeTrace,
@@ -487,8 +490,7 @@ pub struct ThMiniAppBridgeDebugInvokeResult {
 #[serde(
     tag = "phase",
     rename_all = "snake_case",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
+    rename_all_fields = "camelCase"
 )]
 pub enum ThMiniAppDebugInvocationTrace {
     Start {
@@ -664,6 +666,10 @@ mod tests {
 
         assert_eq!(session.binding, binding);
         assert_eq!(request.binding, request_binding);
+        assert_eq!(
+            request.expected_control_plane_id.as_deref(),
+            Some("cpl_expected")
+        );
         assert_eq!(claim.binding, request_binding);
         assert_eq!(activate.request_ref, request.request_ref);
         assert_eq!(activate.debug_session_ref, session.debug_session_ref);
@@ -762,5 +768,38 @@ mod tests {
             panic!("expired token fixture must use the ready shape");
         };
         assert!(ready.expires_at.as_str() <= expired["now"].as_str().unwrap());
+    }
+
+    #[test]
+    fn read_models_tolerate_additive_fields_while_inputs_stay_strict() {
+        let fixture = fixture();
+        let valid = &fixture["valid"];
+
+        let mut request = valid["request"].clone();
+        request["expectedControlPlaneId"] = serde_json::json!("cpl_expected");
+        request["futureField"] = serde_json::json!(true);
+        let request: ThMiniAppDebugRequest =
+            serde_json::from_value(request).expect("request reads tolerate additive fields");
+        assert_eq!(
+            request.expected_control_plane_id.as_deref(),
+            Some("cpl_expected")
+        );
+
+        let mut claim = valid["claimResult"].clone();
+        claim["futureField"] = serde_json::json!(true);
+        serde_json::from_value::<ThMiniAppDebugClaimResult>(claim)
+            .expect("claim results tolerate additive fields");
+
+        assert!(
+            serde_json::from_value::<ThMiniAppDebugClaimInput>(serde_json::json!({
+                "requestRef": "request_1",
+                "hostRef": "host_1",
+                "actorRef": "forged"
+            }))
+            .is_err()
+        );
+        let mut host_message = valid["hostClientMessages"][0].clone();
+        host_message["actorRef"] = serde_json::json!("forged");
+        assert!(serde_json::from_value::<ThMiniAppDebugHostClientMessage>(host_message).is_err());
     }
 }

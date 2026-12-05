@@ -1423,11 +1423,8 @@
     display: none;
   }
 
-  .workbench-view-switcher {
-    width: 120px;
-  }
-
-  .workbench-view-switcher[data-option-count="5"] {
+  .workbench-view-switcher,
+  .workbench-view-switcher[data-option-count] {
     width: 120px;
   }
 
