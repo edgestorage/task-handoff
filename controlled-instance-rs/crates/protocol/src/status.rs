@@ -529,7 +529,11 @@ mod tests {
                     "invoke": false,
                     "cancel": false,
                     "catalog": false
-                }
+                },
+                "surfaces": {
+                    "widget": false
+                },
+                "agentTools": false
             })
         );
         assert!(value["features"].get("aiSessionTimeline").is_some());

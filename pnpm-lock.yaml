@@ -517,6 +517,9 @@ importers:
       '@task-handoff/core':
         specifier: workspace:*
         version: link:../core
+      '@task-handoff/th-mini-app-protocol':
+        specifier: workspace:*
+        version: link:../th-mini-app-protocol
       '@task-handoff/protocol':
         specifier: workspace:*
         version: link:../protocol

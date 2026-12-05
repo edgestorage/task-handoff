@@ -1,12 +1,23 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import test from "node:test";
 import {
   ThMiniAppClientInvokeInputSchema,
   ThMiniAppExecutionBindingSchema,
   ThMiniAppManifestSchema,
   ThMiniAppPackageGcInputSchema,
+  thMiniAppAgentToolDirectory,
+  thMiniAppWidgetPreferences,
   compileThMiniAppJsonSchema,
 } from "../src/index.ts";
+
+const manifestMatrix = JSON.parse(fs.readFileSync(
+  new URL("../../../controlled-instance-rs/crates/instance/tests/fixtures/th-mini-app-manifest-matrix.json", import.meta.url),
+  "utf8",
+)) as {
+  base: Record<string, unknown>;
+  cases: Array<{ name: string; valid: boolean; patch: Record<string, unknown> }>;
+};
 
 const projectManifest = {
   schemaVersion: 1 as const,
@@ -51,9 +62,104 @@ const projectManifest = {
 test("the unified manifest is the method authority and compiles JSON Schemas", () => {
   const manifest = ThMiniAppManifestSchema.parse(projectManifest);
   assert.equal(manifest.backend?.methods[0]?.id, "items.list");
+  assert.deepEqual(manifest.frontend.surfaces, ["tab"]);
+  assert.deepEqual(thMiniAppAgentToolDirectory(manifest), []);
   const schema = compileThMiniAppJsonSchema(manifest.backend!.methods[0]!.inputSchema);
   assert.equal(schema.safeParse({ limit: 3 }).success, true);
   assert.equal(schema.safeParse({ limit: 0 }).success, false);
+});
+
+test("the shared manifest matrix distinguishes Widget and agent-tool declarations", () => {
+  for (const fixture of manifestMatrix.cases) {
+    const parsed = ThMiniAppManifestSchema.safeParse({ ...manifestMatrix.base, ...fixture.patch });
+    assert.equal(parsed.success, fixture.valid, fixture.name);
+  }
+});
+
+test("legacy and Widget manifests normalize one revision-bound presentation contract", () => {
+  const legacy = ThMiniAppManifestSchema.parse(manifestMatrix.base);
+  assert.deepEqual(legacy.frontend.surfaces, ["tab"]);
+  assert.equal(thMiniAppWidgetPreferences(legacy), undefined);
+  assert.deepEqual(thMiniAppAgentToolDirectory(legacy), []);
+
+  const widgetFixture = manifestMatrix.cases.find((entry) => entry.name === "tab-and-widget")!;
+  const widget = ThMiniAppManifestSchema.parse({ ...manifestMatrix.base, ...widgetFixture.patch });
+  assert.deepEqual(widget.frontend.surfaces, ["tab", "widget"]);
+  assert.deepEqual(thMiniAppWidgetPreferences(widget), {
+    defaultHeight: 420,
+    minHeight: 240,
+    maxHeight: 760,
+  });
+
+  const widgetOnlyFixture = manifestMatrix.cases.find((entry) => entry.name === "widget-only")!;
+  const widgetOnly = ThMiniAppManifestSchema.parse({ ...manifestMatrix.base, ...widgetOnlyFixture.patch });
+  assert.deepEqual(widgetOnly.frontend.surfaces, ["widget"]);
+  assert.deepEqual(thMiniAppWidgetPreferences(widgetOnly), {
+    defaultHeight: 360,
+    minHeight: 200,
+    maxHeight: 720,
+  });
+});
+
+test("backend agent tools inherit schemas and MCP annotations from backend methods", () => {
+  const fixture = manifestMatrix.cases.find((entry) => entry.name === "backend-agent-tools")!;
+  const manifest = ThMiniAppManifestSchema.parse({ ...manifestMatrix.base, ...fixture.patch });
+  const tools = thMiniAppAgentToolDirectory(manifest);
+  assert.equal(tools.length, 2);
+  assert.deepEqual(tools[0], {
+    name: "items.list",
+    title: "List items",
+    description: "List items from storage.",
+    inputSchema: manifest.backend!.methods[0]!.inputSchema,
+    outputSchema: manifest.backend!.methods[0]!.outputSchema,
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    implementation: "backend",
+    timeoutMs: 5000,
+    maxOutputBytes: 1_048_576,
+  });
+  assert.deepEqual(tools[1]?.annotations, {
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: true,
+    openWorldHint: false,
+  });
+});
+
+test("frontend agent tools use MCP defaults when annotations are omitted", () => {
+  const manifest = ThMiniAppManifestSchema.parse({
+    ...projectManifest,
+    frontend: { ...projectManifest.frontend, surfaces: ["widget"] },
+    agent: {
+      tools: [{
+        name: "planner.selectDay",
+        description: "Select a day.",
+        implementation: "frontend",
+        inputSchema: { type: "object" },
+        outputSchema: { type: "object" },
+      }],
+    },
+  });
+  assert.deepEqual(thMiniAppAgentToolDirectory(manifest)[0], {
+    name: "planner.selectDay",
+    title: "planner.selectDay",
+    description: "Select a day.",
+    inputSchema: { type: "object" },
+    outputSchema: { type: "object" },
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
+    implementation: "frontend",
+    timeoutMs: 30_000,
+    maxOutputBytes: 1_048_576,
+  });
 });
 
 test("the unified manifest rejects duplicate methods, unsafe entries, and invalid schemas", () => {

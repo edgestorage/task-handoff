@@ -217,5 +217,14 @@ export const sessions = {
     appSessions: "{count} 个应用会话", noActiveApp: "没有活跃应用", readyAttach: "可以连接", waitingRegistration: "等待注册",
     createdNotStarted: "已创建，尚未启动", lastHeartbeat: "上次心跳 {time}", workbenchHint: "创建或注册受控实例后，此工作台即可使用。",
     searchProjects: "搜索项目", noProjects: "未找到项目", newProject: "新建项目", addFolderFromNode: "从此节点添加文件夹",
+    widget: {
+      regionLabel: "TH小程序 Widget",
+      subtitle: "由 AI 会话打开",
+      openTab: "在标签页打开",
+      dismiss: "关闭TH小程序 Widget",
+      retry: "重新加载TH小程序 Widget",
+      loading: "正在加载TH小程序 Widget",
+      surfaceUnavailable: "TH小程序 Widget 界面不可用。",
+    },
   },
 } as const satisfies MessageShape<typeof englishSessions>;

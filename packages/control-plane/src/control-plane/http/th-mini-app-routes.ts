@@ -16,6 +16,11 @@ import {
   createThMiniAppBridgePortBootstrapScript,
   createThMiniAppElectronDebugBootstrapScript,
 } from "@task-handoff/th-mini-app-protocol";
+import {
+  ThMiniAppAgentInvocationClaimInputSchema,
+  ThMiniAppAgentInvocationResultInputSchema,
+  ThMiniAppSessionWidgetDismissInputSchema,
+} from "@task-handoff/protocol/th-mini-app-widget";
 import type { ControlPlaneService } from "../application/service.ts";
 import { assertCan, type ControlPlaneActor } from "../auth/authorization.ts";
 import { assertRequestInstanceVisible } from "./access-projection.ts";
@@ -26,6 +31,10 @@ import { createThMiniAppEntryDocument, createThMiniAppEntryDocumentCsp } from ".
 const ThMiniAppParamsSchema = z.object({
   id: z.string().trim().min(1).max(160),
   appId: z.string().trim().min(1).max(160),
+}).strict();
+const InstanceSessionParamsSchema = z.object({
+  id: z.string().trim().min(1).max(160),
+  sessionId: z.string().trim().min(1).max(160),
 }).strict();
 const ThMiniAppLeaseParamsSchema = ThMiniAppParamsSchema.extend({
   leaseId: z.string().trim().min(1).max(160),
@@ -124,6 +133,41 @@ export function registerThMiniAppRoutes(app: FastifyInstance, service: ControlPl
   app.get("/api/controlled-instances/:id/th-mini-apps/settings", async (request) => {
     const { id } = ThMiniAppParamsSchema.pick({ id: true }).parse(request.params);
     return { data: await service.thMiniAppSettings(id) };
+  });
+
+  app.get("/api/controlled-instances/:id/th-mini-apps/widgets", async (request) => {
+    const { id } = ThMiniAppParamsSchema.pick({ id: true }).parse(request.params);
+    return { data: await service.thMiniAppWidgetEligibility(id) };
+  });
+
+  app.get("/api/controlled-instances/:id/th-mini-apps/:appId/agent-tools", async (request) => {
+    const { id, appId } = ThMiniAppParamsSchema.parse(request.params);
+    return { data: await service.thMiniAppAgentToolCatalog(id, appId) };
+  });
+
+  app.get("/api/controlled-instances/:id/ai-sessions/:sessionId/th-mini-app-widget", async (request) => {
+    const { id, sessionId } = InstanceSessionParamsSchema.parse(request.params);
+    return { data: await service.thMiniAppSessionWidget(id, sessionId) };
+  });
+
+  app.delete("/api/controlled-instances/:id/ai-sessions/:sessionId/th-mini-app-widget", async (request) => {
+    const { id, sessionId } = InstanceSessionParamsSchema.parse(request.params);
+    return { data: await service.dismissThMiniAppSessionWidget(id, sessionId, ThMiniAppSessionWidgetDismissInputSchema.parse(request.body || {})) };
+  });
+
+  app.get("/api/controlled-instances/:id/ai-sessions/:sessionId/th-mini-app-widget/invocations", async (request) => {
+    const { id, sessionId } = InstanceSessionParamsSchema.parse(request.params);
+    return { data: await service.thMiniAppAgentInvocations(id, sessionId) };
+  });
+
+  app.post("/api/controlled-instances/:id/ai-sessions/:sessionId/th-mini-app-widget/invocations/claim", async (request) => {
+    const { id, sessionId } = InstanceSessionParamsSchema.parse(request.params);
+    return { data: await service.claimThMiniAppAgentInvocation(id, sessionId, ThMiniAppAgentInvocationClaimInputSchema.parse({ ...(request.body as Record<string, unknown> || {}), sessionId })) };
+  });
+
+  app.post("/api/controlled-instances/:id/ai-sessions/:sessionId/th-mini-app-widget/invocations/result", async (request) => {
+    const { id, sessionId } = InstanceSessionParamsSchema.parse(request.params);
+    return { data: await service.completeThMiniAppAgentInvocation(id, sessionId, ThMiniAppAgentInvocationResultInputSchema.parse(request.body || {})) };
   });
 
   app.patch("/api/controlled-instances/:id/th-mini-apps/settings", async (request) => {
@@ -396,17 +440,19 @@ export function registerThMiniAppRoutes(app: FastifyInstance, service: ControlPl
             code: "TH_MINI_APP_ENTRY_NOT_HTML",
           });
         }
-        const bridgeScript = file.entryDocument.backend && file.entryDocument.capabilities && file.entryDocument.handshakeNonce
+        const bridgeScript = file.entryDocument.capabilities && file.entryDocument.handshakeNonce
           ? file.entryDocument.bridgeTransport === "electron-debug"
             ? createThMiniAppElectronDebugBootstrapScript(
-              file.entryDocument.backend,
+              file.entryDocument.backend ?? { available: false, methods: [], capabilities: [] },
               file.entryDocument.capabilities,
               file.entryDocument.handshakeNonce,
+              file.entryDocument.agentTools,
             )
             : createThMiniAppBridgePortBootstrapScript(
-              file.entryDocument.backend,
+              file.entryDocument.backend ?? { available: false, methods: [], capabilities: [] },
               file.entryDocument.capabilities,
               file.entryDocument.handshakeNonce,
+              file.entryDocument.agentTools,
             )
           : undefined;
         const document = createThMiniAppEntryDocument(file.bytes.toString("utf8"), { bridgeScript });

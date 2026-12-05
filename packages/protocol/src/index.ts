@@ -13,6 +13,7 @@ export * from "./ai-session-agent-tools.ts";
 export * from "./browser-agent-tools.ts";
 export * from "./th-mini-app-agent-tools.ts";
 export * from "./th-mini-app-debug.ts";
+export * from "./th-mini-app-widget.ts";
 export * from "./story-agent-tools.ts";
 export * from "./story-agent-authorization.ts";
 export * from "./app-sessions.ts";

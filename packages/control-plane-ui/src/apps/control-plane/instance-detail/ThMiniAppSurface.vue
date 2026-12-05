@@ -65,14 +65,17 @@ const props = withDefaults(defineProps<{
   frontendDigest: string;
   instanceId: string;
   renderMode?: "iframe" | "electron-debug";
+  requiresAgentChannel?: boolean;
   title: string;
 }>(), {
   renderMode: "iframe",
+  requiresAgentChannel: false,
   debugRequestRef: "",
   debugSessionRef: "",
 });
 
 const { t } = useI18n();
+const emit = defineEmits<{ readyChange: [ready: boolean] }>();
 const backendTraces = ref<ThMiniAppDebugBackendInvocation[]>([]);
 const state = reactive<ThMiniAppSurfaceSnapshot>({
   phase: "loading",
@@ -106,10 +109,20 @@ const controller = createThMiniAppSurfaceController({
   createId: createBrowserUuid,
   resolveEntryDocumentUrl: (url) => new URL(url, window.location.href).href,
   renderMode: () => props.renderMode,
+  requiresAgentChannel: () => props.requiresAgentChannel,
   debugRequest: () => debugRequest.value,
   debugHost: debugAdapter,
   onChange: (snapshot) => Object.assign(state, snapshot),
 });
+
+defineExpose({
+  invokeAgentTool: (input: { requestId?: string; tool: string; arguments: Record<string, unknown>; timeoutMs?: number }) => controller.invokeAgentTool(input),
+  cancelAgentTool: (requestId: string, message?: string) => controller.cancelAgentTool(requestId, message),
+  notifyAgentInvoked: (input: { invocationId: string; tool: string; annotations: { readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean; openWorldHint: boolean }; isError: boolean }) => controller.notifyAgentInvoked(input),
+  reload: () => controller.load(),
+});
+
+watch(() => state.phase === "ready", (ready) => emit("readyChange", ready), { immediate: true });
 
 let removeGuestAttached: (() => void) | undefined;
 let removeReady: (() => void) | undefined;
@@ -117,7 +130,7 @@ let removeRevoked: (() => void) | undefined;
 let removeTrace: (() => void) | undefined;
 
 watch(
-  () => [props.appId, props.appRevision, props.frontendDigest, props.instanceId, props.renderMode, props.debugRequestRef, props.debugSessionRef] as const,
+  () => [props.appId, props.appRevision, props.frontendDigest, props.instanceId, props.renderMode, props.requiresAgentChannel, props.debugRequestRef, props.debugSessionRef] as const,
   () => {
     backendTraces.value = [];
     void controller.load();

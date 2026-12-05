@@ -98,7 +98,14 @@ async function fixture(options: {
   const thMiniApps = {
     async listAgentApps(instanceId: string) {
       calls.push({ operation: "list", instanceId });
-      return records;
+      return records.map((record) => ({
+        record,
+        metadata: {
+          surfaces: record.backend ? ["tab", "widget"] : ["tab"],
+          ...(record.backend ? { widget: { defaultHeight: 360, minHeight: 200, maxHeight: 720 } } : {}),
+          agentTools: [],
+        },
+      }));
     },
     async get(instanceId: string, appId: string) {
       calls.push({ operation: "get", instanceId, appId });
@@ -257,7 +264,16 @@ test("th-mini-app listing always returns the whole instance and does not depend 
       headers: { authorization: "Bearer instance_token" },
     });
     assert.equal(resolution.statusCode, 200, resolution.body);
-    assert.deepEqual(resolution.json().data.enabledTools, ["th_mini_app_list", "th_mini_app_create", "th_mini_app_update"]);
+    assert.deepEqual(resolution.json().data.enabledTools, [
+      "th_mini_app_list",
+      "th_mini_app_describe",
+      "th_mini_app_present",
+      "th_mini_app_read",
+      "th_mini_app_invoke",
+      "th_mini_app_close",
+      "th_mini_app_create",
+      "th_mini_app_update",
+    ]);
 
     for (const sessionId of ["story_session", "unassigned_session"]) {
       const listed = await invoke(context.app, sessionId, "th_mini_app_list", {});
@@ -383,7 +399,16 @@ test("debug access stays hidden when the instance capability is unavailable", as
       headers: { authorization: "Bearer instance_token" },
     });
     assert.equal(resolution.statusCode, 200, resolution.body);
-    assert.deepEqual(resolution.json().data.enabledTools, ["th_mini_app_list", "th_mini_app_create", "th_mini_app_update"]);
+    assert.deepEqual(resolution.json().data.enabledTools, [
+      "th_mini_app_list",
+      "th_mini_app_describe",
+      "th_mini_app_present",
+      "th_mini_app_read",
+      "th_mini_app_invoke",
+      "th_mini_app_close",
+      "th_mini_app_create",
+      "th_mini_app_update",
+    ]);
 
     const result = await invoke(context.app, "story_session", "th_mini_app_debug_access", {
       appId: "th_mini_app_story",
@@ -520,6 +545,11 @@ test("th-mini-app tool catalog hides debug access while the debug feature is dis
     assert.equal(hiddenResolution.statusCode, 200, hiddenResolution.body);
     assert.deepEqual(hiddenResolution.json().data.enabledTools, [
       "th_mini_app_list",
+      "th_mini_app_describe",
+      "th_mini_app_present",
+      "th_mini_app_read",
+      "th_mini_app_invoke",
+      "th_mini_app_close",
       "th_mini_app_create",
       "th_mini_app_update",
     ]);
@@ -532,6 +562,11 @@ test("th-mini-app tool catalog hides debug access while the debug feature is dis
     assert.equal(shownResolution.statusCode, 200, shownResolution.body);
     assert.deepEqual(shownResolution.json().data.enabledTools, [
       "th_mini_app_list",
+      "th_mini_app_describe",
+      "th_mini_app_present",
+      "th_mini_app_read",
+      "th_mini_app_invoke",
+      "th_mini_app_close",
       "th_mini_app_create",
       "th_mini_app_update",
       "th_mini_app_debug_access",

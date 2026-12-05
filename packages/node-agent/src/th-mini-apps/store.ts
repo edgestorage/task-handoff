@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { createId } from "@task-handoff/runtime-shared/persistence/store";
+import { z } from "zod";
 import {
   DEFAULT_TH_MINI_APP_SETTINGS,
   TH_MINI_APP_OPENING_LEASE_TTL_MS,
@@ -24,6 +25,23 @@ import {
   type ThMiniAppSettingsUpdateInput,
   type ThMiniAppSnapshot,
 } from "@task-handoff/protocol/th-mini-app-internal";
+import {
+  ThMiniAppAgentToolDescriptorSchema,
+  ThMiniAppSurfaceSchema,
+  ThMiniAppWidgetPreferencesSchema,
+  type ThMiniAppAgentToolDescriptor,
+  type ThMiniAppSurface,
+  type ThMiniAppWidgetPreferences,
+} from "@task-handoff/th-mini-app-protocol";
+import {
+  ThMiniAppAgentToolCatalogSchema,
+  ThMiniAppSessionWidgetSnapshotSchema,
+  ThMiniAppWidgetEligibilitySchema,
+  type ThMiniAppAgentToolCatalog,
+  type ThMiniAppSessionWidgetChangeReason,
+  type ThMiniAppSessionWidgetSnapshot,
+  type ThMiniAppWidgetEligibility,
+} from "@task-handoff/protocol/th-mini-app-widget";
 
 type Row = Record<string, unknown>;
 type Read = <T>(operation: () => Promise<T>) => Promise<T>;
@@ -46,6 +64,7 @@ export type ThMiniAppCreateInput = {
   manifestDigest: string;
   frontend: ThMiniAppFrontendArtifactRef;
   backend?: ThMiniAppBackendArtifactRef;
+  metadata?: ThMiniAppRevisionMetadata;
 };
 
 export type ThMiniAppCommitInput = {
@@ -54,6 +73,18 @@ export type ThMiniAppCommitInput = {
   description?: string;
   frontend: ThMiniAppFrontendArtifactRef;
   backend?: ThMiniAppBackendArtifactRef;
+  metadata?: ThMiniAppRevisionMetadata;
+};
+
+export type ThMiniAppRevisionMetadata = {
+  surfaces: ThMiniAppSurface[];
+  widget?: ThMiniAppWidgetPreferences;
+  agentTools: ThMiniAppAgentToolDescriptor[];
+};
+
+export type ThMiniAppSessionWidgetChange = {
+  snapshot: ThMiniAppSessionWidgetSnapshot;
+  reason: ThMiniAppSessionWidgetChangeReason;
 };
 
 export type ThMiniAppStoredEvent = {
@@ -122,6 +153,41 @@ function recordFromRow(row: Row): ThMiniAppRecord {
   });
 }
 
+function revisionMetadataFromRow(row: Row): ThMiniAppRevisionMetadata {
+  return {
+    surfaces: z.array(ThMiniAppSurfaceSchema).min(1).max(2).parse(JSON.parse(String(row.surfaces_json ?? '["tab"]'))),
+    ...(row.widget_json ? { widget: ThMiniAppWidgetPreferencesSchema.parse(JSON.parse(String(row.widget_json))) } : {}),
+    agentTools: z.array(ThMiniAppAgentToolDescriptorSchema).max(128).parse(JSON.parse(String(row.agent_tools_json ?? "[]"))),
+  };
+}
+
+function normalizeRevisionMetadata(input: ThMiniAppRevisionMetadata | undefined): ThMiniAppRevisionMetadata {
+  if (!input) return { surfaces: ["tab"], agentTools: [] };
+  const surfaces = z.array(ThMiniAppSurfaceSchema).min(1).max(2).parse(input.surfaces);
+  const widget = input.widget ? ThMiniAppWidgetPreferencesSchema.parse(input.widget) : undefined;
+  if (widget && !surfaces.includes("widget")) {
+    throw thMiniAppError("TH_MINI_APP_METADATA_INVALID", "Widget preferences require the widget surface.", 400);
+  }
+  return {
+    surfaces,
+    ...(widget ? { widget } : {}),
+    agentTools: z.array(ThMiniAppAgentToolDescriptorSchema).max(128).parse(input.agentTools),
+  };
+}
+
+function sessionWidgetSnapshotFromRow(instanceId: string, sessionId: string, row: Row | undefined): ThMiniAppSessionWidgetSnapshot {
+  return ThMiniAppSessionWidgetSnapshotSchema.parse({
+    instanceId,
+    sessionId,
+    revision: row ? Number(row.revision) : 0,
+    widget: row?.app_id ? {
+      appId: String(row.app_id),
+      appRevision: Number(row.app_revision),
+      updatedAt: String(row.updated_at),
+    } : null,
+  });
+}
+
 function recordLease(row: Row, app: ThMiniAppRecord): ThMiniAppOpeningLease {
   return ThMiniAppOpeningLeaseSchema.parse({
     leaseId: String(row.lease_id),
@@ -181,15 +247,19 @@ export function createThMiniAppRepository(client: DatabaseSync, read: Read, muta
     manifestDigest: string,
     frontend: ThMiniAppFrontendArtifactRef,
     backend: ThMiniAppBackendArtifactRef | undefined,
+    metadataInput: ThMiniAppRevisionMetadata | undefined,
     timestamp: string,
   ) => {
+    const metadata = normalizeRevisionMetadata(metadataInput);
     client.prepare(`INSERT INTO na_th_mini_app_revisions
       (app_id, revision, manifest_digest, frontend_digest, frontend_size_bytes, frontend_file_count,
-       backend_digest, backend_size_bytes, backend_file_count, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+       backend_digest, backend_size_bytes, backend_file_count, surfaces_json, widget_json, agent_tools_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(
         appId, revision, manifestDigest, frontend.digest, frontend.sizeBytes, frontend.fileCount,
         backend?.digest ?? null, backend?.sizeBytes ?? null, backend?.fileCount ?? null,
+        JSON.stringify(metadata.surfaces), metadata.widget ? JSON.stringify(metadata.widget) : null,
+        JSON.stringify(metadata.agentTools),
         timestamp,
       );
   };
@@ -304,6 +374,210 @@ export function createThMiniAppRepository(client: DatabaseSync, read: Read, muta
       });
     },
 
+    getRevisionMetadata(instanceId: string, appId: string, revision?: number) {
+      return read(async () => {
+        const row = client.prepare(`SELECT r.* FROM na_th_mini_app_revisions r
+          JOIN na_th_mini_apps a ON a.id = r.app_id
+          WHERE a.instance_id = ? AND a.id = ? AND (? IS NULL OR r.revision = ?)`)
+          .get(instanceId, appId, revision ?? null, revision ?? null) as Row | undefined;
+        return row ? revisionMetadataFromRow(row) : undefined;
+      });
+    },
+
+    widgetEligibility(instanceId: string): Promise<ThMiniAppWidgetEligibility> {
+      return read(async () => {
+        requireInstance(instanceId);
+        const rows = client.prepare(`SELECT a.id, a.revision, r.surfaces_json, r.widget_json
+          FROM na_th_mini_apps a
+          JOIN na_th_mini_app_revisions r ON r.app_id = a.id AND r.revision = a.revision
+          WHERE a.instance_id = ? AND a.status = 'active'
+          ORDER BY a.id ASC`).all(instanceId) as Row[];
+        const apps = rows.flatMap((row) => {
+          const metadata = revisionMetadataFromRow(row);
+          if (!metadata.surfaces.includes("widget")) return [];
+          return [{
+            appId: String(row.id),
+            appRevision: Number(row.revision),
+            surfaces: metadata.surfaces,
+            ...(metadata.widget ? { widget: metadata.widget } : {}),
+          }];
+        });
+        return ThMiniAppWidgetEligibilitySchema.parse({
+          instanceId,
+          revision: instanceRevision(instanceId),
+          apps,
+        });
+      });
+    },
+
+    agentToolCatalog(instanceId: string, appId: string): Promise<ThMiniAppAgentToolCatalog | undefined> {
+      return read(async () => {
+        const record = readRecord(instanceId, appId);
+        if (!record || record.status !== "active") return undefined;
+        const row = client.prepare(`SELECT r.* FROM na_th_mini_app_revisions r
+          WHERE r.app_id = ? AND r.revision = ?`).get(appId, record.revision) as Row | undefined;
+        if (!row) return undefined;
+        const metadata = revisionMetadataFromRow(row);
+        return ThMiniAppAgentToolCatalogSchema.parse({
+          instanceId,
+          appId,
+          appRevision: record.revision,
+          manifestDigest: record.manifestDigest,
+          tools: metadata.agentTools,
+        });
+      });
+    },
+
+    sessionWidget(instanceId: string, sessionId: string): Promise<ThMiniAppSessionWidgetSnapshot> {
+      return read(async () => {
+        const row = client.prepare(`SELECT * FROM na_th_mini_app_session_widgets
+          WHERE instance_id = ? AND ai_session_id = ?`).get(instanceId, sessionId) as Row | undefined;
+        return sessionWidgetSnapshotFromRow(instanceId, sessionId, row);
+      });
+    },
+
+    presentSessionWidget(instanceId: string, sessionId: string, appId: string): Promise<{
+      snapshot: ThMiniAppSessionWidgetSnapshot;
+      reason: ThMiniAppSessionWidgetChangeReason;
+      changed: boolean;
+    }> {
+      return mutate(async () => runImmediate(client, () => {
+        const record = requireRecord(instanceId, appId);
+        if (record.status !== "active") {
+          throw thMiniAppError("TH_MINI_APP_ARCHIVED", "Archived TH Mini Apps cannot be presented.", 409);
+        }
+        const metadataRow = client.prepare("SELECT * FROM na_th_mini_app_revisions WHERE app_id = ? AND revision = ?")
+          .get(appId, record.revision) as Row | undefined;
+        const metadata = metadataRow ? revisionMetadataFromRow(metadataRow) : undefined;
+        if (!metadata?.surfaces.includes("widget")) {
+          throw thMiniAppError("TH_MINI_APP_WIDGET_UNSUPPORTED", "This TH Mini App does not declare the widget surface.", 409);
+        }
+        const current = client.prepare(`SELECT * FROM na_th_mini_app_session_widgets
+          WHERE instance_id = ? AND ai_session_id = ?`).get(instanceId, sessionId) as Row | undefined;
+        if (current && String(current.app_id) === appId && Number(current.app_revision) === record.revision) {
+          return {
+            snapshot: sessionWidgetSnapshotFromRow(instanceId, sessionId, current),
+            reason: "present" as const,
+            changed: false,
+          };
+        }
+        const timestamp = new Date().toISOString();
+        const revision = current ? Number(current.revision) + 1 : 1;
+        const reason: ThMiniAppSessionWidgetChangeReason = current?.app_id
+          ? current.app_id === appId ? "revision-changed" : "replaced"
+          : "present";
+        client.prepare(`INSERT INTO na_th_mini_app_session_widgets
+          (instance_id, ai_session_id, app_id, app_revision, revision, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT(instance_id, ai_session_id) DO UPDATE SET
+            app_id = excluded.app_id,
+            app_revision = excluded.app_revision,
+            revision = excluded.revision,
+            updated_at = excluded.updated_at`)
+          .run(instanceId, sessionId, appId, record.revision, revision, timestamp);
+        return {
+          snapshot: ThMiniAppSessionWidgetSnapshotSchema.parse({
+            instanceId,
+            sessionId,
+            revision,
+            widget: { appId, appRevision: record.revision, updatedAt: timestamp },
+          }),
+          reason,
+          changed: true,
+        };
+      }));
+    },
+
+    clearSessionWidget(instanceId: string, sessionId: string, expectedRevision?: number): Promise<{
+      snapshot: ThMiniAppSessionWidgetSnapshot;
+      reason: ThMiniAppSessionWidgetChangeReason;
+      changed: boolean;
+    }> {
+      return mutate(async () => runImmediate(client, () => {
+        const current = client.prepare(`SELECT * FROM na_th_mini_app_session_widgets
+          WHERE instance_id = ? AND ai_session_id = ?`).get(instanceId, sessionId) as Row | undefined;
+        if (expectedRevision !== undefined && Number(current?.revision ?? 0) !== expectedRevision) {
+          throw thMiniAppError("TH_MINI_APP_WIDGET_REVISION_CONFLICT", "The session Widget changed since the expected revision.", 409, {
+            expectedRevision,
+            currentRevision: Number(current?.revision ?? 0),
+          });
+        }
+        if (!current?.app_id) {
+          return {
+            snapshot: sessionWidgetSnapshotFromRow(instanceId, sessionId, current),
+            reason: "cleared" as const,
+            changed: false,
+          };
+        }
+        const revision = Number(current.revision) + 1;
+        const timestamp = new Date().toISOString();
+        client.prepare(`UPDATE na_th_mini_app_session_widgets
+          SET app_id = NULL, app_revision = NULL, revision = ?, updated_at = ?
+          WHERE instance_id = ? AND ai_session_id = ?`).run(revision, timestamp, instanceId, sessionId);
+        return {
+          snapshot: ThMiniAppSessionWidgetSnapshotSchema.parse({ instanceId, sessionId, revision, widget: null }),
+          reason: "cleared" as const,
+          changed: true,
+        };
+      }));
+    },
+
+    reconcileSessionWidgetsForApp(instanceId: string, appId: string): Promise<ThMiniAppSessionWidgetChange[]> {
+      return mutate(async () => runImmediate(client, () => {
+        const record = readRecord(instanceId, appId);
+        const revisionRow = record
+          ? client.prepare("SELECT * FROM na_th_mini_app_revisions WHERE app_id = ? AND revision = ?")
+            .get(appId, record.revision) as Row | undefined
+          : undefined;
+        const metadata = revisionRow ? revisionMetadataFromRow(revisionRow) : undefined;
+        const eligible = record?.status === "active" && metadata?.surfaces.includes("widget") === true;
+        const rows = client.prepare(`SELECT * FROM na_th_mini_app_session_widgets
+          WHERE instance_id = ? AND app_id = ?`).all(instanceId, appId) as Row[];
+        const changes: ThMiniAppSessionWidgetChange[] = [];
+        for (const row of rows) {
+          const timestamp = new Date().toISOString();
+          const revision = Number(row.revision) + 1;
+          const sessionId = String(row.ai_session_id);
+          if (eligible && record) {
+            if (Number(row.app_revision) === record.revision) continue;
+            client.prepare(`UPDATE na_th_mini_app_session_widgets
+              SET app_revision = ?, revision = ?, updated_at = ?
+              WHERE instance_id = ? AND ai_session_id = ?`).run(record.revision, revision, timestamp, instanceId, sessionId);
+            changes.push({
+              snapshot: ThMiniAppSessionWidgetSnapshotSchema.parse({
+                instanceId,
+                sessionId,
+                revision,
+                widget: { appId, appRevision: record.revision, updatedAt: timestamp },
+              }),
+              reason: "revision-changed",
+            });
+          } else {
+            client.prepare(`UPDATE na_th_mini_app_session_widgets
+              SET app_id = NULL, app_revision = NULL, revision = ?, updated_at = ?
+              WHERE instance_id = ? AND ai_session_id = ?`).run(revision, timestamp, instanceId, sessionId);
+            changes.push({
+              snapshot: ThMiniAppSessionWidgetSnapshotSchema.parse({ instanceId, sessionId, revision, widget: null }),
+              reason: "app-unavailable",
+            });
+          }
+        }
+        return changes;
+      }));
+    },
+
+    removeSessionWidgets(instanceId: string, sessionIds: readonly string[]) {
+      return mutate(async () => runImmediate(client, () => {
+        let removed = 0;
+        for (const sessionId of sessionIds) {
+          const result = client.prepare("DELETE FROM na_th_mini_app_session_widgets WHERE instance_id = ? AND ai_session_id = ?")
+            .run(instanceId, sessionId);
+          removed += Number(result.changes);
+        }
+        return removed;
+      }));
+    },
+
     snapshot(instanceId: string): Promise<ThMiniAppSnapshot> {
       return read(async () => {
         const apps = (client.prepare(`${appSelect} WHERE a.instance_id = ? ORDER BY a.updated_at DESC, a.id ASC`)
@@ -366,7 +640,7 @@ export function createThMiniAppRepository(client: DatabaseSync, read: Read, muta
            idle_since_at, last_opened_at, archived_at, created_at, updated_at)
           VALUES (?, ?, ?, ?, ?, 1, 1, 'active', ?, NULL, NULL, ?, ?)`)
           .run(id, instanceId, storyId ?? null, name, description ?? null, timestamp, timestamp, timestamp);
-        insertRevision(id, 1, manifestDigest, frontend, backend, timestamp);
+        insertRevision(id, 1, manifestDigest, frontend, backend, input.metadata, timestamp);
         const record = readRecord(instanceId, id)!;
         insertEvent("created", record, 1, timestamp);
         return record;
@@ -398,7 +672,7 @@ export function createThMiniAppRepository(client: DatabaseSync, read: Read, muta
         const revision = current.revision + 1;
         const stateRevision = current.stateRevision + 1;
         const timestamp = new Date().toISOString();
-        insertRevision(current.id, revision, manifestDigest, frontend, backend, timestamp);
+        insertRevision(current.id, revision, manifestDigest, frontend, backend, input.metadata, timestamp);
         client.prepare("UPDATE na_th_mini_apps SET name = ?, description = ?, revision = ?, state_revision = ?, updated_at = ? WHERE id = ? AND instance_id = ?")
           .run(name, description ?? null, revision, stateRevision, timestamp, current.id, current.instanceId);
         const record = readRecord(current.instanceId, current.id)!;

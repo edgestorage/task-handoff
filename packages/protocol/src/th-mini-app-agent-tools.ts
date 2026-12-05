@@ -9,6 +9,16 @@ import {
   ThMiniAppDebugAccessInputSchema,
   ThMiniAppDebugAccessToolOutputSchema,
 } from "./th-mini-app-debug.ts";
+import {
+  ThMiniAppAgentCallInputSchema,
+  ThMiniAppAgentCloseInputSchema,
+  ThMiniAppAgentCloseResultSchema,
+  ThMiniAppAgentDescribeInputSchema,
+  ThMiniAppAgentDescribeResultSchema,
+  ThMiniAppAgentPresentInputSchema,
+  ThMiniAppAgentPresentResultSchema,
+  ThMiniAppToolCallResultSchema,
+} from "./th-mini-app-widget.ts";
 import { StoryIdSchema } from "./story-id.ts";
 import {
   StoryAgentPageInputSchema,
@@ -18,6 +28,11 @@ import {
 /** Instance-scoped th-mini-app tools; they do not depend on a Story assignment. */
 export const TH_MINI_APP_AGENT_TOOL_NAMES = [
   "th_mini_app_list",
+  "th_mini_app_describe",
+  "th_mini_app_present",
+  "th_mini_app_read",
+  "th_mini_app_invoke",
+  "th_mini_app_close",
   "th_mini_app_create",
   "th_mini_app_update",
   "th_mini_app_debug_access",
@@ -34,10 +49,17 @@ export function isThMiniAppAgentToolName(tool: string): tool is ThMiniAppAgentTo
 
 export const TH_MINI_APP_AGENT_READ_ONLY_TOOLS = new Set<ThMiniAppAgentToolName>([
   "th_mini_app_list",
+  "th_mini_app_describe",
+  "th_mini_app_read",
 ]);
 
 export const TH_MINI_APP_AGENT_TOOL_DESCRIPTIONS: Record<ThMiniAppAgentToolName, string> = {
   th_mini_app_list: "List every TH Mini App owned by the current controlled instance, including Apps bound to a Story.",
+  th_mini_app_describe: "Describe one TH Mini App and return its full MCP-shaped agent tool catalog. This does not present a Widget. Use name and arguments with th_mini_app_read or th_mini_app_invoke to execute a declared tool.",
+  th_mini_app_present: "Present a Widget-capable TH Mini App in the current AI Session without invoking one of its tools. The latest presentation replaces the session Widget.",
+  th_mini_app_read: "Invoke a declared TH Mini App tool whose annotations.readOnlyHint is true. The call automatically presents the Widget in the current AI Session. Arguments use the MCP tools/call shape and the result contains content, structuredContent, and isError.",
+  th_mini_app_invoke: "Invoke a declared TH Mini App tool whose annotations.readOnlyHint is false. The call requires host approval, automatically presents the Widget, and returns the MCP tools/call result shape.",
+  th_mini_app_close: "Clear the active TH Mini App Widget from the current AI Session.",
   th_mini_app_create: "Create an instance TH Mini App from a project directory containing th-mini-app.json, frontend/, and an optional backend/ inside the current AI Session workspace. Pass storyId only when the App should be bound to that Story.",
   th_mini_app_update: "Replace an active TH Mini App from a project directory containing th-mini-app.json, frontend/, and an optional backend/. expectedRevision must match the current App revision. Pass storyId to bind it, null to detach it, or omit it to keep the current binding.",
   th_mini_app_debug_access: "Open or reuse the current TH Mini App in an Electron debugging webview and return a controlled CDP WebSocket access for that exact App revision. Start with appId and expectedRevision, or pass requestRef from a pending response to check the same request. Calls fail explicitly when no capable Electron host is available; they never fall back to iframe or browser debugging. The ready result contains requestRef, debugSessionRef, targetRef, appId, revision, cdpWebSocketUrl, token, expiresAt, protocolVersion, and profile. Pending returns requestRef, expiresAt, and message; failures return status, code, message, and optional requestRef/retryable.",
@@ -84,6 +106,8 @@ export const ThMiniAppAgentSummarySchema = z.object({
   frontendDigest: ThMiniAppArtifactDigestSchema,
   backendDigest: ThMiniAppArtifactDigestSchema.optional(),
   updatedAt: z.string().datetime({ offset: true }),
+  surfaces: z.array(z.enum(["tab", "widget"])).min(1).max(2).optional(),
+  agentToolCount: z.number().int().nonnegative().optional(),
 }).strict();
 
 export const ThMiniAppAgentListResultSchema = z.object({
@@ -97,6 +121,11 @@ export type ThMiniAppAgentResult = z.infer<typeof ThMiniAppAgentResultSchema>;
 
 export const TH_MINI_APP_AGENT_TOOL_SCHEMAS = {
   th_mini_app_list: { input: ThMiniAppAgentListInputSchema, output: ThMiniAppAgentListResultSchema },
+  th_mini_app_describe: { input: ThMiniAppAgentDescribeInputSchema, output: ThMiniAppAgentDescribeResultSchema },
+  th_mini_app_present: { input: ThMiniAppAgentPresentInputSchema, output: ThMiniAppAgentPresentResultSchema },
+  th_mini_app_read: { input: ThMiniAppAgentCallInputSchema, output: ThMiniAppToolCallResultSchema },
+  th_mini_app_invoke: { input: ThMiniAppAgentCallInputSchema, output: ThMiniAppToolCallResultSchema },
+  th_mini_app_close: { input: ThMiniAppAgentCloseInputSchema, output: ThMiniAppAgentCloseResultSchema },
   th_mini_app_create: { input: ThMiniAppAgentCreateInputSchema, output: ThMiniAppAgentResultSchema },
   th_mini_app_update: { input: ThMiniAppAgentUpdateInputSchema, output: ThMiniAppAgentResultSchema },
   th_mini_app_debug_access: { input: ThMiniAppDebugAccessInputSchema, output: ThMiniAppDebugAccessToolOutputSchema },

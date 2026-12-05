@@ -71,6 +71,7 @@ export type ThMiniAppSurfaceControllerOptions = {
   createId: () => string;
   resolveEntryDocumentUrl: (url: string) => string;
   renderMode?: () => ThMiniAppRenderMode;
+  requiresAgentChannel?: () => boolean;
   debugRequest?: () => ThMiniAppDebugRequestRef | undefined;
   debugHost?: ThMiniAppDebugHostAdapter;
   onChange?: (snapshot: ThMiniAppSurfaceSnapshot) => void;
@@ -238,7 +239,7 @@ export function createThMiniAppSurfaceController(options: ThMiniAppSurfaceContro
         void options.api.renewOpening(currentBinding.instanceId, currentBinding.appId, currentLease).catch(() => undefined);
       }, renewIntervalMs);
 
-      const needsBridgeSession = lease.app.hasBackend || debugMode();
+      const needsBridgeSession = lease.app.hasBackend || debugMode() || options.requiresAgentChannel?.() === true;
       handshakeNonce = needsBridgeSession ? `${options.createId()}${options.createId()}` : "";
       const bridgeSession = needsBridgeSession
         ? await options.api.createBridgeSession(binding.instanceId, binding.appId, {
@@ -392,6 +393,18 @@ export function createThMiniAppSurfaceController(options: ThMiniAppSurfaceContro
     openDevTools,
     acceptBridgeHandshake(data: unknown, port: MessagePort | undefined) {
       return bridgeHost?.acceptHandshake(data, port) ?? false;
+    },
+    invokeAgentTool(input: { requestId?: string; tool: string; arguments: Record<string, unknown>; timeoutMs?: number }) {
+      if (!bridgeHost) {
+        return Promise.reject(Object.assign(new Error("The TH Mini App agent surface is not mounted."), { code: "AGENT_SURFACE_UNAVAILABLE" }));
+      }
+      return bridgeHost.invokeAgentTool(input);
+    },
+    cancelAgentTool(requestId: string, message?: string) {
+      return bridgeHost?.cancelAgentTool(requestId, message) ?? false;
+    },
+    notifyAgentInvoked(input: { invocationId: string; tool: string; annotations: { readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean; openWorldHint: boolean }; isError: boolean }) {
+      return bridgeHost?.notifyAgentInvoked(input) ?? false;
     },
     closeBridgeSession,
     async dispose() {

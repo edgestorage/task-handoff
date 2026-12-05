@@ -129,7 +129,9 @@ test("Codex MCP bridge uses trusted request metadata to resolve an existing AI S
       "story_list_automation_runs",
       "story_list_automations",
       "story_list_content",
+      "th_mini_app_describe",
       "th_mini_app_list",
+      "th_mini_app_read",
     ]);
     assert.equal(
       listed.tools.find((tool) => tool.name === "browser_cdp_access")?.description,

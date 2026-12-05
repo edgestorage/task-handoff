@@ -105,7 +105,11 @@ test("instance directory preserves the th-mini-app capability for public hosts",
   };
   const directory = publicInstanceDirectory(board(node(), instance({ capabilities: { features: { thMiniApps } } })));
 
-  assert.deepEqual(directory.capabilities.thMiniApps, thMiniApps);
+  assert.deepEqual(directory.capabilities.thMiniApps, {
+    ...thMiniApps,
+    surfaces: { widget: false },
+    agentTools: false,
+  });
   assert.equal(supportsDirectoryThMiniApps(directory.capabilities), true);
 });
 

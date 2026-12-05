@@ -234,6 +234,7 @@
             @select-ai-session="handleSelectAiSession"
             @launch-app="(target, appId, cwdFolderId, options) => emit('launch-app', target, appId, cwdFolderId, options)"
             @open-ai-session-app="(target, session) => openStoryAiSessionApp(target, session)"
+            @open-th-mini-app="openStoryThMiniAppWidgetTab"
             @open-repository-workspace="openStoryRepositoryWorkspace"
             @open-settings="(instanceId, section) => emit('open-settings', instanceId, section)"
             @session-created="finishStorySessionCreation"
@@ -1785,6 +1786,10 @@ function handleSelectAiSession(instanceId: string, sessionId: string) {
 }
 function openStoryAiSessionApp(instance: InstanceBoardItem, session?: AiSessionSummary) {
   emit("open-session", instance as InstanceWithAiSessions, session);
+}
+function openStoryThMiniAppWidgetTab(instanceId: string, appId: string) {
+  const instance = props.instances.find((candidate) => candidate.id === instanceId);
+  if (instance) emit("launch-app", instance, appId);
 }
 function openStoryRepositoryWorkspace(target: RepositoryWorkspaceTabTarget) {
   if (!selectedSessionInstance.value) return;

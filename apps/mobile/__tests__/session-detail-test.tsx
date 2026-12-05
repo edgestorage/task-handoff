@@ -839,17 +839,15 @@ test('sent AI Session mentions open the exact session from the same instance', a
   const open = actions?.find((button) => button.text === 'Open AI Session');
   expect(open).toBeDefined();
   open?.onPress?.();
-  await waitFor(() => expect(onOpenAiSession).toHaveBeenCalledWith('session-planner'));
+  await waitFor(() => expect(onOpenAiSession).toHaveBeenCalledWith('instance-1', 'session-planner'));
   await screen.unmount();
   alert.mockRestore();
 });
 
-test.each([
-  ['missing', 'session://instance-1/session-planner', []],
-  ['cross-instance', 'session://other-instance/session-planner', [{ id: 'session-planner' }]],
-] as const)('sent %s AI Session mentions stay unavailable without navigation', async (_case, path, aiSessions) => {
+test('sent missing AI Session mentions stay unavailable without navigation', async () => {
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
   const onOpenAiSession = jest.fn();
+  const path = 'session://instance-1/session-planner';
   const reference = { kind: 'ai-session' as const, name: 'Planner', path };
   const annotated = {
     ...session,
@@ -860,7 +858,7 @@ test.each([
     }] })],
   };
   const screen = await render(<SessionDetail
-    aiSessions={aiSessions}
+    aiSessions={[]}
     instanceId="instance-1"
     messages={[]}
     onOpenAiSession={onOpenAiSession}
@@ -875,7 +873,38 @@ test.each([
   alert.mockRestore();
 });
 
-test('AI Session mention activation follows the current instance after switching sessions', async () => {
+test('sent cross-instance AI Session mentions open their canonical session', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  const onOpenAiSession = jest.fn();
+  const path = 'session://other-instance/session-planner';
+  const reference = { kind: 'ai-session' as const, name: 'Planner', path };
+  const annotated = {
+    ...session,
+    currentTool: undefined,
+    subAgents: [],
+    turns: [AiSessionTurnSchema.parse({ ...session.turns![0], userMessages: [{
+      id: 'message-ai-session', text: '@Planner', attachments: [], mentions: [{ start: 0, end: 8, reference }],
+    }] })],
+  };
+  const screen = await render(<SessionDetail
+    aiSessions={[{ id: 'session-planner' }]}
+    instanceId="instance-1"
+    messages={[]}
+    onOpenAiSession={onOpenAiSession}
+    session={annotated}
+  />);
+
+  await fireEvent.press(screen.getByTestId('session-user-mention'));
+  expect(alert).toHaveBeenCalledWith('Planner', path, expect.any(Array));
+  const open = alert.mock.calls[0][2]?.find((button) => button.text === 'Open AI Session');
+  expect(open).toBeDefined();
+  open?.onPress?.();
+  await waitFor(() => expect(onOpenAiSession).toHaveBeenCalledWith('other-instance', 'session-planner'));
+  await screen.unmount();
+  alert.mockRestore();
+});
+
+test('AI Session mention activation follows the canonical instance after switching sessions', async () => {
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
   const onOpenAiSession = jest.fn();
   const reference = { kind: 'ai-session' as const, name: 'Planner', path: 'session://instance-1/session-planner' };
@@ -904,9 +933,11 @@ test('AI Session mention activation follows the current instance after switching
   />);
 
   await fireEvent.press(screen.getByTestId('session-user-mention'));
-  expect(alert).toHaveBeenCalledWith('Planner', `${reference.path}\n\nAI Session unavailable`, expect.any(Array));
-  expect(alert.mock.calls[0][2]?.map((button) => button.text)).toEqual(['Cancel']);
-  expect(onOpenAiSession).not.toHaveBeenCalled();
+  expect(alert).toHaveBeenCalledWith('Planner', reference.path, expect.any(Array));
+  const open = alert.mock.calls[0][2]?.find((button) => button.text === 'Open AI Session');
+  expect(open).toBeDefined();
+  open?.onPress?.();
+  await waitFor(() => expect(onOpenAiSession).toHaveBeenCalledWith('instance-1', 'session-planner'));
   await screen.unmount();
   alert.mockRestore();
 });

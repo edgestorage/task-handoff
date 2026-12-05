@@ -31,7 +31,14 @@ import { ControlPlaneProxyErrorSchema, ProxyTargetStateSchema } from "./control-
 import { GitCredentialRetentionSchema } from "./managed-git-credentials.ts";
 import { NodeAgentCapabilitiesSchema } from "./node-agent-capabilities.ts";
 import { InstanceShellCapabilitiesSchema, INSTANCE_SHELL_PROTOCOL_VERSION, unsupportedInstanceShellCapabilities, type InstanceShellCapabilities } from "./instance-shell.ts";
-import { TH_MINI_APP_PROTOCOL_VERSION, ThMiniAppCapabilitiesSchema, unsupportedThMiniAppCapabilities, type ThMiniAppCapabilities } from "./th-mini-app-internal.ts";
+import {
+  TH_MINI_APP_PROTOCOL_VERSION,
+  ThMiniAppCapabilitiesSchema,
+  thMiniAppSupportsAgentTools,
+  thMiniAppSupportsWidgetSurface,
+  unsupportedThMiniAppCapabilities,
+  type ThMiniAppCapabilities,
+} from "./th-mini-app-internal.ts";
 import {
   ThMiniAppDebugCapabilitiesSchema,
   queryThMiniAppDebugCapabilities,
@@ -609,6 +616,14 @@ export function controlledInstanceThMiniAppCapabilities(capabilities: unknown): 
 export function supportsControlledInstanceThMiniApps(capabilities: unknown) {
   const thMiniApps = controlledInstanceThMiniAppCapabilities(capabilities);
   return thMiniApps.protocolVersion === TH_MINI_APP_PROTOCOL_VERSION && thMiniApps.renderers.includes("web");
+}
+
+export function supportsControlledInstanceThMiniAppWidgets(capabilities: unknown) {
+  return thMiniAppSupportsWidgetSurface(controlledInstanceThMiniAppCapabilities(capabilities));
+}
+
+export function supportsControlledInstanceThMiniAppAgentTools(capabilities: unknown) {
+  return thMiniAppSupportsAgentTools(controlledInstanceThMiniAppCapabilities(capabilities));
 }
 
 export function controlledInstanceThMiniAppDebugCapabilities(capabilities: unknown): ThMiniAppDebugCapabilityQuery<ThMiniAppDebugCapabilities> {

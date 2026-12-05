@@ -79,7 +79,7 @@ test("history continue action shows immediate button loading state", () => {
 
 test("history API clients send identities plus an optional resume selection", () => {
   assert.match(queries, /getAiSessionHistory\(instanceId: string\)[\s\S]*sharedAiSessionsApi\.history\(instanceId\)/);
-  assert.match(queries, /getAiSessionHistoryDetail\(instanceId: string, aiSessionId: string\)[\s\S]*sharedAiSessionsApi\.historyDetail\(instanceId, aiSessionId, undefined, true, true\)/);
+  assert.match(queries, /getAiSessionHistoryDetail\(instanceId: string, aiSessionId: string\)[\s\S]*sharedAiSessionsApi\.historyDetail\(instanceId, aiSessionId, undefined, true, true, true\)/);
   assert.match(queries, /resumeAiSession\(instanceId: string, aiSessionId: string, input: import\("@task-handoff\/protocol\/ai-sessions"\)\.AiSessionResumeInput = \{\}\)[\s\S]*sharedAiSessionsApi\.resume\(instanceId, aiSessionId, input\)/);
   assert.doesNotMatch(queries, /resumeAiSession\([^)]*providerSessionId/);
 });

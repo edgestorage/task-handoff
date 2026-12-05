@@ -4,8 +4,8 @@ import test from "node:test";
 
 const label = fs.readFileSync(new URL("../src/components/ai-session/AiSessionMentionLabel.vue", import.meta.url), "utf8");
 
-test("AI Session mentions use the shared tooltip while Terminal keeps its action popover", () => {
-  assert.match(label, /const usesPopover = computed\(\(\) => props\.reference\.kind === "terminal"\);/);
+test("AI Session mentions use the shared tooltip while Terminal and browser tabs keep their detail popover", () => {
+  assert.match(label, /const usesPopover = computed\(\(\) => props\.reference\.kind === "terminal" \|\| props\.reference\.kind === "browser-tab"\);/);
   assert.match(label, /<Popover v-if="usesPopover">/);
   assert.match(label, /<TooltipContent class="ai-session-mention-tooltip"[\s\S]*reference\.name[\s\S]*reference\.path/);
 });

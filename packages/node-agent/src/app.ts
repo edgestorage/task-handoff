@@ -1216,7 +1216,10 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
       },
     },
     aiSessionRemoval: {
-      removed: (instanceId, sessionIds) => thMiniAppDebug?.revokeAiSessions(instanceId, sessionIds),
+      removed: (instanceId, sessionIds) => {
+        thMiniAppDebug?.revokeAiSessions(instanceId, sessionIds);
+        void thMiniApps.removeSessionWidgetsForSessions(instanceId, sessionIds);
+      },
       snapshot: (instanceId, sessionIds) => thMiniAppDebug?.reconcileAiSessions(instanceId, sessionIds),
     },
     instanceEventDemand: {
@@ -1235,6 +1238,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     fetchImpl,
     resolveInstanceWeb,
     publish: publishThMiniAppEvent,
+    aiSessionProjection: eventForwarder,
     onAppChanged: (instanceId, appId) => {
       thMiniApps.revokeBridgeSessionsForApp(instanceId, appId);
       thMiniAppDebug?.revokeApp(instanceId, appId);

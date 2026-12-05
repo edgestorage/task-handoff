@@ -5,6 +5,7 @@ import {
   type ThMiniAppBackendStatus,
   type ThMiniAppSdkResponse,
 } from "./method.ts";
+import { TH_MINI_APP_AGENT_CHANNEL, TH_MINI_APP_AGENT_CHANNEL_VERSION } from "./agent.ts";
 
 export const TH_MINI_APP_NAVIGATION_CHANNEL = "task-handoff.th-mini-app-navigation";
 export const TH_MINI_APP_NAVIGATION_GUARD_VERSION = 1;
@@ -24,11 +25,18 @@ function safeJson(value: unknown) {
     .replace(/\u2029/g, "\\u2029");
 }
 
-function thMiniAppSdkFacadeSource(catalog: ThMiniAppBackendStatus, capabilities: ThMiniAppBrowserBridgeCapabilities) {
+function thMiniAppSdkFacadeSource(
+  catalog: ThMiniAppBackendStatus,
+  capabilities: ThMiniAppBrowserBridgeCapabilities,
+  agentTools: readonly string[] = [],
+) {
   const config = safeJson({
     channel: TH_MINI_APP_SDK_CHANNEL,
     version: TH_MINI_APP_SDK_CHANNEL_VERSION,
+    agentChannel: TH_MINI_APP_AGENT_CHANNEL,
+    agentVersion: TH_MINI_APP_AGENT_CHANNEL_VERSION,
     catalog,
+    agentTools: [...new Set(agentTools)],
     capabilities: {
       invoke: capabilities.invoke === true,
       cancel: capabilities.cancel === true,
@@ -47,6 +55,10 @@ function thMiniAppSdkFacadeSource(catalog: ThMiniAppBackendStatus, capabilities:
   const available = config.capabilities.invoke && catalog.available;
   const methodIds = new Set(catalog.methods.map((method) => method.id));
   const pending = new Map();
+  const agentHandlers = new Map();
+  const agentInvokedListeners = new Set();
+  const activeAgentRequests = new Map();
+  const declaredAgentTools = new Set(config.agentTools || []);
   let sequence = 0;
   let disposed = false;
   function nextRequestId() {
@@ -131,6 +143,54 @@ function thMiniAppSdkFacadeSource(catalog: ThMiniAppBackendStatus, capabilities:
     if (message.ok === true) entry.resolve(message.result);
     else entry.reject(errorFromWire(message.error));
   }
+  function agentSuccess(value) {
+    if (value && typeof value === "object" && Array.isArray(value.content) && "structuredContent" in value && typeof value.isError === "boolean") {
+      return JSON.parse(JSON.stringify({ content: value.content, structuredContent: value.structuredContent, isError: value.isError }));
+    }
+    return { content: [{ type: "text", text: JSON.stringify(value === undefined ? null : value) }], structuredContent: value === undefined ? null : value, isError: false };
+  }
+  function receiveAgentHostMessage(message) {
+    if (!message || message.channel !== config.agentChannel || message.version !== config.agentVersion) return false;
+    if (message.type === "agent.invoked") {
+      for (const listener of agentInvokedListeners) {
+        try { listener(Object.freeze({ invocationId: message.invocationId, tool: message.tool, annotations: Object.freeze({ ...message.annotations }), isError: message.isError === true })); } catch (_) {}
+      }
+      return true;
+    }
+    if (message.type === "agent.cancel") {
+      const active = activeAgentRequests.get(String(message.requestId || ""));
+      if (active) {
+        activeAgentRequests.delete(String(message.requestId || ""));
+        active.controller.abort();
+      }
+      return true;
+    }
+    if (message.type !== "agent.invoke") return false;
+    const requestId = String(message.requestId || "");
+    const respond = (payload) => {
+      try { sendBridgeRequest({ channel: config.agentChannel, version: config.agentVersion, type: "agent.response", requestId, ...payload }); } catch (_) {}
+    };
+    const handler = agentHandlers.get(message.tool);
+    if (!handler) {
+      respond({ ok: false, error: { code: "agent_tool_unavailable", message: "The th-mini-app frontend did not register this agent tool." } });
+      return true;
+    }
+    const controller = new AbortController();
+    activeAgentRequests.set(requestId, { controller });
+    const complete = (payload) => {
+      if (!activeAgentRequests.has(requestId)) return;
+      activeAgentRequests.delete(requestId);
+      respond(payload);
+    };
+    Promise.resolve()
+      .then(() => handler(message.arguments || {}, Object.freeze({ signal: controller.signal })))
+      .then((value) => complete({ ok: true, result: agentSuccess(value) }))
+      .catch((error) => complete({ ok: false, error: {
+        code: error && error.code ? String(error.code) : "agent_tool_execution_failed",
+        message: error && error.message ? String(error.message) : "The th-mini-app frontend agent tool failed.",
+      } }));
+    return true;
+  }
   function invoke(method, input, options) {
     if (typeof method !== "string" || !methodIds.has(method)) {
       return Promise.reject(sdkError("method_not_found", "The requested th-mini-app method is not declared.", { path: method }));
@@ -159,16 +219,38 @@ function thMiniAppSdkFacadeSource(catalog: ThMiniAppBackendStatus, capabilities:
     hasMethod(method) { return methodIds.has(method); },
     catalog() { return catalogValue(); },
   });
+  const agent = Object.freeze({
+    tools: Object.freeze((config.agentTools || []).slice()),
+    register(tool, handler) {
+      if (typeof tool !== "string" || !declaredAgentTools.has(tool)) {
+        throw sdkError("agent_tool_not_declared", "This agent tool is not declared by the th-mini-app manifest.", { path: String(tool) });
+      }
+      if (typeof handler !== "function") throw sdkError("agent_tool_invalid_handler", "Agent tool handlers must be functions.");
+      if (agentHandlers.has(tool)) throw sdkError("agent_tool_already_registered", "This agent tool already has a registered handler.");
+      agentHandlers.set(tool, handler);
+      return () => { if (agentHandlers.get(tool) === handler) agentHandlers.delete(tool); };
+    },
+    onInvoked(listener) {
+      if (typeof listener !== "function") throw sdkError("agent_tool_invalid_handler", "Agent invocation listeners must be functions.");
+      agentInvokedListeners.add(listener);
+      return () => agentInvokedListeners.delete(listener);
+    },
+  });
   const sdk = Object.freeze({
     available,
     methods: catalog.methods,
     capabilities: available ? catalog.capabilities : Object.freeze([]),
     backend,
+    agent,
     dispose() {
       if (disposed) return;
       disposed = true;
+      for (const active of activeAgentRequests.values()) active.controller.abort();
+      activeAgentRequests.clear();
       for (const entry of pending.values()) entry.reject(sdkError("transport_unavailable", "The th-mini-app bridge is closed."));
       pending.clear();
+      agentHandlers.clear();
+      agentInvokedListeners.clear();
       closeBridgeTransport();
     },
   });
@@ -317,6 +399,7 @@ export function createThMiniAppBridgePortBootstrapScript(
   catalog: ThMiniAppBackendStatus,
   capabilities: ThMiniAppBrowserBridgeCapabilities,
   handshakeNonce: string,
+  agentTools: readonly string[] = [],
 ) {
   const handshake = safeJson({
     channel: TH_MINI_APP_BRIDGE_HANDSHAKE_CHANNEL,
@@ -330,8 +413,11 @@ export function createThMiniAppBridgePortBootstrapScript(
   const bridge = new MessageChannel();
   function sendBridgeRequest(message) { bridge.port1.postMessage(message); }
   function closeBridgeTransport() { bridge.port1.close(); }
-${thMiniAppSdkFacadeSource(catalog, capabilities)}
-  bridge.port1.onmessage = (event) => receiveBridgeResponse(event.data);
+${thMiniAppSdkFacadeSource(catalog, capabilities, agentTools)}
+  bridge.port1.onmessage = (event) => {
+    if (receiveAgentHostMessage(event.data)) return;
+    receiveBridgeResponse(event.data);
+  };
 ${anchorNavigationSource()}
   try { document.currentScript?.remove(); } catch (_) {}
   window.parent.postMessage(${handshake}, "*", [bridge.port2]);
@@ -343,6 +429,7 @@ export function createThMiniAppWebViewBootstrapScript(
   catalog: ThMiniAppBackendStatus,
   capabilities: ThMiniAppBrowserBridgeCapabilities,
   token: string,
+  agentTools: readonly string[] = [],
 ) {
   return `(() => {
   "use strict";
@@ -351,12 +438,13 @@ export function createThMiniAppWebViewBootstrapScript(
   const token = ${safeJson(token)};
   function sendBridgeRequest(message) { native.postMessage(JSON.stringify({ token, request: message })); }
   function closeBridgeTransport() {}
-${thMiniAppSdkFacadeSource(catalog, capabilities)}
+${thMiniAppSdkFacadeSource(catalog, capabilities, agentTools)}
   window.addEventListener("message", (event) => {
     let message = event.data;
     if (typeof message === "string") {
       try { message = JSON.parse(message); } catch { return; }
     }
+    if (receiveAgentHostMessage(message)) return;
     receiveBridgeResponse(message);
   });
 ${anchorNavigationSource()}
@@ -369,6 +457,7 @@ export function createThMiniAppElectronDebugBootstrapScript(
   catalog: ThMiniAppBackendStatus,
   capabilities: ThMiniAppBrowserBridgeCapabilities,
   token: string,
+  agentTools: readonly string[] = [],
 ) {
   return `(() => {
   "use strict";
@@ -377,8 +466,11 @@ export function createThMiniAppElectronDebugBootstrapScript(
   const token = ${safeJson(token)};
   function sendBridgeRequest(message) { transport.send({ token, request: message }); }
   function closeBridgeTransport() {}
-${thMiniAppSdkFacadeSource(catalog, capabilities)}
-  transport.onMessage((message) => receiveBridgeResponse(message));
+${thMiniAppSdkFacadeSource(catalog, capabilities, agentTools)}
+  transport.onMessage((message) => {
+    if (receiveAgentHostMessage(message)) return;
+    receiveBridgeResponse(message);
+  });
 ${anchorNavigationSource()}
 })();`;
 }

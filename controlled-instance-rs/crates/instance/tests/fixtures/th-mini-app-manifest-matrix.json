@@ -1,0 +1,301 @@
+{
+  "base": {
+    "schemaVersion": 1,
+    "kind": "th-mini-app",
+    "name": "Widget fixture",
+    "frontend": {
+      "entry": "index.html",
+      "renderer": "web"
+    },
+    "backend": {
+      "runtime": {
+        "engine": "node",
+        "abiVersion": 1,
+        "entry": "index.js",
+        "node": {
+          "versionRange": ">=24.0.0 <25",
+          "dependencies": []
+        }
+      },
+      "methods": [
+        {
+          "id": "items.list",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "limit": { "type": "integer", "minimum": 1 }
+            },
+            "required": ["limit"],
+            "additionalProperties": false
+          },
+          "outputSchema": {
+            "type": "object",
+            "properties": {
+              "items": { "type": "array", "items": { "type": "string" } }
+            },
+            "required": ["items"],
+            "additionalProperties": false
+          },
+          "effect": "read",
+          "capabilities": ["storage", "http.fetch"],
+          "idempotent": true,
+          "timeoutMs": 5000,
+          "maxOutputBytes": 1048576
+        },
+        {
+          "id": "items.replace",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "items": { "type": "array", "items": { "type": "string" } }
+            },
+            "required": ["items"],
+            "additionalProperties": false
+          },
+          "outputSchema": {
+            "type": "object",
+            "properties": {
+              "count": { "type": "integer" }
+            },
+            "required": ["count"],
+            "additionalProperties": false
+          },
+          "effect": "write",
+          "capabilities": ["storage"],
+          "idempotent": true
+        }
+      ]
+    }
+  },
+  "cases": [
+    {
+      "name": "legacy-defaults-to-tab",
+      "valid": true,
+      "patch": {}
+    },
+    {
+      "name": "tab-and-widget",
+      "valid": true,
+      "patch": {
+        "frontend": {
+          "entry": "index.html",
+          "renderer": "web",
+          "surfaces": ["tab", "widget"],
+          "widget": {
+            "defaultHeight": 420,
+            "minHeight": 240,
+            "maxHeight": 760
+          }
+        }
+      }
+    },
+    {
+      "name": "widget-only",
+      "valid": true,
+      "patch": {
+        "frontend": {
+          "entry": "index.html",
+          "renderer": "web",
+          "surfaces": ["widget"]
+        }
+      }
+    },
+    {
+      "name": "backend-agent-tools",
+      "valid": true,
+      "patch": {
+        "frontend": {
+          "entry": "index.html",
+          "renderer": "web",
+          "surfaces": ["tab", "widget"]
+        },
+        "agent": {
+          "tools": [
+            {
+              "name": "items.list",
+              "title": "List items",
+              "description": "List items from storage.",
+              "implementation": "backend"
+            },
+            {
+              "name": "items.replace",
+              "description": "Replace all items.",
+              "implementation": "backend"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "frontend-agent-tools",
+      "valid": true,
+      "patch": {
+        "frontend": {
+          "entry": "index.html",
+          "renderer": "web",
+          "surfaces": ["widget"]
+        },
+        "agent": {
+          "tools": [
+            {
+              "name": "planner.selectDay",
+              "title": "Select a day",
+              "description": "Select a day in the visible planner.",
+              "implementation": "frontend",
+              "inputSchema": {
+                "type": "object",
+                "properties": {
+                  "date": { "type": "string" }
+                },
+                "required": ["date"],
+                "additionalProperties": false
+              },
+              "outputSchema": {
+                "type": "object",
+                "properties": {
+                  "selected": { "type": "boolean" }
+                },
+                "required": ["selected"],
+                "additionalProperties": false
+              },
+              "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false
+              },
+              "timeoutMs": 10000,
+              "maxOutputBytes": 65536
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "duplicate-agent-tool-name",
+      "valid": false,
+      "patch": {
+        "frontend": {
+          "entry": "index.html",
+          "renderer": "web",
+          "surfaces": ["widget"]
+        },
+        "agent": {
+          "tools": [
+            {
+              "name": "items.list",
+              "description": "First.",
+              "implementation": "backend"
+            },
+            {
+              "name": "items.list",
+              "description": "Second.",
+              "implementation": "backend"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "missing-backend-method",
+      "valid": false,
+      "patch": {
+        "agent": {
+          "tools": [
+            {
+              "name": "items.missing",
+              "description": "Missing method.",
+              "implementation": "backend"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "frontend-tool-without-widget",
+      "valid": false,
+      "patch": {
+        "agent": {
+          "tools": [
+            {
+              "name": "planner.selectDay",
+              "description": "Select a day.",
+              "implementation": "frontend",
+              "inputSchema": { "type": "object" },
+              "outputSchema": { "type": "object" }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "invalid-widget-heights",
+      "valid": false,
+      "patch": {
+        "frontend": {
+          "entry": "index.html",
+          "renderer": "web",
+          "surfaces": ["widget"],
+          "widget": {
+            "defaultHeight": 160,
+            "minHeight": 240,
+            "maxHeight": 760
+          }
+        }
+      }
+    },
+    {
+      "name": "widget-config-without-surface",
+      "valid": false,
+      "patch": {
+        "frontend": {
+          "entry": "index.html",
+          "renderer": "web",
+          "widget": {
+            "defaultHeight": 420,
+            "minHeight": 240,
+            "maxHeight": 760
+          }
+        }
+      }
+    },
+    {
+      "name": "backend-tool-cannot-override-schema",
+      "valid": false,
+      "patch": {
+        "agent": {
+          "tools": [
+            {
+              "name": "items.list",
+              "description": "List items.",
+              "implementation": "backend",
+              "inputSchema": { "type": "object" }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "invalid-frontend-schema",
+      "valid": false,
+      "patch": {
+        "frontend": {
+          "entry": "index.html",
+          "renderer": "web",
+          "surfaces": ["widget"]
+        },
+        "agent": {
+          "tools": [
+            {
+              "name": "planner.selectDay",
+              "description": "Select a day.",
+              "implementation": "frontend",
+              "inputSchema": { "type": "not-a-real-json-schema-type" },
+              "outputSchema": { "type": "object" }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

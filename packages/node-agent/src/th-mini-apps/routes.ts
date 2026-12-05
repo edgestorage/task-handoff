@@ -22,8 +22,16 @@ import {
   projectThMiniAppRecord,
   projectThMiniAppSnapshot,
 } from "./project.ts";
+import {
+  ThMiniAppAgentInvocationClaimInputSchema,
+  ThMiniAppAgentInvocationResultInputSchema,
+  ThMiniAppSessionWidgetDismissInputSchema,
+} from "@task-handoff/protocol/th-mini-app-widget";
 
 const InstanceParamsSchema = z.object({ id: z.string().trim().min(1).max(160) }).strict();
+const InstanceSessionParamsSchema = InstanceParamsSchema.extend({
+  sessionId: z.string().trim().min(1).max(160),
+}).strict();
 const AppParamsSchema = z.object({
   id: z.string().trim().min(1).max(160),
   appId: z.string().trim().min(1).max(160),
@@ -93,6 +101,48 @@ export function registerThMiniAppRoutes(
     const { id } = InstanceParamsSchema.parse(request.params);
     const { after, limit } = EventsQuerySchema.parse(request.query || {});
     return { data: projectThMiniAppEventsPage(await thMiniApps.eventsAfter(id, after, limit)) };
+  });
+
+  app.get("/api/node-agent/instances/:id/th-mini-apps/widgets", async (request) => {
+    const { id } = InstanceParamsSchema.parse(request.params);
+    return { data: await thMiniApps.widgetEligibility(id) };
+  });
+
+  app.get("/api/node-agent/instances/:id/th-mini-apps/:appId/agent-tools", async (request) => {
+    const { id, appId } = AppParamsSchema.parse(request.params);
+    return { data: await thMiniApps.agentToolCatalog(id, appId) };
+  });
+
+  app.get("/api/node-agent/instances/:id/ai-sessions/:sessionId/th-mini-app-widget", async (request) => {
+    const { id, sessionId } = InstanceSessionParamsSchema.parse(request.params);
+    return { data: await thMiniApps.sessionWidget(id, sessionId) };
+  });
+
+  app.delete("/api/node-agent/instances/:id/ai-sessions/:sessionId/th-mini-app-widget", async (request) => {
+    const { id, sessionId } = InstanceSessionParamsSchema.parse(request.params);
+    const input = ThMiniAppSessionWidgetDismissInputSchema.parse(request.body || {});
+    return { data: await thMiniApps.dismissSessionWidget(id, sessionId, input.expectedRevision) };
+  });
+
+  app.get("/api/node-agent/instances/:id/ai-sessions/:sessionId/th-mini-app-widget/invocations", async (request) => {
+    const { id, sessionId } = InstanceSessionParamsSchema.parse(request.params);
+    return { data: await thMiniApps.agentInvocationSnapshot(id, sessionId) };
+  });
+
+  app.post("/api/node-agent/instances/:id/ai-sessions/:sessionId/th-mini-app-widget/invocations/claim", async (request) => {
+    const { id, sessionId } = InstanceSessionParamsSchema.parse(request.params);
+    return {
+      data: await thMiniApps.claimAgentInvocation(
+        id,
+        sessionId,
+        ThMiniAppAgentInvocationClaimInputSchema.parse({ ...(request.body as Record<string, unknown> || {}), sessionId }),
+      ),
+    };
+  });
+
+  app.post("/api/node-agent/instances/:id/ai-sessions/:sessionId/th-mini-app-widget/invocations/result", async (request) => {
+    const { id, sessionId } = InstanceSessionParamsSchema.parse(request.params);
+    return { data: await thMiniApps.completeAgentInvocation(id, sessionId, ThMiniAppAgentInvocationResultInputSchema.parse(request.body || {})) };
   });
 
   app.get("/api/node-agent/instances/:id/th-mini-apps/settings", async (request) => {

@@ -9,6 +9,7 @@
     :is-instance-action-busy="instanceActionMenu.isInstanceActionBusy"
     :selected-ai-session="selectedAiSession"
     @instance-context-menu-command="forwardCommand"
+    @open-th-mini-app="(instanceId, appId) => emit('openThMiniApp', instanceId, appId)"
   />
 </template>
 
@@ -33,6 +34,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   instanceContextMenuCommand: [event: InstanceContextMenuCommandEvent];
+  openThMiniApp: [instanceId: string, appId: string];
 }>();
 
 function forwardCommand(command: InstanceContextMenuCommand) {

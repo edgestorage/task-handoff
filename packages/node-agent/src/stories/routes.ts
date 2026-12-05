@@ -72,6 +72,17 @@ import {
   ThMiniAppAgentUpdateInputSchema,
 } from "@task-handoff/protocol/th-mini-app-agent-tools";
 import {
+  ThMiniAppAgentAppSummarySchema,
+  ThMiniAppAgentCallInputSchema,
+  ThMiniAppAgentCloseInputSchema,
+  ThMiniAppAgentCloseResultSchema,
+  ThMiniAppAgentDescribeInputSchema,
+  ThMiniAppAgentDescribeResultSchema,
+  ThMiniAppAgentPresentInputSchema,
+  ThMiniAppAgentPresentResultSchema,
+  ThMiniAppToolCallResultSchema,
+} from "@task-handoff/protocol/th-mini-app-widget";
+import {
   TH_MINI_APP_DEBUG_EXPECTED_CONTROL_PLANE_HEADER,
   ThMiniAppDebugAccessInputSchema,
   ThMiniAppDebugAccessResultSchema,
@@ -100,6 +111,7 @@ import type { AiSessionProjectionReader } from "../events.ts";
 import type { ThMiniAppService } from "../th-mini-apps/service.ts";
 import type { ThMiniAppDebugService } from "../th-mini-apps/debug-service.ts";
 import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-app-internal";
+import type { ThMiniAppRevisionMetadata } from "../th-mini-apps/store.ts";
 import type { AssistantStoryService } from "./assistant-service.ts";
 import {
   supportsControlledInstanceThMiniAppDebug,
@@ -165,7 +177,7 @@ function projectAgentAutomationRun(run: z.infer<typeof StoryAutomationRunSchema>
   });
 }
 
-function projectThMiniApp(record: ThMiniAppRecord) {
+function projectThMiniApp(record: ThMiniAppRecord, metadata?: ThMiniAppRevisionMetadata) {
   return ThMiniAppAgentResultSchema.parse({
     instanceId: record.instanceId,
     appId: record.id,
@@ -177,6 +189,10 @@ function projectThMiniApp(record: ThMiniAppRecord) {
     frontendDigest: record.frontend.digest,
     ...(record.backend ? { backendDigest: record.backend.digest } : {}),
     updatedAt: record.updatedAt,
+    ...(metadata ? {
+      surfaces: metadata.surfaces,
+      agentToolCount: metadata.agentTools.length,
+    } : {}),
   });
 }
 
@@ -623,9 +639,71 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
       const offset = (page - 1) * pageSize;
       return {
         data: ThMiniAppAgentListResultSchema.parse({
-          apps: apps.slice(offset, offset + pageSize).map(projectThMiniApp),
+          apps: apps.slice(offset, offset + pageSize).map(({ record, metadata }) => projectThMiniApp(record, metadata)),
           pagination: storyAgentPagination(apps.length, page, pageSize),
         }),
+      };
+    }
+    if (tool === "th_mini_app_describe") {
+      const input = ThMiniAppAgentDescribeInputSchema.parse(body.input ?? {});
+      const result = await options.thMiniApps.getAgentApp(id, input.appId);
+      if (!result?.metadata) throw Object.assign(new Error("TH Mini App was not found."), { code: "TH_MINI_APP_NOT_FOUND", statusCode: 404 });
+      const { record, metadata } = result;
+      return {
+        data: ThMiniAppAgentDescribeResultSchema.parse({
+          app: ThMiniAppAgentAppSummarySchema.parse({
+            instanceId: id,
+            appId: record.id,
+            ...(record.storyId ? { storyId: record.storyId } : {}),
+            name: record.name,
+            ...(record.description ? { description: record.description } : {}),
+            revision: record.revision,
+            status: record.status,
+            hasBackend: Boolean(record.backend),
+            surfaces: metadata.surfaces,
+            agentToolCount: metadata.agentTools.length,
+            updatedAt: record.updatedAt,
+          }),
+          tools: metadata.agentTools,
+        }),
+      };
+    }
+    if (tool === "th_mini_app_present") {
+      const input = ThMiniAppAgentPresentInputSchema.parse(body.input ?? {});
+      const change = await options.thMiniApps.presentSessionWidget(id, sessionId, input.appId);
+      const appRevision = change.snapshot.widget?.appRevision;
+      if (!appRevision) throw Object.assign(new Error("TH Mini App could not be presented."), { code: "TH_MINI_APP_NOT_FOUND", statusCode: 404 });
+      return {
+        data: ThMiniAppAgentPresentResultSchema.parse({
+          appId: change.snapshot.widget?.appId ?? input.appId,
+          appRevision,
+          presented: true,
+          reason: change.reason,
+        }),
+      };
+    }
+    if (tool === "th_mini_app_close") {
+      ThMiniAppAgentCloseInputSchema.parse(body.input ?? {});
+      const change = await options.thMiniApps.dismissSessionWidget(id, sessionId);
+      return {
+        data: ThMiniAppAgentCloseResultSchema.parse({
+          cleared: change.snapshot.widget === null,
+          revision: change.snapshot.revision,
+        }),
+      };
+    }
+    if (tool === "th_mini_app_read" || tool === "th_mini_app_invoke") {
+      const input = ThMiniAppAgentCallInputSchema.parse(body.input ?? {});
+      return {
+        data: ThMiniAppToolCallResultSchema.parse(await options.thMiniApps.invokeAgentTool(
+          id,
+          sessionId,
+          input.appId,
+          input.name,
+          input.arguments,
+          tool === "th_mini_app_read" ? "read" : "invoke",
+          request.signal,
+        )),
       };
     }
     if (tool === "th_mini_app_create") {

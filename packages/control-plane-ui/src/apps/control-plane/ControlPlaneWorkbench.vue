@@ -643,6 +643,7 @@
         @new-instance="newInstanceOpen = true"
         @open-ai-session-app="openAiSessionApp"
         @open-app-session="focusAppSessionById"
+        @open-th-mini-app="openThMiniAppFromSettings"
         @open-th-mini-apps-catalog="openActiveThMiniAppsCatalog"
         @open-config-sync="openConfigSync"
         @open-repository-workspace="openRepositoryWorkspace"
@@ -765,6 +766,7 @@ import { BookOpen, Bot, Boxes, Check, ChevronDown, CircleAlert, ClipboardCheck, 
 import "@xterm/xterm/css/xterm.css";
 import { cancelStoryDecision, checkInstanceAppUpdate, controlPlaneQueryKeys, createAiSessionSideChat, decideNodeControlPlaneTrust, decideStoryDecision, deleteAiSessionSideChat, fetchInstanceBoardPayload, getInstanceAppManagement, getInstanceResourceMetrics, installInstanceApp, instanceBoardQueryOptions, launchAppSession, listAiSessionSideChats, listNodeControlPlaneTrust, logoutControlPlane, nodeLocalFoldersQueryOptions, renameAppSession, resolveAiSessionApproval, saveEnvironmentTemplate, stopAppSession, uninstallInstanceApp, updateControlledInstance, updateInstanceApp, useAuthSessionQuery, useCloudAccountNodesQuery, useControlPlaneAiSessionsQuery, useControlPlaneAppSessionsQuery, useControlPlaneSettingsQuery, useControlPlaneStatusQuery, useCurrentAccessQuery, useInstanceBoardQuery, useInstanceDirectoryQuery, useModelsQuery, useNodesQuery, useServerUpdateCheckQuery } from "../../api/queries";
 import { clearThMiniAppFrontendCache } from "./instance-detail/thMiniAppFrontendRuntime.ts";
+import { useThMiniAppWidgetStore } from "./instance-detail/useThMiniAppWidgetStore.ts";
 import { sharedControlPlaneClient } from "../../api/sharedClient";
 import { authorizationCacheEpoch as currentAccessEpoch, authorizationCacheEpochChanged as authorizationEpochChanged, preserveAcrossAuthorizationChange, signedOutAuthSession } from "../../api/authorizationCache";
 import type { ControlPlaneInstanceResourceEntry } from "@task-handoff/control-plane-client";
@@ -1323,6 +1325,7 @@ const currentControlPlaneId = ref<string>();
 const operationApprovalsAccessible = computed(() => canReadOperationApprovals(authSession.data.value));
 const deviceTrustStore = useDeviceTrustStore();
 const thMiniAppCatalog = useThMiniAppCatalog();
+const thMiniAppWidgets = useThMiniAppWidgetStore();
 const nodeControlPlaneTrust = useCloudAccountNodesQuery({
   enabled: () => canManageSettings.value,
 });
@@ -2032,6 +2035,7 @@ useControlPlaneEvents({
     recoverOpen: () => canManageSettings.value ? deviceTrustStore.recover() : undefined,
   },
   thMiniApps: thMiniAppCatalog,
+  thMiniAppWidgets,
   thMiniAppDebug: { applyEvent: handleThMiniAppDebugRequest, recoverOpen: recoverThMiniAppDebugRequests },
   onAuthoritativeState(authoritative) {
     if (!authoritative) {

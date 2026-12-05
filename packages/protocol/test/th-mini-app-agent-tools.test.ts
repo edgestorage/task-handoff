@@ -51,6 +51,11 @@ test("TH Mini App create and update expose Story binding as optional metadata", 
 test("TH Mini App tools are part of the generic agent tool union but not Story policy tools", () => {
   assert.deepEqual(TH_MINI_APP_AGENT_TOOL_NAMES, [
     "th_mini_app_list",
+    "th_mini_app_describe",
+    "th_mini_app_present",
+    "th_mini_app_read",
+    "th_mini_app_invoke",
+    "th_mini_app_close",
     "th_mini_app_create",
     "th_mini_app_update",
     "th_mini_app_debug_access",

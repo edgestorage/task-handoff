@@ -127,6 +127,10 @@ export function useControlPlaneEvents(input: {
     applyEvent: (payload: unknown) => boolean;
     recoverOpen: () => void | Promise<void>;
   };
+  thMiniAppWidgets?: {
+    applyEvent: (payload: unknown) => boolean;
+    recoverOpen: () => void | Promise<void>;
+  };
   onAuthoritativeState?: (authoritative: boolean) => void;
 }) {
   const queryClient = useQueryClient();
@@ -206,6 +210,7 @@ export function useControlPlaneEvents(input: {
       for (const recovery of authoritativeRecoveries) void recovery.start();
       void input.appManagement?.recoverOpen();
       void input.thMiniApps?.recoverOpen();
+      void input.thMiniAppWidgets?.recoverOpen();
       void input.resourceMetrics?.recoverOpen();
       for (const triggerInstanceId of cachedInstanceIds(instanceId)) {
         void recoverInstanceTriggers(triggerInstanceId);
@@ -313,6 +318,7 @@ export function useControlPlaneEvents(input: {
         void input.deviceTrust?.recoverOpen();
         void input.thctlConnections?.recoverOpen();
         void input.thMiniAppDebug?.recoverOpen();
+        void input.thMiniAppWidgets?.recoverOpen();
         // Browser creation context is per instance and has no global store.
         // Every mounted browser surface refetches its authoritative snapshot.
         dispatchBrowserCreationEvent(BROWSER_CREATION_CONTEXT_CHANGED_EVENT, {});
@@ -377,6 +383,9 @@ export function useControlPlaneEvents(input: {
     }
     if (event.type === "th-mini-app.debug.request.changed" || event.type === "th-mini-app.debug.session.changed") {
       return input.thMiniAppDebug?.applyEvent(event.payload) ?? false;
+    }
+    if (event.type === "th-mini-app.session-widget.changed" || event.type === "th-mini-app.agent-invocation.requested" || event.type === "th-mini-app.agent-invocation.cancelled" || event.type === "th-mini-app.agent-invoked") {
+      return input.thMiniAppWidgets?.applyEvent(event.payload) ?? false;
     }
     if (event.type?.startsWith("th-mini-app.")) {
       const handled = input.thMiniApps?.applyEvent(event.payload) ?? false;

@@ -143,6 +143,13 @@ pub struct ThMiniAppEngineCapability {
     pub isolation: ThMiniAppExecutorIsolation,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ThMiniAppSurfaceCapabilities {
+    #[serde(default)]
+    pub widget: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ThMiniAppCapabilities {
@@ -153,6 +160,10 @@ pub struct ThMiniAppCapabilities {
     pub engines: Vec<ThMiniAppEngineCapability>,
     #[serde(default)]
     pub bridge: ThMiniAppBridgeCapabilities,
+    #[serde(default)]
+    pub surfaces: ThMiniAppSurfaceCapabilities,
+    #[serde(default)]
+    pub agent_tools: bool,
 }
 
 impl Default for ThMiniAppCapabilities {
@@ -168,6 +179,8 @@ impl ThMiniAppCapabilities {
             renderers: Vec::new(),
             engines: Vec::new(),
             bridge: ThMiniAppBridgeCapabilities::default(),
+            surfaces: ThMiniAppSurfaceCapabilities::default(),
+            agent_tools: false,
         }
     }
 
@@ -177,6 +190,8 @@ impl ThMiniAppCapabilities {
             renderers: vec!["web".to_string()],
             engines,
             bridge: ThMiniAppBridgeCapabilities::supported(),
+            surfaces: ThMiniAppSurfaceCapabilities { widget: true },
+            agent_tools: true,
         }
     }
 }

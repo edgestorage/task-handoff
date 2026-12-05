@@ -347,6 +347,21 @@ impl ThMiniAppBridgeController {
         Ok(ThMiniAppBridgeCancelResult { cancelled })
     }
 
+    /// Cancels a private agent invocation whose caller disconnected before a result was returned.
+    pub fn cancel_agent(&self, request_id: &str) -> bool {
+        let active = self
+            .active
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        active
+            .get(request_id)
+            .map(|active| {
+                active.cancelled.store(true, Ordering::SeqCst);
+                true
+            })
+            .unwrap_or(false)
+    }
+
     pub async fn invoke(
         self: &Arc<Self>,
         binding: &ThMiniAppBridgeBinding,
@@ -368,6 +383,55 @@ impl ThMiniAppBridgeController {
             outcome,
             trace: trace.snapshot(),
         })
+    }
+
+    /// Executes a manifest-declared backend agent tool without creating a
+    /// frontend Bridge session. Input, output, capability, timeout, and
+    /// concurrency checks reuse the normal invocation path.
+    pub async fn invoke_agent_backend(
+        self: &Arc<Self>,
+        backend: crate::th_mini_apps::ThMiniAppBackendPackage,
+        binding: ThMiniAppBridgeBinding,
+        method: ThMiniAppMethodDescriptor,
+        input: ThMiniAppBridgeInvokeInput,
+    ) -> Result<Value, ThMiniAppError> {
+        self.require_enabled()
+            .map_err(|error| ThMiniAppError::new(ThMiniAppErrorCode::FeatureDisabled, error.message))?;
+        let app_data_root = self
+            .app_data_root(&binding.app_id)
+            .map_err(|error| ThMiniAppError::new(ThMiniAppErrorCode::BridgeRequestFailed, error.message))?;
+        let storage_file = self
+            .app_storage_file(&binding.app_id)
+            .map_err(|error| ThMiniAppError::new(ThMiniAppErrorCode::BridgeRequestFailed, error.message))?;
+        let backend_status = self.backend_status(&backend);
+        let session = StoredBridgeSession {
+            binding: binding.clone(),
+            session: ThMiniAppBridgeSession {
+                id: binding.session_id.clone(),
+                instance_id: self.instance_id.clone(),
+                app_id: binding.app_id.clone(),
+                view_id: binding.view_id.clone(),
+                revision: binding.revision,
+                frontend_digest: binding.frontend_digest.clone(),
+                story_id: binding.story_id.clone(),
+                bridge: ThMiniAppBridgeCapabilities {
+                    invoke: true,
+                    cancel: true,
+                    catalog: true,
+                },
+                backend: backend_status,
+                expires_at: (Utc::now()
+                    + chrono::Duration::from_std(self.ttl).unwrap_or_default())
+                .to_rfc3339_opts(SecondsFormat::Millis, true),
+            },
+            backend: Some(backend.clone()),
+            workspace_root: self.workspace_root.clone(),
+            app_data_root,
+            storage_file,
+            expires_at: Utc::now() + chrono::Duration::from_std(self.ttl).unwrap_or_default(),
+        };
+        self.invoke_inner(&session, &backend, method, input, None)
+            .await
     }
 
     async fn invoke_observed(

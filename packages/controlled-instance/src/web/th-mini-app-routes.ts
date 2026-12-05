@@ -17,6 +17,7 @@ import {
   ThMiniAppPackageGcResultSchema,
 } from "@task-handoff/protocol/th-mini-app-internal";
 import { ThMiniAppProtocolError } from "@task-handoff/th-mini-app-protocol";
+import { ThMiniAppInstanceAgentCancelInputSchema } from "@task-handoff/protocol/th-mini-app-widget";
 import { nodeAgentApiRoute } from "./auth";
 import { ThMiniAppPackageError, type ThMiniAppPackageStore } from "../th-mini-apps/package-store";
 import { ThMiniAppBridgeError, type ThMiniAppBridgeController } from "../th-mini-apps/bridge";
@@ -97,6 +98,23 @@ export function registerThMiniAppRoutes(
     }
     return options.bridge;
   };
+
+  app.post("/api/internal/node-agent/th-mini-apps/agent/invoke", route, async (request, reply) => {
+    try {
+      return { data: await requireBridge().invokeAgentTool(request.body, request.signal) };
+    } catch (error) {
+      return sendThMiniAppError(reply, error);
+    }
+  });
+
+  app.post("/api/internal/node-agent/th-mini-apps/agent/cancel", route, async (request, reply) => {
+    try {
+      const input = ThMiniAppInstanceAgentCancelInputSchema.parse(request.body);
+      return { data: requireBridge().cancelAgentTool(input) };
+    } catch (error) {
+      return sendThMiniAppError(reply, error);
+    }
+  });
 
   app.get<{ Params: { manifestDigest: string; frontendDigest: string } }>(
     "/api/internal/node-agent/th-mini-apps/manifests/:manifestDigest/frontends/:frontendDigest",

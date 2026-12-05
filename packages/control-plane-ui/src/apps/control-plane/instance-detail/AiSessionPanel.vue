@@ -1182,6 +1182,14 @@
               @selection-change="updateSelectedSessionRemoteDesktopTarget"
             />
           </div>
+          <SessionThMiniAppWidget
+            v-if="sessionThMiniAppWidget && sessionThMiniAppWidgetSessionId"
+            :app-id="sessionThMiniAppWidget.appId"
+            :app-revision="sessionThMiniAppWidget.appRevision"
+            :instance-id="instance.id"
+            :session-id="sessionThMiniAppWidgetSessionId"
+            @open-tab="emit('openThMiniApp', instance.id, $event)"
+          />
           <span ref="detailBottomAnchorEl" class="session-ai-detail-bottom-anchor" aria-hidden="true" />
           </section>
         </ScrollArea>
@@ -1529,6 +1537,10 @@ import { normalizeAiSessionModelSelectionCapabilities, normalizeAiSessionReasoni
 import type { AiSessionWorkspaceSelection, RepositoryAiSessionWorkspace, RepositoryAiSessionWorkspaceBranch, RepositoryWorktree } from "@task-handoff/protocol/repository";
 import { directoryAiSessionProviderCapability } from "@task-handoff/protocol/control-plane-directory";
 import { supportsAiSessionAttachmentOnlyMessages, supportsAiSessionMessageMentions, supportsAiSessionQueuePause, supportsAiSessionWorkspaceCheckout } from "@task-handoff/protocol/control-plane";
+import { supportsControlledInstanceThMiniAppWidgets } from "@task-handoff/protocol/control-plane";
+import { isFeatureEnabled } from "../../../lib/featureFlags";
+import SessionThMiniAppWidget from "./SessionThMiniAppWidget.vue";
+import { useThMiniAppWidgetStore } from "./useThMiniAppWidgetStore.ts";
 import type { AiSessionSummary, InstanceBoardItem, InstanceWithAiSessions, NodeLocalFolder } from "../../../api/types";
 import { aiSessionStoryTarget, type AiSessionStoryTarget } from "../../../components/ai-session/storyTarget";
 import { supportedAiSessionReasoningEfforts } from "../../../components/ai-session/aiSessionReasoningEfforts";
@@ -1760,6 +1772,7 @@ const emit = defineEmits<{
   launchApp: [instance: InstanceBoardItem, appId: string, cwdFolderId?: string, options?: Record<string, unknown>];
   openAiSessionApp: [instance: InstanceBoardItem, session?: AiSessionSummary];
   openAppSession: [instanceId: string, sessionId: string];
+  openThMiniApp: [instanceId: string, appId: string];
   openRepositoryWorkspace: [target: RepositoryWorkspaceTabTarget];
   selectAiSession: [instanceId: string, sessionId: string];
   sessionCreated: [instanceId: string, sessionId: string];
@@ -1931,6 +1944,24 @@ const displayedSessionGroups = computed<AiSessionPathGroup[]>(() => groupSession
 // transition (for example running -> idle) must not make the selected session
 // disappear merely because the sidebar filter changed its membership.
 const selectedSession = computed(() => props.selectedAiSession(props.instance, visibleAiSessions.value));
+const thMiniAppWidgetStore = useThMiniAppWidgetStore();
+const sessionThMiniAppWidget = computed(() => {
+  if (!isFeatureEnabled("thMiniApps") || !supportsControlledInstanceThMiniAppWidgets(props.instance.capabilities)) return undefined;
+  const session = selectedConversationSession.value || selectedSession.value;
+  if (!session) return undefined;
+  return thMiniAppWidgetStore.sessions[`${props.instance.id}\u0000${session.id}`]?.snapshot?.widget;
+});
+const sessionThMiniAppWidgetSessionId = computed(() => {
+  return selectedConversationSession.value?.id || selectedSession.value?.id || "";
+});
+watch(
+  () => [props.instance.id, sessionThMiniAppWidgetSessionId.value] as const,
+  ([instanceId, sessionId]) => {
+    if (!instanceId || !sessionId || !supportsControlledInstanceThMiniAppWidgets(props.instance.capabilities)) return;
+    void thMiniAppWidgetStore.load(instanceId, sessionId);
+  },
+  { immediate: true },
+);
 const selectedSessionRemoteDesktopLink = computed(() => {
   const session = selectedSession.value;
   return session ? sessionRemoteDesktopLinkFor(props.instance.id, session.id) : undefined;

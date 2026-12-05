@@ -16,6 +16,9 @@ use uuid::Uuid;
 
 pub const TH_MINI_APP_PACKAGE_MANIFEST_FILE: &str = "th-mini-app.json";
 pub const TH_MINI_APP_PACKAGE_SCHEMA_VERSION: u32 = 1;
+const TH_MINI_APP_DEFAULT_WIDGET_MIN_HEIGHT: u64 = 200;
+const TH_MINI_APP_DEFAULT_WIDGET_HEIGHT: u64 = 360;
+const TH_MINI_APP_DEFAULT_WIDGET_MAX_HEIGHT: u64 = 720;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -124,6 +127,48 @@ pub struct ThMiniAppFrontendPage {
     pub path: String,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum ThMiniAppSurface {
+    Tab,
+    Widget,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ThMiniAppWidgetPreferences {
+    #[serde(default = "default_widget_height")]
+    pub default_height: u64,
+    #[serde(default = "default_widget_min_height")]
+    pub min_height: u64,
+    #[serde(default = "default_widget_max_height")]
+    pub max_height: u64,
+}
+
+fn default_widget_min_height() -> u64 {
+    TH_MINI_APP_DEFAULT_WIDGET_MIN_HEIGHT
+}
+
+fn default_widget_height() -> u64 {
+    TH_MINI_APP_DEFAULT_WIDGET_HEIGHT
+}
+
+fn default_widget_max_height() -> u64 {
+    TH_MINI_APP_DEFAULT_WIDGET_MAX_HEIGHT
+}
+
+fn default_agent_timeout_ms() -> u64 {
+    controlled_instance_protocol::TH_MINI_APP_DEFAULT_TIMEOUT_MS
+}
+
+fn default_agent_max_output_bytes() -> u64 {
+    controlled_instance_protocol::TH_MINI_APP_DEFAULT_MAX_OUTPUT_BYTES
+}
+
+fn default_frontend_surfaces() -> Vec<ThMiniAppSurface> {
+    vec![ThMiniAppSurface::Tab]
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ThMiniAppFrontendConfig {
@@ -135,6 +180,10 @@ pub struct ThMiniAppFrontendConfig {
     /// The current runtime still loads only `entry`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pages: Option<Vec<ThMiniAppFrontendPage>>,
+    #[serde(default = "default_frontend_surfaces")]
+    pub surfaces: Vec<ThMiniAppSurface>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub widget: Option<ThMiniAppWidgetPreferences>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -169,6 +218,61 @@ pub struct ThMiniAppBackendConfig {
     pub methods: Vec<ThMiniAppMethodDescriptor>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ThMiniAppToolAnnotations {
+    #[serde(default)]
+    pub read_only_hint: bool,
+    #[serde(default)]
+    pub destructive_hint: bool,
+    #[serde(default)]
+    pub idempotent_hint: bool,
+    #[serde(default)]
+    pub open_world_hint: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "implementation", rename_all = "lowercase", deny_unknown_fields)]
+pub enum ThMiniAppAgentTool {
+    Backend {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        description: String,
+    },
+    Frontend {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        description: String,
+        #[serde(rename = "inputSchema")]
+        input_schema: Map<String, Value>,
+        #[serde(rename = "outputSchema")]
+        output_schema: Map<String, Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        annotations: Option<ThMiniAppToolAnnotations>,
+        #[serde(rename = "timeoutMs", default = "default_agent_timeout_ms")]
+        timeout_ms: u64,
+        #[serde(rename = "maxOutputBytes", default = "default_agent_max_output_bytes")]
+        max_output_bytes: u64,
+    },
+}
+
+impl ThMiniAppAgentTool {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Backend { name, .. } | Self::Frontend { name, .. } => name,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ThMiniAppAgentConfig {
+    #[serde(default)]
+    pub tools: Vec<ThMiniAppAgentTool>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ThMiniAppManifest {
@@ -180,6 +284,8 @@ pub struct ThMiniAppManifest {
     pub frontend: ThMiniAppFrontendConfig,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend: Option<ThMiniAppBackendConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<ThMiniAppAgentConfig>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -739,6 +845,47 @@ fn validate_frontend_config(
             TH_MINI_APP_PACKAGE_MANIFEST_FILE,
         ));
     }
+    if manifest.surfaces.is_empty() || manifest.surfaces.len() > 2 {
+        return Err(ThMiniAppPackageError::at(
+            ThMiniAppPackageErrorCode::InvalidManifest,
+            "Frontend surfaces must contain between one and two entries.",
+            "frontend.surfaces",
+        ));
+    }
+    let mut surfaces = HashSet::new();
+    for (index, surface) in manifest.surfaces.iter().enumerate() {
+        if !surfaces.insert(*surface) {
+            return Err(ThMiniAppPackageError::at(
+                ThMiniAppPackageErrorCode::InvalidManifest,
+                "Frontend surfaces must not contain duplicates.",
+                format!("frontend.surfaces[{index}]"),
+            ));
+        }
+    }
+    if let Some(widget) = manifest.widget.as_ref() {
+        if !surfaces.contains(&ThMiniAppSurface::Widget) {
+            return Err(ThMiniAppPackageError::at(
+                ThMiniAppPackageErrorCode::InvalidManifest,
+                "frontend.widget requires the widget surface.",
+                "frontend.widget",
+            ));
+        }
+        if widget.min_height == 0
+            || widget.default_height == 0
+            || widget.max_height == 0
+            || widget.min_height > 16_384
+            || widget.default_height > 16_384
+            || widget.max_height > 16_384
+            || widget.min_height > widget.default_height
+            || widget.default_height > widget.max_height
+        {
+            return Err(ThMiniAppPackageError::at(
+                ThMiniAppPackageErrorCode::InvalidManifest,
+                "Widget heights must be positive and ordered minHeight <= defaultHeight <= maxHeight.",
+                "frontend.widget",
+            ));
+        }
+    }
     if let Some(pages) = manifest.pages.as_ref() {
         if pages.is_empty() || pages.len() > TH_MINI_APP_MAX_FRONTEND_PAGES {
             return Err(ThMiniAppPackageError::at(
@@ -775,6 +922,139 @@ fn validate_frontend_config(
                 "The frontend entry must be included in the page catalog.",
                 TH_MINI_APP_PACKAGE_MANIFEST_FILE,
             ));
+        }
+    }
+    Ok(())
+}
+
+fn valid_agent_tool_name(value: &str) -> bool {
+    let mut chars = value.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    value.len() <= 128
+        && first.is_ascii_alphanumeric()
+        && chars.all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-')
+        })
+}
+
+fn validate_agent_config(manifest: &ThMiniAppManifest) -> Result<(), ThMiniAppPackageError> {
+    let Some(agent) = manifest.agent.as_ref() else {
+        return Ok(());
+    };
+    if agent.tools.len() > TH_MINI_APP_MAX_METHODS {
+        return Err(ThMiniAppPackageError::at(
+            ThMiniAppPackageErrorCode::InvalidManifest,
+            format!("Agent catalog declares more than {TH_MINI_APP_MAX_METHODS} tools."),
+            "agent.tools",
+        ));
+    }
+    let method_ids = manifest
+        .backend
+        .as_ref()
+        .map(|backend| {
+            backend
+                .methods
+                .iter()
+                .map(|method| method.id.as_str())
+                .collect::<HashSet<_>>()
+        })
+        .unwrap_or_default();
+    let has_widget_surface = manifest
+        .frontend
+        .surfaces
+        .contains(&ThMiniAppSurface::Widget);
+    let mut names = HashSet::new();
+    for (index, tool) in agent.tools.iter().enumerate() {
+        let name = tool.name();
+        if !valid_agent_tool_name(name) || !names.insert(name) {
+            return Err(ThMiniAppPackageError::at(
+                ThMiniAppPackageErrorCode::InvalidManifest,
+                format!("Agent tool name {name} is invalid or duplicated."),
+                format!("agent.tools[{index}].name"),
+            ));
+        }
+        match tool {
+            ThMiniAppAgentTool::Backend { description, .. } => {
+                if !method_ids.contains(name) {
+                    return Err(ThMiniAppPackageError::at(
+                        ThMiniAppPackageErrorCode::InvalidManifest,
+                        format!(
+                            "Backend agent tool {name} must reference an existing backend method ID."
+                        ),
+                        format!("agent.tools[{index}].name"),
+                    ));
+                }
+                if description.trim().is_empty()
+                    || description.chars().count() > 4_000
+                {
+                    return Err(ThMiniAppPackageError::at(
+                        ThMiniAppPackageErrorCode::InvalidManifest,
+                        "Agent tool descriptions must contain between 1 and 4000 characters.",
+                        format!("agent.tools[{index}].description"),
+                    ));
+                }
+            }
+            ThMiniAppAgentTool::Frontend {
+                description,
+                input_schema,
+                output_schema,
+                timeout_ms,
+                max_output_bytes,
+                ..
+            } => {
+                if !has_widget_surface {
+                    return Err(ThMiniAppPackageError::at(
+                        ThMiniAppPackageErrorCode::InvalidManifest,
+                        format!("Frontend agent tool {name} requires the widget surface."),
+                        format!("agent.tools[{index}].implementation"),
+                    ));
+                }
+                if description.trim().is_empty()
+                    || description.chars().count() > 4_000
+                {
+                    return Err(ThMiniAppPackageError::at(
+                        ThMiniAppPackageErrorCode::InvalidManifest,
+                        "Agent tool descriptions must contain between 1 and 4000 characters.",
+                        format!("agent.tools[{index}].description"),
+                    ));
+                }
+                validate_json_schema(
+                    input_schema,
+                    &format!("agent.tools[{index}].inputSchema"),
+                )?;
+                validate_json_schema(
+                    output_schema,
+                    &format!("agent.tools[{index}].outputSchema"),
+                )?;
+                if *timeout_ms == 0 || *timeout_ms > TH_MINI_APP_MAX_TIMEOUT_MS {
+                    return Err(ThMiniAppPackageError::at(
+                        ThMiniAppPackageErrorCode::InvalidManifest,
+                        "Agent tool timeout is outside the supported range.",
+                        format!("agent.tools[{index}].timeoutMs"),
+                    ));
+                }
+                if *max_output_bytes == 0 || *max_output_bytes > TH_MINI_APP_MAX_OUTPUT_BYTES {
+                    return Err(ThMiniAppPackageError::at(
+                        ThMiniAppPackageErrorCode::InvalidManifest,
+                        "Agent tool output limit is outside the supported range.",
+                        format!("agent.tools[{index}].maxOutputBytes"),
+                    ));
+                }
+            }
+        }
+        if let Some(title) = match tool {
+            ThMiniAppAgentTool::Backend { title, .. }
+            | ThMiniAppAgentTool::Frontend { title, .. } => title.as_deref(),
+        } {
+            if title.trim().is_empty() || title.chars().count() > 120 {
+                return Err(ThMiniAppPackageError::at(
+                    ThMiniAppPackageErrorCode::InvalidManifest,
+                    "Agent tool titles must contain between 1 and 120 characters.",
+                    format!("agent.tools[{index}].title"),
+                ));
+            }
         }
     }
     Ok(())
@@ -968,6 +1248,7 @@ fn parse_manifest(value: Value) -> Result<ThMiniAppManifest, ThMiniAppPackageErr
     if let Some(backend) = manifest.backend.as_ref() {
         validate_backend_config(backend)?;
     }
+    validate_agent_config(&manifest)?;
     Ok(manifest)
 }
 
@@ -2013,6 +2294,64 @@ mod tests {
                 .code,
             ThMiniAppPackageErrorCode::InvalidManifest
         );
+    }
+
+    #[test]
+    fn shared_widget_and_agent_manifest_matrix_matches_node() {
+        let fixture: Value = serde_json::from_slice(
+            &fs::read(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures/th-mini-app-manifest-matrix.json"),
+            )
+            .expect("manifest matrix fixture"),
+        )
+        .expect("manifest matrix json");
+        let base = fixture["base"].clone();
+        for case in fixture["cases"].as_array().expect("manifest cases") {
+            let patch = case["patch"].as_object().expect("manifest patch");
+            let mut value = base.as_object().expect("manifest base").clone();
+            for (key, item) in patch {
+                value.insert(key.clone(), item.clone());
+            }
+            let result = parse_manifest(Value::Object(value));
+            assert_eq!(
+                result.is_ok(),
+                case["valid"].as_bool().expect("case validity"),
+                "{}: {:?}",
+                case["name"].as_str().unwrap_or_default(),
+                result.err().map(|error| (error.code, error.message, error.path))
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_manifest_defaults_to_tab_and_keeps_widget_preferences_optional() {
+        let mut value = backend_config();
+        value["frontend"] = json!({ "entry": "index.html", "renderer": "web" });
+        let manifest = parse_manifest(json!({
+            "schemaVersion": 1,
+            "kind": "th-mini-app",
+            "name": "Legacy",
+            "frontend": value["frontend"].clone(),
+        }))
+        .expect("legacy manifest");
+        assert_eq!(manifest.frontend.surfaces, vec![ThMiniAppSurface::Tab]);
+        assert!(manifest.frontend.widget.is_none());
+        assert!(manifest.agent.is_none());
+
+        let widget = parse_manifest(json!({
+            "schemaVersion": 1,
+            "kind": "th-mini-app",
+            "name": "Widget",
+            "frontend": {
+                "entry": "index.html",
+                "renderer": "web",
+                "surfaces": ["widget"]
+            }
+        }))
+        .expect("widget manifest");
+        assert_eq!(widget.frontend.surfaces, vec![ThMiniAppSurface::Widget]);
+        assert!(widget.frontend.widget.is_none());
     }
 
     #[test]

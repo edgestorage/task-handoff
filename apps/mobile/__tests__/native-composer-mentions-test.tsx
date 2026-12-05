@@ -150,7 +150,7 @@ test('resource candidates merge behind composer capabilities with stable orderin
   const hook = await renderHook(() => useComposerMentions(context, 'build'));
 
   await waitFor(() => expect(resourceMentionCatalog).toHaveBeenCalledWith('i', 's', 'build', expect.anything()));
-  await waitFor(() => expect(hook.result.current.candidates.map((candidate) => candidate.kind)).toEqual(['terminal']));
+  await waitFor(() => expect(hook.result.current.candidates.map((candidate) => candidate.kind)).toEqual(['terminal', 'ai-session']));
   expect(hook.result.current.resourcesFailed).toBe(false);
 });
 

@@ -26,6 +26,10 @@
       "types": "./src/binding.ts",
       "default": "./src/binding.ts"
     },
+    "./agent": {
+      "types": "./src/agent.ts",
+      "default": "./src/agent.ts"
+    },
     "./errors": {
       "types": "./src/errors.ts",
       "default": "./src/errors.ts"

@@ -47,6 +47,18 @@ test("th-mini-app Agent tools resolve package paths inside the session workspace
       projectPath: "app",
       storyId: null,
     });
+    await service.invoke(current, "th_mini_app_describe", { appId: "th_mini_app_1" });
+    await service.invoke(current, "th_mini_app_present", { appId: "th_mini_app_1" });
+    await service.invoke(current, "th_mini_app_read", {
+      appId: "th_mini_app_1",
+      name: "workspace.read",
+      arguments: { path: "README.md" },
+    });
+    await service.invoke(current, "th_mini_app_invoke", {
+      appId: "th_mini_app_1",
+      name: "workspace.write",
+    });
+    await service.invoke(current, "th_mini_app_close", {});
 
     assert.deepEqual(calls[0], { tool: "th_mini_app_list", args: { page: 1, pageSize: 20 } });
     assert.deepEqual(calls[1]?.args, {
@@ -59,6 +71,13 @@ test("th-mini-app Agent tools resolve package paths inside the session workspace
       projectPath: fs.realpathSync(path.join(root, "app")),
       storyId: null,
     });
+    assert.deepEqual(calls.slice(3), [
+      { tool: "th_mini_app_describe", args: { appId: "th_mini_app_1" } },
+      { tool: "th_mini_app_present", args: { appId: "th_mini_app_1" } },
+      { tool: "th_mini_app_read", args: { appId: "th_mini_app_1", name: "workspace.read", arguments: { path: "README.md" } } },
+      { tool: "th_mini_app_invoke", args: { appId: "th_mini_app_1", name: "workspace.write", arguments: {} } },
+      { tool: "th_mini_app_close", args: {} },
+    ]);
 
     await assert.rejects(
       () => service.invoke(current, "th_mini_app_update", { appId: "th_mini_app_1", expectedRevision: 1 }),

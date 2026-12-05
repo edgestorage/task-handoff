@@ -35,7 +35,38 @@ import {
 } from "@task-handoff/protocol/th-mini-app-internal";
 import { parseThMiniAppBridgeDebugInvokeResult } from "@task-handoff/protocol/th-mini-app-internal";
 import type { ControlledInstance } from "@task-handoff/protocol/control-plane";
+import {
+  compileThMiniAppJsonSchema,
+  thMiniAppAgentToolDirectory,
+  thMiniAppWidgetPreferences,
+  type ThMiniAppAgentToolDescriptor,
+  type ThMiniAppManifest,
+} from "@task-handoff/th-mini-app-protocol";
+import {
+  ThMiniAppAgentInvocationClaimInputSchema,
+  ThMiniAppAgentInvocationClaimSchema,
+  ThMiniAppAgentInvocationCancelledEventSchema,
+  ThMiniAppAgentInvocationListSchema,
+  ThMiniAppAgentInvocationRequestEventSchema,
+  ThMiniAppAgentInvocationResultInputSchema,
+  ThMiniAppAgentInvocationResultAcceptedSchema,
+  ThMiniAppInstanceAgentCancelInputSchema,
+  ThMiniAppInstanceAgentCancelResultSchema,
+  ThMiniAppInstanceAgentInvokeInputSchema,
+  ThMiniAppInstanceAgentInvokeResultSchema,
+  ThMiniAppToolCallResultSchema,
+  publicThMiniAppToolError,
+  thMiniAppToolErrorResult,
+  thMiniAppToolSuccessResult,
+  validateThMiniAppToolCallResult,
+  type ThMiniAppAgentInvocationRequestEvent,
+  type ThMiniAppAgentToolCatalog,
+  type ThMiniAppSessionWidgetSnapshot,
+  type ThMiniAppToolCallResult,
+  type ThMiniAppWidgetEligibility,
+} from "@task-handoff/protocol/th-mini-app-widget";
 import type { NodeAgentState } from "../state.ts";
+import type { AiSessionProjectionReader } from "../events.ts";
 import { projectThMiniAppEvent } from "./project.ts";
 import type { ThMiniAppRepository } from "./store.ts";
 
@@ -46,6 +77,17 @@ type ThMiniAppServiceOptions = {
   resolveInstanceWeb: (instance: ControlledInstance) => Promise<string>;
   publish: (event: unknown) => void;
   onAppChanged?: (instanceId: string, appId: string) => void;
+  aiSessionProjection?: AiSessionProjectionReader;
+};
+
+type ThMiniAppAgentToolMode = "read" | "invoke";
+
+type PendingAgentInvocation = {
+  request: ThMiniAppAgentInvocationRequestEvent;
+  descriptor: ThMiniAppAgentToolDescriptor;
+  claimToken?: string;
+  resolve: (result: ThMiniAppToolCallResult) => void;
+  timer: ReturnType<typeof setTimeout>;
 };
 
 type ThMiniAppBridgeStartRequest = {
@@ -67,6 +109,23 @@ function requireRuntimePath(value: string, field: string) {
   return value;
 }
 
+function revisionMetadataFromManifest(manifest: ThMiniAppManifest) {
+  const widget = thMiniAppWidgetPreferences(manifest);
+  return {
+    surfaces: [...manifest.frontend.surfaces],
+    ...(widget ? { widget } : {}),
+    agentTools: thMiniAppAgentToolDirectory(manifest),
+  };
+}
+
+function agentToolErrorResult(
+  code: Parameters<typeof publicThMiniAppToolError>[0],
+  message: string,
+  options: { appId?: string; appRevision?: number; tool?: string; retryable?: boolean } = {},
+) {
+  return thMiniAppToolErrorResult(publicThMiniAppToolError(code, message, options));
+}
+
 export class ThMiniAppService {
   private readonly state: NodeAgentState;
   private readonly repository: ThMiniAppRepository;
@@ -74,6 +133,8 @@ export class ThMiniAppService {
   private readonly resolveInstanceWeb: (instance: ControlledInstance) => Promise<string>;
   private readonly publish: ThMiniAppServiceOptions["publish"];
   private readonly onAppChanged: ThMiniAppServiceOptions["onAppChanged"];
+  private readonly aiSessionProjection: ThMiniAppServiceOptions["aiSessionProjection"];
+  private readonly pendingAgentInvocations = new Map<string, PendingAgentInvocation>();
   private readonly bridgeSessions = new Map<string, {
     instanceId: string;
     appId: string;
@@ -89,6 +150,7 @@ export class ThMiniAppService {
     this.resolveInstanceWeb = options.resolveInstanceWeb;
     this.publish = options.publish;
     this.onAppChanged = options.onAppChanged;
+    this.aiSessionProjection = options.aiSessionProjection;
   }
 
   snapshot(instanceId: string) {
@@ -103,12 +165,219 @@ export class ThMiniAppService {
 
   async listAgentApps(instanceId: string) {
     this.state.requireInstance(instanceId);
-    return this.repository.list(instanceId);
+    const records = await this.repository.list(instanceId);
+    return Promise.all(records.map(async (record) => ({
+      record,
+      metadata: await this.repository.getRevisionMetadata(instanceId, record.id, record.revision),
+    })));
   }
 
   async get(instanceId: string, appId: string) {
     this.state.requireInstance(instanceId);
     return this.repository.get(instanceId, appId);
+  }
+
+  async getAgentApp(instanceId: string, appId: string) {
+    const record = await this.get(instanceId, appId);
+    if (!record) return undefined;
+    return {
+      record,
+      metadata: await this.repository.getRevisionMetadata(instanceId, appId, record.revision),
+    };
+  }
+
+  async widgetEligibility(instanceId: string): Promise<ThMiniAppWidgetEligibility> {
+    this.state.requireInstance(instanceId);
+    return this.repository.widgetEligibility(instanceId);
+  }
+
+  async agentToolCatalog(instanceId: string, appId: string): Promise<ThMiniAppAgentToolCatalog> {
+    this.state.requireInstance(instanceId);
+    const catalog = await this.repository.agentToolCatalog(instanceId, appId);
+    if (!catalog) throw serviceError("TH_MINI_APP_NOT_FOUND", "TH Mini App was not found.", 404);
+    return catalog;
+  }
+
+  async sessionWidget(instanceId: string, sessionId: string): Promise<ThMiniAppSessionWidgetSnapshot> {
+    this.requireAiSession(instanceId, sessionId);
+    return this.repository.sessionWidget(instanceId, sessionId);
+  }
+
+  async presentSessionWidget(instanceId: string, sessionId: string, appId: string) {
+    this.requireAiSession(instanceId, sessionId);
+    const change = await this.repository.presentSessionWidget(instanceId, sessionId, appId);
+    if (change.changed) {
+      this.failPendingAgentInvocations(instanceId, sessionId, "The session Widget changed before the frontend tool completed.");
+      this.publishSessionWidgetChange(instanceId, sessionId, change.snapshot, change.reason);
+    }
+    return change;
+  }
+
+  async dismissSessionWidget(instanceId: string, sessionId: string, expectedRevision?: number) {
+    this.requireAiSession(instanceId, sessionId);
+    const change = await this.repository.clearSessionWidget(instanceId, sessionId, expectedRevision);
+    if (change.snapshot.widget === null) {
+      this.failPendingAgentInvocations(instanceId, sessionId, "The session Widget was closed before the frontend tool completed.");
+    }
+    if (change.changed) this.publishSessionWidgetChange(instanceId, sessionId, change.snapshot, change.reason);
+    return change;
+  }
+
+  async removeSessionWidgetsForSessions(instanceId: string, sessionIds: readonly string[]) {
+    for (const sessionId of sessionIds) {
+      this.failPendingAgentInvocations(instanceId, sessionId, "The AI Session was removed before the frontend tool completed.");
+    }
+    return this.repository.removeSessionWidgets(instanceId, sessionIds);
+  }
+
+  async agentInvocationSnapshot(instanceId: string, sessionId: string) {
+    this.requireAiSession(instanceId, sessionId);
+    return ThMiniAppAgentInvocationListSchema.parse({
+      instanceId,
+      sessionId,
+      invocations: [...this.pendingAgentInvocations.values()]
+        .filter((entry) => entry.request.instanceId === instanceId
+          && entry.request.sessionId === sessionId
+          && entry.claimToken === undefined
+          && Date.parse(entry.request.expiresAt) > Date.now())
+        .map((entry) => entry.request)
+        .slice(-64),
+    });
+  }
+
+  async claimAgentInvocation(instanceId: string, sessionId: string, input: unknown) {
+    this.requireAiSession(instanceId, sessionId);
+    const parsed = ThMiniAppAgentInvocationClaimInputSchema.parse(input);
+    if (parsed.sessionId !== sessionId) {
+      throw serviceError("TH_MINI_APP_INVOCATION_SESSION_MISMATCH", "The invocation does not belong to this AI Session.", 409);
+    }
+    const entry = [...this.pendingAgentInvocations.values()].find((candidate) =>
+      candidate.request.instanceId === instanceId
+      && candidate.request.sessionId === sessionId
+      && candidate.request.invocationId === parsed.invocationId
+      && candidate.request.appId === parsed.appId
+      && candidate.request.appRevision === parsed.appRevision
+      && Date.parse(candidate.request.expiresAt) > Date.now());
+    if (!entry) {
+      throw serviceError("TH_MINI_APP_INVOCATION_NOT_FOUND", "There is no pending TH Mini App invocation for this Widget.", 404);
+    }
+    if (entry.claimToken) {
+      throw serviceError("TH_MINI_APP_INVOCATION_CLAIMED", "The TH Mini App invocation was already claimed.", 409);
+    }
+    const sessionWidget = await this.repository.sessionWidget(instanceId, sessionId);
+    if (!sessionWidget.widget
+      || sessionWidget.widget.appId !== parsed.appId
+      || sessionWidget.widget.appRevision !== parsed.appRevision) {
+      throw serviceError(
+        "TH_MINI_APP_INVOCATION_NOT_FOUND",
+        "The TH Mini App Widget is not mounted at the invocation revision.",
+        409,
+      );
+    }
+    entry.claimToken = crypto.randomBytes(24).toString("base64url");
+    return ThMiniAppAgentInvocationClaimSchema.parse({ claimToken: entry.claimToken, invocation: entry.request });
+  }
+
+  async completeAgentInvocation(instanceId: string, sessionId: string, input: unknown) {
+    this.requireAiSession(instanceId, sessionId);
+    const parsed = ThMiniAppAgentInvocationResultInputSchema.parse(input);
+    const entry = [...this.pendingAgentInvocations.values()].find((candidate) =>
+      candidate.request.instanceId === instanceId
+      && candidate.request.sessionId === sessionId
+      && candidate.claimToken === parsed.claimToken);
+    if (!entry) {
+      throw serviceError("TH_MINI_APP_INVOCATION_NOT_FOUND", "The claimed TH Mini App invocation was not found.", 404);
+    }
+    this.pendingAgentInvocations.delete(entry.request.invocationId);
+    clearTimeout(entry.timer);
+    try {
+      entry.resolve(validateThMiniAppToolCallResult(
+        parsed.result,
+        entry.descriptor.outputSchema,
+        entry.descriptor.maxOutputBytes,
+      ));
+    } catch (error) {
+      entry.resolve(agentToolErrorResult(
+        "AGENT_TOOL_OUTPUT_INVALID",
+        error instanceof Error ? error.message : "The TH Mini App frontend tool returned an invalid result.",
+        { appId: entry.request.appId, appRevision: entry.request.appRevision, tool: entry.request.tool },
+      ));
+    }
+    return ThMiniAppAgentInvocationResultAcceptedSchema.parse({ accepted: true });
+  }
+
+  async invokeAgentTool(
+    instanceId: string,
+    sessionId: string,
+    appId: string,
+    toolName: string,
+    args: Record<string, unknown>,
+    mode: ThMiniAppAgentToolMode,
+    signal?: AbortSignal,
+  ): Promise<ThMiniAppToolCallResult> {
+    const session = this.requireAiSession(instanceId, sessionId);
+    void session;
+    const record = await this.repository.get(instanceId, appId);
+    if (!record || record.status !== "active") {
+      return agentToolErrorResult("AGENT_TOOL_NOT_FOUND", "The TH Mini App was not found or is archived.", { appId, tool: toolName });
+    }
+    const metadata = await this.repository.getRevisionMetadata(instanceId, appId, record.revision);
+    const descriptor = metadata?.agentTools.find((candidate) => candidate.name === toolName);
+    if (!descriptor) {
+      return agentToolErrorResult("AGENT_TOOL_NOT_FOUND", `TH Mini App tool ${toolName} is not declared.`, {
+        appId,
+        appRevision: record.revision,
+        tool: toolName,
+      });
+    }
+    if (mode === "read" && descriptor.annotations.readOnlyHint !== true) {
+      return agentToolErrorResult("AGENT_TOOL_READ_ONLY_MISMATCH", "This TH Mini App tool is not read-only; use th_mini_app_invoke.", {
+        appId, appRevision: record.revision, tool: toolName,
+      });
+    }
+    if (mode === "invoke" && descriptor.annotations.readOnlyHint === true) {
+      return agentToolErrorResult("AGENT_TOOL_READ_ONLY_MISMATCH", "This TH Mini App tool is read-only; use th_mini_app_read.", {
+        appId, appRevision: record.revision, tool: toolName,
+      });
+    }
+    const input = compileThMiniAppJsonSchema(descriptor.inputSchema).safeParse(args);
+    if (!input.success) {
+      return agentToolErrorResult("AGENT_TOOL_INPUT_INVALID", "The TH Mini App tool arguments do not match its input schema.", {
+        appId, appRevision: record.revision, tool: toolName,
+      });
+    }
+    if (signal?.aborted) {
+      return agentToolErrorResult("AGENT_TOOL_CANCELLED", "The TH Mini App agent tool call was cancelled.", {
+        appId, appRevision: record.revision, tool: toolName,
+      });
+    }
+    try {
+      await this.presentSessionWidget(instanceId, sessionId, appId);
+    } catch (error) {
+      if ((error as { code?: unknown })?.code === "TH_MINI_APP_WIDGET_UNSUPPORTED" && descriptor.implementation === "backend") {
+        // Tab-only Apps can still expose backend tools; there is no Widget to present.
+      } else {
+        return agentToolErrorResult("AGENT_SURFACE_UNAVAILABLE", error instanceof Error ? error.message : "The session Widget could not be presented.", {
+          appId, appRevision: record.revision, tool: toolName,
+        });
+      }
+    }
+    if (descriptor.implementation === "backend") {
+      const result = await this.invokeBackendAgentTool(instanceId, sessionId, record, descriptor, args, mode, signal);
+      this.publish({
+        type: "th-mini-app.agent-invoked",
+        invocationId: crypto.randomUUID(),
+        instanceId,
+        sessionId,
+        appId,
+        appRevision: record.revision,
+        tool: toolName,
+        annotations: descriptor.annotations,
+        isError: result.isError,
+      });
+      return result;
+    }
+    return this.relayFrontendAgentTool(instanceId, sessionId, record, descriptor, args, mode, signal);
   }
 
   async create(instanceId: string, input: ThMiniAppCreateWireInput) {
@@ -123,9 +392,11 @@ export class ThMiniAppService {
       manifestDigest: appRevision.manifestDigest,
       frontend: appRevision.frontend,
       ...(appRevision.backend ? { backend: appRevision.backend } : {}),
+      metadata: revisionMetadataFromManifest(manifest),
     });
     void this.publishChanged(instanceId, record.id, record.stateRevision);
     this.onAppChanged?.(instanceId, record.id);
+    void this.reconcileSessionWidgets(instanceId, record.id);
     return record;
   }
 
@@ -148,9 +419,11 @@ export class ThMiniAppService {
       ...(manifest.description ? { description: manifest.description } : {}),
       frontend: appRevision.frontend,
       ...(appRevision.backend ? { backend: appRevision.backend } : {}),
+      metadata: revisionMetadataFromManifest(manifest),
     });
     void this.publishChanged(instanceId, record.id, record.stateRevision);
     this.onAppChanged?.(instanceId, record.id);
+    void this.reconcileSessionWidgets(instanceId, record.id);
     return record;
   }
 
@@ -177,6 +450,7 @@ export class ThMiniAppService {
     const record = await this.repository.archive(instanceId, appId);
     void this.publishChanged(instanceId, record.id, record.stateRevision);
     this.onAppChanged?.(instanceId, record.id);
+    void this.reconcileSessionWidgets(instanceId, record.id);
     return record;
   }
 
@@ -184,6 +458,7 @@ export class ThMiniAppService {
     const record = await this.repository.restore(instanceId, appId);
     void this.publishChanged(instanceId, record.id, record.stateRevision);
     this.onAppChanged?.(instanceId, record.id);
+    void this.reconcileSessionWidgets(instanceId, record.id);
     return record;
   }
 
@@ -191,6 +466,7 @@ export class ThMiniAppService {
     const record = await this.repository.delete(instanceId, appId);
     void this.publishChanged(instanceId, record.id, record.stateRevision + 1);
     this.onAppChanged?.(instanceId, record.id);
+    void this.reconcileSessionWidgets(instanceId, record.id);
     void this.collectGarbage(instanceId).catch(() => undefined);
     return record;
   }
@@ -459,6 +735,196 @@ export class ThMiniAppService {
     return this.state.requireInstance(instanceId);
   }
 
+  private requireAiSession(instanceId: string, sessionId: string) {
+    const instance = this.requireInstance(instanceId);
+    const sessions = this.aiSessionProjection?.aiSessionSnapshot(instanceId)?.sessions ?? instance.aiSessions.sessions;
+    const session = sessions.find((candidate) => candidate.id === sessionId);
+    if (!session) throw serviceError("AI_SESSION_NOT_FOUND", "AI Session was not found in the authoritative instance snapshot.", 404);
+    return session;
+  }
+
+  private publishSessionWidgetChange(
+    instanceId: string,
+    sessionId: string,
+    snapshot: ThMiniAppSessionWidgetSnapshot,
+    reason: "present" | "replaced" | "cleared" | "revision-changed" | "app-unavailable",
+  ) {
+    this.publish({
+      type: "th-mini-app.session-widget.changed",
+      instanceId,
+      sessionId,
+      revision: snapshot.revision,
+      reason,
+      widget: snapshot.widget,
+    });
+  }
+
+  private async reconcileSessionWidgets(instanceId: string, appId: string) {
+    const changes = await this.repository.reconcileSessionWidgetsForApp(instanceId, appId);
+    for (const change of changes) {
+      this.failPendingAgentInvocations(
+        instanceId,
+        change.snapshot.sessionId,
+        "The session Widget revision became unavailable before the frontend tool completed.",
+      );
+      this.publishSessionWidgetChange(instanceId, change.snapshot.sessionId, change.snapshot, change.reason);
+    }
+  }
+
+  private failPendingAgentInvocations(instanceId: string, sessionId: string, message: string) {
+    for (const [invocationId, entry] of this.pendingAgentInvocations) {
+      if (entry.request.instanceId !== instanceId || entry.request.sessionId !== sessionId) continue;
+      this.pendingAgentInvocations.delete(invocationId);
+      clearTimeout(entry.timer);
+      entry.resolve(agentToolErrorResult("AGENT_SURFACE_LOST", message, {
+        appId: entry.request.appId,
+        appRevision: entry.request.appRevision,
+        tool: entry.request.tool,
+      }));
+    }
+  }
+
+  private async invokeBackendAgentTool(
+    instanceId: string,
+    sessionId: string,
+    record: NonNullable<Awaited<ReturnType<ThMiniAppRepository["get"]>>>,
+    descriptor: ThMiniAppAgentToolDescriptor,
+    args: Record<string, unknown>,
+    mode: ThMiniAppAgentToolMode,
+    signal?: AbortSignal,
+  ): Promise<ThMiniAppToolCallResult> {
+    const instance = this.requireInstance(instanceId);
+    const body = ThMiniAppInstanceAgentInvokeInputSchema.parse({
+      appId: record.id,
+      appRevision: record.revision,
+      manifestDigest: record.manifestDigest,
+      frontendDigest: record.frontend.digest,
+      ...(record.backend ? { backendDigest: record.backend.digest } : {}),
+      tool: descriptor.name,
+      mode,
+      arguments: args,
+      requestId: crypto.randomUUID(),
+      timeoutMs: descriptor.timeoutMs,
+    });
+    const cancelOnAbort = () => {
+      void this.cancelBackendAgentTool(instance, body.requestId);
+    };
+    signal?.addEventListener("abort", cancelOnAbort, { once: true });
+    try {
+      return ThMiniAppInstanceAgentInvokeResultSchema.parse(await this.instanceRequest(
+        instance,
+        "/api/internal/node-agent/th-mini-apps/agent/invoke",
+        {
+          method: "POST",
+          body: {
+            ...body,
+            sessionId,
+            ...(record.storyId ? { storyId: record.storyId } : {}),
+          },
+          ...(signal ? { signal } : {}),
+        },
+      ));
+    } catch (error) {
+      if (signal?.aborted) {
+        return agentToolErrorResult("AGENT_TOOL_CANCELLED", "The TH Mini App backend tool call was cancelled.", {
+          appId: record.id, appRevision: record.revision, tool: descriptor.name,
+        });
+      }
+      const code = typeof (error as { code?: unknown })?.code === "string" ? String((error as { code: string }).code) : "";
+      if (code === "AGENT_TOOL_TIMEOUT") {
+        return agentToolErrorResult("AGENT_TOOL_TIMEOUT", "The TH Mini App backend tool timed out.", {
+          appId: record.id, appRevision: record.revision, tool: descriptor.name, retryable: true,
+        });
+      }
+      return agentToolErrorResult("AGENT_TOOL_EXECUTION_FAILED", error instanceof Error ? error.message : "The TH Mini App backend tool failed.", {
+        appId: record.id, appRevision: record.revision, tool: descriptor.name,
+      });
+    } finally {
+      signal?.removeEventListener("abort", cancelOnAbort);
+    }
+  }
+
+  private async cancelBackendAgentTool(instance: ControlledInstance, requestId: string) {
+    try {
+      await this.instanceRequest(instance, "/api/internal/node-agent/th-mini-apps/agent/cancel", {
+        method: "POST",
+        body: ThMiniAppInstanceAgentCancelInputSchema.parse({ requestId }),
+      }).then((result) => ThMiniAppInstanceAgentCancelResultSchema.parse(result));
+    } catch {
+      // The controlled instance may already have finished or disappeared; the caller is already gone.
+    }
+  }
+
+  private async relayFrontendAgentTool(
+    instanceId: string,
+    sessionId: string,
+    record: NonNullable<Awaited<ReturnType<ThMiniAppRepository["get"]>>>,
+    descriptor: ThMiniAppAgentToolDescriptor,
+    args: Record<string, unknown>,
+    mode: ThMiniAppAgentToolMode,
+    signal?: AbortSignal,
+  ): Promise<ThMiniAppToolCallResult> {
+    const invocationId = `agent_invocation_${crypto.randomUUID()}`;
+    const timeoutMs = Math.min(Math.max(descriptor.timeoutMs, 1_000), 60_000);
+    const expiresAt = new Date(Date.now() + timeoutMs).toISOString();
+    const request = ThMiniAppAgentInvocationRequestEventSchema.parse({
+      type: "th-mini-app.agent-invocation.requested",
+      invocationId,
+      instanceId,
+      sessionId,
+      appId: record.id,
+      appRevision: record.revision,
+      tool: descriptor.name,
+      mode,
+      arguments: args,
+      expiresAt,
+    });
+    if (signal?.aborted) {
+      return agentToolErrorResult("AGENT_TOOL_CANCELLED", "The TH Mini App frontend tool call was cancelled.", {
+        appId: record.id, appRevision: record.revision, tool: descriptor.name,
+      });
+    }
+    const result = await new Promise<ThMiniAppToolCallResult>((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let settled = false;
+      let onAbort: (() => void) | undefined;
+      const settle = (value: ThMiniAppToolCallResult) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        if (onAbort) signal?.removeEventListener("abort", onAbort);
+        resolve(value);
+      };
+      onAbort = () => {
+        this.pendingAgentInvocations.delete(invocationId);
+        this.publish(ThMiniAppAgentInvocationCancelledEventSchema.parse({
+          type: "th-mini-app.agent-invocation.cancelled",
+          invocationId,
+          instanceId,
+          sessionId,
+          appId: record.id,
+          appRevision: record.revision,
+          tool: descriptor.name,
+        }));
+        settle(agentToolErrorResult("AGENT_TOOL_CANCELLED", "The TH Mini App frontend tool call was cancelled.", {
+          appId: record.id, appRevision: record.revision, tool: descriptor.name,
+        }));
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      timer = setTimeout(() => {
+        this.pendingAgentInvocations.delete(invocationId);
+        settle(agentToolErrorResult(
+          "AGENT_SURFACE_UNAVAILABLE",
+          "No mounted Control Plane Widget claimed the TH Mini App frontend tool call. Open the AI Session and keep the Widget visible.",
+          { appId: record.id, appRevision: record.revision, tool: descriptor.name, retryable: true },
+        ));
+      }, timeoutMs);
+      this.pendingAgentInvocations.set(invocationId, { request, descriptor, resolve: settle, timer });
+      this.publish(request);
+    });
+    return result;
+  }
+
   private async authoritativeBridgeBinding(instanceId: string, appId: string, binding: ThMiniAppBridgeBinding) {
     const record = await this.repository.get(instanceId, appId);
     if (!record) throw serviceError("TH_MINI_APP_NOT_FOUND", "TH Mini App was not found.", 404);
@@ -493,7 +959,11 @@ export class ThMiniAppService {
     return ThMiniAppPreparedRevisionSchema.parse(prepared);
   }
 
-  private async instanceRequest(instance: ControlledInstance, route: string, options: { method?: string; body?: unknown } = {}) {
+  private async instanceRequest(
+    instance: ControlledInstance,
+    route: string,
+    options: { method?: string; body?: unknown; signal?: AbortSignal } = {},
+  ) {
     if (!instance.registrationToken) throw serviceError("TH_MINI_APP_INSTANCE_UNAVAILABLE", "The controlled instance has no registration token.", 503);
     const base = await this.resolveInstanceWeb(instance);
     let response: Response;
@@ -505,7 +975,9 @@ export class ThMiniAppService {
           ...(options.body === undefined ? {} : { "content-type": "application/json" }),
         },
         ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
-        signal: AbortSignal.timeout(60_000),
+        signal: options.signal
+          ? AbortSignal.any([options.signal, AbortSignal.timeout(60_000)])
+          : AbortSignal.timeout(60_000),
       });
     } catch (error) {
       throw serviceError("TH_MINI_APP_INSTANCE_UNAVAILABLE", "The controlled instance is unavailable.", 503, {

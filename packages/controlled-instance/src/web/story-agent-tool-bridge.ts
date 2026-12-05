@@ -163,7 +163,7 @@ export class StoryAgentToolBridge {
                 ),
               )
               : isThMiniAppAgentToolName(input.tool)
-                ? await this.options.thMiniAppService.invoke(session, input.tool, input.arguments)
+                ? await this.options.thMiniAppService.invoke(session, input.tool, input.arguments, request.signal)
                 : await this.options.service.invoke(session, input.tool, input.arguments);
         return { data };
       } catch (error) {
@@ -234,7 +234,7 @@ export class StoryAgentToolBridge {
         if (!threadId) throw Object.assign(new Error("Codex did not provide a thread identity for the TH Mini App tool call."), { code: "AI_SESSION_IDENTITY_REQUIRED", statusCode: 400 });
         const session = this.options.resolveSession("codex", threadId);
         if (!session) throw Object.assign(new Error("AI Session was not found for the TH Mini App tool call."), { code: "AI_SESSION_NOT_FOUND", statusCode: 404 });
-        const result = TH_MINI_APP_AGENT_TOOL_SCHEMAS[name].output.parse(await this.options.thMiniAppService.invoke(session, name, args));
+        const result = TH_MINI_APP_AGENT_TOOL_SCHEMAS[name].output.parse(await this.options.thMiniAppService.invoke(session, name, args, extra.signal));
         return { content: [{ type: "text" as const, text: JSON.stringify(result) }], structuredContent: result };
       });
     }

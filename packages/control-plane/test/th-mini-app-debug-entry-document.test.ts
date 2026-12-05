@@ -86,6 +86,7 @@ test("Electron debug transport authorizes a Bridge session for a frontend-only T
       frontendDigest: digest,
       entryPath: "index.html",
       hasBackend: false,
+      agentTools: [],
       entryDocumentAuthorized: false,
       bridgeTransport: "message-port",
       expiresAtMs: Date.now() + 60_000,

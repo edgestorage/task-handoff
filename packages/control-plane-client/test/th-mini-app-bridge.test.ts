@@ -12,6 +12,10 @@ import {
   createThMiniAppWebViewBootstrapScript,
   createThMiniAppWebViewResponseScript,
 } from "../src/th-mini-app-bridge.ts";
+import {
+  TH_MINI_APP_AGENT_CHANNEL,
+  TH_MINI_APP_AGENT_CHANNEL_VERSION,
+} from "@task-handoff/th-mini-app-protocol";
 
 const bridge = { invoke: true, cancel: true, catalog: true } as const;
 const token = "test-token-0123456789abcdef";
@@ -78,7 +82,7 @@ function bridgeApi() {
   };
 }
 
-function createPortBootstrapContext(capabilities = bridge, nonce = handshakeNonce) {
+function createPortBootstrapContext(capabilities = bridge, nonce = handshakeNonce, agentTools: string[] = []) {
   const port1 = new TestMessagePort();
   const port2 = new TestMessagePort();
   const handshakes: Array<{ message: Record<string, unknown>; transfer: unknown[]; targetOrigin: unknown }> = [];
@@ -92,11 +96,12 @@ function createPortBootstrapContext(capabilities = bridge, nonce = handshakeNonc
     port1 = port1;
     port2 = port2;
   }
-  vm.runInNewContext(createThMiniAppBridgePortBootstrapScript(catalog, capabilities, nonce), {
+  vm.runInNewContext(createThMiniAppBridgePortBootstrapScript(catalog, capabilities, nonce, agentTools), {
     window: windowObject,
     document: { addEventListener: () => undefined, currentScript: { remove: () => undefined } },
     crypto: { randomUUID: () => "request-from-app" },
     MessageChannel: MessageChannelStub,
+    AbortController,
     Map,
     Set,
     Promise,
@@ -255,6 +260,189 @@ test("the Web bootstrap exposes the shared thMiniApp SDK façade, not the old Br
   assert.equal(handshakes[0]?.transfer.length, 1);
   assert.equal(handshakes[0]?.transfer[0], port2);
   assert.equal(port1.onmessage === null, false);
+});
+
+test("a Widget frontend can register and answer declared agent tools without a backend", async () => {
+  const { windowObject, port1 } = createPortBootstrapContext(
+    { invoke: false, cancel: false, catalog: false },
+    handshakeNonce,
+    ["lookup.weather"],
+  );
+  const sdk = windowObject.thMiniApp as {
+    agent: {
+      tools: string[];
+      register(tool: string, handler: (args: Record<string, unknown>, context: { signal: AbortSignal }) => unknown): () => void;
+      onInvoked(listener: (event: Record<string, unknown>) => void): () => void;
+    };
+  };
+  assert.deepEqual(Array.from(sdk.agent.tools), ["lookup.weather"]);
+  assert.throws(
+    () => sdk.agent.register("lookup.unknown", () => undefined),
+    (error: any) => error.code === "agent_tool_not_declared",
+  );
+  sdk.agent.register("lookup.weather", (args) => ({ text: `Weather in ${String(args.city)}` }));
+
+  let invoked: Record<string, unknown> | undefined;
+  sdk.agent.onInvoked((event) => { invoked = event; });
+  port1.onmessage?.({
+    data: {
+      channel: TH_MINI_APP_AGENT_CHANNEL,
+      version: TH_MINI_APP_AGENT_CHANNEL_VERSION,
+      type: "agent.invoke",
+      requestId: "agent-runtime-1",
+      tool: "lookup.weather",
+      arguments: { city: "Shanghai" },
+    },
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.deepEqual(JSON.parse(JSON.stringify(port1.messages.find((message: any) => message.type === "agent.response"))), {
+    channel: TH_MINI_APP_AGENT_CHANNEL,
+    version: TH_MINI_APP_AGENT_CHANNEL_VERSION,
+    type: "agent.response",
+    requestId: "agent-runtime-1",
+    ok: true,
+    result: {
+      content: [{ type: "text", text: "{\"text\":\"Weather in Shanghai\"}" }],
+      structuredContent: { text: "Weather in Shanghai" },
+      isError: false,
+    },
+  });
+
+  port1.onmessage?.({
+    data: {
+      channel: TH_MINI_APP_AGENT_CHANNEL,
+      version: TH_MINI_APP_AGENT_CHANNEL_VERSION,
+      type: "agent.invoked",
+      invocationId: "backend-call-1",
+      tool: "items.list",
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      isError: false,
+    },
+  });
+  assert.equal(invoked?.invocationId, "backend-call-1");
+  assert.equal(invoked?.tool, "items.list");
+});
+
+test("agent cancellation reaches the frontend handler and rejects the pending host call", async () => {
+  const port = new TestMessagePort();
+  const host = createThMiniAppBridgePortHost({
+    instanceId: "ins_1",
+    appId: "th_mini_app_1",
+    sessionId: "bridge_1",
+    handshakeNonce,
+    capabilities: bridge,
+    api: bridgeApi() as never,
+  });
+  const hello = {
+    channel: TH_MINI_APP_BRIDGE_HANDSHAKE_CHANNEL,
+    version: TH_MINI_APP_BRIDGE_HANDSHAKE_VERSION,
+    type: "hello",
+    nonce: handshakeNonce,
+  };
+  assert.equal(host.acceptHandshake(hello, port as unknown as MessagePort), true);
+  const pending = host.invokeAgentTool({
+    requestId: "agent-cancel-1",
+    tool: "lookup.weather",
+    arguments: { city: "Shanghai" },
+    timeoutMs: 5_000,
+  });
+  assert.equal(host.cancelAgentTool("agent-cancel-1"), true);
+  await assert.rejects(pending, (error: any) => error.code === "AGENT_TOOL_CANCELLED");
+  assert.deepEqual(port.messages.find((message: any) => message.type === "agent.cancel"), {
+    channel: TH_MINI_APP_AGENT_CHANNEL,
+    version: TH_MINI_APP_AGENT_CHANNEL_VERSION,
+    type: "agent.cancel",
+    requestId: "agent-cancel-1",
+  });
+  assert.equal(host.cancelAgentTool("agent-cancel-1"), false);
+
+  const { windowObject, port1 } = createPortBootstrapContext(
+    { invoke: false, cancel: false, catalog: false },
+    handshakeNonce,
+    ["lookup.weather"],
+  );
+  const sdk = windowObject.thMiniApp as {
+    agent: {
+      register(tool: string, handler: (args: Record<string, unknown>, context: { signal: AbortSignal }) => unknown): () => void;
+    };
+  };
+  let signal: AbortSignal | undefined;
+  sdk.agent.register("lookup.weather", (_args, context) => {
+    signal = context.signal;
+    return new Promise((_resolve, reject) => {
+      context.signal.addEventListener("abort", () => reject(Object.assign(new Error("cancelled"), { code: "agent_tool_cancelled" })), { once: true });
+    });
+  });
+  port1.onmessage?.({
+    data: {
+      channel: TH_MINI_APP_AGENT_CHANNEL,
+      version: TH_MINI_APP_AGENT_CHANNEL_VERSION,
+      type: "agent.invoke",
+      requestId: "agent-runtime-cancel-1",
+      tool: "lookup.weather",
+      arguments: { city: "Shanghai" },
+    },
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(signal?.aborted, false);
+  port1.onmessage?.({
+    data: {
+      channel: TH_MINI_APP_AGENT_CHANNEL,
+      version: TH_MINI_APP_AGENT_CHANNEL_VERSION,
+      type: "agent.cancel",
+      requestId: "agent-runtime-cancel-1",
+    },
+  });
+  assert.equal(signal?.aborted, true);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(port1.messages.some((message: any) => message.type === "agent.response" && message.requestId === "agent-runtime-cancel-1"), false);
+});
+
+test("the port host relays agent calls and rejects pending calls when the surface closes", async () => {
+  const port = new TestMessagePort();
+  const host = createThMiniAppBridgePortHost({
+    instanceId: "ins_1",
+    appId: "th_mini_app_1",
+    sessionId: "bridge_1",
+    handshakeNonce,
+    capabilities: bridge,
+    api: bridgeApi() as never,
+  });
+  const hello = {
+    channel: TH_MINI_APP_BRIDGE_HANDSHAKE_CHANNEL,
+    version: TH_MINI_APP_BRIDGE_HANDSHAKE_VERSION,
+    type: "hello",
+    nonce: handshakeNonce,
+  };
+  assert.equal(host.acceptHandshake(hello, port as unknown as MessagePort), true);
+  const listener = port.onmessage;
+  const pending = host.invokeAgentTool({ tool: "lookup.weather", arguments: { city: "Shanghai" }, timeoutMs: 5_000 });
+  const request = port.messages.find((message: any) => message.type === "agent.invoke") as Record<string, any>;
+  assert.equal(request?.tool, "lookup.weather");
+  assert.deepEqual(request?.arguments, { city: "Shanghai" });
+  listener?.({
+    data: {
+      channel: TH_MINI_APP_AGENT_CHANNEL,
+      version: TH_MINI_APP_AGENT_CHANNEL_VERSION,
+      type: "agent.response",
+      requestId: request?.requestId,
+      ok: true,
+      result: {
+        content: [{ type: "text", text: "{\"text\":\"clear\"}" }],
+        structuredContent: { text: "clear" },
+        isError: false,
+      },
+    },
+  });
+  assert.deepEqual(await pending, {
+    content: [{ type: "text", text: "{\"text\":\"clear\"}" }],
+    structuredContent: { text: "clear" },
+    isError: false,
+  });
+
+  const lost = host.invokeAgentTool({ tool: "lookup.weather", arguments: { city: "Beijing" }, timeoutMs: 5_000 });
+  host.close();
+  await assert.rejects(lost, (error: any) => error.code === "AGENT_SURFACE_LOST");
 });
 
 test("Web MessagePort and mobile WebView hosts expose the same SDK surface", () => {

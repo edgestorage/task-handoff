@@ -52,6 +52,13 @@ export const ThMiniAppCapabilitiesSchema = z
     renderers: z.array(z.string().trim().min(1).max(64)).default([]),
     engines: z.array(ThMiniAppEngineCapabilitySchema).max(32).default([]),
     bridge: ThMiniAppBridgeCapabilitiesSchema.default({ invoke: false, cancel: false, catalog: false }),
+    surfaces: z
+      .object({
+        widget: z.boolean().default(false),
+      })
+      .passthrough()
+      .default({ widget: false }),
+    agentTools: z.boolean().default(false),
   })
   .passthrough();
 export type ThMiniAppCapabilities = z.infer<typeof ThMiniAppCapabilitiesSchema>;
@@ -62,6 +69,8 @@ export function unsupportedThMiniAppCapabilities(): ThMiniAppCapabilities {
     renderers: [],
     engines: [],
     bridge: { invoke: false, cancel: false, catalog: false },
+    surfaces: { widget: false },
+    agentTools: false,
   };
 }
 
@@ -72,7 +81,19 @@ export function supportedThMiniAppCapabilities(options: { engines?: readonly ThM
     renderers: ["web"],
     engines: (options.engines || []).map((engine) => ThMiniAppEngineCapabilitySchema.parse(engine)),
     bridge: { invoke: true, cancel: true, catalog: true },
+    surfaces: { widget: true },
+    agentTools: true,
   };
+}
+
+export function thMiniAppSupportsWidgetSurface(capabilities: ThMiniAppCapabilities | undefined) {
+  return capabilities?.protocolVersion === TH_MINI_APP_PROTOCOL_VERSION
+    && capabilities.renderers.includes("web")
+    && capabilities.surfaces.widget === true;
+}
+
+export function thMiniAppSupportsAgentTools(capabilities: ThMiniAppCapabilities | undefined) {
+  return thMiniAppSupportsWidgetSurface(capabilities) && capabilities?.agentTools === true;
 }
 
 export const ThMiniAppEventType = {

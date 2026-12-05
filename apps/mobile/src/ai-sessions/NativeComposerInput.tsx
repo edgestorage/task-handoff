@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View, type NativeSyntheticEvent, type ScrollViewProps, type StyleProp, type ViewStyle } from 'react-native';
-import { File, Folder, LayoutGrid, MessagesSquare, Puzzle, SquareTerminal, Zap } from 'lucide-react-native';
+import { File, Folder, Globe, LayoutGrid, MessagesSquare, Puzzle, SquareTerminal, Zap } from 'lucide-react-native';
 import { mentionCandidateKey, mentionTokenAt, type ComposerMentionCandidate } from '@task-handoff/control-plane-client';
 import { supportsAiSessionMentionReferenceKind } from '@task-handoff/protocol/ai-session-provider-capabilities';
 import { AI_SESSION_MAX_MENTION_SPANS, AI_SESSION_MAX_REFERENCES, AiSessionReferenceSchema, aiSessionReferencesForMentions, readAiSessionMentionSpans, type AiSessionMentionSpan } from '@task-handoff/protocol/ai-sessions';
@@ -18,6 +18,7 @@ const mentionIcons = {
   plugin: Puzzle,
   terminal: SquareTerminal,
   'ai-session': MessagesSquare,
+  'browser-tab': Globe,
 };
 
 export function useNativeComposerInput({ enabled, text, mentions, onChange }: {

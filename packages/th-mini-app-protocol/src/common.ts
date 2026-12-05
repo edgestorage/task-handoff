@@ -6,6 +6,10 @@ export const TH_MINI_APP_BACKEND_ABI_VERSION = 1;
 export const TH_MINI_APP_MANIFEST_FILE = "th-mini-app.json";
 export const TH_MINI_APP_MAX_METHODS = 128;
 export const TH_MINI_APP_MAX_FRONTEND_PAGES = 128;
+export const TH_MINI_APP_DEFAULT_WIDGET_MIN_HEIGHT = 200;
+export const TH_MINI_APP_DEFAULT_WIDGET_HEIGHT = 360;
+export const TH_MINI_APP_DEFAULT_WIDGET_MAX_HEIGHT = 720;
+export const TH_MINI_APP_MAX_WIDGET_HEIGHT = 1_200;
 export const TH_MINI_APP_MAX_INPUT_BYTES = 1024 * 1024;
 export const TH_MINI_APP_DEFAULT_TIMEOUT_MS = 30_000;
 export const TH_MINI_APP_MAX_TIMEOUT_MS = 5 * 60_000;
@@ -29,6 +33,14 @@ export const ThMiniAppMethodIdSchema = z
   .min(1)
   .max(120)
   .regex(/^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/, "Method IDs use lowercase letters, digits, dots, underscores, or dashes.");
+
+/** MCP-compatible public tool name; backend tools use a valid method ID as their name. */
+export const ThMiniAppAgentToolNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "Tool names use letters, digits, dots, underscores, or dashes.");
 
 export const ThMiniAppCapabilitySchema = z.enum([
   "storage",

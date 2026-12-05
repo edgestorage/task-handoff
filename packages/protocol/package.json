@@ -178,6 +178,10 @@
       "types": "./src/th-mini-app-debug.ts",
       "default": "./src/th-mini-app-debug.ts"
     },
+    "./th-mini-app-widget": {
+      "types": "./src/th-mini-app-widget.ts",
+      "default": "./src/th-mini-app-widget.ts"
+    },
     "./story-agent-authorization": {
       "types": "./src/story-agent-authorization.ts",
       "default": "./src/story-agent-authorization.ts"

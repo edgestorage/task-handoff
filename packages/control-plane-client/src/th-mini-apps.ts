@@ -48,6 +48,21 @@ import {
   type ThMiniAppDebugHostRequestInput,
   type ThMiniAppDebugSessionActivateInput,
 } from "@task-handoff/protocol/th-mini-app-debug";
+import {
+  ThMiniAppAgentInvocationClaimInputSchema,
+  ThMiniAppAgentInvocationClaimSchema,
+  ThMiniAppAgentInvocationListSchema,
+  ThMiniAppAgentInvocationResultAcceptedSchema,
+  ThMiniAppAgentInvocationResultInputSchema,
+  ThMiniAppAgentToolCatalogSchema,
+  ThMiniAppSessionWidgetChangeSchema,
+  ThMiniAppSessionWidgetDismissInputSchema,
+  ThMiniAppSessionWidgetSnapshotSchema,
+  ThMiniAppWidgetEligibilitySchema,
+  type ThMiniAppAgentInvocationClaimInput,
+  type ThMiniAppAgentInvocationResultInput,
+  type ThMiniAppSessionWidgetDismissInput,
+} from "@task-handoff/protocol/th-mini-app-widget";
 
 const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema }).strict();
 
@@ -68,6 +83,10 @@ function instanceDebugBase(instanceId: string) {
   return `${thMiniAppBase(instanceId)}/debug`;
 }
 
+function sessionWidgetBase(instanceId: string, sessionId: string) {
+  return `/api/controlled-instances/${encodeURIComponent(instanceId)}/ai-sessions/${encodeURIComponent(sessionId)}/th-mini-app-widget`;
+}
+
 export function createControlPlaneThMiniAppsApi(transport: ControlPlaneClientTransport) {
   const requestData = async <T>(path: string, schema: z.ZodType<T>, init?: RequestInit) =>
     (await transport.request(path, DataSchema(schema), init)).data;
@@ -82,6 +101,39 @@ export function createControlPlaneThMiniAppsApi(transport: ControlPlaneClientTra
     },
     settings(instanceId: string, signal?: AbortSignal) {
       return requestData(`${thMiniAppBase(instanceId)}/settings`, ThMiniAppSettingsSchema, { signal });
+    },
+    widgetEligibility(instanceId: string, signal?: AbortSignal) {
+      return requestData(`${thMiniAppBase(instanceId)}/widgets`, ThMiniAppWidgetEligibilitySchema, { signal });
+    },
+    agentToolCatalog(instanceId: string, appId: string, signal?: AbortSignal) {
+      return requestData(`${thMiniAppBase(instanceId)}/${encodeURIComponent(appId)}/agent-tools`, ThMiniAppAgentToolCatalogSchema, { signal });
+    },
+    sessionWidget(instanceId: string, sessionId: string, signal?: AbortSignal) {
+      return requestData(sessionWidgetBase(instanceId, sessionId), ThMiniAppSessionWidgetSnapshotSchema, { signal });
+    },
+    dismissSessionWidget(instanceId: string, sessionId: string, input: ThMiniAppSessionWidgetDismissInput = {}) {
+      return requestData(
+        sessionWidgetBase(instanceId, sessionId),
+        ThMiniAppSessionWidgetChangeSchema,
+        jsonRequest("DELETE", ThMiniAppSessionWidgetDismissInputSchema.parse(input)),
+      );
+    },
+    agentInvocations(instanceId: string, sessionId: string, signal?: AbortSignal) {
+      return requestData(`${sessionWidgetBase(instanceId, sessionId)}/invocations`, ThMiniAppAgentInvocationListSchema, { signal });
+    },
+    claimAgentInvocation(instanceId: string, sessionId: string, input: ThMiniAppAgentInvocationClaimInput) {
+      return requestData(
+        `${sessionWidgetBase(instanceId, sessionId)}/invocations/claim`,
+        ThMiniAppAgentInvocationClaimSchema,
+        jsonRequest("POST", ThMiniAppAgentInvocationClaimInputSchema.parse({ ...input, sessionId })),
+      );
+    },
+    completeAgentInvocation(instanceId: string, sessionId: string, input: ThMiniAppAgentInvocationResultInput) {
+      return requestData(
+        `${sessionWidgetBase(instanceId, sessionId)}/invocations/result`,
+        ThMiniAppAgentInvocationResultAcceptedSchema,
+        jsonRequest("POST", ThMiniAppAgentInvocationResultInputSchema.parse(input)),
+      );
     },
     updateSettings(instanceId: string, input: ThMiniAppSettingsUpdateInput) {
       return requestData(

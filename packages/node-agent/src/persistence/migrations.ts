@@ -704,6 +704,28 @@ const storyAutomationSenderProvenance = `
 ALTER TABLE na_story_automation_runs ADD COLUMN sender_control_plane_id TEXT;
 `;
 
+// Existing revisions are tab-only and expose no agent tools. Metadata is
+// derived from the immutable manifest and committed with the same revision row.
+const thMiniAppWidgetMetadata = `
+ALTER TABLE na_th_mini_app_revisions ADD COLUMN surfaces_json TEXT NOT NULL DEFAULT '["tab"]';
+ALTER TABLE na_th_mini_app_revisions ADD COLUMN widget_json TEXT;
+ALTER TABLE na_th_mini_app_revisions ADD COLUMN agent_tools_json TEXT NOT NULL DEFAULT '[]';
+`;
+
+const thMiniAppSessionWidgets = `
+CREATE TABLE na_th_mini_app_session_widgets (
+  instance_id TEXT NOT NULL,
+  ai_session_id TEXT NOT NULL,
+  app_id TEXT,
+  app_revision INTEGER,
+  revision INTEGER NOT NULL CHECK(revision >= 1),
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(instance_id, ai_session_id),
+  CHECK((app_id IS NULL AND app_revision IS NULL) OR (app_id IS NOT NULL AND app_revision IS NOT NULL AND app_revision > 0))
+);
+CREATE INDEX na_th_mini_app_session_widgets_app_idx ON na_th_mini_app_session_widgets(instance_id, app_id, app_revision);
+`;
+
 // All Node Agent domains share this immutable migration sequence.
 export const nodeAgentMigrations = [
   migration("0001_story_domain", initialStoryDomain),
@@ -739,4 +761,6 @@ export const nodeAgentMigrations = [
   migration("0027_th_mini_app_single_manifest_revision", thMiniAppSingleManifestRevision, { foreignKeysOff: true }),
   migration("0028_assistant_story_domain", assistantStoryDomain),
   migration("0029_story_automation_sender_provenance", storyAutomationSenderProvenance),
+  migration("0030_th_mini_app_widget_metadata", thMiniAppWidgetMetadata),
+  migration("0031_th_mini_app_session_widgets", thMiniAppSessionWidgets),
 ] as const;

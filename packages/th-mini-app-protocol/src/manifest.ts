@@ -3,6 +3,9 @@ import {
   TH_MINI_APP_BACKEND_ABI_VERSION,
   TH_MINI_APP_DEFAULT_MAX_OUTPUT_BYTES,
   TH_MINI_APP_DEFAULT_TIMEOUT_MS,
+  TH_MINI_APP_DEFAULT_WIDGET_HEIGHT,
+  TH_MINI_APP_DEFAULT_WIDGET_MAX_HEIGHT,
+  TH_MINI_APP_DEFAULT_WIDGET_MIN_HEIGHT,
   TH_MINI_APP_MANIFEST_FILE,
   TH_MINI_APP_MAX_FRONTEND_PAGES,
   TH_MINI_APP_MAX_METHODS,
@@ -10,6 +13,7 @@ import {
   TH_MINI_APP_MAX_TIMEOUT_MS,
   TH_MINI_APP_PACKAGE_SCHEMA_VERSION,
   ThMiniAppCapabilitySchema,
+  ThMiniAppAgentToolNameSchema,
   ThMiniAppDigestSchema,
   ThMiniAppEngineIdSchema,
   ThMiniAppIdSchema,
@@ -32,6 +36,34 @@ export const ThMiniAppHostRequirementsSchema = z
   .strict();
 export type ThMiniAppHostRequirements = z.infer<typeof ThMiniAppHostRequirementsSchema>;
 
+export const ThMiniAppSurfaceSchema = z.enum(["tab", "widget"]);
+export type ThMiniAppSurface = z.infer<typeof ThMiniAppSurfaceSchema>;
+
+export const ThMiniAppWidgetPreferencesSchema = z
+  .object({
+    defaultHeight: z.number().int().positive().max(16_384).default(TH_MINI_APP_DEFAULT_WIDGET_HEIGHT),
+    minHeight: z.number().int().positive().max(16_384).default(TH_MINI_APP_DEFAULT_WIDGET_MIN_HEIGHT),
+    maxHeight: z.number().int().positive().max(16_384).default(TH_MINI_APP_DEFAULT_WIDGET_MAX_HEIGHT),
+  })
+  .strict()
+  .superRefine((widget, context) => {
+    if (widget.minHeight > widget.defaultHeight) {
+      context.addIssue({
+        code: "custom",
+        message: "Widget defaultHeight must be greater than or equal to minHeight.",
+        path: ["defaultHeight"],
+      });
+    }
+    if (widget.defaultHeight > widget.maxHeight) {
+      context.addIssue({
+        code: "custom",
+        message: "Widget defaultHeight must be less than or equal to maxHeight.",
+        path: ["defaultHeight"],
+      });
+    }
+  });
+export type ThMiniAppWidgetPreferences = z.infer<typeof ThMiniAppWidgetPreferencesSchema>;
+
 /**
  * Reserved page descriptor for a future host-managed multi-page frontend.
  * Current hosts still load only `entry` and ignore this catalog.
@@ -53,9 +85,29 @@ export const ThMiniAppFrontendConfigSchema = z
     renderer: z.literal("web"),
     host: ThMiniAppHostRequirementsSchema.optional(),
     pages: z.array(ThMiniAppFrontendPageSchema).min(1).max(TH_MINI_APP_MAX_FRONTEND_PAGES).optional(),
+    surfaces: z.array(ThMiniAppSurfaceSchema).min(1).max(2).default(["tab"]),
+    widget: ThMiniAppWidgetPreferencesSchema.optional(),
   })
   .strict()
   .superRefine((manifest, context) => {
+    const surfaces = new Set<ThMiniAppSurface>();
+    for (const [index, surface] of manifest.surfaces.entries()) {
+      if (surfaces.has(surface)) {
+        context.addIssue({
+          code: "custom",
+          message: `Frontend surface ${surface} is declared more than once.`,
+          path: ["surfaces", index],
+        });
+      }
+      surfaces.add(surface);
+    }
+    if (manifest.widget && !surfaces.has("widget")) {
+      context.addIssue({
+        code: "custom",
+        message: "frontend.widget requires the widget surface.",
+        path: ["widget"],
+      });
+    }
     if (!manifest.pages) return;
     const paths = new Set<string>();
     for (const [index, page] of manifest.pages.entries()) {
@@ -162,6 +214,69 @@ export const ThMiniAppBackendMethodSchema = z
   });
 export type ThMiniAppBackendMethod = z.infer<typeof ThMiniAppBackendMethodSchema>;
 
+export const ThMiniAppToolAnnotationsSchema = z
+  .object({
+    readOnlyHint: z.boolean().default(false),
+    destructiveHint: z.boolean().default(true),
+    idempotentHint: z.boolean().default(false),
+    openWorldHint: z.boolean().default(true),
+  })
+  .strict();
+export type ThMiniAppToolAnnotations = z.infer<typeof ThMiniAppToolAnnotationsSchema>;
+
+const ThMiniAppAgentToolCommonShape = {
+  name: ThMiniAppAgentToolNameSchema,
+  title: z.string().trim().min(1).max(120).optional(),
+  description: z.string().trim().min(1).max(4_000),
+};
+
+export const ThMiniAppBackendAgentToolSchema = z
+  .object({
+    ...ThMiniAppAgentToolCommonShape,
+    implementation: z.literal("backend"),
+  })
+  .strict();
+export type ThMiniAppBackendAgentTool = z.infer<typeof ThMiniAppBackendAgentToolSchema>;
+
+export const ThMiniAppFrontendAgentToolSchema = z
+  .object({
+    ...ThMiniAppAgentToolCommonShape,
+    implementation: z.literal("frontend"),
+    inputSchema: ThMiniAppJsonSchemaSchema,
+    outputSchema: ThMiniAppJsonSchemaSchema,
+    annotations: ThMiniAppToolAnnotationsSchema.optional(),
+    timeoutMs: z.number().int().positive().max(TH_MINI_APP_MAX_TIMEOUT_MS).default(TH_MINI_APP_DEFAULT_TIMEOUT_MS),
+    maxOutputBytes: z.number().int().positive().max(TH_MINI_APP_MAX_OUTPUT_BYTES).default(TH_MINI_APP_DEFAULT_MAX_OUTPUT_BYTES),
+  })
+  .strict()
+  .superRefine((tool, context) => {
+    for (const field of ["inputSchema", "outputSchema"] as const) {
+      try {
+        assertValidThMiniAppJsonSchema(tool[field]);
+      } catch (error) {
+        context.addIssue({
+          code: "custom",
+          message: error instanceof Error ? error.message : String(error),
+          path: [field],
+        });
+      }
+    }
+  });
+export type ThMiniAppFrontendAgentTool = z.infer<typeof ThMiniAppFrontendAgentToolSchema>;
+
+export const ThMiniAppAgentToolSchema = z.discriminatedUnion("implementation", [
+  ThMiniAppBackendAgentToolSchema,
+  ThMiniAppFrontendAgentToolSchema,
+]);
+export type ThMiniAppAgentTool = z.infer<typeof ThMiniAppAgentToolSchema>;
+
+export const ThMiniAppAgentConfigSchema = z
+  .object({
+    tools: z.array(ThMiniAppAgentToolSchema).max(TH_MINI_APP_MAX_METHODS).default([]),
+  })
+  .strict();
+export type ThMiniAppAgentConfig = z.infer<typeof ThMiniAppAgentConfigSchema>;
+
 export const ThMiniAppBackendConfigSchema = z
   .object({
     runtime: ThMiniAppBackendRuntimeSchema,
@@ -195,9 +310,57 @@ export const ThMiniAppManifestSchema = z
     description: z.string().trim().max(500).optional(),
     frontend: ThMiniAppFrontendConfigSchema,
     backend: ThMiniAppBackendConfigSchema.optional(),
+    agent: ThMiniAppAgentConfigSchema.optional(),
+  })
+  .strict()
+  .superRefine((manifest, context) => {
+    const tools = manifest.agent?.tools;
+    if (!tools?.length) return;
+    const names = new Set<string>();
+    const methodIds = new Set(manifest.backend?.methods.map((method) => method.id) ?? []);
+    const hasWidgetSurface = manifest.frontend.surfaces.includes("widget");
+    for (const [index, tool] of tools.entries()) {
+      if (names.has(tool.name)) {
+        context.addIssue({
+          code: "custom",
+          message: `Agent tool name ${tool.name} is declared more than once.`,
+          path: ["agent", "tools", index, "name"],
+        });
+      }
+      names.add(tool.name);
+      if (tool.implementation === "backend" && !methodIds.has(tool.name)) {
+        context.addIssue({
+          code: "custom",
+          message: `Backend agent tool ${tool.name} must reference an existing backend method ID.`,
+          path: ["agent", "tools", index, "name"],
+        });
+      }
+      if (tool.implementation === "frontend" && !hasWidgetSurface) {
+        context.addIssue({
+          code: "custom",
+          message: `Frontend agent tool ${tool.name} requires the widget surface.`,
+          path: ["agent", "tools", index, "implementation"],
+        });
+      }
+    }
+  });
+export type ThMiniAppManifest = z.infer<typeof ThMiniAppManifestSchema>;
+
+/** MCP-shaped, revision-bound descriptor exposed to the agent. */
+export const ThMiniAppAgentToolDescriptorSchema = z
+  .object({
+    name: ThMiniAppAgentToolNameSchema,
+    title: z.string().trim().min(1).max(120),
+    description: z.string().trim().min(1).max(4_000),
+    inputSchema: ThMiniAppJsonSchemaSchema,
+    outputSchema: ThMiniAppJsonSchemaSchema,
+    annotations: ThMiniAppToolAnnotationsSchema,
+    implementation: z.enum(["backend", "frontend"]),
+    timeoutMs: z.number().int().positive().max(TH_MINI_APP_MAX_TIMEOUT_MS),
+    maxOutputBytes: z.number().int().positive().max(TH_MINI_APP_MAX_OUTPUT_BYTES),
   })
   .strict();
-export type ThMiniAppManifest = z.infer<typeof ThMiniAppManifestSchema>;
+export type ThMiniAppAgentToolDescriptor = z.infer<typeof ThMiniAppAgentToolDescriptorSchema>;
 
 export const ThMiniAppArtifactKindSchema = z.enum(["frontend", "backend"]);
 export type ThMiniAppArtifactKind = z.infer<typeof ThMiniAppArtifactKindSchema>;
@@ -338,6 +501,59 @@ export function bindThMiniAppRevision(input: {
 
 export function backendMethodDirectory(backend: ThMiniAppBackendConfig) {
   return backend.methods.map((method) => ({ ...method, capabilities: [...method.capabilities] }));
+}
+
+/** Normalized Widget presentation constraints; defaults apply when the manifest omits the block. */
+export function thMiniAppWidgetPreferences(manifest: ThMiniAppManifest): ThMiniAppWidgetPreferences | undefined {
+  if (!manifest.frontend.surfaces.includes("widget")) return undefined;
+  return ThMiniAppWidgetPreferencesSchema.parse(manifest.frontend.widget ?? {});
+}
+
+function normalizedAnnotations(annotations: ThMiniAppFrontendAgentTool["annotations"]): ThMiniAppToolAnnotations {
+  return ThMiniAppToolAnnotationsSchema.parse(annotations ?? {});
+}
+
+/**
+ * Expands the compact manifest declarations into the immutable MCP-shaped
+ * catalog used for discovery and host-side routing. Backend entries inherit
+ * their execution contract rather than duplicating it in the manifest.
+ */
+export function thMiniAppAgentToolDirectory(manifest: ThMiniAppManifest): ThMiniAppAgentToolDescriptor[] {
+  return (manifest.agent?.tools ?? []).map((tool) => {
+    if (tool.implementation === "backend") {
+      const method = manifest.backend?.methods.find((candidate) => candidate.id === tool.name);
+      if (!method) {
+        throw new Error(`Backend agent tool ${tool.name} has no matching backend method.`);
+      }
+      return ThMiniAppAgentToolDescriptorSchema.parse({
+        name: tool.name,
+        title: tool.title ?? tool.name,
+        description: tool.description,
+        inputSchema: method.inputSchema,
+        outputSchema: method.outputSchema,
+        annotations: {
+          readOnlyHint: method.effect === "read",
+          destructiveHint: method.effect === "write",
+          idempotentHint: method.idempotent,
+          openWorldHint: method.capabilities.includes("http.fetch"),
+        },
+        implementation: "backend",
+        timeoutMs: method.timeoutMs,
+        maxOutputBytes: method.maxOutputBytes,
+      });
+    }
+    return ThMiniAppAgentToolDescriptorSchema.parse({
+      name: tool.name,
+      title: tool.title ?? tool.name,
+      description: tool.description,
+      inputSchema: tool.inputSchema,
+      outputSchema: tool.outputSchema,
+      annotations: normalizedAnnotations(tool.annotations),
+      implementation: "frontend",
+      timeoutMs: tool.timeoutMs,
+      maxOutputBytes: tool.maxOutputBytes,
+    });
+  });
 }
 
 export function isSupportedBackendAbi(abiVersion: number, supported: readonly number[] = [TH_MINI_APP_BACKEND_ABI_VERSION]) {

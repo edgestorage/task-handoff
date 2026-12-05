@@ -3,7 +3,14 @@ import fs from "node:fs";
 import path from "node:path";
 import type { AiSessionCreateCoordinator, AiSessionRegistry } from "@task-handoff/ai-session-runtime";
 import type { AiSessionStatus, AiSessionTimelineItem, AiSessionTurn } from "@task-handoff/protocol/ai-sessions";
-import { TH_MINI_APP_CAPABILITIES, ThMiniAppBackendStatusSchema, ThMiniAppProtocolError, type ThMiniAppCapability } from "@task-handoff/th-mini-app-protocol";
+import {
+  TH_MINI_APP_CAPABILITIES,
+  ThMiniAppBackendStatusSchema,
+  ThMiniAppProtocolError,
+  compileThMiniAppJsonSchema,
+  thMiniAppAgentToolDirectory,
+  type ThMiniAppCapability,
+} from "@task-handoff/th-mini-app-protocol";
 import type { ThMiniAppAiProvider, ThMiniAppHttpProvider, ThMiniAppRuntime, ThMiniAppRuntimeCapabilityOptions } from "@task-handoff/th-mini-app-runtime";
 import { ThMiniAppDebugTraceCollector, loadThMiniAppBackendPackage, type ThMiniAppLoadedBackendPackage } from "@task-handoff/th-mini-app-runtime";
 import {
@@ -31,6 +38,31 @@ import {
 import { z } from "zod";
 import type { ThMiniAppPackageStore } from "./package-store";
 import type { ThMiniAppStorageProvider } from "@task-handoff/th-mini-app-runtime";
+import {
+  ThMiniAppInstanceAgentCancelInputSchema,
+  ThMiniAppInstanceAgentCancelResultSchema,
+  ThMiniAppInstanceAgentInvokeInputSchema,
+  ThMiniAppInstanceAgentInvokeResultSchema,
+  publicThMiniAppToolError,
+  thMiniAppToolErrorResult,
+  thMiniAppToolSuccessResult,
+  type ThMiniAppInstanceAgentCancelInput,
+  type ThMiniAppInstanceAgentCancelResult,
+  type ThMiniAppInstanceAgentInvokeInput,
+  type ThMiniAppInstanceAgentInvokeResult,
+  type ThMiniAppToolErrorCode,
+} from "@task-handoff/protocol/th-mini-app-widget";
+
+export function thMiniAppAgentToolErrorCode(code: string): ThMiniAppToolErrorCode {
+  if (code === "timeout") return "AGENT_TOOL_TIMEOUT";
+  if (code === "cancelled") return "AGENT_TOOL_CANCELLED";
+  if (code === "input_invalid") return "AGENT_TOOL_INPUT_INVALID";
+  if (code === "output_invalid" || code === "limit_exceeded") return "AGENT_TOOL_OUTPUT_INVALID";
+  if (code === "capability_denied") return "AGENT_TOOL_APPROVAL_DENIED";
+  if (code === "capability_unavailable") return "AGENT_TOOL_UNAVAILABLE";
+  if (code === "method_not_found") return "AGENT_TOOL_NOT_FOUND";
+  return "AGENT_TOOL_EXECUTION_FAILED";
+}
 
 type ThMiniAppBridgeErrorOptions = {
   statusCode?: number;
@@ -316,6 +348,128 @@ export class ThMiniAppBridgeController {
   catalog(binding: ThMiniAppBridgeBinding): ThMiniAppBridgeCatalogResult {
     const stored = this.requireSession(binding, "catalog");
     return ThMiniAppBridgeCatalogResultSchema.parse(stored.session.backend);
+  }
+
+  /** Direct agent invocation for a manifest-declared backend tool. No frontend view or ephemeral Bridge session is created. */
+  async invokeAgentTool(rawInput: unknown, signal?: AbortSignal): Promise<ThMiniAppInstanceAgentInvokeResult> {
+    this.prune();
+    const input = ThMiniAppInstanceAgentInvokeInputSchema.parse(rawInput);
+    const manifest = this.store.readManifest(input.manifestDigest).manifest;
+    this.store.readFrontendDelivery(input.manifestDigest, input.frontendDigest);
+    if (Boolean(manifest.backend) !== Boolean(input.backendDigest)) {
+      return thMiniAppToolErrorResult(publicThMiniAppToolError(
+        "AGENT_TOOL_EXECUTION_FAILED",
+        "The backend package does not match the agent tool declaration.",
+        { appId: input.appId, appRevision: input.appRevision, tool: input.tool },
+      ));
+    }
+    const descriptor = thMiniAppAgentToolDirectory(manifest).find((candidate) => candidate.name === input.tool);
+    if (!descriptor) {
+      return thMiniAppToolErrorResult(publicThMiniAppToolError(
+        "AGENT_TOOL_NOT_FOUND",
+        `TH Mini App tool ${input.tool} is not declared.`,
+        { appId: input.appId, appRevision: input.appRevision, tool: input.tool },
+      ));
+    }
+    if (descriptor.implementation !== "backend") {
+      return thMiniAppToolErrorResult(publicThMiniAppToolError(
+        "AGENT_TOOL_UNAVAILABLE",
+        "This TH Mini App tool executes in the frontend Widget.",
+        { appId: input.appId, appRevision: input.appRevision, tool: input.tool },
+      ));
+    }
+    if ((input.mode === "read") !== descriptor.annotations.readOnlyHint) {
+      return thMiniAppToolErrorResult(publicThMiniAppToolError(
+        "AGENT_TOOL_READ_ONLY_MISMATCH",
+        input.mode === "read" ? "This tool is not read-only." : "This tool is read-only; use the read path.",
+        { appId: input.appId, appRevision: input.appRevision, tool: input.tool },
+      ));
+    }
+    const validatedInput = compileThMiniAppJsonSchema(descriptor.inputSchema).safeParse(input.arguments);
+    if (!validatedInput.success) {
+      return thMiniAppToolErrorResult(publicThMiniAppToolError(
+        "AGENT_TOOL_INPUT_INVALID",
+        "The TH Mini App tool arguments do not match its input schema.",
+        { appId: input.appId, appRevision: input.appRevision, tool: input.tool },
+      ));
+    }
+    const backend = input.backendDigest
+      ? loadThMiniAppBackendPackage({
+          root: this.store.readArtifact("backend", input.backendDigest, { verify: true }).root,
+          manifest,
+          manifestDigest: input.manifestDigest,
+          expectedDigest: input.backendDigest,
+        })
+      : undefined;
+    if (!backend) {
+      return thMiniAppToolErrorResult(publicThMiniAppToolError(
+        "AGENT_TOOL_UNAVAILABLE",
+        "This TH Mini App has no backend package.",
+        { appId: input.appId, appRevision: input.appRevision, tool: input.tool },
+      ));
+    }
+    const binding = ThMiniAppBridgeBindingSchema.parse({
+      sessionId: `agent-${input.requestId}`,
+      actorRef: `agent-${input.sessionId ?? "unknown"}`,
+      appId: input.appId,
+      viewId: `agent-view-${input.requestId}`,
+      revision: input.appRevision,
+      manifestDigest: input.manifestDigest,
+      frontendDigest: input.frontendDigest,
+      backendDigest: input.backendDigest,
+      ...(input.storyId ? { storyId: input.storyId } : {}),
+    });
+    const scope: ThMiniAppBridgeScope = {
+      binding,
+      appDataRoot: this.appDataRoot(input.appId),
+      ...(this.workspaceRoot ? { workspaceRoot: this.workspaceRoot } : {}),
+      ...(input.storyId ? { storyId: input.storyId } : {}),
+    };
+    const outcome = await this.runtime.invoke({
+      appId: input.appId,
+      revision: input.appRevision,
+      binding: {
+        appId: input.appId,
+        revision: input.appRevision,
+        backendDigest: backend.digest,
+        providerId: this.providerId,
+      },
+      backend,
+      contextId: `agent:${input.sessionId ?? "unknown"}:${input.requestId}`,
+      requestId: input.requestId,
+      method: input.tool,
+      input: validatedInput.data,
+      ...(input.clientRequestId ? { clientRequestId: input.clientRequestId } : {}),
+      ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
+      ...(signal ? { signal } : {}),
+      capabilities: this.capabilityOptions(scope),
+    });
+    if (!("error" in outcome)) {
+      try {
+        return thMiniAppToolSuccessResult(outcome.result, descriptor.outputSchema);
+      } catch (error) {
+        return thMiniAppToolErrorResult(publicThMiniAppToolError(
+          "AGENT_TOOL_OUTPUT_INVALID",
+          error instanceof Error ? error.message : "The TH Mini App tool result is invalid.",
+          { appId: input.appId, appRevision: input.appRevision, tool: input.tool },
+        ));
+      }
+    } else {
+      const error = outcome.error;
+      const code = thMiniAppAgentToolErrorCode(error.code);
+      return thMiniAppToolErrorResult(publicThMiniAppToolError(code, error.message, {
+        appId: input.appId,
+        appRevision: input.appRevision,
+        tool: input.tool,
+        retryable: error.retryable,
+      }));
+    }
+  }
+
+  /** Cancels a private agent invocation whose caller has gone away. */
+  cancelAgentTool(rawInput: unknown): ThMiniAppInstanceAgentCancelResult {
+    const input: ThMiniAppInstanceAgentCancelInput = ThMiniAppInstanceAgentCancelInputSchema.parse(rawInput);
+    return ThMiniAppInstanceAgentCancelResultSchema.parse({ cancelled: this.runtime.cancel(input.requestId) });
   }
 
   private async backendStatus(backend: ThMiniAppLoadedBackendPackage, scope: ThMiniAppBridgeScope) {

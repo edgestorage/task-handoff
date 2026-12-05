@@ -3,6 +3,8 @@ import test from "node:test";
 import {
   controlledInstanceThMiniAppCapabilities,
   normalizeControlledInstanceCapabilities,
+  supportsControlledInstanceThMiniAppAgentTools,
+  supportsControlledInstanceThMiniAppWidgets,
   supportsControlledInstanceThMiniApps,
 } from "../src/control-plane.ts";
 import {
@@ -84,7 +86,41 @@ test("supported th-mini-app capability declares the isolated web renderer and me
     renderers: ["web"],
     engines: [],
     bridge: { invoke: true, cancel: true, catalog: true },
+    surfaces: { widget: true },
+    agentTools: true,
   });
+});
+
+test("Widget and agent-tool capabilities are additive without disabling existing tabs", () => {
+  const released = {
+    features: {
+      thMiniApps: {
+        protocolVersion: TH_MINI_APP_PROTOCOL_VERSION,
+        renderers: ["web"],
+        bridge: { invoke: true, cancel: true, catalog: true },
+      },
+    },
+  };
+  assert.equal(supportsControlledInstanceThMiniApps(released), true);
+  assert.equal(supportsControlledInstanceThMiniAppWidgets(released), false);
+  assert.equal(supportsControlledInstanceThMiniAppAgentTools(released), false);
+
+  const widgetOnly = {
+    features: {
+      thMiniApps: {
+        protocolVersion: TH_MINI_APP_PROTOCOL_VERSION,
+        renderers: ["web"],
+        surfaces: { widget: true },
+      },
+    },
+  };
+  assert.equal(supportsControlledInstanceThMiniApps(widgetOnly), true);
+  assert.equal(supportsControlledInstanceThMiniAppWidgets(widgetOnly), true);
+  assert.equal(supportsControlledInstanceThMiniAppAgentTools(widgetOnly), false);
+
+  const full = { features: { thMiniApps: supportedThMiniAppCapabilities() } };
+  assert.equal(supportsControlledInstanceThMiniAppWidgets(full), true);
+  assert.equal(supportsControlledInstanceThMiniAppAgentTools(full), true);
 });
 
 test("supported th-mini-app capability publishes only probed engine capabilities", () => {
