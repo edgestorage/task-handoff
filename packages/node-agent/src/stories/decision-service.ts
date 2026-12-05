@@ -13,7 +13,7 @@ import {
   type StoryDecisionExpiredReason,
 } from "@task-handoff/protocol/stories";
 import { supportsAiSessionSendIdempotency, type ControlledInstance } from "@task-handoff/protocol/control-plane";
-import { AI_SESSION_SENDER_CONTROL_PLANE_HEADER } from "@task-handoff/protocol/ai-sessions";
+import { AI_SESSION_SENDER_CONTROL_PLANE_HEADER, isAiSessionRootSession } from "@task-handoff/protocol/ai-sessions";
 import type { NodeAgentState } from "../state.ts";
 import type { NodeAgentRepository, StoryDecisionRecord } from "../persistence/repository.ts";
 import type { StoryDecisionChangedEvent } from "@task-handoff/protocol/stories";
@@ -267,7 +267,7 @@ export class StoryDecisionCommandService {
     return this.state.listInstances().find((instance) => (
       Boolean(instance.registrationToken)
       && (this.aiSessionProjection?.aiSessionSnapshot(instance.id)?.sessions ?? instance.aiSessions.sessions)
-        .some((session) => session.id === sessionId && session.storyId === storyId)
+        .some((session) => session.id === sessionId && session.storyId === storyId && isAiSessionRootSession(session))
     ));
   }
 

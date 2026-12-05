@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isAiSessionResourceMentionKind, type AiSessionReferenceKind, type AiSessionResourceReferenceKind } from "./ai-sessions.ts";
+import { AiSessionSideChatCapabilitiesSchema, normalizeAiSessionSideChatCapabilities } from "./ai-sessions.ts";
 
 const AiSessionCapabilityAgentSchema = z.string().trim().min(1).max(120);
 
@@ -33,12 +34,35 @@ export const AiSessionReasoningEffortCapabilitiesSchema = z.object({
   updateDuringSession: false,
 });
 
-export const AiSessionHierarchyCapabilitiesSchema = z.object({
+const AiSessionHierarchyCapabilitiesDocumentSchema = z.object({
   subagents: z.boolean().default(false),
   nextInputSuggestion: z.boolean().default(false),
   resourceMentions: z.boolean().default(false).catch(false),
   browserTargetMentions: z.boolean().default(false).catch(false),
-}).strip().default({ subagents: false, nextInputSuggestion: false, resourceMentions: false, browserTargetMentions: false });
+}).strip();
+
+export const AiSessionHierarchyCapabilitiesSchema = AiSessionHierarchyCapabilitiesDocumentSchema.default({
+  subagents: false,
+  nextInputSuggestion: false,
+  resourceMentions: false,
+  browserTargetMentions: false,
+});
+
+/**
+ * Consumer opt-in for the authority stream. It extends the provider hierarchy
+ * document because both describe whether children are retained, but sideChats
+ * is owned by the consumer boundary and is never a provider capability.
+ */
+export const AiSessionConsumerHierarchyCapabilitiesSchema = AiSessionHierarchyCapabilitiesDocumentSchema.extend({
+  // Compatibility for v0.0.67: absence hides transient side chats.
+  sideChats: z.boolean().default(false),
+}).strip().default({
+  subagents: false,
+  nextInputSuggestion: false,
+  resourceMentions: false,
+  browserTargetMentions: false,
+  sideChats: false,
+});
 
 function emptyMentionCapabilities() {
   return {
@@ -94,6 +118,12 @@ export const AiSessionProviderCapabilitySchema = z.object({
     // Compatibility for v0.0.31: absence means provider-native rename is unsupported.
     rename: z.boolean().default(false),
     approvalDecisions: z.array(z.enum(["allow", "deny", "skip"])).max(3).default([]),
+    // Compatibility for v0.0.67: absence or a malformed value disables only
+    // the ephemeral side-chat action.
+    sideChat: z.preprocess(
+      (value) => normalizeAiSessionSideChatCapabilities(value),
+      AiSessionSideChatCapabilitiesSchema.optional(),
+    ),
   }).passthrough(),
   // Compatibility for v0.0.28: absence disables only permission-mode UI/actions.
   permissionModes: z.array(z.enum(["ask", "auto-review", "full-access"])).max(3).default([]),
@@ -125,6 +155,7 @@ export type AiSessionProviderCapability = z.infer<typeof AiSessionProviderCapabi
 export type AiSessionModelSelectionCapabilities = z.infer<typeof AiSessionModelSelectionCapabilitiesSchema>;
 export type AiSessionReasoningEffortCapabilities = z.infer<typeof AiSessionReasoningEffortCapabilitiesSchema>;
 export type AiSessionHierarchyCapabilities = z.infer<typeof AiSessionHierarchyCapabilitiesSchema>;
+export type AiSessionConsumerHierarchyCapabilities = z.infer<typeof AiSessionConsumerHierarchyCapabilitiesSchema>;
 export type AiSessionMentionCapabilities = z.infer<typeof AiSessionMentionCapabilitiesSchema>;
 export type AiSessionMentionReferenceCapabilities = z.infer<typeof AiSessionMentionReferenceCapabilitiesSchema>;
 
@@ -236,8 +267,8 @@ export function supportsAiSessionProviderNextInputSuggestion(capability: unknown
   return normalizeAiSessionHierarchyCapabilities(capability).nextInputSuggestion;
 }
 
-export function normalizeAiSessionConsumerHierarchyCapabilities(value: unknown): AiSessionHierarchyCapabilities {
-  return AiSessionHierarchyCapabilitiesSchema.parse(value);
+export function normalizeAiSessionConsumerHierarchyCapabilities(value: unknown): AiSessionConsumerHierarchyCapabilities {
+  return AiSessionConsumerHierarchyCapabilitiesSchema.parse(value);
 }
 
 export function supportsAiSessionConsumerNextInputSuggestion(value: unknown) {

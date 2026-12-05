@@ -1,7 +1,7 @@
 import type {
   ChatSessionBinding,
 } from "@task-handoff/protocol/control-plane";
-import type { AiSessionsSnapshot } from "@task-handoff/protocol/ai-sessions";
+import { isAiSessionRootSession, type AiSessionsSnapshot } from "@task-handoff/protocol/ai-sessions";
 import {
   aiSessionPriority,
   aiSessionStableSortKey,
@@ -99,7 +99,7 @@ export class ControlPlaneChatTargetResolver {
       : undefined;
     const sessions = snapshot && boardInstance
       ? visibleAiSessionsForBoardInstance({ ...instanceWithAppSessions, aiSessions: snapshot })
-      : snapshot?.sessions || [];
+      : snapshot?.sessions.filter(isAiSessionRootSession) || [];
     return sessions.length === 1 ? sessions[0].id : undefined;
   }
 
@@ -144,7 +144,8 @@ export class ControlPlaneChatTargetResolver {
   async findAiSession(sessionId: string) {
     const instances = await this.boardInstancesForBinding({}, { refresh: true });
     for (const instance of instances) {
-      const match = (instance.aiSessions?.sessions || []).find((session) => session.id === sessionId || session.providerSessionId === sessionId);
+      const match = (instance.aiSessions?.sessions || []).filter(isAiSessionRootSession)
+        .find((session) => session.id === sessionId || session.providerSessionId === sessionId);
       if (match) {
         return { instance, session: match };
       }

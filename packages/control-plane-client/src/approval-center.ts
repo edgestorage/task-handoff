@@ -4,6 +4,7 @@ import type {
 import type { ControlPlaneAiSessionSummary } from "./ai-sessions.ts";
 import { isAiSessionApprovalPending } from "./ai-session-state.ts";
 import { directoryAiSessionProviderCapability } from "@task-handoff/protocol/control-plane-directory";
+import { isAiSessionRootSession } from "@task-handoff/protocol/ai-sessions";
 import type { ApprovalRequest } from "@task-handoff/protocol/operation-approvals";
 import type { CloudDeviceTrustRequest, CloudDeviceTrustRoleOption, CloudDeviceTrustSnapshot } from "@task-handoff/protocol/device-trust";
 import type { NodeAgentControlPlaneTrustRequest, NodeAgentControlPlaneTrustSnapshot } from "@task-handoff/protocol/node-agent-control-plane-trust";
@@ -183,7 +184,7 @@ export function aiSessionApprovalItems(
   controlPlaneId: string,
   instances: readonly AiSessionApprovalSourceInstance[],
 ): AiSessionApprovalItem[] {
-  return mergeApprovalCenterItems(instances.flatMap((instance) => instance.aiSessions.sessions.flatMap((session) => {
+  return mergeApprovalCenterItems(instances.flatMap((instance) => instance.aiSessions.sessions.filter(isAiSessionRootSession).flatMap((session) => {
     const decisions = aiSessionApprovalDecisions(session, instance.capabilities);
     return decisions.length ? [{
       type: "ai-session-approval" as const,

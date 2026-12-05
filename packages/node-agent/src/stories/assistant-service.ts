@@ -15,6 +15,7 @@ import {
 } from "@task-handoff/protocol/assistant-stories";
 import { DEFAULT_STORY_AGENT_TOOL_POLICY } from "@task-handoff/protocol/story-agent-tools";
 import { createId } from "@task-handoff/runtime-shared/persistence/store";
+import { isAiSessionRootSession } from "@task-handoff/protocol/ai-sessions";
 import type { NodeAgentState } from "../state.ts";
 import { resolveInstanceFolder } from "../instances/instance-folder.ts";
 import type { NodeAgentRepository } from "../persistence/repository.ts";
@@ -185,7 +186,7 @@ export class AssistantStoryService {
     const policy = await this.executionPolicy(input.storyId, input.instanceId);
     if (!policy) return;
     const instance = this.state.requireInstance(input.instanceId);
-    const session = instance.aiSessions.sessions.find((candidate) => candidate.id === input.sessionId);
+    const session = instance.aiSessions.sessions.find((candidate) => candidate.id === input.sessionId && isAiSessionRootSession(candidate));
     if (!session) throw assistantError("ASSISTANT_STORY_SESSION_NOT_FOUND", "AI Session was not found in the authoritative instance snapshot.", 404);
     if (session.cwdFolderId !== policy.cwdFolderId || (session.cwd !== undefined && path.resolve(session.cwd) !== path.resolve(policy.runtimeCwd))) {
       throw assistantError("ASSISTANT_STORY_SESSION_CONFLICT", "AI Session workspace does not match the assistant binding.", 409);

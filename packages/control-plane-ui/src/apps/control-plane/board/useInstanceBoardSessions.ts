@@ -1,4 +1,5 @@
 import { reactive, type ComputedRef, type Ref } from "vue";
+import { isAiSessionSideChat } from "@task-handoff/protocol/ai-sessions";
 import type { InstanceWithAiSessions } from "../../../api/types";
 import type { Translate } from "../../../i18n/status";
 import type { SupportedLocale } from "../../../i18n/locale";
@@ -25,7 +26,7 @@ export function useInstanceBoardSessions({ boardInteractive, boardSessionKeys, b
 
   function boardSessions(instance: InstanceWithAiSessions): BoardSessionTab[] {
     const appSessions = buildAppSessionTabs(instance, t);
-    const aiSessions = sortedAiSessions(instance.aiSessions.sessions);
+    const aiSessions = sortedAiSessions(instance.aiSessions.sessions.filter((session) => !isAiSessionSideChat(session)));
     const aiSessionTab: BoardSessionTab | undefined = aiSessions.length ? {
       aiSessions,
       key: "ai-sessions",
@@ -43,7 +44,7 @@ export function useInstanceBoardSessions({ boardInteractive, boardSessionKeys, b
   }
 
   function boardAiSessions(instance: InstanceWithAiSessions) {
-    return sortedAiSessions(instance.aiSessions.sessions);
+    return sortedAiSessions(instance.aiSessions.sessions.filter((session) => !isAiSessionSideChat(session)));
   }
 
   function boardPrimaryAiSession(instance: InstanceWithAiSessions) {

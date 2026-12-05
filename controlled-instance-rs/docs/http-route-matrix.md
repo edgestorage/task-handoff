@@ -248,7 +248,7 @@ This section freezes 202 explicit Node registrations at tag `v0.0.47`, including
 
 ## Target-current Node extensions after `v0.0.47`
 
-These 67 registrations are outside the pinned `v0.0.47` release snapshot.
+These 73 registrations are outside the pinned `v0.0.47` release snapshot.
 
 | Method | Path | Auth | Transport | Success / notes |
 | --- | --- | --- | --- | --- |
@@ -268,9 +268,13 @@ These 67 registrations are outside the pinned `v0.0.47` release snapshot.
 | `GET` | `/api/ai-sessions/:id/active-message` | Web | JSON | 200, no-store; null when no active assistant message |
 | `GET` | `/api/apps/sessions/:id/repository/files/content` | Web | File | 200 or 206 |
 | `GET` | `/api/apps/sessions/:id/terminal-snapshot` | Web | JSON | 200 |
+| `GET` | `/api/ai-sessions/:id/mentions/browser-targets` | Web | JSON | 200 |
 | `GET` | `/api/ai-sessions/:id/mentions/resources` | Web | JSON | 200 |
 | `GET` | `/api/ai-sessions/:id/turns/:turnId/tool-activity` | Web | JSON | 200 |
 | `POST` | `/api/ai-sessions/:id/unread` | Web | JSON | 200 |
+| `GET` | `/api/ai-sessions/:id/side-chats` | Web | JSON | 200 |
+| `POST` | `/api/ai-sessions/:id/side-chats` | Web | JSON | 201 |
+| `DELETE` | `/api/ai-sessions/:id/side-chats/:sideChatId` | Web | JSON | 200 |
 | `POST` | `/api/repository/ai-session-workspace/mentions/files` | Web | JSON | 200 |
 | `PUT` | `/api/internal/ai-session-next-input-suggestion-settings` | Node Agent | JSON | 200 |
 | `POST` | `/api/internal/node-agent/story-ai-sessions/closed-summaries` | Node Agent | JSON | 200 |
@@ -338,7 +342,7 @@ These 67 registrations are outside the pinned `v0.0.47` release snapshot.
 - HTTP, WebSocket, Node Agent, private model/config, agent-tool, App Runtime, repository, Trigger, Config Sync, Story and Git credential domains have Rust handlers and contract tests in their owning crates.
 - AI Session message and Timeline deltas use the same 20-50ms coalescing window (32ms default), insertion order, authoritative-event flush and `event-source-close` behavior as Node. Diagnostics expose the live coalescer counters instead of placeholders.
 - Non-`/api` paths use the frozen UI's `index.html` with HTTP `200` for SPA route refreshes; unmatched `/api/*` paths remain structured `404` responses.
-- Tests compare the pinned release snapshot, the 270-route target-current matrix, and the Node/Rust registrations. Compatibility fixtures still need a separate per-route body/error corpus; registration parity alone is not a behavioral differential proof.
+- Tests compare the pinned release snapshot, the 274-route target-current matrix, and the Node/Rust registrations. Compatibility fixtures still need a separate per-route body/error corpus; registration parity alone is not a behavioral differential proof.
 
 ## Remaining fixture work
 

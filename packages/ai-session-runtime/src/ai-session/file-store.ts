@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import writeFileAtomic from "write-file-atomic";
-import type { AiSessionStatus } from "@task-handoff/protocol/ai-sessions";
+import { isAiSessionSideChat, type AiSessionStatus } from "@task-handoff/protocol/ai-sessions";
 import { AiSessionIdentityIndex, providerSessionIdentity } from "./identity-index";
 import { decodePersistedAiSession, encodePersistedAiSession } from "./persistence";
 
@@ -155,6 +155,7 @@ function readJson(filePath: string): unknown {
 export class AiSessionFileStore {
   readonly dir: string;
   private readonly sessions = new Map<string, AiSessionStatus>();
+  private readonly ephemeralIds = new Set<string>();
   private readonly index = new AiSessionIdentityIndex();
   private readonly selectProviderCandidate: (sessions: readonly AiSessionStatus[]) => AiSessionStatus | undefined;
 
@@ -181,9 +182,19 @@ export class AiSessionFileStore {
       .sort((lhs, rhs) => Date.parse(rhs.updatedAt) - Date.parse(lhs.updatedAt));
   }
 
-  save(session: AiSessionStatus) {
+  save(session: AiSessionStatus, options: { ephemeral?: boolean } = {}) {
     assertSafeSessionId(session.id);
     let committed: AiSessionStatus | undefined;
+    if (options.ephemeral) {
+      committed = decodePersistedAiSession(session);
+      if (!committed) {
+        throw new Error(`Failed to decode ephemeral AI session ${JSON.stringify(session.id)}`);
+      }
+      this.ephemeralIds.add(committed.id);
+      this.sessions.set(committed.id, committed);
+      this.index.replace(committed);
+      return committed;
+    }
     try {
       this.ensureDirectory();
       const persisted = encodePersistedAiSession(session);
@@ -198,6 +209,7 @@ export class AiSessionFileStore {
     } catch (error) {
       throw error instanceof AiSessionPersistenceError ? error : AiSessionPersistenceError.from(error, session.id);
     }
+    this.ephemeralIds.delete(committed.id);
     this.sessions.set(committed.id, committed);
     this.index.replace(committed);
     return committed;
@@ -226,6 +238,7 @@ export class AiSessionFileStore {
       }
     }
     this.sessions.delete(id);
+    this.ephemeralIds.delete(id);
     this.index.remove(id);
     return existed;
   }
@@ -267,6 +280,16 @@ export class AiSessionFileStore {
       const expectedId = name.slice(0, -".json".length);
       const session = decodePersistedAiSession(readJson(path.join(this.dir, name)));
       if (session?.id === expectedId) {
+        if (isAiSessionSideChat(session)) {
+          // Compatibility for v0.0.67: never restore an ephemeral side chat
+          // from a stale persisted record left by another build.
+          try {
+            fs.rmSync(path.join(this.dir, name));
+          } catch {
+            // The in-memory authority below still excludes the record.
+          }
+          continue;
+        }
         this.sessions.set(session.id, session);
       }
     }

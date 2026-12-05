@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { RepositorySessionKind } from "@task-handoff/protocol/repository";
+import { isAiSessionSideChat } from "@task-handoff/protocol/ai-sessions";
 import type { InstanceWithAiSessions } from "../../../api/types";
 import type { StorySelection } from "./storySelection";
 
@@ -53,6 +54,12 @@ export const StoryRemoteDesktopResourceRefSchema = AiSessionResourceIdentitySche
 }).strict();
 export type StoryRemoteDesktopResourceRef = z.infer<typeof StoryRemoteDesktopResourceRefSchema>;
 
+export const StorySideChatResourceRefSchema = InstanceResourceIdentitySchema.extend({
+  kind: z.literal("side-chat"),
+  parentAiSessionId: z.string().trim().min(1).max(160),
+  sideChatSessionId: z.string().trim().min(1).max(160),
+}).strict();
+
 export const StoryResourceRefSchema = z.discriminatedUnion("kind", [
   StoryAppResourceRefSchema,
   StoryThMiniAppResourceRefSchema,
@@ -60,6 +67,7 @@ export const StoryResourceRefSchema = z.discriminatedUnion("kind", [
   StoryRepositoryResourceRefSchema,
   StoryEmbeddedBrowserResourceRefSchema,
   StoryRemoteDesktopResourceRefSchema,
+  StorySideChatResourceRefSchema,
 ]);
 
 export type StoryAppResourceRef = z.infer<typeof StoryAppResourceRefSchema>;
@@ -67,12 +75,13 @@ export type StoryThMiniAppResourceRef = z.infer<typeof StoryThMiniAppResourceRef
 export type StoryThMiniAppCatalogResourceRef = z.infer<typeof StoryThMiniAppCatalogResourceRefSchema>;
 export type StoryRepositoryResourceRef = z.infer<typeof StoryRepositoryResourceRefSchema>;
 export type StoryEmbeddedBrowserResourceRef = z.infer<typeof StoryEmbeddedBrowserResourceRefSchema>;
+export type StorySideChatResourceRef = z.infer<typeof StorySideChatResourceRefSchema>;
 export type StoryResourceRef = z.infer<typeof StoryResourceRefSchema>;
 
 type StoryBrowserSessionOwner = {
   id: string;
   nodeId: string;
-  aiSessions: { sessions: readonly { id: string; storyId?: string }[] };
+  aiSessions: { sessions: readonly { id: string; storyId?: string; lineage?: { kind: "fork" | "subagent" | "side-chat" } }[] };
 };
 
 /**
@@ -87,7 +96,7 @@ export function storySessionSelectionForAiSession(
   instances: readonly StoryBrowserSessionOwner[],
 ): Extract<StorySelection, { kind: "session" }> | undefined {
   const instance = instances.find((candidate) => candidate.id === instanceId);
-  const session = instance?.aiSessions.sessions.find((candidate) => candidate.id === aiSessionId);
+  const session = instance?.aiSessions.sessions.find((candidate) => candidate.id === aiSessionId && !isAiSessionSideChat(candidate));
   if (!instance || !session?.storyId) return undefined;
   return {
     kind: "session",
@@ -135,6 +144,8 @@ export function storyResourceKey(resource: StoryResourceRef) {
       ? [resource.aiSessionId, resource.instanceId, resource.kind]
     : resource.kind === "remote-desktop"
       ? [resource.aiSessionId, resource.instanceId, resource.kind]
+    : resource.kind === "side-chat"
+      ? [resource.parentAiSessionId, resource.instanceId, resource.kind, resource.sideChatSessionId]
     : resource.kind === "embedded-browser"
       ? [resource.aiSessionId, resource.instanceId, resource.kind, resource.browserTabId]
       : repositoryResourceKeyParts(resource));
@@ -162,6 +173,15 @@ export function parseStoryResourceKey(key: string): StoryResourceRef | undefined
     }
     if (value[2] === "remote-desktop") {
       const parsed = StoryRemoteDesktopResourceRefSchema.safeParse({ aiSessionId: value[0], instanceId: value[1], kind: value[2] });
+      return parsed.success ? parsed.data : undefined;
+    }
+    if (value[2] === "side-chat") {
+      const parsed = StorySideChatResourceRefSchema.safeParse({
+        parentAiSessionId: value[0],
+        instanceId: value[1],
+        kind: value[2],
+        sideChatSessionId: value[3],
+      });
       return parsed.success ? parsed.data : undefined;
     }
     if (value[2] === "embedded-browser") {
@@ -248,8 +268,15 @@ export async function closeStoryResourceTarget(
     closeRemoteDesktop: (resource: StoryRemoteDesktopResourceRef) => void;
     closeThMiniApp: (resource: StoryThMiniAppResourceRef) => void;
     closeThMiniAppCatalog?: (resource: StoryThMiniAppCatalogResourceRef) => void;
+    closeSideChat: (resource: StorySideChatResourceRef) => Promise<unknown>;
+    closePendingSideChat?: (resource: StorySideChatResourceRef) => boolean;
   },
 ) {
+  if (resource.kind === "side-chat") {
+    if (actions.closePendingSideChat?.(resource)) return;
+    await actions.closeSideChat(resource);
+    return;
+  }
   if (resource.kind === "th-mini-app-catalog") {
     actions.closeThMiniAppCatalog?.(resource);
     return;

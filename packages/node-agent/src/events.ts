@@ -43,7 +43,7 @@ import {
   type AiSessionsSnapshot,
   type AiSessionsState,
 } from "@task-handoff/protocol/ai-sessions";
-import { AiSessionHierarchyCapabilitiesSchema, type AiSessionHierarchyCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
+import { AiSessionConsumerHierarchyCapabilitiesSchema, type AiSessionConsumerHierarchyCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import {
   AppSessionEventTopic,
   AppSessionEventType,
@@ -159,7 +159,7 @@ export class NodeAgentInstanceEventForwarder {
   private readonly outputSubscriptions = new Map<WebSocket, AiSessionTransientSubscription | undefined>();
   private readonly outputMetricInstanceIds = new Map<WebSocket, Set<string> | undefined>();
   private readonly outputEnvelopeVersions = new Map<WebSocket, 1 | typeof COMPACT_EVENT_ENVELOPE_VERSION>();
-  private readonly outputHierarchy = new Map<WebSocket, AiSessionHierarchyCapabilities>();
+  private readonly outputHierarchy = new Map<WebSocket, AiSessionConsumerHierarchyCapabilities>();
   private readonly outputDiagnostics = new Map<WebSocket, EventOutputDiagnostic>();
   private readonly aiSessionProjectionByInstance = new Map<string, AiSessionsState>();
   private readonly appSessionProjectionByInstance = new Map<string, AppSessionsState>();
@@ -274,7 +274,7 @@ export class NodeAgentInstanceEventForwarder {
     this.outputMetricInstanceIds.set(socket, undefined);
     this.outputEnvelopeVersions.set(socket, 1);
     // Compatibility for v0.0.28: an unnegotiated control-plane consumes a flat Session stream.
-    this.outputHierarchy.set(socket, AiSessionHierarchyCapabilitiesSchema.parse(undefined));
+    this.outputHierarchy.set(socket, AiSessionConsumerHierarchyCapabilitiesSchema.parse(undefined));
     let legacyFallback: ReturnType<typeof setTimeout> | undefined;
     if (!options.expectsTransientSubscription && options.legacyFallbackMs !== undefined) {
       legacyFallback = this.setTimeoutFn(() => {
@@ -350,7 +350,7 @@ export class NodeAgentInstanceEventForwarder {
   setOutputSubscription(socket: WebSocket, input: unknown, eventEnvelopeVersion?: unknown, aiSessionHierarchy?: unknown, metricInstanceIds?: unknown) {
     if (!this.outputs.has(socket)) return false;
     const parsed = AiSessionTransientSubscriptionSchema.safeParse(input);
-    const parsedHierarchy = AiSessionHierarchyCapabilitiesSchema.safeParse(aiSessionHierarchy);
+    const parsedHierarchy = AiSessionConsumerHierarchyCapabilitiesSchema.safeParse(aiSessionHierarchy);
     const parsedMetricInstanceIds = parseMetricInstanceScope(metricInstanceIds);
     if (!parsed.success || !parsedHierarchy.success || !parsedMetricInstanceIds.success) return false;
     this.outputSubscriptions.set(socket, parsed.data);
@@ -883,7 +883,7 @@ export class NodeAgentInstanceEventForwarder {
     const messageSubscriptionRequests = subscriptions.flatMap((entry) => entry?.messageSubscriptionRequests ?? [])
       .filter((entry) => entry.instanceId === instanceId).slice(0, 1_000);
     if (legacyAll) {
-      this.sendInstanceSubscriptionFrame(socket, JSON.stringify({ v: 1, type: "subscribe", eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION, aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true }, topics: [AiSessionEventTopic, "app.sessions", "apps", "instances", "browser"],
+      this.sendInstanceSubscriptionFrame(socket, JSON.stringify({ v: 1, type: "subscribe", eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION, aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true, browserTargetMentions: true, sideChats: true }, topics: [AiSessionEventTopic, "app.sessions", "apps", "instances", "browser"],
         ...(messageSubscriptionRequests.length ? { aiSessionTransient: { messageDeltas: { allInstances: true }, timelineAllSessions: true, messageSubscriptionRequests } } : {}),
       }));
       return;
@@ -898,7 +898,7 @@ export class NodeAgentInstanceEventForwarder {
       v: 1,
       type: "subscribe",
       eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION,
-      aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true },
+      aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true, browserTargetMentions: true, sideChats: true },
       topics: [
         AiSessionEventType.Snapshot,
         AiSessionEventType.Patch,
@@ -1201,6 +1201,8 @@ function instanceEventUrl(instance: ControlledInstance) {
     url.searchParams.set("aiSessionHierarchy", "subagents");
     url.searchParams.set("nextInputSuggestion", "1");
     url.searchParams.set("resourceMentions", "1");
+    url.searchParams.set("browserTargetMentions", "1");
+    url.searchParams.set("sideChats", "1");
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     return url.toString();
   } catch {

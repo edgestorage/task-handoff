@@ -14,12 +14,12 @@ use controlled_instance_app_runtime::{
 };
 use controlled_instance_core::process::process_start_identity;
 use controlled_instance_protocol::{
-    project_ai_sessions_snapshot_for_consumer, AiSessionConsumerProjection, AiSessionHistoryItem,
-    AiSessionsSnapshot, AiSessionsState, AppCounts, AppManagementOperation,
-    ControlledInstanceCapabilities, EmbeddedBrowserTargetDetachParams, EventEnvelope,
-    InstanceStatusSnapshot, ThMiniAppCapabilities, ThMiniAppDebugCapabilities,
-    ThctlInstanceConnectionsCapabilities, WorkspaceGitStatus, WorkspaceStatus,
-    WorkspaceStorageStatus, SESSION_STREAM_PROTOCOL_VERSION,
+    is_ai_session_side_chat_lineage, project_ai_sessions_snapshot_for_consumer,
+    AiSessionConsumerProjection, AiSessionHistoryItem, AiSessionsSnapshot, AiSessionsState,
+    AppCounts, AppManagementOperation, ControlledInstanceCapabilities,
+    EmbeddedBrowserTargetDetachParams, EventEnvelope, InstanceStatusSnapshot,
+    ThMiniAppCapabilities, ThMiniAppDebugCapabilities, ThctlInstanceConnectionsCapabilities,
+    WorkspaceGitStatus, WorkspaceStatus, WorkspaceStorageStatus, SESSION_STREAM_PROTOCOL_VERSION,
 };
 use controlled_instance_workspace::{
     triggers::{local_instance_id, TriggerExecutor, TriggerManager, TriggerStore},
@@ -43,6 +43,7 @@ use crate::{
     ai_session_authority::AiSessionAuthority,
     ai_session_coordination::{
         AiSessionCloseCoordinator, AiSessionForkCoordinator, AiSessionResumeCoordinator,
+        AiSessionSideChatCoordinator,
     },
     ai_session_delta_coalescer::{AiSessionDeltaCoalescer, AiSessionDeltaKey, FlushReason},
     ai_session_hierarchy::{
@@ -266,6 +267,14 @@ fn retain_codex_timeline_history(
     }
 }
 
+pub(crate) fn cleanup_ai_session_timeline_history(state: &AppState) {
+    retain_codex_timeline_history(
+        &state.ai_sessions,
+        &state.ai_session_history,
+        &state.ai_session_timeline,
+    );
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<InstanceConfig>,
@@ -288,6 +297,7 @@ pub struct AppState {
     pub ai_session_controller: Arc<AiSessionController>,
     pub ai_session_resume: Arc<AiSessionResumeCoordinator>,
     pub ai_session_fork: Arc<AiSessionForkCoordinator>,
+    pub ai_session_side_chat: Arc<AiSessionSideChatCoordinator>,
     pub(crate) ai_session_open_app: Arc<AiSessionOpenAppCoordinator>,
     pub ai_session_close: Arc<AiSessionCloseCoordinator>,
     pub ai_session_refresh: Arc<AiSessionRefreshScheduler>,
@@ -1047,6 +1057,7 @@ impl AppState {
             ai_session_controller,
             ai_session_resume,
             ai_session_fork,
+            ai_session_side_chat: Arc::new(AiSessionSideChatCoordinator::default()),
             ai_session_open_app: Arc::new(AiSessionOpenAppCoordinator::default()),
             ai_session_close,
             ai_session_refresh,
@@ -1612,6 +1623,32 @@ impl AppState {
         changed
     }
 
+    pub(crate) async fn discard_ephemeral_side_chats_after_provider_disconnect(&self) -> usize {
+        let side_chat_ids = self
+            .ai_sessions
+            .list()
+            .into_iter()
+            .filter(|session| is_ai_session_side_chat_lineage(session.lineage.as_ref()))
+            .map(|session| session.id)
+            .collect::<Vec<_>>();
+        let mut removed = 0;
+        for session_id in side_chat_ids {
+            match self.ai_sessions.remove(&session_id) {
+                Ok(Some(_)) => removed += 1,
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(%error, %session_id, "failed to discard ephemeral side chat after provider reset");
+                }
+            }
+        }
+        self.ai_session_side_chat.reset().await;
+        if removed > 0 {
+            cleanup_ai_session_timeline_history(self);
+            self.publish_ai_session_snapshot("provider-disconnect");
+        }
+        removed
+    }
+
     fn observe_provider_titles_in_background(&self) {
         let state = self.clone();
         tokio::spawn(async move {
@@ -1789,6 +1826,17 @@ impl AppState {
                             state
                                 .ai_session_timeline_item_deltas
                                 .flush_all(FlushReason::EventSourceClose);
+                            if agent == "codex" {
+                                let discarded = state
+                                    .discard_ephemeral_side_chats_after_provider_disconnect()
+                                    .await;
+                                if discarded > 0 {
+                                    tracing::warn!(
+                                        discarded,
+                                        "discarded ephemeral Codex side chats after app-server reset"
+                                    );
+                                }
+                            }
                         }
                         ProviderEvent::ProviderSessionLifecycle {
                             provider_session_id,
@@ -2519,6 +2567,9 @@ impl AppState {
         let Some(session) = self.ai_sessions.get(id) else {
             return Ok(false);
         };
+        if is_ai_session_side_chat_lineage(session.lineage.as_ref()) {
+            return Ok(false);
+        }
         let Some(item) = AiSessionHistoryStore::from_session(
             &session,
             Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
@@ -2686,6 +2737,10 @@ impl AppState {
                 }
             }
         }
+        // Side chats are deleted rather than archived, so their Codex timeline
+        // files must be reconciled even when the parent close path (not the
+        // side-chat coordinator) owns the cascade.
+        cleanup_ai_session_timeline_history(self);
         if let Some(error) = first_error {
             return Err(ProviderError::new(
                 "AI_SESSION_CLOSE_FAILED",
@@ -2821,6 +2876,10 @@ impl AppState {
         delete: bool,
         provider_already_absent: bool,
     ) -> Result<(), ProviderError> {
+        // Ephemeral side chats are never archived into resumable history. A
+        // parent close cascades through the hierarchy, so this branch also
+        // guarantees sides are deleted before the root is archived.
+        let delete = delete || is_ai_session_side_chat_lineage(original.lineage.as_ref());
         let provider_session_id = original.provider_session_id.clone().ok_or_else(|| {
             ProviderError::new(
                 if delete {

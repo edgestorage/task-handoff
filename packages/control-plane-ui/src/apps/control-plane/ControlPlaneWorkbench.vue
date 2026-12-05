@@ -533,6 +533,7 @@
             :launching="storyResourceLaunching"
             :closing-key="storyResourceClosingKey"
             :node-local-folders-by-node-id="nodeLocalFoldersByNodeId"
+            :pending-keys="[...storyResourceSidebar.pendingSideChatKeys()]"
             :rename-resource="renameStoryResource"
             @select="storyResourceSidebar.activeKey.value = $event"
             @close="closeStoryResource"
@@ -543,6 +544,7 @@
             @open-th-mini-app="openStoryThMiniAppResource"
             @open-th-mini-apps="openStoryThMiniAppsResource"
             @open-browser="openStoryEmbeddedBrowser"
+            @create-side-chat="createStorySideChat"
             @focus-app-session="(instanceId, sessionId) => storyResourceSidebar.focusApp(instanceId, sessionId)"
             @open-repository="openStoryRepositoryResource"
           />
@@ -761,7 +763,7 @@ import { useQueries, useQueryClient } from "@tanstack/vue-query";
 import { useEventListener } from "@vueuse/core";
 import { BookOpen, Bot, Boxes, Check, ChevronDown, CircleAlert, ClipboardCheck, Container, Download, House, Laptop, LayoutGrid, LoaderCircle, LogOut, Maximize2, Minus, PanelRight, Pause, RefreshCw, Settings, UserRound, X } from "@lucide/vue";
 import "@xterm/xterm/css/xterm.css";
-import { cancelStoryDecision, checkInstanceAppUpdate, controlPlaneQueryKeys, decideNodeControlPlaneTrust, decideStoryDecision, fetchInstanceBoardPayload, getInstanceAppManagement, getInstanceResourceMetrics, installInstanceApp, instanceBoardQueryOptions, launchAppSession, listNodeControlPlaneTrust, logoutControlPlane, nodeLocalFoldersQueryOptions, renameAppSession, resolveAiSessionApproval, saveEnvironmentTemplate, stopAppSession, uninstallInstanceApp, updateControlledInstance, updateInstanceApp, useAuthSessionQuery, useCloudAccountNodesQuery, useControlPlaneAiSessionsQuery, useControlPlaneAppSessionsQuery, useControlPlaneSettingsQuery, useControlPlaneStatusQuery, useCurrentAccessQuery, useInstanceBoardQuery, useInstanceDirectoryQuery, useModelsQuery, useNodesQuery, useServerUpdateCheckQuery } from "../../api/queries";
+import { cancelStoryDecision, checkInstanceAppUpdate, controlPlaneQueryKeys, createAiSessionSideChat, decideNodeControlPlaneTrust, decideStoryDecision, deleteAiSessionSideChat, fetchInstanceBoardPayload, getInstanceAppManagement, getInstanceResourceMetrics, installInstanceApp, instanceBoardQueryOptions, launchAppSession, listAiSessionSideChats, listNodeControlPlaneTrust, logoutControlPlane, nodeLocalFoldersQueryOptions, renameAppSession, resolveAiSessionApproval, saveEnvironmentTemplate, stopAppSession, uninstallInstanceApp, updateControlledInstance, updateInstanceApp, useAuthSessionQuery, useCloudAccountNodesQuery, useControlPlaneAiSessionsQuery, useControlPlaneAppSessionsQuery, useControlPlaneSettingsQuery, useControlPlaneStatusQuery, useCurrentAccessQuery, useInstanceBoardQuery, useInstanceDirectoryQuery, useModelsQuery, useNodesQuery, useServerUpdateCheckQuery } from "../../api/queries";
 import { clearThMiniAppFrontendCache } from "./instance-detail/thMiniAppFrontendRuntime.ts";
 import { sharedControlPlaneClient } from "../../api/sharedClient";
 import { authorizationCacheEpoch as currentAccessEpoch, authorizationCacheEpochChanged as authorizationEpochChanged, preserveAcrossAuthorizationChange, signedOutAuthSession } from "../../api/authorizationCache";
@@ -799,6 +801,7 @@ import { storyDecisionSessionInstance } from "./story/storyDecisionSession";
 import { inSessionDisplayedDecisionIds } from "./story/sessionDecisionDisplay";
 import StoryResourceSidebar from "./story/StoryResourceSidebar.vue";
 import { closeStoryResourceTarget, repositoryResource, storyResourceKey, storySessionSelectionForAiSession, type StoryRepositoryPage } from "./story/storyResources";
+import { matchingAuthoritativeSideChat, resolveCreatedStorySideChat } from "./story/storySideChat";
 import { storyResourceSidebarKeyboardWidth, storyResourceSidebarMaxWidth, storyResourceSidebarMode, storyResourceSidebarProportionalWidth } from "./story/storyResourceLayout";
 import { STORY_RESOURCE_SIDEBAR_MIN_WIDTH, normalizeStoryResourceSidebarWidth, useStoryResourceSidebar } from "./story/useStoryResourceSidebar";
 import type { NodeLoadState } from "./shared/nodeQueryLoad";
@@ -828,6 +831,7 @@ import { buildSettingsSections, findSettingsSectionGroup, type SettingsSection }
 import { ControlPlaneSecurityWarningCode, supportsControlledInstanceThMiniApps, type NodeJoinedEvent } from "@task-handoff/protocol/control-plane";
 import { ThMiniAppDebugSessionChangedEventSchema } from "@task-handoff/protocol/th-mini-app-debug";
 import type { RepositorySessionKind } from "@task-handoff/protocol/repository";
+import { isAiSessionSideChat } from "@task-handoff/protocol/ai-sessions";
 import type { Story, StoryAction, StoryDecision } from "@task-handoff/protocol/stories";
 import { useActiveInstanceSessions, type BrowserPageSurface } from "./instance-detail/useActiveInstanceSessions";
 import { useBoardTerminalPreviews } from "./board/useBoardTerminalPreviews";
@@ -1156,7 +1160,8 @@ const errorToast = "error" as const;
 const closingAllSessionInstanceId = ref("");
 const isClosingAllInstanceSessions = (instance: InstanceBoardItem) => closingAllSessionInstanceId.value === instance.id;
 const instanceAiSessions = (instanceId: string) => controlPlaneAiSessions.data.value?.instances
-  .find((entry) => entry.instanceId === instanceId)?.aiSessions.sessions.filter((session) => session.actions?.close !== false) ?? [];
+  .find((entry) => entry.instanceId === instanceId)?.aiSessions.sessions
+  .filter((session) => !isAiSessionSideChat(session) && session.actions?.close !== false) ?? [];
 const instanceAiSessionCount = (instance: InstanceBoardItem) => instanceAiSessions(instance.id).length;
 
 function confirmCloseAllInstanceSessions(instance: InstanceBoardItem) {
@@ -1341,7 +1346,7 @@ const thMiniAppDebugRequests = useThMiniAppDebugRequests(
 );
 const browserAccessRequestItems = computed(() => browserAccessRequests.items.value.map((item) => {
   const instance = boardInstancesWithAiSessions.value.find((entry) => entry.id === item.instanceId);
-  const session = instance?.aiSessions.sessions.find((entry) => entry.id === item.request.requesterSessionRef);
+  const session = instance?.aiSessions.sessions.find((entry) => entry.id === item.request.requesterSessionRef && !isAiSessionSideChat(entry));
   return {
     ...item,
     ...(instance?.name ? { instanceName: instance.name } : {}),
@@ -2031,6 +2036,8 @@ useControlPlaneEvents({
   onAuthoritativeState(authoritative) {
     if (!authoritative) {
       deviceTrustStore.reset();
+    } else {
+      void reconcileStorySideChats();
     }
     instanceDirectoryEventsAuthoritative.value = authoritative;
   },
@@ -3146,6 +3153,58 @@ function openStoryThMiniAppsResource(instanceId: string, aiSessionId: string) {
   storyResourceSidebar.openThMiniAppCatalog(instanceId, aiSessionId);
 }
 
+async function createStorySideChat() {
+  const instanceId = storyResourceTargetInstanceId.value;
+  const parentAiSessionId = storyResourceTargetAiSessionId.value;
+  if (!instanceId || !parentAiSessionId) return;
+  const pending = storyResourceSidebar.beginSideChat(instanceId, parentAiSessionId);
+  if (!pending) return;
+  let created: Awaited<ReturnType<typeof createAiSessionSideChat>> | undefined;
+  try {
+    created = await createAiSessionSideChat(instanceId, parentAiSessionId, {
+      clientRequestId: `story-side-chat-${createBrowserUuid()}`,
+    });
+    const authoritative = await resolveCreatedStorySideChat({
+      expected: created,
+      readAuthoritative: () => matchingAuthoritativeSideChat(
+        boardInstancesWithAiSessions.value.find((instance) => instance.id === instanceId),
+        created!,
+      ),
+      subscribeAuthoritative: (notify) => watch(boardInstancesWithAiSessions, () => notify()),
+      listActive: () => listAiSessionSideChats(instanceId, parentAiSessionId),
+    });
+    if (!authoritative) {
+      storyResourceSidebar.failSideChat(pending);
+      await deleteAiSessionSideChat(instanceId, parentAiSessionId, created.aiSessionId).catch(() => undefined);
+      showToast(t("stories.resources.sideChatCreateTimeout"), storyResourceErrorToast);
+      return;
+    }
+    const retained = storyResourceSidebar.completeSideChat(pending, created.aiSessionId);
+    if (!retained) await deleteAiSessionSideChat(instanceId, parentAiSessionId, created.aiSessionId);
+  } catch (error) {
+    storyResourceSidebar.failSideChat(pending);
+    if (created) await deleteAiSessionSideChat(instanceId, parentAiSessionId, created.aiSessionId).catch(() => undefined);
+    showToast(t("stories.resources.sideChatCreateFailed"), storyResourceErrorToast);
+  }
+}
+
+async function reconcileStorySideChats() {
+  const instanceId = storyResourceTargetInstanceId.value;
+  const parentAiSessionId = storyResourceTargetAiSessionId.value;
+  if (!instanceId || !parentAiSessionId) return;
+  try {
+    const active = await listAiSessionSideChats(instanceId, parentAiSessionId);
+    if (
+      storyResourceTargetInstanceId.value === instanceId
+      && storyResourceTargetAiSessionId.value === parentAiSessionId
+    ) {
+      storyResourceSidebar.reconcileSideChats(parentAiSessionId, active.items.map((item) => item.aiSessionId));
+    }
+  } catch (error) {
+    console.warn("STORY_SIDE_CHAT_RECONCILE_FAILED", error);
+  }
+}
+
 async function closeStoryResource(key: string) {
   const resource = storyResourceSidebar.resources.value.find((candidate) => storyResourceKey(candidate) === key);
   if (!resource || storyResourceClosingKey.value) return;
@@ -3160,9 +3219,21 @@ async function closeStoryResource(key: string) {
       closeRemoteDesktop: storyResourceSidebar.removeRemoteDesktop,
       closeThMiniApp: storyResourceSidebar.removeThMiniApp,
       closeThMiniAppCatalog: storyResourceSidebar.removeThMiniAppCatalog,
+      closeSideChat: async (sideChat) => {
+        await deleteAiSessionSideChat(sideChat.instanceId, sideChat.parentAiSessionId, sideChat.sideChatSessionId);
+        storyResourceSidebar.removeSideChat(sideChat);
+      },
+      closePendingSideChat: (sideChat) => {
+        if (!sideChat.sideChatSessionId.startsWith("pending:")) return false;
+        storyResourceSidebar.removeSideChat(sideChat);
+        return true;
+      },
     });
   } catch (error) {
-    showToast(errorText(error), storyResourceErrorToast);
+    showToast(
+      resource.kind === "side-chat" ? t("stories.resources.sideChatDeleteFailed") : errorText(error),
+      storyResourceErrorToast,
+    );
   } finally {
     storyResourceClosingKey.value = "";
   }

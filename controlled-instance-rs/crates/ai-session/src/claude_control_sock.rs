@@ -377,6 +377,7 @@ impl AiSessionControlProvider for ClaudeControlSockProvider {
                 fork: false,
                 rename: false,
                 approval_decisions: Vec::new(),
+                side_chat: None,
             },
             permission_modes: Vec::new(),
             timeline: AiSessionProviderTimelineCapabilities::default(),

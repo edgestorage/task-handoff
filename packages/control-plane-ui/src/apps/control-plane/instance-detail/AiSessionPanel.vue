@@ -1006,7 +1006,7 @@
                   <span>{{ t("sessions.actions.rename") }}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                  v-if="!selectedSession.unread"
+                  v-if="!isAiSessionSideChat(selectedSession) && !selectedSession.unread"
                   class="session-ai-detail-actions-menu-item"
                   :disabled="markingUnreadSessionId === selectedSession.id"
                   @select="markSessionUnread(selectedSession)"
@@ -1516,7 +1516,7 @@ import { bindAiSessionTrigger, checkoutAiSessionWorkspaceBranch, closeAiSession,
 import { createRepositoryWorkspaceWorktree, getRepositoryContext } from "../../../api/repository";
 import { controlPlaneQueryKeys } from "../../../api/queryKeys.ts";
 import { executeAiSessionCommand } from "../../../api/ai-session-commands";
-import { AI_SESSION_DEFAULT_REASONING_EFFORT, type AiSessionCommandInput, type AiSessionCreateWorkspaceSelection, type AiSessionGitSelection, type AiSessionHistoryDetail, type AiSessionHistoryItem, type AiSessionMessageAttachmentRef, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionReasoningEffort, type AiSessionReference, type AiSessionUserMessageDetail } from "@task-handoff/protocol/ai-sessions";
+import { AI_SESSION_DEFAULT_REASONING_EFFORT, isAiSessionSideChat, type AiSessionCommandInput, type AiSessionCreateWorkspaceSelection, type AiSessionGitSelection, type AiSessionHistoryDetail, type AiSessionHistoryItem, type AiSessionMessageAttachmentRef, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionReasoningEffort, type AiSessionReference, type AiSessionUserMessageDetail } from "@task-handoff/protocol/ai-sessions";
 import {
   aiSessionAncestorIds,
   aiSessionRootNode,

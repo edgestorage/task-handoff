@@ -59,6 +59,8 @@ test("an AI session can be marked unread again without being cleared by its open
   assert.match(story, /:is-unread="entry\.session\.unread"[\s\S]*@mark-unread="markSessionUnread\(entry\)"/);
   assert.match(card, /:is-unread="card\.session\.unread"[\s\S]*@mark-unread="\$emit\('markUnread', card\)"/);
   assert.match(panel, /:is-unread="session\.unread"[\s\S]*@mark-unread="markSessionUnread\(session\)"/);
+  assert.match(panel, /import \{[^}]*isAiSessionSideChat[^}]*\} from "@task-handoff\/protocol\/ai-sessions"/);
+  assert.match(panel, /v-if="!isAiSessionSideChat\(selectedSession\) && !selectedSession\.unread"[\s\S]*?markSessionUnread\(selectedSession\)/);
   assert.match(board, /@mark-unread="markCardUnread"/);
   assert.match(board, /await markAiSessionUnread\(card\.instance\.id, card\.session\.id\)/);
   assert.match(panel, /await markAiSessionUnread\(props\.instance\.id, session\.id\)/);

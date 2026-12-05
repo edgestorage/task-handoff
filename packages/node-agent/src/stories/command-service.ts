@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { StoryAutomationWithActionInputSchema, StoryCreateInputSchema, StoryIdSchema, StoryUpdateInputSchema, type Story, type StoryAutomationStatus, type StoryAutomationWithActionInput, type StoryCreateInput, type StoryUpdateInput } from "@task-handoff/protocol/stories";
+import { isAiSessionRootSession } from "@task-handoff/protocol/ai-sessions";
 import type { NodeAgentState } from "../state.ts";
 import type { StoryAutomationStore } from "./automation-store.ts";
 import type { NodeAgentRepository } from "../persistence/repository.ts";
@@ -133,7 +134,7 @@ export class StoryCommandService {
     const activeRuns = await this.automations.activeRunsForStory(storyId);
     if (activeRuns.length) throw commandError("STORY_AUTOMATION_RUN_ACTIVE", "Story has a non-terminal Automation run.", 409, { runIds: activeRuns.map((run) => run.id) });
     const sessions = this.state.listInstances().flatMap((instance) => instance.aiSessions.sessions
-      .filter((session) => session.storyId === storyId)
+      .filter((session) => session.storyId === storyId && isAiSessionRootSession(session))
       .map((session) => ({ instance, sessionId: session.id, storyId })));
     if (!sessions.length) return;
     if (!this.aiSessionCloser) throw commandError("STORY_AI_SESSION_CLOSE_UNAVAILABLE", "AI Sessions cannot be closed for Story deletion.", 503);

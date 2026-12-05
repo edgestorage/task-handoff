@@ -1300,6 +1300,7 @@ mod tests {
                     browser_target_mentions: entry["browserTargetMentions"]
                         .as_bool()
                         .unwrap_or(false),
+                    side_chats: false,
                 },
             );
             let projected = &projected.sessions[0];

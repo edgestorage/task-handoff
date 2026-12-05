@@ -1,5 +1,5 @@
-import { AI_SESSION_DEFAULT_REASONING_EFFORT, AiSessionGoalSchema, AiSessionReasoningEffortSchema, AiSessionTimelineSchema, AiSessionTurnTimelineSchema, sameAiSessionModelSelection, type AiSessionCommandInput, type AiSessionCommandResult, type AiSessionGoal, type AiSessionModelSelection, type AiSessionReasoningEffort, type AiSessionStatus, type AiSessionTimelineItem } from "@task-handoff/protocol/ai-sessions";
-import type { AiSessionActionResult, AiSessionApprovalDecision, AiSessionControlProvider, AiSessionProviderCreateInput, AiSessionProviderCreateResult, AiSessionProviderForkInput, AiSessionProviderForkResult, AiSessionProviderTimelineItemListener, AiSessionSendInput } from "./ai-session-control";
+import { AI_SESSION_DEFAULT_REASONING_EFFORT, AiSessionGoalSchema, AiSessionReasoningEffortSchema, AiSessionTimelineSchema, AiSessionTurnTimelineSchema, isAiSessionSideChat, sameAiSessionModelSelection, type AiSessionCommandInput, type AiSessionCommandResult, type AiSessionGoal, type AiSessionModelSelection, type AiSessionReasoningEffort, type AiSessionStatus, type AiSessionTimelineItem } from "@task-handoff/protocol/ai-sessions";
+import type { AiSessionActionResult, AiSessionApprovalDecision, AiSessionControlProvider, AiSessionProviderCreateInput, AiSessionProviderCreateResult, AiSessionProviderForkInput, AiSessionProviderForkResult, AiSessionProviderSideChatInput, AiSessionProviderSideChatResult, AiSessionProviderTimelineItemListener, AiSessionSendInput } from "./ai-session-control";
 import { aiSessionControlError } from "./ai-session-control";
 import type { AiSessionDiscoveryContext, AiSessionDiscoveryProvider } from "./ai-session-discovery";
 import type { AiSessionRegistry } from "./ai-session-registry";
@@ -20,6 +20,7 @@ import { AiSessionTimelineStore as CodexTimelineStore } from "./ai-session/timel
 import { CodexAppServerMentions } from "./codex-app-server/mentions";
 import { codexItemTimeline, codexThreadTimeline, mergeCodexTimelineItems } from "./codex-app-server/protocol/timeline";
 import { AI_SESSION_NEXT_INPUT_OUTPUT_SCHEMA, AiSessionNextInputGenerationError } from "./ai-session-next-input";
+import { CODEX_SIDE_CHAT_DEVELOPER_INSTRUCTIONS, codexSideChatBoundaryItem } from "./codex-app-server/side-chat";
 
 type CodexGoalCommandAction =
   | { kind: "clear" }
@@ -36,6 +37,12 @@ const GOAL_STATUS_COMMANDS: Record<string, NonNullable<AiSessionGoal["status"]>>
   budget: "budgetLimited",
   complete: "complete",
 };
+
+export function codexTimelineHistorySource(thread: Pick<CodexThread, "ephemeral" | "historyMode">): "adapter-store" | "codex-native" {
+  // Ephemeral threads inherit thread metadata such as historyMode, but their
+  // items intentionally never enter native paginated history.
+  return thread.ephemeral === true || thread.historyMode !== "paginated" ? "adapter-store" : "codex-native";
+}
 
 function parseGoalCommand(argument: string): CodexGoalCommandAction {
   const trimmed = argument.trim();
@@ -169,6 +176,7 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
       },
       onEvent: (event) => this.applyProviderEvent(event),
       onInvalidate: () => {
+        this.discardEphemeralSideChats();
         this.timelineSourceByThread.clear();
         this.timelineSourceReads.clear();
         this.options.onEventSourceClose?.();
@@ -193,6 +201,7 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
       attachApprovalLifecycle: (sessionId, lifecycle) => this.approvalCoordinator.attachLifecycle(sessionId, lifecycle),
       latestApprovalSummary: (sessionId) => this.approvalCoordinator.latestForSession(sessionId)?.summary,
       threadForkSupported: () => this.connection.client?.threadForkCapabilities?.().fullHistory === true,
+      threadSideChatSupported: () => this.supportsEphemeralSideChat(),
       projectModelSelection: this.options.projectModelSelection,
       onMessageDelta: (event) => this.options.onMessageDelta?.(event),
       onTimelineItem: (event) => {
@@ -261,6 +270,23 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
 
   retainTimelineHistory(providerSessionIds: Iterable<string>) {
     return this.timelineStore?.retain(providerSessionIds) || 0;
+  }
+
+  /**
+   * Ephemeral Codex forks live only in the app-server generation that created
+   * them. A lost generation can never restore those threads, so drop their
+   * authority records before the next snapshot and let the owner reconcile
+   * persisted Timeline files through onEventSourceClose.
+   */
+  private discardEphemeralSideChats() {
+    const sideChats = this.registry.all().filter(isAiSessionSideChat);
+    if (!sideChats.length) return;
+    for (const session of sideChats) this.registry.discard(session.id);
+    this.options.onDiagnostic?.({
+      code: "AI_SESSION_SIDE_CHATS_DISCARDED_ON_PROVIDER_RESET",
+      count: sideChats.length,
+      aiSessionIds: sideChats.map((session) => session.id),
+    });
   }
 
   private timelineHistorySource(providerSessionId: string): "adapter-store" | "codex-native" {
@@ -711,6 +737,82 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
     }
   }
 
+  supportsEphemeralSideChat() {
+    return this.connection.client?.threadSideChatCapabilities?.().ephemeral === true;
+  }
+
+  async forkSideChat(input: AiSessionProviderSideChatInput): Promise<AiSessionProviderSideChatResult> {
+    const sourceProviderSessionId = input.source.providerSessionId;
+    if (!sourceProviderSessionId) {
+      throw aiSessionControlError("AI_SESSION_SIDE_CHAT_PARENT_INVALID", "Side-chat parent has no provider identity.", 409);
+    }
+    const client = await this.requireReadyThreadClient(sourceProviderSessionId);
+    if (!client.forkThread || !client.injectThreadItems || client.threadSideChatCapabilities?.().ephemeral !== true) {
+      throw aiSessionControlError("AI_SESSION_SIDE_CHAT_UNSUPPORTED", "Codex app-server does not support ephemeral side chats.", 409);
+    }
+    const requestedModel = input.source.modelSelection
+      ? this.options.resolveModelSelection?.(input.source.modelSelection)
+      : undefined;
+    if (input.source.modelSelection && !requestedModel) {
+      throw aiSessionControlError("AI_SESSION_MODEL_SELECTION_UNAVAILABLE", "The source Codex provider is no longer available.", 409);
+    }
+    const requestedReasoningEffort = input.source.reasoningEffort ?? AI_SESSION_DEFAULT_REASONING_EFFORT;
+    let cleanupThreadId: string | undefined;
+    try {
+      const thread = await client.forkThread({
+        threadId: sourceProviderSessionId,
+        ...requestedModel,
+        reasoningEffort: requestedReasoningEffort,
+        storyAgentTools: input.storyAgentTools || [],
+        developerInstructions: CODEX_SIDE_CHAT_DEVELOPER_INSTRUCTIONS,
+        ephemeral: true,
+        excludeTurns: true,
+      });
+      const providerSessionId = typeof thread.id === "string" ? thread.id.trim() : "";
+      const cwd = typeof thread.cwd === "string" ? thread.cwd.trim() : "";
+      if (!providerSessionId || providerSessionId === sourceProviderSessionId || !cwd) {
+        throw aiSessionControlError("AI_SESSION_SIDE_CHAT_PROVIDER_UNAVAILABLE", "Codex returned an invalid side-chat thread.", 502);
+      }
+      cleanupThreadId = providerSessionId;
+      await client.injectThreadItems(providerSessionId, [codexSideChatBoundaryItem()]);
+      const lineage = {
+        kind: "side-chat" as const,
+        parentProviderSessionId: sourceProviderSessionId,
+      };
+      this.connection.registerStartedThread(client, providerSessionId);
+      this.recordTimelineHistorySource(thread);
+      try {
+        this.projector.applyThreadSnapshot(thread, { creationSource: "ai-session", lineage }, { persistence: "strict" });
+      } catch (error) {
+        await this.discardStartedThread(client, providerSessionId, "side-chat-projection-failed");
+        cleanupThreadId = undefined;
+        throw aiSessionControlError("AI_SESSION_SIDE_CHAT_PROJECTION_FAILED", error instanceof Error ? error.message : "Side chat could not be projected.", 502);
+      }
+      cleanupThreadId = undefined;
+      return {
+        providerSessionId,
+        cwd,
+        creationSource: "ai-session",
+        lineage,
+        modelSelection: this.actualModelSelection(thread, input.source.modelSelection),
+        reasoningEffort: this.actualReasoningEffort(thread, requestedReasoningEffort),
+      };
+    } catch (error) {
+      if (cleanupThreadId) {
+        await this.discardStartedThread(client, cleanupThreadId, "side-chat-failed");
+      }
+      if (error && typeof error === "object" && "rpcCode" in error && error.rpcCode === -32601) {
+        try {
+          this.registry.patch(input.source.id, {
+            actions: { ...input.source.actions, sideChat: undefined },
+          });
+        } catch {}
+        throw aiSessionControlError("AI_SESSION_SIDE_CHAT_BOUNDARY_FAILED", "Codex app-server does not support the side-chat boundary.", 409);
+      }
+      throw error;
+    }
+  }
+
   async readSession(providerSessionId: string) {
     const client = await this.requireReadyClient();
     if (!client.readThread) throw aiSessionControlError("AI_SESSION_READ_UNSUPPORTED", "Codex app-server does not support thread reads.", 400);
@@ -749,32 +851,42 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
       .filter((entry) => matchesTurn(entry.turnId));
     const source = await this.resolveTimelineHistorySource(client, session.providerSessionId);
     if (source === "adapter-store") {
-      if (!client.readThread || !this.timelineStore) {
+      const sideChat = session.lineage?.kind === "side-chat";
+      if (!this.timelineStore || (!sideChat && !client.readThread)) {
         throw aiSessionControlError("AI_SESSION_TIMELINE_UNSUPPORTED", "Codex adapter Timeline history is unavailable.", 409);
       }
       const durableItems = this.timelineStore.items(session.providerSessionId)
         .filter((item) => matchesTurn(item.turnId));
-      const thread = await client.readThread(session.providerSessionId, { includeTurns: true });
-      if (!thread) throw aiSessionControlError("AI_SESSION_THREAD_NOT_FOUND", "Codex thread was not found.", 404);
-      const rawTurns = Array.isArray(thread.turns) ? thread.turns : [];
-      const threadForRead = providerTurnId
-        ? {
-            ...thread,
-            turns: rawTurns.filter((rawTurn) => {
-              const turnId = rawTurn && typeof rawTurn === "object" && !Array.isArray(rawTurn)
-                ? (rawTurn as Record<string, unknown>).id
-                : undefined;
-              return typeof turnId === "string" && matchesTurn(turnId);
-            }),
-          }
-        : thread;
-      const timeline = codexThreadTimeline(
-        session.id,
-        session.providerSessionId,
-        threadForRead,
-        new Date().toISOString(),
-        realtimeItems,
-      );
+      const generatedAt = new Date().toISOString();
+      let timeline: ReturnType<typeof codexThreadTimeline>;
+      if (sideChat) {
+        // Ephemeral threads reject includeTurns, and their pre-boundary turns
+        // are intentionally reference-only. Adapter Timeline starts after the
+        // boundary with the durable stream and live items.
+        timeline = codexItemTimeline(session.id, session.providerSessionId, [], generatedAt, realtimeItems);
+      } else {
+        const thread = await client.readThread!(session.providerSessionId, { includeTurns: true });
+        if (!thread) throw aiSessionControlError("AI_SESSION_THREAD_NOT_FOUND", "Codex thread was not found.", 404);
+        const rawTurns = Array.isArray(thread.turns) ? thread.turns : [];
+        const threadForRead = providerTurnId
+          ? {
+              ...thread,
+              turns: rawTurns.filter((rawTurn) => {
+                const turnId = rawTurn && typeof rawTurn === "object" && !Array.isArray(rawTurn)
+                  ? (rawTurn as Record<string, unknown>).id
+                  : undefined;
+                return typeof turnId === "string" && matchesTurn(turnId);
+              }),
+            }
+          : thread;
+        timeline = codexThreadTimeline(
+          session.id,
+          session.providerSessionId,
+          threadForRead,
+          generatedAt,
+          realtimeItems,
+        );
+      }
       return AiSessionTimelineSchema.parse({
         ...timeline,
         items: mergeCodexTimelineItems(
@@ -1142,8 +1254,7 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
 
   private recordTimelineHistorySource(thread: CodexThread) {
     if (typeof thread.id !== "string") return;
-    const source = thread.historyMode === "paginated" ? "codex-native" : "adapter-store";
-    this.timelineSourceByThread.set(thread.id, source);
+    this.timelineSourceByThread.set(thread.id, codexTimelineHistorySource(thread));
   }
 
   private async requireReadyClient() {

@@ -4,6 +4,7 @@ import type { CardActionEvent, NormalizedMessage } from "@larksuiteoapi/node-sdk
 import { createInlineKeyboard } from "@task-handoff/core/core/chat-interactions";
 import type { ChatInlineKeyboard, ChatInteractionPayload } from "@task-handoff/core/core/chat-interactions";
 import {
+  isAiSessionRootSession,
   type AiSessionActionResponse,
   type AiSessionMessageAttachment,
   type AiSessionsSnapshot,
@@ -1385,7 +1386,7 @@ export class ControlPlaneChatGatewayRuntime {
   }
 
   private async deliverAiSessionSnapshot(instanceId: string, snapshot: AiSessionsSnapshot, instanceNames?: Map<string, string>) {
-    const sessions = Array.isArray(snapshot.sessions) ? snapshot.sessions : [];
+    const sessions = Array.isArray(snapshot.sessions) ? snapshot.sessions.filter(isAiSessionRootSession) : [];
     this.pruneAiSessionDeliveryState(instanceId, new Set(sessions.map((session) => session.id)));
     if (sessions.length === 0) {
       return;

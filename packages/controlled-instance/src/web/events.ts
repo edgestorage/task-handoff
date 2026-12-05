@@ -1,6 +1,6 @@
 import { AiSessionEventType, AiSessionMessageDeltaEventSchema, AiSessionPatchEventSchema, AiSessionRemovedEventSchema, AiSessionSnapshotEventSchema, AiSessionTimelineItemDeltaEventSchema, compactAiSessionMessageDeltaEvent, compactAiSessionTimelineItemDeltaEvent, projectAiSessionStreamEventForConsumer, type AiSessionStreamEvent } from "@task-handoff/protocol/ai-sessions";
 import { COMPACT_EVENT_ENVELOPE_VERSION, AiSessionMessageSubscriptionReadyEventType, AiSessionTransientSubscriptionSchema, aiSessionTransientSubscriptionAccepts, eventTopic, projectEventEnvelope, type AiSessionTransientSubscription, type EventEnvelope } from "@task-handoff/protocol/events";
-import { AiSessionHierarchyCapabilitiesSchema, type AiSessionHierarchyCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
+import { AiSessionConsumerHierarchyCapabilitiesSchema, type AiSessionConsumerHierarchyCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
 
 export type WebEvent<T = unknown> = EventEnvelope<T>;
 
@@ -14,7 +14,7 @@ type WebEventClient = {
   topics?: Set<string>;
   aiSessionTransient?: AiSessionTransientSubscription;
   eventEnvelopeVersion?: 1 | typeof COMPACT_EVENT_ENVELOPE_VERSION;
-  aiSessionHierarchy?: AiSessionHierarchyCapabilities;
+  aiSessionHierarchy?: AiSessionConsumerHierarchyCapabilities;
 };
 
 const MAX_EVENT_CLIENT_BUFFERED_BYTES = 16 * 1024 * 1024;
@@ -87,7 +87,7 @@ export class WebEventBus {
     const client = socket as WebEventClient;
     client.topics = new Set(["*"]);
     if (options.expectsTransientSubscription) client.aiSessionTransient = AiSessionTransientSubscriptionSchema.parse({});
-    client.aiSessionHierarchy = AiSessionHierarchyCapabilitiesSchema.parse(options.aiSessionHierarchy);
+    client.aiSessionHierarchy = AiSessionConsumerHierarchyCapabilitiesSchema.parse(options.aiSessionHierarchy);
     this.clients.add(socket);
     socket.on("close", () => {
       this.clients.delete(socket);
@@ -307,7 +307,7 @@ function subscribed(topics: Set<string> | undefined, topic: string, type: string
   return !topics || topics.has("*") || topics.has(topic) || topics.has(type);
 }
 
-function parseClientMessage(value: unknown): { type?: string; topics?: string[]; aiSessionTransient?: AiSessionTransientSubscription; aiSessionHierarchy: AiSessionHierarchyCapabilities; eventEnvelopeVersion?: 1 | typeof COMPACT_EVENT_ENVELOPE_VERSION } | undefined {
+function parseClientMessage(value: unknown): { type?: string; topics?: string[]; aiSessionTransient?: AiSessionTransientSubscription; aiSessionHierarchy: AiSessionConsumerHierarchyCapabilities; eventEnvelopeVersion?: 1 | typeof COMPACT_EVENT_ENVELOPE_VERSION } | undefined {
   try {
     const parsed = JSON.parse(String(value || "{}"));
     if (!parsed || typeof parsed !== "object") return undefined;
@@ -318,7 +318,7 @@ function parseClientMessage(value: unknown): { type?: string; topics?: string[];
       type: message.type,
       topics: Array.isArray(message.topics) ? message.topics.map(String).filter(Boolean) : undefined,
       ...(transient?.success ? { aiSessionTransient: transient.data } : {}),
-      aiSessionHierarchy: AiSessionHierarchyCapabilitiesSchema.parse(message.aiSessionHierarchy),
+      aiSessionHierarchy: AiSessionConsumerHierarchyCapabilitiesSchema.parse(message.aiSessionHierarchy),
       ...(message.eventEnvelopeVersion === COMPACT_EVENT_ENVELOPE_VERSION ? { eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION } : {}),
     };
   } catch {
@@ -326,7 +326,7 @@ function parseClientMessage(value: unknown): { type?: string; topics?: string[];
   }
 }
 
-function projectAuthorityEvent(event: EventEnvelope, hierarchy: AiSessionHierarchyCapabilities | undefined): EventEnvelope {
+function projectAuthorityEvent(event: EventEnvelope, hierarchy: AiSessionConsumerHierarchyCapabilities | undefined): EventEnvelope {
   if (event.type !== AiSessionEventType.Snapshot && event.type !== AiSessionEventType.Patch && event.type !== AiSessionEventType.Removed) return event;
   const schema = event.type === AiSessionEventType.Snapshot ? AiSessionSnapshotEventSchema
     : event.type === AiSessionEventType.Patch ? AiSessionPatchEventSchema

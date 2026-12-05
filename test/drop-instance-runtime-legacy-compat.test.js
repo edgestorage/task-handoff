@@ -82,7 +82,7 @@ test("preserved client-boundary and update-chain compatibility branches remain i
     ["packages/control-plane/src/control-plane/instances/gateway.ts", /legacyProxyFailure/],
     ["packages/node-agent/src/app.ts", /Compatibility for older controlled instances: endpoint updates are additive/],
     ["packages/node-agent/src/events.ts", /AiSessionTransientSubscriptionSchema\.parse\(\{\}\)/],
-    ["packages/node-agent/src/events.ts", /AiSessionHierarchyCapabilitiesSchema\.parse\(undefined\)/],
+    ["packages/node-agent/src/events.ts", /AiSessionConsumerHierarchyCapabilitiesSchema\.parse\(undefined\)/],
     ["packages/node-agent/src/instances/lifecycle-routes.ts", /gitWorkspaceProvisioning: GitWorkspaceProvisioningInputSchema\.optional\(\)/],
     ["packages/node-agent/src/models/registry.ts", /isModelEntityId\(input\.id\) \? input\.id : migratedModelEntityId\(input\.id\)/],
     ["packages/node-agent/src/schemas.ts", /defaultImageSelection: ImageSelectionSchema\.optional\(\)/],

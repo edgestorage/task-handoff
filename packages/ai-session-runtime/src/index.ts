@@ -4,6 +4,7 @@ export * from "./ai-session-conversation-attachment-store.ts";
 export * from "./ai-session-control.ts";
 export * from "./ai-session-create.ts";
 export * from "./ai-session-fork.ts";
+export * from "./ai-session-side-chat.ts";
 export * from "./ai-session-close.ts";
 export * from "./ai-session-discovery.ts";
 export * from "./ai-session-history-lifecycle.ts";

@@ -106,6 +106,13 @@ export const stories = {
     unavailable: "This resource's instance is unavailable",
     stopApp: "Stop App and close tab",
     closeTab: "Close tab",
+    sideChat: "Side chat",
+    sideChatNumbered: "Side chat {count}",
+    sideChatStarting: "Starting side chat…",
+    sideChatUnavailable: "This side chat is no longer available",
+    sideChatCreateFailed: "Side chat could not be started.",
+    sideChatCreateTimeout: "Side chat did not become available. Try again.",
+    sideChatDeleteFailed: "Side chat could not be closed.",
   },
   editor: {
     newTitle: "New Story",

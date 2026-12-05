@@ -47,6 +47,12 @@ export const InstanceSessionTurnParamsSchema = z.object({
   turnId: RouteIdSchema,
 }).strict();
 
+export const InstanceSessionSideChatParamsSchema = z.object({
+  id: RouteIdSchema,
+  sessionId: RouteIdSchema,
+  sideChatId: RouteIdSchema,
+}).strict();
+
 export const InstanceSessionAttachmentParamsSchema = z.object({
   id: RouteIdSchema,
   sessionId: RouteIdSchema,

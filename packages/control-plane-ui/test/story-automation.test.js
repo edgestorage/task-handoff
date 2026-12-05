@@ -56,7 +56,7 @@ test("Automation run history uses the shared popover and scroll area", () => {
   assert.match(source, /<ScrollArea v-if="entry\.recentRuns\.length" class="story-automation-history-scroll"/);
   assert.match(source, /v-for="runEntry in entry\.recentRuns"/);
   assert.match(source, /:disabled="!automationSessionExists\(runEntry\)"/);
-  assert.match(source, /instance\.aiSessions\.sessions\.some\(\(session\) => session\.id === run\.aiSessionId\)/);
+  assert.match(source, /instance\.aiSessions\.sessions\.some\(\(session\) => session\.id === run\.aiSessionId && !isAiSessionSideChat\(session\)\)/);
   assert.match(source, /stories\.automation\.openRunSession/);
   assert.doesNotMatch(source, /story-automation-session/);
   assert.match(source, /--reka-popover-content-available-(?:width|height)/);

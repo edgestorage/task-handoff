@@ -278,6 +278,30 @@ export const AiSessionApprovalRequestSchema = z.object({
   decisions: z.array(AiSessionApprovalDecisionSchema).min(1).max(3),
 });
 
+export const AiSessionSideChatCapabilitiesSchema = z.object({
+  // Only transient side chats exist in this version. The flag is additive so a
+  // consumer that does not understand the field keeps the action unavailable.
+  ephemeral: z.boolean().default(false),
+}).strip();
+
+export type AiSessionSideChatCapabilities = z.infer<typeof AiSessionSideChatCapabilitiesSchema>;
+
+/** Missing or malformed capability documents disable only the side-chat action. */
+export function normalizeAiSessionSideChatCapabilities(value: unknown): AiSessionSideChatCapabilities | undefined {
+  if (value === undefined) return undefined;
+  const parsed = AiSessionSideChatCapabilitiesSchema.safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+}
+
+export function supportsAiSessionSideChatEphemeral(value: unknown): boolean {
+  return normalizeAiSessionSideChatCapabilities(value)?.ephemeral === true;
+}
+
+const AiSessionSideChatCapabilityReadSchema = z.preprocess(
+  (value) => normalizeAiSessionSideChatCapabilities(value),
+  AiSessionSideChatCapabilitiesSchema.optional(),
+);
+
 export const AiSessionActionsSchema = z
   .object({
     send: z.boolean().optional(),
@@ -288,6 +312,9 @@ export const AiSessionActionsSchema = z
     rename: z.boolean().optional(),
     openApp: z.boolean().optional(),
     close: z.boolean().optional(),
+    // Compatibility for v0.0.67: absence disables only the Story side-chat
+    // entry; every existing action remains unchanged.
+    sideChat: AiSessionSideChatCapabilityReadSchema,
   });
 
 const AiSessionParentProviderSessionIdSchema = NonEmptyTrimmedTextSchema.max(240);
@@ -302,7 +329,31 @@ export const AiSessionLineageSchema = z.discriminatedUnion("kind", [
     kind: z.literal("subagent"),
     parentProviderSessionId: AiSessionParentProviderSessionIdSchema,
   }).strict(),
+  z.object({
+    // Ephemeral side chats have no mode field: this version only supports the
+    // provider-native temporary fork.
+    kind: z.literal("side-chat"),
+    parentProviderSessionId: AiSessionParentProviderSessionIdSchema,
+  }).strict(),
 ]);
+
+export function isAiSessionSideChatLineage(lineage: Pick<z.infer<typeof AiSessionLineageSchema>, "kind"> | undefined) {
+  return lineage?.kind === "side-chat";
+}
+
+export function isAiSessionSideChat(session: { lineage?: Pick<z.infer<typeof AiSessionLineageSchema>, "kind"> }) {
+  return isAiSessionSideChatLineage(session.lineage);
+}
+
+export function isAiSessionRootSession(session: { lineage?: Pick<z.infer<typeof AiSessionLineageSchema>, "kind"> }) {
+  return session.lineage?.kind !== "subagent" && session.lineage?.kind !== "side-chat";
+}
+
+export function aiSessionSideChatParentProviderSessionId(
+  session: { lineage?: z.infer<typeof AiSessionLineageSchema> },
+) {
+  return session.lineage?.kind === "side-chat" ? session.lineage.parentProviderSessionId : undefined;
+}
 
 /** Sanitize lineage read from another version before applying the strict current schema. */
 export function normalizeAiSessionLineage(value: unknown): z.infer<typeof AiSessionLineageSchema> | undefined {
@@ -319,6 +370,13 @@ export function normalizeAiSessionLineage(value: unknown): z.infer<typeof AiSess
   if (record.kind === "subagent") {
     const parsed = AiSessionLineageSchema.safeParse({
       kind: "subagent",
+      parentProviderSessionId: record.parentProviderSessionId,
+    });
+    return parsed.success ? parsed.data : undefined;
+  }
+  if (record.kind === "side-chat") {
+    const parsed = AiSessionLineageSchema.safeParse({
+      kind: "side-chat",
       parentProviderSessionId: record.parentProviderSessionId,
     });
     return parsed.success ? parsed.data : undefined;
@@ -1120,6 +1178,53 @@ export const AiSessionForkResultSchema = z.object({
   aiSessionId: NonEmptyTrimmedTextSchema.max(120),
   providerSessionId: NonEmptyTrimmedTextSchema.max(240),
   creationSource: z.literal("ai-session"),
+}).strict();
+
+export const AiSessionSideChatCreateInputSchema = z.object({
+  clientRequestId: ClientRequestIdSchema,
+}).strict();
+
+export const AiSessionSideChatCreateResultSchema = z.object({
+  disposition: z.enum(["created", "already-created"]),
+  aiSessionId: NonEmptyTrimmedTextSchema.max(120),
+  providerSessionId: NonEmptyTrimmedTextSchema.max(240),
+  parentAiSessionId: NonEmptyTrimmedTextSchema.max(120),
+}).strict();
+
+export const AiSessionSideChatSummarySchema = z.object({
+  aiSessionId: NonEmptyTrimmedTextSchema.max(120),
+  providerSessionId: NonEmptyTrimmedTextSchema.max(240),
+  parentAiSessionId: NonEmptyTrimmedTextSchema.max(120),
+  title: TrimmedTextSchema.max(240).optional(),
+  status: AiSessionLifecycleSchema,
+  updatedAt: DateTimeStringSchema,
+}).strict();
+
+export const AiSessionSideChatListSchema = z.object({
+  items: z.array(AiSessionSideChatSummarySchema).max(50).default([]),
+}).strict();
+
+export const AiSessionSideChatDeleteResultSchema = z.object({
+  disposition: z.enum(["deleted", "already-deleted"]),
+  aiSessionId: NonEmptyTrimmedTextSchema.max(120),
+  parentAiSessionId: NonEmptyTrimmedTextSchema.max(120),
+}).strict();
+
+export const AiSessionSideChatErrorCodeSchema = z.enum([
+  "AI_SESSION_SIDE_CHAT_UNSUPPORTED",
+  "AI_SESSION_SIDE_CHAT_PARENT_INVALID",
+  "AI_SESSION_SIDE_CHAT_NOT_FOUND",
+  "AI_SESSION_SIDE_CHAT_IDEMPOTENCY_CONFLICT",
+  "AI_SESSION_SIDE_CHAT_PROVIDER_UNAVAILABLE",
+  "AI_SESSION_SIDE_CHAT_BOUNDARY_FAILED",
+  "AI_SESSION_SIDE_CHAT_PROJECTION_FAILED",
+  "AI_SESSION_SIDE_CHAT_DELETE_FAILED",
+]);
+
+export const AiSessionSideChatErrorSchema = z.object({
+  code: AiSessionSideChatErrorCodeSchema,
+  message: NonEmptyTrimmedTextSchema.max(4000),
+  retryable: z.boolean().default(false),
 }).strict();
 
 export const AiSessionOpenAppInputSchema = z.object({
@@ -2030,18 +2135,24 @@ export const AiSessionsSyncResponseSchema = z
   })
   .strict();
 
-type AiSessionHierarchyConsumer = {
+export type AiSessionHierarchyConsumer = {
   subagents?: boolean;
   nextInputSuggestion?: boolean;
   resourceMentions?: boolean;
   browserTargetMentions?: boolean;
+  /**
+   * Compatibility for v0.0.67: side chats are transient Story resources, not
+   * ordinary sessions. Consumers that do not opt in never receive them.
+   */
+  sideChats?: boolean;
 } | undefined;
 
 function consumerRetainsAllAiSessionFields(consumer: AiSessionHierarchyConsumer) {
   return consumer?.subagents === true
     && consumer.nextInputSuggestion === true
     && consumer.resourceMentions === true
-    && consumer.browserTargetMentions === true;
+    && consumer.browserTargetMentions === true
+    && consumer.sideChats === true;
 }
 
 function sessionNeedsConsumerProjection(session: {
@@ -2094,7 +2205,16 @@ function projectSessionForConsumer<T extends {
   return projected;
 }
 
-/** Compatibility for v0.0.28: preserve child records but flatten their relation. */
+function visibleSessionsForConsumer<T extends { lineage?: z.infer<typeof AiSessionLineageSchema> }>(
+  sessions: readonly T[],
+  consumer: AiSessionHierarchyConsumer,
+) {
+  return consumer?.sideChats
+    ? sessions
+    : sessions.filter((session) => session.lineage?.kind !== "side-chat");
+}
+
+/** Compatibility for v0.0.28 and v0.0.67: hide side chats unless opted in. */
 export function projectAiSessionsSnapshotForConsumer<T extends AiSessionsSnapshot>(
   snapshot: T,
   consumer: AiSessionHierarchyConsumer,
@@ -2104,11 +2224,12 @@ export function projectAiSessionsSnapshotForConsumer<T extends AiSessionsSnapsho
   }
   return {
     ...snapshot,
-    sessions: snapshot.sessions.map((session) => projectSessionForConsumer(session, consumer)),
+    sessions: visibleSessionsForConsumer(snapshot.sessions, consumer)
+      .map((session) => projectSessionForConsumer(session, consumer)),
   } as T;
 }
 
-/** Compatibility for v0.0.28 retained snapshot/patch responses. */
+/** Compatibility for v0.0.28 and v0.0.67 retained snapshot/patch responses. */
 export function projectAiSessionDeltaForConsumer(
   delta: z.infer<typeof AiSessionDeltaResponseSchema>,
   consumer: AiSessionHierarchyConsumer,
@@ -2139,7 +2260,8 @@ export function projectAiSessionDeltaForConsumer(
           ...event,
           payload: {
             ...event.payload,
-            upserted: event.payload.upserted.map((session) => projectSessionForConsumer(session, consumer)),
+            upserted: visibleSessionsForConsumer(event.payload.upserted, consumer)
+              .map((session) => projectSessionForConsumer(session, consumer)),
           },
         };
       }
@@ -2175,7 +2297,8 @@ export function projectAiSessionStreamEventForConsumer(
     ...event,
     payload: {
       ...event.payload,
-      upserted: event.payload.upserted.map((session) => projectSessionForConsumer(session, consumer)),
+      upserted: visibleSessionsForConsumer(event.payload.upserted, consumer)
+        .map((session) => projectSessionForConsumer(session, consumer)),
     },
   };
 }
@@ -2186,6 +2309,21 @@ export function projectAiSessionHistoryItemForConsumer(
   consumer: AiSessionHierarchyConsumer,
 ): AiSessionHistoryItem {
   return AiSessionHistoryItemSchema.parse(projectSessionForConsumer(item, consumer));
+}
+
+/**
+ * History is a durable root-session catalog. Ephemeral side chats must never be
+ * restored from it; filter defensively for records written by a newer version.
+ */
+export function projectAiSessionHistoryListForConsumer(
+  list: AiSessionHistoryList,
+  consumer: AiSessionHierarchyConsumer,
+): AiSessionHistoryList {
+  return AiSessionHistoryListSchema.parse({
+    ...list,
+    items: visibleSessionsForConsumer(list.items, consumer)
+      .map((item) => projectSessionForConsumer(item, consumer)),
+  });
 }
 
 export type AiSessionStreamEvent =
@@ -2480,6 +2618,13 @@ export type AiSessionForkWorkspace = z.infer<typeof AiSessionForkWorkspaceSchema
 export type AiSessionForkInput = z.infer<typeof AiSessionForkInputSchema>;
 export type AiSessionForkResult = z.infer<typeof AiSessionForkResultSchema>;
 export type AiSessionLineage = z.infer<typeof AiSessionLineageSchema>;
+export type AiSessionSideChatCreateInput = z.infer<typeof AiSessionSideChatCreateInputSchema>;
+export type AiSessionSideChatCreateResult = z.infer<typeof AiSessionSideChatCreateResultSchema>;
+export type AiSessionSideChatSummary = z.infer<typeof AiSessionSideChatSummarySchema>;
+export type AiSessionSideChatList = z.infer<typeof AiSessionSideChatListSchema>;
+export type AiSessionSideChatDeleteResult = z.infer<typeof AiSessionSideChatDeleteResultSchema>;
+export type AiSessionSideChatErrorCode = z.infer<typeof AiSessionSideChatErrorCodeSchema>;
+export type AiSessionSideChatError = z.infer<typeof AiSessionSideChatErrorSchema>;
 export type AiSessionOpenAppInput = z.infer<typeof AiSessionOpenAppInputSchema>;
 export type AiSessionOpenAppResult = z.infer<typeof AiSessionOpenAppResultSchema>;
 export type AiSessionCloseInput = z.infer<typeof AiSessionCloseInputSchema>;

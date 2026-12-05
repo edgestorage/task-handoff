@@ -7,7 +7,7 @@ import { commandInvocation } from "@task-handoff/core/core/command-invocation";
 import { CODEX_APP_SERVER_LARGE_MESSAGE_BYTES, CODEX_APP_SERVER_MAX_MESSAGE_BYTES } from "@task-handoff/core/core/codex-app-server-wire";
 import type { AiSessionApprovalDecision } from "../../ai-session-control";
 import type { AiSessionAgentToolName } from "@task-handoff/protocol/ai-session-agent-tools";
-import type { CodexDynamicToolCall, CodexDynamicToolCallResult, CodexEphemeralStructuredTurnOptions, CodexThreadForkCapabilities, CodexThreadForkOptions, CodexThreadGoalSetOptions, CodexThreadStartOptions, CodexTurnPermissionOverrides } from "./contract";
+import type { CodexDynamicToolCall, CodexDynamicToolCallResult, CodexEphemeralStructuredTurnOptions, CodexSideChatCapabilities, CodexThreadForkCapabilities, CodexThreadForkOptions, CodexThreadGoalSetOptions, CodexThreadStartOptions, CodexTurnPermissionOverrides } from "./contract";
 import { approvalResponseForRequest, codexApprovalRequest } from "../protocol/approvals";
 import { codexNotification } from "../protocol/events";
 import { turnIdFromResult } from "../protocol/turn-control";
@@ -72,6 +72,10 @@ export class CodexAppServerRpcError extends Error {
 }
 
 const FULL_HISTORY_FORK_MIN_VERSION = [0, 129, 0] as const;
+// `/side` shipped with rust-v0.122.0. Our contract additionally uses the
+// paginated `excludeTurns` fork path introduced by the managed 0.145 line, so
+// older app-servers must keep the side-chat action hidden.
+const SIDE_CHAT_MIN_VERSION = [0, 145, 0] as const;
 // Compatibility for v0.0.21: managed Codex 0.144.x creates legacy-history
 // threads. Starting with v0.0.22, capable Codex versions are asked to create
 // paginated threads so Codex owns the authoritative Timeline history.
@@ -207,6 +211,13 @@ export function codexThreadForkCapabilities(userAgent: string | undefined): Code
   // rust-v0.137.0. Unknown and older managed artifacts must fail closed.
   const throughTurn = compareVersion(version, [0, 143, 0]) >= 0;
   return { fullHistory, throughTurn };
+}
+
+export function codexSideChatCapabilities(userAgent: string | undefined): CodexSideChatCapabilities {
+  const version = codexVersion(userAgent);
+  return {
+    ephemeral: Boolean(version && compareVersion(version, SIDE_CHAT_MIN_VERSION) >= 0),
+  };
 }
 
 export function codexThreadSettingsUpdateSupported(userAgent: string | undefined) {
@@ -471,11 +482,17 @@ export class CodexAppServerClient extends EventEmitter {
     return this.forkMethodAvailable ? capability : { fullHistory: false, throughTurn: false };
   }
 
+  threadSideChatCapabilities() {
+    const capability = codexSideChatCapabilities(this.capabilityVersion());
+    return this.forkMethodAvailable ? capability : { ephemeral: false };
+  }
+
   async forkThread(options: CodexThreadForkOptions) {
     const capability = this.threadForkCapabilities();
     if (!capability.fullHistory || (options.lastTurnId && !capability.throughTurn)) {
       throw new CodexAppServerRpcError("Codex app-server does not support the requested thread/fork operation.", -32601);
     }
+    let cleanupThreadId: string | undefined;
     try {
       const result = await this.request("thread/fork", {
         threadId: options.threadId,
@@ -483,8 +500,10 @@ export class CodexAppServerClient extends EventEmitter {
         ...(options.cwd ? { cwd: options.cwd } : {}),
         ...(options.model ? { model: options.model } : {}),
         ...(options.modelProvider ? { modelProvider: options.modelProvider } : {}),
+        ...(options.developerInstructions ? { developerInstructions: options.developerInstructions } : {}),
         ...codexThreadConfigParam(options.reasoningEffort, options.storyAgentTools),
-        ephemeral: false,
+        ephemeral: options.ephemeral === true,
+        ...(options.excludeTurns === true ? { excludeTurns: true } : {}),
       });
       const thread = result.thread && typeof result.thread === "object" && !Array.isArray(result.thread)
         ? result.thread as CodexThread
@@ -492,15 +511,28 @@ export class CodexAppServerClient extends EventEmitter {
       if (!thread || typeof thread.id !== "string" || !thread.id.trim() || thread.id === options.threadId) {
         throw new Error("Codex thread/fork returned no unique persistent thread identity.");
       }
-      if (thread.ephemeral === true) throw new Error("Codex thread/fork returned an ephemeral thread.");
+      cleanupThreadId = thread.id.trim();
+      if ((thread.ephemeral === true) !== (options.ephemeral === true)) {
+        throw new Error(options.ephemeral === true
+          ? "Codex thread/fork did not return an ephemeral thread."
+          : "Codex thread/fork returned an ephemeral thread.");
+      }
       if (typeof thread.cwd !== "string" || !thread.cwd.trim()) throw new Error("Codex thread/fork returned no cwd.");
+      cleanupThreadId = undefined;
       return withThreadModelResult(thread, result);
     } catch (error) {
+      if (cleanupThreadId) {
+        try { await this.deleteThread(cleanupThreadId); } catch {}
+      }
       if (error instanceof CodexAppServerRpcError && error.rpcCode === -32601) {
         this.forkMethodAvailable = false;
       }
       throw error;
     }
+  }
+
+  async injectThreadItems(threadId: string, items: JsonValue[]) {
+    await this.request("thread/inject_items", { threadId, items });
   }
 
   async readThread(threadId: string, options: { includeTurns?: boolean } = {}) {

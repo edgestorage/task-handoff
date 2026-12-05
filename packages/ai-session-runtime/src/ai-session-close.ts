@@ -1,8 +1,8 @@
-import { AiSessionClearResultSchema, AiSessionCloseResultSchema, type AiSessionClearResult, type AiSessionCloseResult, type AiSessionHistoryItem, type AiSessionStatus } from "@task-handoff/protocol/ai-sessions";
+import { AiSessionClearResultSchema, AiSessionCloseResultSchema, isAiSessionSideChat, type AiSessionClearResult, type AiSessionCloseResult, type AiSessionHistoryItem, type AiSessionStatus } from "@task-handoff/protocol/ai-sessions";
 import { aiSessionSubtreePostorder, deriveAiSessionForest, type AiSessionForest } from "@task-handoff/protocol/ai-session-hierarchy";
 import { aiSessionHistoryItem, aiSessionHistoryTurns } from "./ai-session-history-lifecycle";
 import type { AiSessionHistoryStore } from "./ai-session-history-store";
-import { aiSessionControlError, type AiSessionController } from "./ai-session-control";
+import { aiSessionControlError, type AiSessionControlProvider, type AiSessionController } from "./ai-session-control";
 import type { AiSessionRegistry } from "./ai-session-registry";
 
 export type AiSessionCloseCoordinatorOptions = {
@@ -194,6 +194,12 @@ export class AiSessionCloseCoordinator {
       throw aiSessionControlError("AI_SESSION_CLOSE_UNAVAILABLE", "AI session has no provider identity.", 409);
     }
     const provider = this.options.controller.provider(session.agent);
+    // Ephemeral side chats are deleted, never archived. Closing a parent is a
+    // cascade in the hierarchy, so this path must also clean sides first.
+    if (isAiSessionSideChat(session)) {
+      await this.performSideChatDelete(session, provider, providerAlreadyAbsent);
+      return;
+    }
     // OpenCode cannot restore an archived session, so its close detaches the
     // provider session instead of archiving it. The session stays live and
     // resumable; task-handoff's own history records that it is closed.
@@ -242,6 +248,39 @@ export class AiSessionCloseCoordinator {
           error: resumeError instanceof Error ? resumeError.message : String(resumeError),
         });
       }
+      this.options.registry.restoreAuthority(session);
+      throw error;
+    }
+  }
+
+  private async performSideChatDelete(
+    session: AiSessionStatus,
+    provider: AiSessionControlProvider,
+    providerAlreadyAbsent: boolean,
+  ) {
+    if (!provider.deleteSession) {
+      throw aiSessionControlError("AI_SESSION_SIDE_CHAT_DELETE_FAILED", `${session.agent} does not support provider deletion for ephemeral side chats.`, 400);
+    }
+    try {
+      if (!providerAlreadyAbsent && (session.status === "running" || session.status === "waiting") && session.activeTurnId) {
+        await this.options.controller.interrupt(session.id);
+      }
+      if (!providerAlreadyAbsent) {
+        try {
+          await provider.deleteSession(session.providerSessionId);
+        } catch (deleteError: unknown) {
+          let stillExists = true;
+          if (provider.activeSessionExists) {
+            try { stillExists = await provider.activeSessionExists(session.providerSessionId); } catch { /* Keep the delete failure authoritative. */ }
+          }
+          if (stillExists) throw deleteError;
+        }
+        await provider.unsubscribeSession?.(session.providerSessionId);
+      }
+      this.options.registry.discard(session.id);
+      this.options.history.remove(session.id);
+      await this.releaseClosedSession(session.id);
+    } catch (error: unknown) {
       this.options.registry.restoreAuthority(session);
       throw error;
     }

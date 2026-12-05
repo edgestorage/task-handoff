@@ -1,4 +1,4 @@
-import type { AiSessionSummary, AiSessionTimelineItem } from "@task-handoff/protocol/ai-sessions";
+import { isAiSessionRootSession, type AiSessionSummary, type AiSessionTimelineItem } from "@task-handoff/protocol/ai-sessions";
 import type { ControlledInstance } from "@task-handoff/protocol/control-plane";
 import {
   StoryAgentAiSessionGetResultSchema,
@@ -118,7 +118,7 @@ export class StoryAiSessionReadService {
 
   private inScope(caller: StoryAiSessionCaller, instanceId: string, session: AiSessionSummary) {
     return session.storyId === caller.storyId
-      && session.lineage?.kind !== "subagent"
+      && isAiSessionRootSession(session)
       && session.status !== "failed"
       && (instanceId !== caller.instanceId || session.id !== caller.sessionId);
   }

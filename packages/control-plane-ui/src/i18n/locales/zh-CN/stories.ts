@@ -109,6 +109,13 @@ export const stories = {
     unavailable: "此资源所属实例当前不可用",
     stopApp: "停止 App 并关闭标签",
     closeTab: "关闭标签",
+    sideChat: "侧边聊天",
+    sideChatNumbered: "侧边聊天 {count}",
+    sideChatStarting: "正在启动侧边聊天…",
+    sideChatUnavailable: "此侧边聊天已不可用",
+    sideChatCreateFailed: "无法启动侧边聊天。",
+    sideChatCreateTimeout: "侧边聊天未能及时就绪，请重试。",
+    sideChatDeleteFailed: "无法关闭侧边聊天。",
   },
   editor: {
     newTitle: "新建 Story",

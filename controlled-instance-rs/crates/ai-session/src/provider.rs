@@ -10,6 +10,8 @@ use crate::{
 use async_trait::async_trait;
 use chrono::{SecondsFormat, Utc};
 use controlled_instance_protocol::{
+    ai_session_side_chat_parent_provider_session_id, is_ai_session_root_lineage,
+    is_ai_session_side_chat_lineage,
     mint_entity_id, AiSessionAttachmentKind, AiSessionAttachmentScopeType, AiSessionCommandInput,
     AiSessionCommandResult, AiSessionConversationAttachment, AiSessionGoal, AiSessionHistoryItem,
     AiSessionMentionCatalog, AiSessionMentionFileSearch, AiSessionMessageAttachmentMeta,
@@ -320,6 +322,11 @@ pub struct ProviderCreateResult {
 pub struct ProviderForkInput {
     pub through_turn_id: Option<String>,
     pub cwd: Option<PathBuf>,
+    pub story_agent_tools: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ProviderSideChatForkInput {
     pub story_agent_tools: Option<Vec<String>>,
 }
 
@@ -735,6 +742,18 @@ pub trait AiSessionControlProvider: Send + Sync {
             "{} sessions do not support Fork.",
             self.agent()
         )))
+    }
+
+    async fn fork_side_chat(
+        &self,
+        _source: &AiSession,
+        _input: ProviderSideChatForkInput,
+    ) -> Result<ProviderCreateResult, ProviderError> {
+        Err(ProviderError::new(
+            "AI_SESSION_SIDE_CHAT_UNSUPPORTED",
+            format!("{} does not support ephemeral side chats.", self.agent()),
+            409,
+        ))
     }
 
     async fn update_model_selection(
@@ -2022,6 +2041,200 @@ impl AiSessionController {
             source: source.clone(),
             through_turn_id: input.through_turn_id,
             created,
+        })
+    }
+
+    pub async fn fork_provider_side_chat(
+        &self,
+        source_session_id: &str,
+        input: ProviderSideChatForkInput,
+    ) -> Result<ProviderForkCreation, ProviderError> {
+        let source = self.require_session(source_session_id)?;
+        if !is_ai_session_root_lineage(source.lineage.as_ref())
+            || source
+                .provider_session_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .is_none()
+        {
+            return Err(ProviderError::conflict(
+                "AI_SESSION_SIDE_CHAT_PARENT_INVALID",
+                "Side-chat parent must be an active root AI Session.",
+            ));
+        }
+        if source
+            .actions
+            .as_ref()
+            .and_then(|actions| actions.get("sideChat"))
+            .and_then(|side_chat| side_chat.get("ephemeral"))
+            .and_then(Value::as_bool)
+            != Some(true)
+        {
+            return Err(ProviderError::conflict(
+                "AI_SESSION_SIDE_CHAT_UNSUPPORTED",
+                "AI session does not support an ephemeral side chat.",
+            ));
+        }
+        let source_selection = source
+            .model_selection
+            .clone()
+            .and_then(|value| serde_json::from_value::<AiSessionModelSelection>(value).ok());
+        let resolved_source_selection = match source_selection.as_ref() {
+            Some(selection) => self.resolve_model_selection(
+                &source.agent,
+                Some(selection),
+                AiSessionModelSelectionIntent::Session,
+            )?,
+            None => None,
+        };
+        let mut resolved_source = source.clone();
+        if let Some(selection) = resolved_source_selection {
+            resolved_source.model_selection = serde_json::to_value(selection).ok();
+        }
+        let source = resolved_source;
+        let story_agent_tools = match input.story_agent_tools {
+            Some(tools) => Some(tools),
+            None => {
+                self.resolve_story_agent_tools(&source.agent, source.story_id.as_deref())
+                    .await
+            }
+        };
+        let provider = self.provider(&source.agent)?;
+        let created = provider
+            .fork_side_chat(
+                &source,
+                ProviderSideChatForkInput {
+                    story_agent_tools: with_browser_agent_tools(story_agent_tools),
+                },
+            )
+            .await?;
+        if created.provider_session_id.trim().is_empty()
+            || created.provider_session_id
+                == source.provider_session_id.as_deref().unwrap_or_default()
+        {
+            return Err(ProviderError::bad_gateway(
+                "AI_SESSION_SIDE_CHAT_PROVIDER_UNAVAILABLE",
+                "Side chat did not create an independent provider session.",
+            ));
+        }
+        Ok(ProviderForkCreation {
+            source,
+            through_turn_id: None,
+            created,
+        })
+    }
+
+    pub fn materialize_side_chat_session(
+        &self,
+        creation: &ProviderForkCreation,
+    ) -> Result<AiSessionForkResult, ProviderError> {
+        let source = &creation.source;
+        let created = &creation.created;
+        let parent_provider_session_id = source
+            .provider_session_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| {
+                ProviderError::conflict(
+                    "AI_SESSION_SIDE_CHAT_PARENT_INVALID",
+                    "Side-chat parent has no provider identity.",
+                )
+            })?;
+        if let Some(existing) = self.runtime.list().into_iter().find(|session| {
+            session.agent == source.agent
+                && session.provider_session_id.as_deref()
+                    == Some(created.provider_session_id.as_str())
+        }) {
+            if existing.creation_source != "ai-session"
+                || existing.app_session_id.is_some()
+                || existing.id == source.id
+                || !is_ai_session_side_chat_lineage(existing.lineage.as_ref())
+                || ai_session_side_chat_parent_provider_session_id(existing.lineage.as_ref())
+                    != Some(parent_provider_session_id)
+            {
+                return Err(ProviderError::bad_gateway(
+                    "AI_SESSION_SIDE_CHAT_PROJECTION_FAILED",
+                    "Side chat did not materialize with the expected parent lineage.",
+                ));
+            }
+            return Ok(AiSessionForkResult {
+                disposition: "already-created".to_string(),
+                ai_session_id: existing.id,
+                provider_session_id: created.provider_session_id.clone(),
+                creation_source: "ai-session".to_string(),
+            });
+        }
+        let id = mint_entity_id("ses");
+        let session = AiSession {
+            id: id.clone(),
+            agent: source.agent.clone(),
+            creation_source: "ai-session".to_string(),
+            app_session_id: None,
+            app_id: Some(if source.agent == "codex" {
+                "codex-app-server".to_string()
+            } else {
+                source.agent.clone()
+            }),
+            provider_session_id: Some(created.provider_session_id.clone()),
+            lineage: Some(json!({
+                "kind": "side-chat",
+                "parentProviderSessionId": parent_provider_session_id,
+            })),
+            provider_meta: None,
+            model_selection: created
+                .model_selection
+                .clone()
+                .or_else(|| {
+                    source
+                        .model_selection
+                        .clone()
+                        .and_then(|value| serde_json::from_value(value).ok())
+                })
+                .and_then(|selection| serde_json::to_value(selection).ok()),
+            reasoning_effort: created
+                .reasoning_effort
+                .clone()
+                .or_else(|| source.reasoning_effort.clone()),
+            story_id: source.story_id.clone(),
+            app_binding_keys: None,
+            actions: Some(self.actions_for_agent(&source.agent, None)),
+            active_turn_id: None,
+            title: None,
+            cwd: Some(created.cwd.display().to_string()),
+            cwd_folder_id: source.cwd_folder_id.clone(),
+            user_prompt: None,
+            turns: None,
+            status: "idle".to_string(),
+            phase: "unknown".to_string(),
+            summary: None,
+            last_message: None,
+            last_message_item_id: None,
+            last_message_control_plane_id: None,
+            current_tool: None,
+            tool_calls_since_last_message: 0,
+            sub_agents: Vec::new(),
+            goal: None,
+            transcript_path: None,
+            transcript_size: None,
+            started_at: now_iso(),
+            updated_at: now_iso(),
+            completed_at: None,
+            error: None,
+            counters: Default::default(),
+            queue: AiSessionQueue::default(),
+            next_input_suggestion: None,
+            next_input_suggestion_error: None,
+            unread: false,
+        };
+        self.runtime.save(session)?;
+        self.notify_change();
+        Ok(AiSessionForkResult {
+            disposition: "created".to_string(),
+            ai_session_id: id,
+            provider_session_id: created.provider_session_id.clone(),
+            creation_source: "ai-session".to_string(),
         })
     }
 
@@ -4846,6 +5059,7 @@ mod tests {
                 &session.id,
                 ProviderMessageInput {
                     message_id: None,
+                    sender_control_plane_id: None,
                     message: AiSessionMessageInput {
                         message: String::new(),
                         references: vec![terminal_resource_reference(
@@ -4907,6 +5121,7 @@ mod tests {
                 "ses_0000000000001",
                 ProviderMessageInput {
                     message_id: None,
+                    sender_control_plane_id: None,
                     message: AiSessionMessageInput {
                         message: "Inspect this".to_string(),
                         mode: Some(AiSessionSendMode::Steer),
@@ -4963,6 +5178,7 @@ mod tests {
                 "ses_0000000000001",
                 ProviderMessageInput {
                     message_id: None,
+                    sender_control_plane_id: None,
                     message: AiSessionMessageInput {
                         message: String::new(),
                         mode: Some(AiSessionSendMode::Queue),

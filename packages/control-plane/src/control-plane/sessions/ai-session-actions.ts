@@ -8,6 +8,10 @@ import {
   AiSessionActionCompatibleResponseSchema,
   AiSessionCreateResultSchema,
   AiSessionForkResultSchema,
+  AiSessionSideChatCreateInputSchema,
+  AiSessionSideChatCreateResultSchema,
+  AiSessionSideChatDeleteResultSchema,
+  AiSessionSideChatListSchema,
   AiSessionCloseResultSchema,
   AiSessionOpenAppResultSchema,
   AiSessionCommandResultSchema,
@@ -55,6 +59,10 @@ import {
   type AiSessionCreateResult,
   type AiSessionForkInput,
   type AiSessionForkResult,
+  type AiSessionSideChatCreateInput,
+  type AiSessionSideChatCreateResult,
+  type AiSessionSideChatDeleteResult,
+  type AiSessionSideChatList,
   type AiSessionCloseResult,
   type AiSessionOpenAppResult,
   type AiSessionHistoryDetail,
@@ -494,6 +502,27 @@ export class AiSessionActionService {
 
   async fork(instanceId: string, aiSessionId: string, input: AiSessionForkInput): Promise<AiSessionForkResult> {
     return parseResponse(AiSessionForkResultSchema, await this.post(instanceId, sessionRoute(aiSessionId, "fork"), input, input.clientRequestId));
+  }
+
+  async sideChats(instanceId: string, aiSessionId: string): Promise<AiSessionSideChatList> {
+    return parseResponse(AiSessionSideChatListSchema, await this.get(instanceId, sessionRoute(aiSessionId, "side-chats")));
+  }
+
+  async createSideChat(instanceId: string, aiSessionId: string, input: AiSessionSideChatCreateInput): Promise<AiSessionSideChatCreateResult> {
+    const parsed = AiSessionSideChatCreateInputSchema.parse(input);
+    return parseResponse(
+      AiSessionSideChatCreateResultSchema,
+      await this.post(instanceId, sessionRoute(aiSessionId, "side-chats"), parsed, parsed.clientRequestId),
+    );
+  }
+
+  async deleteSideChat(instanceId: string, aiSessionId: string, sideChatSessionId: string): Promise<AiSessionSideChatDeleteResult> {
+    const instance = await this.options.requireInstance(instanceId);
+    return parseResponse(AiSessionSideChatDeleteResultSchema, await this.options.request(
+      instance,
+      `${sessionRoute(aiSessionId, "side-chats")}/${encodeURIComponent(sideChatSessionId)}`,
+      { method: "DELETE" },
+    ));
   }
 
   async updateModelSelection(instanceId: string, aiSessionId: string, clientRequestId: string, selection: AiSessionModelSelection) {

@@ -1,4 +1,5 @@
 import type { AiSessionOpenAppResult } from "@task-handoff/protocol/ai-sessions";
+import { isAiSessionSideChat } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionSummary, InstanceBoardItem, InstanceBoardItemWithAppSessions, InstanceWithAiSessions } from "../../api/types";
 import type { RepositorySessionKind } from "@task-handoff/protocol/repository";
 import { appSessionBindingKeys } from "./appSessionVisibility.ts";
@@ -459,7 +460,7 @@ export function aiSessionCounts(snapshot?: { runningCount?: number; waitingCount
 
 function aiSessionSnapshotSessions(snapshot?: { sessions?: AiSessionSummary[] } | object) {
   const record = snapshot && typeof snapshot === "object" ? snapshot as { sessions?: unknown } : undefined;
-  return Array.isArray(record?.sessions) ? record.sessions as AiSessionSummary[] : [];
+  return Array.isArray(record?.sessions) ? (record.sessions as AiSessionSummary[]).filter((session) => !isAiSessionSideChat(session)) : [];
 }
 
 export function aiSessionStatusLabel(session: AiSessionSummary | undefined, t: Translate) {

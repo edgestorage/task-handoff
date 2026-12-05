@@ -1,6 +1,7 @@
 import {
   isCurrentAiSessionSubAgent,
   normalizeAiSessionLineage,
+  normalizeAiSessionSideChatCapabilities,
   AiSessionApprovalRequestSchema,
   AiSessionMessageAttachmentMetaSchema,
   AiSessionNextInputSuggestionSchema,
@@ -201,6 +202,7 @@ function normalizeActions(value: unknown): AiSessionStatus["actions"] {
     rename: typeof record.rename === "boolean" ? record.rename : undefined,
     openApp: typeof record.openApp === "boolean" ? record.openApp : undefined,
     close: typeof record.close === "boolean" ? record.close : undefined,
+    sideChat: normalizeAiSessionSideChatCapabilities(record.sideChat),
   };
   return Object.values(actions).every((action) => action === undefined) ? undefined : actions;
 }

@@ -11,6 +11,10 @@ import {
   AiSessionCreateResultSchema,
   AiSessionForkInputSchema,
   AiSessionForkResultSchema,
+  AiSessionSideChatCreateInputSchema,
+  AiSessionSideChatCreateResultSchema,
+  AiSessionSideChatDeleteResultSchema,
+  AiSessionSideChatListSchema,
   AiSessionDeltaResponseSchema,
   AiSessionsSyncResponseSchema,
   AiSessionHistoryDetailSchema,
@@ -62,6 +66,7 @@ import {
   AiSessionsSnapshotSchema,
   type AiSessionCreateRefInput,
   type AiSessionForkInput,
+  type AiSessionSideChatCreateInput,
   type AiSessionCommandInput,
   type AiSessionMessageAttachmentRef,
   type AiSessionModelSelection,
@@ -149,31 +154,43 @@ export type AiSessionAttachmentUploadInput = {
   | { chunks: AsyncIterable<Uint8Array>; size: number; data?: never; bytes?: never }
 );
 
+export type AiSessionAuthorityConsumerOptions = {
+  /** Opt into transient side chats. Ordinary clients keep the v0.0.67 root-only projection. */
+  sideChats?: boolean;
+};
+
 export function createControlPlaneAiSessionsApi(transport: ControlPlaneClientTransport) {
   const requestData = async <T>(path: string, schema: z.ZodType<T>, init?: RequestInit) => (
     (await transport.request(path, DataSchema(schema), init)).data
   );
   const sessionRoute = (instanceId: string, sessionId: string) => `/api/controlled-instances/${encodeURIComponent(instanceId)}/ai-sessions/${encodeURIComponent(sessionId)}`;
+  const hierarchyQuery = (consumer?: AiSessionAuthorityConsumerOptions) => {
+    const query = new URLSearchParams({ hierarchy: "subagents", nextInputSuggestion: "1" });
+    if (consumer?.sideChats) query.set("sideChats", "1");
+    return query;
+  };
 
   return {
-    list(signal?: AbortSignal, instanceId?: string) {
-      const query = new URLSearchParams({ hierarchy: "subagents", nextInputSuggestion: "1" });
+    list(signal?: AbortSignal, instanceId?: string, consumer?: AiSessionAuthorityConsumerOptions) {
+      const query = hierarchyQuery(consumer);
       if (instanceId) query.set("instanceId", instanceId);
       return requestData(`/api/ai-sessions?${query}`, ControlPlaneAiSessionsSchema, { signal });
     },
-    refresh(signal?: AbortSignal, instanceId?: string) {
+    refresh(signal?: AbortSignal, instanceId?: string, consumer?: AiSessionAuthorityConsumerOptions) {
       const query = new URLSearchParams({ refresh: "true" });
-      query.set("hierarchy", "subagents");
-      query.set("nextInputSuggestion", "1");
+      for (const [key, value] of hierarchyQuery(consumer)) query.set(key, value);
       if (instanceId) query.set("instanceId", instanceId);
       return requestData(`/api/ai-sessions?${query}`, ControlPlaneAiSessionsSchema, { signal });
     },
-    delta(instanceId: string, streamId: string, sinceRevision: number, signal?: AbortSignal) {
-      const query = new URLSearchParams({ instanceId, streamId, sinceRevision: String(sinceRevision), hierarchy: "subagents", nextInputSuggestion: "1" });
+    delta(instanceId: string, streamId: string, sinceRevision: number, signal?: AbortSignal, consumer?: AiSessionAuthorityConsumerOptions) {
+      const query = hierarchyQuery(consumer);
+      query.set("instanceId", instanceId);
+      query.set("streamId", streamId);
+      query.set("sinceRevision", String(sinceRevision));
       return requestData(`/api/ai-sessions?${query}`, AiSessionDeltaResponseSchema, { signal });
     },
-    sync(instances: ReadonlyArray<{ instanceId: string; streamId: string; revision: number }>, signal?: AbortSignal) {
-      const query = new URLSearchParams({ hierarchy: "subagents", nextInputSuggestion: "1" });
+    sync(instances: ReadonlyArray<{ instanceId: string; streamId: string; revision: number }>, signal?: AbortSignal, consumer?: AiSessionAuthorityConsumerOptions) {
+      const query = hierarchyQuery(consumer);
       return requestData(`/api/ai-sessions/sync?${query}`, AiSessionsSyncResponseSchema, jsonRequest("POST", { instances: [...instances] }, signal));
     },
     history(instanceId: string, signal?: AbortSignal, agents: readonly string[] = ["*", "codex", "claude", "opencode"]) {
@@ -252,6 +269,15 @@ export function createControlPlaneAiSessionsApi(transport: ControlPlaneClientTra
     },
     fork(instanceId: string, aiSessionId: string, input: AiSessionForkInput) {
       return requestData(`${sessionRoute(instanceId, aiSessionId)}/fork`, AiSessionForkResultSchema, jsonRequest("POST", AiSessionForkInputSchema.parse(input)));
+    },
+    sideChats(instanceId: string, aiSessionId: string, signal?: AbortSignal) {
+      return requestData(`${sessionRoute(instanceId, aiSessionId)}/side-chats`, AiSessionSideChatListSchema, { signal });
+    },
+    createSideChat(instanceId: string, aiSessionId: string, input: AiSessionSideChatCreateInput) {
+      return requestData(`${sessionRoute(instanceId, aiSessionId)}/side-chats`, AiSessionSideChatCreateResultSchema, jsonRequest("POST", AiSessionSideChatCreateInputSchema.parse(input)));
+    },
+    deleteSideChat(instanceId: string, aiSessionId: string, sideChatSessionId: string) {
+      return requestData(`${sessionRoute(instanceId, aiSessionId)}/side-chats/${encodeURIComponent(sideChatSessionId)}`, AiSessionSideChatDeleteResultSchema, { method: "DELETE" });
     },
     workspace(instanceId: string, cwdFolderId?: string, signal?: AbortSignal) {
       const query = cwdFolderId ? `?${new URLSearchParams({ cwdFolderId })}` : "";

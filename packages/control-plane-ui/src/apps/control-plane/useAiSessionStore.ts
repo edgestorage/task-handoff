@@ -50,10 +50,10 @@ export function useAiSessionStore(input: {
     topic: "ai.sessions",
     getEntry: (instanceId) => queryClient.getQueryData<ControlPlaneAiSessions>(input.queryKey())
       ?.instances.find((entry) => entry.instanceId === instanceId),
-    refreshSnapshot: async (instanceId, signal) => (await aiSessionsApi.refresh(signal, instanceId))
+    refreshSnapshot: async (instanceId, signal) => (await aiSessionsApi.refresh(signal, instanceId, { sideChats: true }))
       .instances.find((entry) => entry.instanceId === instanceId),
     applySnapshot: applyRecoveredSnapshot,
-    loadDelta: (entry, signal) => aiSessionsApi.delta(entry.instanceId, entry.streamId, entry.revision ?? 0, signal),
+    loadDelta: (entry, signal) => aiSessionsApi.delta(entry.instanceId, entry.streamId, entry.revision ?? 0, signal, { sideChats: true }),
     applyEvent: (event: AiSessionDeltaResponse["events"][number]) => { applyEvent(event, true); },
     onStreamChanged: (instanceId, streamId) => streamingMessages.replaceStream(instanceId, streamId),
     onError: (error, context) => console.warn("AI_SESSION_STREAM_RECOVERY_RETRY", {

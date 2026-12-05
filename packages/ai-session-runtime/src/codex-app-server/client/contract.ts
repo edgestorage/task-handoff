@@ -54,6 +54,9 @@ export type CodexThreadForkOptions = {
   modelProvider?: string;
   reasoningEffort?: AiSessionReasoningEffort;
   storyAgentTools?: AiSessionAgentToolName[];
+  developerInstructions?: string;
+  ephemeral?: boolean;
+  excludeTurns?: boolean;
 };
 
 export type CodexThreadResumeOptions = {
@@ -96,6 +99,10 @@ export type CodexThreadForkCapabilities = {
   throughTurn: boolean;
 };
 
+export type CodexSideChatCapabilities = {
+  ephemeral: boolean;
+};
+
 export type CodexAppServerClientLike = EventEmitter & {
   start: () => Promise<void>;
   stop: () => void;
@@ -108,10 +115,12 @@ export type CodexAppServerClientLike = EventEmitter & {
   listLoadedThreadIds: () => Promise<string[]>;
   resolveAppServerVersion?: () => Promise<string>;
   threadForkCapabilities?: () => CodexThreadForkCapabilities;
+  threadSideChatCapabilities?: () => CodexSideChatCapabilities;
   startThread?: (options: CodexThreadStartOptions) => Promise<CodexThread>;
   updateThreadSettings?: (threadId: string, settings: CodexThreadSettings) => Promise<CodexThreadSettingsResult>;
   supportsThreadSettingsUpdate?: () => boolean;
   forkThread?: (options: CodexThreadForkOptions) => Promise<CodexThread>;
+  injectThreadItems?: (threadId: string, items: JsonValue[]) => Promise<void>;
   readThread?: (threadId: string, options?: { includeTurns?: boolean }) => Promise<CodexThread | undefined>;
   listThreadItems?: (threadId: string, turnId?: string) => Promise<CodexThreadItemEntry[] | undefined>;
   supportsPaginatedTimeline?: () => boolean;

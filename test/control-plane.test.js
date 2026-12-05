@@ -12186,7 +12186,7 @@ test("control plane proxies instance websocket routes through reverse node tunne
     lastEventAt: recoveredAt,
     snapshot: { runningCount: 0, waitingCount: 0, staleCount: 0, sessions: [], updatedAt: recoveredAt },
   }, "/api/ai-sessions/state"), "reverse tunnel initial recovery request", 5_000);
-  assert.equal(initialRecoveryBody.path, "/api/ai-sessions/state?hierarchy=subagents&nextInputSuggestion=1");
+  assert.equal(initialRecoveryBody.path, "/api/ai-sessions/state?hierarchy=subagents&nextInputSuggestion=1&sideChats=1");
   await waitForCondition(async () => {
     const response = await json(app, "GET", "/api/ai-sessions");
     return response.body.data.instances.some((entry) => entry.instanceId === created.body.data.id && entry.streamId === "ai_reverse_stream" && entry.revision === 1);

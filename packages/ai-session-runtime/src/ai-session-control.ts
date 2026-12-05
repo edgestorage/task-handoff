@@ -4,6 +4,7 @@ import {
   AiSessionConversationAttachmentSchema,
   aiSessionMessageHasContent,
   isAiSessionResourceMentionKind,
+  isAiSessionRootSession,
   sameAiSessionModelSelection,
 } from "@task-handoff/protocol/ai-sessions";
 import type {
@@ -106,6 +107,15 @@ export type AiSessionProviderForkResult = AiSessionProviderCreateResult & {
   lineage: AiSessionLineage;
 };
 
+export type AiSessionProviderSideChatInput = {
+  source: AiSessionStatus;
+  storyAgentTools?: AiSessionAgentToolName[];
+};
+
+export type AiSessionProviderSideChatResult = AiSessionProviderCreateResult & {
+  lineage: Extract<AiSessionLineage, { kind: "side-chat" }>;
+};
+
 export type PendingAiSessionApproval = {
   id: string;
   sessionId: string;
@@ -157,6 +167,7 @@ export interface AiSessionControlProvider {
   updateModelSelection?(session: AiSessionStatus, selection: AiSessionModelSelection): Promise<AiSessionModelSelection>;
   updateReasoningEffort?(session: AiSessionStatus, effort: AiSessionReasoningEffort): Promise<AiSessionReasoningEffort>;
   forkSession?(input: AiSessionProviderForkInput): Promise<AiSessionProviderForkResult>;
+  forkSideChat?(input: AiSessionProviderSideChatInput): Promise<AiSessionProviderSideChatResult>;
   renameSession?(session: AiSessionStatus, title: string): Promise<AiSessionProviderRenameResult>;
   readSession?(providerSessionId: string): Promise<void>;
   resumeSession?(providerSessionId: string, modelSelection?: AiSessionModelSelection, reasoningEffort?: AiSessionReasoningEffort, storyAgentTools?: AiSessionAgentToolName[]): Promise<AiSessionModelSelection | void>;
@@ -316,6 +327,18 @@ export class AiSessionController {
       }
     }
     return provider.forkSession({ source, throughTurnId: input.throughTurnId, providerThroughTurnId, cwd: input.cwd });
+  }
+
+  async forkSideChat(sessionId: string, input: { storyAgentTools?: AiSessionAgentToolName[] } = {}) {
+    const source = this.requireSession(sessionId);
+    if (!source.providerSessionId || !isAiSessionRootSession(source) || source.actions?.sideChat?.ephemeral !== true) {
+      throw aiSessionControlError("AI_SESSION_SIDE_CHAT_UNSUPPORTED", "AI session does not support an ephemeral side chat.", 409);
+    }
+    const provider = this.requireProvider(source);
+    if (!provider.forkSideChat) {
+      throw aiSessionControlError("AI_SESSION_SIDE_CHAT_UNSUPPORTED", `${source.agent} does not support an ephemeral side chat.`, 409);
+    }
+    return provider.forkSideChat({ source, storyAgentTools: input.storyAgentTools });
   }
 
   async updateModelSelection(sessionId: string, selection: AiSessionModelSelection) {

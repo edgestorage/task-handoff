@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AiSessionHierarchyCapabilities } from "./ai-session-provider-capabilities.ts";
+import type { AiSessionConsumerHierarchyCapabilities } from "./ai-session-provider-capabilities.ts";
 import { AiSessionMessagePositionSchema, type AiSessionMessagePosition } from "./ai-sessions.ts";
 
 export type EventScope = {
@@ -85,7 +85,7 @@ export type EventSubscribeMessage = {
   metricInstanceIds?: string[];
   aiSessionTransient?: AiSessionTransientSubscription;
   /** Optional AI Session wire projection. Absence preserves v0.0.28 flat sessions. */
-  aiSessionHierarchy?: AiSessionHierarchyCapabilities;
+  aiSessionHierarchy?: AiSessionConsumerHierarchyCapabilities;
 };
 
 export const EventKeepalivePingSchema = z.object({

@@ -26,9 +26,10 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use chrono::{SecondsFormat, Utc};
 use controlled_instance_core::atomic::write_atomic;
 use controlled_instance_protocol::{
-    AiSessionCounters, AiSessionGoal, AiSessionHistoryItem, AiSessionLatestTurnRef,
-    AiSessionNextInputSuggestion, AiSessionNextInputSuggestionError, AiSessionQueue,
-    AiSessionSummary, AiSessionsSnapshot, AI_SESSION_SNAPSHOT_LIMIT,
+    ai_session_side_chat_parent_provider_session_id, is_ai_session_root_lineage,
+    is_ai_session_side_chat_lineage, AiSessionCounters, AiSessionGoal, AiSessionHistoryItem,
+    AiSessionLatestTurnRef, AiSessionNextInputSuggestion, AiSessionNextInputSuggestionError,
+    AiSessionQueue, AiSessionSummary, AiSessionsSnapshot, AI_SESSION_SNAPSHOT_LIMIT,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -93,7 +94,7 @@ pub use provider::{
     AiSessionStoryAgentToolResolver, ProviderAction, ProviderApprovalObserver,
     ProviderApprovalUpdate, ProviderAttachment, ProviderCreateInput, ProviderCreateResult,
     ProviderError, ProviderEvent, ProviderForkCreation, ProviderForkInput, ProviderMessage,
-    ProviderMessageInput, ProviderResumeResult,
+    ProviderMessageInput, ProviderResumeResult, ProviderSideChatForkInput,
 };
 pub use provider_snapshot::ProviderSessionSnapshot;
 pub use references::is_workspace_reference_path;
@@ -342,6 +343,23 @@ impl AiSession {
             .app_session_id
             .as_deref()
             .is_some_and(|value| !value.trim().is_empty());
+        if is_ai_session_side_chat_lineage(self.lineage.as_ref()) {
+            let mut actions = serde_json::json!({
+                "send": configured_bool("send").unwrap_or(self.status != "running"),
+                "interrupt": active && configured_bool("interrupt").unwrap_or(true),
+                "approval": self.status == "waiting"
+                    && self.phase == "approval"
+                    && configured_bool("approval").unwrap_or(true),
+                "close": configured_bool("close").unwrap_or(has_provider_session),
+            });
+            if actions["approval"] == true {
+                if let Some(request) = configured.and_then(|actions| actions.get("approvalRequest"))
+                {
+                    actions["approvalRequest"] = request.clone();
+                }
+            }
+            return actions;
+        }
         let mut actions = serde_json::json!({
             "send": configured_bool("send").unwrap_or(true),
             "interrupt": active && configured_bool("interrupt").unwrap_or(true),
@@ -354,6 +372,9 @@ impl AiSession {
                 .unwrap_or(has_provider_session && !has_app_session),
             "close": configured_bool("close").unwrap_or(has_provider_session),
         });
+        if let Some(side_chat) = configured.and_then(|actions| actions.get("sideChat")) {
+            actions["sideChat"] = side_chat.clone();
+        }
         if actions["approval"] == true {
             if let Some(request) = configured.and_then(|actions| actions.get("approvalRequest")) {
                 actions["approvalRequest"] = request.clone();
@@ -706,6 +727,38 @@ impl AiSessionRuntime {
         let mut sessions = by_identity.into_values().collect::<Vec<_>>();
         sessions.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
         sessions
+    }
+
+    pub fn root_sessions(&self) -> Vec<AiSession> {
+        self.list()
+            .into_iter()
+            .filter(|session| is_ai_session_root_lineage(session.lineage.as_ref()))
+            .collect()
+    }
+
+    pub fn side_chats_for_parent(&self, parent_ai_session_id: &str) -> Vec<AiSession> {
+        let Some(parent) = self.get(parent_ai_session_id) else {
+            return Vec::new();
+        };
+        if !is_ai_session_root_lineage(parent.lineage.as_ref()) {
+            return Vec::new();
+        }
+        let Some(parent_provider_session_id) = parent
+            .provider_session_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        else {
+            return Vec::new();
+        };
+        self.list()
+            .into_iter()
+            .filter(|session| {
+                session.agent == parent.agent
+                    && ai_session_side_chat_parent_provider_session_id(session.lineage.as_ref())
+                        == Some(parent_provider_session_id)
+            })
+            .collect()
     }
 
     pub fn save(&self, mut session: AiSession) -> Result<AiSession, AiSessionStoreError> {
@@ -1326,6 +1379,16 @@ impl AiSessionRuntime {
             return Ok(());
         };
         std::fs::create_dir_all(directory)?;
+        if is_ai_session_side_chat_lineage(session.lineage.as_ref()) {
+            // Ephemeral side chats stay in the process-local projection only.
+            // Remove any stale file left by an interrupted older process.
+            match std::fs::remove_file(directory.join(format!("{}.json", session.id))) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(AiSessionStoreError::Io(error)),
+            }
+            return Ok(());
+        }
         let bytes = if session
             .actions
             .as_ref()
@@ -1402,6 +1465,12 @@ impl AiSessionRuntime {
                 continue;
             };
             if session.id != expected_id || !is_safe_session_id(&session.id) {
+                continue;
+            }
+            if is_ai_session_side_chat_lineage(session.lineage.as_ref()) {
+                // Side chats never survive a runtime restart, including files
+                // written by an interrupted upgrade from an older process.
+                let _ = std::fs::remove_file(&path);
                 continue;
             }
             sessions.insert(session.id.clone(), session);
@@ -1634,6 +1703,91 @@ mod tests {
             next_input_suggestion: None,
             next_input_suggestion_error: None,
         }
+    }
+
+    fn side_chat_session(id: &str, parent_provider_session_id: &str) -> AiSession {
+        let mut session = session(id, None, "idle");
+        session.phase = "unknown".to_string();
+        session.active_turn_id = None;
+        session.provider_session_id = Some(format!("provider-{id}"));
+        session.lineage = Some(json!({
+            "kind": "side-chat",
+            "parentProviderSessionId": parent_provider_session_id,
+        }));
+        session.actions = Some(json!({
+            "sideChat": { "ephemeral": true },
+            "fork": true,
+            "rename": true,
+            "openApp": true,
+        }));
+        session
+    }
+
+    #[test]
+    fn side_chat_summary_exposes_only_its_runtime_actions() {
+        let mut root = session("ses_0000000000001", None, "idle");
+        root.phase = "unknown".to_string();
+        root.actions = Some(json!({
+            "sideChat": { "ephemeral": true },
+            "fork": true,
+        }));
+        let root_actions = root.summary().actions.expect("root actions");
+        assert_eq!(root_actions["sideChat"], json!({ "ephemeral": true }));
+        assert_eq!(root_actions["fork"], true);
+
+        let side = side_chat_session("ses_0000000000002", "provider-ses_0000000000001");
+        let side_actions = side.summary().actions.expect("side-chat actions");
+        assert_eq!(side_actions["send"], true);
+        assert_eq!(side_actions["interrupt"], false);
+        assert_eq!(side_actions["approval"], false);
+        assert_eq!(side_actions["close"], true);
+        for unsupported in ["sideChat", "fork", "rename", "openApp"] {
+            assert!(
+                side_actions.get(unsupported).is_none(),
+                "{unsupported} must not be exposed on a side chat"
+            );
+        }
+    }
+
+    #[test]
+    fn ephemeral_side_chats_are_process_local_and_removed_on_restart() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let sessions_dir = root.path().join("sessions");
+        let runtime = AiSessionRuntime::new("test", Some(sessions_dir.clone()));
+        let parent = session("ses_0000000000001", None, "idle");
+        let side = side_chat_session("ses_0000000000002", "provider-ses_0000000000001");
+        runtime.save(parent.clone()).expect("save parent");
+        runtime.save(side.clone()).expect("save side chat");
+
+        assert!(sessions_dir.join("ses_0000000000001.json").is_file());
+        assert!(!sessions_dir.join("ses_0000000000002.json").exists());
+        assert_eq!(
+            runtime
+                .root_sessions()
+                .into_iter()
+                .map(|session| session.id)
+                .collect::<Vec<_>>(),
+            vec![parent.id.clone()]
+        );
+        assert_eq!(
+            runtime
+                .side_chats_for_parent(&parent.id)
+                .into_iter()
+                .map(|session| session.id)
+                .collect::<Vec<_>>(),
+            vec![side.id.clone()]
+        );
+
+        let stale_path = sessions_dir.join("ses_0000000000002.json");
+        std::fs::write(
+            &stale_path,
+            serde_json::to_vec_pretty(&side).expect("serialize stale side chat"),
+        )
+        .expect("write stale side chat");
+        let restarted = AiSessionRuntime::new("test", Some(sessions_dir));
+        assert!(restarted.get(&parent.id).is_some());
+        assert!(restarted.get(&side.id).is_none());
+        assert!(!stale_path.exists());
     }
 
     #[test]

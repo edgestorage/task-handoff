@@ -176,6 +176,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { isAiSessionSideChat } from "@task-handoff/protocol/ai-sessions";
 import { useI18n } from "vue-i18n";
 import { useQuery } from "@tanstack/vue-query";
 import { CalendarClock, ChevronDown, ExternalLink, History, LoaderCircle, Pause, Pencil, Play, Plus, Power, Trash2 } from "@lucide/vue";
@@ -408,7 +409,8 @@ function scheduleLabel(schedule: StoryAutomationSchedule) {
 }
 function actionTitle(actionId: string) { return props.actions.find((action) => action.id === actionId)?.title || actionId; }
 function automationSessionExists(run: StoryAutomationRun) {
-  return Boolean(run.aiSessionId && props.instances.some((instance) => instance.id === run.targetInstanceId && instance.aiSessions.sessions.some((session) => session.id === run.aiSessionId)));
+  return Boolean(run.aiSessionId && props.instances.some((instance) => instance.id === run.targetInstanceId
+    && instance.aiSessions.sessions.some((session) => session.id === run.aiSessionId && !isAiSessionSideChat(session))));
 }
 function formatTime(value: string) { return new Intl.DateTimeFormat(locale.value, { dateStyle: "short", timeStyle: "short" }).format(new Date(value)); }
 

@@ -32,6 +32,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { isAiSessionSideChat } from "@task-handoff/protocol/ai-sessions";
 import { useI18n } from "vue-i18n";
 import type { StorySessionPreset } from "@task-handoff/protocol/stories";
 import type { AiSessionSummary, InstanceWithAiSessions, NodeLocalFolder } from "../../../api/types";
@@ -63,7 +64,7 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const creationPanel = ref<InstanceType<typeof AiSessionPanel>>();
 const selectedInstance = computed(() => props.instances.find((instance) => instance.id === props.targetInstanceId));
-const creationActiveSession = computed<SessionTab>(() => ({ key: "ai", label: t("navigation.ai"), status: "running", kind: "ai", aiSessions: selectedInstance.value?.aiSessions.sessions || [] }));
+const creationActiveSession = computed<SessionTab>(() => ({ key: "ai", label: t("navigation.ai"), status: "running", kind: "ai", aiSessions: selectedInstance.value?.aiSessions.sessions.filter((session) => !isAiSessionSideChat(session)) || [] }));
 const noSelectedAiSession = () => undefined as AiSessionSummary | undefined;
 
 function submitCreation() {

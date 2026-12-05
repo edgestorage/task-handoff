@@ -26,10 +26,10 @@ test("session mention context unwraps the instance capability document before pr
 });
 
 test("AI Session reads and live events opt in to resource mention spans", () => {
-  assert.match(queries, /historyDetail\(instanceId, aiSessionId, undefined, true, true\)/);
-  assert.match(queries, /detail\(instanceId, aiSessionId, revision, signal, true\)/);
-  assert.match(queries, /turnBody\(instanceId, aiSessionId, turnId, revision, signal, true, true\)/);
-  assert.match(events, /aiSessionHierarchy: \{ subagents: true, nextInputSuggestion: true, resourceMentions: true \}/);
+  assert.match(queries, /historyDetail\(instanceId, aiSessionId, undefined, true, true, true\)/);
+  assert.match(queries, /detail\(instanceId, aiSessionId, revision, signal, true, true\)/);
+  assert.match(queries, /turnBody\(instanceId, aiSessionId, turnId, revision, signal, true, true, true\)/);
+  assert.match(events, /aiSessionHierarchy: \{ subagents: true, nextInputSuggestion: true, resourceMentions: true, browserTargetMentions: true, sideChats: true \}/);
 });
 
 test("mentionTokenAt recognizes a token at the cursor and rejects embedded triggers", () => {

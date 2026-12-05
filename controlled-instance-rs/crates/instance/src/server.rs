@@ -17,25 +17,27 @@ use axum::{
 use controlled_instance_app_runtime::{AppInstallEnvironmentError, AppManagementRequestError};
 use controlled_instance_protocol::{
     ai_session_transient_subscription_accepts, encode_event, project_ai_session_delta_for_consumer,
-    project_ai_session_history_item_for_consumer,
+    project_ai_session_history_item_for_consumer, project_ai_session_history_list_for_consumer,
     project_ai_session_stream_event_payload_for_consumer,
     project_ai_sessions_snapshot_for_consumer, AgentRunError, AgentRunMemberInstanceCloseResult,
     AgentRunMemberInstanceCreateResult, AgentRunMemberInstanceStatus, AgentRunResult,
     AiSessionConsumerProjection, AiSessionConversationAttachment,
     AiSessionMessageSubscriptionReady, AiSessionResourceMentionStatus, AiSessionTerminalSnapshot,
-    AiSessionTransientSubscription, AiSessionWorkspaceMentionFileSearchInput,
-    AiSessionWorkspaceSelection, ApiEnvelope, ApiError, ApiErrorEnvelope, AppDisplayOptions,
-    AppInstallEnvironmentPrepareRequest, AppInstallSourceUpdate, AppLaunchRequest,
-    AppManagementOperation, AppManagementOperationRequest, ConfigSyncDirection, ConfigSyncPreset,
-    ConfigSyncRequest, ManagedModelEnvironment, RepositoryAiSessionLaunchResult,
-    RepositoryAiSessionWorkspace, RepositoryAiSessionWorkspaceBranch,
-    RepositoryAiSessionWorkspaceBranchKind, RepositoryAiSessionWorkspaceCheckout,
-    RepositoryAiSessionWorkspaceCheckoutRequest, RepositoryAiSessionWorkspaceInspectRequest,
-    RepositoryAvailability, RepositoryChangeScope, RepositoryCheckoutBranchRequest,
-    RepositoryCommitRequest, RepositoryCreateBranchRequest, RepositoryCreateFileRequest,
-    RepositoryCreateTrackingBranchRequest, RepositoryCreateWorktreeAiSessionRequest,
-    RepositoryCreateWorktreeRequest, RepositoryDeleteBranchRequest, RepositoryDeleteFileRequest,
-    RepositoryFetchRequest, RepositoryMoveWorktreePreflightRequest, RepositoryMoveWorktreeRequest,
+    AiSessionSideChatCreateInput, AiSessionSideChatCreateResult, AiSessionSideChatDeleteResult,
+    AiSessionSideChatList, AiSessionTransientSubscription,
+    AiSessionWorkspaceMentionFileSearchInput, AiSessionWorkspaceSelection, ApiEnvelope, ApiError,
+    ApiErrorEnvelope, AppDisplayOptions, AppInstallEnvironmentPrepareRequest,
+    AppInstallSourceUpdate, AppLaunchRequest, AppManagementOperation,
+    AppManagementOperationRequest, ConfigSyncDirection, ConfigSyncPreset, ConfigSyncRequest,
+    ManagedModelEnvironment, RepositoryAiSessionLaunchResult, RepositoryAiSessionWorkspace,
+    RepositoryAiSessionWorkspaceBranch, RepositoryAiSessionWorkspaceBranchKind,
+    RepositoryAiSessionWorkspaceCheckout, RepositoryAiSessionWorkspaceCheckoutRequest,
+    RepositoryAiSessionWorkspaceInspectRequest, RepositoryAvailability, RepositoryChangeScope,
+    RepositoryCheckoutBranchRequest, RepositoryCommitRequest, RepositoryCreateBranchRequest,
+    RepositoryCreateFileRequest, RepositoryCreateTrackingBranchRequest,
+    RepositoryCreateWorktreeAiSessionRequest, RepositoryCreateWorktreeRequest,
+    RepositoryDeleteBranchRequest, RepositoryDeleteFileRequest, RepositoryFetchRequest,
+    RepositoryMoveWorktreePreflightRequest, RepositoryMoveWorktreeRequest,
     RepositoryPublishRequest, RepositoryPullRequest, RepositoryPushRequest,
     RepositoryRemoveWorktreeRequest, RepositoryRenameFileRequest, RepositoryRuntimePathInput,
     RepositorySessionKind, RepositoryStartAiSessionRequest, RepositoryWriteFileRequest,
@@ -409,6 +411,14 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/ai-sessions/{id}/resume", post(resume_ai_session))
         .route("/api/ai-sessions/{id}/fork", post(fork_ai_session))
+        .route(
+            "/api/ai-sessions/{id}/side-chats",
+            get(ai_session_side_chats).post(create_ai_session_side_chat),
+        )
+        .route(
+            "/api/ai-sessions/{id}/side-chats/{side_chat_id}",
+            delete(delete_ai_session_side_chat),
+        )
         .route("/api/ai-sessions/{id}/open-app", post(open_ai_session_app))
         .route("/api/ai-sessions/{id}/close", post(close_ai_session))
         .route(
@@ -2421,6 +2431,10 @@ fn fastify_query_ai_session_consumer(
         ),
         browser_target_mentions: matches!(
             query.get("browserTargetMentions"),
+            Some(Value::String(value)) if value == "1"
+        ),
+        side_chats: matches!(
+            query.get("sideChats"),
             Some(Value::String(value)) if value == "1"
         ),
     }
@@ -8841,17 +8855,19 @@ async fn ai_session_history(
         .into_iter()
         .map(|binding| binding.ai_session_id)
         .collect::<std::collections::HashSet<_>>();
-    let subagents = fastify_query_string(&query, "hierarchy") == Some("subagents");
+    let consumer = fastify_query_ai_session_consumer(&query);
     Json(ApiEnvelope {
-        data: controlled_instance_protocol::AiSessionHistoryList {
-            items: state
-                .ai_session_history
-                .list((!requested.contains("*")).then_some(&requested))
-                .into_iter()
-                .filter(|item| !member_ids.contains(&item.id))
-                .map(|item| project_ai_session_history_item_for_consumer(item, subagents))
-                .collect(),
-        },
+        data: project_ai_session_history_list_for_consumer(
+            controlled_instance_protocol::AiSessionHistoryList {
+                items: state
+                    .ai_session_history
+                    .list((!requested.contains("*")).then_some(&requested))
+                    .into_iter()
+                    .filter(|item| !member_ids.contains(&item.id))
+                    .collect(),
+            },
+            consumer,
+        ),
     })
     .into_response()
 }
@@ -8866,7 +8882,7 @@ async fn ai_session_history_detail(
         Some(mut detail) => {
             detail.item = project_ai_session_history_item_for_consumer(
                 detail.item,
-                fastify_query_string(&query, "hierarchy") == Some("subagents"),
+                fastify_query_ai_session_consumer(&query),
             );
             detail.turns = match project_history_attachment_turns(
                 &detail.item.id,
@@ -13104,6 +13120,79 @@ async fn fork_ai_session(
     }
 }
 
+async fn ai_session_side_chats(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    match state.ai_session_side_chat.active(&state, &id) {
+        Ok(result) => Json(ApiEnvelope {
+            data: AiSessionSideChatList {
+                items: result.items,
+            },
+        })
+        .into_response(),
+        Err(error) => ai_session_provider_error(error),
+    }
+}
+
+async fn create_ai_session_side_chat(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    payload: Result<JsonValueBody, JsonRejection>,
+) -> Response {
+    let JsonValueBody(body) = match payload {
+        Ok(payload) => payload,
+        Err(error) => return ai_session_body_error(error),
+    };
+    let request = match serde_json::from_value::<AiSessionSideChatCreateInput>(body) {
+        Ok(request) => request,
+        Err(error) => return ai_session_deserialize_error(error),
+    };
+    if let Err(response) = validate_client_request_id(Some(&request.client_request_id)) {
+        return *response;
+    }
+    match state
+        .ai_session_side_chat
+        .create(state.clone(), id, request)
+        .await
+    {
+        Ok(result) => {
+            state.publish_ai_session_snapshot("control-action");
+            Json(ApiEnvelope {
+                data: AiSessionSideChatCreateResult {
+                    disposition: result.disposition,
+                    ai_session_id: result.ai_session_id,
+                    provider_session_id: result.provider_session_id,
+                    parent_ai_session_id: result.parent_ai_session_id,
+                },
+            })
+            .into_response()
+        }
+        Err(error) => ai_session_provider_error(error),
+    }
+}
+
+async fn delete_ai_session_side_chat(
+    State(state): State<AppState>,
+    Path((id, side_chat_id)): Path<(String, String)>,
+) -> Response {
+    match state
+        .ai_session_side_chat
+        .delete(state.clone(), &id, &side_chat_id)
+        .await
+    {
+        Ok(result) => {
+            state.publish_ai_session_snapshot("control-action");
+            Json(ApiEnvelope {
+                data: AiSessionSideChatDeleteResult {
+                    disposition: result.disposition,
+                    ai_session_id: result.ai_session_id,
+                    parent_ai_session_id: result.parent_ai_session_id,
+                },
+            })
+            .into_response()
+        }
+        Err(error) => ai_session_provider_error(error),
+    }
+}
+
 #[derive(Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct UpdateAiSessionModelSelectionRequest {
@@ -15551,6 +15640,7 @@ async fn events(
         next_input_suggestion: fastify_query_string(&query, "nextInputSuggestion") == Some("1"),
         resource_mentions: fastify_query_string(&query, "resourceMentions") == Some("1"),
         browser_target_mentions: fastify_query_string(&query, "browserTargetMentions") == Some("1"),
+        side_chats: fastify_query_string(&query, "sideChats") == Some("1"),
     };
     websocket_upgrade_with_client_subprotocol(websocket, &headers).on_upgrade(move |socket| {
         handle_events_socket(
@@ -15969,6 +16059,11 @@ fn parse_subscription(message: &str) -> Option<ClientSubscription> {
                 Some(_) => return None,
             },
             browser_target_mentions: match hierarchy.get("browserTargetMentions") {
+                None => false,
+                Some(Value::Bool(enabled)) => *enabled,
+                Some(_) => return None,
+            },
+            side_chats: match hierarchy.get("sideChats") {
                 None => false,
                 Some(Value::Bool(enabled)) => *enabled,
                 Some(_) => return None,
@@ -16542,6 +16637,9 @@ mod tests {
     }
     mod history_retention_parity {
         include!("server/history_retention_parity.rs");
+    }
+    mod side_chat_http_parity {
+        include!("server/side_chat_http_parity.rs");
     }
     mod event_slow_consumer_parity {
         include!("server/event_slow_consumer_parity.rs");
@@ -21957,6 +22055,7 @@ mod tests {
                 next_input_suggestion: false,
                 resource_mentions: false,
                 browser_target_mentions: false,
+                side_chats: false,
             },
         );
         assert_eq!(

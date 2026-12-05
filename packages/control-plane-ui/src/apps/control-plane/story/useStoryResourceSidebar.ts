@@ -13,6 +13,7 @@ import {
   type StoryThMiniAppResourceRef,
   type StoryResourceRef,
   type StoryRemoteDesktopResourceRef,
+  type StorySideChatResourceRef,
 } from "./storyResources.ts";
 import { reorderStoryResourceKeys, type StoryResourceDropPlacement } from "./storyResourceOrder.ts";
 import { createBrowserUuid } from "../../../lib/random-id.ts";
@@ -64,6 +65,8 @@ export function useStoryResourceSidebar(input: {
   const thMiniAppCatalogByAiSession = reactive<Record<string, StoryThMiniAppCatalogResourceRef>>({});
   const browserPageKeyByResource = reactive<Record<string, string>>({});
   const desktopByAiSession = reactive<Record<string, StoryRemoteDesktopResourceRef>>({});
+  const sideChatByAiSession = reactive<Record<string, StorySideChatResourceRef[]>>({});
+  const pendingSideChatKeys = reactive(new Set<string>());
   const activeByAiSession = reactive<Record<string, string>>({});
   const pendingAppByAiSession = reactive<Record<string, string>>({});
   const orderByAiSession = reactive<Record<string, string[]>>({});
@@ -86,6 +89,7 @@ export function useStoryResourceSidebar(input: {
       ...repositoryResourcesForContext(contextKey.value, repositoryByAiSession),
       ...(browserByAiSession[contextKey.value] || []),
       ...(desktopByAiSession[contextKey.value] ? [desktopByAiSession[contextKey.value]!] : []),
+      ...(sideChatByAiSession[contextKey.value] || []),
     ];
   });
   const resources = computed<StoryResourceRef[]>(() => {
@@ -146,7 +150,10 @@ export function useStoryResourceSidebar(input: {
 
   function belongsToCurrentAiSession(resource: StoryResourceRef) {
     return resource.instanceId === input.instanceId.value
-      && (resource.kind === "app-session" || resource.aiSessionId === input.aiSessionId.value);
+      && (resource.kind === "app-session"
+        || (resource.kind === "side-chat"
+          ? resource.parentAiSessionId === input.aiSessionId.value
+          : resource.aiSessionId === input.aiSessionId.value));
   }
 
   function select(resource: StoryResourceRef) {
@@ -331,6 +338,85 @@ export function useStoryResourceSidebar(input: {
     delete desktopByAiSession[key];
   }
 
+  function beginSideChat(instanceId: string, parentAiSessionId: string) {
+    if (!parentAiSessionId || parentAiSessionId !== input.aiSessionId.value || instanceId !== input.instanceId.value) return undefined;
+    const resource: StorySideChatResourceRef = {
+      kind: "side-chat",
+      instanceId,
+      parentAiSessionId,
+      sideChatSessionId: `pending:${createBrowserUuid()}`,
+    };
+    const resourceContextKey = aiSessionResourceContextKey(instanceId, parentAiSessionId);
+    sideChatByAiSession[resourceContextKey] = [...(sideChatByAiSession[resourceContextKey] || []), resource];
+    pendingSideChatKeys.add(storyResourceKey(resource));
+    visible.value = true;
+    select(resource);
+    return resource;
+  }
+
+  function completeSideChat(resource: StorySideChatResourceRef, sideChatSessionId: string) {
+    if (!sideChatSessionId || sideChatSessionId.startsWith("pending:")) return false;
+    const resourceContextKey = aiSessionResourceContextKey(resource.instanceId, resource.parentAiSessionId);
+    const previousKey = storyResourceKey(resource);
+    const current = sideChatByAiSession[resourceContextKey] || [];
+    const index = current.findIndex((candidate) => storyResourceKey(candidate) === previousKey);
+    if (index < 0) return false;
+    const nextResource: StorySideChatResourceRef = { ...resource, sideChatSessionId };
+    const next = [...current];
+    next[index] = nextResource;
+    sideChatByAiSession[resourceContextKey] = next;
+    pendingSideChatKeys.delete(previousKey);
+    pendingSideChatKeys.add(storyResourceKey(nextResource));
+    if (activeByAiSession[resourceContextKey] === previousKey) {
+      activeByAiSession[resourceContextKey] = storyResourceKey(nextResource);
+    }
+    return true;
+  }
+
+  function failSideChat(resource: StorySideChatResourceRef) {
+    const resourceContextKey = aiSessionResourceContextKey(resource.instanceId, resource.parentAiSessionId);
+    const key = storyResourceKey(resource);
+    const current = sideChatByAiSession[resourceContextKey] || [];
+    const next = current.filter((candidate) => storyResourceKey(candidate) !== key);
+    if (next.length === current.length) return false;
+    sideChatByAiSession[resourceContextKey] = next;
+    pendingSideChatKeys.delete(key);
+    if (resourceContextKey === contextKey.value) reconcileActiveKey(resourceContextKey, resources.value);
+    return true;
+  }
+
+  function removeSideChat(resource: StorySideChatResourceRef) {
+    const removed = failSideChat(resource);
+    if (!removed) pendingSideChatKeys.delete(storyResourceKey(resource));
+  }
+
+  function pendingSideChatKeySet() {
+    const pending = new Set<string>();
+    for (const key of pendingSideChatKeys) {
+      const resource = Object.values(sideChatByAiSession).flat().find((candidate) => storyResourceKey(candidate) === key);
+      if (!resource) continue;
+      const instance = input.instances.value.find((candidate) => candidate.id === resource.instanceId);
+      if (!instance?.aiSessions.sessions.some((session) => session.id === resource.sideChatSessionId)) pending.add(key);
+    }
+    return pending;
+  }
+
+  function reconcileSideChats(parentAiSessionId: string, activeSideChatSessionIds: readonly string[]) {
+    if (!parentAiSessionId) return;
+    const instanceId = input.instanceId.value;
+    const resourceContextKey = aiSessionResourceContextKey(instanceId, parentAiSessionId);
+    const active = new Set(activeSideChatSessionIds);
+    const current = sideChatByAiSession[resourceContextKey] || [];
+    const next = current.filter((resource) => (
+      resource.sideChatSessionId.startsWith("pending:")
+      || pendingSideChatKeys.has(storyResourceKey(resource))
+      || active.has(resource.sideChatSessionId)
+    ));
+    if (next.length === current.length && next.every((resource, index) => resource === current[index])) return;
+    sideChatByAiSession[resourceContextKey] = next;
+    if (resourceContextKey === contextKey.value) reconcileActiveKey(resourceContextKey, resources.value);
+  }
+
   const allRemoteDesktopResources = computed(() => Object.values(desktopByAiSession));
   const allBrowserResources = computed(() => Object.values(browserByAiSession).flat());
   const browserPageSurfaces = computed<Record<string, BrowserPageSurface[]>>(() => {
@@ -392,6 +478,12 @@ export function useStoryResourceSidebar(input: {
     allRemoteDesktopResources,
     openRemoteDesktop,
     removeRemoteDesktop,
+    beginSideChat,
+    completeSideChat,
+    failSideChat,
+    removeSideChat,
+    reconcileSideChats,
+    pendingSideChatKeys: pendingSideChatKeySet,
     focusApp,
     reorder,
   };

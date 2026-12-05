@@ -34,6 +34,19 @@ test("current AI Session list, refresh, delta and sync queries request suggestio
     const query = new URLSearchParams(new URL(path, "http://localhost").search);
     assert.equal(query.get("nextInputSuggestion"), "1", path);
     assert.equal(query.get("hierarchy"), "subagents", path);
+    assert.equal(query.get("sideChats"), null, path);
+  }
+});
+
+test("transient side chats require an explicit authority consumer opt-in", async () => {
+  const { paths, sessions } = api();
+  await sessions.list(undefined, "ins_1", { sideChats: true });
+  await sessions.refresh(undefined, "ins_1", { sideChats: true });
+  await sessions.delta("ins_1", "stream", 1, undefined, { sideChats: true });
+  await sessions.sync([{ instanceId: "ins_1", streamId: "stream", revision: 1 }], undefined, { sideChats: true });
+  for (const path of paths) {
+    const query = new URLSearchParams(new URL(path, "http://localhost").search);
+    assert.equal(query.get("sideChats"), "1", path);
   }
 });
 

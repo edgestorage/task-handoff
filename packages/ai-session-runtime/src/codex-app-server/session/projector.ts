@@ -13,6 +13,7 @@ type ProjectorOptions = {
   attachApprovalLifecycle: (sessionId: string | undefined, lifecycle: ReturnType<typeof lifecycleForStatus>) => ReturnType<typeof lifecycleForStatus>;
   latestApprovalSummary: (sessionId: string) => string | undefined;
   threadForkSupported: () => boolean;
+  threadSideChatSupported: () => boolean;
   projectModelSelection?: (modelProvider: string, model: string) => AiSessionModelSelection | undefined;
   onMessageDelta?: (event: {
     sessionId: string;
@@ -206,11 +207,16 @@ export class CodexAppServerSessionProjector {
 
   applyThreadSnapshot(thread: CodexThread, context: ThreadProjectionContext = {}, options: AiSessionApplyOptions = {}) {
     const threadId = typeof thread.id === "string" ? thread.id : undefined;
-    if (!threadId || thread.ephemeral === true) {
+    const existing = threadId ? this.options.findSession(threadId) : undefined;
+    // Ephemeral threads are normally hidden from AI Session authority. The one
+    // exception is a side-chat fork, whose whole lifecycle is intentionally
+    // process-local and still needs an authoritative projection until close or
+    // provider reset.
+    const sideChat = context.lineage?.kind === "side-chat" || existing?.lineage?.kind === "side-chat";
+    if (!threadId || (thread.ephemeral === true && !sideChat)) {
       return;
     }
     this.observeThreadSnapshot(threadId, thread);
-    const existing = this.options.findSession(threadId);
     const lifecycle = this.options.attachApprovalLifecycle(existing?.id, lifecycleForStatus(thread.status || {}));
     const history = summarizeThreadTurns(thread);
     const historyAuthoritative = context.historyAuthoritative !== false && Array.isArray(thread.turns);
@@ -250,6 +256,14 @@ export class CodexAppServerSessionProjector {
     lifecycle: Pick<AiSessionStatus, "status" | "phase">,
   ) {
     const threadId = thread.id as string;
+    const lineage = context.lineage || existing?.lineage || (
+      typeof thread.parentThreadId === "string" && thread.parentThreadId
+        ? { kind: "subagent", parentProviderSessionId: thread.parentThreadId }
+        : typeof thread.forkedFromId === "string" && thread.forkedFromId
+          ? { kind: "fork", parentProviderSessionId: thread.forkedFromId }
+          : undefined
+    );
+    const sideChat = lineage?.kind === "side-chat";
     return {
       source: "adapter-snapshot",
       agent: "codex",
@@ -262,16 +276,11 @@ export class CodexAppServerSessionProjector {
         send: true,
         interrupt: lifecycle.status === "running" || lifecycle.status === "waiting",
         approval: lifecycle.status === "waiting" && lifecycle.phase === "approval",
-        fork: this.options.threadForkSupported(),
-        rename: true,
+        fork: !sideChat && this.options.threadForkSupported(),
+        rename: !sideChat,
+        ...(!sideChat && this.options.threadSideChatSupported() ? { sideChat: { ephemeral: true } } : {}),
       },
-      lineage: context.lineage || existing?.lineage || (
-        typeof thread.parentThreadId === "string" && thread.parentThreadId
-          ? { kind: "subagent", parentProviderSessionId: thread.parentThreadId }
-          : typeof thread.forkedFromId === "string" && thread.forkedFromId
-            ? { kind: "fork", parentProviderSessionId: thread.forkedFromId }
-            : undefined
-      ),
+      lineage,
       cwd: typeof thread.cwd === "string" ? thread.cwd : undefined,
       status: lifecycle.status,
       phase: lifecycle.phase,

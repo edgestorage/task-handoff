@@ -2,10 +2,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    AiSessionsSnapshot, ControlledInstanceAppInstallEnvironmentCapabilities,
-    EmbeddedBrowserChannelCapabilities, InstanceShellCapabilities, ThMiniAppCapabilities,
-    ThMiniAppDebugCapabilities, ThctlInstanceConnectionsCapabilities,
-    CONTROL_PLANE_PROTOCOL_VERSION,
+    AiSessionSideChatCapabilities, AiSessionsSnapshot,
+    ControlledInstanceAppInstallEnvironmentCapabilities, EmbeddedBrowserChannelCapabilities,
+    InstanceShellCapabilities, ThMiniAppCapabilities, ThMiniAppDebugCapabilities,
+    ThctlInstanceConnectionsCapabilities, CONTROL_PLANE_PROTOCOL_VERSION,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -303,6 +303,24 @@ pub struct AiSessionProviderActions {
     pub fork: bool,
     pub rename: bool,
     pub approval_decisions: Vec<String>,
+    /// Compatibility for v0.0.67: missing or malformed values disable only the
+    /// ephemeral Story side-chat entry and never the rest of the provider.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_ai_session_side_chat"
+    )]
+    pub side_chat: Option<AiSessionSideChatCapabilities>,
+}
+
+fn deserialize_ai_session_side_chat<'de, D>(
+    deserializer: D,
+) -> Result<Option<AiSessionSideChatCapabilities>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -573,6 +591,60 @@ mod tests {
         assert!(malformed.subagents);
         assert!(malformed.next_input_suggestion);
         assert!(!malformed.resource_mentions);
+    }
+
+    #[test]
+    fn side_chat_capability_is_additive_and_malformed_values_fail_closed() {
+        let legacy: AiSessionProviderActions = serde_json::from_value(serde_json::json!({
+            "approvalDecisions": [],
+            "create": true,
+            "send": true,
+            "queue": false,
+            "steer": false,
+            "interrupt": true,
+            "archive": true,
+            "delete": true,
+            "fork": true,
+            "rename": false
+        }))
+        .expect("legacy actions");
+        assert_eq!(legacy.side_chat, None);
+
+        let supported: AiSessionProviderActions = serde_json::from_value(serde_json::json!({
+            "approvalDecisions": [],
+            "create": true,
+            "send": true,
+            "queue": false,
+            "steer": false,
+            "interrupt": true,
+            "archive": true,
+            "delete": true,
+            "fork": true,
+            "rename": false,
+            "sideChat": { "ephemeral": true, "futureMode": "persistent" }
+        }))
+        .expect("supported actions");
+        assert_eq!(
+            supported.side_chat,
+            Some(AiSessionSideChatCapabilities { ephemeral: true })
+        );
+
+        let malformed: AiSessionProviderActions = serde_json::from_value(serde_json::json!({
+            "approvalDecisions": [],
+            "create": true,
+            "send": true,
+            "queue": false,
+            "steer": false,
+            "interrupt": true,
+            "archive": true,
+            "delete": true,
+            "fork": true,
+            "rename": false,
+            "sideChat": { "ephemeral": "yes" }
+        }))
+        .expect("malformed additive field must not reject actions");
+        assert_eq!(malformed.side_chat, None);
+        assert!(malformed.fork);
     }
 
     #[test]

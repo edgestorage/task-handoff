@@ -42,6 +42,7 @@ import {
   AiSessionConversationAttachmentStore,
   AiSessionCreateCoordinator,
   AiSessionForkCoordinator,
+  AiSessionSideChatCoordinator,
   AiSessionCloseCoordinator,
   AiSessionDiscoveryCoordinator,
   AiSessionHistoryLifecycle,
@@ -166,6 +167,10 @@ import {
   type AiSessionModelSelection,
   AiSessionForkInputSchema,
   AiSessionForkResultSchema,
+  AiSessionSideChatCreateInputSchema,
+  AiSessionSideChatCreateResultSchema,
+  AiSessionSideChatDeleteResultSchema,
+  AiSessionSideChatListSchema,
   AiSessionCloseInputSchema,
   AiSessionCloseResultSchema,
   AiSessionClearResultSchema,
@@ -1276,6 +1281,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     onEventSourceClose: () => {
       aiSessionMessageDeltas.flushAll("event-source-close");
       aiSessionNextInputSuggestions?.cancelPending();
+      retainCodexTimelineHistory();
     },
     onSuccessfulTurn: (sessionId, providerTurnId) => aiSessionNextInputSuggestions?.observeSuccessfulTurn(sessionId, providerTurnId),
   });
@@ -1400,7 +1406,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   });
   for (const session of aiSessions.list()) aiSessionNextInputSuggestions.observeBaseline(session);
   if (!aiSessionNextInputSuggestionEnabled) aiSessionNextInputSuggestions.setEnabled(false);
-  const retainCodexTimelineHistory = () => {
+  function retainCodexTimelineHistory() {
     if (typeof codexAppServer.retainTimelineHistory !== "function") return;
     try {
       codexAppServer.retainTimelineHistory([
@@ -1414,7 +1420,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     } catch (error) {
       app.log.warn({ err: error }, "Codex Timeline persistence cleanup failed");
     }
-  };
+  }
   retainCodexTimelineHistory();
   app.put<{ Body: unknown }>("/api/internal/ai-session-persistence-settings", nodeAgentApiRoute({
     code: "AI_SESSION_PERSISTENCE_SETTINGS_FORBIDDEN",
@@ -1495,7 +1501,19 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     },
     capability: () => ({
       agent: "codex",
-      actions: { create: true, send: true, queue: true, steer: true, interrupt: true, archive: true, delete: true, fork: true, rename: true, approvalDecisions: ["allow", "deny", "skip"] },
+      actions: {
+        create: true,
+        send: true,
+        queue: true,
+        steer: true,
+        interrupt: true,
+        archive: true,
+        delete: true,
+        fork: true,
+        rename: true,
+        approvalDecisions: ["allow", "deny", "skip"],
+        ...(codexAppServer.supportsEphemeralSideChat() ? { sideChat: { ephemeral: true } } : {}),
+      },
       permissionModes: ["ask", "auto-review", "full-access"],
       timeline: { sessionRead: true, turnRead: true, liveItems: true },
       modelSelection: {
@@ -1801,6 +1819,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     }));
     browserControl.cleanupSession(sessionId);
     thctlInstanceConnections.cleanupSession(sessionId);
+    retainCodexTimelineHistory();
   };
   aiSessionClose = new AiSessionCloseCoordinator({
     registry: aiSessions,
@@ -1810,6 +1829,16 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     releaseSessionResources: (sessionId) => aiSessionConversationAttachments.releaseSession(sessionId),
     onSessionClosed: cleanupBrowserSession,
     onDiagnostic: (diagnostic) => app.log.warn({ diagnostic }, "AI session close rollback"),
+  });
+  const aiSessionSideChat = new AiSessionSideChatCoordinator({
+    registry: aiSessions,
+    controller: aiSessionController,
+    closeSideChat: (aiSessionId) => aiSessionClose!.close(aiSessionId),
+    ensureProvider: async (agent) => {
+      await aiSessionProviders.ensureReady(agent);
+    },
+    resolveStoryAgentTools: resolveTaskHandoffAgentToolsForSession,
+    onDiagnostic: (diagnostic) => app.log.warn({ diagnostic }, "AI session side-chat compensation"),
   });
   const sessionTitles = new SessionTitleCoordinator({
     registry: aiSessions,
@@ -2593,12 +2622,13 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   }));
 
   app.get("/api/events", { websocket: true }, (socket, request) => {
-    const query = request.query as { aiSessionAuthoritySnapshot?: string; aiSessionTransient?: string; aiSessionHierarchy?: string; nextInputSuggestion?: string; resourceMentions?: string; browserTargetMentions?: string };
+    const query = request.query as { aiSessionAuthoritySnapshot?: string; aiSessionTransient?: string; aiSessionHierarchy?: string; nextInputSuggestion?: string; resourceMentions?: string; browserTargetMentions?: string; sideChats?: string };
     const hierarchy = {
       subagents: query.aiSessionHierarchy === "subagents",
       nextInputSuggestion: query.nextInputSuggestion === "1",
       resourceMentions: query.resourceMentions === "1",
       browserTargetMentions: query.browserTargetMentions === "1",
+      sideChats: query.sideChats === "1",
     };
     events.connect(socket, {
       instanceId,
@@ -2689,12 +2719,13 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     data: workspaceStatus(storagePaths),
   }));
 
-  app.get<{ Querystring: { streamId?: string; sinceRevision?: string; hierarchy?: string; nextInputSuggestion?: string; resourceMentions?: string; browserTargetMentions?: string } }>("/api/ai-sessions", async (request, reply) => {
+  app.get<{ Querystring: { streamId?: string; sinceRevision?: string; hierarchy?: string; nextInputSuggestion?: string; resourceMentions?: string; browserTargetMentions?: string; sideChats?: string } }>("/api/ai-sessions", async (request, reply) => {
     const hierarchy = {
       subagents: request.query.hierarchy === "subagents",
       nextInputSuggestion: request.query.nextInputSuggestion === "1",
       resourceMentions: request.query.resourceMentions === "1",
       browserTargetMentions: request.query.browserTargetMentions === "1",
+      sideChats: request.query.sideChats === "1",
     };
     const sinceRevision = request.query.sinceRevision === undefined ? undefined : Number(request.query.sinceRevision);
     if (Number.isInteger(sinceRevision) && sinceRevision >= 0) {
@@ -2709,7 +2740,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     } };
   });
 
-  app.get<{ Querystring: { hierarchy?: string; nextInputSuggestion?: string; resourceMentions?: string; browserTargetMentions?: string } }>("/api/ai-sessions/state", async (request) => ({
+  app.get<{ Querystring: { hierarchy?: string; nextInputSuggestion?: string; resourceMentions?: string; browserTargetMentions?: string; sideChats?: string } }>("/api/ai-sessions/state", async (request) => ({
     data: {
       streamId: aiSessionStreamId,
       revision: aiSessionSnapshotRevision,
@@ -2719,6 +2750,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
         nextInputSuggestion: request.query.nextInputSuggestion === "1",
         resourceMentions: request.query.resourceMentions === "1",
         browserTargetMentions: request.query.browserTargetMentions === "1",
+        sideChats: request.query.sideChats === "1",
       }),
     },
   }));
@@ -3022,6 +3054,35 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     try {
       const body = AiSessionForkInputSchema.parse(request.body || {});
       const result = AiSessionForkResultSchema.parse(await aiSessionFork.fork(request.params.id, body));
+      publishAiSessionSnapshot("control-action");
+      return { data: result };
+    } catch (error: unknown) {
+      return sendAiSessionControlError(reply, error);
+    }
+  });
+
+  app.get<{ Params: { id: string } }>("/api/ai-sessions/:id/side-chats", async (request, reply) => {
+    try {
+      return { data: AiSessionSideChatListSchema.parse(aiSessionSideChat.active(request.params.id)) };
+    } catch (error: unknown) {
+      return sendAiSessionControlError(reply, error);
+    }
+  });
+
+  app.post<{ Params: { id: string }; Body: unknown }>("/api/ai-sessions/:id/side-chats", async (request, reply) => {
+    try {
+      const body = AiSessionSideChatCreateInputSchema.parse(request.body || {});
+      const result = AiSessionSideChatCreateResultSchema.parse(await aiSessionSideChat.create(request.params.id, body));
+      publishAiSessionSnapshot("control-action");
+      return { data: result };
+    } catch (error: unknown) {
+      return sendAiSessionControlError(reply, error);
+    }
+  });
+
+  app.delete<{ Params: { id: string; sideChatId: string } }>("/api/ai-sessions/:id/side-chats/:sideChatId", async (request, reply) => {
+    try {
+      const result = AiSessionSideChatDeleteResultSchema.parse(await aiSessionSideChat.delete(request.params.id, request.params.sideChatId));
       publishAiSessionSnapshot("control-action");
       return { data: result };
     } catch (error: unknown) {

@@ -1,6 +1,6 @@
 import { COMPACT_EVENT_ENVELOPE_VERSION, AiSessionMessageSubscriptionReadyEventType, AiSessionTransientSubscriptionSchema, EventKeepalivePingSchema, aiSessionTransientSubscriptionAccepts, eventTopic, projectEventEnvelope, type AiSessionTransientSubscription, type EventEnvelope, type EventScope } from "@task-handoff/protocol/events";
 import { AiSessionEventTopic, AiSessionEventType, AiSessionMessageDeltaEventSchema, AiSessionPatchEventSchema, AiSessionRemovedEventSchema, AiSessionSnapshotEventSchema, AiSessionTimelineItemDeltaEventSchema, compactAiSessionMessageDeltaEvent, compactAiSessionTimelineItemDeltaEvent, projectAiSessionStreamEventForConsumer, type AiSessionStreamEvent } from "@task-handoff/protocol/ai-sessions";
-import { AiSessionHierarchyCapabilitiesSchema, type AiSessionHierarchyCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
+import { AiSessionConsumerHierarchyCapabilitiesSchema, type AiSessionConsumerHierarchyCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import type { ControlPlanePermissionId } from "@task-handoff/protocol/control-plane-access";
 import { OPERATION_APPROVAL_PERMISSION } from "@task-handoff/protocol/operation-approvals";
 
@@ -31,7 +31,7 @@ type EventSocket = {
   subscriptionReceived?: boolean;
   authorization?: EventAuthorizationBinding;
   eventEnvelopeVersion?: 1 | typeof COMPACT_EVENT_ENVELOPE_VERSION;
-  aiSessionHierarchy?: AiSessionHierarchyCapabilities;
+  aiSessionHierarchy?: AiSessionConsumerHierarchyCapabilities;
 };
 
 export type EventAuthorizationBinding = {
@@ -512,7 +512,7 @@ function normalizedEventScope<T>(scope: EventScope | undefined, payload: T): Eve
   return nodeId || instanceId ? { ...(nodeId ? { nodeId } : {}), ...(instanceId ? { instanceId } : {}) } : scope;
 }
 
-function parseClientMessage(value: unknown): { type?: string; sentAt?: string; topics?: string[]; instanceIds?: string[]; metricInstanceIds?: string[]; aiSessionTransient?: AiSessionTransientSubscription; aiSessionHierarchy?: AiSessionHierarchyCapabilities; eventEnvelopeVersion?: 1 | typeof COMPACT_EVENT_ENVELOPE_VERSION } | undefined {
+function parseClientMessage(value: unknown): { type?: string; sentAt?: string; topics?: string[]; instanceIds?: string[]; metricInstanceIds?: string[]; aiSessionTransient?: AiSessionTransientSubscription; aiSessionHierarchy?: AiSessionConsumerHierarchyCapabilities; eventEnvelopeVersion?: 1 | typeof COMPACT_EVENT_ENVELOPE_VERSION } | undefined {
   try {
     const parsed = JSON.parse(String(value || "{}"));
     if (!parsed || typeof parsed !== "object") return undefined;
@@ -528,7 +528,7 @@ function parseClientMessage(value: unknown): { type?: string; sentAt?: string; t
       instanceIds: Array.isArray(message.instanceIds) ? message.instanceIds.map(String).map((id) => id.trim()).filter(Boolean) : undefined,
       metricInstanceIds: Array.isArray(message.metricInstanceIds) ? message.metricInstanceIds.map(String).map((id) => id.trim()).filter(Boolean) : undefined,
       ...(transient?.success ? { aiSessionTransient: transient.data } : {}),
-      aiSessionHierarchy: AiSessionHierarchyCapabilitiesSchema.parse(message.aiSessionHierarchy),
+      aiSessionHierarchy: AiSessionConsumerHierarchyCapabilitiesSchema.parse(message.aiSessionHierarchy),
       ...(message.eventEnvelopeVersion === COMPACT_EVENT_ENVELOPE_VERSION ? { eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION } : {}),
     };
   } catch {
@@ -536,7 +536,7 @@ function parseClientMessage(value: unknown): { type?: string; sentAt?: string; t
   }
 }
 
-function projectAuthorityEvent(event: EventEnvelope, hierarchy: AiSessionHierarchyCapabilities | undefined): EventEnvelope {
+function projectAuthorityEvent(event: EventEnvelope, hierarchy: AiSessionConsumerHierarchyCapabilities | undefined): EventEnvelope {
   if (event.type !== AiSessionEventType.Snapshot && event.type !== AiSessionEventType.Patch && event.type !== AiSessionEventType.Removed) return event;
   const schema = event.type === AiSessionEventType.Snapshot ? AiSessionSnapshotEventSchema
     : event.type === AiSessionEventType.Patch ? AiSessionPatchEventSchema

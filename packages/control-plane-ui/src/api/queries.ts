@@ -717,7 +717,7 @@ export function useControlPlaneAiSessionsQuery(instanceId: MaybeRefOrGetter<stri
     queryKey: computed(() => controlPlaneQueryKeys.aiSessions(toValue(instanceId))),
     queryFn: async ({ signal }) => {
       const scope = toValue(instanceId);
-      const view = await sharedAiSessionsApi.list(signal, scope || undefined) as ControlPlaneAiSessions;
+      const view = await sharedAiSessionsApi.list(signal, scope || undefined, { sideChats: true }) as ControlPlaneAiSessions;
       return scope ? { ...view, instances: view.instances.filter((entry) => entry.instanceId === scope) } : view;
     },
     enabled: computed(() => toValue(enabled)),
@@ -798,6 +798,18 @@ export function updateAiSessionReasoningEffort(instanceId: string, aiSessionId: 
 
 export function forkAiSession(instanceId: string, aiSessionId: string, input: import("@task-handoff/protocol/ai-sessions").AiSessionForkInput) {
   return sharedAiSessionsApi.fork(instanceId, aiSessionId, input);
+}
+
+export function createAiSessionSideChat(instanceId: string, aiSessionId: string, input: import("@task-handoff/protocol/ai-sessions").AiSessionSideChatCreateInput) {
+  return sharedAiSessionsApi.createSideChat(instanceId, aiSessionId, input);
+}
+
+export function listAiSessionSideChats(instanceId: string, aiSessionId: string, signal?: AbortSignal) {
+  return sharedAiSessionsApi.sideChats(instanceId, aiSessionId, signal);
+}
+
+export function deleteAiSessionSideChat(instanceId: string, aiSessionId: string, sideChatSessionId: string) {
+  return sharedAiSessionsApi.deleteSideChat(instanceId, aiSessionId, sideChatSessionId);
 }
 
 export function getAiSessionWorkspace(instanceId: string, cwdFolderId?: string, signal?: AbortSignal) {

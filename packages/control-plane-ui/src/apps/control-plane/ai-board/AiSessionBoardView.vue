@@ -281,8 +281,8 @@ import { useQueryClient } from "@tanstack/vue-query";
 import { closeAiSession, editAiSessionQueuedMessage, interruptAiSession, markAiSessionRead, markAiSessionUnread, openAiSessionApp, removeAiSessionQueuedMessage, reorderAiSessionQueuedMessages, resolveAiSessionApproval, retryAiSessionQueuedMessage, sendAiSessionMessage, setAiSessionQueuePaused, steerAiSessionQueuedMessage, updateAiSessionModelSelection, updateAiSessionReasoningEffort, uploadAiSessionAttachment, useControlPlaneSettingsQuery, useModelsQuery } from "../../../api/queries";
 import { controlPlaneQueryKeys } from "../../../api/queryKeys.ts";
 import { executeAiSessionCommand } from "../../../api/ai-session-commands";
-import { AI_SESSION_DEFAULT_REASONING_EFFORT, type AiSessionCommandInput, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
-import { normalizeAiSessionModelSelectionCapabilities, normalizeAiSessionReasoningEffortCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
+import { AI_SESSION_DEFAULT_REASONING_EFFORT, isAiSessionSideChat, type AiSessionCommandInput, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
+import { hasAiSessionMentions, normalizeAiSessionMentionCapabilities, normalizeAiSessionModelSelectionCapabilities, normalizeAiSessionReasoningEffortCapabilities } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import { directoryAiSessionProviderCapability } from "@task-handoff/protocol/control-plane-directory";
 import { aiSessionModelSelectionAllowed, deriveAiSessionModelGroups } from "@task-handoff/control-plane-client";
 import { aiSessionApprovalDecisions } from "../action-inbox/aiSessionApprovals";
@@ -465,7 +465,8 @@ const allCards = computed<AiBoardCard[]>(() => {
 });
 
 const boardSessionRecords = computed(() => props.instances.flatMap((instance) => (
-  (instance.aiSessions?.sessions || []).map((session) => ({ ...session, instanceId: instance.id }))
+  (instance.aiSessions?.sessions || []).filter((session) => !isAiSessionSideChat(session))
+    .map((session) => ({ ...session, instanceId: instance.id }))
 )));
 const boardSessionForest = computed(() => deriveAiSessionForest(boardSessionRecords.value, { orderBy: "last-user-message" }));
 

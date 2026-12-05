@@ -26,6 +26,7 @@ import type {
   AiSessionTimelineVersionedItem,
   AiSessionsSnapshot,
 } from "@task-handoff/protocol/ai-sessions";
+import { isAiSessionRootSession, isAiSessionSideChat } from "@task-handoff/protocol/ai-sessions";
 import { AiSessionConversationAttachmentStore, type RetainedAiSessionMessageAttachment } from "./ai-session-conversation-attachment-store";
 import {
   compact,
@@ -363,16 +364,33 @@ function actionsForSession(session: AiSessionStatus): AiSessionStatus["actions"]
   const active = session.status === "running" || session.status === "waiting";
   const configured = session.actions || {};
   const approval = Boolean(session.status === "waiting" && session.phase === "approval" && configured.approval !== false);
+  if (isAiSessionSideChat(session)) {
+    return {
+      send: configureSideChatSend(session, configured.send),
+      interrupt: Boolean(active && configured.interrupt !== false),
+      approval,
+      ...(approval && configured.approvalRequest ? { approvalRequest: configured.approvalRequest } : {}),
+      fork: false,
+      rename: false,
+      openApp: false,
+      close: true,
+    };
+  }
   return {
     send: configured.send ?? true,
     interrupt: Boolean(active && configured.interrupt !== false),
     approval,
     ...(approval && configured.approvalRequest ? { approvalRequest: configured.approvalRequest } : {}),
     fork: configured.fork ?? false,
+    ...(configured.sideChat ? { sideChat: configured.sideChat } : {}),
     rename: configured.rename ?? false,
     openApp: configured.openApp ?? Boolean(session.providerSessionId && !session.appSessionId),
     close: configured.close ?? Boolean(session.providerSessionId),
   };
+}
+
+function configureSideChatSend(session: AiSessionStatus, value: boolean | undefined) {
+  return value ?? session.status !== "running";
 }
 
 function deriveProgressPatch(text: string, kind?: "user" | "assistant" | "tool"): AiSessionUpdateInput {
@@ -538,6 +556,7 @@ export class AiSessionRegistry {
   }
 
   restoreHistory(item: AiSessionHistoryItem) {
+    if (item.lineage?.kind === "side-chat") return undefined;
     const current = this.get(item.id);
     const session: AiSessionStatus = {
       id: item.id,
@@ -654,7 +673,7 @@ export class AiSessionRegistry {
     if (current && sameAiSessionBusinessState(current, session)) {
       return current;
     }
-    const committed = this.store.save(session);
+    const committed = this.store.save(session, { ephemeral: isAiSessionSideChat(session) });
     this.clearPersistenceFailure();
     if (current) {
       this.reportCompletedAtChanges(current, committed, context);
@@ -1092,6 +1111,20 @@ export class AiSessionRegistry {
 
   all() {
     return this.readSessions();
+  }
+
+  rootSessions() {
+    return this.readSessions().filter(isAiSessionRootSession);
+  }
+
+  sideChatsForParent(parentAiSessionId: string) {
+    const parent = this.get(parentAiSessionId);
+    if (!parent?.providerSessionId || !isAiSessionRootSession(parent)) return [];
+    return this.readSessions().filter((session) => (
+      isAiSessionSideChat(session)
+      && session.agent === parent.agent
+      && session.lineage?.parentProviderSessionId === parent.providerSessionId
+    ));
   }
 
   private readSessions() {

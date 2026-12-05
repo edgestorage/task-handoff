@@ -2,8 +2,8 @@ use crate::AiSession;
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, SecondsFormat, TimeZone, Utc};
 use controlled_instance_core::text::js_string;
 use controlled_instance_protocol::{
-    AiSessionCounters, AiSessionGoal, AiSessionGoalStatus, AiSessionNextInputSuggestion,
-    AiSessionNextInputSuggestionError, AiSessionQueue,
+    normalize_ai_session_lineage, AiSessionCounters, AiSessionGoal, AiSessionGoalStatus,
+    AiSessionNextInputSuggestion, AiSessionNextInputSuggestionError, AiSessionQueue,
     AI_SESSION_NEXT_INPUT_SUGGESTION_ERROR_MAX_CHARS, AI_SESSION_NEXT_INPUT_SUGGESTION_MAX_CHARS,
 };
 use serde_json::{Map, Value};
@@ -190,7 +190,7 @@ pub(crate) fn with_valid_next_input_suggestion(session: &mut AiSession) {
             .as_ref()
             .and_then(|lineage| lineage.get("kind"))
             .and_then(Value::as_str)
-            != Some("subagent")
+            .is_none_or(|kind| !matches!(kind, "subagent" | "side-chat"))
         && latest_turn
             .and_then(|turn| turn.get("status"))
             .and_then(Value::as_str)
@@ -935,31 +935,7 @@ fn normalize_sub_agents(value: Option<&Value>) -> Vec<Value> {
 }
 
 fn normalize_lineage(value: Option<&Value>) -> Option<Value> {
-    let record = value.and_then(Value::as_object)?;
-    let parent = required_trimmed_text(record.get("parentProviderSessionId"), 240)?;
-    match record.get("kind").and_then(Value::as_str) {
-        Some("fork") => {
-            let mut lineage = Map::new();
-            lineage.insert("kind".to_string(), Value::String("fork".to_string()));
-            lineage.insert("parentProviderSessionId".to_string(), Value::String(parent));
-            if let Some(Value::String(through_turn_id)) = record.get("throughTurnId") {
-                let through_turn_id = through_turn_id.trim();
-                if through_turn_id.is_empty() || through_turn_id.chars().count() > 240 {
-                    return None;
-                }
-                lineage.insert(
-                    "throughTurnId".to_string(),
-                    Value::String(through_turn_id.to_string()),
-                );
-            }
-            Some(Value::Object(lineage))
-        }
-        Some("subagent") => Some(serde_json::json!({
-            "kind": "subagent",
-            "parentProviderSessionId": parent,
-        })),
-        _ => None,
-    }
+    normalize_ai_session_lineage(value)
 }
 
 fn normalize_model_selection(value: Option<&Value>) -> Option<Value> {
@@ -1023,6 +999,14 @@ fn normalize_actions(value: Option<&Value>) -> Option<Value> {
             .and_then(Value::as_bool)
         {
             actions.insert(name.to_string(), Value::Bool(value));
+        }
+    }
+    if let Some(side_chat) = record.and_then(|record| record.get("sideChat")) {
+        if let Some(ephemeral) = side_chat.get("ephemeral").and_then(Value::as_bool) {
+            actions.insert(
+                "sideChat".to_string(),
+                serde_json::json!({ "ephemeral": ephemeral }),
+            );
         }
     }
     if let Some(request) = record.and_then(|record| record.get("approvalRequest")) {

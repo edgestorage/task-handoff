@@ -62,6 +62,12 @@
             <DropdownMenuItem v-for="option in repositoryOpenOptions" :key="option.key" class="app-launch-menu-item story-resource-menu-item" @select="runOpenOption(option)">
               <component :is="option.icon" :size="14" />{{ option.label }}
             </DropdownMenuItem>
+            <template v-if="sideChatAvailable">
+              <DropdownMenuSeparator />
+              <DropdownMenuItem class="app-launch-menu-item story-resource-menu-item" @select="requestSideChat">
+                <MessageCircle :size="14" />{{ t("stories.resources.sideChat") }}
+              </DropdownMenuItem>
+            </template>
             <template v-if="browserAvailable">
               <DropdownMenuSeparator />
               <DropdownMenuLabel>{{ t("sessions.tabs.embeddedBrowser") }}</DropdownMenuLabel>
@@ -156,6 +162,24 @@
       :capabilities="activeInstance.capabilities"
       :target="sessionRemoteDesktopLinkFor(activeResource.instanceId, activeResource.aiSessionId)?.target"
     />
+    <AiSessionPanel
+      v-else-if="activeResource?.kind === 'side-chat' && activeSideChatSession && activeSession && activeInstance"
+      class="story-resource-side-chat-panel"
+      detail-only
+      :active-session="activeSession"
+      :instance="activeInstance"
+      :launchable-apps="[]"
+      :node-local-folders="nodeLocalFoldersByNodeId[activeInstance.nodeId] || []"
+      :selected-ai-session="selectedSideChatSession"
+    />
+    <div v-else-if="activeResource?.kind === 'side-chat' && isSideChatPending(activeResource)" class="story-resource-empty">
+      <LoaderCircle class="story-resource-spinner" :size="28" aria-hidden="true" />
+      <strong>{{ t("stories.resources.sideChatStarting") }}</strong>
+    </div>
+    <div v-else-if="activeResource?.kind === 'side-chat'" class="story-resource-empty story-resource-unavailable">
+      <CircleAlert :size="28" />
+      <strong>{{ t("stories.resources.sideChatUnavailable") }}</strong>
+    </div>
     <SessionPaneContent
       v-else-if="activeSession"
       class="story-resource-content"
@@ -179,8 +203,9 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch, type Component } from "vue";
+import { isAiSessionRootSession } from "@task-handoff/protocol/ai-sessions";
 import { useI18n } from "vue-i18n";
-import { Boxes, CircleAlert, FileDiff, FolderTree, GitBranch, Globe2, LayoutGrid, Monitor, PanelRight, Server, Star } from "@lucide/vue";
+import { Boxes, CircleAlert, FileDiff, FolderTree, GitBranch, Globe2, LayoutGrid, LoaderCircle, MessageCircle, Monitor, PanelRight, Server, Star } from "@lucide/vue";
 import { normalizeControlledInstanceCapabilities, supportsBrowserTunnel } from "@task-handoff/protocol/control-plane";
 import { supportsDirectoryBrowserTunnel } from "@task-handoff/protocol/control-plane-directory";
 import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-apps";
@@ -196,6 +221,7 @@ import { sessionRemoteDesktopLinkFor } from "../instance-detail/sessionRemoteDes
 import SessionPaneContent from "../instance-detail/SessionPaneContent.vue";
 import AppLaunchIcon from "../shared/AppLaunchIcon.vue";
 import AppLaunchMenuItems from "../shared/AppLaunchMenuItems.vue";
+import AiSessionPanel from "../instance-detail/AiSessionPanel.vue";
 import ThMiniAppsCatalog from "../shared/ThMiniAppsCatalog.vue";
 import { hasMoreThMiniApps, recentThMiniApps } from "../shared/thMiniAppLaunch";
 import { buildAppSessionTabs, canRenameAppSession, EMBEDDED_BROWSER_APP_ID, launchableAppsForInstance, type LaunchableApp, type RepositoryWorkspaceTabTarget, type SessionTab } from "../useInstanceSessions";
@@ -203,6 +229,7 @@ import StoryBrowserQuickOpen from "./StoryBrowserQuickOpen.vue";
 import StoryResourceAddMenu from "./StoryResourceAddMenu.vue";
 import StoryResourceHomeRow from "./StoryResourceHomeRow.vue";
 import { storyResourceKey, type StoryRepositoryPage, type StoryResourceRef } from "./storyResources";
+import { storySideChatAvailable, storySideChatTabNumber } from "./storySideChat";
 import StoryResourceTabStrip, { type StoryResourceTabItem } from "./StoryResourceTabStrip.vue";
 import { previewFavoriteOrder, type FavoriteRowBounds, type StoryResourceDropPlacement } from "./storyResourceOrder.ts";
 import { favoriteWebsiteKey, favoriteWebsiteUrl, useStoryResourceFavorites } from "./useStoryResourceFavorites";
@@ -220,6 +247,7 @@ const props = defineProps<{
   closingKey?: string;
   nodeLocalFoldersByNodeId?: Record<string, NodeLocalFolder[]>;
   renameResource?: (instanceId: string, sessionId: string, title: string) => Promise<void>;
+  pendingKeys?: string[];
 }>();
 const emit = defineEmits<{
   select: [key: string];
@@ -233,6 +261,7 @@ const emit = defineEmits<{
   openBrowser: [instanceId: string, url?: string];
   focusAppSession: [instanceId: string, sessionId: string];
   openRepository: [instanceId: string, sessionKind: RepositorySessionKind, sessionId: string, page: StoryRepositoryPage, filePath?: string, cwdFolderId?: string];
+  createSideChat: [];
 }>();
 const { t } = useI18n();
 
@@ -241,7 +270,8 @@ type StoryResourceThMiniAppOpenOption = { key: string; kind: "th-mini-app"; app:
 type StoryResourceThMiniAppCatalogOpenOption = { key: "th-mini-app-catalog"; kind: "th-mini-app-catalog"; label: string; icon: Component };
 type StoryResourceRepositoryOpenOption = { key: string; kind: "repository"; page: StoryRepositoryPage; label: string; icon: Component };
 type StoryResourceWebsiteOpenOption = { key: string; kind: "website"; url: string; label: string; icon: Component };
-type StoryResourceOpenOption = StoryResourceAppOpenOption | StoryResourceThMiniAppOpenOption | StoryResourceThMiniAppCatalogOpenOption | StoryResourceRepositoryOpenOption | StoryResourceWebsiteOpenOption | { key: "remote-desktop"; kind: "remote-desktop"; label: string; icon: Component };
+type StoryResourceSideChatOpenOption = { key: "side-chat"; kind: "side-chat"; label: string; icon: Component };
+type StoryResourceOpenOption = StoryResourceAppOpenOption | StoryResourceThMiniAppOpenOption | StoryResourceThMiniAppCatalogOpenOption | StoryResourceRepositoryOpenOption | StoryResourceWebsiteOpenOption | StoryResourceSideChatOpenOption | { key: "remote-desktop"; kind: "remote-desktop"; label: string; icon: Component };
 
 const REPOSITORY_OPEN_OPTIONS: readonly { page: StoryRepositoryPage; labelKey: string; icon: Component }[] = [
   { page: "files", labelKey: "stories.resources.files", icon: FolderTree },
@@ -250,7 +280,7 @@ const REPOSITORY_OPEN_OPTIONS: readonly { page: StoryRepositoryPage; labelKey: s
 ];
 
 const resourceMenuLabel = computed(() => resourceOpenBlocked.value ? t("stories.resources.selectAiSessionFirst") : t("sessions.browser.newTab"));
-const targetAiSession = computed(() => props.targetInstance?.aiSessions.sessions.find((session) => session.id === props.targetAiSessionId));
+const targetAiSession = computed(() => props.targetInstance?.aiSessions.sessions.find((session) => session.id === props.targetAiSessionId && isAiSessionRootSession(session)));
 const thMiniAppById = (appId: string) => props.thMiniApps.find((app) => app.id === appId);
 const resourceOpenBlocked = computed(() => !props.targetInstance || !props.targetAiSessionId);
 const targetApps = computed(() => props.targetInstance && supportsApps(props.targetInstance) ? launchableAppsForInstance(props.targetInstance, t) : []);
@@ -266,6 +296,10 @@ const repositoryOpenOptions = computed<StoryResourceRepositoryOpenOption[]>(() =
   label: t(option.labelKey),
   icon: option.icon,
 })));
+const sideChatAvailable = computed(() => storySideChatAvailable(props.targetInstance, props.targetAiSessionId));
+const sideChatOptions = computed<StoryResourceSideChatOpenOption[]>(() => sideChatAvailable.value
+  ? [{ key: "side-chat", kind: "side-chat", label: t("stories.resources.sideChat"), icon: MessageCircle }]
+  : []);
 const desktopAvailable = computed(() => props.canInteractRemoteDesktop === true && !!props.targetInstance && remoteDesktopAvailable(props.targetInstance));
 const { shortcutKeys, websites, websiteUrls, websiteLimitReached, orderedFavoriteKeys, setFavoriteOrder, moveFavorite, toggleShortcut, toggleWebsite } = useStoryResourceFavorites(
   () => props.targetInstance?.id || "", () => props.favoriteOwnerId || "",
@@ -282,6 +316,7 @@ const openOptionGroups = computed(() => {
   return [
     { key: "apps", label: t("stories.resources.apps"), options: apps },
     { key: "th-mini-apps", label: t("sessions.tabs.thMiniApps"), options: thMiniApps },
+    { key: "ai-sessions", label: t("sessions.title"), options: sideChatOptions.value },
     { key: "repository", label: t("stories.resources.repository"), options: repositoryOpenOptions.value },
   ].filter((group) => group.options.length);
 });
@@ -381,6 +416,9 @@ function openDesktop() {
 function openThMiniAppsCatalog() {
   if (props.targetInstance && props.targetAiSessionId) emit("openThMiniApps", props.targetInstance.id, props.targetAiSessionId);
 }
+function requestSideChat() {
+  if (sideChatAvailable.value) emit("createSideChat");
+}
 
 const activeResource = computed(() => props.resources.find((resource) => storyResourceKey(resource) === props.activeKey));
 const newTabVisible = computed(() => !resourceOpenBlocked.value && !activeResource.value);
@@ -415,6 +453,17 @@ const activeSession = computed<SessionTab | undefined>(() => {
   const resource = activeResource.value;
   const instance = activeInstance.value;
   if (!resource || !instance || resource.kind === "remote-desktop" || resource.kind === "th-mini-app-catalog") return undefined;
+  if (resource.kind === "side-chat") {
+    const session = instance.aiSessions.sessions.find((candidate) => candidate.id === resource.sideChatSessionId);
+    if (!session) return undefined;
+    return {
+      key: storyResourceKey(resource),
+      kind: "ai",
+      label: t("stories.resources.sideChat"),
+      status: session.status,
+      aiSessions: [session],
+    };
+  }
   if (resource.kind === "th-mini-app") {
     const app = thMiniAppById(resource.appId);
     if (!app) return undefined;
@@ -460,12 +509,26 @@ const activeSession = computed<SessionTab | undefined>(() => {
     },
   };
 });
+const activeSideChatSession = computed<AiSessionSummary | undefined>(() => {
+  const resource = activeResource.value;
+  if (resource?.kind !== "side-chat") return undefined;
+  return activeInstance.value?.aiSessions.sessions.find((session) => session.id === resource.sideChatSessionId);
+});
+function selectedSideChatSession(_instance: InstanceBoardItem, sessions?: AiSessionSummary[]) {
+  const sideChatSessionId = activeResource.value?.kind === "side-chat" ? activeResource.value.sideChatSessionId : "";
+  return sessions?.find((session) => session.id === sideChatSessionId);
+}
+function isSideChatPending(resource: StoryResourceRef) {
+  return resource.kind === "side-chat" && Boolean(props.pendingKeys?.includes(storyResourceKey(resource)));
+}
 const tabItems = computed<StoryResourceTabItem[]>(() => props.resources.map((resource) => {
   const instance = props.instances.find(candidate => candidate.id === resource.instanceId);
   const app = resource.kind === "app-session" ? buildAppSessionTabs(instance, t).find(session => session.key === resource.sessionId) : undefined;
   const thMiniApp = resource.kind === "th-mini-app" ? thMiniAppById(resource.appId) : undefined;
   const instanceLabel = instance?.name || resource.instanceId;
+  const sideChatNumber = resource.kind === "side-chat" ? storySideChatTabNumber(props.resources, resource) : 0;
   const label = resource.kind === "repository" ? repositoryLabel(resource.page)
+    : resource.kind === "side-chat" ? (sideChatNumber <= 1 ? t("stories.resources.sideChat") : t("stories.resources.sideChatNumbered", { count: sideChatNumber }))
     : resource.kind === "th-mini-app" ? thMiniApp?.name || t("sessions.tabs.thMiniApps")
     : resource.kind === "th-mini-app-catalog" ? t("sessions.tabs.allThMiniApps")
     : resource.kind === "embedded-browser" ? resource.title || t("sessions.tabs.embeddedBrowser")
@@ -487,9 +550,9 @@ const tabItems = computed<StoryResourceTabItem[]>(() => props.resources.map((res
     key: storyResourceKey(resource), label, instanceLabel, description: `${label} · ${instanceLabel}`,
     closeLabel: resource.kind === "app-session" ? t("stories.resources.stopApp") : t("stories.resources.closeTab"),
     kind: resource.kind === "repository" ? resource.page : resource.kind === "th-mini-app" ? "th-mini-app" : resource.kind === "th-mini-app-catalog" ? "th-mini-app-catalog" : resource.kind === "embedded-browser" || resource.kind === "remote-desktop" ? resource.kind : app?.kind === "terminal" ? "terminal" : "app",
-    status: resource.kind === "embedded-browser" ? resource.status : app?.status,
     ...(mentionCandidate ? { mentionCandidate } : {}),
     closing: props.closingKey === storyResourceKey(resource), rename: storyResourceRenameState(resource, instance),
+    status: resource.kind === "side-chat" && isSideChatPending(resource) ? "pending" : resource.kind === "embedded-browser" ? resource.status : app?.status,
     ...(favorite ? { favorite: {
       selected: isFavorite(favorite),
       disabled: favorite.kind === "website" && websiteLimitReached.value && !isFavorite(favorite),
@@ -515,7 +578,8 @@ function optionDisabled(option: StoryResourceOpenOption) {
 }
 function runOpenOption(option: StoryResourceOpenOption) {
   if (optionDisabled(option)) return;
-  if (option.kind === "website") openTargetBrowser(option.url);
+  if (option.kind === "side-chat") requestSideChat();
+  else if (option.kind === "website") openTargetBrowser(option.url);
   else if (option.kind === "remote-desktop") openDesktop();
   else if (option.kind === "th-mini-app-catalog") openThMiniAppsCatalog();
   else if (option.kind === "th-mini-app") emit("openThMiniApp", props.targetInstance!.id, option.app.id);
@@ -574,6 +638,10 @@ const noSelectedAiSession = (_instance: InstanceBoardItem, _sessions?: AiSession
 .story-resource-shortcut-group > h2 { margin:0 0 4px; padding-inline:var(--story-resource-row-inset); color:var(--text-muted); font-size:12px; line-height:18px; font-weight:500; }
 .story-resource-shortcut-list { display:grid; gap:2px; list-style:none; margin:0; padding:0; }
 .story-resource-content { min-width:0; min-height:0; }
+.story-resource-side-chat-panel { min-width:0; min-height:0; }
+@media (min-width: 921px) { .story-resource-side-chat-panel.session-ai-panel { padding-left:0; } }
+.story-resource-spinner { animation: story-resource-spin 1.1s linear infinite; }
+@keyframes story-resource-spin { to { transform:rotate(360deg); } }
 :global(.story-resource-target-label) { display:flex; align-items:center; gap:6px; min-width:0; }
 :global(.story-resource-target-instance), :global(.story-resource-target-node) { display:inline-flex; align-items:center; gap:5px; min-width:0; }
 :global(.story-resource-target-instance > strong), :global(.story-resource-target-node > span) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; letter-spacing:0; }

@@ -300,7 +300,8 @@ test("the new tab action expands the plus into a closeable selected tab", () => 
 test("Story resource home groups compact shortcut rows into responsive columns", () => {
   assert.match(sidebar, /<ScrollArea v-if="!activeResource && !resourceOpenBlocked"[\s\S]*<StoryBrowserQuickOpen[\s\S]*v-for="group in openOptionGroups"[\s\S]*v-for="option in group.options"/);
   assert.doesNotMatch(sidebar, /story-resource-home-title/);
-  assert.match(sidebar, /key: "apps"[^\n]*options: apps[\s\S]*key: "th-mini-apps"[^\n]*options: thMiniApps[\s\S]*key: "repository"[^\n]*options: repositoryOpenOptions\.value/);
+  assert.match(sidebar, /key: "apps"[^\n]*options: apps[\s\S]*key: "th-mini-apps"[^\n]*options: thMiniApps[\s\S]*key: "ai-sessions"[^\n]*options: sideChatOptions\.value[\s\S]*key: "repository"[^\n]*options: repositoryOpenOptions\.value/);
+  assert.match(sidebar, /function runOpenOption\(option: StoryResourceOpenOption\) \{[\s\S]*option\.kind === "side-chat"\) requestSideChat\(\)/);
   assert.match(sidebar, /targetApps\.value\.map\(\(app\) => \(\{ key: `app:\$\{app\.id\}`, kind: "app", app, label: app\.label \}\)\)/);
   assert.match(sidebar, /desktopAvailable\.value\) apps\.push/);
   assert.match(sidebar, /recentThMiniApps\(props\.thMiniApps\)[\s\S]*hasMoreThMiniApps\(props\.thMiniApps\)/);
@@ -309,6 +310,7 @@ test("Story resource home groups compact shortcut rows into responsive columns",
   assert.match(sidebar, /:disabled="optionDisabled\(option\)"[\s\S]*?@open="runOpenOption\(option\)"/);
   assert.match(sidebar, /function runOpenOption\(option: StoryResourceOpenOption\)[\s\S]*emit\("openThMiniApp", props\.targetInstance!\.id, option\.app\.id\)[\s\S]*launchTargetApp\(option\.app\.id\)[\s\S]*openTargetRepository\(option\.page\)/);
   assert.match(sidebar, /\.story-resource-shortcuts \{[^}]*grid-template-columns:repeat\(auto-fit,minmax/);
+  assert.match(sidebar, /@media \(min-width: 921px\) \{ \.story-resource-side-chat-panel\.session-ai-panel \{ padding-left:0; \} \}/);
 });
 
 test("Story resource home only shows the favorites section when a favorite can be displayed", () => {
@@ -414,7 +416,7 @@ test("resource menu targets the current AI Session instance without an instance 
   assert.match(sidebar, /<StoryResourceAddMenu[^>]*:disabled="resourceOpenBlocked"/);
   assert.match(sidebar, /resourceOpenBlocked = computed\(\(\) => !props\.targetInstance \|\| !props\.targetAiSessionId\)/);
   assert.match(sidebar, /:cwd-selection="false"/);
-  assert.match(sidebar, /targetInstance\?\.aiSessions\.sessions\.find\(\(session\) => session\.id === props\.targetAiSessionId\)/);
+  assert.match(sidebar, /targetInstance\?\.aiSessions\.sessions\.find\(\(session\) => session\.id === props\.targetAiSessionId && isAiSessionRootSession\(session\)\)/);
   assert.match(sidebar, /emit\("launchApp", props\.targetInstance, appId, undefined, \{ cwd: targetAiSession\.value\.cwd, \.\.\.\(profileId \? \{ profileId \} : \{\}\) \}\)/);
   assert.doesNotMatch(sidebar, /@new-project|chooseProject/);
   assert.match(sidebar, /emit\("openRepository", props\.targetInstance\.id, "ai-session", props\.targetAiSessionId, page, undefined, targetAiSession\.value\?\.cwdFolderId\)/);

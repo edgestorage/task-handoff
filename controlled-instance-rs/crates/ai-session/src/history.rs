@@ -1,8 +1,8 @@
 use chrono::{DateTime, Utc};
 use controlled_instance_core::atomic::write_atomic;
 use controlled_instance_protocol::{
-    AiSessionHistoryDetail, AiSessionHistoryIndex, AiSessionHistoryItem,
-    AI_SESSION_HISTORY_DEFAULT_LIMIT, AI_SESSION_HISTORY_MAX_LIMIT,
+    normalize_ai_session_lineage, AiSessionHistoryDetail, AiSessionHistoryIndex,
+    AiSessionHistoryItem, AI_SESSION_HISTORY_DEFAULT_LIMIT, AI_SESSION_HISTORY_MAX_LIMIT,
 };
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -856,23 +856,7 @@ fn sanitize_reasoning_effort(value: &Value) -> Option<String> {
 }
 
 fn normalize_lineage(value: &Value) -> Option<Value> {
-    let record = value.as_object()?;
-    let kind = record.get("kind").and_then(Value::as_str)?;
-    let parent = required_trimmed(record.get("parentProviderSessionId"), 240)?;
-    let mut lineage = Map::new();
-    lineage.insert("kind".to_string(), Value::String(kind.to_string()));
-    lineage.insert("parentProviderSessionId".to_string(), Value::String(parent));
-    match kind {
-        "fork" => {
-            if matches!(record.get("throughTurnId"), Some(Value::String(_))) {
-                let through_turn_id = required_trimmed(record.get("throughTurnId"), 240)?;
-                lineage.insert("throughTurnId".to_string(), Value::String(through_turn_id));
-            }
-        }
-        "subagent" => {}
-        _ => return None,
-    }
-    Some(Value::Object(lineage))
+    normalize_ai_session_lineage(Some(value))
 }
 
 fn sanitize_turns(turns: Vec<Value>, max: usize) -> Vec<Value> {

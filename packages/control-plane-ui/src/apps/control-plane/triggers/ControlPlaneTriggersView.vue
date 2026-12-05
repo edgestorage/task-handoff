@@ -380,6 +380,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref } from "vue";
+import { isAiSessionSideChat } from "@task-handoff/protocol/ai-sessions";
 import { useQueryClient } from "@tanstack/vue-query";
 import { useI18n } from "vue-i18n";
 import type { ControlPlaneTriggerMutationFailure } from "@task-handoff/protocol/triggers";
@@ -538,7 +539,8 @@ const overview = computed(() => (triggers.data.value?.triggers || []).reduce((re
 }), { deploymentCount: 0, runningCount: 0, errorCount: 0 }));
 const allSessions = computed(() => (aiSessions.data.value?.instances || []).flatMap((entry) => {
   const instance = props.instances.find((candidate) => candidate.id === entry.instanceId);
-  return entry.aiSessions.sessions.map((session) => ({ ...session, instanceId: entry.instanceId, instanceName: instance?.name || entry.instanceId }));
+  return entry.aiSessions.sessions.filter((session) => !isAiSessionSideChat(session))
+    .map((session) => ({ ...session, instanceId: entry.instanceId, instanceName: instance?.name || entry.instanceId }));
 }));
 const selectedTrigger = computed(() => (triggers.data.value?.triggers || []).find((trigger) => trigger.configHash === deployTriggerHash.value));
 const selectedTriggerSessions = computed(() => selectedTrigger.value ? availableSessions(selectedTrigger.value) : []);

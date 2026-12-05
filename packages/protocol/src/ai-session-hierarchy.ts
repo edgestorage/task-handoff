@@ -114,7 +114,7 @@ export function deriveAiSessionForest<T extends AiSessionHierarchyRecord>(
   const candidateParents = new Map<string, string>();
   for (const node of nodes) {
     const lineage = node.session.lineage;
-    if (lineage?.kind !== "subagent") continue;
+    if (lineage?.kind !== "subagent" && lineage?.kind !== "side-chat") continue;
     const parent = nodesByIdentity.get(identityKey({
       instanceId: node.session.instanceId,
       agent: node.session.agent,
@@ -171,6 +171,10 @@ export function deriveAiSessionForest<T extends AiSessionHierarchyRecord>(
     const parentId = candidateParents.get(node.session.id);
     const parent = parentId ? nodesById.get(parentId) : undefined;
     if (!parent) {
+      // A side chat is only reachable through its parent Story resource. If the
+      // parent is absent, keep the node for direct operations but never promote
+      // the transient side chat into a visible root session.
+      if (node.session.lineage?.kind === "side-chat") continue;
       roots.push(node);
       continue;
     }

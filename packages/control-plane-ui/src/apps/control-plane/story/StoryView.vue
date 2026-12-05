@@ -659,7 +659,7 @@ import {
   STORY_CONTEXT_APPENDED_PROMPT_MAX_LENGTH,
   type StoryContextSettings,
 } from "@task-handoff/protocol/story-context";
-import type { AiSessionHistoryItem } from "@task-handoff/protocol/ai-sessions";
+import { isAiSessionSideChat, type AiSessionHistoryItem } from "@task-handoff/protocol/ai-sessions";
 import { ASSISTANT_STORY_TITLE, type AssistantStorySnapshot } from "@task-handoff/protocol/assistant-stories";
 import type { AgentRun, AgentRunMember } from "@task-handoff/protocol/agent-runs";
 import {
@@ -833,7 +833,8 @@ const filteredStories = computed(() => allStories.value.filter((story) => nodeIs
 const selectableStories = computed(() => visibleLocalAssistantStory.value ? [visibleLocalAssistantStory.value, ...filteredStories.value] : filteredStories.value);
 const showStoryNodeNames = computed(() => showNodeNames.value && props.nodes.filter((node) => nodeIsVisible(props.nodeFilter, node.id)).length > 1);
 const storySessionRecords = computed<StorySessionRecord[]>(() => props.instances.flatMap((instance) => (
-  (instance.aiSessions.sessions || []).map((session) => ({ ...session, instanceId: instance.id }))
+  (instance.aiSessions.sessions || []).filter((session) => !isAiSessionSideChat(session))
+    .map((session) => ({ ...session, instanceId: instance.id }))
 )));
 const storySessionForest = computed(() => deriveAiSessionForest(storySessionRecords.value, { orderBy: "last-user-message" }));
 const storySessionAttention = computed(() => {
@@ -1252,7 +1253,7 @@ function agentRunDescendants(nodeId: string, run: AgentRun): AgentRunMemberDesce
   return rows;
 }
 const allSessionsForStory = (story: Story): SessionEntry[] => storySessionRecords.value
-  .filter((session) => session.storyId === story.id && session.actions?.close !== false && targetInstance(session.instanceId)?.node?.id === story.ownerNodeId)
+  .filter((session) => !isAiSessionSideChat(session) && session.storyId === story.id && session.actions?.close !== false && targetInstance(session.instanceId)?.node?.id === story.ownerNodeId)
   .map((session) => ({ instance: targetInstance(session.instanceId)!, session, depth: 0, hasChildren: false }))
   .filter((entry) => Boolean(entry.instance));
 const unassignedSessionsFor = (story: Story) => storySessionForest.value.roots.flatMap((root) => {
@@ -1320,7 +1321,7 @@ function openStoryHistoryEntry(entry: StoryHistoryEntry) {
 function handleStoryHistorySessionSelected(instanceId: string, sessionId: string) {
   const story = selectedResource.value?.story;
   const instance = props.instances.find((candidate) => candidate.id === instanceId);
-  const session = instance?.aiSessions.sessions.find((candidate) => candidate.id === sessionId);
+  const session = instance?.aiSessions.sessions.find((candidate) => candidate.id === sessionId && !isAiSessionSideChat(candidate));
   if (!story || !instance || !session) return;
   storyHistoryDetailOpen.value = false;
   selectedResource.value = { kind: "session", story, entry: { instance, session } };
@@ -1334,7 +1335,7 @@ const storyHistoryPanelSession = computed<SessionTab>(() => ({
   label: t("navigation.ai"),
   status: "running",
   kind: "ai",
-  aiSessions: storyHistoryPanelInstance.value?.aiSessions.sessions || [],
+  aiSessions: storyHistoryPanelInstance.value?.aiSessions.sessions.filter((session) => !isAiSessionSideChat(session)) || [],
 }));
 const storyHistoryPanelSelectedSession = () => undefined as AiSessionSummary | undefined;
 const queryClient = useQueryClient();
@@ -1404,7 +1405,7 @@ function forkStorySession(story: Story, entry: SessionEntry, mode: AiSessionFork
   const sourceResourceKey = resourceKey(selectedResource.value);
   return requestFork(entry.instance.id, entry.session, mode, (result) => {
     const instance = targetInstance(entry.instance.id);
-    const session = instance?.aiSessions.sessions.find((candidate) => candidate.id === result.aiSessionId
+    const session = instance?.aiSessions.sessions.find((candidate) => !isAiSessionSideChat(candidate) && candidate.id === result.aiSessionId
       && candidate.providerSessionId === result.providerSessionId && candidate.storyId === story.id);
     return instance && session ? { instance, session } : undefined;
   }, (forked) => {
@@ -1541,14 +1542,14 @@ const newSessionStoryContextQuery = useQuery({
   queryFn: ({ queryKey: [, , nodeId, storyId], signal }) => sharedControlPlaneClient.stories.contextSettings(storyId, nodeId, signal),
 });
 const newSessionPinnedFolderIds = computed(() => newSessionStoryContextQuery.data.value?.projectFolderIds);
-const creationActiveSession = computed<SessionTab>(() => ({ key: "ai", label: t("navigation.ai"), status: "running", kind: "ai", aiSessions: newSessionInstance.value?.aiSessions.sessions || [] }));
+const creationActiveSession = computed<SessionTab>(() => ({ key: "ai", label: t("navigation.ai"), status: "running", kind: "ai", aiSessions: newSessionInstance.value?.aiSessions.sessions.filter((session) => !isAiSessionSideChat(session)) || [] }));
 const selectedSessionInstance = computed<InstanceWithAiSessions | undefined>(() => {
   const resource = selectedResource.value;
   if (resource?.kind !== "session") return undefined;
   return props.instances.find((instance) => instance.id === resource.entry.instance.id) || resource.entry.instance;
 });
 const storySessionTab = computed<SessionTab>(() => {
-  return { key: "ai", label: t("navigation.ai"), status: "running", kind: "ai", aiSessions: selectedSessionInstance.value?.aiSessions.sessions || [] };
+  return { key: "ai", label: t("navigation.ai"), status: "running", kind: "ai", aiSessions: selectedSessionInstance.value?.aiSessions.sessions.filter((session) => !isAiSessionSideChat(session)) || [] };
 });
 const storyInstanceActionMenu = computed<InstanceActionMenuBindings>(() => ({
   activeActionLabel: props.activeActionLabel,
@@ -1662,11 +1663,11 @@ function toggleStorySessionExpanded(sessionId: string) {
   if (next.has(sessionId)) next.delete(sessionId); else next.add(sessionId);
   expandedStorySessionIds.value = next;
 }
-function openStorySessionById(story: Story, instanceId: string, sessionId: string) { const instance = props.instances.find((candidate) => candidate.id === instanceId); const session = instance?.aiSessions.sessions.find((candidate) => candidate.id === sessionId); if (instance && session) selectSession(story, { instance, session }); }
+function openStorySessionById(story: Story, instanceId: string, sessionId: string) { const instance = props.instances.find((candidate) => candidate.id === instanceId); const session = instance?.aiSessions.sessions.find((candidate) => candidate.id === sessionId && !isAiSessionSideChat(candidate)); if (instance && session) selectSession(story, { instance, session }); }
 // 决策条目直接进入发起它的会话；会话还没进入快照或实例离线时，退回 Story 的决策列表，避免点击成为死路。
 function openStoryDecisionSession(story: Story, decision: StoryDecision) {
   const instance = storyDecisionSessionInstance(props.instances, decision);
-  const session = instance?.aiSessions.sessions.find((candidate) => candidate.id === decision.sessionId);
+  const session = instance?.aiSessions.sessions.find((candidate) => candidate.id === decision.sessionId && !isAiSessionSideChat(candidate));
   if (instance && session && isStorySessionOnline(story, props.nodes, instance)) {
     selectSession(story, { instance, session });
     return;
@@ -1769,7 +1770,7 @@ function selectPendingCreatedStorySession() {
     return;
   }
   const instance = props.instances.find((candidate) => candidate.id === pending.instanceId);
-  const session = instance?.aiSessions.sessions.find((candidate) => candidate.id === pending.sessionId && candidate.storyId === pending.story.id);
+  const session = instance?.aiSessions.sessions.find((candidate) => candidate.id === pending.sessionId && candidate.storyId === pending.story.id && !isAiSessionSideChat(candidate));
   if (!instance || !session) return;
   pendingCreatedStorySession.value = undefined;
   selectSession(pending.story, { instance, session });
@@ -1779,7 +1780,7 @@ function handleSelectAiSession(instanceId: string, sessionId: string) {
   const resource = selectedResource.value;
   if (resource?.kind !== "session") return;
   const instance = props.instances.find((candidate) => candidate.id === instanceId);
-  const session = instance?.aiSessions.sessions.find((candidate) => candidate.id === sessionId);
+  const session = instance?.aiSessions.sessions.find((candidate) => candidate.id === sessionId && !isAiSessionSideChat(candidate));
   if (instance && session) selectedResource.value = { kind: "session", story: resource.story, entry: { instance, session } };
 }
 function openStoryAiSessionApp(instance: InstanceBoardItem, session?: AiSessionSummary) {

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { isAiSessionRootSession } from "@task-handoff/protocol/ai-sessions";
 import {
   STORY_DEFAULT_MAX_FILE_BYTES,
   StoryActionRunResultSchema,
@@ -202,7 +203,7 @@ function sessionFromProjection(
 ) {
   const snapshot = projection?.aiSessionSnapshot(instance.id);
   return (snapshot ? snapshot.sessions : instance.aiSessions.sessions)
-    .find((candidate) => candidate.id === sessionId);
+    .find((candidate) => candidate.id === sessionId && isAiSessionRootSession(candidate));
 }
 
 async function sessionForTool(

@@ -15,6 +15,7 @@ import {
   type StoryAutomationRun,
   type StoryAutomationStatus,
 } from "@task-handoff/protocol/stories";
+import { isAiSessionRootSession } from "@task-handoff/protocol/ai-sessions";
 import type { NodeAgentState } from "../state.ts";
 import type { NodeStoryStore, StoryAutomationContext } from "./store.ts";
 import { StoryAutomationStore, type StoredStoryAutomationRun, type StoryAutomationExecutionInput } from "./automation-store.ts";
@@ -189,7 +190,7 @@ export class StoryScheduler {
     for (const run of (await this.automations.pendingRuns()).filter((candidate) => candidate.status === "running" && candidate.aiSessionId)) {
       if (authoritativeInstanceId && run.targetInstanceId !== authoritativeInstanceId) continue;
       const instance = this.state.listInstances().find((candidate) => candidate.id === run.targetInstanceId);
-      const session = instance?.aiSessions.sessions.find((candidate) => candidate.id === run.aiSessionId);
+      const session = instance?.aiSessions.sessions.find((candidate) => candidate.id === run.aiSessionId && isAiSessionRootSession(candidate));
       if (!session && authoritativeInstanceId !== run.targetInstanceId) continue;
       if (session && session.status !== "idle" && session.status !== "failed") continue;
       const status = session?.status === "failed" ? "failed" : "completed";

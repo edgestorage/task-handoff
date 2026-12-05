@@ -335,7 +335,7 @@ export class ControlPlaneNodeAgentTunnelTransport implements NodeAgentTransport 
       current.socket.send(JSON.stringify({
         type: "control-plane.event-subscribe",
         eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION,
-        aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true },
+        aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true, browserTargetMentions: true, sideChats: true },
         ...(subscription.metricInstanceIds === undefined ? {} : { metricInstanceIds: subscription.metricInstanceIds }),
         aiSessionTransient: {
           ...(demand.replaySince ? { replaySince: demand.replaySince } : {}),
@@ -1011,7 +1011,7 @@ export class ControlPlaneNodeEventSubscriber {
       v: 1,
       type: "subscribe",
       eventEnvelopeVersion: COMPACT_EVENT_ENVELOPE_VERSION,
-      aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true },
+      aiSessionHierarchy: { subagents: true, nextInputSuggestion: true, resourceMentions: true, browserTargetMentions: true, sideChats: true },
       ...(metricInstanceIds === undefined ? {} : { metricInstanceIds }),
       aiSessionTransient: {
         ...(demand.replaySince ? { replaySince: demand.replaySince } : {}),

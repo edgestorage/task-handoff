@@ -15,7 +15,7 @@ import {
   type StoryContextSessionDiagnostic,
   type StoryContextSessionSummary,
 } from "@task-handoff/protocol/story-context";
-import type { AiSessionSummary } from "@task-handoff/protocol/ai-sessions";
+import { isAiSessionRootSession, type AiSessionSummary } from "@task-handoff/protocol/ai-sessions";
 import type { ControlledInstance } from "@task-handoff/protocol/control-plane";
 import type { NodeAgentState } from "../state.ts";
 import type { StoryContextSettingsService } from "./context-settings-service.ts";
@@ -278,7 +278,7 @@ export class StoryContextResolutionService {
   }
 
   private isRootStorySession(session: AiSessionSummary, storyId: string) {
-    return session.storyId === storyId && session.lineage?.kind !== "subagent";
+    return session.storyId === storyId && isAiSessionRootSession(session);
   }
 
   private async readClosedSessions(instance: ControlledInstance, input: StoryContextResolveInput) {

@@ -51,13 +51,13 @@ pub fn derive_retention_candidates(
         .filter(|record| !parent_by_id.contains_key(&record.id));
     let mut candidates = roots
         .filter_map(|root| {
-            if root
-                .lineage
-                .as_ref()
-                .and_then(|lineage| lineage.get("kind"))
-                .and_then(Value::as_str)
-                == Some("subagent")
-            {
+            if matches!(
+                root.lineage
+                    .as_ref()
+                    .and_then(|lineage| lineage.get("kind"))
+                    .and_then(Value::as_str),
+                Some("subagent" | "side-chat")
+            ) {
                 return None;
             }
             let session_ids = derive_postorder(records, &parent_by_id, &root.id);
@@ -114,13 +114,14 @@ fn derive_parent_map(records: &[AiSessionHierarchyRecord]) -> HashMap<String, St
 
     let mut parent_by_id = HashMap::new();
     for record in records {
-        if record
-            .lineage
-            .as_ref()
-            .and_then(|lineage| lineage.get("kind"))
-            .and_then(Value::as_str)
-            != Some("subagent")
-        {
+        if !matches!(
+            record
+                .lineage
+                .as_ref()
+                .and_then(|lineage| lineage.get("kind"))
+                .and_then(Value::as_str),
+            Some("subagent" | "side-chat")
+        ) {
             continue;
         }
         let Some(parent_provider_session_id) = record
@@ -279,6 +280,15 @@ mod tests {
                 })),
                 "2026-11-02T00:04:00.000Z",
             ),
+            record(
+                "ses_side",
+                "thread-side",
+                Some(json!({
+                    "kind": "side-chat",
+                    "parentProviderSessionId": "thread-root"
+                })),
+                "2026-11-02T00:06:00.000Z",
+            ),
         ];
         let subtree = derive_subtree(&records, "ses_root").expect("subtree");
         assert_eq!(
@@ -287,6 +297,7 @@ mod tests {
                 "ses_child_old",
                 "ses_grandchild",
                 "ses_child_new",
+                "ses_side",
                 "ses_root"
             ]
         );
@@ -375,6 +386,21 @@ mod tests {
             "2026-11-02T00:00:00.000Z",
         )];
         let statuses = HashMap::from([("ses_subagent_root".to_string(), "idle".to_string())]);
+        assert!(derive_retention_candidates(&records, &statuses, &HashMap::new()).is_empty());
+    }
+
+    #[test]
+    fn orphan_side_chat_is_never_a_retention_root() {
+        let records = vec![record(
+            "ses_side",
+            "thread-side",
+            Some(json!({
+                "kind": "side-chat",
+                "parentProviderSessionId": "thread-missing"
+            })),
+            "2026-11-02T00:00:00.000Z",
+        )];
+        let statuses = HashMap::from([("ses_side".to_string(), "idle".to_string())]);
         assert!(derive_retention_candidates(&records, &statuses, &HashMap::new()).is_empty());
     }
 }

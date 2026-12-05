@@ -1,4 +1,4 @@
-import type { AiSessionsSnapshot } from "@task-handoff/protocol/ai-sessions";
+import { isAiSessionRootSession, type AiSessionsSnapshot } from "@task-handoff/protocol/ai-sessions";
 
 export type StorySessionReference = { instanceId: string; sessionId: string; storyId?: string };
 
@@ -11,7 +11,7 @@ export class StorySessionIndex {
     this.removeInstance(instanceId);
     const ids = new Set<string>();
     for (const session of snapshot.sessions) {
-      if (!session.storyId) continue;
+      if (!session.storyId || !isAiSessionRootSession(session)) continue;
       const key = `${instanceId}:${session.id}`;
       const group = this.byStory.get(session.storyId) || new Map<string, StorySessionReference>();
       group.set(key, { instanceId, sessionId: session.id, storyId: session.storyId });

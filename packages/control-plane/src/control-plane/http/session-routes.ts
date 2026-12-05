@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import { Readable, Transform } from "node:stream";
 import { z } from "zod";
 import { PROXY_HOP_BY_HOP_HEADERS } from "@task-handoff/core/core/http-proxy";
-import { AI_SESSION_ATTACHMENT_DRAFT_STREAM_BODY_LIMIT, AI_SESSION_ATTACHMENT_DRAFT_STREAM_CHUNK_BYTES, AI_SESSION_ATTACHMENT_UPLOAD_BODY_LIMIT, AI_SESSION_DEFAULT_MAX_FILE_ATTACHMENT_BYTES, AiSessionApprovalInputSchema, AiSessionAttachmentDraftSchema, AiSessionAttachmentDraftStreamCreateInputSchema, AiSessionAttachmentDraftStreamIdSchema, AiSessionAttachmentDraftStreamOffsetQuerySchema, AiSessionAttachmentDraftStreamOffsetSchema, AiSessionAttachmentDraftUploadQuerySchema, AiSessionCloseInputSchema, AiSessionCommandInputSchema, AiSessionCreateRefInputSchema, AiSessionForkInputSchema, AiSessionMentionFileSearchInputSchema, AiSessionMessageRefInputSchema, AiSessionModelSelectionInputSchema, AiSessionOpenAppInputSchema, AiSessionQueueEditInputSchema, AiSessionQueuePauseInputSchema, AiSessionQueueReorderInputSchema, AiSessionReasoningEffortInputSchema, AiSessionRenameInputSchema, AiSessionResumeInputSchema, AiSessionResourceMentionQuerySchema, AiSessionTimelineSyncInputSchema, AiSessionWorkspaceCheckoutInputSchema, AiSessionsSyncRequestSchema, isAiSessionInlineImageMime, projectAiSessionDeltaForConsumer, projectAiSessionHistoryItemForConsumer, projectAiSessionsSnapshotForConsumer, type AiSessionsSyncResponse } from "@task-handoff/protocol/ai-sessions";
+import { AI_SESSION_ATTACHMENT_DRAFT_STREAM_BODY_LIMIT, AI_SESSION_ATTACHMENT_DRAFT_STREAM_CHUNK_BYTES, AI_SESSION_ATTACHMENT_UPLOAD_BODY_LIMIT, AI_SESSION_DEFAULT_MAX_FILE_ATTACHMENT_BYTES, AiSessionApprovalInputSchema, AiSessionAttachmentDraftSchema, AiSessionAttachmentDraftStreamCreateInputSchema, AiSessionAttachmentDraftStreamIdSchema, AiSessionAttachmentDraftStreamOffsetQuerySchema, AiSessionAttachmentDraftStreamOffsetSchema, AiSessionAttachmentDraftUploadQuerySchema, AiSessionCloseInputSchema, AiSessionCommandInputSchema, AiSessionCreateRefInputSchema, AiSessionForkInputSchema, AiSessionMentionFileSearchInputSchema, AiSessionMessageRefInputSchema, AiSessionModelSelectionInputSchema, AiSessionOpenAppInputSchema, AiSessionQueueEditInputSchema, AiSessionQueuePauseInputSchema, AiSessionQueueReorderInputSchema, AiSessionReasoningEffortInputSchema, AiSessionRenameInputSchema, AiSessionResumeInputSchema, AiSessionResourceMentionQuerySchema, AiSessionSideChatCreateInputSchema, AiSessionTimelineSyncInputSchema, AiSessionWorkspaceCheckoutInputSchema, AiSessionsSyncRequestSchema, isAiSessionInlineImageMime, projectAiSessionDeltaForConsumer, projectAiSessionHistoryItemForConsumer, projectAiSessionsSnapshotForConsumer, type AiSessionsSyncResponse } from "@task-handoff/protocol/ai-sessions";
 import type { ControlPlaneService } from "../application/service.ts";
 import { AppProfileCreateInputSchema, AppProfileRenameInputSchema } from "@task-handoff/protocol/app-profiles";
 import type { ControlPlaneEventBus } from "../events/bus.ts";
@@ -19,6 +19,7 @@ import {
   InstanceSessionAttachmentParamsSchema,
   InstanceSessionTurnParamsSchema,
   InstanceSessionQueueParamsSchema,
+  InstanceSessionSideChatParamsSchema,
 } from "./route-params.ts";
 import { assertRequestInstanceVisible, requestCanAccessInstance, requestVisibleInstanceIds } from "./access-projection.ts";
 import { controlPlaneRequestActor } from "./request-actor.ts";
@@ -711,6 +712,33 @@ export function registerSessionRoutes({
     events.publish("instance.ai-session.forked", { instanceId: params.id, sourceSessionId: params.sessionId, sessionId: result.aiSessionId, providerSessionId: result.providerSessionId, clientRequestId: parsed.clientRequestId });
     return { data: result };
   });
+  app.get("/api/controlled-instances/:id/ai-sessions/:sessionId/side-chats", async (request) => {
+    const params = InstanceSessionParamsSchema.parse(request.params);
+    return { data: await service.listAiSessionSideChats(params.id, params.sessionId) };
+  });
+  app.post("/api/controlled-instances/:id/ai-sessions/:sessionId/side-chats", async (request) => {
+    const params = InstanceSessionParamsSchema.parse(request.params);
+    const parsed = AiSessionSideChatCreateInputSchema.parse(request.body || {});
+    const result = await service.createAiSessionSideChat(params.id, params.sessionId, parsed);
+    events.publish("instance.ai-session.side-chat-created", {
+      instanceId: params.id,
+      parentSessionId: params.sessionId,
+      sessionId: result.aiSessionId,
+      providerSessionId: result.providerSessionId,
+      clientRequestId: parsed.clientRequestId,
+    });
+    return { data: result };
+  });
+  app.delete("/api/controlled-instances/:id/ai-sessions/:sessionId/side-chats/:sideChatId", async (request) => {
+    const params = InstanceSessionSideChatParamsSchema.parse(request.params);
+    const result = await service.deleteAiSessionSideChat(params.id, params.sessionId, params.sideChatId);
+    events.publish("instance.ai-session.side-chat-deleted", {
+      instanceId: params.id,
+      parentSessionId: params.sessionId,
+      sessionId: result.aiSessionId,
+    });
+    return { data: result };
+  });
   app.put("/api/controlled-instances/:id/ai-sessions/:sessionId/model-selection", async (request) => {
     const params = InstanceSessionParamsSchema.parse(request.params);
     const parsed = AiSessionModelSelectionInputSchema.parse(request.body || {});
@@ -900,12 +928,13 @@ export function registerSessionRoutes({
   });
 
   app.get("/api/ai-sessions", async (request, reply) => {
-    const query = request.query as { refresh?: string; sinceRevision?: string; instanceId?: string; streamId?: string; hierarchy?: string; nextInputSuggestion?: string; resourceMentions?: string; browserTargetMentions?: string };
+    const query = request.query as { refresh?: string; sinceRevision?: string; instanceId?: string; streamId?: string; hierarchy?: string; nextInputSuggestion?: string; resourceMentions?: string; browserTargetMentions?: string; sideChats?: string };
     const hierarchy = {
       subagents: query.hierarchy === "subagents",
       nextInputSuggestion: query.nextInputSuggestion === "1",
       resourceMentions: query.resourceMentions === "1",
       browserTargetMentions: query.browserTargetMentions === "1",
+      sideChats: query.sideChats === "1",
     };
     if (query.instanceId) await assertRequestInstanceVisible(service, request, query.instanceId);
     if (query.sinceRevision !== undefined) {
@@ -939,12 +968,13 @@ export function registerSessionRoutes({
   });
 
   app.post("/api/ai-sessions/sync", async (request) => {
-    const query = request.query as { hierarchy?: string; nextInputSuggestion?: string; resourceMentions?: string; browserTargetMentions?: string };
+    const query = request.query as { hierarchy?: string; nextInputSuggestion?: string; resourceMentions?: string; browserTargetMentions?: string; sideChats?: string };
     const hierarchy = {
       subagents: query.hierarchy === "subagents",
       nextInputSuggestion: query.nextInputSuggestion === "1",
       resourceMentions: query.resourceMentions === "1",
       browserTargetMentions: query.browserTargetMentions === "1",
+      sideChats: query.sideChats === "1",
     };
     const input = AiSessionsSyncRequestSchema.parse(request.body || {});
     const descriptors = await aiSessionAggregator.streamDescriptors();

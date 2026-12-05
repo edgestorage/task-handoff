@@ -1,9 +1,13 @@
 use controlled_instance_ai_session::{
     AiSession, AiSessionForkResult, AiSessionModelSelection, AiSessionModelSelectionIntent,
-    AiSessionResumeResult, ProviderError, ProviderForkInput,
+    AiSessionResumeResult, ProviderError, ProviderForkInput, ProviderSideChatForkInput,
 };
 use controlled_instance_protocol::{
-    AiSessionHistoryItem, RepositoryRemoveWorktreeRequest, RepositorySessionKind,
+    ai_session_side_chat_parent_provider_session_id, is_ai_session_root_lineage,
+    is_ai_session_side_chat_lineage, AiSessionHistoryItem, AiSessionSideChatCreateInput,
+    AiSessionSideChatCreateResult, AiSessionSideChatDeleteDisposition,
+    AiSessionSideChatDeleteResult, AiSessionSideChatDisposition, AiSessionSideChatList,
+    AiSessionSideChatSummary, RepositoryRemoveWorktreeRequest, RepositorySessionKind,
 };
 use controlled_instance_workspace::{
     RepositoryOperationError, RepositorySessionInventory, RepositorySessionTarget,
@@ -21,6 +25,7 @@ use std::{
     sync::Arc,
 };
 use tokio::sync::Mutex;
+use tokio::time::{sleep, Duration, Instant};
 
 use crate::AppState;
 
@@ -68,11 +73,18 @@ impl AiSessionCloseCoordinator {
             };
             if active.is_empty() {
                 let operation_target = target_id.to_string();
+                let coordinator = self.clone();
+                let cleanup_keys = keys.clone();
                 let operation: SharedClose = Arc::new(
                     async move {
-                        state
+                        let result = state
                             .close_ai_session_subtree_inner(&operation_target, false)
-                            .await
+                            .await;
+                        let mut pending = coordinator.pending.lock().await;
+                        for key in cleanup_keys {
+                            pending.remove(&key);
+                        }
+                        result
                     }
                     .boxed()
                     .shared(),
@@ -90,20 +102,6 @@ impl AiSessionCloseCoordinator {
                         );
                     }
                 }
-                let coordinator = self.clone();
-                let cleanup_operation = operation.clone();
-                let cleanup_keys = keys.clone();
-                tokio::spawn(async move {
-                    let _ = cleanup_operation.as_ref().clone().await;
-                    let mut pending = coordinator.pending.lock().await;
-                    for key in cleanup_keys {
-                        if pending.get(&key).is_some_and(|active| {
-                            Arc::ptr_eq(&active.operation, &cleanup_operation)
-                        }) {
-                            pending.remove(&key);
-                        }
-                    }
-                });
                 return operation.as_ref().clone().await;
             }
             if active.len() == 1 {
@@ -821,6 +819,447 @@ impl AiSessionForkCoordinator {
             tracing::warn!(path = %self.store_path.display(), %error, "failed to persist AI Session Fork operations");
         }
     }
+}
+
+#[derive(Debug, Clone)]
+struct SideChatOperation {
+    client_request_id: String,
+    parent_session_id: String,
+    fingerprint: String,
+    provider_session_id: Option<String>,
+    ai_session_id: Option<String>,
+    result: Option<AiSessionSideChatCreateResult>,
+}
+
+type SharedSideChatOperation = SharedOperation<AiSessionSideChatCreateResult>;
+
+/// Owns the process-local lifecycle of ephemeral Story side chats. A restart
+/// intentionally drops both the idempotency fingerprints and the ability to
+/// restore any tab.
+#[derive(Default)]
+pub struct AiSessionSideChatCoordinator {
+    operations: Mutex<HashMap<String, SideChatOperation>>,
+    pending: Mutex<HashMap<String, SharedSideChatOperation>>,
+}
+
+impl AiSessionSideChatCoordinator {
+    pub async fn create(
+        self: &Arc<Self>,
+        state: AppState,
+        parent_session_id: String,
+        input: AiSessionSideChatCreateInput,
+    ) -> Result<AiSessionSideChatCreateResult, ProviderError> {
+        let fingerprint = side_chat_fingerprint(&parent_session_id, &input.client_request_id);
+        let restored = self
+            .operations
+            .lock()
+            .await
+            .get(&input.client_request_id)
+            .cloned();
+        if let Some(restored) = restored {
+            if restored.fingerprint != fingerprint {
+                return Err(ProviderError::conflict(
+                    "AI_SESSION_SIDE_CHAT_IDEMPOTENCY_CONFLICT",
+                    "The client request ID was already used with a different side-chat parent.",
+                ));
+            }
+            if let Some(result) = restored.result {
+                let projected =
+                    state
+                        .ai_sessions
+                        .get(&result.ai_session_id)
+                        .is_some_and(|session| {
+                            is_ai_session_side_chat_lineage(session.lineage.as_ref())
+                        });
+                if projected {
+                    return Ok(AiSessionSideChatCreateResult {
+                        disposition: AiSessionSideChatDisposition::AlreadyCreated,
+                        ..result
+                    });
+                }
+                // The app-server generation may have restarted since the
+                // successful request, dropping the ephemeral thread and its
+                // registry record. A retry must create a fresh side chat.
+                self.operations
+                    .lock()
+                    .await
+                    .remove(&input.client_request_id);
+            }
+        }
+        if let Some(active) = self
+            .pending
+            .lock()
+            .await
+            .get(&input.client_request_id)
+            .cloned()
+        {
+            return active.as_ref().clone().await;
+        }
+
+        let operation = {
+            let mut operations = self.operations.lock().await;
+            operations
+                .entry(input.client_request_id.clone())
+                .or_insert_with(|| SideChatOperation {
+                    client_request_id: input.client_request_id.clone(),
+                    parent_session_id,
+                    fingerprint,
+                    provider_session_id: None,
+                    ai_session_id: None,
+                    result: None,
+                })
+                .clone()
+        };
+        let coordinator = self.clone();
+        let cleanup_id = input.client_request_id.clone();
+        let operation_future: SharedSideChatOperation = Arc::new(
+            async move {
+                let result = coordinator.perform(state, operation).await;
+                coordinator.pending.lock().await.remove(&cleanup_id);
+                result
+            }
+            .boxed()
+            .shared(),
+        );
+        let active = {
+            let mut pending = self.pending.lock().await;
+            let active = pending.get(&input.client_request_id).cloned();
+            if active.is_none() {
+                pending.insert(input.client_request_id.clone(), operation_future.clone());
+            }
+            active
+        };
+        if let Some(active) = active {
+            return active.as_ref().clone().await;
+        }
+        operation_future.as_ref().clone().await
+    }
+
+    pub fn active(
+        &self,
+        state: &AppState,
+        parent_session_id: &str,
+    ) -> Result<AiSessionSideChatList, ProviderError> {
+        let parent = require_side_chat_parent(state, parent_session_id)?;
+        let items = state
+            .ai_sessions
+            .side_chats_for_parent(&parent.id)
+            .into_iter()
+            .take(50)
+            .filter_map(|session| {
+                Some(AiSessionSideChatSummary {
+                    ai_session_id: session.id,
+                    provider_session_id: session.provider_session_id?,
+                    parent_ai_session_id: parent.id.clone(),
+                    title: session
+                        .title
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|title| !title.is_empty())
+                        .map(ToString::to_string),
+                    status: session.status,
+                    updated_at: session.updated_at,
+                })
+            })
+            .collect();
+        Ok(AiSessionSideChatList { items })
+    }
+
+    pub async fn delete(
+        &self,
+        state: AppState,
+        parent_session_id: &str,
+        side_chat_session_id: &str,
+    ) -> Result<AiSessionSideChatDeleteResult, ProviderError> {
+        let parent = require_side_chat_parent(&state, parent_session_id)?;
+        let Some(session) = state.ai_sessions.get(side_chat_session_id) else {
+            return Ok(AiSessionSideChatDeleteResult {
+                disposition: AiSessionSideChatDeleteDisposition::AlreadyDeleted,
+                ai_session_id: side_chat_session_id.to_string(),
+                parent_ai_session_id: parent.id,
+            });
+        };
+        if !side_chat_belongs_to_parent(&session, &parent) {
+            return Err(ProviderError::new(
+                "AI_SESSION_SIDE_CHAT_NOT_FOUND",
+                "Side chat was not found for this parent session.",
+                404,
+            ));
+        }
+        state
+            .close_ai_session_subtree(&session.id)
+            .await
+            .map_err(|error| {
+                ProviderError::new("AI_SESSION_SIDE_CHAT_DELETE_FAILED", error.message, 409)
+            })?;
+        if state.ai_sessions.get(&session.id).is_some() {
+            return Err(ProviderError::new(
+                "AI_SESSION_SIDE_CHAT_DELETE_FAILED",
+                "The side chat could not be deleted.",
+                409,
+            ));
+        }
+        self.forget_deleted_session(&session.id).await;
+        crate::state::cleanup_ai_session_timeline_history(&state);
+        Ok(AiSessionSideChatDeleteResult {
+            disposition: AiSessionSideChatDeleteDisposition::Deleted,
+            ai_session_id: session.id,
+            parent_ai_session_id: parent.id,
+        })
+    }
+
+    pub async fn reset(&self) {
+        self.operations.lock().await.clear();
+    }
+
+    async fn forget_deleted_session(&self, side_chat_session_id: &str) {
+        self.operations.lock().await.retain(|_, operation| {
+            operation.ai_session_id.as_deref() != Some(side_chat_session_id)
+        });
+    }
+
+    async fn perform(
+        &self,
+        state: AppState,
+        mut operation: SideChatOperation,
+    ) -> Result<AiSessionSideChatCreateResult, ProviderError> {
+        let parent = require_side_chat_parent(&state, &operation.parent_session_id)?;
+        if parent
+            .actions
+            .as_ref()
+            .and_then(|actions| actions.get("sideChat"))
+            .and_then(|side_chat| side_chat.get("ephemeral"))
+            .and_then(Value::as_bool)
+            != Some(true)
+        {
+            return Err(ProviderError::conflict(
+                "AI_SESSION_SIDE_CHAT_UNSUPPORTED",
+                "AI session does not support an ephemeral side chat.",
+            ));
+        }
+        let result = self.perform_created(&state, &parent, &mut operation).await;
+        match result {
+            Ok(result) => {
+                let mut operations = self.operations.lock().await;
+                if let Some(stored) = operations.get_mut(&operation.client_request_id) {
+                    stored.provider_session_id = operation.provider_session_id.clone();
+                    stored.ai_session_id = Some(result.ai_session_id.clone());
+                    stored.result = Some(result.clone());
+                }
+                Ok(result)
+            }
+            Err(error) => {
+                self.compensate(&state, &parent, &operation, &error).await;
+                if matches!(
+                    error.code.as_str(),
+                    "AI_SESSION_SIDE_CHAT_UNSUPPORTED" | "AI_SESSION_SIDE_CHAT_BOUNDARY_FAILED"
+                ) {
+                    let _ = state.ai_sessions.update(&parent.id, |session| {
+                        let Some(actions) = session.actions.as_mut().and_then(Value::as_object_mut)
+                        else {
+                            return Ok(false);
+                        };
+                        Ok(actions.remove("sideChat").is_some())
+                    });
+                }
+                Err(error)
+            }
+        }
+    }
+
+    async fn perform_created(
+        &self,
+        state: &AppState,
+        parent: &AiSession,
+        operation: &mut SideChatOperation,
+    ) -> Result<AiSessionSideChatCreateResult, ProviderError> {
+        let parent_provider_session_id = parent
+            .provider_session_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| {
+                ProviderError::conflict(
+                    "AI_SESSION_SIDE_CHAT_PARENT_INVALID",
+                    "Side-chat parent has no provider identity.",
+                )
+            })?;
+        let creation = state
+            .ai_session_controller
+            .fork_provider_side_chat(
+                &parent.id,
+                ProviderSideChatForkInput {
+                    story_agent_tools: None,
+                },
+            )
+            .await?;
+        let provider_session_id = creation.created.provider_session_id.trim().to_string();
+        if provider_session_id.is_empty() || provider_session_id == parent_provider_session_id {
+            return Err(ProviderError::bad_gateway(
+                "AI_SESSION_SIDE_CHAT_PROVIDER_UNAVAILABLE",
+                "The provider returned an invalid side-chat identity.",
+            ));
+        }
+        operation.provider_session_id = Some(provider_session_id.clone());
+        let materialized = state
+            .ai_session_controller
+            .materialize_side_chat_session(&creation)?;
+        let session = wait_for_side_chat_projection(state, parent, &provider_session_id)
+            .await
+            .ok_or_else(|| {
+                ProviderError::bad_gateway(
+                    "AI_SESSION_SIDE_CHAT_PROJECTION_FAILED",
+                    "The ephemeral side chat was not projected into AI Session authority.",
+                )
+            })?;
+        if session.id != materialized.ai_session_id
+            || session.id == parent.id
+            || session.creation_source != "ai-session"
+            || session.app_session_id.is_some()
+            || session.provider_session_id.as_deref() != Some(provider_session_id.as_str())
+            || !is_ai_session_side_chat_lineage(session.lineage.as_ref())
+            || ai_session_side_chat_parent_provider_session_id(session.lineage.as_ref())
+                != Some(parent_provider_session_id)
+        {
+            return Err(ProviderError::bad_gateway(
+                "AI_SESSION_SIDE_CHAT_PROJECTION_FAILED",
+                "The ephemeral side chat did not materialize with the expected parent lineage.",
+            ));
+        }
+        let mut session = session;
+        if parent.story_id.is_some() && session.story_id != parent.story_id
+            || parent.cwd_folder_id.is_some() && session.cwd_folder_id != parent.cwd_folder_id
+        {
+            session = state.ai_sessions.update(&session.id, |session| {
+                let mut changed = false;
+                if parent.story_id.is_some() && session.story_id != parent.story_id {
+                    session.story_id = parent.story_id.clone();
+                    changed = true;
+                }
+                if parent.cwd_folder_id.is_some() && session.cwd_folder_id != parent.cwd_folder_id {
+                    session.cwd_folder_id = parent.cwd_folder_id.clone();
+                    changed = true;
+                }
+                Ok(changed)
+            })?;
+        }
+        operation.ai_session_id = Some(session.id.clone());
+        Ok(AiSessionSideChatCreateResult {
+            disposition: AiSessionSideChatDisposition::Created,
+            ai_session_id: session.id,
+            provider_session_id,
+            parent_ai_session_id: parent.id.clone(),
+        })
+    }
+
+    async fn compensate(
+        &self,
+        state: &AppState,
+        parent: &AiSession,
+        operation: &SideChatOperation,
+        error: &ProviderError,
+    ) {
+        let mut cleanup_failures = Vec::new();
+        let projected = operation
+            .provider_session_id
+            .as_deref()
+            .and_then(|provider_id| {
+                state.ai_sessions.list().into_iter().find(|session| {
+                    session.agent == parent.agent
+                        && session.provider_session_id.as_deref() == Some(provider_id)
+                })
+            });
+        let provider = state.ai_session_controller.provider(&parent.agent).ok();
+        if let (Some(provider), Some(provider_session_id)) =
+            (provider.as_ref(), operation.provider_session_id.as_deref())
+        {
+            if let Err(cleanup_error) = provider.delete_session(provider_session_id).await {
+                cleanup_failures.push(cleanup_error.message);
+            }
+        }
+        if let Some(projected) = projected {
+            if let Err(cleanup_error) = state.ai_sessions.remove(&projected.id) {
+                cleanup_failures.push(cleanup_error.to_string());
+            }
+        }
+        if let (Some(provider), Some(provider_session_id)) =
+            (provider.as_ref(), operation.provider_session_id.as_deref())
+        {
+            if let Err(cleanup_error) = provider.unsubscribe_session(provider_session_id).await {
+                cleanup_failures.push(cleanup_error.message);
+            }
+        }
+        self.operations
+            .lock()
+            .await
+            .remove(&operation.client_request_id);
+        crate::state::cleanup_ai_session_timeline_history(state);
+        tracing::warn!(
+            code = "AI_SESSION_SIDE_CHAT_COMPENSATED",
+            parent_ai_session_id = %parent.id,
+            provider_session_id = operation.provider_session_id.as_deref().unwrap_or_default(),
+            ai_session_id = operation.ai_session_id.as_deref().unwrap_or_default(),
+            error = %error.message,
+            cleanup_failures = ?cleanup_failures,
+            "AI session side-chat compensation"
+        );
+    }
+}
+
+fn require_side_chat_parent(
+    state: &AppState,
+    parent_session_id: &str,
+) -> Result<AiSession, ProviderError> {
+    let parent = state.ai_sessions.get(parent_session_id).ok_or_else(|| {
+        ProviderError::conflict(
+            "AI_SESSION_SIDE_CHAT_PARENT_INVALID",
+            "Side-chat parent must be an active root AI Session.",
+        )
+    })?;
+    if !is_ai_session_root_lineage(parent.lineage.as_ref()) {
+        return Err(ProviderError::conflict(
+            "AI_SESSION_SIDE_CHAT_PARENT_INVALID",
+            "Side-chat parent must be an active root AI Session.",
+        ));
+    }
+    Ok(parent)
+}
+
+fn side_chat_belongs_to_parent(session: &AiSession, parent: &AiSession) -> bool {
+    is_ai_session_side_chat_lineage(session.lineage.as_ref())
+        && session.agent == parent.agent
+        && parent.provider_session_id.as_deref()
+            == ai_session_side_chat_parent_provider_session_id(session.lineage.as_ref())
+}
+
+async fn wait_for_side_chat_projection(
+    state: &AppState,
+    parent: &AiSession,
+    provider_session_id: &str,
+) -> Option<AiSession> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(session) = state
+            .ai_sessions
+            .get_by_provider_session_id(&parent.agent, provider_session_id)
+        {
+            return Some(session);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        sleep(Duration::from_millis(25)).await;
+    }
+}
+
+fn side_chat_fingerprint(parent_session_id: &str, client_request_id: &str) -> String {
+    hex::encode(Sha256::digest(
+        serde_json::to_vec(&json!({
+            "parentSessionId": parent_session_id,
+            "clientRequestId": client_request_id,
+        }))
+        .unwrap_or_default(),
+    ))
 }
 
 fn restore_fork_operations(path: &Path) -> HashMap<String, ForkOperation> {

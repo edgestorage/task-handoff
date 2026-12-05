@@ -2379,6 +2379,7 @@ impl AiSessionControlProvider for OpenCodeSessionProvider {
                 fork: true,
                 rename: true,
                 approval_decisions: vec!["allow".to_string(), "deny".to_string()],
+                side_chat: None,
             },
             permission_modes: vec![
                 "ask".to_string(),

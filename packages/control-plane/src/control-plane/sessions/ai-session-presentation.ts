@@ -1,6 +1,7 @@
 import { compactChatLabel, createSingleColumnKeyboard } from "@task-handoff/core/core/chat-interactions";
 import type { ControlledInstance, PendingRoute, Project } from "@task-handoff/protocol/control-plane";
 import { appSessionBindingKeys } from "@task-handoff/protocol/app-sessions";
+import { isAiSessionRootSession } from "@task-handoff/protocol/ai-sessions";
 import { isVisibleAppSessionStatus } from "./app-session-visibility.ts";
 
 type AppSessionRecord = Record<string, unknown>;
@@ -24,7 +25,9 @@ export type AiSessionChoice = {
 };
 
 export function visibleAiSessionsForBoardInstance(instance: BoardInstanceWithAiSessions) {
-  return (instance.aiSessions?.sessions || []).filter((session) => aiSessionAppTabForBoardInstance(instance, session));
+  return (instance.aiSessions?.sessions || []).filter((session) => (
+    isAiSessionRootSession(session) && aiSessionAppTabForBoardInstance(instance, session)
+  ));
 }
 
 export function aiSessionPriority(session: BoardAiSession) {
