@@ -34,6 +34,14 @@
       "types": "./src/node-agent-capabilities.ts",
       "default": "./src/node-agent-capabilities.ts"
     },
+    "./node-agent-updates": {
+      "types": "./src/node-agent-updates.ts",
+      "default": "./src/node-agent-updates.ts"
+    },
+    "./update-center": {
+      "types": "./src/update-center.ts",
+      "default": "./src/update-center.ts"
+    },
     "./control-plane-access": {
       "types": "./src/control-plane-access.ts",
       "default": "./src/control-plane-access.ts"

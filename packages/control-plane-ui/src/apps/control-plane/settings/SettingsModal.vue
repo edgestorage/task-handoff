@@ -50,6 +50,8 @@
         :checking-server-update="checkingServerUpdate"
         :desktop-update-state="desktopUpdates.state.value"
         :desktop-updates-available="desktopUpdates.available"
+        :update-center-supported="updateCenterSupported"
+        :update-center-disabled="updateCenterDisabled"
         v-model:public-base-url="publicBaseUrl"
         :public-base-url-message="publicBaseUrlMessage"
         v-model:mention-trigger="mentionTrigger"
@@ -76,6 +78,7 @@
         @apply-server-update="applyServerUpdate"
         @check-server-update="checkServerUpdate"
         @check-desktop-update="runDesktopUpdateAction(desktopUpdates.check)"
+        @open-update-center="emit('open-update-center', $event)"
         @download-desktop-update="runDesktopUpdateAction(desktopUpdates.download)"
         @detect-public-base-url="detectPublicBaseUrl"
         @save-public-base-url="savePublicBaseUrl"
@@ -308,10 +311,12 @@
             :actions="nodeDetailActions"
             :busy="nodeDetailBusy"
             :can-manage-settings="canManageSettings"
+            :update-center-supported="updateCenterSupported"
             :resources="nodeDetailResources"
             :selected-node="selectedNode"
             :status="nodeDetailStatus"
             @open-cloud-settings="setSettingsSection('cloud-connectivity')"
+            @open-update-center="(event, id) => emit('open-update-center', event, id)"
           />
         </TooltipProvider>
       </div>
@@ -545,7 +550,7 @@ import UserAccessSettingsSection from "./UserAccessSettingsSection.vue";
 import { useChatBridgeSettings } from "./useChatBridgeSettings";
 import { useNodeResourceSettings } from "./useNodeResourceSettings";
 import { useNodeSettings } from "./useNodeSettings";
-import { useDesktopUpdates, type DesktopUpdateChannel } from "./useDesktopUpdates";
+import type { useDesktopUpdates, DesktopUpdateChannel } from "./useDesktopUpdates";
 import NodeDetailPanel from "./NodeDetailPanel.vue";
 import CloudNodeTrustDetailPanel from "./CloudNodeTrustDetailPanel.vue";
 import CloudNodeTrustEntry from "./CloudNodeTrustEntry.vue";
@@ -585,6 +590,10 @@ type NodeDiagnosticLog = {
 
 const props = defineProps<{
   chooseProjectFolder?: () => Promise<string | { path: string; ownerNodeId?: string } | undefined>;
+  desktopUpdates: ReturnType<typeof useDesktopUpdates>;
+  updateCenterSupported?: boolean;
+  updateCenterDisabled?: boolean;
+  nodeUpdateSignal?: { nodeId?: string };
   initialNodeAction?: "rename";
   initialNodeId?: string;
   initialSection?: SettingsSection;
@@ -594,6 +603,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   back: [];
+  "open-update-center": [event: Event, targetId?: string];
   openInstanceSettings: [instanceId: string, section?: "general" | "ai" | "browser" | "codex" | "models" | "git-credentials" | "remote-desktop" | "apps" | "th-mini-apps"];
   "section-change": [section: SettingsSection];
 }>();
@@ -663,7 +673,7 @@ const board = useInstanceBoardPayloadQuery();
 const chatBridges = useChatBridgesQuery();
 const chatGatewayStatus = useChatGatewayStatusQuery();
 const controlPlaneSettings = useControlPlaneSettingsQuery();
-const desktopUpdates = useDesktopUpdates();
+const desktopUpdates = props.desktopUpdates;
 const updateChannel = computed<UpdateChannel>(() => controlPlaneSettings.data.value?.updateChannel || "stable");
 const diagnosticLogs = computed(() => controlPlaneSettings.data.value?.diagnosticLogs === true);
 
@@ -1135,6 +1145,7 @@ const {
   deletingControlPlaneConnectionId,
   loadControlPlaneAccess,
   loadManagedUpdateJobs,
+  refreshManagedUpdateJobsFromEvent,
   loadNodeImages,
   loadingRemoteKeysNodeId,
   loadingNodeImagesId,
@@ -1174,6 +1185,7 @@ const {
   refreshNodeRuntimeState,
   refreshNodeTopology,
   nodes: () => nodes.data.value || [],
+  updateEventsSupported: () => props.updateCenterSupported === true,
   updateChannel: () => updateChannel.value,
   translate: t,
 });
@@ -1389,6 +1401,12 @@ const nodeAgentInstallVersion = computed(() => {
 const serverUpdateJob = computed(() => updateJobs.value.find((job) => job.nodeId === serverUpdateNodeId.value));
 const checkingServerUpdate = computed(() => serverUpdateQuery.isFetching.value);
 const applyingServerUpdate = computed(() => applyingUpdateNodeId.value === serverUpdateNodeId.value);
+
+watch(() => props.nodeUpdateSignal, (signal) => {
+  if (!signal) return;
+  const visible = settingsSection.value === "basic" ? serverUpdateNodeId.value : selectedNode.value?.id;
+  refreshManagedUpdateJobsFromEvent(signal.nodeId, visible);
+});
 
 async function checkServerUpdate() {
   if (serverUpdatesAvailable.value) await serverUpdateQuery.refetch();

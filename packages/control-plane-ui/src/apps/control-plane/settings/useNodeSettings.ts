@@ -9,6 +9,7 @@ import type { Translate } from "../../../i18n/status.ts";
 import { translateApiError } from "../../../i18n/apiError.ts";
 import { findTrackedTerminalNodeUpdate, isActiveNodeUpdate, isTerminalNodeUpdate, refreshNodeUpdateHttpState } from "./nodeUpdatePolling.ts";
 import { proxyForceDeleteAllowed } from "./controlPlaneProxyUi.ts";
+import { nodeAgentCapabilitiesFromPublicNode, supportsNodeUpdateObservation } from "@task-handoff/protocol/node-agent-capabilities";
 
 type UseNodeSettingsInput = {
   errorText: (error: unknown) => string;
@@ -18,13 +19,14 @@ type UseNodeSettingsInput = {
   refreshNodeRuntimeState: () => Promise<void>;
   refreshNodeTopology: () => Promise<void>;
   nodes: () => Node[];
+  updateEventsSupported?: () => boolean;
   updateNodeAction?: typeof updateNode;
   updateChannel: () => UpdateChannel;
   translate: Translate;
 };
 
 const CONTROL_PLANE_BUILTIN_NODE_LABEL = "task-handoff.control-plane.builtin";
-export function useNodeSettings({ errorText, notify = showControlPlaneToast, onNodeRenamed, onNodeUpdated, refreshNodeRuntimeState, refreshNodeTopology, nodes, updateNodeAction = updateNode, updateChannel, translate: t }: UseNodeSettingsInput) {
+export function useNodeSettings({ errorText, notify = showControlPlaneToast, onNodeRenamed, onNodeUpdated, refreshNodeRuntimeState, refreshNodeTopology, nodes, updateNodeAction = updateNode, updateChannel, updateEventsSupported, translate: t }: UseNodeSettingsInput) {
   const translateError = (error: unknown) => translateApiError(error, t, errorText(error));
   const creatingNode = ref(false);
   const syncingLocalNode = ref(false);
@@ -312,7 +314,18 @@ export function useNodeSettings({ errorText, notify = showControlPlaneToast, onN
     const active = Boolean(trackedUpdateJob.value) || updateJobs.value.some((job) => isActiveNodeUpdate(job.status));
     if (!active) return;
     const refreshNodeId = trackedUpdateJob.value?.nodeId || nodeId;
+    if (usesUpdateEvents(refreshNodeId)) return;
     updateJobsRefreshTimer = setTimeout(() => void loadManagedUpdateJobs(refreshNodeId, true), 2_000);
+  }
+
+  function usesUpdateEvents(nodeId: string) {
+    const node = nodes().find((candidate) => candidate.id === nodeId);
+    return updateEventsSupported?.() === true && supportsNodeUpdateObservation(nodeAgentCapabilitiesFromPublicNode(node?.capabilities));
+  }
+
+  function refreshManagedUpdateJobsFromEvent(changedNodeId?: string, visibleNodeId?: string) {
+    const nodeId = trackedUpdateJob.value?.nodeId || visibleNodeId;
+    if (nodeId && (!changedNodeId || changedNodeId === nodeId) && usesUpdateEvents(nodeId)) void loadManagedUpdateJobs(nodeId, true);
   }
 
   function notifyTrackedUpdateOutcome(jobs: UpdateJob[]) {
@@ -466,6 +479,7 @@ export function useNodeSettings({ errorText, notify = showControlPlaneToast, onN
     deletingControlPlaneConnectionId,
     loadControlPlaneAccess,
     loadManagedUpdateJobs,
+    refreshManagedUpdateJobsFromEvent,
     loadNodeImages,
     loadingRemoteKeysNodeId,
     loadingNodeImagesId,

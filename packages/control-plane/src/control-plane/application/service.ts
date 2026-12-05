@@ -225,6 +225,7 @@ import {
   type ConfigSyncPreferenceRecord,
 } from "../instances/config-sync.ts";
 import { relativeNodePathSegments, resolveNodePath } from "../nodes/path.ts";
+import { supportsNodeUpdateObservation } from "@task-handoff/protocol/node-agent-capabilities";
 import { publicInstance, publicInstanceWithAccess, publicNode, publicNodeAgentCapabilities, publicProject, workspacePolicyForSource } from "../public-records.ts";
 import { controlPlaneDiagnosticLogsEnabled, errorDiagnostic, errorMessage, now, throwNotFound } from "./helpers.ts";
 import {
@@ -1386,6 +1387,25 @@ export class ControlPlaneService {
     return this.nodeAgentGateway.checkUpdate(this.requireNode(id), input);
   }
 
+  async observeNodeUpdateRelease(id: string, channel: UpdateCheckRequest["channel"]) {
+    const node = await this.nodeWithFreshCapabilityDocument(id);
+    return supportsNodeUpdateObservation(nodeAgentCapabilityDocument(node))
+      ? this.nodeAgentGateway.observeUpdateRelease(node, { channel })
+      : null;
+  }
+
+  async readNodeUpdateObservation(id: string, channel: UpdateCheckRequest["channel"]) {
+    const node = this.requireNode(id);
+    return supportsNodeUpdateObservation(nodeAgentCapabilityDocument(node))
+      ? this.nodeAgentGateway.readUpdateObservation(node, channel)
+      : null;
+  }
+
+  nodeUpdateObservationSupported(id: string) {
+    const node = this.nodes.get(id);
+    return Boolean(node && supportsNodeUpdateObservation(nodeAgentCapabilityDocument(node)));
+  }
+
   async applyNodeUpdate(id: string, input: ApplyUpdateRequest) {
     return this.nodeAgentGateway.applyUpdate(this.requireNode(id), input);
   }
@@ -2324,6 +2344,16 @@ export class ControlPlaneService {
    */
   nodeIdForInstance(instanceId: string) {
     return this.nodeAgentGateway.instanceFromSnapshot(this.nodes.list(), instanceId)?.nodeId;
+  }
+
+  observedInstanceForUpdates(nodeId: string, instanceId: string) {
+    const node = this.nodes.get(nodeId);
+    return node ? this.nodeAgentGateway.instanceFromSnapshot([node], instanceId) : undefined;
+  }
+
+  observedInstancesForUpdates(nodeId: string) {
+    const node = this.nodes.get(nodeId);
+    return node ? this.nodeAgentGateway.readFleetInstances([node]).items : [];
   }
 
   async applyInstanceLifecycle(nodeId: string, lifecycle: InstanceLifecycleSnapshot) {

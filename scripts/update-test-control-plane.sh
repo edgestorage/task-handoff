@@ -178,7 +178,7 @@ REMOTE_PREFLIGHT=$(ssh "${SSH_ARGS[@]}" "$HOST" 'set -eu
   systemctl is-active task-handoff-node-agent.service
   systemctl is-active task-handoff-control-plane.service
   systemctl show task-handoff-node-agent.service task-handoff-control-plane.service -p Id -p FragmentPath -p ExecStart -p MainPID --no-pager
-  node -p '\''require("/usr/local/lib/node_modules/@task-handoff/server/package.json").version'\''
+  sudo -n node -p '\''require("/usr/local/lib/node_modules/@task-handoff/server/package.json").version'\''
 ')
 printf '%s\n' "$REMOTE_PREFLIGHT"
 printf '%s\n' "$REMOTE_PREFLIGHT" | grep -Fq '/usr/local/lib/node_modules/@task-handoff/server/node_modules/@task-handoff/node-agent/'
@@ -203,7 +203,7 @@ if [ -z "$VERSION" ]; then
   VERSION_PREFIX="$BASE_VERSION-local.$BUILD_DATE."
   CANDIDATES=$(
     find "$ARTIFACT_DIR" release/runtime-artifacts -maxdepth 1 -type f -name "*${VERSION_PREFIX}*" -print 2>/dev/null || true
-    ssh "${SSH_ARGS[@]}" "$HOST" "find /usr/local/lib/node_modules/@task-handoff /tmp -maxdepth 1 -name '*${VERSION_PREFIX}*' -print 2>/dev/null; node -p 'require(\"/usr/local/lib/node_modules/@task-handoff/server/package.json\").version'"
+    ssh "${SSH_ARGS[@]}" "$HOST" "find /usr/local/lib/node_modules/@task-handoff /tmp -maxdepth 1 -name '*${VERSION_PREFIX}*' -print 2>/dev/null; sudo -n node -p 'require(\"/usr/local/lib/node_modules/@task-handoff/server/package.json\").version'"
   )
   NEXT=$(printf '%s\n' "$CANDIDATES" | next_version_suffix "$VERSION_PREFIX")
   VERSION="$VERSION_PREFIX$NEXT"

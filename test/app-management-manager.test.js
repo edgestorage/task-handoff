@@ -1058,6 +1058,51 @@ test("update checks report unknown instead of failing when the checker throws", 
   });
 });
 
+test("update discovery matches the shared source-change and terminal fixture", async (t) => {
+  const fixture = require("../controlled-instance-rs/crates/instance/tests/fixtures/app-update-discovery-parity.json");
+  const dirs = stateDirs("task-handoff-app-discovery-parity-");
+  t.after(() => fs.rmSync(path.dirname(dirs.stateDir), { recursive: true, force: true }));
+  const recipe = app().distribution.recipes[0];
+  const events = [];
+  let probes = 0;
+  let source = Promise.withResolvers();
+  const manager = new AppManagementManager({
+    ...dirs,
+    definitions: () => [app()], capabilities: () => capabilities,
+    detection: () => ({ state: "installed", executablePaths: ["/bin/tool"] }),
+    ownership: async () => ({ source: "recipe", recipe }),
+    execute: async () => undefined,
+    updateCheck: () => { probes++; return source.promise; },
+    publish: (event) => events.push(event),
+  });
+  const projection = () => manager.snapshot().apps[0].updateCheck;
+  await manager.refreshSnapshot();
+  const background = manager.checkManagedAppUpdates();
+  const manual = manager.checkForUpdate("tool");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(probes, fixture.concurrentProbes);
+  source.resolve(fixture.candidate);
+  await Promise.all([background, manual]);
+  assert.equal(events.some((event) => event.snapshot?.apps[0].updateCheck?.status === fixture.candidate.status), fixture.candidatePublished);
+
+  source = Promise.withResolvers();
+  const pending = manager.checkForUpdate("tool");
+  await new Promise((resolve) => setImmediate(resolve));
+  manager.refreshUpdateSources();
+  assert.equal(projection() === undefined, fixture.invalidatedOnSourceChange);
+  source.resolve(fixture.candidate);
+  await assert.rejects(pending, { code: fixture.staleCode });
+  source = Promise.withResolvers();
+  const failed = manager.checkForUpdate("tool");
+  source.resolve(fixture.sourceError);
+  assert.equal((await failed).reason, fixture.sourceError.reason);
+  await manager.refreshSnapshot();
+  const job = manager.request("tool", "update", "parity_request");
+  await manager.waitForIdle();
+  assert.equal(events.find((event) => event.job?.id === job.id && event.job.state === "succeeded")?.job?.state, "succeeded");
+  assert.equal(projection() === undefined, fixture.invalidatedAtTerminal);
+});
+
 test("update checks reject apps that app management does not own", async () => {
   const dirs = stateDirs("task-handoff-app-update-check-reject-");
   const manager = new AppManagementManager({

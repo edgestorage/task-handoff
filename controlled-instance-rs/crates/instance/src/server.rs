@@ -4465,6 +4465,11 @@ pub async fn run_web(options: ServerOptions) -> anyhow::Result<()> {
     };
     state.set_git_credential_broker_installed(git_credential_broker_installed);
     state.start_desktop_services();
+    {
+        let app_management = state.app_management.clone();
+        let shutdown = state.shutdown_receiver();
+        tokio::spawn(async move { app_management.run_update_discovery(shutdown).await });
+    }
     state.start_ai_session_services();
     state.start_app_session_services();
     if let Err(error) = state.trigger_manager.start() {
@@ -5631,7 +5636,7 @@ async fn update_app_install_environment(
     };
     match state.install_environment.update(update) {
         Ok(environment) => {
-            state.app_management.publish_snapshot();
+            state.app_management.refresh_update_sources();
             Json(ApiEnvelope {
                 data: json!({ "environment": environment }),
             })
@@ -5679,7 +5684,7 @@ async fn prepare_app_install_environment(
     };
     match prepared {
         Ok(environment) => {
-            state.app_management.publish_snapshot();
+            state.app_management.refresh_update_sources();
             Json(ApiEnvelope {
                 data: json!({ "environment": environment }),
             })

@@ -48,6 +48,7 @@ import {
   type UpdateNodeAgentModelRelay,
 } from "@task-handoff/protocol/control-plane";
 import type { AiSessionsSnapshot } from "@task-handoff/protocol/ai-sessions";
+import { NodeAgentReleaseObservationSchema } from "@task-handoff/protocol/node-agent-updates";
 import { ControlPlaneNodeAgentClient, nodeAgentScopedError, type NodeAgentScopedError } from "./client.ts";
 import type {
   ControlPlaneFleetResource,
@@ -235,6 +236,18 @@ export class ControlPlaneNodeAgentGateway {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(input),
     });
+  }
+
+  observeUpdateRelease(node: Node, input: UpdateCheckRequest) {
+    return this.client.requestSchema(node, "/updates/discover", NodeAgentReleaseObservationSchema, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    });
+  }
+
+  readUpdateObservation(node: Node, channel: UpdateCheckRequest["channel"]) {
+    return this.client.requestSchema(node, `/updates/observation?${new URLSearchParams({ channel })}`, NodeAgentReleaseObservationSchema.nullable());
   }
 
   async applyUpdate(node: Node, input: ApplyUpdateRequest) {

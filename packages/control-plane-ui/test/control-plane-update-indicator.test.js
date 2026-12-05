@@ -5,10 +5,10 @@ import test from "node:test";
 const workbench = fs.readFileSync(new URL("../src/apps/control-plane/ControlPlaneWorkbench.vue", import.meta.url), "utf8");
 const appearanceSettings = fs.readFileSync(new URL("../src/apps/control-plane/settings/AppearanceSettingsSection.vue", import.meta.url), "utf8");
 
-test("the update indicator keeps details in a tooltip", () => {
-  assert.match(workbench, /<TooltipProvider v-if="serverUpdateAvailable" :delay-duration="120">/);
-  assert.match(workbench, /<TooltipTrigger as-child>[\s\S]*<span>\{\{ t\("common\.actions\.update"\) \}\}<\/span>[\s\S]*<\/TooltipTrigger>/);
-  assert.match(workbench, /<TooltipContent side="bottom" :side-offset="8">\{\{ t\("settings\.appearance\.updateAvailableVersion", \{ version: serverUpdateVersion \}\) \}\}<\/TooltipContent>/);
+test("the update indicator opens the update center and keeps details in a tooltip", () => {
+  assert.match(workbench, /<TooltipProvider v-if="updateIndicatorVisible" :delay-duration="120">/);
+  assert.match(workbench, /class="control-plane-icon-button update-indicator"[\s\S]*?@click="openUpdateCenter\(\$event, updatesIndicator\.targetId\)"/);
+  assert.match(workbench, /<TooltipContent side="bottom" :side-offset="8">\{\{ updateIndicatorLabel \}\}<\/TooltipContent>/);
   assert.doesNotMatch(workbench, /<span>\{\{ t\("settings\.appearance\.updateAvailableVersion"/);
 });
 

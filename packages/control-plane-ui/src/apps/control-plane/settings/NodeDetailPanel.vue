@@ -389,6 +389,9 @@
                     <code>{{ updateSummary(status.build(selectedNode.id)?.packageVersion) }}</code>
                   </div>
                   <div class="settings-row-actions">
+                    <Button v-if="updateCenterSupported" variant="outline" size="sm" @click="emit('open-update-center', $event, updateCenterNodeKey(selectedNode.id))">
+                      <Download :size="14" />{{ t('settings.updateCenter.open') }}
+                    </Button>
                     <Button variant="outline" size="sm" :disabled="selectedNode.connectionEnabled === false || busy.checkingUpdateNodeId === selectedNode.id" @click="actions.checkManagedUpdate(selectedNode.id)">
                       <RefreshCw :size="14" />
                       <span>{{ busy.checkingUpdateNodeId === selectedNode.id ? t("settings.nodeDetail.checking") : t("settings.nodeDetail.check") }}</span>
@@ -841,6 +844,8 @@ type NodeDetailStatus = {
   statusVariant: (nodeId: string) => "default" | "secondary";
 };
 
+import { updateCenterNodeKey } from "@task-handoff/protocol/update-center";
+
 const props = defineProps<{
   actions: NodeDetailActions;
   busy: NodeDetailBusy;
@@ -848,8 +853,9 @@ const props = defineProps<{
   resources: NodeDetailResources;
   selectedNode?: Node;
   status: NodeDetailStatus;
+  updateCenterSupported?: boolean;
 }>();
-const emit = defineEmits<{ "open-cloud-settings": [] }>();
+const emit = defineEmits<{ "open-cloud-settings": []; "open-update-center": [event: Event, targetId: string] }>();
 
 const cloudNodeTrustAvailable = computed(() => Boolean(props.selectedNode && (
   props.selectedNode.labels[CLOUD_ACCOUNT_NODE_HANDLE_LABEL]

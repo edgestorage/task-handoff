@@ -573,7 +573,8 @@ test("runtime package archives verify every directly executed helper", () => {
   ]) {
     assert.ok(builder.includes(executable), `missing archive executable assertion for ${executable}`);
   }
-  assert.match(builder, /\(entry\.mode & 0o111\) === 0/);
+  assert.match(builder, /\(entry\.mode & 0o555\) !== 0o555/);
+  assert.match(builder, /\(entry\.mode & 0o100\) === 0/);
   assert.match(builder, /verifyArchiveExecutables/);
 });
 

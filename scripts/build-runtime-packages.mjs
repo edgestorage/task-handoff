@@ -98,14 +98,16 @@ async function verifyArchiveExecutables(name, definition, archivePath) {
         "node_modules/node-pty/prebuilds/linux-arm64/pty.node",
       ]
     : [];
-  const missing = new Set([...requiredExecutablePaths(name, definition), ...requiredAssetPaths(name), ...requiredNativeFiles]);
+  const executables = new Set(requiredExecutablePaths(name, definition));
+  const missing = new Set([...executables, ...requiredAssetPaths(name), ...requiredNativeFiles]);
   await list({
     file: archivePath,
     strict: true,
     onReadEntry(entry) {
       const relativePath = entry.path.replace(/^package\//, "");
       if (!missing.has(relativePath)) return;
-      if (requiredExecutablePaths(name, definition).includes(relativePath) && (!entry.mode || (entry.mode & 0o111) === 0)) {
+      const dockerBootstrap = name === "node-agent" && relativePath.startsWith("docker/");
+      if (executables.has(relativePath) && (dockerBootstrap ? (entry.mode & 0o555) !== 0o555 : (entry.mode & 0o100) === 0)) {
         throw new Error(`Runtime package ${name} archive entry is not executable: ${relativePath}`);
       }
       missing.delete(relativePath);

@@ -987,6 +987,10 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     },
   });
   appRuntime.setAppLaunchAdmission((appId) => !appManagement.hasActiveOperation(appId));
+  if (!options.appManagement) {
+    app.addHook("onReady", async () => appManagement.startUpdateDiscovery());
+    app.addHook("onClose", async () => appManagement.stopUpdateDiscovery());
+  }
   const aiSessionPersistenceSettings = new AiSessionPersistenceSettingsStore(storagePaths, (reason) => {
     app.log.warn({ reason }, "AI session persistence settings were sanitized");
   });
@@ -3769,7 +3773,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     try {
       const input = AppInstallSourceUpdateSchema.parse(request.body || {});
       const environment = installEnvironment.update(input);
-      appManagement.publishSnapshot();
+      appManagement.refreshUpdateSources();
       return { data: { environment } };
     } catch (error) {
       return installEnvironmentError(reply, error);
@@ -3788,7 +3792,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     try {
       const input = AppInstallEnvironmentPrepareRequestSchema.parse(_request.body || {});
       const environment = await installEnvironment.prepareNodeToolchain(input);
-      appManagement.publishSnapshot();
+      appManagement.refreshUpdateSources();
       return { data: { environment } };
     } catch (error) {
       return installEnvironmentError(reply, error);

@@ -187,7 +187,7 @@ function buildDesktopChildProcessEnv(env = process.env, options = {}) {
   configuredCloudEnvironmentVariables(resolved);
   return {
     ...resolveDesktopProcessEnv(resolved, options),
-    ...(options.packaged ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
+    ...(options.packaged ? { ELECTRON_RUN_AS_NODE: "1", TASK_HANDOFF_DESKTOP_BUNDLED_RUNTIME: "1" } : {}),
     ...(options.version ? { TASK_HANDOFF_VERSION: options.version } : {}),
     ...(options.overrides || {}),
   };

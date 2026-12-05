@@ -37,6 +37,8 @@ export function cloudRelayRouteReachable(method: string, url: string) {
     return (method === "GET" || method === "HEAD") && TH_MINI_APP_RUNTIME_ROUTE.test(path);
   }
   if (routeAuthorization(method, url)) return true;
+  if ((method === "GET" && ["/api/update-center", "/api/update-center/targets", "/api/update-center/delta"].includes(path))
+    || (method === "POST" && path === "/api/update-center/check")) return true;
   return CLOUD_RELAY_ROUTES_WITHOUT_RBAC.has(path) || cloudOperationApprovalRoute(method, path);
 }
 

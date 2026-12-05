@@ -91,9 +91,14 @@
       </section>
 
       <section class="settings-group" aria-labelledby="maintenance-heading">
-        <header class="group-heading">
-          <h3 id="maintenance-heading">{{ t("settings.appearance.maintenance") }}</h3>
-          <p>{{ t("settings.appearance.maintenanceDescription") }}</p>
+        <header class="group-heading group-heading-with-action">
+          <div class="group-heading-copy">
+            <h3 id="maintenance-heading">{{ t("settings.appearance.maintenance") }}</h3>
+            <p>{{ t("settings.appearance.maintenanceDescription") }}</p>
+          </div>
+          <Button v-if="!updateCenterDisabled && (updateCenterSupported || desktopUpdatesAvailable)" variant="outline" size="sm" @click="emit('openUpdateCenter', $event)">
+            <Download :size="14" aria-hidden="true" />{{ t('settings.updateCenter.open') }}
+          </Button>
         </header>
         <div class="group-surface">
           <div class="setting-row">
@@ -158,7 +163,7 @@ import type { DesktopUpdateState } from "./useDesktopUpdates";
 import { useControlPlaneZoom } from "./useControlPlaneZoom";
 import { translateStatus, updateJobStatusKeys } from "../../../i18n/status.ts";
 
-const props = defineProps<{ publicBaseUrl: string; publicBaseUrlMessage?: string; mentionTrigger: string; commandTrigger: string; commandTriggerError?: string; mentionTriggerError?: string; savingTriggerSettings?: boolean; triggerSettingsAtDefaults: boolean; triggerSettingsDirty: boolean; triggerSettingsMessage?: string; triggerSettingsMessageError?: boolean; savingPublicBaseUrl?: boolean; serverUpdatesAvailable: boolean; serverUnavailableReason: string; serverCurrentVersion?: string; serverUpdateChannel: UpdateChannel; serverUpdateCheck?: UpdateCheckResult; serverUpdateJob?: UpdateJob; checkingServerUpdate: boolean; applyingServerUpdate: boolean; desktopUpdatesAvailable: boolean; desktopUpdateState?: DesktopUpdateState; themePreference: ThemePreference; colorTheme: ColorTheme; diagnosticLogs: boolean; savingDiagnosticLogs: boolean; exportingDiagnosticLogs: boolean }>();
+const props = defineProps<{ updateCenterSupported?: boolean; updateCenterDisabled?: boolean; publicBaseUrl: string; publicBaseUrlMessage?: string; mentionTrigger: string; commandTrigger: string; commandTriggerError?: string; mentionTriggerError?: string; savingTriggerSettings?: boolean; triggerSettingsAtDefaults: boolean; triggerSettingsDirty: boolean; triggerSettingsMessage?: string; triggerSettingsMessageError?: boolean; savingPublicBaseUrl?: boolean; serverUpdatesAvailable: boolean; serverUnavailableReason: string; serverCurrentVersion?: string; serverUpdateChannel: UpdateChannel; serverUpdateCheck?: UpdateCheckResult; serverUpdateJob?: UpdateJob; checkingServerUpdate: boolean; applyingServerUpdate: boolean; desktopUpdatesAvailable: boolean; desktopUpdateState?: DesktopUpdateState; themePreference: ThemePreference; colorTheme: ColorTheme; diagnosticLogs: boolean; savingDiagnosticLogs: boolean; exportingDiagnosticLogs: boolean }>();
 const { t } = useI18n();
 const { preference, setPreference } = useControlPlaneLocale();
 const { queuePlacement, setQueuePlacement } = useAiSessionQueuePlacement();
@@ -168,7 +173,7 @@ function previewZoomFromSlider(value: number[] | undefined) { const level = valu
 function commitZoomFromSlider(value: number[]) { const level = value[0]; if (typeof level === "number") void commitZoom(level); }
 const colorThemes = COLOR_THEME_IDS.map((id) => ({ id, labelKey: `settings.appearance.colorThemes.${id}` }));
 function updateLocalePreference(value: string) { if (value === "system" || value === "en-US" || value === "zh-CN") setPreference(value satisfies LocalePreference); }
-const emit = defineEmits<{ detectPublicBaseUrl: []; checkServerUpdate: []; applyServerUpdate: []; checkDesktopUpdate: []; downloadDesktopUpdate: []; installDesktopUpdate: []; openDesktopRelease: []; savePublicBaseUrl: []; resetTriggers: []; saveTriggers: []; "update:commandTrigger": [value: string]; "update:mentionTrigger": [value: string]; "update:publicBaseUrl": [value: string]; "update:serverUpdateChannel": [value: string]; "update:desktopUpdateChannel": [value: string]; "update:desktopSilentDownload": [enabled: boolean]; "update:themePreference": [theme: ThemePreference]; "update:colorTheme": [theme: ColorTheme]; "update:diagnosticLogs": [enabled: boolean]; exportDiagnosticLogs: [] }>();
+const emit = defineEmits<{ openUpdateCenter: [event: Event]; detectPublicBaseUrl: []; checkServerUpdate: []; applyServerUpdate: []; checkDesktopUpdate: []; downloadDesktopUpdate: []; installDesktopUpdate: []; openDesktopRelease: []; savePublicBaseUrl: []; resetTriggers: []; saveTriggers: []; "update:commandTrigger": [value: string]; "update:mentionTrigger": [value: string]; "update:publicBaseUrl": [value: string]; "update:serverUpdateChannel": [value: string]; "update:desktopUpdateChannel": [value: string]; "update:desktopSilentDownload": [enabled: boolean]; "update:themePreference": [theme: ThemePreference]; "update:colorTheme": [theme: ColorTheme]; "update:diagnosticLogs": [enabled: boolean]; exportDiagnosticLogs: [] }>();
 const desktopUpdateBusy = computed(() => ["checking", "downloading", "installing"].includes(props.desktopUpdateState?.phase || ""));
 const desktopUpdateCheckDisabled = computed(() => !props.desktopUpdateState?.capabilities.check || desktopUpdateBusy.value || props.desktopUpdateState?.phase === "downloaded");
 const desktopUpdatePercent = computed(() => Math.max(0, Math.min(100, Math.round(props.desktopUpdateState?.progress?.percent || 0))));
@@ -194,6 +199,9 @@ const desktopUpdateSummary = computed(() => { const state = props.desktopUpdateS
 .group-heading p, .setting-copy p, .setting-note { color: var(--text-muted); font-size: 13px; line-height: 1.5; }
 .settings-group { display: grid; gap: 7px; }
 .group-heading { gap: 2px; padding: 0 2px; }
+.group-heading-with-action { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.group-heading-copy { display: grid; gap: 2px; min-width: 0; }
+.group-heading-with-action > button { justify-self: start; }
 .group-heading h3 { color: var(--text-strong); font-size: 14px; font-weight: 600; }
 .group-surface { background: var(--surface-raised); border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
 .setting-row { align-items: start; display: grid; gap: 20px; grid-template-columns: minmax(220px,.8fr) minmax(320px,1.2fr); padding: 14px 16px; }
@@ -236,5 +244,5 @@ const desktopUpdateSummary = computed(() => { const state = props.desktopUpdateS
 .diagnostic-toggle { align-items: center; color: var(--text-strong); cursor: pointer; display: flex; font-size: 13px; font-weight: 500; gap: 10px; min-height: 28px; }
 .settings-success, .settings-error { font-size: 12px; margin: 0; }
 @media (max-width: 760px) { .basic-settings-page { gap: 16px; } .setting-row { gap: 10px; grid-template-columns: 1fr; padding: 13px 14px; } .row-control { justify-self: stretch; } .language-select, .update-channel-select { width: 100%; } .queue-placement-choice, .remote-desktop-preview-choice { display: grid; width: 100%; grid-template-columns: repeat(2,minmax(0,1fr)); } .queue-placement-choice :deep(button), .remote-desktop-preview-choice :deep(button) { min-width: 0; } .theme-color-choice-group { display: grid; width: 100%; grid-template-columns: repeat(3,minmax(0,1fr)); } .theme-color-choice { min-width: 0; } .update-toolbar { grid-template-columns: 1fr; } .row-actions { justify-content: flex-start; } }
-@media (max-width: 520px) { .composer-fields, .server-update-job { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .composer-fields, .server-update-job, .group-heading-with-action { grid-template-columns: 1fr; } .group-heading-with-action { gap: 8px; } }
 </style>

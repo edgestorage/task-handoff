@@ -1,6 +1,7 @@
 import { onBeforeUnmount, onMounted, toValue, watch, type MaybeRefOrGetter } from "vue";
 import { useQueryClient } from "@tanstack/vue-query";
 import { StandardReconnectBackoff } from "@task-handoff/core/core/reconnect";
+import { UPDATE_CENTER_TOPIC } from "@task-handoff/protocol/update-center";
 import { AiSessionMessageSubscriptionReadyEventType, AiSessionMessageSubscriptionReadySchema, COMPACT_EVENT_ENVELOPE_VERSION, EventKeepalivePongSchema, SessionStreamsHelloEventType, SessionStreamsHelloSchema, normalizeEventEnvelope } from "@task-handoff/protocol/events";
 import {
   InstanceAppInventoryEventType,
@@ -73,6 +74,10 @@ export function useControlPlaneEvents(input: {
   instanceId?: MaybeRefOrGetter<string>;
   resourceMetricInstanceIds?: MaybeRefOrGetter<string[]>;
   enabled?: MaybeRefOrGetter<boolean>;
+  updateCenter?: {
+    applyEvent: (payload: unknown) => void;
+    onNodeCommit: (nodeId: string) => void;
+  };
   aiSessions: {
     applyEvent: (event: AiSessionDeltaResponse["events"][number]) => boolean;
     applyMessageDelta: (payload: AiSessionMessageDeltaEvent, options?: { replay?: boolean; position?: AiSessionMessagePosition }) => boolean;
@@ -132,7 +137,7 @@ export function useControlPlaneEvents(input: {
     applyEvent: (payload: unknown) => boolean;
     recoverOpen: () => void | Promise<void>;
   };
-  onAuthoritativeState?: (authoritative: boolean) => void;
+  onAuthoritativeState?: (authoritative: boolean, authorizationLost?: boolean) => void;
 }) {
   const queryClient = useQueryClient();
   const pendingInvalidationKeys = new Map<string, readonly unknown[]>();
@@ -221,10 +226,10 @@ export function useControlPlaneEvents(input: {
     current.addEventListener("message", (event) => {
       if (socket === current) handleMessage(String(event.data));
     });
-    current.addEventListener("close", () => {
+    current.addEventListener("close", (event) => {
       if (socket !== current) return;
       clearMessageSubscriptions();
-      input.onAuthoritativeState?.(false);
+      input.onAuthoritativeState?.(false, event.code === 4001);
       stopKeepalive();
       stopAuthoritativeRecovery();
       socket = undefined;
@@ -347,6 +352,14 @@ export function useControlPlaneEvents(input: {
   }
 
   function applyToCache(event: EventMessage) {
+    if (event.topic === UPDATE_CENTER_TOPIC) {
+      input.updateCenter?.applyEvent(event.payload);
+      return true;
+    }
+    if (event.type === "node.update.committed" && event.scope?.nodeId) {
+      input.updateCenter?.onNodeCommit(event.scope.nodeId);
+      return true;
+    }
     if (event.type === "thctl.instance-connections.changed") {
       const parsed = safeParseResponse(ThctlInstanceConnectionsChangedEventSchema, event.payload);
       if (parsed.success && parsed.data.instanceId === event.scope?.instanceId) {

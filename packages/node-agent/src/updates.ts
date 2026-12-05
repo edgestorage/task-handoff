@@ -26,9 +26,9 @@ export function isNewerVersion(current: string | undefined, available: string) {
   return semver.gt(availableVersion, currentVersion);
 }
 
-async function npmVersion(runCommand: CommandRunner, packageName: string, channel: UpdateChannel) {
+async function npmVersion(runCommand: CommandRunner, command: string, packageName: string, channel: UpdateChannel) {
   const registryTag = registryTagForChannel(channel);
-  const result = await runCommand(npmCommand(), ["view", `${packageName}@${registryTag}`, "version", "--json"]).catch((error: unknown) => {
+  const result = await runCommand(command, ["view", `${packageName}@${registryTag}`, "version", "--json"]).catch((error: unknown) => {
     if (isNpmNotFoundError(error)) return undefined;
     throw error;
   });
@@ -187,6 +187,7 @@ function unavailableNpmRelease(input: {
   channel: UpdateChannel;
   currentVersion?: string;
   impact?: UpdateCheckResult["impact"];
+  checkedAt: string;
 }) {
   return UpdateCheckResultSchema.parse({
     source: "npm",
@@ -196,7 +197,7 @@ function unavailableNpmRelease(input: {
     impact: input.impact || emptyUpdateImpact(),
     updateAvailable: false,
     reason: `No ${input.channel} release is currently published.`,
-    checkedAt: now(),
+    checkedAt: input.checkedAt,
   });
 }
 
@@ -204,38 +205,70 @@ export function registryTagForChannel(channel: UpdateChannel) {
   return channel === "stable" ? "latest" : channel;
 }
 
-export async function checkNodeAgentUpdate(input: {
+export class NpmUpdateReleaseSource {
+  private readonly pendingVersions = new Map<string, Promise<{ version: string | undefined; checkedAt: string }>>();
+  private readonly runCommand: CommandRunner;
+
+  constructor(runCommand: CommandRunner) {
+    this.runCommand = runCommand;
+  }
+
+  version(packageName: NodeUpdatePackageName, channel: UpdateChannel) {
+    const command = npmCommand();
+    const key = JSON.stringify([command, packageName, registryTagForChannel(channel)]);
+    const pending = this.pendingVersions.get(key);
+    if (pending) return pending;
+    const lookup = npmVersion(this.runCommand, command, packageName, channel)
+      .then((version) => ({ version, checkedAt: now() }))
+      .finally(() => this.pendingVersions.delete(key));
+    this.pendingVersions.set(key, lookup);
+    return lookup;
+  }
+}
+
+type NodeUpdateLookup = {
   channel: UpdateChannel;
   currentVersion?: string;
-  runCommand: CommandRunner;
   packageName?: NodeUpdatePackageName;
   relatedCurrentVersions?: string[];
   impact?: UpdateCheckResult["impact"];
   runtimeArtifacts?: UpdateCheckResult["runtimeArtifacts"];
-}): Promise<UpdateCheckResult> {
+};
+
+export async function discoverNodeAgentUpdate(input: NodeUpdateLookup, source: NpmUpdateReleaseSource): Promise<UpdateCheckResult> {
   const packageName = input.packageName || "@task-handoff/node-agent";
-  const availableVersion = await npmVersion(input.runCommand, packageName, input.channel);
+  const { version: availableVersion, checkedAt } = await source.version(packageName, input.channel);
   if (!availableVersion) {
     return unavailableNpmRelease({
       channel: input.channel,
       currentVersion: input.currentVersion,
       impact: input.impact,
+      checkedAt,
     });
   }
   const updateAvailable = isNewerVersion(input.currentVersion, availableVersion)
     || (input.relatedCurrentVersions || []).some((version) => isNewerVersion(version, availableVersion));
-  const integrity = updateAvailable ? await npmIntegrity(input.runCommand, packageName, availableVersion) : undefined;
   return UpdateCheckResultSchema.parse({
     source: "npm",
     channel: input.channel,
     currentVersion: input.currentVersion,
     availableVersion,
-    ...(integrity ? { artifactRef: `npm:${packageName}@${availableVersion}#${integrity}` } : {}),
     runtimeArtifacts: input.runtimeArtifacts || [],
     impact: input.impact || emptyUpdateImpact(),
     updateAvailable,
-    checkedAt: now(),
+    checkedAt,
   });
+}
+
+export async function checkNodeAgentUpdate(
+  input: NodeUpdateLookup & { runCommand: CommandRunner },
+  source = new NpmUpdateReleaseSource(input.runCommand),
+): Promise<UpdateCheckResult> {
+  const check = await discoverNodeAgentUpdate(input, source);
+  if (!check.updateAvailable) return check;
+  const packageName = input.packageName || "@task-handoff/node-agent";
+  const integrity = await npmIntegrity(input.runCommand, packageName, check.availableVersion);
+  return { ...check, artifactRef: `npm:${packageName}@${check.availableVersion}#${integrity}` };
 }
 
 function emptyUpdateImpact(): UpdateCheckResult["impact"] {
@@ -320,8 +353,11 @@ export function sanitizeStoredUpdateJob(input: unknown) {
 
 export class NodeUpdateJobs {
   readonly records: JsonCollection<UpdateJob>;
+  private readonly directory: string;
+  private readonly listeners = new Set<(job: UpdateJob) => void>();
 
   constructor(paths: NodeAgentStorePaths) {
+    this.directory = paths.updatesDir;
     this.records = new JsonCollection(paths.updatesDir, { schema: UpdateJobSchema, sanitize: sanitizeStoredUpdateJob });
   }
 
@@ -333,9 +369,45 @@ export class NodeUpdateJobs {
     return this.records.list().sort((left, right) => right.createdAt.localeCompare(left.createdAt));
   }
 
+  watchCommits(listener: (job: UpdateJob) => void, onError: (error: unknown) => void) {
+    this.init();
+    const observed = new Map<string, string>();
+    const notify = (job: UpdateJob) => {
+      const fingerprint = JSON.stringify(job);
+      if (observed.get(job.id) === fingerprint) return;
+      observed.set(job.id, fingerprint);
+      listener(job);
+    };
+    const watcher = fs.watch(this.directory, { persistent: false }, (_event, name) => {
+      try {
+        if (name === null) {
+          for (const job of this.list()) notify(job);
+        } else if (name.endsWith(".json")) {
+          const job = this.records.get(name.slice(0, -5));
+          if (job) notify(job);
+        }
+      } catch (error) {
+        onError(error);
+      }
+    });
+    watcher.on("error", onError);
+    for (const job of this.list()) observed.set(job.id, JSON.stringify(job));
+    this.listeners.add(notify);
+    return () => {
+      this.listeners.delete(notify);
+      watcher.close();
+    };
+  }
+
+  private put(job: UpdateJob) {
+    const committed = this.records.put(job);
+    for (const listener of this.listeners) listener(committed);
+    return committed;
+  }
+
   create(nodeId: string, check: UpdateCheckResult) {
     const timestamp = now();
-    return this.records.put(UpdateJobSchema.parse({
+    return this.put(UpdateJobSchema.parse({
       id: createId("update"),
       nodeId,
       source: check.source,
@@ -366,7 +438,7 @@ export class NodeUpdateJobs {
   patch(id: string, patch: Partial<UpdateJob>) {
     const current = this.records.get(id);
     if (!current) throw Object.assign(new Error(`Update job ${id} was not found.`), { statusCode: 404, code: "UPDATE_JOB_NOT_FOUND" });
-    return this.records.put(UpdateJobSchema.parse({ ...current, ...patch, id, createdAt: current.createdAt, updatedAt: now() }));
+    return this.put(UpdateJobSchema.parse({ ...current, ...patch, id, createdAt: current.createdAt, updatedAt: now() }));
   }
 
   reconcileServerUpdates(nodeVersion: string, options: { processStarted?: boolean } = {}) {

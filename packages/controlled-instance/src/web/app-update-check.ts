@@ -157,7 +157,7 @@ export function createAppUpdateChecker(options: AppUpdateCheckerOptions = {}) {
       return parseAptPolicy(response.stdout);
     }
     if (recipe.installer === "dnf") {
-      const response = await run("dnf", ["-q", "check-update", ...recipe.packages], capabilities, false);
+      const response = await run("dnf", ["-q", "--cacheonly", "check-update", ...recipe.packages], capabilities, false);
       if (response.exitCode === 100) return result("update-available", { latestVersion: parseDnfUpdate(response.stdout, recipe.packages) });
       if (response.exitCode === 0) return result("up-to-date");
       return result("unknown", { reason: firstLine(response.stderr) || "dnf check-update failed." });

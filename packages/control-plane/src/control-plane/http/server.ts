@@ -44,6 +44,9 @@ import { registerOperationApprovalRoutes } from "./operation-approval-routes.ts"
 import { AiSessionAttachmentStore } from "../sessions/ai-session-attachments.ts";
 import { AiSessionAttachmentCache } from "../sessions/ai-session-attachment-cache.ts";
 import { ControlPlaneNodeAgentTunnelTransport, ControlPlaneNodeEventSubscriber } from "../nodes/tunnel.ts";
+import { ControlPlaneUpdateCenter } from "../updates/center.ts";
+import { registerUpdateCenterRoutes } from "./update-center-routes.ts";
+import { scopeAllows } from "../auth/authorization.ts";
 import { controlPlaneStorePaths } from "../persistence/paths.ts";
 import { createControlPlaneDatabase } from "../persistence/database/index.ts";
 import { importLegacyP0Json } from "../persistence/database/legacy-p0-import.ts";
@@ -583,11 +586,19 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
       });
     },
   });
+  const updateCenter = process.env.TASK_HANDOFF_UPDATE_CENTER_ENABLED === "0" ? undefined : new ControlPlaneUpdateCenter(service, events, {
+    desktopBundle: process.env.TASK_HANDOFF_DESKTOP_BUNDLED_RUNTIME === "1",
+  });
+  const connectedUpdateGenerations = new Map<string, number>();
   nodeConnectionRuntime.onChange((observation) => {
     // Deletion and an in-flight connection observation can race. The
     // `node.deleted` event is authoritative, so a stale observation must never
     // turn into an uncaught NODE_NOT_FOUND failure.
     if (!service.nodes.get(observation.nodeId)) return;
+    if (observation.phase === "healthy" && connectedUpdateGenerations.get(observation.nodeId) !== observation.generation) {
+      connectedUpdateGenerations.set(observation.nodeId, observation.generation);
+      updateCenter?.refreshNode(observation.nodeId, true);
+    } else if (observation.phase === "offline" || observation.phase === "reconnecting") updateCenter?.refreshNode(observation.nodeId);
     events.publish(
       "node.connection.updated",
       nodeStateProjection(service.requirePublicNode(observation.nodeId)),
@@ -771,6 +782,10 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
       const stopEvents = events.on((event) => {
         if (!acceptsResourceMetricInstance(metricScope, event)) return;
         if (!cloudEventAllowed(actor, event)) return;
+        if (event.topic === "update-center") {
+          const { nodeId, instanceId } = event.scope || {};
+          if (!nodeId || !scopeAllows(actor, instanceId ? { kind: "instance-derived", instanceId, nodeId } : { kind: "node", nodeId })) return;
+        }
         if ((selected.has("*") || selected.has(event.topic) || selected.has(event.type)) && aiSessionTransientSubscriptionAccepts(aiSessionTransient, event)) listener(event);
       }, actor.ownerUserId ? {
         audienceUserId: actor.ownerUserId,
@@ -948,7 +963,14 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     connectionRuntime: nodeConnectionRuntime,
     validateInstanceScope: (nodeId, instanceId) => service.nodeOwnsInstance(nodeId, instanceId),
     onInstanceAppInventory: (nodeId, inventory) => service.applyInstanceAppInventory(nodeId, inventory),
-    onInstanceLifecycle: (nodeId, lifecycle) => service.applyInstanceLifecycle(nodeId, lifecycle),
+    onInstanceLifecycle: async (nodeId, lifecycle) => {
+      const applied = await service.applyInstanceLifecycle(nodeId, lifecycle);
+      if (applied && updateCenter) {
+        const instance = service.observedInstanceForUpdates(nodeId, lifecycle.instanceId);
+        if (instance) updateCenter.observeInstance(instance, instance.ready === true && instance.connectionStatus === "online");
+      }
+      return applied;
+    },
     onInstanceHeartbeat: (nodeId, heartbeat) => service.applyInstanceLifecycleHeartbeat(nodeId, heartbeat),
     onStreamsHello: (instanceId, hello) => {
       for (const descriptor of hello.streams) {
@@ -1001,6 +1023,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
       if (publishedProxyStates.get(node.id) === signature) return;
       publishedProxyStates.set(node.id, signature);
       events.publish("node.proxy-state.updated", projection, { topic: "node.state", scope: { nodeId: node.id } });
+      updateCenter?.refreshNode(node.id, node.status === "online");
     },
   });
   events.on((event) => {
@@ -1085,9 +1108,11 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     nodeEventSubscriber.setResourceMetricDemand(demand);
   });
   nodeEventSubscriber.start();
+  for (const node of service.listNodes()) updateCenter?.refreshNode(node.id);
   await app.register(cookie);
   await app.register(websocket, { options: TASK_HANDOFF_WEBSOCKET_SERVER_OPTIONS });
   app.addHook("onClose", async () => {
+    updateCenter?.close();
     await cloudConnectivityRuntime.stop();
     if (pairingRecoveryTimer) clearInterval(pairingRecoveryTimer);
     if (persistenceMaintenanceTimer) clearInterval(persistenceMaintenanceTimer);
@@ -1891,9 +1916,12 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     },
   }));
   app.get("/api/control-plane/settings", async () => ({ data: service.getSettings() }));
+  registerUpdateCenterRoutes(app, updateCenter);
   app.patch("/api/control-plane/settings", async (request) => {
+    const previousChannel = service.getSettings().updateChannel;
     const settings = service.updateSettings(request.body || {});
     diagnosticLogsEnabled = settings.diagnosticLogs;
+    if (settings.updateChannel !== previousChannel) updateCenter?.setChannel();
     return { data: settings };
   });
   app.get("/api/control-plane/diagnostic-logs/export", async (_request, reply) => {

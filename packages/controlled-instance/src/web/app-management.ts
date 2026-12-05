@@ -11,6 +11,7 @@ import {
   type AppManagementSnapshot,
   type FinalComputerCapabilities,
   type ManagedAppManagementSource,
+  type ManagedAppUpdateCheck,
   type ManagedAppUpdateState,
 } from "@task-handoff/protocol/control-plane";
 import {
@@ -245,6 +246,12 @@ export class AppManagementManager {
   private readonly installEnvironment?: AppInstallEnvironmentManager;
   private readonly ownershipByApp = new Map<string, { fingerprint: string; source: ManagedAppManagementSource; recipe?: InstallRecipe }>();
   private readonly updateChecks = new Map<string, ManagedAppUpdateState>();
+  private readonly appUpdateRevisions = new Map<string, number>();
+  private readonly pendingUpdateChecks = new Map<string, Promise<ManagedAppUpdateCheck>>();
+  private updateSourceRevision = 0;
+  private backgroundCheck?: Promise<void>;
+  private updateTimer?: ReturnType<typeof setTimeout>;
+  private automaticUpdates = false;
   private ownershipRefresh?: Promise<void>;
   private readonly streamId = `appstream_${crypto.randomUUID().replaceAll("-", "")}`;
   private sequence = 0;
@@ -394,7 +401,7 @@ export class AppManagementManager {
     return job;
   }
 
-  async checkForUpdate(appId: string) {
+  private async updateTarget(appId: string) {
     const definition = this.definitions().find((entry) => entry.launcher.id === appId);
     if (!definition) throw new AppManagementRequestError("unknown_app", "The requested built-in app does not exist.", 404);
     const capabilities = await this.ensureCapabilities();
@@ -407,18 +414,42 @@ export class AppManagementManager {
       : selected.recipe?.type === "bundled" ? "bundled"
         : cached?.fingerprint === fingerprint ? cached.source : "external";
     const projection = managedAppProjection(definition, detection, capabilities, source, target);
-    if (!selected.recipe || projection.canUpdate !== true) {
+    if (!selected.recipe || projection.canUpdate !== true || this.hasActiveOperation(appId)) {
       throw new AppManagementRequestError("app_operation_unavailable", projection.updateReason?.message || "The requested app update check is unavailable.", 409, { reason: projection.updateReason });
     }
+    const policy = this.installEnvironment?.createExecutionPolicy();
+    return {
+      capabilities,
+      recipe: selected.recipe,
+      registry: policy?.npmRegistry,
+      key: JSON.stringify([appId, detection, source, selected.recipe, capabilities.platform, capabilities.arch,
+        capabilities.privilege, capabilities.installers, policy?.revision, this.updateSourceRevision, this.appUpdateRevisions.get(appId)]),
+    };
+  }
+
+  async checkForUpdate(appId: string): Promise<ManagedAppUpdateCheck> {
+    const target = await this.updateTarget(appId);
+    const pending = this.pendingUpdateChecks.get(target.key);
+    if (pending) return pending;
+    const check = this.probeAppUpdate(appId, target).finally(() => this.pendingUpdateChecks.delete(target.key));
+    this.pendingUpdateChecks.set(target.key, check);
+    return check;
+  }
+
+  private async probeAppUpdate(appId: string, target: Awaited<ReturnType<AppManagementManager["updateTarget"]>>) {
+    const { capabilities, recipe: selectedRecipe, registry } = target;
     let outcome: AppUpdateCheckResult;
     try {
-      const registry = this.installEnvironment?.createExecutionPolicy().npmRegistry;
-      const recipe = selected.recipe.type === "registry-native-package"
-        ? await this.resolveRegistryRecipe(selected.recipe, capabilities, registry ? { registries: [registry] } : {})
-        : selected.recipe;
+      const recipe = selectedRecipe.type === "registry-native-package"
+        ? await this.resolveRegistryRecipe(selectedRecipe, capabilities, registry ? { registries: [registry] } : {})
+        : selectedRecipe;
       outcome = await this.updateCheck(recipe, { appId, capabilities, installBaseDir: this.installBaseDir });
     } catch (error) {
       outcome = { status: "unknown", reason: error instanceof Error ? error.message : String(error) };
+    }
+    const current = await this.updateTarget(appId).catch(() => undefined);
+    if (current?.key !== target.key) {
+      throw new AppManagementRequestError("app_update_check_stale", "The app or its update source changed during the check.", 409);
     }
     const state: ManagedAppUpdateState = {
       status: outcome.status,
@@ -430,6 +461,45 @@ export class AppManagementManager {
     this.updateChecks.set(appId, state);
     this.publishSnapshot();
     return { appId, ...state };
+  }
+
+  checkManagedAppUpdates(): Promise<void> {
+    if (this.backgroundCheck) return this.backgroundCheck;
+    const run = (async () => {
+      const snapshot = await this.refreshSnapshot();
+      for (const app of snapshot.apps) {
+        if (app.canUpdate === true && !app.activeJobId) await this.checkForUpdate(app.id).catch(() => undefined);
+      }
+    })().finally(() => { this.backgroundCheck = undefined; });
+    this.backgroundCheck = run;
+    return run;
+  }
+
+  startUpdateDiscovery() {
+    if (this.automaticUpdates) return;
+    this.automaticUpdates = true;
+    const schedule = () => {
+      void this.checkManagedAppUpdates().catch((error) => this.warn(String(error))).finally(() => {
+        if (!this.automaticUpdates) return;
+        this.updateTimer = setTimeout(schedule, Math.round(6 * 60 * 60 * 1_000 * (0.9 + Math.random() * 0.2)));
+        this.updateTimer.unref();
+      });
+    };
+    schedule();
+  }
+
+  stopUpdateDiscovery() {
+    this.automaticUpdates = false;
+    clearTimeout(this.updateTimer);
+  }
+
+  refreshUpdateSources() {
+    this.updateSourceRevision += 1;
+    this.updateChecks.clear();
+    this.publishSnapshot();
+    if (this.automaticUpdates) {
+      void Promise.resolve(this.backgroundCheck).catch(() => undefined).then(() => this.checkManagedAppUpdates()).catch((error) => this.warn(String(error)));
+    }
   }
 
   request(appId: string, operation: AppManagementOperation, requestId?: string) {
@@ -500,6 +570,8 @@ export class AppManagementManager {
         500,
       );
     }
+    this.updateChecks.delete(appId);
+    this.appUpdateRevisions.set(appId, (this.appUpdateRevisions.get(appId) ?? 0) + 1);
     this.emit(job, true);
     this.queue = this.queue.then(() => this.run(job.id, definition, operationRecipe, installPolicy)).catch(() => undefined);
     return job;
@@ -665,6 +737,7 @@ export class AppManagementManager {
     }
     this.updateChecks.delete(job.appId);
     this.emit(job, true);
+    if (this.automaticUpdates) void this.refreshSnapshot().then(() => this.checkForUpdate(job.appId)).catch(() => undefined);
     void Promise.resolve(this.onTerminal(job)).catch((error) => {
       this.warn(`App inventory refresh failed after ${job.operation} for ${job.appId}: ${error instanceof Error ? error.message : String(error)}`);
     });

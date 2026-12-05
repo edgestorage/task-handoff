@@ -194,7 +194,7 @@
       ]
     },
     {
-      "source": "packages/controlled-instance/src/{ai-session-sender,web/agent-run-member-bindings,web/agent-run-member-status,web/agent-tool-scope,web/agent-tool-workspace,web/ai-session-authority-events,web/ai-session-message-delta-coalescer,web/assistant-story-session-policy,web/auth,web/browser-tunnel,web/events,web/instance-shell,web/node-agent-client,web/server,web/status,web/story-agent-tool-bridge,web/story-tool-policy-cache,web/story-tools,web/web-proxy-helpers}.ts",
+      "source": "packages/controlled-instance/src/{ai-session-sender,web/agent-run-member-bindings,web/agent-run-member-status,web/agent-tool-scope,web/agent-tool-workspace,web/ai-session-authority-events,web/ai-session-message-delta-coalescer,web/ai-session-tool-image,web/assistant-story-session-policy,web/auth,web/browser-tunnel,web/events,web/instance-shell,web/node-agent-client,web/server,web/status,web/story-agent-tool-bridge,web/story-tool-policy-cache,web/story-tools,web/web-proxy-helpers}.ts",
       "rust": [
         "controlled-instance-rs/crates/instance/src/assistant_story_policy.rs",
         "controlled-instance-rs/crates/instance/src/server.rs",
@@ -202,7 +202,8 @@
         "controlled-instance-rs/crates/instance/src/events.rs",
         "controlled-instance-rs/crates/instance/src/node_agent_client.rs",
         "controlled-instance-rs/crates/instance/src/instance_shell.rs",
-        "controlled-instance-rs/crates/instance/src/browser_tunnel.rs"
+        "controlled-instance-rs/crates/instance/src/browser_tunnel.rs",
+        "controlled-instance-rs/crates/instance/src/server/tool_image.rs"
       ],
       "tests": [
         "controlled-instance-rs/crates/instance/src/agent_run_bindings.rs",

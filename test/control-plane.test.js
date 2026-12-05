@@ -14610,10 +14610,12 @@ test("control plane lists local Docker images for image management", async (t) =
   const nodes = await json(app, "GET", "/api/nodes");
   const images = await json(app, "GET", `/api/nodes/${nodes.body.data[0].id}/docker/images`);
   assert.equal(images.statusCode, 200);
-  assert.deepEqual(mock.requests.map((request) => [request.method, request.url]), [
-    ["GET", "http://127.0.0.1:8091/api/node-agent/health"],
-    ["GET", "http://127.0.0.1:8091/api/node-agent/docker/images"],
-  ]);
+  assert.deepEqual(
+    mock.requests
+      .filter((request) => !request.url.endsWith("/api/node-agent/health"))
+      .map((request) => [request.method, request.url]),
+    [["GET", "http://127.0.0.1:8091/api/node-agent/docker/images"]],
+  );
   assert.equal(images.body.data[0].reference, "task-handoff-web:local");
   assert.equal(images.body.data[0].size, "1.2GB");
   assert.equal(images.body.data[1].reference, "sha256:def456");

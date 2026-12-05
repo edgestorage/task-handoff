@@ -15,11 +15,12 @@ use controlled_instance_protocol::{
     AppManagementJobState, AppManagementOperation, AppManagementOperationRequest,
     AppManagementSnapshot, FinalComputerCapabilities, ManagedAppActionReason,
     ManagedAppActionReasonCode, ManagedAppManagementSource, ManagedAppProjection,
-    ManagedAppUpdateState,
+    ManagedAppUpdateCheck, ManagedAppUpdateState,
 };
 use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use tokio::sync::OnceCell;
 
 use crate::{
     builtin_managed_app_definitions, detect_final_computer_capabilities,
@@ -159,6 +160,20 @@ struct OwnershipCache {
     recipe: Option<InstallRecipe>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AppUpdateTarget {
+    capabilities: FinalComputerCapabilities,
+    detection: ManagedAppDetectionResult,
+    source: ManagedAppManagementSource,
+    recipe: InstallRecipe,
+    registry: Option<String>,
+    source_revision: Option<u64>,
+    generation: u64,
+    source_generation: u64,
+}
+
+type PendingAppUpdate = Arc<OnceCell<Result<ManagedAppUpdateCheck, AppManagementRequestError>>>;
+
 #[derive(Debug)]
 struct ManagerState {
     jobs: BTreeMap<String, AppManagementJob>,
@@ -166,6 +181,10 @@ struct ManagerState {
     capabilities_observed_at: Instant,
     ownership: BTreeMap<String, OwnershipCache>,
     update_checks: BTreeMap<String, ManagedAppUpdateState>,
+    update_generation: BTreeMap<String, u64>,
+    update_source_generation: u64,
+    pending_update_checks: BTreeMap<String, (AppUpdateTarget, PendingAppUpdate)>,
+    automatic_updates: bool,
     stream_id: String,
     sequence: u64,
 }
@@ -206,6 +225,7 @@ pub struct AppManagementManager {
     update_checker: Arc<AppUpdateChecker>,
     install_environment: Option<AppInstallEnvironmentManager>,
     queue: Arc<tokio::sync::Mutex<()>>,
+    update_discovery: Arc<tokio::sync::Mutex<()>>,
     package_lifecycles: PackageLifecycles,
 }
 
@@ -304,6 +324,10 @@ impl AppManagementManager {
             capabilities_observed_at: Instant::now(),
             ownership: BTreeMap::new(),
             update_checks: BTreeMap::new(),
+            update_generation: BTreeMap::new(),
+            update_source_generation: 0,
+            pending_update_checks: BTreeMap::new(),
+            automatic_updates: false,
             stream_id: format!("appstream_{}", uuid::Uuid::new_v4().simple()),
             sequence: 0,
         };
@@ -335,6 +359,7 @@ impl AppManagementManager {
             ),
             install_environment,
             queue: Arc::new(tokio::sync::Mutex::new(())),
+            update_discovery: Arc::new(tokio::sync::Mutex::new(())),
         };
         manager.recover_interrupted();
         manager
@@ -434,12 +459,7 @@ impl AppManagementManager {
         })
     }
 
-    pub async fn check_for_update(
-        &self,
-        app_id: &str,
-    ) -> Result<controlled_instance_protocol::ManagedAppUpdateCheck, AppManagementRequestError>
-    {
-        self.refresh_snapshot(false).await;
+    fn update_target(&self, app_id: &str) -> Result<AppUpdateTarget, AppManagementRequestError> {
         let definitions = (self.definitions)();
         let definition = definitions
             .iter()
@@ -452,8 +472,8 @@ impl AppManagementManager {
                     404,
                 )
             })?;
+        let state = self.lock();
         let (capabilities, detection, selected, source) = {
-            let state = self.lock();
             let target = detect_managed_app_recipe_target(state.capabilities.platform);
             let detection = detect_managed_app_with_managed_root_for_target(
                 &definition,
@@ -470,7 +490,13 @@ impl AppManagementManager {
         };
         let projection =
             managed_app_projection(&definition, &detection, &capabilities, Some(source));
-        if selected.recipe.is_none() || projection.can_update != Some(true) {
+        if selected.recipe.is_none()
+            || projection.can_update != Some(true)
+            || state
+                .jobs
+                .values()
+                .any(|job| job.app_id == app_id && ACTIVE_STATES.contains(&job.state))
+        {
             let reason = projection
                 .update_reason
                 .clone()
@@ -491,21 +517,82 @@ impl AppManagementManager {
             )
             .details(json!({ "reason": reason })));
         }
-        let selected_recipe = selected.recipe.as_ref().expect("selected recipe");
         let install_policy = self
             .install_environment
             .as_ref()
             .map(AppInstallEnvironmentManager::create_execution_policy);
-        let registry = install_policy
-            .as_ref()
-            .and_then(|policy| policy.effective.npm_registry.as_deref());
+        Ok(AppUpdateTarget {
+            capabilities,
+            detection,
+            source,
+            recipe: selected.recipe.expect("selected recipe"),
+            registry: install_policy
+                .as_ref()
+                .and_then(|policy| policy.effective.npm_registry.clone()),
+            source_revision: install_policy.map(|policy| policy.revision),
+            generation: state
+                .update_generation
+                .get(app_id)
+                .copied()
+                .unwrap_or_default(),
+            source_generation: state.update_source_generation,
+        })
+    }
+
+    pub async fn check_for_update(
+        &self,
+        app_id: &str,
+    ) -> Result<ManagedAppUpdateCheck, AppManagementRequestError> {
+        self.refresh_snapshot(false).await;
+        self.check_ready_app_for_update(app_id).await
+    }
+
+    async fn check_ready_app_for_update(
+        &self,
+        app_id: &str,
+    ) -> Result<ManagedAppUpdateCheck, AppManagementRequestError> {
+        let target = self.update_target(app_id)?;
+        let pending = {
+            let mut state = self.lock();
+            let entry = state
+                .pending_update_checks
+                .entry(app_id.to_string())
+                .or_insert_with(|| (target.clone(), Arc::new(OnceCell::new())));
+            if entry.0 != target {
+                *entry = (target.clone(), Arc::new(OnceCell::new()));
+            }
+            entry.1.clone()
+        };
+        let result = pending
+            .get_or_init(|| self.probe_app_update(app_id, &target))
+            .await
+            .clone();
+        let mut state = self.lock();
+        if state
+            .pending_update_checks
+            .get(app_id)
+            .is_some_and(|(_, current)| Arc::ptr_eq(current, &pending))
+        {
+            state.pending_update_checks.remove(app_id);
+        }
+        result
+    }
+
+    async fn probe_app_update(
+        &self,
+        app_id: &str,
+        target: &AppUpdateTarget,
+    ) -> Result<ManagedAppUpdateCheck, AppManagementRequestError> {
+        let selected_recipe = &target.recipe;
+        let capabilities = &target.capabilities;
+        let registry = target.registry.as_deref();
         let outcome = if matches!(selected_recipe, InstallRecipe::RegistryNativePackage { .. }) {
-            match resolve_registry_native_package(selected_recipe, &capabilities, registry).await {
+            match resolve_registry_native_package(selected_recipe, capabilities, registry).await {
                 Ok(recipe) => {
                     self.update_checker
                         .check_with_install_root(
                             &recipe,
-                            &capabilities,
+                            capabilities,
                             Some((app_id, &self.install_base_dir)),
                         )
                         .await
@@ -519,17 +606,42 @@ impl AppManagementManager {
             self.update_checker
                 .check_with_install_root(
                     selected_recipe,
-                    &capabilities,
+                    capabilities,
                     Some((app_id, &self.install_base_dir)),
                 )
                 .await
         };
+        if !self
+            .update_target(app_id)
+            .is_ok_and(|current| current == *target)
+        {
+            return Err(AppManagementRequestError::new(
+                "app_update_check_stale",
+                "The app or its update source changed during the check.",
+                409,
+            ));
+        }
         let state_value = update_state(outcome);
-        self.lock()
+        let mut state = self.lock();
+        if state.update_source_generation != target.source_generation
+            || state
+                .update_generation
+                .get(app_id)
+                .copied()
+                .unwrap_or_default()
+                != target.generation
+        {
+            return Err(AppManagementRequestError::new(
+                "app_update_check_stale",
+                "The app or its update source changed during the check.",
+                409,
+            ));
+        }
+        state
             .update_checks
             .insert(app_id.to_string(), state_value.clone());
-        self.publish_snapshot();
-        Ok(controlled_instance_protocol::ManagedAppUpdateCheck {
+        self.emit_locked(&mut state, None, true);
+        Ok(ManagedAppUpdateCheck {
             app_id: app_id.to_string(),
             status: state_value.status,
             installed_version: state_value.installed_version,
@@ -537,6 +649,51 @@ impl AppManagementManager {
             checked_at: state_value.checked_at,
             reason: state_value.reason,
         })
+    }
+
+    pub async fn check_managed_app_updates(&self) {
+        let _guard = self.update_discovery.lock().await;
+        let snapshot = self.refresh_snapshot(false).await;
+        for app in snapshot.apps {
+            if app.can_update == Some(true) && app.active_job_id.is_none() {
+                let _ = self.check_ready_app_for_update(&app.id).await;
+            }
+        }
+    }
+
+    pub async fn run_update_discovery(&self, mut shutdown: tokio::sync::watch::Receiver<bool>) {
+        self.lock().automatic_updates = true;
+        loop {
+            if *shutdown.borrow() {
+                break;
+            }
+            tokio::select! {
+                _ = shutdown.changed() => break,
+                _ = self.check_managed_app_updates() => {}
+            }
+            let jitter = (uuid::Uuid::new_v4().as_u128() % 4320) as u64;
+            tokio::select! {
+                _ = shutdown.changed() => break,
+                _ = tokio::time::sleep(Duration::from_secs(19_440 + jitter)) => {}
+            }
+        }
+        self.lock().automatic_updates = false;
+    }
+
+    pub fn refresh_update_sources(&self) {
+        let enabled = {
+            let mut state = self.lock();
+            state.update_source_generation += 1;
+            state.update_checks.clear();
+            self.emit_locked(&mut state, None, true);
+            state.automatic_updates
+        };
+        if enabled {
+            let manager = self.clone();
+            tokio::spawn(async move {
+                manager.check_managed_app_updates().await;
+            });
+        }
     }
 
     pub async fn request(
@@ -720,6 +877,11 @@ impl AppManagementManager {
                 500,
             ));
         }
+        state.update_checks.remove(app_id);
+        *state
+            .update_generation
+            .entry(app_id.to_string())
+            .or_default() += 1;
         self.emit_locked(&mut state, Some(&job), true);
         drop(state);
         let manager = self.clone();
@@ -1026,6 +1188,12 @@ impl AppManagementManager {
         }) {
             self.lock().update_checks.remove(&job.app_id);
             self.emit(Some(&job), true);
+            if self.lock().automatic_updates {
+                let manager = self.clone();
+                tokio::spawn(async move {
+                    let _ = manager.check_for_update(&job.app_id).await;
+                });
+            }
         }
     }
 
@@ -2311,6 +2479,99 @@ mod tests {
         });
 
         manager.refresh_snapshot(false).await;
+        let discovery: Value = serde_json::from_str(include_str!(
+            "../../instance/tests/fixtures/app-update-discovery-parity.json"
+        ))
+        .expect("discovery fixture");
+        let probes = Arc::new(AtomicUsize::new(0));
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        let candidate = discovery["candidate"].clone();
+        let source_error = discovery["sourceError"]["reason"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        manager.update_checker = Arc::new(AppUpdateChecker::new().with_fixture({
+            let probes = probes.clone();
+            let gate = gate.clone();
+            move || {
+                let index = probes.fetch_add(1, Ordering::SeqCst);
+                let gate = gate.clone();
+                let candidate = candidate.clone();
+                let source_error = source_error.clone();
+                async move {
+                    let permit = gate.acquire().await.unwrap();
+                    permit.forget();
+                    if index == 2 {
+                        let mut result = AppUpdateCheckResult::new(
+                            controlled_instance_protocol::ManagedAppUpdateStatus::Unknown,
+                        );
+                        result.reason = Some(source_error);
+                        result
+                    } else {
+                        let mut result = AppUpdateCheckResult::new(
+                            controlled_instance_protocol::ManagedAppUpdateStatus::UpdateAvailable,
+                        );
+                        result.installed_version =
+                            candidate["installedVersion"].as_str().map(str::to_owned);
+                        result.latest_version =
+                            candidate["latestVersion"].as_str().map(str::to_owned);
+                        result
+                    }
+                }
+            }
+        }));
+        let concurrent = async {
+            tokio::join!(
+                manager.check_managed_app_updates(),
+                manager.check_ready_app_for_update("tool")
+            )
+        };
+        let release_concurrent = async {
+            while probes.load(Ordering::SeqCst) == 0 {
+                tokio::task::yield_now().await;
+            }
+            assert_eq!(
+                probes.load(Ordering::SeqCst),
+                discovery["concurrentProbes"].as_u64().unwrap() as usize
+            );
+            gate.add_permits(1);
+        };
+        let (((), check), ()) = tokio::join!(concurrent, release_concurrent);
+        assert_eq!(
+            serde_json::to_value(check.unwrap().status).unwrap(),
+            discovery["candidate"]["status"]
+        );
+        assert_eq!(
+            manager.snapshot().apps[0].update_check.is_some(),
+            discovery["candidatePublished"].as_bool().unwrap()
+        );
+
+        let invalidate = async {
+            while probes.load(Ordering::SeqCst) < 2 {
+                tokio::task::yield_now().await;
+            }
+            manager.refresh_update_sources();
+            assert_eq!(
+                manager.snapshot().apps[0].update_check.is_none(),
+                discovery["invalidatedOnSourceChange"].as_bool().unwrap()
+            );
+            gate.add_permits(1);
+        };
+        let (stale, ()) = tokio::join!(manager.check_ready_app_for_update("tool"), invalidate);
+        assert_eq!(
+            stale.err().unwrap().code,
+            discovery["staleCode"].as_str().unwrap()
+        );
+        gate.add_permits(1);
+        let failed_check = manager
+            .check_ready_app_for_update("tool")
+            .await
+            .expect("published source failure");
+        assert_eq!(
+            failed_check.reason.as_deref(),
+            discovery["sourceError"]["reason"].as_str()
+        );
+
         let initial = serde_json::json!({
             "app": app_projection(&manager),
             "launcherContents": std::fs::read_to_string(&launcher).expect("initial launcher"),
@@ -2324,6 +2585,10 @@ mod tests {
             .await
             .expect("first update");
         let first = wait_for_terminal(&manager, &first.id).await;
+        assert_eq!(
+            manager.snapshot().apps[0].update_check.is_none(),
+            discovery["invalidatedAtTerminal"].as_bool().unwrap()
+        );
         let first_step = serde_json::json!({
             "name": "first-update",
             "job": job_projection(&first),

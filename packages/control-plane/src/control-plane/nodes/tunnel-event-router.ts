@@ -39,6 +39,12 @@ import {
 import { SessionStreamsHelloSchema, type EventEnvelope, type SessionStreamsHello } from "@task-handoff/protocol/events";
 import { safeParseResponse } from "@task-handoff/protocol/response-validation";
 import {
+  NODE_AGENT_RELEASE_OBSERVED_EVENT,
+  NODE_AGENT_UPDATE_COMMITTED_EVENT,
+  NodeAgentReleaseObservedSchema,
+  NodeAgentUpdateCommittedSchema,
+} from "@task-handoff/protocol/node-agent-updates";
+import {
   NODE_AGENT_CAPABILITIES_CHANGED_EVENT_TYPE,
   NodeAgentCapabilitiesChangedEventSchema,
 } from "@task-handoff/protocol/node-agent-capabilities";
@@ -293,6 +299,28 @@ export class NodeTunnelEventRouter {
           ...(event.replay === true ? { replay: true as const } : {}),
         },
       });
+      return true;
+    }
+
+    if (eventType === NODE_AGENT_UPDATE_COMMITTED_EVENT) {
+      const parsed = safeParseResponse(NodeAgentUpdateCommittedSchema, payload);
+      if (parsed.success) {
+        this.options.events?.publish("node.update.committed", { nodeId, jobId: parsed.data.jobId }, {
+          topic: "node.state",
+          scope: { nodeId },
+        });
+      }
+      return true;
+    }
+
+    if (eventType === NODE_AGENT_RELEASE_OBSERVED_EVENT) {
+      const parsed = safeParseResponse(NodeAgentReleaseObservedSchema, payload);
+      if (parsed.success) {
+        this.options.events?.publish("node.update.observed", { nodeId, channel: parsed.data.channel }, {
+          topic: "node.state",
+          scope: { nodeId },
+        });
+      }
       return true;
     }
 

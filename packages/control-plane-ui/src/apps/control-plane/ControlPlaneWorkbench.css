@@ -1078,13 +1078,6 @@
   color: var(--workbench-view-selection-fg, hsl(var(--accent-foreground)));
 }
 
-.control-plane-update-indicator {
-  border-color: var(--brand-accent);
-  background: var(--surface-active);
-  color: var(--text-strong);
-  font-weight: 750;
-}
-
 .control-plane-workbench {
   position: relative;
   display: grid;

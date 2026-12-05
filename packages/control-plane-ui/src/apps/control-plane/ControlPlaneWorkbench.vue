@@ -211,22 +211,27 @@
         <span v-if="standaloneMode && sessionPreviewExpanded && !hasSessionSplit" class="instance-detail-titlebar-divider" aria-hidden="true" />
         <div v-if="standaloneMode" id="instance-detail-titlebar-tabs" class="instance-detail-titlebar-tabs" />
       </div>
-      <div v-if="!standaloneMode" class="control-plane-actions" @dblclick.stop>
-        <TooltipProvider v-if="serverUpdateAvailable" :delay-duration="120">
+      <div v-if="!standaloneMode" ref="workbenchActions" class="control-plane-actions" @dblclick.stop>
+        <TooltipProvider v-if="updateIndicatorVisible" :delay-duration="120">
           <Tooltip>
             <TooltipTrigger as-child>
               <Button
-                variant="outline"
-                size="sm"
-                class="control-plane-update-indicator"
-                :aria-label="t('settings.appearance.updateAvailableVersion', { version: serverUpdateVersion })"
-                @click="openSettings('basic')"
+                variant="ghost"
+                size="icon"
+                class="control-plane-icon-button update-indicator"
+                :aria-label="updateIndicatorLabel"
+                @click="openUpdateCenter($event, updatesIndicator.targetId)"
               >
-                <Download :size="15" />
-                <span>{{ t("common.actions.update") }}</span>
+                <Download :size="15" aria-hidden="true" />
+                <svg v-if="updatesIndicator.active" class="update-indicator-ring" viewBox="0 0 32 32" aria-hidden="true">
+                  <circle class="update-indicator-track" cx="16" cy="16" r="13" />
+                  <circle :class="{ 'update-indicator-stage': updatesIndicator.percent === undefined }" cx="16" cy="16" r="13" pathLength="100"
+                    :stroke-dasharray="`${updatesIndicator.percent ?? 25} 100`" />
+                </svg>
+                <span v-else class="update-indicator-dot" aria-hidden="true" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="bottom" :side-offset="8">{{ t("settings.appearance.updateAvailableVersion", { version: serverUpdateVersion }) }}</TooltipContent>
+            <TooltipContent side="bottom" :side-offset="8">{{ updateIndicatorLabel }}</TooltipContent>
           </Tooltip>
         </TooltipProvider>
         <div class="workbench-view-switcher" :class="{ inactive: settingsMode }" :data-active-view="workbenchView" :data-option-count="workbenchViewOptions.length" :style="workbenchViewSwitcherStyle" :aria-label="t('navigation.workbenchView')">
@@ -580,6 +585,10 @@
       <SettingsModal
         v-if="!standaloneMode && settingsMode"
         :choose-project-folder="desktopBridge?.chooseProjectFolder"
+        :desktop-updates="desktopUpdates"
+        :update-center-supported="updateCenter.supported.value === true"
+        :update-center-disabled="updateCenter.disabled.value"
+        :node-update-signal="nodeUpdateSignal"
         :initial-section="settingsSection"
         :initial-node-action="settingsNodeAction"
         :initial-node-id="settingsNodeId"
@@ -587,6 +596,7 @@
         :node-joined-event="lastNodeJoinedEvent"
         @back="closeSettings"
         @open-instance-settings="openInstanceSettings"
+        @open-update-center="openUpdateCenter"
         @section-change="settingsSection = $event"
       />
 
@@ -748,6 +758,7 @@
       :refresh-app-management="recoverInstanceAppManagement"
       :manage-app="manageInstanceApp"
       :check-app-update="runInstanceAppUpdateCheck"
+      :open-update-center="updateCenter.supported.value === true && !standaloneMode ? openAppUpdateCenter : undefined"
       :update-instance="updateInstanceSettings"
       :th-mini-app-snapshot="instanceSettingsId ? thMiniAppCatalog.snapshots[instanceSettingsId] : undefined"
       :th-mini-app-loading="Boolean(instanceSettingsId && thMiniAppCatalog.loading[instanceSettingsId])"
@@ -757,6 +768,26 @@
       @open-app-session="focusAppSessionById"
       @open-th-mini-app="openThMiniAppFromSettings"
       @open-model-settings="openControlPlaneModelSettings"
+    />
+    <UpdateCenterDialog
+      v-if="!standaloneMode"
+      :open="updateCenter.open.value"
+      :supported="updateCenter.supported.value"
+      :targets="updateCenter.targets.value"
+      :summary="updateCenter.summary.value"
+      :desktop="desktopUpdates"
+      :syncing="updateCenter.syncing.value"
+      :checking="checkingAllUpdates"
+      :can-check="Boolean((updateCenter.summary.value?.canCheck && !updateCenter.syncing.value) || desktopCanCheck)"
+      :loading="updateCenter.loading.value"
+      :has-more="updateCenter.hasMore.value"
+      :focus-id="updateCenter.focusId.value"
+      :error="checkAllUpdatesError || (updateCenter.error.value ? errorText(updateCenter.error.value) : undefined)"
+      :return-focus="restoreUpdateCenterFocus"
+      @update:open="updateCenter.setOpen"
+      @check="checkAllUpdates"
+      @more="updateCenter.loadMore"
+      @retry="updateCenter.retry"
     />
 
   </div>
@@ -772,7 +803,7 @@ import { useQueries, useQueryClient } from "@tanstack/vue-query";
 import { useEventListener } from "@vueuse/core";
 import { BookOpen, Bot, Boxes, Check, ChevronDown, CircleAlert, ClipboardCheck, Container, Download, House, Laptop, LayoutGrid, LoaderCircle, LogOut, Maximize2, Minus, PanelRight, Pause, RefreshCw, Settings, UserRound, X } from "@lucide/vue";
 import "@xterm/xterm/css/xterm.css";
-import { cancelStoryDecision, checkInstanceAppUpdate, controlPlaneQueryKeys, createAiSessionSideChat, decideNodeControlPlaneTrust, decideStoryDecision, deleteAiSessionSideChat, fetchInstanceBoardPayload, getInstanceAppManagement, getInstanceResourceMetrics, installInstanceApp, instanceBoardQueryOptions, launchAppSession, listAiSessionSideChats, listNodeControlPlaneTrust, logoutControlPlane, nodeLocalFoldersQueryOptions, renameAppSession, resolveAiSessionApproval, saveEnvironmentTemplate, stopAppSession, uninstallInstanceApp, updateControlledInstance, updateInstanceApp, useAuthSessionQuery, useCloudAccountNodesQuery, useControlPlaneAiSessionsQuery, useControlPlaneAppSessionsQuery, useControlPlaneSettingsQuery, useControlPlaneStatusQuery, useCurrentAccessQuery, useInstanceBoardQuery, useInstanceDirectoryQuery, useModelsQuery, useNodesQuery, useServerUpdateCheckQuery } from "../../api/queries";
+import { cancelStoryDecision, checkInstanceAppUpdate, controlPlaneQueryKeys, createAiSessionSideChat, decideNodeControlPlaneTrust, decideStoryDecision, deleteAiSessionSideChat, fetchInstanceBoardPayload, getInstanceAppManagement, getInstanceResourceMetrics, installInstanceApp, instanceBoardQueryOptions, launchAppSession, listAiSessionSideChats, listNodeControlPlaneTrust, logoutControlPlane, nodeLocalFoldersQueryOptions, renameAppSession, resolveAiSessionApproval, saveEnvironmentTemplate, stopAppSession, uninstallInstanceApp, updateControlledInstance, updateInstanceApp, useAuthSessionQuery, useCloudAccountNodesQuery, useControlPlaneAiSessionsQuery, useControlPlaneAppSessionsQuery, useControlPlaneSettingsQuery, useControlPlaneStatusQuery, useCurrentAccessQuery, useInstanceBoardQuery, useInstanceDirectoryQuery, useModelsQuery, useNodesQuery } from "../../api/queries";
 import { clearThMiniAppFrontendCache } from "./instance-detail/thMiniAppFrontendRuntime.ts";
 import { useThMiniAppWidgetStore } from "./instance-detail/useThMiniAppWidgetStore.ts";
 import { sharedControlPlaneClient } from "../../api/sharedClient";
@@ -837,6 +868,11 @@ import { useInstanceAppManagement } from "./instance-settings/useInstanceAppMana
 import NewInstanceModal from "./NewInstanceModal.vue";
 import AccountSecurityDialog from "./settings/AccountSecurityDialog.vue";
 import SettingsModal from "./settings/SettingsModal.vue";
+import { useDesktopUpdates } from "./settings/useDesktopUpdates";
+import UpdateCenterDialog from "./updates/UpdateCenterDialog.vue";
+import { useUpdateCenter } from "./updates/useUpdateCenter";
+import { updateIndicator, updateStatusLabel } from "./updates/updateCenterPresentation";
+import { updateCenterAppKey } from "@task-handoff/protocol/update-center";
 import { buildSettingsSections, findSettingsSectionGroup, type SettingsSection } from "./settings/settingsSections";
 import { ControlPlaneSecurityWarningCode, supportsControlledInstanceThMiniApps, type NodeJoinedEvent } from "@task-handoff/protocol/control-plane";
 import { ThMiniAppDebugSessionChangedEventSchema } from "@task-handoff/protocol/th-mini-app-debug";
@@ -1288,10 +1324,76 @@ const webWindowCoordinator = standaloneMode.value && !desktopBridge?.switchInsta
       },
     })
   : undefined;
-const serverUpdateNodeId = computed(() => desktopBridge ? "" : nodes.data.value?.find((node) => node.labels["task-handoff.control-plane.builtin"] === "true")?.id || "");
-const serverUpdateQuery = useServerUpdateCheckQuery(serverUpdateNodeId);
-const serverUpdateAvailable = computed(() => Boolean(serverUpdateQuery.data.value?.supported && serverUpdateQuery.data.value.updateAvailable));
-const serverUpdateVersion = computed(() => serverUpdateQuery.data.value?.availableVersion || "");
+const desktopUpdates = useDesktopUpdates(!standaloneMode.value);
+const updateScope = computed(() => {
+  const session = authSession.data.value;
+  if (standaloneMode.value || !session) return undefined;
+  return session.enabled ? (session.authenticated ? currentAccessEpoch(currentAccess.data.value) || undefined : undefined) : "local";
+});
+const updateCenter = useUpdateCenter(updateScope);
+const updatesIndicator = computed(() => updateIndicator(updateCenter.summary.value, updateScope.value && !updateCenter.disabled.value ? desktopUpdates.state.value : undefined));
+const updateIndicatorVisible = computed(() => Boolean(updatesIndicator.value.active || updatesIndicator.value.available));
+const updateIndicatorLabel = computed(() => {
+  const { active, available, local } = updatesIndicator.value;
+  const first = updateCenter.summary.value?.firstActive;
+  const phase = active === 1 && local.active
+    ? local.percent === undefined ? t(`settings.updateCenter.desktop.${desktopUpdates.state.value?.phase}`) : t("settings.updateCenter.downloadingPercent", { percent: local.percent })
+    : active === 1 && first ? `${first.name}: ${updateStatusLabel(t, first)}` : "";
+  const count = available ? t("settings.updateCenter.availableCount", { count: available }) : "";
+  const label = phase || (active ? t("settings.updateCenter.activeCount", { count: active }) : local.ready ? t("settings.updateCenter.desktop.downloaded") : "");
+  return [label, local.ready && !active ? "" : count, updateCenter.syncing.value && updateCenter.summary.value ? t("settings.updateCenter.syncing") : ""].filter(Boolean).join(" · ");
+});
+const desktopCanCheck = computed(() => {
+  const state = desktopUpdates.state.value;
+  return Boolean(state?.capabilities.check && !["checking", "downloading", "downloaded", "installing"].includes(state.phase));
+});
+const checkingAllUpdates = ref(false);
+const checkAllUpdatesError = ref("");
+const nodeUpdateSignal = ref<{ nodeId?: string }>();
+watch(updateScope, () => { checkAllUpdatesError.value = ""; }, { flush: "sync" });
+const workbenchActions = ref<HTMLElement>();
+let updateCenterTrigger: HTMLElement | undefined;
+
+function focusUpdateFallback() {
+  workbenchActions.value?.querySelector<HTMLElement>(".control-plane-settings-trigger, .control-plane-user-trigger, .workbench-view-option.active")?.focus();
+}
+
+watch(updateIndicatorVisible, (visible) => {
+  if (!visible && document.activeElement?.classList.contains("update-indicator")) focusUpdateFallback();
+}, { flush: "sync" });
+
+function openUpdateCenter(event?: Event, targetId?: string) {
+  const trigger = event?.currentTarget ?? document.activeElement;
+  updateCenterTrigger = trigger instanceof HTMLElement && trigger !== document.body ? trigger : undefined;
+  updateCenter.show(targetId);
+}
+
+function openAppUpdateCenter(event: Event, instanceId: string, appId: string) {
+  openUpdateCenter(event, updateCenterAppKey(instanceId, appId));
+}
+
+function restoreUpdateCenterFocus() {
+  if (updateCenterTrigger?.isConnected) updateCenterTrigger.focus();
+  else focusUpdateFallback();
+  updateCenterTrigger = undefined;
+}
+
+async function checkAllUpdates() {
+  if (checkingAllUpdates.value) return;
+  const scope = updateScope.value;
+  checkingAllUpdates.value = true;
+  checkAllUpdatesError.value = "";
+  try {
+    const results = await Promise.allSettled([
+      ...(desktopCanCheck.value ? [desktopUpdates.check()] : []),
+      updateCenter.check(),
+    ]);
+    const failure = results.find((result) => result.status === "rejected");
+    if (scope === updateScope.value && failure) checkAllUpdatesError.value = errorText(failure.reason);
+  } finally {
+    checkingAllUpdates.value = false;
+  }
+}
 const hasDesktopWindowControls = Boolean(desktopBridge?.windowAction);
 const windowChromeMode = desktopBridge?.windowChrome?.mode;
 const headerDensitySupported = !desktopBridge
@@ -2013,6 +2115,10 @@ useControlPlaneEvents({
   instanceId: sessionQueryInstanceId,
   resourceMetricInstanceIds: resourceMetricEventInstanceIds,
   enabled: sessionEventsEnabled,
+  updateCenter: {
+    applyEvent: updateCenter.applyEvent,
+    onNodeCommit: (nodeId) => { nodeUpdateSignal.value = { nodeId }; },
+  },
   aiSessions: aiSessionStore,
   appSessions: appSessionStore,
   thctlConnections,
@@ -2047,7 +2153,11 @@ useControlPlaneEvents({
   thMiniApps: thMiniAppCatalog,
   thMiniAppWidgets,
   thMiniAppDebug: { applyEvent: handleThMiniAppDebugRequest, recoverOpen: recoverThMiniAppDebugRequests },
-  onAuthoritativeState(authoritative) {
+  onAuthoritativeState(authoritative, authorizationLost) {
+    if (authoritative) {
+      updateCenter.recover();
+      nodeUpdateSignal.value = {};
+    } else updateCenter.disconnect(authorizationLost || !updateScope.value);
     if (!authoritative) {
       deviceTrustStore.reset();
     } else {
@@ -3402,3 +3512,12 @@ function errorText(error: unknown) {
 </script>
 
 <style scoped src="./ControlPlaneWorkbench.css"></style>
+<style scoped>
+.update-indicator { position: relative; }
+.update-indicator-dot { position: absolute; inset: 4px 4px auto auto; width: 5px; height: 5px; border-radius: 50%; background: var(--brand-accent); }
+.update-indicator .update-indicator-ring { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: var(--brand-accent); stroke-width: 2.5; transform: rotate(-90deg); pointer-events: none; }
+.update-indicator-track { opacity: 0.22; }
+.update-indicator-stage { transform-origin: center; animation: update-indicator-spin 1.6s linear infinite; }
+@keyframes update-indicator-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .update-indicator-stage { animation: none; } }
+</style>

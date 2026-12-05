@@ -1,4 +1,4 @@
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, shallowRef } from "vue";
 
 export type DesktopUpdateChannel = "stable" | "beta" | "alpha";
 export type DesktopUpdatePhase = "unsupported" | "idle" | "checking" | "available" | "downloading" | "downloaded" | "installing" | "up-to-date" | "error";
@@ -50,25 +50,31 @@ type DesktopWindow = Window & {
   };
 };
 
-export function useDesktopUpdates() {
-  const bridge = (window as DesktopWindow).taskHandoffDesktop?.desktopUpdates;
-  const state = ref<DesktopUpdateState>();
+export function useDesktopUpdates(enabled = true) {
+  const bridge = enabled ? (window as DesktopWindow).taskHandoffDesktop?.desktopUpdates : undefined;
+  const state = shallowRef<DesktopUpdateState>();
   let unsubscribe: (() => void) | undefined;
+  let generation = 0;
 
   async function run(action: () => Promise<DesktopUpdateState | undefined>) {
+    const requested = ++generation;
     const result = await action();
-    if (result) state.value = result;
+    if (result && requested === generation) state.value = result;
   }
 
   onMounted(async () => {
     if (!bridge) return;
     unsubscribe = bridge.onStateChanged((next) => {
+      generation++;
       state.value = next;
     });
-    await run(() => bridge.getState());
+    await run(() => bridge.getState()).catch(() => undefined);
   });
 
-  onBeforeUnmount(() => unsubscribe?.());
+  onBeforeUnmount(() => {
+    generation++;
+    unsubscribe?.();
+  });
 
   return {
     available: Boolean(bridge),

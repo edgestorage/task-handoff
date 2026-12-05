@@ -1013,7 +1013,7 @@ export class ControlPlaneModelService {
    * legacy id upgrades first so the node only ever receives entity ids.
    */
   private async deployModelToNode(node: Node, model: ModelConfig): Promise<ModelConfig> {
-    const [resolved] = await this.withFreshNodeCapabilities([node], false);
+    const [resolved] = await this.withFreshNodeCapabilities([node], true);
     if (nodeDeniesStableModelIdentity(resolved)) {
       throw Object.assign(new Error(nodeOwnedStableIdentityMessage(node.id, "sync")), {
         statusCode: 409,

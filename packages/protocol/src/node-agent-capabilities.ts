@@ -160,6 +160,7 @@ export const NodeAgentCapabilitiesSchema = z.object({
   aiSessionNextInputSuggestionModelSelection: z.boolean().optional(),
   folderPlaces: z.boolean().optional(),
   localFolderNameUpdate: z.boolean().optional(),
+  updateObservation: z.boolean().optional(),
   // Additive capability: absent on v0.0.21 node-agents.
   managedGitCredentials: NodeAgentManagedGitCapabilitiesSchema.optional(),
   // Compatibility for v0.0.23: absence keeps the legacy single-model projection.
@@ -206,6 +207,7 @@ export function normalizeNodeAgentCapabilities(capabilities: unknown): NodeAgent
     : NodeAgentStoryAssistantCapabilitiesSchema.parse({});
   const parsed = NodeAgentCapabilitiesSchema.safeParse({
     ...source,
+    updateObservation: typeof source.updateObservation === "boolean" ? source.updateObservation : undefined,
     ...(rawStories ? { stories: { ...rawStories, contextSettings, assistantStories } } : {}),
     agentExecution: undefined,
   });
@@ -410,6 +412,10 @@ export function supportsNodeGitWorkspaceProvisioning(capabilities: unknown, runt
 
 export function supportsNodeFolderPlaces(capabilities: unknown) {
   return NodeAgentCapabilitiesSchema.safeParse(capabilities).data?.folderPlaces === true;
+}
+
+export function supportsNodeUpdateObservation(capabilities: unknown) {
+  return normalizeNodeAgentCapabilities(capabilities).updateObservation === true;
 }
 
 export function supportsNodeLocalFolderNameUpdate(capabilities: unknown) {

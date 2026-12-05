@@ -220,7 +220,16 @@ pub struct AppUpdateChecker {
     timeout: Duration,
     state_dir: Option<PathBuf>,
     install_environment: Option<AppInstallEnvironmentManager>,
+    #[cfg(test)]
+    fixture: Option<TestUpdateProbe>,
 }
+
+#[cfg(test)]
+type TestUpdateProbe = Box<
+    dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = AppUpdateCheckResult> + Send>>
+        + Sync
+        + Send,
+>;
 
 impl Default for AppUpdateChecker {
     fn default() -> Self {
@@ -238,7 +247,19 @@ impl AppUpdateChecker {
             timeout: DEFAULT_TIMEOUT,
             state_dir: None,
             install_environment: None,
+            #[cfg(test)]
+            fixture: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_fixture<F, Fut>(mut self, probe: F) -> Self
+    where
+        F: Fn() -> Fut + Send + Sync + 'static,
+        Fut: std::future::Future<Output = AppUpdateCheckResult> + Send + 'static,
+    {
+        self.fixture = Some(Box::new(move || Box::pin(probe())));
+        self
     }
 
     pub fn with_install_environment(
@@ -266,6 +287,10 @@ impl AppUpdateChecker {
         capabilities: &FinalComputerCapabilities,
         managed_context: Option<(&str, &std::path::Path)>,
     ) -> AppUpdateCheckResult {
+        #[cfg(test)]
+        if let Some(probe) = &self.fixture {
+            return probe().await;
+        }
         let policy = self
             .install_environment
             .as_ref()
@@ -442,7 +467,7 @@ impl AppUpdateChecker {
                 let response = self
                     .run(
                         "dnf",
-                        &["-q", "check-update"],
+                        &["-q", "--cacheonly", "check-update"],
                         packages,
                         false,
                         capabilities.platform,

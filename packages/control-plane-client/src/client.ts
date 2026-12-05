@@ -23,6 +23,7 @@ import { createControlPlaneAdminApi } from "./control-plane-admin.ts";
 import { createOperationApprovalsApi } from "./operation-approvals.ts";
 import { createControlPlaneDeviceTrustApi } from "./device-trust.ts";
 import { createControlPlaneThctlInstanceConnectionsApi } from "./thctl-instance-connections.ts";
+import { createControlPlaneUpdateCenterApi } from "./update-center.ts";
 
 export function createControlPlaneClient(transport: ControlPlaneClientTransport) {
   const compatibleTransport: ControlPlaneClientTransport = {
@@ -54,6 +55,7 @@ export function createControlPlaneClient(transport: ControlPlaneClientTransport)
     repository: createControlPlaneRepositoryApi(compatibleTransport),
     catalog: createControlPlaneCatalogApi(compatibleTransport),
     nodeAdmin: createControlPlaneNodeAdminApi(compatibleTransport),
+    updateCenter: createControlPlaneUpdateCenterApi(compatibleTransport),
     gitCredentials: createControlPlaneGitCredentialsApi(compatibleTransport),
     environmentTemplates: createControlPlaneEnvironmentTemplatesApi(compatibleTransport),
     chatGateway: createControlPlaneChatGatewayApi(compatibleTransport),

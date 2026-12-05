@@ -446,6 +446,12 @@ function authorizedEvent(client: EventSocket, event: EventEnvelope) {
   if (event.type === "desktop-turn.updated") return authorization?.permissionIds.includes("settings:manage") === true;
   if (event.type === "desktop-connection-options.changed" && authorization) return authorization.permissionIds.includes("instances:interactive");
   if (!authorization) return true;
+  if (event.topic === "update-center") {
+    const instanceId = event.scope?.instanceId;
+    if (!authorization.permissionIds.includes(instanceId ? "instances:read" : "nodes:read")) return false;
+    if (instanceId && authorization.allowedInstanceIds) return authorization.allowedInstanceIds.has(instanceId);
+  }
+  if (event.type.startsWith("node.update.") && !authorization.permissionIds.includes("nodes:read")) return false;
   if (event.topic === "triggers" && !event.scope?.nodeId && !event.scope?.instanceId) {
     return authorization.permissionIds.includes("triggers:manage");
   }

@@ -419,6 +419,9 @@
                             </div>
                             <div class="instance-app-controls">
                               <Badge :variant="managedAppBadgeVariant(app.state)">{{ managedAppStateLabel(app.state) }}</Badge>
+                              <Button v-if="openUpdateCenter && instance && app.updateCheck?.status === 'update-available' && !activeJob(app)" size="sm" variant="outline" @click="openUpdateCenter($event, instance.id, app.id)">
+                                {{ t('settings.updateCenter.open') }}
+                              </Button>
                               <Button v-if="activeJob(app)" size="sm" variant="outline" @click="openAppTask(activeJob(app)!.id)">
                                 <LoaderCircle v-if="activeJob(app)!.state === 'running'" class="animate-spin motion-reduce:animate-none" :size="13" aria-hidden="true" />
                                 <Clock3 v-else :size="13" aria-hidden="true" />
@@ -568,6 +571,7 @@ const props = defineProps<{
   refreshAppManagement: (instanceId: string) => Promise<void>;
   manageApp: (instanceId: string, appId: string, operation: AppManagementOperation) => Promise<void>;
   checkAppUpdate: (instanceId: string, appId: string) => Promise<void>;
+  openUpdateCenter?: (event: Event, instanceId: string, appId: string) => void;
   updateInstance: (instance: InstanceBoardItem, input: UpdateControlledInstanceInput) => Promise<void>;
   thMiniAppSnapshot?: ThMiniAppSnapshot;
   thMiniAppLoading: boolean;

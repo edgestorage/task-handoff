@@ -67,6 +67,6 @@ test("the main titlebar accepts context menus while preserving desktop window dr
 });
 
 test("topbar actions do not bubble double-clicks into window maximize", () => {
-  assert.match(workbench, /<div v-if="!standaloneMode" class="control-plane-actions" @dblclick\.stop>/);
+  assert.match(workbench, /<div v-if="!standaloneMode"[^>]*class="control-plane-actions"[^>]*@dblclick\.stop>/);
   assert.match(workbench, /<header class="control-plane-topbar" @dblclick="controlWindow\('toggle-maximize'\)">/);
 });

@@ -66,6 +66,7 @@ function copyBundledNodePty(packageDir) {
 function copyLinuxExecutable(source, destination) {
   const contents = fs.readFileSync(source, "utf8").replace(/\r\n?/g, "\n");
   fs.writeFileSync(destination, contents, { mode: 0o755 });
+  fs.chmodSync(destination, 0o755);
 }
 
 for (const [name, definition] of selected) {

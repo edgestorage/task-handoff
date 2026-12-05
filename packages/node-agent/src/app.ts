@@ -136,6 +136,7 @@ import { NodeAgentPairedHmacVerifier } from "./identity/hmac-verifier.ts";
 import { NodeAgentIdentityService } from "./identity/service.ts";
 import { registerNodeAgentIdentityRoutes } from "./identity/routes.ts";
 import { NodeUpdateController, registerNodeUpdateRoutes } from "./node-update-controller.ts";
+import { NODE_AGENT_RELEASE_OBSERVED_EVENT, NODE_AGENT_UPDATE_COMMITTED_EVENT } from "@task-handoff/protocol/node-agent-updates";
 import { NodeAgentRecoverySupervisor } from "./recovery-supervisor.ts";
 import { RuntimeAvailabilityMonitor, runtimeAvailabilityIntervalMs } from "./runtime-availability.ts";
 import { connectReverseTunnel } from "./reverse-tunnel/client.ts";
@@ -1904,8 +1905,13 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     runCommand: updateCommandRunner,
     currentRuntimeVersion: desiredControlledInstanceVersion,
     listInstances: () => state.listInstances(),
+    onReleaseObserved: (channel) => eventForwarder.publish(NODE_AGENT_RELEASE_OBSERVED_EVENT, { channel }, { nodeId }),
     moduleDir: import.meta.url ? path.dirname(fileURLToPath(import.meta.url)) : __dirname,
+    desktopBundled: process.env.TASK_HANDOFF_DESKTOP_BUNDLED_RUNTIME === "1",
     managedUpdateSupport: options.managedUpdateSupport || ((selection) => {
+      if (process.env.TASK_HANDOFF_DESKTOP_BUNDLED_RUNTIME === "1") {
+        return { supported: false, reason: "This node is updated by the desktop installer." };
+      }
       if ((options.platform || process.platform) !== "linux") {
         return { supported: false, reason: "Managed server updates require Linux and systemd." };
       }
@@ -2096,6 +2102,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     controlPlaneTrust: true,
     folderPlaces: true,
     localFolderNameUpdate: true,
+    updateObservation: true,
     managedGitCredentials: { registry: true, runtimeBroker: true, workspaceProvisioning: { docker: true, kubernetes: false, local: false, wsl: runtimeAdapters.has("wsl") } },
     stories: {
       enabled: true,
@@ -2180,6 +2187,17 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
   registerExternalListenerSettingsRoutes(app, requireListenerManager);
 
   registerNodeUpdateRoutes(app, updateController, state.updateJobs);
+  const unwatchUpdateJobs = state.updateJobs.watchCommits(
+    (job) => {
+      eventForwarder.publish(NODE_AGENT_UPDATE_COMMITTED_EVENT, { jobId: job.id }, { nodeId });
+      if (["failed", "degraded", "succeeded"].includes(job.status)) updateController.refreshObservedReleases();
+    },
+    (error) => app.log.warn({ error, nodeId }, "node update commit observation failed"),
+  );
+  app.addHook("onClose", async () => {
+    unwatchUpdateJobs();
+    updateController.close();
+  });
 
   registerNodeAgentIdentityRoutes(app, {
     identity,

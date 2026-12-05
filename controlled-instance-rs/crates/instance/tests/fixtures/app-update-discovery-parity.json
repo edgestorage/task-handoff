@@ -1,0 +1,9 @@
+{
+  "candidate": { "status": "update-available", "installedVersion": "1.0.0", "latestVersion": "2.0.0" },
+  "sourceError": { "status": "unknown", "reason": "source unavailable" },
+  "staleCode": "app_update_check_stale",
+  "concurrentProbes": 1,
+  "candidatePublished": true,
+  "invalidatedOnSourceChange": true,
+  "invalidatedAtTerminal": true
+}

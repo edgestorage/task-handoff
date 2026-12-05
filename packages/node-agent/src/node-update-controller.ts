@@ -4,13 +4,17 @@ import {
   UpdateCheckRequestSchema,
   UpdateCheckResultSchema,
   type ControlledInstance,
+  type UpdateChannel,
   type UpdateCheckResult,
 } from "@task-handoff/protocol/control-plane";
 import { isBunRuntime } from "@task-handoff/core/core/javascript-runtime";
 import { createSecret } from "@task-handoff/runtime-shared/persistence/store";
+import type { NodeAgentReleaseObservation } from "@task-handoff/protocol/node-agent-updates";
 import type { CommandRunner } from "./runtimes/docker.ts";
 import {
   checkNodeAgentUpdate,
+  discoverNodeAgentUpdate,
+  NpmUpdateReleaseSource,
   npmCommand,
   resolveNodeAgentUpdateWorker,
   resolveNodeUpdatePackage,
@@ -20,6 +24,8 @@ import {
 const UPDATE_PREFLIGHT_TTL_MS = 10 * 60 * 1_000;
 const UPDATE_WORKER_CLAIM_TIMEOUT_MS = 5_000;
 const UPDATE_WORKER_CLAIM_POLL_MS = 50;
+const RELEASE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1_000;
+const RELEASE_CHECK_RETRY_MS = 15 * 60 * 1_000;
 const NodeAgentApplyUpdateRequestSchema = ApplyUpdateRequestSchema;
 
 type Options = {
@@ -29,9 +35,11 @@ type Options = {
   currentRuntimeVersion(): string;
   listInstances(): ControlledInstance[];
   moduleDir: string;
+  desktopBundled?: boolean;
   managedUpdateSupport?(selection: { packageName: string; installPrefix: string }): { supported: boolean; reason?: string };
   workerClaimTimeoutMs?: number;
   workerClaimPollMs?: number;
+  onReleaseObserved?(channel: UpdateChannel): void;
 };
 
 function updateImpact(instances: ControlledInstance[]): UpdateCheckResult["impact"] {
@@ -56,40 +64,135 @@ export class NodeUpdateController {
     expiresAt: number;
   }>();
   private readonly options: Options;
+  private readonly releaseSource: NpmUpdateReleaseSource;
+  private readonly observations = new Map<UpdateChannel, NodeAgentReleaseObservation>();
+  private readonly pendingObservations = new Map<UpdateChannel, Promise<NodeAgentReleaseObservation>>();
+  private readonly releaseTimers = new Map<UpdateChannel, ReturnType<typeof setTimeout>>();
+  private closed = false;
   private applying = false;
 
   constructor(options: Options) {
     this.options = options;
+    this.releaseSource = new NpmUpdateReleaseSource(options.runCommand);
   }
 
-  async check(input: unknown) {
-    const parsed = UpdateCheckRequestSchema.parse(input);
-    const impact = updateImpact(this.options.listInstances());
+  private async resolveTarget(channel: UpdateChannel) {
     const selection = await resolveNodeUpdatePackage(this.options.runCommand, this.options.moduleDir);
     const currentRuntimeVersion = this.options.currentRuntimeVersion();
     const support = this.options.managedUpdateSupport?.(selection) || { supported: true };
-    if (!support.supported) {
-      return UpdateCheckResultSchema.parse({
-        source: "npm",
-        channel: parsed.channel,
+    return {
+      selection,
+      support,
+      lookup: {
+        channel,
+        packageName: selection.packageName,
         currentVersion: selection.currentVersion || currentRuntimeVersion,
-        availableVersion: selection.currentVersion || currentRuntimeVersion || "unavailable",
-        impact,
-        updateAvailable: false,
-        supported: false,
-        reason: support.reason || "Managed updates are unavailable on this node.",
-        checkedAt: new Date().toISOString(),
-      });
-    }
-    const relatedCurrentVersions = this.relatedCurrentVersions(selection, currentRuntimeVersion);
-    const check = await checkNodeAgentUpdate({
-      channel: parsed.channel,
-      currentVersion: selection.currentVersion || currentRuntimeVersion,
-      runCommand: this.options.runCommand,
-      packageName: selection.packageName,
-      relatedCurrentVersions,
+        relatedCurrentVersions: this.relatedCurrentVersions(selection, currentRuntimeVersion),
+        impact: updateImpact(this.options.listInstances()),
+      },
+    };
+  }
+
+  private unavailableTarget(target: Awaited<ReturnType<NodeUpdateController["resolveTarget"]>>) {
+    const { channel, currentVersion, impact } = target.lookup;
+    return UpdateCheckResultSchema.parse({
+      source: "npm",
+      channel,
+      currentVersion,
+      availableVersion: currentVersion || "unavailable",
       impact,
+      updateAvailable: false,
+      supported: false,
+      reason: target.support.reason || "Managed updates are unavailable on this node.",
+      checkedAt: new Date().toISOString(),
     });
+  }
+
+  async discover(input: unknown) {
+    const { channel } = UpdateCheckRequestSchema.parse(input);
+    const target = await this.resolveTarget(channel);
+    const check = target.support.supported
+      ? await discoverNodeAgentUpdate(target.lookup, this.releaseSource)
+      : this.unavailableTarget(target);
+    return { packageName: target.selection.packageName, check };
+  }
+
+  readObservation(input: unknown) {
+    const { channel } = UpdateCheckRequestSchema.parse(input);
+    return this.observations.get(channel) ?? null;
+  }
+
+  observeRelease(input: unknown) {
+    const { channel } = UpdateCheckRequestSchema.parse(input);
+    const current = this.pendingObservations.get(channel);
+    if (current) return current;
+    clearTimeout(this.releaseTimers.get(channel));
+    this.releaseTimers.delete(channel);
+    const observation = this.probeRelease(channel).then((result) => {
+      if (!this.closed) {
+        this.observations.set(channel, result);
+        this.options.onReleaseObserved?.(channel);
+        if (result.status !== "unsupported") {
+          const interval = result.status === "error" ? RELEASE_CHECK_RETRY_MS : RELEASE_CHECK_INTERVAL_MS;
+          const timer = setTimeout(() => {
+            void this.observeRelease({ channel });
+          }, Math.round(interval * (0.9 + Math.random() * 0.2)));
+          timer.unref();
+          this.releaseTimers.set(channel, timer);
+        }
+      }
+      return result;
+    }).finally(() => this.pendingObservations.delete(channel));
+    this.pendingObservations.set(channel, observation);
+    return observation;
+  }
+
+  private async probeRelease(channel: UpdateChannel): Promise<NodeAgentReleaseObservation> {
+    if (this.options.desktopBundled) return { channel, packageName: "@task-handoff/node-agent", installation: "desktop", status: "unsupported",
+      currentVersion: this.options.currentRuntimeVersion(), observedAt: new Date().toISOString() };
+    const target = await this.resolveTarget(channel);
+    const { selection, lookup } = target;
+    const base = { channel, packageName: selection.packageName, currentVersion: lookup.currentVersion };
+    if (!target.support.supported) return { ...base, status: "unsupported", observedAt: new Date().toISOString() };
+    try {
+      const check = await discoverNodeAgentUpdate(lookup, this.releaseSource);
+      const current = await this.resolveTarget(channel);
+      const currentBase = { channel, packageName: current.selection.packageName, currentVersion: current.lookup.currentVersion };
+      if (!current.support.supported || JSON.stringify(current.selection) !== JSON.stringify(selection)
+        || current.lookup.currentVersion !== lookup.currentVersion
+        || JSON.stringify(current.lookup.relatedCurrentVersions) !== JSON.stringify(lookup.relatedCurrentVersions)) {
+        return { ...currentBase, status: "unknown", observedAt: new Date().toISOString() };
+      }
+      return {
+        ...base,
+        status: check.reason ? "unknown" : check.updateAvailable ? "available" : "current",
+        availableVersion: check.reason ? undefined : check.availableVersion,
+        observedAt: check.checkedAt,
+      };
+    } catch {
+      return { ...base, status: "error", observedAt: new Date().toISOString() };
+    }
+  }
+
+  close() {
+    this.closed = true;
+    for (const timer of this.releaseTimers.values()) clearTimeout(timer);
+    this.releaseTimers.clear();
+  }
+
+  refreshObservedReleases() {
+    for (const channel of this.observations.keys()) {
+      this.observations.delete(channel);
+      this.options.onReleaseObserved?.(channel);
+      void this.observeRelease({ channel }).catch(() => undefined);
+    }
+  }
+
+  async check(input: unknown) {
+    const { channel } = UpdateCheckRequestSchema.parse(input);
+    const target = await this.resolveTarget(channel);
+    if (!target.support.supported) return this.unavailableTarget(target);
+    const check = await checkNodeAgentUpdate({ ...target.lookup, runCommand: this.options.runCommand }, this.releaseSource);
     if (!check.updateAvailable) return check;
     const result: UpdateCheckResult = {
       ...check,
@@ -101,7 +204,7 @@ export class NodeUpdateController {
     };
     this.preflights.set(result.preflightToken!, {
       result,
-      relatedCurrentVersions,
+      relatedCurrentVersions: target.lookup.relatedCurrentVersions,
       expiresAt: Date.now() + UPDATE_PREFLIGHT_TTL_MS,
     });
     return result;
@@ -268,6 +371,8 @@ export class NodeUpdateController {
 
 export function registerNodeUpdateRoutes(app: FastifyInstance, controller: NodeUpdateController, jobs: NodeUpdateJobs) {
   app.get("/api/node-agent/updates/jobs", async () => ({ data: jobs.list() }));
+  app.get("/api/node-agent/updates/observation", async (request) => ({ data: controller.readObservation(request.query) }));
+  app.post("/api/node-agent/updates/discover", async (request) => ({ data: await controller.observeRelease(request.body) }));
   app.post("/api/node-agent/updates/check", async (request) => ({ data: await controller.check(request.body) }));
   app.post("/api/node-agent/updates/apply", async (request, reply) => (
     reply.code(202).send({ data: await controller.apply(request.body) })

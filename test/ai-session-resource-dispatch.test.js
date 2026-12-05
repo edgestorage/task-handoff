@@ -103,6 +103,7 @@ test("resource dispatch context combines Terminal and AI Session metadata in one
   const target = aiSession("ses_target", {
     title: "Planner ".repeat(80),
     summary: "界".repeat(2000),
+    transcriptPath: "/workspace/ses_target/transcript.jsonl",
     turns: [
       { id: "turn_old", status: "completed", userPrompt: olderTurn, summary: olderTurn },
       {
@@ -418,6 +419,7 @@ test("OpenCode receives combined resource context as one text part without nativ
   const target = registry.start({
     agent: "claude",
     providerSessionId: "provider_target",
+    transcriptPath: path.join(root, "target-transcript.jsonl"),
     title: "Planner",
     cwd: "/workspace/planner",
     status: "waiting",

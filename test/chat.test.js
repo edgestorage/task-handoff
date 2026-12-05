@@ -10198,7 +10198,7 @@ test("app runtime stop terminates claude background worker", async () => {
     };
     const session = runtime.start("claude", { cwd: root });
     runtime.stop(session.id);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitForCondition(() => requests.length > 0, "Claude control kill request", 6000);
     assert.equal(requests[0].op, "kill");
     assert.equal(requests[0].short, "ac8eaf94");
   } finally {
