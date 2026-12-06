@@ -134,10 +134,12 @@ fn observe(name: &str) -> Value {
             assert_eq!(persisted, json_value(updated.clone()));
             json!({"loaded":loaded,"updated":updated,"persisted":persisted,"reopened":reopened})
             }).collect();
-            assert!(serde_json::from_value::<AiSessionPersistenceSettingsInput>(
-                json!({"historyLimit":12,"futureRequest":true})
+            let extended = serde_json::from_value::<AiSessionPersistenceSettingsInput>(
+                json!({"historyLimit":12,"futureRequest":true}),
             )
-            .is_err());
+            .expect("unknown PUT fields are stripped like the Node z.object input");
+            assert_eq!(extended.history_limit, 12);
+            assert_eq!(extended.attachment_retention_days, None);
             for raw in [
                 json!({"schemaVersion":3,"historyLimit":0,"attachmentRetentionDays":9,"maxFileAttachmentBytes":2048,"futureSetting":true}),
                 json!({"schemaVersion":3,"historyLimit":17,"attachmentRetentionDays":"nine","maxFileAttachmentBytes":2048}),

@@ -12,11 +12,14 @@ import {
 } from "../src/components/ai-session/hoverMention.ts";
 
 const composer = fs.readFileSync(new URL("../src/components/ai-session/AiSessionComposer.vue", import.meta.url), "utf8");
+const composerMention = fs.readFileSync(new URL("../src/components/ai-session/AiSessionComposerMention.vue", import.meta.url), "utf8");
+const resourceNavigation = fs.readFileSync(new URL("../src/components/ai-session/resourceMentionNavigation.ts", import.meta.url), "utf8");
 const workbench = fs.readFileSync(new URL("../src/apps/control-plane/ControlPlaneWorkbench.vue", import.meta.url), "utf8");
 const storyView = fs.readFileSync(new URL("../src/apps/control-plane/story/StoryView.vue", import.meta.url), "utf8");
 const resourceSidebar = fs.readFileSync(new URL("../src/apps/control-plane/story/StoryResourceSidebar.vue", import.meta.url), "utf8");
 const resourceTabStrip = fs.readFileSync(new URL("../src/apps/control-plane/story/StoryResourceTabStrip.vue", import.meta.url), "utf8");
 const instancePanel = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.vue", import.meta.url), "utf8");
+const floatingDock = fs.readFileSync(new URL("../src/apps/control-plane/ai-board/AiSessionFloatingDock.vue", import.meta.url), "utf8");
 const sessionPreview = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/SessionPreview.vue", import.meta.url), "utf8");
 const sessionPaneContent = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/SessionPaneContent.vue", import.meta.url), "utf8");
 const embeddedBrowser = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/EmbeddedBrowserTab.vue", import.meta.url), "utf8");
@@ -240,6 +243,26 @@ test("composer exposes focused hover mentions with a Tab insertion shortcut", ()
   assert.match(composer, /function acceptHoverMention\(\)[\s\S]*insertMentionCandidate\([\s\S]*inputEl\.value\?\.replaceRange\(draft\.cursor, draft\.cursor, result\.inserted/);
   assert.match(composer, /class="ai-session-composer__suggestion-badge ai-session-composer__mention-hint"[\s\S]*hoverMentionCandidate!\.name[\s\S]*t\('sessions\.composer\.suggestionKey'\)/);
   assert.match(composer, /@focusin="inputFocused = true"[\s\S]*@focusout="inputFocused = false"/);
+});
+
+test("composer mention tooltips reuse authoritative tab navigation", () => {
+  assert.match(resourceNavigation, /export const composerMentionNavigationKey: InjectionKey<ComputedRef<ComposerMentionNavigation \| undefined>>/);
+  assert.match(composer, /mentionReferenceAction\?: \(reference: AiSessionReference\) => AiSessionMentionReferenceAction \| undefined;/);
+  assert.match(composer, /provide\(composerMentionNavigationKey, mentionNavigation\);/);
+  assert.match(composer, /openPath: props\.mentionOpenPath[\s\S]*path\.split\("\/"\)\.map\(encodeURIComponent\)\.join\("\/"\)/);
+  assert.match(composerMention, /inject\(composerMentionNavigationKey, undefined\)/);
+  assert.match(composerMention, /:open-path="openPath" :reference-action="referenceAction"/);
+  assert.match(instancePanel, /:mention-reference-action="resourceMentionReferenceAction"/);
+  assert.match(instancePanel, /:mention-open-path="\(path\) => openMarkdownFile\(selectedSession, path\)"/);
+  assert.match(instancePanel, /:mention-open-path="\(path\) => openMarkdownFile\(historyDetail\.item, path\)"/);
+  assert.match(floatingDock, /:mention-reference-action="resourceMentionReferenceAction"/);
+  assert.match(floatingDock, /:mention-open-path="\(path\) => emit\('openFile', path\)"/);
+});
+
+test("the hover mention badge overlays the editor without reserving input space", () => {
+  assert.match(composer, /\.ai-session-composer__input-anchor \{\s*position: relative;[\s\S]*?\}/);
+  assert.match(composer, /const inputHintReservesInputSpace = computed\(\(\) => \(\s*inputHintBadgeMode\.value === "suggestion" \|\| inputHintBadgeMode\.value === "suggestion-error"\s*\)\);/);
+  assert.match(composer, /const suggestionInputStyle = computed\(\(\) => inputHintBadgeActive\.value && inputHintReservesInputSpace\.value\s*\? \{ "--ai-composer-input-padding-right":/);
 });
 
 test("the hover hint badge keeps Tab fixed while only the mention name width animates", () => {

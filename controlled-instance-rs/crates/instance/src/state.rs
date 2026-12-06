@@ -204,13 +204,7 @@ impl OpenCodeConnectionProvider for AppRuntimeOpenCodeConnectionProvider {
 }
 
 fn opencode_connection_error(error: &AppRuntimeError) -> ProviderError {
-    match error {
-        AppRuntimeError::NotFound(_) => ProviderError::new("APP_NOT_FOUND", error.to_string(), 404),
-        AppRuntimeError::MissingCommand(_) => {
-            ProviderError::new("APP_DEPENDENCY_MISSING", error.to_string(), 503)
-        }
-        _ => ProviderError::new("OPENCODE_SERVER_START_FAILED", error.to_string(), 503),
-    }
+    ProviderError::new(error.code(), error.to_string(), 400)
 }
 
 fn opencode_story_plugin_path() -> Option<PathBuf> {
@@ -669,11 +663,7 @@ impl AppState {
                         let (executable, mut env) = runtime
                             .prepare_managed_agent_launch(agent.id)
                             .map_err(|error| {
-                                ProviderError::new(
-                                    "AI_SESSION_PROVIDER_UNAVAILABLE",
-                                    error.to_string(),
-                                    409,
-                                )
+                                ProviderError::new(error.code(), error.to_string(), 400)
                             })?;
                         let config = controlled_models
                             .acp_launch_config_for_session(
@@ -3437,13 +3427,7 @@ impl CodexAppServerTargetResolver for AppRuntimeCodexTargetResolver {
             .app_runtime
             .ensure_shared_codex()
             .await
-            .map_err(|error| {
-                ProviderError::new(
-                    "AI_SESSION_PROVIDER_UNAVAILABLE",
-                    format!("Codex app-server could not be started: {error}"),
-                    503,
-                )
-            })?;
+            .map_err(|error| ProviderError::new(error.code(), error.to_string(), 400))?;
         Ok(Some(codex_app_server_target(connection)))
     }
 

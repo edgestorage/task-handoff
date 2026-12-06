@@ -213,6 +213,8 @@
         :mention-bindings="mentionBindings"
         :mention-context="mentionContext"
         :mention-trigger="mentionTrigger"
+        :mention-open-path="(path) => emit('openFile', path)"
+        :mention-reference-action="resourceMentionReferenceAction"
         :command-trigger="commandTrigger"
         :session-busy="sessionBusy"
         :busy="busy"

@@ -39,7 +39,7 @@ test("the stop action uses a theme-adaptive neutral treatment instead of danger 
 test("the composer editor retains the two-row minimum and compact overrides", () => {
   const input = fs.readFileSync(new URL("../src/components/ai-session/AiSessionComposerInput.vue", import.meta.url), "utf8");
   assert.match(composer, /<AiSessionComposerInput/);
-  assert.match(composer, /\.ai-session-composer__input-anchor \{\s*min-width: 0;\s*min-height: calc\([\s\S]*?var\(--ai-composer-min-rows, 2\)[\s\S]*?var\(--ai-composer-input-line-height\)[\s\S]*?var\(--ai-composer-input-font-size\)[\s\S]*?var\(--ai-composer-input-chrome\)/);
+  assert.match(composer, /\.ai-session-composer__input-anchor \{[\s\S]*?min-width: 0;[\s\S]*?min-height: calc\([\s\S]*?var\(--ai-composer-min-rows, 2\)[\s\S]*?var\(--ai-composer-input-line-height\)[\s\S]*?var\(--ai-composer-input-font-size\)[\s\S]*?var\(--ai-composer-input-chrome\)/);
   assert.match(input, /min-height: calc\([\s\S]*?var\(--ai-composer-min-rows, 2\)[\s\S]*?var\(--ai-composer-input-line-height, 1\.45\)[\s\S]*?var\(--ai-composer-input-font-size, 14px\)[\s\S]*?var\(--ai-composer-input-chrome, 20px\)/);
   assert.match(panelCss, /\.session-ai-compose \{[\s\S]*?--ai-composer-input-chrome: 14px;/);
   assert.match(floatingDock, /\.ai-board-floating-compose \{\s*--ai-composer-input-chrome: 14px;/);

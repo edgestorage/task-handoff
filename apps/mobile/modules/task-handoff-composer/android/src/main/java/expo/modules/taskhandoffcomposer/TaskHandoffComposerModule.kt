@@ -42,6 +42,7 @@ class TaskHandoffComposerModule : Module() {
       Prop("chipTextColor") { view: TaskHandoffComposerView, color: Color -> view.palette.text = color.toArgb(); view.editor.invalidate() }
       Prop("chipBackgroundColor") { view: TaskHandoffComposerView, color: Color -> view.palette.background = color.toArgb(); view.editor.invalidate() }
       Prop("menuOpen") { view: TaskHandoffComposerView, open: Boolean -> view.menuOpen = open }
+      AsyncFunction("blurInput") { view: TaskHandoffComposerView -> view.blur() }
       AsyncFunction("focusInput") { view: TaskHandoffComposerView, cursor: Int? -> view.focus(cursor) }
       AsyncFunction("isCurrent") { view: TaskHandoffComposerView, revision: Int -> view.isCurrent(revision) }
       AsyncFunction("replaceRange") { view: TaskHandoffComposerView, revision: Int, start: Int, end: Int, replacement: String ->
@@ -191,6 +192,11 @@ class TaskHandoffComposerView(context: Context, appContext: AppContext) : ExpoVi
     undo.clear()
     redo.clear()
     setHistoryEntry(HistoryEntry(document, document.text.length, document.text.length))
+  }
+
+  fun blur() {
+    editor.clearFocus()
+    context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(editor.windowToken, 0)
   }
 
   fun focus(cursor: Int?) {

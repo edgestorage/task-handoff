@@ -1,10 +1,18 @@
 import { aiSessionMentionTargetSessionId, terminalMentionTargetId } from "@task-handoff/control-plane-client";
 import { parseAiSessionBrowserTargetMentionPath, parseAiSessionResourceMentionPath, type AiSessionReference } from "@task-handoff/protocol/ai-sessions";
+import type { ComputedRef, InjectionKey } from "vue";
 
 export type AiSessionMentionReferenceAction = {
   available: boolean;
   open?: () => void;
 };
+
+export type ComposerMentionNavigation = {
+  openPath?: (path: string) => void;
+  referenceAction?: (reference: AiSessionReference) => AiSessionMentionReferenceAction | undefined;
+};
+
+export const composerMentionNavigationKey: InjectionKey<ComputedRef<ComposerMentionNavigation | undefined>> = Symbol("composer-mention-navigation");
 
 type TerminalMentionInstance = {
   id: string;

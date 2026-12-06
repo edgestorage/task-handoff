@@ -579,6 +579,94 @@ test('detail comparison follows array contents instead of reference identity', (
   expect(sameDetailItem(item, { ...same, activities: [{ ...same.activities[0], title: 'Ran lint' }] })).toBe(false);
 });
 
+test('same-Turn user messages collapse into one prompt and stay in timeline order', () => {
+  const multiMessageSession = {
+    ...session,
+    currentTool: undefined,
+    status: 'idle' as const,
+    subAgents: [],
+    turns: [AiSessionTurnSchema.parse({
+      ...session.turns![0],
+      status: 'completed',
+      userPrompt: 'Initial prompt',
+      lastMessage: 'Final response',
+      userMessages: [
+        { id: 'message-first', text: 'Initial prompt', attachments: [] },
+        { id: 'message-middle', text: 'Middle adjustment', attachments: [] },
+        { id: 'message-last', text: 'Last adjustment', attachments: [] },
+      ],
+    })],
+  };
+  const timelines = {
+    'turn-1': {
+      status: 'ready' as const,
+      items: [
+        { id: 'message-first', turnId: 'turn-1', type: 'user-message' as const, text: 'Initial prompt' },
+        { id: 'ai-progress', turnId: 'turn-1', type: 'ai-message' as const, text: 'Working' },
+        { id: 'activity-before', turnId: 'turn-1', type: 'activity' as const, activityKind: 'commandExecution', title: 'Command' },
+        { id: 'message-middle', turnId: 'turn-1', type: 'user-message' as const, text: 'Middle adjustment' },
+        { id: 'activity-after', turnId: 'turn-1', type: 'activity' as const, activityKind: 'fileChange', title: 'File change' },
+        { id: 'message-last', turnId: 'turn-1', type: 'user-message' as const, text: 'Last adjustment' },
+        { id: 'ai-final', turnId: 'turn-1', type: 'ai-message' as const, text: 'Final response' },
+      ],
+    },
+  };
+
+  const items = detailItems(multiMessageSession, [], undefined, undefined, timelines, true);
+
+  expect(items.map((item) => item.role)).toEqual(['user', 'history', 'assistant']);
+  expect(items[0]).toEqual(expect.objectContaining({
+    text: 'Initial prompt\n\nMiddle adjustment\n\nLast adjustment',
+    promptMessages: expect.arrayContaining([
+      expect.objectContaining({ id: 'message-first' }),
+      expect.objectContaining({ id: 'message-middle' }),
+      expect.objectContaining({ id: 'message-last' }),
+    ]),
+  }));
+  expect(items[1].history?.map((item) => [item.role, item.messageId])).toEqual([
+    ['assistant', 'ai-progress'],
+    ['activity', undefined],
+    ['user', 'message-middle'],
+    ['activity', undefined],
+    ['user', 'message-last'],
+  ]);
+});
+
+test('Turn prompt collapses middle adjustments, keeps the latest one visible, and copies the whole prompt', async () => {
+  const multiMessageSession = {
+    ...session,
+    currentTool: undefined,
+    status: 'idle' as const,
+    subAgents: [],
+    turns: [AiSessionTurnSchema.parse({
+      ...session.turns![0],
+      status: 'completed',
+      userPrompt: 'Initial prompt',
+      lastMessage: 'Final response',
+      userMessages: [
+        { id: 'message-first', text: 'Initial prompt', attachments: [] },
+        { id: 'message-middle', text: 'Middle adjustment', attachments: [] },
+        { id: 'message-last', text: 'Last adjustment', attachments: [] },
+      ],
+    })],
+  };
+  const copy = jest.spyOn(Clipboard, 'setStringAsync').mockResolvedValue(true);
+  const screen = await render(<SessionDetail messages={[]} session={multiMessageSession} />);
+
+  expect(screen.getByText('Initial prompt')).toBeTruthy();
+  expect(screen.queryByText('Middle adjustment')).toBeNull();
+  expect(screen.getByText('Last adjustment')).toBeTruthy();
+
+  await fireEvent.press(screen.getByTestId('session-prompt-history-toggle'));
+  await waitFor(() => expect(screen.getByText('Middle adjustment')).toBeTruthy());
+
+  await fireEvent.press(within(screen.getByTestId('session-message-actions-user')).getByLabelText('Copy'));
+  expect(copy).toHaveBeenCalledWith('Initial prompt\n\nMiddle adjustment\n\nLast adjustment');
+
+  copy.mockRestore();
+  await screen.unmount();
+});
+
 test('resource activity selects the latest streamed or historical AI message', () => {
   const multiTurn = ControlPlaneAiSessionSummarySchema.parse({
     ...session,
@@ -1354,6 +1442,33 @@ test('active Turn keeps elapsed time separate from recovered current activity', 
   expect(projected[2].history?.map((item) => item.role)).toEqual(['activity']);
 });
 
+test('active Turn keeps a follow-up adjustment visible before current activity', () => {
+  const activeSession = {
+    ...session,
+    turns: [AiSessionTurnSchema.parse({
+      ...session.turns![0],
+      userMessages: [
+        { id: 'message-first', text: 'Please **test** this', attachments: [] },
+        { id: 'message-followup', text: 'Also check the mobile view', attachments: [] },
+      ],
+    })],
+  };
+  const projected = detailItems(activeSession, [], undefined, undefined, {
+    'turn-1': {
+      status: 'ready',
+      items: [
+        { id: 'message-first', turnId: 'turn-1', type: 'user-message', text: 'Please **test** this' },
+        { id: 'message-followup', turnId: 'turn-1', type: 'user-message', text: 'Also check the mobile view' },
+        { id: 'command', turnId: 'turn-1', type: 'activity', activityKind: 'commandExecution', title: 'Command', status: 'running', input: 'pnpm test' },
+      ],
+    },
+  }, true, true);
+
+  expect(projected.map((item) => item.role)).toEqual(['user', 'user', 'history', 'current']);
+  expect(projected[1]).toEqual(expect.objectContaining({ adjustment: true, text: 'Also check the mobile view' }));
+  expect(projected[3].history?.map((item) => item.role)).toEqual(['activity']);
+});
+
 test('turn mode replaces the previous assistant item when a new item starts', () => {
   const messages = [
     { instanceId: 'instance-1', sessionId: 'session-1', turnId: 'turn-1', itemId: 'item-z', receivedText: 'Earlier assistant message', status: 'complete' as const, updatedAt: '2026-08-05T00:01:00.000Z' },
@@ -1389,7 +1504,7 @@ test('detail navigates one authoritative turn and applies streaming only to late
   await fireEvent(screen.getByTestId('session-detail-scroll'), 'layout', { nativeEvent: { layout: { height: 500, width: 390 } } });
   await waitFor(() => screen.getByText('Second prompt'));
   expect(conversationDetailItems(multiTurn, []).map((item) => item.id)).toEqual([
-    'turn-1:user', 'turn-1:timeline-history', 'turn-1:assistant', 'turn-2:user', 'turn-2:assistant',
+    'turn-1:prompt', 'turn-1:timeline-history', 'turn-1:assistant', 'turn-2:prompt', 'turn-2:assistant',
   ]);
   screen.getByText('First prompt');
   screen.getByText('shell · pnpm test');
@@ -3500,6 +3615,16 @@ test('touching outside the composer dismisses the keyboard', async () => {
   await fireEvent(screen.getByTestId('session-content'), 'touchStart');
   expect(dismiss).toHaveBeenCalledTimes(1);
   dismiss.mockRestore();
+});
+
+test('starting a session content drag dismisses the composer keyboard', async () => {
+  const dismiss = jest.fn();
+  const screen = await render(<SessionDetail messages={[]} onScrollBeginDrag={dismiss} session={session} />);
+  const list = screen.getByTestId('session-detail-scroll');
+
+  await fireEvent(list, 'scrollBeginDrag');
+
+  expect(dismiss).toHaveBeenCalledTimes(1);
 });
 
 test('floating composer follows the keyboard without creating an opaque layout section', async () => {

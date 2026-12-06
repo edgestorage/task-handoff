@@ -10,6 +10,7 @@ export type SessionComposerProps = {
   actionLabel?: string;
   actionBusy: boolean;
   actionDisabled: boolean;
+  blurRequestKey?: number;
   cancelEditLabel?: string;
   commandTrigger?: string;
   editable: boolean;

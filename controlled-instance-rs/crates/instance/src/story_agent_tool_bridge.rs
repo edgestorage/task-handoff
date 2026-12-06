@@ -390,7 +390,11 @@ mod tests {
         }))
         .expect("unknown fields are ignored");
         assert_eq!(invocation.provider, "opencode");
-        assert!(invocation.arguments.as_object().expect("arguments").is_empty());
+        assert!(invocation
+            .arguments
+            .as_object()
+            .expect("arguments")
+            .is_empty());
     }
 
     #[test]

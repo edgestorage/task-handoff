@@ -10,11 +10,12 @@ import { useComposerMentions, type ComposerMentionContext } from '../src/ai-sess
 
 const mockReplace = jest.fn().mockResolvedValue(true);
 const mockIsCurrent = jest.fn().mockResolvedValue(true);
+const mockBlur = jest.fn().mockResolvedValue(undefined);
 jest.mock('../modules/task-handoff-composer', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   const { View } = jest.requireActual<typeof import('react-native')>('react-native');
   return { NativeComposer: React.forwardRef((props: object, ref) => {
-    React.useImperativeHandle(ref, () => ({ replaceRange: mockReplace, isCurrent: mockIsCurrent }));
+    React.useImperativeHandle(ref, () => ({ blurInput: mockBlur, replaceRange: mockReplace, isCurrent: mockIsCurrent }));
     return <View {...props} />;
   }) };
 });
@@ -72,6 +73,25 @@ test('native editor fills the measured input frame with explicit dimensions', as
   await fireEvent(screen.getByTestId('native-frame'), 'layout', { nativeEvent: { layout: { height: 67, width: 311, x: 0, y: 0 } } });
   expect(StyleSheet.flatten(screen.getByTestId('native').props.style)).toMatchObject({ height: 67, width: 311 });
   expect(screen.getByTestId('native').props.verticalAlignment).toBe('center');
+});
+
+test('native editor can release its native first responder', async () => {
+  const editor = await renderHook(() => useNativeComposerInput({ enabled: true, text: '', onChange: () => undefined }));
+  const screen = await render(<NativeComposerInput
+    registerInput={editor.result.current.registerInput}
+    document={editor.result.current.document}
+    onSnapshot={editor.result.current.onSnapshot}
+    editable
+    inputLabel="Prompt"
+    placeholder="Prompt"
+    onFocusChange={() => undefined}
+    testID="native"
+  />);
+  await fireEvent(screen.getByTestId('native-frame'), 'layout', { nativeEvent: { layout: { height: 67, width: 311, x: 0, y: 0 } } });
+
+  await act(async () => { editor.result.current.blur(); });
+
+  expect(mockBlur).toHaveBeenCalledTimes(1);
 });
 
 test('native editor receives the exact selection and target, without echoing edits or submitting', async () => {

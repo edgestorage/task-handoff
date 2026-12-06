@@ -283,8 +283,8 @@ test("embedded browser device mode resizes the real guest and mirrors Agent emul
   assert.match(browser, /\.embedded-browser-pages-active, \.embedded-browser-device-toggle-active, \.embedded-browser-agent-access-active \{ color: var\(--text\); background: var\(--surface-hover\); \}/);
   assert.doesNotMatch(browser, /:value="deviceMetrics\.(?:width|height)"[\s\S]{0,120}?:disabled="deviceControlBusy"/);
   assert.match(browser, /class="embedded-browser-surface" :class="\{ 'device-mode': deviceMode \}"/);
-  assert.match(browser, /\.embedded-browser-surface\.device-mode \.embedded-browser-device-stage \{[^}]*background: #16181d/);
-  assert.match(browser, /\.embedded-browser-surface\.device-mode \.embedded-browser-device-frame \{[^}]*border: 0;[^}]*border-radius: 18px;[^}]*box-shadow: 0 20px 60px/);
+  assert.match(browser, /\.embedded-browser-surface\.device-mode \.embedded-browser-device-stage \{[^}]*background: var\(--surface-subtle\)/);
+  assert.match(browser, /\.embedded-browser-surface\.device-mode \.embedded-browser-device-frame \{[^}]*border: 0;[^}]*border-radius: 18px;[^}]*box-shadow: var\(--shadow-panel\)/);
   assert.doesNotMatch(browser, /\.embedded-browser\.device-mode/);
   assert.match(browser, /Emulation\.setDeviceMetricsOverride/);
   assert.match(browser, /Emulation\.clearDeviceMetricsOverride/);

@@ -18,7 +18,7 @@
   ],
   "versions": "178ddcb1a64c5420892abc81f619a07370cd31832d96807842a69d97d8fc0543",
   "relayFrame": "137ceea18f38a3261b46b854b67e02811ff5785b02907a8f4c98d82c1e756460",
-  "deviceAuth": "333892e913eabfbdb1b3d8f3c16f209d92029c608be5e42a3ecaa96d6bd5eece",
+  "deviceAuth": "d8d4d13a5acadd2af4228042097e13f42eef876915c8776c87aae887e69f67ce",
   "exports": {
     "host": {
       "account": [
@@ -509,6 +509,7 @@
       "mobile": [],
       "mobile-client": [
         "MOBILE_PUBLIC_PROVIDERS_PATH",
+        "MOBILE_REFRESH_RECOVERY_PATH",
         "OfficialApiInput",
         "OfficialMobileAccountClient",
         "OfficialProviderId",

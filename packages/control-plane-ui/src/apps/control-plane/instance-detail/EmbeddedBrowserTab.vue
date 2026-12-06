@@ -1493,11 +1493,11 @@ async function revokeCreationContextForOwnPanel(panel: EmbeddedBrowserCreationPa
 .embedded-browser-device-field input:focus { border-color: var(--brand-accent); box-shadow: 0 0 0 2px var(--brand-accent-soft); }
 .embedded-browser-device-times { flex: 0 0 auto; font-size: 12px; }
 .embedded-browser-device-stage { position: relative; display: flex; min-width: 0; min-height: 0; flex: 1; align-items: safe center; justify-content: safe center; overflow: auto; background: #fff; }
-.embedded-browser-surface.device-mode { background: #16181d; }
-.embedded-browser-surface.device-mode .embedded-browser-device-stage { padding: 24px; background: #16181d; }
+.embedded-browser-surface.device-mode { background: var(--surface-subtle); }
+.embedded-browser-surface.device-mode .embedded-browser-device-stage { padding: 24px; background: var(--surface-subtle); }
 .embedded-browser-device-scaler { position: relative; flex: none; width: 100%; height: 100%; margin: auto; }
 .embedded-browser-device-frame { position: relative; width: 100%; height: 100%; min-width: 0; min-height: 0; container-type: inline-size; overflow: hidden; background: #fff; }
-.embedded-browser-surface.device-mode .embedded-browser-device-frame { border: 0; border-radius: 18px; box-shadow: 0 20px 60px rgb(0 0 0 / 32%); }
+.embedded-browser-surface.device-mode .embedded-browser-device-frame { border: 0; border-radius: 18px; box-shadow: var(--shadow-panel); }
 .embedded-browser-state { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; background: var(--surface); color: var(--text-muted); font-size: 12px; }
 .embedded-browser-state > svg { color: var(--status-danger); }
 .embedded-browser-state-message { max-width: 420px; margin: 0; text-align: center; color: var(--text); font-size: 13px; }

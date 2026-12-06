@@ -61,11 +61,12 @@ export function useNativeComposerInput({ enabled, text, mentions, onChange }: {
     }).catch(() => undefined);
   };
 
+  const blur = useCallback(() => { void ref.current?.blurInput().catch(() => undefined); }, []);
   const focus = useCallback((cursor?: number) => { void ref.current?.focusInput(cursor).catch(() => undefined); }, []);
   const replace = useCallback((revision: number, start: number, end: number, replacement: string) => (
     ref.current?.replaceRange(revision, start, end, replacement) ?? Promise.resolve(false)
   ), []);
-  return { registerInput, focus, replace, snapshot, document: revision.input, onSnapshot, runWhenCurrent, composing: enabled && (!snapshot || snapshot.composing) };
+  return { registerInput, blur, focus, replace, snapshot, document: revision.input, onSnapshot, runWhenCurrent, composing: enabled && (!snapshot || snapshot.composing) };
 }
 
 export function NativeComposerInput({ registerInput, document, onSnapshot, editable, inputLabel, placeholder, verticalAlignment = 'top', onFocusChange, onContentHeight, onMenuKey, style, testID }: {

@@ -18,6 +18,7 @@ public final class TaskHandoffComposerModule: Module {
       Prop("placeholderColor") { (view: TaskHandoffComposerView, color: UIColor) in view.placeholder.textColor = color }
       Prop("menuOpen") { (view: TaskHandoffComposerView, open: Bool) in view.editor.menuOpen = open }
 
+      AsyncFunction("blurInput") { (view: TaskHandoffComposerView) in view.blur() }.runOnQueue(.main)
       AsyncFunction("focusInput") { (view: TaskHandoffComposerView, cursor: Int?) in view.focus(cursor: cursor) }.runOnQueue(.main)
       AsyncFunction("isCurrent") { (view: TaskHandoffComposerView, revision: Int) in view.isCurrent(revision) }.runOnQueue(.main)
       AsyncFunction("replaceRange") { (view: TaskHandoffComposerView, revision: Int, start: Int, end: Int, replacement: String) in
@@ -135,6 +136,10 @@ final class TaskHandoffComposerView: ExpoView, UITextViewDelegate, UIGestureReco
     editor.undoManager?.removeAllActions(withTarget: editor)
     applying = false
     scheduleSnapshot()
+  }
+
+  func blur() {
+    editor.resignFirstResponder()
   }
 
   func focus(cursor: Int?) {

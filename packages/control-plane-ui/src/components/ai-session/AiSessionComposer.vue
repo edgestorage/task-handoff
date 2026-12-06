@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { supportsAiSessionMentionReferenceKind } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import { formatBytes, formatNumber } from "../../i18n/presentation";
 import type { SupportedLocale } from "../../i18n/locale";
 import { AppWindow, ArrowUp, Box, Check, Copy, CornerDownRight, File, FileText, Folder, Globe2, Hand, LoaderCircle, MessagesSquare, Minimize2, Pencil, Plus, Puzzle, ScanSearch, ShieldAlert, ShieldCheck, Square, SquareTerminal, Target, TriangleAlert, WandSparkles, X } from "@lucide/vue";
 import { PopoverAnchor } from "reka-ui";
-import type { AiSessionCommandInput, AiSessionPermissionMode } from "@task-handoff/protocol/ai-sessions";
+import type { AiSessionCommandInput, AiSessionPermissionMode, AiSessionReference } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionModelSelection, AiSessionNextInputSuggestion, AiSessionNextInputSuggestionError, AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionModelGroup } from "@task-handoff/control-plane-client";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
@@ -30,6 +30,7 @@ import AiSessionComposerInput from "./AiSessionComposerInput.vue";
 import type { composerDraft } from "./composerDocument";
 import { fitComposerInputHeight } from "./composerInputLayout";
 import { composerHoverMentionSupported, hoverMentionListEntries, useComposerHoverMentionController } from "./hoverMention";
+import { composerMentionNavigationKey, type AiSessionMentionReferenceAction, type ComposerMentionNavigation } from "./resourceMentionNavigation";
 
 export type AiSessionComposerAttachment = {
   id: string;
@@ -61,6 +62,8 @@ const props = defineProps<{
   mentionContext?: AiSessionMentionContext;
   maxFileAttachmentBytes?: number;
   mentionTrigger?: string;
+  mentionOpenPath?: (path: string) => void;
+  mentionReferenceAction?: (reference: AiSessionReference) => AiSessionMentionReferenceAction | undefined;
   commandTrigger?: string;
   sessionBusy?: boolean;
   provider?: string;
@@ -108,6 +111,16 @@ const MAX_TOTAL_ATTACHMENT_BYTES = 40 * 1024 * 1024;
 const SUPPORTED_IMAGE_MIME = new Set(["image/bmp", "image/gif", "image/jpeg", "image/png", "image/webp"]);
 const composerEl = ref<HTMLFormElement>();
 const inputEl = ref<InstanceType<typeof AiSessionComposerInput>>();
+const mentionNavigation = computed<ComposerMentionNavigation | undefined>(() => {
+  if (!props.mentionOpenPath && !props.mentionReferenceAction) return undefined;
+  return {
+    openPath: props.mentionOpenPath
+      ? (path) => props.mentionOpenPath?.(path.split("/").map(encodeURIComponent).join("/"))
+      : undefined,
+    referenceAction: props.mentionReferenceAction,
+  };
+});
+provide(composerMentionNavigationKey, mentionNavigation);
 const inputFocused = ref(false);
 const inputKey = computed(() => {
   const context = props.mentionContext;
@@ -212,7 +225,10 @@ const INPUT_HINT_BADGE_WIDTH_ANIMATION_MS = 140;
 const inputHintBadgeEl = ref<HTMLElement>();
 const hoverMentionNameEl = ref<HTMLElement>();
 const inputHintBadgeWidth = ref(0);
-const suggestionInputStyle = computed(() => inputHintBadgeActive.value
+const inputHintReservesInputSpace = computed(() => (
+  inputHintBadgeMode.value === "suggestion" || inputHintBadgeMode.value === "suggestion-error"
+));
+const suggestionInputStyle = computed(() => inputHintBadgeActive.value && inputHintReservesInputSpace.value
   ? { "--ai-composer-input-padding-right": `${(inputHintBadgeWidth.value || INPUT_HINT_BADGE_FALLBACK_WIDTH) + 28}px` }
   : undefined);
 let stopInputHintBadgeResize: (() => void) | undefined;
@@ -1647,6 +1663,7 @@ watch(() => props.busy, (busy) => {
 }
 
 .ai-session-composer__input-anchor {
+  position: relative;
   min-width: 0;
   min-height: calc(
     var(--ai-composer-min-rows, 2) * var(--ai-composer-input-line-height) * var(--ai-composer-input-font-size)

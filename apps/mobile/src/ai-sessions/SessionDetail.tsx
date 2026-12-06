@@ -4,7 +4,7 @@ import * as Clipboard from 'expo-clipboard';
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import { Check, ChevronRight, Copy, ListTree, Split, Timer } from 'lucide-react-native';
 import { aiSessionElapsedSeconds, aiSessionStatusGroup, isAiSessionApprovalPending, localizedAiSessionToolName, type ControlPlaneAiSessionSummary, type ControlPlaneClient } from '@task-handoff/control-plane-client';
-import { isAiSessionRetryActivity, type AiSessionTimelineActivity, type AiSessionTimelineItem, type AiSessionTurn, type AiSessionConversationAttachment, type AiSessionMentionSpan } from '@task-handoff/protocol/ai-sessions';
+import { isAiSessionRetryActivity, type AiSessionTimelineActivity, type AiSessionTimelineItem, type AiSessionTurn, type AiSessionConversationAttachment, type AiSessionMentionSpan, type AiSessionUserMessageDetail } from '@task-handoff/protocol/ai-sessions';
 
 import { MarkdownContent } from '../components/MarkdownContent';
 import { Icon } from '../components/Icon';
@@ -55,7 +55,7 @@ export const conversationListOptions = {
   maintainScrollAtEnd: true,
   maintainVisibleContentPosition: true,
 } as const;
-type DetailTurn = Pick<AiSessionTurn, 'id' | 'providerTurnId' | 'status' | 'startedAt' | 'updatedAt' | 'completedAt'>;
+type DetailTurn = Pick<AiSessionTurn, 'id' | 'providerTurnId' | 'status' | 'startedAt' | 'updatedAt' | 'completedAt' | 'userPrompt' | 'userMessages'>;
 
 type DetailItem = {
   id: string;
@@ -66,6 +66,10 @@ type DetailItem = {
   messageId?: string;
   attachments?: AiSessionConversationAttachment[];
   mentions?: AiSessionMentionSpan[];
+  /** Present only on the aggregated Turn prompt. Follow-up messages stay in timeline order. */
+  promptMessages?: readonly AiSessionUserMessageDetail[];
+  /** A user message inserted after the primary prompt, kept inside timeline history. */
+  adjustment?: boolean;
   activities?: AiSessionTimelineActivity[];
   disclosureKey?: string;
   history?: DetailItem[];
@@ -115,6 +119,8 @@ export function sameDetailItem(left: DetailItem, right: DetailItem) {
     && left.messageId === right.messageId
     && sameDetailValue(left.attachments, right.attachments)
     && sameDetailValue(left.mentions, right.mentions)
+    && sameDetailValue(left.promptMessages, right.promptMessages)
+    && left.adjustment === right.adjustment
     && sameDetailValue(left.activities, right.activities)
     && left.disclosureKey === right.disclosureKey
     && sameDetailValue(left.history, right.history)
@@ -169,6 +175,7 @@ export function SessionDetail({
   onRetryContent,
   recovering = false,
   keyboardViewportRevision = 0,
+  onScrollBeginDrag,
   instanceName,
   appSessions,
   aiSessions,
@@ -215,6 +222,7 @@ export function SessionDetail({
   /** The session is expected to reappear after a transient connection recovery. */
   recovering?: boolean;
   keyboardViewportRevision?: number;
+  onScrollBeginDrag?(): void;
   instanceName?: string;
   appSessions?: readonly Record<string, unknown>[];
   aiSessions?: readonly Record<string, unknown>[];
@@ -585,6 +593,7 @@ export function SessionDetail({
           onMomentumScrollEnd={finishProgrammaticScroll}
           onScroll={handleScroll}
           onScrollBeginDrag={() => {
+            onScrollBeginDrag?.();
             userDragging.current = true;
             remoteDesktopExpansionFollow.current = false;
             remoteDesktopExpansionScrollStarted.current = false;
@@ -616,6 +625,7 @@ export function SessionDetail({
           onMomentumScrollEnd={finishProgrammaticScroll}
           onScroll={handleScroll}
           onScrollBeginDrag={() => {
+            onScrollBeginDrag?.();
             userDragging.current = true;
             remoteDesktopExpansionFollow.current = false;
             remoteDesktopExpansionScrollStarted.current = false;
@@ -708,28 +718,12 @@ export function detailItems(
     const timeline = timelines[turn.id];
     const hasTimeline = Boolean(timeline?.items.length);
     const active = isLatest && ['running', 'waiting'].includes(session.status);
+    const promptMessages = userPromptMessages(turn);
     let items = hasTimeline
-      ? turnTimelineDetailItems(turn, timeline.items)
+      ? turnTimelineDetailItems(turn, timeline.items, promptMessages)
       : [];
-    // Turn bodies retain the authoritative message IDs and attachment metadata,
-    // independently of the lazily loaded process timeline (also in v0.0.49).
-    if (turn.userMessages?.length) {
-      items = [
-        ...turn.userMessages.map((message): DetailItem => ({
-          id: `timeline:${message.id}`,
-          role: 'user',
-          text: message.text,
-          messageId: message.id,
-          attachments: message.attachments,
-          mentions: message.mentions,
-          actions: { timestamp: turn.startedAt },
-        })),
-        ...items.filter((item) => item.role !== 'user'),
-      ];
-    }
-    if (turn.userPrompt?.trim() && !items.some((item) => item.role === 'user')) {
-      items.unshift({ id: `${turn.id}:user`, role: 'user', text: turn.userPrompt, actions: { timestamp: turn.startedAt } });
-    }
+    items = removePrimaryTimelinePrompt(items, promptMessages);
+    if (promptMessages.length) items.unshift(promptDetailItem(turn, promptMessages));
     const streamed = isLatest ? activeMobileStreamingMessage(messages, turn) : undefined;
     const hasStreamedText = Boolean(streamed?.receivedText.trim());
     const response = hasStreamedText ? streamed!.receivedText : turn.lastMessage?.trim() || turn.summary?.trim();
@@ -757,7 +751,10 @@ export function detailItems(
     let projected = hasTimeline ? compactMobileTimeline(items, turn, active) : items;
     if ((!active || timelineEnabled) && !projected.some((item) => item.role === 'history')) {
       const responseIndex = projected.findIndex((item) => item.role === 'assistant');
-      projected.splice(responseIndex < 0 ? Math.min(1, projected.length) : responseIndex, 0, {
+      const historyIndex = responseIndex >= 0
+        ? responseIndex
+        : Math.max(1, projected.findLastIndex((item) => item.role === 'user') + 1);
+      projected.splice(historyIndex, 0, {
         id: `${turn.id}:timeline-history`,
         role: 'history',
         history: [],
@@ -783,8 +780,39 @@ export function conversationDetailItems(session: ControlPlaneAiSessionSummary | 
   return turns.flatMap((_turn, index) => detailItems(session, messages, index, t, timelines, timelineEnabled, timelineHistoryEnabled, toolActivityWindows));
 }
 
-function turnTimelineDetailItems(turn: DetailTurn, timeline: readonly AiSessionTimelineItem[]): DetailItem[] {
+function userPromptMessages(turn: DetailTurn): AiSessionUserMessageDetail[] {
+  const messages = (turn.userMessages ?? []).filter((message) => message.text.trim() || message.attachments.length);
+  if (messages.length) return messages;
+  const text = turn.userPrompt?.trim();
+  return text ? [{ id: `${turn.id}:user-summary`, text, attachments: [] }] : [];
+}
+
+function joinUserPromptText(messages: readonly AiSessionUserMessageDetail[]) {
+  return messages.map((message) => message.text.trim()).filter(Boolean).join('\n\n');
+}
+
+function promptDetailItem(turn: DetailTurn, messages: readonly AiSessionUserMessageDetail[]): DetailItem {
+  return {
+    id: `${turn.id}:prompt`,
+    role: 'user',
+    text: joinUserPromptText(messages),
+    promptMessages: messages,
+    actions: { timestamp: turn.startedAt },
+  };
+}
+
+function removePrimaryTimelinePrompt(items: DetailItem[], messages: readonly AiSessionUserMessageDetail[]) {
+  const primary = messages[0];
+  if (!primary) return items;
+  const matchingIndex = items.findIndex((item) => item.role === 'user' && item.messageId === primary.id);
+  const primaryIndex = matchingIndex >= 0 ? matchingIndex : items.findIndex((item) => item.role === 'user');
+  if (primaryIndex < 0) return items;
+  return [...items.slice(0, primaryIndex), ...items.slice(primaryIndex + 1)];
+}
+
+function turnTimelineDetailItems(turn: DetailTurn, timeline: readonly AiSessionTimelineItem[], promptMessages: readonly AiSessionUserMessageDetail[] = []): DetailItem[] {
   const identities = new Set([turn.id, turn.providerTurnId].filter(Boolean));
+  const promptMessagesById = new Map(promptMessages.map((message) => [message.id, message]));
   const items: DetailItem[] = [];
   for (const item of timeline) {
     if (!identities.has(item.turnId)) continue;
@@ -801,32 +829,41 @@ function turnTimelineDetailItems(turn: DetailTurn, timeline: readonly AiSessionT
         activities: [item],
         disclosureKey: `${turn.id}:activities:${previous?.id ?? 'start'}`,
       });
+    } else if (item.type === 'user-message') {
+      const detail = promptMessagesById.get(item.id);
+      items.push({
+        id: `timeline:${item.id}`,
+        role: 'user',
+        text: item.text,
+        messageId: item.id,
+        attachments: item.attachments ?? detail?.attachments,
+        mentions: detail?.text === item.text ? detail.mentions : undefined,
+        adjustment: true,
+      });
     } else items.push({
       id: `timeline:${item.id}`,
-      role: item.type === 'user-message' ? 'user' : 'assistant',
+      role: 'assistant',
       text: item.text,
       messageId: item.id,
-      attachments: item.type === 'user-message' ? item.attachments : undefined,
-      actions: item.type === 'user-message' ? { timestamp: turn.startedAt } : undefined,
     });
   }
   return items;
 }
 
 function compactMobileTimeline(items: DetailItem[], turn: DetailTurn, active: boolean) {
-  const userMessages = items.filter((item) => item.role === 'user');
+  const promptItems = items.filter((item) => item.promptMessages);
   const latestResponseIndex = items.findLastIndex((item) => item.role === 'assistant');
   const retryWarning = items.findLast((item) => item.role === 'warning');
   if (latestResponseIndex < 0 && active) return items;
   // Like Web's active-only tool disclosure, only the active latest turn owns
-  // trailing activity. Keep terminal activity in process history, even when
-  // the live timeline has not received the final assistant message yet.
-  const history = items.filter((item, index) => item.role !== 'user' && index !== latestResponseIndex
+  // trailing activity. Follow-up user messages remain in event order, while
+  // terminal activity stays in process history until the final response lands.
+  const history = items.filter((item, index) => !item.promptMessages && index !== latestResponseIndex
     && item.role !== 'warning' && item.role !== 'error' && (!active || index < latestResponseIndex));
-  const trailing = items.filter((item, index) => item.role !== 'user' && index > latestResponseIndex
-    && item.role !== 'warning' && (active || item.role === 'error'));
+  const trailing = items.filter((item, index) => !item.promptMessages && index > latestResponseIndex
+    && item.role !== 'warning' && (active || item.role === 'error' || item.role === 'user'));
   return [
-    ...userMessages,
+    ...promptItems,
     ...(history.length ? [{ id: `${turn.id}:timeline-history`, role: 'history' as const, history, turn }] : []),
     ...(latestResponseIndex >= 0 ? [items[latestResponseIndex]] : []),
     ...trailing,
@@ -853,6 +890,9 @@ function appendCurrentActivity(items: DetailItem[], text: string, turn: DetailTu
   const splitIndex = responseIndex >= 0 ? responseIndex + 1 : historyIndex >= 0 ? historyIndex + 1 : Math.min(1, items.length);
   const trailing = items.slice(splitIndex).filter((item) => item.role !== 'error' && item.role !== 'warning');
   const notices = items.slice(splitIndex).filter((item) => item.role === 'error' || item.role === 'warning');
+  // Current tool text replaces trailing activity snapshots, but user adjustments
+  // sent during the active Turn remain visible in their event order.
+  const preserved = trailing.filter((item) => item.role === 'user');
   const activityHistory: DetailItem[] = window
     ? window.status === 'ready' && window.items.length
       ? [{ id: `${turn.id}:tool-window`, role: 'activity', activities: [...window.items], disclosureKey: `${turn.id}:tool-window` }]
@@ -870,6 +910,7 @@ function appendCurrentActivity(items: DetailItem[], text: string, turn: DetailTu
   };
   return [
     ...items.slice(0, splitIndex),
+    ...preserved,
     currentActivity,
     ...notices,
   ];
@@ -902,29 +943,16 @@ function DetailItemContent({
 }) {
   const { colors } = useMobileTheme();
   const { t } = useI18n();
-  const resourceMentionNavigation = useContext(ResourceMentionNavigationContext);
   if (item.role === 'activity') return <TimelineActivityGroup activities={item.activities ?? []} disclosureKey={item.disclosureKey ?? item.id} />;
   if (item.role === 'history') return <TimelineHistory disclosureKey={item.id} error={item.historyError} items={item.history ?? []} onAddToConversation={onAddToConversation} onLoad={item.turn && onLoadTimeline ? () => onLoadTimeline(item.turn!) : undefined} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} onRetry={item.turn && onRetryTimeline ? () => onRetryTimeline(item.turn!) : undefined} status={item.historyStatus} turn={item.turn} />;
   if (item.role === 'current') return <TimelineCurrentActivity item={item} onLoad={item.turn && onLoadToolActivity ? () => onLoadToolActivity(item.turn!) : undefined} onAddToConversation={onAddToConversation} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} />;
-  if (item.role === 'user') return <View style={styles.userMessage}>
-    {item.messageId && item.attachments?.length ? <MessageAttachments attachments={item.attachments} messageId={item.messageId} /> : null}
-    {item.text?.trim() ? <View style={[conversation ? styles.conversationUser : styles.promptBlock, { backgroundColor: colors.workbenchSelectionBackground }]} testID="session-user-message">
-      <CollapsibleUserMessage contentKey={item.text} key={item.id}>
-        <SessionUserMessageContent
-          aiSessions={resourceMentionNavigation.aiSessions}
-          appSessions={resourceMentionNavigation.appSessions}
-          instanceId={resourceMentionNavigation.instanceId}
-          mentions={item.mentions}
-          onOpenAiSession={resourceMentionNavigation.onOpenAiSession}
-          onOpenBuiltinBrowser={onOpenBuiltinBrowser}
-          onOpenFile={onOpenFile}
-          onOpenTerminal={resourceMentionNavigation.onOpenTerminal}
-          text={item.text}
-        />
-      </CollapsibleUserMessage>
-    </View> : null}
-    <MessageActions item={item} onContinueFromTurn={onContinueFromTurn} />
-  </View>;
+  if (item.role === 'user') return <UserMessageItem
+    conversation={conversation}
+    item={item}
+    onContinueFromTurn={onContinueFromTurn}
+    onOpenBuiltinBrowser={onOpenBuiltinBrowser}
+    onOpenFile={onOpenFile}
+  />;
   const messageActionsVisible = Boolean(item.actions && item.text);
   if (conversation && item.role === 'assistant') return <View style={styles.assistantMessage}><View style={styles.conversationResponse}><MarkdownContent onAddToConversation={onAddToConversation} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} streamKey={item.streamKey} streaming={item.streaming} trimEnd={timelineNested || trimEnd || messageActionsVisible}>{item.text ?? ''}</MarkdownContent></View><MessageActions item={item} onContinueFromTurn={onContinueFromTurn} /></View>;
   if (item.role === 'assistant') return <View style={styles.assistantMessage}><View style={styles.responseBlock}><MarkdownContent onAddToConversation={onAddToConversation} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} streamKey={item.streamKey} streaming={item.streaming} trimEnd={timelineNested || trimEnd || messageActionsVisible}>{item.text ?? ''}</MarkdownContent></View><MessageActions item={item} onContinueFromTurn={onContinueFromTurn} /></View>;
@@ -945,6 +973,104 @@ const MemoizedDetailItemContent = memo(DetailItemContent, (previous, next) => (
   && previous.onOpenFile === next.onOpenFile
   && previous.onRetryTimeline === next.onRetryTimeline
 ));
+
+type UserMessageSegmentModel = {
+  id: string;
+  text: string;
+  attachments?: readonly AiSessionConversationAttachment[];
+  mentions?: readonly AiSessionMentionSpan[];
+};
+
+function UserMessageItem({
+  conversation,
+  item,
+  onContinueFromTurn,
+  onOpenBuiltinBrowser,
+  onOpenFile,
+}: {
+  conversation: boolean;
+  item: DetailItem;
+  onContinueFromTurn?(turn: DetailTurn): void;
+  onOpenBuiltinBrowser?(url: string): void | Promise<void>;
+  onOpenFile?(href: string): void | Promise<void>;
+}) {
+  const { colors } = useMobileTheme();
+  const { t } = useI18n();
+  const [historyExpanded, toggleHistory] = useSessionDisclosure(`${item.id}:adjustments`);
+  const promptMessages = item.promptMessages?.length ? item.promptMessages : undefined;
+  const messageSegments: readonly UserMessageSegmentModel[] = promptMessages ?? (item.text?.trim() || item.attachments?.length ? [{
+    id: item.messageId ?? item.id,
+    text: item.text ?? '',
+    attachments: item.attachments,
+    mentions: item.mentions,
+  }] : []);
+  if (!messageSegments.length) return null;
+  const firstMessage = messageSegments[0];
+  const adjustments = messageSegments.slice(1);
+  const middleAdjustments = adjustments.slice(0, -1);
+  const lastAdjustment = adjustments[adjustments.length - 1];
+  return <View style={styles.userMessage}>
+    <View
+      style={[conversation ? styles.conversationUser : styles.promptBlock, { backgroundColor: colors.workbenchSelectionBackground }]}
+      testID={item.adjustment ? 'session-user-adjustment' : 'session-user-message'}
+    >
+      <UserMessageSegment message={firstMessage} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} />
+      {adjustments.length ? <>
+        {middleAdjustments.length ? <Pressable
+          accessibilityLabel={t('sessions.adjustmentHistory')}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: historyExpanded }}
+          onPress={toggleHistory}
+          style={({ pressed }) => [styles.promptHistoryToggle, pressed && styles.promptHistoryTogglePressed]}
+          testID="session-prompt-history-toggle"
+        >
+          <Text style={[styles.promptHistoryLabel, { color: colors.textMuted }]}>{t('sessions.adjustmentHistory')}</Text>
+          <DisclosureChevronDown color={colors.textMuted} expanded={historyExpanded} size={mobileWebMetric(12)} />
+        </Pressable> : <Text style={[styles.promptHistoryLabel, { color: colors.textMuted }]}>{t('sessions.adjustmentHistory')}</Text>}
+        <AnimatedDisclosure expanded={historyExpanded && Boolean(middleAdjustments.length)} spacing={mobileWebMetric(7)} testID="session-prompt-history">
+          <View style={[styles.promptHistoryContent, { borderLeftColor: colors.border }]} testID="session-prompt-history-items">
+            {middleAdjustments.map((message) => <UserMessageSegment
+              key={message.id}
+              message={message}
+              onOpenBuiltinBrowser={onOpenBuiltinBrowser}
+              onOpenFile={onOpenFile}
+            />)}
+          </View>
+        </AnimatedDisclosure>
+        {lastAdjustment ? <UserMessageSegment message={lastAdjustment} onOpenBuiltinBrowser={onOpenBuiltinBrowser} onOpenFile={onOpenFile} /> : null}
+      </> : null}
+    </View>
+    {item.adjustment ? null : <MessageActions item={item} onContinueFromTurn={onContinueFromTurn} />}
+  </View>;
+}
+
+function UserMessageSegment({
+  message,
+  onOpenBuiltinBrowser,
+  onOpenFile,
+}: {
+  message: UserMessageSegmentModel;
+  onOpenBuiltinBrowser?(url: string): void | Promise<void>;
+  onOpenFile?(href: string): void | Promise<void>;
+}) {
+  const resourceMentionNavigation = useContext(ResourceMentionNavigationContext);
+  return <View style={styles.promptMessage}>
+    {message.attachments?.length ? <MessageAttachments attachments={message.attachments} messageId={message.id} /> : null}
+    {message.text.trim() ? <CollapsibleUserMessage contentKey={message.text} key={message.id}>
+      <SessionUserMessageContent
+        aiSessions={resourceMentionNavigation.aiSessions}
+        appSessions={resourceMentionNavigation.appSessions}
+        instanceId={resourceMentionNavigation.instanceId}
+        mentions={message.mentions}
+        onOpenAiSession={resourceMentionNavigation.onOpenAiSession}
+        onOpenBuiltinBrowser={onOpenBuiltinBrowser}
+        onOpenFile={onOpenFile}
+        onOpenTerminal={resourceMentionNavigation.onOpenTerminal}
+        text={message.text}
+      />
+    </CollapsibleUserMessage> : null}
+  </View>;
+}
 
 function MessageActions({ item, onContinueFromTurn }: { item: DetailItem; onContinueFromTurn?(turn: DetailTurn): void }) {
   const { colors } = useMobileTheme();
@@ -1387,6 +1513,11 @@ const styles = StyleSheet.create({
   currentActivityLoading: { alignItems: 'center', minHeight: mobileWebType.bodyLine, justifyContent: 'center' },
   conversationEmpty: { paddingVertical: 32 },
   userMessage: { alignSelf: 'flex-end', maxWidth: '90%', minWidth: 0 },
+  promptMessage: { gap: mobileWebMetric(7), minWidth: 0 },
+  promptHistoryToggle: { alignItems: 'center', alignSelf: 'flex-start', flexDirection: 'row', gap: mobileWebMetric(3), minHeight: mobileWebMetric(20) },
+  promptHistoryTogglePressed: { opacity: 0.65 },
+  promptHistoryLabel: { fontSize: mobileWebType.meta, fontWeight: '400', letterSpacing: 0.2, lineHeight: mobileWebType.metaLine },
+  promptHistoryContent: { borderLeftWidth: StyleSheet.hairlineWidth, gap: mobileWebMetric(12), paddingLeft: mobileWebMetric(12) },
   assistantMessage: { alignSelf: 'stretch', minWidth: 0 },
   messageActions: { alignItems: 'center', flexDirection: 'row', gap: mobileWebMetric(6), marginTop: mobileWebMetric(4), minHeight: mobileWebMetric(26) },
   messageActionsUser: { justifyContent: 'flex-end' },
@@ -1395,9 +1526,9 @@ const styles = StyleSheet.create({
   messageCopy: { alignItems: 'center', borderRadius: 6, height: mobileWebMetric(26), justifyContent: 'center', width: mobileWebMetric(26) },
   messageActionButtons: { alignItems: 'center', flexDirection: 'row', gap: mobileWebMetric(2) },
   messageCopyPressed: { opacity: 0.62 },
-  promptBlock: { alignSelf: 'flex-end', borderRadius: 18, borderTopRightRadius: 6, paddingHorizontal: mobileWebMetric(14), paddingVertical: mobileWebMetric(12) },
+  promptBlock: { alignSelf: 'flex-end', borderRadius: 18, borderTopRightRadius: 6, gap: mobileWebMetric(7), paddingHorizontal: mobileWebMetric(14), paddingVertical: mobileWebMetric(12) },
   responseBlock: { alignSelf: 'stretch', paddingHorizontal: 2, paddingVertical: 4 },
-  conversationUser: { alignSelf: 'flex-end', borderRadius: 18, borderTopRightRadius: 6, paddingHorizontal: mobileWebMetric(14), paddingVertical: mobileWebMetric(12) },
+  conversationUser: { alignSelf: 'flex-end', borderRadius: 18, borderTopRightRadius: 6, gap: mobileWebMetric(7), paddingHorizontal: mobileWebMetric(14), paddingVertical: mobileWebMetric(12) },
   conversationResponse: { alignSelf: 'stretch', maxWidth: '98%', minWidth: 0, paddingHorizontal: 2, paddingVertical: 4 },
   errorBlock: { alignItems: 'flex-start', borderRadius: 12, flexDirection: 'row', gap: 8, padding: 12 },
   contentError: { alignItems: 'center', borderRadius: 12, flexDirection: 'row', gap: 8, padding: 12 },

@@ -6107,14 +6107,6 @@ fn decode_query_component(raw: &str) -> String {
 fn parse_config_sync_folders_query(raw: &str) -> Result<(Option<String>, u32), Vec<ZodIssue>> {
     let values = parse_query_object(raw);
     let mut issues = Vec::new();
-    let unknown = values
-        .keys()
-        .filter(|key| !matches!(key.as_str(), "path" | "depth"))
-        .cloned()
-        .collect::<Vec<_>>();
-    if !unknown.is_empty() {
-        issues.push(zod_unrecognized_keys(Vec::new(), unknown));
-    }
     let path = match values.get("path") {
         None => None,
         Some(Value::String(value)) => {
@@ -6350,12 +6342,6 @@ enum ConfigSyncValidationIssue {
         path: Vec<ConfigSyncValidationPath>,
         message: String,
     },
-    UnrecognizedKeys {
-        code: &'static str,
-        keys: Vec<String>,
-        path: Vec<ConfigSyncValidationPath>,
-        message: String,
-    },
 }
 
 #[derive(Debug, Serialize)]
@@ -6545,28 +6531,6 @@ fn config_sync_batch_request(
             None
         }
     };
-    let unknown = object
-        .keys()
-        .filter(|key| !matches!(key.as_str(), "direction" | "programIds" | "workspaceFolder"))
-        .cloned()
-        .collect::<Vec<_>>();
-    if !unknown.is_empty() {
-        let unknown_count = unknown.len();
-        let listed = unknown
-            .iter()
-            .map(|key| format!("\"{key}\""))
-            .collect::<Vec<_>>()
-            .join(", ");
-        issues.push(ConfigSyncValidationIssue::UnrecognizedKeys {
-            code: "unrecognized_keys",
-            keys: unknown,
-            path: vec![],
-            message: format!(
-                "Unrecognized key{}: {listed}",
-                if unknown_count == 1 { "" } else { "s" }
-            ),
-        });
-    }
     if !issues.is_empty() {
         return Err(issues);
     }
@@ -8735,18 +8699,6 @@ fn normalize_app_text_body(
             String::new()
         }
     };
-    let extra_keys = object
-        .keys()
-        .filter(|key| key.as_str() != field)
-        .map(|key| format!("\"{key}\""))
-        .collect::<Vec<_>>();
-    if !extra_keys.is_empty() {
-        issues.push(format!(
-            "body: Unrecognized key{}: {}",
-            if extra_keys.len() == 1 { "" } else { "s" },
-            extra_keys.join(", ")
-        ));
-    }
     if issues.is_empty() {
         Ok(value)
     } else {
@@ -9587,12 +9539,6 @@ enum ZodIssue {
         path: Vec<Value>,
         message: String,
     },
-    UnrecognizedKeys {
-        code: &'static str,
-        keys: Vec<String>,
-        path: Vec<Value>,
-        message: String,
-    },
     InvalidFormat {
         origin: &'static str,
         code: &'static str,
@@ -9618,7 +9564,6 @@ impl ZodIssue {
             | Self::TooBig { path, .. }
             | Self::UnsafeIntegerTooSmall { path, .. }
             | Self::UnsafeIntegerTooBig { path, .. }
-            | Self::UnrecognizedKeys { path, .. }
             | Self::InvalidFormat { path, .. }
             | Self::Custom { path, .. } => path,
         }
@@ -9633,7 +9578,6 @@ impl ZodIssue {
             | Self::TooBig { message, .. }
             | Self::UnsafeIntegerTooSmall { message, .. }
             | Self::UnsafeIntegerTooBig { message, .. }
-            | Self::UnrecognizedKeys { message, .. }
             | Self::InvalidFormat { message, .. }
             | Self::Custom { message, .. } => message,
         }
@@ -9745,24 +9689,6 @@ fn zod_unsafe_integer_too_big(path: Vec<Value>) -> ZodIssue {
         inclusive: true,
         path,
         message: "Too big: expected int to be <=9007199254740991".to_string(),
-    }
-}
-
-fn zod_unrecognized_keys(path: Vec<Value>, keys: Vec<String>) -> ZodIssue {
-    let count = keys.len();
-    let listed = keys
-        .iter()
-        .map(|key| format!("\"{key}\""))
-        .collect::<Vec<_>>()
-        .join(", ");
-    ZodIssue::UnrecognizedKeys {
-        code: "unrecognized_keys",
-        keys,
-        path,
-        message: format!(
-            "Unrecognized key{}: {listed}",
-            if count == 1 { "" } else { "s" }
-        ),
     }
 }
 
@@ -10656,16 +10582,6 @@ fn validate_ai_session_persistence_settings(body: &Value) -> Result<(), Vec<ZodI
         controlled_instance_protocol::AI_SESSION_MAX_CONFIGURABLE_FILE_ATTACHMENT_BYTES as i64,
         &mut issues,
     );
-    zod_unknown_object_keys(
-        object,
-        &[
-            "historyLimit",
-            "attachmentRetentionDays",
-            "maxFileAttachmentBytes",
-        ],
-        Vec::new(),
-        &mut issues,
-    );
     if issues.is_empty() {
         Ok(())
     } else {
@@ -10771,23 +10687,19 @@ mod next_input_suggestion_settings_tests {
             validate_ai_session_next_input_suggestion_settings(&json!({ "enabled": false }))
                 .is_ok()
         );
-        assert!(
-            validate_ai_session_next_input_suggestion_settings(
-                &json!({ "enabled": true, "future": 1 })
-            )
-            .is_ok()
-        );
-        assert!(
-            validate_ai_session_next_input_suggestion_settings(&json!({
-                "enabled": true,
-                "modelSelection": {
-                    "modelEntityId": "mdl_a",
-                    "modelName": "A",
-                    "future": true
-                }
-            }))
-            .is_ok()
-        );
+        assert!(validate_ai_session_next_input_suggestion_settings(
+            &json!({ "enabled": true, "future": 1 })
+        )
+        .is_ok());
+        assert!(validate_ai_session_next_input_suggestion_settings(&json!({
+            "enabled": true,
+            "modelSelection": {
+                "modelEntityId": "mdl_a",
+                "modelName": "A",
+                "future": true
+            }
+        }))
+        .is_ok());
         for invalid in [
             json!({}),
             json!({ "enabled": "true" }),

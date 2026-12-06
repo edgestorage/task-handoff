@@ -48,10 +48,6 @@ function activate() {
   if (openable.value) props.openPath?.(props.reference.path);
   else if (canGoToResource.value) resourceAction.value?.open?.();
 }
-
-function goToResource() {
-  if (canGoToResource.value) resourceAction.value?.open?.();
-}
 </script>
 
 <template>
@@ -82,8 +78,8 @@ function goToResource() {
         </span>
         <span class="ai-session-mention-tooltip__path">{{ reference.path }}</span>
         <span v-if="resourceUnavailable" class="ai-session-mention-tooltip__unavailable" role="status">{{ unavailableLabel }}</span>
-        <span v-if="canGoToResource" class="ai-session-mention-tooltip__actions">
-          <Button variant="outline" size="sm" @click.stop="goToResource">{{ t("sessions.composer.goTo") }}</Button>
+        <span v-if="actionable" class="ai-session-mention-tooltip__actions">
+          <Button variant="outline" size="sm" @click.stop="activate">{{ t("sessions.composer.goTo") }}</Button>
         </span>
       </HoverCardContent>
     </HoverCard>
@@ -119,27 +115,36 @@ function goToResource() {
 .ai-session-mention-label:focus-visible { outline: 1px solid var(--primary); }
 :global(.ai-session-mention-tooltip) {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   width: auto;
-  min-width: 200px;
-  max-width: min(360px, calc(100vw - 24px));
+  min-width: min(200px, var(--reka-hover-card-content-available-width, 200px));
+  max-width: min(360px, var(--reka-hover-card-content-available-width, calc(100vw - 24px)));
+  max-height: var(--reka-hover-card-content-available-height, calc(100vh - 24px));
   padding: 10px 12px;
   gap: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 :global(.ai-session-mention-tooltip__name) {
+  min-width: 0;
   color: var(--text);
   font-size: 12px;
   font-weight: 500;
   line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 :global(.ai-session-mention-tooltip__meta) {
   display: flex;
   flex-wrap: wrap;
+  min-width: 0;
   gap: 6px;
   color: var(--text-muted);
   font-size: 12px;
   line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 :global(.ai-session-mention-tooltip__path) {
+  min-width: 0;
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 400;
@@ -147,12 +152,16 @@ function goToResource() {
   overflow-wrap: anywhere;
 }
 :global(.ai-session-mention-tooltip__unavailable) {
+  min-width: 0;
   color: hsl(var(--destructive));
   font-size: 12px;
   line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 :global(.ai-session-mention-tooltip__actions) {
   display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
   justify-content: flex-end;
   margin-top: 4px;
 }

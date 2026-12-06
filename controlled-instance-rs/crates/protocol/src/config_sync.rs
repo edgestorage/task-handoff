@@ -25,7 +25,7 @@ pub struct ConfigSyncProgram {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct ConfigSyncRequest {
     pub direction: ConfigSyncDirection,
     pub program_ids: Vec<String>,
@@ -96,6 +96,7 @@ pub struct ConfigSyncPreset {
 #[serde(rename_all = "lowercase")]
 pub enum ConfigSyncItemStatus {
     Copied,
+    #[serde(rename = "skipped_missing_source", alias = "skippedmissingsource")]
     SkippedMissingSource,
     Failed,
 }

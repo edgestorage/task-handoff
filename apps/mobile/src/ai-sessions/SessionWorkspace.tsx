@@ -238,6 +238,7 @@ export function SessionWorkspace({
   const goalEditRef = useRef(goalEdit);
   goalEditRef.current = goalEdit;
   const [composerFocusRequest, setComposerFocusRequest] = useState(0);
+  const [composerBlurRequest, setComposerBlurRequest] = useState(0);
   const [composerSelectionEnd, setComposerSelectionEnd] = useState<number>();
   const [composerSelectionRequestKey, setComposerSelectionRequestKey] = useState<number>();
   const [queueOrderPreview, setQueueOrderPreview] = useState<string[]>();
@@ -1119,6 +1120,10 @@ export function SessionWorkspace({
     if (!focused && activeQueueEdit) restoreDraftAfterQueueEdit(activeQueueEdit);
     setComposerFocused(focused);
   };
+  const dismissKeyboard = () => {
+    Keyboard.dismiss();
+    setComposerBlurRequest((value) => value + 1);
+  };
   const updatePermissionMode = (mode: AiSessionPermissionMode) => {
     if (!permissionModes.includes(mode)) return;
     if (permissionKey) setPermissionSelection({ key: permissionKey, mode, resolved: true });
@@ -1131,7 +1136,7 @@ export function SessionWorkspace({
   return (
     <View style={[styles.fill, { backgroundColor: colors.background }]} testID="session-workspace-background">
       <KeyboardAvoidingView behavior={sessionKeyboardAvoidingBehavior(Platform.OS)} style={[styles.fill, { backgroundColor: colors.background }]} testID="session-workspace">
-      <View onTouchStart={Keyboard.dismiss} style={[styles.fill, { backgroundColor: colors.background }]} testID="session-content">
+      <View onTouchStart={dismissKeyboard} style={[styles.fill, { backgroundColor: colors.background }]} testID="session-content">
         <SessionDetail
           aiSessions={aiSessions}
           appSessions={appSessions}
@@ -1140,6 +1145,7 @@ export function SessionWorkspace({
           bottomInset={composerOverlayHeight}
           contentLoading={initialTurnLoading}
           keyboardViewportRevision={keyboardViewportRevision}
+          onScrollBeginDrag={dismissKeyboard}
           instanceName={instanceName}
           messages={messages}
           mode={detailMode}
@@ -1364,6 +1370,7 @@ export function SessionWorkspace({
           actionLabel={activeGoalEdit ? t('composer.saveGoalEdit') : command ? t('sessions.composer.runCommand') : undefined}
           actionBusy={composerBusy}
           actionDisabled={composerDisabled}
+          blurRequestKey={composerBlurRequest}
           cancelEditLabel={activeGoalEdit ? t('composer.cancelGoalEdit') : undefined}
           commandTrigger={commandTrigger}
           editable={authoritativeActionsEnabled}

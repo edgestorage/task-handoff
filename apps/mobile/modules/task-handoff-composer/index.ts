@@ -14,6 +14,7 @@ export type NativeComposerSnapshot = {
 };
 
 export type NativeComposerHandle = {
+  blurInput(): Promise<void>;
   focusInput(cursor?: number): Promise<void>;
   isCurrent(revision: number): Promise<boolean>;
   replaceRange(revision: number, start: number, end: number, replacement: string): Promise<boolean>;

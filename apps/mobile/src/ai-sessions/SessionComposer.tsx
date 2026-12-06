@@ -84,6 +84,7 @@ export function SessionComposer(props: SessionComposerProps) {
     props.onValueChange(text, mentions);
   } });
   const nativeSnapshot = editor.snapshot;
+  const blurNativeInput = editor.blur;
   const focusNativeInput = editor.focus;
   const [plainSelection, setSelection] = useState({ start: 0, end: 0 });
   const selection = nativeSnapshot ?? plainSelection;
@@ -130,6 +131,10 @@ export function SessionComposer(props: SessionComposerProps) {
     });
     return () => cancelAnimationFrame(frame);
   }, [focusNativeInput, props.focusRequestKey, props.selectionEnd, props.selectionRequestKey]);
+  useEffect(() => {
+    if (!props.blurRequestKey) return;
+    blurNativeInput();
+  }, [blurNativeInput, props.blurRequestKey]);
   const animatedContainerStyle = useAnimatedStyle(() => ({
     borderRadius: interpolate(expansion.value, [0, 1], [SESSION_COMPOSER_COLLAPSED_RADIUS, SESSION_COMPOSER_EXPANDED_RADIUS]),
     height: interpolate(expansion.value, [0, 1], [SESSION_COMPOSER_COLLAPSED_HEIGHT, props.expandedHeight.value]),

@@ -555,8 +555,10 @@
               v-else
               :instance-id="instance.id"
               :conversation-session-id="historyDetail.item.id"
+              file-links
               :stored-turns="historyDetail.turns"
               :reference-action="resourceMentionReferenceAction"
+              @open-file="openMarkdownFile(historyDetail.item, $event)"
               @sticky-user-message-change="timelineStickyUserMessage = $event"
             />
           </section>
@@ -587,6 +589,8 @@
             :permission-key="historyAiSessionPermissionKey(instance.id, historyDetail.item.id)"
             :default-permission-mode="instance.config.defaultCodexPermissionMode"
             :max-file-attachment-bytes="instance.config.aiSessionMaxFileAttachmentBytes"
+            :mention-open-path="(path) => openMarkdownFile(historyDetail.item, path)"
+            :mention-reference-action="resourceMentionReferenceAction"
             :placeholder="t('sessions.panel.continueConversation')"
             @run="sendHistoryMessage"
             @select-model="historyModelSelection = $event"
@@ -816,6 +820,7 @@
               :max-file-attachment-bytes="instance.config.aiSessionMaxFileAttachmentBytes"
               :mention-context="newSessionMentionContext"
               :mention-trigger="mentionTrigger"
+              :mention-reference-action="resourceMentionReferenceAction"
               :command-trigger="commandTrigger"
               :placeholder="t('sessions.panel.promptPlaceholder')"
               @update:permission-mode="updateNewSessionPermissionMode"
@@ -1309,6 +1314,8 @@
             :max-file-attachment-bytes="instance.config.aiSessionMaxFileAttachmentBytes"
             :mention-context="mentionContext"
             :mention-trigger="mentionTrigger"
+            :mention-open-path="(path) => openMarkdownFile(selectedSession, path)"
+            :mention-reference-action="resourceMentionReferenceAction"
             :command-trigger="commandTrigger"
             :cancel-edit-label="goalComposerEdit ? t('sessions.composer.cancelGoalEdit') : undefined"
             :editing-label="queueComposerEdit ? t('sessions.composer.editingQueuedMessage') : goalComposerEdit ? t('sessions.composer.editingGoal') : undefined"
@@ -5062,7 +5069,7 @@ onBeforeUnmount(() => {
   if (newSessionHeroResizeTimer) clearTimeout(newSessionHeroResizeTimer);
 });
 
-function openMarkdownFile(session: AiSessionSummary, filePath: string) {
+function openMarkdownFile(session: Pick<AiSessionSummary, "id" | "cwdFolderId">, filePath: string) {
   emit("openRepositoryWorkspace", {
     initialView: "files",
     filePath,

@@ -91,20 +91,14 @@ pub fn normalize_ai_session_timeline_sync_body(body: &Value) -> Result<Value, Ve
 }
 
 pub fn normalize_empty_object_body(body: &Value) -> Result<Value, Vec<String>> {
-    let Some(object) = body.as_object() else {
+    let Some(_object) = body.as_object() else {
         return Err(render_issues(vec![invalid_type(
             Vec::new(),
             "object",
             received_type(body),
         )]));
     };
-    let mut issues = Vec::new();
-    unsupported_keys(object, &[], &mut issues, &[] as &[String]);
-    if issues.is_empty() {
-        Ok(Value::Object(Map::new()))
-    } else {
-        Err(render_issues(issues))
-    }
+    Ok(Value::Object(Map::new()))
 }
 
 pub fn normalize_story_automation_create_body(body: &Value) -> Result<Value, Vec<String>> {
@@ -175,24 +169,6 @@ fn validate_story_automation_create(body: &Value) -> Result<Value, Vec<Issue>> {
     if let Some(value) = required_text(object, "storyId", &["storyId"], 1, 120, &mut issues) {
         normalized.insert("storyId".to_string(), Value::String(value));
     }
-    unsupported_keys(
-        object,
-        &[
-            "agent",
-            "cwd",
-            "cwdFolderId",
-            "gitSelection",
-            "workspaceSelection",
-            "message",
-            "permissionMode",
-            "clientRequestId",
-            "modelSelection",
-            "reasoningEffort",
-            "storyId",
-        ],
-        &mut issues,
-        &[] as &[&str],
-    );
     if issues.is_empty()
         && normalized.contains_key("gitSelection")
         && normalized.contains_key("workspaceSelection")
@@ -281,25 +257,6 @@ fn validate_agent_run_member_create(body: &Value) -> Result<Value, Vec<Issue>> {
     if let Some(value) = enabled_tools(object.get("enabledTools"), &mut issues) {
         normalized.insert("enabledTools".to_string(), Value::Array(value));
     }
-    unsupported_keys(
-        object,
-        &[
-            "runId",
-            "memberId",
-            "clientRequestId",
-            "providerId",
-            "cwd",
-            "writableRoots",
-            "prompt",
-            "appendedPrompt",
-            "permissionMode",
-            "modelSelection",
-            "reasoningEffort",
-            "enabledTools",
-        ],
-        &mut issues,
-        &[] as &[&str],
-    );
     if issues.is_empty() {
         let cwd_path = normalized
             .get("cwd")
@@ -448,29 +405,6 @@ fn validate_create(body: &Value, reference_variant: bool) -> Result<Value, Vec<I
         normalized.insert("storyId".to_string(), Value::String(value));
     }
 
-    unsupported_keys(
-        object,
-        &[
-            "message",
-            "mode",
-            "permissionMode",
-            "clientRequestId",
-            "attachments",
-            "references",
-            "mentions",
-            "agent",
-            "cwd",
-            "cwdFolderId",
-            "gitSelection",
-            "workspaceSelection",
-            "modelSelection",
-            "reasoningEffort",
-            "storyId",
-        ],
-        &mut issues,
-        &[] as &[&str],
-    );
-
     if issues.is_empty() {
         Ok(Value::Object(normalized))
     } else {
@@ -500,7 +434,6 @@ fn cwd(value: Option<&Value>, issues: &mut Vec<Issue>) -> Option<Value> {
             normalized.insert("path".to_string(), Value::String(path));
         }
     }
-    unsupported_keys(value, &["type", "path"], &mut local, &["cwd"]);
     extend_nested(issues, local, Some(normalized))
 }
 
@@ -577,20 +510,6 @@ fn validate_message(body: &Value, reference_variant: bool) -> Result<Value, Vec<
             "A message, attachment, or reference is required.",
         ));
     }
-    unsupported_keys(
-        object,
-        &[
-            "message",
-            "mode",
-            "permissionMode",
-            "clientRequestId",
-            "attachments",
-            "references",
-            "mentions",
-        ],
-        &mut issues,
-        &[] as &[String],
-    );
     if issues.is_empty() {
         Ok(Value::Object(normalized))
     } else {
@@ -618,12 +537,6 @@ fn validate_command(body: &Value) -> Result<Value, Vec<Issue>> {
     if let Some(argument) = argument.as_deref() {
         normalized.insert("argument".to_string(), Value::String(argument.to_string()));
     }
-    unsupported_keys(
-        object,
-        &["command", "argument"],
-        &mut issues,
-        &[] as &[String],
-    );
     if issues.is_empty() {
         match command.as_deref() {
             Some("rename") if argument.as_deref().is_none_or(str::is_empty) => issues.push(
@@ -687,7 +600,6 @@ fn validate_fork(body: &Value) -> Result<Value, Vec<Issue>> {
             )
             .unwrap_or_else(|| "current".to_string());
             workspace_value.insert("mode".to_string(), Value::String(mode));
-            unsupported_keys(workspace, &["mode"], &mut local, &base);
             if local.is_empty() {
                 normalized.insert("workspace".to_string(), Value::Object(workspace_value));
             } else {
@@ -695,12 +607,6 @@ fn validate_fork(body: &Value) -> Result<Value, Vec<Issue>> {
             }
         }
     }
-    unsupported_keys(
-        object,
-        &["clientRequestId", "throughTurnId", "workspace"],
-        &mut issues,
-        &[] as &[String],
-    );
     if issues.is_empty() {
         Ok(Value::Object(normalized))
     } else {
@@ -737,12 +643,6 @@ fn validate_rename(body: &Value) -> Result<Value, Vec<Issue>> {
     ) {
         normalized.insert("clientRequestId".to_string(), Value::String(value));
     }
-    unsupported_keys(
-        object,
-        &["title", "expectedTitle", "clientRequestId"],
-        &mut issues,
-        &[] as &[String],
-    );
     if issues.is_empty() {
         Ok(Value::Object(normalized))
     } else {
@@ -773,12 +673,6 @@ fn validate_resume(body: &Value) -> Result<Value, Vec<Issue>> {
     ) {
         normalized.insert("reasoningEffort".to_string(), Value::String(value));
     }
-    unsupported_keys(
-        object,
-        &["modelSelection", "reasoningEffort"],
-        &mut issues,
-        &[] as &[String],
-    );
     if issues.is_empty() {
         Ok(Value::Object(normalized))
     } else {
@@ -810,12 +704,6 @@ fn validate_model_selection_input(body: &Value) -> Result<Value, Vec<Issue>> {
     ) {
         normalized.insert("modelSelection".to_string(), value);
     }
-    unsupported_keys(
-        object,
-        &["clientRequestId", "modelSelection"],
-        &mut issues,
-        &[] as &[String],
-    );
     if issues.is_empty() {
         Ok(Value::Object(normalized))
     } else {
@@ -848,12 +736,6 @@ fn validate_reasoning_effort_input(body: &Value) -> Result<Value, Vec<Issue>> {
     ) {
         normalized.insert("reasoningEffort".to_string(), Value::String(value));
     }
-    unsupported_keys(
-        object,
-        &["clientRequestId", "reasoningEffort"],
-        &mut issues,
-        &[] as &[String],
-    );
     if issues.is_empty() {
         Ok(Value::Object(normalized))
     } else {
@@ -880,12 +762,6 @@ fn validate_queue_edit(body: &Value) -> Result<Value, Vec<Issue>> {
     if let Some(attachments) = queue_attachments(object.get("attachments"), &mut issues) {
         normalized.insert("attachments".to_string(), Value::Array(attachments));
     }
-    unsupported_keys(
-        object,
-        &["expectedRevision", "message", "attachments"],
-        &mut issues,
-        &[] as &[String],
-    );
     if issues.is_empty() {
         Ok(Value::Object(normalized))
     } else {
@@ -958,12 +834,10 @@ fn queue_attachment(value: &Value, path: &[String], issues: &mut Vec<Issue>) -> 
                     source_normalized
                         .insert("type".to_string(), Value::String("retained".to_string()));
                 }
-                unsupported_keys(source, &["type"], &mut local, &append_path(path, "source"));
                 if local.is_empty() {
                     normalized.insert("source".to_string(), Value::Object(source_normalized));
                 }
             }
-            unsupported_keys(object, &["id", "source"], &mut local, path);
             if local.is_empty() {
                 Some(Value::Object(normalized))
             } else {
@@ -1009,12 +883,6 @@ fn validate_queue_reorder(body: &Value) -> Result<Value, Vec<Issue>> {
     ) {
         normalized.insert("queueIds".to_string(), Value::Array(queue_ids));
     }
-    unsupported_keys(
-        object,
-        &["expectedRevision", "queueIds"],
-        &mut issues,
-        &[] as &[String],
-    );
     if issues.is_empty() {
         Ok(Value::Object(normalized))
     } else {
@@ -1064,7 +932,6 @@ fn validate_timeline_sync(body: &Value) -> Result<Value, Vec<Issue>> {
                     ) {
                         item_normalized.insert("revision".to_string(), Value::String(revision));
                     }
-                    unsupported_keys(item, &["id", "revision"], &mut issues, &base);
                     if issues.len() == issue_count {
                         normalized.push(Value::Object(item_normalized));
                     }
@@ -1084,7 +951,6 @@ fn validate_timeline_sync(body: &Value) -> Result<Value, Vec<Issue>> {
     if let Some(known_items) = known_items {
         normalized.insert("knownItems".to_string(), Value::Array(known_items));
     }
-    unsupported_keys(object, &["knownItems"], &mut issues, &[] as &[String]);
     if issues.is_empty() {
         Ok(Value::Object(normalized))
     } else {
@@ -1239,11 +1105,7 @@ fn attachment_branch(
     normalized_source.insert("type".to_string(), Value::String(source_type.to_string()));
     let mut inline_bytes = 0;
     match source_type {
-        "upload-ref" => {
-            if let Some(source) = source {
-                unsupported_keys(source, &["type"], &mut issues, &append_path(path, "source"));
-            }
-        }
+        "upload-ref" => {}
         "runtime-path" => {
             let source = source.expect("runtime-path source");
             let source_path = required_text(
@@ -1256,12 +1118,6 @@ fn attachment_branch(
             )
             .ok_or(())?;
             normalized_source.insert("path".to_string(), Value::String(source_path));
-            unsupported_keys(
-                source,
-                &["type", "path"],
-                &mut issues,
-                &append_path(path, "source"),
-            );
         }
         "inline" => {
             let source = source.expect("inline source");
@@ -1283,12 +1139,6 @@ fn attachment_branch(
             .ok_or(())?;
             normalized_source.insert("encoding".to_string(), Value::String(encoding));
             normalized_source.insert("data".to_string(), Value::String(data));
-            unsupported_keys(
-                source,
-                &["type", "encoding", "data"],
-                &mut issues,
-                &append_path(path, "source"),
-            );
             inline_bytes = normalized
                 .get("size")
                 .and_then(Value::as_u64)
@@ -1297,16 +1147,6 @@ fn attachment_branch(
         _ => return Err(()),
     }
     normalized.insert("source".to_string(), Value::Object(normalized_source));
-    unsupported_keys(
-        object,
-        if source_type == "upload-ref" {
-            &["id", "kind", "source"]
-        } else {
-            &["id", "kind", "name", "mime", "size", "source"]
-        },
-        &mut issues,
-        path,
-    );
     if issues.is_empty() {
         Ok((Value::Object(normalized), inline_bytes))
     } else {
@@ -1491,7 +1331,6 @@ fn reference(value: &Value, path: &[String], issues: &mut Vec<Issue>) -> Option<
     normalized.insert("kind".to_string(), Value::String(kind.to_string()));
     normalized.insert("name".to_string(), Value::String(name));
     normalized.insert("path".to_string(), Value::String(path_value));
-    unsupported_keys(object, &["kind", "name", "path"], issues, path);
     if valid_path && issues.is_empty() {
         Some(Value::Object(normalized))
     } else {
@@ -1534,7 +1373,6 @@ fn workspace_selection(value: Option<&Value>, issues: &mut Vec<Issue>) -> Option
             ) {
                 normalized.insert("branch".to_string(), Value::String(branch));
             }
-            unsupported_keys(object, &["type", "branch"], &mut local, &base);
         }
         "existing-worktree" => {
             for (key, maximum) in [("repositoryContextId", 160), ("worktreeId", 160)] {
@@ -1549,12 +1387,6 @@ fn workspace_selection(value: Option<&Value>, issues: &mut Vec<Issue>) -> Option
                     normalized.insert(key.to_string(), Value::String(value));
                 }
             }
-            unsupported_keys(
-                object,
-                &["type", "repositoryContextId", "worktreeId"],
-                &mut local,
-                &base,
-            );
         }
         "new-worktree" => {
             for (key, maximum) in [
@@ -1573,12 +1405,6 @@ fn workspace_selection(value: Option<&Value>, issues: &mut Vec<Issue>) -> Option
                     normalized.insert(key.to_string(), Value::String(value));
                 }
             }
-            unsupported_keys(
-                object,
-                &["type", "branchName", "startRef", "expectedSnapshotId"],
-                &mut local,
-                &base,
-            );
         }
         _ => unreachable!(),
     }
@@ -1617,7 +1443,6 @@ fn git_selection(value: Option<&Value>, issues: &mut Vec<Issue>) -> Option<Value
     ) {
         normalized.insert("branch".to_string(), Value::String(branch));
     }
-    unsupported_keys(object, &["mode", "branch"], &mut local, &base);
     extend_nested(issues, local, Some(normalized))
 }
 
@@ -1657,12 +1482,6 @@ fn model_selection_at(
             normalized.insert(key.to_string(), Value::String(value));
         }
     }
-    unsupported_keys(
-        object,
-        &["modelEntityId", "modelName", "modelUpstreamName"],
-        &mut local,
-        base,
-    );
     extend_nested(issues, local, Some(normalized))
 }
 
@@ -1825,7 +1644,6 @@ fn runtime_root(
             normalized.insert("path".to_string(), Value::String(path));
         }
     }
-    unsupported_keys(value, &["type", "path"], &mut local, base);
     extend_nested(issues, local, Some(normalized))
 }
 
@@ -1844,7 +1662,6 @@ fn writable_roots(value: Option<&Value>, issues: &mut Vec<Issue>) -> Option<Valu
             normalized.insert(key.to_string(), root);
         }
     }
-    unsupported_keys(value, &["workspace", "shared"], &mut local, &base);
     extend_nested(issues, local, Some(normalized))
 }
 
@@ -2072,34 +1889,6 @@ fn required_object<'a, P: AsRef<str>>(
     }
 }
 
-fn unsupported_keys<P: AsRef<str>>(
-    object: &Map<String, Value>,
-    allowed: &[&str],
-    issues: &mut Vec<Issue>,
-    path: &[P],
-) {
-    let keys = object
-        .keys()
-        .filter(|key| !allowed.contains(&key.as_str()))
-        .cloned()
-        .collect::<Vec<_>>();
-    if keys.is_empty() {
-        return;
-    }
-    let listed = keys
-        .iter()
-        .map(|key| format!("\"{key}\""))
-        .collect::<Vec<_>>()
-        .join(", ");
-    issues.push(Issue::new(
-        owned_path(path),
-        format!(
-            "Unrecognized key{}: {listed}",
-            if keys.len() == 1 { "" } else { "s" }
-        ),
-    ));
-}
-
 fn extend_nested(
     issues: &mut Vec<Issue>,
     nested: Vec<Issue>,
@@ -2248,16 +2037,15 @@ mod tests {
                 "cwd: Invalid input: expected object, received undefined",
             ]
         );
-        assert_eq!(
-            errors(json!({
-                "agent": "codex",
-                "cwd": { "type": "runtime-path", "path": "/tmp" },
-                "clientRequestId": "request",
-                "message": "hello",
-                "extra": true
-            })),
-            vec!["body: Unrecognized key: \"extra\""]
-        );
+        let normalized = normalize_ai_session_create_body(&json!({
+            "agent": "codex",
+            "cwd": { "type": "runtime-path", "path": "/tmp" },
+            "clientRequestId": "request",
+            "message": "hello",
+            "extra": true
+        }))
+        .expect("unknown top-level keys should be stripped");
+        assert!(normalized.get("extra").is_none());
     }
 
     #[test]
@@ -2353,31 +2141,27 @@ mod tests {
             vec!["references: Too big: expected array to have <=20 items"]
         );
 
-        assert_eq!(
-            normalize_ai_session_message_body(&json!({
-                "message": "hello",
-                "attachments": [{
-                    "id": "att_x",
-                    "source": { "type": "upload-ref" },
-                    "extra": true
-                }]
-            }))
-            .expect_err("unknown attachment keys should fail"),
-            vec!["attachments.0: Invalid input"]
-        );
-        assert_eq!(
-            normalize_ai_session_message_body(&json!({
-                "message": "hello",
-                "references": [{
-                    "kind": "skill",
-                    "name": "s",
-                    "path": "/tmp/s",
-                    "extra": true
-                }]
-            }))
-            .expect_err("unknown reference keys should fail"),
-            vec!["references.0: Unrecognized key: \"extra\""]
-        );
+        let normalized = normalize_ai_session_message_body(&json!({
+            "message": "hello",
+            "attachments": [{
+                "id": "att_x",
+                "source": { "type": "upload-ref" },
+                "extra": true
+            }]
+        }))
+        .expect("unknown attachment keys should be stripped");
+        assert!(normalized["attachments"][0].get("extra").is_none());
+        let normalized = normalize_ai_session_message_body(&json!({
+            "message": "hello",
+            "references": [{
+                "kind": "skill",
+                "name": "s",
+                "path": "/tmp/s",
+                "extra": true
+            }]
+        }))
+        .expect("unknown reference keys should be stripped");
+        assert!(normalized["references"][0].get("extra").is_none());
     }
 
     #[test]
@@ -2439,13 +2223,11 @@ mod tests {
             .expect_err("empty model name should fail"),
             vec!["modelSelection.modelName: Too small: expected string to have >=1 characters"]
         );
-        assert_eq!(
-            normalize_ai_session_resume_body(&json!({
-                "modelSelection": { "modelEntityId": "m1", "modelName": "m", "extra": true }
-            }))
-            .expect_err("unknown model keys should fail"),
-            vec!["modelSelection: Unrecognized key: \"extra\""]
-        );
+        let normalized = normalize_ai_session_resume_body(&json!({
+            "modelSelection": { "modelEntityId": "m1", "modelName": "m", "extra": true }
+        }))
+        .expect("unknown model keys should be stripped");
+        assert!(normalized["modelSelection"].get("extra").is_none());
         assert_eq!(
             normalize_ai_session_resume_body(&json!({ "reasoningEffort": "bogus" }))
                 .expect_err("invalid reasoning effort should fail"),
@@ -2481,19 +2263,17 @@ mod tests {
                 "workspace.mode: Invalid option: expected one of \"current\"|\"managed-worktree\""
             ]
         );
-        assert_eq!(
-            normalize_ai_session_queue_edit_body(&json!({
-                "expectedRevision": 0,
-                "message": "edit",
-                "attachments": [{
-                    "id": "att_x",
-                    "kind": "file",
-                    "source": { "type": "retained" }
-                }]
-            }))
-            .expect_err("retained attachments should only contain id and source"),
-            vec!["attachments.0: Unrecognized key: \"kind\""]
-        );
+        let normalized = normalize_ai_session_queue_edit_body(&json!({
+            "expectedRevision": 0,
+            "message": "edit",
+            "attachments": [{
+                "id": "att_x",
+                "kind": "file",
+                "source": { "type": "retained" }
+            }]
+        }))
+        .expect("unknown retained attachment keys should be stripped");
+        assert!(normalized["attachments"][0].get("kind").is_none());
         assert_eq!(
             normalize_ai_session_queue_reorder_body(&json!({
                 "expectedRevision": 0,
@@ -2502,13 +2282,11 @@ mod tests {
             .expect_err("blank queue id should fail"),
             vec!["queueIds.0: Too small: expected string to have >=1 characters"]
         );
-        assert_eq!(
-            normalize_ai_session_timeline_sync_body(&json!({
-                "knownItems": [{ "id": "x", "revision": "r", "extra": true }]
-            }))
-            .expect_err("unknown timeline keys should fail"),
-            vec!["knownItems.0: Unrecognized key: \"extra\""]
-        );
+        let normalized = normalize_ai_session_timeline_sync_body(&json!({
+            "knownItems": [{ "id": "x", "revision": "r", "extra": true }]
+        }))
+        .expect("unknown timeline keys should be stripped");
+        assert!(normalized["knownItems"][0].get("extra").is_none());
         assert_eq!(
             normalize_ai_session_rename_body(&json!({
                 "title": "ok",
@@ -2614,8 +2392,8 @@ mod tests {
         );
         assert_eq!(
             normalize_empty_object_body(&json!({ "extra": true }))
-                .expect_err("complete body must be empty"),
-            vec!["body: Unrecognized key: \"extra\""]
+                .expect("unknown complete body keys should be stripped"),
+            json!({})
         );
     }
 }

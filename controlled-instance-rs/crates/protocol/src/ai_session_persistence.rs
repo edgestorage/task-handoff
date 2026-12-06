@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 pub struct AiSessionPersistenceSettingsInput {
     pub history_limit: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]

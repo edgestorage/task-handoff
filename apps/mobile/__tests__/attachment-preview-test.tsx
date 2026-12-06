@@ -296,10 +296,13 @@ test('turn body messages show attachments without loading process history in bot
   ] } };
   for (const states of [{}, timelines]) {
     for (const items of [detailItems(session, [], 0, undefined, states), conversationDetailItems(session, [], undefined, states)]) {
-      expect(items.filter((entry) => entry.role === 'user')).toMatchObject([
-        { messageId: 'original-photo', text: '', attachments: [photo] },
-        { messageId: 'original-file', text: 'See attached', attachments: [file] },
-      ]);
+      expect(items.filter((entry) => entry.role === 'user')).toMatchObject([{
+        text: 'See attached',
+        promptMessages: [
+          { id: 'original-photo', text: '', attachments: [photo] },
+          { id: 'original-file', text: 'See attached', attachments: [file] },
+        ],
+      }]);
       expect(items.flatMap((entry) => entry.history ?? []).filter((entry) => entry.role === 'user')).toEqual([]);
     }
   }
