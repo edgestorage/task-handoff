@@ -1042,7 +1042,11 @@ export type EmbeddedBrowserAccessRequestChangedEvent = z.infer<typeof EmbeddedBr
 export const EmbeddedBrowserCdpAccessSchema = z.object({
   httpEndpoint: z.string().url().max(2_048),
   token: z.string().trim().min(1).max(512),
+  // The MCP consumer is a model. Keep the authoritative UTC expiry, but also
+  // return a relative duration: models repeatedly read the `Z` timestamp as
+  // local wall-clock time and conclude the token is already expired.
   expiresAt: z.string().datetime(),
+  expiresInSeconds: z.number().int().nonnegative(),
   protocolVersion: z.literal(EMBEDDED_BROWSER_CHANNEL_PROTOCOL_VERSION),
 }).strip();
 export type EmbeddedBrowserCdpAccess = z.infer<typeof EmbeddedBrowserCdpAccessSchema>;
@@ -1057,6 +1061,7 @@ export const EmbeddedBrowserCdpAccessResultSchema = z.discriminatedUnion("status
     status: z.literal("pending"),
     requestRef: z.string().trim().min(1).max(240),
     expiresAt: z.string().datetime(),
+    expiresInSeconds: z.number().int().nonnegative(),
     message: z.string().trim().min(1).max(2_000),
   }).strip(),
   z.object({

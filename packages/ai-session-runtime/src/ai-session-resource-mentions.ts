@@ -95,6 +95,7 @@ export type AiSessionResourceTarget = {
   cwd: string;
   summary?: string;
   updatedAt?: string;
+  transcriptPath?: string;
   path: string;
 };
 
@@ -334,6 +335,7 @@ export function normalizeAiSessionResourceTarget(
   );
   const statusValue = stringValue(record.status).toLowerCase();
   const parsedStatus = AiSessionResourceMentionStatusSchema.safeParse(statusValue);
+  const transcriptPath = stringValue(record.transcriptPath);
   return {
     id,
     agent,
@@ -343,6 +345,7 @@ export function normalizeAiSessionResourceTarget(
     cwd,
     ...(summaryValue ? { summary: summaryValue } : {}),
     updatedAt: stringValue(record.updatedAt) || undefined,
+    ...(transcriptPath && codePointLength(transcriptPath) <= 4096 ? { transcriptPath } : {}),
     path,
   };
 }
@@ -568,7 +571,9 @@ function aiSessionDispatchBlock(target: AiSessionDispatchTarget, instanceId: str
     `- summary: ${summary}`,
     `- latest turn: ${latestTurn}`,
     `- read: thctl ai-session show ${instanceId} ${target.id} --json`,
-    `- transcript: thctl ai-session transcript ${instanceId} ${target.id} --tail ${AI_SESSION_DISPATCH_READ_TAIL_LINES}`,
+    ...(target.transcriptPath
+      ? [`- transcript: thctl ai-session transcript ${instanceId} ${target.id} --tail ${AI_SESSION_DISPATCH_READ_TAIL_LINES}`]
+      : []),
   ].join("\n");
   if (codePointLength(block) > AI_SESSION_RESOURCE_DISPATCH_ITEM_MAX_LENGTH) {
     throw aiSessionControlError(

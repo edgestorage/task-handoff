@@ -74,6 +74,7 @@ type FrameIdTranslation = {
 type BrowserConnection = {
   socket: CdpSocket;
   sessionRef: string;
+  holderRef: string;
   discover: boolean;
   autoAttach?: {
     waitForDebuggerOnStart: boolean;
@@ -167,7 +168,14 @@ function clientResult(state: FrameIdTranslation, method: string, result: unknown
   return state.mainFrameId ? replaceStrings(result, state.mainFrameId, state.tabRef) : result;
 }
 
-function clientEventParams(state: FrameIdTranslation, params: unknown) {
+function noteMainFrameNavigation(state: FrameIdTranslation, method: string, params: unknown) {
+  if (method !== "Page.frameNavigated" || !params || typeof params !== "object") return;
+  const frame = (params as { frame?: { id?: unknown; parentId?: unknown } }).frame;
+  if (frame && typeof frame.id === "string" && frame.parentId === undefined) state.mainFrameId = frame.id;
+}
+
+function clientEventParams(state: FrameIdTranslation, method: string, params: unknown) {
+  noteMainFrameNavigation(state, method, params);
   return state.mainFrameId ? replaceStrings(params, state.mainFrameId, state.tabRef) : params;
 }
 
@@ -251,6 +259,10 @@ function cdpErrorValue(
   };
 }
 
+function cdpCodeForBrowserControl(error: unknown, fallback = -32000) {
+  return error instanceof BrowserControlError && error.code === "BROWSER_LEASE_STALE" ? -32001 : fallback;
+}
+
 function sendJson(socket: CdpSocket, value: unknown) {
   try { socket.send(JSON.stringify(value), { binary: false, compress: false }); } catch { /* The peer is gone. */ }
 }
@@ -260,7 +272,7 @@ function sendBrowserControlError(socket: CdpSocket, id: unknown, error: unknown)
   const details = error instanceof BrowserControlError ? error.details : {};
   sendJson(socket, cdpErrorValue(
     id,
-    -32000,
+    cdpCodeForBrowserControl(error),
     error instanceof Error ? error.message : String(error),
     code,
     details,
@@ -271,7 +283,7 @@ function sendSessionError(socket: CdpSocket, id: unknown, sessionId: string, err
   const code = error instanceof BrowserControlError ? error.code : "BROWSER_CDP_ERROR";
   const details = error instanceof BrowserControlError ? error.details : {};
   sendJson(socket, {
-    ...cdpErrorValue(id, -32000, error instanceof Error ? error.message : String(error), code, details),
+    ...cdpErrorValue(id, cdpCodeForBrowserControl(error), error instanceof Error ? error.message : String(error), code, details),
     sessionId,
   });
 }
@@ -291,6 +303,47 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
   const creationWaitMs = options.creationWaitMs ?? EMBEDDED_BROWSER_CREATION_WAIT_MS;
   const browserConnections = new Set<BrowserConnection>();
 
+  const releaseLease = async (sessionRef: string, leaseRef: string, holderRef: string, reason: string) => {
+    let target;
+    try { target = service.leaseCommandTarget(sessionRef, leaseRef); } catch { target = undefined; }
+    const released = service.releaseLease(sessionRef, leaseRef, holderRef);
+    if (released && target) {
+      await detachWithTimeout(relay.targetDetach({
+        leaseRef: target.lease.leaseRef,
+        tabRef: target.lease.tabRef,
+        sourceRef: target.lease.sourceRef,
+        generation: target.lease.generation,
+        reason,
+      }));
+    }
+    return released;
+  };
+
+  // Playwright enables Runtime immediately after Target.attachedToTarget. Chrome can
+  // emit Runtime.executionContextCreated before the client's Page.getFrameTree response
+  // arrives, so learn the real main-frame id before exposing the session. Otherwise the
+  // event escapes with Chrome's internal frame id and Playwright never resolves the
+  // page's main execution context.
+  const prefetchMainFrameId = async (lease: {
+    leaseRef: string;
+    tabRef: string;
+    sourceRef: string;
+    generation: number;
+  }) => {
+    try {
+      const result = await relay.cdpSend(lease.sourceRef, lease.generation, {
+        leaseRef: lease.leaseRef,
+        method: "Page.getFrameTree",
+        params: {},
+        requestId: `browserws_${lease.leaseRef}_${crypto.randomUUID()}`,
+        timeoutMs: EMBEDDED_BROWSER_REQUEST_TIMEOUT_MS,
+      }, EMBEDDED_BROWSER_REQUEST_TIMEOUT_MS);
+      return mainFrameIdFromFrameTree(result);
+    } catch {
+      return undefined;
+    }
+  };
+
   const syncDiscovery = (connection: BrowserConnection) => {
     if (connection.closed || (!connection.discover && !connection.autoAttach)) return;
     const pages = service.allPages();
@@ -304,6 +357,9 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
           method: "Target.detachedFromTarget",
           params: { sessionId, targetId: session.tabRef },
         });
+      }
+      if (![...connection.sessions.values()].some((candidate) => candidate.leaseRef === session.leaseRef)) {
+        void releaseLease(connection.sessionRef, session.leaseRef, connection.holderRef, "target.destroyed");
       }
     }
     const attachedTabRefs = new Set([...connection.sessions.values()].map((session) => session.tabRef));
@@ -344,16 +400,7 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
         }
       }
       connection.targetSessions.delete(tabRef);
-      for (const session of leases.values()) {
-        service.detachLease(connection.sessionRef, session.leaseRef);
-        void detachWithTimeout(relay.targetDetach({
-          leaseRef: session.leaseRef,
-          tabRef: session.tabRef,
-          sourceRef: session.sourceRef,
-          generation: session.generation,
-          reason,
-        }));
-      }
+      for (const session of leases.values()) void releaseLease(connection.sessionRef, session.leaseRef, connection.holderRef, reason);
     }
   };
 
@@ -363,8 +410,14 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
     options: { emitAttached?: boolean; waitingForDebugger?: boolean } = {},
   ) => {
     const existingLease = service.leaseForSessionTab(connection.sessionRef, targetId);
-    const lease = service.attachTab(connection.sessionRef, targetId);
-    const target = service.leaseCommandTarget(connection.sessionRef, lease.leaseRef);
+    const lease = service.attachTab(connection.sessionRef, targetId, undefined, connection.holderRef);
+    let target;
+    try {
+      target = service.leaseCommandTarget(connection.sessionRef, lease.leaseRef);
+    } catch (error) {
+      await releaseLease(connection.sessionRef, lease.leaseRef, connection.holderRef, "target.attach.failed");
+      throw error;
+    }
     try {
       if (!existingLease) {
         await relay.targetAttach({
@@ -377,9 +430,10 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
         });
       }
     } catch (error) {
-      service.detachLease(connection.sessionRef, lease.leaseRef);
+      await releaseLease(connection.sessionRef, lease.leaseRef, connection.holderRef, "target.attach.failed");
       throw error;
     }
+    const mainFrameId = await prefetchMainFrameId(lease);
     const sessionId = createEntityId("tbs");
     connection.sessions.set(sessionId, {
       sessionId,
@@ -387,6 +441,7 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
       tabRef: lease.tabRef,
       sourceRef: lease.sourceRef,
       generation: lease.generation,
+      ...(mainFrameId ? { mainFrameId } : {}),
     });
     connection.targetSessions.set(lease.tabRef, sessionId);
     if (options.emitAttached) {
@@ -506,7 +561,7 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
     return attachTargetSession(connection, targetId);
   };
 
-  const downloadSource = (
+  const downloadSources = (
     connection: BrowserConnection,
     browserContextId: string | undefined,
     requestSession: BrowserTargetSession | undefined,
@@ -514,14 +569,15 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
     const sources = service.listSources();
     const sourceRef = browserContextId
       ?? requestSession?.sourceRef
-      ?? [...connection.sessions.values()].find((session) => session.sourceRef)?.sourceRef;
-    const source = sourceRef
-      ? sources.find((candidate) => candidate.sourceRef === sourceRef)
-      : sources.length === 1 ? sources[0] : undefined;
-    if (!source) {
+      ?? [...connection.sessions.values()].find((session) => session.sourceRef)?.sourceRef
+      ?? service.defaultCreationContext()?.sourceRef;
+    const selected = sourceRef
+      ? sources.filter((candidate) => candidate.sourceRef === sourceRef)
+      : sources;
+    if (!selected.length) {
       throw new BrowserControlError("BROWSER_SOURCE_NOT_FOUND", "The browser context for downloads is unavailable.", 404);
     }
-    return source;
+    return selected;
   };
 
   const handleTargetMethod = async (
@@ -542,27 +598,39 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
     }
     if (method === "Browser.setDownloadBehavior") {
       const params = EmbeddedBrowserBrowserSetDownloadBehaviorParamsSchema.parse(rawParams ?? {});
-      const source = downloadSource(connection, params.browserContextId, requestSession);
-      await relay.downloadsConfigure({
-        sourceRef: source.sourceRef,
-        generation: source.generation,
-        behavior: params.behavior,
-        ...(params.downloadPath ? { downloadPath: params.downloadPath } : {}),
-        ...(params.eventsEnabled === undefined ? {} : { eventsEnabled: params.eventsEnabled }),
-        ...(params.browserContextId ? { browserContextId: params.browserContextId } : {}),
-      });
+      const sources = downloadSources(connection, params.browserContextId, requestSession);
+      for (const source of sources) {
+        await relay.downloadsConfigure({
+          sourceRef: source.sourceRef,
+          generation: source.generation,
+          behavior: params.behavior,
+          ...(params.downloadPath ? { downloadPath: params.downloadPath } : {}),
+          ...(params.eventsEnabled === undefined ? {} : { eventsEnabled: params.eventsEnabled }),
+          ...(params.browserContextId ? { browserContextId: params.browserContextId } : {}),
+        });
+      }
       respond({ id, result: {} });
       return;
     }
     if (method === "Browser.cancelDownload") {
       const params = EmbeddedBrowserBrowserCancelDownloadParamsSchema.parse(rawParams ?? {});
-      const source = downloadSource(connection, params.browserContextId, requestSession);
-      await relay.downloadsCancel({
-        sourceRef: source.sourceRef,
-        generation: source.generation,
-        guid: params.guid,
-        ...(params.browserContextId ? { browserContextId: params.browserContextId } : {}),
-      });
+      const sources = downloadSources(connection, params.browserContextId, requestSession);
+      let lastError: unknown;
+      let cancelled = false;
+      for (const source of sources) {
+        try {
+          await relay.downloadsCancel({
+            sourceRef: source.sourceRef,
+            generation: source.generation,
+            guid: params.guid,
+            ...(params.browserContextId ? { browserContextId: params.browserContextId } : {}),
+          });
+          cancelled = true;
+        } catch (error) {
+          lastError = error;
+        }
+      }
+      if (!cancelled && lastError) throw lastError;
       respond({ id, result: {} });
       return;
     }
@@ -630,6 +698,13 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
     if (method === "Target.getTargetInfo") {
       const params = EmbeddedBrowserTargetGetTargetInfoParamsSchema.parse(rawParams ?? {});
       if (!params.targetId) {
+        if (requestSession) {
+          respond({
+            id,
+            result: service.targetInfo(requestSession.tabRef, attachedTabRefs.has(requestSession.tabRef)),
+          });
+          return;
+        }
         respond({ id, result: { targetInfo: browserTargetInfo(service.registryEpochValue()) } });
         return;
       }
@@ -684,14 +759,7 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
             connection.targetSessions.set(session.tabRef, replacement.sessionId);
           } else {
             connection.targetSessions.delete(session.tabRef);
-            service.detachLease(connection.sessionRef, session.leaseRef);
-            await detachWithTimeout(relay.targetDetach({
-              leaseRef: session.leaseRef,
-              tabRef: session.tabRef,
-              sourceRef: session.sourceRef,
-              generation: session.generation,
-              reason: "target.detached",
-            }));
+            await releaseLease(connection.sessionRef, session.leaseRef, connection.holderRef, "target.detached");
           }
         }
         sendJson(connection.socket, {
@@ -724,7 +792,19 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
       });
       const settled = await service.waitForCreation(connection.sessionRef, creation.creationRef, creationWaitMs);
       if (settled.state === "ready" && settled.tabRef) {
+        const page = service.page(settled.tabRef);
+        const targetInfo = embeddedBrowserTargetInfoFromPage(page, false);
+        if (connection.autoAttach && targetMatchesAutoAttachFilter(targetInfo, connection.autoAttach.filter)) {
+          // Playwright's createNewPage reads the target from _crPages as soon as
+          // Target.createTarget resolves. The page is registered there by
+          // Target.attachedToTarget, so auto-attach must finish first.
+          await attachTargetSession(connection, settled.tabRef, {
+            emitAttached: true,
+            waitingForDebugger: connection.autoAttach.waitForDebuggerOnStart,
+          });
+        }
         respond({ id, result: { targetId: settled.tabRef } });
+        syncDiscovery(connection);
         return;
       }
       if (settled.state === "expired") {
@@ -853,7 +933,7 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
       const session = connection.sessions.get(sessionId);
       const browserSession = connection.browserSessions.has(sessionId);
       if (!session && !browserSession) {
-        sendJson(connection.socket, cdpErrorValue(id, -32000, "The browser target session is unknown or stale.", "BROWSER_LEASE_STALE"));
+        sendJson(connection.socket, cdpErrorValue(id, -32001, "The browser target session is unknown or stale.", "BROWSER_LEASE_STALE"));
         return;
       }
       if (record.method !== "Target.setAutoAttach" && supportsEmbeddedBrowserTargetCdpMethod(record.method)) {
@@ -1028,6 +1108,7 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
     const connection: BrowserConnection = {
       socket: socket as never,
       sessionRef: auth.sessionRef,
+      holderRef: crypto.randomUUID(),
       discover: false,
       closed: false,
       targets: new Map(),
@@ -1043,10 +1124,9 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
         if (event.leaseRef !== session.leaseRef) continue;
         sendJson(connection.socket, {
           method: event.method,
-          params: clientEventParams(session, event.params ?? {}),
+          params: clientEventParams(session, event.method, event.params ?? {}),
           sessionId: session.sessionId,
         });
-        return;
       }
     });
     const unsubscribeDownloads = relay.subscribeDownloadEvent((event) => {
@@ -1070,19 +1150,10 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
       browserConnections.delete(connection);
       unsubscribeRelay();
       unsubscribeDownloads();
-      for (const session of [...connection.sessions.values()]) {
-        let target;
-        try { target = service.leaseCommandTarget(connection.sessionRef, session.leaseRef); } catch { target = undefined; }
-        if (target) {
-          void detachWithTimeout(relay.targetDetach({
-            leaseRef: target.lease.leaseRef,
-            tabRef: target.lease.tabRef,
-            sourceRef: target.lease.sourceRef,
-            generation: target.lease.generation,
-            reason: "browser-websocket-closed",
-          }));
-        }
-        service.detachLease(connection.sessionRef, session.leaseRef);
+      const leases = new Map<string, BrowserTargetSession>();
+      for (const session of connection.sessions.values()) leases.set(session.leaseRef, session);
+      for (const session of leases.values()) {
+        void releaseLease(connection.sessionRef, session.leaseRef, connection.holderRef, "browser-websocket-closed");
       }
       connection.sessions.clear();
       connection.targetSessions.clear();
@@ -1138,9 +1209,10 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
     }
     let page;
     let lease;
+    const holderRef = crypto.randomUUID();
     try {
       page = service.page(request.params.tabRef);
-      lease = service.attachTab(auth.sessionRef, request.params.tabRef);
+      lease = service.attachTab(auth.sessionRef, request.params.tabRef, undefined, holderRef);
     } catch (error) {
       stopCapturingEarlyMessages();
       if (error instanceof BrowserControlError) {
@@ -1161,7 +1233,7 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
         profile: service.pageProfile(),
       });
     } catch (error) {
-      service.detachLease(auth.sessionRef, lease.leaseRef);
+      await releaseLease(auth.sessionRef, lease.leaseRef, holderRef, "page.attach.failed");
       stopCapturingEarlyMessages();
       if (error instanceof BrowserControlError) {
         sendJson(socket as never, { error: { code: error.code, message: error.message } });
@@ -1169,6 +1241,7 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
       try { socket.close(1011, "Browser target attach failed."); } catch { /* Already closed. */ }
       return;
     }
+    const mainFrameId = await prefetchMainFrameId(lease);
     stopCapturingEarlyMessages();
     handlePageSocket({
       socket: socket as never,
@@ -1176,8 +1249,11 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
       relay,
       sessionExists,
       sessionRef: auth.sessionRef,
+      holderRef,
+      releaseLease,
       lease,
       tabRef: page.tabRef,
+      ...(mainFrameId ? { mainFrameId } : {}),
       initialMessages: earlyMessages,
     });
   });
@@ -1189,20 +1265,26 @@ type PageSocketOptions = {
   relay: BrowserControlRelayRegistry;
   sessionExists: (sessionRef: string) => boolean;
   sessionRef: string;
+  holderRef: string;
+  releaseLease: (sessionRef: string, leaseRef: string, holderRef: string, reason: string) => Promise<boolean>;
   lease: { leaseRef: string; tabRef: string; sourceRef: string; generation: number };
   tabRef: string;
+  mainFrameId?: string;
   initialMessages?: readonly unknown[];
 };
 
 function handlePageSocket(options: PageSocketOptions) {
-  const { socket, service, relay, sessionExists, sessionRef, lease } = options;
+  const { socket, service, relay, sessionExists, sessionRef, holderRef, releaseLease, lease } = options;
   let closed = false;
-  const frameIds: FrameIdTranslation = { tabRef: options.tabRef };
+  const frameIds: FrameIdTranslation = {
+    tabRef: options.tabRef,
+    ...(options.mainFrameId ? { mainFrameId: options.mainFrameId } : {}),
+  };
   const unsubscribe = relay.subscribeCdpEvent((event: BrowserControlCdpEvent) => {
     if (closed || event.leaseRef !== lease.leaseRef) return;
     sendJson(socket, {
       method: event.method,
-      params: clientEventParams(frameIds, event.params ?? {}),
+      params: clientEventParams(frameIds, event.method, event.params ?? {}),
       ...(event.frameSessionRef ? { sessionId: event.frameSessionRef } : {}),
     });
   });
@@ -1210,18 +1292,7 @@ function handlePageSocket(options: PageSocketOptions) {
     if (closed) return;
     closed = true;
     unsubscribe();
-    let target;
-    try { target = service.leaseCommandTarget(sessionRef, lease.leaseRef); } catch { target = undefined; }
-    if (target) {
-      void detachWithTimeout(relay.targetDetach({
-        leaseRef: target.lease.leaseRef,
-        tabRef: target.lease.tabRef,
-        sourceRef: target.lease.sourceRef,
-        generation: target.lease.generation,
-        reason: "cdp-websocket-closed",
-      }));
-    }
-    service.detachLease(sessionRef, lease.leaseRef);
+    void releaseLease(sessionRef, lease.leaseRef, holderRef, "cdp-websocket-closed");
   };
   socket.on("close", close);
   socket.on("error", close);
@@ -1276,7 +1347,7 @@ async function dispatchPageMessage(options: PageSocketOptions, frameIds: FrameId
   const target = (() => {
     try { return service.leaseCommandTarget(sessionRef, lease.leaseRef); } catch (error) {
       if (error instanceof BrowserControlError) {
-        sendJson(socket, cdpErrorValue(id, -32000, error.message, error.code, error.details));
+        sendJson(socket, cdpErrorValue(id, cdpCodeForBrowserControl(error), error.message, error.code, error.details));
       }
       return undefined;
     }
@@ -1296,6 +1367,6 @@ async function dispatchPageMessage(options: PageSocketOptions, frameIds: FrameId
     if (isClosed()) return;
     const code = error instanceof BrowserControlError ? error.code : "BROWSER_CDP_ERROR";
     const details = error instanceof BrowserControlError ? error.details : {};
-    sendJson(socket, cdpErrorValue(id, -32000, error instanceof Error ? error.message : String(error), code, details));
+    sendJson(socket, cdpErrorValue(id, cdpCodeForBrowserControl(error), error instanceof Error ? error.message : String(error), code, details));
   }
 }

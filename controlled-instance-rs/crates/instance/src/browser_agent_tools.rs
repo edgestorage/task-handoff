@@ -60,10 +60,12 @@ pub async fn invoke(
             match decision {
                 BrowserAccessDecision::Granted(_) => {}
                 BrowserAccessDecision::Pending(view) => {
+                    let expires_in_seconds = seconds_until(&view.expires_at);
                     return Ok(json!({
                         "status": "pending",
                         "requestRef": view.request_ref,
                         "expiresAt": view.expires_at,
+                        "expiresInSeconds": expires_in_seconds,
                         "message": "Approve Agent browser access for this controlled instance in the approval center, then call browser_cdp_access again.",
                     }));
                 }
@@ -89,13 +91,25 @@ pub async fn invoke(
         .browser_control
         .issue_cdp_token(&session.id)
         .map_err(browser_error)?;
+    let expires_in_seconds = (expires_at - chrono::Utc::now()).num_seconds().max(0);
     Ok(json!({
         "status": "granted",
         "httpEndpoint": state.browser_cdp_http_endpoint(),
         "token": token,
         "expiresAt": expires_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        "expiresInSeconds": expires_in_seconds,
         "protocolVersion": EMBEDDED_BROWSER_CHANNEL_PROTOCOL_VERSION,
     }))
+}
+
+fn seconds_until(expires_at: &str) -> i64 {
+    chrono::DateTime::parse_from_rfc3339(expires_at)
+        .map(|value| {
+            (value.with_timezone(&chrono::Utc) - chrono::Utc::now())
+                .num_seconds()
+                .max(0)
+        })
+        .unwrap_or(0)
 }
 
 fn browser_error(error: BrowserControlError) -> StoryToolError {

@@ -214,6 +214,7 @@ type LeaseRecord = {
   lease: EmbeddedBrowserLease;
   sessionRef: string;
   expiresAtMs: number;
+  holders: Set<string>;
 };
 
 type CdpAccessTokenRecord = {
@@ -1116,7 +1117,7 @@ export class BrowserControlService {
     return this.failCreation(sourceRef, creationRef, reason);
   }
 
-  attachTab(sessionRef: string, tabRef: string, ttlMs = LEASE_TTL_MS) {
+  attachTab(sessionRef: string, tabRef: string, ttlMs = LEASE_TTL_MS, holderRef?: string) {
     const now = nowMs();
     if (!this.accessState.active) throw new BrowserControlError("BROWSER_AUTHORIZATION_REQUIRED", "Agent browser access is not enabled for this controlled instance.", 403);
     this.removeExpiredLeases(now);
@@ -1127,6 +1128,7 @@ export class BrowserControlService {
       const existing = this.leases.get(existingLeaseRef);
       if (existing) {
         if (existing.sessionRef !== sessionRef) throw new BrowserControlError("BROWSER_TARGET_BUSY", "Browser tab is controlled by another AI Session.", 409);
+        if (holderRef) existing.holders.add(holderRef);
         return existing.lease;
       }
     }
@@ -1138,7 +1140,12 @@ export class BrowserControlService {
       generation: located.source.generation,
       expiresAt: rfc3339(now + ttlMs),
     });
-    this.leases.set(leaseRef, { lease, sessionRef, expiresAtMs: now + ttlMs });
+    this.leases.set(leaseRef, {
+      lease,
+      sessionRef,
+      expiresAtMs: now + ttlMs,
+      holders: new Set(holderRef ? [holderRef] : []),
+    });
     this.tabLease.set(tabRef, leaseRef);
     this.recordLeaseEvent(lease, "attached");
     return lease;
@@ -1164,6 +1171,14 @@ export class BrowserControlService {
   detachLease(sessionRef: string, leaseRef: string) {
     const record = this.leases.get(leaseRef);
     if (!record || record.sessionRef !== sessionRef) return false;
+    return this.removeLease(leaseRef);
+  }
+
+  releaseLease(sessionRef: string, leaseRef: string, holderRef: string) {
+    const record = this.leases.get(leaseRef);
+    if (!record || record.sessionRef !== sessionRef) return false;
+    record.holders.delete(holderRef);
+    if (record.holders.size > 0) return false;
     return this.removeLease(leaseRef);
   }
 

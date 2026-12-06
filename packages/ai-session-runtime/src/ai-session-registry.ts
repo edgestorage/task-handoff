@@ -86,6 +86,7 @@ type AiSessionStartInput = {
   cwdFolderId?: string;
   userPrompt?: string;
   turns?: AiSessionStatus["turns"];
+  transcriptPath?: string;
   status?: AiSessionLifecycle;
   phase?: AiSessionPhase;
   summary?: string;
@@ -516,6 +517,7 @@ export class AiSessionRegistry {
         turns: input.turns,
         status: input.status,
       }, timestamp, meta),
+      transcriptPath: input.transcriptPath,
       status: normalizeLifecycle(input.status || "idle"),
       phase: normalizePhase(input.phase || "unknown"),
       unread: false,
@@ -976,6 +978,15 @@ export class AiSessionRegistry {
   private reduceSnapshotInput(input: AiSessionSnapshotInput) {
     const meta = turnMeta(input);
     const existing = this.findSnapshotSession(input);
+    // Codex rollouts live under CODEX_HOME and are created after the thread
+    // starts. Resolve from the provider identity on every snapshot until the
+    // authoritative path is known, then keep the persisted path stable.
+    const transcriptPath = input.transcriptPath
+      || existing?.transcriptPath
+      || resolveAiSessionTranscript(input.agent, input.providerSessionId, input.cwd);
+    const snapshot = transcriptPath && transcriptPath !== input.transcriptPath
+      ? { ...input, transcriptPath }
+      : input;
     if (!existing) {
       const session = this.initialSession({
         agent: input.agent,
@@ -992,6 +1003,7 @@ export class AiSessionRegistry {
         cwdFolderId: input.cwdFolderId,
         userPrompt: input.userPrompt,
         turns: input.turns,
+        transcriptPath,
         status: input.status || "idle",
         phase: input.phase || "unknown",
         summary: input.summary,
@@ -1011,14 +1023,14 @@ export class AiSessionRegistry {
         currentTool: input.status === "running" || input.status === "waiting" ? input.currentTool : undefined,
         toolCallsSinceLastMessage: input.toolCallsSinceLastMessage ?? 0,
         subAgents: input.subAgents || [],
-        transcriptPath: input.transcriptPath,
+        transcriptPath,
         transcriptSize: input.transcriptSize,
         status: input.status || session.status,
         phase: input.phase || "unknown",
       }, { updatedAt: input.observedAt, meta, suppressTurnUpdate: !input.turns?.length }));
     }
     this.reconciliation.clearOrphan(existing.id);
-    const updated = reduceAiSessionSnapshot(existing, input);
+    const updated = reduceAiSessionSnapshot(existing, snapshot);
     return updated === existing ? existing : this.put(updated, {
       inputType: input.type,
       source: input.source,

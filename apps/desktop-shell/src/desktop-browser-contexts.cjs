@@ -58,24 +58,12 @@ class DesktopBrowserContextManager {
     try {
       await this.contextDisposals.get(key);
       if (this.closed || this.senderGenerations.get(input.senderId) !== senderGeneration) throw browserContextCancelled();
-      let context = this.contexts.get(key);
-      if (!context) {
-        let creation = this.contextCreations.get(key);
-        if (!creation) {
-          creation = this.createContext({ key, controlPlaneId, instanceId: input.instanceId, origin })
-            .then((created) => {
-              this.contexts.set(key, created);
-              return created;
-            })
-            .finally(() => this.contextCreations.delete(key));
-          this.contextCreations.set(key, creation);
-        }
-        context = await creation;
-      }
+      const context = await this.acquireContext({ key, controlPlaneId, instanceId: input.instanceId, origin });
       context.senderIds.add(input.senderId);
       if (this.closed || this.senderGenerations.get(input.senderId) !== senderGeneration) throw browserContextCancelled();
+      if (!this.isCurrentContext(context)) throw browserRelayUnavailable();
       const contextId = `browser_context_${crypto.randomUUID().replace(/-/g, "")}`;
-      this.references.set(contextId, { key, senderId: input.senderId, lastSeenAt: this.now() });
+      this.references.set(contextId, { key, context, senderId: input.senderId, lastSeenAt: this.now() });
       return { contextId, partition: context.partition };
     } finally {
       const pending = (this.pendingPrepares.get(key) ?? 1) - 1;
@@ -83,6 +71,65 @@ class DesktopBrowserContextManager {
       else this.pendingPrepares.delete(key);
       await this.disposeIfUnused(key);
     }
+  }
+
+  async acquireContext(input) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await this.contextDisposals.get(input.key);
+      if (this.closed) throw browserContextCancelled();
+      let context = this.contexts.get(input.key);
+      if (context && !this.isContextReady(context)) {
+        this.logInfo?.(`[desktop-shell] retiring unusable browser context instanceId=${input.instanceId}`);
+        await this.retireContext(context);
+        context = undefined;
+      }
+      if (!context) {
+        // A terminal relay event may have retired the previous context after
+        // the first disposal read. Never create the next partition owner
+        // before that cleanup has completed.
+        await this.contextDisposals.get(input.key);
+        if (this.closed) throw browserContextCancelled();
+        context = this.contexts.get(input.key);
+        if (context && !this.isContextReady(context)) {
+          await this.retireContext(context);
+          context = undefined;
+        }
+      }
+      if (!context) {
+        try {
+          context = await this.createSharedContext(input);
+        } catch (error) {
+          if (error?.code === "BROWSER_RELAY_UNAVAILABLE" && attempt === 0) continue;
+          throw error;
+        }
+      }
+      if (this.isCurrentContext(context)) return context;
+      await this.retireContext(context);
+    }
+    throw browserRelayUnavailable();
+  }
+
+  async createSharedContext(input) {
+    let creation = this.contextCreations.get(input.key);
+    if (!creation) {
+      const pending = this.createContext(input).then(async (created) => {
+        if (!this.isContextReady(created)) {
+          await this.retireContext(created);
+          throw browserRelayUnavailable();
+        }
+        if (this.closed) {
+          await this.retireContext(created);
+          throw browserContextCancelled();
+        }
+        this.contexts.set(input.key, created);
+        return created;
+      });
+      creation = pending.finally(() => {
+        if (this.contextCreations.get(input.key) === creation) this.contextCreations.delete(input.key);
+      });
+      this.contextCreations.set(input.key, creation);
+    }
+    return creation;
   }
 
   async createContext(input) {
@@ -132,7 +179,20 @@ class DesktopBrowserContextManager {
         downloadConfig: { behavior: "default", eventsEnabled: false },
         activeDownloads: new Map(),
         downloadHandler: undefined,
+        invalidated: false,
+        disposed: false,
+        disposalPromise: undefined,
       };
+      const handleChannelClose = (cause) => {
+        if (context.disposed || context.invalidated) return;
+        const reason = cause instanceof Error ? cause.message : String(cause || "Browser relay closed.");
+        this.logError?.(`[desktop-shell] browser tunnel closed; invalidating context instanceId=${input.instanceId} reason=${reason}`);
+        void this.retireContext(context).catch((error) => {
+          this.logError?.(`[desktop-shell] browser context invalidation failed instanceId=${input.instanceId} error=${error instanceof Error ? error.message : String(error)}`);
+        });
+      };
+      context.removeChannelCloseListener = () => channel.removeListener?.("close", handleChannelClose);
+      channel.once?.("close", handleChannelClose);
       context.downloadHandler = (event, item, webContents) => {
         this.handleDownload(context, event, item, webContents);
       };
@@ -149,7 +209,7 @@ class DesktopBrowserContextManager {
   allows(senderId, partition) {
     for (const reference of this.references.values()) {
       if (reference.senderId !== senderId) continue;
-      if (this.contexts.get(reference.key)?.partition === partition) return true;
+      if (this.contextForReference(reference)?.partition === partition) return true;
     }
     return false;
   }
@@ -157,7 +217,7 @@ class DesktopBrowserContextManager {
   instanceIdForPartition(senderId, partition) {
     for (const reference of this.references.values()) {
       if (reference.senderId !== senderId) continue;
-      const context = this.contexts.get(reference.key);
+      const context = this.contextForReference(reference);
       if (context?.partition === partition) return context.instanceId;
     }
     return undefined;
@@ -167,7 +227,7 @@ class DesktopBrowserContextManager {
     if (!session) return undefined;
     for (const reference of this.references.values()) {
       if (reference.senderId !== senderId) continue;
-      const context = this.contexts.get(reference.key);
+      const context = this.contextForReference(reference);
       if (context?.browserSession === session) return context.instanceId;
     }
     return undefined;
@@ -263,9 +323,10 @@ class DesktopBrowserContextManager {
   }
 
   contextForSenderInstance(senderId, instanceId) {
-    for (const [key, context] of this.contexts) {
-      if (context.instanceId !== instanceId) continue;
-      if ([...this.references.values()].some((reference) => reference.key === key && reference.senderId === senderId)) return context;
+    for (const reference of this.references.values()) {
+      if (reference.senderId !== senderId) continue;
+      const context = this.contextForReference(reference);
+      if (context?.instanceId === instanceId) return context;
     }
     return undefined;
   }
@@ -281,6 +342,7 @@ class DesktopBrowserContextManager {
   touch(contextId, senderId) {
     const reference = this.references.get(contextId);
     if (!reference || reference.senderId !== senderId) return false;
+    if (!this.contextForReference(reference)) return false;
     reference.lastSeenAt = this.now();
     return true;
   }
@@ -327,35 +389,74 @@ class DesktopBrowserContextManager {
 
   async disposeIfUnused(key) {
     if (this.pendingPrepares.get(key)) return false;
-    if ([...this.references.values()].some((reference) => reference.key === key)) return false;
-    const existingDisposal = this.contextDisposals.get(key);
-    if (existingDisposal) {
-      await existingDisposal;
-      return false;
-    }
     const context = this.contexts.get(key);
     if (!context) return false;
-    this.contexts.delete(key);
-    const disposal = this.disposeContext(context)
-      .finally(() => {
-        if (this.contextDisposals.get(key) === disposal) this.contextDisposals.delete(key);
-      });
-    this.contextDisposals.set(key, disposal);
+    if (this.hasReferencesFor(context)) return false;
+    const disposal = this.retireContext(context);
     await disposal;
     return true;
   }
 
-  async disposeContext(context) {
-    for (const download of context.activeDownloads?.values?.() ?? []) {
-      try { download.item.cancel(); } catch { /* The download may have already finished. */ }
+  isContextReady(context) {
+    return Boolean(context)
+      && !context.invalidated
+      && !context.disposed
+      && context.channel?.state === "ready";
+  }
+
+  isCurrentContext(context) {
+    return this.isContextReady(context) && this.contexts.get(context.key) === context;
+  }
+
+  contextForReference(reference) {
+    const context = reference.context ?? this.contexts.get(reference.key);
+    return this.isCurrentContext(context) ? context : undefined;
+  }
+
+  hasReferencesFor(context) {
+    for (const reference of this.references.values()) {
+      if ((reference.context ?? this.contexts.get(reference.key)) === context) return true;
     }
-    context.activeDownloads?.clear?.();
-    context.channel.close();
-    await context.socks.close();
-    context.browserSession.removeListener?.("will-download", context.downloadHandler);
-    context.browserSession.setPermissionCheckHandler?.(null);
-    context.browserSession.setPermissionRequestHandler(null);
-    await context.browserSession.closeAllConnections();
+    return false;
+  }
+
+  retireContext(context) {
+    if (!context) return Promise.resolve();
+    if (!context.invalidated) {
+      context.invalidated = true;
+      for (const [contextId, reference] of this.references) {
+        if (reference.context === context) this.references.delete(contextId);
+      }
+      context.senderIds?.clear?.();
+    }
+    if (this.contexts.get(context.key) === context) this.contexts.delete(context.key);
+    const disposal = this.disposeContext(context);
+    this.contextDisposals.set(context.key, disposal);
+    const cleanup = () => {
+      if (this.contextDisposals.get(context.key) === disposal) this.contextDisposals.delete(context.key);
+    };
+    void disposal.then(cleanup, cleanup);
+    return disposal;
+  }
+
+  disposeContext(context) {
+    if (context.disposalPromise) return context.disposalPromise;
+    context.disposed = true;
+    context.removeChannelCloseListener?.();
+    context.removeChannelCloseListener = undefined;
+    context.disposalPromise = (async () => {
+      for (const download of context.activeDownloads?.values?.() ?? []) {
+        try { download.item.cancel(); } catch { /* The download may have already finished. */ }
+      }
+      context.activeDownloads?.clear?.();
+      context.channel.close();
+      await context.socks.close();
+      context.browserSession.removeListener?.("will-download", context.downloadHandler);
+      context.browserSession.setPermissionCheckHandler?.(null);
+      context.browserSession.setPermissionRequestHandler(null);
+      await context.browserSession.closeAllConnections();
+    })();
+    return context.disposalPromise;
   }
 }
 
@@ -365,6 +466,10 @@ function browserContextCancelled() {
 
 function browserContextError(code, message) {
   return Object.assign(new Error(message || code), { code });
+}
+
+function browserRelayUnavailable(message = "The browser relay closed before the browser context became ready.") {
+  return browserContextError("BROWSER_RELAY_UNAVAILABLE", message);
 }
 
 function safeDownloadFilename(value) {

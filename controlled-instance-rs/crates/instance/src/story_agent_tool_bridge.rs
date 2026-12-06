@@ -296,6 +296,29 @@ mod tests {
     }
 
     #[test]
+    fn browser_cdp_access_output_exposes_the_relative_expiry_hint() {
+        let definition = tool_definitions()
+            .into_iter()
+            .find(|definition| definition["name"] == "browser_cdp_access")
+            .expect("browser tool definition");
+        assert!(definition["outputSchema"]["properties"]
+            .get("expiresInSeconds")
+            .is_some());
+        assert!(validate_tool_output(
+            "browser_cdp_access",
+            &json!({
+                "status": "granted",
+                "httpEndpoint": "http://127.0.0.1:19001",
+                "token": "cdp_token_1",
+                "expiresAt": "2030-01-01T00:00:00.000Z",
+                "expiresInSeconds": 28_800,
+                "protocolVersion": "2026-11-23"
+            })
+        )
+        .is_ok());
+    }
+
+    #[test]
     fn th_mini_app_tools_expose_optional_story_binding_metadata() {
         assert!(validate_tool_arguments(
             "th_mini_app_create",

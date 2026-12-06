@@ -204,6 +204,7 @@ struct LeaseRecord {
     lease: EmbeddedBrowserLease,
     session_ref: String,
     expires_at: DateTime<Utc>,
+    holders: HashSet<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -1851,7 +1852,21 @@ impl BrowserControlService {
         session_ref: &str,
         tab_ref: &str,
     ) -> Result<EmbeddedBrowserLease, BrowserControlError> {
-        self.attach_tab_with_ttl(session_ref, tab_ref, Duration::minutes(30))
+        self.attach_tab_with_ttl(session_ref, tab_ref, Duration::minutes(30), None)
+    }
+
+    pub fn attach_tab_for_holder(
+        &self,
+        session_ref: &str,
+        tab_ref: &str,
+        holder_ref: &str,
+    ) -> Result<EmbeddedBrowserLease, BrowserControlError> {
+        self.attach_tab_with_ttl(
+            session_ref,
+            tab_ref,
+            Duration::minutes(30),
+            Some(holder_ref),
+        )
     }
 
     fn attach_tab_with_ttl(
@@ -1859,6 +1874,7 @@ impl BrowserControlService {
         session_ref: &str,
         tab_ref: &str,
         ttl: Duration,
+        holder_ref: Option<&str>,
     ) -> Result<EmbeddedBrowserLease, BrowserControlError> {
         let now = Utc::now();
         let mut inner = self.lock();
@@ -1873,13 +1889,16 @@ impl BrowserControlService {
         let (source_ref, generation, _page) = locate_page(&inner, tab_ref).ok_or_else(|| {
             BrowserControlError::not_found("BROWSER_TAB_NOT_FOUND", "Browser tab was not found.")
         })?;
-        if let Some(existing_lease_ref) = inner.tab_lease.get(tab_ref) {
-            if let Some(existing) = inner.leases.get(existing_lease_ref) {
+        if let Some(existing_lease_ref) = inner.tab_lease.get(tab_ref).cloned() {
+            if let Some(existing) = inner.leases.get_mut(&existing_lease_ref) {
                 if existing.session_ref != session_ref {
                     return Err(BrowserControlError::conflict(
                         "BROWSER_TARGET_BUSY",
                         "Browser tab is controlled by another AI Session.",
                     ));
+                }
+                if let Some(holder_ref) = holder_ref {
+                    existing.holders.insert(holder_ref.to_string());
                 }
                 return Ok(existing.lease.clone());
             }
@@ -1898,6 +1917,9 @@ impl BrowserControlService {
                 lease: lease.clone(),
                 session_ref: session_ref.to_string(),
                 expires_at: now + ttl,
+                holders: holder_ref
+                    .map(|holder_ref| HashSet::from([holder_ref.to_string()]))
+                    .unwrap_or_default(),
             },
         );
         inner.tab_lease.insert(tab_ref.to_string(), lease_ref);
@@ -1953,6 +1975,27 @@ impl BrowserControlService {
             return false;
         };
         if lease.session_ref != session_ref {
+            return false;
+        }
+        remove_lease(&mut inner, lease_ref, now)
+    }
+
+    pub fn release_lease_holder(
+        &self,
+        session_ref: &str,
+        lease_ref: &str,
+        holder_ref: &str,
+    ) -> bool {
+        let now = Utc::now();
+        let mut inner = self.lock();
+        let Some(lease) = inner.leases.get_mut(lease_ref) else {
+            return false;
+        };
+        if lease.session_ref != session_ref {
+            return false;
+        }
+        lease.holders.remove(holder_ref);
+        if !lease.holders.is_empty() {
             return false;
         }
         remove_lease(&mut inner, lease_ref, now)
@@ -3634,6 +3677,29 @@ mod tests {
         assert!(service.detach_lease("session_2", &lease.lease_ref) == false);
         assert!(service.detach_lease("session_1", &lease.lease_ref));
         assert!(service.attach_tab("session_2", "browser_tab_1").is_ok());
+    }
+
+    #[test]
+    fn tab_lease_holders_keep_the_shared_lease_alive_until_the_last_release() {
+        let service = BrowserControlService::new();
+        let source = service.register_source(main_pool_source()).unwrap();
+        sync_source(&service, &source, vec![page(&source, "browser_tab_shared")]);
+        service.grant_instance_access();
+        let first = service
+            .attach_tab_for_holder("session_1", "browser_tab_shared", "holder_a")
+            .unwrap();
+        let second = service
+            .attach_tab_for_holder("session_1", "browser_tab_shared", "holder_b")
+            .unwrap();
+        assert_eq!(first.lease_ref, second.lease_ref);
+        assert!(!service.release_lease_holder("session_1", &first.lease_ref, "holder_a"));
+        assert!(service
+            .lease_command_target("session_1", &first.lease_ref)
+            .is_ok());
+        assert!(service.release_lease_holder("session_1", &first.lease_ref, "holder_b"));
+        assert!(service
+            .lease_command_target("session_1", &first.lease_ref)
+            .is_err());
     }
 
     #[test]

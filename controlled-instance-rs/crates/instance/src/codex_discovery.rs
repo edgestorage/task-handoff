@@ -1,5 +1,6 @@
 use chrono::{DateTime, SecondsFormat, Utc};
 use controlled_instance_ai_session::{AiSession, AiSessionModelSelection, CodexThreadSnapshot};
+use controlled_instance_core::codex::find_codex_transcript_path;
 use controlled_instance_protocol::{mint_entity_id, AiSessionQueue, AppSession};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -24,6 +25,10 @@ fn non_empty_string(value: Option<&Value>) -> Option<&str> {
     value
         .and_then(Value::as_str)
         .filter(|value| !value.trim().is_empty())
+}
+
+fn transcript_path(provider_session_id: &str) -> Option<String> {
+    find_codex_transcript_path(provider_session_id).map(|path| path.display().to_string())
 }
 
 fn app_server_target_key(session: &AppSession) -> Option<CodexAppServerTargetKey> {
@@ -166,7 +171,7 @@ pub(crate) fn project_new_codex_session(
         tool_calls_since_last_message: 0,
         sub_agents: summary.sub_agents.clone(),
         goal: None,
-        transcript_path: None,
+        transcript_path: transcript_path(&snapshot.provider_session_id),
         transcript_size: None,
         started_at,
         updated_at,
@@ -186,6 +191,13 @@ pub(crate) fn merge_codex_session(
 ) -> bool {
     let summary = ThreadSummary::from_snapshot(snapshot);
     let mut changed = false;
+    if session.transcript_path.is_none() {
+        let next_transcript_path = transcript_path(&snapshot.provider_session_id);
+        if next_transcript_path.is_some() {
+            session.transcript_path = next_transcript_path;
+            changed = true;
+        }
+    }
     if let Some(binding) = binding {
         let binding_keys = vec![format!("app:{}", binding.app_session_id)];
         if session.app_session_id.as_deref() != Some(binding.app_session_id.as_str()) {

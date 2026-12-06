@@ -27324,6 +27324,27 @@ mod tests {
         client
             .send(tokio_tungstenite::tungstenite::Message::Text(
                 json!({
+                    "id": 11,
+                    "sessionId": attached_session,
+                    "method": "Target.getTargetInfo"
+                })
+                .to_string()
+                .into(),
+            ))
+            .await
+            .expect("get attached target info");
+        let attached_info = browser_cdp_response(&mut client, 11).await;
+        assert_eq!(attached_info["sessionId"], attached_session);
+        assert_eq!(
+            attached_info["result"]["targetInfo"]["targetId"],
+            "browser_tab_a"
+        );
+        assert_eq!(attached_info["result"]["targetInfo"]["type"], "page");
+        assert_eq!(attached_info["result"]["targetInfo"]["attached"], true);
+
+        client
+            .send(tokio_tungstenite::tungstenite::Message::Text(
+                json!({
                     "id": 10,
                     "sessionId": attached_session,
                     "method": "Runtime.runIfWaitingForDebugger"
@@ -27404,6 +27425,7 @@ mod tests {
             .await
             .expect("stale session command");
         let stale = browser_cdp_response(&mut client, 5).await;
+        assert_eq!(stale["error"]["code"], -32001);
         assert_eq!(stale["error"]["data"]["code"], "BROWSER_LEASE_STALE");
 
         client
@@ -27425,6 +27447,147 @@ mod tests {
         assert_eq!(
             created["params"]["targetInfo"]["browserContextId"],
             source.source_ref
+        );
+
+        client.close(None).await.expect("close browser CDP");
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn browser_download_setup_uses_the_default_ready_source_without_pages() {
+        let (state, _root) = test_state();
+        let source = browser_test_creatable_source(
+            &state,
+            "control_plane_1",
+            "user_1",
+            "browser-download-source-a",
+        );
+        let other = browser_test_creatable_source(
+            &state,
+            "control_plane_2",
+            "user_2",
+            "browser-download-source-b",
+        );
+        state
+            .ai_sessions
+            .save(ai_session_record("ses_0000000000001", "aps_0000000000001"))
+            .expect("session");
+        state.browser_control.grant_instance_access();
+        let (panel_id, owner_ref) = state
+            .browser_control
+            .source_owner(&source.source_ref)
+            .expect("source owner");
+        state
+            .browser_control
+            .claim_default_context(&source.source_ref, 0, &panel_id, &owner_ref)
+            .expect("default context");
+        assert!(state.browser_control.all_pages().is_empty());
+        assert_ne!(source.source_ref, other.source_ref);
+        let (token, _) = state
+            .browser_control
+            .issue_cdp_token("ses_0000000000001")
+            .expect("token");
+        let registry_epoch = state.browser_control.registry_epoch();
+        let app = router(state.clone());
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind browser CDP");
+        let address = listener.local_addr().expect("browser CDP address");
+        let task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let (mut client, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{address}/devtools/browser/{registry_epoch}?token={token}"
+        ))
+        .await
+        .expect("browser CDP upgrade");
+
+        client
+            .send(tokio_tungstenite::tungstenite::Message::Text(
+                json!({
+                    "id": 1,
+                    "method": "Browser.setDownloadBehavior",
+                    "params": {
+                        "behavior": "allow",
+                        "downloadPath": "/tmp/task-handoff-downloads"
+                    }
+                })
+                .to_string()
+                .into(),
+            ))
+            .await
+            .expect("set download behavior");
+        let response = browser_cdp_response(&mut client, 1).await;
+        assert_eq!(
+            response["error"]["data"]["code"],
+            "BROWSER_SOURCE_UNAVAILABLE"
+        );
+
+        client.close(None).await.expect("close browser CDP");
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn browser_download_setup_selects_ready_sources_without_pages_or_a_default() {
+        let (state, _root) = test_state();
+        let first = browser_test_creatable_source(
+            &state,
+            "control_plane_1",
+            "user_1",
+            "browser-download-no-default-a",
+        );
+        let second = browser_test_creatable_source(
+            &state,
+            "control_plane_1",
+            "user_1",
+            "browser-download-no-default-b",
+        );
+        state
+            .ai_sessions
+            .save(ai_session_record("ses_0000000000001", "aps_0000000000001"))
+            .expect("session");
+        state.browser_control.grant_instance_access();
+        assert!(state.browser_control.all_pages().is_empty());
+        assert_eq!(state.browser_control.default_browser_context_id(), None);
+        assert_ne!(first.source_ref, second.source_ref);
+        let (token, _) = state
+            .browser_control
+            .issue_cdp_token("ses_0000000000001")
+            .expect("token");
+        let registry_epoch = state.browser_control.registry_epoch();
+        let app = router(state.clone());
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind browser CDP");
+        let address = listener.local_addr().expect("browser CDP address");
+        let task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let (mut client, _) = tokio_tungstenite::connect_async(format!(
+            "ws://{address}/devtools/browser/{registry_epoch}?token={token}"
+        ))
+        .await
+        .expect("browser CDP upgrade");
+
+        client
+            .send(tokio_tungstenite::tungstenite::Message::Text(
+                json!({
+                    "id": 1,
+                    "method": "Browser.setDownloadBehavior",
+                    "params": {
+                        "behavior": "allow",
+                        "downloadPath": "/tmp/task-handoff-downloads"
+                    }
+                })
+                .to_string()
+                .into(),
+            ))
+            .await
+            .expect("set download behavior");
+        let response = browser_cdp_response(&mut client, 1).await;
+        assert_eq!(
+            response["error"]["data"]["code"],
+            "BROWSER_SOURCE_UNAVAILABLE"
         );
 
         client.close(None).await.expect("close browser CDP");
@@ -27518,6 +27681,104 @@ mod tests {
                 .source_ref,
             source.source_ref
         );
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn browser_target_lease_survives_until_the_last_cdp_socket_closes() {
+        let (state, _root) = test_state();
+        browser_test_creatable_source_with_pages(
+            &state,
+            "control_plane_1",
+            "user_1",
+            "browser-shared-source",
+            vec![(
+                "browser_tab_shared".to_string(),
+                "https://example.com/shared".to_string(),
+            )],
+        );
+        state
+            .ai_sessions
+            .save(ai_session_record("ses_0000000000001", "aps_0000000000001"))
+            .expect("session");
+        state.browser_control.grant_instance_access();
+        let existing_lease = state
+            .browser_control
+            .attach_tab("ses_0000000000001", "browser_tab_shared")
+            .expect("page lease");
+        let (token, _) = state
+            .browser_control
+            .issue_cdp_token("ses_0000000000001")
+            .expect("token");
+        let registry_epoch = state.browser_control.registry_epoch();
+        let app = router(state.clone());
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind browser CDP");
+        let address = listener.local_addr().expect("browser CDP address");
+        let task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let url = format!("ws://{address}/devtools/browser/{registry_epoch}?token={token}");
+        let (mut first, _) = tokio_tungstenite::connect_async(&url)
+            .await
+            .expect("first browser CDP upgrade");
+        let (mut second, _) = tokio_tungstenite::connect_async(&url)
+            .await
+            .expect("second browser CDP upgrade");
+
+        for (client, id) in [(&mut first, 1_i64), (&mut second, 1_i64)] {
+            client
+                .send(tokio_tungstenite::tungstenite::Message::Text(
+                    json!({
+                        "id": id,
+                        "method": "Target.attachToTarget",
+                        "params": { "targetId": "browser_tab_shared", "flatten": true }
+                    })
+                    .to_string()
+                    .into(),
+                ))
+                .await
+                .expect("attach shared target");
+            let attached = browser_cdp_response(client, id).await;
+            assert!(
+                attached["result"]["sessionId"]
+                    .as_str()
+                    .is_some_and(|session_id| session_id.starts_with("tbs_")),
+                "{attached}"
+            );
+        }
+        assert_eq!(
+            state
+                .browser_control
+                .lease_for_session_tab("ses_0000000000001", "browser_tab_shared"),
+            Some(existing_lease.clone())
+        );
+
+        first.close(None).await.expect("close first browser CDP");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert_eq!(
+            state
+                .browser_control
+                .lease_for_session_tab("ses_0000000000001", "browser_tab_shared"),
+            Some(existing_lease)
+        );
+
+        second.close(None).await.expect("close second browser CDP");
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            loop {
+                if state
+                    .browser_control
+                    .lease_for_session_tab("ses_0000000000001", "browser_tab_shared")
+                    .is_none()
+                {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("last browser CDP socket detaches the shared lease");
         task.abort();
     }
 }

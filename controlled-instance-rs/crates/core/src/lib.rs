@@ -1,5 +1,6 @@
 pub mod atomic;
 pub mod claude;
+pub mod codex;
 pub mod fs_permissions;
 pub mod git_transport;
 pub mod local_ipc;
