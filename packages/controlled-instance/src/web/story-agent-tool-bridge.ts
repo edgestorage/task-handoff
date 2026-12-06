@@ -74,6 +74,7 @@ const BrowserCdpAccessToolOutputSchema = z.object({
   httpEndpoint: z.string().optional(),
   token: z.string().optional(),
   expiresAt: z.string().optional(),
+  expiresInSeconds: z.number().int().nonnegative().optional(),
   protocolVersion: z.string().optional(),
   requestRef: z.string().optional(),
   message: z.string().optional(),

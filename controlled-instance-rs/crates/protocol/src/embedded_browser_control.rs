@@ -728,6 +728,7 @@ pub struct EmbeddedBrowserCdpAccess {
     pub http_endpoint: String,
     pub token: String,
     pub expires_at: String,
+    pub expires_in_seconds: u64,
     pub protocol_version: String,
 }
 
@@ -1991,6 +1992,7 @@ mod tests {
             cdp_access.protocol_version,
             EMBEDDED_BROWSER_CHANNEL_PROTOCOL_VERSION
         );
+        assert_eq!(cdp_access.expires_in_seconds, 28_800);
         assert!(cdp_access.http_endpoint.starts_with("http://127.0.0.1:"));
     }
 

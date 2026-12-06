@@ -232,7 +232,10 @@ function patchTargets(input: unknown) {
   return files.length > 2 ? `${shown} +${files.length - 2} more` : shown;
 }
 
-export function findCodexTranscriptPath(sessionId: unknown, codexHome = path.join(os.homedir(), ".codex")) {
+export function findCodexTranscriptPath(
+  sessionId: unknown,
+  codexHome = process.env.CODEX_HOME || path.join(os.homedir(), ".codex"),
+) {
   const id = compact(sessionId, 200);
   if (!id) {
     return undefined;

@@ -13,6 +13,7 @@ import {
   BROWSER_AGENT_TOOL_NAMES,
   BROWSER_CDP_ACCESS_DESCRIPTION,
 } from "@task-handoff/protocol/browser-agent-tools";
+import { EMBEDDED_BROWSER_CHANNEL_PROTOCOL_VERSION } from "@task-handoff/protocol/embedded-browser-control";
 import { THCTL_INSTANCE_AGENT_TOOL_NAMES } from "@task-handoff/protocol/thctl-instance-agent-tools";
 
 function testBridge(invocations) {
@@ -39,6 +40,14 @@ function testBridge(invocations) {
     resolveSession: (provider, providerSessionId) => providerSessionId === `${provider}-provider-session`
       ? { id: `${provider}-ai-session`, agent: provider, storyId: "story-1" }
       : undefined,
+    issueBrowserCdpAccess: async () => ({
+      status: "granted",
+      httpEndpoint: "http://127.0.0.1:19001",
+      token: "cdp-token",
+      expiresAt: "2030-01-01T00:00:00.000Z",
+      expiresInSeconds: 28_800,
+      protocolVersion: EMBEDDED_BROWSER_CHANNEL_PROTOCOL_VERSION,
+    }),
   });
 }
 
@@ -160,6 +169,14 @@ test("Codex MCP bridge uses trusted request metadata to resolve an existing AI S
     assert.equal(result.isError, undefined);
     assert.deepEqual(JSON.parse(result.content[0].text), { session: { instanceId: "instance-1", sessionId: "created-session" } });
     assert.deepEqual(result.structuredContent, { session: { instanceId: "instance-1", sessionId: "created-session" } });
+    const browserResult = await client.callTool({
+      name: "browser_cdp_access",
+      arguments: {},
+      _meta: { threadId: "codex-provider-session" },
+    });
+    assert.equal(browserResult.isError, undefined);
+    assert.equal(browserResult.structuredContent.expiresInSeconds, 28_800);
+    assert.equal(JSON.parse(browserResult.content[0].text).expiresInSeconds, 28_800);
     assert.equal(invocations[0].session.storyId, "story-1");
     assert.equal(invocations[0].tool, "story_run_action");
     assert.deepEqual(invocations[0].args, { actionId: "action_1", clientRequestId: "request_1" });
@@ -202,6 +219,8 @@ test("browser CDP tool description stays aligned across Node and Rust", () => {
     "Authorization: Bearer",
     "可复用",
     "expiresAt",
+    "expiresInSeconds",
+    "UTC",
   ]) {
     assert.ok(browserTool.description.includes(expected), `Missing browser CDP tool guidance: ${expected}`);
   }

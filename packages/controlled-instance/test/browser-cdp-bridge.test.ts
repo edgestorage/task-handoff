@@ -214,7 +214,7 @@ test("browser CDP exposes contexts, targets, sessions, discovery and disconnect 
   relay.targetAttach = async (params) => { attachCalls.push(params); return {}; };
   relay.targetDetach = async (params) => { detachCalls.push(params); return {}; };
   relay.cdpSend = async (_sourceRef, _generation, params) => {
-    commandCalls.push(params);
+    if (params.method !== "Page.getFrameTree") commandCalls.push(params);
     return { value: params.method };
   };
   relay.tabsClose = async () => ({});
@@ -299,6 +299,16 @@ test("browser CDP exposes contexts, targets, sessions, discovery and disconnect 
     assert.ok(sessionId);
     assert.equal(attachCalls.length, 1);
 
+    client.send({ id: 62, sessionId, method: "Target.getTargetInfo" });
+    assert.deepEqual((await client.response(62)).result.targetInfo, {
+      targetId: "tab_a",
+      type: "page",
+      title: "tab_a",
+      url: "https://example.com/tab_a",
+      attached: true,
+      browserContextId: source.sourceRef,
+    });
+
     client.send({ id: 61, method: "Target.attachToTarget", params: { targetId: "tab_b", flatten: true } });
     const secondSessionId = (await client.response(61)).result.sessionId as string;
     assert.ok(secondSessionId);
@@ -323,7 +333,9 @@ test("browser CDP exposes contexts, targets, sessions, discovery and disconnect 
     assert.equal(detachCalls.length, 1);
     assert.equal(service.leaseRefsForSession("session_one").length, 1);
     client.send({ id: 9, sessionId, method: "Runtime.evaluate", params: { expression: "1" } });
-    assert.equal((await client.response(9)).error.data.code, "BROWSER_LEASE_STALE");
+    const stale = await client.response(9);
+    assert.equal(stale.error.code, -32001);
+    assert.equal(stale.error.data.code, "BROWSER_LEASE_STALE");
 
     client.send({ id: 10, method: "Target.attachToTarget", params: { targetId: "tab_b", flatten: true } });
     const reattachedSessionId = (await client.response(10)).result.sessionId as string;
@@ -347,7 +359,7 @@ test("browser Target.setAutoAttach attaches current pages and supports waiting c
   const commandCalls: unknown[] = [];
   relay.targetAttach = async (params) => { attachCalls.push(params); return {}; };
   relay.cdpSend = async (_sourceRef, _generation, params) => {
-    commandCalls.push(params);
+    if (params.method !== "Page.getFrameTree") commandCalls.push(params);
     return { value: params.method };
   };
 
@@ -476,6 +488,17 @@ test("browser CDP keeps Chrome's targetId === main frame id invariant for Playwr
     const attached = await client.waitFor((message) => message.method === "Target.attachedToTarget");
     const sessionId = attached.params.sessionId;
     assert.equal(attached.params.targetInfo.targetId, "tab_frame");
+
+    // Playwright enables Runtime before it reads the Page.getFrameTree response.
+    // The bridge must already know the real main-frame id so this event does not
+    // escape with Chrome's internal frame id.
+    emit({
+      leaseRef: attachCalls[0]!.leaseRef,
+      method: "Runtime.executionContextCreated",
+      params: { context: { id: 70, name: "", auxData: { frameId: "REAL_ELECTRON_FRAME", isDefault: true, type: "default" } } },
+    });
+    const earlyContext = await client.waitFor((message) => message.method === "Runtime.executionContextCreated");
+    assert.equal(earlyContext.params.context.auxData.frameId, "tab_frame");
 
     client.send({ id: 2, sessionId, method: "Page.getFrameTree" });
     const tree = await client.response(2);
@@ -651,7 +674,7 @@ test("browser CDP supports browser sessions and Storage cookie commands", async 
     client.send({ id: 8, method: "Target.detachFromTarget", params: { sessionId: browserSession } });
     assert.deepEqual((await client.response(8)).result, {});
     client.send({ id: 9, sessionId: browserSession, method: "Storage.getCookies", params: {} });
-    assert.equal((await client.response(9)).error.code, -32000);
+    assert.equal((await client.response(9)).error.code, -32001);
   } finally {
     client.close();
     await new Promise((resolve) => setTimeout(resolve, 25));
@@ -662,6 +685,13 @@ test("browser CDP supports browser sessions and Storage cookie commands", async 
 test("browser CDP keeps explicit target sessions independent", async () => {
   const service = new BrowserControlService();
   const relay = fakeRelay();
+  const attachCalls: Array<Record<string, any>> = [];
+  const listeners = new Set<(event: any) => void>();
+  relay.targetAttach = async (params) => { attachCalls.push(params as Record<string, any>); return {}; };
+  relay.subscribeCdpEvent = ((listener: (event: any) => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }) as BrowserControlRelayRegistry["subscribeCdpEvent"];
   relay.cdpSend = async () => ({ value: 1 });
 
   const source = service.registerSource(registration());
@@ -680,6 +710,19 @@ test("browser CDP keeps explicit target sessions independent", async () => {
     const second = (await client.response(2)).result.sessionId as string;
     assert.notEqual(first, second);
 
+    const eventParams = { value: "shared" };
+    for (const listener of [...listeners]) {
+      listener({
+        leaseRef: attachCalls[0]!.leaseRef,
+        method: "Runtime.bindingCalled",
+        params: eventParams,
+      });
+    }
+    const firstEvent = await client.waitFor((message) => message.method === "Runtime.bindingCalled" && message.sessionId === first);
+    const secondEvent = await client.waitFor((message) => message.method === "Runtime.bindingCalled" && message.sessionId === second);
+    assert.deepEqual(firstEvent.params, eventParams);
+    assert.deepEqual(secondEvent.params, eventParams);
+
     client.send({ id: 3, sessionId: second, method: "Runtime.evaluate", params: { expression: "1+1" } });
     assert.deepEqual((await client.response(3)).result, { value: 1 });
 
@@ -692,7 +735,7 @@ test("browser CDP keeps explicit target sessions independent", async () => {
     client.send({ id: 6, method: "Target.detachFromTarget", params: { sessionId: first } });
     assert.deepEqual((await client.response(6)).result, {});
     client.send({ id: 7, sessionId: first, method: "Runtime.evaluate", params: { expression: "3+3" } });
-    assert.equal((await client.response(7)).error.code, -32000);
+    assert.equal((await client.response(7)).error.code, -32001);
 
     client.send({ id: 8, method: "Target.attachToBrowserTarget" });
     const browserSession = (await client.response(8)).result.sessionId as string;
@@ -705,6 +748,61 @@ test("browser CDP keeps explicit target sessions independent", async () => {
   } finally {
     client.close();
     await new Promise((resolve) => setTimeout(resolve, 25));
+    await app.close();
+  }
+});
+
+test("browser CDP releases a shared target lease only after the last socket detaches", async () => {
+  const service = new BrowserControlService();
+  const relay = fakeRelay();
+  const attachCalls: unknown[] = [];
+  const detachCalls: unknown[] = [];
+  relay.targetAttach = async (params) => { attachCalls.push(params); return {}; };
+  relay.targetDetach = async (params) => { detachCalls.push(params); return {}; };
+  relay.cdpSend = async () => ({ value: 1 });
+
+  const source = service.registerSource(registration());
+  syncSource(service, source, [page(source, "tab_shared")]);
+  service.grantInstanceAccess();
+  const token = service.issueCdpToken("session_one").token;
+  const { app, port } = await startBridge(service, relay);
+  const browserUrl = `ws://127.0.0.1:${port}/devtools/browser/${encodeURIComponent(service.registryEpochValue())}?token=${encodeURIComponent(token)}`;
+  const pageUrl = `ws://127.0.0.1:${port}/devtools/page/tab_shared?token=${encodeURIComponent(token)}`;
+  const first = await connectCdp(browserUrl);
+  const second = await connectCdp(browserUrl);
+
+  try {
+    first.send({ id: 1, method: "Target.attachToTarget", params: { targetId: "tab_shared", flatten: true } });
+    const firstSession = (await first.response(1)).result.sessionId as string;
+    second.send({ id: 1, method: "Target.attachToTarget", params: { targetId: "tab_shared", flatten: true } });
+    const secondSession = (await second.response(1)).result.sessionId as string;
+    assert.ok(firstSession);
+    assert.ok(secondSession);
+    assert.equal(attachCalls.length, 1);
+    assert.equal(service.leaseRefsForSession("session_one").length, 1);
+
+    first.close();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    second.send({ id: 2, sessionId: secondSession, method: "Runtime.evaluate", params: { expression: "1+1" } });
+    assert.deepEqual((await second.response(2)).result, { value: 1 });
+    assert.equal(detachCalls.length, 0);
+
+    const pageClient = await connectCdp(pageUrl);
+    pageClient.close();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    second.send({ id: 3, sessionId: secondSession, method: "Runtime.evaluate", params: { expression: "2+2" } });
+    assert.deepEqual((await second.response(3)).result, { value: 1 });
+    assert.equal(detachCalls.length, 0);
+
+    second.close();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(service.leaseRefsForSession("session_one").length, 0);
+    assert.equal(detachCalls.length, 1);
+  } finally {
+    first.close();
+    second.close();
     await app.close();
   }
 });
@@ -795,6 +893,91 @@ test("browser CDP routes Chrome download setup and browser-level progress events
   }
 });
 
+test("browser CDP configures downloads from a ready context with no pages", async () => {
+  const service = new BrowserControlService();
+  const relay = fakeRelay();
+  const configured: unknown[] = [];
+  relay.downloadsConfigure = async (params) => { configured.push(params); return {}; };
+
+  const source = service.registerSource(registration({ publisherRef: "publisher-empty" }));
+  const other = service.registerSource(registration({
+    publisherRef: "publisher-other",
+    panelId: "control_plane_two",
+    ownerRef: "user_two",
+  }));
+  syncSource(service, source, []);
+  syncSource(service, other, []);
+  service.grantInstanceAccess();
+  service.claimDefaultContext({
+    sourceRef: source.sourceRef,
+    expectedRevision: 0,
+    panelId: "control_plane_one",
+    ownerRef: "user_one",
+  });
+  const token = service.issueCdpToken("session_one").token;
+  const { app, port } = await startBridge(service, relay);
+  const client = await connectCdp(
+    `ws://127.0.0.1:${port}/devtools/browser/${encodeURIComponent(service.registryEpochValue())}?token=${encodeURIComponent(token)}`,
+  );
+
+  try {
+    client.send({ id: 1, method: "Browser.setDownloadBehavior", params: {
+      behavior: "allow",
+      downloadPath: "/tmp/task-handoff-downloads",
+    } });
+    assert.deepEqual((await client.response(1)).result, {});
+    assert.deepEqual(configured, [{
+      sourceRef: source.sourceRef,
+      generation: source.generation,
+      behavior: "allow",
+      downloadPath: "/tmp/task-handoff-downloads",
+    }]);
+  } finally {
+    client.close();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    await app.close();
+  }
+});
+
+test("browser CDP configures downloads across ready contexts when no default exists", async () => {
+  const service = new BrowserControlService();
+  const relay = fakeRelay();
+  const configured: CdpMessage[] = [];
+  relay.downloadsConfigure = async (params) => { configured.push(params); return {}; };
+
+  const first = service.registerSource(registration({ publisherRef: "publisher-empty-one" }));
+  const second = service.registerSource(registration({
+    publisherRef: "publisher-empty-two",
+    panelId: "control_plane_two",
+    ownerRef: "user_two",
+  }));
+  syncSource(service, first, []);
+  syncSource(service, second, []);
+  service.grantInstanceAccess();
+  const token = service.issueCdpToken("session_one").token;
+  const { app, port } = await startBridge(service, relay);
+  const client = await connectCdp(
+    `ws://127.0.0.1:${port}/devtools/browser/${encodeURIComponent(service.registryEpochValue())}?token=${encodeURIComponent(token)}`,
+  );
+
+  try {
+    client.send({ id: 1, method: "Browser.setDownloadBehavior", params: {
+      behavior: "allow",
+      downloadPath: "/tmp/task-handoff-downloads",
+    } });
+    assert.deepEqual((await client.response(1)).result, {});
+    assert.deepEqual(
+      configured.map((entry) => [entry.sourceRef, entry.generation]).sort(),
+      [[first.sourceRef, first.generation], [second.sourceRef, second.generation]].sort(),
+    );
+    assert.ok(configured.every((entry) => entry.behavior === "allow"));
+  } finally {
+    client.close();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    await app.close();
+  }
+});
+
 test("browser Target.createTarget waits for the bounded creation window before returning a creationRef", async () => {
   const service = new BrowserControlService();
   const relay = fakeRelay();
@@ -863,6 +1046,56 @@ test("browser Target.createTarget resolves after a single candidate creates the 
     client.send({ id: 1, method: "Target.createTarget", params: { url: "https://example.com/created" } });
     assert.deepEqual((await client.response(1)).result, { targetId: "tab_created" });
     assert.equal(service.defaultCreationContext()?.sourceRef, source.sourceRef);
+  } finally {
+    client.close();
+    await app.close();
+  }
+});
+
+test("browser Target.createTarget emits attachedToTarget before the create response", async () => {
+  const service = new BrowserControlService();
+  const relay = fakeRelay();
+  relay.targetAttach = async () => ({});
+  relay.targetDetach = async () => ({});
+  relay.cdpSend = async () => ({});
+  relay.tabsClose = async () => ({});
+  relay.tabsOpen = async () => ({});
+
+  const source = service.registerSource(registration({ publisherRef: "renderer-a", pageHost: "renderer-webview" }));
+  syncSource(service, source, []);
+  service.grantInstanceAccess();
+  const token = service.issueCdpToken("session_one").token;
+  service.setCreationDispatcher(async (creation, target) => {
+    const binding = service.sourceBinding(target.sourceRef, target.generation);
+    const created = page(source, "tab_ordered");
+    service.commitDelta({
+      sourceRef: target.sourceRef,
+      generation: target.generation,
+      baseRevision: binding.sourceRevision,
+      revision: binding.sourceRevision + 1,
+      upserts: [created],
+      removes: [],
+    });
+    service.completeCreation(target.sourceRef, creation.creationRef, created.tabRef);
+  });
+  const { app, port } = await startBridge(service, relay);
+  const client = await connectCdp(
+    `ws://127.0.0.1:${port}/devtools/browser/${encodeURIComponent(service.registryEpochValue())}?token=${encodeURIComponent(token)}`,
+  );
+
+  try {
+    client.send({
+      id: 1,
+      method: "Target.setAutoAttach",
+      params: { autoAttach: true, waitForDebuggerOnStart: false, flatten: true },
+    });
+    assert.deepEqual((await client.response(1)).result, {});
+
+    client.send({ id: 2, method: "Target.createTarget", params: { url: "https://example.com/ordered" } });
+    const first = await client.waitFor((message) => message.id === 2 || message.method === "Target.attachedToTarget");
+    assert.equal(first.method, "Target.attachedToTarget");
+    assert.equal(first.params.targetInfo.targetId, "tab_ordered");
+    assert.deepEqual((await client.response(2)).result, { targetId: "tab_ordered" });
   } finally {
     client.close();
     await app.close();

@@ -540,14 +540,22 @@ test("snapshot, delta, creation and result contracts are bounded and source-fenc
     httpEndpoint: "http://127.0.0.1:49221",
     token: "token_1",
     expiresAt: accessExpiresAt,
+    expiresInSeconds: 28_800,
     protocolVersion: "2026-11-23",
     ignored: true,
   }), {
     httpEndpoint: "http://127.0.0.1:49221",
     token: "token_1",
     expiresAt: accessExpiresAt,
+    expiresInSeconds: 28_800,
     protocolVersion: "2026-11-23",
   });
+  assert.throws(() => EmbeddedBrowserCdpAccessSchema.parse({
+    httpEndpoint: "http://127.0.0.1:49221",
+    token: "token_1",
+    expiresAt: accessExpiresAt,
+    protocolVersion: "2026-11-23",
+  }));
   const pendingRequest = {
     requestRef: "breq_one",
     requesterSessionRef: "session_one",
@@ -572,12 +580,14 @@ test("snapshot, delta, creation and result contracts are bounded and source-fenc
     httpEndpoint: "http://127.0.0.1:49221",
     token: "token_1",
     expiresAt: accessExpiresAt,
+    expiresInSeconds: 28_800,
     protocolVersion: "2026-11-23",
   }).status, "granted");
   assert.deepEqual(EmbeddedBrowserCdpAccessResultSchema.parse({
     status: "pending",
     requestRef: "breq_one",
     expiresAt: accessExpiresAt,
+    expiresInSeconds: 300,
     message: "Approve it in the approval center.",
   }).status, "pending");
   assert.throws(() => EmbeddedBrowserCdpAccessResultSchema.parse({

@@ -14,18 +14,18 @@ use controlled_instance_protocol::{
     EmbeddedBrowserBrowserSetDownloadBehaviorParams, EmbeddedBrowserBrowserTargetInfo,
     EmbeddedBrowserCdpCommand, EmbeddedBrowserCdpTargetInfo, EmbeddedBrowserCreationStatus,
     EmbeddedBrowserDownloadsCancelParams, EmbeddedBrowserDownloadsConfigureParams,
-    EmbeddedBrowserLease, EmbeddedBrowserTabsCloseParams, EmbeddedBrowserTargetAttachParams,
-    EmbeddedBrowserTargetAttachToTargetParams, EmbeddedBrowserTargetAttachToTargetResult,
-    EmbeddedBrowserTargetCloseTargetParams, EmbeddedBrowserTargetCloseTargetResult,
-    EmbeddedBrowserTargetCreateTargetParams, EmbeddedBrowserTargetCreateTargetResult,
-    EmbeddedBrowserTargetDetachFromTargetParams, EmbeddedBrowserTargetDetachFromTargetResult,
-    EmbeddedBrowserTargetDetachParams, EmbeddedBrowserTargetFilter,
-    EmbeddedBrowserTargetGetBrowserContextsResult, EmbeddedBrowserTargetGetTargetInfoParams,
-    EmbeddedBrowserTargetGetTargetInfoResult, EmbeddedBrowserTargetGetTargetsResult,
-    EmbeddedBrowserTargetInfo, EmbeddedBrowserTargetSetAutoAttachParams,
-    EmbeddedBrowserTargetSetAutoAttachResult, EmbeddedBrowserTargetSetDiscoverTargetsParams,
-    EmbeddedBrowserTargetSetDiscoverTargetsResult, EMBEDDED_BROWSER_REQUEST_TIMEOUT_MS,
-    EMBEDDED_BROWSER_TARGET_CDP_PROTOCOL_VERSION,
+    EmbeddedBrowserLease, EmbeddedBrowserSource, EmbeddedBrowserTabsCloseParams,
+    EmbeddedBrowserTargetAttachParams, EmbeddedBrowserTargetAttachToTargetParams,
+    EmbeddedBrowserTargetAttachToTargetResult, EmbeddedBrowserTargetCloseTargetParams,
+    EmbeddedBrowserTargetCloseTargetResult, EmbeddedBrowserTargetCreateTargetParams,
+    EmbeddedBrowserTargetCreateTargetResult, EmbeddedBrowserTargetDetachFromTargetParams,
+    EmbeddedBrowserTargetDetachFromTargetResult, EmbeddedBrowserTargetDetachParams,
+    EmbeddedBrowserTargetFilter, EmbeddedBrowserTargetGetBrowserContextsResult,
+    EmbeddedBrowserTargetGetTargetInfoParams, EmbeddedBrowserTargetGetTargetInfoResult,
+    EmbeddedBrowserTargetGetTargetsResult, EmbeddedBrowserTargetInfo,
+    EmbeddedBrowserTargetSetAutoAttachParams, EmbeddedBrowserTargetSetAutoAttachResult,
+    EmbeddedBrowserTargetSetDiscoverTargetsParams, EmbeddedBrowserTargetSetDiscoverTargetsResult,
+    EMBEDDED_BROWSER_REQUEST_TIMEOUT_MS, EMBEDDED_BROWSER_TARGET_CDP_PROTOCOL_VERSION,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
@@ -59,6 +59,7 @@ struct BrowserAutoAttach {
 
 struct BrowserCdpConnection {
     session_ref: String,
+    holder_ref: String,
     attached: HashMap<String, EmbeddedBrowserLease>,
     browser_sessions: HashSet<String>,
     target_sessions: HashMap<String, String>,
@@ -72,6 +73,7 @@ impl BrowserCdpConnection {
     fn new(session_ref: String) -> Self {
         Self {
             session_ref,
+            holder_ref: format!("cdp_{}", uuid::Uuid::new_v4()),
             attached: HashMap::new(),
             browser_sessions: HashSet::new(),
             target_sessions: HashMap::new(),
@@ -145,6 +147,41 @@ fn send_browser_command_response(
     let _ = outbound.try_send(Message::Text(response.to_string().into()));
 }
 
+fn send_browser_command_result(
+    outbound: &mpsc::Sender<Message>,
+    method: &str,
+    response: Value,
+    mut notifications: Vec<Value>,
+    session_id: Option<&str>,
+) {
+    let notifications_precede_response = notifications_precede_response(method, &response);
+    if notifications_precede_response {
+        for notification in &mut notifications {
+            send_browser_command_notification(outbound, notification, session_id);
+        }
+    }
+    send_browser_command_response(outbound, response, session_id);
+    if notifications_precede_response {
+        return;
+    }
+    for mut notification in notifications {
+        send_browser_command_notification(outbound, &mut notification, session_id);
+    }
+}
+
+fn send_browser_command_notification(
+    outbound: &mpsc::Sender<Message>,
+    notification: &mut Value,
+    session_id: Option<&str>,
+) {
+    if let (Some(session_id), Some(object)) = (session_id, notification.as_object_mut()) {
+        object
+            .entry("sessionId".to_string())
+            .or_insert_with(|| Value::String(session_id.to_string()));
+    }
+    let _ = outbound.try_send(Message::Text(notification.to_string().into()));
+}
+
 fn main_frame_id_from_frame_tree(result: &Value) -> Option<String> {
     result
         .pointer("/frameTree/frame/id")
@@ -197,31 +234,46 @@ fn replace_frame_id_fields(value: &Value, from: &str, to: &str) -> Value {
     }
 }
 
-fn download_source(
+fn download_sources(
     state: &AppState,
     connection: &BrowserCdpConnection,
     browser_context_id: Option<&str>,
     request_session_id: Option<&str>,
-) -> Option<(String, u64)> {
-    let session_lease =
-        request_session_id.and_then(|session_id| connection.attached.get(session_id));
-    let source_ref = browser_context_id
-        .map(str::to_string)
-        .or_else(|| session_lease.map(|lease| lease.source_ref.clone()))
-        .or_else(|| {
-            connection
-                .attached
-                .values()
-                .next()
-                .map(|lease| lease.source_ref.clone())
-        })?;
-    let generation = connection
+) -> Vec<(String, u64)> {
+    let request_source_ref = request_session_id
+        .and_then(|session_id| connection.attached.get(session_id))
+        .map(|lease| lease.source_ref.as_str());
+    let attached_source_ref = connection
         .attached
         .values()
-        .find(|lease| lease.source_ref == source_ref)
-        .map(|lease| lease.generation)
-        .or_else(|| state.browser_control.source_generation(&source_ref))?;
-    Some((source_ref, generation))
+        .next()
+        .map(|lease| lease.source_ref.as_str());
+    let default_source_ref = state.browser_control.default_browser_context_id();
+    select_download_sources(
+        state.browser_control.list_sources(),
+        browser_context_id,
+        request_source_ref,
+        attached_source_ref,
+        default_source_ref.as_deref(),
+    )
+}
+
+fn select_download_sources(
+    sources: Vec<EmbeddedBrowserSource>,
+    browser_context_id: Option<&str>,
+    request_source_ref: Option<&str>,
+    attached_source_ref: Option<&str>,
+    default_source_ref: Option<&str>,
+) -> Vec<(String, u64)> {
+    let source_ref = browser_context_id
+        .or(request_source_ref)
+        .or(attached_source_ref)
+        .or(default_source_ref);
+    sources
+        .into_iter()
+        .filter(|source| source_ref.map_or(true, |selected| source.source_ref == selected))
+        .map(|source| (source.source_ref, source.generation))
+        .collect()
 }
 
 pub(crate) fn is_path(path: &str) -> bool {
@@ -442,22 +494,29 @@ async fn devtools_page(
         Ok(page) => page,
         Err(error) => return browser_error(error),
     };
-    let lease = match state
-        .browser_control
-        .attach_tab(&auth.session_ref, &tab_ref)
-    {
-        Ok(lease) => lease,
-        Err(error) => return browser_error(error),
-    };
+    let holder_ref = format!("cdp_page_{}", uuid::Uuid::new_v4());
+    let lease =
+        match state
+            .browser_control
+            .attach_tab_for_holder(&auth.session_ref, &tab_ref, &holder_ref)
+        {
+            Ok(lease) => lease,
+            Err(error) => return browser_error(error),
+        };
     let target = match state
         .browser_control
         .lease_command_target(&auth.session_ref, &lease.lease_ref)
     {
         Ok(target) => target,
         Err(error) => {
-            state
-                .browser_control
-                .detach_lease(&auth.session_ref, &lease.lease_ref);
+            release_lease_holder(
+                &state,
+                &auth.session_ref,
+                &holder_ref,
+                &lease,
+                "page.attach.failed",
+            )
+            .await;
             return browser_error(error);
         }
     };
@@ -470,16 +529,33 @@ async fn devtools_page(
         profile: state.browser_control.page_profile().to_string(),
     };
     if let Err(error) = state.browser_control_relay.target_attach(attach).await {
-        state
-            .browser_control
-            .detach_lease(&auth.session_ref, &lease.lease_ref);
-        crate::browser_control_routes::publish_browser_events(&state);
+        if release_lease_holder(
+            &state,
+            &auth.session_ref,
+            &holder_ref,
+            &lease,
+            "page.attach.failed",
+        )
+        .await
+        {
+            crate::browser_control_routes::publish_browser_events(&state);
+        }
         return browser_error(error);
     }
+    let main_frame_id = prefetch_main_frame_id(&state, &lease).await;
     crate::browser_control_routes::publish_browser_events(&state);
     websocket
         .on_upgrade(move |socket| async move {
-            handle_page_socket(state, socket, auth.session_ref, lease, page.tab_ref).await;
+            handle_page_socket(
+                state,
+                socket,
+                auth.session_ref,
+                holder_ref,
+                lease,
+                page.tab_ref,
+                main_frame_id,
+            )
+            .await;
         })
         .into_response()
 }
@@ -549,32 +625,58 @@ async fn handle_browser_socket(state: AppState, socket: WebSocket, session_ref: 
                         continue;
                     }
                     let Some(lease_ref) = payload.get("leaseRef").and_then(Value::as_str) else { continue; };
-                    let Some((session_id, tab_ref)) = connection
+                    let sessions = connection
                         .attached
                         .iter()
-                        .find_map(|(session_id, lease)| {
+                        .filter_map(|(session_id, lease)| {
                             (lease.lease_ref == lease_ref)
                                 .then(|| (session_id.clone(), lease.tab_ref.clone()))
                         })
-                    else { continue; };
+                        .collect::<Vec<_>>();
+                    if sessions.is_empty() {
+                        continue;
+                    }
                     let Some(method) = payload.get("method").and_then(Value::as_str) else { continue; };
                     let params = payload.get("params").cloned().unwrap_or_else(|| json!({}));
-                    let main_frame_id = connection
-                        .main_frame_ids
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .get(&session_id)
-                        .cloned();
-                    let params = main_frame_id
-                        .as_deref()
-                        .map(|main_frame_id| replace_strings(&params, main_frame_id, &tab_ref))
-                        .unwrap_or(params);
-                    let notification = json!({
-                        "method": method,
-                        "params": params,
-                        "sessionId": session_id,
-                    });
-                    if outbound.try_send(Message::Text(notification.to_string().into())).is_err() {
+                    let mut send_failed = false;
+                    for (session_id, tab_ref) in sessions {
+                        if method == "Page.frameNavigated" {
+                            let main_frame_id = params
+                                .get("frame")
+                                .and_then(Value::as_object)
+                                .filter(|frame| frame.get("parentId").is_none())
+                                .and_then(|frame| frame.get("id"))
+                                .and_then(Value::as_str)
+                                .map(str::to_string);
+                            if let Some(main_frame_id) = main_frame_id {
+                                connection
+                                    .main_frame_ids
+                                    .lock()
+                                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                    .insert(session_id.clone(), main_frame_id);
+                            }
+                        }
+                        let main_frame_id = connection
+                            .main_frame_ids
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .get(&session_id)
+                            .cloned();
+                        let params = main_frame_id
+                            .as_deref()
+                            .map(|main_frame_id| replace_strings(&params, main_frame_id, &tab_ref))
+                            .unwrap_or_else(|| params.clone());
+                        let notification = json!({
+                            "method": method,
+                            "params": params,
+                            "sessionId": session_id,
+                        });
+                        if outbound.try_send(Message::Text(notification.to_string().into())).is_err() {
+                            send_failed = true;
+                            break;
+                        }
+                    }
+                    if send_failed {
                         break;
                     }
                     continue;
@@ -642,7 +744,7 @@ async fn handle_browser_socket_message(
         if !page_session && !browser_session {
             let response = cdp_error_value(
                 command.id,
-                -32000,
+                -32001,
                 "The browser target session is unknown or stale.",
                 Some("BROWSER_LEASE_STALE"),
             );
@@ -664,15 +766,13 @@ async fn handle_browser_socket_message(
                 Some(&session_id),
             )
             .await;
-            send_browser_command_response(outbound, response, Some(&session_id));
-            for mut notification in notifications {
-                if let Some(object) = notification.as_object_mut() {
-                    object
-                        .entry("sessionId".to_string())
-                        .or_insert_with(|| Value::String(session_id.clone()));
-                }
-                let _ = outbound.try_send(Message::Text(notification.to_string().into()));
-            }
+            send_browser_command_result(
+                outbound,
+                &method,
+                response,
+                notifications,
+                Some(&session_id),
+            );
             prune_stale_browser_attachments(state, connection, outbound);
             if connection.discover {
                 emit_discovery_changes(state, connection, outbound);
@@ -691,14 +791,15 @@ async fn handle_browser_socket_message(
     let params = command.params;
     let (response, notifications) =
         dispatch_browser_target_command(state, connection, &id, &method, params, None).await;
-    send_browser_command_response(outbound, response, None);
-    for notification in notifications {
-        let _ = outbound.try_send(Message::Text(notification.to_string().into()));
-    }
+    send_browser_command_result(outbound, &method, response, notifications, None);
     prune_stale_browser_attachments(state, connection, outbound);
     if connection.discover {
         emit_discovery_changes(state, connection, outbound);
     }
+}
+
+fn notifications_precede_response(method: &str, response: &Value) -> bool {
+    method == "Target.createTarget" && response.get("result").is_some()
 }
 
 fn start_browser_session_command(
@@ -769,7 +870,7 @@ fn start_browser_session_command(
             outbound,
             cdp_error_value(
                 id,
-                -32000,
+                -32001,
                 "The browser target session is stale.",
                 Some("BROWSER_LEASE_STALE"),
             ),
@@ -792,7 +893,7 @@ fn start_browser_session_command(
             outbound,
             cdp_error_value(
                 id,
-                -32000,
+                -32001,
                 "The browser target session is stale.",
                 Some("BROWSER_LEASE_STALE"),
             ),
@@ -904,12 +1005,13 @@ async fn dispatch_browser_target_command(
                 Ok(params) => params,
                 Err(_) => return (invalid_browser_params(id), Vec::new()),
             };
-            let Some((source_ref, generation)) = download_source(
+            let sources = download_sources(
                 state,
                 connection,
                 params.browser_context_id.as_deref(),
                 request_session_id,
-            ) else {
+            );
+            if sources.is_empty() {
                 return (
                     cdp_error_value(
                         id.clone(),
@@ -919,23 +1021,25 @@ async fn dispatch_browser_target_command(
                     ),
                     Vec::new(),
                 );
-            };
-            let configure = EmbeddedBrowserDownloadsConfigureParams {
-                source_ref,
-                generation,
-                behavior: params.behavior,
-                download_path: params.download_path,
-                events_enabled: params.events_enabled,
-                browser_context_id: params.browser_context_id,
-            };
-            match state
-                .browser_control_relay
-                .downloads_configure(configure)
-                .await
-            {
-                Ok(_) => (json!({ "id": id, "result": {} }), Vec::new()),
-                Err(error) => (browser_error_value(id.clone(), &error), Vec::new()),
             }
+            for (source_ref, generation) in sources {
+                let configure = EmbeddedBrowserDownloadsConfigureParams {
+                    source_ref,
+                    generation,
+                    behavior: params.behavior.clone(),
+                    download_path: params.download_path.clone(),
+                    events_enabled: params.events_enabled,
+                    browser_context_id: params.browser_context_id.clone(),
+                };
+                if let Err(error) = state
+                    .browser_control_relay
+                    .downloads_configure(configure)
+                    .await
+                {
+                    return (browser_error_value(id.clone(), &error), Vec::new());
+                }
+            }
+            (json!({ "id": id, "result": {} }), Vec::new())
         }
         "Browser.cancelDownload" => {
             let params = match serde_json::from_value::<EmbeddedBrowserBrowserCancelDownloadParams>(
@@ -944,12 +1048,13 @@ async fn dispatch_browser_target_command(
                 Ok(params) => params,
                 Err(_) => return (invalid_browser_params(id), Vec::new()),
             };
-            let Some((source_ref, generation)) = download_source(
+            let sources = download_sources(
                 state,
                 connection,
                 params.browser_context_id.as_deref(),
                 request_session_id,
-            ) else {
+            );
+            if sources.is_empty() {
                 return (
                     cdp_error_value(
                         id.clone(),
@@ -959,20 +1064,30 @@ async fn dispatch_browser_target_command(
                     ),
                     Vec::new(),
                 );
-            };
-            match state
-                .browser_control_relay
-                .downloads_cancel(EmbeddedBrowserDownloadsCancelParams {
-                    source_ref,
-                    generation,
-                    guid: params.guid,
-                    browser_context_id: params.browser_context_id,
-                })
-                .await
-            {
-                Ok(_) => (json!({ "id": id, "result": {} }), Vec::new()),
-                Err(error) => (browser_error_value(id.clone(), &error), Vec::new()),
             }
+            let mut last_error = None;
+            let mut cancelled = false;
+            for (source_ref, generation) in sources {
+                match state
+                    .browser_control_relay
+                    .downloads_cancel(EmbeddedBrowserDownloadsCancelParams {
+                        source_ref,
+                        generation,
+                        guid: params.guid.clone(),
+                        browser_context_id: params.browser_context_id.clone(),
+                    })
+                    .await
+                {
+                    Ok(_) => cancelled = true,
+                    Err(error) => last_error = Some(error),
+                }
+            }
+            if !cancelled {
+                if let Some(error) = last_error {
+                    return (browser_error_value(id.clone(), &error), Vec::new());
+                }
+            }
+            (json!({ "id": id, "result": {} }), Vec::new())
         }
         "Storage.getCookies" | "Storage.setCookies" | "Storage.clearCookies" => {
             let browser_context_id = params
@@ -1079,6 +1194,25 @@ async fn dispatch_browser_target_command(
                     Err(_) => return (invalid_browser_params(id), Vec::new()),
                 };
             let Some(target_id) = params.target_id else {
+                if let Some(lease) =
+                    request_session_id.and_then(|session_id| connection.attached.get(session_id))
+                {
+                    return match state
+                        .browser_control
+                        .target_info_with_attached(&lease.tab_ref, true)
+                    {
+                        Ok(target_info) => (
+                            json!({
+                                "id": id,
+                                "result": EmbeddedBrowserTargetGetTargetInfoResult {
+                                    target_info: EmbeddedBrowserCdpTargetInfo::Page(target_info),
+                                },
+                            }),
+                            Vec::new(),
+                        ),
+                        Err(error) => (browser_error_value(id.clone(), &error), Vec::new()),
+                    };
+                }
                 let target_info = EmbeddedBrowserCdpTargetInfo::Browser(
                     EmbeddedBrowserBrowserTargetInfo::from_browser_ref(
                         &state.browser_control.registry_epoch(),
@@ -1254,23 +1388,17 @@ async fn dispatch_browser_target_command(
                 }
             }
             if release_lease {
-                let _ = tokio::time::timeout(
-                    Duration::from_secs(3),
-                    state
-                        .browser_control_relay
-                        .target_detach(EmbeddedBrowserTargetDetachParams {
-                            lease_ref: lease.lease_ref.clone(),
-                            tab_ref: lease.tab_ref.clone(),
-                            source_ref: lease.source_ref.clone(),
-                            generation: lease.generation,
-                            reason: "target-detached".to_string(),
-                        }),
+                if release_lease_holder(
+                    state,
+                    &connection.session_ref,
+                    &connection.holder_ref,
+                    &lease,
+                    "target-detached",
                 )
-                .await;
-                state
-                    .browser_control
-                    .detach_lease(&connection.session_ref, &lease.lease_ref);
-                crate::browser_control_routes::publish_browser_events(state);
+                .await
+                {
+                    crate::browser_control_routes::publish_browser_events(state);
+                }
             }
             let notification = Some(detached_notification(&session_id, &lease.tab_ref));
             (
@@ -1396,12 +1524,53 @@ async fn dispatch_browser_target_command(
                             Vec::new(),
                         );
                     };
+                    let mut notifications = Vec::new();
+                    if let Some(auto_attach) = connection.auto_attach.clone() {
+                        let target_info = match state
+                            .browser_control
+                            .target_info_with_attached(&target_id, false)
+                        {
+                            Ok(target_info) => target_info,
+                            Err(error) => {
+                                return (browser_error_value(id.clone(), &error), Vec::new());
+                            }
+                        };
+                        if target_matches_auto_attach_filter(
+                            &target_info,
+                            auto_attach.filter.as_deref(),
+                        ) {
+                            let session_id =
+                                match ensure_target_session(state, connection, &target_id).await {
+                                    Ok(session_id) => session_id,
+                                    Err(error) => {
+                                        return (
+                                            browser_error_value(id.clone(), &error),
+                                            Vec::new(),
+                                        );
+                                    }
+                                };
+                            let attached_info = match state
+                                .browser_control
+                                .target_info_with_attached(&target_id, true)
+                            {
+                                Ok(target_info) => target_info,
+                                Err(error) => {
+                                    return (browser_error_value(id.clone(), &error), Vec::new());
+                                }
+                            };
+                            notifications.push(attached_notification(
+                                &session_id,
+                                &attached_info,
+                                auto_attach.wait_for_debugger_on_start,
+                            ));
+                        }
+                    }
                     (
                         json!({
                             "id": id,
                             "result": EmbeddedBrowserTargetCreateTargetResult { target_id },
                         }),
-                        Vec::new(),
+                        notifications,
                     )
                 }
                 EmbeddedBrowserCreationStatus::Pending => {
@@ -1539,18 +1708,25 @@ async fn ensure_target_session(
     let existing_lease = state
         .browser_control
         .lease_for_session_tab(&connection.session_ref, &page.tab_ref);
-    let lease = state
-        .browser_control
-        .attach_tab(&connection.session_ref, &page.tab_ref)?;
+    let lease = state.browser_control.attach_tab_for_holder(
+        &connection.session_ref,
+        &page.tab_ref,
+        &connection.holder_ref,
+    )?;
     let target = match state
         .browser_control
         .lease_command_target(&connection.session_ref, &lease.lease_ref)
     {
         Ok(target) => target,
         Err(error) => {
-            state
-                .browser_control
-                .detach_lease(&connection.session_ref, &lease.lease_ref);
+            release_lease_holder(
+                state,
+                &connection.session_ref,
+                &connection.holder_ref,
+                &lease,
+                "target.attach.failed",
+            )
+            .await;
             return Err(error);
         }
     };
@@ -1564,17 +1740,32 @@ async fn ensure_target_session(
             profile: state.browser_control.page_profile().to_string(),
         };
         if let Err(error) = state.browser_control_relay.target_attach(attach).await {
-            state
-                .browser_control
-                .detach_lease(&connection.session_ref, &lease.lease_ref);
-            crate::browser_control_routes::publish_browser_events(state);
+            if release_lease_holder(
+                state,
+                &connection.session_ref,
+                &connection.holder_ref,
+                &lease,
+                "target.attach.failed",
+            )
+            .await
+            {
+                crate::browser_control_routes::publish_browser_events(state);
+            }
             return Err(error);
         }
     }
+    let main_frame_id = prefetch_main_frame_id(state, &lease).await;
     let session_id = mint_entity_id("tbs");
     connection
         .attached
         .insert(session_id.clone(), lease.clone());
+    if let Some(main_frame_id) = main_frame_id {
+        connection
+            .main_frame_ids
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(session_id.clone(), main_frame_id);
+    }
     connection
         .target_sessions
         .insert(lease.tab_ref.clone(), session_id.clone());
@@ -1594,8 +1785,21 @@ async fn attach_explicit_target_session(
                 .lease_command_target(&connection.session_ref, &primary.lease_ref)
                 .is_ok()
             {
+                let primary_main_frame_id = connection
+                    .main_frame_ids
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .get(&primary_id)
+                    .cloned();
                 let session_id = mint_entity_id("tbs");
                 connection.attached.insert(session_id.clone(), primary);
+                if let Some(main_frame_id) = primary_main_frame_id {
+                    connection
+                        .main_frame_ids
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .insert(session_id.clone(), main_frame_id);
+                }
                 return Ok(session_id);
             }
         }
@@ -1658,6 +1862,33 @@ async fn relay_storage_command(
             Duration::from_millis(EMBEDDED_BROWSER_REQUEST_TIMEOUT_MS),
         )
         .await
+}
+
+// Playwright enables Runtime immediately after Target.attachedToTarget. Chrome can
+// emit Runtime.executionContextCreated before the client's Page.getFrameTree response
+// arrives, so learn the real main-frame id before exposing the session. Otherwise the
+// event escapes with Chrome's internal frame id and Playwright never resolves the
+// page's main execution context.
+async fn prefetch_main_frame_id(state: &AppState, lease: &EmbeddedBrowserLease) -> Option<String> {
+    let command = EmbeddedBrowserCdpCommand {
+        lease_ref: lease.lease_ref.clone(),
+        method: "Page.getFrameTree".to_string(),
+        params: Some(json!({})),
+        frame_session_ref: None,
+        request_id: format!("browserws_{}_{}", lease.lease_ref, uuid::Uuid::new_v4()),
+        timeout_ms: EMBEDDED_BROWSER_REQUEST_TIMEOUT_MS,
+    };
+    state
+        .browser_control_relay
+        .cdp_send(
+            &lease.source_ref,
+            lease.generation,
+            command,
+            Duration::from_millis(EMBEDDED_BROWSER_REQUEST_TIMEOUT_MS),
+        )
+        .await
+        .ok()
+        .and_then(|result| main_frame_id_from_frame_tree(&result))
 }
 
 async fn auto_attach_new_targets(
@@ -1777,8 +2008,10 @@ async fn handle_page_socket(
     state: AppState,
     socket: WebSocket,
     session_ref: String,
+    holder_ref: String,
     lease: controlled_instance_protocol::EmbeddedBrowserLease,
     tab_ref: String,
+    main_frame_id: Option<String>,
 ) {
     let (mut sink, mut stream) = socket.split();
     let (outbound, mut outbound_rx) = mpsc::channel::<Message>(WS_OUTBOUND_QUEUE);
@@ -1790,7 +2023,7 @@ async fn handle_page_socket(
         }
     });
     let mut events = state.events.subscribe();
-    let main_frame_id: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let main_frame_id: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(main_frame_id));
 
     loop {
         tokio::select! {
@@ -1812,11 +2045,25 @@ async fn handle_page_socket(
                 }
                 let Some(method) = payload.get("method").and_then(Value::as_str) else { continue; };
                 let params = payload.get("params").cloned().unwrap_or_else(|| json!({}));
-                let main_frame_id = main_frame_id
+                if method == "Page.frameNavigated" {
+                    let new_main_frame_id = params
+                        .get("frame")
+                        .and_then(Value::as_object)
+                        .filter(|frame| frame.get("parentId").is_none())
+                        .and_then(|frame| frame.get("id"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    if let Some(new_main_frame_id) = new_main_frame_id {
+                        *main_frame_id
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(new_main_frame_id);
+                    }
+                }
+                let current_main_frame_id = main_frame_id
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .clone();
-                let params = main_frame_id
+                let params = current_main_frame_id
                     .as_deref()
                     .map(|main| replace_strings(&params, main, &tab_ref))
                     .unwrap_or(params);
@@ -1836,24 +2083,14 @@ async fn handle_page_socket(
 
     drop(outbound);
     let _ = tokio::time::timeout(Duration::from_secs(1), writer).await;
-    if let Ok(target) = state
-        .browser_control
-        .lease_command_target(&session_ref, &lease.lease_ref)
-    {
-        let _ = state
-            .browser_control_relay
-            .target_detach(EmbeddedBrowserTargetDetachParams {
-                lease_ref: target.lease.lease_ref,
-                tab_ref: target.lease.tab_ref,
-                source_ref: target.lease.source_ref,
-                generation: target.lease.generation,
-                reason: "cdp-websocket-closed".to_string(),
-            })
-            .await;
-    }
-    if state
-        .browser_control
-        .detach_lease(&session_ref, &lease.lease_ref)
+    if release_lease_holder(
+        &state,
+        &session_ref,
+        &holder_ref,
+        &lease,
+        "cdp-websocket-closed",
+    )
+    .await
     {
         crate::browser_control_routes::publish_browser_events(&state);
     }
@@ -2021,23 +2258,53 @@ async fn cleanup_browser_attachments(state: &AppState, connection: &mut BrowserC
         .clear();
     let mut changed = false;
     for lease in leases {
-        let _ = state
-            .browser_control_relay
-            .target_detach(EmbeddedBrowserTargetDetachParams {
-                lease_ref: lease.lease_ref.clone(),
-                tab_ref: lease.tab_ref.clone(),
-                source_ref: lease.source_ref.clone(),
-                generation: lease.generation,
-                reason: "cdp-browser-websocket-closed".to_string(),
-            })
-            .await;
-        changed |= state
-            .browser_control
-            .detach_lease(&connection.session_ref, &lease.lease_ref);
+        changed |= release_lease_holder(
+            state,
+            &connection.session_ref,
+            &connection.holder_ref,
+            &lease,
+            "cdp-browser-websocket-closed",
+        )
+        .await;
     }
     if changed {
         crate::browser_control_routes::publish_browser_events(state);
     }
+}
+
+async fn release_lease_holder(
+    state: &AppState,
+    session_ref: &str,
+    holder_ref: &str,
+    lease: &EmbeddedBrowserLease,
+    reason: &str,
+) -> bool {
+    let target = state
+        .browser_control
+        .lease_command_target(session_ref, &lease.lease_ref)
+        .ok();
+    let released =
+        state
+            .browser_control
+            .release_lease_holder(session_ref, &lease.lease_ref, holder_ref);
+    if released {
+        if let Some(target) = target {
+            let _ = tokio::time::timeout(
+                Duration::from_secs(3),
+                state
+                    .browser_control_relay
+                    .target_detach(EmbeddedBrowserTargetDetachParams {
+                        lease_ref: target.lease.lease_ref,
+                        tab_ref: target.lease.tab_ref,
+                        source_ref: target.lease.source_ref,
+                        generation: target.lease.generation,
+                        reason: reason.to_string(),
+                    }),
+            )
+            .await;
+        }
+    }
+    released
 }
 
 fn detached_notification(session_id: &str, target_id: &str) -> Value {
@@ -2077,7 +2344,12 @@ fn browser_error_value(id: Value, error: &BrowserControlError) -> Value {
     if let Some(default_browser_context_id) = &error.default_browser_context_id {
         data["defaultBrowserContextId"] = Value::String(default_browser_context_id.clone());
     }
-    cdp_error_value_with_data(id, -32000, &error.message, Some(error.code), Some(data))
+    let code = if error.code == "BROWSER_LEASE_STALE" {
+        -32001
+    } else {
+        -32000
+    };
+    cdp_error_value_with_data(id, code, &error.message, Some(error.code), Some(data))
 }
 
 fn authenticate(
@@ -2234,6 +2506,124 @@ mod frame_id_translation_tests {
                 "frameId": "REAL",
                 "nested": { "parentFrameId": "REAL", "url": "https://example.com/tab_frame" },
             })
+        );
+    }
+}
+
+#[cfg(test)]
+mod download_selection_tests {
+    use super::*;
+
+    fn source(source_ref: &str, generation: u64) -> EmbeddedBrowserSource {
+        EmbeddedBrowserSource {
+            source_ref: source_ref.to_string(),
+            generation,
+            panel_id: "control_plane_1".to_string(),
+            display_name: source_ref.to_string(),
+            page_host: controlled_instance_protocol::EmbeddedBrowserPageHost::MainPagePool,
+            page_host_capabilities: Default::default(),
+            revision: 1,
+        }
+    }
+
+    #[test]
+    fn download_selection_configures_every_ready_source_without_a_default() {
+        assert_eq!(
+            select_download_sources(
+                vec![source("bsr_first", 1), source("bsr_second", 2)],
+                None,
+                None,
+                None,
+                None,
+            ),
+            vec![("bsr_first".to_string(), 1), ("bsr_second".to_string(), 2),]
+        );
+    }
+
+    #[test]
+    fn download_selection_prefers_explicit_request_and_default_contexts() {
+        let sources = || vec![source("bsr_first", 1), source("bsr_second", 2)];
+        assert_eq!(
+            select_download_sources(
+                sources(),
+                Some("bsr_second"),
+                Some("bsr_first"),
+                Some("bsr_first"),
+                Some("bsr_first"),
+            ),
+            vec![("bsr_second".to_string(), 2)]
+        );
+        assert_eq!(
+            select_download_sources(sources(), None, None, None, Some("bsr_second")),
+            vec![("bsr_second".to_string(), 2)]
+        );
+    }
+}
+
+#[cfg(test)]
+mod command_ordering_tests {
+    use super::*;
+
+    fn next_message(receiver: &mut mpsc::Receiver<Message>) -> Value {
+        let Message::Text(text) = receiver.try_recv().expect("browser CDP message") else {
+            panic!("expected a text browser CDP message");
+        };
+        serde_json::from_str(&text).expect("browser CDP json")
+    }
+
+    #[test]
+    fn create_target_notifications_precede_the_response() {
+        let (outbound, mut receiver) = mpsc::channel(4);
+        send_browser_command_result(
+            &outbound,
+            "Target.createTarget",
+            json!({ "id": 7, "result": { "targetId": "browser_tab_new" } }),
+            vec![attached_notification(
+                "tbs_new",
+                &EmbeddedBrowserTargetInfo::from_page(
+                    &controlled_instance_protocol::EmbeddedBrowserPage {
+                        source_ref: "bsr_source".to_string(),
+                        generation: 1,
+                        tab_ref: "browser_tab_new".to_string(),
+                        instance_id: "inst_test".to_string(),
+                        page_host:
+                            controlled_instance_protocol::EmbeddedBrowserPageHost::MainPagePool,
+                        page_host_capabilities: Default::default(),
+                        title: "New tab".to_string(),
+                        url: "about:blank".to_string(),
+                        state: "ready".to_string(),
+                        revision: 1,
+                    },
+                    true,
+                ),
+                false,
+            )],
+            Some("tbs_command"),
+        );
+
+        let attached = next_message(&mut receiver);
+        assert_eq!(attached["method"], "Target.attachedToTarget");
+        assert_eq!(attached["sessionId"], "tbs_command");
+        let response = next_message(&mut receiver);
+        assert_eq!(response["id"], 7);
+        assert_eq!(response["result"]["targetId"], "browser_tab_new");
+    }
+
+    #[test]
+    fn other_commands_keep_the_response_before_notifications() {
+        let (outbound, mut receiver) = mpsc::channel(4);
+        send_browser_command_result(
+            &outbound,
+            "Target.setAutoAttach",
+            json!({ "id": 8, "result": {} }),
+            vec![json!({ "method": "Target.attachedToTarget" })],
+            None,
+        );
+
+        assert_eq!(next_message(&mut receiver)["id"], 8);
+        assert_eq!(
+            next_message(&mut receiver)["method"],
+            "Target.attachedToTarget"
         );
     }
 }

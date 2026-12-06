@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -20,10 +21,8 @@ test("desktop browser contexts share one instance partition and release by refer
         : { accessId: "access_1", token: "t".repeat(32), expiresAt: new Date(Date.now() + 1000).toISOString(), relayPath: "/browser-relay" });
     },
     WebSocket: class {},
-    BrowserTunnelChannel: class {
-      constructor(options) { this.options = options; this.closed = false; channels.push(this); }
-      async connect() {}
-      close() { this.closed = true; }
+    BrowserTunnelChannel: class extends FakeTunnelChannel {
+      constructor(options) { super(); this.options = options; channels.push(this); }
     },
     BrowserSocksServer: class {
       constructor(channel) { this.channel = channel; this.closed = false; socksServers.push(this); }
@@ -74,6 +73,62 @@ test("desktop browser contexts share one instance partition and release by refer
   assert.equal(requests.filter((url) => url.endsWith("/browser-access")).length, 1);
 });
 
+test("desktop browser contexts retire a closed relay before recreating the partition", async () => {
+  const channels = [];
+  const sessions = [];
+  const socksServers = [];
+  const manager = managerForFailureTests({
+    BrowserTunnelChannel: class extends FakeTunnelChannel {
+      constructor(options) { super(); this.options = options; channels.push(this); }
+    },
+    BrowserSocksServer: class {
+      constructor(channel) { this.channel = channel; this.closed = false; socksServers.push(this); }
+      async start() { return { host: "127.0.0.1", port: 12345 }; }
+      async close() { this.closed = true; }
+    },
+    session: {
+      fromPartition(partition) {
+        const item = {
+          partition,
+          closed: false,
+          async setProxy() {},
+          setPermissionRequestHandler() {},
+          on() {},
+          removeListener() {},
+          async closeAllConnections() { this.closed = true; },
+        };
+        sessions.push(item);
+        return item;
+      },
+    },
+  });
+
+  const first = await manager.prepare({ controlPlaneUrl: "https://cp.example/", instanceId: "instance_1", senderId: 10 });
+  assert.equal(manager.touch(first.contextId, 10), true);
+  assert.equal(channels.length, 1);
+
+  channels[0].state = "closed";
+  channels[0].closed = true;
+  channels[0].emit("close", new Error("Browser relay closed."));
+
+  assert.equal(manager.contexts.size, 0);
+  assert.equal(manager.references.size, 0);
+  assert.equal(manager.touch(first.contextId, 10), false);
+
+  const second = await manager.prepare({ controlPlaneUrl: "https://cp.example/", instanceId: "instance_1", senderId: 10 });
+  assert.equal(channels.length, 2);
+  assert.notEqual(second.contextId, first.contextId);
+  assert.equal(second.partition, first.partition);
+  assert.equal(socksServers[0].closed, true);
+  assert.equal(sessions[0].closed, true);
+  assert.equal(manager.touch(second.contextId, 10), true);
+
+  await manager.release(second.contextId, 10);
+  assert.equal(channels[1].closed, true);
+  assert.equal(socksServers[1].closed, true);
+  assert.equal(sessions[1].closed, true);
+});
+
 test("desktop browser downloads follow CDP behavior and emit Chrome progress events", async () => {
   const downloadDir = fs.mkdtempSync(path.join(os.tmpdir(), "th-browser-downloads-"));
   const events = [];
@@ -84,7 +139,7 @@ test("desktop browser downloads follow CDP behavior and emit Chrome progress eve
       ? { identity: { controlPlaneId: "cp_1" } }
       : { accessId: "access_1", token: "t".repeat(32), expiresAt: new Date(Date.now() + 1000).toISOString(), relayPath: "/browser-relay" }),
     WebSocket: class {},
-    BrowserTunnelChannel: class { async connect() {} close() {} },
+    BrowserTunnelChannel: FakeTunnelChannel,
     BrowserSocksServer: class {
       async start() { return { host: "127.0.0.1", port: 12345 }; }
       async close() {}
@@ -159,9 +214,8 @@ test("desktop browser context creation is shared while in flight", async () => {
   let releaseConnect;
   const connectGate = new Promise((resolve) => { releaseConnect = resolve; });
   const manager = managerForFailureTests({
-    BrowserTunnelChannel: class {
-      async connect() { connects += 1; await connectGate; }
-      close() {}
+    BrowserTunnelChannel: class extends FakeTunnelChannel {
+      async connect() { connects += 1; await connectGate; this.state = "ready"; }
     },
   });
   const first = manager.prepare({ controlPlaneUrl: "https://cp.example/", instanceId: "instance_1", senderId: 10 });
@@ -179,7 +233,7 @@ test("desktop browser context waits for an old partition disposal before recreat
   let releaseClose;
   const closeGate = new Promise((resolve) => { releaseClose = resolve; });
   const manager = managerForFailureTests({
-    BrowserTunnelChannel: class { async connect() { connects += 1; } close() {} },
+    BrowserTunnelChannel: class extends FakeTunnelChannel { async connect() { connects += 1; this.state = "ready"; } },
     BrowserSocksServer: class {
       async start() { return { host: "127.0.0.1", port: 12345 }; }
       async close() { await closeGate; }
@@ -203,7 +257,7 @@ test("desktop browser context does not create after its sender is released durin
   let releaseClose;
   const closeGate = new Promise((resolve) => { releaseClose = resolve; });
   const manager = managerForFailureTests({
-    BrowserTunnelChannel: class { async connect() { connects += 1; } close() {} },
+    BrowserTunnelChannel: class extends FakeTunnelChannel { async connect() { connects += 1; this.state = "ready"; } },
     BrowserSocksServer: class {
       async start() { return { host: "127.0.0.1", port: 12345 }; }
       async close() { await closeGate; }
@@ -228,9 +282,9 @@ test("desktop browser context cancels a prepare whose renderer was released in f
   let socksClosed = false;
   const connectGate = new Promise((resolve) => { releaseConnect = resolve; });
   const manager = managerForFailureTests({
-    BrowserTunnelChannel: class {
-      async connect() { await connectGate; }
-      close() { channelClosed = true; }
+    BrowserTunnelChannel: class extends FakeTunnelChannel {
+      async connect() { await connectGate; this.state = "ready"; }
+      close() { channelClosed = true; return super.close(); }
     },
     BrowserSocksServer: class {
       async start() { return { host: "127.0.0.1", port: 12345 }; }
@@ -253,9 +307,9 @@ test("desktop browser context keeps a shared creation for a live prepare waiter"
   let channelClosed = false;
   const connectGate = new Promise((resolve) => { releaseConnect = resolve; });
   const manager = managerForFailureTests({
-    BrowserTunnelChannel: class {
-      async connect() { await connectGate; }
-      close() { channelClosed = true; }
+    BrowserTunnelChannel: class extends FakeTunnelChannel {
+      async connect() { await connectGate; this.state = "ready"; }
+      close() { channelClosed = true; return super.close(); }
     },
   });
   const stale = manager.prepare({ controlPlaneUrl: "https://cp.example/", instanceId: "instance_1", senderId: 10 });
@@ -277,7 +331,7 @@ test("desktop browser context leases reclaim stale references and retain touched
   const manager = managerForFailureTests({
     now: () => now,
     leaseTimeoutMs: 60_000,
-    BrowserTunnelChannel: class { async connect() {} close() { closed += 1; } },
+    BrowserTunnelChannel: class extends FakeTunnelChannel { close() { closed += 1; return super.close(); } },
   });
   const stale = await manager.prepare({ controlPlaneUrl: "https://cp.example/", instanceId: "instance_1", senderId: 10 });
   const live = await manager.prepare({ controlPlaneUrl: "https://cp.example/", instanceId: "instance_1", senderId: 10 });
@@ -342,9 +396,8 @@ test("desktop browser context accepts the signed identity document payload", asy
 test("desktop browser context closes the relay when SOCKS startup fails", async () => {
   let channelClosed = false;
   const manager = managerForFailureTests({
-    BrowserTunnelChannel: class {
-      async connect() {}
-      close() { channelClosed = true; }
+    BrowserTunnelChannel: class extends FakeTunnelChannel {
+      close() { channelClosed = true; return super.close(); }
     },
     BrowserSocksServer: class {
       async start() { throw new Error("listen failed"); }
@@ -365,9 +418,8 @@ test("desktop browser context closes SOCKS and session when proxy setup fails", 
   let socksClosed = false;
   let connectionsClosed = false;
   const manager = managerForFailureTests({
-    BrowserTunnelChannel: class {
-      async connect() {}
-      close() { channelClosed = true; }
+    BrowserTunnelChannel: class extends FakeTunnelChannel {
+      close() { channelClosed = true; return super.close(); }
     },
     BrowserSocksServer: class {
       async start() { return { host: "127.0.0.1", port: 12345 }; }
@@ -398,7 +450,7 @@ function managerForFailureTests(overrides = {}) {
       ? { identity: { controlPlaneId: "cp_1" } }
       : { accessId: "access_1", token: "t".repeat(32), expiresAt: new Date(Date.now() + 1000).toISOString(), relayPath: "/browser-relay" }),
     WebSocket: class {},
-    BrowserTunnelChannel: class { async connect() {} close() {} },
+    BrowserTunnelChannel: FakeTunnelChannel,
     BrowserSocksServer: class { async start() { return { host: "127.0.0.1", port: 12345 }; } async close() {} },
     session: {
       fromPartition() {
@@ -409,6 +461,25 @@ function managerForFailureTests(overrides = {}) {
     },
     ...overrides,
   });
+}
+
+class FakeTunnelChannel extends EventEmitter {
+  constructor() {
+    super();
+    this.state = "connecting";
+    this.closed = false;
+  }
+
+  async connect() {
+    this.state = "ready";
+  }
+
+  close(cause = new Error("Browser relay closed.")) {
+    if (this.state === "closed") return;
+    this.state = "closed";
+    this.closed = true;
+    this.emit("close", cause);
+  }
 }
 
 function response(data) {

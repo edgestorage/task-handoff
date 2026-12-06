@@ -94,9 +94,10 @@ export function resolveAiSessionTranscript(
   if (!providerSessionId) {
     return undefined;
   }
-  return agent === "claude"
-    ? findClaudeTranscriptPath(providerSessionId, cwd)
-    : findCodexTranscriptPath(providerSessionId);
+  if (agent === "claude") {
+    return findClaudeTranscriptPath(providerSessionId, cwd);
+  }
+  return agent === "codex" ? findCodexTranscriptPath(providerSessionId) : undefined;
 }
 
 export class AiSessionTranscriptService {

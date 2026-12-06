@@ -1087,6 +1087,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     endpoint: `${browserCdpHttpEndpoint}/api/internal/agent-tools`,
     pluginPath: fs.existsSync(bundledOpenCodeStoryPlugin) ? bundledOpenCodeStoryPlugin : undefined,
     issueBrowserCdpAccess: async (session) => {
+      const expiresInSeconds = (expiresAt: string) => Math.max(0, Math.ceil((Date.parse(expiresAt) - Date.now()) / 1000));
       if (!browserControl.access().active) {
         const request = browserControl.requestInstanceAccess(session.id, session.lastMessageControlPlaneId);
         if (request) {
@@ -1095,7 +1096,10 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
             return EmbeddedBrowserCdpAccessResultSchema.parse({
               status: decision.status,
               requestRef: decision.request.requestRef,
-              ...(decision.status === "pending" ? { expiresAt: decision.request.expiresAt } : {}),
+              ...(decision.status === "pending" ? {
+                expiresAt: decision.request.expiresAt,
+                expiresInSeconds: expiresInSeconds(decision.request.expiresAt),
+              } : {}),
               message: decision.status === "denied"
                 ? "The user denied Agent browser access for this controlled instance."
                 : decision.status === "expired"
@@ -1111,6 +1115,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
         httpEndpoint: browserCdpHttpEndpoint,
         token: issued.token,
         expiresAt: issued.expiresAt,
+        expiresInSeconds: expiresInSeconds(issued.expiresAt),
         protocolVersion: EMBEDDED_BROWSER_CHANNEL_PROTOCOL_VERSION,
       });
     },

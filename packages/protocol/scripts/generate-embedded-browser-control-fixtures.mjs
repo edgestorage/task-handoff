@@ -293,6 +293,7 @@ const fixture = `${JSON.stringify({
       httpEndpoint: "http://127.0.0.1:49221",
       token: "cdp_access_token",
       expiresAt,
+      expiresInSeconds: 28_800,
       protocolVersion: EMBEDDED_BROWSER_CHANNEL_PROTOCOL_VERSION,
     }),
     cdpCommand: EmbeddedBrowserCdpCommandSchema.parse({
