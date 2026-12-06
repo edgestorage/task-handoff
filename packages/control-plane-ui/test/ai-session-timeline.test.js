@@ -1199,12 +1199,15 @@ test("conversation Timeline composes every turn from the same compact result com
   assert.match(timeline, /return index === turns\.value\.length - 1/);
   assert.match(timeline, /import \{ elementScroll, useVirtualizer \} from "@tanstack\/vue-virtual"/);
   assert.match(timeline, /v-for="virtualTurn in virtualTurns"[\s\S]*:ref="measureVirtualTurn"[\s\S]*:data-index="virtualTurn\.index"[\s\S]*virtualTurn\.start - scrollMargin/);
-  assert.match(timeline, /useVirtualizer\(computed\(\(\) => \(\{[\s\S]*count: turns\.value\.length,[\s\S]*gap: 24,[\s\S]*getItemKey:[\s\S]*getScrollElement:[\s\S]*overscan: 3,[\s\S]*scrollMargin: scrollMargin\.value/);
+  assert.match(timeline, /const timelineOverscan = ref\(1\)/);
+  assert.match(timeline, /useVirtualizer\(computed\(\(\) => \(\{[\s\S]*count: turns\.value\.length,[\s\S]*gap: 24,[\s\S]*initialOffset: \(\) => \{[\s\S]*return overflow > viewportHeight \? overflow : 0;[\s\S]*getItemKey:[\s\S]*getScrollElement:[\s\S]*overscan: timelineOverscan\.value,[\s\S]*scrollMargin: scrollMargin\.value/);
   assert.match(timeline, /scrollToFn:[\s\S]*?\(timelineElement\.value \?\? scrollElement\.value\)\?\.closest\("\.ai-session-conversation-stage"\)[\s\S]*?querySelectorAll\("\.ai-session-conversation-layer"\)\.length > 1\) return/);
   assert.match(panel, /classList\.toggle\("is-user-layout-changing", active\)/);
   assert.match(timeline, /anchorTo: "end"/);
   assert.match(timeline, /scrollToFn:[\s\S]*options\.adjustments[\s\S]*disclosureAnimationActive\.value[\s\S]*closest\("\.is-user-layout-changing"\)[\s\S]*return/);
   assert.match(timeline, /scrollEndThreshold: 48/);
+  assert.match(timeline, /overscanRestoreTimer = setTimeout\(\(\) => \{[\s\S]*timelineOverscan\.value = 3;[\s\S]*\}, 360\)/);
+  assert.match(timeline, /onBeforeUnmount\(\(\) => \{[\s\S]*clearTimeout\(overscanRestoreTimer\)/);
   assert.match(timeline, /measureElement: \(element\) => Math\.ceil\(element\.getBoundingClientRect\(\)\.height\)/);
   assert.match(timeline, /function measureVirtualTurn\(element: unknown\) \{[\s\S]*turnVirtualizer\.value\.measureElement\(element\)[\s\S]*turnVirtualizer\.value\.resizeItem\(index, Math\.ceil\(element\.getBoundingClientRect\(\)\.height\)\)/);
   assert.doesNotMatch(timeline, /pendingVirtualRangeAnchor|beginVirtualRangeAnchor|commitVirtualRangeAnchor/);

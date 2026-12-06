@@ -351,7 +351,9 @@ const copiedPromptId = ref("");
 const timelineElement = ref<HTMLElement>();
 const scrollElement = ref<HTMLElement>();
 const scrollMargin = ref(0);
+const timelineOverscan = ref(1);
 const disclosureAnimationActive = ref(false);
+let overscanRestoreTimer: ReturnType<typeof setTimeout> | undefined;
 let stickyUserMessageId = "";
 let stickyUserMessageFrame = 0;
 let copiedTurnTimer: ReturnType<typeof setTimeout> | undefined;
@@ -361,9 +363,19 @@ const turnVirtualizer = useVirtualizer(computed(() => ({
   estimateSize: () => 420,
   anchorTo: "end",
   gap: 24,
+  initialOffset: () => {
+    const estimatedHeight = turns.value.length * 420 + Math.max(0, turns.value.length - 1) * 24;
+    const viewportHeight = typeof window === "undefined" ? 800 : Math.max(320, window.innerHeight);
+    const overflow = estimatedHeight - viewportHeight;
+    // A non-zero virtual offset survives until the scroll element reports its
+    // real position. Only pre-anchor when the estimate proves the conversation
+    // must scroll; otherwise a short conversation can render its first Turn
+    // outside the viewport without ever emitting a corrective scroll event.
+    return overflow > viewportHeight ? overflow : 0;
+  },
   getItemKey: (index: number) => turns.value[index]?.id || index,
   getScrollElement: () => scrollElement.value || null,
-  overscan: 3,
+  overscan: timelineOverscan.value,
   scrollEndThreshold: 48,
   scrollMargin: scrollMargin.value,
   measureElement: (element) => Math.ceil(element.getBoundingClientRect().height),
@@ -548,6 +560,10 @@ function continueFromTurn(turnId: string) {
 }
 
 onMounted(() => {
+  overscanRestoreTimer = setTimeout(() => {
+    overscanRestoreTimer = undefined;
+    timelineOverscan.value = 3;
+  }, 360);
   void nextTick(() => {
     syncScrollElement();
   });
@@ -556,6 +572,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   clearTimeout(copiedTurnTimer);
   clearTimeout(disclosureAnimationTimer);
+  clearTimeout(overscanRestoreTimer);
   cancelAnimationFrame(stickyUserMessageFrame);
   detachViewportListeners(scrollElement.value);
   updateStickyUserMessage("");
