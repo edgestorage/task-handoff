@@ -201,29 +201,38 @@ export class CloudEndpointResolver {
       this.active = this.candidates[0] ?? this.fallbackOrigin;
       return;
     }
-    const results = await Promise.all(this.candidates.map(async (origin) => ({ origin, healthy: await this.healthCheck(origin) })));
-    const healthy = results.filter((result) => result.healthy);
-    this.active = healthy[0]?.origin
-      ?? (this.lastGood && this.candidates.includes(this.lastGood) ? this.lastGood : this.candidates[0] ?? this.fallbackOrigin);
-    return healthy.length;
-  }
-
-  private async healthCheck(origin: string) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.healthTimeoutMs);
+    let selected: string | undefined;
+    let healthyCount = 0;
+    try {
+      await Promise.all(this.candidates.map(async (origin) => {
+        if (!await this.healthCheck(origin, controller.signal)) return;
+        healthyCount += 1;
+        if (selected) return;
+        selected = origin;
+        controller.abort();
+      }));
+    } finally {
+      clearTimeout(timeout);
+    }
+    this.active = selected
+      ?? (this.lastGood && this.candidates.includes(this.lastGood) ? this.lastGood : this.candidates[0] ?? this.fallbackOrigin);
+    return healthyCount;
+  }
+
+  private async healthCheck(origin: string, signal: AbortSignal) {
     try {
       const response = await this.fetchImpl(`${origin}${this.healthCheckPath}`, {
         method: 'GET',
         headers: { accept: 'application/json' },
         credentials: 'omit',
         redirect: 'error',
-        signal: controller.signal,
+        signal,
       });
       return response.status < 500;
     } catch {
       return false;
-    } finally {
-      clearTimeout(timeout);
     }
   }
 

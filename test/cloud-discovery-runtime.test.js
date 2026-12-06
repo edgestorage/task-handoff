@@ -55,6 +55,57 @@ test("cloud discovery selects the first healthy TXT endpoint and keeps the full 
   assert.ok(calls.includes("https://backup.discovery.test/api/v1/auth/providers"));
 });
 
+test("cloud discovery selects the first successful health response without waiting for slower candidates", { timeout: 1_000 }, async () => {
+  let primaryAborted = false;
+  const resolver = new CloudEndpointResolver({
+    config: CONFIG,
+    fallbackOrigin: CONFIG.fallbackOrigin,
+    healthTimeoutMs: 5_000,
+    fetchImpl: async (input, init) => {
+      const url = new URL(String(input));
+      if (url.hostname === "dns.alidns.com") return txtResponse("v1 primary.discovery.test backup.discovery.test");
+      if (url.pathname === "/api/v1/auth/providers" && url.hostname === "primary.discovery.test") {
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            primaryAborted = true;
+            reject(new Error("aborted"));
+          }, { once: true });
+        });
+      }
+      if (url.pathname === "/api/v1/auth/providers" && url.hostname === "backup.discovery.test") {
+        return new Response("", { status: 200 });
+      }
+      return new Response("", { status: 404 });
+    },
+  });
+
+  await resolver.initialize();
+  assert.equal(resolver.activeOrigin, "https://backup.discovery.test");
+  assert.equal(primaryAborted, true);
+});
+
+test("cloud discovery keeps probing after one candidate fails", async () => {
+  const resolver = new CloudEndpointResolver({
+    config: CONFIG,
+    fallbackOrigin: CONFIG.fallbackOrigin,
+    fetchImpl: async (input) => {
+      const url = new URL(String(input));
+      if (url.hostname === "dns.alidns.com") return txtResponse("v1 primary.discovery.test backup.discovery.test");
+      if (url.pathname === "/api/v1/auth/providers" && url.hostname === "primary.discovery.test") {
+        return new Response("", { status: 503 });
+      }
+      if (url.pathname === "/api/v1/auth/providers" && url.hostname === "backup.discovery.test") {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return new Response("", { status: 200 });
+      }
+      return new Response("", { status: 404 });
+    },
+  });
+
+  await resolver.initialize();
+  assert.equal(resolver.activeOrigin, "https://backup.discovery.test");
+});
+
 test("cloud discovery treats transient HTTP statuses as origin failures", async () => {
   for (const status of [408, 425, 429, 503]) {
     const calls = [];

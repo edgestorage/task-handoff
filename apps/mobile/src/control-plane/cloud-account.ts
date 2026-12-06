@@ -18,6 +18,7 @@ type LoginResult = { authorizationUrl?: string; code?: string; state?: string };
 // secure store (the account session plus relay transports), so concurrent refreshes must
 // share one rotation instead of racing each other.
 const refreshFlights = new WeakMap<SecureValueStore, Map<string, Promise<TokenSet>>>();
+const tokenSets = new WeakMap<SecureValueStore, Map<string, TokenSet>>();
 
 export class MobileCloudAccountSession {
   private tokenSet?: TokenSet;
@@ -46,6 +47,7 @@ export class MobileCloudAccountSession {
         ?? (Constants.expoConfig?.android?.versionCode !== undefined ? String(Constants.expoConfig.android.versionCode) : undefined),
       request: options.request ?? (options.endpointResolver?.enabled ? options.endpointResolver.request : undefined),
       accessToken: () => this.accessToken(),
+      refreshAccessToken: (rejectedAccessToken) => this.refreshRejectedAccessToken(rejectedAccessToken),
     });
     if (options.reference) this.restoration = this.restore(options.reference);
   }
@@ -168,7 +170,9 @@ export class MobileCloudAccountSession {
       if (!raw) throw cloudError('CLOUD_ACCOUNT_REAUTHENTICATION_REQUIRED');
       const stored = parseStoredCredential(raw);
       if (!stored || stored.deviceSessionId !== reference.id) throw cloudError('CLOUD_ACCOUNT_REAUTHENTICATION_REQUIRED');
-      this.tokenSet = { ...stored, accessToken: '', accessExpiresAt: new Date(0).toISOString() };
+      const shared = tokenSets.get(this.secureStore)?.get(reference.id);
+      this.tokenSet = shared ?? stored;
+      if (!shared) this.rememberTokenSet(stored);
       return this.reference();
     });
   }
@@ -176,6 +180,7 @@ export class MobileCloudAccountSession {
   async accessToken() {
     await this.restoration;
     if (!this.tokenSet) throw cloudError('CLOUD_ACCOUNT_REAUTHENTICATION_REQUIRED');
+    this.tokenSet = this.sharedTokenSet() ?? this.tokenSet;
     if (this.tokenSet.accessToken && Date.parse(this.tokenSet.accessExpiresAt) > Date.now() + 30_000) return this.tokenSet.accessToken;
     if (!this.refreshing) this.refreshing = this.refreshAccessToken().finally(() => { this.refreshing = undefined; });
     return this.refreshing;
@@ -183,7 +188,11 @@ export class MobileCloudAccountSession {
 
   async logout() {
     const reference = this.reference();
-    try { await this.client.logout(); } finally { await this.secureStore.remove(reference.secureCredentialKey); this.tokenSet = undefined; }
+    try { await this.client.logout(); } finally {
+      await this.secureStore.remove(reference.secureCredentialKey);
+      tokenSets.get(this.secureStore)?.delete(reference.id);
+      this.tokenSet = undefined;
+    }
   }
 
   reference() {
@@ -196,10 +205,23 @@ export class MobileCloudAccountSession {
     this.tokenSet = tokens;
     await this.secureStore.set(credentialKey(tokens.deviceSessionId), JSON.stringify({
       refreshCredential: tokens.refreshCredential,
+      accessToken: tokens.accessToken,
+      accessExpiresAt: tokens.accessExpiresAt,
       deviceSessionId: tokens.deviceSessionId,
       accountId: tokens.accountId,
       ...(validPendingRefresh(tokens.pendingRefresh) ? { pendingRefresh: tokens.pendingRefresh } : {}),
     }));
+    this.rememberTokenSet(tokens);
+  }
+
+  private async refreshRejectedAccessToken(rejectedAccessToken: string) {
+    await this.restoration;
+    if (!this.tokenSet) throw cloudError('CLOUD_ACCOUNT_REAUTHENTICATION_REQUIRED');
+    this.tokenSet = this.sharedTokenSet() ?? this.tokenSet;
+    if (this.tokenSet.accessToken && this.tokenSet.accessToken !== rejectedAccessToken) return this.tokenSet.accessToken;
+    this.tokenSet = { ...this.tokenSet, accessToken: '', accessExpiresAt: new Date(0).toISOString() };
+    this.rememberTokenSet(this.tokenSet);
+    return this.accessToken();
   }
 
   private async refreshAccessToken() {
@@ -230,6 +252,7 @@ export class MobileCloudAccountSession {
       const code = String((error as any)?.code ?? '');
       if (status === 401 || status === 403 || /REPLAY|REFRESH_INVALID|DEVICE_SESSION_REVOKED|SESSION_REVOKED/.test(code)) {
         await this.secureStore.remove(credentialKey(cached.deviceSessionId));
+        tokenSets.get(this.secureStore)?.delete(cached.deviceSessionId);
         this.tokenSet = undefined;
         markCloudAccountReauthenticationRequired();
         throw cloudError('CLOUD_ACCOUNT_REAUTHENTICATION_REQUIRED');
@@ -289,7 +312,19 @@ export class MobileCloudAccountSession {
     if (!raw) return cached;
     const stored = parseStoredCredential(raw);
     if (!stored || stored.deviceSessionId !== cached.deviceSessionId) return cached;
-    return { ...cached, refreshCredential: stored.refreshCredential, pendingRefresh: stored.pendingRefresh };
+    this.rememberTokenSet(stored);
+    return { ...cached, ...stored };
+  }
+
+  private sharedTokenSet() {
+    if (!this.tokenSet) return undefined;
+    return tokenSets.get(this.secureStore)?.get(this.tokenSet.deviceSessionId);
+  }
+
+  private rememberTokenSet(tokens: TokenSet) {
+    const cached = tokenSets.get(this.secureStore) ?? new Map<string, TokenSet>();
+    cached.set(tokens.deviceSessionId, tokens);
+    tokenSets.set(this.secureStore, cached);
   }
 
   private prunePending() { for (const [state, entry] of this.pending) if (entry.expiresAt <= Date.now()) this.pending.delete(state); }
@@ -315,14 +350,16 @@ function validPendingRefresh(value: unknown): value is PendingRefresh {
     && typeof pending.nextRefreshCredential === 'string' && Boolean(pending.nextRefreshCredential)
     && typeof pending.rotationId === 'string' && /^[A-Za-z0-9_-]{43}$/.test(pending.rotationId);
 }
-function parseStoredCredential(raw: string): Omit<TokenSet, 'accessToken' | 'accessExpiresAt'> | undefined {
+function parseStoredCredential(raw: string): TokenSet | undefined {
   try {
-    const value = JSON.parse(raw) as { refreshCredential?: unknown; deviceSessionId?: unknown; accountId?: unknown; pendingRefresh?: unknown };
+    const value = JSON.parse(raw) as { refreshCredential?: unknown; accessToken?: unknown; accessExpiresAt?: unknown; deviceSessionId?: unknown; accountId?: unknown; pendingRefresh?: unknown };
     if (typeof value.refreshCredential !== 'string' || !value.refreshCredential
       || typeof value.deviceSessionId !== 'string' || !value.deviceSessionId
       || typeof value.accountId !== 'string' || !value.accountId) return undefined;
     return {
       refreshCredential: value.refreshCredential,
+      accessToken: typeof value.accessToken === 'string' ? value.accessToken : '',
+      accessExpiresAt: typeof value.accessExpiresAt === 'string' ? value.accessExpiresAt : '',
       deviceSessionId: value.deviceSessionId,
       accountId: value.accountId,
       ...(validPendingRefresh(value.pendingRefresh) ? { pendingRefresh: value.pendingRefresh } : {}),

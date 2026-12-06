@@ -1101,22 +1101,25 @@
                   <span>{{ aiSessionStatusLabel(selectedSession, t) }}</span>
               </div>
             </TooltipProvider>
-            <div v-if="effectiveTimelineViewMode === 'compact'" class="session-ai-detail-prompt-stage">
-              <Transition name="session-ai-prompt-fade" appear>
-                <section v-if="displayedPromptSnapshot" :key="displayedPromptSnapshot.sessionId" ref="detailPromptSectionEl" class="session-ai-detail-block session-ai-detail-block-user">
-                  <AiSessionCompactPrompt
-                    :code-tools="markdownCodeTools"
-                    :content="displayedPromptSnapshot.content"
-                    :instance-id="instance.id"
-                    :session-id="displayedPromptSnapshot.sessionId"
-                    :timestamp="displayedPromptSnapshot.timestamp"
-                    :user-messages="displayedPromptSnapshot.userMessages"
-                    :open-path="selectedSession.id === displayedPromptSnapshot.sessionId ? (path) => openMarkdownFile(selectedSession, path) : undefined"
-                    :reference-action="resourceMentionReferenceAction"
-                  />
-                </section>
-              </Transition>
-            </div>
+            <AiSessionPromptTransition
+              v-if="effectiveTimelineViewMode === 'compact'"
+              class="session-ai-detail-prompt-stage"
+              :prompt-key="displayedPromptKey"
+              @transitioning-change="setDetailPromptTransitioning"
+            >
+              <section v-if="displayedPromptSnapshot" ref="detailPromptSectionEl" class="session-ai-detail-block session-ai-detail-block-user">
+                <AiSessionCompactPrompt
+                  :code-tools="markdownCodeTools"
+                  :content="displayedPromptSnapshot.content"
+                  :instance-id="instance.id"
+                  :session-id="displayedPromptSnapshot.sessionId"
+                  :timestamp="displayedPromptSnapshot.timestamp"
+                  :user-messages="displayedPromptSnapshot.userMessages"
+                  :open-path="selectedSession.id === displayedPromptSnapshot.sessionId ? (path) => openMarkdownFile(selectedSession, path) : undefined"
+                  :reference-action="resourceMentionReferenceAction"
+                />
+              </section>
+            </AiSessionPromptTransition>
           </header>
           <AiSessionConversationContent
             :class="{ 'session-ai-timeline-state': effectiveTimelineViewMode === 'full' }"
@@ -1556,6 +1559,7 @@ import AiSessionQueue from "../../../components/ai-session/AiSessionQueue.vue";
 import { prepareQueuedMessageEditAttachments, queuedMessageComposerAttachments, uploadAiSessionComposerAttachment } from "../../../components/ai-session/attachmentUpload";
 import AiSessionConversationContent from "../../../components/ai-session/AiSessionConversationContent.vue";
 import AiSessionCompactPrompt from "../../../components/ai-session/AiSessionCompactPrompt.vue";
+import AiSessionPromptTransition from "../../../components/ai-session/AiSessionPromptTransition.vue";
 import AiSessionStreamingMarkdown from "../../../components/ai-session/AiSessionStreamingMarkdown.vue";
 import { vAiSessionCardAutoScroll } from "../../../components/ai-session/aiSessionCardAutoScroll";
 import AiSessionToolActivity from "../../../components/ai-session/AiSessionToolActivity.vue";
@@ -1944,24 +1948,6 @@ const displayedSessionGroups = computed<AiSessionPathGroup[]>(() => groupSession
 // transition (for example running -> idle) must not make the selected session
 // disappear merely because the sidebar filter changed its membership.
 const selectedSession = computed(() => props.selectedAiSession(props.instance, visibleAiSessions.value));
-const thMiniAppWidgetStore = useThMiniAppWidgetStore();
-const sessionThMiniAppWidget = computed(() => {
-  if (!isFeatureEnabled("thMiniApps") || !supportsControlledInstanceThMiniAppWidgets(props.instance.capabilities)) return undefined;
-  const session = selectedConversationSession.value || selectedSession.value;
-  if (!session) return undefined;
-  return thMiniAppWidgetStore.sessions[`${props.instance.id}\u0000${session.id}`]?.snapshot?.widget;
-});
-const sessionThMiniAppWidgetSessionId = computed(() => {
-  return selectedConversationSession.value?.id || selectedSession.value?.id || "";
-});
-watch(
-  () => [props.instance.id, sessionThMiniAppWidgetSessionId.value] as const,
-  ([instanceId, sessionId]) => {
-    if (!instanceId || !sessionId || !supportsControlledInstanceThMiniAppWidgets(props.instance.capabilities)) return;
-    void thMiniAppWidgetStore.load(instanceId, sessionId);
-  },
-  { immediate: true },
-);
 const selectedSessionRemoteDesktopLink = computed(() => {
   const session = selectedSession.value;
   return session ? sessionRemoteDesktopLinkFor(props.instance.id, session.id) : undefined;
@@ -1992,6 +1978,24 @@ const {
   turnBoundaryReady: selectedSessionTurnBoundaryReady,
   turnIndexKey: selectedSessionTurnIndexKey,
 } = useAiSessionConversationProjection({ instanceId: () => props.instance.id, summary: selectedSession, consumer: "instance-panel" });
+const thMiniAppWidgetStore = useThMiniAppWidgetStore();
+const sessionThMiniAppWidget = computed(() => {
+  if (!isFeatureEnabled("thMiniApps") || !supportsControlledInstanceThMiniAppWidgets(props.instance.capabilities)) return undefined;
+  const session = selectedConversationSession.value || selectedSession.value;
+  if (!session) return undefined;
+  return thMiniAppWidgetStore.sessions[`${props.instance.id}\u0000${session.id}`]?.snapshot?.widget;
+});
+const sessionThMiniAppWidgetSessionId = computed(() => {
+  return selectedConversationSession.value?.id || selectedSession.value?.id || "";
+});
+watch(
+  () => [props.instance.id, sessionThMiniAppWidgetSessionId.value] as const,
+  ([instanceId, sessionId]) => {
+    if (!instanceId || !sessionId || !supportsControlledInstanceThMiniAppWidgets(props.instance.capabilities)) return;
+    void thMiniAppWidgetStore.load(instanceId, sessionId);
+  },
+  { immediate: true },
+);
 const selectedNextInputSuggestion = computed(() => {
   const session = selectedSession.value;
   if (!session) return undefined;
@@ -2079,9 +2083,9 @@ const selectedPromptSnapshot = computed(() => {
   return snapshot;
 });
 // Keep the outgoing prompt block mounted while the incoming session is loading.
-// Unmounting it lets the leaving prompt drop out of flow (the fade transition
-// makes it absolute), which collapses the prompt stage and pulls the whole
-// conversation upward until the new prompt arrives.
+// Unmounting it collapses the prompt stage and pulls the whole conversation
+// upward until the new prompt arrives; the prompt transition animates the
+// eventual replacement from the retained height.
 const displayedPromptSnapshot = computed(() => {
   const snapshot = selectedPromptSnapshot.value;
   if (snapshot) return snapshot;
@@ -2089,6 +2093,11 @@ const displayedPromptSnapshot = computed(() => {
   const retained = retainedPromptSnapshot.value;
   if (!summary || !retained || retained.sessionId === summary.id) return undefined;
   return selectedSessionContentState.value === "loading" ? retained : undefined;
+});
+const displayedPromptKey = computed(() => {
+  const snapshot = displayedPromptSnapshot.value;
+  if (!snapshot) return "";
+  return `${snapshot.sessionId}\u0000${snapshot.turnId || snapshot.timestamp}`;
 });
 const selectedSessionFolderName = computed(() => {
   const session = selectedSession.value;
@@ -2720,6 +2729,8 @@ const newSessionComposerEl = ref<InstanceType<typeof AiSessionComposer>>();
 const composerStackEl = ref<HTMLElement>();
 const detailScrolled = ref(false);
 const detailConversationTransitioning = ref(false);
+const detailPromptTransitioning = ref(false);
+const detailTransitioning = computed(() => detailConversationTransitioning.value || detailPromptTransitioning.value);
 const detailHeaderEl = ref<HTMLElement>();
 const detailPromptSectionEl = ref<HTMLElement>();
 const detailActionsEl = ref<HTMLElement>();
@@ -2727,7 +2738,7 @@ const detailBottomAnchorEl = ref<HTMLElement>();
 const timelineStickyUserMessage = ref<{ id: string; text: string }>();
 const stickyContextVisible = computed(() => {
   if (effectiveTimelineViewMode.value === "full") return Boolean(timelineStickyUserMessage.value);
-  return detailScrolled.value && !detailConversationTransitioning.value;
+  return detailScrolled.value && !detailTransitioning.value;
 });
 const stickyContextMessage = computed(() => {
   if (effectiveTimelineViewMode.value === "full") return timelineStickyUserMessage.value?.text || "";
@@ -2794,7 +2805,7 @@ const triggers = useControlPlaneTriggersQuery();
 const triggerTemplates = computed(() => triggers.data.value?.triggers || []);
 
 function updateDetailStickyThreshold() {
-  if (detailScrolled.value) return;
+  if (detailScrolled.value || detailTransitioning.value) return;
   const header = detailHeaderEl.value;
   const detail = detailEl.value;
   const viewport = detailScrollViewport;
@@ -2815,18 +2826,27 @@ function updateDetailStickyThreshold() {
   detailStickyThreshold = Math.max(0, Math.ceil(expandedDividerOffset - stickyHeaderHeight));
 }
 
-function setDetailConversationTransitioning(transitioning: boolean) {
-  detailConversationTransitioning.value = transitioning;
+function applyDetailTransitionState(transitioning: boolean) {
   if (transitioning) {
     detailScrolled.value = false;
     return;
   }
   void nextTick(() => {
-    if (detailConversationTransitioning.value || detailScrollLayoutPending) return;
+    if (detailTransitioning.value || detailScrollLayoutPending) return;
     detailStickyThreshold = 0;
     updateDetailStickyThreshold();
     handleDetailScroll();
   });
+}
+
+function setDetailConversationTransitioning(transitioning: boolean) {
+  detailConversationTransitioning.value = transitioning;
+  applyDetailTransitionState(transitioning);
+}
+
+function setDetailPromptTransitioning(transitioning: boolean) {
+  detailPromptTransitioning.value = transitioning;
+  applyDetailTransitionState(transitioning);
 }
 const workspaceStyle = computed(
   () =>
@@ -4713,7 +4733,7 @@ function syncComposerOffset() {
   // Session replacement is a layout transaction. The old viewport may still
   // report a resize while Vue swaps its content; treating that resize as live
   // streaming growth can snap compact mode to the old/new bottom.
-  if (!detailScrollLayoutPending && !detailConversationTransitioning.value) {
+  if (!detailScrollLayoutPending && !detailTransitioning.value) {
     scrollFollow?.notifyContentResize();
   }
 }
@@ -4875,7 +4895,7 @@ function pauseDetailScrollFollow(event: WheelEvent | TouchEvent) {
 function handleDetailScroll() {
   scrollFollow?.handleScroll();
   updateDetailCanScroll();
-  if (detailScrollLayoutPending || detailConversationTransitioning.value) {
+  if (detailScrollLayoutPending || detailTransitioning.value) {
     return;
   }
   const scrollTop = detailScrollViewport?.scrollTop || 0;
@@ -4922,7 +4942,7 @@ watch(() => `${props.instance.id}\u0000${selectedSession.value?.id || ""}`, () =
     if (typeof ResizeObserver !== "undefined") {
       promptResizeObserver = new ResizeObserver(() => {
         syncDetailHeadActionsOverflow();
-        if (!detailScrolled.value) {
+        if (!detailScrolled.value && !detailTransitioning.value) {
           updateDetailStickyThreshold();
         }
       });

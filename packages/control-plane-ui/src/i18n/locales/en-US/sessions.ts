@@ -214,14 +214,14 @@ export const sessions = {
     appSessions: "{count} app sessions", noActiveApp: "No active app", readyAttach: "Ready to attach", waitingRegistration: "Waiting for registration",
     createdNotStarted: "Created, not started", lastHeartbeat: "Last heartbeat {time}", workbenchHint: "Create or register a controlled instance to make this workbench live.",
     searchProjects: "Search projects", noProjects: "No projects found", newProject: "New project", addFolderFromNode: "Add a folder from this node",
-    widget: {
-      regionLabel: "TH Mini App Widget",
-      subtitle: "Opened by the AI session",
-      openTab: "Open in a tab",
-      dismiss: "Dismiss TH Mini App Widget",
-      retry: "Reload TH Mini App Widget",
-      loading: "Loading TH Mini App Widget",
-      surfaceUnavailable: "The TH Mini App Widget surface is not available.",
-    },
+  },
+  widget: {
+    regionLabel: "TH Mini App Widget",
+    subtitle: "Opened by the AI session",
+    openTab: "Open in a tab",
+    dismiss: "Dismiss TH Mini App Widget",
+    retry: "Reload TH Mini App Widget",
+    loading: "Loading TH Mini App Widget",
+    surfaceUnavailable: "The TH Mini App Widget surface is not available.",
   },
 } as const;

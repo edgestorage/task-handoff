@@ -550,6 +550,33 @@ test("mobile account deletion uses the account endpoint with the step-up proof",
   assert.deepEqual(JSON.parse(String(seen?.init?.body)), { stepUp });
 });
 
+test("official client refreshes and retries once after an authenticated request is rejected", async () => {
+  let token = "old-token";
+  const authorizations: string[] = [];
+  let refreshes = 0;
+  const client = new publicContracts.OfficialMobileAccountClient({
+    origin: "https://cloud.example.test",
+    accessToken: async () => token,
+    refreshAccessToken: async (rejected) => {
+      refreshes += 1;
+      assert.equal(rejected, "old-token");
+      token = "new-token";
+      return token;
+    },
+    request: async (_url, init) => {
+      const authorization = new Headers(init?.headers).get("authorization") ?? "";
+      authorizations.push(authorization);
+      return authorization === "Bearer new-token"
+        ? { ok: true, status: 200, json: async () => ({ data: { revoked: true } }) }
+        : { ok: false, status: 401, json: async () => ({ error: { code: "UNAUTHORIZED", message: "expired" } }) };
+    },
+  });
+
+  assert.deepEqual(await client.logout(), { data: { revoked: true } });
+  assert.equal(refreshes, 1);
+  assert.deepEqual(authorizations, ["Bearer old-token", "Bearer new-token"]);
+});
+
 test("cloud access settings ignore additive fields at both levels and preserve authority checks", () => {
   const role = { roleId: "role_admin", name: "Admin", system: true, status: "active" };
   const view = { bindingId: "binding_a", ownerRoleId: role.roleId, availableRoleIds: [role.roleId], settingsRevision: 1, updatedAt: at, catalogRevision: 1, roles: [role] };

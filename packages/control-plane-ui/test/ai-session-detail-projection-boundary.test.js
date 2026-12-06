@@ -6,6 +6,7 @@ const conversation = fs.readFileSync(new URL("../src/components/ai-session/AiSes
 const stickyContext = fs.readFileSync(new URL("../src/components/ai-session/AiSessionStickyContext.vue", import.meta.url), "utf8");
 const panel = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.vue", import.meta.url), "utf8");
 const panelCss = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.css", import.meta.url), "utf8");
+const promptTransition = fs.readFileSync(new URL("../src/components/ai-session/AiSessionPromptTransition.vue", import.meta.url), "utf8");
 const board = fs.readFileSync(new URL("../src/apps/control-plane/ai-board/AiSessionBoardView.vue", import.meta.url), "utf8");
 const dock = fs.readFileSync(new URL("../src/apps/control-plane/ai-board/AiSessionFloatingDock.vue", import.meta.url), "utf8");
 const projection = fs.readFileSync(new URL("../src/apps/control-plane/useAiSessionConversationProjection.ts", import.meta.url), "utf8");
@@ -29,14 +30,20 @@ test("AI Session detail does not render the list summary projection as conversat
   assert.doesNotMatch(conversation, /translate(?:3d|X|Y)?\(/);
   assert.match(panel, /:detail-state="selectedSessionContentState"/);
   assert.match(panel, /@transitioning-change="setDetailConversationTransitioning"/);
-  assert.match(panel, /detailScrollLayoutPending \|\| detailConversationTransitioning\.value/);
-  assert.match(panel, /return detailScrolled\.value && !detailConversationTransitioning\.value/);
+  assert.match(panel, /detailScrollLayoutPending \|\| detailTransitioning\.value/);
+  assert.match(panel, /return detailScrolled\.value && !detailTransitioning\.value/);
   const stickyRule = panelCss.match(/\.session-ai-timeline-sticky-prompt \{([^}]*)\}/);
   assert.ok(stickyRule);
   assert.doesNotMatch(stickyRule[1], /opacity:\s*0/);
-  assert.match(panel, /<Transition name="session-ai-prompt-fade" appear>/);
-  assert.match(panel, /v-if="displayedPromptSnapshot" :key="displayedPromptSnapshot\.sessionId" ref="detailPromptSectionEl"/);
-  assert.match(panelCss, /\.session-ai-prompt-fade-enter-active,[\s\S]*?\.session-ai-prompt-fade-leave-active[\s\S]*?transition: opacity 180ms ease/);
+  assert.match(panel, /<AiSessionPromptTransition[\s\S]*?:prompt-key="displayedPromptKey"[\s\S]*?@transitioning-change="setDetailPromptTransitioning"/);
+  assert.match(panel, /v-if="displayedPromptSnapshot" ref="detailPromptSectionEl"/);
+  assert.match(panel, /const displayedPromptKey = computed\(\(\) => \{[\s\S]*?`\$\{snapshot\.sessionId\}\\u0000\$\{snapshot\.turnId \|\| snapshot\.timestamp\}`/);
+  assert.match(promptTransition, /const HEIGHT_DURATION_MS = 200;/);
+  assert.match(promptTransition, /const OPACITY_DURATION_MS = 170;/);
+  assert.match(promptTransition, /stage\.animate\(\s*\[\{ height:[\s\S]*?\{ height:/);
+  assert.match(promptTransition, /content\.animate\(\s*\[\{ opacity: 0 \}, \{ opacity: 1 \}/);
+  assert.match(promptTransition, /@media \(prefers-reduced-motion: reduce\)/);
+  assert.doesNotMatch(panelCss, /session-ai-prompt-fade/);
   assert.match(board, /:detail-state="selectedCardContentState"/);
   assert.match(projection, /const hadRenderableContent = conversations\.hasRenderableProjection\(instanceId, summary\.id\) && boundaryReady/);
   assert.match(projection, /if \(!hadRenderableContent\) loadState\.value = "loading"/);
@@ -81,8 +88,8 @@ test("sticky prompt context expands over the user message without changing its l
 
 test("outgoing session layers do not control incoming conversation layout", () => {
   assert.match(panelCss, /\.session-ai-detail-prompt-stage \{[\s\S]*?position: relative;[\s\S]*?display: grid;/);
-  assert.match(panelCss, /\.session-ai-detail-prompt-stage > \.session-ai-detail-block-user \{[\s\S]*?grid-area: 1 \/ 1;[\s\S]*?align-self: start;/);
-  assert.match(panelCss, /\.session-ai-prompt-fade-leave-active \{[\s\S]*?position: absolute;[\s\S]*?inset: 0 0 auto;[\s\S]*?pointer-events: none;/);
+  assert.match(promptTransition, /\.ai-session-prompt-transition-content \{[\s\S]*?grid-area: 1 \/ 1;[\s\S]*?align-self: start;/);
+  assert.match(promptTransition, /\.ai-session-prompt-transition-ghost \{[\s\S]*?position: absolute;[\s\S]*?inset: 0 0 auto;[\s\S]*?pointer-events: none;/);
   assert.match(conversation, /\.ai-session-conversation-stage \{[\s\S]*?position: relative;[\s\S]*?display: grid;/);
   assert.match(conversation, /\.ai-session-conversation-layer \{[\s\S]*?grid-area: 1 \/ 1;[\s\S]*?align-self: start;/);
   assert.match(conversation, /\.ai-session-message-fade-leave-active \{[\s\S]*?position: absolute;[\s\S]*?inset: 0 0 auto;[\s\S]*?pointer-events: none;/);

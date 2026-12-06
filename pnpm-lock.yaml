@@ -517,9 +517,6 @@ importers:
       '@task-handoff/core':
         specifier: workspace:*
         version: link:../core
-      '@task-handoff/th-mini-app-protocol':
-        specifier: workspace:*
-        version: link:../th-mini-app-protocol
       '@task-handoff/protocol':
         specifier: workspace:*
         version: link:../protocol
@@ -989,6 +986,9 @@ importers:
       '@task-handoff/runtime-shared':
         specifier: workspace:*
         version: link:../runtime-shared
+      '@task-handoff/th-mini-app-protocol':
+        specifier: workspace:*
+        version: link:../th-mini-app-protocol
       drizzle-orm:
         specifier: 1.0.0-rc.4
         version: 1.0.0-rc.4(@sinclair/typebox@0.34.52)(@types/pg@8.15.5)(pg@8.16.3)(zod@4.6.7)

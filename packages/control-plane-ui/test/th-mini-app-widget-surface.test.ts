@@ -2,8 +2,15 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { enUS } from "../src/i18n/locales/en-US/index.ts";
+import { zhCN } from "../src/i18n/locales/zh-CN/index.ts";
+
 function source(path: string) {
   return readFileSync(new URL(`../src/apps/control-plane/${path}`, import.meta.url), "utf8");
+}
+
+function localeValue(tree: unknown, keyPath: string) {
+  return keyPath.split(".").reduce((value: unknown, part) => (value as Record<string, unknown> | undefined)?.[part], tree);
 }
 
 test("the session Widget is inserted after the remote desktop card and before the conversation anchor", () => {
@@ -17,6 +24,32 @@ test("the session Widget is inserted after the remote desktop card and before th
   assert.ok(anchor > widget, "The session Widget should precede the conversation bottom anchor.");
   assert.match(panel, /:session-id="sessionThMiniAppWidgetSessionId"/);
   assert.match(panel, /@open-tab="emit\('openThMiniApp', instance\.id, \$event\)"/);
+});
+
+test("the Widget setup reads the conversation projection only after it is initialized", () => {
+  const panel = source("instance-detail/AiSessionPanel.vue");
+  const projection = panel.indexOf("conversation: selectedConversationSession");
+  const widgetWatch = panel.indexOf("() => [props.instance.id, sessionThMiniAppWidgetSessionId.value] as const");
+
+  assert.ok(projection >= 0, "AiSessionPanel should initialize the selected conversation projection.");
+  assert.ok(widgetWatch > projection, "The immediate Widget watcher must run after selectedConversationSession is initialized.");
+});
+
+test("the Widget card resolves copy from the top-level sessions namespace", () => {
+  for (const keyPath of [
+    "sessions.widget.regionLabel",
+    "sessions.widget.subtitle",
+    "sessions.widget.openTab",
+    "sessions.widget.dismiss",
+    "sessions.widget.retry",
+    "sessions.widget.loading",
+    "sessions.widget.surfaceUnavailable",
+  ]) {
+    assert.equal(typeof localeValue(enUS, keyPath), "string", `en-US:${keyPath}`);
+    assert.equal(typeof localeValue(zhCN, keyPath), "string", `zh-CN:${keyPath}`);
+  }
+  assert.equal(localeValue(enUS, "sessions.tabs.widget"), undefined);
+  assert.equal(localeValue(zhCN, "sessions.tabs.widget"), undefined);
 });
 
 test("the Widget only offers tab expansion when the App declares the tab surface", () => {

@@ -207,7 +207,7 @@ function channelHarness(overrides: Partial<EncryptedRelayChannel> = {}): Channel
   return { channel, drop: (error) => closeListener(error), control: (notice) => controlListener(notice), emit: (value) => listener(value) };
 }
 
-function harness(options: { probe?: jest.Mock; winnerCache?: RelayWinnerCache; sessionStore?: RelaySessionStore; e2eRekeyIntervalMs?: number; maxE2eHandshakeTimeouts?: number; maxResumeFailures?: number; networkFingerprint?: () => string } = {}) {
+function harness(options: { probe?: jest.Mock; startProbe?: jest.Mock; winnerCache?: RelayWinnerCache; sessionStore?: RelaySessionStore; e2eRekeyIntervalMs?: number; maxE2eHandshakeTimeouts?: number; maxResumeFailures?: number; networkFingerprint?: () => string } = {}) {
   const probe = options.probe ?? fastestProbe();
   const account = accountStub(probe) as any;
   const channels: ChannelHarness[] = [];
@@ -217,7 +217,7 @@ function harness(options: { probe?: jest.Mock; winnerCache?: RelayWinnerCache; s
     return created.channel;
   });
   const transport = new RelayControlPlaneTransport(profile, account, open, {
-    probeRelayCandidates: probe as any,
+    ...(options.startProbe ? { startRelayProbeCandidates: options.startProbe as any } : { probeRelayCandidates: probe as any }),
     proofKey,
     ...(options.winnerCache ? { winnerCache: options.winnerCache } : {}),
     ...(options.sessionStore ? { sessionStore: options.sessionStore } : {}),
@@ -1165,6 +1165,134 @@ test('probes candidates in parallel and confirms the fastest one with measuremen
   }), expect.stringMatching(/^relay_confirm_/));
 });
 
+test('confirms the best settled candidate without requiring every probe to finish', async () => {
+  const probe = jest.fn(async () => [
+    { allocationId: 'allocation_b', sampleCount: 2, failureCount: 0, mobileRttMs: 20 },
+  ]);
+  const { account, transport } = harness({ probe });
+  await transport.request('/api/bootstrap', z.object({ data: z.object({ ok: z.literal(true) }) }));
+  expect(account.confirmRelaySession).toHaveBeenCalledTimes(1);
+  expect(account.confirmRelaySession).toHaveBeenCalledWith('relay_selection_a', expect.objectContaining({
+    winnerAllocationId: 'allocation_b',
+    rankedAllocationIds: ['allocation_b', 'allocation_a'],
+    fallback: 'partial-probe',
+    measurements: [
+      { allocationId: 'allocation_b', relayId: 'relay_b', mobileRttMs: 20, sampleCount: 2, failureCount: 0 },
+    ],
+  }), expect.stringMatching(/^relay_confirm_/));
+});
+
+test('a definite Control Plane delivery failure falls back to a background-probed candidate in the same selection', async () => {
+  const ready = [
+    { allocationId: 'allocation_a', sampleCount: 2, failureCount: 0, mobileRttMs: 80 },
+  ];
+  const complete = new Promise<Array<{ allocationId: string; sampleCount: number; failureCount: number; mobileRttMs: number }>>((resolve) => {
+    setTimeout(() => resolve([
+      { allocationId: 'allocation_a', sampleCount: 2, failureCount: 0, mobileRttMs: 80 },
+      { allocationId: 'allocation_b', sampleCount: 2, failureCount: 0, mobileRttMs: 20 },
+    ]), 10);
+  });
+  const startProbe = jest.fn(() => ({ ready: Promise.resolve(ready), complete, cancel: jest.fn() }));
+  const winnerCache = new RelayWinnerCache({ store: memoryStore() });
+  const { account, open, transport } = harness({ startProbe, winnerCache });
+  account.confirmRelaySession.mockRejectedValueOnce(Object.assign(new Error('Control Plane cannot reach the Relay.'), {
+    code: 'RELAY_CONTROL_PLANE_UNREACHABLE',
+    status: 400,
+  }));
+
+  await transport.request('/api/bootstrap', z.object({ data: z.object({ ok: z.literal(true) }) }));
+
+  expect(startProbe).toHaveBeenCalledTimes(1);
+  expect(account.confirmRelaySession).toHaveBeenCalledTimes(2);
+  expect(account.confirmRelaySession.mock.calls[0][1]).toEqual(expect.objectContaining({ winnerAllocationId: 'allocation_a' }));
+  expect(account.confirmRelaySession.mock.calls[1][1]).toEqual(expect.objectContaining({
+    winnerAllocationId: 'allocation_b',
+    rankedAllocationIds: ['allocation_b', 'allocation_a'],
+    fallback: 'none',
+    measurements: [
+      { allocationId: 'allocation_a', relayId: 'relay_a', mobileRttMs: 80, sampleCount: 2, failureCount: 0 },
+      { allocationId: 'allocation_b', relayId: 'relay_b', mobileRttMs: 20, sampleCount: 2, failureCount: 0 },
+    ],
+  }));
+  expect(open.mock.calls[0][0]).toEqual(expect.objectContaining({ relayUrl: 'wss://us.relay.thandoff.com/connect' }));
+  expect(await winnerCache.read('control_plane_a', 'default')).toMatchObject({ relayId: 'relay_b', rttMs: 20 });
+});
+
+test('consecutive definite failures try every remaining background-probed candidate', async () => {
+  const thirdCandidate = {
+    allocationId: 'allocation_c', relayId: 'relay_c', relayRegion: 'ap-south', relayUrl: 'wss://sg.relay.thandoff.com/connect', serverScore: 0.6, clientAttach: { role: 'client' },
+  };
+  const selectionCandidates = [...candidates, thirdCandidate];
+  const ready = [
+    { allocationId: 'allocation_a', sampleCount: 2, failureCount: 0, mobileRttMs: 80 },
+  ];
+  const complete = [
+    { allocationId: 'allocation_a', sampleCount: 2, failureCount: 0, mobileRttMs: 80 },
+    { allocationId: 'allocation_b', sampleCount: 2, failureCount: 0, mobileRttMs: 20 },
+    { allocationId: 'allocation_c', sampleCount: 2, failureCount: 0, mobileRttMs: 40 },
+  ];
+  const startProbe = jest.fn(() => ({ ready: Promise.resolve(ready), complete: Promise.resolve(complete), cancel: jest.fn() }));
+  const { account, open, transport } = harness({ startProbe });
+  account.bootstrapRelaySession.mockResolvedValueOnce(bootstrapResult({ selection: selection({ candidates: selectionCandidates }) }));
+  const controlPlaneUnreachable = () => Object.assign(new Error('Control Plane cannot reach the Relay.'), {
+    code: 'RELAY_CONTROL_PLANE_UNREACHABLE',
+    status: 400,
+  });
+  account.confirmRelaySession
+    .mockRejectedValueOnce(controlPlaneUnreachable())
+    .mockRejectedValueOnce(controlPlaneUnreachable())
+    .mockImplementationOnce(async (_selectionId: string, input: { winnerAllocationId: string }) => {
+      const candidate = selectionCandidates.find((entry) => entry.allocationId === input.winnerAllocationId)!;
+      return { ...candidate, grant: grantFor(candidate), substituted: false };
+    });
+
+  await transport.request('/api/bootstrap', z.object({ data: z.object({ ok: z.literal(true) }) }));
+
+  expect(account.confirmRelaySession).toHaveBeenCalledTimes(3);
+  expect(account.confirmRelaySession.mock.calls.map((call: any[]) => call[1].winnerAllocationId)).toEqual([
+    'allocation_a',
+    'allocation_b',
+    'allocation_c',
+  ]);
+  expect(account.confirmRelaySession.mock.calls[2][1]).toEqual(expect.objectContaining({
+    winnerAllocationId: 'allocation_c',
+    rankedAllocationIds: ['allocation_c', 'allocation_a', 'allocation_b'],
+  }));
+  expect(open.mock.calls[0][0]).toEqual(expect.objectContaining({ relayUrl: 'wss://sg.relay.thandoff.com/connect' }));
+});
+
+test('a cached winner can also fall back to a background-probed candidate', async () => {
+  const store = memoryStore();
+  const winnerCache = new RelayWinnerCache({ store });
+  await winnerCache.write('control_plane_a', { relayId: 'relay_a', relayUrl: 'wss://eu.relay.thandoff.com/connect', rttMs: 11, networkFingerprint: 'default' });
+  const startProbe = jest.fn()
+    .mockReturnValueOnce({
+      ready: Promise.resolve([{ allocationId: 'allocation_a', sampleCount: 1, failureCount: 0, mobileRttMs: 80 }]),
+      complete: Promise.resolve([{ allocationId: 'allocation_a', sampleCount: 1, failureCount: 0, mobileRttMs: 80 }]),
+      cancel: jest.fn(),
+    })
+    .mockReturnValueOnce({
+      ready: Promise.resolve([]),
+      complete: Promise.resolve([{ allocationId: 'allocation_b', sampleCount: 2, failureCount: 0, mobileRttMs: 20 }]),
+      cancel: jest.fn(),
+    });
+  const { account, open, transport } = harness({ winnerCache, startProbe });
+  account.bootstrapRelaySession.mockResolvedValue(bootstrapResult({ selection: selection({ preferredHonored: true }) }));
+  account.confirmRelaySession.mockRejectedValueOnce(Object.assign(new Error('Control Plane cannot reach the Relay.'), {
+    code: 'RELAY_CONTROL_PLANE_UNREACHABLE',
+    status: 400,
+  }));
+
+  await transport.request('/api/bootstrap', z.object({ data: z.object({ ok: z.literal(true) }) }));
+
+  expect(startProbe).toHaveBeenCalledTimes(2);
+  expect(startProbe.mock.calls[0][0]).toEqual([{ allocationId: 'allocation_a', relayUrl: 'wss://eu.relay.thandoff.com/connect' }]);
+  expect(startProbe.mock.calls[1][0]).toEqual([{ allocationId: 'allocation_b', relayUrl: 'wss://us.relay.thandoff.com/connect' }]);
+  expect(account.confirmRelaySession).toHaveBeenCalledTimes(2);
+  expect(account.confirmRelaySession.mock.calls[1][1]).toEqual(expect.objectContaining({ winnerAllocationId: 'allocation_b' }));
+  expect(open.mock.calls[0][0]).toEqual(expect.objectContaining({ relayUrl: 'wss://us.relay.thandoff.com/connect' }));
+});
+
 test('remembered winner is validated with one sample on the next selection', async () => {
   const store = memoryStore();
   const winnerCache = new RelayWinnerCache({ store });
@@ -1177,9 +1305,11 @@ test('remembered winner is validated with one sample on the next selection', asy
   second.account.bootstrapRelaySession.mockResolvedValue(bootstrapResult({ selection: selection({ preferredHonored: true }) }));
   await second.transport.request('/api/bootstrap', z.object({ data: z.object({ ok: z.literal(true) }) }));
   expect(second.account.bootstrapRelaySession).toHaveBeenCalledWith(expect.objectContaining({ preferredRelayId: 'relay_a' }), expect.any(String));
-  expect(probe).toHaveBeenCalledTimes(1);
+  expect(probe).toHaveBeenCalledTimes(2);
   expect(probe.mock.calls[0][0]).toEqual([{ allocationId: 'allocation_a', relayUrl: 'wss://eu.relay.thandoff.com/connect' }]);
   expect(probe.mock.calls[0][1]).toEqual(expect.objectContaining({ samples: 1, budgetMs: 400 }));
+  expect(probe.mock.calls[1][0]).toEqual([{ allocationId: 'allocation_b', relayUrl: 'wss://us.relay.thandoff.com/connect' }]);
+  expect(probe.mock.calls[1][1]).toEqual(expect.objectContaining({ attemptId: expect.any(String) }));
 });
 
 test('a changed network fingerprint does not reuse the remembered Relay', async () => {

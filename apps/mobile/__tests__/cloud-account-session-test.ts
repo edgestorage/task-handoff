@@ -50,7 +50,7 @@ const refreshCredential = 'r'.repeat(48);
 const expiresAt = '2026-08-10T00:05:00.000Z';
 const refreshToken = (round: number) => `tf_test.${String(round).padStart(43, '0')}`;
 
-test('cloud mobile login uses one-time PKCE state and stores only the refresh credential', async () => {
+test('cloud mobile login uses one-time PKCE state and stores the rotating session credential', async () => {
   const storage = store();
   const requests: Array<[string, RequestInit]> = [];
   const request = jest.fn(async (url: string | URL | Request, init?: RequestInit) => {
@@ -75,8 +75,62 @@ test('cloud mobile login uses one-time PKCE state and stores only the refresh cr
   await expect(session.completeLogin({ code: authorizationCode, state: authorization.state, redirectUri: 'taskhandoff://cloud-auth/callback' })).rejects.toMatchObject({ code: 'CLOUD_LOGIN_STATE_INVALID' });
   const persisted = storage.values.get(reference.secureCredentialKey)!;
   expect(persisted).toContain(refreshCredential);
-  expect(persisted).not.toContain(accessToken);
+  expect(persisted).toContain(accessToken);
   expect(persisted).not.toContain('correct password');
+});
+
+test('restored accounts reuse an unexpired persisted access token without a refresh request', async () => {
+  const key = 'cloud.account.device_a';
+  const persistedAccessToken = 'p'.repeat(48);
+  const storage = store({ [key]: JSON.stringify({
+    refreshCredential: refreshToken(0),
+    accessToken: persistedAccessToken,
+    accessExpiresAt: new Date(Date.now() + 300_000).toISOString(),
+    deviceSessionId: 'device_a',
+    accountId: 'account_a',
+  }) });
+  const request = jest.fn(async () => response({ data: {} })) as unknown as typeof fetch;
+  const session = new MobileCloudAccountSession(storage.value, { request, reference: { id: 'device_a', secureCredentialKey: key } });
+
+  await expect(session.accessToken()).resolves.toBe(persistedAccessToken);
+  expect(request).not.toHaveBeenCalled();
+});
+
+test('a rejected persisted access token refreshes once and replays the authenticated request', async () => {
+  const key = 'cloud.account.device_a';
+  const staleAccessToken = 's'.repeat(48);
+  const freshAccessToken = 'f'.repeat(48);
+  let currentAccessToken = staleAccessToken;
+  const storage = store({ [key]: JSON.stringify({
+    refreshCredential: refreshToken(0),
+    accessToken: staleAccessToken,
+    accessExpiresAt: new Date(Date.now() + 300_000).toISOString(),
+    deviceSessionId: 'device_a',
+    accountId: 'account_a',
+  }) });
+  const requests: string[] = [];
+  const request = jest.fn(async (url: string | URL | Request) => {
+    const target = String(url);
+    requests.push(target);
+    if (target.endsWith('/refresh-recovery')) {
+      currentAccessToken = freshAccessToken;
+      return response({ data: { tokenType: 'Bearer', accessToken: freshAccessToken, accessExpiresAt: new Date(Date.now() + 300_000).toISOString(), refreshCredential: refreshToken(1), deviceSessionId: 'device_a', accountId: 'account_a' } });
+    }
+    if (target.endsWith('/auth/logout')) {
+      return currentAccessToken === freshAccessToken ? response({ data: { revoked: true } }) : response({ error: { code: 'UNAUTHORIZED', message: 'expired' } }, 401);
+    }
+    return response({ data: {} });
+  }) as unknown as typeof fetch;
+  const session = new MobileCloudAccountSession(storage.value, { request, reference: { id: 'device_a', secureCredentialKey: key } });
+
+  await expect(session.client.logout()).resolves.toMatchObject({ data: { revoked: true } });
+  expect(requests).toEqual([
+    'https://cloud.example.test/api/v1/auth/logout',
+    'https://cloud.example.test/api/v1/auth/refresh-recovery',
+    'https://cloud.example.test/api/v1/auth/logout',
+  ]);
+  await expect(session.accessToken()).resolves.toBe(freshAccessToken);
+  expect(JSON.parse(storage.values.get(key)!)).toMatchObject({ accessToken: freshAccessToken, refreshCredential: refreshToken(1) });
 });
 
 test('TOTP login continuation keeps password only in memory and retries through a fresh PKCE authorization', async () => {
@@ -121,7 +175,7 @@ test('restored account refresh is single-flight and explicit logout removes the 
   expect(storage.values.has(key)).toBe(false);
 });
 
-test('a session refreshing after another session rotated presents the persisted credential', async () => {
+test('a second session reuses the access token rotated by the first session', async () => {
   const key = 'cloud.account.device_a';
   const credential = refreshToken;
   const storage = store({ [key]: JSON.stringify({ refreshCredential: credential(1), deviceSessionId: 'device_a', accountId: 'account_a' }) });
@@ -141,8 +195,8 @@ test('a session refreshing after another session rotated presents the persisted 
 
   await first.accessToken();
   await expect(second.accessToken()).resolves.toBe(accessToken);
-  expect(presented).toEqual([credential(1), credential(2)]);
-  expect(storage.values.get(key)).toContain(credential(3));
+  expect(presented).toEqual([credential(1)]);
+  expect(storage.values.get(key)).toContain(credential(2));
 });
 
 test('a delayed credential read cannot replay a rotation owned by another session', async () => {
@@ -282,7 +336,7 @@ test('refresh replay or unauthorized rotation clears device credentials and requ
   expect(cloudAccountReauthenticationRequired()).toBe(true);
 });
 
-test('native Apple exchanges a nonce-bound assertion using the original PKCE state and persists only refresh credentials', async () => {
+test('native Apple exchanges a nonce-bound assertion using the original PKCE state and persists no transient login secrets', async () => {
   const storage = store();
   const session = new MobileCloudAccountSession(storage.value);
   let request: any;
@@ -299,9 +353,9 @@ test('native Apple exchanges a nonce-bound assertion using the original PKCE sta
   expect(exchange).toHaveBeenCalledWith(expect.objectContaining({ state: request.state, codeVerifier: expect.any(String) }));
   const saved = [...storage.values.values()].join('');
   expect(saved).toContain(refreshCredential);
+  expect(saved).toContain(accessToken);
   expect(saved).not.toContain('apple-signed-token');
   expect(saved).not.toContain('server-nonce');
-  expect(saved).not.toContain(accessToken);
 });
 
 test('native Apple cancellation and state mismatch cannot issue a device session', async () => {

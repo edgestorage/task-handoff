@@ -1,5 +1,5 @@
 <template>
-  <div class="session-pane-content" data-browser-surface :data-instance-id="instance.id" :data-pane="pane">
+  <div class="session-pane-content" data-browser-surface :data-instance-id="instance.id" :data-pane="pane" @mouseenter="enterTerminalMentionZone" @mouseleave="leaveTerminalMentionZone">
     <div v-if="hasInstanceStatusPage(instance)" class="session-preview-status-page" :data-pending="isInstanceStatusPending(instance)" :data-state="instance.status">
       <div v-if="showImagePreparation" class="session-status-image-layout">
         <div class="session-status-overview">
@@ -160,7 +160,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { supportsRepositoryFileContent, supportsRepositoryPathSearch, supportsRepositoryWorktreeMoveToMain } from "@task-handoff/protocol/control-plane";
 import type { SupportedLocale } from "../../../i18n/locale";
@@ -185,6 +185,7 @@ import GitProvisioningStatus from "./GitProvisioningStatus.vue";
 import type { NativeNodeFolderPicker } from "../nodePath";
 import type { InstanceActionMenuBindings, InstanceContextMenuCommandEvent } from "../shared/instanceContextMenu";
 import type { SessionPaneId } from "./useActiveInstanceSessions";
+import { composerHoverMentionKey, terminalHoverMentionCandidate, useComposerHoverMentionController } from "../../../components/ai-session/hoverMention";
 
 const { locale, t } = useI18n();
 
@@ -224,6 +225,50 @@ defineEmits<{
 
 const activeFrameUrl = computed(() => props.session ? sessionFrameUrl(props.instance, props.session) : "");
 const activeTerminalSocketUrl = computed(() => props.session ? sessionTerminalSocketUrl(props.instance, props.session) : "");
+const hoverMentions = useComposerHoverMentionController();
+const contentHovered = ref(false);
+let activeTerminalMentionKey = "";
+
+function terminalMentionKey() {
+  return composerHoverMentionKey("instance-terminal-content", props.instance.id, props.session?.key || "");
+}
+
+function cancelTerminalHoverMention() {
+  if (!activeTerminalMentionKey) return;
+  hoverMentions?.cancel(activeTerminalMentionKey);
+  activeTerminalMentionKey = "";
+}
+
+function syncTerminalHoverMention() {
+  cancelTerminalHoverMention();
+  if (!contentHovered.value || props.session?.kind !== "terminal") return;
+  const candidate = terminalHoverMentionCandidate({
+    instanceId: props.instance.id,
+    sessionId: typeof props.session.source?.id === "string" ? props.session.source.id : props.session.key,
+    appId: typeof props.session.source?.appId === "string" ? props.session.source.appId : props.session.label,
+    label: props.session.label,
+    title: props.session.title,
+    status: props.session.status,
+    source: props.session.source,
+  });
+  if (!candidate) return;
+  activeTerminalMentionKey = terminalMentionKey();
+  hoverMentions?.schedule(activeTerminalMentionKey, candidate);
+}
+
+function enterTerminalMentionZone() {
+  contentHovered.value = true;
+  syncTerminalHoverMention();
+}
+
+function leaveTerminalMentionZone() {
+  contentHovered.value = false;
+  cancelTerminalHoverMention();
+}
+
+watch(() => [props.session?.key, props.session?.kind, props.session?.status, props.session?.source], syncTerminalHoverMention);
+onBeforeUnmount(cancelTerminalHoverMention);
+
 const instanceActionMenuBindings = computed<InstanceActionMenuBindings>(() => ({
   activeActionLabel: props.activeActionLabel,
   canExportConfig: props.canExportConfig,

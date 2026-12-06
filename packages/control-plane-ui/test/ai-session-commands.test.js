@@ -59,12 +59,13 @@ test("composer arrow keys are only consumed by a menu with selectable items", ()
   assert.doesNotMatch(composer, /@keydown\.(?:up|down)(?:\.[^=\s]+)*=/);
   assert.match(composer, /if \(event\.key === "ArrowDown" \|\| event\.key === "ArrowUp"\) \{[\s\S]*const moved = moveActiveMention[\s\S]*if \(moved\) \{[\s\S]*event\.preventDefault\(\);[\s\S]*event\.stopPropagation\(\);/);
   assert.match(composer, /if \(commandOpen\.value\) \{[\s\S]*const length = commandCandidates\.value\.length;[\s\S]*if \(!length\) return false;/);
-  assert.match(composer, /if \(!mentions\.open\.value\) return false;[\s\S]*const candidates = mentions\.candidates\.value;[\s\S]*const length = candidates\.length;[\s\S]*if \(!length\) return false;/);
+  assert.match(composer, /if \(!mentions\.open\.value\) return false;[\s\S]*const entries = mentionListEntries\.value;[\s\S]*const length = entries\.length;[\s\S]*if \(!length\) return false;/);
 });
 
 test("typing preserves the active mention and reloads candidate data silently", () => {
   assert.match(composer, /const activeMentionKey = ref\(""\);/);
-  assert.match(composer, /const activeMentionIndex = computed\(\(\) => mentionCandidateIndex\(mentions\.candidates\.value, activeMentionKey\.value\)\);/);
+  assert.match(composer, /const mentionListEntries = computed\(\(\) => hoverMentionListEntries\(/);
+  assert.match(composer, /const activeMentionIndex = computed\(\(\) => \{[\s\S]*mentionListEntries\.value\.findIndex\(\(entry\) => entry\.key === activeMentionKey\.value\)/);
   assert.match(composer, /if \(!mentions\.open\.value\) activeMentionKey\.value = "";/);
   assert.match(mentionLoader, /if \(!current \|\| \(current\.kind === "session" && !current\.cwd\) \|\| !hasAiSessionMentions\(current\.mentions\)\) \{/);
   assert.doesNotMatch(mentionLoader, /current\.provider !== "codex"/);

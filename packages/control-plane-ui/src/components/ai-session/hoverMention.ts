@@ -1,5 +1,5 @@
 import { inject, onBeforeUnmount, provide, shallowRef, type InjectionKey, type Ref } from "vue";
-import type { ComposerMentionCandidate } from "@task-handoff/control-plane-client";
+import { mentionCandidateKey, type ComposerMentionCandidate } from "@task-handoff/control-plane-client";
 import {
   AI_SESSION_RESOURCE_MENTION_DESCRIPTION_MAX_LENGTH,
   AI_SESSION_RESOURCE_MENTION_SUMMARY_MAX_LENGTH,
@@ -15,10 +15,9 @@ import { normalizeAppSessionStatus } from "@task-handoff/protocol/app-sessions";
 import type { AiSessionSummary } from "../../api/types";
 import type { AiSessionMentionContext } from "./useAiSessionMentions";
 
-export const COMPOSER_HOVER_MENTION_DELAY_MS = 1_000;
-
 export type ComposerHoverMentionController = {
   candidate: Readonly<Ref<ComposerMentionCandidate | undefined>>;
+  recentCandidate: Readonly<Ref<ComposerMentionCandidate | undefined>>;
   schedule: (key: string, candidate: ComposerMentionCandidate) => void;
   cancel: (key?: string) => void;
   clear: () => void;
@@ -35,41 +34,34 @@ export type ComposerHoverMentionController = {
 
 const composerHoverMentionControllerKey: InjectionKey<ComposerHoverMentionController> = Symbol("composer-hover-mention");
 
-export function createComposerHoverMentionController(
-  delayMs = COMPOSER_HOVER_MENTION_DELAY_MS,
-): ComposerHoverMentionController {
+export function createComposerHoverMentionController(): ComposerHoverMentionController {
   const candidate = shallowRef<ComposerMentionCandidate>();
+  const recentCandidate = shallowRef<ComposerMentionCandidate>();
   let activeKey = "";
-  let timer: ReturnType<typeof setTimeout> | undefined;
-
-  function clearTimer() {
-    if (timer) clearTimeout(timer);
-    timer = undefined;
-  }
 
   function clear() {
-    clearTimer();
+    clearActive();
+    recentCandidate.value = undefined;
+  }
+
+  function clearActive() {
     activeKey = "";
     candidate.value = undefined;
   }
 
   function cancel(key?: string) {
     if (key && key !== activeKey) return;
-    clear();
+    clearActive();
   }
 
   function schedule(key: string, next: ComposerMentionCandidate) {
     if (!key) return;
-    clearTimer();
     activeKey = key;
-    candidate.value = undefined;
-    timer = setTimeout(() => {
-      timer = undefined;
-      if (activeKey === key) candidate.value = next;
-    }, delayMs);
+    candidate.value = next;
+    recentCandidate.value = next;
   }
 
-  return { candidate, schedule, cancel, clear, dispose: clear };
+  return { candidate, recentCandidate, schedule, cancel, clear, dispose: clear };
 }
 
 export function provideComposerHoverMentionController() {
@@ -85,6 +77,18 @@ export function useComposerHoverMentionController() {
 
 export function composerHoverMentionKey(source: string, ...parts: string[]) {
   return [source, ...parts].join(":");
+}
+
+export type HoverMentionListEntry<T> = { key: string; candidate: T; hovered: boolean };
+
+export function hoverMentionListEntries<T extends Pick<ComposerMentionCandidate, "kind" | "path">>(
+  candidates: readonly T[],
+  hovered: T | undefined,
+): HoverMentionListEntry<T>[] {
+  const entries = candidates.map((candidate) => ({ key: mentionCandidateKey(candidate), candidate, hovered: false }));
+  return hovered
+    ? [{ key: `hover\u0000${mentionCandidateKey(hovered)}`, candidate: hovered, hovered: true }, ...entries]
+    : entries;
 }
 
 export function composerHoverMentionSupported(

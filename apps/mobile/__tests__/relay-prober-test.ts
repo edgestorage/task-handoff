@@ -1,4 +1,4 @@
-import { probeRelayCandidates, relayProbeUrl, RELAY_PROBE_FAST_BUDGET_MS } from '../src/control-plane/relay-prober';
+import { probeRelayCandidates, startRelayProbeCandidates, relayProbeUrl, RELAY_PROBE_EARLY_GRACE_MS, RELAY_PROBE_FAST_BUDGET_MS } from '../src/control-plane/relay-prober';
 import { RelayWinnerCache, RELAY_WINNER_TTL_MS } from '../src/control-plane/relay-winner-cache';
 import type { ValueStore } from '../src/platform/secure-storage';
 
@@ -16,7 +16,7 @@ test('a probe targets the relay probe endpoint on the same origin, never the att
   expect(relayProbeUrl('ws://127.0.0.1:8080/connect').toString()).toBe('http://127.0.0.1:8080/probe');
 });
 
-test('every candidate is measured in parallel, two samples each, and a slow one does not delay the others', async () => {
+test('every candidate is measured in parallel, two samples each', async () => {
   const started: string[] = [];
   let inFlight = 0;
   let peakInFlight = 0;
@@ -31,13 +31,49 @@ test('every candidate is measured in parallel, two samples each, and a slow one 
     { allocationId: 'allocation_slow', relayUrl: 'wss://slow.relay.thandoff.com/connect' },
   ], { fetchImpl });
   // Both candidates are in flight together, so a slow Relay cannot serialize the
-  // probe round behind it.
+  // probe round behind it. The complete batch waits for both by definition.
   expect(peakInFlight).toBe(2);
   expect(started).toHaveLength(4);
   const [fast, slow] = results;
   expect(fast.mobileRttMs).toBeGreaterThanOrEqual(0);
   expect(slow.mobileRttMs).toBeGreaterThan(fast.mobileRttMs!);
   expect(results.every((result) => result.sampleCount === 2 && result.failureCount === 0)).toBe(true);
+});
+
+test('a usable measurement opens a short grace window while later candidates keep probing for fallback', async () => {
+  jest.useFakeTimers();
+  try {
+    const fetchImpl = (async (url: URL | RequestInfo) => {
+      const href = String(url);
+      const delayMs = href.includes('fast') ? 5 : href.includes('near') ? 15 : 100;
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      return { ok: true, arrayBuffer: async () => new ArrayBuffer(0) } as unknown as Response;
+    }) as unknown as typeof fetch;
+
+    const batch = startRelayProbeCandidates([
+      { allocationId: 'allocation_fast', relayUrl: 'wss://fast.relay.thandoff.com/connect' },
+      { allocationId: 'allocation_near', relayUrl: 'wss://near.relay.thandoff.com/connect' },
+      { allocationId: 'allocation_late', relayUrl: 'wss://late.relay.thandoff.com/connect' },
+    ], { fetchImpl, earlyGraceMs: 30, sampleTimeoutMs: 500, budgetMs: 1_000 });
+
+    // The fast candidate has two 5ms samples; the near candidate finishes within
+    // the 30ms grace window. The late candidate is not cancelled and remains
+    // available through the complete batch.
+    await jest.advanceTimersByTimeAsync(10);
+    await jest.advanceTimersByTimeAsync(30);
+    const ready = await batch.ready;
+
+    expect(RELAY_PROBE_EARLY_GRACE_MS).toBe(100);
+    expect(ready.map((result) => result.allocationId)).toEqual(['allocation_fast', 'allocation_near']);
+    expect(ready.map((result) => result.mobileRttMs)).toEqual([5, 15]);
+
+    await jest.advanceTimersByTimeAsync(200);
+    const complete = await batch.complete;
+    expect(complete.map((result) => result.allocationId)).toEqual(['allocation_fast', 'allocation_near', 'allocation_late']);
+    expect(complete.map((result) => result.mobileRttMs)).toEqual([5, 15, 100]);
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 test('a failing candidate is reported as failures rather than an error', async () => {

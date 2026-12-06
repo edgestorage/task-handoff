@@ -81,12 +81,14 @@ test("conversation detail renders retained image and file metadata without a UI 
   const attachments = fs.readFileSync(new URL("../src/components/ai-session/AiSessionMessageAttachments.vue", import.meta.url), "utf8");
   const imageCache = fs.readFileSync(new URL("../src/components/ai-session/attachmentImageCache.ts", import.meta.url), "utf8");
   const timeline = fs.readFileSync(new URL("../src/components/ai-session/AiSessionTimelineView.vue", import.meta.url), "utf8");
+  const userMessageBlock = fs.readFileSync(new URL("../src/components/ai-session/AiSessionUserMessageBlock.vue", import.meta.url), "utf8");
   const board = fs.readFileSync(new URL("../src/apps/control-plane/ai-board/AiSessionBoardView.vue", import.meta.url), "utf8");
   const floatingDock = fs.readFileSync(new URL("../src/apps/control-plane/ai-board/AiSessionFloatingDock.vue", import.meta.url), "utf8");
   const panel = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.vue", import.meta.url), "utf8");
   const projection = fs.readFileSync(new URL("../src/apps/control-plane/useAiSessionConversationProjection.ts", import.meta.url), "utf8");
   assert.match(timeline, /turn\.userMessages/);
-  assert.match(timeline, /class="ai-session-timeline-user-message"[\s\S]*?<AiSessionMessageAttachments[\s\S]*?<article[\s\S]*?class="ai-session-timeline-message"/);
+  assert.match(timeline, /class="ai-session-timeline-user-message"[\s\S]*?<AiSessionUserMessageBlock[\s\S]*?:message="message"/);
+  assert.match(userMessageBlock, /<AiSessionMessageAttachments[\s\S]*v-if="attachmentsVisible"[\s\S]*:compact="compactAttachments"/);
   assert.match(attachments, /contentState === 'available'/);
   assert.match(attachments, /class="ai-session-message-images"/);
   assert.match(attachments, /\.ai-session-message-images \{[^}]*display: flex;[^}]*flex-wrap: wrap;[^}]*justify-content: flex-end;/);

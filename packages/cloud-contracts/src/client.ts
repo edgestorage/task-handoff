@@ -42,6 +42,7 @@ export type OfficialRequestFunction = (input: string, init?: RequestInit) => Pro
 export interface OfficialAccountClientOptions {
   origin: string;
   accessToken: () => Promise<string>;
+  refreshAccessToken?: (rejectedAccessToken: string) => Promise<string>;
   request?: OfficialRequestFunction;
   clientVersion?: string;
   clientBuild?: string;
@@ -80,6 +81,7 @@ function sanitizeNodeDirectoryResponse(value: unknown): unknown {
 export class OfficialAccountClient {
   protected readonly origin: string;
   protected readonly accessToken: () => Promise<string>;
+  protected readonly refreshAccessToken?: (rejectedAccessToken: string) => Promise<string>;
   protected readonly request: OfficialRequestFunction;
   private readonly metadataHeaders: Record<string, string>;
 
@@ -94,6 +96,7 @@ export class OfficialAccountClient {
     };
     this.origin = new URL(options.origin).origin;
     this.accessToken = options.accessToken;
+    this.refreshAccessToken = options.refreshAccessToken;
     this.request = options.request ?? ((input, init) => fetch(input, init));
   }
 
@@ -121,13 +124,25 @@ export class OfficialAccountClient {
 
   protected async call<T = unknown>(path: string, init: RequestInit): Promise<T> {
     const token = await this.accessToken();
-    const response = await this.request(`${this.origin}${path}`, { ...init, headers: {
+    let response = await this.request(`${this.origin}${path}`, { ...init, headers: {
       ...(init.headers as Record<string, string> | undefined),
       authorization: `Bearer ${token}`,
       "content-type": "application/json",
       "x-task-handoff-protocol": CONTROL_PLANE_BINDING_PROTOCOL_VERSION,
       ...this.requestHeaders(),
     } });
+    if (response.status === 401 && this.refreshAccessToken) {
+      const refreshed = await this.refreshAccessToken(token);
+      if (refreshed !== token) {
+        response = await this.request(`${this.origin}${path}`, { ...init, headers: {
+          ...(init.headers as Record<string, string> | undefined),
+          authorization: `Bearer ${refreshed}`,
+          "content-type": "application/json",
+          "x-task-handoff-protocol": CONTROL_PLANE_BINDING_PROTOCOL_VERSION,
+          ...this.requestHeaders(),
+        } });
+      }
+    }
     const body: unknown = await response.json();
     if (!response.ok) throw officialClientError(body, response.status);
     return body as T;
