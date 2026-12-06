@@ -66,11 +66,13 @@ test('a usable measurement opens a short grace window while later candidates kee
     expect(RELAY_PROBE_EARLY_GRACE_MS).toBe(100);
     expect(ready.map((result) => result.allocationId)).toEqual(['allocation_fast', 'allocation_near']);
     expect(ready.map((result) => result.mobileRttMs)).toEqual([5, 15]);
+    expect(batch.snapshot().map((result) => result.allocationId)).toEqual(['allocation_fast', 'allocation_near']);
 
     await jest.advanceTimersByTimeAsync(200);
     const complete = await batch.complete;
     expect(complete.map((result) => result.allocationId)).toEqual(['allocation_fast', 'allocation_near', 'allocation_late']);
     expect(complete.map((result) => result.mobileRttMs)).toEqual([5, 15, 100]);
+    expect(batch.snapshot().map((result) => result.allocationId)).toEqual(['allocation_fast', 'allocation_near', 'allocation_late']);
   } finally {
     jest.useRealTimers();
   }

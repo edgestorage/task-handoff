@@ -45,6 +45,13 @@ test("the composer editor retains the two-row minimum and compact overrides", ()
   assert.match(floatingDock, /\.ai-board-floating-compose \{\s*--ai-composer-input-chrome: 14px;/);
 });
 
+test("the placeholder overlay shares the editor's context-specific padding", () => {
+  const input = fs.readFileSync(new URL("../src/components/ai-session/AiSessionComposerInput.vue", import.meta.url), "utf8");
+  assert.match(input, /padding: var\(--ai-session-composer-input-padding, 12px var\(--ai-composer-input-padding-right, 18px\) 8px 18px\);/);
+  assert.match(panelCss, /\.session-ai-compose :deep\(\.ai-session-composer-input\) \{\s*--ai-session-composer-input-padding: 10px var\(--ai-composer-input-padding-right, 14px\) 4px 14px;/);
+  assert.match(floatingDock, /\.ai-board-floating-compose :deep\(\.ai-session-composer-input\) \{\s*--ai-session-composer-input-padding: 10px var\(--ai-composer-input-padding-right, 14px\) 4px 14px;/);
+});
+
 test("the composer height handle snaps the persisted minimum to one through four rows", () => {
   assert.equal(AI_SESSION_COMPOSER_MIN_ROWS, 1);
   assert.equal(AI_SESSION_COMPOSER_DEFAULT_ROWS, 2);

@@ -1182,17 +1182,16 @@ test('confirms the best settled candidate without requiring every probe to finis
   }), expect.stringMatching(/^relay_confirm_/));
 });
 
-test('a definite Control Plane delivery failure falls back to a background-probed candidate in the same selection', async () => {
+test('a definite Control Plane delivery failure falls back from settled probes without waiting for the background batch', async () => {
   const ready = [
     { allocationId: 'allocation_a', sampleCount: 2, failureCount: 0, mobileRttMs: 80 },
   ];
-  const complete = new Promise<Array<{ allocationId: string; sampleCount: number; failureCount: number; mobileRttMs: number }>>((resolve) => {
-    setTimeout(() => resolve([
-      { allocationId: 'allocation_a', sampleCount: 2, failureCount: 0, mobileRttMs: 80 },
-      { allocationId: 'allocation_b', sampleCount: 2, failureCount: 0, mobileRttMs: 20 },
-    ]), 10);
-  });
-  const startProbe = jest.fn(() => ({ ready: Promise.resolve(ready), complete, cancel: jest.fn() }));
+  const complete = new Promise<Array<{ allocationId: string; sampleCount: number; failureCount: number; mobileRttMs: number }>>(() => undefined);
+  const settled = [
+    ...ready,
+    { allocationId: 'allocation_b', sampleCount: 2, failureCount: 0, mobileRttMs: 20 },
+  ];
+  const startProbe = jest.fn(() => ({ ready: Promise.resolve(ready), complete, snapshot: () => settled, cancel: jest.fn() }));
   const winnerCache = new RelayWinnerCache({ store: memoryStore() });
   const { account, open, transport } = harness({ startProbe, winnerCache });
   account.confirmRelaySession.mockRejectedValueOnce(Object.assign(new Error('Control Plane cannot reach the Relay.'), {
@@ -1231,7 +1230,7 @@ test('consecutive definite failures try every remaining background-probed candid
     { allocationId: 'allocation_b', sampleCount: 2, failureCount: 0, mobileRttMs: 20 },
     { allocationId: 'allocation_c', sampleCount: 2, failureCount: 0, mobileRttMs: 40 },
   ];
-  const startProbe = jest.fn(() => ({ ready: Promise.resolve(ready), complete: Promise.resolve(complete), cancel: jest.fn() }));
+  const startProbe = jest.fn(() => ({ ready: Promise.resolve(ready), complete: Promise.resolve(complete), snapshot: () => complete, cancel: jest.fn() }));
   const { account, open, transport } = harness({ startProbe });
   account.bootstrapRelaySession.mockResolvedValueOnce(bootstrapResult({ selection: selection({ candidates: selectionCandidates }) }));
   const controlPlaneUnreachable = () => Object.assign(new Error('Control Plane cannot reach the Relay.'), {
@@ -1261,6 +1260,60 @@ test('consecutive definite failures try every remaining background-probed candid
   expect(open.mock.calls[0][0]).toEqual(expect.objectContaining({ relayUrl: 'wss://sg.relay.thandoff.com/connect' }));
 });
 
+test('fallback retries use candidates that finish probing after the first failure', async () => {
+  const thirdCandidate = {
+    allocationId: 'allocation_c', relayId: 'relay_c', relayRegion: 'ap-south', relayUrl: 'wss://sg.relay.thandoff.com/connect', serverScore: 0.6, clientAttach: { role: 'client' },
+  };
+  const selectionCandidates = [...candidates, thirdCandidate];
+  const ready = [
+    { allocationId: 'allocation_a', sampleCount: 2, failureCount: 0, mobileRttMs: 80 },
+  ];
+  let settled = [...ready];
+  const startProbe = jest.fn(() => ({
+    ready: Promise.resolve(ready),
+    complete: new Promise<typeof settled>(() => undefined),
+    snapshot: () => settled,
+    cancel: jest.fn(),
+  }));
+  const { account, open, transport } = harness({ startProbe });
+  account.bootstrapRelaySession.mockResolvedValueOnce(bootstrapResult({ selection: selection({ candidates: selectionCandidates }) }));
+  const controlPlaneUnreachable = () => Object.assign(new Error('Control Plane cannot reach the Relay.'), {
+    code: 'RELAY_CONTROL_PLANE_UNREACHABLE',
+    status: 400,
+  });
+  account.confirmRelaySession
+    .mockRejectedValueOnce(controlPlaneUnreachable())
+    .mockImplementationOnce(async () => {
+      settled = [
+        ...settled,
+        { allocationId: 'allocation_b', sampleCount: 2, failureCount: 0, mobileRttMs: 20 },
+        { allocationId: 'allocation_c', sampleCount: 2, failureCount: 0, mobileRttMs: 40 },
+      ];
+      throw controlPlaneUnreachable();
+    })
+    .mockImplementationOnce(async (_selectionId: string, input: { winnerAllocationId: string }) => {
+      const candidate = selectionCandidates.find((entry) => entry.allocationId === input.winnerAllocationId)!;
+      return { ...candidate, grant: grantFor(candidate), substituted: false };
+    });
+
+  await transport.request('/api/bootstrap', z.object({ data: z.object({ ok: z.literal(true) }) }));
+
+  expect(account.confirmRelaySession.mock.calls.map((call: any[]) => call[1].winnerAllocationId)).toEqual([
+    'allocation_a',
+    'allocation_b',
+    'allocation_c',
+  ]);
+  expect(account.confirmRelaySession.mock.calls[2][1]).toEqual(expect.objectContaining({
+    winnerAllocationId: 'allocation_c',
+    measurements: [
+      { allocationId: 'allocation_a', relayId: 'relay_a', mobileRttMs: 80, sampleCount: 2, failureCount: 0 },
+      { allocationId: 'allocation_b', relayId: 'relay_b', mobileRttMs: 20, sampleCount: 2, failureCount: 0 },
+      { allocationId: 'allocation_c', relayId: 'relay_c', mobileRttMs: 40, sampleCount: 2, failureCount: 0 },
+    ],
+  }));
+  expect(open.mock.calls[0][0]).toEqual(expect.objectContaining({ relayUrl: 'wss://sg.relay.thandoff.com/connect' }));
+});
+
 test('a cached winner can also fall back to a background-probed candidate', async () => {
   const store = memoryStore();
   const winnerCache = new RelayWinnerCache({ store });
@@ -1269,11 +1322,13 @@ test('a cached winner can also fall back to a background-probed candidate', asyn
     .mockReturnValueOnce({
       ready: Promise.resolve([{ allocationId: 'allocation_a', sampleCount: 1, failureCount: 0, mobileRttMs: 80 }]),
       complete: Promise.resolve([{ allocationId: 'allocation_a', sampleCount: 1, failureCount: 0, mobileRttMs: 80 }]),
+      snapshot: () => [{ allocationId: 'allocation_a', sampleCount: 1, failureCount: 0, mobileRttMs: 80 }],
       cancel: jest.fn(),
     })
     .mockReturnValueOnce({
       ready: Promise.resolve([]),
       complete: Promise.resolve([{ allocationId: 'allocation_b', sampleCount: 2, failureCount: 0, mobileRttMs: 20 }]),
+      snapshot: () => [{ allocationId: 'allocation_b', sampleCount: 2, failureCount: 0, mobileRttMs: 20 }],
       cancel: jest.fn(),
     });
   const { account, open, transport } = harness({ winnerCache, startProbe });

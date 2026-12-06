@@ -34,6 +34,12 @@ function txtAnswer(value: string) {
   return { Answer: [{ type: 16, data: `"${value}"` }] };
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((next) => { resolve = next; });
+  return { promise, resolve };
+}
+
 describe('cloud discovery', () => {
   test('parses the versioned plain-text endpoint list', () => {
     expect(parseCloudDiscoveryRecord('v1 cloud.thandoff.com cloud-backup.thandoff.com', config)).toEqual({
@@ -256,6 +262,189 @@ describe('cloud discovery', () => {
     const result = await resolver.request('https://primary.thandoff.com/api/v1/relay-sessions/bootstrap', { method: 'POST', body: '{}' });
     expect(result.status).toBe(503);
     expect(calls).toEqual(['POST https://primary.thandoff.com/api/v1/relay-sessions/bootstrap']);
+  });
+
+  test('uses a valid cached endpoint before background discovery completes', async () => {
+    const store = memoryStore();
+    store.values.set('cloud.discovery.v1', JSON.stringify({
+      record: config.record,
+      recordText: 'v1 primary.thandoff.com backup.thandoff.com',
+      origins: ['https://primary.thandoff.com', 'https://backup.thandoff.com'],
+      fetchedAt: Date.now(),
+      lastGoodOrigin: 'https://primary.thandoff.com',
+    }));
+    const dnsGate = deferred<void>();
+    const healthGate = deferred<void>();
+    const calls: string[] = [];
+    const fetchImpl: CloudFetch = async (input) => {
+      if (input.includes('dns.alidns.com')) {
+        await dnsGate.promise;
+        return response(200, txtAnswer('v1 primary.thandoff.com backup.thandoff.com'));
+      }
+      if (input.includes('/health')) {
+        await healthGate.promise;
+        return response(200);
+      }
+      calls.push(input);
+      return response(200, { ok: true });
+    };
+    const resolver = new CloudEndpointResolver({
+      config,
+      fallbackOrigin: config.fallbackOrigin,
+      store,
+      fetchImpl,
+      healthCheckPath: '/health',
+      queryTimeoutMs: 50,
+      healthTimeoutMs: 50,
+    });
+
+    const info = jest.spyOn(diagnosticLog, 'info');
+    try {
+      await expect(resolver.request('https://primary.thandoff.com/api/read', { method: 'GET' })).resolves.toMatchObject({ status: 200 });
+      expect(calls).toEqual(['https://primary.thandoff.com/api/read']);
+      expect(info).toHaveBeenCalledWith('cloud.discovery.request.fast-path', {
+        origin: 'https://primary.thandoff.com', source: 'cache',
+      });
+    } finally {
+      dnsGate.resolve();
+      healthGate.resolve();
+      await resolver.initialize();
+      info.mockRestore();
+    }
+  });
+
+  test('waits for discovery before the first request without a valid cache', async () => {
+    const dnsStarted = deferred<void>();
+    const dnsGate = deferred<void>();
+    const healthStarted = deferred<void>();
+    const healthGate = deferred<void>();
+    let apiCalls = 0;
+    const fetchImpl: CloudFetch = async (input) => {
+      if (input.includes('dns.alidns.com')) {
+        dnsStarted.resolve();
+        await dnsGate.promise;
+        return response(200, txtAnswer('v1 primary.thandoff.com backup.thandoff.com'));
+      }
+      if (input.includes('/health')) {
+        healthStarted.resolve();
+        await healthGate.promise;
+        return response(200);
+      }
+      apiCalls += 1;
+      return response(200, { ok: true });
+    };
+    const resolver = new CloudEndpointResolver({
+      config,
+      fallbackOrigin: config.fallbackOrigin,
+      fetchImpl,
+      healthCheckPath: '/health',
+      queryTimeoutMs: 50,
+      healthTimeoutMs: 50,
+    });
+
+    const request = resolver.request('https://primary.thandoff.com/api/read', { method: 'GET' });
+    await dnsStarted.promise;
+    expect(apiCalls).toBe(0);
+    dnsGate.resolve();
+    await healthStarted.promise;
+    expect(apiCalls).toBe(0);
+    healthGate.resolve();
+    await expect(request).resolves.toMatchObject({ status: 200 });
+    expect(apiCalls).toBe(1);
+  });
+
+  test.each([
+    {
+      name: 'an idempotent bootstrap',
+      path: '/api/v1/relay-sessions/bootstrap',
+      init: { method: 'POST', headers: { 'Idempotency-Key': 'relay_bootstrap_123456' }, body: '{"controlPlaneId":"control_plane_a"}' },
+    },
+    {
+      name: 'a refresh recovery',
+      path: '/api/v1/auth/refresh-recovery',
+      init: { method: 'POST', body: '{"rotationId":"rotation_a"}' },
+    },
+  ])('waits for background discovery before retrying $name from cache', async ({ path, init }) => {
+    const store = memoryStore();
+    store.values.set('cloud.discovery.v1', JSON.stringify({
+      record: config.record,
+      recordText: 'v1 primary.thandoff.com backup.thandoff.com',
+      origins: ['https://primary.thandoff.com', 'https://backup.thandoff.com'],
+      fetchedAt: Date.now(),
+      lastGoodOrigin: 'https://primary.thandoff.com',
+    }));
+    const backupHealthStarted = deferred<void>();
+    const healthGate = deferred<void>();
+    const calls: Array<{ url: string; body: unknown; key: unknown }> = [];
+    const fetchImpl: CloudFetch = async (input, requestInit) => {
+      if (input.includes('dns.alidns.com')) return response(200, txtAnswer('v1 primary.thandoff.com backup.thandoff.com'));
+      if (input.startsWith('https://primary.thandoff.com/health')) return response(503);
+      if (input.startsWith('https://backup.thandoff.com/health')) {
+        backupHealthStarted.resolve();
+        await healthGate.promise;
+        return response(200);
+      }
+      calls.push({ url: input, body: requestInit?.body, key: header(requestInit?.headers, 'idempotency-key') });
+      if (input.startsWith('https://primary.thandoff.com/')) return response(503);
+      return response(200, { data: { ok: true } });
+    };
+    const resolver = new CloudEndpointResolver({
+      config,
+      fallbackOrigin: config.fallbackOrigin,
+      store,
+      fetchImpl,
+      healthCheckPath: '/health',
+      queryTimeoutMs: 50,
+      healthTimeoutMs: 50,
+    });
+
+    const request = resolver.request(`https://primary.thandoff.com${path}`, init);
+    await backupHealthStarted.promise;
+    await Promise.resolve();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe(`https://primary.thandoff.com${path}`);
+
+    healthGate.resolve();
+    await expect(request).resolves.toMatchObject({ status: 200 });
+    expect(calls.map((call) => call.url)).toEqual([
+      `https://primary.thandoff.com${path}`,
+      `https://backup.thandoff.com${path}`,
+    ]);
+    expect(calls[1].body).toBe(calls[0].body);
+    expect(calls[1].key).toBe(calls[0].key);
+    await resolver.initialize();
+  });
+
+  test('does not replay a legacy refresh after a cached endpoint failure', async () => {
+    const store = memoryStore();
+    store.values.set('cloud.discovery.v1', JSON.stringify({
+      record: config.record,
+      recordText: 'v1 primary.thandoff.com backup.thandoff.com',
+      origins: ['https://primary.thandoff.com', 'https://backup.thandoff.com'],
+      fetchedAt: Date.now(),
+      lastGoodOrigin: 'https://primary.thandoff.com',
+    }));
+    const calls: string[] = [];
+    const fetchImpl: CloudFetch = async (input) => {
+      if (input.includes('dns.alidns.com')) return response(200, txtAnswer('v1 primary.thandoff.com backup.thandoff.com'));
+      if (input.includes('/health')) return response(200);
+      calls.push(input);
+      if (input.startsWith('https://primary.thandoff.com/')) throw new Error('connection reset');
+      return response(200, { ok: true });
+    };
+    const resolver = new CloudEndpointResolver({
+      config,
+      fallbackOrigin: config.fallbackOrigin,
+      store,
+      fetchImpl,
+      healthCheckPath: '/health',
+      queryTimeoutMs: 50,
+      healthTimeoutMs: 50,
+    });
+
+    await expect(resolver.request('https://primary.thandoff.com/api/v1/auth/refresh', { method: 'POST', body: '{}' })).rejects.toThrow('connection reset');
+    expect(calls).toEqual(['https://primary.thandoff.com/api/v1/auth/refresh']);
+    await resolver.initialize();
   });
 
   test('uses a valid cached endpoint list when TXT lookup fails', async () => {

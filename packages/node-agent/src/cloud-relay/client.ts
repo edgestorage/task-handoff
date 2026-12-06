@@ -585,7 +585,7 @@ export class NodeAgentCloudRelayClient {
         ...(this.options.discoveryCachePath ? { cachePath: this.options.discoveryCachePath } : {}),
         now: () => this.now(),
       });
-      await resolver.initialize();
+      await resolver.initializeForFirstRequest();
       return resolver;
     })();
     this.discoveryResolvers.set(canonicalOrigin, pending);

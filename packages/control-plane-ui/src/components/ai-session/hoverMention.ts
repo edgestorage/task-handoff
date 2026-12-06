@@ -34,31 +34,90 @@ export type ComposerHoverMentionController = {
 
 const composerHoverMentionControllerKey: InjectionKey<ComposerHoverMentionController> = Symbol("composer-hover-mention");
 
+export const COMPOSER_HOVER_MENTION_HOLD_MS = 200;
+
 export function createComposerHoverMentionController(): ComposerHoverMentionController {
   const candidate = shallowRef<ComposerMentionCandidate>();
   const recentCandidate = shallowRef<ComposerMentionCandidate>();
   let activeKey = "";
+  let pendingKey = "";
+  let pendingCandidate: ComposerMentionCandidate | undefined;
+  let settleTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function clearSettleTimer() {
+    if (settleTimer === undefined) return;
+    clearTimeout(settleTimer);
+    settleTimer = undefined;
+  }
+
+  function clearPendingIntent() {
+    clearSettleTimer();
+    pendingKey = "";
+    pendingCandidate = undefined;
+  }
+
+  function startSettleTimer(action: () => void) {
+    clearSettleTimer();
+    settleTimer = setTimeout(() => {
+      settleTimer = undefined;
+      action();
+    }, COMPOSER_HOVER_MENTION_HOLD_MS);
+  }
 
   function clear() {
-    clearActive();
+    clearPendingIntent();
+    activeKey = "";
+    candidate.value = undefined;
     recentCandidate.value = undefined;
   }
 
-  function clearActive() {
-    activeKey = "";
-    candidate.value = undefined;
+  function cancel(key?: string) {
+    if (!key) {
+      scheduleClear();
+      return;
+    }
+    if (key === pendingKey) {
+      clearPendingIntent();
+      scheduleClear();
+      return;
+    }
+    if (key !== activeKey) return;
+    if (pendingKey) return;
+    scheduleClear();
   }
 
-  function cancel(key?: string) {
-    if (key && key !== activeKey) return;
-    clearActive();
+  function scheduleClear() {
+    pendingKey = "";
+    pendingCandidate = undefined;
+    if (!candidate.value) {
+      clearSettleTimer();
+      activeKey = "";
+      return;
+    }
+    startSettleTimer(() => {
+      activeKey = "";
+      candidate.value = undefined;
+    });
   }
 
   function schedule(key: string, next: ComposerMentionCandidate) {
     if (!key) return;
-    activeKey = key;
-    candidate.value = next;
-    recentCandidate.value = next;
+    if (key === activeKey && candidate.value) {
+      clearPendingIntent();
+      candidate.value = next;
+      recentCandidate.value = next;
+      return;
+    }
+    pendingKey = key;
+    pendingCandidate = next;
+    startSettleTimer(() => {
+      if (!pendingKey || !pendingCandidate) return;
+      activeKey = pendingKey;
+      candidate.value = pendingCandidate;
+      recentCandidate.value = pendingCandidate;
+      pendingKey = "";
+      pendingCandidate = undefined;
+    });
   }
 
   return { candidate, recentCandidate, schedule, cancel, clear, dispose: clear };

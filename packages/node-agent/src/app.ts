@@ -1574,7 +1574,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
   const controlPlaneIdForRequest = (request: unknown) => {
     const keyId = (request as { nodeAgentAuthKeyId?: string }).nodeAgentAuthKeyId;
     if (!keyId) return undefined;
-    return identity.listControlPlanePairings(keyId).find((pairing) => pairing.keyId === keyId)?.id;
+    return identity.canonicalControlPlaneIdForKey(keyId);
   };
   const senderControlPlaneIdForRequest = (request: unknown) => {
     const authenticatedControlPlaneId = controlPlaneIdForRequest(request);

@@ -1,4 +1,4 @@
-import { MOBILE_PUBLIC_PROVIDERS_PATH } from '@task-handoff/cloud-contracts/mobile';
+import { MOBILE_PUBLIC_PROVIDERS_PATH, MOBILE_REFRESH_RECOVERY_PATH } from '@task-handoff/cloud-contracts/mobile';
 import { isReplayableRelaySessionMutation } from '@task-handoff/control-plane-client';
 
 import { diagnosticLog } from '../observability/diagnostic-logs';
@@ -25,6 +25,7 @@ export type CloudEndpointResolverOptions = {
 };
 
 type DiscoverySource = 'txt' | 'cache' | 'fallback';
+type CloudRequestAttempt = { kind: 'response'; response: CloudFetchResponse } | { kind: 'error'; error: unknown };
 
 export class CloudEndpointResolver {
   private candidates: string[];
@@ -34,7 +35,9 @@ export class CloudEndpointResolver {
   private fetchedAt = 0;
   private source: DiscoverySource = 'fallback';
   private initialized?: Promise<void>;
+  private cacheLoaded?: Promise<boolean>;
   private refreshing?: Promise<void>;
+  private usedCachedFastPath = false;
   private readonly cooldowns = new Map<string, number>();
   private readonly config?: CloudDiscoveryConfig;
   private readonly fallbackOrigin: string;
@@ -104,11 +107,58 @@ export class CloudEndpointResolver {
   }
 
   readonly request: CloudRequestFunction = async (input, init) => {
-    await this.initialize();
+    const cached = await this.loadCacheOnce();
+    if (cached) {
+      // A valid cache is already an authoritative endpoint snapshot. Use it for
+      // the first request and refresh TXT/health in the background; waiting here
+      // made every cold bootstrap pay the full discovery window.
+      const initialization = this.initialize();
+      if (!this.usedCachedFastPath) {
+        this.usedCachedFastPath = true;
+        diagnosticLog.info('cloud.discovery.request.fast-path', { origin: this.active, source: this.source });
+      }
+      void initialization.catch((error) => {
+        diagnosticLog.warn('cloud.discovery.background.failed', {
+          origin: this.active,
+          errorName: (error as { name?: unknown } | null)?.name,
+          errorMessage: (error as { message?: unknown } | null)?.message,
+        });
+      });
+    } else {
+      await this.initialize();
+    }
     const method = (init?.method ?? 'GET').toUpperCase();
     const target = new URL(input, this.active);
     const path = `${target.pathname}${target.search}`;
-    const retryable = method === 'GET' || method === 'HEAD' || isReplayableRelaySessionMutation(method, target.pathname, init?.headers);
+    const retryable = method === 'GET' || method === 'HEAD'
+      || isReplayableRelaySessionMutation(method, target.pathname, init?.headers)
+      || (method === 'POST' && target.pathname === MOBILE_REFRESH_RECOVERY_PATH);
+    let attempt = await this.dispatchRequest(path, init, retryable, cached);
+    if (cached && retryable && (attempt.kind === 'error' || attempt.response.status >= 500)) {
+      diagnosticLog.warn('cloud.discovery.request.fallback', {
+        origin: this.active,
+        errorName: attempt.kind === 'error' ? (attempt.error as { name?: unknown } | null)?.name : undefined,
+        status: attempt.kind === 'response' ? attempt.response.status : undefined,
+      });
+      await this.initialize().catch((error) => {
+        diagnosticLog.warn('cloud.discovery.background.failed', {
+          origin: this.active,
+          errorName: (error as { name?: unknown } | null)?.name,
+          errorMessage: (error as { message?: unknown } | null)?.message,
+        });
+      });
+      attempt = await this.dispatchRequest(path, init, retryable, false);
+    }
+    if (attempt.kind === 'response') return attempt.response;
+    throw attempt.error;
+  };
+
+  private loadCacheOnce() {
+    this.cacheLoaded ??= this.loadCache().catch(() => false);
+    return this.cacheLoaded;
+  }
+
+  private async dispatchRequest(path: string, init: RequestInit | undefined, retryable: boolean, firstOnly: boolean): Promise<CloudRequestAttempt> {
     const candidates = this.orderedCandidates();
     let lastResponse: CloudFetchResponse | undefined;
     let lastError: unknown;
@@ -120,35 +170,35 @@ export class CloudEndpointResolver {
         if (response.status >= 500) {
           this.markFailure(origin);
           lastResponse = response;
-          if (retryable && index < candidates.length - 1) continue;
-          return response;
+          if (!firstOnly && retryable && index < candidates.length - 1) continue;
+          return { kind: 'response', response };
         }
         this.markSuccess(origin);
-        return response;
+        return { kind: 'response', response };
       } catch (error) {
         this.markFailure(origin);
         lastError = error;
-        if (retryable && index < candidates.length - 1) continue;
-        throw error;
+        if (!firstOnly && retryable && index < candidates.length - 1) continue;
+        return { kind: 'error', error };
       }
     }
 
-    if (lastResponse) return lastResponse;
-    throw lastError ?? Object.assign(new Error('No cloud endpoint is available.'), { code: 'CLOUD_DISCOVERY_UNAVAILABLE' });
-  };
+    if (lastResponse) return { kind: 'response', response: lastResponse };
+    return { kind: 'error', error: lastError ?? Object.assign(new Error('No cloud endpoint is available.'), { code: 'CLOUD_DISCOVERY_UNAVAILABLE' }) };
+  }
 
   private async initializeInternal() {
     if (!this.config) return;
     await traceDiagnosticTask('cloud.discovery.initialize', {}, async (discoveryId) => {
-      await traceDiagnosticTask('cloud.discovery.cache', { discoveryId }, () => this.loadCache());
+      await traceDiagnosticTask('cloud.discovery.cache', { discoveryId }, () => this.loadCacheOnce());
       await this.refreshAndSelect(discoveryId);
     });
   }
 
   private async loadCache() {
-    if (!this.config || !this.store) return;
+    if (!this.config || !this.store) return false;
     const cache = await readCloudDiscoveryCache(this.store);
-    if (!cache || cache.record !== this.config.record || this.now() - cache.fetchedAt > this.cacheMaxAgeMs) return;
+    if (!cache || cache.record !== this.config.record || this.now() - cache.fetchedAt > this.cacheMaxAgeMs) return false;
     try {
       const parsed = parseCloudDiscoveryRecord(cache.recordText, this.config);
       this.candidates = [...parsed.origins];
@@ -157,8 +207,10 @@ export class CloudEndpointResolver {
       this.source = 'cache';
       this.lastGood = cache.lastGoodOrigin && this.candidates.includes(cache.lastGoodOrigin) ? cache.lastGoodOrigin : undefined;
       this.active = this.lastGood ?? this.candidates[0] ?? this.fallbackOrigin;
+      return true;
     } catch {
       // A stale or hand-edited cache is never allowed to replace the fallback.
+      return false;
     }
   }
 

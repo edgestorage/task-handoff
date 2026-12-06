@@ -30,8 +30,8 @@ type Options = {
     options: { perMessageDeflate: boolean; maxPayload: number; headers: Record<string, string> },
   ) => WebSocket;
   diagnostic?: (data: Record<string, unknown>, message: string) => void;
-  /** Authenticated pairing id for HMAC-backed callers. `undefined` means the
-   * request was accepted through the local loopback/socket path. */
+  /** Canonical local Control Plane identity for HMAC-backed callers. `undefined`
+   * means the request was accepted through the local loopback/socket path. */
   controlPlaneIdForRequest?: (request: unknown) => string | undefined;
 };
 

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import {
+  COMPOSER_HOVER_MENTION_HOLD_MS,
   aiSessionHoverMentionCandidate,
   browserTargetHoverMentionCandidate,
   composerHoverMentionSupported,
@@ -94,21 +95,72 @@ test("hover mention candidates use canonical AI Session and Terminal paths", () 
   }), browserTargetCandidate);
 });
 
-test("hover mention controller applies immediately, replaces active intent, and ignores unrelated cancels", () => {
+test("hover mention controller holds the previous candidate while switching and after leave", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const controller = createComposerHoverMentionController();
   controller.schedule("session", aiSessionCandidate);
+  assert.equal(controller.candidate.value, undefined);
+
+  t.mock.timers.tick(COMPOSER_HOVER_MENTION_HOLD_MS - 1);
+  assert.equal(controller.candidate.value, undefined);
+  t.mock.timers.tick(1);
+  assert.deepEqual(controller.candidate.value, aiSessionCandidate);
+  assert.deepEqual(controller.recentCandidate.value, aiSessionCandidate);
+
+  controller.schedule("terminal", terminalCandidate);
+  assert.deepEqual(controller.candidate.value, aiSessionCandidate);
+  t.mock.timers.tick(COMPOSER_HOVER_MENTION_HOLD_MS - 1);
+  assert.deepEqual(controller.candidate.value, aiSessionCandidate);
+  t.mock.timers.tick(1);
+  assert.deepEqual(controller.candidate.value, terminalCandidate);
+  assert.deepEqual(controller.recentCandidate.value, terminalCandidate);
+
+  controller.cancel("session");
+  assert.deepEqual(controller.candidate.value, terminalCandidate);
+  const updatedTerminal = { ...terminalCandidate, name: "Updated shell" };
+  controller.schedule("terminal", updatedTerminal);
+  assert.deepEqual(controller.candidate.value, updatedTerminal);
+  assert.deepEqual(controller.recentCandidate.value, updatedTerminal);
+
+  controller.cancel("terminal");
+  assert.deepEqual(controller.candidate.value, updatedTerminal);
+  t.mock.timers.tick(COMPOSER_HOVER_MENTION_HOLD_MS - 1);
+  assert.deepEqual(controller.candidate.value, updatedTerminal);
+  t.mock.timers.tick(1);
+  assert.equal(controller.candidate.value, undefined);
+  assert.deepEqual(controller.recentCandidate.value, updatedTerminal);
+  controller.clear();
+  assert.equal(controller.recentCandidate.value, undefined);
+  controller.dispose();
+});
+
+test("hover mention cancellation clears a pending reveal", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const controller = createComposerHoverMentionController();
+  controller.schedule("session", aiSessionCandidate);
+  controller.cancel("session");
+  t.mock.timers.tick(COMPOSER_HOVER_MENTION_HOLD_MS);
+  assert.equal(controller.candidate.value, undefined);
+  controller.dispose();
+});
+
+test("hover mention switching during the leave hold keeps the previous candidate until the new one settles", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const controller = createComposerHoverMentionController();
+  controller.schedule("session", aiSessionCandidate);
+  t.mock.timers.tick(COMPOSER_HOVER_MENTION_HOLD_MS);
+  assert.deepEqual(controller.candidate.value, aiSessionCandidate);
+
+  controller.cancel("session");
+  t.mock.timers.tick(100);
   assert.deepEqual(controller.candidate.value, aiSessionCandidate);
 
   controller.schedule("terminal", terminalCandidate);
+  assert.deepEqual(controller.candidate.value, aiSessionCandidate);
+  t.mock.timers.tick(COMPOSER_HOVER_MENTION_HOLD_MS - 1);
+  assert.deepEqual(controller.candidate.value, aiSessionCandidate);
+  t.mock.timers.tick(1);
   assert.deepEqual(controller.candidate.value, terminalCandidate);
-  assert.deepEqual(controller.recentCandidate.value, terminalCandidate);
-  controller.cancel("session");
-  assert.deepEqual(controller.candidate.value, terminalCandidate);
-  controller.cancel("terminal");
-  assert.equal(controller.candidate.value, undefined);
-  assert.deepEqual(controller.recentCandidate.value, terminalCandidate);
-  controller.clear();
-  assert.equal(controller.recentCandidate.value, undefined);
   controller.dispose();
 });
 
@@ -190,6 +242,14 @@ test("composer exposes focused hover mentions with a Tab insertion shortcut", ()
   assert.match(composer, /@focusin="inputFocused = true"[\s\S]*@focusout="inputFocused = false"/);
 });
 
+test("the hover hint badge keeps Tab fixed while only the mention name width animates", () => {
+  assert.match(composer, /const inputHintBadgeLayoutKey = computed\(\(\) => \[[\s\S]*inputHintBadgeMode\.value[\s\S]*hoverMentionCandidate\.value\?\.name/);
+  assert.match(composer, /watch\(inputHintBadgeLayoutKey, async \(\) => \{[\s\S]*hoverMentionNameEl\.value[\s\S]*await nextTick\(\)[\s\S]*animateHoverMentionNameWidth/);
+  assert.match(composer, /const el = hoverMentionNameEl\.value;[\s\S]*el\.animate\(\s*\[\{ width: `\$\{from\}px` \}, \{ width: `\$\{to\}px` \}\],\s*\{ duration: INPUT_HINT_BADGE_WIDTH_ANIMATION_MS, easing: "ease" \}/);
+  assert.match(composer, /<span ref="hoverMentionNameEl" class="ai-session-composer__mention-hint-name">/);
+  assert.match(composer, /\.ai-session-composer__mention-hint-name \{\s*flex: 0 0 auto;[\s\S]*?overflow: hidden;[\s\S]*?white-space: nowrap;/);
+});
+
 test("resource surfaces publish hover mention intents through one workbench controller", () => {
   assert.match(workbench, /provideComposerHoverMentionController\(\)/);
   assert.match(storyView, /const composerHoverMentions = useComposerHoverMentionController\(\)/);
@@ -208,7 +268,7 @@ test("resource surfaces publish hover mention intents through one workbench cont
   assert.match(sessionPaneContent, /hoverMentions\?\.schedule\(activeTerminalMentionKey, candidate\)/);
   assert.match(embeddedBrowser, /@mouseenter="enterBrowserMentionZone"[\s\S]*@mouseleave="leaveBrowserMentionZone"/);
   assert.match(embeddedBrowser, /browserTargetHoverMentionCandidate\(\{[\s\S]*instanceId: props\.instanceId,[\s\S]*targetId: currentBrowserTargetId\.value/);
-  assert.match(embeddedBrowser, /activeBrowserMentionKey = browserMentionKey\(\);[\s\S]*hoverMentions\?\.schedule\(activeBrowserMentionKey, candidate\)/);
+  assert.match(embeddedBrowser, /const key = browserMentionKey\(\);[\s\S]*activeBrowserMentionKey = key;[\s\S]*hoverMentions\?\.schedule\(activeBrowserMentionKey, candidate\)/);
   assert.match(embeddedBrowser, /watch\(\s*\(\) => \[currentBrowserTargetId\.value, currentPageHost\.value, currentPageTitle\.value, address\.value\],\s*syncBrowserMention/);
   assert.match(embeddedBrowser, /browserRoot\.value\?\.matches\(":hover"\)/);
   assert.match(embeddedBrowser, /currentBrowserTargetId\.value = result\.tab\.tabRef/);

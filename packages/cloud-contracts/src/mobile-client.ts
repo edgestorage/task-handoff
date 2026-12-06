@@ -30,6 +30,7 @@ import { OfficialAccountClient, officialClientError } from "./client.ts";
 export type OfficialApiInput = Readonly<Record<string, unknown>>;
 export type OfficialProviderId = "email" | "google" | "github" | "apple" | (string & {});
 export const MOBILE_PUBLIC_PROVIDERS_PATH = "/api/v1/auth/providers";
+export const MOBILE_REFRESH_RECOVERY_PATH = "/api/v1/auth/refresh-recovery";
 
 export const OfficialProviderSummarySchema = z.object({ id: z.string(), displayName: z.string(), icon: z.string().optional() });
 export type OfficialProviderSummary = z.infer<typeof OfficialProviderSummarySchema>;
@@ -57,7 +58,7 @@ export class OfficialMobileAccountClient extends OfficialAccountClient {
   exchangeAuthorizationCode(input: OfficialApiInput): Promise<MobileTokenResponse> { return this.publicCall("/api/v1/auth/token", input, MobileTokenResponseSchema); }
   refresh(input: OfficialApiInput): Promise<MobileTokenResponse> { return this.publicCall("/api/v1/auth/refresh", input, MobileTokenResponseSchema); }
   refreshWithRecovery(input: OfficialApiInput): Promise<MobileTokenResponse> {
-    return this.publicCall("/api/v1/auth/refresh-recovery", MobileRefreshRecoveryRequestSchema.parse(input), MobileTokenResponseSchema);
+    return this.publicCall(MOBILE_REFRESH_RECOVERY_PATH, MobileRefreshRecoveryRequestSchema.parse(input), MobileTokenResponseSchema);
   }
   verifyEmail(input: OfficialApiInput): Promise<unknown> { return this.publicCall("/api/v1/auth/verify-email", input, z.unknown()); }
   async publicProviders(): Promise<OfficialProviderSummary[]> {

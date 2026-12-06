@@ -16,29 +16,51 @@
         :style="{ transform: `translateY(${virtualTurn.start - scrollMargin}px)` }"
       >
         <div
-          v-if="turns[virtualTurn.index].userMessageGroup"
+          v-for="message in turns[virtualTurn.index].userMessages"
+          :key="message.id"
           class="ai-session-timeline-user-message"
           data-role="user-message"
-          :data-message-id="turns[virtualTurn.index].userMessageGroup.id"
+          :data-message-id="message.id"
         >
-          <div
-            class="ai-session-timeline-user-message-group"
-            :data-user-turn-id="turns[virtualTurn.index].id"
+          <AiSessionMessageAttachments
+            v-if="message.attachments?.length && conversationSessionId"
+            :instance-id="instanceId"
+            :session-id="conversationSessionId"
+            :message-id="message.id"
+            :attachments="message.attachments"
+          />
+          <article
+            v-if="message.text.trim()"
+            class="ai-session-timeline-message"
           >
-            <AiSessionUserMessageBlock
-              v-for="message in turns[virtualTurn.index].userMessages"
-              :key="message.id"
-              :active="activeUserMessageId(turns[virtualTurn.index]) === message.id"
+            <AiSessionUserMessageContent
+              :content="message.text"
+              :mentions="message.mentions"
               :code-tools="markdownCodeTools"
-              :instance-id="instanceId"
-              :message="message"
               :open-path="fileLinks ? (path) => emit('openFile', path) : undefined"
               :reference-action="referenceAction"
-              :session-id="conversationSessionId"
-              :timestamp="turns[virtualTurn.index].startedAt"
-              @activate="activateUserMessage(turns[virtualTurn.index].id, message.id)"
             />
-          </div>
+          </article>
+          <footer class="ai-session-user-message-actions" :aria-label="t('sessions.timeline.turnActions')">
+            <time
+              v-if="turns[virtualTurn.index].startedAt"
+              class="ai-session-turn-time"
+              :datetime="turns[virtualTurn.index].startedAt"
+              :title="formatTurnDateTime(turns[virtualTurn.index].startedAt || '')"
+            >{{ formatTurnTime(turns[virtualTurn.index].startedAt || '') }}</time>
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              class="ai-session-user-message-copy"
+              :aria-label="copiedMessageId === message.id ? t('sessions.markdown.copied') : t('sessions.markdown.copy')"
+              :title="copiedMessageId === message.id ? t('sessions.markdown.copied') : t('sessions.markdown.copy')"
+              @click="copyMessage(message)"
+            >
+              <Check v-if="copiedMessageId === message.id" :size="13" />
+              <Copy v-else :size="13" />
+            </Button>
+          </footer>
         </div>
         <div class="ai-session-timeline-response">
           <AiSessionResult
@@ -113,16 +135,17 @@
 import { elementScroll, useVirtualizer } from "@tanstack/vue-virtual";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { Check, Copy } from "@lucide/vue";
 import MarkdownContent from "@task-handoff/web-theme/MarkdownContent.vue";
-import type { AiSessionHistoryTurn, AiSessionReference, AiSessionTurn, AiSessionUserMessageDetail } from "@task-handoff/protocol/ai-sessions";
+import type { AiSessionHistoryTurn, AiSessionReference, AiSessionTurn, AiSessionMentionSpan } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionSummary } from "../../api/types";
 import type { AiSessionTurnTimelineState } from "../../apps/control-plane/useAiSessionTimelineStore";
 import type { AiSessionToolActivityWindowState } from "../../apps/control-plane/useAiSessionToolActivityWindow";
+import { Button } from "../ui/button";
 import AiSessionResult from "./AiSessionResult.vue";
 import AiSessionTurnActions from "./AiSessionTurnActions.vue";
-import AiSessionUserMessageBlock from "./AiSessionUserMessageBlock.vue";
-import { animateAiSessionUserMessagePositions, captureAiSessionUserMessagePositions } from "./aiSessionUserMessageFlip";
-import { aiSessionUserMessageSegments, joinAiSessionUserMessageText } from "./aiSessionUserMessages";
+import AiSessionMessageAttachments from "./AiSessionMessageAttachments.vue";
+import AiSessionUserMessageContent from "./AiSessionUserMessageContent.vue";
 import type { AiSessionMentionReferenceAction } from "./resourceMentionNavigation";
 import type { TimelineMessage, TimelineTurnNode } from "./timelineActivities";
 import { compactTimelineForTurn, turnElapsedEnd } from "./timelineActivities";
@@ -170,7 +193,7 @@ const emit = defineEmits<{
   loadTurnTimeline: [turnId: string, force?: boolean];
   loadToolActivityWindow: [turnId: string];
 }>();
-const { t } = useI18n();
+const { locale, t } = useI18n();
 const markdownCodeTools = computed(() => ({
   copiedLabel: t("sessions.markdown.copied"),
   copyLabel: t("sessions.markdown.copy"),
@@ -181,8 +204,7 @@ type DisplayConversationTurn = {
   id: string;
   startedAt?: string;
   endedAt?: string;
-  userMessages: Pick<AiSessionUserMessageDetail, "id" | "text" | "attachments" | "mentions">[];
-  userMessageGroup?: { id: string; text: string };
+  userMessages: (Extract<TimelineMessage, { type: "user-message" }> & { mentions?: AiSessionMentionSpan[] })[];
   history: TimelineTurnNode[];
   latestResponse?: TimelineMessage;
   toolActivityWindow: AiSessionToolActivityWindowState;
@@ -197,13 +219,11 @@ const turns = computed<DisplayConversationTurn[]>(() => sourceTurns.value.map((t
   const timeline = compactTimelineForTurn(state.items, turn);
   const toolActivityWindow = props.toolActivityWindows[turn.id] || { status: "idle" as const, items: [], total: 0, truncated: false };
   const retainedUserMessages = "userMessages" in turn && Array.isArray(turn.userMessages) ? turn.userMessages : [];
-  const userMessages = aiSessionUserMessageSegments(retainedUserMessages, {
-    id: `${turn.id}:user-summary`,
-    text: turn.userPrompt,
-  });
-  const userMessageGroup = userMessages.length
-    ? { id: `${turn.id}:user-group`, text: joinAiSessionUserMessageText(userMessages) }
-    : undefined;
+  const userMessages = retainedUserMessages.length
+    ? retainedUserMessages.map((message) => ({ ...message, turnId: turn.id, type: "user-message" as const }))
+    : turn.userPrompt?.trim()
+    ? [{ id: `${turn.id}:user-summary`, turnId: turn.id, type: "user-message" as const, text: turn.userPrompt.trim(), attachments: [] }]
+    : [];
   const responseText = turn.lastMessage?.trim() || (!props.session ? turn.summary?.trim() : "");
   const lastMessageItemId = "lastMessageItemId" in turn && typeof turn.lastMessageItemId === "string"
     ? turn.lastMessageItemId
@@ -221,7 +241,6 @@ const turns = computed<DisplayConversationTurn[]>(() => sourceTurns.value.map((t
     startedAt: turn.startedAt,
     endedAt: turnElapsedEnd(turn),
     userMessages,
-    userMessageGroup,
     history: timeline.history,
     latestResponse,
     toolActivityWindow,
@@ -230,14 +249,14 @@ const turns = computed<DisplayConversationTurn[]>(() => sourceTurns.value.map((t
     retryWarning: timeline.retryWarning,
   };
 }));
-const activeUserMessages = ref<Record<string, string>>({});
+const copiedMessageId = ref("");
 const timelineElement = ref<HTMLElement>();
 const scrollElement = ref<HTMLElement>();
 const scrollMargin = ref(0);
 const disclosureAnimationActive = ref(false);
 let stickyUserMessageId = "";
-let stickyUserMessageText = "";
 let stickyUserMessageFrame = 0;
+let copiedTurnTimer: ReturnType<typeof setTimeout> | undefined;
 let disclosureAnimationTimer: ReturnType<typeof setTimeout> | undefined;
 const turnVirtualizer = useVirtualizer(computed(() => ({
   count: turns.value.length,
@@ -251,6 +270,8 @@ const turnVirtualizer = useVirtualizer(computed(() => ({
   scrollMargin: scrollMargin.value,
   measureElement: (element) => Math.ceil(element.getBoundingClientRect().height),
   scrollToFn: (offset, options, instance) => {
+    const conversationStage = (timelineElement.value ?? scrollElement.value)?.closest(".ai-session-conversation-stage");
+    if (conversationStage && conversationStage.querySelectorAll(".ai-session-conversation-layer").length > 1) return;
     if (options.adjustments && (disclosureAnimationActive.value || scrollElement.value?.closest(".is-user-layout-changing"))) return;
     elementScroll(offset, options, instance);
   },
@@ -304,14 +325,12 @@ function handleViewportScroll() {
 }
 
 function updateStickyUserMessage(messageId: string) {
-  const group = turns.value
-    .map((turn) => turn.userMessageGroup)
-    .find((item) => item?.id === messageId);
-  const messageText = group?.text || "";
-  if (stickyUserMessageId === messageId && stickyUserMessageText === messageText) return;
+  if (stickyUserMessageId === messageId) return;
   stickyUserMessageId = messageId;
-  stickyUserMessageText = messageText;
-  emit("stickyUserMessageChange", group ? { id: group.id, text: group.text } : undefined);
+  const message = turns.value
+    .flatMap((turn) => turn.userMessages)
+    .find((item) => item.id === messageId);
+  emit("stickyUserMessageChange", message ? { id: message.id, text: message.text } : undefined);
 }
 
 function scheduleStickyUserMessageUpdate() {
@@ -383,21 +402,35 @@ function turnTime(turnId: string) {
   return turn?.completedAt || turn?.startedAt || "";
 }
 
-function activeUserMessageId(turn: DisplayConversationTurn) {
-  const active = activeUserMessages.value[turn.id];
-  return turn.userMessages.some((message) => message.id === active)
-    ? active
-    : turn.userMessages[0]?.id || "";
+function formatTurnTime(value: string) {
+  if (!value) return "";
+  return new Intl.DateTimeFormat(locale.value, {
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(value));
 }
 
-async function activateUserMessage(turnId: string, messageId: string) {
-  if (activeUserMessages.value[turnId] === messageId) return;
-  const group = [...(timelineElement.value?.querySelectorAll<HTMLElement>(".ai-session-timeline-user-message-group") || [])]
-    .find((element) => element.dataset.userTurnId === turnId);
-  const previous = captureAiSessionUserMessagePositions(group);
-  activeUserMessages.value = { ...activeUserMessages.value, [turnId]: messageId };
-  await nextTick();
-  animateAiSessionUserMessagePositions(group, previous);
+function formatTurnDateTime(value: string) {
+  if (!value) return "";
+  return new Intl.DateTimeFormat(locale.value, {
+    dateStyle: "medium",
+    timeStyle: "medium",
+  }).format(new Date(value));
+}
+
+async function copyMessage(message?: TimelineMessage) {
+  if (!message?.text || !navigator.clipboard?.writeText) return;
+  try {
+    await navigator.clipboard.writeText(message.text);
+  } catch {
+    return;
+  }
+  copiedMessageId.value = message.id;
+  clearTimeout(copiedTurnTimer);
+  copiedTurnTimer = setTimeout(() => {
+    if (copiedMessageId.value === message.id) copiedMessageId.value = "";
+  }, 1_500);
 }
 
 function turnUserPrompt(index: number) {
@@ -419,6 +452,7 @@ onMounted(() => {
   window.addEventListener("resize", syncScrollElement);
 });
 onBeforeUnmount(() => {
+  clearTimeout(copiedTurnTimer);
   clearTimeout(disclosureAnimationTimer);
   cancelAnimationFrame(stickyUserMessageFrame);
   detachViewportListeners(scrollElement.value);
@@ -470,11 +504,23 @@ watch(() => turns.value.length, () => void nextTick(syncScrollElement));
   min-width: 0;
 }
 
+.ai-session-timeline-message {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
 .ai-session-timeline-user-message {
   justify-self: end;
+  display: grid;
+  justify-items: end;
   width: fit-content;
   max-width: min(78%, 620px);
   min-width: 0;
+}
+
+.ai-session-timeline-message {
+  max-width: 100%;
   border-radius: 14px;
   background: var(--ai-session-user-message-bg, var(--surface-hover));
   padding: 12px 14px;
@@ -485,9 +531,55 @@ watch(() => turns.value.length, () => void nextTick(syncScrollElement));
   -webkit-user-select: text;
 }
 
-.ai-session-timeline-user-message-group {
-  display: grid;
-  min-width: 0;
+.ai-session-user-message-actions {
+  display: flex;
+  min-height: 26px;
+  align-items: center;
+  margin-top: 8px;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 20px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.ai-session-timeline-user-message:hover .ai-session-user-message-actions,
+.ai-session-timeline-user-message:focus-within .ai-session-user-message-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.ai-session-user-message-actions :deep(.ai-session-user-message-copy) {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  color: inherit;
+}
+
+.ai-session-user-message-actions :deep(.ai-session-user-message-copy svg) {
+  width: 13px;
+  height: 13px;
+}
+
+.ai-session-user-message-actions .ai-session-turn-time {
+  padding-inline: 6px;
+  font-size: 13px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+@media (hover: none) {
+  .ai-session-user-message-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.ai-session-timeline-message :deep(.markdown-content),
+.ai-session-timeline-message :deep(.markdown-content > *) {
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .ai-session-timeline-stored-response {

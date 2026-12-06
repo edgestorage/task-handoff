@@ -485,3 +485,71 @@ test("Control Plane resolves the cloud service through TXT discovery before star
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("Control Plane starts from a valid discovery cache while TXT refresh continues", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cloud-discovery-cache-startup-"));
+  const names = ["TASK_HANDOFF_CLOUD_ENV", "TASK_HANDOFF_CLOUD_SERVICE_ORIGIN", "TASK_HANDOFF_CLOUD_COORDINATOR_HOST_SUFFIXES", "TASK_HANDOFF_CLOUD_RELAY_HOST_SUFFIXES", "TASK_HANDOFF_CLOUD_DISCOVERY_RECORD", "TASK_HANDOFF_CLOUD_DISCOVERY_FALLBACK_ORIGIN"];
+  const previous = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  Object.assign(process.env, {
+    TASK_HANDOFF_CLOUD_ENV: "production",
+    TASK_HANDOFF_CLOUD_SERVICE_ORIGIN: "https://primary.example.test",
+    TASK_HANDOFF_CLOUD_COORDINATOR_HOST_SUFFIXES: "example.test",
+    TASK_HANDOFF_CLOUD_RELAY_HOST_SUFFIXES: "example.test",
+    TASK_HANDOFF_CLOUD_DISCOVERY_RECORD: "_cloud.example.test",
+    TASK_HANDOFF_CLOUD_DISCOVERY_FALLBACK_ORIGIN: "https://primary.example.test",
+  });
+  fs.writeFileSync(path.join(root, "cloud-discovery.json"), `${JSON.stringify({
+    record: "_cloud.example.test",
+    recordText: "v1 backup.example.test",
+    origins: ["https://backup.example.test"],
+    fetchedAt: Date.now(),
+    lastGoodOrigin: "https://backup.example.test",
+  }, null, 2)}\n`);
+  let releaseDns;
+  const dnsGate = new Promise((resolve) => { releaseDns = resolve; });
+  let dnsStartedResolve;
+  const dnsStarted = new Promise((resolve) => { dnsStartedResolve = resolve; });
+  let app;
+  let timer;
+  try {
+    const startup = createControlPlaneApp({
+      dataDir: root,
+      staticDir: path.join(root, "missing-ui"),
+      logger: false,
+      auth: { mode: "disabled" },
+      cloudConnectivityEnabled: false,
+      cloudDiscoveryFetch: async (input) => {
+        const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+        if (url.hostname === "dns.alidns.com") {
+          dnsStartedResolve();
+          await dnsGate;
+          return new Response(JSON.stringify({ Answer: [{ type: 16, data: "v1 backup.example.test" }] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return new Response("", { status: 200 });
+      },
+    });
+    app = await Promise.race([
+      startup,
+      new Promise((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error("Control Plane startup waited for TXT discovery")), 5_000);
+        timer.unref?.();
+      }),
+    ]);
+    clearTimeout(timer);
+    await dnsStarted;
+    const health = await app.inject({ method: "GET", url: "/api/health" });
+    assert.equal(health.statusCode, 200);
+  } finally {
+    clearTimeout(timer);
+    releaseDns?.();
+    await app?.close();
+    for (const name of names) {
+      if (previous[name] === undefined) delete process.env[name];
+      else process.env[name] = previous[name];
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

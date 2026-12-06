@@ -43,6 +43,8 @@ export interface RelayProbeBatch {
   ready: Promise<RelayProbeResult[]>;
   /** The same set plus candidates that finish later, bounded by the probe budget. */
   complete: Promise<RelayProbeResult[]>;
+  /** The candidates that have settled so far, without waiting for the rest. */
+  snapshot(): RelayProbeResult[];
   /** Stops background work and resolves both promises with whatever settled. */
   cancel(): void;
 }
@@ -90,7 +92,7 @@ export function startRelayProbeCandidates(targets: readonly RelayProbeTarget[], 
   if (!targets.length) {
     resolveReady([]);
     resolveComplete([]);
-    return { ready, complete, cancel() {} };
+    return { ready, complete, snapshot: () => [], cancel() {} };
   }
 
   const settled = new Map<number, RelayProbeResult>();
@@ -158,7 +160,7 @@ export function startRelayProbeCandidates(targets: readonly RelayProbeTarget[], 
       );
     });
   }
-  return { ready, complete, cancel };
+  return { ready, complete, snapshot, cancel };
 }
 
 async function probeCandidate(target: RelayProbeTarget, context: { fetchImpl: typeof fetch; now: () => number; samples: number; sampleTimeoutMs: number; deadline: number; allow?: (url: URL) => boolean; attemptId?: string; signal?: AbortSignal }): Promise<RelayProbeResult> {

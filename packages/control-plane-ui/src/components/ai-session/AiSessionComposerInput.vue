@@ -71,7 +71,6 @@ function syncAttributes() {
       "aria-label": props.placeholder,
       "aria-multiline": "true",
       "aria-disabled": String(Boolean(props.disabled)),
-      ...(!props.value ? { "data-placeholder": props.placeholder } : {}),
       ...(props.describedBy ? { "aria-describedby": props.describedBy } : {}),
     },
   }, editable: !props.disabled });
@@ -153,15 +152,28 @@ defineExpose({ element: () => editor.value?.view.dom, focus: () => editor.value?
 </script>
 
 <template>
-  <EditorContent
-    :editor="editor"
-    class="ai-session-composer-input"
-    @click="refreshCursor"
-    @compositionend="refreshCursor"
-  />
+  <div class="ai-session-composer-input">
+    <Transition name="ai-session-composer-input__placeholder" mode="out-in">
+      <span
+        v-if="!value"
+        :key="placeholder"
+        class="ai-session-composer-input__placeholder"
+        aria-hidden="true"
+      >{{ placeholder }}</span>
+    </Transition>
+    <EditorContent
+      :editor="editor"
+      @click="refreshCursor"
+      @compositionend="refreshCursor"
+    />
+  </div>
 </template>
 
 <style scoped>
+.ai-session-composer-input {
+  position: relative;
+}
+
 .ai-session-composer-input :deep(.ai-session-composer__input) {
   position: relative;
   min-height: calc(
@@ -173,7 +185,7 @@ defineExpose({ element: () => editor.value?.view.dom, focus: () => editor.value?
   color: var(--ai-composer-text, currentColor);
   font-size: var(--ai-composer-input-font-size, 14px);
   line-height: var(--ai-composer-input-line-height, 1.45);
-  padding: 12px var(--ai-composer-input-padding-right, 18px) 8px 18px;
+  padding: var(--ai-session-composer-input-padding, 12px var(--ai-composer-input-padding-right, 18px) 8px 18px);
   scrollbar-color: var(--ai-composer-scrollbar-thumb) transparent;
   scrollbar-width: thin;
   white-space: pre-wrap;
@@ -187,13 +199,28 @@ defineExpose({ element: () => editor.value?.view.dom, focus: () => editor.value?
   width: 0 !important;
   height: 0 !important;
 }
-.ai-session-composer-input :deep(.tiptap[data-placeholder])::before {
+
+.ai-session-composer-input__placeholder {
   position: absolute;
   inset: 0;
   overflow: hidden;
-  padding: inherit;
+  padding: var(--ai-session-composer-input-padding, 12px var(--ai-composer-input-padding-right, 18px) 8px 18px);
   color: hsl(var(--muted-foreground));
-  content: attr(data-placeholder);
+  font-size: var(--ai-composer-input-font-size, 14px);
+  line-height: var(--ai-composer-input-line-height, 1.45);
+  overflow-wrap: anywhere;
   pointer-events: none;
+  user-select: none;
+  white-space: pre-wrap;
+}
+
+.ai-session-composer-input__placeholder-enter-active,
+.ai-session-composer-input__placeholder-leave-active {
+  transition: opacity 140ms ease;
+}
+
+.ai-session-composer-input__placeholder-enter-from,
+.ai-session-composer-input__placeholder-leave-to {
+  opacity: 0;
 }
 </style>

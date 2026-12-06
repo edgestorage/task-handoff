@@ -7,6 +7,7 @@ const StoredUrlSchema = z.string().trim().url().max(2048);
 
 export const StoredNodeAgentControlPlanePairingSchema = z.object({
   id: StoredNodeAgentIdSchema,
+  canonicalControlPlaneId: StoredNodeAgentIdSchema.optional(),
   keyId: StoredNodeAgentIdSchema,
   name: z.string().trim().min(1).max(160).optional(),
   secret: StoredSecretSchema,

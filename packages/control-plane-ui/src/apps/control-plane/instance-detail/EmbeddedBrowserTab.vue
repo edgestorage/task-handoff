@@ -556,9 +556,11 @@ function cancelBrowserMention() {
 }
 
 function syncBrowserMention() {
-  cancelBrowserMention();
   const pointerInside = browserMentionHovered.value || Boolean(browserRoot.value?.matches(":hover"));
-  if (!pointerInside || !currentBrowserTargetId.value || !currentPageHost.value) return;
+  if (!pointerInside || !currentBrowserTargetId.value || !currentPageHost.value) {
+    cancelBrowserMention();
+    return;
+  }
   const candidate = browserTargetHoverMentionCandidate({
     instanceId: props.instanceId,
     targetId: currentBrowserTargetId.value,
@@ -566,8 +568,13 @@ function syncBrowserMention() {
     url: address.value || guest.value?.getURL?.() || "about:blank",
     pageHost: currentPageHost.value,
   });
-  if (!candidate) return;
-  activeBrowserMentionKey = browserMentionKey();
+  if (!candidate) {
+    cancelBrowserMention();
+    return;
+  }
+  const key = browserMentionKey();
+  if (activeBrowserMentionKey && activeBrowserMentionKey !== key) cancelBrowserMention();
+  activeBrowserMentionKey = key;
   hoverMentions?.schedule(activeBrowserMentionKey, candidate);
 }
 

@@ -658,7 +658,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
         cachePath: path.join(paths.dataDir, "cloud-discovery.json"),
       })
     : undefined);
-  if (cloudDiscovery) await cloudDiscovery.initialize();
+  if (cloudDiscovery) await cloudDiscovery.initializeForFirstRequest();
   const cloudServiceOrigins = trustedCloudCoordinatorOrigins(
     options.cloudServiceOrigins ?? configuredCoordinatorOrigins(configuredCloudVariables[CLOUD_ENVIRONMENT_VARIABLES.serviceOrigins]),
     cloudServiceOrigin,

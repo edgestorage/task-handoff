@@ -38,6 +38,7 @@ export class AccessRepository {
     if (!identity) return undefined;
     const controlPlanePairings = (this.client.prepare("SELECT * FROM na_control_plane_pairings ORDER BY updated_at, key_id").all() as Row[]).map((row) => ({
       id: String(row.control_plane_id),
+      ...(row.canonical_control_plane_id ? { canonicalControlPlaneId: String(row.canonical_control_plane_id) } : {}),
       keyId: String(row.key_id),
       ...(row.name ? { name: String(row.name) } : {}),
       secret: String(row.secret),
@@ -708,11 +709,14 @@ export class AccessRepository {
       deleteExcept(this.client, "na_control_plane_pairings", "key_id", pairingIds);
 
       const pairingUpsert = this.client.prepare(`INSERT INTO na_control_plane_pairings
-        (key_id, control_plane_id, name, secret, paired_at, revoked_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(key_id) DO UPDATE SET control_plane_id=excluded.control_plane_id, name=excluded.name,
+        (key_id, control_plane_id, canonical_control_plane_id, name, secret, paired_at, revoked_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(key_id) DO UPDATE SET control_plane_id=excluded.control_plane_id,
+          canonical_control_plane_id=excluded.canonical_control_plane_id, name=excluded.name,
           secret=excluded.secret, paired_at=excluded.paired_at, revoked_at=excluded.revoked_at, updated_at=excluded.updated_at`);
       for (const pairing of identity.controlPlanePairings || []) {
-        pairingUpsert.run(pairing.keyId, pairing.id, pairing.name ?? null, pairing.secret, pairing.pairedAt, pairing.revokedAt ?? null, pairing.updatedAt);
+        pairingUpsert.run(pairing.keyId, pairing.id, pairing.canonicalControlPlaneId ?? null, pairing.name ?? null,
+          pairing.secret, pairing.pairedAt, pairing.revokedAt ?? null, pairing.updatedAt);
       }
 
       const connectionUpsert = this.client.prepare(`INSERT INTO na_control_plane_connections

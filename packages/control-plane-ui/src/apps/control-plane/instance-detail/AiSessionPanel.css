@@ -2463,6 +2463,10 @@
   backdrop-filter: var(--ai-session-composer-backdrop-filter, blur(16px));
 }
 
+.session-ai-compose :deep(.ai-session-composer-input) {
+  --ai-session-composer-input-padding: 10px var(--ai-composer-input-padding-right, 14px) 4px 14px;
+}
+
 .session-ai-compose-gradient {
   position: absolute;
   right: var(--session-ai-detail-right-inset);
@@ -2504,10 +2508,6 @@
 .session-ai-follow-latest:hover {
   border: 0;
   background: color-mix(in srgb, var(--surface-raised) 78%, transparent);
-}
-
-.session-ai-compose :deep(.ai-session-composer__input) {
-  padding: 10px 14px 4px;
 }
 
 .session-ai-compose :deep(.ai-session-composer__toolbar) {

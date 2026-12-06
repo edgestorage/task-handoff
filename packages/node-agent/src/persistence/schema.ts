@@ -111,6 +111,7 @@ export const modelAssignmentEntities = sqliteTable("na_instance_model_entities",
 export const controlPlanePairings = sqliteTable("na_control_plane_pairings", {
   keyId: text("key_id").primaryKey(),
   controlPlaneId: text("control_plane_id").notNull(),
+  canonicalControlPlaneId: text("canonical_control_plane_id"),
   name: text("name"),
   secret: text("secret").notNull(),
   pairedAt: text("paired_at").notNull(),

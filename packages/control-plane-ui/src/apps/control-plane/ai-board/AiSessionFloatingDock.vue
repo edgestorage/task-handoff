@@ -1124,8 +1124,8 @@ onBeforeUnmount(() => {
   --ai-composer-input-chrome: 14px;
 }
 
-.ai-board-floating-compose :deep(.ai-session-composer__input) {
-  padding: 10px 14px 4px;
+.ai-board-floating-compose :deep(.ai-session-composer-input) {
+  --ai-session-composer-input-padding: 10px var(--ai-composer-input-padding-right, 14px) 4px 14px;
 }
 
 .ai-board-floating-compose :deep(.ai-session-composer__toolbar) {

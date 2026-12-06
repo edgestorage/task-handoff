@@ -2751,6 +2751,7 @@ let detailActionsResizeObserver: ResizeObserver | undefined;
 let detailScrollViewport: HTMLElement | undefined;
 let detailScrollLayoutRevision = 0;
 let detailScrollLayoutPending = false;
+let detailStartScrollPending = false;
 let detailStickyThreshold = 0;
 let promptResizeObserver: ResizeObserver | undefined;
 let streamingResizeObserver: ResizeObserver | undefined;
@@ -2833,10 +2834,25 @@ function applyDetailTransitionState(transitioning: boolean) {
   }
   void nextTick(() => {
     if (detailTransitioning.value || detailScrollLayoutPending) return;
+    applyDetailSessionStartPosition();
     detailStickyThreshold = 0;
     updateDetailStickyThreshold();
     handleDetailScroll();
   });
+}
+
+function applyDetailSessionStartPosition() {
+  const viewport = detailScrollViewport;
+  if (!viewport || !detailStartScrollPending || detailScrollLayoutPending || detailTransitioning.value) return;
+  detailStartScrollPending = false;
+  if (effectiveTimelineViewMode.value === "full") {
+    scrollFollow?.jumpLatest();
+  } else {
+    scrollFollow?.stopFollowing();
+    viewport.scrollTop = 0;
+  }
+  updateDetailCanScroll();
+  handleDetailScroll();
 }
 
 function setDetailConversationTransitioning(transitioning: boolean) {
@@ -4748,7 +4764,9 @@ function beginDetailLayoutAnchor() {
 
 function commitDetailLayoutAnchor() {
   detailLayoutAnchor.commit();
-  if (!userDetailLayoutGuard.isActive()) scrollFollow?.notifyContentResize();
+  if (!userDetailLayoutGuard.isActive() && !detailScrollLayoutPending && !detailTransitioning.value) {
+    scrollFollow?.notifyContentResize();
+  }
 }
 
 function handleDetailExpansionClick(event: MouseEvent) {
@@ -4855,7 +4873,9 @@ function observeDetailScroll() {
   if (content && typeof ResizeObserver !== "undefined") {
     streamingResizeObserver = new ResizeObserver(() => {
       updateDetailCanScroll();
-      if (!userDetailLayoutGuard.isActive()) scrollFollow?.notifyContentResize();
+      if (!userDetailLayoutGuard.isActive() && !detailScrollLayoutPending && !detailTransitioning.value) {
+        scrollFollow?.notifyContentResize();
+      }
     });
     streamingResizeObserver.observe(content);
   }
@@ -4867,12 +4887,7 @@ function observeDetailScroll() {
     if (layoutRevision !== detailScrollLayoutRevision || detailScrollViewport !== viewport) return;
     updateDetailStickyThreshold();
     detailScrollLayoutPending = false;
-    if (effectiveTimelineViewMode.value === "full") {
-      scrollFollow?.jumpLatest();
-    } else {
-      scrollFollow?.stopFollowing();
-      viewport.scrollTop = 0;
-    }
+    applyDetailSessionStartPosition();
     updateDetailCanScroll();
     handleDetailScroll();
   });
@@ -4893,11 +4908,11 @@ function pauseDetailScrollFollow(event: WheelEvent | TouchEvent) {
 }
 
 function handleDetailScroll() {
-  scrollFollow?.handleScroll();
   updateDetailCanScroll();
   if (detailScrollLayoutPending || detailTransitioning.value) {
     return;
   }
+  scrollFollow?.handleScroll();
   const scrollTop = detailScrollViewport?.scrollTop || 0;
   if (!detailScrolled.value && detailStickyThreshold <= 0) {
     updateDetailStickyThreshold();
@@ -4928,6 +4943,7 @@ watch(() => `${props.instance.id}\u0000${selectedSession.value?.id || ""}`, () =
   // Freeze the previous viewport before the new session is rendered. This is
   // especially important in compact mode, where switching sessions must start
   // at the top instead of inheriting the previous follow state.
+  detailStartScrollPending = true;
   detailScrollLayoutPending = true;
   scrollFollow?.stopFollowing();
   detailLayoutAnchor.cancel();

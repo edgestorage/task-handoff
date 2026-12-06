@@ -5,7 +5,6 @@ import test from "node:test";
 import { aiSessionUserMessageSegments, joinAiSessionUserMessageText } from "../src/components/ai-session/aiSessionUserMessages.ts";
 
 const compactPrompt = fs.readFileSync(new URL("../src/components/ai-session/AiSessionCompactPrompt.vue", import.meta.url), "utf8");
-const timeline = fs.readFileSync(new URL("../src/components/ai-session/AiSessionTimelineView.vue", import.meta.url), "utf8");
 const userMessageBlock = fs.readFileSync(new URL("../src/components/ai-session/AiSessionUserMessageBlock.vue", import.meta.url), "utf8");
 const flip = fs.readFileSync(new URL("../src/components/ai-session/aiSessionUserMessageFlip.ts", import.meta.url), "utf8");
 
@@ -56,16 +55,8 @@ test("message blocks use left-aligned short dividers and hide inactive footer sp
 
 test("active message changes animate positions with transforms instead of changing group height", () => {
   assert.match(compactPrompt, /const previous = captureAiSessionUserMessagePositions\(contentElement\.value\);[\s\S]*?activeMessageId\.value = messageId;[\s\S]*?await nextTick\(\);[\s\S]*?animateAiSessionUserMessagePositions\(contentElement\.value, previous\);/);
-  assert.match(timeline, /const previous = captureAiSessionUserMessagePositions\(group\);[\s\S]*?activeUserMessages\.value = \{ \.\.\.activeUserMessages\.value, \[turnId\]: messageId \};[\s\S]*?await nextTick\(\);[\s\S]*?animateAiSessionUserMessagePositions\(group, previous\);/);
   assert.match(flip, /const offset = previousTop - block\.getBoundingClientRect\(\)\.top;/);
   assert.match(flip, /transform: `translateY\(\$\{offset\}px\)`/);
   assert.match(flip, /duration: 180, easing: "cubic-bezier\(0\.22, 1, 0\.36, 1\)"/);
   assert.doesNotMatch(userMessageBlock, /grid-template-rows/);
-});
-
-test("conversation mode renders one user bubble containing every steer message", () => {
-  assert.match(timeline, /class="ai-session-timeline-user-message"[\s\S]*?class="ai-session-timeline-user-message-group"[\s\S]*?<AiSessionUserMessageBlock[\s\S]*?v-for="message in turns\[virtualTurn\.index\]\.userMessages"/);
-  assert.equal((timeline.match(/class="ai-session-timeline-user-message"/g) || []).length, 1);
-  assert.match(timeline, /:active="activeUserMessageId\(turns\[virtualTurn\.index\]\) === message\.id"/);
-  assert.match(timeline, /const activeUserMessages = ref<Record<string, string>>\(\{\}\);/);
 });

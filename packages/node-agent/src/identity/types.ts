@@ -1,5 +1,7 @@
 export type NodeAgentControlPlanePairing = {
   id: string;
+  /** Local Control Plane installation identity used for business attribution. */
+  canonicalControlPlaneId?: string;
   keyId: string;
   name?: string;
   secret: string;
@@ -8,7 +10,7 @@ export type NodeAgentControlPlanePairing = {
   updatedAt: string;
 };
 
-export type PublicNodeAgentControlPlanePairing = Omit<NodeAgentControlPlanePairing, "secret"> & {
+export type PublicNodeAgentControlPlanePairing = Omit<NodeAgentControlPlanePairing, "secret" | "canonicalControlPlaneId"> & {
   current: boolean;
 };
 

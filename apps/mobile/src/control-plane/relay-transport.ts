@@ -259,8 +259,12 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
     const legacyProbe = options.probeRelayCandidates;
     this.startProbe = options.startRelayProbeCandidates ?? ((targets, probeOptions) => {
       if (!legacyProbe) return startRelayProbeCandidates(targets, probeOptions);
-      const result = legacyProbe(targets, probeOptions);
-      return { ready: result, complete: result, cancel() {} };
+      let settled: RelayProbeResult[] = [];
+      const complete = Promise.resolve(legacyProbe(targets, probeOptions)).then((results) => {
+        settled = results;
+        return results;
+      });
+      return { ready: complete, complete, snapshot: () => settled, cancel() {} };
     });
     this.allowRelayUrl = options.allowRelayUrl;
     this.networkFingerprint = options.networkFingerprint ?? (() => DEFAULT_NETWORK_FINGERPRINT);
@@ -1171,6 +1175,7 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
         batch = {
           ready: Promise.resolve(probes),
           complete: backup.complete.then((backupProbes) => [...probes, ...backupProbes]),
+          snapshot: () => [...probes, ...backup.snapshot()],
           cancel: () => backup.cancel(),
         };
         diagnosticLog.info('relay.probe.background.start', { attemptId, candidateCount: backupTargets.length });
@@ -1250,14 +1255,12 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
     const startedAt = Date.now();
     diagnosticLog.warn('relay.confirm.fallback.start', { attemptId, failedAllocationId, failedRelayId: winner.relayId, reason });
 
-    let completeProbes: RelayProbeResult[];
-    try {
-      completeProbes = await winner.probeBatch.complete;
-    } catch (probeError) {
+    // Outstanding probes are fallback inventory, not a gate. Every retry reads
+    // the latest settled snapshot so a measured alternative can be confirmed
+    // immediately while slower candidates keep probing in the background.
+    void winner.probeBatch.complete.catch((probeError) => {
       diagnosticLog.warn('relay.confirm.fallback.probe-failed', { attemptId, failedAllocationId, ...diagnosticErrorDetails(probeError) });
-      completeProbes = winner.measurements;
-    }
-    this.assertAttemptCurrent(attempt);
+    });
 
     const failedAllocationIds = [failedAllocationId];
     const failedRelayIds = [winner.relayId];
@@ -1266,11 +1269,12 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
       diagnosticLog.warn('relay.confirm.fallback.unavailable', { attemptId, failedAllocationId, reason: 'no-remaining-candidates' });
       return undefined;
     }
-    const probes = completeProbes.filter((probe) => probe.allocationId !== failedAllocationId);
-    const measurements = relayMeasurements(selection, completeProbes);
     let lastError = error;
     let retryIndex = 0;
     while (candidates.length) {
+      const settledProbes = winner.probeBatch.snapshot();
+      const probes = settledProbes.filter((probe) => !failedAllocationIds.includes(probe.allocationId));
+      const measurements = relayMeasurements(selection, settledProbes);
       const scored = selectRelayCandidate({ candidates, probes, serverOrder: candidates.map((candidate) => candidate.allocationId) });
       const fallbackCandidate = candidates.find((candidate) => candidate.allocationId === scored.winner)!;
       const rankedAllocationIds = [...scored.ranked, ...failedAllocationIds].filter((allocationId, index, all) => all.indexOf(allocationId) === index);
@@ -1316,7 +1320,7 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
         });
         return {
           confirmed,
-          winner: { relayId: fallbackCandidate.relayId, measurements: completeProbes, probeBatch: winner.probeBatch, confirmation },
+          winner: { relayId: fallbackCandidate.relayId, measurements: settledProbes, probeBatch: winner.probeBatch, confirmation },
         };
       } catch (fallbackError) {
         if (!this.isAttemptCurrent(attempt)) throw attemptCancelled();

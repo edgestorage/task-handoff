@@ -44,6 +44,7 @@ export class CloudEndpointResolver {
   readonly endpoints: readonly string[];
   readonly currentSource: CloudDiscoverySource;
   initialize(): Promise<void>;
+  initializeForFirstRequest(): Promise<void>;
   refresh(): Promise<void>;
   isTrustedOrigin(origin: unknown): boolean;
   markSuccess(origin: string): void;

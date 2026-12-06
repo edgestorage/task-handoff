@@ -240,8 +240,10 @@ function cancelTerminalHoverMention() {
 }
 
 function syncTerminalHoverMention() {
-  cancelTerminalHoverMention();
-  if (!contentHovered.value || props.session?.kind !== "terminal") return;
+  if (!contentHovered.value || props.session?.kind !== "terminal") {
+    cancelTerminalHoverMention();
+    return;
+  }
   const candidate = terminalHoverMentionCandidate({
     instanceId: props.instance.id,
     sessionId: typeof props.session.source?.id === "string" ? props.session.source.id : props.session.key,
@@ -251,8 +253,13 @@ function syncTerminalHoverMention() {
     status: props.session.status,
     source: props.session.source,
   });
-  if (!candidate) return;
-  activeTerminalMentionKey = terminalMentionKey();
+  if (!candidate) {
+    cancelTerminalHoverMention();
+    return;
+  }
+  const key = terminalMentionKey();
+  if (activeTerminalMentionKey && activeTerminalMentionKey !== key) cancelTerminalHoverMention();
+  activeTerminalMentionKey = key;
   hoverMentions?.schedule(activeTerminalMentionKey, candidate);
 }
 

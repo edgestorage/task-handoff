@@ -11,7 +11,7 @@ import type { NodeAgentIdentity } from "./types.ts";
 export type IdentityStoreLogger = (message: string, details: Record<string, unknown>) => void;
 
 const IDENTITY_FIELDS = new Set(["nodeId", "createdAt", "updatedAt", "pairingInvites", "controlPlanePairings", "controlPlaneConnections", "remoteControlPlanes"]);
-const CONTROL_PLANE_PAIRING_FIELDS = new Set(["id", "keyId", "name", "secret", "pairedAt", "revokedAt", "updatedAt"]);
+const CONTROL_PLANE_PAIRING_FIELDS = new Set(["id", "canonicalControlPlaneId", "keyId", "name", "secret", "pairedAt", "revokedAt", "updatedAt"]);
 const CONTROL_PLANE_CONNECTION_FIELDS = new Set(["id", "pairingKeyId", "name", "url", "enabled", "createdAt", "updatedAt"]);
 const LEGACY_REMOTE_CONTROL_PLANE_FIELDS = new Set(["id", "keyId", "name", "url", "secret", "pairedAt", "updatedAt", "active"]);
 

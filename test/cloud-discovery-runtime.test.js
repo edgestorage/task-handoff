@@ -23,6 +23,26 @@ function txtResponse(record) {
   });
 }
 
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
+function writeDiscoveryCache(cachePath, fetchedAt, recordText = "v1 primary.discovery.test backup.discovery.test") {
+  fs.writeFileSync(cachePath, `${JSON.stringify({
+    record: CONFIG.record,
+    recordText,
+    origins: ["https://primary.discovery.test", "https://backup.discovery.test"],
+    fetchedAt,
+    lastGoodOrigin: "https://primary.discovery.test",
+  }, null, 2)}\n`);
+}
+
 test("cloud discovery records accept HTTPS hosts under the configured suffixes", () => {
   assert.deepEqual(parseCloudDiscoveryRecord("v1 primary.discovery.test backup.discovery.test", CONFIG), {
     version: "v1",
@@ -257,6 +277,263 @@ test("cloud discovery falls back safely and reuses a validated cache", async () 
     await unavailable.initialize();
     assert.equal(unavailable.activeOrigin, CONFIG.fallbackOrigin);
     assert.equal(unavailable.currentSource, "fallback");
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("cloud discovery startup returns from a valid cache before background refresh completes", { timeout: 2_000 }, async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-cloud-discovery-startup-"));
+  const cachePath = path.join(directory, "cloud-discovery.json");
+  const now = Date.parse("2026-10-20T00:00:00Z");
+  const dnsGate = deferred();
+  const healthGate = deferred();
+  let dnsCompleted = false;
+  let healthCompleted = false;
+  try {
+    writeDiscoveryCache(cachePath, now);
+    const resolver = new CloudEndpointResolver({
+      config: CONFIG,
+      fallbackOrigin: CONFIG.fallbackOrigin,
+      cachePath,
+      now: () => now,
+      fetchImpl: async (input) => {
+        const url = new URL(String(input));
+        if (url.hostname === "dns.alidns.com") {
+          await dnsGate.promise;
+          dnsCompleted = true;
+          return txtResponse("v1 primary.discovery.test backup.discovery.test");
+        }
+        if (url.pathname === "/api/v1/auth/providers") {
+          await healthGate.promise;
+          healthCompleted = true;
+          return new Response("", { status: 200 });
+        }
+        return new Response("", { status: 200 });
+      },
+    });
+
+    await resolver.initializeForFirstRequest();
+    assert.equal(resolver.activeOrigin, "https://primary.discovery.test");
+    assert.equal(dnsCompleted, false);
+    assert.equal(healthCompleted, false);
+
+    dnsGate.resolve();
+    healthGate.resolve();
+    await resolver.initialize();
+  } finally {
+    dnsGate.resolve();
+    healthGate.resolve();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("cloud discovery uses a valid cached endpoint before background discovery completes", { timeout: 2_000 }, async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-cloud-discovery-fast-path-"));
+  const cachePath = path.join(directory, "cloud-discovery.json");
+  const now = Date.parse("2026-10-20T00:00:00Z");
+  const dnsGate = deferred();
+  const healthGate = deferred();
+  const calls = [];
+  try {
+    writeDiscoveryCache(cachePath, now);
+    const resolver = new CloudEndpointResolver({
+      config: CONFIG,
+      fallbackOrigin: CONFIG.fallbackOrigin,
+      cachePath,
+      now: () => now,
+      fetchImpl: async (input) => {
+        const url = new URL(String(input));
+        if (url.hostname === "dns.alidns.com") {
+          await dnsGate.promise;
+          return txtResponse("v1 primary.discovery.test backup.discovery.test");
+        }
+        if (url.pathname === "/api/v1/auth/providers") {
+          await healthGate.promise;
+          return new Response("", { status: 200 });
+        }
+        calls.push(url.href);
+        return Response.json({ data: { ok: true } });
+      },
+    });
+
+    const result = await resolver.requestWithOrigin("/api/read", { method: "GET" });
+    assert.equal(result.origin, "https://primary.discovery.test");
+    assert.deepEqual(calls, ["https://primary.discovery.test/api/read"]);
+
+    dnsGate.resolve();
+    healthGate.resolve();
+    await resolver.initialize();
+  } finally {
+    dnsGate.resolve();
+    healthGate.resolve();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("cloud discovery waits for discovery before the first request without a valid cache", { timeout: 2_000 }, async () => {
+  const dnsStarted = deferred();
+  const dnsGate = deferred();
+  const healthStarted = deferred();
+  const healthGate = deferred();
+  let apiCalls = 0;
+  const resolver = new CloudEndpointResolver({
+    config: CONFIG,
+    fallbackOrigin: CONFIG.fallbackOrigin,
+    fetchImpl: async (input) => {
+      const url = new URL(String(input));
+      if (url.hostname === "dns.alidns.com") {
+        dnsStarted.resolve();
+        await dnsGate.promise;
+        return txtResponse("v1 primary.discovery.test backup.discovery.test");
+      }
+      if (url.pathname === "/api/v1/auth/providers") {
+        healthStarted.resolve();
+        await healthGate.promise;
+        return new Response("", { status: 200 });
+      }
+      apiCalls += 1;
+      return Response.json({ data: { ok: true } });
+    },
+  });
+
+  const request = resolver.requestWithOrigin("/api/read", { method: "GET" });
+  await dnsStarted.promise;
+  assert.equal(apiCalls, 0);
+  dnsGate.resolve();
+  await healthStarted.promise;
+  assert.equal(apiCalls, 0);
+  healthGate.resolve();
+  const result = await request;
+  assert.equal(result.origin, "https://primary.discovery.test");
+  assert.equal(apiCalls, 1);
+});
+
+test("cloud discovery waits for discovery before retrying a failed cached endpoint", { timeout: 2_000 }, async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-cloud-discovery-fallback-"));
+  const cachePath = path.join(directory, "cloud-discovery.json");
+  const now = Date.parse("2026-10-20T00:00:00Z");
+  const dnsGate = deferred();
+  const firstAttempt = deferred();
+  const apiCalls = [];
+  try {
+    writeDiscoveryCache(cachePath, now);
+    const resolver = new CloudEndpointResolver({
+      config: CONFIG,
+      fallbackOrigin: CONFIG.fallbackOrigin,
+      cachePath,
+      now: () => now,
+      fetchImpl: async (input) => {
+        const url = new URL(String(input));
+        if (url.hostname === "dns.alidns.com") {
+          await dnsGate.promise;
+          return txtResponse("v1 primary.discovery.test backup.discovery.test");
+        }
+        if (url.pathname === "/api/v1/auth/providers") {
+          return new Response("", { status: url.hostname === "primary.discovery.test" ? 503 : 200 });
+        }
+        apiCalls.push(url.href);
+        if (url.hostname === "primary.discovery.test") {
+          firstAttempt.resolve();
+          throw new Error("connection reset");
+        }
+        return Response.json({ data: { ok: true } });
+      },
+    });
+
+    const request = resolver.requestWithOrigin("/api/read", { method: "GET" });
+    await firstAttempt.promise;
+    dnsGate.resolve();
+    const result = await request;
+    assert.equal(result.origin, "https://backup.discovery.test");
+    assert.deepEqual(apiCalls, [
+      "https://primary.discovery.test/api/read",
+      "https://backup.discovery.test/api/read",
+    ]);
+  } finally {
+    dnsGate.resolve();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("cloud discovery replays only safely idempotent mutations after cached discovery", { timeout: 2_000 }, async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-cloud-discovery-replay-"));
+  const cachePath = path.join(directory, "cloud-discovery.json");
+  const now = Date.parse("2026-10-20T00:00:00Z");
+  try {
+    writeDiscoveryCache(cachePath, now);
+
+    await t.test("idempotent Relay bootstrap", async () => {
+      writeDiscoveryCache(cachePath, now);
+      const dnsGate = deferred();
+      const firstAttempt = deferred();
+      const calls = [];
+      const resolver = new CloudEndpointResolver({
+        config: CONFIG,
+        fallbackOrigin: CONFIG.fallbackOrigin,
+        cachePath,
+        now: () => now,
+        fetchImpl: async (input) => {
+          const url = new URL(String(input));
+          if (url.hostname === "dns.alidns.com") {
+            await dnsGate.promise;
+            return txtResponse("v1 primary.discovery.test backup.discovery.test");
+          }
+          if (url.pathname === "/api/v1/auth/providers") {
+            return new Response("", { status: url.hostname === "primary.discovery.test" ? 503 : 200 });
+          }
+          calls.push(url.href);
+          if (url.hostname === "primary.discovery.test") firstAttempt.resolve();
+          return new Response("", { status: url.hostname === "primary.discovery.test" ? 503 : 200 });
+        },
+      });
+
+      const request = resolver.requestWithOrigin("/api/v1/relay-sessions/bootstrap", {
+        method: "POST",
+        headers: { "Idempotency-Key": "relay_bootstrap_123456" },
+        body: "{}",
+      });
+      await firstAttempt.promise;
+      dnsGate.resolve();
+      const result = await request;
+      assert.equal(result.origin, "https://backup.discovery.test");
+      assert.deepEqual(calls, [
+        "https://primary.discovery.test/api/v1/relay-sessions/bootstrap",
+        "https://backup.discovery.test/api/v1/relay-sessions/bootstrap",
+      ]);
+    });
+
+    await t.test("legacy refresh without an idempotency boundary", async () => {
+      writeDiscoveryCache(cachePath, now);
+      const dnsGate = deferred();
+      const calls = [];
+      const resolver = new CloudEndpointResolver({
+        config: CONFIG,
+        fallbackOrigin: CONFIG.fallbackOrigin,
+        cachePath,
+        now: () => now,
+        fetchImpl: async (input) => {
+          const url = new URL(String(input));
+          if (url.hostname === "dns.alidns.com") {
+            await dnsGate.promise;
+            return txtResponse("v1 primary.discovery.test backup.discovery.test");
+          }
+          if (url.pathname === "/api/v1/auth/providers") return new Response("", { status: 200 });
+          calls.push(url.href);
+          return new Response("", { status: 503 });
+        },
+      });
+
+      const result = await resolver.requestWithOrigin("/api/v1/auth/refresh", {
+        method: "POST",
+        body: "{}",
+      });
+      assert.equal(result.response.status, 503);
+      assert.equal(result.origin, "https://primary.discovery.test");
+      assert.deepEqual(calls, ["https://primary.discovery.test/api/v1/auth/refresh"]);
+      dnsGate.resolve();
+      await resolver.initialize();
+    });
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }

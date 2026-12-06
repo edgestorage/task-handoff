@@ -377,7 +377,7 @@ export class ControlPlaneService {
   private readonly nodeAgentGateway: ControlPlaneNodeAgentGateway;
   private readonly nodeCapabilityCheckedAt = new Map<string, number>();
   private readonly nodeCapabilityRefreshes = new Map<string, Promise<Node>>();
-  private readonly thctlPairingIdentityRepairs = new Map<string, Promise<void>>();
+  private readonly controlPlanePairingIdentityBindings = new Map<string, Promise<void>>();
   private readonly controlledInstanceGateway: ControlledInstanceGateway;
   private readonly aiSessionActionService: AiSessionActionService;
   private readonly controlledInstanceCreator: ControlledInstanceCreator;
@@ -3337,10 +3337,10 @@ export class ControlPlaneService {
   }
 
   /**
-   * Pairings created before the thctl transport stored a node-agent-generated
-   * id instead of the Control Plane identity. The HMAC still authenticates the
-   * pairing, so bind it once to the current identity before thctl traffic uses
-   * the pairing id as an authorization boundary.
+   * Pairings created before canonical identity binding stored a transport id
+   * instead of the local Control Plane installation id. The HMAC still
+   * authenticates the pairing, so bind it once before message provenance,
+   * approvals or managed thctl use that identity.
    */
   private ensureControlPlanePairingIdentity(instance: ControlledInstance) {
     return this.ensureNodeAgentPairingIdentity(this.requireNode(instance.nodeId));
@@ -3350,17 +3350,17 @@ export class ControlPlaneService {
     if (node.auth.mode !== "paired-hmac" || !node.auth.keyId) return Promise.resolve();
     const controlPlaneId = this.proxyPrivateStore.controlPlaneId();
     const key = `${node.id}\0${node.auth.keyId}\0${controlPlaneId}`;
-    const existing = this.thctlPairingIdentityRepairs.get(key);
+    const existing = this.controlPlanePairingIdentityBindings.get(key);
     if (existing) return existing;
     const repair = this.nodeAgentGateway
       .bindControlPlanePairingIdentity(node, controlPlaneId)
       .then(() => undefined)
       .catch((error: unknown) => {
         if (error && typeof error === "object" && "statusCode" in error && error.statusCode === 404) return;
-        this.thctlPairingIdentityRepairs.delete(key);
+        this.controlPlanePairingIdentityBindings.delete(key);
         throw error;
       });
-    this.thctlPairingIdentityRepairs.set(key, repair);
+    this.controlPlanePairingIdentityBindings.set(key, repair);
     return repair;
   }
 

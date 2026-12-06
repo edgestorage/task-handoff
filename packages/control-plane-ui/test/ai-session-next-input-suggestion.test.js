@@ -6,6 +6,7 @@ import { selectNextInputSuggestion, selectNextInputSuggestionError } from "../sr
 
 const read = (relative) => fs.readFileSync(new URL(relative, import.meta.url), "utf8");
 const composer = read("../src/components/ai-session/AiSessionComposer.vue");
+const composerInput = read("../src/components/ai-session/AiSessionComposerInput.vue");
 const settings = read("../src/apps/control-plane/instance-settings/InstanceSettingsDialog.vue");
 const panel = read("../src/apps/control-plane/instance-detail/AiSessionPanel.vue");
 const dock = read("../src/apps/control-plane/ai-board/AiSessionFloatingDock.vue");
@@ -71,6 +72,13 @@ test("the composer only shows a suggestion after explicit placeholder, busy, dra
   assert.match(composer, /<kbd class="ai-session-composer__suggestion-key">\{\{ t\('sessions\.composer\.suggestionKey'\) \}\}<\/kbd>/);
   assert.match(composer, /const suggestionInputStyle = computed\(\(\) => inputHintBadgeActive\.value[\s\S]*?"--ai-composer-input-padding-right": `\$\{\(inputHintBadgeWidth\.value \|\| INPUT_HINT_BADGE_FALLBACK_WIDTH\) \+ 28\}px`/);
   assert.match(composer, /new ResizeObserver\(measureInputHintBadge\)/);
+});
+
+test("the suggestion body and its AI badge fade independently of the editor content", () => {
+  assert.match(composerInput, /<Transition name="ai-session-composer-input__placeholder" mode="out-in">/);
+  assert.match(composerInput, /v-if="!value"[\s\S]*?:key="placeholder"[\s\S]*?class="ai-session-composer-input__placeholder"/);
+  assert.match(composerInput, /\.ai-session-composer-input__placeholder-enter-active,\s*\.ai-session-composer-input__placeholder-leave-active \{\s*transition: opacity 140ms ease;/);
+  assert.match(composer, /\.ai-session-composer__input-hint-enter-active,\s*\.ai-session-composer__input-hint-leave-active \{\s*transition: opacity 140ms ease;/);
 });
 
 test("generation errors render a red badge with a reason tooltip and open AI settings", () => {

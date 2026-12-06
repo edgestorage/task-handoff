@@ -6,9 +6,21 @@
       @before-enter="beginConversationTransition"
       @after-enter="finishConversationTransition"
       @enter-cancelled="finishConversationTransition"
+      @before-leave="beginConversationTransition"
+      @after-leave="finishConversationTransition"
+      @leave-cancelled="finishConversationTransition"
     >
     <div :key="`session:${session.id}`" class="ai-session-conversation-layer">
-    <div v-if="detailState !== 'ready'" class="ai-session-conversation-detail-state" :data-state="detailState">
+    <Transition
+      name="ai-session-message-fade"
+      @before-enter="beginConversationTransition"
+      @after-enter="finishConversationTransition"
+      @enter-cancelled="finishConversationTransition"
+      @before-leave="beginConversationTransition"
+      @after-leave="finishConversationTransition"
+      @leave-cancelled="finishConversationTransition"
+    >
+    <div v-if="detailState !== 'ready'" key="conversation-pending" class="ai-session-conversation-detail-state" :data-state="detailState">
       <div v-if="detailState !== 'error'" class="ai-session-conversation-detail-loading">
         <div class="ai-session-conversation-detail-skeleton" aria-hidden="true">
           <div class="ai-session-conversation-detail-skeleton-meta">
@@ -35,7 +47,12 @@
         </Button>
       </div>
     </div>
-    <div v-else class="ai-session-conversation-content-layer">
+    <div
+      v-else
+      key="conversation-ready"
+      class="ai-session-conversation-content-layer"
+      :class="{ 'is-content-reveal-pending': !contentRevealed }"
+    >
       <div v-if="mode === 'full'" class="ai-session-conversation-timeline-state">
         <AiSessionTimelineView
           v-if="aiSessionTurns(session).length"
@@ -136,6 +153,7 @@
         </div>
       </section>
     </div>
+    </Transition>
     </div>
     </Transition>
   </div>
@@ -143,7 +161,7 @@
 
 <script setup lang="ts">
 import { RotateCcw, TriangleAlert } from "@lucide/vue";
-import { computed } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { AiSessionSummary } from "../../api/types";
 import type { AiSessionReference } from "@task-handoff/protocol/ai-sessions";
@@ -238,6 +256,11 @@ const compactTurnTime = computed(() => {
 const compactUserPrompt = computed(() => selectedTurn.value?.userPrompt?.trim() || "");
 const selectedTimeline = computed(() => compactTimelineForTurn(props.selectedTurnState.items, selectedTurn.value));
 let activeConversationTransitions = 0;
+const CONTENT_REVEAL_DURATION_MS = 180;
+const contentRevealed = ref(false);
+let contentRevealFrame = 0;
+let contentRevealFinishTimer: ReturnType<typeof setTimeout> | undefined;
+let contentRevealTransitionActive = false;
 
 function beginConversationTransition() {
   activeConversationTransitions += 1;
@@ -249,6 +272,73 @@ function finishConversationTransition() {
   activeConversationTransitions -= 1;
   if (activeConversationTransitions === 0) emit("transitioningChange", false);
 }
+
+function finishContentReveal() {
+  if (!contentRevealTransitionActive) return;
+  contentRevealTransitionActive = false;
+  finishConversationTransition();
+}
+
+function cancelContentReveal() {
+  if (contentRevealFrame) cancelAnimationFrame(contentRevealFrame);
+  contentRevealFrame = 0;
+  if (contentRevealFinishTimer) clearTimeout(contentRevealFinishTimer);
+  contentRevealFinishTimer = undefined;
+  finishContentReveal();
+}
+
+function prefersReducedMotion() {
+  return typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+}
+
+function startContentReveal() {
+  cancelContentReveal();
+  contentRevealed.value = false;
+  if (
+    props.detailState !== "ready"
+    || prefersReducedMotion()
+    || (typeof document !== "undefined" && document.visibilityState === "hidden")
+  ) {
+    contentRevealed.value = true;
+    return;
+  }
+
+  const sessionId = props.session.id;
+  const stillCurrent = () => props.session.id === sessionId && props.detailState === "ready";
+  contentRevealTransitionActive = true;
+  beginConversationTransition();
+
+  const reveal = () => {
+    if (!stillCurrent()) {
+      finishContentReveal();
+      return;
+    }
+    contentRevealed.value = true;
+    contentRevealFinishTimer = setTimeout(() => {
+      contentRevealFinishTimer = undefined;
+      finishContentReveal();
+    }, CONTENT_REVEAL_DURATION_MS);
+  };
+
+  // Wait for an actual frame with the content painted at opacity 0 before
+  // starting the fade. Long conversations can block the first render longer
+  // than the transition itself, which otherwise makes the content appear at
+  // full opacity in its first visible frame.
+  contentRevealFrame = requestAnimationFrame(() => {
+    contentRevealFrame = requestAnimationFrame(() => {
+      contentRevealFrame = 0;
+      reveal();
+    });
+  });
+}
+
+watch(
+  [() => props.session.id, () => props.detailState] as const,
+  () => startContentReveal(),
+  { immediate: true, flush: "pre" },
+);
+
+onBeforeUnmount(cancelContentReveal);
 </script>
 
 <style scoped>
@@ -259,9 +349,24 @@ function finishConversationTransition() {
 }
 
 .ai-session-conversation-layer {
+  display: grid;
   grid-area: 1 / 1;
   align-self: start;
   min-width: 0;
+}
+
+.ai-session-conversation-layer > * {
+  grid-area: 1 / 1;
+  align-self: start;
+  min-width: 0;
+}
+
+.ai-session-conversation-content-layer {
+  transition: opacity 180ms ease;
+}
+
+.ai-session-conversation-content-layer.is-content-reveal-pending {
+  opacity: 0;
 }
 
 .ai-session-message-fade-enter-active,
@@ -275,9 +380,6 @@ function finishConversationTransition() {
 }
 
 .ai-session-message-fade-leave-active {
-  position: absolute;
-  inset: 0 0 auto;
-  width: 100%;
   pointer-events: none;
 }
 
@@ -361,6 +463,7 @@ function finishConversationTransition() {
 @media (prefers-reduced-motion: reduce) {
   .ai-session-message-fade-enter-active,
   .ai-session-message-fade-leave-active,
+  .ai-session-conversation-content-layer,
   .ai-session-conversation-detail-skeleton,
   .ai-session-conversation-detail-skeleton span {
     animation: none;

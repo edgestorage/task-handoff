@@ -64,7 +64,8 @@ test("detail exposes an intent-aware shadcn return-to-latest control", () => {
   assert.match(panel, /data-task-handoff-scroll-viewport/);
   assert.match(panel, /useAiSessionConversationProjection/);
   assert.match(panel, /onMounted\(\(\) => \{[\s\S]*if \(!detailScrollViewport\) observeDetailScroll\(\);/);
-  assert.match(panel, /isFollowingLatest\.value = true;[\s\S]*isSmoothFollowingLatest\.value = false;[\s\S]*if \(effectiveTimelineViewMode\.value === "full"\) \{[\s\S]*scrollFollow\?\.jumpLatest\(\);[\s\S]*viewport\.scrollTop = 0;[\s\S]*handleDetailScroll\(\);/);
+  assert.match(panel, /isFollowingLatest\.value = true;[\s\S]*isSmoothFollowingLatest\.value = false;[\s\S]*applyDetailSessionStartPosition\(\);/);
+  assert.match(panel, /function applyDetailSessionStartPosition\(\) \{[\s\S]*?if \(effectiveTimelineViewMode\.value === "full"\) \{\s*scrollFollow\?\.jumpLatest\(\);\s*\} else \{\s*scrollFollow\?\.stopFollowing\(\);\s*viewport\.scrollTop = 0;\s*\}/);
   assert.match(panel, /enteringFullTimeline = value === "full"[\s\S]*await nextTick\(\);[\s\S]*scrollFollow\?\.jumpLatest\(\);[\s\S]*handleDetailScroll\(\);/);
 });
 

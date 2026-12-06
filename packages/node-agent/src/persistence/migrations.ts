@@ -726,6 +726,14 @@ CREATE TABLE na_th_mini_app_session_widgets (
 CREATE INDEX na_th_mini_app_session_widgets_app_idx ON na_th_mini_app_session_widgets(instance_id, app_id, app_revision);
 `;
 
+// The pairing transport identity and the Control Plane installation identity
+// are different domains. Cloud-relay pairings keep the Coordinator-issued
+// identity in `control_plane_id`; this column records the local business
+// identity used by message provenance, approvals and managed thctl.
+const controlPlanePairingCanonicalIdentity = `
+ALTER TABLE na_control_plane_pairings ADD COLUMN canonical_control_plane_id TEXT;
+`;
+
 // All Node Agent domains share this immutable migration sequence.
 export const nodeAgentMigrations = [
   migration("0001_story_domain", initialStoryDomain),
@@ -763,4 +771,5 @@ export const nodeAgentMigrations = [
   migration("0029_story_automation_sender_provenance", storyAutomationSenderProvenance),
   migration("0030_th_mini_app_widget_metadata", thMiniAppWidgetMetadata),
   migration("0031_th_mini_app_session_widgets", thMiniAppSessionWidgets),
+  migration("0032_control_plane_pairing_canonical_identity", controlPlanePairingCanonicalIdentity),
 ] as const;

@@ -75,6 +75,45 @@ test("pairing invites are process-memory-only and never enter SQLite", (t) => {
   );
 });
 
+test("cloud relay pairing keeps its transport id while binding the local identity", (t) => {
+  const { paths, repository, identity } = fixture(t, "canonical_identity");
+  const cloudInvite = identity.createPairingInvite({ expiresInMs: 60_000 });
+  const cloud = identity.completePairingInvite({ joinToken: cloudInvite.token, controlPlaneId: "cp_cloud" });
+  const directInvite = identity.createPairingInvite({ expiresInMs: 60_000 });
+  const direct = identity.completePairingInvite({ joinToken: directInvite.token, controlPlaneId: "control_plane_local" });
+
+  const bound = identity.bindCurrentControlPlanePairingIdentity(cloud.keyId, "control_plane_local");
+
+  assert.equal(bound.id, "cp_cloud");
+  assert.equal("canonicalControlPlaneId" in bound, false);
+  assert.equal(
+    repository.access.readIdentity()?.controlPlanePairings?.find((record) => record.keyId === cloud.keyId)?.canonicalControlPlaneId,
+    "control_plane_local",
+  );
+  assert.equal(identity.listControlPlanePairings().some((record) => "canonicalControlPlaneId" in record), false);
+  assert.equal(identity.canonicalControlPlaneIdForKey(cloud.keyId), "control_plane_local");
+  assert.equal(identity.canonicalControlPlaneIdForKey(direct.keyId), "control_plane_local");
+  // Cloud trust still uses the Coordinator-issued transport identity.
+  assert.equal(identity.resolveControlPlaneAuthority(cloud.keyId)?.controlPlaneId, "cp_cloud");
+  assert.deepEqual(
+    identity.listControlPlanePairings().map((record) => record.keyId).sort(),
+    [cloud.keyId, direct.keyId].sort(),
+  );
+
+  const replaced = identity.saveCloudRelayPairing({
+    controlPlaneId: "cp_cloud",
+    keyId: "key_relay_reconnected",
+    secret: crypto.randomBytes(32).toString("base64url"),
+  });
+  assert.equal(replaced.id, "cp_cloud");
+  assert.equal(replaced.canonicalControlPlaneId, "control_plane_local");
+
+  const restarted = new NodeAgentIdentityService(paths, repository.access);
+  assert.equal(restarted.canonicalControlPlaneIdForKey("key_relay_reconnected"), "control_plane_local");
+  assert.equal(restarted.resolveControlPlaneAuthority("key_relay_reconnected")?.controlPlaneId, "cp_cloud");
+  assert.ok(restarted.listControlPlanePairings().some((record) => record.keyId === direct.keyId));
+});
+
 test("normalized URL replacement is unique and protects its pairing", (t) => {
   const { identity } = fixture(t, "url_unique");
   const first = identity.commitControlPlaneConnection(identity.stageControlPlaneConnection({ url: "https://control.example.test/" }));

@@ -259,10 +259,20 @@ export class NodeAgentIdentityService {
   listControlPlanePairings(currentKeyId = ""): PublicNodeAgentControlPlanePairing[] {
     return (this.store.read()?.controlPlanePairings || [])
       .filter((pairing) => !pairing.revokedAt)
-      .map(({ secret: _secret, ...pairing }) => ({ ...pairing, current: Boolean(currentKeyId && pairing.keyId === currentKeyId) }))
+      .map(({ secret: _secret, canonicalControlPlaneId: _canonicalControlPlaneId, ...pairing }) => ({
+        ...pairing,
+        current: Boolean(currentKeyId && pairing.keyId === currentKeyId),
+      }))
       .sort((a, b) => Number(b.current) - Number(a.current) || b.updatedAt.localeCompare(a.updatedAt));
   }
 
+  /**
+   * Binds the authenticated transport pairing to a Control Plane installation
+   * identity. `pairing.id` is intentionally left untouched: a cloud-relay
+   * pairing is keyed by the Coordinator identity, while direct pairings may
+   * still carry a legacy node-agent-generated id. Multiple transport pairings
+   * may map to the same installation identity (for example direct + relay).
+   */
   bindCurrentControlPlanePairingIdentity(currentKeyId: string, controlPlaneId: string): PublicNodeAgentControlPlanePairing {
     if (!currentKeyId) {
       throw Object.assign(new Error("Current paired-HMAC authentication is required to bind the Control Plane identity."), {
@@ -285,29 +295,17 @@ export class NodeAgentIdentityService {
         code: "NODE_AGENT_HMAC_KEY_REVOKED",
       });
     }
-    const conflict = pairings.find((candidate) => candidate.keyId !== currentKeyId && !candidate.revokedAt && candidate.id === controlPlaneId);
-    if (conflict) {
-      throw Object.assign(new Error("The Control Plane identity is already bound to another active pairing."), {
-        statusCode: 409,
-        code: "NODE_AGENT_PAIRING_IDENTITY_CONFLICT",
-      });
-    }
-    if (pairing.id === controlPlaneId) {
-      const { secret: _secret, ...publicPairing } = pairing;
+    if (pairing.canonicalControlPlaneId === controlPlaneId || (pairing.id === controlPlaneId && !pairing.canonicalControlPlaneId)) {
+      const { secret: _secret, canonicalControlPlaneId: _canonicalControlPlaneId, ...publicPairing } = pairing;
       return { ...publicPairing, current: true };
     }
     const updatedAt = now();
-    const updated = { ...pairing, id: controlPlaneId, updatedAt };
+    const updated = { ...pairing, canonicalControlPlaneId: controlPlaneId, updatedAt };
     this.store.write({
       ...current,
-      // The persistence schema keeps control-plane ids unique even for revoked
-      // rows. Replacing a revoked owner matches pair completion, which also
-      // retires the previous pairing with the same control-plane identity.
-      controlPlanePairings: pairings
-        .filter((candidate) => candidate.keyId === currentKeyId || candidate.id !== controlPlaneId)
-        .map((candidate) => candidate.keyId === currentKeyId ? updated : candidate),
+      controlPlanePairings: pairings.map((candidate) => candidate.keyId === currentKeyId ? updated : candidate),
     });
-    const { secret: _secret, ...publicPairing } = updated;
+    const { secret: _secret, canonicalControlPlaneId: _canonicalControlPlaneId, ...publicPairing } = updated;
     return { ...publicPairing, current: true };
   }
 
@@ -424,6 +422,7 @@ export class NodeAgentIdentityService {
     const pairing: NodeAgentControlPlanePairing = {
       id: input.controlPlaneId,
       keyId: input.keyId,
+      ...(existing?.canonicalControlPlaneId ? { canonicalControlPlaneId: existing.canonicalControlPlaneId } : {}),
       ...(input.name || existing?.name ? { name: input.name || existing?.name } : {}),
       secret: input.secret,
       pairedAt: existing?.pairedAt || timestamp,
@@ -555,6 +554,13 @@ export class NodeAgentIdentityService {
       controlPlaneId: pairing.id,
       connectionType: connection ? "reverse" as const : relayPairing?.keyId === keyId ? "node-relay" as const : "direct" as const,
     };
+  }
+
+  /** Business identity for an authenticated pairing. Transport ids never leak into provenance. */
+  canonicalControlPlaneIdForKey(keyId: string) {
+    const pairing = (this.store.read()?.controlPlanePairings || [])
+      .find((candidate) => candidate.keyId === keyId && !candidate.revokedAt);
+    return pairing ? pairing.canonicalControlPlaneId || pairing.id : undefined;
   }
 
   isRevokedPairing(keyId: string) {

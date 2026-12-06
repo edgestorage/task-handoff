@@ -28,6 +28,7 @@ import AiSessionImagePreview from "./AiSessionImagePreview.vue";
 import AiSessionModelMenu from "./AiSessionModelMenu.vue";
 import AiSessionComposerInput from "./AiSessionComposerInput.vue";
 import type { composerDraft } from "./composerDocument";
+import { fitComposerInputHeight } from "./composerInputLayout";
 import { composerHoverMentionSupported, hoverMentionListEntries, useComposerHoverMentionController } from "./hoverMention";
 
 export type AiSessionComposerAttachment = {
@@ -207,12 +208,15 @@ const inputHintDescribedBy = computed(() => [
   hoverMentionVisible.value ? hoverMentionHintId : "",
 ].filter(Boolean).join(" ") || undefined);
 const INPUT_HINT_BADGE_FALLBACK_WIDTH = 132;
+const INPUT_HINT_BADGE_WIDTH_ANIMATION_MS = 140;
 const inputHintBadgeEl = ref<HTMLElement>();
+const hoverMentionNameEl = ref<HTMLElement>();
 const inputHintBadgeWidth = ref(0);
 const suggestionInputStyle = computed(() => inputHintBadgeActive.value
   ? { "--ai-composer-input-padding-right": `${(inputHintBadgeWidth.value || INPUT_HINT_BADGE_FALLBACK_WIDTH) + 28}px` }
   : undefined);
 let stopInputHintBadgeResize: (() => void) | undefined;
+let hoverMentionNameWidthAnimation: Animation | undefined;
 
 function measureInputHintBadge() {
   const width = inputHintBadgeEl.value?.getBoundingClientRect().width ?? 0;
@@ -228,6 +232,30 @@ function bindInputHintBadgeMeasure() {
   observer.observe(inputHintBadgeEl.value);
   stopInputHintBadgeResize = () => observer.disconnect();
 }
+
+const inputHintBadgeLayoutKey = computed(() => [
+  inputHintBadgeMode.value || "",
+  hoverMentionCandidate.value?.name || "",
+].join("\u0000"));
+
+function animateHoverMentionNameWidth(from: number, to: number) {
+  const el = hoverMentionNameEl.value;
+  if (!el || from <= 0 || Math.abs(to - from) < 1) return;
+  hoverMentionNameWidthAnimation?.cancel();
+  hoverMentionNameWidthAnimation = el.animate(
+    [{ width: `${from}px` }, { width: `${to}px` }],
+    { duration: INPUT_HINT_BADGE_WIDTH_ANIMATION_MS, easing: "ease" },
+  );
+}
+
+watch(inputHintBadgeLayoutKey, async () => {
+  const el = hoverMentionNameEl.value;
+  const previousWidth = el?.getBoundingClientRect().width ?? 0;
+  await nextTick();
+  const nextEl = hoverMentionNameEl.value;
+  if (!nextEl) return;
+  animateHoverMentionNameWidth(previousWidth, nextEl.getBoundingClientRect().width);
+}, { flush: "pre" });
 
 function releaseInputHintBadgeMeasure() {
   stopInputHintBadgeResize?.();
@@ -249,7 +277,10 @@ onMounted(async () => {
   bindInputHintBadgeMeasure();
 });
 
-onBeforeUnmount(() => stopInputHintBadgeResize?.());
+onBeforeUnmount(() => {
+  stopInputHintBadgeResize?.();
+  hoverMentionNameWidthAnimation?.cancel();
+});
 const mentionGroups = [
   { kind: "plugin", labelKey: "sessions.composer.plugins", diagnosticCategory: "plugins" },
   { kind: "skill", labelKey: "sessions.composer.skills", diagnosticCategory: "skills" },
@@ -382,10 +413,7 @@ function resizeInput() {
     ? Array.from(composer.children).reduce((sum, child) => child === element || child.contains(element) ? sum : sum + child.getBoundingClientRect().height, 0)
     : 0;
   const availableHeight = maxComposerHeight > 0 ? Math.max(minInputHeight, maxComposerHeight - reservedHeight) : Number.POSITIVE_INFINITY;
-  element.style.height = "auto";
-  const nextHeight = Math.min(element.scrollHeight, availableHeight);
-  element.style.height = `${nextHeight}px`;
-  element.style.overflowY = element.scrollHeight > availableHeight ? "auto" : "hidden";
+  fitComposerInputHeight(element, availableHeight);
 }
 
 let stopComposerHeightResize: (() => void) | undefined;
@@ -1129,7 +1157,7 @@ watch(() => props.busy, (busy) => {
                 @click="acceptHoverMention"
               >
                 <component :is="mentionIcon(hoverMentionCandidate!)" :size="12" class="ai-session-composer__suggestion-icon" />
-                <span class="ai-session-composer__mention-hint-name">{{ hoverMentionCandidate!.name }}</span>
+                <span ref="hoverMentionNameEl" class="ai-session-composer__mention-hint-name">{{ hoverMentionCandidate!.name }}</span>
                 <kbd class="ai-session-composer__suggestion-key">{{ t('sessions.composer.suggestionKey') }}</kbd>
               </button>
               <TooltipProvider v-else-if="inputHintBadgeMode === 'suggestion-error'" :delay-duration="200">
@@ -1671,6 +1699,7 @@ watch(() => props.busy, (busy) => {
   font-size: 12px;
   font-weight: 400;
   line-height: 1;
+  overflow: hidden;
   padding: 0 4px 0 8px;
   transition: background-color 140ms ease;
   white-space: nowrap;
@@ -1695,10 +1724,15 @@ watch(() => props.busy, (busy) => {
 }
 
 .ai-session-composer__mention-hint-name {
+  flex: 0 0 auto;
   max-width: min(180px, 36vw);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ai-session-composer__suggestion-label {
+  flex: 0 0 auto;
 }
 
 .ai-session-composer__suggestion-badge:focus-visible {
@@ -1726,6 +1760,7 @@ watch(() => props.busy, (busy) => {
 
 .ai-session-composer__suggestion-key {
   display: inline-grid;
+  flex: 0 0 auto;
   min-width: 30px;
   height: 17px;
   place-items: center;

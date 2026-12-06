@@ -7,7 +7,8 @@ export function trustedAiSessionSenderControlPlaneId(input: {
   authenticatedControlPlaneId?: string;
   localManagerAuth: boolean;
 }) {
-  // HMAC pairing identity is authoritative. Never let a signed caller replace
+  // The authenticated HMAC pairing is authoritative. Its canonical identity is
+  // the local Control Plane installation id; never let a signed caller replace
   // it with a header value.
   if (input.authenticatedControlPlaneId) return input.authenticatedControlPlaneId;
   if (!input.localManagerAuth) return undefined;

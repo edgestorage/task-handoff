@@ -319,7 +319,7 @@ test("all detail disclosures use one layout-change guard without scroll restorat
   assert.match(panel, /target\.closest<HTMLElement>\("summary, button\[aria-expanded\]"\)/);
   assert.match(panel, /scrollFollow\?\.stopFollowing\(\)[\s\S]*detailLayoutAnchor\.cancel\(\)[\s\S]*userDetailLayoutGuard\.begin\(\)/);
   assert.match(panel, /addEventListener\("click", handleDetailExpansionClick, true\)/);
-  assert.match(panel, /if \(!userDetailLayoutGuard\.isActive\(\)\) scrollFollow\?\.notifyContentResize\(\)/);
+  assert.match(panel, /if \(!userDetailLayoutGuard\.isActive\(\) && !detailScrollLayoutPending && !detailTransitioning\.value\) \{\s*scrollFollow\?\.notifyContentResize\(\)/);
   assert.match(panelCss, /\.session-ai-detail\.is-user-layout-changing \.session-ai-detail-content[\s\S]*overflow-anchor: none !important;/);
 });
 
