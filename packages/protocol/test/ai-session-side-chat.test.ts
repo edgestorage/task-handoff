@@ -117,8 +117,8 @@ test("side-chat lineage has no mode and survives additive older-version sanitiza
   assert.deepEqual(AiSessionLineageSchema.parse(sideChat), sideChat);
   assert.deepEqual(normalizeAiSessionLineage({ ...sideChat, futureField: true }), sideChat);
   assert.deepEqual(normalizeAiSessionLineage({ ...sideChat, mode: "persistent" }), sideChat);
-  assert.equal(AiSessionLineageSchema.safeParse({ ...sideChat, mode: "ephemeral" }).success, false);
-  assert.equal(AiSessionLineageSchema.safeParse({ ...sideChat, parentSessionId: "derived" }).success, false);
+  assert.deepEqual(AiSessionLineageSchema.parse({ ...sideChat, mode: "ephemeral" }), sideChat);
+  assert.deepEqual(AiSessionLineageSchema.parse({ ...sideChat, parentSessionId: "derived" }), sideChat);
   assert.deepEqual(normalizeAiSessionLineage({ ...fork, futureField: true }), fork);
 
   assert.equal(isAiSessionSideChatLineage(sideChat), true);
@@ -128,14 +128,14 @@ test("side-chat lineage has no mode and survives additive older-version sanitiza
   assert.equal(aiSessionSideChatParentProviderSessionId({ lineage: sideChat }), "thread-root");
 });
 
-test("side-chat wire models are strict and do not accept a persistence mode", () => {
+test("side-chat wire models do not accept a persistence mode", () => {
   assert.deepEqual(AiSessionSideChatCreateInputSchema.parse({ clientRequestId: "request_side" }), {
     clientRequestId: "request_side",
   });
-  assert.equal(AiSessionSideChatCreateInputSchema.safeParse({
+  assert.deepEqual(AiSessionSideChatCreateInputSchema.parse({
     clientRequestId: "request_side",
     mode: "ephemeral",
-  }).success, false);
+  }), { clientRequestId: "request_side" });
   assert.equal(AiSessionSideChatCreateInputSchema.safeParse({ clientRequestId: "" }).success, false);
 
   const created = {
@@ -145,7 +145,7 @@ test("side-chat wire models are strict and do not accept a persistence mode", ()
     parentAiSessionId: "ais_root",
   };
   assert.deepEqual(AiSessionSideChatCreateResultSchema.parse(created), created);
-  assert.equal(AiSessionSideChatCreateResultSchema.safeParse({ ...created, mode: "ephemeral" }).success, false);
+  assert.equal("mode" in AiSessionSideChatCreateResultSchema.parse({ ...created, mode: "ephemeral" }), false);
 
   const summary = {
     aiSessionId: "ais_side",
@@ -156,7 +156,7 @@ test("side-chat wire models are strict and do not accept a persistence mode", ()
   };
   assert.deepEqual(AiSessionSideChatSummarySchema.parse(summary), summary);
   assert.deepEqual(AiSessionSideChatListSchema.parse({ items: [summary] }), { items: [summary] });
-  assert.equal(AiSessionSideChatSummarySchema.safeParse({ ...summary, mode: "persistent" }).success, false);
+  assert.equal("mode" in AiSessionSideChatSummarySchema.parse({ ...summary, mode: "persistent" }), false);
 
   assert.deepEqual(AiSessionSideChatDeleteResultSchema.parse({
     disposition: "already-deleted",

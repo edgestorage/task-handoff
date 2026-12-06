@@ -17,7 +17,7 @@ export function aiSessionUserMessageSegments(
   }];
 }
 
-export function joinAiSessionUserMessageText(messages: readonly AiSessionUserMessageSegment[]) {
+export function joinAiSessionUserMessageText(messages: readonly { text: string }[]) {
   return messages
     .map((message) => message.text.trim())
     .filter(Boolean)

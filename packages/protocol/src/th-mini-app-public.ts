@@ -89,8 +89,7 @@ export const ThMiniAppRecordSchema = z
     archivedAt: z.string().datetime({ offset: true }).optional(),
     createdAt: z.string().datetime({ offset: true }),
     updatedAt: z.string().datetime({ offset: true }),
-  })
-  .strict();
+  });
 export type ThMiniAppRecord = z.infer<typeof ThMiniAppRecordSchema>;
 
 export const ThMiniAppSnapshotSchema = z
@@ -100,8 +99,7 @@ export const ThMiniAppSnapshotSchema = z
     apps: z.array(ThMiniAppRecordSchema),
     settings: ThMiniAppSettingsSchema,
     activeAppCount: z.number().int().nonnegative(),
-  })
-  .strict();
+  });
 export type ThMiniAppSnapshot = z.infer<typeof ThMiniAppSnapshotSchema>;
 
 export const ThMiniAppChangeEventSchema = z
@@ -112,8 +110,7 @@ export const ThMiniAppChangeEventSchema = z
     revision: z.number().int().nonnegative(),
     stateRevision: z.number().int().positive(),
     app: ThMiniAppRecordSchema.optional(),
-  })
-  .strict();
+  });
 export type ThMiniAppChangeEvent = z.infer<typeof ThMiniAppChangeEventSchema>;
 
 export const ThMiniAppEventsPageSchema = z
@@ -122,8 +119,7 @@ export const ThMiniAppEventsPageSchema = z
     revision: z.number().int().nonnegative(),
     events: z.array(ThMiniAppChangeEventSchema),
     resetRequired: z.boolean().default(false),
-  })
-  .strict();
+  });
 export type ThMiniAppEventsPage = z.infer<typeof ThMiniAppEventsPageSchema>;
 
 export const ThMiniAppOpeningLeaseSchema = z
@@ -135,8 +131,7 @@ export const ThMiniAppOpeningLeaseSchema = z
     frontendDigest: ThMiniAppArtifactDigestSchema,
     expiresAt: z.string().datetime({ offset: true }),
     app: ThMiniAppRecordSchema,
-  })
-  .strict();
+  });
 export type ThMiniAppOpeningLease = z.infer<typeof ThMiniAppOpeningLeaseSchema>;
 
 /**
@@ -148,16 +143,14 @@ export const ThMiniAppEntryDocumentInputSchema = z
     bridgeSessionId: z.string().trim().min(1).max(160).optional(),
     handshakeNonce: z.string().min(32).max(200).optional(),
     bridgeTransport: z.enum(["message-port", "electron-debug"]).optional(),
-  })
-  .strict();
+  });
 export type ThMiniAppEntryDocumentInput = z.infer<typeof ThMiniAppEntryDocumentInputSchema>;
 
 export const ThMiniAppEntryDocumentResultSchema = z
   .object({
     entryDocumentUrl: z.string().trim().regex(/^\/(?!\/)/).max(4_096),
     expiresAt: z.string().datetime({ offset: true }),
-  })
-  .strict();
+  });
 export type ThMiniAppEntryDocumentResult = z.infer<typeof ThMiniAppEntryDocumentResultSchema>;
 
 export {

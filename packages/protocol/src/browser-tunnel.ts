@@ -29,18 +29,18 @@ export const BrowserTunnelHelloSchema = z.object({
   type: z.literal("browser-tunnel.hello"),
   protocolVersion: z.literal(BROWSER_TUNNEL_PROTOCOL_VERSION),
   initialWindowBytes: z.number().int().positive().max(BROWSER_TUNNEL_MAX_WINDOW_BYTES),
-}).strict();
+});
 
 export const BrowserTunnelReadySchema = z.object({
   type: z.literal("browser-tunnel.ready"),
   protocolVersion: z.literal(BROWSER_TUNNEL_PROTOCOL_VERSION),
   initialWindowBytes: z.number().int().positive().max(BROWSER_TUNNEL_MAX_WINDOW_BYTES),
-}).strict();
+});
 
 export const BrowserTunnelOpenPayloadSchema = z.object({
   host: BrowserTunnelHostSchema,
   port: z.number().int().min(1).max(65535),
-}).strict();
+});
 
 export const BrowserTunnelErrorCodeSchema = z.enum([
   "BROWSER_TUNNEL_PROTOCOL_ERROR",
@@ -55,7 +55,7 @@ export const BrowserTunnelErrorCodeSchema = z.enum([
 export const BrowserTunnelErrorPayloadSchema = z.object({
   code: BrowserTunnelErrorCodeSchema,
   message: z.string().trim().min(1).max(2048),
-}).strict();
+});
 
 export type BrowserTunnelHello = z.infer<typeof BrowserTunnelHelloSchema>;
 export type BrowserTunnelReady = z.infer<typeof BrowserTunnelReadySchema>;

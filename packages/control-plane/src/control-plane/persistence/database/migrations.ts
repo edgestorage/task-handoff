@@ -18,7 +18,7 @@ export const ControlPlaneMigrationLedgerRecordSchema = z.object({
   checksum: z.string().regex(/^[a-f0-9]{64}$/),
   appliedAt: z.string().datetime(),
   details: ControlPlaneMigrationDetailsSchema,
-}).strict();
+});
 
 export function databaseStartupError(dialect: "sqlite" | "postgresql", phase: "connect" | "migrate" | "validate", error: unknown) {
   const cause = error instanceof Error ? error : new Error(String(error));

@@ -9,9 +9,9 @@ import type { ControlPlaneClientTransport } from "./transport.ts";
 import { jsonRequest } from "./json-request.ts";
 
 const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema }).passthrough();
-const DeletedSchema = z.object({ deleted: z.boolean() }).strict();
-const RevokedSchema = z.object({ revoked: z.boolean() }).strict();
-const AssignmentInputSchema = z.object({ credentialId: z.string().trim().min(1).max(120) }).strict();
+const DeletedSchema = z.object({ deleted: z.boolean() });
+const RevokedSchema = z.object({ revoked: z.boolean() });
+const AssignmentInputSchema = z.object({ credentialId: z.string().trim().min(1).max(120) });
 
 export function createControlPlaneGitCredentialsApi(transport: ControlPlaneClientTransport) {
   const requestData = async <T>(path: string, schema: z.ZodType<T>, init?: RequestInit) => (

@@ -20,7 +20,7 @@ export const THCTL_INSTANCE_AGENT_TOOL_DESCRIPTIONS: Record<ThctlInstanceAgentTo
 
 export const ThctlInstanceConnectionToolInputSchema = z.object({
   retry: z.boolean().optional(),
-}).strict();
+});
 
 export type ThctlInstanceConnectionToolInput = z.infer<typeof ThctlInstanceConnectionToolInputSchema>;
 
@@ -29,13 +29,13 @@ export const ThctlInstanceConnectionToolConnectionSchema = z.object({
   displayName: z.string().trim().min(1).max(160),
   state: ThctlInstanceConnectionStateSchema,
   expiresAt: TimestampSchema.optional(),
-}).strict();
+});
 
 export const ThctlInstanceConnectionToolPendingSchema = z.object({
   requestRef: IdSchema,
   createdAt: TimestampSchema,
   expiresAt: TimestampSchema,
-}).strict();
+});
 
 export const ThctlInstanceConnectionToolOutputSchema = z.object({
   status: z.enum(["granted", "pending", "denied", "expired", "cancelled", "unavailable"]),
@@ -44,7 +44,7 @@ export const ThctlInstanceConnectionToolOutputSchema = z.object({
   connections: z.array(ThctlInstanceConnectionToolConnectionSchema).max(32),
   pendingRequests: z.array(ThctlInstanceConnectionToolPendingSchema).max(32),
   message: z.string().max(2_000).optional(),
-}).strict();
+});
 
 export type ThctlInstanceConnectionToolOutput = z.infer<typeof ThctlInstanceConnectionToolOutputSchema>;
 

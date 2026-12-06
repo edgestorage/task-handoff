@@ -110,7 +110,7 @@ function assignPayload(modelEntityId, modelApp) {
   };
 }
 
-test("node relay settings default to on, persist across restart, and reject invalid writes", async (t) => {
+test("node relay settings default to on, persist across restart, and validate known writes", async (t) => {
   const dataDir = tempDataDir();
   let app = await createNodeAgentApp({ dataDir, logger: false, token: "agent-secret", nodeId: "node_relay_settings" });
   t.after(async () => app.close());
@@ -123,14 +123,14 @@ test("node relay settings default to on, persist across restart, and reject inva
   assert.equal(health.json().data.capabilities.managedModels.modelRelay.imagePruning, true);
   assert.equal(fs.existsSync(path.join(dataDir, "runtime-settings.json")), true);
 
-  for (const invalid of [{ enabled: "yes" }, { enabled: true, extra: 1 }, {}]) {
+  for (const invalid of [{ enabled: "yes" }, { enabled: "true" }, {}]) {
     const rejected = await relaySettingsPayload(app, "PATCH", invalid);
     assert.equal(rejected.statusCode, 400, JSON.stringify(invalid));
     assert.equal(rejected.json().error.code, "VALIDATION_ERROR");
   }
   assert.deepEqual((await relaySettingsPayload(app, "GET")).json().data, effectiveRelay());
 
-  const enabled = await relaySettingsPayload(app, "PATCH", { enabled: true });
+  const enabled = await relaySettingsPayload(app, "PATCH", { enabled: true, extra: 1 });
   assert.equal(enabled.statusCode, 200);
   assert.deepEqual(enabled.json().data, effectiveRelay({ source: "persisted" }));
   const stored = JSON.parse(fs.readFileSync(path.join(dataDir, "runtime-settings.json"), "utf8"));

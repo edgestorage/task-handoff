@@ -33,7 +33,7 @@ export const InstancePrivateConfigSchema = z.object({
   aiSessionNextInputSuggestionReasoningEffort: AiSessionNextInputSuggestionReasoningEffortSchema.default(AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT),
   aiSessionNextInputSuggestionModelSelection: AiSessionModelSelectionSchema.optional(),
   updatedAt: z.string().datetime(),
-}).strict();
+});
 
 export type InstancePrivateConfig = z.infer<typeof InstancePrivateConfigSchema>;
 

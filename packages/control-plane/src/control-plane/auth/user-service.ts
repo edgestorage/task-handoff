@@ -39,33 +39,33 @@ const BootstrapInputSchema = z.object({
   username: LoginNameSchema,
   password: PasswordSchema,
   displayName: z.string().trim().min(1).max(160).optional(),
-}).strict();
+});
 
 const CreateLocalUserInputSchema = BootstrapInputSchema.extend({
   roleIds: z.array(z.string().trim().min(1)).min(1).max(100),
   nodeScope: NodeScopeInputSchema,
   instanceScope: InstanceScopeInputSchema.optional(),
   requirePasswordChange: z.boolean().optional(),
-}).strict();
+});
 
 export const SetAccessInputSchema = z.object({
   roleIds: z.array(z.string().trim().min(1)).min(1).max(100),
   nodeScope: NodeScopeInputSchema,
   instanceScope: InstanceScopeInputSchema.optional(),
   expectedAuthorizationRevision: z.number().int().positive(),
-}).strict();
+});
 
 const CreateRoleInputSchema = z.object({
   name: z.string().trim().min(1).max(120),
   description: z.string().trim().max(500).optional(),
   permissionIds: z.array(ControlPlanePermissionIdSchema).min(1),
-}).strict();
+});
 
 export const UpdateRoleInputSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   description: z.string().trim().max(500).optional(),
   permissionIds: z.array(ControlPlanePermissionIdSchema).min(1).optional(),
-}).strict().refine((input) => Object.values(input).some((value) => value !== undefined), {
+}).refine((input) => Object.values(input).some((value) => value !== undefined), {
   message: "At least one role field must be updated.",
 });
 
@@ -74,7 +74,7 @@ const RecoverLocalCredentialsInputSchema = z.object({
   password: PasswordSchema,
   userId: z.string().trim().min(1).optional(),
   targetUsername: LoginNameSchema.optional(),
-}).strict().refine((input) => !(input.userId && input.targetUsername), {
+}).refine((input) => !(input.userId && input.targetUsername), {
   message: "Select an account by either userId or targetUsername, not both.",
 });
 
@@ -83,7 +83,7 @@ const ApproveExternalIdentityInputSchema = z.object({
   roleIds: z.array(z.string().trim().min(1)).min(1).max(100),
   nodeScope: NodeScopeInputSchema,
   instanceScope: InstanceScopeInputSchema.optional(),
-}).strict();
+});
 
 function conflict(code: string, message: string) {
   return Object.assign(new Error(message), { code, statusCode: 409 });

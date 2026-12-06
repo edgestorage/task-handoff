@@ -3,11 +3,11 @@ import { z } from "zod";
 import type { ControlPlaneService } from "../application/service.ts";
 import type { ControlPlaneEventBus } from "../events/bus.ts";
 
-const IdParamsSchema = z.object({ id: z.string().trim().min(1).max(120) }).strict();
+const IdParamsSchema = z.object({ id: z.string().trim().min(1).max(120) });
 const NodeTemplateParamsSchema = z.object({
   nodeId: z.string().trim().min(1).max(120),
   templateId: z.string().trim().min(1).max(120),
-}).strict();
+});
 
 export function registerEnvironmentTemplateRoutes(app: FastifyInstance, service: ControlPlaneService, events: ControlPlaneEventBus) {
   app.get("/api/nodes/:id/environment-templates", async (request) => ({

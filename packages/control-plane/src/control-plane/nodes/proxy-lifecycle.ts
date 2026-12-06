@@ -24,7 +24,7 @@ const CreateProxyNodeClaimInputSchema = z.object({
   proxyOrigin: ControlPlaneProxyOriginSchema,
   inviteToken: z.string().trim().min(24).max(512),
   name: z.string().trim().min(1).max(160).optional(),
-}).strict();
+});
 
 const ProxyBindingRevocationResponseSchema = z.object({
   data: z.object({
@@ -32,9 +32,9 @@ const ProxyBindingRevocationResponseSchema = z.object({
     closed: z.object({
       abortedRequests: z.number().int().nonnegative(),
       closedSockets: z.number().int().nonnegative(),
-    }).strict(),
-  }).strict(),
-}).strict();
+    }),
+  }),
+});
 
 type ProxyIdentityPatch = Pick<Partial<Node>, "connectionMode" | "connectionPath" | "auth">;
 

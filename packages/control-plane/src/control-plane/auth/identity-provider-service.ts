@@ -18,7 +18,7 @@ const ProviderInputSchema = z.object({
   clientId: z.string().trim().min(1).max(500),
   clientSecret: z.string().min(1).max(10_000),
   callbackUrl: z.string().url(),
-}).strict().superRefine((provider, context) => {
+}).superRefine((provider, context) => {
   if (provider.kind === "oidc" && !provider.issuer) context.addIssue({ code: "custom", path: ["issuer"], message: "OIDC provider requires issuer." });
 });
 
@@ -31,7 +31,7 @@ export const ProviderUpdateInputSchema = z.object({
   clientId: z.string().trim().min(1).max(500).optional(),
   clientSecret: z.string().min(1).max(10_000).optional(),
   callbackUrl: z.string().url().optional(),
-}).strict().refine((input) => Object.values(input).some((value) => value !== undefined), {
+}).refine((input) => Object.values(input).some((value) => value !== undefined), {
   message: "At least one provider field must be updated.",
 });
 

@@ -14,7 +14,7 @@ export const StoryAutomationExecutionInputSchema = z.object({
   prompt: z.string().trim().min(1).max(32_000),
   sessionPreset: StorySessionPresetSchema.optional(),
   cwd: z.string().trim().min(1).max(4096),
-}).strict();
+});
 
 export const StoredStoryAutomationScheduleSchema = StoryAutomationScheduleSchema;
 export const StoredStoryAutomationPolicySchema = StoryAutomationPolicySchema;
@@ -26,7 +26,7 @@ export const StoredStoryAutomationRunSchema = StoryAutomationRunSchema.extend({
   requestFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
   senderControlPlaneId: z.string().trim().min(1).max(160).optional(),
   executionInput: StoryAutomationExecutionInputSchema,
-}).strict();
+});
 
 export type StoryAutomationExecutionInput = z.infer<typeof StoryAutomationExecutionInputSchema>;
 export type StoredStoryAutomationRun = z.infer<typeof StoredStoryAutomationRunSchema>;

@@ -72,7 +72,7 @@ export class ControlPlaneExternalAuthentication {
   }
 
   async callback(input: { state: string; code: string }) {
-    const parsed = z.object({ state: z.string().trim().min(32), code: z.string().trim().min(1) }).strict().parse(input);
+    const parsed = z.object({ state: z.string().trim().min(32), code: z.string().trim().min(1) }).parse(input);
     const flow = this.flows.get(parsed.state);
     this.flows.delete(parsed.state);
     if (!flow || flow.expiresAt <= Date.now()) throw Object.assign(new Error("External login callback is invalid or expired."), { code: "AUTH_EXTERNAL_FLOW_INVALID", statusCode: 401 });

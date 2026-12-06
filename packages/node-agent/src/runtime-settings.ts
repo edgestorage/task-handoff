@@ -22,8 +22,8 @@ const NodeAgentRuntimeSettingsSchema = z.object({
   version: z.literal(1),
   externalListener: NodeAgentExternalListenerConfigSchema,
   modelRelay: NodeAgentModelRelayConfigSchema.optional(),
-  wslRuntime: z.object({ enabled: z.boolean() }).strict().optional(),
-}).strict();
+  wslRuntime: z.object({ enabled: z.boolean() }).optional(),
+});
 
 export type NodeAgentRuntimeSettings = z.infer<typeof NodeAgentRuntimeSettingsSchema>;
 

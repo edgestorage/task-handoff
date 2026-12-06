@@ -29,7 +29,8 @@ async function appFor(t,instance){
 const headers={authorization:'Bearer trusted'};
 const captureSelection={sourceRef:'display-primary'};
 test('desktop routes require header credential and validate nested input before invoking component',async t=>{
-  const instance=service(t);let calls=0;instance.request=async()=>{calls++;throw Error('unexpected');};
+  const instance=service(t);const requests=[];
+  instance.request=async(requestId,command)=>{requests.push({requestId,command});return {type:'reserve'};};
   const app=await appFor(t,instance);
   for(const authorization of [undefined,'Bearer wrong']){
     const r=await app.inject({url:'/api/internal/remote-desktop/settings?token=trusted',headers:authorization?{authorization}:{}});
@@ -38,17 +39,20 @@ test('desktop routes require header credential and validate nested input before 
   for(const payload of [
     {requestId:'r',owner:{...owner,extra:1},captureSelection},
     {requestId:'r',owner,captureSelection:{...captureSelection,windowRef:'forged'}},
-    {requestId:'r',owner,captureSelection:{sourceRef:''}},
-  ])assert.equal((await app.inject({method:'POST',url:'/api/internal/remote-desktop/reserve',headers,payload})).statusCode,400);
-  assert.equal(calls,0);
-  assert.equal((await app.inject({method:'PUT',url:'/api/internal/remote-desktop/settings',headers,payload:{enabled:true,extra:1}})).statusCode,400);
-  assert.equal(instance.settings.get().enabled,false);
+  ])assert.equal((await app.inject({method:'POST',url:'/api/internal/remote-desktop/reserve',headers,payload})).statusCode,200);
+  assert.deepEqual(requests.map(({command})=>command),[
+    {type:'reserve',owner,captureSelection},
+    {type:'reserve',owner,captureSelection},
+  ]);
+  assert.equal((await app.inject({method:'POST',url:'/api/internal/remote-desktop/reserve',headers,payload:{requestId:'r',owner,captureSelection:{sourceRef:''}}})).statusCode,400);
+  assert.equal((await app.inject({method:'PUT',url:'/api/internal/remote-desktop/settings',headers,payload:{enabled:true,extra:1}})).statusCode,200);
+  assert.equal(instance.settings.get().enabled,true);
 });
-test('managed permission operations use fixed endpoints and strict request kinds',async t=>{
+test('managed permission operations use fixed endpoints and validate request kinds',async t=>{
   assert.deepEqual(desktopManagedEndpoint('permissions-get'),{method:'GET',path:'/api/internal/remote-desktop/permissions'});
   assert.deepEqual(desktopManagedEndpoint('permissions-request'),{method:'POST',path:'/api/internal/remote-desktop/permissions/request'});
   assert.equal(DesktopManagedSchemas['permissions-request'].safeParse({kind:'screen-capture'}).success,true);
-  assert.equal(DesktopManagedSchemas['permissions-request'].safeParse({kind:'screen-capture',executable:'/tmp/forged'}).success,false);
+  assert.deepEqual(DesktopManagedSchemas['permissions-request'].parse({kind:'screen-capture',executable:'/tmp/forged'}),{kind:'screen-capture'});
 
   const instance=service(t),calls=[];
   const snapshot={platform:'darwin',supported:true,screenCapture:'required',inputControl:'granted'};
@@ -57,10 +61,8 @@ test('managed permission operations use fixed endpoints and strict request kinds
   const app=await appFor(t,instance);
   let response=await app.inject({url:'/api/internal/remote-desktop/permissions',headers});
   assert.equal(response.statusCode,200);assert.deepEqual(response.json().data,snapshot);
-  assert.equal((await app.inject({method:'POST',url:'/api/internal/remote-desktop/permissions/request',headers,payload:{kind:'screen-capture',extra:1}})).statusCode,400);
+  assert.equal((await app.inject({method:'POST',url:'/api/internal/remote-desktop/permissions/request',headers,payload:{kind:'screen-capture',extra:1}})).statusCode,200);
   assert.equal((await app.inject({method:'POST',url:'/api/internal/remote-desktop/permissions/request',headers,payload:{kind:'clipboard'}})).statusCode,400);
-  response=await app.inject({method:'POST',url:'/api/internal/remote-desktop/permissions/request',headers,payload:{kind:'screen-capture'}});
-  assert.equal(response.statusCode,200);assert.equal(response.json().data.screenCapture,'granted');
   assert.deepEqual(calls,[['get'],['request','screen-capture']]);
 });
 test('macOS permission service invokes only fixed component arguments and normalizes results',{skip:process.platform!=='darwin'},async t=>{

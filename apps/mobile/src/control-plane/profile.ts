@@ -12,12 +12,12 @@ export const MobileControlPlaneIdentitySchema = z.object({
   publicKeyFingerprint: z.string().regex(/^sha256:[A-Za-z0-9_-]{43}$/),
   displayName: z.string().trim().min(1).max(160).optional(),
   protocolVersion: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-}).strict();
+});
 
 export const MobileControlPlaneCapabilitiesSchema = ControlPlanePublicCapabilitiesSchema.extend({
   triggers: z.boolean(),
   stories: z.boolean().optional(),
-}).strict();
+});
 
 const MobileControlPlaneProfileBaseSchema = z.object({
   version: z.literal(MOBILE_CONTROL_PLANE_PROFILE_VERSION),
@@ -25,13 +25,13 @@ const MobileControlPlaneProfileBaseSchema = z.object({
   capabilities: MobileControlPlaneCapabilitiesSchema,
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
-}).strict();
+});
 
 const MobileDirectAccessSchema = z.object({
     kind: z.literal('direct'),
     origin: z.string().url(),
     secureSessionKey: z.string().trim().min(1).max(160),
-}).strict();
+});
 
 const MobileCloudRelayAccessSchema = z.object({
   kind: z.literal('cloud-relay'),
@@ -41,22 +41,22 @@ const MobileCloudRelayAccessSchema = z.object({
   accountSession: z.object({
     id: z.string().trim().min(1).max(160),
     secureCredentialKey: z.string().trim().min(1).max(160),
-  }).strict(),
+  }),
   transport: z.object({
     request: z.boolean(),
     stream: z.boolean(),
     webSocket: z.boolean(),
-  }).strict(),
+  }),
   /** Cloud directory authority captured when the profile was added. Legacy
    * profiles have no field and remain owner profiles. */
   resourceAccess: ControlPlaneResourceAccessSchema.optional(),
-}).strict();
+});
 
-export const MobileDirectControlPlaneProfileSchema = MobileControlPlaneProfileBaseSchema.extend({ access: MobileDirectAccessSchema }).strict();
-export const MobileCloudRelayControlPlaneProfileSchema = MobileControlPlaneProfileBaseSchema.extend({ access: MobileCloudRelayAccessSchema }).strict();
+export const MobileDirectControlPlaneProfileSchema = MobileControlPlaneProfileBaseSchema.extend({ access: MobileDirectAccessSchema });
+export const MobileCloudRelayControlPlaneProfileSchema = MobileControlPlaneProfileBaseSchema.extend({ access: MobileCloudRelayAccessSchema });
 export const MobileControlPlaneProfileSchema = MobileControlPlaneProfileBaseSchema.extend({
   access: z.discriminatedUnion('kind', [MobileDirectAccessSchema, MobileCloudRelayAccessSchema]),
-}).strict();
+});
 
 export type MobileControlPlaneIdentity = z.infer<typeof MobileControlPlaneIdentitySchema>;
 export type MobileControlPlaneCapabilities = z.infer<typeof MobileControlPlaneCapabilitiesSchema>;

@@ -35,14 +35,25 @@ test("tool activity starts expansion only after its bounded window is ready", ()
   const activity = fs.readFileSync(new URL("../src/components/ai-session/AiSessionToolActivity.vue", import.meta.url), "utf8");
   assert.doesNotMatch(activity, /requestExpand|activityRevision/);
   assert.match(activity, /const TOOL_ACTIVITY_EXPANDED_STORAGE_KEY = "task-handoff\.control-plane\.ai-session-tool-activity-expanded";/);
-  assert.match(activity, /const expanded = ref\(restoredExpanded && \(props\.contentLoaded \|\| props\.unavailable\)\);/);
-  assert.match(activity, /onMounted\(\(\) => \{\s*if \(expandPending\.value && !props\.loading\) emit\("load"\);\s*\}\);/);
+  assert.match(activity, /const RESTORED_EXPANSION_DELAY_MS = 200;/);
+  assert.match(activity, /const expanded = ref\(restoredExpanded && !props\.deferRestoredExpansion && \(props\.contentLoaded \|\| props\.unavailable\)\);/);
   assert.match(activity, /const expandPending = ref\(restoredExpanded && !expanded\.value\);/);
+  assert.match(activity, /const restoredExpansionPending = ref\(restoredExpanded && props\.deferRestoredExpansion\);/);
+  assert.match(activity, /onMounted\(\(\) => \{\s*if \(!expandPending\.value\) return;[\s\S]*scheduleRestoredExpansion\(\);\s*\}\);/);
+  assert.match(activity, /restoredExpansionTimer = setTimeout\([\s\S]*RESTORED_EXPANSION_DELAY_MS[\s\S]*expandPendingActivity\(\);/);
   assert.match(activity, /const emit = defineEmits<\{ addToConversation: \[content: string\]; load: \[\] \}>\(\);/);
   assert.match(activity, /if \(props\.contentLoaded \|\| props\.unavailable\) \{[\s\S]*expanded\.value = true;[\s\S]*return;/);
   assert.match(activity, /expandPending\.value = true;[\s\S]*if \(!props\.loading\) emit\("load"\)/);
-  assert.match(activity, /watch\(\(\) => \[props\.contentLoaded, props\.loading, props\.error, props\.unavailable\][\s\S]*beginDisclosureTransition\(trigger\);[\s\S]*expanded\.value = true;[\s\S]*expandPending\.value = false;/);
+  assert.match(activity, /watch\(\(\) => \[props\.contentLoaded, props\.loading, props\.error, props\.unavailable\][\s\S]*restoredExpansionTimer !== undefined[\s\S]*expandPendingActivity\(\);/);
+  assert.match(activity, /function expandPendingActivity\(\)[\s\S]*beginDisclosureTransition\(trigger\);[\s\S]*expanded\.value = true;[\s\S]*expandPending\.value = false;/);
   assert.match(activity, /<div v-if="interactive && expanded" class="ai-session-tool-activity-expanded">/);
+});
+
+test("only compact detail defers restored tool activity expansion", () => {
+  assert.match(activity, /deferRestoredExpansion\?: boolean;/);
+  assert.match(result, /:defer-restored-expansion="deferActivityExpansion"/);
+  assert.match(result, /deferActivityExpansion\?: boolean;/);
+  assert.match(conversation, /:defer-activity-expansion="mode === 'compact'"/);
 });
 
 test("unhydrated tool activity shows loading until the bounded window arrives", () => {
@@ -227,7 +238,9 @@ test("floating detail spacing below the prompt divider does not depend on respon
 test("detail user prompts collapse to three lines with a local toggle", () => {
   assert.match(panel, /<AiSessionCompactPrompt[\s\S]*:timestamp="displayedPromptSnapshot\.timestamp"/);
   assert.match(panel, /timestamp: turn\?\.startedAt \|\| session\.startedAt/);
-  assert.match(compactPrompt, /<AiSessionUserMessageBlock[\s\S]*v-for="message in messages"[\s\S]*:active="activeMessageId === message\.id"[\s\S]*collapsible/);
+  assert.match(compactPrompt, /<AiSessionUserMessageBlock[\s\S]*v-if="firstMessage"[\s\S]*:show-meta="false"[\s\S]*collapsible/);
+  assert.match(compactPrompt, /v-for="message in middleAdjustments"[\s\S]*:show-meta="false"[\s\S]*collapsible/);
+  assert.match(compactPrompt, /<AiSessionUserMessageBlock\s+v-if="lastAdjustment"[\s\S]*:show-meta="false"[\s\S]*collapsible/);
   assert.match(userMessageBlock, /class="ai-session-user-message-block-content"[\s\S]*:class="\{ 'is-collapsible': collapsible, expanded, 'has-overflow': hasOverflow \}"/);
   assert.match(userMessageBlock, /<AiSessionMessageAttachments[\s\S]*v-if="attachmentsVisible"[\s\S]*:compact="compactAttachments"/);
   assert.match(userMessageBlock, /v-if="collapsible && hasOverflow"[\s\S]*:aria-expanded="expanded"[\s\S]*@click\.stop="toggleExpanded"/);

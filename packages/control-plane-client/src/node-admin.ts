@@ -55,8 +55,8 @@ export const DeleteNodeResultSchema = z.object({
   revoke: z.object({
     mode: z.enum(["not-proxied", "revoked", "forced"]),
     orphanRisk: z.boolean(),
-  }).strict(),
-}).strict();
+  }),
+});
 
 const NodeRuntimesPayloadSchema = z.object({
   // Consumer-side tolerance for additive runtime types (add-wsl-runtime D11).
@@ -71,7 +71,7 @@ const NodeJoinInviteSchema = z.object({
   id: z.string().trim().min(1),
   joinToken: z.string().trim().min(1),
   expiresAt: z.string(),
-}).strict();
+});
 
 /**
  * Node reads must not surface `auth.secret`. The control-plane already strips

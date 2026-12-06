@@ -17,7 +17,7 @@ export const OperationApprovalPolicySchema = z.object({
   "identity-provider.update": z.boolean().default(true),
   "identity-provider.remove": z.boolean().default(true),
   "git-credential.assign": z.boolean().default(true),
-}).strict();
+}).strict(); // Same-version operator configuration: unknown operations must fail fast.
 export type OperationApprovalPolicy = z.input<typeof OperationApprovalPolicySchema>;
 
 type PendingApproval = {

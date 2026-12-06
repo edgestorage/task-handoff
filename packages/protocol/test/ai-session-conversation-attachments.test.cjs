@@ -19,7 +19,7 @@ const attachment = { id: "att-a", kind: "image", name: "a.png", mime: "image/png
 test("conversation attachment metadata excludes content, hashes, paths, and URLs", () => {
   assert.deepEqual(AiSessionConversationAttachmentSchema.parse(attachment), attachment);
   for (const forbidden of ["data", "hash", "path", "url", "source"]) {
-    assert.throws(() => AiSessionConversationAttachmentSchema.parse({ ...attachment, [forbidden]: "secret" }));
+    assert.equal(forbidden in AiSessionConversationAttachmentSchema.parse({ ...attachment, [forbidden]: "secret" }), false);
   }
   assert.throws(() => AiSessionConversationAttachmentSchema.parse({ ...attachment, id: undefined }));
 });
@@ -28,7 +28,7 @@ test("session detail and realtime user messages carry optional attachment metada
   const turn = { id: "turn-a", status: "running", revision: 1, userPrompt: "look", userMessages: [{ id: "message-a", text: "look", attachments: [attachment] }] };
   const base = { id: "session-a", agent: "codex", creationSource: "ai-session", status: "running", phase: "thinking", turns: [turn], toolCallsSinceLastMessage: 0, subAgents: [], queue: { revision: 0, items: [] }, startedAt: "2026-08-20T00:00:00.000Z", updatedAt: "2026-08-20T00:00:00.000Z", counters: { toolCalls: 0, edits: 0, approvals: 0 } };
   assert.equal(AiSessionStatusSchema.parse(base).turns[0].userMessages[0].attachments[0].id, "att-a");
-  assert.throws(() => AiSessionSummarySchema.parse(base));
+  assert.equal("userMessages" in AiSessionSummarySchema.parse(base).turns[0], false);
   assert.equal(AiSessionRealtimeInputSchema.parse({ type: "event", sessionId: "session-a", kind: "send-ack", source: "control", userPrompt: "look", userMessage: turn.userMessages[0] }).userMessage.attachments[0].id, "att-a");
   assert.throws(() => AiSessionStatusSchema.parse({ ...base, turns: [{ ...turn, userMessages: [{ ...turn.userMessages[0], attachments: Array.from({ length: 21 }, (_, index) => ({ ...attachment, id: `att-${index}` })) }] }] }));
 });

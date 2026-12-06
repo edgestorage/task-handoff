@@ -125,8 +125,7 @@ export const ThMiniAppPackageGcInputSchema = z
     liveFrontendDigests: z.array(ThMiniAppArtifactDigestSchema).max(100_000),
     liveBackendDigests: z.array(ThMiniAppArtifactDigestSchema).max(100_000),
     minimumAgeMs: z.number().int().nonnegative().max(7 * 24 * 60 * 60 * 1_000).default(10 * 60_000),
-  })
-  .strict();
+  });
 export type ThMiniAppPackageGcInput = z.infer<typeof ThMiniAppPackageGcInputSchema>;
 
 export const ThMiniAppPackageGcResultSchema = z
@@ -135,8 +134,7 @@ export const ThMiniAppPackageGcResultSchema = z
     removedFrontendDigests: z.array(ThMiniAppArtifactDigestSchema),
     removedBackendDigests: z.array(ThMiniAppArtifactDigestSchema),
     skippedRecent: z.number().int().nonnegative(),
-  })
-  .strict();
+  });
 export type ThMiniAppPackageGcResult = z.infer<typeof ThMiniAppPackageGcResultSchema>;
 
 export const ThMiniAppFrontendDeliverySchema = z
@@ -144,8 +142,7 @@ export const ThMiniAppFrontendDeliverySchema = z
     ref: ThMiniAppFrontendArtifactRefSchema,
     entry: z.string().trim().min(1).max(1_024),
     files: z.array(ThMiniAppArtifactFileSchema),
-  })
-  .strict();
+  });
 export type ThMiniAppFrontendDelivery = z.infer<typeof ThMiniAppFrontendDeliverySchema>;
 
 /** The immutable frontend revision a file download must belong to. */
@@ -153,8 +150,7 @@ export const ThMiniAppFrontendFileExpectationSchema = z
   .object({
     revision: z.number().int().positive(),
     digest: ThMiniAppArtifactDigestSchema,
-  })
-  .strict();
+  });
 export type ThMiniAppFrontendFileExpectation = z.infer<typeof ThMiniAppFrontendFileExpectationSchema>;
 
 /** One authoritative App revision binds frontend and optional backend atomically. */
@@ -164,16 +160,14 @@ export const ThMiniAppAppRevisionSchema = z
     manifestDigest: ThMiniAppArtifactDigestSchema,
     frontend: ThMiniAppFrontendArtifactRefSchema,
     backend: ThMiniAppBackendArtifactRefSchema.optional(),
-  })
-  .strict();
+  });
 export type ThMiniAppAppRevision = z.infer<typeof ThMiniAppAppRevisionSchema>;
 
 export const ThMiniAppPreparedRevisionSchema = z
   .object({
     appRevision: ThMiniAppAppRevisionSchema,
     manifest: ThMiniAppManifestSchema,
-  })
-  .strict();
+  });
 export type ThMiniAppPreparedRevision = z.infer<typeof ThMiniAppPreparedRevisionSchema>;
 
 export const ThMiniAppPackageErrorCodeSchema = z.enum([
@@ -201,8 +195,7 @@ export const ThMiniAppPackageErrorSchema = z
     code: ThMiniAppPackageErrorCodeSchema,
     message: z.string().trim().min(1).max(4_000),
     path: z.string().max(1_024).optional(),
-  })
-  .strict();
+  });
 export type ThMiniAppPackageError = z.infer<typeof ThMiniAppPackageErrorSchema>;
 
 export const ThMiniAppIdSchema = z.string().trim().min(1).max(160);
@@ -230,8 +223,7 @@ export const ThMiniAppRecordSchema = z
     archivedAt: z.string().datetime({ offset: true }).optional(),
     createdAt: z.string().datetime({ offset: true }),
     updatedAt: z.string().datetime({ offset: true }),
-  })
-  .strict();
+  });
 export type ThMiniAppRecord = z.infer<typeof ThMiniAppRecordSchema>;
 
 export const ThMiniAppSettingsSchema = z
@@ -239,8 +231,7 @@ export const ThMiniAppSettingsSchema = z
     maxActiveApps: z.number().int().min(1).max(1_000),
     /** null disables time-based automatic archiving. */
     idleArchiveAfterMs: z.number().int().min(60_000).max(365 * 24 * 60 * 60 * 1_000).nullable(),
-  })
-  .strict();
+  });
 export type ThMiniAppSettings = z.infer<typeof ThMiniAppSettingsSchema>;
 
 export const DEFAULT_TH_MINI_APP_SETTINGS: ThMiniAppSettings = Object.freeze({
@@ -248,7 +239,7 @@ export const DEFAULT_TH_MINI_APP_SETTINGS: ThMiniAppSettings = Object.freeze({
   idleArchiveAfterMs: TH_MINI_APP_DEFAULT_IDLE_ARCHIVE_AFTER_MS,
 });
 
-export const ThMiniAppSettingsUpdateInputSchema = ThMiniAppSettingsSchema.partial().strict();
+export const ThMiniAppSettingsUpdateInputSchema = ThMiniAppSettingsSchema.partial();
 export type ThMiniAppSettingsUpdateInput = z.infer<typeof ThMiniAppSettingsUpdateInputSchema>;
 
 export const ThMiniAppSnapshotSchema = z
@@ -258,8 +249,7 @@ export const ThMiniAppSnapshotSchema = z
     apps: z.array(ThMiniAppRecordSchema),
     settings: ThMiniAppSettingsSchema,
     activeAppCount: z.number().int().nonnegative(),
-  })
-  .strict();
+  });
 export type ThMiniAppSnapshot = z.infer<typeof ThMiniAppSnapshotSchema>;
 
 export const ThMiniAppChangeTypeSchema = z.enum(["created", "updated", "archived", "restored", "deleted"]);
@@ -274,8 +264,7 @@ export const ThMiniAppChangeEventSchema = z
     revision: z.number().int().nonnegative(),
     stateRevision: z.number().int().positive(),
     app: ThMiniAppRecordSchema.optional(),
-  })
-  .strict();
+  });
 export type ThMiniAppChangeEvent = z.infer<typeof ThMiniAppChangeEventSchema>;
 
 export const ThMiniAppEventsPageSchema = z
@@ -284,8 +273,7 @@ export const ThMiniAppEventsPageSchema = z
     revision: z.number().int().nonnegative(),
     events: z.array(ThMiniAppChangeEventSchema),
     resetRequired: z.boolean().default(false),
-  })
-  .strict();
+  });
 export type ThMiniAppEventsPage = z.infer<typeof ThMiniAppEventsPageSchema>;
 
 /** Signals that a consumer without its own event cursor must recover the snapshot. */
@@ -294,29 +282,26 @@ export const ThMiniAppSnapshotChangedEventSchema = z
     type: z.literal("th-mini-app.snapshot-changed"),
     instanceId: z.string().trim().min(1).max(160),
     revision: z.number().int().nonnegative(),
-  })
-  .strict();
+  });
 export type ThMiniAppSnapshotChangedEvent = z.infer<typeof ThMiniAppSnapshotChangedEventSchema>;
 
 export const ThMiniAppPackageSourceSchema = z
   .object({
     /** Project directory containing th-mini-app.json, frontend/, and optional backend/. */
     projectPath: z.string().trim().min(1).max(4_096),
-  })
-  .strict();
+  });
 export type ThMiniAppPackageSource = z.infer<typeof ThMiniAppPackageSourceSchema>;
 
 export const ThMiniAppCreateInputSchema = ThMiniAppPackageSourceSchema.extend({
   storyId: z.string().trim().min(1).max(160).optional(),
-}).strict();
+});
 export type ThMiniAppCreateInput = z.infer<typeof ThMiniAppCreateInputSchema>;
 
 export const ThMiniAppUpdateInputSchema = z
   .object({
     expectedRevision: z.number().int().positive(),
     projectPath: z.string().trim().min(1).max(4_096),
-  })
-  .strict();
+  });
 export type ThMiniAppUpdateInput = z.infer<typeof ThMiniAppUpdateInputSchema>;
 
 export const ThMiniAppOpenInputSchema = z
@@ -324,8 +309,7 @@ export const ThMiniAppOpenInputSchema = z
     clientRequestId: z.string().trim().min(1).max(160),
     expectedRevision: z.number().int().positive(),
     frontendDigest: ThMiniAppArtifactDigestSchema,
-  })
-  .strict();
+  });
 export type ThMiniAppOpenInput = z.infer<typeof ThMiniAppOpenInputSchema>;
 
 export const ThMiniAppOpeningLeaseSchema = z
@@ -337,8 +321,7 @@ export const ThMiniAppOpeningLeaseSchema = z
     frontendDigest: ThMiniAppArtifactDigestSchema,
     expiresAt: z.string().datetime({ offset: true }),
     app: ThMiniAppRecordSchema,
-  })
-  .strict();
+  });
 export type ThMiniAppOpeningLease = z.infer<typeof ThMiniAppOpeningLeaseSchema>;
 
 const ThMiniAppBridgeActorRefSchema = z.string().trim().min(16).max(160).regex(/^[a-z0-9:_-]+$/);
@@ -362,8 +345,7 @@ export const ThMiniAppBridgeSessionCreateInputSchema = z
     viewId: ThMiniAppBridgeViewIdSchema,
     expectedRevision: z.number().int().positive(),
     frontendDigest: ThMiniAppArtifactDigestSchema,
-  })
-  .strict();
+  });
 export type ThMiniAppBridgeSessionCreateInput = z.infer<typeof ThMiniAppBridgeSessionCreateInputSchema>;
 
 export const ThMiniAppBridgeSessionSchema = z
@@ -378,16 +360,15 @@ export const ThMiniAppBridgeSessionSchema = z
     bridge: ThMiniAppBridgeCapabilitiesSchema,
     backend: ThMiniAppBackendStatusSchema,
     expiresAt: z.string().datetime({ offset: true }),
-  })
-  .strict();
+  });
 export type ThMiniAppBridgeSession = z.infer<typeof ThMiniAppBridgeSessionSchema>;
 
-export const ThMiniAppBridgeCloseResultSchema = z.object({ closed: z.boolean() }).strict();
+export const ThMiniAppBridgeCloseResultSchema = z.object({ closed: z.boolean() });
 export type ThMiniAppBridgeCloseResult = z.infer<typeof ThMiniAppBridgeCloseResultSchema>;
 
 export const ThMiniAppBridgeInvokeInputSchema = ThMiniAppClientInvokeInputSchema.extend({
   requestId: z.string().trim().min(1).max(160),
-}).strict();
+});
 export type ThMiniAppBridgeInvokeInput = z.infer<typeof ThMiniAppBridgeInvokeInputSchema>;
 
 export const ThMiniAppBridgeInvokeResultSchema = ThMiniAppInvokeOutcomeSchema;
@@ -399,16 +380,14 @@ export const ThMiniAppBridgeDebugHostCallSchema = z
     operation: z.string().trim().min(1).max(120),
     capability: z.union([ThMiniAppCapabilitySchema, z.literal("app")]),
     outcome: z.enum(["allowed", "denied", "failed"]),
-  })
-  .strict();
+  });
 export type ThMiniAppBridgeDebugHostCall = z.infer<typeof ThMiniAppBridgeDebugHostCallSchema>;
 
 export const ThMiniAppBridgeDebugStderrSchema = z
   .object({
     at: z.string().datetime(),
     line: z.string().max(2_000),
-  })
-  .strict();
+  });
 export type ThMiniAppBridgeDebugStderr = z.infer<typeof ThMiniAppBridgeDebugStderrSchema>;
 
 export const ThMiniAppBridgeDebugTraceSchema = z
@@ -417,16 +396,14 @@ export const ThMiniAppBridgeDebugTraceSchema = z
     stderr: z.array(ThMiniAppBridgeDebugStderrSchema).max(80),
     hostCallsTruncated: z.boolean(),
     stderrTruncated: z.boolean(),
-  })
-  .strict();
+  });
 export type ThMiniAppBridgeDebugTrace = z.infer<typeof ThMiniAppBridgeDebugTraceSchema>;
 
 export const ThMiniAppBridgeDebugInvokeResultSchema = z
   .object({
     outcome: ThMiniAppInvokeOutcomeSchema,
     trace: ThMiniAppBridgeDebugTraceSchema,
-  })
-  .strict();
+  });
 export type ThMiniAppBridgeDebugInvokeResult = {
   outcome: ThMiniAppInvokeOutcome;
   trace: ThMiniAppBridgeDebugTrace;
@@ -435,9 +412,9 @@ export function parseThMiniAppBridgeDebugInvokeResult(input: unknown): ThMiniApp
   return ThMiniAppBridgeDebugInvokeResultSchema.parse(input) as ThMiniAppBridgeDebugInvokeResult;
 }
 
-export const ThMiniAppBridgeCancelInputSchema = z.object({ requestId: z.string().trim().min(1).max(160) }).strict();
+export const ThMiniAppBridgeCancelInputSchema = z.object({ requestId: z.string().trim().min(1).max(160) });
 export type ThMiniAppBridgeCancelInput = z.infer<typeof ThMiniAppBridgeCancelInputSchema>;
-export const ThMiniAppBridgeCancelResultSchema = z.object({ cancelled: z.boolean() }).strict();
+export const ThMiniAppBridgeCancelResultSchema = z.object({ cancelled: z.boolean() });
 export type ThMiniAppBridgeCancelResult = z.infer<typeof ThMiniAppBridgeCancelResultSchema>;
 
 export const ThMiniAppBridgeCatalogResultSchema = ThMiniAppBackendStatusSchema;
@@ -460,8 +437,7 @@ export const ThMiniAppBridgeBindingSchema = z
     /** Private execution binding. Never project this to a client. */
     backendDigest: ThMiniAppArtifactDigestSchema.optional(),
     storyId: z.string().trim().min(1).max(160).optional(),
-  })
-  .strict();
+  });
 export type ThMiniAppBridgeBinding = z.infer<typeof ThMiniAppBridgeBindingSchema>;
 
 /**
@@ -474,8 +450,7 @@ export const ThMiniAppBridgeSessionCreatedSchema = z
   .object({
     session: ThMiniAppBridgeSessionSchema,
     binding: ThMiniAppBridgeBindingSchema,
-  })
-  .strict();
+  });
 export type ThMiniAppBridgeSessionCreated = z.infer<typeof ThMiniAppBridgeSessionCreatedSchema>;
 
 export function assertSafeThMiniAppRelativePath(value: string, field = "path") {

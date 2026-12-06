@@ -32,7 +32,7 @@ test('capability absence disables only remote desktop and malformed source refs 
  const unavailable=protocol.normalizeRemoteDesktopCapabilities({available:true,windowCapture:{available:true}});
  assert.equal(unavailable.available,false);assert.equal(unavailable.sourceProviders.length,0);
  assert.equal(protocol.DesktopCaptureSelectionSchema.safeParse({sourceRef:''}).success,false);
- assert.equal(protocol.DesktopCaptureSelectionSchema.safeParse({sourceRef:'x',windowRef:'forged'}).success,false);
+ assert.deepEqual(protocol.DesktopCaptureSelectionSchema.parse({sourceRef:'x',windowRef:'forged'}),{sourceRef:'x'});
 });
 
 test('fallback media frames validate their fixed header and payload boundary',()=>{

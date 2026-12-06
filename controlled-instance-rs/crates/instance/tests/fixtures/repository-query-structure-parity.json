@@ -123,46 +123,34 @@
     "name": "context?z=1&a=2",
     "suffix": "context?z=1&a=2",
     "expected": {
-      "status": 400,
-      "error": {
-        "code": "REPOSITORY_REQUEST_INVALID",
-        "message": "Unrecognized keys: \"z\", \"a\"",
-        "retryable": false
-      }
+      "status": 200,
+      "error": null
     }
   },
   {
     "name": "context?z=1&z=2&a=3",
     "suffix": "context?z=1&z=2&a=3",
     "expected": {
-      "status": 400,
-      "error": {
-        "code": "REPOSITORY_REQUEST_INVALID",
-        "message": "Unrecognized keys: \"z\", \"a\"",
-        "retryable": false
-      }
+      "status": 200,
+      "error": null
     }
   },
   {
     "name": "context?2=a&1=b&z=c",
     "suffix": "context?2=a&1=b&z=c",
     "expected": {
-      "status": 400,
-      "error": {
-        "code": "REPOSITORY_REQUEST_INVALID",
-        "message": "Unrecognized keys: \"1\", \"2\", \"z\"",
-        "retryable": false
-      }
+      "status": 200,
+      "error": null
     }
   },
   {
     "name": "changes?z=1&a=2",
     "suffix": "changes?z=1&a=2",
     "expected": {
-      "status": 400,
+      "status": 404,
       "error": {
-        "code": "REPOSITORY_REQUEST_INVALID",
-        "message": "Unrecognized keys: \"z\", \"a\"",
+        "code": "REPOSITORY_SESSION_NOT_FOUND",
+        "message": "Workspace is unavailable for this session.",
         "retryable": false
       }
     }
@@ -173,8 +161,8 @@
     "expected": {
       "status": 400,
       "error": {
-        "code": "REPOSITORY_REQUEST_INVALID",
-        "message": "Unrecognized keys: \"z\", \"a\"",
+        "code": "REPOSITORY_NOT_WORKTREE",
+        "message": "Repository is unavailable.",
         "retryable": false
       }
     }
@@ -185,8 +173,8 @@
     "expected": {
       "status": 400,
       "error": {
-        "code": "REPOSITORY_REQUEST_INVALID",
-        "message": "Unrecognized keys: \"z\", \"a\"",
+        "code": "REPOSITORY_NOT_WORKTREE",
+        "message": "Repository is unavailable.",
         "retryable": false
       }
     }
@@ -195,10 +183,10 @@
     "name": "remotes?z=1&a=2",
     "suffix": "remotes?z=1&a=2",
     "expected": {
-      "status": 400,
+      "status": 404,
       "error": {
-        "code": "REPOSITORY_REQUEST_INVALID",
-        "message": "Unrecognized keys: \"z\", \"a\"",
+        "code": "REPOSITORY_SESSION_NOT_FOUND",
+        "message": "Repository is unavailable for this session.",
         "retryable": false
       }
     }
@@ -210,7 +198,7 @@
       "status": 400,
       "error": {
         "code": "REPOSITORY_REQUEST_INVALID",
-        "message": "Invalid input: expected string, received undefined; Unrecognized keys: \"z\", \"a\"",
+        "message": "Invalid input: expected string, received undefined",
         "retryable": false
       }
     }
@@ -219,10 +207,10 @@
     "name": "files?path=a&z=1&a=2",
     "suffix": "files?path=a&z=1&a=2",
     "expected": {
-      "status": 400,
+      "status": 404,
       "error": {
-        "code": "REPOSITORY_REQUEST_INVALID",
-        "message": "Unrecognized keys: \"z\", \"a\"",
+        "code": "REPOSITORY_SESSION_NOT_FOUND",
+        "message": "Workspace is unavailable for this session.",
         "retryable": false
       }
     }
@@ -231,10 +219,10 @@
     "name": "files/search?query=a&z=1&a=2",
     "suffix": "files/search?query=a&z=1&a=2",
     "expected": {
-      "status": 400,
+      "status": 404,
       "error": {
-        "code": "REPOSITORY_REQUEST_INVALID",
-        "message": "Unrecognized keys: \"z\", \"a\"",
+        "code": "REPOSITORY_SESSION_NOT_FOUND",
+        "message": "Workspace is unavailable for this session.",
         "retryable": false
       }
     }
@@ -245,8 +233,8 @@
     "expected": {
       "status": 400,
       "error": {
-        "code": "REPOSITORY_REQUEST_INVALID",
-        "message": "Unrecognized keys: \"z\", \"a\"",
+        "code": "REPOSITORY_NOT_WORKTREE",
+        "message": "Repository is unavailable.",
         "retryable": false
       }
     }
@@ -327,34 +315,26 @@
     "name": "context?__proto__=a&constructor=b",
     "suffix": "context?__proto__=a&constructor=b",
     "expected": {
-      "status": 400,
-      "error": {
-        "code": "REPOSITORY_REQUEST_INVALID",
-        "message": "Unrecognized keys: \"__proto__\", \"constructor\"",
-        "retryable": false
-      }
+      "status": 200,
+      "error": null
     }
   },
   {
     "name": "context?toString=a",
     "suffix": "context?toString=a",
     "expected": {
-      "status": 400,
-      "error": {
-        "code": "REPOSITORY_REQUEST_INVALID",
-        "message": "Unrecognized key: \"toString\"",
-        "retryable": false
-      }
+      "status": 200,
+      "error": null
     }
   },
   {
     "name": "files?path=a&path%5B%5D=b",
     "suffix": "files?path=a&path%5B%5D=b",
     "expected": {
-      "status": 400,
+      "status": 404,
       "error": {
-        "code": "REPOSITORY_REQUEST_INVALID",
-        "message": "Unrecognized key: \"path[]\"",
+        "code": "REPOSITORY_SESSION_NOT_FOUND",
+        "message": "Workspace is unavailable for this session.",
         "retryable": false
       }
     }

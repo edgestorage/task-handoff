@@ -84,6 +84,10 @@ function withBrowserStorage(storage) {
   };
 }
 
+function waitForRestoredExpansion() {
+  return new Promise((resolve) => setTimeout(resolve, 230));
+}
+
 test("tool activity waits for loaded content before starting its expansion", async (context) => {
   const activity = mountActivity();
   context.after(activity.stop);
@@ -158,13 +162,17 @@ test("tool activity restores and persists its parent disclosure preference", asy
     ["task-handoff.control-plane.ai-session-tool-activity-expanded", "true"],
   ]);
   const restoreWindow = withBrowserStorage(storage);
-  const activity = mountActivity({ contentLoaded: true });
+  const activity = mountActivity({ contentLoaded: true, deferRestoredExpansion: true });
   context.after(() => {
     activity.stop();
     restoreWindow();
   });
 
+  assert.equal(activity.state.expanded.value, false);
+  assert.deepEqual(activity.events, []);
+  await waitForRestoredExpansion();
   assert.equal(activity.state.expanded.value, true);
+  assert.deepEqual(activity.events, []);
 
   activity.toggle();
   await vue.nextTick();
@@ -182,7 +190,7 @@ test("a restored expanded preference loads deferred tool activity", async (conte
     ["task-handoff.control-plane.ai-session-tool-activity-expanded", "true"],
   ]);
   const restoreWindow = withBrowserStorage(storage);
-  const activity = mountActivity();
+  const activity = mountActivity({ deferRestoredExpansion: true });
   context.after(() => {
     activity.stop();
     restoreWindow();
@@ -191,12 +199,76 @@ test("a restored expanded preference loads deferred tool activity", async (conte
   await vue.nextTick();
   assert.deepEqual(activity.events, ["load"]);
   assert.equal(activity.state.expandPending.value, true);
+  assert.equal(activity.state.expanded.value, false);
 
   activity.props.loading = true;
   await vue.nextTick();
   activity.props.loading = false;
   activity.props.contentLoaded = true;
   await vue.nextTick();
+  assert.equal(activity.state.expanded.value, false);
+  await waitForRestoredExpansion();
+  assert.equal(activity.state.expanded.value, true);
+  assert.equal(activity.state.expandPending.value, false);
+});
+
+test("manual interaction bypasses the restored expansion delay", async (context) => {
+  const storage = new Map([
+    ["task-handoff.control-plane.ai-session-tool-activity-expanded", "true"],
+  ]);
+  const restoreWindow = withBrowserStorage(storage);
+  const activity = mountActivity({ contentLoaded: true, deferRestoredExpansion: true });
+  context.after(() => {
+    activity.stop();
+    restoreWindow();
+  });
+
+  assert.equal(activity.state.expanded.value, false);
+  activity.toggle();
+  await vue.nextTick();
+  assert.equal(activity.state.expanded.value, true);
+  assert.equal(activity.state.expandPending.value, false);
+});
+
+test("manual interaction after the delay still expands when content arrives later", async (context) => {
+  const storage = new Map([
+    ["task-handoff.control-plane.ai-session-tool-activity-expanded", "true"],
+  ]);
+  const restoreWindow = withBrowserStorage(storage);
+  const activity = mountActivity({ deferRestoredExpansion: true });
+  context.after(() => {
+    activity.stop();
+    restoreWindow();
+  });
+
+  activity.props.loading = true;
+  await vue.nextTick();
+  await waitForRestoredExpansion();
+  assert.equal(activity.state.expanded.value, false);
+
+  activity.toggle();
+  await vue.nextTick();
+  assert.equal(activity.state.expandPending.value, true);
+  assert.equal(activity.state.expanded.value, false);
+
+  activity.props.loading = false;
+  activity.props.contentLoaded = true;
+  await vue.nextTick();
+  assert.equal(activity.state.expanded.value, true);
+  assert.equal(activity.state.expandPending.value, false);
+});
+
+test("restored expansion stays immediate outside compact mode", async (context) => {
+  const storage = new Map([
+    ["task-handoff.control-plane.ai-session-tool-activity-expanded", "true"],
+  ]);
+  const restoreWindow = withBrowserStorage(storage);
+  const activity = mountActivity({ contentLoaded: true });
+  context.after(() => {
+    activity.stop();
+    restoreWindow();
+  });
+
   assert.equal(activity.state.expanded.value, true);
   assert.equal(activity.state.expandPending.value, false);
 });

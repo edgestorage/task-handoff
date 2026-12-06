@@ -229,6 +229,7 @@
           @select-reasoning-effort="selectSelectedSessionReasoningEffort"
           @open-ai-session-app="openCardApp"
           @open-app-session="(sessionId) => emit('openAppSession', selectedCard.instance.id, sessionId)"
+          @open-browser-target="(instanceId, targetId) => emit('openBrowserTarget', instanceId, targetId)"
           @select-ai-session="selectCardBySession"
           @open-file="emit('openSessionFile', selectedCard.instance.id, selectedCard.session, $event)"
           @previous-prompt="previousPrompt(selectedCard)"
@@ -362,6 +363,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   openAiSessionApp: [instance: InstanceWithAiSessions, session?: AiSessionSummary];
   openAppSession: [instanceId: string, sessionId: string];
+  openBrowserTarget: [instanceId: string, targetId: string];
   openSessionFile: [instanceId: string, session: AiSessionSummary, path: string];
   openInstanceSettings: [instanceId: string, section: "ai" | "models"];
   resolveApproval: [instance: InstanceWithAiSessions, session: AiSessionSummary, decision: "allow" | "deny" | "skip"];

@@ -377,7 +377,7 @@ test("AI session persistence codec round-trips every current business field", ()
   assert.deepEqual(decoded, decodePersistedAiSession(session));
   assert.equal("fingerprint" in encodePersistedAiSession(session), false);
   assert.equal("observedAt" in encodePersistedAiSession(session), false);
-  assert.throws(() => encodePersistedAiSession({ ...session, providerFingerprint: "derived" }), /unrecognized/i);
+  assert.equal("providerFingerprint" in encodePersistedAiSession({ ...session, providerFingerprint: "derived" }), false);
 });
 
 test("AI session history preserves minimal fork lineage and ignores lineage extensions", () => {

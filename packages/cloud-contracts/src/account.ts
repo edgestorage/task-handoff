@@ -2,7 +2,7 @@ import { z } from "zod";
 import { DateTimeSchema, IdSchema, LocaleTextSchema, OpaqueSecretSchema } from "./common.ts";
 import { MOBILE_REFRESH_RECOVERY_PROTOCOL_VERSION, OFFICIAL_ACCOUNT_API_PROTOCOL_VERSION, OfficialAudience } from "./versions.ts";
 
-export const AccountApiContextSchema = z.strictObject({
+export const AccountApiContextSchema = z.object({
   protocolVersion: z.literal(OFFICIAL_ACCOUNT_API_PROTOCOL_VERSION),
   audience: z.literal(OfficialAudience.AccountApi),
 });
@@ -10,7 +10,7 @@ export const AccountApiContextSchema = z.strictObject({
 export const NormalizedEmailSchema = z.string().email().max(320).transform((value) => value.trim().toLowerCase());
 export const AccountStatusSchema = z.enum(["pending-verification", "active", "disabled", "pending-deletion"]);
 
-export const AccountPublicProfileSchema = z.strictObject({
+export const AccountPublicProfileSchema = z.object({
   id: IdSchema,
   email: NormalizedEmailSchema,
   emailVerified: z.boolean(),
@@ -25,7 +25,7 @@ export const AccountPublicProfileSchema = z.strictObject({
 // device list carries a third kind next to browser and mobile sessions.
 export const DeviceSessionKindSchema = z.enum(["browser", "mobile", "control-plane"]);
 
-export const DeviceSessionSchema = z.strictObject({
+export const DeviceSessionSchema = z.object({
   id: IdSchema,
   kind: DeviceSessionKindSchema,
   deviceName: z.string().trim().min(1).max(160),
@@ -52,7 +52,7 @@ export const MobileAuthorizationResponseSchema = z.union([
 
 // Native Apple authorization is opt-in and uses the same account/PKCE boundary.
 // Only the server-issued nonce and single-use state cross the native SDK boundary.
-export const AppleNativeChallengeRequestSchema = z.strictObject({
+export const AppleNativeChallengeRequestSchema = z.object({
   bundleId: z.string().min(1).max(255),
   redirectUri: z.url(),
   clientId: z.literal("mobile"),
@@ -66,11 +66,11 @@ export const AppleNativeChallengeResponseSchema = z.object({
   nonce: z.string().min(16).max(256),
   expiresAt: DateTimeSchema,
 });
-export const AppleNativeCompleteRequestSchema = z.strictObject({
+export const AppleNativeCompleteRequestSchema = z.object({
   state: OpaqueSecretSchema,
   identityToken: z.string().min(1).max(16 * 1024),
 });
-export const ProviderAccountConfirmationRequestSchema = z.strictObject({
+export const ProviderAccountConfirmationRequestSchema = z.object({
   flow: OpaqueSecretSchema,
   acceptTerms: z.literal(true),
   termsVersion: z.string().min(1).max(80),
@@ -104,7 +104,7 @@ export const MobileRefreshRotationIdSchema = z.string().regex(/^[A-Za-z0-9_-]{43
  * same tuple lets the Coordinator distinguish a lost response from an actual credential replay.
  * Legacy mobile clients keep using `/api/v1/auth/refresh` unchanged.
  */
-export const MobileRefreshRecoveryRequestSchema = z.strictObject({
+export const MobileRefreshRecoveryRequestSchema = z.object({
   protocolVersion: z.literal(MOBILE_REFRESH_RECOVERY_PROTOCOL_VERSION),
   refreshCredential: OpaqueSecretSchema,
   nextRefreshCredential: OpaqueSecretSchema,
@@ -113,7 +113,7 @@ export const MobileRefreshRecoveryRequestSchema = z.strictObject({
   scopes: z.array(z.string()).optional(),
 });
 
-export const TotpEnrollmentResponseSchema = z.strictObject({
+export const TotpEnrollmentResponseSchema = z.object({
   enrollmentToken: OpaqueSecretSchema,
   secret: OpaqueSecretSchema,
   algorithm: z.literal("SHA1"),

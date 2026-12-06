@@ -42,7 +42,7 @@ export const StoryAgentToolPolicySchema = z.object({
   automations: z.boolean(),
   aiSessions: z.boolean(),
   decisions: z.boolean(),
-}).strict();
+});
 export type StoryAgentToolPolicy = z.infer<typeof StoryAgentToolPolicySchema>;
 
 /** 新建 Story 的默认策略：只默认开启 Content 与决策。 */
@@ -159,18 +159,18 @@ export function resolveStoryAgentToolNames(policy: StoryAgentToolPolicy, options
 export const StoryAgentToolPolicySettingsSchema = z.object({
   policy: StoryAgentToolPolicySchema,
   revision: z.string().regex(/^[a-f0-9]{64}$/),
-}).strict();
-export const StoryAgentToolPolicyUpdateInputSchema = z.object({ policy: StoryAgentToolPolicySchema }).strict();
+});
+export const StoryAgentToolPolicyUpdateInputSchema = z.object({ policy: StoryAgentToolPolicySchema });
 export const StoryAgentToolResolutionSchema = StoryAgentToolPolicySettingsSchema.extend({
   storyId: StoryIdSchema,
   enabledTools: z.array(StoryAgentToolNameSchema).max(STORY_AGENT_TOOL_NAMES.length),
   agentInvocation: AgentInvocationToolGrantSchema,
-}).strict();
+});
 export type StoryAgentToolResolution = z.infer<typeof StoryAgentToolResolutionSchema>;
 export const StoryAgentToolPolicyInvalidatedSchema = z.object({
   storyId: StoryIdSchema,
   revision: StoryAgentToolPolicySettingsSchema.shape.revision,
-}).strict();
+});
 export type StoryAgentToolPolicyInvalidated = z.infer<typeof StoryAgentToolPolicyInvalidatedSchema>;
 
 // Compatibility for v0.0.35: 旧 producer 的策略没有 decisions 类别，缺失即不支持；
@@ -222,11 +222,11 @@ export function projectStoryAgentToolPolicyForNodeAgent(
 export const StoryAgentPageInputSchema = z.object({
   page: z.number().int().min(1).max(500).default(1),
   pageSize: z.number().int().min(1).max(100).default(20),
-}).strict();
+});
 export const StoryAgentPaginationSchema = z.object({
   totalItems: z.number().int().nonnegative(),
   nextPage: z.number().int().min(2).max(500).optional(),
-}).strict();
+});
 
 export function storyAgentPagination(totalItems: number, page: number, pageSize: number) {
   return StoryAgentPaginationSchema.parse({
@@ -240,9 +240,9 @@ export const StoryAgentContentListResultSchema = z.object({
   documents: z.array(z.object({
     title: StoryDocumentSchema.shape.title,
     storyPath: StoryPathSchema,
-  }).strict()).max(100),
+  })).max(100),
   pagination: StoryAgentPaginationSchema,
-}).strict();
+});
 export const StoryAgentContentGetResultSchema = z.object({
   items: z.array(z.object({
     storyPath: StoryPathSchema,
@@ -251,15 +251,15 @@ export const StoryAgentContentGetResultSchema = z.object({
     error: z.object({
       code: z.string().trim().min(1).max(120),
       message: z.string().trim().min(1).max(2000),
-    }).strict().optional(),
-  }).strict()).min(1).max(20),
-}).strict();
+    }).optional(),
+  })).min(1).max(20),
+});
 export const StoryAgentContentSetResultSchema = z.object({
   title: StoryDocumentSchema.shape.title,
   storyPath: StoryPathSchema,
   revision: StoryRevisionSchema,
   size: z.number().int().nonnegative(),
-}).strict();
+});
 
 export const STORY_AGENT_ACTION_PROMPT_PREVIEW_CHARS = 500;
 export const StoryAgentActionUnavailableReasonSchema = z.enum([
@@ -276,19 +276,19 @@ export const StoryAgentActionListResultSchema = z.object({
     promptTruncated: z.boolean(),
     executable: z.boolean(),
     unavailableReason: StoryAgentActionUnavailableReasonSchema.optional(),
-  }).strict()).max(100),
+  })).max(100),
   pagination: StoryAgentPaginationSchema,
-}).strict();
+});
 export const StoryAgentActionRunInputSchema = z.object({
   actionId: StoryActionSchema.shape.id,
   clientRequestId: ClientRequestIdSchema,
-}).strict();
+});
 export const StoryAgentActionRunResultSchema = z.object({
   session: z.object({
     instanceId: z.string().trim().min(1).max(120),
     sessionId: z.string().trim().min(1).max(120),
-  }).strict(),
-}).strict();
+  }),
+});
 export type StoryAgentActionRunResult = z.infer<typeof StoryAgentActionRunResultSchema>;
 
 export const StoryAgentAutomationListInputSchema = StoryAgentPageInputSchema;
@@ -297,7 +297,7 @@ export const StoryAgentAutomationCreateInputSchema = z.object({
   schedule: StoryAutomationScheduleSchema,
   enabled: z.boolean().default(true),
   policy: StoryAutomationPolicySchema.default({ maxConcurrentRuns: 1, whenBusy: "skip" }),
-}).strict();
+});
 export const StoryAgentAutomationUpdateInputSchema = z.object({
   automationId: z.string().trim().min(1).max(120),
   expectedUpdatedAt: z.string().datetime(),
@@ -305,21 +305,21 @@ export const StoryAgentAutomationUpdateInputSchema = z.object({
   schedule: StoryAutomationScheduleSchema.optional(),
   enabled: z.boolean().optional(),
   policy: StoryAutomationPolicySchema.optional(),
-}).strict().refine((value) => Object.keys(value).some((key) => !["automationId", "expectedUpdatedAt"].includes(key)), "At least one Automation field is required.");
+}).refine((value) => Object.keys(value).some((key) => !["automationId", "expectedUpdatedAt"].includes(key)), "At least one Automation field is required.");
 export const StoryAgentAutomationDeleteInputSchema = z.object({
   automationId: z.string().trim().min(1).max(120),
   expectedUpdatedAt: z.string().datetime(),
-}).strict();
+});
 export const StoryAgentAutomationRunInputSchema = z.object({
   automationId: z.string().trim().min(1).max(120),
   clientRequestId: ClientRequestIdSchema,
-}).strict();
+});
 export const StoryAgentAutomationRunsInputSchema = z.object({
   automationId: z.string().trim().min(1).max(120),
   page: StoryAgentPageInputSchema.shape.page,
   pageSize: StoryAgentPageInputSchema.shape.pageSize,
-}).strict();
-export const StoryAgentDeleteResultSchema = z.object({ deleted: z.boolean() }).strict();
+});
+export const StoryAgentDeleteResultSchema = z.object({ deleted: z.boolean() });
 
 export const StoryAgentAutomationRunSchema = z.object({
   id: z.string().trim().min(1).max(160),
@@ -329,11 +329,11 @@ export const StoryAgentAutomationRunSchema = z.object({
   session: z.object({
     instanceId: z.string().trim().min(1).max(120),
     sessionId: z.string().trim().min(1).max(120),
-  }).strict().optional(),
+  }).optional(),
   error: StoryAutomationErrorSchema.optional(),
   startedAt: z.string().datetime().optional(),
   completedAt: z.string().datetime().optional(),
-}).strict();
+});
 export const StoryAgentAutomationStatusSchema = z.object({
   id: z.string().trim().min(1).max(120),
   actionId: StoryActionSchema.shape.id,
@@ -346,52 +346,52 @@ export const StoryAgentAutomationStatusSchema = z.object({
   nextRunAt: z.string().datetime().optional(),
   activeRunCount: z.number().int().nonnegative(),
   lastRun: StoryAgentAutomationRunSchema.optional(),
-}).strict();
+});
 export const StoryAgentAutomationListResultSchema = z.object({
   automations: z.array(StoryAgentAutomationStatusSchema).max(100),
   pagination: StoryAgentPaginationSchema,
-}).strict();
+});
 export const StoryAgentAutomationRunsResultSchema = z.object({
   runs: z.array(StoryAgentAutomationRunSchema).max(100),
   pagination: StoryAgentPaginationSchema,
-}).strict();
+});
 
 export const StoryAgentAiSessionRefSchema = z.object({
   instanceId: z.string().trim().min(1).max(120),
   sessionId: z.string().trim().min(1).max(120),
-}).strict();
+});
 export const StoryAgentAiSessionListInputSchema = StoryAgentPageInputSchema;
 export const StoryAgentAiSessionSummarySchema = StoryAgentAiSessionRefSchema.extend({
   title: z.string().trim().max(240).optional(),
   agent: z.string().trim().min(1).max(120),
   status: z.enum(["running", "waiting", "idle"]),
   updatedAt: z.string().datetime(),
-}).strict();
+});
 export const StoryAgentAiSessionListResultSchema = z.object({
   sessions: z.array(StoryAgentAiSessionSummarySchema).max(100),
   pagination: StoryAgentPaginationSchema,
-}).strict();
+});
 export const StoryAgentAiSessionGetInputSchema = StoryAgentAiSessionRefSchema.extend({
   page: StoryAgentPageInputSchema.shape.page,
   pageSize: z.number().int().min(1).max(50).default(10),
-}).strict();
+});
 export const StoryAgentAiSessionInstanceReadResultSchema = z.object({
   detail: AiSessionDetailSchema,
   turnIndex: AiSessionTurnIndexSchema,
-}).strict();
+});
 export const StoryAgentAiSessionDetailSchema = z.object({
   cwd: AiSessionDetailSchema.shape.cwd,
   modelName: z.string().trim().min(1).max(240).optional(),
   reasoningEffort: AiSessionDetailSchema.shape.reasoningEffort,
   error: AiSessionDetailSchema.shape.error,
-}).strict();
+});
 export const StoryAgentAiSessionTurnSummarySchema = AiSessionHistoryTurnSchema.pick({
   id: true,
   status: true,
   phase: true,
   updatedAt: true,
   completedAt: true,
-}).strict();
+});
 export const StoryAgentAiSessionTurnSchema = AiSessionHistoryTurnSchema.pick({
   id: true,
   status: true,
@@ -400,33 +400,33 @@ export const StoryAgentAiSessionTurnSchema = AiSessionHistoryTurnSchema.pick({
   startedAt: true,
   updatedAt: true,
   completedAt: true,
-}).strict();
+});
 export const StoryAgentAiSessionGetResultSchema = z.object({
   ref: StoryAgentAiSessionRefSchema,
   session: StoryAgentAiSessionDetailSchema,
   turns: z.array(StoryAgentAiSessionTurnSummarySchema).max(50),
   pagination: StoryAgentPaginationSchema,
-}).strict();
+});
 export const StoryAgentAiSessionTurnInputSchema = StoryAgentAiSessionRefSchema.extend({
   turnId: z.string().trim().min(1).max(240),
   page: StoryAgentPageInputSchema.shape.page,
   pageSize: z.number().int().min(1).max(50).default(20),
   maxTextChars: z.number().int().min(256).max(32_000).default(8_000),
-}).strict();
+});
 const StoryAgentTruncatedTextFieldsSchema = z.array(z.enum(["text", "summary", "input", "output", "paths"])).max(5).optional();
 const StoryAgentAiSessionItemBaseSchema = z.object({
   id: z.string().trim().min(1).max(240),
   truncatedFields: StoryAgentTruncatedTextFieldsSchema,
-}).strict();
+});
 export const StoryAgentAiSessionUserMessageSchema = StoryAgentAiSessionItemBaseSchema.extend({
   type: z.literal("user-message"),
   text: z.string().max(32_000),
   attachments: z.array(AiSessionConversationAttachmentSchema).max(6).optional(),
-}).strict();
+});
 export const StoryAgentAiSessionAgentMessageSchema = StoryAgentAiSessionItemBaseSchema.extend({
   type: z.literal("ai-message"),
   text: z.string().max(32_000),
-}).strict();
+});
 export const StoryAgentAiSessionActivitySchema = StoryAgentAiSessionItemBaseSchema.extend({
   type: z.literal("activity"),
   activityKind: z.string().trim().min(1).max(120),
@@ -438,7 +438,7 @@ export const StoryAgentAiSessionActivitySchema = StoryAgentAiSessionItemBaseSche
   paths: z.array(z.string().trim().min(1).max(4096)).max(100).optional(),
   exitCode: z.number().int().optional(),
   durationMs: z.number().int().nonnegative().optional(),
-}).strict();
+});
 export const StoryAgentAiSessionItemSchema = z.discriminatedUnion("type", [
   StoryAgentAiSessionUserMessageSchema,
   StoryAgentAiSessionAgentMessageSchema,
@@ -449,11 +449,11 @@ export const StoryAgentAiSessionTurnResultSchema = z.object({
   turn: StoryAgentAiSessionTurnSchema,
   items: z.array(StoryAgentAiSessionItemSchema).max(50),
   pagination: StoryAgentPaginationSchema,
-}).strict();
+});
 export const StoryAgentAiSessionInstanceTurnResultSchema = z.object({
   body: AiSessionTurnBodySchema,
   timeline: AiSessionTurnTimelineSchema,
-}).strict();
+});
 
 const StoryAgentAiSessionInstanceReadConsumerSchema = z.object({
   detail: AiSessionDetailSchema.strip(),
@@ -476,7 +476,7 @@ export const StoryAgentDecisionRequestInputSchema = StoryDecisionCreateInputSche
 export const StoryAgentDecisionRequestResultSchema = z.object({
   decisionId: z.string().trim().min(1).max(160),
   status: StoryDecisionStatusSchema,
-}).strict();
+});
 export type StoryAgentDecisionRequestInput = z.infer<typeof StoryAgentDecisionRequestInputSchema>;
 export type StoryAgentDecisionRequestResult = z.infer<typeof StoryAgentDecisionRequestResultSchema>;
 

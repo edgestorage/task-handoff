@@ -84,13 +84,13 @@ function defaultPageHostCapabilities(): EmbeddedBrowserPageHostCapabilities {
   return { ...EMBEDDED_BROWSER_RENDERER_WEBVIEW_CAPABILITIES };
 }
 
-export const EmbeddedBrowserStreamOpenSchema = z.object({ streamKind: z.literal("control") }).strict();
+export const EmbeddedBrowserStreamOpenSchema = z.object({ streamKind: z.literal("control") });
 export type EmbeddedBrowserStreamOpen = z.infer<typeof EmbeddedBrowserStreamOpenSchema>;
 
 export const EmbeddedBrowserStreamOpenOkSchema = z.object({
   streamKind: z.literal("control"),
   protocolVersion: z.literal(EMBEDDED_BROWSER_CHANNEL_FRAMING_PROTOCOL_VERSION),
-}).strict();
+});
 export type EmbeddedBrowserStreamOpenOk = z.infer<typeof EmbeddedBrowserStreamOpenOkSchema>;
 
 export const EmbeddedBrowserChannelErrorSchema = z.object({
@@ -592,7 +592,7 @@ export const EmbeddedBrowserCdpCommandSchema = z.object({
   frameSessionRef: z.string().trim().min(1).max(240).optional(),
   requestId: z.string().trim().min(1).max(160),
   timeoutMs: z.number().int().min(1).max(EMBEDDED_BROWSER_MAX_REQUEST_TIMEOUT_MS).default(EMBEDDED_BROWSER_REQUEST_TIMEOUT_MS),
-}).strict().superRefine((value, context) => {
+}).superRefine((value, context) => {
   if (!embeddedBrowserCdpMethodKind(value.method)) {
     context.addIssue({ code: "custom", path: ["method"], message: "CDP method is outside the electron-page-cdp profile." });
   }
@@ -606,7 +606,7 @@ export const EmbeddedBrowserCdpEventSchema = z.object({
   frameSessionRef: z.string().trim().min(1).max(240).optional(),
   method: z.string().trim().min(1).max(240),
   params: z.unknown().optional(),
-}).strict().superRefine((value, context) => {
+}).superRefine((value, context) => {
   if (!supportsEmbeddedBrowserCdpEvent(value.method)) {
     context.addIssue({ code: "custom", path: ["method"], message: "CDP event is outside the electron-page-cdp profile." });
   }
@@ -618,14 +618,14 @@ export const EmbeddedBrowserExternalResultSchema = z.object({
   resultRef: z.string().trim().min(1).max(240),
   mediaType: z.string().trim().min(1).max(160),
   byteLength: z.number().int().nonnegative().max(EMBEDDED_BROWSER_HTTP_RESULT_MAX_BYTES),
-}).strict();
+});
 export type EmbeddedBrowserExternalResult = z.infer<typeof EmbeddedBrowserExternalResultSchema>;
 
 export const EmbeddedBrowserCdpResultSchema = z.object({
   result: z.unknown().optional(),
   external: EmbeddedBrowserExternalResultSchema.optional(),
   execution: z.literal("completed").default("completed"),
-}).strict().refine((value) => (value.result === undefined) !== (value.external === undefined), "CDP result requires exactly one of result or external.");
+}).refine((value) => (value.result === undefined) !== (value.external === undefined), "CDP result requires exactly one of result or external.");
 export type EmbeddedBrowserCdpResult = z.infer<typeof EmbeddedBrowserCdpResultSchema>;
 
 export const EmbeddedBrowserRpcRequestSchema = z.object({
@@ -633,7 +633,7 @@ export const EmbeddedBrowserRpcRequestSchema = z.object({
   id: z.union([z.string().trim().min(1).max(160), z.number().int()]),
   method: z.string().trim().min(1).max(240),
   params: z.unknown().optional(),
-}).strict();
+});
 export type EmbeddedBrowserRpcRequest = z.infer<typeof EmbeddedBrowserRpcRequestSchema>;
 
 export const EmbeddedBrowserRpcErrorObjectSchema = z.object({
@@ -735,7 +735,7 @@ export const EmbeddedBrowserSourceRegistrationRequestSchema = z.object({
   pageHost: EmbeddedBrowserPageHostSchema,
   pageHostCapabilities: EmbeddedBrowserPageHostCapabilitiesSchema.default(defaultPageHostCapabilities()),
   cdpIdentity: EmbeddedBrowserCdpIdentitySchema.optional(),
-}).strict().superRefine(validateEmbeddedBrowserPageHostCapabilities);
+}).superRefine(validateEmbeddedBrowserPageHostCapabilities);
 export type EmbeddedBrowserSourceRegistrationRequest = z.infer<typeof EmbeddedBrowserSourceRegistrationRequestSchema>;
 
 export const EmbeddedBrowserSourceRegistrationViewSchema = z.object({
@@ -833,7 +833,7 @@ export const EmbeddedBrowserSourceSnapshotCommitSchema = z.object({
   registryEpoch: z.string().trim().min(1).max(240),
   registryRevision: z.number().int().nonnegative(),
   sourceRevision: z.number().int().nonnegative(),
-}).strict();
+});
 export type EmbeddedBrowserSourceSnapshotCommit = z.infer<typeof EmbeddedBrowserSourceSnapshotCommitSchema>;
 
 export const EmbeddedBrowserSourceDeltaSchema = z.object({
@@ -974,7 +974,7 @@ export const EmbeddedBrowserDefaultContextClaimRequestSchema = z.object({
   // field for selecting another panel.
   sourceRef: z.string().trim().min(1).max(240),
   expectedRevision: z.number().int().nonnegative(),
-}).strict();
+});
 export type EmbeddedBrowserDefaultContextClaimRequest = z.infer<typeof EmbeddedBrowserDefaultContextClaimRequestSchema>;
 
 export const EmbeddedBrowserDefaultContextClaimResultSchema = z.object({
@@ -1074,7 +1074,7 @@ export type EmbeddedBrowserCdpAccessResult = z.infer<typeof EmbeddedBrowserCdpAc
 
 export const EmbeddedBrowserLeaseRefRequestSchema = z.object({
   leaseRef: z.string().trim().min(1).max(240),
-}).strict();
+});
 export type EmbeddedBrowserLeaseRefRequest = z.infer<typeof EmbeddedBrowserLeaseRefRequestSchema>;
 
 export const EmbeddedBrowserControlHelloSchema = z.object({
@@ -1085,14 +1085,14 @@ export const EmbeddedBrowserControlHelloSchema = z.object({
   pageHostCapabilities: EmbeddedBrowserPageHostCapabilitiesSchema,
   registryEpoch: z.string().trim().min(1).max(240),
   registryRevision: z.number().int().nonnegative(),
-}).strict().superRefine(validateEmbeddedBrowserPageHostCapabilities);
+}).superRefine(validateEmbeddedBrowserPageHostCapabilities);
 export type EmbeddedBrowserControlHello = z.infer<typeof EmbeddedBrowserControlHelloSchema>;
 
 export const EmbeddedBrowserControlReadySchema = z.object({
   protocolVersion: z.string().trim().min(1).max(40),
   sourceRef: z.string().trim().min(1).max(240),
   generation: z.number().int().nonnegative(),
-}).strict();
+});
 export type EmbeddedBrowserControlReady = z.infer<typeof EmbeddedBrowserControlReadySchema>;
 
 export const EmbeddedBrowserControlSyncedSchema = z.object({
@@ -1100,7 +1100,7 @@ export const EmbeddedBrowserControlSyncedSchema = z.object({
   generation: z.number().int().nonnegative(),
   registryEpoch: z.string().trim().min(1).max(240),
   registryRevision: z.number().int().nonnegative(),
-}).strict();
+});
 export type EmbeddedBrowserControlSynced = z.infer<typeof EmbeddedBrowserControlSyncedSchema>;
 
 export const EmbeddedBrowserTabsOpenParamsSchema = z.object({
@@ -1110,7 +1110,7 @@ export const EmbeddedBrowserTabsOpenParamsSchema = z.object({
   url: z.string().trim().min(1).max(4_096),
   title: z.string().trim().max(512).optional(),
   requesterSessionRef: z.string().trim().min(1).max(240).optional(),
-}).strict();
+});
 export type EmbeddedBrowserTabsOpenParams = z.infer<typeof EmbeddedBrowserTabsOpenParamsSchema>;
 
 export const EmbeddedBrowserTabsCreatedParamsSchema = z.object({
@@ -1121,7 +1121,7 @@ export const EmbeddedBrowserTabsCreatedParamsSchema = z.object({
   title: z.string().trim().max(512).default(""),
   url: z.string().trim().max(4_096).default("about:blank"),
   state: z.string().trim().min(1).max(40).default("ready"),
-}).strict();
+});
 export type EmbeddedBrowserTabsCreatedParams = z.infer<typeof EmbeddedBrowserTabsCreatedParamsSchema>;
 
 export const EmbeddedBrowserTabsDestroyedParamsSchema = z.object({
@@ -1130,14 +1130,14 @@ export const EmbeddedBrowserTabsDestroyedParamsSchema = z.object({
   tabRef: z.string().trim().min(1).max(240),
   reason: z.string().trim().min(1).max(120),
   creationRef: z.string().trim().min(1).max(240).optional(),
-}).strict();
+});
 export type EmbeddedBrowserTabsDestroyedParams = z.infer<typeof EmbeddedBrowserTabsDestroyedParamsSchema>;
 
 export const EmbeddedBrowserTabsCloseParamsSchema = z.object({
   sourceRef: z.string().trim().min(1).max(240),
   generation: z.number().int().nonnegative(),
   tabRef: z.string().trim().min(1).max(240),
-}).strict();
+});
 export type EmbeddedBrowserTabsCloseParams = z.infer<typeof EmbeddedBrowserTabsCloseParamsSchema>;
 
 export const EmbeddedBrowserDownloadsConfigureParamsSchema = z.object({
@@ -1147,7 +1147,7 @@ export const EmbeddedBrowserDownloadsConfigureParamsSchema = z.object({
   downloadPath: z.string().trim().min(1).max(4_096).optional(),
   eventsEnabled: z.boolean().optional(),
   browserContextId: z.string().trim().min(1).max(240).optional(),
-}).strict();
+});
 export type EmbeddedBrowserDownloadsConfigureParams = z.infer<typeof EmbeddedBrowserDownloadsConfigureParamsSchema>;
 
 export const EmbeddedBrowserDownloadsCancelParamsSchema = z.object({
@@ -1155,7 +1155,7 @@ export const EmbeddedBrowserDownloadsCancelParamsSchema = z.object({
   generation: z.number().int().nonnegative(),
   guid: z.string().trim().min(1).max(240),
   browserContextId: z.string().trim().min(1).max(240).optional(),
-}).strict();
+});
 export type EmbeddedBrowserDownloadsCancelParams = z.infer<typeof EmbeddedBrowserDownloadsCancelParamsSchema>;
 
 export const EmbeddedBrowserDownloadEventSchema = z.object({
@@ -1164,7 +1164,7 @@ export const EmbeddedBrowserDownloadEventSchema = z.object({
   tabRef: z.string().trim().min(1).max(240),
   method: z.enum(EMBEDDED_BROWSER_DOWNLOAD_CDP_EVENTS),
   params: z.record(z.string(), z.unknown()),
-}).strict();
+});
 export type EmbeddedBrowserDownloadEvent = z.infer<typeof EmbeddedBrowserDownloadEventSchema>;
 
 export const EmbeddedBrowserTargetAttachParamsSchema = z.object({
@@ -1174,7 +1174,7 @@ export const EmbeddedBrowserTargetAttachParamsSchema = z.object({
   generation: z.number().int().nonnegative(),
   pageHost: EmbeddedBrowserPageHostSchema,
   profile: z.literal(EMBEDDED_BROWSER_CDP_PROFILE),
-}).strict();
+});
 export type EmbeddedBrowserTargetAttachParams = z.infer<typeof EmbeddedBrowserTargetAttachParamsSchema>;
 
 export const EmbeddedBrowserTargetDetachParamsSchema = z.object({
@@ -1183,7 +1183,7 @@ export const EmbeddedBrowserTargetDetachParamsSchema = z.object({
   sourceRef: z.string().trim().min(1).max(240),
   generation: z.number().int().nonnegative(),
   reason: z.string().trim().min(1).max(120),
-}).strict();
+});
 export type EmbeddedBrowserTargetDetachParams = z.infer<typeof EmbeddedBrowserTargetDetachParamsSchema>;
 
 export const EmbeddedBrowserChannelCapabilitiesSchema = z.object({

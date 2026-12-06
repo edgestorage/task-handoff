@@ -60,13 +60,15 @@ test("story_request_decision derives scope from the caller session and returns o
   }
 });
 
-test("story_request_decision rejects caller-supplied identity fields through the strict wire model", async () => {
+test("story_request_decision strips caller-supplied identity fields", async () => {
   const { app, calls, invoke } = fixture();
   try {
     const response = await invoke("story_request_decision", { question: "Ship?", sessionId: "other_session" });
-    assert.equal(response.statusCode, 400, response.body);
-    assert.equal(response.json().error.code, "VALIDATION_ERROR");
-    assert.equal(calls.length, 0);
+    assert.equal(response.statusCode, 200, response.body);
+    assert.deepEqual(calls, [{
+      caller: { storyId: "story_1", sessionId: "caller_1", turnId: "turn_1" },
+      input: { question: "Ship?" },
+    }]);
   } finally {
     await app.close();
   }

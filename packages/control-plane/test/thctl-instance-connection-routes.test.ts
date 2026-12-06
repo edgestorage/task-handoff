@@ -174,7 +174,7 @@ test("managed thctl decision route validates path parameters separately from and
   await current.app.close();
 });
 
-test("managed thctl decision route still rejects extra body fields", async () => {
+test("managed thctl decision route strips extra body fields", async () => {
   const current = await fixture();
   const response = await current.app.inject({
     method: "POST",
@@ -187,9 +187,17 @@ test("managed thctl decision route still rejects extra body fields", async () =>
     },
   });
 
-  assert.equal(response.statusCode, 400);
-  assert.equal(current.requests.length, 0);
-  assert.deepEqual(current.activations, []);
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(current.requests, [{
+    path: "/api/thctl-instance-connections/requests/request_one/decision",
+    method: "POST",
+    body: {
+      decision: "approve",
+      expectedGeneration: "generation_one",
+      expectedRequestRevision: 0,
+    },
+  }]);
+  assert.deepEqual(current.activations, ["instance_one"]);
   await current.app.close();
 });
 

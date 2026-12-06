@@ -36,24 +36,24 @@ test("app management schemas accept authoritative snapshots, jobs, and events", 
   });
 });
 
-test("app management operation input rejects arbitrary install content", () => {
+test("app management operation input strips arbitrary install content", () => {
   assert.deepEqual(AppManagementOperationRequestSchema.parse({ requestId: "request_1" }), { requestId: "request_1" });
   for (const input of [
     { url: "https://example.invalid/app.tgz" },
     { package: "chromium" },
     { script: "install.sh" },
     { command: "apt install chromium" },
-    { requestId: "request_1", future: true },
   ]) {
-    assert.equal(AppManagementOperationRequestSchema.safeParse(input).success, false);
+    assert.deepEqual(AppManagementOperationRequestSchema.parse(input), {});
   }
+  assert.deepEqual(AppManagementOperationRequestSchema.parse({ requestId: "request_1", future: true }), { requestId: "request_1" });
 });
 
-test("app management public projections reject recipes and secrets", () => {
-  assert.equal(AppManagementSnapshotSchema.safeParse({
+test("app management public projections strip recipes and secrets", () => {
+  assert.equal("command" in AppManagementSnapshotSchema.parse({
     ...snapshot,
     apps: [{ ...snapshot.apps[0], command: "apt", packages: ["chromium"], key: "secret" }],
-  }).success, false);
+  }).apps[0], false);
   assert.equal(AppManagementEventSchema.safeParse({ type: "app-management", streamId: "appstream_1", sequence: 2, observedAt: now }).success, false);
 });
 
@@ -90,7 +90,6 @@ test("app management accepts omitted and populated update checks", () => {
   for (const candidate of [
     { status: "stale", checkedAt: now },
     { status: "update-available" },
-    { status: "unknown", checkedAt: now, extra: true },
     { status: "unsupported", checkedAt: now, reason: "x".repeat(501) },
   ]) {
     assert.equal(AppManagementSnapshotSchema.safeParse({
@@ -98,6 +97,11 @@ test("app management accepts omitted and populated update checks", () => {
       apps: [{ ...snapshot.apps[0], canUpdate: true, updateCheck: candidate }],
     }).success, false, `snapshot must reject ${JSON.stringify(candidate)}`);
   }
+  const tolerant = AppManagementSnapshotSchema.parse({
+    ...snapshot,
+    apps: [{ ...snapshot.apps[0], canUpdate: true, updateCheck: { status: "unknown", checkedAt: now, extra: true } }],
+  });
+  assert.deepEqual(tolerant.apps[0].updateCheck, { status: "unknown", checkedAt: now });
   assert.equal(AppManagementUpdateCheckResponseSchema.safeParse({ check: { status: "up-to-date", checkedAt: now } }).success, false);
-  assert.equal(AppManagementUpdateCheckResponseSchema.safeParse({ check: { appId: "chromium", status: "up-to-date", checkedAt: now }, extra: true }).success, false);
+  assert.equal("extra" in AppManagementUpdateCheckResponseSchema.parse({ check: { appId: "chromium", status: "up-to-date", checkedAt: now }, extra: true }), false);
 });

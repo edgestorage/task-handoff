@@ -65,13 +65,13 @@ test("relay body frames reject malformed headers, ids, and oversize chunks", () 
   assert.throws(() => encodeRelayBodyFrame({ bodyId: 0, offset: 0, bytes: new Uint8Array(1), final: false }), /invalid/);
 });
 
-test("relay body envelope schemas keep the wire vocabulary strict", () => {
+test("relay body envelope schemas keep the wire vocabulary bounded", () => {
   assert.equal(RelayBinaryBodySchema.parse({ bodyId: 3, size: 1024 }).size, 1024);
-  assert.throws(() => RelayBinaryBodySchema.parse({ bodyId: 3, size: 1024, extra: true }));
+  assert.deepEqual(RelayBinaryBodySchema.parse({ bodyId: 3, size: 1024, extra: true }), { bodyId: 3, size: 1024 });
   assert.equal(RelayBodyAckSchema.parse({ type: "body-ack", bodyId: 3, offset: 512 }).offset, 512);
   assert.throws(() => RelayBodyAckSchema.parse({ type: "body-ack", bodyId: 0, offset: 0 }));
   assert.deepEqual(RelayBinaryResponseSchema.parse({ responseId: 3, size: 1024, contentType: "image/png", filename: "a.png" }), { responseId: 3, size: 1024, contentType: "image/png", filename: "a.png" });
-  assert.throws(() => RelayBinaryResponseSchema.parse({ responseId: 3, size: 1024, extra: true }));
+  assert.deepEqual(RelayBinaryResponseSchema.parse({ responseId: 3, size: 1024, extra: true }), { responseId: 3, size: 1024 });
   assert.equal(RelayResponseAckSchema.parse({ type: "response-ack", responseId: 3, offset: 512 }).offset, 512);
   assert.throws(() => RelayResponseAckSchema.parse({ type: "response-ack", responseId: 0, offset: 0 }));
 });

@@ -1808,7 +1808,7 @@ export class ControlPlaneService {
   }
 
   async deleteThMiniApp(instanceId: string, appId: string) {
-    return z.object({ deleted: z.boolean() }).strict().parse(
+    return z.object({ deleted: z.boolean() }).parse(
       await this.thMiniAppRequest(instanceId, `/${encodeURIComponent(appId)}`, { method: "DELETE" }),
     );
   }
@@ -1913,7 +1913,7 @@ export class ControlPlaneService {
     debugSessionRef: string,
     actorRef: string,
   ) {
-    return z.object({ closed: z.boolean() }).strict().parse(await this.thMiniAppRequest(
+    return z.object({ closed: z.boolean() }).parse(await this.thMiniAppRequest(
       instanceId,
       `/${encodeURIComponent(appId)}/debug/sessions/${encodeURIComponent(debugSessionRef)}`,
       {
@@ -1944,7 +1944,7 @@ export class ControlPlaneService {
 
   async releaseThMiniAppOpening(instanceId: string, appId: string, leaseId: string) {
     this.releaseThMiniAppFrontendRuntimeSessions(leaseId);
-    return z.object({ released: z.boolean() }).strict().parse(await this.thMiniAppRequest(
+    return z.object({ released: z.boolean() }).parse(await this.thMiniAppRequest(
       instanceId,
       `/${encodeURIComponent(appId)}/openings/${encodeURIComponent(leaseId)}`,
       { method: "DELETE" },

@@ -328,7 +328,7 @@ export const ControlPlaneInstanceLifecycleHeartbeatDirectoryEventSchema = z.obje
 const DirectoryErrorSchema = z.object({
   code: z.string().trim().min(1).max(120),
   message: z.string().trim().min(1).max(2048),
-}).strict();
+});
 
 export const ControlPlaneFleetResourceSchema = z.enum(["instances", "runtimes", "models"]);
 export const ControlPlaneFleetResourcePhaseSchema = z.enum(["uninitialized", "loading", "ready", "stale", "error"]);
@@ -353,7 +353,7 @@ export const ControlPlaneNodeFleetStateSchema = z.object({
   revision: z.number().int().nonnegative().optional(),
   updatedAt: TimestampSchema.optional(),
   error: ControlPlaneNodeFleetErrorSchema.optional(),
-}).strict();
+});
 
 // Event wire model is intentionally separate from the directory snapshot.
 // Compatibility for v0.0.23: old producers omit this additive hint. Consumers
@@ -361,7 +361,7 @@ export const ControlPlaneNodeFleetStateSchema = z.object({
 // producers send an explicit false for diagnostic-only changes.
 export const ControlPlaneNodeFleetUpdatedEventSchema = ControlPlaneNodeFleetStateSchema.extend({
   contentChanged: z.boolean().optional(),
-}).strict();
+});
 
 export const ControlPlaneFleetDirectoryMetaSchema = z.object({
   nodeStates: z.array(ControlPlaneNodeFleetStateSchema).default([]),
@@ -381,7 +381,7 @@ export const ControlPlaneNodeDirectoryEntrySchema = z.object({
   observedAt: TimestampSchema,
   capabilities: z.array(z.string().trim().min(1).max(120)).max(256),
   error: DirectoryErrorSchema.optional(),
-}).strict();
+});
 
 export const ControlPlaneNodeDirectorySchema = z.array(ControlPlaneNodeDirectoryEntrySchema);
 
@@ -390,7 +390,7 @@ export const ControlPlaneAvailableAppSchema = z.object({
   name: z.string().trim().min(1).max(120),
   kind: z.enum(["tty", "gui", "web"]),
   supportsCwdSelection: z.boolean(),
-}).strict();
+});
 
 const ControlPlaneDirectoryModelSelectionSchema = z.object({
   modelEntityIds: z.array(IdSchema).max(64).transform((ids) => [...new Set(ids)]).optional(),
@@ -398,7 +398,7 @@ const ControlPlaneDirectoryModelSelectionSchema = z.object({
   codexModelHash: IdSchema.nullable().optional(),
   claudeModelHash: IdSchema.nullable().optional(),
   opencodeModelHash: IdSchema.nullable().optional(),
-}).strict().default({});
+}).default({});
 
 export const ControlPlaneInstanceDirectoryEntrySchema = z.object({
   id: IdSchema,
@@ -414,7 +414,7 @@ export const ControlPlaneInstanceDirectoryEntrySchema = z.object({
   config: z.object({
     defaultCodexPermissionMode: AiSessionPermissionModeSchema.default("ask"),
     aiSessionMaxFileAttachmentBytes: z.number().int().positive().default(AI_SESSION_DEFAULT_MAX_FILE_ATTACHMENT_BYTES),
-  }).strict().default({ defaultCodexPermissionMode: "ask", aiSessionMaxFileAttachmentBytes: AI_SESSION_DEFAULT_MAX_FILE_ATTACHMENT_BYTES }),
+  }).default({ defaultCodexPermissionMode: "ask", aiSessionMaxFileAttachmentBytes: AI_SESSION_DEFAULT_MAX_FILE_ATTACHMENT_BYTES }),
   modelSelection: ControlPlaneDirectoryModelSelectionSchema,
   lastHeartbeatAt: TimestampSchema.optional(),
   heartbeatAgeMs: z.number().int().nonnegative().optional(),
@@ -425,22 +425,22 @@ export const ControlPlaneInstanceDirectoryEntrySchema = z.object({
     // Consumer-side tolerance (add-wsl-runtime D11): 目录投影只发布 runtime 标识，
     // 新增 runtime 类型不得让整条目录项解析失败。
     type: z.string().trim().min(1).max(60).optional(),
-  }).strict(),
+  }),
   workspace: z.object({
     status: z.enum(["unknown", "pending", "ready", "failed"]),
     path: z.string().trim().max(4096).optional(),
-  }).strict(),
+  }),
   protocol: z.object({
     version: z.string().optional(),
     compatible: z.boolean(),
     warning: z.string().trim().min(1).max(500).optional(),
-  }).strict(),
+  }),
   aiSessions: InstanceBoardAiSummarySchema,
   availableActions: z.array(ControlPlaneInstanceActionSchema).max(4).default([]),
   availableApps: z.array(ControlPlaneAvailableAppSchema).max(256).default([]),
   availableAgents: z.array(ControlPlaneAvailableAppSchema).max(256),
   error: DirectoryErrorSchema.optional(),
-}).strict();
+});
 
 export const ControlPlaneInstanceDirectorySchema = z.array(ControlPlaneInstanceDirectoryEntrySchema);
 

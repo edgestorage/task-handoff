@@ -2158,7 +2158,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
   // machine-wide health endpoint also requires node pairing HMAC, so instances
   // cannot use it for capability discovery.
   app.get("/api/node-agent/instances/:id/capabilities", async (request) => {
-    const { id } = z.object({ id: z.string().trim().min(1).max(120) }).strict().parse(request.params);
+    const { id } = z.object({ id: z.string().trim().min(1).max(120) }).parse(request.params);
     state.authenticateInstance(id, bearerToken(request.headers));
     return { data: nodeAgentCapabilityDocument() };
   });

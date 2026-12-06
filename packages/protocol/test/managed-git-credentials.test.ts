@@ -33,7 +33,7 @@ test("SSH host key probe schemas require at least one entry and reject unknown f
   assert.equal(GitSshHostKeyProbeRequestSchema.safeParse({ host: "git.example.com" }).success, true);
   assert.equal(GitSshHostKeyProbeRequestSchema.safeParse({ host: "git.example.com", port: 22 }).success, true);
   assert.equal(GitSshHostKeyProbeRequestSchema.safeParse({ host: "git.example.com", port: 0 }).success, false);
-  assert.equal(GitSshHostKeyProbeRequestSchema.safeParse({ host: "git.example.com", extra: true }).success, false);
+  assert.deepEqual(GitSshHostKeyProbeRequestSchema.parse({ host: "git.example.com", extra: true }), { host: "git.example.com" });
   assert.deepEqual(
     GitSshHostKeyProbeResponseSchema.parse({ host: "git.example.com", port: 22, fetchedAt: timestamp, knownHosts: entry.knownHosts, entries: [entry] }).entries,
     [entry],
@@ -92,14 +92,14 @@ function credential(
   };
 }
 
-test("credential input is strict while public projections cannot carry secrets", () => {
+test("credential input ignores unknown fields while public projections cannot carry secrets", () => {
   const request = GitCredentialCreateRequestSchema.parse({
     name: "Team token",
     scope: { scheme: "https", host: "Git.Example.COM", port: 443, pathPrefix: "/team" },
     secret: { kind: "https-token", username: "git", token: "token-value" },
   });
   assert.equal(request.secret.token, "token-value");
-  assert.throws(() => GitCredentialCreateRequestSchema.parse({ ...request, future: true }));
+  assert.deepEqual(GitCredentialCreateRequestSchema.parse({ ...request, future: true }), request);
   assert.throws(() => GitCredentialCreateRequestSchema.parse({
     ...request,
     secret: { kind: "ssh-key", privateKey: "key", pinnedKnownHosts: "host key" },
@@ -118,7 +118,7 @@ test("credential input is strict while public projections cannot carry secrets",
   };
   assert.deepEqual(GitCredentialPublicSchema.parse(publicValue), publicValue);
   for (const secretField of ["token", "password", "privateKey", "passphrase"]) {
-    assert.throws(() => GitCredentialPublicSchema.parse({ ...publicValue, [secretField]: "must-not-survive" }));
+    assert.equal(secretField in GitCredentialPublicSchema.parse({ ...publicValue, [secretField]: "must-not-survive" }), false);
   }
   assert.throws(() => NodeGitCredentialPayloadSchema.parse({ credential: publicValue, secret: { kind: "ssh-key", privateKey: "key", pinnedKnownHosts: "host key" } }));
 });

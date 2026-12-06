@@ -161,10 +161,11 @@ test("th-mini-app Control Plane routes proxy node-agent state without a second i
   assert.equal(snapshot.json().data.apps[0].id, record.id);
   assert.equal(snapshot.json().data.apps[0].hasBackend, true);
   assert.equal("backend" in snapshot.json().data.apps[0], false);
-  assert.throws(() => ThMiniAppRecordSchema.parse({
+  const projected = ThMiniAppRecordSchema.parse({
     ...record,
     backend: { kind: "backend", digest, manifestDigest: digest, sizeBytes: 10, fileCount: 1 },
-  }));
+  });
+  assert.equal("backend" in projected, false);
 
   const events = await app.inject({ method: "GET", url: "/api/controlled-instances/instance_one/th-mini-apps/events?after=4&limit=25" });
   assert.equal(events.statusCode, 200);

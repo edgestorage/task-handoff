@@ -302,10 +302,10 @@
       "a": 2
     },
     "expected": {
-      "status": 400,
+      "status": 404,
       "error": {
-        "code": "REPOSITORY_REQUEST_INVALID",
-        "message": "Unrecognized keys: \"1\", \"2\", \"z\", \"a\"",
+        "code": "REPOSITORY_SESSION_NOT_FOUND",
+        "message": "Workspace is unavailable for this session.",
         "retryable": false
       }
     }
@@ -328,8 +328,8 @@
     "expected": {
       "status": 400,
       "error": {
-        "code": "REPOSITORY_REQUEST_INVALID",
-        "message": "Unrecognized keys: \"z\", \"a\"",
+        "code": "REPOSITORY_NOT_WORKTREE",
+        "message": "Repository is unavailable.",
         "retryable": false
       }
     }

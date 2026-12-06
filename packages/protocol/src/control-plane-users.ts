@@ -32,19 +32,19 @@ export const ControlPlaneExternalIdentityLoginPolicySchema = z.enum(["existing-o
 export const ControlPlaneExternalIdentityApprovalStatusSchema = z.enum(["pending", "approved", "rejected", "expired"]);
 
 export const ControlPlaneUserNodeScopeSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("all") }).strict(),
+  z.object({ kind: z.literal("all") }),
   z.object({
     kind: z.literal("selected"),
     nodeIds: z.array(z.string().trim().min(1)).max(10_000),
-  }).strict(),
+  }),
 ]);
 
 export const ControlPlaneUserInstanceScopeSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("inherit-node-scope") }).strict(),
+  z.object({ kind: z.literal("inherit-node-scope") }),
   z.object({
     kind: z.literal("selected"),
     instanceIds: z.array(z.string().trim().min(1)).max(10_000),
-  }).strict(),
+  }),
 ]);
 
 export const ControlPlanePermissionDescriptorSchema = z.object({
@@ -55,7 +55,7 @@ export const ControlPlanePermissionDescriptorSchema = z.object({
   name: z.string().trim().min(1).max(160),
   translationKey: z.string().trim().min(1).max(200).optional(),
   description: z.string().trim().min(1).max(500).optional(),
-}).strict();
+});
 
 const GLOBAL_PERMISSION_RESOURCES = new Set(["users", "roles", "identity-providers", "settings", "secrets", "chat-bridges", "public-directory"]);
 export const CONTROL_PLANE_PERMISSION_CATALOG = CONTROL_PLANE_PERMISSION_IDS.map((id) => {
@@ -78,7 +78,7 @@ export const ControlPlaneUserSummarySchema = z.object({
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
   lastLoginAt: z.string().datetime().optional(),
-}).strict();
+});
 
 export const ControlPlaneUserLoginNameSchema = z.string().trim().min(1).max(80).regex(/^[a-zA-Z0-9_.@-]+$/);
 
@@ -86,7 +86,7 @@ export const ControlPlaneUpdateUserInputSchema = z.object({
   displayName: z.string().trim().min(1).max(160).optional(),
   username: ControlPlaneUserLoginNameSchema.optional(),
   status: ControlPlaneUserStatusSchema.optional(),
-}).strict().refine((input) => Object.values(input).some((value) => value !== undefined), {
+}).refine((input) => Object.values(input).some((value) => value !== undefined), {
   message: "At least one user field must be updated.",
 });
 
@@ -102,7 +102,7 @@ export const ControlPlaneLoginIdentitySummarySchema = z.object({
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
   lastUsedAt: z.string().datetime().optional(),
-}).strict().superRefine((identity, context) => {
+}).superRefine((identity, context) => {
   if (identity.kind === "local-password" && !identity.loginName) {
     context.addIssue({ code: "custom", path: ["loginName"], message: "Local password identities require loginName." });
   }
@@ -122,7 +122,7 @@ export const ControlPlaneUserSessionSummarySchema = z.object({
   expiresAt: z.string().datetime(),
   lastSeenAt: z.string().datetime().optional(),
   current: z.boolean().optional(),
-}).strict();
+});
 
 export const ControlPlaneRoleSummarySchema = z.object({
   id: z.string().trim().min(1),
@@ -133,7 +133,7 @@ export const ControlPlaneRoleSummarySchema = z.object({
   permissionIds: z.array(ControlPlanePermissionIdSchema).max(CONTROL_PLANE_PERMISSION_IDS.length),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
-}).strict();
+});
 
 export const ControlPlaneUserAccessGrantSchema = z.object({
   userId: z.string().trim().min(1),
@@ -142,12 +142,12 @@ export const ControlPlaneUserAccessGrantSchema = z.object({
   instanceScope: ControlPlaneUserInstanceScopeSchema.default({ kind: "inherit-node-scope" }),
   authorizationRevision: z.number().int().positive(),
   updatedAt: z.string().datetime(),
-}).strict();
+});
 
 export const ControlPlaneUserDetailSchema = ControlPlaneUserSummarySchema.extend({
   identities: z.array(ControlPlaneLoginIdentitySummarySchema),
   accessGrant: ControlPlaneUserAccessGrantSchema,
-}).strict();
+});
 
 export const ControlPlaneCurrentAuthorizationSchema = z.object({
   userId: z.string().trim().min(1),
@@ -157,7 +157,7 @@ export const ControlPlaneCurrentAuthorizationSchema = z.object({
   nodeScope: ControlPlaneUserNodeScopeSchema,
   instanceScope: ControlPlaneUserInstanceScopeSchema.default({ kind: "inherit-node-scope" }),
   authorizationRevision: z.number().int().positive(),
-}).strict();
+});
 
 export const ControlPlaneIdentityProviderSummarySchema = z.object({
   id: z.string().trim().min(1),
@@ -171,7 +171,7 @@ export const ControlPlaneIdentityProviderSummarySchema = z.object({
   clientSecretConfigured: z.boolean(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
-}).strict().superRefine((provider, context) => {
+}).superRefine((provider, context) => {
   if (provider.kind === "oidc" && !provider.issuer) {
     context.addIssue({ code: "custom", path: ["issuer"], message: "OIDC providers require issuer." });
   }
@@ -189,27 +189,27 @@ export const ControlPlaneExternalIdentityApprovalSummarySchema = z.object({
   decidedByUserId: z.string().trim().min(1).optional(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
-}).strict();
+});
 
 export const ControlPlaneAccessManagementCapabilitySchema = z.object({
   userManagement: z.object({
     users: z.literal(true),
     identities: z.literal(true),
     sessions: z.literal(true),
-  }).strict(),
+  }),
   authentication: z.object({
     externalIdentity: z.object({
       oidc: z.boolean(),
       oauthAdapters: z.array(ControlPlaneIdentityProviderKindSchema).max(20),
-    }).strict().optional(),
-  }).strict(),
+    }).optional(),
+  }),
   authorization: z.object({
     customRoles: z.boolean(),
     nodeScopes: z.literal(true),
     instanceScopes: z.literal(true).optional(),
     authorizationRevisions: z.literal(true),
-  }).strict(),
-}).strict();
+  }),
+});
 
 export type ControlPlanePermissionId = z.infer<typeof ControlPlanePermissionIdSchema>;
 export type ControlPlaneUserNodeScope = z.infer<typeof ControlPlaneUserNodeScopeSchema>;

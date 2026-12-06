@@ -49,7 +49,7 @@ test("access management capabilities normalize through one query boundary", () =
   assert.equal(supportsControlPlaneCustomRoles(wire), true);
   assert.deepEqual(controlPlaneAccessManagementCapabilities(wire), accessManagement);
   assert.deepEqual(normalizeControlPlanePublicCapabilities(wire), { ...baseCapabilities, accessManagement });
-  assert.equal(ControlPlanePublicCapabilitiesSchema.safeParse(wire).success, false);
+  assert.deepEqual(ControlPlanePublicCapabilitiesSchema.parse(wire), normalizeControlPlanePublicCapabilities(wire));
 });
 
 test("cli session capability normalizes through the same capability boundary", () => {
@@ -81,7 +81,7 @@ test("local trust identities project without login name or external provider", (
   });
   assert.equal(identity.kind, "local-trust");
   assert.equal(identity.providerId, undefined);
-  assert.equal(ControlPlaneLoginIdentitySummarySchema.safeParse({ ...identity, passwordHash: "must-not-survive" }).success, false);
+  assert.equal("passwordHash" in ControlPlaneLoginIdentitySummarySchema.parse({ ...identity, passwordHash: "must-not-survive" }), false);
   assert.equal(ControlPlaneLoginIdentitySummarySchema.safeParse({ ...identity, kind: "oauth" }).success, false);
 });
 
@@ -126,11 +126,14 @@ test("cli token exchange keeps the two grants apart and rejects mixed shapes", (
     grantType: CONTROL_PLANE_CLI_DEVICE_CODE_GRANT_TYPE,
     requestId: "cliauth_1",
   }).grantType, CONTROL_PLANE_CLI_DEVICE_CODE_GRANT_TYPE);
-  assert.equal(ControlPlaneCliTokenRequestSchema.safeParse({
+  assert.deepEqual(ControlPlaneCliTokenRequestSchema.parse({
     grantType: CONTROL_PLANE_CLI_DEVICE_CODE_GRANT_TYPE,
     requestId: "cliauth_1",
     codeVerifier: "v".repeat(43),
-  }).success, false);
+  }), {
+    grantType: CONTROL_PLANE_CLI_DEVICE_CODE_GRANT_TYPE,
+    requestId: "cliauth_1",
+  });
   assert.equal(ControlPlaneCliTokenRequestSchema.safeParse({ grantType: "authorization_code", requestId: "cliauth_1" }).success, false);
   assert.equal(ControlPlaneCliAuthorizationErrorCodeSchema.safeParse("CLI_AUTHORIZATION_SLOW_DOWN").success, true);
   assert.equal(ControlPlaneCliAuthorizationErrorCodeSchema.safeParse("CLI_AUTHORIZATION_INVALID_PASSWORD").success, false);
@@ -250,7 +253,7 @@ test("identity provider public model rejects secrets and requires OIDC issuer", 
   };
   assert.equal(ControlPlaneIdentityProviderSummarySchema.safeParse(provider).success, true);
   assert.equal(ControlPlaneIdentityProviderSummarySchema.safeParse({ ...provider, issuer: undefined }).success, false);
-  assert.equal(ControlPlaneIdentityProviderSummarySchema.safeParse({ ...provider, clientSecret: "secret" }).success, false);
+  assert.equal("clientSecret" in ControlPlaneIdentityProviderSummarySchema.parse({ ...provider, clientSecret: "secret" }), false);
 });
 
 test("external identity approvals expose only the review wire model", () => {

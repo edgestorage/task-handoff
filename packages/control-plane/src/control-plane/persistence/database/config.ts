@@ -5,13 +5,13 @@ import type { ControlPlaneStorePaths } from "../paths.ts";
 const SqliteDatabaseConfigSchema = z.object({
   dialect: z.literal("sqlite").default("sqlite"),
   path: z.string().trim().min(1).optional(),
-}).strict();
+});
 
 const PostgresqlDatabaseConfigSchema = z.object({
   dialect: z.literal("postgresql"),
   connectionString: z.string().trim().url(),
   schema: z.string().trim().regex(/^[a-zA-Z_][a-zA-Z0-9_]*$/).default("public"),
-}).strict();
+});
 
 export const ControlPlaneDatabaseConfigSchema = z.discriminatedUnion("dialect", [
   SqliteDatabaseConfigSchema,

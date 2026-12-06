@@ -207,11 +207,14 @@ test("decision and revoke guards carry the current generation and per-object rev
     expectedGeneration: "generation_one",
     expectedDefaultRevision: 3,
   });
-  assert.equal(ThctlInstanceConnectionDefaultSchema.safeParse({
+  assert.deepEqual(ThctlInstanceConnectionDefaultSchema.parse({
     expectedGeneration: "generation_one",
     expectedDefaultRevision: 3,
     controlPlaneId: "must_not_be_client_selected",
-  }).success, false);
+  }), {
+    expectedGeneration: "generation_one",
+    expectedDefaultRevision: 3,
+  });
   assert.equal(ThctlInstanceConnectionDefaultResultSchema.safeParse({
     generation: "generation_one",
     controlPlaneId: "cp_a",
@@ -238,7 +241,7 @@ test("decision and revoke guards carry the current generation and per-object rev
   }).success, true);
 });
 
-test("stream control frames are private, typed, and reject fields outside their boundary", () => {
+test("stream control frames are private, typed, and ignore fields outside their boundary", () => {
   assert.deepEqual(ThctlInstanceStreamControlFrameSchema.parse({
     type: "stream-open",
     streamId: 1,
@@ -254,7 +257,7 @@ test("stream control frames are private, typed, and reject fields outside their 
     path: "/api/controlled-instances",
     headers: { accept: "application/json" },
   });
-  assert.equal(ThctlInstanceStreamControlFrameSchema.safeParse({
+  assert.equal("callId" in ThctlInstanceStreamControlFrameSchema.parse({
     type: "stream-open",
     streamId: 1,
     kind: "http",
@@ -262,7 +265,7 @@ test("stream control frames are private, typed, and reject fields outside their 
     path: "/api/controlled-instances",
     headers: {},
     callId: "must-not-cross-the-boundary",
-  }).success, false);
+  }), false);
   assert.equal(ThctlInstanceStreamControlFrameSchema.safeParse({
     type: "stream-open",
     streamId: 1,

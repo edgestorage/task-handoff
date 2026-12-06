@@ -139,23 +139,23 @@ type NodeStoryRouteOptions = {
   assistantStories?: AssistantStoryService;
 };
 
-const StoryParamsSchema = z.object({ storyId: StoryIdSchema }).strict();
-const StoryDocumentParamsSchema = StoryParamsSchema.extend({ storyPath: z.string().min(1).max(2048) }).strict();
-const StoryAutomationParamsSchema = StoryParamsSchema.extend({ automationId: z.string().trim().min(1).max(120) }).strict();
+const StoryParamsSchema = z.object({ storyId: StoryIdSchema });
+const StoryDocumentParamsSchema = StoryParamsSchema.extend({ storyPath: z.string().min(1).max(2048) });
+const StoryAutomationParamsSchema = StoryParamsSchema.extend({ automationId: z.string().trim().min(1).max(120) });
 const InstanceSessionParamsSchema = z.object({
   id: z.string().trim().min(1).max(120),
   sessionId: z.string().trim().min(1).max(120),
-}).strict();
-const InstanceSessionToolParamsSchema = InstanceSessionParamsSchema.extend({ tool: StoryAgentToolNameSchema }).strict();
-const InstanceSessionThMiniAppToolParamsSchema = InstanceSessionParamsSchema.extend({ tool: ThMiniAppAgentToolNameSchema }).strict();
-const StoryActionParamsSchema = StoryParamsSchema.extend({ actionId: z.string().trim().min(1).max(120) }).strict();
-const StoryDecisionParamsSchema = StoryParamsSchema.extend({ decisionId: z.string().trim().min(1).max(160) }).strict();
-const StoryPathQuerySchema = z.object({ storyPath: StoryPathSchema }).strict();
+});
+const InstanceSessionToolParamsSchema = InstanceSessionParamsSchema.extend({ tool: StoryAgentToolNameSchema });
+const InstanceSessionThMiniAppToolParamsSchema = InstanceSessionParamsSchema.extend({ tool: ThMiniAppAgentToolNameSchema });
+const StoryActionParamsSchema = StoryParamsSchema.extend({ actionId: z.string().trim().min(1).max(120) });
+const StoryDecisionParamsSchema = StoryParamsSchema.extend({ decisionId: z.string().trim().min(1).max(160) });
+const StoryPathQuerySchema = z.object({ storyPath: StoryPathSchema });
 const StoryWriteQuerySchema = StoryPathQuerySchema.extend({
   title: z.string().trim().min(1).max(240).optional(),
   expectedRevision: z.string().regex(/^[a-f0-9]{64}$/).optional(),
-}).strict();
-const StoryToolResolutionQuerySchema = z.object({ storyId: StoryIdSchema }).strict();
+});
+const StoryToolResolutionQuerySchema = z.object({ storyId: StoryIdSchema });
 
 function bearerToken(headers: Record<string, unknown>) {
   const authorization = headers.authorization;
@@ -276,7 +276,7 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
   }
 
   app.get("/api/node-agent/stories", async (request) => {
-    const query = z.object({ excludeAssistantStories: z.enum(["true", "false"]).optional() }).strict().parse(request.query);
+    const query = z.object({ excludeAssistantStories: z.enum(["true", "false"]).optional() }).parse(request.query);
     const stories = await store.list();
     if (query.excludeAssistantStories !== "true") return { data: { stories } };
     if (!options.assistantStories) throw Object.assign(new Error("Assistant Stories are unavailable."), { code: "ASSISTANT_STORY_UNAVAILABLE", statusCode: 503 });
@@ -307,10 +307,10 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
   }
 
   app.get("/api/node-agent/instances/:id/assistant-story-policy", async (request) => {
-    const { id } = z.object({ id: z.string().trim().min(1).max(120) }).strict().parse(request.params);
+    const { id } = z.object({ id: z.string().trim().min(1).max(120) }).parse(request.params);
     state.authenticateInstance(id, bearerToken(request.headers));
     if (!options.assistantStories) return { data: AssistantStoryExecutionPolicySchema.parse({ assistant: false }) };
-    const { storyId } = z.object({ storyId: StoryIdSchema }).strict().parse(request.query);
+    const { storyId } = z.object({ storyId: StoryIdSchema }).parse(request.query);
     const policy = await options.assistantStories.executionPolicy(storyId, id);
     if (!policy) return { data: AssistantStoryExecutionPolicySchema.parse({ assistant: false }) };
     return {
@@ -375,7 +375,7 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
     const { id, storyId } = z.object({
       id: z.string().trim().min(1).max(120),
       storyId: StoryIdSchema,
-    }).strict().parse(request.params);
+    }).parse(request.params);
     state.authenticateInstance(id, bearerToken(request.headers));
     if (!options.contextResolution) throw Object.assign(new Error("Story context resolution is unavailable."), { code: "STORY_CONTEXT_UNAVAILABLE", statusCode: 503 });
     const input = StoryContextResolveInputSchema.omit({ storyId: true }).parse(request.body || {});
@@ -573,7 +573,7 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
   });
 
   app.get("/api/node-agent/instances/:id/story-agent-tools", async (request) => {
-    const { id } = z.object({ id: z.string().trim().min(1).max(120) }).strict().parse(request.params);
+    const { id } = z.object({ id: z.string().trim().min(1).max(120) }).parse(request.params);
     const { storyId } = StoryToolResolutionQuerySchema.parse(request.query);
     state.authenticateInstance(id, bearerToken(request.headers));
     if (!options.toolPolicy) throw Object.assign(new Error("Story Agent Tool policy is unavailable."), { code: "STORY_AGENT_TOOL_POLICY_UNAVAILABLE", statusCode: 503 });
@@ -581,7 +581,7 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
   });
 
   app.get("/api/node-agent/instances/:id/th-mini-app-agent-tools", async (request) => {
-    const { id } = z.object({ id: z.string().trim().min(1).max(120) }).strict().parse(request.params);
+    const { id } = z.object({ id: z.string().trim().min(1).max(120) }).parse(request.params);
     const instance = state.authenticateInstance(id, bearerToken(request.headers));
     const available = Boolean(options.thMiniApps) && supportsControlledInstanceThMiniApps(instance.capabilities);
     const debugAvailable = available
@@ -632,7 +632,7 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
     if (!options.thMiniApps || !supportsControlledInstanceThMiniApps(instance.capabilities)) {
       throw Object.assign(new Error("TH Mini App Agent tools are unavailable."), { code: "TH_MINI_APP_AGENT_TOOLS_UNAVAILABLE", statusCode: 503 });
     }
-    const body = z.object({ input: z.unknown() }).strict().parse(request.body || {});
+    const body = z.object({ input: z.unknown() }).parse(request.body || {});
     if (tool === "th_mini_app_list") {
       const { page, pageSize } = ThMiniAppAgentListInputSchema.parse(body.input ?? {});
       const apps = await options.thMiniApps.listAgentApps(id);
@@ -747,7 +747,7 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
     const token = bearerToken(request.headers);
     const story = await storyForSession(state, store, id, sessionId, token, options.aiSessionProjection);
     await options.toolPolicy?.assertEnabled(story.id, tool);
-    const body = z.object({ input: z.unknown() }).strict().parse(request.body || {});
+    const body = z.object({ input: z.unknown() }).parse(request.body || {});
     const input = STORY_AGENT_TOOL_SCHEMAS[tool].input.parse(body.input ?? {});
     if (tool === "story_delete_content") {
       const { storyPath, expectedRevision } = StoryContentDeleteInputSchema.parse(input);
@@ -898,7 +898,7 @@ export function registerNodeStoryRoutes(app: FastifyInstance, state: NodeAgentSt
   app.put("/api/node-agent/instances/:id/ai-sessions/:sessionId/story", async (request) => {
     const { id, sessionId } = InstanceSessionParamsSchema.parse(request.params);
     const instance = state.requireInstance(id);
-    const body = z.object({ storyId: StoryIdSchema.nullable() }).strict().parse(request.body || {});
+    const body = z.object({ storyId: StoryIdSchema.nullable() }).parse(request.body || {});
     if (body.storyId) {
       const story = await store.get(body.storyId);
       if (!story) throw Object.assign(new Error("Story belongs to another node or was not found."), { code: "STORY_NODE_MISMATCH", statusCode: 409 });

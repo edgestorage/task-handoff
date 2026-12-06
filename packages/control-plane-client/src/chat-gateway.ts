@@ -53,7 +53,7 @@ export function createControlPlaneChatGatewayApi(transport: ControlPlaneClientTr
       return requestData(`${bridgePath(bridgeId)}/stop`, ChatGatewayStatusSchema, jsonRequest("POST", {}));
     },
     removeBridge(bridgeId: string) {
-      return requestData(bridgePath(bridgeId), z.object({ deleted: z.boolean() }).strict(), jsonRequest("DELETE"));
+      return requestData(bridgePath(bridgeId), z.object({ deleted: z.boolean() }), jsonRequest("DELETE"));
     },
     listSessions(signal?: AbortSignal) {
       return requestData("/api/chat/sessions", z.array(ChatSessionBindingSchema), { signal });

@@ -6,7 +6,6 @@ import { aiSessionUserMessageSegments, joinAiSessionUserMessageText } from "../s
 
 const compactPrompt = fs.readFileSync(new URL("../src/components/ai-session/AiSessionCompactPrompt.vue", import.meta.url), "utf8");
 const userMessageBlock = fs.readFileSync(new URL("../src/components/ai-session/AiSessionUserMessageBlock.vue", import.meta.url), "utf8");
-const flip = fs.readFileSync(new URL("../src/components/ai-session/aiSessionUserMessageFlip.ts", import.meta.url), "utf8");
 
 test("user message groups keep every steer message in order", () => {
   const messages = [
@@ -37,26 +36,37 @@ test("empty text messages without attachments do not create blank blocks", () =>
   assert.deepEqual(segments.map((message) => message.id), ["keep"]);
 });
 
-test("hover and focus only change the active message and leaving does not reset it", () => {
-  assert.match(userMessageBlock, /@mouseenter="activate"/);
-  assert.match(userMessageBlock, /@focusin="activate"/);
-  assert.doesNotMatch(userMessageBlock, /@mouseleave/);
-  assert.match(compactPrompt, /async function activateMessage\(messageId: string\) \{[\s\S]*?activeMessageId\.value = messageId;[\s\S]*?\}/);
-  assert.match(compactPrompt, /messages\.value\.some\(\(message\) => message\.id === activeMessageId\.value\)[\s\S]*activeMessageId\.value = messages\.value\[0\]\?\.id \|\| ""/);
+test("compact prompt keeps the first message and only the latest adjustment", () => {
+  assert.match(compactPrompt, /const firstMessage = computed\(\(\) => messages\.value\[0\]\);/);
+  assert.match(compactPrompt, /const adjustments = computed\(\(\) => messages\.value\.slice\(1\)\);/);
+  assert.match(compactPrompt, /const middleAdjustments = computed\(\(\) => adjustments\.value\.slice\(0, -1\)\);/);
+  assert.match(compactPrompt, /const lastAdjustment = computed\(\(\) => adjustments\.value\[adjustments\.value\.length - 1\]\);/);
+  assert.match(compactPrompt, /<AiSessionUserMessageBlock\s+v-if="firstMessage"[\s\S]*?:message="firstMessage"/);
+  assert.match(compactPrompt, /class="ai-session-user-prompt-history-content"[\s\S]*?v-for="message in middleAdjustments"/);
+  assert.match(compactPrompt, /<\/Transition>[\s\S]*?<AiSessionUserMessageBlock\s+v-if="lastAdjustment"[\s\S]*?:message="lastAdjustment"/);
 });
 
-test("message blocks use left-aligned short dividers and hide inactive footer space", () => {
-  assert.match(userMessageBlock, /class="ai-session-user-message-block-actions-reveal"[\s\S]*:class="\{ 'is-active': active \}"/);
-  assert.match(userMessageBlock, /\.ai-session-user-message-block \+ \.ai-session-user-message-block::before \{[\s\S]*?width: 44px;[\s\S]*?height: 1px;[\s\S]*?margin: 0 0 6px;[\s\S]*?background: var\(--line-subtle\);/);
+test("adjustment history follows the processed disclosure indent and animates disclosure", () => {
+  assert.match(compactPrompt, /class="ai-session-user-prompt-history-toggle"[\s\S]*?:aria-expanded="historyExpanded"[\s\S]*?t\("sessions\.detail\.adjustmentHistory"\)/);
+  assert.match(compactPrompt, /<Transition\s+name="prompt-history-disclosure"[\s\S]*?@before-enter="prepareDisclosureEnter"[\s\S]*?@after-leave="finishDisclosureLeave"/);
+  assert.match(compactPrompt, /\.ai-session-user-prompt-history \{[\s\S]*?padding-left: 7px;/);
+  assert.match(compactPrompt, /\.ai-session-user-prompt-history-content \{[\s\S]*?gap: 12px;[\s\S]*?padding: 0 0 0 12px;[\s\S]*?border-left: 1px solid var\(--line-subtle\);/);
+  assert.match(compactPrompt, /\.prompt-history-disclosure-enter-active,[\s\S]*?transition: height 180ms ease, opacity 180ms ease;/);
+  assert.doesNotMatch(userMessageBlock, /user-message-block \+ \.ai-session-user-message-block::before/);
+});
+
+test("compact prompt owns one time and copy action for the whole prompt", () => {
+  assert.match(compactPrompt, /class="ai-session-compact-prompt-actions"[\s\S]*?class="ai-session-compact-prompt-time"[\s\S]*?class="ai-session-compact-prompt-copy"[\s\S]*?@click="copyPrompt"/);
+  assert.match(compactPrompt, /const text = joinAiSessionUserMessageText\(messages\.value\);/);
+  assert.match(compactPrompt, /navigator\.clipboard\.writeText\(text\)/);
+  assert.equal((compactPrompt.match(/:show-meta="false"/g) || []).length, 3);
+  assert.doesNotMatch(compactPrompt, /captureAiSessionUserMessagePositions|animateAiSessionUserMessagePositions/);
+});
+
+test("message blocks hide their own metadata on request without adding dividers", () => {
+  assert.match(userMessageBlock, /v-if="showMeta \|\| \(collapsible && hasOverflow\)"[\s\S]*?class="ai-session-user-message-block-actions-reveal"/);
+  assert.match(userMessageBlock, /v-if="showMeta && timestamp"[\s\S]*?class="ai-session-user-prompt-time"/);
+  assert.match(userMessageBlock, /v-if="showMeta"[\s\S]*?class="ai-session-user-prompt-copy"/);
   assert.doesNotMatch(userMessageBlock, />\s*----\s*</);
   assert.match(userMessageBlock, /\.ai-session-user-message-block-actions-reveal \{[\s\S]*?display: none;/);
-  assert.match(userMessageBlock, /\.ai-session-user-message-block-actions-reveal\.is-active \{[\s\S]*?display: block;[\s\S]*?animation: ai-session-user-message-actions-in 140ms ease-out;/);
-});
-
-test("active message changes animate positions with transforms instead of changing group height", () => {
-  assert.match(compactPrompt, /const previous = captureAiSessionUserMessagePositions\(contentElement\.value\);[\s\S]*?activeMessageId\.value = messageId;[\s\S]*?await nextTick\(\);[\s\S]*?animateAiSessionUserMessagePositions\(contentElement\.value, previous\);/);
-  assert.match(flip, /const offset = previousTop - block\.getBoundingClientRect\(\)\.top;/);
-  assert.match(flip, /transform: `translateY\(\$\{offset\}px\)`/);
-  assert.match(flip, /duration: 180, easing: "cubic-bezier\(0\.22, 1, 0\.36, 1\)"/);
-  assert.doesNotMatch(userMessageBlock, /grid-template-rows/);
 });

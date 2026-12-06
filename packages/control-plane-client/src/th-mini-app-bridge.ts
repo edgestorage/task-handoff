@@ -45,8 +45,7 @@ export const ThMiniAppBridgeHandshakeSchema = z
     version: z.literal(TH_MINI_APP_BRIDGE_HANDSHAKE_VERSION),
     type: z.literal("hello"),
     nonce: z.string().min(32).max(200),
-  })
-  .strict();
+  });
 export type ThMiniAppBridgeHandshake = z.infer<typeof ThMiniAppBridgeHandshakeSchema>;
 
 /** Native WebView envelope. The App sees the SDK message, never the Bridge ID. */
@@ -54,8 +53,7 @@ export const ThMiniAppWebViewBridgeRequestSchema = z
   .object({
     token: z.string().min(16).max(200),
     request: ThMiniAppSdkRequestSchema,
-  })
-  .strict();
+  });
 export type ThMiniAppWebViewBridgeRequest = z.infer<typeof ThMiniAppWebViewBridgeRequestSchema>;
 
 type ThMiniAppBridgeSdkApi = Pick<ControlPlaneThMiniAppsApi, "invokeBridge" | "cancelBridge" | "catalogBridge">;

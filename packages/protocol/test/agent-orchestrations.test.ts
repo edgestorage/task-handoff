@@ -78,8 +78,8 @@ test("Cycle detection returns the offending path and clears acyclic graphs", () 
   }), ["a", "b", "c", "a"]);
 });
 
-test("Orchestration writes are strict while reads tolerate additive unknown fields", () => {
-  assert.equal(AgentOrchestrationSchema.safeParse({ ...orchestration(), future: true }).success, false);
+test("Orchestration reads tolerate additive unknown fields", () => {
+  assert.deepEqual(AgentOrchestrationSchema.parse({ ...orchestration(), future: true }), orchestration());
   assert.equal(AgentOrchestrationCreateInputSchema.safeParse({
     name: "Release checks",
     agentIds: ["agent_entry"],

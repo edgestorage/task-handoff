@@ -20,7 +20,7 @@ import {
 const UPDATE_PREFLIGHT_TTL_MS = 10 * 60 * 1_000;
 const UPDATE_WORKER_CLAIM_TIMEOUT_MS = 5_000;
 const UPDATE_WORKER_CLAIM_POLL_MS = 50;
-const NodeAgentApplyUpdateRequestSchema = ApplyUpdateRequestSchema.strict();
+const NodeAgentApplyUpdateRequestSchema = ApplyUpdateRequestSchema;
 
 type Options = {
   nodeId: string;

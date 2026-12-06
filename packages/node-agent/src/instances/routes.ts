@@ -20,7 +20,7 @@ import {
 
 const InstanceFleetQuerySchema = z.object({
   projection: z.literal("directory").optional(),
-}).strict();
+});
 
 function instanceFleetEtag(instances: ControlledInstance[]) {
   const digest = createHash("sha256")

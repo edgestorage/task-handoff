@@ -74,8 +74,7 @@ export const ThMiniAppDebugSessionBindingInputSchema = z
     bridgeSessionId: DebugRefSchema,
     openingLeaseId: DebugRefSchema,
     actorRef: DebugRefSchema,
-  })
-  .strict();
+  });
 export const ThMiniAppDebugSessionBindingSchema = ThMiniAppDebugSessionBindingInputSchema.strip();
 export type ThMiniAppDebugSessionBinding = z.infer<typeof ThMiniAppDebugSessionBindingSchema>;
 
@@ -91,8 +90,7 @@ export const ThMiniAppDebugRequestBindingInputSchema = z
     revision: z.number().int().positive(),
     frontendDigest: ThMiniAppDigestSchema,
     backendDigest: ThMiniAppDigestSchema.optional(),
-  })
-  .strict();
+  });
 export const ThMiniAppDebugRequestBindingSchema = ThMiniAppDebugRequestBindingInputSchema.strip();
 export type ThMiniAppDebugRequestBinding = z.infer<typeof ThMiniAppDebugRequestBindingSchema>;
 
@@ -125,26 +123,22 @@ export const ThMiniAppDebugSessionCreateInputSchema = z
   .object({
     requestRef: DebugRefSchema,
     binding: ThMiniAppDebugSessionBindingInputSchema,
-  })
-  .strict();
+  });
 export type ThMiniAppDebugSessionCreateInput = z.infer<typeof ThMiniAppDebugSessionCreateInputSchema>;
 
 export const ThMiniAppDebugSessionQuerySchema = z
-  .object({ debugSessionRef: DebugRefSchema })
-  .strict();
+  .object({ debugSessionRef: DebugRefSchema });
 export type ThMiniAppDebugSessionQuery = z.infer<typeof ThMiniAppDebugSessionQuerySchema>;
 
 export const ThMiniAppDebugAttachInputSchema = z
   .object({
     debugSessionRef: DebugRefSchema,
     targetRef: DebugRefSchema,
-  })
-  .strict();
+  });
 export type ThMiniAppDebugAttachInput = z.infer<typeof ThMiniAppDebugAttachInputSchema>;
 
 export const ThMiniAppDebugCloseInputSchema = z
-  .object({ debugSessionRef: DebugRefSchema })
-  .strict();
+  .object({ debugSessionRef: DebugRefSchema });
 export type ThMiniAppDebugCloseInput = z.infer<typeof ThMiniAppDebugCloseInputSchema>;
 
 export const ThMiniAppDebugAccessInputSchema = z
@@ -153,7 +147,6 @@ export const ThMiniAppDebugAccessInputSchema = z
     expectedRevision: z.number().int().positive().optional(),
     requestRef: DebugRefSchema.optional(),
   })
-  .strict()
   .superRefine((value, context) => {
     const isNewRequest = value.appId !== undefined || value.expectedRevision !== undefined;
     if (value.requestRef !== undefined && isNewRequest) {
@@ -291,16 +284,14 @@ export type ThMiniAppDebugRequestSnapshot = z.infer<typeof ThMiniAppDebugRequest
 export const ThMiniAppDebugHostRequestInputSchema = z
   .object({
     expectedRevision: z.number().int().positive(),
-  })
-  .strict();
+  });
 export type ThMiniAppDebugHostRequestInput = z.infer<typeof ThMiniAppDebugHostRequestInputSchema>;
 
 export const ThMiniAppDebugClaimInputSchema = z
   .object({
     requestRef: DebugRefSchema,
     hostRef: DebugRefSchema,
-  })
-  .strict();
+  });
 export type ThMiniAppDebugClaimInput = z.infer<typeof ThMiniAppDebugClaimInputSchema>;
 
 export const ThMiniAppDebugClaimResultSchema = z
@@ -333,8 +324,7 @@ export const ThMiniAppDebugSessionActivateInputSchema = z
     viewId: DebugRefSchema,
     bridgeSessionId: DebugRefSchema,
     openingLeaseId: DebugRefSchema,
-  })
-  .strict();
+  });
 export type ThMiniAppDebugSessionActivateInput = z.infer<typeof ThMiniAppDebugSessionActivateInputSchema>;
 
 /** Returned only to the trusted Electron renderer host. */
@@ -362,12 +352,12 @@ export const ThMiniAppDebugHostClientMessageSchema = z.discriminatedUnion("type"
     type: z.literal("register"),
     debugSessionRef: DebugRefSchema,
     targetRef: DebugRefSchema,
-  }).strict(),
+  }),
   z.object({
     type: z.literal("event"),
     method: z.string().trim().min(1).max(240),
     params: z.unknown().optional(),
-  }).strict(),
+  }),
   z.object({
     type: z.literal("response"),
     id: z.number().int().nonnegative(),
@@ -377,13 +367,13 @@ export const ThMiniAppDebugHostClientMessageSchema = z.discriminatedUnion("type"
       message: z.string().min(1).max(4_000),
       data: z.unknown().optional(),
     }).strip().optional(),
-  }).strict(),
+  }),
   z.object({
     type: z.literal("bridge-request"),
     requestId: DebugRefSchema,
     request: ThMiniAppSdkRequestSchema,
-  }).strict(),
-  z.object({ type: z.literal("close"), reason: z.string().max(240).optional() }).strict(),
+  }),
+  z.object({ type: z.literal("close"), reason: z.string().max(240).optional() }),
 ]);
 export type ThMiniAppDebugHostClientMessage = z.infer<typeof ThMiniAppDebugHostClientMessageSchema>;
 

@@ -78,11 +78,13 @@ test("public protocol versions use independent YYYY-MM-DD constants", () => {
 test("account API projections contain only client-visible fields", () => {
   const profile = { id: "account_a", email: "USER@example.com", emailVerified: true, hasPassword: true, status: "active", createdAt: at };
   assert.equal(AccountPublicProfileSchema.parse(profile).email, "user@example.com");
-  assert.equal(AccountPublicProfileSchema.safeParse({ ...profile, passwordHash: "leak" }).success, false);
+  assert.equal("passwordHash" in AccountPublicProfileSchema.parse({ ...profile, passwordHash: "leak" }), false);
 
   const device = { id: "session_a", kind: "mobile", deviceName: "Phone", createdAt: at, expiresAt: at };
   assert.deepEqual(DeviceSessionSchema.parse(device), device);
-  assert.equal(DeviceSessionSchema.safeParse({ ...device, accountId: "account_a", tokenFamilyId: "family_a" }).success, false);
+  const projectedDevice = DeviceSessionSchema.parse({ ...device, accountId: "account_a", tokenFamilyId: "family_a" });
+  assert.equal("accountId" in projectedDevice, false);
+  assert.equal("tokenFamilyId" in projectedDevice, false);
   // Control Planes sign in as their own device session, so the public device list must
   // keep accepting the kind the cloud service returns for them.
   assert.equal(DeviceSessionSchema.safeParse({ ...device, kind: "control-plane", platform: "control-plane" }).success, true);
@@ -98,7 +100,7 @@ test("public package does not export Cloud persistence or credential models", ()
 test("node relay v2 contracts are additive and keep the allocation winner opaque", () => {
   const v1Request = { nodeId: "node_machine", refreshControlPlaneIds: ["control_plane_a"] };
   assert.equal(NodeRelayAllocationRequestSchema.safeParse(v1Request).success, true);
-  assert.equal(NodeRelayAllocationRequestSchema.safeParse({ ...v1Request, probeEvidence: { measurements: [] } }).success, false);
+  assert.deepEqual(NodeRelayAllocationRequestSchema.parse({ ...v1Request, probeEvidence: { measurements: [] } }), v1Request);
 
   const targets = {
     targets: [
@@ -109,7 +111,7 @@ test("node relay v2 contracts are additive and keep the allocation winner opaque
   };
   assert.deepEqual(NodeRelayProbeTargetsResponseSchema.parse(targets), targets);
   assert.equal(NodeRelayProbeTargetsResponseSchema.safeParse({ targets: Array.from({ length: 11 }, () => targets.targets[0]) }).success, false);
-  assert.equal(NodeRelayProbeTargetsResponseSchema.safeParse({ targets: [{ ...targets.targets[0], claimGrant: "leak" }] }).success, false);
+  assert.equal("claimGrant" in NodeRelayProbeTargetsResponseSchema.parse({ targets: [{ ...targets.targets[0], claimGrant: "leak" }] }).targets[0], false);
 
   const v2Request = {
     nodeId: "node_machine",
@@ -119,11 +121,11 @@ test("node relay v2 contracts are additive and keep the allocation winner opaque
     },
   };
   assert.deepEqual(NodeRelayAllocationRequestV2Schema.parse(v2Request), v2Request);
-  assert.equal(NodeRelayAllocationRequestV2Schema.safeParse({ ...v2Request, batchId: "batch_a" }).success, false);
-  assert.equal(NodeRelayAllocationRequestV2Schema.safeParse({ ...v2Request, unexpected: true }).success, false);
+  assert.equal("batchId" in NodeRelayAllocationRequestV2Schema.parse({ ...v2Request, batchId: "batch_a" }), false);
+  assert.equal("unexpected" in NodeRelayAllocationRequestV2Schema.parse({ ...v2Request, unexpected: true }), false);
   assert.equal(NodeRelayAllocationRequestV2Schema.safeParse({ ...v2Request, probeEvidence: { measurements: [{ ...v2Request.probeEvidence.measurements[0], rttMs: -1 }] } }).success, false);
   assert.equal(NodeRelayAllocationErrorSchema.safeParse({ error: { code: "NODE_RELAY_ADAPTIVE_SELECTION_UNSUPPORTED", message: "Not available." } }).success, true);
-  assert.equal(NodeRelayAllocationErrorSchema.safeParse({ error: { code: "NO", message: "Not available.", secret: "leak" } }).success, false);
+  assert.equal("secret" in NodeRelayAllocationErrorSchema.parse({ error: { code: "NO", message: "Not available.", secret: "leak" } }).error, false);
 });
 
 test("binding directory excludes node, instance, endpoint, and business state", () => {
@@ -140,19 +142,20 @@ test("binding directory excludes node, instance, endpoint, and business state", 
     expiresAt: at,
   };
   assert.equal(BindingChallengeCapabilitySchema.safeParse(challenge).success, true);
-  assert.equal(BindingChallengeCapabilitySchema.safeParse({ ...challenge, nodeId: "node_a" }).success, false);
+  assert.equal("nodeId" in BindingChallengeCapabilitySchema.parse({ ...challenge, nodeId: "node_a" }), false);
 
   const entry = { bindingId: "binding_a", controlPlaneId: "control_plane_a", displayName: { default: "Office" }, publicKeyFingerprint: fingerprint, bindingRevision: 1, remoteAccess: "enabled", relayUsageBytes: 0 };
   assert.equal(ControlPlaneDirectoryEntrySchema.safeParse(entry).success, true);
   for (const forbidden of [{ nodeId: "node_a" }, { instanceId: "instance_a" }, { business: "online" }, { endpoint: "http://127.0.0.1:8091" }]) {
-    assert.equal(ControlPlaneDirectoryEntrySchema.safeParse({ ...entry, ...forbidden }).success, false);
+    const parsed = ControlPlaneDirectoryEntrySchema.parse({ ...entry, ...forbidden });
+    for (const key of Object.keys(forbidden)) assert.equal(key in parsed, false);
   }
 });
 
 test("ticket, registration, and relay contracts bind authority identities", () => {
   const ticket = { protocolVersion: OUTBOUND_CONNECTION_PROTOCOL_VERSION, audience: OfficialAudience.ControlPlaneAccess, ticketId: "ticket_a", accountId: "account_a", deviceSessionId: "session_mobile", controlPlaneId: "control_plane_a", bindingId: "binding_a", bindingRevision: 2, targetPublicKeyFingerprint: fingerprint, nonce: "n".repeat(16), trafficClasses: ["interactive"], ownerAccountId: "account_a", accessMode: "owner", accessRoleId: "role_admin", issuedAt: at, expiresAt: at, signature: "s".repeat(32) };
   assert.equal(AccessTicketSchema.safeParse(ticket).success, true);
-  assert.equal(AccessTicketSchema.safeParse({ ...ticket, endpoint: "tcp://node:1" }).success, false);
+  assert.equal("endpoint" in AccessTicketSchema.parse({ ...ticket, endpoint: "tcp://node:1" }), false);
 
   const attach = { protocolVersion: RELAY_FRAMING_PROTOCOL_VERSION, audience: OfficialAudience.RelayClientAttach, allocationId: "allocation_a", relayId: "relay_a", role: "client", controlPlaneId: "control_plane_a", accountId: "account_a", deviceSessionId: "session_mobile", bindingId: "binding_a", ticketId: "ticket_a", bindingRevision: 2, trafficClass: "interactive", nonce: "n".repeat(16), ownerAccountId: "account_a", accessMode: "owner", accessRoleId: "role_admin", issuedAt: at, expiresAt: at, signature: "s".repeat(32) };
   assert.equal(RelayAttachCapabilitySchema.safeParse(attach).success, true);
@@ -192,7 +195,9 @@ test("v2 registration uses a Coordinator challenge and keeps rejection codes ext
     signature: "s".repeat(32),
   };
   assert.equal(OutboundConnectionRegistrationV2Schema.safeParse(base).success, true);
-  assert.equal(OutboundConnectionRegistrationV2Schema.safeParse({ ...base, issuedAt: at, expiresAt: at }).success, false);
+  const v2WithTimestamps = OutboundConnectionRegistrationV2Schema.parse({ ...base, issuedAt: at, expiresAt: at });
+  assert.equal("issuedAt" in v2WithTimestamps, false);
+  assert.equal("expiresAt" in v2WithTimestamps, false);
   assert.equal(OutboundConnectionRegistrationV2Schema.safeParse({ ...base, challengeId: undefined }).success, false);
   assert.equal(OutboundConnectionRegistrationV2Schema.safeParse({ ...base, bindingId: "binding_a" }).success, false);
   assert.equal(OutboundConnectionRegistrationSchema.safeParse(base).success, false, "the v1 schema must not accept v2 registrations");
@@ -237,16 +242,16 @@ test("shared authority fields are complete and resource-role scoped", () => {
   assert.equal(AccessTicketSchema.safeParse({ ...ownerTicket, accessMode: "shared" }).success, false);
   assert.equal(AccessTicketSchema.safeParse({ ...sharedTicket, shareRevision: undefined }).success, false);
   assert.equal(AccessTicketSchema.safeParse({ ...sharedTicket, accessRoleId: "viewer" }).success, false);
-  assert.equal(AccessTicketSchema.safeParse({ ...sharedTicket, shareRole: "use" }).success, false);
+  assert.equal("shareRole" in AccessTicketSchema.parse({ ...sharedTicket, shareRole: "use" }), false);
   assert.equal(AccessTicketSchema.safeParse({ ...sharedTicket, ownerAccountId: "account_grantee" }).success, false);
 
   const attach = { protocolVersion: RELAY_FRAMING_PROTOCOL_VERSION, audience: OfficialAudience.RelayClientAttach, allocationId: "allocation_a", relayId: "relay_a", role: "client", controlPlaneId: "control_plane_a", accountId: "account_grantee", deviceSessionId: "session_a", bindingId: "binding_a", ticketId: "ticket_shared", bindingRevision: 2, trafficClass: "interactive", nonce: "n".repeat(16), issuedAt: at, expiresAt: at, signature: "s".repeat(32), ownerAccountId: "account_owner", accessMode: "shared", shareGrantId: "share_a", shareRevision: 3, accessRoleId: "role_operator" };
   assert.equal(RelayAttachCapabilitySchema.safeParse(attach).success, true);
   assert.equal(RelayAttachCapabilitySchema.safeParse({ ...attach, accessRoleId: undefined }).success, false);
   assert.equal(RelayAttachCapabilitySchema.safeParse({ ...attach, accessRoleId: "operator" }).success, false);
-  assert.equal(RelayAttachCapabilitySchema.safeParse({ ...attach, shareRole: "use" }).success, false);
+  assert.equal("shareRole" in RelayAttachCapabilitySchema.parse({ ...attach, shareRole: "use" }), false);
   assert.equal(RelayAttachCapabilitySchema.safeParse({ ...attach, shareGrantId: undefined }).success, false);
-  assert.equal(RelayAttachCapabilitySchema.safeParse({ ...attach, shareRole: "use" }).success, false);
+  assert.equal("shareRole" in RelayAttachCapabilitySchema.parse({ ...attach, shareRole: "use" }), false);
 });
 
 test("node grants and revocations carry complete shared node authority", () => {
@@ -254,7 +259,7 @@ test("node grants and revocations carry complete shared node authority", () => {
   const nodeAttach = { protocolVersion: RELAY_FRAMING_PROTOCOL_VERSION, channelKind: "node", audience: OfficialAudience.RelayControlPlaneAttach, allocationId: "allocation_node", relayId: "relay_a", role: "control-plane", controlPlaneId: "control_plane_a", accountId: "account_grantee", bindingId: "binding_a", bindingRevision: 2, nodeHandle: "node_alpha", trafficClass: "interactive", nonce: "n".repeat(16), issuedAt: at, expiresAt: at, signature: "s".repeat(32), ...shared };
   assert.equal(RelayNodeChannelAttachCapabilitySchema.safeParse(nodeAttach).success, true);
   assert.equal(RelayNodeChannelAttachCapabilitySchema.safeParse({ ...nodeAttach, shareRole: "viewer" }).success, false);
-  assert.equal(RelayNodeChannelAttachCapabilitySchema.safeParse({ ...nodeAttach, accessRoleId: "role_admin" }).success, false);
+  assert.equal("accessRoleId" in RelayNodeChannelAttachCapabilitySchema.parse({ ...nodeAttach, accessRoleId: "role_admin" }), false);
   assert.equal(RelayNodeChannelAttachCapabilitySchema.safeParse({ ...nodeAttach, accessMode: undefined }).success, false);
 
   const claimGrant = { protocolVersion: RELAY_FRAMING_PROTOCOL_VERSION, audience: OfficialAudience.RelayNodeClaimGrant, grantId: "grant_a", allocationId: "allocation_node", nodeHandle: "node_alpha", controlPlaneId: "control_plane_a", accountId: "account_grantee", bindingId: "binding_a", bindingRevision: 2, relayId: "relay_a", relayRegion: "test", relayUrl: "https://relay.example.test", nonce: "n".repeat(16), issuedAt: at, expiresAt: at, controlPlanePublicKey: "p".repeat(43), ...shared };
@@ -475,7 +480,7 @@ test("device auth, trust outcomes and handshake replies reject unsupported wire 
   const device = { name: "Future device", kind: "embedded-client", platform: "harmony.next" };
   assert.equal(CloudDeviceAuthSchema.safeParse({ protocolVersion: CLOUD_DEVICE_AUTH_PROTOCOL_VERSION, device, signature: "s".repeat(86) }).success, true);
   assert.equal(CloudDeviceAuthSchema.safeParse({ protocolVersion: CLOUD_DEVICE_AUTH_PROTOCOL_VERSION, device, signature: "s".repeat(85) }).success, false);
-  assert.equal(CloudDeviceAuthSchema.safeParse({ protocolVersion: CLOUD_DEVICE_AUTH_PROTOCOL_VERSION, device, signature: "s".repeat(86), secret: "leak" }).success, false);
+  assert.equal("secret" in CloudDeviceAuthSchema.parse({ protocolVersion: CLOUD_DEVICE_AUTH_PROTOCOL_VERSION, device, signature: "s".repeat(86), secret: "leak" }), false);
   assert.equal(ClientHelloSchema.safeParse({ ticketId: "ticket_a", deviceSessionId: "device_a", clientEphemeralPublicKey: "e".repeat(43) }).success, true);
   assert.equal(ClientHelloSchema.safeParse({ ticketId: "ticket_a", deviceSessionId: "device_a", clientEphemeralPublicKey: "e".repeat(43), trustRetry: true }).success, true);
   assert.equal(ClientHelloSchema.safeParse({ ticketId: "ticket_a", deviceSessionId: "device_a", clientEphemeralPublicKey: "e".repeat(43), trustRetry: false }).success, false);
@@ -505,7 +510,7 @@ test("device auth, trust outcomes and handshake replies reject unsupported wire 
   assert.equal(CloudClientHandshakeReplySchema.safeParse({ ...outcome, state: "rejected", reason: "admin-rejected", requestId: undefined }).success, true);
   assert.equal(CloudClientHandshakeReplySchema.safeParse({ ...outcome, state: "rejected", reason: "authorization-stale", requestId: undefined }).success, true);
   assert.equal(CloudClientHandshakeReplySchema.safeParse({ ...outcome, reason: undefined }).success, false);
-  assert.equal(CloudClientHandshakeReplySchema.safeParse({ ...outcome, unexpected: true }).success, false);
+  assert.equal("unexpected" in CloudClientHandshakeReplySchema.parse({ ...outcome, unexpected: true }), false);
   assert.equal(CloudClientHandshakeReplySchema.safeParse({
     protocolVersion: CLOUD_DEVICE_AUTH_PROTOCOL_VERSION,
     audience: CLOUD_CLIENT_HANDSHAKE_AUDIENCE,

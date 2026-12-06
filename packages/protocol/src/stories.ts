@@ -23,7 +23,7 @@ export const STORY_MAX_IDLE_AI_SESSIONS = 50;
 
 export const StorySessionRetentionSettingsSchema = z.object({
   maxIdleAiSessions: z.number().int().min(STORY_MIN_IDLE_AI_SESSIONS).max(STORY_MAX_IDLE_AI_SESSIONS).default(STORY_DEFAULT_MAX_IDLE_AI_SESSIONS),
-}).strict();
+});
 
 export const StoryPathSchema = z.string().trim().min(1).max(1024).refine((value) => {
   if (value.startsWith("/") || value.includes("\\")) return false;
@@ -37,7 +37,7 @@ export const StoryDocumentSchema = z.object({
   title: z.string().trim().min(1).max(240),
   storyPath: StoryPathSchema,
   revision: StoryRevisionSchema,
-}).strict();
+});
 
 export const StorySessionPresetSchema = z.object({
   agent: AiAgentKindSchema.optional(),
@@ -48,7 +48,7 @@ export const StorySessionPresetSchema = z.object({
   cwdFolderId: z.string().trim().min(1).max(120).optional(),
   gitSelection: AiSessionGitSelectionSchema.optional(),
   workspaceSelection: AiSessionCreateWorkspaceSelectionSchema.optional(),
-}).strict().refine((value) => !(value.gitSelection && value.workspaceSelection), {
+}).refine((value) => !(value.gitSelection && value.workspaceSelection), {
   message: "gitSelection and workspaceSelection are mutually exclusive.",
   path: ["workspaceSelection"],
 });
@@ -59,51 +59,51 @@ export const StoryActionSchema = z.object({
   promptTemplate: z.string().trim().min(1).max(32_000),
   targetInstanceId: z.string().trim().min(1).max(120).optional(),
   sessionPreset: StorySessionPresetSchema.optional(),
-}).strict();
+});
 
 // Story Actions owned by the Node-local assistant derive their target from the
 // assistant binding. Ordinary Story command handling still requires an explicit
 // target before persisting an Action.
-export const StoryActionInputSchema = StoryActionSchema.omit({ id: true }).strict();
+export const StoryActionInputSchema = StoryActionSchema.omit({ id: true });
 
 export const StoryActionUpdateInputSchema = StoryActionInputSchema.extend({
   id: StoryActionSchema.shape.id.optional(),
-}).strict();
+});
 
 export const StoryActionRunResultSchema = z.object({
   targetInstanceId: z.string().trim().min(1).max(120),
   aiSessionId: z.string().trim().min(1).max(120),
-}).strict();
+});
 
 export const StoryAutomationScheduleSchema = z.discriminatedUnion("scheduleKind", [
   z.object({
     scheduleKind: z.literal("interval"),
     intervalMs: z.number().int().min(60_000),
-  }).strict(),
+  }),
   z.object({
     scheduleKind: z.literal("daily"),
     timeOfDay: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
     timezone: z.string().trim().min(1).max(120),
-  }).strict(),
+  }),
   z.object({
     scheduleKind: z.literal("weekly"),
     weekdays: z.array(z.number().int().min(0).max(6)).min(1).max(7).refine((value) => new Set(value).size === value.length, "Weekdays must be unique."),
     timeOfDay: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
     timezone: z.string().trim().min(1).max(120),
-  }).strict(),
+  }),
   z.object({
     scheduleKind: z.literal("monthly"),
     dayOfMonth: z.number().int().min(-3).max(31).refine((value) => value !== 0, "Day of month must not be zero."),
     timeOfDay: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
     timezone: z.string().trim().min(1).max(120),
-  }).strict(),
+  }),
 ]);
 
 export const StoryAutomationPolicySchema = z.object({
   cooldownMs: z.number().int().min(0).max(86_400_000).optional(),
   maxConcurrentRuns: z.number().int().min(1).max(20).default(1),
   whenBusy: z.enum(["skip", "queue"]).default("skip"),
-}).strict();
+});
 
 export const StoryAutomationSchema = z.object({
   id: z.string().trim().min(1).max(120),
@@ -114,24 +114,24 @@ export const StoryAutomationSchema = z.object({
   policy: StoryAutomationPolicySchema.default({ maxConcurrentRuns: 1, whenBusy: "skip" }),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
-}).strict();
-export const StoryAutomationInputSchema = StoryAutomationSchema.omit({ id: true, createdAt: true, updatedAt: true }).strict();
+});
+export const StoryAutomationInputSchema = StoryAutomationSchema.omit({ id: true, createdAt: true, updatedAt: true });
 export const StoryAutomationWithActionInputSchema = z.object({
   action: StoryActionSchema,
-  automation: StoryAutomationInputSchema.omit({ storyId: true, actionId: true }).strict(),
-}).strict();
+  automation: StoryAutomationInputSchema.omit({ storyId: true, actionId: true }),
+});
 export const StoryAutomationUpdateInputSchema = z.object({
   actionId: StoryAutomationSchema.shape.actionId.optional(),
   schedule: StoryAutomationScheduleSchema.optional(),
   enabled: z.boolean().optional(),
   policy: StoryAutomationPolicySchema.optional(),
-}).strict()
+})
   .refine((value) => Object.keys(value).length > 0, "At least one Automation field is required.");
 
 export const StoryAutomationErrorSchema = z.object({
   code: z.string().trim().min(1).max(120),
   message: z.string().trim().min(1).max(2000),
-}).strict();
+});
 
 export const StoryAutomationRunStatusSchema = z.enum(["queued", "dispatching", "running", "completed", "failed", "skipped"]);
 export const StoryAutomationRunSchema = z.object({
@@ -146,7 +146,7 @@ export const StoryAutomationRunSchema = z.object({
   queuedAt: z.string().datetime(),
   startedAt: z.string().datetime().optional(),
   completedAt: z.string().datetime().optional(),
-}).strict();
+});
 
 export const StoryAutomationEffectiveStatusSchema = z.enum(["disabled", "blocked", "scheduled", "running", "error"]);
 export const StoryAutomationStatusSchema = z.object({
@@ -156,19 +156,19 @@ export const StoryAutomationStatusSchema = z.object({
   nextRunAt: z.string().datetime().optional(),
   currentRuns: z.array(StoryAutomationRunSchema).max(20).default([]),
   lastRun: StoryAutomationRunSchema.optional(),
-}).strict();
+});
 
 export const StoryAutomationListSchema = z.object({
   automations: z.array(StoryAutomationStatusSchema).default([]),
-}).strict();
+});
 
 export const StoryAutomationRunsSchema = z.object({
   runs: z.array(StoryAutomationRunSchema).max(120).default([]),
-}).strict();
+});
 
 export const StoryAutomationManualRunInputSchema = z.object({
   clientRequestId: ClientRequestIdSchema,
-}).strict();
+});
 
 export const StoryAutomationChangedEventType = "story.automation.changed";
 export const StoryAutomationChangedEventSchema = z.object({
@@ -177,7 +177,7 @@ export const StoryAutomationChangedEventSchema = z.object({
   change: z.enum(["created", "updated", "deleted", "status", "run"]),
   status: StoryAutomationStatusSchema.optional(),
   run: StoryAutomationRunSchema.optional(),
-}).strict();
+});
 
 export const STORY_DECISION_MAX_OPTIONS = 20;
 export const STORY_DECISION_QUESTION_MAX_CHARS = 32_000;
@@ -190,12 +190,12 @@ export const StoryDecisionOptionSchema = z.object({
   id: z.string().trim().min(1).max(120),
   label: z.string().trim().min(1).max(240),
   description: z.string().trim().max(2000).optional(),
-}).strict();
+});
 
 export const StoryDecisionExpiredReasonSchema = z.object({
   code: z.string().trim().min(1).max(120),
   message: z.string().trim().min(1).max(2000),
-}).strict();
+});
 
 // 权威模型只保存标识与业务内容，不物化会话状态、标题等可推导的投影数据。
 export const StoryDecisionSchema = z.object({
@@ -216,7 +216,7 @@ export const StoryDecisionSchema = z.object({
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
   decidedAt: z.string().datetime().optional(),
-}).strict();
+});
 
 // 登记入参：由调用上下文推导 storyId/sessionId/turnId，因此这里不接受这些字段。
 export const StoryDecisionCreateInputSchema = z.object({
@@ -224,7 +224,7 @@ export const StoryDecisionCreateInputSchema = z.object({
   options: z.array(StoryDecisionOptionSchema).max(STORY_DECISION_MAX_OPTIONS).optional(),
   allowFreeText: z.boolean().optional(),
   context: z.string().trim().max(8000).optional(),
-}).strict().superRefine((value, context) => {
+}).superRefine((value, context) => {
   const options = value.options || [];
   if (new Set(options.map((option) => option.id)).size !== options.length) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ["options"], message: "Decision option ids must be unique." });
@@ -240,18 +240,18 @@ export const StoryDecisionDecideInputSchema = z.object({
   expectedRevision: z.number().int().min(1),
   // 旧实例不支持发送幂等键时，处于 `resuming` 的决策必须由调用方显式确认后才能重发。
   retry: z.boolean().optional(),
-}).strict().refine((value) => Boolean(value.optionId) || Boolean(value.response), {
+}).refine((value) => Boolean(value.optionId) || Boolean(value.response), {
   message: "A decision requires a selected option or a free-text response.",
   path: ["response"],
 });
 
 export const StoryDecisionCancelInputSchema = z.object({
   expectedRevision: z.number().int().min(1),
-}).strict();
+});
 
 export const StoryDecisionListSchema = z.object({
   decisions: z.array(StoryDecisionSchema).default([]),
-}).strict();
+});
 
 const StoryDecisionConsumerSchema = StoryDecisionSchema.strip();
 export const StoryDecisionListConsumerSchema = z.object({
@@ -279,7 +279,7 @@ export const StoryDecisionChangedEventSchema = z.object({
   revision: z.number().int().min(1),
   change: z.enum(["created", "decided", "cancelled", "expired"]),
   decision: StoryDecisionSchema.optional(),
-}).strict();
+});
 
 export const StorySchema = z.object({
   id: StoryIdSchema,
@@ -291,44 +291,44 @@ export const StorySchema = z.object({
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
   archivedAt: z.string().datetime().optional(),
-}).strict();
+});
 
 export const StoryListSchema = z.object({
   stories: z.array(StorySchema).default([]),
-}).strict();
+});
 
 export const StoryCreateInputSchema = z.object({
   title: StorySchema.shape.title,
   description: StorySchema.shape.description,
   actions: z.array(StoryActionInputSchema).max(50).optional(),
   maxIdleAiSessions: StorySessionRetentionSettingsSchema.shape.maxIdleAiSessions.optional(),
-}).strict();
+});
 
 export const StoryUpdateInputSchema = z.object({
   title: StorySchema.shape.title.optional(),
   description: StorySchema.shape.description.nullable().optional(),
   actions: z.array(StoryActionUpdateInputSchema).max(50).optional(),
   maxIdleAiSessions: StorySessionRetentionSettingsSchema.shape.maxIdleAiSessions.optional(),
-}).strict().refine((value) => Object.keys(value).length > 0, "At least one Story field is required.");
+}).refine((value) => Object.keys(value).length > 0, "At least one Story field is required.");
 
 export const StoryDocumentUpdateInputSchema = z.object({
   title: StoryDocumentSchema.shape.title.optional(),
   storyPath: StoryPathSchema.optional(),
-}).strict().refine((value) => Object.keys(value).length > 0, "At least one document field is required.");
+}).refine((value) => Object.keys(value).length > 0, "At least one document field is required.");
 
 export const StoryDocumentOrderInputSchema = z.object({
   storyPaths: z.array(StoryPathSchema).max(500),
-}).strict();
+});
 
 export const StoryManagementContentSetInputSchema = z.object({
   storyPath: StoryPathSchema,
   title: StoryDocumentSchema.shape.title.optional(),
   expectedRevision: StoryRevisionSchema.optional(),
-}).strict();
+});
 
 export const StoryContentListSchema = z.object({
   documents: z.array(StoryDocumentSchema).max(500),
-}).strict();
+});
 
 const StoryContentPageIntegerSchema = z.union([
   z.number(),
@@ -338,12 +338,12 @@ const StoryContentPageIntegerSchema = z.union([
 export const StoryContentPageInputSchema = z.object({
   page: StoryContentPageIntegerSchema.pipe(z.number().int().min(1).max(500)).default(1),
   pageSize: StoryContentPageIntegerSchema.pipe(z.number().int().min(1).max(100)).default(20),
-}).strict();
+});
 
 export const StoryContentIndexEntrySchema = z.object({
   title: StoryDocumentSchema.shape.title,
   storyPath: StoryPathSchema,
-}).strict();
+});
 
 export const StoryContentPaginationSchema = z.object({
   page: z.number().int().min(1).max(500),
@@ -351,13 +351,13 @@ export const StoryContentPaginationSchema = z.object({
   totalItems: z.number().int().nonnegative(),
   totalPages: z.number().int().nonnegative(),
   hasMore: z.boolean(),
-}).strict();
+});
 
 export const StoryContentPageResultSchema = z.object({
   storyCreatedAt: StorySchema.shape.createdAt,
   documents: z.array(StoryContentIndexEntrySchema).max(100),
   pagination: StoryContentPaginationSchema,
-}).strict();
+});
 
 const StoryContentPageConsumerSchema = z.object({
   storyCreatedAt: StorySchema.shape.createdAt,
@@ -374,24 +374,24 @@ export const StoryContentPreviewSchema = z.object({
   revision: StoryRevisionSchema,
   content: z.string(),
   size: z.number().int().nonnegative(),
-}).strict();
+});
 
 export const StoryContentGetInputSchema = z.object({
   storyPaths: z.array(StoryPathSchema).min(1).max(STORY_DEFAULT_MAX_BATCH_PATHS),
   destinationPath: z.string().trim().min(1).max(4096),
-}).strict();
+});
 
 export const StoryContentSetInputSchema = z.object({
   storyPath: StoryPathSchema,
   title: StoryDocumentSchema.shape.title.optional(),
   sourcePath: z.string().trim().min(1).max(4096),
   expectedRevision: StoryRevisionSchema.optional(),
-}).strict();
+});
 
 export const StoryContentDeleteInputSchema = z.object({
   storyPath: StoryPathSchema,
   expectedRevision: StoryRevisionSchema.optional(),
-}).strict();
+});
 
 export const StoryContentTransferItemSchema = z.object({
   storyPath: StoryPathSchema,
@@ -400,12 +400,12 @@ export const StoryContentTransferItemSchema = z.object({
   error: z.object({
     code: z.string().trim().min(1).max(120),
     message: z.string().trim().min(1).max(2000),
-  }).strict().optional(),
-}).strict();
+  }).optional(),
+});
 
 export const StoryContentGetResultSchema = z.object({
   items: z.array(StoryContentTransferItemSchema).min(1).max(STORY_DEFAULT_MAX_BATCH_PATHS),
-}).strict();
+});
 
 export const StoryChangedEventType = "story.changed";
 
@@ -424,7 +424,7 @@ export const StoryChangedEventSchema = z.object({
     "document.deleted",
   ]).optional(),
   storyPath: StoryPathSchema.optional(),
-}).strict();
+});
 
 export type Story = z.infer<typeof StorySchema>;
 export type StoryAction = z.infer<typeof StoryActionSchema>;

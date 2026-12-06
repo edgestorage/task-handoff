@@ -2,8 +2,8 @@ import { z } from "zod";
 import { AppProfileListSchema, AppProfileSchema } from "@task-handoff/protocol/app-profiles";
 import type { ControlPlaneClientTransport } from "./transport.ts";
 
-const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema }).strict();
-const ProfileRemovedSchema = z.object({ removed: z.literal(true) }).strict();
+const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema });
+const ProfileRemovedSchema = z.object({ removed: z.literal(true) });
 
 export function createControlPlaneAppProfilesApi(transport: ControlPlaneClientTransport) {
   const base = (instanceId: string, appId: string) => `/api/controlled-instances/${encodeURIComponent(instanceId)}/apps/${encodeURIComponent(appId)}/profiles`;

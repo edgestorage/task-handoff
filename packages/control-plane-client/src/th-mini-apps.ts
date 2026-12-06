@@ -64,7 +64,7 @@ import {
   type ThMiniAppSessionWidgetDismissInput,
 } from "@task-handoff/protocol/th-mini-app-widget";
 
-const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema }).strict();
+const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema });
 
 function thMiniAppBase(instanceId: string) {
   return `/api/controlled-instances/${encodeURIComponent(instanceId)}/th-mini-apps`;
@@ -161,7 +161,7 @@ export function createControlPlaneThMiniAppsApi(transport: ControlPlaneClientTra
     remove(instanceId: string, appId: string) {
       return requestData(
         `${thMiniAppBase(instanceId)}/${encodeURIComponent(appId)}`,
-        z.object({ deleted: z.boolean() }).strict(),
+        z.object({ deleted: z.boolean() }),
         { method: "DELETE" },
       );
     },
@@ -182,7 +182,7 @@ export function createControlPlaneThMiniAppsApi(transport: ControlPlaneClientTra
     releaseOpening(instanceId: string, appId: string, leaseId: string) {
       return requestData(
         `${thMiniAppBase(instanceId)}/${encodeURIComponent(appId)}/openings/${encodeURIComponent(leaseId)}`,
-        z.object({ released: z.boolean() }).strict(),
+        z.object({ released: z.boolean() }),
         { method: "DELETE" },
       );
     },
@@ -292,7 +292,7 @@ export function createControlPlaneThMiniAppsApi(transport: ControlPlaneClientTra
     closeDebugSession(instanceId: string, appId: string, debugSessionRef: string) {
       return requestData(
         `${debugBase(instanceId, appId)}/sessions/${encodeURIComponent(debugSessionRef)}`,
-        z.object({ closed: z.boolean() }).strict(),
+        z.object({ closed: z.boolean() }),
         { method: "DELETE" },
       );
     },

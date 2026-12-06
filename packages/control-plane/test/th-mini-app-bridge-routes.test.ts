@@ -137,7 +137,9 @@ test("Control Plane Bridge routes bind actors server-side and reauthorize every 
     url: "/api/controlled-instances/instance_one/th-mini-apps/th_mini_app_one/bridge/sessions/th_mini_app_bridge_one/backend/invoke",
     payload: { requestId: "req_override", method: "workspace.read", input: { path: "/workspace/README.md" }, binding: { appId: "other_app" }, instanceId: "other_instance" },
   });
-  assert.equal(override.statusCode, 400, override.body);
+  assert.equal(override.statusCode, 200, override.body);
+  assert.equal(override.json().data.ok, true);
+  assert.equal(JSON.stringify(override.json()).includes("other_app"), false);
 
   currentActor = actor("user_two");
   const otherActor = await app.inject({

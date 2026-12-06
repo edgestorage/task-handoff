@@ -133,11 +133,14 @@ test("terminal snapshot route returns bounded plain text without opening a TTY c
     assert.equal(writes, 0);
     assert.equal(resizes, 0);
 
-    for (const query of ["tail=0", "tail=2001", "tail=nope", "tail=1&extra=1"]) {
+    for (const query of ["tail=0", "tail=2001", "tail=nope"]) {
       const invalid = await app.inject({ method: "GET", url: `/api/apps/sessions/${session.id}/terminal-snapshot?${query}` });
       assert.equal(invalid.statusCode, 400, query);
       assert.equal(invalid.json().error.code, "APP_TERMINAL_SNAPSHOT_INVALID", query);
     }
+    const tolerant = await app.inject({ method: "GET", url: `/api/apps/sessions/${session.id}/terminal-snapshot?tail=1&extra=1` });
+    assert.equal(tolerant.statusCode, 200);
+    assert.equal(tolerant.json().data.requestedLines, 1);
 
     const missing = await app.inject({ method: "GET", url: "/api/apps/sessions/missing/terminal-snapshot" });
     assert.equal(missing.statusCode, 404);

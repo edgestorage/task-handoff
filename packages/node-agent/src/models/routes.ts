@@ -15,13 +15,13 @@ const NodeModelDiscoveryInputSchema = z.object({
   endpoint: z.string().trim().url().max(2048),
   key: z.string().trim().min(1).max(4096).optional(),
   existingModelId: z.string().trim().min(1).max(120).optional(),
-}).strict();
+});
 
 const NodeModelTestInputSchema = NodeModelDiscoveryInputSchema.extend({
   model: z.string().trim().min(1).max(240),
   app: z.enum(["codex", "claude", "opencode"]).optional(),
   protocol: z.enum(["openai-responses", "openai-chat-completions", "anthropic-messages", "google-generative-ai"]).optional(),
-}).strict().refine((input) => Boolean(input.protocol || input.app), { message: "A model protocol is required.", path: ["protocol"] });
+}).refine((input) => Boolean(input.protocol || input.app), { message: "A model protocol is required.", path: ["protocol"] });
 
 export function registerNodeModelRoutes(
   app: FastifyInstance,

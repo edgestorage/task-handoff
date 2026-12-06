@@ -31,16 +31,14 @@ export const NodeAgentPairingInviteSchema = z
     controlPlaneName: z.string().trim().min(1).max(160).optional(),
     controlPlaneUrl: z.string().trim().max(2048).optional(),
     expiresInMs: z.number().int().positive().max(60 * 60 * 1000).optional(),
-  })
-  .strict();
+  });
 
 export const NodeAgentPairingCompleteSchema = z
   .object({
     joinToken: z.string().trim().min(1).max(4096),
     controlPlaneId: z.string().trim().min(1).max(160).optional(),
     controlPlaneName: z.string().trim().min(1).max(160).optional(),
-  })
-  .strict();
+  });
 
 export const NodeAgentControlPlaneConnectionCreateSchema = z
   .object({
@@ -48,5 +46,4 @@ export const NodeAgentControlPlaneConnectionCreateSchema = z
     joinToken: z.string().trim().min(1).max(4096),
     controlPlaneName: z.string().trim().min(1).max(160).optional(),
     activate: z.boolean().optional(),
-  })
-  .strict();
+  });

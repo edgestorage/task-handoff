@@ -360,7 +360,8 @@ test("HTTP keeps Market, Custom, unified options, and node availability as separ
     url: "/api/images",
     payload: { name: "Invalid", reference: "docker.io/example/invalid:v1", origin: "market" },
   });
-  assert.equal(strict.statusCode, 400, strict.body);
+  assert.equal(strict.statusCode, 201, strict.body);
+  assert.equal(strict.json().data.origin, "custom");
 
   const options = await app.inject({ method: "GET", url: "/api/image-options" });
   assert.equal(options.statusCode, 200, options.body);

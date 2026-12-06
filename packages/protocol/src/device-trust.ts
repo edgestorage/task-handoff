@@ -6,14 +6,14 @@ export const CloudDeviceTrustPinStatusSchema = z.enum(["active", "revoked"]);
 export const CloudDeviceTrustReasonSchema = z.enum(["first-seen", "role-changed", "share-role-changed"]);
 export const CloudDeviceTrustAccessModeSchema = z.enum(["owner", "shared"]);
 
-export const CloudDeviceTrustDeviceSchema = z.strictObject({
+export const CloudDeviceTrustDeviceSchema = z.object({
   name: z.string().min(1).max(160),
   kind: z.string().min(1).max(64),
   platform: z.string().min(1).max(64),
   version: z.string().min(1).max(80).optional(),
 });
 
-export const CloudDeviceTrustRoleOptionSchema = z.strictObject({
+export const CloudDeviceTrustRoleOptionSchema = z.object({
   roleId: z.string().min(1).max(160),
   name: z.string().min(1).max(120),
   description: z.string().min(1).max(500).optional(),
@@ -21,7 +21,7 @@ export const CloudDeviceTrustRoleOptionSchema = z.strictObject({
   isAdmin: z.boolean(),
 });
 
-export const CloudDeviceTrustRequestSchema = z.strictObject({
+export const CloudDeviceTrustRequestSchema = z.object({
   source: CloudDeviceTrustSourceSchema,
   requestId: z.string().min(1).max(160),
   status: CloudDeviceTrustRequestStatusSchema,
@@ -44,7 +44,7 @@ export const CloudDeviceTrustRequestSchema = z.strictObject({
   revision: z.number().int().positive(),
 });
 
-export const CloudDeviceTrustedDeviceSchema = z.strictObject({
+export const CloudDeviceTrustedDeviceSchema = z.object({
   pinId: z.string().min(1).max(160),
   source: z.literal("control-plane-device"),
   status: CloudDeviceTrustPinStatusSchema,
@@ -69,7 +69,7 @@ export const CloudDeviceTrustedDeviceSchema = z.strictObject({
   revision: z.number().int().positive(),
 });
 
-export const CloudDeviceTrustSnapshotSchema = z.strictObject({
+export const CloudDeviceTrustSnapshotSchema = z.object({
   revision: z.number().int().nonnegative(),
   requests: z.array(CloudDeviceTrustRequestSchema),
   trustedDevices: z.array(CloudDeviceTrustedDeviceSchema),
@@ -77,13 +77,13 @@ export const CloudDeviceTrustSnapshotSchema = z.strictObject({
 });
 
 export const CloudDeviceTrustDecisionSchema = z.discriminatedUnion("decision", [
-  z.strictObject({
+  z.object({
     decision: z.literal("approve"),
     expectedFingerprint: z.string().regex(/^sha256:[A-Za-z0-9_-]{43}$/),
     expectedRevision: z.number().int().positive(),
     reason: z.string().min(1).max(500).optional(),
   }),
-  z.strictObject({
+  z.object({
     decision: z.literal("reject"),
     expectedFingerprint: z.string().regex(/^sha256:[A-Za-z0-9_-]{43}$/),
     expectedRevision: z.number().int().positive(),
@@ -91,12 +91,12 @@ export const CloudDeviceTrustDecisionSchema = z.discriminatedUnion("decision", [
   }),
 ]);
 
-export const CloudDeviceTrustRevokeSchema = z.strictObject({
+export const CloudDeviceTrustRevokeSchema = z.object({
   expectedRevision: z.number().int().positive(),
   reason: z.string().min(1).max(500).optional(),
 });
 
-export const CloudDeviceTrustChangedEventSchema = z.strictObject({
+export const CloudDeviceTrustChangedEventSchema = z.object({
   bindingId: z.string().min(1).max(160),
   revision: z.number().int().positive(),
 });

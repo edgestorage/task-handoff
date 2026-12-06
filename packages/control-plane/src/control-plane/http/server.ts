@@ -147,11 +147,11 @@ export const ControlPlaneHttpErrorSchema = z.object({
   details: z.record(z.string(), z.unknown()).optional(),
   retryable: z.boolean().optional(),
   requestId: z.string().trim().min(1).optional(),
-}).strict();
+});
 
 export const ControlPlaneHttpErrorResponseSchema = z.object({
   error: ControlPlaneHttpErrorSchema,
-}).strict();
+});
 
 // The selected cloud environment decides which service origin this build trusts.
 // `allowNonProduction` remains an explicit development escape hatch for ad-hoc
@@ -1414,8 +1414,8 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     // always available to an active binding and the value is ignored.
     const input = z.object({
       enabled: z.boolean().optional(),
-      scopes: z.object({ deviceAccess: z.boolean(), nodeRelay: z.boolean().optional() }).strict().optional(),
-    }).strict().refine((value) => value.enabled !== undefined || value.scopes !== undefined, { message: "scopes or enabled is required" }).parse(request.body);
+      scopes: z.object({ deviceAccess: z.boolean(), nodeRelay: z.boolean().optional() }).optional(),
+    }).refine((value) => value.enabled !== undefined || value.scopes !== undefined, { message: "scopes or enabled is required" }).parse(request.body);
     const scopes = { deviceAccess: input.scopes?.deviceAccess ?? input.enabled === true, nodeRelay: true };
     return { data: cloudConnectivityLifecycle ? await cloudConnectivityLifecycle.setRemoteAccess(scopes) : cloudConnectivity.setScopes(scopes) };
   });
@@ -1488,7 +1488,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
   app.post("/api/cloud-connectivity/node-binding-tokens", async (request, reply) => {
     await requireCloudConnectivityAdmin(request);
     reply.header("cache-control", "no-store");
-    const input = z.object({ displayName: z.string().trim().max(120).optional() }).strict().parse(request.body ?? {});
+    const input = z.object({ displayName: z.string().trim().max(120).optional() }).parse(request.body ?? {});
     const issued = await cloudConnectivityRuntime.issueNodeBindingToken(input.displayName ? { displayName: input.displayName } : {});
     const bindingToken = typeof issued.bindingToken === "string" ? issued.bindingToken : "";
     const cloudOrigin = cloudConnectivity.snapshot().serviceOrigin;

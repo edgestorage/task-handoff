@@ -2,20 +2,20 @@ import { z } from "zod";
 import { ChatBridgeConfigSchema, type ChatBridgeConfig } from "@task-handoff/protocol/control-plane";
 
 const OptionalSecretSchema = z.string().trim().min(1).max(8192).optional();
-const CommonCredentialSchema = z.object({ token: OptionalSecretSchema }).strict();
+const CommonCredentialSchema = z.object({ token: OptionalSecretSchema });
 
 const channelSettings = {
   web: {
-    public: z.object({}).strict(),
-    secret: z.object({}).strict(),
+    public: z.object({}),
+    secret: z.object({}),
   },
   telegram: {
-    public: z.object({ telegramLastUpdateId: z.number().int().nonnegative().optional() }).strict(),
-    secret: z.object({}).strict(),
+    public: z.object({ telegramLastUpdateId: z.number().int().nonnegative().optional() }),
+    secret: z.object({}),
   },
   wechat: {
-    public: z.object({ baseUrl: z.string().trim().url().max(2048).optional(), updatesBuf: z.string().max(8192).optional() }).strict(),
-    secret: z.object({ contextToken: OptionalSecretSchema }).strict(),
+    public: z.object({ baseUrl: z.string().trim().url().max(2048).optional(), updatesBuf: z.string().max(8192).optional() }),
+    secret: z.object({ contextToken: OptionalSecretSchema }),
   },
   dingding: {
     public: z.object({
@@ -23,12 +23,12 @@ const channelSettings = {
       corpId: z.string().trim().min(1).max(512).optional(),
       senderId: z.string().trim().min(1).max(512).optional(),
       cardUserIdType: z.number().int().positive().max(100).optional(),
-    }).strict(),
-    secret: z.object({ clientSecret: OptionalSecretSchema, sessionWebhook: OptionalSecretSchema }).strict(),
+    }),
+    secret: z.object({ clientSecret: OptionalSecretSchema, sessionWebhook: OptionalSecretSchema }),
   },
   lark: {
-    public: z.object({ domain: z.enum(["feishu", "lark"]).optional() }).strict(),
-    secret: z.object({ appSecret: OptionalSecretSchema }).strict(),
+    public: z.object({ domain: z.enum(["feishu", "lark"]).optional() }),
+    secret: z.object({ appSecret: OptionalSecretSchema }),
   },
 } as const;
 
@@ -76,4 +76,4 @@ export function joinChatBridgeCredential(
 export const ChatBridgeCredentialSchema = z.object({
   token: OptionalSecretSchema,
   settings: z.record(z.string(), z.string()),
-}).strict();
+});

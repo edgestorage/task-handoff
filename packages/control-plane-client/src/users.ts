@@ -15,7 +15,7 @@ import {
 import type { ControlPlaneClientTransport } from "./transport.ts";
 import { jsonRequest } from "./json-request.ts";
 
-const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema }).strict();
+const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema });
 
 export function createControlPlaneUsersApi(transport: ControlPlaneClientTransport) {
   return {
@@ -44,16 +44,16 @@ export function createControlPlaneUsersApi(transport: ControlPlaneClientTranspor
       return transport.request(`/api/users/${encodeURIComponent(userId)}/password-reset`, DataSchema(ControlPlaneLoginIdentitySummarySchema), jsonRequest("POST", input)).then((response) => response.data);
     },
     unbindExternalIdentity(userId: string, identityId: string) {
-      return transport.request(`/api/users/${encodeURIComponent(userId)}/identities/${encodeURIComponent(identityId)}`, DataSchema(z.object({ unbound: z.boolean() }).strict()), { method: "DELETE" }).then((response) => response.data);
+      return transport.request(`/api/users/${encodeURIComponent(userId)}/identities/${encodeURIComponent(identityId)}`, DataSchema(z.object({ unbound: z.boolean() })), { method: "DELETE" }).then((response) => response.data);
     },
     sessions(userId: string, signal?: AbortSignal) {
       return transport.request(`/api/users/${encodeURIComponent(userId)}/sessions`, DataSchema(z.array(ControlPlaneUserSessionSummarySchema)), { signal }).then((response) => response.data);
     },
     revokeSession(userId: string, sessionId: string) {
-      return transport.request(`/api/users/${encodeURIComponent(userId)}/sessions/${encodeURIComponent(sessionId)}`, DataSchema(z.object({ revoked: z.boolean() }).strict()), { method: "DELETE" }).then((response) => response.data);
+      return transport.request(`/api/users/${encodeURIComponent(userId)}/sessions/${encodeURIComponent(sessionId)}`, DataSchema(z.object({ revoked: z.boolean() })), { method: "DELETE" }).then((response) => response.data);
     },
     revokeAllSessions(userId: string) {
-      return transport.request(`/api/users/${encodeURIComponent(userId)}/sessions`, DataSchema(z.object({ revokedSessions: z.number().int().nonnegative() }).strict()), { method: "DELETE" }).then((response) => response.data);
+      return transport.request(`/api/users/${encodeURIComponent(userId)}/sessions`, DataSchema(z.object({ revokedSessions: z.number().int().nonnegative() })), { method: "DELETE" }).then((response) => response.data);
     },
     roles(signal?: AbortSignal) {
       return transport.request("/api/roles", DataSchema(z.array(ControlPlaneRoleSummarySchema)), { signal }).then((response) => response.data);
@@ -80,7 +80,7 @@ export function createControlPlaneUsersApi(transport: ControlPlaneClientTranspor
       return transport.request(`/api/identity-providers/${encodeURIComponent(providerId)}`, DataSchema(ControlPlaneIdentityProviderSummarySchema), jsonRequest("PATCH", input)).then((response) => response.data);
     },
     removeProvider(providerId: string) {
-      return transport.request(`/api/identity-providers/${encodeURIComponent(providerId)}`, DataSchema(z.object({ deleted: z.boolean() }).strict()), { method: "DELETE" }).then((response) => response.data);
+      return transport.request(`/api/identity-providers/${encodeURIComponent(providerId)}`, DataSchema(z.object({ deleted: z.boolean() })), { method: "DELETE" }).then((response) => response.data);
     },
     approvals(signal?: AbortSignal) {
       return transport.request("/api/external-identity-approvals", DataSchema(z.array(ControlPlaneExternalIdentityApprovalSummarySchema)), { signal }).then((response) => response.data);
@@ -89,7 +89,7 @@ export function createControlPlaneUsersApi(transport: ControlPlaneClientTranspor
       return transport.request(`/api/external-identity-approvals/${encodeURIComponent(approvalId)}/approve`, DataSchema(ControlPlaneUserDetailSchema), jsonRequest("POST", input)).then((response) => response.data);
     },
     rejectIdentity(approvalId: string) {
-      return transport.request(`/api/external-identity-approvals/${encodeURIComponent(approvalId)}/reject`, DataSchema(z.object({ rejected: z.boolean() }).strict()), jsonRequest("POST", {})).then((response) => response.data);
+      return transport.request(`/api/external-identity-approvals/${encodeURIComponent(approvalId)}/reject`, DataSchema(z.object({ rejected: z.boolean() })), jsonRequest("POST", {})).then((response) => response.data);
     },
   };
 }

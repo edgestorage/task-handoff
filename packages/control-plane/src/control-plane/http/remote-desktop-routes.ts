@@ -142,13 +142,13 @@ export function registerRemoteDesktopRoutes(options: {
   });
   app.delete(`${base}/remote-desktop-sessions/:sessionId`, noStore, async request => {
     const { instance, principal } = await authorize(request, false, false);
-    const input = z.object({ requestId: DesktopRequestIdSchema }).strict().parse(request.body);
+    const input = z.object({ requestId: DesktopRequestIdSchema }).parse(request.body);
     await access.stop(principal, instance.id, (request.params as any).sessionId, input.requestId);
     return { data: { stopped: true } };
   });
   app.post(`${base}/remote-desktop-sessions/:sessionId/force-stop`, noStore, async request => {
     const { instance, principal } = await authorize(request, true, false);
-    const input = z.object({ requestId: DesktopRequestIdSchema }).strict().parse(request.body);
+    const input = z.object({ requestId: DesktopRequestIdSchema }).parse(request.body);
     await access.mutate(principal, instance.id, input.requestId, { type: "force-stop", viewer: (request.params as any).sessionId }, () => access.forceStop(instance.id, (request.params as any).sessionId, input.requestId));
     return { data: { stopped: true } };
   });
@@ -190,7 +190,7 @@ export function registerRemoteDesktopRoutes(options: {
   });
   app.put(`${base}/remote-desktop/settings`, noStore, async request => {
     const { instance } = await authorize(request, true, false);
-    const input = z.object({ enabled: z.boolean() }).strict().parse(request.body);
+    const input = z.object({ enabled: z.boolean() }).parse(request.body);
     const data = await service.desktopRequest(instance.id, "settings-set", input);
     if (!input.enabled) await access.invalidate((_p, id) => id === instance.id);
     return { data };
@@ -202,7 +202,7 @@ export function registerRemoteDesktopRoutes(options: {
   });
   app.post(`${base}/remote-desktop/permissions/request`, noStore, async request => {
     const { instance } = await authorize(request, true, false);
-    const { kind } = z.object({ kind: DesktopNativePermissionKindSchema }).strict().parse(request.body);
+    const { kind } = z.object({ kind: DesktopNativePermissionKindSchema }).parse(request.body);
     const data = await service.desktopRequest(instance.id, "permissions-request", { kind });
     return { data: DesktopNativePermissionsSchema.parse(data) };
   });
@@ -224,7 +224,7 @@ export function registerRemoteDesktopRoutes(options: {
         throw failure("REMOTE_DESKTOP_SIGNAL_ORIGIN", 403);
       }
       const { instance, principal } = await authorize(request);
-      const { ticket } = z.object({ ticket: z.string().min(1).max(128) }).strict().parse(request.query);
+      const { ticket } = z.object({ ticket: z.string().min(1).max(128) }).parse(request.query);
       authorized.set(request, access.consume(principal, instance.id, (request.params as any).sessionId, ticket));
     },
   }, (socket, request) => {
@@ -250,7 +250,7 @@ export function registerRemoteDesktopRoutes(options: {
         allowInsecurePrivateNetwork,
       })) throw failure("REMOTE_DESKTOP_SIGNAL_ORIGIN", 403);
       const { instance, principal } = await authorize(request);
-      const { ticket } = z.object({ ticket: z.string().min(1).max(128) }).strict().parse(request.query);
+      const { ticket } = z.object({ ticket: z.string().min(1).max(128) }).parse(request.query);
       fallbackAuthorized.set(request, access.consumeFallback(
         principal,
         instance.id,

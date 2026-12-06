@@ -171,11 +171,15 @@
     "unit": "hello",
     "generatedId": true,
     "expected": {
-      "status": 400,
+      "status": 201,
       "body": {
-        "error": {
-          "code": "AI_SESSION_CONTROL_INVALID",
-          "message": "body: Unrecognized keys: \"z\", \"a\""
+        "data": {
+          "id": "<draft-id>",
+          "kind": "file",
+          "name": "notes.txt",
+          "mime": "text/plain",
+          "size": 5,
+          "expiresAt": "<expiresAt>"
         }
       }
     }
@@ -191,7 +195,7 @@
       "body": {
         "error": {
           "code": "AI_SESSION_CONTROL_INVALID",
-          "message": "scopeType: Invalid option: expected one of \"session\"|\"create-request\"; scopeId: Invalid input: expected string, received array; kind: Invalid option: expected one of \"image\"|\"file\"; name: Invalid input: expected string, received undefined; mime: Invalid input: expected string, received undefined; size: Too small: expected number to be >0; body: Unrecognized key: \"what\""
+          "message": "scopeType: Invalid option: expected one of \"session\"|\"create-request\"; scopeId: Invalid input: expected string, received array; kind: Invalid option: expected one of \"image\"|\"file\"; name: Invalid input: expected string, received undefined; mime: Invalid input: expected string, received undefined; size: Too small: expected number to be >0"
         }
       }
     }
@@ -341,11 +345,11 @@
     "url": "/api/ai-session-attachments/drafts/att_ffffffffffffffffffffffff?scopeType=create-request&scopeId=x&z=1&a=2",
     "unit": "",
     "expected": {
-      "status": 400,
+      "status": 404,
       "body": {
         "error": {
-          "code": "AI_SESSION_CONTROL_INVALID",
-          "message": "body: Unrecognized keys: \"z\", \"a\""
+          "code": "AI_SESSION_ATTACHMENT_DRAFT_NOT_FOUND",
+          "message": "AI session attachment draft not found or expired."
         }
       }
     }
@@ -401,14 +405,14 @@
   {
     "name": "append unknown query order",
     "method": "PUT",
-    "url": "/api/ai-session-attachments/draft-streams/cia_0123456789abcdef01234567?offset=0&z=1&a=2",
+    "url": "/api/ai-session-attachments/draft-streams/cia_ffffffffffffffffffffffff?offset=0&z=1&a=2",
     "unit": "hello",
     "expected": {
-      "status": 400,
+      "status": 404,
       "body": {
         "error": {
-          "code": "AI_SESSION_CONTROL_INVALID",
-          "message": "body: Unrecognized keys: \"z\", \"a\""
+          "code": "AI_SESSION_ATTACHMENT_UPLOAD_NOT_FOUND",
+          "message": "AI session attachment upload not found."
         }
       }
     }

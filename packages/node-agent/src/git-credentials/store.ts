@@ -20,7 +20,7 @@ const PendingWorkspaceProvisioningRecordSchema = z.object({
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
   expiresAt: z.string().datetime(),
-}).strict();
+});
 
 const WORKSPACE_PROVISIONING_TTL_MS = 24 * 60 * 60_000;
 const WORKSPACE_PROVISIONING_RECEIPT_TTL_MS = 7 * 24 * 60 * 60_000;

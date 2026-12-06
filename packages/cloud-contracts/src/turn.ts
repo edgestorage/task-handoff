@@ -16,12 +16,12 @@ export const TurnUrlSchema = z.string().max(512).regex(/^turns?:[a-zA-Z0-9.\[\]:
 
 // The CP installation is resolved from its authenticated account session;
 // callers cannot choose a payer, target CP, TURN endpoint, or billing identity.
-export const TurnGrantCreateSchema = z.strictObject({
+export const TurnGrantCreateSchema = z.object({
   protocolVersion: z.literal(TURN_GRANT_PROTOCOL_VERSION),
   preferredRegion: z.string().min(1).max(80).optional(),
   preferredRelayId: IdSchema.optional(),
 });
-export const TurnGrantRenewSchema = z.strictObject({ protocolVersion: z.literal(TURN_GRANT_PROTOCOL_VERSION) });
+export const TurnGrantRenewSchema = z.object({ protocolVersion: z.literal(TURN_GRANT_PROTOCOL_VERSION) });
 export const TurnGrantReleaseSchema = TurnGrantRenewSchema;
 
 // Unsigned responses deliberately strip additive fields at every object level.

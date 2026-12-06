@@ -29,7 +29,7 @@
       </form>
     </PopoverAnchor>
     <PopoverContent
-      class="w-[var(--reka-popover-trigger-width)] max-w-[var(--reka-popover-content-available-width)] overflow-hidden rounded-lg border-[color:var(--line)] bg-[var(--surface)] p-1"
+      class="w-[var(--reka-popover-trigger-width)] max-w-[var(--reka-popover-content-available-width)] overflow-hidden rounded-lg border-[color:var(--line)] bg-[var(--surface-inset)] p-1"
       align="start"
       side="bottom"
       :side-offset="5"
@@ -174,7 +174,7 @@ defineExpose({ focusAddress });
 .browser-address-go { flex:none; border-radius:50%; background:var(--brand-accent-soft); color:var(--text); }
 .browser-address-suggestions-scroll :deep([data-task-handoff-scroll-viewport]) { max-height:min(320px,calc(var(--reka-popover-content-available-height) - 10px)); }
 .browser-address-suggestions-list { display:grid; gap:2px; }
-.browser-address-suggestion { display:grid; width:100%; min-width:0; grid-template-columns:16px minmax(0,1fr); align-items:center; gap:6px; border:0; border-radius:4px; padding:4px 6px; background:transparent; color:var(--text-muted); cursor:pointer; text-align:start; }
+.browser-address-suggestion { display:grid; width:100%; min-width:0; grid-template-columns:16px minmax(0,1fr); align-items:center; gap:6px; border:0; border-radius:calc(var(--radius) - 4px); padding:4px 6px; background:transparent; color:var(--text-muted); cursor:pointer; text-align:start; }
 .browser-address-suggestion[aria-selected="true"] { background:var(--surface-hover); color:var(--text); }
 .browser-address-suggestion-copy { display:grid; min-width:0; }
 .browser-address-suggestion-copy > span, .browser-address-suggestion-copy > small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; letter-spacing:0; }

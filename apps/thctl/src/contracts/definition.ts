@@ -49,10 +49,10 @@ export type CliGroup = {
 };
 
 export const looseOutput = z.looseObject({});
-export const emptyInput = z.object({}).strict();
+export const emptyInput = z.object({});
 
 export function inputOf(properties: Record<string, z.ZodType>) {
-  return z.object(properties).strict();
+  return z.object(properties);
 }
 
 export function group(name: string, summary: string, leaves: readonly CliLeaf[], options: { flat?: boolean } = {}): CliGroup {

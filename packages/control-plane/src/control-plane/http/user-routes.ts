@@ -10,7 +10,7 @@ import { PUBLIC_CONTROL_PLANE_ROUTE } from "./auth-boundary.ts";
 import { CONTROL_PLANE_SESSION_COOKIE } from "../auth/service.ts";
 import { CONTROL_PLANE_PERMISSION_CATALOG } from "@task-handoff/protocol/control-plane-access";
 
-const IdParamsSchema = z.object({ id: z.string().trim().min(1) }).strict();
+const IdParamsSchema = z.object({ id: z.string().trim().min(1) });
 
 function userActor(request: Parameters<typeof controlPlaneRequestActor>[0]) {
   const actor = controlPlaneRequestActor(request);
@@ -42,7 +42,7 @@ export function registerControlPlaneUserRoutes(app: FastifyInstance, auth: Contr
   }
 
   app.get("/api/users", async (request) => {
-    const query = z.object({ search: z.string().trim().max(160).optional(), includeArchived: z.coerce.boolean().optional() }).strict().parse(request.query);
+    const query = z.object({ search: z.string().trim().max(160).optional(), includeArchived: z.coerce.boolean().optional() }).parse(request.query);
     return { data: await auth.users.list(query) };
   });
   app.post("/api/users", async (request, reply) => reply.code(201).send({ data: await auth.users.createLocalUser(request.body) }));
@@ -67,7 +67,7 @@ export function registerControlPlaneUserRoutes(app: FastifyInstance, auth: Contr
     });
   });
   app.post("/api/users/:id/password-reset", async (request) => {
-    const input = z.object({ password: z.string().min(8).max(4096), requirePasswordChange: z.boolean().optional() }).strict().parse(request.body);
+    const input = z.object({ password: z.string().min(8).max(4096), requirePasswordChange: z.boolean().optional() }).parse(request.body);
     const userId = IdParamsSchema.parse(request.params).id;
     const result = await auth.users.resetLocalPassword(userId, input.password, input.requirePasswordChange !== false);
     await auth.notifyAuthorizationChanged(userId);
@@ -83,11 +83,11 @@ export function registerControlPlaneUserRoutes(app: FastifyInstance, auth: Contr
   });
   app.delete("/api/users/:id/sessions/:sessionId", async (request) => {
     const actor = userActor(request);
-    const params = z.object({ id: z.string().trim().min(1), sessionId: z.string().trim().min(1) }).strict().parse(request.params);
+    const params = z.object({ id: z.string().trim().min(1), sessionId: z.string().trim().min(1) }).parse(request.params);
     return { data: { revoked: await auth.sessions.revokeSession(actor.userId, params.sessionId) } };
   });
   app.delete("/api/users/:id/identities/:identityId", async (request) => {
-    const params = z.object({ id: z.string().trim().min(1), identityId: z.string().trim().min(1) }).strict().parse(request.params);
+    const params = z.object({ id: z.string().trim().min(1), identityId: z.string().trim().min(1) }).parse(request.params);
     const result = await auth.users.unbindExternalIdentity(params.id, params.identityId);
     await auth.notifyAuthorizationChanged(params.id);
     return { data: result };

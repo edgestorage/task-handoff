@@ -13,7 +13,7 @@ import { nowIso as now } from "@task-handoff/core/core/time";
 
 export const CreateEnvironmentTemplateInputSchema = z.object({
   name: z.string().trim().min(1).max(160),
-}).strict();
+});
 
 function operationError(error: unknown, fallbackCode: string, phase: NonNullable<EnvironmentTemplate["error"]>["phase"]) {
   return {

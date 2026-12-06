@@ -29,7 +29,7 @@ export type ControlPlaneSessionContext = {
 const LoginSchema = z.object({
   username: z.string().trim().min(1).max(80),
   password: z.string().min(1).max(4096),
-}).strict();
+});
 
 type RateLimitOptions = {
   windowMs: number;
@@ -193,7 +193,7 @@ export class ControlPlaneUserAuthentication {
   }
 
   async changeLocalPassword(token: string | undefined, input: unknown) {
-    const parsed = z.object({ currentPassword: z.string().min(1).max(4096), newPassword: z.string().min(8).max(4096) }).strict().parse(input);
+    const parsed = z.object({ currentPassword: z.string().min(1).max(4096), newPassword: z.string().min(8).max(4096) }).parse(input);
     const current = await this.resolve(token, ["web"]);
     if (!current) throw Object.assign(new Error("Sign in to change the password."), { code: "CONTROL_PLANE_AUTH_REQUIRED", statusCode: 401 });
     if (this.passwordUpdates.has(current.user.id)) {
@@ -256,7 +256,7 @@ export class ControlPlaneUserAuthentication {
   }
 
   async stepUp(token: string | undefined, input: unknown) {
-    const parsed = z.object({ password: z.string().min(1).max(4096) }).strict().parse(input);
+    const parsed = z.object({ password: z.string().min(1).max(4096) }).parse(input);
     const current = await this.resolve(token, ["web"]);
     if (!current) throw Object.assign(new Error("Sign in to continue."), { code: "CONTROL_PLANE_AUTH_REQUIRED", statusCode: 401 });
     const identity = await this.users.store.identities.get(current.session.identityId);

@@ -6,9 +6,9 @@ import type { ControlPlaneProxyService } from "../proxy/service.ts";
 import type { ControlPlaneNodeProxyRuntime } from "../proxy/runtime.ts";
 import { PUBLIC_CONTROL_PLANE_ROUTE } from "./auth-boundary.ts";
 
-const IdParamsSchema = z.object({ id: z.string().trim().min(1).max(160) }).strict();
-const ResumeProxyClaimInputSchema = z.object({}).strict();
-const CancelProxyClaimQuerySchema = z.object({ force: z.enum(["true", "false"]).optional() }).strict();
+const IdParamsSchema = z.object({ id: z.string().trim().min(1).max(160) });
+const ResumeProxyClaimInputSchema = z.object({});
+const CancelProxyClaimQuerySchema = z.object({ force: z.enum(["true", "false"]).optional() });
 
 export function registerControlPlaneProxyManagementRoutes(options: {
   app: FastifyInstance;

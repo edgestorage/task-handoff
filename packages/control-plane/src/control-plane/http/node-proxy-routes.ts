@@ -23,11 +23,11 @@ import { PROXY_BINDING_ROUTE } from "./auth-boundary.ts";
 import { appendServerTiming, serverTimingDuration, TRACE_ID_HEADER } from "@task-handoff/runtime-shared/http/server-timing";
 
 const BindingParamsSchema = z.object({ bindingId: z.string().trim().min(1).max(160) }).passthrough();
-const WebSocketQuerySchema = z.object({ route: NodeAgentProxyRouteSchema }).strict();
+const WebSocketQuerySchema = z.object({ route: NodeAgentProxyRouteSchema });
 // Mirrors the Control Plane event transport keepalive: well below the shortest
 // idle timeout an intermediate reverse proxy is likely to enforce.
 const PROXY_EVENT_STREAM_KEEPALIVE_INTERVAL_MS = 20_000;
-const EventsQuerySchema = z.object({ sinceRevision: z.coerce.number().int().nonnegative() }).strict();
+const EventsQuerySchema = z.object({ sinceRevision: z.coerce.number().int().nonnegative() });
 const FORBIDDEN_REQUEST_HEADERS = new Set([
   "connection", "cookie", "host", "keep-alive", "proxy-authorization",
   "te", "trailer", "transfer-encoding", "upgrade",

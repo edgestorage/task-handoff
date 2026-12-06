@@ -83,7 +83,7 @@ export const CodexSubagentModelSchema = z.object({
   // Stable model identity; see AiSessionModelSelectionSchema. Optional so
   // settings written before the identity split still parse.
   modelUpstreamName: NonEmptyTrimmedTextSchema.max(240).optional(),
-}).strict();
+});
 export const CodexInstanceSettingsSchema = z.object({
   modelVerbosity: CodexModelVerbositySchema.optional(),
   personality: CodexPersonalitySchema.optional(),
@@ -92,8 +92,8 @@ export const CodexInstanceSettingsSchema = z.object({
     maxConcurrentThreads: z.number().int().min(1).max(64).optional(),
     defaultModel: CodexSubagentModelSchema.optional(),
     defaultReasoningEffort: AiSessionReasoningEffortSchema.optional(),
-  }).strict().default({ enabled: true }),
-}).strict();
+  }).default({ enabled: true }),
+});
 
 export function sanitizeCodexInstanceSettings(input: unknown) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return input;
@@ -288,24 +288,24 @@ export const AppInstallSourceCustomSchema = z.object({
   nodeDistUrl: AppInstallSourceUrlSchema.optional(),
   aptMainMirror: AppInstallSourceUrlSchema.optional(),
   aptSecurityMirror: AppInstallSourceUrlSchema.optional(),
-}).strict();
+});
 
 export const AppInstallSourceSettingsSchema = z.object({
   profile: AppInstallSourceProfileSchema,
   custom: AppInstallSourceCustomSchema.default({}),
-}).strict();
+});
 
 export const AppInstallSourceUpdateSchema = z.object({
   expectedRevision: z.number().int().nonnegative().optional(),
   settings: AppInstallSourceSettingsSchema,
-}).strict();
+});
 
 export const AppInstallEffectiveSourcesSchema = z.object({
   npmRegistry: AppInstallSourceUrlSchema.optional(),
   nodeDistUrl: AppInstallSourceUrlSchema.optional(),
   aptMainMirror: AppInstallSourceUrlSchema.optional(),
   aptSecurityMirror: AppInstallSourceUrlSchema.optional(),
-}).strict();
+});
 
 export const AppInstallNodeToolchainSchema = z.object({
   state: z.enum(["host", "private", "missing"]),
@@ -314,7 +314,7 @@ export const AppInstallNodeToolchainSchema = z.object({
   minimumVersion: NonEmptyTrimmedTextSchema.max(80),
   managedVersion: NonEmptyTrimmedTextSchema.max(80),
   reason: TrimmedTextSchema.max(500).optional(),
-}).strict();
+});
 
 export const AppInstallEnvironmentSchema = z.object({
   revision: z.number().int().nonnegative(),
@@ -322,18 +322,18 @@ export const AppInstallEnvironmentSchema = z.object({
   effective: AppInstallEffectiveSourcesSchema,
   node: AppInstallNodeToolchainSchema,
   observedAt: DateTimeStringSchema,
-}).strict();
+});
 
 export const AppInstallEnvironmentUpdateResponseSchema = z.object({
   environment: AppInstallEnvironmentSchema,
-}).strict();
+});
 
 // Private instance control used by node-agent convergence. The public app
 // install environment UI keeps accepting a host Node runtime, while consumers
 // that require a pinned private runtime opt in explicitly.
 export const AppInstallEnvironmentPrepareRequestSchema = z.object({
   requirePrivateNodeRuntime: z.boolean().default(false),
-}).strict();
+});
 
 export const AppInstallEnvironmentTestCheckSchema = z.object({
   id: z.enum(["npm", "node", "apt-main", "apt-security"]),
@@ -341,12 +341,12 @@ export const AppInstallEnvironmentTestCheckSchema = z.object({
   ok: z.boolean(),
   statusCode: z.number().int().min(100).max(599).optional(),
   message: TrimmedTextSchema.max(500).optional(),
-}).strict();
+});
 
 export const AppInstallEnvironmentTestResponseSchema = z.object({
   checks: z.array(AppInstallEnvironmentTestCheckSchema).max(4),
   testedAt: DateTimeStringSchema,
-}).strict();
+});
 
 export const ControlledInstanceAppInstallEnvironmentCapabilitiesSchema = z.object({
   protocolVersion: TrimmedTextSchema.max(40).optional(),
@@ -451,7 +451,7 @@ export const UpdateControlledInstanceNodeAgentConnectionSchema = z.object({
       && !parsed.search
       && !parsed.hash;
   }, "Node agent URL must be an HTTP(S) origin."),
-}).strict();
+});
 
 export type AiSessionTimelineCapabilities = z.infer<typeof AiSessionTimelineCapabilitiesSchema>;
 export type AiSessionTimelineCapability = "session-read" | "turn-read" | "live-items" | "tool-activity";
@@ -870,7 +870,7 @@ const StringRecordSchema = z.record(z.string(), z.string()).default({});
 export const NodeTunnelRequestBodySchema = z.object({
   encoding: z.enum(["utf8", "base64"]),
   data: z.string(),
-}).strict().superRefine((body, context) => {
+}).superRefine((body, context) => {
   if (body.encoding !== "base64") return;
   let canonical = false;
   try {
@@ -986,23 +986,22 @@ export const ModelSelectionSchema = z
     claudeModelHash: IdSchema.nullable().optional(),
     opencodeModelHash: IdSchema.nullable().optional(),
   })
-  .strict()
   .default({});
 
 export const ImageSelectionSchema = z.object({
   imageId: IdSchema,
   tag: NonEmptyTrimmedTextSchema.max(128).regex(DockerTagPattern).optional(),
-}).strict();
+});
 
 export const EnvironmentSourceSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("image"),
     imageSelection: ImageSelectionSchema,
-  }).strict(),
+  }),
   z.object({
     type: z.literal("template"),
     environmentTemplateId: IdSchema,
-  }).strict(),
+  }),
 ]);
 
 export const EnvironmentTemplateStatusSchema = z.enum(["creating", "ready", "failed", "deleting"]);
@@ -1013,7 +1012,7 @@ export const EnvironmentTemplateErrorSchema = z.object({
   code: NonEmptyTrimmedTextSchema.max(120),
   message: NonEmptyTrimmedTextSchema.max(2048),
   phase: z.enum(["validate", "commit", "inspect", "security-check", "persist", "delete", "recovery"]).optional(),
-}).strict();
+});
 
 export const EnvironmentTemplateOriginSchema = z.object({
   templateId: IdSchema,
@@ -1022,13 +1021,13 @@ export const EnvironmentTemplateOriginSchema = z.object({
   name: NonEmptyTrimmedTextSchema.max(160),
   platform: FinalComputerPlatformSchema,
   architecture: FinalComputerArchSchema,
-}).strict();
+});
 
 export const InstanceVolumeRoleSchema = z.enum(["data", "agent-home", "workspace"]);
 
 export const InstanceDeleteInputSchema = z.object({
   deleteVolumes: z.boolean(),
-}).strict();
+});
 
 export const InstanceVolumeDispositionSchema = z.object({
   role: InstanceVolumeRoleSchema,
@@ -1038,8 +1037,8 @@ export const InstanceVolumeDispositionSchema = z.object({
   error: z.object({
     code: NonEmptyTrimmedTextSchema.max(120),
     message: NonEmptyTrimmedTextSchema.max(2048),
-  }).strict().optional(),
-}).strict();
+  }).optional(),
+});
 
 export const InstanceDeleteResultSchema = z.object({
   instanceId: IdSchema,
@@ -1048,7 +1047,7 @@ export const InstanceDeleteResultSchema = z.object({
   deletedVolumes: z.array(InstanceVolumeDispositionSchema),
   retainedVolumes: z.array(InstanceVolumeDispositionSchema),
   volumeResults: z.array(InstanceVolumeDispositionSchema),
-}).strict();
+});
 
 export const LEGACY_MARKET_IMAGE_IDS: Record<string, string> = {
   img_default: "market_taskhandoff_browser",
@@ -1107,26 +1106,22 @@ export const InstanceAppInventoryItemSchema = z
         supportsCwdSelection: z.boolean().default(false),
         supportsProfiles: z.boolean().default(false),
       })
-      .strict()
       .default({ supportsCwdSelection: false, supportsProfiles: false }),
     diagnosticCode: z.enum(["APP_EXECUTABLE_NOT_FOUND"]).optional(),
-  })
-  .strict();
+  });
 
 export const InstanceAppInventoryIssueSchema = z
   .object({
     code: z.enum(["APP_CATALOG_INVALID"]),
     message: NonEmptyTrimmedTextSchema.max(500),
-  })
-  .strict();
+  });
 
 export const InstanceAppInventorySchema = z
   .object({
     items: z.array(InstanceAppInventoryItemSchema).max(256),
     observedAt: TimestampSchema,
     issues: z.array(InstanceAppInventoryIssueSchema).max(32).default([]),
-  })
-  .strict();
+  });
 
 export const EnvironmentTemplateSchema = z.object({
   id: IdSchema,
@@ -1142,7 +1137,7 @@ export const EnvironmentTemplateSchema = z.object({
   error: EnvironmentTemplateErrorSchema.optional(),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
-}).strict().superRefine((template, context) => {
+}).superRefine((template, context) => {
   if (template.status === "ready") {
     for (const field of ["imageId", "internalTag", "platform", "architecture", "sizeBytes"] as const) {
       if (template[field] === undefined) {
@@ -1188,15 +1183,15 @@ export const FinalComputerCapabilitiesSchema = z.object({
   privilege: AppInstallPrivilegeSchema,
   installerAccess: z.object({
     npmGlobalWritable: z.boolean().optional(),
-  }).strict().optional(),
-}).strict();
+  }).optional(),
+});
 
 export const ManagedAppStateSchema = z.enum(["installed", "not-installed", "broken", "unsupported"]);
 export const ManagedAppManagementSourceSchema = z.enum(["recipe", "bundled", "external", "none"]);
 export const ManagedAppActionReasonSchema = z.object({
   code: z.enum(["BUNDLED", "EXTERNALLY_MANAGED", "ALREADY_INSTALLED", "NOT_INSTALLED", "UNSUPPORTED_PLATFORM", "INSTALLER_UNAVAILABLE", "INSTALLER_NOT_WRITABLE", "INSUFFICIENT_PRIVILEGE", "OPERATION_IN_PROGRESS"]),
   message: NonEmptyTrimmedTextSchema.max(500),
-}).strict();
+});
 export const ManagedAppUpdateStatusSchema = z.enum(["update-available", "up-to-date", "unknown", "unsupported"]);
 // Read-only result of the most recent manual update check. Omitted until the
 // user checks and by instances that predate the update-check capability.
@@ -1206,8 +1201,8 @@ export const ManagedAppUpdateStateSchema = z.object({
   latestVersion: TrimmedTextSchema.max(120).optional(),
   checkedAt: TimestampSchema,
   reason: TrimmedTextSchema.max(500).optional(),
-}).strict();
-export const ManagedAppUpdateCheckSchema = ManagedAppUpdateStateSchema.extend({ appId: IdSchema }).strict();
+});
+export const ManagedAppUpdateCheckSchema = ManagedAppUpdateStateSchema.extend({ appId: IdSchema });
 export const ManagedAppProjectionSchema = z.object({
   id: IdSchema,
   name: NonEmptyTrimmedTextSchema.max(120),
@@ -1226,7 +1221,7 @@ export const ManagedAppProjectionSchema = z.object({
   updateReason: ManagedAppActionReasonSchema.optional(),
   updateCheck: ManagedAppUpdateStateSchema.optional(),
   activeJobId: IdSchema.optional(),
-}).strict();
+});
 
 export const AppManagementOperationSchema = z.enum(["install", "uninstall", "update"]);
 export const AppManagementJobStateSchema = z.enum(["queued", "running", "succeeded", "failed", "cancelled", "interrupted"]);
@@ -1234,20 +1229,20 @@ export const AppManagementProgressSchema = z.object({
   current: z.number().finite().nonnegative().optional(),
   total: z.number().finite().positive().optional(),
   unit: NonEmptyTrimmedTextSchema.max(40).optional(),
-}).strict().refine((value) => value.total === undefined || value.current === undefined || value.current <= value.total, {
+}).refine((value) => value.total === undefined || value.current === undefined || value.current <= value.total, {
   message: "Progress current must not exceed total.",
   path: ["current"],
 });
 export const AppManagementCommandSchema = z.object({
   executable: NonEmptyTrimmedTextSchema.max(4096),
   args: z.array(z.string().max(4096)).max(128),
-}).strict();
+});
 export const AppManagementErrorSchema = z.object({
   code: NonEmptyTrimmedTextSchema.max(120).regex(/^[a-z0-9][a-z0-9._-]*$/),
   message: NonEmptyTrimmedTextSchema.max(4096),
   retryable: z.boolean(),
   sessionIds: z.array(IdSchema).max(64).optional(),
-}).strict();
+});
 export const AppManagementJobSchema = z.object({
   id: IdSchema,
   requestId: IdSchema.optional(),
@@ -1267,7 +1262,7 @@ export const AppManagementJobSchema = z.object({
   startedAt: TimestampSchema.optional(),
   finishedAt: TimestampSchema.optional(),
   updatedAt: TimestampSchema,
-}).strict();
+});
 export const AppManagementSnapshotSchema = z.object({
   streamId: IdSchema,
   sequence: z.number().int().nonnegative(),
@@ -1279,16 +1274,16 @@ export const AppManagementSnapshotSchema = z.object({
   // predate install environment support.
   installEnvironment: AppInstallEnvironmentSchema.optional(),
   observedAt: TimestampSchema,
-}).strict();
+});
 export const AppManagementOperationRequestSchema = z.object({
   requestId: IdSchema.optional(),
-}).strict();
+});
 export const AppManagementJobResponseSchema = z.object({
   job: AppManagementJobSchema,
-}).strict();
+});
 export const AppManagementUpdateCheckResponseSchema = z.object({
   check: ManagedAppUpdateCheckSchema,
-}).strict();
+});
 export const AppManagementEventSchema = z.object({
   type: z.literal("app-management"),
   streamId: IdSchema,
@@ -1296,7 +1291,7 @@ export const AppManagementEventSchema = z.object({
   observedAt: TimestampSchema,
   job: AppManagementJobSchema.optional(),
   snapshot: AppManagementSnapshotSchema.optional(),
-}).strict().refine((value) => value.job !== undefined || value.snapshot !== undefined, {
+}).refine((value) => value.job !== undefined || value.snapshot !== undefined, {
   message: "An app management event requires a job or snapshot.",
 });
 
@@ -1311,8 +1306,7 @@ export const BuildInfoSchema = z
     gitCommit: TrimmedTextSchema.max(120).optional(),
     imageRef: TrimmedTextSchema.max(512).optional(),
     imageDigest: TrimmedTextSchema.max(240).optional(),
-  })
-  .strict();
+  });
 
 export const ControlPlaneHealthResponseSchema = z.object({
   data: z.object({
@@ -1347,7 +1341,7 @@ export const RuntimeArtifactIdentitySchema = z.object({
   launcherAbi: z.number().int().positive(),
   entrypoint: NonEmptyTrimmedTextSchema.max(512),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
-}).strict();
+});
 export const RuntimeConvergenceErrorSchema = z.object({
   code: z.enum([
     "INSTANCE_RUNTIME_VERSION_MISMATCH",
@@ -1365,7 +1359,7 @@ export const RuntimeConvergenceErrorSchema = z.object({
   expectedVersion: NonEmptyTrimmedTextSchema.max(80).optional(),
   actualVersion: NonEmptyTrimmedTextSchema.max(80).optional(),
   retryable: z.boolean().default(false),
-}).strict();
+});
 export const RuntimeVersionStateSchema = z.object({
   desiredVersion: NonEmptyTrimmedTextSchema.max(80),
   actualVersion: NonEmptyTrimmedTextSchema.max(80).optional(),
@@ -1374,7 +1368,7 @@ export const RuntimeVersionStateSchema = z.object({
   lastAttemptAt: TimestampSchema.optional(),
   matchedAt: TimestampSchema.optional(),
   error: RuntimeConvergenceErrorSchema.optional(),
-}).strict();
+});
 export const NodeUpdateImpactSchema = z.object({
   runningInstanceCount: z.number().int().nonnegative(),
   stoppedInstanceCount: z.number().int().nonnegative(),
@@ -1383,7 +1377,7 @@ export const NodeUpdateImpactSchema = z.object({
   runningInstanceIds: z.array(IdSchema).max(1024).default([]),
   stoppedInstanceIds: z.array(IdSchema).max(1024).default([]),
   activeInstanceIds: z.array(IdSchema).max(1024).default([]),
-}).strict();
+});
 export const NodeRolloutSummarySchema = z.object({
   // Compatibility for v0.0.32: instance rollout phases and counters remain
   // readable, but current server update jobs do not own instance convergence.
@@ -1396,10 +1390,10 @@ export const NodeRolloutSummarySchema = z.object({
   pendingInstanceCount: z.number().int().nonnegative(),
   failedInstanceCount: z.number().int().nonnegative(),
   deferredInstanceCount: z.number().int().nonnegative().default(0),
-}).strict();
+});
 export const UpdateCheckRequestSchema = z.object({
   channel: UpdateChannelSchema.default("stable"),
-}).strict();
+});
 export const UpdateCheckResultSchema = z.object({
   source: z.literal("npm"),
   channel: UpdateChannelSchema,
@@ -1413,7 +1407,7 @@ export const UpdateCheckResultSchema = z.object({
   reason: TrimmedTextSchema.max(2048).optional(),
   checkedAt: TimestampSchema,
   preflightToken: TrimmedTextSchema.min(16).max(240).optional(),
-}).strict();
+});
 export const UpdateJobSchema = z.object({
   id: IdSchema,
   nodeId: IdSchema,
@@ -1431,22 +1425,22 @@ export const UpdateJobSchema = z.object({
   completedAt: TimestampSchema.optional(),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
-}).strict();
+});
 export const ApplyUpdateRequestSchema = z.object({
   channel: UpdateChannelSchema,
   targetVersion: NonEmptyTrimmedTextSchema.max(240),
   preflightToken: TrimmedTextSchema.min(16).max(240),
-}).strict();
+});
 
 const GitNamedRefSchema = z.object({
   type: z.enum(["branch", "tag"]),
   name: NonEmptyTrimmedTextSchema.max(240),
-}).strict();
+});
 
 const GitCommitRefSchema = z.object({
   type: z.literal("commit"),
   commit: TrimmedTextSchema.regex(/^[0-9a-fA-F]{4,64}$/, "commit must be a hexadecimal Git object id"),
-}).strict();
+});
 
 export const GitRefSchema = z.discriminatedUnion("type", [GitNamedRefSchema, GitCommitRefSchema]);
 
@@ -1457,8 +1451,7 @@ export const GitAuthSchema = z
     // Repository producers use it as a managed credential reference; it never
     // carries secret material or directly grants an instance assignment.
     secretId: NonEmptyTrimmedTextSchema.max(120).optional(),
-  })
-  .strict();
+  });
 
 export const GitCloneOptionsSchema = z
   .object({
@@ -1469,8 +1462,7 @@ export const GitCloneOptionsSchema = z
       (value) => !value.startsWith("/") && !value.split("/").some((segment) => segment === ".."),
       "subdirectory must be a relative path within the repository",
     ).transform((value) => value.split("/").filter((segment) => segment && segment !== ".").join("/")).default(""),
-  })
-  .strict();
+  });
 
 export const GitRepositorySchema = z
   .object({
@@ -1485,8 +1477,7 @@ export const GitRepositorySchema = z
     labels: LabelsSchema,
     createdAt: TimestampSchema,
     updatedAt: TimestampSchema,
-  })
-  .strict();
+  });
 
 /**
  * Ownership discriminator for a node local folder. `user` folders are registered
@@ -1528,8 +1519,7 @@ export const NodeLocalFolderSchema = z
     labels: LabelsSchema,
     createdAt: TimestampSchema,
     updatedAt: TimestampSchema,
-  })
-  .strict();
+  });
 
 export const ProjectSourceSchema = z.discriminatedUnion("type", [
   z
@@ -1541,8 +1531,7 @@ export const ProjectSourceSchema = z.discriminatedUnion("type", [
       ref: GitRefSchema.default({ type: "branch", name: "main" }),
       auth: GitAuthSchema.default({ type: "none" }),
       clone: GitCloneOptionsSchema.default({ submodules: false, lfs: false, subdirectory: "" }),
-    })
-    .strict(),
+    }),
   z
     .object({
       type: z.literal("git-template"),
@@ -1551,16 +1540,14 @@ export const ProjectSourceSchema = z.discriminatedUnion("type", [
       ref: GitRefSchema.default({ type: "branch", name: "main" }),
       auth: GitAuthSchema.default({ type: "none" }),
       clone: GitCloneOptionsSchema.default({ submodules: false, lfs: false, subdirectory: "" }),
-    })
-    .strict(),
+    }),
   z
     .object({
       type: z.literal("local-folder"),
       localFolderId: IdSchema.optional(),
       path: NonEmptyTrimmedTextSchema.max(4096),
       ownerNodeId: IdSchema.optional(),
-    })
-    .strict(),
+    }),
 ]);
 
 export type ProjectSource = z.infer<typeof ProjectSourceSchema>;
@@ -1584,8 +1571,7 @@ export const WorkspacePolicySchema = z
     path: NonEmptyTrimmedTextSchema.max(4096).default("/workspace"),
     volumeName: TrimmedTextSchema.max(240).optional(),
     readOnly: z.boolean().default(false),
-  })
-  .strict();
+  });
 
 export const ModelAppSchema = z.enum(["codex", "claude", "opencode"]);
 export type ModelApp = z.infer<typeof ModelAppSchema>;
@@ -1602,7 +1588,7 @@ export const ModelNameEntrySchema = z.object({
   // is additive, so v0.0.34 records stay readable without migration.
   upstreamName: NonEmptyTrimmedTextSchema.max(240).optional(),
   order: z.number().int().min(0).max(1_000_000).default(0),
-}).strict();
+});
 export type ModelNameEntry = z.infer<typeof ModelNameEntrySchema>;
 
 /**
@@ -1634,7 +1620,7 @@ export const ModelRequestMappingSchema = z.object({
   name: NonEmptyTrimmedTextSchema.max(240),
   upstreamName: NonEmptyTrimmedTextSchema.max(240),
   order: z.number().int().min(0).max(1_000_000).default(0),
-}).strict();
+});
 export type ModelRequestMapping = z.infer<typeof ModelRequestMappingSchema>;
 
 /**
@@ -1682,16 +1668,14 @@ export const ProjectSchema = z
     labels: LabelsSchema,
     createdAt: TimestampSchema,
     updatedAt: TimestampSchema,
-  })
-  .strict();
+  });
 
 export const ModelProviderCapabilitiesSchema = z
   .object({
     // Compatibility: absent on records written before provider capabilities
     // existed, so every reader treats it as text-only.
     image: z.boolean().default(false),
-  })
-  .strict();
+  });
 
 /**
  * Read-side sanitize for stored or remote provider capabilities. Unknown keys
@@ -1738,8 +1722,7 @@ export const ModelConfigSchema = z
     labels: LabelsSchema,
     createdAt: TimestampSchema,
     updatedAt: TimestampSchema,
-  })
-  .strict();
+  });
 
 export const NodeModelConfigSchema = ModelConfigSchema;
 
@@ -1750,14 +1733,14 @@ export const PublicModelConfigSchema = ModelConfigSchema.omit({ key: true }).ext
   // and historical public snapshots stay readable; consumers treat a missing
   // revision as "unknown" instead of assuming the entity is in sync.
   revision: NonEmptyTrimmedTextSchema.max(160).optional(),
-}).strict();
+});
 
 // Compatibility: node public projections predate provider capabilities. Keep
 // the wire record free of the additive control-plane field so an older control
 // plane with a strict schema can still read a newer node agent.
 export const NodeModelPublicRecordSchema = PublicModelConfigSchema.omit({ capabilities: true }).extend({
   referenceCount: z.number().int().min(0),
-}).strict();
+});
 
 export const NodeModelAssignmentSchema = z.object({
   instanceId: IdSchema,
@@ -1766,7 +1749,7 @@ export const NodeModelAssignmentSchema = z.object({
   claudeModelHash: IdSchema.optional(),
   opencodeModelHash: IdSchema.optional(),
   updatedAt: TimestampSchema,
-}).strict().transform((assignment) => ({
+}).transform((assignment) => ({
   ...assignment,
   // Compatibility for v0.0.23: migrate the per-agent hashes into the ordered
   // entity collection when reading legacy node-agent persistence or responses.
@@ -1783,7 +1766,7 @@ export const ModelLocationSchema = z.discriminatedUnion("type", [
     enabled: ModelConfigSchema.shape.enabled,
     order: ModelConfigSchema.shape.order,
     revision: NonEmptyTrimmedTextSchema.max(160).optional(),
-  }).strict(),
+  }),
   z.object({
     type: z.literal("node"),
     nodeId: IdSchema,
@@ -1792,7 +1775,7 @@ export const ModelLocationSchema = z.discriminatedUnion("type", [
     order: ModelConfigSchema.shape.order,
     referenceCount: z.number().int().min(0),
     revision: NonEmptyTrimmedTextSchema.max(160).optional(),
-  }).strict(),
+  }),
 ]);
 
 export const FederatedModelGroupSchema = z.object({
@@ -1800,19 +1783,19 @@ export const FederatedModelGroupSchema = z.object({
   model: PublicModelConfigSchema,
   locations: z.array(ModelLocationSchema).min(1),
   referenceCount: z.number().int().min(0).default(0),
-}).strict();
+});
 
 export const ModelRegistryNodeDiagnosticSchema = z.object({
   nodeId: IdSchema,
   code: NonEmptyTrimmedTextSchema.max(120),
   message: NonEmptyTrimmedTextSchema.max(2000),
-}).strict();
+});
 
 export const FederatedModelRegistrySchema = z.object({
   models: z.array(FederatedModelGroupSchema),
   nodeDiagnostics: z.array(ModelRegistryNodeDiagnosticSchema).default([]),
   updatedAt: TimestampSchema,
-}).strict();
+});
 
 export const CreateNodeModelSchema = ModelConfigSchema.omit({
   id: true,
@@ -1822,9 +1805,9 @@ export const CreateNodeModelSchema = ModelConfigSchema.omit({
   // No default here: an absent field means "unchanged" on PATCH, while an
   // explicit empty list means "clear every mapping".
   mappings: ModelRequestMappingListSchema.optional(),
-}).strict();
+});
 
-export const UpdateNodeModelSchema = CreateNodeModelSchema.partial().strict();
+export const UpdateNodeModelSchema = CreateNodeModelSchema.partial();
 
 export const DeployNodeModelSchema = ModelConfigSchema;
 
@@ -1835,19 +1818,19 @@ export const ModelLocationSyncResultSchema = z.object({
   state: ModelLocationSyncStateSchema,
   code: NonEmptyTrimmedTextSchema.max(120).optional(),
   message: NonEmptyTrimmedTextSchema.max(2000).optional(),
-}).strict();
+});
 
 export const ModelMutationResultSchema = z.object({
   model: PublicModelConfigSchema,
   locations: z.array(ModelLocationSyncResultSchema).default([]),
-}).strict();
+});
 
-export const NodeModelMergeSchema = z.object({ targetModelId: IdSchema }).strict();
+export const NodeModelMergeSchema = z.object({ targetModelId: IdSchema });
 
 export const NodeModelMergeResultSchema = z.object({
   merged: z.literal(true),
   reassignedInstances: z.array(IdSchema).default([]),
-}).strict();
+});
 
 export const ModelMergeLocationResultSchema = z.object({
   nodeId: IdSchema,
@@ -1855,14 +1838,14 @@ export const ModelMergeLocationResultSchema = z.object({
   reassignedInstances: z.array(IdSchema).default([]),
   code: NonEmptyTrimmedTextSchema.max(120).optional(),
   message: NonEmptyTrimmedTextSchema.max(2000).optional(),
-}).strict();
+});
 
 export const ModelMergeResultSchema = z.object({
   modelId: IdSchema,
   targetModelId: IdSchema,
   merged: z.boolean(),
   locations: z.array(ModelMergeLocationResultSchema).default([]),
-}).strict();
+});
 
 export const UpdateNodeModelAssignmentSchema = z.object({
   modelSelection: ModelSelectionSchema,
@@ -1870,7 +1853,7 @@ export const UpdateNodeModelAssignmentSchema = z.object({
   codexModelHash: IdSchema.optional(),
   claudeModelHash: IdSchema.optional(),
   opencodeModelHash: IdSchema.optional(),
-}).strict().transform((assignment) => ({
+}).transform((assignment) => ({
   ...assignment,
   modelEntityIds: assignment.modelEntityIds
     || assignment.modelSelection.modelEntityIds
@@ -2123,13 +2106,13 @@ export const ImageCoverSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("builtin"),
     key: NonEmptyTrimmedTextSchema.max(120),
-  }).strict(),
+  }),
   z.object({
     kind: z.literal("remote"),
     url: TrimmedTextSchema.url().max(2048),
     mediaType: z.enum(["image/png", "image/jpeg", "image/webp"]).optional(),
     digest: DockerImageDigestSchema.optional(),
-  }).strict(),
+  }),
 ]);
 
 export const DEFAULT_IMAGE_COVER = { kind: "builtin", key: "default-image-cover" } as const;
@@ -2147,7 +2130,7 @@ export const MarketImagePlatformArtifactSchema = z.object({
   digest: DockerImageDigestSchema.optional(),
   downloadSizeBytes: z.number().int().positive().optional(),
   unpackedSizeBytes: z.number().int().positive().optional(),
-}).strict();
+});
 
 export const MarketImageTagSchema = z.object({
   name: NonEmptyTrimmedTextSchema.max(128).regex(DockerTagPattern),
@@ -2157,7 +2140,7 @@ export const MarketImageTagSchema = z.object({
   publishedAt: TimestampSchema.optional(),
   platforms: z.array(MarketImagePlatformArtifactSchema).default([]),
   status: MarketLifecycleStatusSchema.default("active"),
-}).strict();
+});
 
 export const MarketImageSchema = z.object({
   id: IdSchema,
@@ -2175,7 +2158,7 @@ export const MarketImageSchema = z.object({
   defaultEnv: StringRecordSchema,
   labels: LabelsSchema,
   status: MarketLifecycleStatusSchema.default("active"),
-}).strict().superRefine((image, context) => {
+}).superRefine((image, context) => {
   if (!image.tags.some((tag) => tag.name === image.defaultTag)) {
     context.addIssue({ code: "custom", path: ["defaultTag"], message: "Market defaultTag must identify one of the image tags." });
   }
@@ -2189,7 +2172,7 @@ export const MarketCatalogSnapshotSchema = z.object({
   generatedAt: TimestampSchema,
   expiresAt: TimestampSchema.optional(),
   items: z.array(MarketImageSchema),
-}).strict();
+});
 
 export const MarketCatalogStatusSchema = z.object({
   source: z.enum(["embedded", "remote", "cache"]),
@@ -2197,7 +2180,7 @@ export const MarketCatalogStatusSchema = z.object({
   revision: NonEmptyTrimmedTextSchema.max(240),
   updatedAt: TimestampSchema,
   error: TrimmedTextSchema.max(4096).optional(),
-}).strict();
+});
 
 export function sanitizeStoredMarketCatalogSnapshot(
   input: unknown,
@@ -2242,7 +2225,7 @@ export const CustomImageProfileSchema = z.object({
   labels: LabelsSchema,
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
-}).strict();
+});
 
 // Kept as a source-level alias while consumers move to the explicit Custom type.
 export const ImageProfileSchema = CustomImageProfileSchema;
@@ -2253,7 +2236,7 @@ export const SelectableImageTagSchema = z.object({
   reference: DockerImageReferenceSchema,
   manifestDigest: DockerImageDigestSchema.optional(),
   status: MarketLifecycleStatusSchema,
-}).strict();
+});
 
 export const SelectableImageSchema = z.object({
   id: IdSchema,
@@ -2280,8 +2263,8 @@ export const SelectableImageSchema = z.object({
     catalogRevision: NonEmptyTrimmedTextSchema.max(240),
     publisher: NonEmptyTrimmedTextSchema.max(160),
     version: NonEmptyTrimmedTextSchema.max(160).optional(),
-  }).strict().optional(),
-}).strict();
+  }).optional(),
+});
 
 export const InstanceImageSnapshotSchema = z.object({
   id: IdSchema,
@@ -2306,10 +2289,10 @@ export const InstanceImageSnapshotSchema = z.object({
     catalogRevision: NonEmptyTrimmedTextSchema.max(240),
     publisher: NonEmptyTrimmedTextSchema.max(160),
     version: NonEmptyTrimmedTextSchema.max(160).optional(),
-  }).strict().optional(),
+  }).optional(),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
-}).strict();
+});
 
 export const ImageProvisioningSchema = z.object({
   phase: z.enum(["checking-image", "pulling-image", "resolving-image", "ready", "failed"]),
@@ -2318,7 +2301,7 @@ export const ImageProvisioningSchema = z.object({
   error: TrimmedTextSchema.max(4096).optional(),
   startedAt: TimestampSchema,
   updatedAt: TimestampSchema,
-}).strict();
+});
 
 export const ImagePullTerminalEventType = {
   Output: "image.pull.terminal.output",
@@ -2333,16 +2316,16 @@ const ImagePullEventIdentitySchema = z.object({
   requestedReference: DockerImageReferenceSchema,
   sequence: z.number().int().nonnegative(),
   observedAt: TimestampSchema,
-}).strict();
+});
 
 export const ImagePullTerminalOutputSchema = ImagePullEventIdentitySchema.extend({
   data: z.string().min(1).max(65536),
   replay: z.boolean().optional(),
-}).strict();
+});
 
 export const ImagePullTerminalFinishedSchema = ImagePullEventIdentitySchema.extend({
   outcome: z.enum(["succeeded", "failed"]),
-}).strict();
+});
 
 export const ImagePullProgressSchema = ImagePullEventIdentitySchema.extend({
   status: z.enum(["connecting", "pulling", "extracting", "complete", "failed"]),
@@ -2352,16 +2335,16 @@ export const ImagePullProgressSchema = ImagePullEventIdentitySchema.extend({
     downloaded: z.number().int().nonnegative(),
     downloading: z.number().int().nonnegative(),
     extracting: z.number().int().nonnegative(),
-  }).strict(),
+  }),
   bytes: z.object({
     current: z.number().finite().nonnegative(),
     total: z.number().finite().positive(),
-  }).strict().optional(),
+  }).optional(),
   percent: z.number().finite().min(0).max(100).optional(),
   message: NonEmptyTrimmedTextSchema.max(500),
   terminalTail: z.string().max(262144).optional(),
   terminalTruncated: z.boolean().optional(),
-}).strict();
+});
 
 // Git workspace materialization is a workspace concern, so its authoritative
 // state lives on the instance workspace record. The phases describe the
@@ -2385,7 +2368,7 @@ export const GitWorkspaceProvisioningStatusSchema = z.object({
   error: TrimmedTextSchema.max(4096).optional(),
   startedAt: TimestampSchema,
   updatedAt: TimestampSchema,
-}).strict();
+});
 
 export const GitProvisioningTerminalEventType = {
   Output: "git.provisioning.terminal.output",
@@ -2400,32 +2383,32 @@ const GitProvisioningEventIdentitySchema = z.object({
   remoteUrl: NonEmptyTrimmedTextSchema.max(2048),
   sequence: z.number().int().nonnegative(),
   observedAt: TimestampSchema,
-}).strict();
+});
 
 export const GitProvisioningTerminalOutputSchema = GitProvisioningEventIdentitySchema.extend({
   data: z.string().min(1).max(65536),
   replay: z.boolean().optional(),
-}).strict();
+});
 
 export const GitProvisioningTerminalFinishedSchema = GitProvisioningEventIdentitySchema.extend({
   outcome: z.enum(["succeeded", "failed"]),
-}).strict();
+});
 
 export const GitProvisioningProgressSchema = GitProvisioningEventIdentitySchema.extend({
   status: z.enum(["connecting", "cloning", "checking-out", "submodules", "lfs", "finalizing", "complete", "failed"]),
   objects: z.object({
     received: z.number().int().nonnegative(),
     total: z.number().int().nonnegative(),
-  }).strict().optional(),
+  }).optional(),
   bytes: z.object({
     current: z.number().finite().nonnegative(),
     total: z.number().finite().positive(),
-  }).strict().optional(),
+  }).optional(),
   percent: z.number().finite().min(0).max(100).optional(),
   message: NonEmptyTrimmedTextSchema.max(500),
   terminalTail: z.string().max(262144).optional(),
   terminalTruncated: z.boolean().optional(),
-}).strict();
+});
 
 export function sanitizeStoredImageProfile(
   input: unknown,
@@ -2526,18 +2509,18 @@ function sanitizeStoredInstanceImageSnapshot(
 }
 
 export const NodeConnectionPathSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("direct") }).strict(),
+  z.object({ kind: z.literal("direct") }),
   z.object({
     kind: z.literal("control-plane-proxy"),
     proxyId: IdSchema,
     proxyBindingId: IdSchema,
     targetNodeId: IdSchema,
-  }).strict(),
+  }),
   z.object({
     kind: z.literal("cloud-relay"),
     /** Account-level node handle; the Control Plane never stores an address for this node. */
     nodeHandle: TrimmedTextSchema.min(8).max(160).regex(/^[a-z][a-z0-9_-]*$/),
-  }).strict(),
+  }),
 ]);
 
 /** Ephemeral public diagnostics for the control-plane/node-agent connection. */
@@ -2548,7 +2531,7 @@ export const NodeConnectionDiagnosticsSchema = z.object({
   pingRttP95Ms: z.number().nonnegative().optional(),
   consecutiveReconnects: z.number().int().nonnegative(),
   nextRetryAt: TimestampSchema.optional(),
-}).strict();
+});
 
 export type NodeConnectionDiagnostics = z.infer<typeof NodeConnectionDiagnosticsSchema>;
 
@@ -2557,7 +2540,7 @@ export const NodeJoinedEventSchema = z.object({
   // Compatibility for v0.0.21: events emitted by older control planes omit
   // inviteId. Consumers still refresh topology but cannot complete a wizard.
   inviteId: IdSchema.optional(),
-}).strict();
+});
 
 /** A state mutation in the Control Plane-owned account-node relay projection. */
 export const CloudNodeRelayChangedEventSchema = z.object({
@@ -2565,18 +2548,18 @@ export const CloudNodeRelayChangedEventSchema = z.object({
   reason: NonEmptyTrimmedTextSchema.max(120),
   nodeHandle: NonEmptyTrimmedTextSchema.max(240).optional(),
   nodeId: IdSchema.optional(),
-}).strict();
+});
 
 export const NodeJoinInviteStatusSchema = z.discriminatedUnion("status", [
   z.object({
     id: IdSchema,
     status: z.literal("pending"),
-  }).strict(),
+  }),
   z.object({
     id: IdSchema,
     status: z.literal("completed"),
     nodeId: IdSchema,
-  }).strict(),
+  }),
 ]);
 
 export const NodeControlPlaneProxyStateSchema = z.object({
@@ -2589,7 +2572,7 @@ export const NodeControlPlaneProxyStateSchema = z.object({
   target: ProxyTargetStateSchema.optional(),
   lastError: ControlPlaneProxyErrorSchema.optional(),
   updatedAt: TimestampSchema,
-}).strict();
+});
 
 /**
  * Internal node label linking a locally managed node to its opaque cloud
@@ -2625,10 +2608,8 @@ export const NodeSchema = z
             joinToken: TrimmedTextSchema.max(4096).optional(),
             expiresAt: TimestampSchema.optional(),
           })
-          .strict()
           .optional(),
       })
-      .strict()
       .default({ mode: "local-static-key" }),
     endpoint: TrimmedTextSchema.max(2048).optional(),
     controlEndpoint: TrimmedTextSchema.max(2048).optional(),
@@ -2644,7 +2625,6 @@ export const NodeSchema = z
     createdAt: TimestampSchema,
     updatedAt: TimestampSchema,
   })
-  .strict()
   .superRefine((node, context) => {
     if (node.connectionPath.kind === "control-plane-proxy" && node.connectionMode !== "control-plane-proxy") {
       context.addIssue({
@@ -2688,7 +2668,7 @@ export const NodeStateProjectionEventSchema = z.object({
   connectionPhase: z.enum(["connecting", "handshaking", "healthy", "reconnecting", "suspect", "offline"]).nullable(),
   connectionDiagnostics: NodeConnectionDiagnosticsSchema.nullable(),
   proxyState: NodeControlPlaneProxyStateSchema.nullable(),
-}).strict();
+});
 
 export function sanitizeStoredNode(input: unknown, onWarning?: (warning: { field: string }) => void) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return input;
@@ -2759,8 +2739,7 @@ export const NodeRuntimeSchema = z
     labels: LabelsSchema,
     createdAt: TimestampSchema,
     updatedAt: TimestampSchema,
-  })
-  .strict();
+  });
 
 /**
  * Consumer-side parsing for `/runtimes` (add-wsl-runtime D11).
@@ -2817,23 +2796,23 @@ export const InstanceResourceMetricsSchema = z.object({
   runtimeKind: z.literal("docker"),
   state: z.enum(["pending", "available", "stopped", "unavailable"]),
   sampledAt: TimestampSchema,
-  cpu: z.object({ usagePercent: z.number().nonnegative() }).strict().optional(),
+  cpu: z.object({ usagePercent: z.number().nonnegative() }).optional(),
   memory: z.object({
     usageBytes: z.number().nonnegative(),
     limitBytes: z.number().nonnegative().optional(),
     usagePercent: z.number().nonnegative().optional(),
-  }).strict().optional(),
+  }).optional(),
   network: z.object({
     rxBytes: z.number().nonnegative(),
     txBytes: z.number().nonnegative(),
-  }).strict().optional(),
+  }).optional(),
   blockIo: z.object({
     readBytes: z.number().nonnegative(),
     writeBytes: z.number().nonnegative(),
-  }).strict().optional(),
+  }).optional(),
   pids: z.number().int().nonnegative().optional(),
   error: TrimmedTextSchema.max(2048).optional(),
-}).strict();
+});
 
 export const InstanceResourceMetricsEventType = {
   Snapshot: "instance.metrics.snapshot",
@@ -2895,15 +2874,14 @@ export const NodeAgentExternalListenerConfigSchema = z
   .object({
     bindScope: z.enum(["loopback", "all-ipv4"]),
     port: z.number().int().min(1).max(65535),
-  })
-  .strict();
+  });
 
 export const NodeAgentExternalListenerSchema = NodeAgentExternalListenerConfigSchema.extend({
   host: z.enum(["127.0.0.1", "0.0.0.0"]),
   status: z.enum(["listening", "error"]),
   source: z.enum(["bootstrap", "persisted"]),
   error: TrimmedTextSchema.max(2048).optional(),
-}).strict();
+});
 
 export const UpdateNodeAgentExternalListenerSchema = NodeAgentExternalListenerConfigSchema;
 
@@ -2935,7 +2913,7 @@ export const NodeAgentModelRelayImagePruningSchema = z.object({
   keepLatestImages: z.number().int().min(1).max(NODE_MODEL_RELAY_IMAGE_PRUNING_LIMITS.maxKeepLatestImages),
   maxInspectBytes: z.number().int().min(1).max(NODE_MODEL_RELAY_IMAGE_PRUNING_LIMITS.maxInspectBytes),
   onTooLarge: z.enum(["reject", "passthrough"]),
-}).strict().superRefine((value, context) => {
+}).superRefine((value, context) => {
   if (value.maxInspectBytes < value.triggerBodyBytes) {
     context.addIssue({
       code: "custom",
@@ -2965,7 +2943,7 @@ export const NodeAgentModelRelayConfigSchema = z.object({
   // Additive: node-level request image pruning. Absence keeps the feature
   // disabled and lets old control planes update the switch without changing it.
   imagePruning: NodeAgentModelRelayImagePruningSchema.optional(),
-}).strict();
+});
 
 /** Effective node-agent response consumed by the control panel. */
 export const NodeAgentModelRelaySchema = z.object({
@@ -3012,7 +2990,7 @@ export const NodeAgentPairingCompleteResultSchema = z.object({
   keyId: IdSchema,
   secret: z.string().regex(/^[A-Za-z0-9_-]{32,128}$/),
   pairedAt: TimestampSchema,
-}).strict();
+});
 
 export const NodeAgentControlPlanePairingSchema = z
   .object({
@@ -3027,7 +3005,7 @@ export const NodeAgentControlPlanePairingSchema = z
 
 export const NodeAgentControlPlanePairingIdentityRequestSchema = z.object({
   controlPlaneId: IdSchema,
-}).strict();
+});
 
 export type NodeAgentControlPlanePairingIdentityRequest = z.infer<typeof NodeAgentControlPlanePairingIdentityRequestSchema>;
 
@@ -3035,7 +3013,7 @@ export const NodeAgentPairingSelfRevokeResultSchema = z.object({
   keyId: IdSchema,
   revoked: z.literal(true),
   revokedAt: TimestampSchema,
-}).strict();
+});
 
 export const NodeAgentControlPlaneConnectionSchema = z
   .object({
@@ -3100,8 +3078,7 @@ export const NodeAgentCloudRelayBindRequestSchema = z
     cloudOrigin: TrimmedTextSchema.url().max(2048).optional(),
     bindingToken: NonEmptyTrimmedTextSchema.max(4096),
     displayName: NonEmptyTrimmedTextSchema.max(160).optional(),
-  })
-  .strict();
+  });
 
 export const NodeAgentCloudRelayErrorSchema = z
   .object({
@@ -3169,7 +3146,7 @@ export const NodeImageAvailabilitySchema = z.object({
   downloadSizeBytes: z.number().int().positive().optional(),
   unpackedSizeBytes: z.number().int().positive().optional(),
   error: TrimmedTextSchema.max(2048).optional(),
-}).strict();
+});
 
 export type NodeFolderTreeEntry = {
   name: string;
@@ -3210,16 +3187,14 @@ export const InstanceTargetSchema = z
     tty: TrimmedTextSchema.max(2048).optional(),
     logs: TrimmedTextSchema.max(2048).optional(),
     status: z.enum(["unknown", "reachable", "endpoint-unreachable"]).default("unknown"),
-  })
-  .strict();
+  });
 
 // Compatibility for v0.0.21: controlled instances used to report the node-owned
 // runtime target. Keep accepting that wire shape during the N-1 window; the
 // node-agent report state transition deliberately discards every field. Runtime
 // adapters are the sole authority for instance endpoints.
 const LegacyControlledInstanceReportedTargetSchema = z
-  .object({ ...InstanceTargetSchema.shape })
-  .strict();
+  .object({ ...InstanceTargetSchema.shape });
 
 export const InstanceAccessSchema = z
   .object({
@@ -3229,7 +3204,6 @@ export const InstanceAccessSchema = z
     ws: TrimmedTextSchema.max(2048).optional(),
     status: z.enum(["unknown", "reachable", "endpoint-unreachable"]).default("unknown"),
   })
-  .strict()
   .default({ strategy: "control-plane-proxy", status: "unknown" });
 
 export const WorkspaceStatusSchema = z
@@ -3292,7 +3266,6 @@ export const ControlledInstanceSchema = z
         aiSessionNextInputSuggestionReasoningEffort: AiSessionNextInputSuggestionReasoningEffortSchema.default(AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT),
         aiSessionNextInputSuggestionModelSelection: AiSessionModelSelectionSchema.optional(),
       })
-      .strict()
       .default({ autoImportAgentConfigs: true, codexConfigEnabled: true, codexHomeMode: "taskhandoff", defaultCodexPermissionMode: "ask", aiSessionHistoryLimit: AI_SESSION_HISTORY_DEFAULT_LIMIT, aiSessionAttachmentRetentionDays: AI_SESSION_ATTACHMENT_RETENTION_DEFAULT_DAYS, aiSessionMaxFileAttachmentBytes: AI_SESSION_DEFAULT_MAX_FILE_ATTACHMENT_BYTES, aiSessionNextInputSuggestionEnabled: false, aiSessionNextInputSuggestionReasoningEffort: AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT }),
     workspace: WorkspaceStatusSchema.default({ status: "unknown" }),
     target: InstanceTargetSchema.default({ strategy: "direct-port", status: "unknown" }),
@@ -3304,7 +3277,6 @@ export const ControlledInstanceSchema = z
         updatedAt: TimestampSchema.optional(),
         revision: z.number().int().min(0).optional(),
       })
-      .strict()
       .default({ runningCount: 0, problemCount: 0 }),
     aiSessions: AiSessionsSnapshotSchema.default(() => ({
       runningCount: 0,
@@ -3323,10 +3295,9 @@ export const ControlledInstanceSchema = z
           config: TriggerConfigSchema,
           deployments: z.array(TriggerDeploymentSchema).default([]),
           runtime: z.array(TriggerRuntimeStateSchema).default([]),
-        }).strict()).default([]),
+        })).default([]),
         recentRuns: z.array(TriggerRunSchema).default([]),
       })
-      .strict()
       .optional(),
     runtime: z
       .object({
@@ -3338,14 +3309,12 @@ export const ControlledInstanceSchema = z
         port: z.number().int().positive().max(65535).optional(),
         labels: z.record(z.string(), z.string()).default({}),
       })
-      .strict()
       .default({ labels: {} }),
     registrationToken: NonEmptyTrimmedTextSchema.max(240).optional(),
     lastHeartbeatAt: TimestampSchema.optional(),
     createdAt: TimestampSchema,
     updatedAt: TimestampSchema,
-  })
-  .strict();
+  });
 
 // 公开 API：POST /api/controlled-instances 请求体（control plane 边界）。
 export const InstanceConfigInputSchema = z.object({
@@ -3360,7 +3329,7 @@ export const InstanceConfigInputSchema = z.object({
   aiSessionNextInputSuggestionEnabled: z.boolean().optional(),
   aiSessionNextInputSuggestionReasoningEffort: AiSessionNextInputSuggestionReasoningEffortSchema.optional(),
   aiSessionNextInputSuggestionModelSelection: AiSessionModelSelectionSchema.optional(),
-}).strict();
+});
 
 const UpdateInstanceConfigInputSchema = InstanceConfigInputSchema.extend({
   // Public update input uses null to clear the override and follow the session.
@@ -3372,7 +3341,7 @@ export const UpdateInstanceInputSchema = z.object({
   name: ControlledInstanceSchema.shape.name.optional(),
   config: UpdateInstanceConfigInputSchema.optional(),
   modelSelection: ControlledInstanceSchema.shape.modelSelection.unwrap().optional(),
-}).strict();
+});
 
 export const InstanceCreateInputSchema = z.object({
   id: ControlledInstanceSchema.shape.id.optional(),
@@ -3388,7 +3357,7 @@ export const InstanceCreateInputSchema = z.object({
   modelSelection: ControlledInstanceSchema.shape.modelSelection.optional(),
   gitCredentialRetention: GitCredentialRetentionSchema.optional(),
   start: z.boolean().default(false),
-}).strict().superRefine((input, context) => {
+}).superRefine((input, context) => {
   if (input.environmentSource && input.imageSelection) {
     context.addIssue({ code: "custom", path: ["environmentSource"], message: "environmentSource and imageSelection are mutually exclusive." });
   }
@@ -3402,21 +3371,21 @@ export const InstanceCreateStartOutcomeSchema = z.object({
   error: z.object({
     code: NonEmptyTrimmedTextSchema.max(120),
     message: NonEmptyTrimmedTextSchema.max(2048),
-  }).strict().optional(),
-}).strict();
+  }).optional(),
+});
 
 // registrationToken 是实例向 node-agent 注册的凭证，只走服务端协作链路，不进公开客户端输出模型。
 export const InstanceCreateResultSchema = z.object({
   ...ControlledInstanceSchema.omit({ registrationToken: true }).shape,
   startOutcome: InstanceCreateStartOutcomeSchema,
-}).strict();
+});
 
 const NodeAgentInstanceLifecycleResultWireSchema = z.union([
   ControlledInstanceSchema.transform((instance) => ({ instance, gitWorkspaceProvisioningOperationId: undefined })),
   z.object({
     instance: ControlledInstanceSchema,
     gitWorkspaceProvisioningOperationId: IdSchema.optional(),
-  }).strict(),
+  }),
 ]);
 
 export const NodeAgentInstanceLifecycleResultSchema = z.preprocess((input) => {
@@ -3464,7 +3433,7 @@ export const InstanceAppInventorySnapshotSchema = z.object({
   // Reuse the authoritative capability document: provider actions cannot be
   // inferred from executable availability. Optional for pre-fix event producers.
   capabilities: ControlledInstanceCapabilitiesSchema.optional(),
-}).strict();
+});
 
 export type InstanceAppInventorySnapshot = z.infer<typeof InstanceAppInventorySnapshotSchema>;
 
@@ -3490,7 +3459,7 @@ export const InstanceLifecycleSnapshotSchema = z.object({
   runtimeVersion: RuntimeVersionStateSchema.optional(),
   ready: z.boolean(),
   lastHeartbeatAt: TimestampSchema.optional(),
-}).strict();
+});
 
 export type InstanceLifecycleSnapshot = z.infer<typeof InstanceLifecycleSnapshotSchema>;
 
@@ -3499,7 +3468,7 @@ export const InstanceLifecycleHeartbeatSchema = z.object({
   revision: z.number().int().min(0),
   updatedAt: TimestampSchema,
   lastHeartbeatAt: TimestampSchema.optional(),
-}).strict();
+});
 
 export type InstanceLifecycleHeartbeat = z.infer<typeof InstanceLifecycleHeartbeatSchema>;
 
@@ -3751,11 +3720,16 @@ function sanitizeStoredProjectSource(input: unknown, onWarning?: (warning: { ins
 
 function sanitizeStoredGitRef(input: unknown, onWarning?: (warning: { instanceId?: string; field: string }) => void, instanceId?: string) {
   const source = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : undefined;
-  const direct = GitRefSchema.safeParse(pickObjectFields(source, ["type", "name", "commit"]));
-  if (direct.success) return direct.data;
+  const commit = typeof source?.commit === "string" ? source.commit.trim() : "";
+  // Compatibility for v0.0.21: a non-commit discriminator with a commit field
+  // is malformed historical data. The old executor treated commit as the
+  // strongest signal, so do not let tolerant parsing discard it below.
+  const direct = commit && source?.type !== "commit"
+    ? undefined
+    : GitRefSchema.safeParse(pickObjectFields(source, ["type", "name", "commit"]));
+  if (direct?.success) return direct.data;
   // Compatibility for v0.0.21: malformed ref shapes were accepted. Preserve the
   // executor's old precedence (commit before name), then fall back to the former default.
-  const commit = typeof source?.commit === "string" ? source.commit.trim() : "";
   const name = typeof source?.name === "string" ? source.name.trim() : "";
   const migrated = commit
     ? GitRefSchema.safeParse({ type: "commit", commit })
@@ -3978,7 +3952,6 @@ export const ControlledInstanceRegisterSchema = z
     registrationToken: TrimmedTextSchema.max(240).optional(),
     processIncarnationId: NonEmptyTrimmedTextSchema.max(120).optional(),
   })
-  .strict()
   .superRefine((value, context) => {
     if (APP_INVENTORY_REQUIRED_PROTOCOL_VERSIONS.has(value.protocolVersion) && !value.appInventory) {
       context.addIssue({ code: "custom", path: ["appInventory"], message: "Current protocol register payload requires appInventory." });
@@ -4002,7 +3975,6 @@ export const ControlledInstanceHeartbeatSchema = z
     target: LegacyControlledInstanceReportedTargetSchema.optional(),
     processIncarnationId: NonEmptyTrimmedTextSchema.max(120).optional(),
   })
-  .strict()
   .superRefine((value, context) => {
     if (APP_INVENTORY_REQUIRED_PROTOCOL_VERSIONS.has(value.protocolVersion) && !value.appInventory) {
       context.addIssue({ code: "custom", path: ["appInventory"], message: "Current protocol heartbeat payload requires appInventory." });
@@ -4133,8 +4105,7 @@ export const ChatBridgeConfigSchema = z
     settings: z.record(z.string(), z.unknown()).default({}),
     createdAt: TimestampSchema,
     updatedAt: TimestampSchema,
-  })
-  .strict();
+  });
 
 export const ChatSessionBindingSchema = z
   .object({
@@ -4149,8 +4120,7 @@ export const ChatSessionBindingSchema = z
     lastUsedAt: TimestampSchema,
     createdAt: TimestampSchema,
     updatedAt: TimestampSchema,
-  })
-  .strict();
+  });
 
 export const ChatGatewayMessageSchema = z
   .object({
@@ -4161,14 +4131,12 @@ export const ChatGatewayMessageSchema = z
         bridgeId: IdSchema.optional(),
         chatSessionId: NonEmptyTrimmedTextSchema.max(240),
         userId: TrimmedTextSchema.max(240).optional(),
-      })
-      .strict(),
+      }),
     message: z
       .object({
         text: TrimmedTextSchema.max(20000).default(""),
         attachments: z.array(AiSessionMessageAttachmentSchema).max(AI_SESSION_MAX_MESSAGE_ATTACHMENTS).default([]),
       })
-      .strict()
       .superRefine((message, context) => {
         const totalBytes = message.attachments.reduce((sum, attachment) => sum + (attachment.source.type === "inline" ? attachment.size : 0), 0);
         if (totalBytes > AI_SESSION_MAX_MESSAGE_ATTACHMENT_BYTES) {
@@ -4184,10 +4152,8 @@ export const ChatGatewayMessageSchema = z
         instanceId: IdSchema,
         aiSessionId: NonEmptyTrimmedTextSchema.max(120),
       })
-      .strict()
       .optional(),
-  })
-  .strict();
+  });
 
 export const PendingRouteSchema = z
   .object({
@@ -4203,8 +4169,7 @@ export const PendingRouteSchema = z
     status: z.enum(["pending", "unreachable"]).default("pending"),
     error: TrimmedTextSchema.max(2048).optional(),
     lastSeenAt: TimestampSchema,
-  })
-  .strict();
+  });
 
 export type GitRepository = z.infer<typeof GitRepositorySchema>;
 export type NodeLocalFolder = z.infer<typeof NodeLocalFolderSchema>;
@@ -4396,7 +4361,7 @@ export const ControlPlaneSettingsSchema = z.object({
   mentionTrigger: MentionTriggerSchema.default(DEFAULT_MENTION_TRIGGER),
   commandTrigger: CommandTriggerSchema.default(DEFAULT_COMMAND_TRIGGER),
   diagnosticLogs: z.boolean().default(false),
-}).strict().refine((settings) => settings.mentionTrigger !== settings.commandTrigger, {
+}).refine((settings) => settings.mentionTrigger !== settings.commandTrigger, {
   path: ["commandTrigger"], message: "Command and mention triggers must be different.",
 });
 
@@ -4406,7 +4371,7 @@ export const UpdateControlPlaneSettingsSchema = z.object({
   mentionTrigger: MentionTriggerSchema.optional(),
   commandTrigger: CommandTriggerSchema.optional(),
   diagnosticLogs: z.boolean().optional(),
-}).strict();
+});
 
 export function sanitizeStoredControlPlaneSettings(value: unknown, defaults: { diagnosticLogs?: boolean } = {}) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
@@ -4435,7 +4400,6 @@ const CreateProjectInputBaseSchema = z.object({
 const LegacyProjectRuntimeInputShape = { defaultRuntimeId: NodeRuntimeSchema.shape.id.optional() };
 export const CreateProjectInputSchema = CreateProjectInputBaseSchema
   .extend(LegacyProjectRuntimeInputShape)
-  .strict()
   .transform(({ defaultRuntimeId: _defaultRuntimeId, ...input }) => ({
     ...input,
     source: ProjectSourceSchema.parse(input.source),
@@ -4444,7 +4408,6 @@ export const UpdateProjectInputSchema = CreateProjectInputBaseSchema
   .omit({ id: true })
   .partial()
   .extend(LegacyProjectRuntimeInputShape)
-  .strict()
   .transform(({ defaultRuntimeId: _defaultRuntimeId, ...input }) => ({
     ...input,
     ...(input.source ? { source: ProjectSourceSchema.parse(input.source) } : {}),
@@ -4458,8 +4421,8 @@ export const CreateImageInputSchema = z.object({
   pullPolicy: CustomImageProfileSchema.shape.pullPolicy.optional(), capabilities: z.array(NonEmptyTrimmedTextSchema.max(80)).optional(),
   optionalApps: z.array(NonEmptyTrimmedTextSchema.max(120)).optional(), defaultEnv: CustomImageProfileSchema.shape.defaultEnv.optional(),
   labels: CustomImageProfileSchema.shape.labels.optional(),
-}).strict();
-export const UpdateImageInputSchema = CreateImageInputSchema.omit({ id: true }).partial().strict();
+});
+export const UpdateImageInputSchema = CreateImageInputSchema.omit({ id: true }).partial();
 
 export const CreateModelInputSchema = z.object({
   name: ModelConfigSchema.shape.name,
@@ -4474,25 +4437,25 @@ export const CreateModelInputSchema = z.object({
   enabled: ModelConfigSchema.shape.enabled.optional(),
   order: ModelConfigSchema.shape.order.optional(),
   labels: ModelConfigSchema.shape.labels.optional(),
-}).strict();
+});
 
 export const CopyModelInputSchema = CreateModelInputSchema.omit({ key: true }).extend({
   key: ModelConfigSchema.shape.key.optional(),
-}).strict();
+});
 
-export const UpdateModelInputSchema = CreateModelInputSchema.partial().strict();
+export const UpdateModelInputSchema = CreateModelInputSchema.partial();
 
 export const ModelDiscoveryInputSchema = z.object({
   endpoint: ModelConfigSchema.shape.endpoint,
   key: ModelConfigSchema.shape.key.optional(),
   existingModelId: ModelConfigSchema.shape.id.optional(),
-}).strict();
+});
 
 export const ModelTestInputSchema = ModelDiscoveryInputSchema.extend({
   model: ModelConfigSchema.shape.model,
   app: ModelConfigSchema.shape.app.optional(),
   protocol: ModelProtocolSchema.optional(),
-}).strict().refine((input) => Boolean(input.protocol || input.app), { message: "A model protocol is required.", path: ["protocol"] });
+}).refine((input) => Boolean(input.protocol || input.app), { message: "A model protocol is required.", path: ["protocol"] });
 
 export const NodeAuthInputSchema = z.object({
   mode: z.enum(["local-static-key", "paired-hmac", "proxy-binding"]).default("local-static-key"),
@@ -4503,8 +4466,8 @@ export const NodeAuthInputSchema = z.object({
     status: z.enum(["pending", "paired", "expired"]).default("pending"),
     joinToken: TrimmedTextSchema.max(4096).optional(),
     expiresAt: NodeSchema.shape.createdAt.optional(),
-  }).strict().optional(),
-}).strict();
+  }).optional(),
+});
 
 export const CreateNodeInputSchema = z.object({
   id: NodeSchema.shape.id.optional(),
@@ -4525,7 +4488,7 @@ export const CreateNodeInputSchema = z.object({
   capabilities: NodeSchema.shape.capabilities.optional(),
   labels: NodeSchema.shape.labels.optional(),
   lastSeenAt: NodeSchema.shape.lastSeenAt,
-}).strict();
+});
 
 export const UpdateNodeInputSchema = z.object({
   name: NodeSchema.shape.name.optional(),
@@ -4542,19 +4505,19 @@ export const UpdateNodeInputSchema = z.object({
   capabilities: NodeSchema.shape.capabilities.unwrap().optional(),
   labels: NodeSchema.shape.labels.unwrap().optional(),
   lastSeenAt: NodeSchema.shape.lastSeenAt,
-}).strict();
+});
 
 export const CreateNodeControlPlaneConnectionInputSchema = z.object({
   controlPlaneUrl: TrimmedTextSchema.url().max(2048),
   joinToken: NonEmptyTrimmedTextSchema.max(4096),
   controlPlaneName: NonEmptyTrimmedTextSchema.max(160).optional(),
   activate: z.boolean().optional(),
-}).strict();
+});
 
 export const CreateNodeJoinInviteInputSchema = z.object({
   nodeName: NonEmptyTrimmedTextSchema.max(160).optional(),
   expiresInMs: z.number().int().positive().max(60 * 60 * 1000).optional(),
-}).strict();
+});
 
 /** Read only the boundary-normalized feature document; protocol dates remain diagnostic. */
 export function controlledInstanceRemoteDesktopCapabilities(capabilities: unknown): RemoteDesktopCapabilities {

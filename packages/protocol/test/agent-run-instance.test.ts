@@ -22,9 +22,9 @@ function createInput() {
   };
 }
 
-test("Agent Run member instance input owns exact runtime roots and rejects additive overrides", () => {
+test("Agent Run member instance input owns exact runtime roots and ignores additive fields", () => {
   assert.equal(AgentRunMemberInstanceCreateInputSchema.parse(createInput()).providerId, "codex");
-  assert.throws(() => AgentRunMemberInstanceCreateInputSchema.parse({ ...createInput(), hostPath: "/tmp/escape" }));
+  assert.equal("hostPath" in AgentRunMemberInstanceCreateInputSchema.parse({ ...createInput(), hostPath: "/tmp/escape" }), false);
   assert.throws(() => AgentRunMemberInstanceCreateInputSchema.parse({
     ...createInput(),
     writableRoots: { ...createInput().writableRoots, workspace: { type: "runtime-path", path: "/different" } },

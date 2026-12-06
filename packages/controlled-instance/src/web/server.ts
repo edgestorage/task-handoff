@@ -360,7 +360,7 @@ function normalizeProxyRequestBody(value: unknown): Buffer | string | undefined 
 
 const AiSessionTimelineReadQuerySchema = z.object({
   revision: z.string().trim().min(1).max(64).optional(),
-}).strict();
+});
 
 type RunWebServerOptions = {
   host: string;
@@ -508,8 +508,7 @@ const AppLaunchSchema = z
       })
       .optional(),
     profileId: z.string().trim().min(1).max(120).optional(),
-  })
-  .strict();
+  });
 
 // Additive keys from a newer node-agent are stripped instead of rejected: an
 // instance that predates one environment key must still apply the rest of the
@@ -561,8 +560,7 @@ const AppDisplaySchema = z
 const AppSessionRenameSchema = z
   .object({
     title: z.string().trim().min(1).max(120),
-  })
-  .strict();
+  });
 
 const TriggerCreateSchema = z.object({
   name: z.string().trim().min(1).max(160),
@@ -576,19 +574,19 @@ const TriggerCreateSchema = z.object({
     enabled: z.boolean().optional(),
     target: TriggerTargetSchema,
     localName: z.string().trim().min(1).max(160).optional(),
-  }).strict().optional(),
-}).strict();
+  }).optional(),
+});
 
 const TriggerPatchSchema = z.object({
   name: z.string().trim().min(1).max(160).optional(),
   description: z.string().trim().max(1000).nullable().optional(),
-}).strict();
+});
 
 const TriggerRunRequestSchema = z.object({
   promptOverride: z.string().trim().min(1).max(20_000).optional(),
   eventSummary: z.string().trim().max(1000).optional(),
   deploymentId: z.string().trim().min(1).max(240).optional(),
-}).strict().default({});
+}).default({});
 
 function appLaunchRequest(body: unknown = {}): { appId: string; options: AppLaunchOptions } {
   const parsed = AppLaunchSchema.parse(body || {});
@@ -1457,7 +1455,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       enabled: z.boolean(),
       reasoningEffort: AiSessionNextInputSuggestionReasoningEffortSchema.optional(),
       modelSelection: AiSessionModelSelectionSchema.nullable().optional(),
-    }).strict().safeParse(request.body || {});
+    }).safeParse(request.body || {});
     if (!parsed.success) {
       return reply.code(400).send({ error: {
         code: "AI_SESSION_NEXT_INPUT_SUGGESTION_SETTINGS_INVALID",
@@ -2358,7 +2356,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
 
   app.post<{ Params: { id: string }; Body: unknown }>("/api/internal/node-agent/ai-sessions/:id/close-for-story-deletion", nodeAgentProcessRoute, async (request, reply) => {
     try {
-      const body = AiSessionCloseInputSchema.extend({ storyId: StoryIdSchema }).strict().parse(request.body || {});
+      const body = AiSessionCloseInputSchema.extend({ storyId: StoryIdSchema }).parse(request.body || {});
       const session = aiSessions.get(request.params.id);
       if (session && session.storyId !== body.storyId) {
         throw Object.assign(new Error("AI Session no longer belongs to the Story being deleted."), {
@@ -2908,7 +2906,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
 
   app.post<{ Params: { attachmentId: string }; Body: unknown }>("/api/ai-session-attachments/draft-streams/:attachmentId/complete", async (request, reply) => {
     try {
-      z.object({}).strict().parse(request.body || {});
+      z.object({}).parse(request.body || {});
       const attachmentId = AiSessionAttachmentDraftStreamIdSchema.parse(request.params.attachmentId);
       const draft = await attachmentDraftStreams.complete(attachmentId);
       return { data: draft };
@@ -2931,7 +2929,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       const scope = z.object({
         scopeType: z.enum(["session", "create-request"]),
         scopeId: z.string().trim().min(1).max(160),
-      }).strict().parse(request.query);
+      }).parse(request.query);
       const removed = aiSessionConversationAttachments.cancelDraft(scope.scopeType, scope.scopeId, request.params.attachmentId);
       return removed
         ? { data: { removed: true } }
@@ -3023,7 +3021,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
 
   app.post<{ Body: unknown }>("/api/ai-sessions", { bodyLimit: 64 * 1024 * 1024 }, async (request, reply) => {
     try {
-      const referenced = AiSessionCreateRefInputSchema.extend({ cwd: AiSessionCreateInputSchema.shape.cwd }).strict().safeParse(request.body || {});
+      const referenced = AiSessionCreateRefInputSchema.extend({ cwd: AiSessionCreateInputSchema.shape.cwd }).safeParse(request.body || {});
       const parsed = referenced.success ? referenced.data : AiSessionCreateInputSchema.parse(request.body || {});
       const body = await applyAssistantStorySessionPolicy(parsed);
       const attachments: AiSessionMessageAttachment[] = [];
@@ -3896,7 +3894,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     const query = z.object({
       path: z.string().trim().max(1000).optional(),
       depth: z.coerce.number().int().min(0).max(2).default(0),
-    }).strict().parse(request.query || {});
+    }).parse(request.query || {});
     try {
       return { data: listConfigSyncFolders(query.path, query.depth) };
     } catch (error: unknown) {

@@ -162,8 +162,7 @@ pub struct RepositoryWorktrees {
 #[serde(
     tag = "mode",
     rename_all = "kebab-case",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
+    rename_all_fields = "camelCase"
 )]
 pub enum RepositoryCreateWorktreeRequest {
     NewBranch {
@@ -178,7 +177,7 @@ pub enum RepositoryCreateWorktreeRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RepositoryRemoveWorktreeRequest {
     pub worktree_id: String,
     pub expected_snapshot_id: String,
@@ -216,7 +215,7 @@ pub enum RepositoryMoveWorktreeBlocker {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RepositoryMoveWorktreePreflightRequest {
     pub worktree_id: String,
 }
@@ -237,7 +236,7 @@ pub struct RepositoryMoveWorktreePreflight {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RepositoryMoveWorktreeRequest {
     pub worktree_id: String,
     pub expected_snapshot_id: String,
@@ -258,8 +257,7 @@ pub struct RepositoryMoveWorktreeResult {
 #[serde(
     tag = "type",
     rename_all = "kebab-case",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
+    rename_all_fields = "camelCase"
 )]
 pub enum AiSessionWorkspaceSelection {
     Current,
@@ -270,7 +268,7 @@ pub enum AiSessionWorkspaceSelection {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct AiSessionWorkspaceMentionFileSearchInput {
     pub cwd: RepositoryRuntimePathInput,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -280,7 +278,7 @@ pub struct AiSessionWorkspaceMentionFileSearchInput {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RepositoryStartAiSessionRequest {
     pub agent: String,
     pub workspace_selection: AiSessionWorkspaceSelection,
@@ -291,7 +289,7 @@ pub struct RepositoryStartAiSessionRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RepositoryCreateWorktreeAiSessionRequest {
     pub agent: String,
     pub worktree: RepositoryCreateWorktreeRequest,
@@ -373,7 +371,7 @@ pub struct RepositoryAiSessionWorkspace {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RepositoryRuntimePathInput {
     #[serde(rename = "type")]
     pub runtime_path_type: String,
@@ -381,13 +379,13 @@ pub struct RepositoryRuntimePathInput {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RepositoryAiSessionWorkspaceInspectRequest {
     pub cwd: RepositoryRuntimePathInput,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RepositoryAiSessionWorkspaceCheckoutRequest {
     pub cwd: RepositoryRuntimePathInput,
     pub branch: String,
@@ -653,7 +651,7 @@ pub struct RepositoryVersionedPath {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RepositoryCreateFileRequest {
     pub path: String,
     pub content: String,
@@ -662,7 +660,7 @@ pub struct RepositoryCreateFileRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RepositoryWriteFileRequest {
     pub path: String,
     pub content: String,
@@ -671,7 +669,7 @@ pub struct RepositoryWriteFileRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RepositoryRenameFileRequest {
     pub path: String,
     pub destination: String,
@@ -681,7 +679,7 @@ pub struct RepositoryRenameFileRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RepositoryDeleteFileRequest {
     pub path: String,
     pub expected_version: String,
@@ -690,7 +688,7 @@ pub struct RepositoryDeleteFileRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RepositoryPathMutationRequest {
     pub expected_snapshot_id: String,
     pub paths: Vec<RepositoryVersionedPath>,
@@ -699,28 +697,28 @@ pub struct RepositoryPathMutationRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RepositoryCommitRequest {
     pub expected_snapshot_id: String,
     pub message: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RepositoryCreateBranchRequest {
     pub expected_snapshot_id: String,
     pub name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RepositoryCheckoutBranchRequest {
     pub expected_snapshot_id: String,
     pub branch: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RepositoryCreateTrackingBranchRequest {
     pub expected_snapshot_id: String,
     pub name: String,
@@ -728,7 +726,7 @@ pub struct RepositoryCreateTrackingBranchRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RepositoryDeleteBranchRequest {
     pub expected_snapshot_id: String,
     pub name: String,
@@ -736,20 +734,20 @@ pub struct RepositoryDeleteBranchRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RepositoryFetchRequest {
     pub expected_snapshot_id: String,
     pub remote: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RepositoryPullRequest {
     pub expected_snapshot_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RepositoryPushRequest {
     pub expected_snapshot_id: String,
     pub remote: String,
@@ -758,7 +756,7 @@ pub struct RepositoryPushRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RepositoryPublishRequest {
     pub expected_snapshot_id: String,
     pub remote: String,

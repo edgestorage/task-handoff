@@ -21,7 +21,7 @@ export const CloudDeviceTrustAuditActionSchema = z.enum([
   "pin-revoked",
 ]);
 
-const DeviceMetadataSchema = z.strictObject({
+const DeviceMetadataSchema = z.object({
   reportedName: z.string().trim().min(1).max(160),
   clientKind: DeviceTokenSchema,
   clientPlatform: DeviceTokenSchema,
@@ -39,7 +39,7 @@ const AccessContextShape = {
   devicePublicKey: PublicKeySchema,
 } as const;
 
-const CloudDevicePinRecordFieldsSchema = z.strictObject({
+const CloudDevicePinRecordFieldsSchema = z.object({
   id: IdSchema,
   ...AccessContextShape,
   ...DeviceMetadataSchema.shape,
@@ -60,7 +60,7 @@ const CloudDevicePinRecordFieldsSchema = z.strictObject({
 export const CloudDevicePinRecordSchema = CloudDevicePinRecordFieldsSchema.superRefine((value, context) => validateAccessContext(value, context));
 export type CloudDevicePinRecord = z.infer<typeof CloudDevicePinRecordSchema>;
 
-const CloudDeviceTrustRequestRecordFieldsSchema = z.strictObject({
+const CloudDeviceTrustRequestRecordFieldsSchema = z.object({
   id: IdSchema,
   ...AccessContextShape,
   ...DeviceMetadataSchema.shape,
@@ -90,7 +90,7 @@ export const CloudDeviceTrustRequestRecordSchema = CloudDeviceTrustRequestRecord
 });
 export type CloudDeviceTrustRequestRecord = z.infer<typeof CloudDeviceTrustRequestRecordSchema>;
 
-const CloudDeviceTrustAuditRecordFieldsSchema = z.strictObject({
+const CloudDeviceTrustAuditRecordFieldsSchema = z.object({
   id: IdSchema,
   action: CloudDeviceTrustAuditActionSchema,
   bindingId: IdSchema,

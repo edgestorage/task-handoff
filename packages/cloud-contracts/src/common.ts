@@ -4,7 +4,7 @@ export const IdSchema = z.string().trim().min(3).max(160).regex(/^[a-z][a-z0-9_-
 export const DateTimeSchema = z.string().datetime();
 export const Sha256DigestSchema = z.string().regex(/^sha256:[A-Za-z0-9_-]{43}$/);
 export const OpaqueSecretSchema = z.string().min(32).max(4096);
-export const LocaleTextSchema = z.strictObject({
+export const LocaleTextSchema = z.object({
   default: z.string().trim().min(1).max(160),
   translations: z.record(z.string().regex(/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/), z.string().trim().min(1).max(160)).default({}),
 });

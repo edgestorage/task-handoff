@@ -29,8 +29,8 @@ test("Story content pagination input applies defaults and bounded integer coerci
     { page: "1.0" },
     { pageSize: 0 },
     { pageSize: 101 },
-    { unknown: true },
   ]) assert.throws(() => StoryContentPageInputSchema.parse(input));
+  assert.deepEqual(StoryContentPageInputSchema.parse({ unknown: true }), { page: 1, pageSize: 20 });
 });
 
 test("Story content pagination result requires the minimal wire fields", () => {

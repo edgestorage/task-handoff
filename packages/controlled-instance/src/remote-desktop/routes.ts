@@ -20,14 +20,14 @@ import type { DesktopService } from "./service";
 import type { ComponentCommand, ComponentEvent } from "./component-host";
 const SIGNAL_MESSAGES_PER_SECOND=64;
 const SIGNAL_MAX_QUEUED=SIGNAL_MESSAGES_PER_SECOND;
-const Owner=z.object({actorId:z.string().min(1).max(4096),deviceSessionId:z.string().min(1).max(4096)}).strict();
-const Base=z.object({requestId:z.string().min(1).refine(value=>Buffer.byteLength(value,"utf8")<=128),owner:Owner}).strict();
+const Owner=z.object({actorId:z.string().min(1).max(4096),deviceSessionId:z.string().min(1).max(4096)});
+const Base=z.object({requestId:z.string().min(1).refine(value=>Buffer.byteLength(value,"utf8")<=128),owner:Owner});
 const Session=Base.extend({viewerSessionId:z.string().min(1).max(4096)});
 const Attach=Session.extend({captureSelection:DesktopCaptureSelectionSchema,attachToken:z.string().min(1).max(4096)});
 const Body=Base.extend({captureSelection:DesktopCaptureSelectionSchema});
 const SignedSignal=z.union([
   DesktopSignalSchema,
-  z.object({type:z.literal("configureIce"),requestId:z.string().min(1).refine(value=>Buffer.byteLength(value,"utf8")<=128),...DesktopIceConfigSchema.shape}).strict(),
+  z.object({type:z.literal("configureIce"),requestId:z.string().min(1).refine(value=>Buffer.byteLength(value,"utf8")<=128),...DesktopIceConfigSchema.shape}),
 ]);
 function respondError(reply:FastifyReply,error:unknown){
   if(error instanceof z.ZodError)return reply.code(400).send({error:{code:"REMOTE_DESKTOP_INVALID_REQUEST",message:"Invalid remote desktop request."}});
@@ -49,14 +49,14 @@ export function registerDesktopRoutes(app:FastifyInstance,service:DesktopService
   app.post("/api/internal/remote-desktop/preflight",boundary,async()=>({data:await service.reconcile()}));
   app.get("/api/internal/remote-desktop/settings",boundary,async()=>({data:service.settings.get()}));
   app.put("/api/internal/remote-desktop/settings",boundary,async(request,reply)=>{
-    try{return {data:await service.setEnabled(z.object({enabled:z.boolean()}).strict().parse(request.body).enabled)};}catch(error){return respondError(reply,error);}
+    try{return {data:await service.setEnabled(z.object({enabled:z.boolean()}).parse(request.body).enabled)};}catch(error){return respondError(reply,error);}
   });
   app.get("/api/internal/remote-desktop/permissions",boundary,async(_request,reply)=>{
     try{return {data:DesktopNativePermissionsSchema.parse(await service.permissions())};}catch(error){return respondError(reply,error);}
   });
   app.post("/api/internal/remote-desktop/permissions/request",{...boundary,bodyLimit:1024},async(request,reply)=>{
     try{
-      const {kind}=z.object({kind:DesktopNativePermissionKindSchema}).strict().parse(request.body);
+      const {kind}=z.object({kind:DesktopNativePermissionKindSchema}).parse(request.body);
       return {data:DesktopNativePermissionsSchema.parse(await service.requestPermission(kind))};
     }catch(error){return respondError(reply,error);}
   });
@@ -70,7 +70,7 @@ export function registerDesktopRoutes(app:FastifyInstance,service:DesktopService
   app.post("/api/internal/remote-desktop/sources",requestOptions,requestHandler("listSources",Base));
   app.post("/api/internal/remote-desktop/reserve",requestOptions,requestHandler("reserve",Body));
   app.post("/api/internal/remote-desktop/takeover",requestOptions,requestHandler("takeover",Session.extend({captureSelection:DesktopCaptureSelectionSchema})));
-  app.post("/api/internal/remote-desktop/force-stop",requestOptions,requestHandler("forceStop",z.object({requestId:z.string().min(1).refine(value=>Buffer.byteLength(value,"utf8")<=128),viewerSessionId:z.string().min(1).max(4096)}).strict()));
+  app.post("/api/internal/remote-desktop/force-stop",requestOptions,requestHandler("forceStop",z.object({requestId:z.string().min(1).refine(value=>Buffer.byteLength(value,"utf8")<=128),viewerSessionId:z.string().min(1).max(4096)})));
   app.post("/api/internal/remote-desktop/snapshot",requestOptions,requestHandler("snapshot",Session));
   app.post("/api/internal/remote-desktop/stop",requestOptions,requestHandler("stop",Session));
   app.get("/api/internal/remote-desktop/attach",{...boundary,websocket:true},(socket)=>{

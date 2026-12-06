@@ -11,14 +11,14 @@ const TimestampSchema = z.string().datetime();
 const LabelsSchema = z.record(z.string(), z.string());
 
 const NodeConnectionPathRecordSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("direct") }).strict(),
+  z.object({ kind: z.literal("direct") }),
   z.object({
     kind: z.literal("control-plane-proxy"),
     proxyId: IdSchema,
     proxyBindingId: IdSchema,
     targetNodeId: IdSchema,
-  }).strict(),
-  z.object({ kind: z.literal("cloud-relay"), nodeHandle: z.string().trim().min(8).max(160).regex(/^[a-z][a-z0-9_-]*$/) }).strict(),
+  }),
+  z.object({ kind: z.literal("cloud-relay"), nodeHandle: z.string().trim().min(8).max(160).regex(/^[a-z][a-z0-9_-]*$/) }),
 ]);
 
 export const NodeConfigRecordSchema = z.object({
@@ -39,7 +39,7 @@ export const NodeConfigRecordSchema = z.object({
   labels: LabelsSchema,
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
-}).strict();
+});
 
 export const PairingRevokeRecordSchema = z.object({
   id: IdSchema,
@@ -51,7 +51,7 @@ export const PairingRevokeRecordSchema = z.object({
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
   phase: z.enum(["pending-compensation", "compensating"]).default("pending-compensation"),
-}).strict();
+});
 
 export const ModelRecordSchema = z.object({
   id: IdSchema,
@@ -65,13 +65,13 @@ export const ModelRecordSchema = z.object({
     // from the external name. Readers normalize a missing value to `name`.
     upstreamName: z.string().trim().min(1).max(240).optional(),
     order: z.number().int().nonnegative(),
-  }).strict()).max(256),
+  })).max(256),
   // Relay-only request name mappings ({ name, upstreamName, order }).
   mappings: z.array(z.object({
     name: z.string().trim().min(1).max(240),
     upstreamName: z.string().trim().min(1).max(240),
     order: z.number().int().nonnegative(),
-  }).strict()).max(64).default([]),
+  })).max(64).default([]),
   capabilities: z.object({ image: z.boolean().default(false) }).default({ image: false }),
   protocols: z.array(z.enum(["openai-responses", "openai-chat-completions", "anthropic-messages", "google-generative-ai"])).max(4),
   app: z.enum(["codex", "claude", "opencode"]),
@@ -80,7 +80,7 @@ export const ModelRecordSchema = z.object({
   labels: LabelsSchema,
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
-}).strict();
+});
 
 // Durable deferred edit for a node-owned model replica. The patch can carry a
 // credential, so only its encrypted envelope is persisted here.
@@ -90,7 +90,7 @@ export const ModelPendingNodeEditRecordSchema = z.object({
   nodeId: IdSchema,
   patchCiphertext: SecretEnvelopeSchema,
   updatedAt: TimestampSchema,
-}).strict();
+});
 
 export const ChatBridgeRecordSchema = z.object({
   id: IdSchema,
@@ -102,14 +102,14 @@ export const ChatBridgeRecordSchema = z.object({
     tokenSet: z.boolean(),
     clientSecretSet: z.boolean(),
     appSecretSet: z.boolean(),
-  }).strict().default({ tokenSet: false, clientSecretSet: false, appSecretSet: false }),
+  }).default({ tokenSet: false, clientSecretSet: false, appSecretSet: false }),
   defaultChatId: z.string().trim().max(240).optional(),
   allowedUserIds: z.array(z.string().trim().min(1).max(240)),
   pollIntervalMs: z.number().int().positive().max(60_000),
   settings: z.record(z.string(), z.unknown()),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
-}).strict();
+});
 
 export const ChatSessionRecordSchema = z.object({
   id: IdSchema,
@@ -124,7 +124,7 @@ export const ChatSessionRecordSchema = z.object({
   lastUsedAt: TimestampSchema,
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
-}).strict();
+});
 
 export const GitCredentialRecordSchema = z.object({
   id: GitCredentialPublicSchema.shape.id,
@@ -136,12 +136,12 @@ export const GitCredentialRecordSchema = z.object({
   secretCiphertext: SecretEnvelopeSchema,
   createdAt: GitCredentialPublicSchema.shape.createdAt,
   updatedAt: GitCredentialPublicSchema.shape.updatedAt,
-}).strict();
+});
 
 export const GitAssignmentRecordSchema = InstanceGitCredentialAssignmentSchema.extend({
   id: IdSchema,
   createdAt: TimestampSchema,
-}).strict();
+});
 
 export const GitProvisioningIntentRecordSchema = z.object({
   id: IdSchema,
@@ -154,7 +154,7 @@ export const GitProvisioningIntentRecordSchema = z.object({
   clone: GitWorkspaceProvisioningInputSchema.shape.clone,
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
-}).strict();
+});
 
 export const GitAuditRecordSchema = z.object({
   id: IdSchema,
@@ -165,7 +165,7 @@ export const GitAuditRecordSchema = z.object({
   assignmentRevision: GitCredentialPublicSchema.shape.revision.optional(),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
-}).strict();
+});
 
 export type NodeConfigRecord = z.infer<typeof NodeConfigRecordSchema>;
 export type PairingRevokeRecord = z.infer<typeof PairingRevokeRecordSchema>;

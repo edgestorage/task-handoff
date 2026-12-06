@@ -47,7 +47,7 @@ export const RepositoryHeadSchema = z.object({
   state: RepositoryHeadStateSchema,
   oid: z.string().regex(/^[0-9a-f]{40,64}$/).optional(),
   branch: z.string().min(1).max(1024).optional(),
-}).strict();
+});
 
 export const RepositoryUpstreamSchema = z.object({
   ref: z.string().min(1).max(2048),
@@ -55,7 +55,7 @@ export const RepositoryUpstreamSchema = z.object({
   branch: z.string().min(1).max(1024),
   ahead: z.number().int().nonnegative(),
   behind: z.number().int().nonnegative(),
-}).strict();
+});
 
 export const RepositoryWorktreeSummarySchema = z.object({
   id: IdSchema,
@@ -69,7 +69,7 @@ export const RepositoryWorktreeSummarySchema = z.object({
   prunable: z.boolean(),
   activeAiSessionIds: z.array(IdSchema).max(256).default([]),
   activeAppSessionIds: z.array(IdSchema).max(256).default([]),
-}).strict();
+});
 export const RepositoryWorktreeBlockerSchema = z.enum([
   "main-worktree",
   "external-worktree",
@@ -85,26 +85,26 @@ export const RepositoryWorktreeSchema = RepositoryWorktreeSummarySchema.extend({
   canRemove: z.boolean(),
   createAiSessionBlockers: z.array(RepositoryWorktreeBlockerSchema).max(16).default([]),
   removeBlockers: z.array(RepositoryWorktreeBlockerSchema).max(16).default([]),
-}).strict();
+});
 export const RepositoryWorktreesSchema = z.object({
   repositoryId: IdSchema,
   repositoryContextId: IdSchema,
   snapshotId: IdSchema,
   items: z.array(RepositoryWorktreeSchema).max(10_000),
-}).strict();
+});
 
 export const RepositoryChangeSummarySchema = z.object({
   conflicts: z.number().int().nonnegative(),
   staged: z.number().int().nonnegative(),
   unstaged: z.number().int().nonnegative(),
   untracked: z.number().int().nonnegative(),
-}).strict();
+});
 
 export const RepositoryRemoteSchema = z.object({
   name: GitNameSchema,
   fetchUrl: z.string().max(4096).optional(),
   pushUrl: z.string().max(4096).optional(),
-}).strict();
+});
 
 export const RepositoryContextSchema = z.object({
   availability: RepositoryAvailabilitySchema,
@@ -123,7 +123,7 @@ export const RepositoryContextSchema = z.object({
   changes: RepositoryChangeSummarySchema.optional(),
   remotes: z.array(RepositoryRemoteSchema).max(128).optional(),
   primaryAction: RepositoryPrimaryActionSchema.optional(),
-}).strict();
+});
 
 export const RepositoryFileKindSchema = z.enum([
   "directory",
@@ -136,7 +136,7 @@ export const RepositoryFileKindSchema = z.enum([
 export const RepositoryFileModeSchema = z.object({
   executable: z.boolean(),
   gitMode: z.enum(["100644", "100755", "120000", "160000"]).optional(),
-}).strict();
+});
 export const RepositoryDirectoryEntrySchema = z.object({
   name: z.string().min(1).max(1024),
   path: RelativePathSchema,
@@ -145,21 +145,21 @@ export const RepositoryDirectoryEntrySchema = z.object({
   editable: z.boolean(),
   size: z.number().int().nonnegative().optional(),
   mode: RepositoryFileModeSchema.optional(),
-}).strict();
+});
 export const RepositoryDirectoryListingSchema = z.object({
   path: z.string().max(4096),
   entries: z.array(RepositoryDirectoryEntrySchema).max(10_000),
   snapshotId: IdSchema,
-}).strict();
+});
 export const RepositoryPathSearchEntrySchema = z.object({
   name: z.string().min(1).max(1024),
   path: RelativePathSchema,
   kind: z.enum(["directory", "file"]),
-}).strict();
+});
 export const RepositoryPathSearchResultSchema = z.object({
   entries: z.array(RepositoryPathSearchEntrySchema).max(200),
   truncated: z.boolean(),
-}).strict();
+});
 export const RepositoryFileVersionSchema = z.string().min(16).max(160).regex(/^[a-zA-Z0-9_.:-]+$/);
 export const RepositoryFileContentSchema = z.object({
   path: RelativePathSchema,
@@ -167,7 +167,7 @@ export const RepositoryFileContentSchema = z.object({
   byteLength: z.number().int().nonnegative(),
   version: RepositoryFileVersionSchema,
   mode: RepositoryFileModeSchema,
-}).strict();
+});
 
 export const RepositoryChangeEntrySchema = z.object({
   path: RelativePathSchema,
@@ -176,18 +176,18 @@ export const RepositoryChangeEntrySchema = z.object({
   status: RepositoryFileStatusSchema,
   version: RepositoryFileVersionSchema,
   binary: z.boolean().default(false),
-}).strict();
+});
 export const RepositoryChangesSchema = z.object({
   snapshotId: IdSchema,
   summary: RepositoryChangeSummarySchema,
   entries: z.array(RepositoryChangeEntrySchema).max(100_000),
-}).strict();
+});
 export const RepositoryFileMutationResultSchema = z.object({
   file: RepositoryFileContentSchema.optional(),
   snapshotId: IdSchema,
   context: RepositoryContextSchema,
   changes: RepositoryChangesSchema,
-}).strict();
+});
 const RepositoryDiffLineSchema = z.object({
   kind: z.enum(["metadata", "hunk", "context", "addition", "deletion"]),
   content: z.string(),
@@ -199,7 +199,7 @@ const RepositoryDiffLineSchema = z.object({
   newCount: z.number().int().nonnegative().optional(),
   heading: z.string().optional(),
   hunkId: z.string().min(1).max(200).optional(),
-}).strict();
+});
 
 export const RepositoryDiffSchema = z.object({
   path: RelativePathSchema,
@@ -218,10 +218,10 @@ export const RepositoryDiffSchema = z.object({
     lines: z.array(RepositoryDiffLineSchema).max(6_000),
     startLineCount: z.number().int().nonnegative().max(3_000),
     hasMore: z.boolean(),
-  }).strict()).max(20_000),
+  })).max(20_000),
   version: RepositoryFileVersionSchema,
   snapshotId: IdSchema,
-}).strict();
+});
 
 export const RepositoryBranchSchema = z.object({
   name: z.string().min(1).max(1024),
@@ -232,16 +232,16 @@ export const RepositoryBranchSchema = z.object({
   ahead: z.number().int().nonnegative().optional(),
   behind: z.number().int().nonnegative().optional(),
   checkedOutWorktreeIds: z.array(IdSchema).max(256).default([]),
-}).strict();
+});
 export const RepositoryBranchesSchema = z.object({
   snapshotId: IdSchema,
   branches: z.array(RepositoryBranchSchema).max(100_000),
-}).strict();
+});
 export const RepositoryBranchMutationResultSchema = z.object({
   snapshotId: IdSchema,
   context: RepositoryContextSchema,
   branches: RepositoryBranchesSchema,
-}).strict();
+});
 
 export const RepositoryMutationResultSchema = z.object({
   ok: z.literal(true),
@@ -249,7 +249,7 @@ export const RepositoryMutationResultSchema = z.object({
   context: RepositoryContextSchema,
   changes: RepositoryChangesSchema.optional(),
   commitOid: z.string().regex(/^[0-9a-f]{40,64}$/).optional(),
-}).strict();
+});
 export const RepositoryErrorCodeSchema = z.enum([
   "REPOSITORY_REQUEST_INVALID",
   "REPOSITORY_SESSION_NOT_FOUND",
@@ -299,58 +299,58 @@ export const RepositoryErrorSchema = z.object({
     message: z.string().trim().min(1).max(2000),
     retryable: z.boolean(),
     details: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
-  }).strict(),
-}).strict();
+  }),
+});
 
-const SnapshotMutationSchema = z.object({ expectedSnapshotId: IdSchema }).strict();
-const VersionedPathSchema = z.object({ path: RelativePathSchema, expectedVersion: RepositoryFileVersionSchema }).strict();
+const SnapshotMutationSchema = z.object({ expectedSnapshotId: IdSchema });
+const VersionedPathSchema = z.object({ path: RelativePathSchema, expectedVersion: RepositoryFileVersionSchema });
 
 export const RepositoryCreateFileRequestSchema = z.object({
   path: RelativePathSchema,
   content: z.string().max(4 * 1024 * 1024),
   expectedAbsent: z.literal(true),
   expectedSnapshotId: IdSchema,
-}).strict();
+});
 export const RepositoryWriteFileRequestSchema = z.object({
   path: RelativePathSchema,
   content: z.string().max(4 * 1024 * 1024),
   expectedVersion: RepositoryFileVersionSchema,
   expectedSnapshotId: IdSchema,
-}).strict();
+});
 export const RepositoryRenameFileRequestSchema = z.object({
   path: RelativePathSchema,
   destination: RelativePathSchema,
   expectedVersion: RepositoryFileVersionSchema,
   expectedDestinationAbsent: z.literal(true),
   expectedSnapshotId: IdSchema,
-}).strict();
+});
 export const RepositoryDeleteFileRequestSchema = z.object({
   path: RelativePathSchema,
   expectedVersion: RepositoryFileVersionSchema,
   expectedSnapshotId: IdSchema,
   confirm: z.literal(true),
-}).strict();
+});
 
-export const RepositoryStageRequestSchema = SnapshotMutationSchema.extend({ paths: z.array(VersionedPathSchema).min(1).max(1000) }).strict();
-export const RepositoryUnstageRequestSchema = SnapshotMutationSchema.extend({ paths: z.array(VersionedPathSchema).min(1).max(1000) }).strict();
-export const RepositoryDiscardWorktreeRequestSchema = SnapshotMutationSchema.extend({ paths: z.array(VersionedPathSchema).min(1).max(1000), confirm: z.literal(true) }).strict();
-export const RepositoryDiscardAllTrackedRequestSchema = SnapshotMutationSchema.extend({ paths: z.array(VersionedPathSchema).min(1).max(1000), confirm: z.literal(true) }).strict();
-export const RepositoryCommitRequestSchema = SnapshotMutationSchema.extend({ message: z.string().trim().min(1).max(64 * 1024) }).strict();
+export const RepositoryStageRequestSchema = SnapshotMutationSchema.extend({ paths: z.array(VersionedPathSchema).min(1).max(1000) });
+export const RepositoryUnstageRequestSchema = SnapshotMutationSchema.extend({ paths: z.array(VersionedPathSchema).min(1).max(1000) });
+export const RepositoryDiscardWorktreeRequestSchema = SnapshotMutationSchema.extend({ paths: z.array(VersionedPathSchema).min(1).max(1000), confirm: z.literal(true) });
+export const RepositoryDiscardAllTrackedRequestSchema = SnapshotMutationSchema.extend({ paths: z.array(VersionedPathSchema).min(1).max(1000), confirm: z.literal(true) });
+export const RepositoryCommitRequestSchema = SnapshotMutationSchema.extend({ message: z.string().trim().min(1).max(64 * 1024) });
 
 export const RepositoryCreateWorktreeRequestSchema = z.discriminatedUnion("mode", [
-  z.object({ mode: z.literal("new-branch"), branchName: GitNameSchema, startRef: z.string().trim().min(1).max(2048), expectedSnapshotId: IdSchema }).strict(),
-  z.object({ mode: z.literal("existing-branch"), branchName: GitNameSchema, expectedSnapshotId: IdSchema }).strict(),
+  z.object({ mode: z.literal("new-branch"), branchName: GitNameSchema, startRef: z.string().trim().min(1).max(2048), expectedSnapshotId: IdSchema }),
+  z.object({ mode: z.literal("existing-branch"), branchName: GitNameSchema, expectedSnapshotId: IdSchema }),
 ]);
-export const RepositoryRemoveWorktreeRequestSchema = SnapshotMutationSchema.extend({ worktreeId: IdSchema, confirm: z.literal(true) }).strict();
+export const RepositoryRemoveWorktreeRequestSchema = SnapshotMutationSchema.extend({ worktreeId: IdSchema, confirm: z.literal(true) });
 export const RepositoryCreateWorktreeResultSchema = z.object({
   worktreeId: IdSchema,
   worktrees: RepositoryWorktreesSchema,
-}).strict();
+});
 export const RepositoryRemoveWorktreeResultSchema = z.object({
   removedWorktreeId: IdSchema,
   branchRetained: z.boolean(),
   worktrees: RepositoryWorktreesSchema,
-}).strict();
+});
 export const RepositoryMoveWorktreeBlockerSchema = z.enum([
   "main-worktree",
   "outside-workspace-roots",
@@ -364,7 +364,7 @@ export const RepositoryMoveWorktreeBlockerSchema = z.enum([
   "main-dirty",
 ]);
 const EmptyChangeSummary = { conflicts: 0, staged: 0, unstaged: 0, untracked: 0 };
-export const RepositoryMoveWorktreePreflightRequestSchema = z.object({ worktreeId: IdSchema }).strict();
+export const RepositoryMoveWorktreePreflightRequestSchema = z.object({ worktreeId: IdSchema });
 export const RepositoryMoveWorktreePreflightSchema = z.object({
   worktreeId: IdSchema,
   canMove: z.boolean(),
@@ -373,52 +373,52 @@ export const RepositoryMoveWorktreePreflightSchema = z.object({
   targetChanges: RepositoryChangeSummarySchema.default(EmptyChangeSummary),
   mainWorktreeId: IdSchema,
   mainBranch: z.string().min(1).max(1024).optional(),
-}).strict();
-export const RepositoryMoveWorktreeRequestSchema = SnapshotMutationSchema.extend({ worktreeId: IdSchema, confirm: z.literal(true) }).strict();
+});
+export const RepositoryMoveWorktreeRequestSchema = SnapshotMutationSchema.extend({ worktreeId: IdSchema, confirm: z.literal(true) });
 export const RepositoryMoveWorktreeResultSchema = z.object({
   movedWorktreeId: IdSchema,
   adoptedBranch: z.string().min(1).max(1024),
   previousHead: z.string().regex(/^[0-9a-f]{40,64}$/),
   carriedChanges: z.boolean(),
   worktrees: RepositoryWorktreesSchema,
-}).strict();
+});
 export const AiSessionWorkspaceSelectionSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("current") }).strict(),
-  z.object({ type: z.literal("worktree"), repositoryContextId: IdSchema, worktreeId: IdSchema }).strict(),
+  z.object({ type: z.literal("current") }),
+  z.object({ type: z.literal("worktree"), repositoryContextId: IdSchema, worktreeId: IdSchema }),
 ]);
 const AiSessionMentionFileSearchQuerySchema = z.object({
   query: z.string().trim().max(240).default(""),
-}).strict();
+});
 export const AiSessionCreationMentionFileSearchInputSchema = z.object({
   cwdFolderId: z.string().trim().min(1).max(120).optional(),
   workspaceSelection: AiSessionWorkspaceSelectionSchema.optional(),
   ...AiSessionMentionFileSearchQuerySchema.shape,
-}).strict();
+});
 export const AiSessionWorkspaceMentionFileSearchInputSchema = z.object({
   cwd: AiSessionRuntimePathSchema,
   workspaceSelection: AiSessionWorkspaceSelectionSchema.optional(),
   ...AiSessionMentionFileSearchQuerySchema.shape,
-}).strict();
+});
 export const RepositoryStartAiSessionRequestSchema = z.object({
   agent: z.enum(["codex", "claude", "opencode"]),
   workspaceSelection: AiSessionWorkspaceSelectionSchema,
   message: z.string().trim().min(1).max(20000),
   clientRequestId: ClientRequestIdSchema,
   permissionMode: z.enum(["ask", "auto-review", "full-access"]).optional(),
-}).strict();
+});
 export const RepositoryCreateWorktreeAiSessionRequestSchema = z.object({
   agent: z.enum(["codex", "claude", "opencode"]),
   worktree: RepositoryCreateWorktreeRequestSchema,
   message: z.string().trim().min(1).max(20000),
   clientRequestId: ClientRequestIdSchema,
   permissionMode: z.enum(["ask", "auto-review", "full-access"]).optional(),
-}).strict();
+});
 export const RepositoryAiSessionLaunchResultSchema = z.object({
   aiSessionId: IdSchema,
   providerSessionId: z.string().trim().min(1).max(240),
   worktreeId: IdSchema,
   disposition: z.literal("started"),
-}).strict();
+});
 
 export const RepositoryAiSessionWorkspaceBranchSchema = z.object({
   name: z.string().min(1).max(1024),
@@ -430,7 +430,7 @@ export const RepositoryAiSessionWorkspaceBranchSchema = z.object({
   worktreeCheckout: z.enum(["attached", "detached"]).default("attached"),
   currentFolderReason: z.enum(["dirty", "session-occupied", "branch-occupied"]).optional(),
   worktreeReason: z.enum(["current-branch", "branch-occupied", "worktree-unavailable"]).optional(),
-}).strict();
+});
 
 export const RepositoryAiSessionWorkspaceSchema = z.object({
   availability: RepositoryAvailabilitySchema,
@@ -440,34 +440,34 @@ export const RepositoryAiSessionWorkspaceSchema = z.object({
   repositoryContextId: IdSchema.optional(),
   snapshotId: IdSchema.optional(),
   worktrees: z.array(RepositoryWorktreeSchema).max(10_000).default([]),
-}).strict();
+});
 
 export const RepositoryAiSessionWorkspaceInspectSchema = z.object({
   cwd: AiSessionRuntimePathSchema,
-}).strict();
+});
 
 export const RepositoryAiSessionWorkspaceCheckoutSchema = z.object({
   cwd: AiSessionRuntimePathSchema,
   branch: GitNameSchema,
-}).strict();
+});
 
 export const RepositoryAiSessionGitSelectionSchema = AiSessionGitSelectionSchema;
 
 export const RepositoryWorkspaceAiSessionCreateSchema = z.union([
-  AiSessionCreateInputSchema.safeExtend({ gitSelection: AiSessionGitSelectionSchema, workspaceSelection: z.never().optional() }).strict(),
-  AiSessionCreateInputSchema.safeExtend({ gitSelection: z.never().optional(), workspaceSelection: AiSessionCreateWorkspaceSelectionSchema }).strict(),
+  AiSessionCreateInputSchema.safeExtend({ gitSelection: AiSessionGitSelectionSchema, workspaceSelection: z.never().optional() }),
+  AiSessionCreateInputSchema.safeExtend({ gitSelection: z.never().optional(), workspaceSelection: AiSessionCreateWorkspaceSelectionSchema }),
 ]);
 
 export const RepositoryWorkspaceAiSessionCreateRefSchema = z.union([
-  AiSessionCreateRefInputSchema.safeExtend({ cwd: AiSessionRuntimePathSchema, gitSelection: AiSessionGitSelectionSchema, workspaceSelection: z.never().optional() }).strict(),
-  AiSessionCreateRefInputSchema.safeExtend({ cwd: AiSessionRuntimePathSchema, gitSelection: z.never().optional(), workspaceSelection: AiSessionCreateWorkspaceSelectionSchema }).strict(),
+  AiSessionCreateRefInputSchema.safeExtend({ cwd: AiSessionRuntimePathSchema, gitSelection: AiSessionGitSelectionSchema, workspaceSelection: z.never().optional() }),
+  AiSessionCreateRefInputSchema.safeExtend({ cwd: AiSessionRuntimePathSchema, gitSelection: z.never().optional(), workspaceSelection: AiSessionCreateWorkspaceSelectionSchema }),
 ]);
 
-export const RepositoryCreateBranchRequestSchema = SnapshotMutationSchema.extend({ name: GitNameSchema }).strict();
-export const RepositoryCheckoutBranchRequestSchema = SnapshotMutationSchema.extend({ branch: z.string().trim().min(1).max(2048) }).strict();
-export const RepositoryCreateTrackingBranchRequestSchema = SnapshotMutationSchema.extend({ name: GitNameSchema, remoteTrackingRef: z.string().trim().min(1).max(2048) }).strict();
-export const RepositoryDeleteBranchRequestSchema = SnapshotMutationSchema.extend({ name: GitNameSchema, confirm: z.literal(true) }).strict();
-export const RepositoryFetchRequestSchema = SnapshotMutationSchema.extend({ remote: GitNameSchema }).strict();
+export const RepositoryCreateBranchRequestSchema = SnapshotMutationSchema.extend({ name: GitNameSchema });
+export const RepositoryCheckoutBranchRequestSchema = SnapshotMutationSchema.extend({ branch: z.string().trim().min(1).max(2048) });
+export const RepositoryCreateTrackingBranchRequestSchema = SnapshotMutationSchema.extend({ name: GitNameSchema, remoteTrackingRef: z.string().trim().min(1).max(2048) });
+export const RepositoryDeleteBranchRequestSchema = SnapshotMutationSchema.extend({ name: GitNameSchema, confirm: z.literal(true) });
+export const RepositoryFetchRequestSchema = SnapshotMutationSchema.extend({ remote: GitNameSchema });
 export const RepositoryPullRequestSchema = SnapshotMutationSchema;
 export const RepositoryPublishRequestSchema = SnapshotMutationSchema.extend({
   remote: GitNameSchema,
@@ -475,8 +475,8 @@ export const RepositoryPublishRequestSchema = SnapshotMutationSchema.extend({
   targetBranch: GitNameSchema,
   setUpstream: z.boolean(),
   confirmSetUpstream: z.boolean().optional(),
-}).strict().refine((value) => !value.setUpstream || value.confirmSetUpstream === true, { message: "Setting an upstream requires explicit confirmation.", path: ["confirmSetUpstream"] });
-export const RepositoryPushRequestSchema = SnapshotMutationSchema.extend({ remote: GitNameSchema, sourceBranch: GitNameSchema, targetBranch: GitNameSchema }).strict();
+}).refine((value) => !value.setUpstream || value.confirmSetUpstream === true, { message: "Setting an upstream requires explicit confirmation.", path: ["confirmSetUpstream"] });
+export const RepositoryPushRequestSchema = SnapshotMutationSchema.extend({ remote: GitNameSchema, sourceBranch: GitNameSchema, targetBranch: GitNameSchema });
 
 export type RepositoryContext = z.infer<typeof RepositoryContextSchema>;
 export type RepositorySessionKind = z.infer<typeof RepositorySessionKindSchema>;

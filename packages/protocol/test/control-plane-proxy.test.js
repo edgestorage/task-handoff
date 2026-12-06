@@ -40,7 +40,7 @@ test("binding and public projections never expose credential material", () => {
     bindingKeyId: "key_1", credentialHash: "a".repeat(64), status: "active", revision: 1,
     createdAt: timestamp, updatedAt: timestamp,
   };
-  assert.equal(PublicProxyBindingSchema.safeParse(binding).success, false);
+  assert.equal("credentialHash" in PublicProxyBindingSchema.parse(binding), false);
   const { credentialHash: _hash, ...publicBinding } = binding;
   assert.equal(PublicProxyBindingSchema.parse(publicBinding).id, "binding_1");
 
@@ -50,7 +50,7 @@ test("binding and public projections never expose credential material", () => {
     bindingKeyId: "key_1", credential: "c".repeat(32),
   });
   const pending = { id: "claim_1", ...claim, proxyOrigin: "https://proxy.example", status: "pending", createdAt: timestamp, updatedAt: timestamp, expiresAt: timestamp };
-  assert.equal(PublicPendingProxyClaimSchema.safeParse(pending).success, false);
+  assert.equal("credential" in PublicPendingProxyClaimSchema.parse(pending), false);
   const { credential: _credential, inviteToken: _token, protocolVersion: _version, ...receipt } = pending;
   assert.equal(PublicPendingProxyClaimSchema.parse(receipt).claimId, "claim_1");
 });
@@ -69,8 +69,8 @@ test("proxy target events expose correlation metadata without forwarding source 
     event: { type: "node.checked", topic: "node.state", createdAt: timestamp },
   };
   assert.equal(ProxyTargetEventSchema.parse(event).source.id, "event_1");
-  assert.equal(ProxyTargetEventSchema.safeParse({
+  assert.deepEqual(ProxyTargetEventSchema.parse({
     ...event,
     event: { ...event.event, payload: { credential: "secret" } },
-  }).success, false);
+  }), event);
 });

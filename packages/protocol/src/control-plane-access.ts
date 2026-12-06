@@ -29,7 +29,7 @@ export const ControlPlanePublicCapabilitiesSchema = z.object({
   accessManagement: ControlPlaneAccessManagementCapabilitySchema.optional(),
   browserTunnel: z.object({ direct: z.boolean().optional(), cloudRelay: z.boolean().optional() }).optional(),
   remoteDesktop: z.object({ direct: z.boolean().optional(), cloudRelay: z.boolean().optional() }).optional(),
-}).strict();
+});
 
 export function normalizeControlPlanePublicCapabilities(capabilities: unknown) {
   const parsed = safeParseResponse(ControlPlanePublicCapabilitiesSchema, capabilities);
@@ -73,12 +73,12 @@ const ControlPlanePublicIdentityPayloadShape = z.object({
     encoding: z.literal("base64url"),
     value: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
     fingerprint: z.string().regex(/^sha256:[A-Za-z0-9_-]{43}$/),
-  }).strict(),
+  }),
   capabilities: ControlPlanePublicCapabilitiesSchema,
   protocolVersion: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   issuedAt: z.string().datetime(),
   expiresAt: z.string().datetime(),
-}).strict();
+});
 
 // Signed payloads must retain every wire field and its order until verification.
 // Normalization is separate: stripping an unknown capability before verifying
@@ -106,8 +106,8 @@ export const ControlPlanePublicIdentityDocumentSchema = z.object({
   data: z.object({
     payload: ControlPlanePublicIdentityPayloadSchema,
     signature: z.string().regex(/^[A-Za-z0-9_-]{86}$/),
-  }).strict(),
-}).strict();
+  }),
+});
 
 export function controlPlaneIdentitySigningInput(input: unknown) {
   ControlPlanePublicIdentityPayloadSchema.parse(input);
@@ -119,20 +119,20 @@ export const ControlPlaneMobileDeviceSchema = z.object({
   name: z.string().trim().min(1).max(160),
   platform: z.enum(["ios", "android"]),
   appVersion: z.string().trim().min(1).max(80).optional(),
-}).strict();
+});
 
 export const ControlPlaneMobileLoginInputSchema = z.object({
   username: z.string().trim().min(1).max(80),
   password: z.string().min(1).max(4096),
   device: ControlPlaneMobileDeviceSchema,
-}).strict();
+});
 
 export const ControlPlaneAuthenticatedUserSchema = ControlPlaneUserSummarySchema;
 
 export const ControlPlaneMobileSessionSchema = ControlPlaneUserSessionSummarySchema.extend({
   device: ControlPlaneMobileDeviceSchema,
   user: ControlPlaneUserSummarySchema,
-}).strict();
+});
 
 export const ControlPlaneAccessErrorCodeSchema = z.enum([
   "CONTROL_PLANE_FORBIDDEN",
@@ -153,14 +153,14 @@ export const ControlPlaneMobileLoginResponseSchema = z.object({
     sessionToken: z.string().trim().min(32),
     session: ControlPlaneMobileSessionSchema,
     authorization: ControlPlaneCurrentAuthorizationSchema,
-  }).strict(),
-}).strict();
+  }),
+});
 
-export const ControlPlaneMobileSessionsResponseSchema = z.object({ data: z.array(ControlPlaneMobileSessionSchema) }).strict();
-export const ControlPlaneMobileSessionRevocationResponseSchema = z.object({ data: z.object({ revoked: z.boolean() }).strict() }).strict();
+export const ControlPlaneMobileSessionsResponseSchema = z.object({ data: z.array(ControlPlaneMobileSessionSchema) });
+export const ControlPlaneMobileSessionRevocationResponseSchema = z.object({ data: z.object({ revoked: z.boolean() }) });
 export const ControlPlaneMobileSessionRenewalResponseSchema = z.object({
-  data: z.object({ expiresAt: z.string().datetime() }).strict(),
-}).strict();
+  data: z.object({ expiresAt: z.string().datetime() }),
+});
 
 // CLI 授权：CLI 不接触密码，也不持有 Web 会话凭证；由已登录的 Web 会话批准授权请求，
 // CLI 再用一次性 code（或 device code）兑换属于自己的 CLI 会话 token。
@@ -169,7 +169,7 @@ export const ControlPlaneCliClientSchema = z.object({
   name: z.string().trim().min(1).max(160),
   platform: z.enum(["darwin", "linux", "win32"]),
   version: z.string().trim().min(1).max(80).optional(),
-}).strict();
+});
 
 export const ControlPlaneCliAuthorizationRequestIdSchema = z.string().trim().min(1).max(200);
 export const ControlPlaneCliStateSchema = z.string().trim().regex(/^[A-Za-z0-9\-._~]{16,200}$/);
@@ -206,12 +206,12 @@ export const ControlPlaneCliBrowserAuthorizationRequestSchema = z.object({
   state: ControlPlaneCliStateSchema,
   codeChallenge: ControlPlaneCliCodeChallengeSchema,
   codeChallengeMethod: z.literal("S256"),
-}).strict();
+});
 
 export const ControlPlaneCliDeviceAuthorizationRequestSchema = z.object({
   mode: z.literal("device"),
   client: ControlPlaneCliClientSchema,
-}).strict();
+});
 
 export const ControlPlaneCliAuthorizationRequestSchema = z.discriminatedUnion("mode", [
   ControlPlaneCliBrowserAuthorizationRequestSchema,
@@ -224,7 +224,7 @@ export const ControlPlaneCliAuthorizationSchema = z.discriminatedUnion("mode", [
     requestId: ControlPlaneCliAuthorizationRequestIdSchema,
     verificationUri: z.string().trim().url().max(2_048),
     expiresAt: z.string().datetime(),
-  }).strict(),
+  }),
   z.object({
     mode: z.literal("device"),
     requestId: ControlPlaneCliAuthorizationRequestIdSchema,
@@ -233,10 +233,10 @@ export const ControlPlaneCliAuthorizationSchema = z.discriminatedUnion("mode", [
     userCode: z.string().trim().min(1).max(40),
     intervalSeconds: z.number().int().min(1).max(300),
     expiresAt: z.string().datetime(),
-  }).strict(),
+  }),
 ]);
 
-export const ControlPlaneCliAuthorizeResponseSchema = z.object({ data: ControlPlaneCliAuthorizationSchema }).strict();
+export const ControlPlaneCliAuthorizeResponseSchema = z.object({ data: ControlPlaneCliAuthorizationSchema });
 
 export const ControlPlaneCliAuthorizationStatusSchema = z.enum(["pending", "approved", "denied", "consumed", "expired"]);
 
@@ -250,22 +250,22 @@ export const ControlPlaneCliAuthorizationRequestDetailSchema = z.object({
   redirectUri: ControlPlaneCliLoopbackRedirectUriSchema.optional(),
   userCode: z.string().trim().min(1).max(40).optional(),
   decidedAt: z.string().datetime().optional(),
-}).strict();
+});
 
 export const ControlPlaneCliAuthorizationRequestDetailResponseSchema = z.object({
   data: ControlPlaneCliAuthorizationRequestDetailSchema,
-}).strict();
+});
 
 export const ControlPlaneCliAuthorizationApprovalResponseSchema = z.object({
   data: z.object({
     mode: z.enum(["browser", "device"]),
     redirectUri: z.string().trim().url().max(2_048).optional(),
-  }).strict(),
-}).strict();
+  }),
+});
 
 export const ControlPlaneCliAuthorizationDenialResponseSchema = z.object({
-  data: z.object({ ok: z.boolean() }).strict(),
-}).strict();
+  data: z.object({ ok: z.boolean() }),
+});
 
 export const CONTROL_PLANE_CLI_DEVICE_CODE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code";
 
@@ -275,39 +275,39 @@ export const ControlPlaneCliTokenRequestSchema = z.discriminatedUnion("grantType
     requestId: ControlPlaneCliAuthorizationRequestIdSchema,
     code: z.string().trim().min(1).max(400),
     codeVerifier: ControlPlaneCliCodeVerifierSchema,
-  }).strict(),
+  }),
   z.object({
     grantType: z.literal(CONTROL_PLANE_CLI_DEVICE_CODE_GRANT_TYPE),
     requestId: ControlPlaneCliAuthorizationRequestIdSchema,
-  }).strict(),
+  }),
 ]);
 
 export const ControlPlaneCliSessionSchema = ControlPlaneUserSessionSummarySchema.extend({
   clientType: z.literal("cli"),
   client: ControlPlaneCliClientSchema,
   user: ControlPlaneUserSummarySchema,
-}).strict();
+});
 
 export const ControlPlaneCliTokenResponseSchema = z.object({
   data: z.object({
     sessionToken: z.string().trim().min(32),
     session: ControlPlaneCliSessionSchema,
     authorization: ControlPlaneCurrentAuthorizationSchema,
-  }).strict(),
-}).strict();
+  }),
+});
 
 /**
  * 本地信任会话请求：仅允许 loopback 来源调用，客户端必须声明自己的元数据以便审计。
  */
 export const ControlPlaneCliLocalSessionRequestSchema = z.object({
   client: ControlPlaneCliClientSchema,
-}).strict();
+});
 
-export const ControlPlaneCliSessionsResponseSchema = z.object({ data: z.array(ControlPlaneCliSessionSchema) }).strict();
-export const ControlPlaneCliSessionRevocationResponseSchema = z.object({ data: z.object({ revoked: z.boolean() }).strict() }).strict();
+export const ControlPlaneCliSessionsResponseSchema = z.object({ data: z.array(ControlPlaneCliSessionSchema) });
+export const ControlPlaneCliSessionRevocationResponseSchema = z.object({ data: z.object({ revoked: z.boolean() }) });
 export const ControlPlaneCliSessionRenewalResponseSchema = z.object({
-  data: z.object({ expiresAt: z.string().datetime() }).strict(),
-}).strict();
+  data: z.object({ expiresAt: z.string().datetime() }),
+});
 
 export const CONTROL_PLANE_CLI_AUTHORIZATION_ERROR_CODES = [
   "CLI_AUTHORIZATION_REQUEST_UNKNOWN",

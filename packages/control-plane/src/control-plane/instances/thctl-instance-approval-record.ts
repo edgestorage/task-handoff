@@ -11,7 +11,7 @@ export const ThctlInstanceApprovalRecordSchema = z.object({
   identityId: z.string().trim().min(1),
   approvedAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
-}).strict().refine((record) => Date.parse(record.updatedAt) >= Date.parse(record.approvedAt), {
+}).refine((record) => Date.parse(record.updatedAt) >= Date.parse(record.approvedAt), {
   path: ["updatedAt"],
   message: "updatedAt must not precede approvedAt.",
 });

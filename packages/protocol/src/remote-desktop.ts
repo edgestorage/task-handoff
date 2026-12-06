@@ -217,13 +217,13 @@ export const RemoteDesktopWindowResizeRequestSchema = z.discriminatedUnion("mode
     mode:z.literal("preset"),
     width:z.number().int().min(REMOTE_DESKTOP_WINDOW_MIN_SIZE).max(REMOTE_DESKTOP_WINDOW_MAX_SIZE),
     height:z.number().int().min(REMOTE_DESKTOP_WINDOW_MIN_SIZE).max(REMOTE_DESKTOP_WINDOW_MAX_SIZE),
-  }).strict(),
+  }),
   z.object({
     requestId:DesktopRequestIdSchema,
     mode:z.literal("viewport"),
     width:z.number().int().min(REMOTE_DESKTOP_WINDOW_MIN_SIZE).max(REMOTE_DESKTOP_WINDOW_MAX_SIZE),
     height:z.number().int().min(REMOTE_DESKTOP_WINDOW_MIN_SIZE).max(REMOTE_DESKTOP_WINDOW_MAX_SIZE),
-  }).strict(),
+  }),
 ]);
 export type RemoteDesktopWindowResizeRequest = z.infer<typeof RemoteDesktopWindowResizeRequestSchema>;
 export const RemoteDesktopWindowResizedPayloadSchema = z.object({
@@ -231,22 +231,22 @@ export const RemoteDesktopWindowResizedPayloadSchema = z.object({
   mode:z.enum(["preset", "viewport"]),
   width:z.number().int().positive(),
   height:z.number().int().positive(),
-}).strict();
+});
 export type RemoteDesktopWindowResizedPayload = z.infer<typeof RemoteDesktopWindowResizedPayloadSchema>;
 export const RemoteDesktopWindowResizeFailedPayloadSchema = z.object({
   requestId:DesktopRequestIdSchema,
   code:z.string().min(1).refine(value => utf8(value) <= 128),
-}).strict();
+});
 export type RemoteDesktopWindowResizeFailedPayload = z.infer<typeof RemoteDesktopWindowResizeFailedPayloadSchema>;
 export const DesktopNormalizedRectSchema = z.object({
   x: z.number().finite().min(0).max(1), y: z.number().finite().min(0).max(1),
   width: z.number().finite().positive().max(1), height: z.number().finite().positive().max(1),
-}).strict().refine(value => value.x + value.width <= 1 && value.y + value.height <= 1);
+}).refine(value => value.x + value.width <= 1 && value.y + value.height <= 1);
 export const DesktopCaptureSelectionSchema = z.object({
   sourceRef: z.string().min(1).max(4096),
   streamRegion: DesktopNormalizedRectSchema.optional(),
   controlRegion: DesktopNormalizedRectSchema.optional(),
-}).strict();
+});
 /** Source-level viewer totals. Viewer identity never crosses this boundary. */
 export const DesktopViewerSourceSchema = z.object({
   sourceRef: z.string().min(1).max(4096),
@@ -254,7 +254,7 @@ export const DesktopViewerSourceSchema = z.object({
 }).strip();
 export const DesktopViewerSourcesSchema = z.array(DesktopViewerSourceSchema).max(64);
 export type DesktopViewerSource = z.infer<typeof DesktopViewerSourceSchema>;
-export const DesktopCreateSchema = z.object({ requestId: DesktopRequestIdSchema, selection: DesktopCaptureSelectionSchema }).strict();
+export const DesktopCreateSchema = z.object({ requestId: DesktopRequestIdSchema, selection: DesktopCaptureSelectionSchema });
 export const DesktopSessionSnapshotSchema = z.object({
   viewerSessionId: z.string().min(1), sessionRevision: z.number().int().nonnegative(),
   // Compatibility for v0.0.50-V: older single-viewer components omit these.
@@ -307,7 +307,7 @@ export type DesktopNativePermissions = z.infer<typeof DesktopNativePermissionsSc
  * create-time signal URL remains one-time; a relay reconnect exchanges the
  * authenticated session for a fresh short-lived tunnel without re-attaching
  * the component or changing the media session. */
-export const DesktopSignalResumeRequestSchema = z.object({ requestId: DesktopRequestIdSchema }).strict();
+export const DesktopSignalResumeRequestSchema = z.object({ requestId: DesktopRequestIdSchema });
 export const DesktopSignalTicketSchema = z.object({
   signalUrl: z.string().min(1), ticketExpiresAt: z.number().int().positive(), protocolVersion: z.string(),
 }).strip();
@@ -316,7 +316,7 @@ export const DesktopFallbackRequestSchema = z.object({
   requestId: DesktopRequestIdSchema,
   reason: DesktopFallbackReasonSchema,
   diagnosticCode: z.string().min(1).max(128).optional(),
-}).strict();
+});
 export const DesktopFallbackSessionSchema = z.object({
   protocolVersion: z.literal(REMOTE_DESKTOP_FALLBACK_PROTOCOL_VERSION),
   fallbackGeneration: z.string().min(1).max(128),
@@ -330,8 +330,8 @@ export const DesktopFallbackSessionSchema = z.object({
     maxHeight: z.number().int().positive(),
     maxFps: z.number().int().positive(),
     maxBitrate: z.number().int().positive(),
-  }).strict(),
-}).strict();
+  }),
+});
 export type DesktopFallbackSession = z.infer<typeof DesktopFallbackSessionSchema>;
 
 /** Media WS binary frame: magic `RD`, version, type, flags, frame id,
@@ -460,14 +460,14 @@ export function desktopSdpAllowed(sdp: string) {
     && lines.filter(line => /^m=application /.test(line)).length === 1;
 }
 export const DesktopSignalSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("offer"), requestId: DesktopRequestIdSchema, sdp: z.string().refine(desktopSdpAllowed) }).strict(),
+  z.object({ type: z.literal("offer"), requestId: DesktopRequestIdSchema, sdp: z.string().refine(desktopSdpAllowed) }),
   z.object({ type: z.literal("candidate"), requestId: DesktopRequestIdSchema, candidate: z.object({
     candidate: z.string().refine(value => utf8(value) <= 4096), sdpMid: z.string().max(256).nullable(), sdpMLineIndex: z.number().int().min(0).max(1).nullable(),
-  }).strict() }).strict(),
-  z.object({ type: z.literal("signalAlive"), requestId: DesktopRequestIdSchema }).strict(),
-  z.object({ type: z.literal("stop"), requestId: DesktopRequestIdSchema }).strict(),
-  z.object({ type: z.literal("iceRestarted"), requestId: DesktopRequestIdSchema }).strict(),
-  z.object({ type: z.literal("acknowledged"), requestId: DesktopRequestIdSchema }).strict(),
+  }) }),
+  z.object({ type: z.literal("signalAlive"), requestId: DesktopRequestIdSchema }),
+  z.object({ type: z.literal("stop"), requestId: DesktopRequestIdSchema }),
+  z.object({ type: z.literal("iceRestarted"), requestId: DesktopRequestIdSchema }),
+  z.object({ type: z.literal("acknowledged"), requestId: DesktopRequestIdSchema }),
 ]);
 export type DesktopSessionSnapshot = z.infer<typeof DesktopSessionSnapshotSchema>;
 export type DesktopCaptureSelection = z.infer<typeof DesktopCaptureSelectionSchema>;

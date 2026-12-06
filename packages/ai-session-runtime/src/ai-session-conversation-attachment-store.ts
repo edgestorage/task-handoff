@@ -50,13 +50,13 @@ const ManifestSchema = z.object({
   draftScope: z.object({
     type: z.enum(["session", "create-request"]),
     id: z.string().trim().min(1).max(160),
-  }).strict().optional(),
+  }).optional(),
   state: z.enum(["draft", "staged", "committed"]),
   createdAt: z.string().datetime(),
   committedAt: z.string().datetime().optional(),
   contentDeletedAt: z.string().datetime().optional(),
   contentDeletionReason: z.enum(["expired", "released"]).optional(),
-}).strict();
+});
 
 const DraftManifestSchema = z.object({
   schemaVersion: z.literal(1),
@@ -70,7 +70,7 @@ const DraftManifestSchema = z.object({
   blobHash: z.string().regex(/^[a-f0-9]{64}$/),
   createdAt: z.string().datetime(),
   expiresAt: z.string().datetime(),
-}).strict();
+});
 
 type AttachmentManifest = z.infer<typeof ManifestSchema>;
 type DraftManifest = z.infer<typeof DraftManifestSchema>;

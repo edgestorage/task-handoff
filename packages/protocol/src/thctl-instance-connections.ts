@@ -231,7 +231,7 @@ export const ThctlInstanceConnectionDecisionSchema = z.object({
   decision: z.enum(["approve", "deny"]),
   expectedGeneration: IdSchema,
   expectedRequestRevision: RevisionSchema,
-}).strict();
+});
 
 export type ThctlInstanceConnectionDecision = z.infer<typeof ThctlInstanceConnectionDecisionSchema>;
 
@@ -249,7 +249,7 @@ export type ThctlInstanceConnectionDecisionResult = z.infer<typeof ThctlInstance
 export const ThctlInstanceConnectionRevokeSchema = z.object({
   expectedGeneration: IdSchema,
   expectedAuthorizationRevision: RevisionSchema,
-}).strict();
+});
 
 export type ThctlInstanceConnectionRevoke = z.infer<typeof ThctlInstanceConnectionRevokeSchema>;
 
@@ -265,13 +265,13 @@ export type ThctlInstanceConnectionRevokeResult = z.infer<typeof ThctlInstanceCo
 export const ThctlInstanceConnectionDefaultSchema = z.object({
   expectedGeneration: IdSchema,
   expectedDefaultRevision: RevisionSchema,
-}).strict();
+});
 
 export type ThctlInstanceConnectionDefault = z.infer<typeof ThctlInstanceConnectionDefaultSchema>;
 
 export const ThctlInstanceConnectionConnectSchema = z.object({
   expectedGeneration: IdSchema,
-}).strict();
+});
 
 export type ThctlInstanceConnectionConnect = z.infer<typeof ThctlInstanceConnectionConnectSchema>;
 
@@ -279,7 +279,7 @@ export const ThctlInstanceConnectionConnectAuthorizeSchema = z.object({
   expectedGeneration: IdSchema,
   displayName: z.string().trim().min(1).max(160),
   address: ControlPlaneAddressSchema.optional(),
-}).strict();
+});
 
 export type ThctlInstanceConnectionConnectAuthorize = z.infer<typeof ThctlInstanceConnectionConnectAuthorizeSchema>;
 

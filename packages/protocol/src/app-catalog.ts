@@ -29,7 +29,6 @@ export const AppCatalogItemSchema = z
         height: z.number().int().min(240).max(4320).optional(),
         depth: z.union([z.literal(16), z.literal(24), z.literal(32)]).optional(),
       })
-      .strict()
       .optional(),
     defaultDisplayTarget: z
       .object({
@@ -37,7 +36,6 @@ export const AppCatalogItemSchema = z
         id: z.string().trim().min(1).max(80).regex(/^[a-z0-9][a-z0-9._-]*$/).optional(),
         autoCreate: z.boolean().optional(),
       })
-      .strict()
       .optional(),
     automation: z
       .object({
@@ -45,17 +43,14 @@ export const AppCatalogItemSchema = z
         portArg: z.string().optional(),
         endpointPath: z.string().optional(),
       })
-      .strict()
       .optional(),
     web: z
       .object({
         portArg: z.string().optional(),
         readyPath: z.string().optional(),
       })
-      .strict()
       .optional(),
-  })
-  .strict();
+  });
 
 /** 实例目录里的完整定义，只用于 CP 侧消费后投影。 */
 export const InstanceAppCatalogItemsSchema = z.array(AppCatalogItemSchema).max(APP_CATALOG_MAX_ITEMS);
@@ -67,12 +62,10 @@ export const InstanceAppCatalogEntrySchema = z
     name: z.string().trim().min(1).max(120),
     kind: z.enum(["tty", "gui", "web"]),
     description: z.string().trim().max(500).optional(),
-  })
-  .strict();
+  });
 
 export const InstanceAppCatalogSchema = z
-  .object({ items: z.array(InstanceAppCatalogEntrySchema).max(APP_CATALOG_MAX_ITEMS) })
-  .strict();
+  .object({ items: z.array(InstanceAppCatalogEntrySchema).max(APP_CATALOG_MAX_ITEMS) });
 
 export function projectInstanceAppCatalog(input: unknown): z.infer<typeof InstanceAppCatalogSchema> {
   const items = parseResponse(InstanceAppCatalogItemsSchema, input);
@@ -90,12 +83,10 @@ export const CustomAppCatalogSchema = z
   .object({
     schemaVersion: z.literal(1),
     items: z.array(AppCatalogItemSchema).max(APP_CATALOG_MAX_ITEMS),
-  })
-  .strict();
+  });
 
 export const CustomAppCatalogUpdateInputSchema = z
-  .object({ items: z.array(AppCatalogItemSchema).max(APP_CATALOG_MAX_ITEMS) })
-  .strict();
+  .object({ items: z.array(AppCatalogItemSchema).max(APP_CATALOG_MAX_ITEMS) });
 
 export type AppCatalogItem = z.infer<typeof AppCatalogItemSchema>;
 export type InstanceAppCatalogEntry = z.infer<typeof InstanceAppCatalogEntrySchema>;

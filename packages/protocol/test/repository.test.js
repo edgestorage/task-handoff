@@ -53,12 +53,12 @@ const validMutations = [
   [RepositoryPushRequestSchema, { remote: "origin", sourceBranch: "feature/repository", targetBranch: "feature/repository", expectedSnapshotId: snapshot }],
 ];
 
-test("repository mutation inputs are strict and never accept filesystem or credential overrides", () => {
+test("repository mutation inputs never accept filesystem or credential overrides", () => {
   const forbidden = ["cwd", "repositoryRoot", "gitCommonDir", "worktreePath", "credential", "token", "privateKey", "force", "forceWithLease", "detach", "rebase", "reset", "amend"];
   for (const [schema, value] of validMutations) {
     assert.equal(schema.safeParse(value).success, true);
     for (const field of forbidden) {
-      assert.equal(schema.safeParse({ ...value, [field]: field === "force" ? true : "attacker-controlled" }).success, false, `${field} was accepted`);
+      assert.equal(field in schema.parse({ ...value, [field]: field === "force" ? true : "attacker-controlled" }), false, `${field} was accepted`);
     }
   }
 });
@@ -69,33 +69,33 @@ test("workspace selection uses opaque server-issued identifiers, never a path", 
     repositoryContextId: "repo-context-1",
     worktreeId: "wt-1",
   });
-  assert.equal(AiSessionWorkspaceSelectionSchema.safeParse({ type: "worktree", repositoryContextId: "repo-context-1", worktreeId: "wt-1", cwd: "/tmp/escape" }).success, false);
-  assert.equal(AiSessionWorkspaceSelectionSchema.safeParse({ type: "current", path: "/tmp/escape" }).success, false);
+  assert.equal("cwd" in AiSessionWorkspaceSelectionSchema.parse({ type: "worktree", repositoryContextId: "repo-context-1", worktreeId: "wt-1", cwd: "/tmp/escape" }), false);
+  assert.equal("path" in AiSessionWorkspaceSelectionSchema.parse({ type: "current", path: "/tmp/escape" }), false);
   assert.equal(RepositoryStartAiSessionRequestSchema.safeParse({
     agent: "codex",
     workspaceSelection: { type: "worktree", repositoryContextId: "repo-context-1", worktreeId: "wt-1" },
     message: "Implement the requested change.",
     clientRequestId: "request-1",
   }).success, true);
-  assert.equal(RepositoryStartAiSessionRequestSchema.safeParse({
+  assert.equal("cwd" in RepositoryStartAiSessionRequestSchema.parse({
     agent: "codex",
     workspaceSelection: { type: "worktree", repositoryContextId: "repo-context-1", worktreeId: "wt-1" },
     message: "Implement the requested change.",
     clientRequestId: "request-1",
     cwd: "/tmp/escape",
-  }).success, false);
+  }), false);
   assert.equal(RepositoryCreateWorktreeAiSessionRequestSchema.safeParse({
     agent: "claude",
     worktree: { mode: "new-branch", branchName: "feature/isolated", startRef: "HEAD", expectedSnapshotId: snapshot },
     message: "Implement the requested change.",
     clientRequestId: "request-2",
   }).success, true);
-  assert.equal(RepositoryCreateWorktreeAiSessionRequestSchema.safeParse({
+  assert.equal("worktreePath" in RepositoryCreateWorktreeAiSessionRequestSchema.parse({
     agent: "claude",
     worktree: { mode: "new-branch", branchName: "feature/isolated", startRef: "HEAD", expectedSnapshotId: snapshot, worktreePath: "/tmp/escape" },
     message: "Implement the requested change.",
     clientRequestId: "request-2",
-  }).success, false);
+  }).worktree, false);
 });
 
 test("pre-session creation distinguishes existing and new worktrees", () => {
@@ -112,10 +112,10 @@ test("pre-session creation distinguishes existing and new worktrees", () => {
     ...base,
     workspaceSelection: { type: "new-worktree", branchName: "feature/new", startRef: "main", expectedSnapshotId: snapshot },
   }).success, true);
-  assert.equal(AiSessionCreateRefInputSchema.safeParse({
+  assert.equal("path" in AiSessionCreateRefInputSchema.parse({
     ...base,
     workspaceSelection: { type: "existing-worktree", repositoryContextId: "repo-context-1", worktreeId: "wt-1", path: "/tmp/escape" },
-  }).success, false);
+  }).workspaceSelection, false);
   const routed = { ...base, cwd: { type: "runtime-path", path: "/workspace" } };
   assert.equal(RepositoryWorkspaceAiSessionCreateRefSchema.safeParse(routed).success, false);
   assert.equal(RepositoryWorkspaceAiSessionCreateRefSchema.safeParse({

@@ -15,15 +15,15 @@ export function officialClientMetadataFromHeaders(headers: Readonly<Record<strin
   return { ...(clientVersion ? { clientVersion } : {}), ...(clientBuild ? { clientBuild } : {}) };
 }
 
-const DirectoryResponseSchema = z.strictObject({
-  data: z.strictObject({
+const DirectoryResponseSchema = z.object({
+  data: z.object({
     protocolVersion: z.literal(CONTROL_PLANE_BINDING_PROTOCOL_VERSION),
     items: z.array(ControlPlaneDirectoryEntrySchema),
   }),
 });
 
-const NodeDirectoryResponseSchema = z.strictObject({
-  data: z.strictObject({
+const NodeDirectoryResponseSchema = z.object({
+  data: z.object({
     items: z.array(NodeRelayRegistryProjectionSchema),
   }),
 });

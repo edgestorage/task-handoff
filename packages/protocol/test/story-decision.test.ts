@@ -33,12 +33,12 @@ const baseDecision = {
   updatedAt: "2026-09-28T00:00:00.000Z",
 };
 
-test("Story decision registration input rejects caller-supplied identity fields", () => {
+test("Story decision registration input ignores caller-supplied identity fields", () => {
   assert.equal(StoryDecisionCreateInputSchema.safeParse({ question: "Ship or hold?" }).success, true);
   for (const field of ["storyId", "sessionId", "turnId", "decisionId", "status", "revision"]) {
-    assert.equal(
-      StoryDecisionCreateInputSchema.safeParse({ question: "Ship or hold?", [field]: "x" }).success,
-      false,
+    assert.deepEqual(
+      StoryDecisionCreateInputSchema.parse({ question: "Ship or hold?", [field]: "x" }),
+      { question: "Ship or hold?" },
       field,
     );
   }
@@ -79,27 +79,29 @@ test("Story decision change events carry the authoritative revision and change t
   }).success, false);
 });
 
-test("story_request_decision is a strict terminal tool in the decisions category", () => {
+test("story_request_decision is a terminal tool in the decisions category", () => {
   assert.equal(StoryAgentToolNameSchema.safeParse("story_request_decision").success, true);
   const decisionsOnly = { content: false, actions: false, automations: false, aiSessions: false, decisions: true };
   assert.deepEqual(resolveStoryAgentToolNames(decisionsOnly), ["story_request_decision"]);
   assert.deepEqual(resolveStoryAgentToolNames(decisionsOnly, { archived: true }), []);
   assert.equal(StoryAgentDecisionRequestInputSchema.safeParse({ question: "Ship?" }).success, true);
-  assert.equal(StoryAgentDecisionRequestInputSchema.safeParse({ question: "Ship?", sessionId: "s" }).success, false);
+  assert.deepEqual(StoryAgentDecisionRequestInputSchema.parse({ question: "Ship?", sessionId: "s" }), { question: "Ship?" });
   assert.equal(StoryAgentDecisionRequestResultSchema.safeParse({ decisionId: "d", status: "pending" }).success, true);
-  assert.equal(StoryAgentDecisionRequestResultSchema.safeParse({ decisionId: "d", status: "pending", question: "leak" }).success, false);
+  assert.deepEqual(StoryAgentDecisionRequestResultSchema.parse({ decisionId: "d", status: "pending", question: "leak" }), { decisionId: "d", status: "pending" });
   assert.equal(STORY_AGENT_TOOL_SCHEMAS.story_request_decision.input, StoryAgentDecisionRequestInputSchema);
 });
 
-test("Story decision schema is strict and new Story tool policies default decisions on", () => {
-  assert.equal(StoryDecisionSchema.safeParse({ ...baseDecision, extra: true }).success, false);
+test("Story decision schema ignores unknown fields and new Story tool policies default decisions on", () => {
+  assert.deepEqual(StoryDecisionSchema.parse({ ...baseDecision, extra: true }), baseDecision);
   assert.equal(StoryDecisionSchema.safeParse(baseDecision).success, true);
   assert.equal(StoryAgentToolPolicySchema.parse(DEFAULT_STORY_AGENT_TOOL_POLICY).decisions, true);
   assert.equal(StoryAgentToolPolicySchema.safeParse({ content: true, actions: false, automations: false, aiSessions: false }).success, false);
 });
 
-test("AI Session send input takes the additive clientRequestId while staying strict", () => {
-  // 新实例声明幂等能力后接受该键；旧实例的 strict 入参不认识它，node-agent 因此退化到私有 resuming 账本。
+test("AI Session send input takes the additive clientRequestId and ignores future fields", () => {
+  // 新实例声明幂等能力后接受该键；旧实例忽略未知入参，node-agent 因此退化到私有 resuming 账本。
   assert.equal(AiSessionMessageInputSchema.safeParse({ message: "Decision reply", clientRequestId: "story_decision_1" }).success, true);
-  assert.equal(AiSessionMessageInputSchema.safeParse({ message: "Decision reply", futureField: true }).success, false);
+  const parsed = AiSessionMessageInputSchema.parse({ message: "Decision reply", futureField: true });
+  assert.equal(parsed.message, "Decision reply");
+  assert.equal("futureField" in parsed, false);
 });

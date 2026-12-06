@@ -18,8 +18,8 @@ import type { ControlPlaneService } from "../application/service.ts";
 import { projectNodeAgentStory } from "./node-agent-story.ts";
 import { nodeJson } from "./node-agent-request.ts";
 
-const AssistantWorkspaceBodySchema = z.object({ input: LocalAssistantStoryWorkspaceUpdateInputSchema }).strict();
-const AssistantVisibilityBodySchema = z.object({ input: LocalAssistantStoryVisibilityInputSchema }).strict();
+const AssistantWorkspaceBodySchema = z.object({ input: LocalAssistantStoryWorkspaceUpdateInputSchema });
+const AssistantVisibilityBodySchema = z.object({ input: LocalAssistantStoryVisibilityInputSchema });
 
 function unsupportedLocalAssistant(message: string, statusCode: number, code: string) {
   return Object.assign(new Error(message), { statusCode, code });

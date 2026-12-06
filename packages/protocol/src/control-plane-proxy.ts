@@ -126,7 +126,7 @@ export const ControlPlaneProxyErrorSchema = z.object({
   message: z.string().trim().min(1).max(2048),
   retryable: z.boolean(),
   details: z.record(z.string(), z.unknown()).optional(),
-}).strict();
+});
 
 export const ProxyInviteStatusSchema = z.enum(["active", "revoked"]);
 
@@ -139,21 +139,21 @@ export const PublicProxyInviteSchema = z.object({
   revokedAt: TimestampSchema.optional(),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
-}).strict();
+});
 
 export const CreateProxyInviteInputSchema = z.object({
   targetNodeId: IdSchema,
   // Compatibility for v0.0.21: accept the former one-hour range; the issuer
   // clamps it to the shared ten-minute join-token lifetime.
   expiresInSeconds: z.number().int().min(60).max(3600).default(600),
-}).strict();
+});
 
 export const CreateProxyInviteResultSchema = z.object({
   invite: PublicProxyInviteSchema,
   token: z.string().trim().min(24).max(512),
   proxyOrigin: ControlPlaneProxyOriginSchema,
   protocolVersion: ControlPlaneProxyProtocolVersionSchema,
-}).strict();
+});
 
 export const ProxyBindingStatusSchema = z.enum(["active", "revoked"]);
 
@@ -169,7 +169,7 @@ export const PublicProxyBindingSchema = z.object({
   revokedAt: TimestampSchema.optional(),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
-}).strict();
+});
 
 export const ClaimProxyInviteInputSchema = z.object({
   protocolVersion: ControlPlaneProxyProtocolVersionSchema,
@@ -179,13 +179,13 @@ export const ClaimProxyInviteInputSchema = z.object({
   targetNodeId: IdSchema.optional(),
   bindingKeyId: IdSchema,
   credential: CredentialSchema,
-}).strict();
+});
 
 export const ProxyBindingAuthenticationSchema = z.object({
   sourceControlPlaneId: IdSchema,
   bindingKeyId: IdSchema,
   credential: CredentialSchema,
-}).strict();
+});
 
 export const ProxyTargetStateSchema = z.object({
   id: IdSchema,
@@ -194,7 +194,7 @@ export const ProxyTargetStateSchema = z.object({
   health: z.enum(["unknown", "ok", "degraded", "failed"]),
   lastSeenAt: TimestampSchema.optional(),
   capabilities: z.record(z.string(), z.unknown()).default({}),
-}).strict();
+});
 
 export const ProxyTargetSnapshotSchema = z.object({
   protocolVersion: ControlPlaneProxyProtocolVersionSchema,
@@ -203,7 +203,7 @@ export const ProxyTargetSnapshotSchema = z.object({
   revision: z.number().int().nonnegative(),
   observedAt: TimestampSchema,
   target: ProxyTargetStateSchema,
-}).strict();
+});
 
 export const ProxyTargetEventSchema = z.object({
   type: z.literal("control-plane-proxy.event"),
@@ -216,14 +216,14 @@ export const ProxyTargetEventSchema = z.object({
   source: z.object({
     id: z.string().trim().min(1).max(512),
     seq: z.number().int().nonnegative(),
-  }).strict(),
+  }),
   target: ProxyTargetStateSchema,
   event: z.object({
     type: z.string().trim().min(1).max(240),
     topic: z.string().trim().min(1).max(240),
     createdAt: TimestampSchema,
-  }).strict(),
-}).strict();
+  }),
+});
 
 export const ProxyEventsReadySchema = z.object({
   type: z.literal("control-plane-proxy.events.ready"),
@@ -234,7 +234,7 @@ export const ProxyEventsReadySchema = z.object({
   targetNodeId: IdSchema,
   latestRevision: z.number().int().nonnegative(),
   earliestRetainedRevision: z.number().int().nonnegative(),
-}).strict();
+});
 
 export const ProxySnapshotRequiredSchema = z.object({
   type: z.literal("control-plane-proxy.snapshot-required"),
@@ -247,7 +247,7 @@ export const ProxySnapshotRequiredSchema = z.object({
   latestRevision: z.number().int().nonnegative(),
   earliestRetainedRevision: z.number().int().nonnegative(),
   error: ControlPlaneProxyErrorSchema,
-}).strict();
+});
 
 export const ProxyEventStreamMessageSchema = z.discriminatedUnion("type", [
   ProxyTargetEventSchema,
@@ -259,7 +259,7 @@ export const ClaimProxyInviteResultSchema = z.object({
   protocolVersion: ControlPlaneProxyProtocolVersionSchema,
   binding: PublicProxyBindingSchema,
   target: ProxyTargetSnapshotSchema.shape.target,
-}).strict();
+});
 
 export const PendingProxyClaimSchema = z.object({
   id: IdSchema,
@@ -274,7 +274,7 @@ export const PendingProxyClaimSchema = z.object({
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
   expiresAt: TimestampSchema,
-}).strict();
+});
 
 export const PublicPendingProxyClaimSchema = PendingProxyClaimSchema.omit({ credential: true });
 
@@ -289,7 +289,7 @@ export const ProxyNodeCredentialSchema = z.object({
   credential: CredentialSchema,
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
-}).strict();
+});
 
 export type PublicProxyInvite = z.infer<typeof PublicProxyInviteSchema>;
 export type PublicProxyBinding = z.infer<typeof PublicProxyBindingSchema>;

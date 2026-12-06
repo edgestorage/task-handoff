@@ -14,7 +14,7 @@ export const GitCredentialScopeSchema = z.object({
   host: z.string().trim().min(1).max(253),
   port: z.number().int().min(1).max(65535).optional(),
   pathPrefix: z.string().min(1).max(2048).default("/"),
-}).strict();
+});
 
 export type GitCredentialScope = z.infer<typeof GitCredentialScopeSchema>;
 
@@ -125,27 +125,27 @@ export const GitCredentialPublicSchema = z.object({
   revision: RevisionSchema,
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
-}).strict();
+});
 
 const HttpsSecretInputSchema = z.object({
   kind: z.literal("https-token"),
   username: z.string().trim().min(1).max(240),
   token: z.string().min(1).max(8192),
-}).strict();
+});
 
 const SshSecretInputSchema = z.object({
   kind: z.literal("ssh-key"),
   privateKey: z.string().min(1).max(128 * 1024),
   passphrase: z.string().max(8192).optional(),
   pinnedKnownHosts: z.string().min(1).max(128 * 1024),
-}).strict();
+});
 
 export const GitCredentialSecretInputSchema = z.discriminatedUnion("kind", [HttpsSecretInputSchema, SshSecretInputSchema]);
 export const GitCredentialCreateRequestSchema = z.object({
   name: z.string().trim().min(1).max(160),
   scope: GitCredentialScopeSchema,
   secret: GitCredentialSecretInputSchema,
-}).strict().superRefine((value, context) => {
+}).superRefine((value, context) => {
   if ((value.scope.scheme === "https") !== (value.secret.kind === "https-token")) {
     context.addIssue({ code: "custom", path: ["scope", "scheme"], message: "Credential kind must match the remote scheme." });
   }
@@ -161,21 +161,21 @@ export const GitCredentialUpdateRequestSchema = z.object({
   scope: GitCredentialScopeSchema.optional(),
   secret: GitCredentialSecretInputSchema.optional(),
   status: GitCredentialStatusSchema.optional(),
-}).strict().refine((value) => Object.keys(value).length > 0, "At least one credential field must be updated.");
+}).refine((value) => Object.keys(value).length > 0, "At least one credential field must be updated.");
 
-export const GitCredentialListResponseSchema = z.object({ items: z.array(GitCredentialPublicSchema).max(10_000) }).strict();
+export const GitCredentialListResponseSchema = z.object({ items: z.array(GitCredentialPublicSchema).max(10_000) });
 
 export const GitSshHostKeyProbeRequestSchema = z.object({
   host: z.string().trim().min(1).max(253),
   port: z.number().int().min(1).max(65535).optional(),
-}).strict();
+});
 
 export const GitSshHostKeyEntrySchema = z.object({
   keyType: z.string().trim().min(1).max(64),
   fingerprint: z.string().trim().min(1).max(256),
   publicKey: z.string().trim().min(1).max(8192),
   knownHosts: z.string().min(1).max(8192),
-}).strict();
+});
 
 export const GitSshHostKeyProbeResponseSchema = z.object({
   host: z.string().trim().min(1).max(253),
@@ -183,7 +183,7 @@ export const GitSshHostKeyProbeResponseSchema = z.object({
   fetchedAt: TimestampSchema,
   knownHosts: z.string().min(1).max(64 * 1024),
   entries: z.array(GitSshHostKeyEntrySchema).min(1).max(32),
-}).strict();
+});
 
 export const InstanceGitCredentialAssignmentSchema = z.object({
   instanceId: IdSchema,
@@ -193,12 +193,12 @@ export const InstanceGitCredentialAssignmentSchema = z.object({
   status: GitCredentialAssignmentStatusSchema,
   authorizedAt: TimestampSchema,
   updatedAt: TimestampSchema,
-}).strict();
+});
 
 export const NodeGitCredentialPayloadSchema = z.object({
   credential: GitCredentialPublicSchema,
   secret: GitCredentialSecretInputSchema,
-}).strict().superRefine((value, context) => {
+}).superRefine((value, context) => {
   if (value.credential.kind !== value.secret.kind) {
     context.addIssue({ code: "custom", path: ["secret", "kind"], message: "Credential payload kind mismatch." });
   }
@@ -209,20 +209,20 @@ export const NodeGitCredentialAuthorizationSetSchema = z.object({
   generation: RevisionSchema,
   credentialIds: z.array(IdSchema).max(256).transform((ids) => [...new Set(ids)].sort()),
   updatedAt: TimestampSchema,
-}).strict();
+});
 
 export const GitCredentialHttpsResolveRequestSchema = z.object({
   remoteUrl: z.string().trim().min(1).max(4096),
-}).strict();
+});
 
 export const GitCredentialHttpsResolveResponseSchema = z.discriminatedUnion("status", [
-  z.object({ status: z.literal("ok"), username: z.string().min(1).max(240), password: z.string().min(1).max(8192) }).strict(),
-  z.object({ status: z.enum(["none", "ambiguous", "unsupported", "missing-host-key", "rejected"]) }).strict(),
+  z.object({ status: z.literal("ok"), username: z.string().min(1).max(240), password: z.string().min(1).max(8192) }),
+  z.object({ status: z.enum(["none", "ambiguous", "unsupported", "missing-host-key", "rejected"]) }),
 ]);
 
 export const GitCredentialSshPrepareRequestSchema = z.object({
   remoteUrl: z.string().trim().min(1).max(4096),
-}).strict();
+});
 
 export const GitCredentialSshPrepareResponseSchema = z.discriminatedUnion("status", [
   z.object({
@@ -230,32 +230,32 @@ export const GitCredentialSshPrepareResponseSchema = z.discriminatedUnion("statu
     invocationId: IdSchema,
     publicIdentity: z.string().min(1).max(128 * 1024),
     pinnedKnownHosts: z.string().min(1).max(128 * 1024),
-  }).strict(),
-  z.object({ status: z.enum(["none", "ambiguous", "unsupported", "missing-host-key", "rejected"]) }).strict(),
+  }),
+  z.object({ status: z.enum(["none", "ambiguous", "unsupported", "missing-host-key", "rejected"]) }),
 ]);
 
 export const GitCredentialSshAgentRequestSchema = z.object({
   invocationId: IdSchema,
   frame: z.string().min(1).max(1024 * 1024),
-}).strict();
+});
 
 export const GitCredentialSshAgentResponseSchema = z.object({
   frame: z.string().min(1).max(1024 * 1024),
-}).strict();
+});
 
 export const GitWorkspaceProvisioningCredentialSchema = z.object({
   operationId: IdSchema,
   retention: GitCredentialRetentionSchema,
   payload: NodeGitCredentialPayloadSchema,
-}).strict();
+});
 
 export const GitWorkspaceProvisioningInputSchema = z.object({
   operationId: IdSchema,
   instanceId: IdSchema,
   remoteUrl: z.string().trim().min(1).max(4096),
   ref: z.discriminatedUnion("type", [
-    z.object({ type: z.enum(["branch", "tag"]), name: z.string().trim().min(1).max(240) }).strict(),
-    z.object({ type: z.literal("commit"), commit: z.string().trim().regex(/^[0-9a-fA-F]{4,64}$/, "commit must be a hexadecimal Git object id") }).strict(),
+    z.object({ type: z.enum(["branch", "tag"]), name: z.string().trim().min(1).max(240) }),
+    z.object({ type: z.literal("commit"), commit: z.string().trim().regex(/^[0-9a-fA-F]{4,64}$/, "commit must be a hexadecimal Git object id") }),
   ]),
   clone: z.object({
     depth: z.number().int().positive().max(100_000).optional(),
@@ -265,9 +265,9 @@ export const GitWorkspaceProvisioningInputSchema = z.object({
       (value) => !value.startsWith("/") && !value.split("/").some((segment) => segment === ".."),
       "subdirectory must be a relative path within the repository",
     ).transform((value) => value.split("/").filter((segment) => segment && segment !== ".").join("/")).default(""),
-  }).strict(),
+  }),
   credentials: z.array(GitWorkspaceProvisioningCredentialSchema).max(256).default([]),
-}).strict();
+});
 
 export type GitCredentialPublic = z.infer<typeof GitCredentialPublicSchema>;
 export type GitCredentialRetention = z.infer<typeof GitCredentialRetentionSchema>;

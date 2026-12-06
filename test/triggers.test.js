@@ -611,18 +611,18 @@ test("trigger deployment event schemas accept v0.0.23 bound and current unbound 
   });
 });
 
-test("trigger protocol only accepts strict AI session targets", () => {
+test("trigger protocol only accepts AI session targets", () => {
   assert.deepEqual(TriggerTargetSchema.parse({ type: "ai-session", aiSessionId: "ai_1" }), {
     type: "ai-session",
     aiSessionId: "ai_1",
   });
   assert.equal(TriggerTargetSchema.safeParse({ type: "conversation", conversationId: 1 }).success, false);
-  assert.equal(TriggerTargetSchema.safeParse({ type: "ai-session", aiSessionId: "ai_1", conversationId: 1 }).success, false);
+  assert.deepEqual(TriggerTargetSchema.parse({ type: "ai-session", aiSessionId: "ai_1", conversationId: 1 }), { type: "ai-session", aiSessionId: "ai_1" });
 });
 
 test("AI session trigger sources reject legacy conversation filters", () => {
   assert.equal(TriggerSourceSchema.safeParse({ type: "ai-session", agent: "codex" }).success, true);
-  assert.equal(TriggerSourceSchema.safeParse({ type: "ai-session", conversationId: 1 }).success, false);
+  assert.deepEqual(TriggerSourceSchema.parse({ type: "ai-session", conversationId: 1 }), { type: "ai-session" });
 });
 
 test("stored trigger indexes retain valid AI session entries and remove conversation history", () => {

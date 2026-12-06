@@ -40,12 +40,12 @@ test("TH Mini App create and update expose Story binding as optional metadata", 
     projectPath: "/workspace/app",
     storyId: null,
   }).success, true);
-  assert.equal(ThMiniAppAgentUpdateInputSchema.safeParse({
+  assert.equal("frontendPath" in ThMiniAppAgentUpdateInputSchema.parse({
     appId: "th_mini_app_1",
     expectedRevision: 1,
     projectPath: "/workspace/app",
     frontendPath: "/workspace/app/frontend",
-  }).success, false);
+  }), false);
 });
 
 test("TH Mini App tools are part of the generic agent tool union but not Story policy tools", () => {

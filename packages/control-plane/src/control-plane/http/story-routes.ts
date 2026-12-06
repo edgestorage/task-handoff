@@ -48,12 +48,12 @@ import type { ControlPlaneService } from "../application/service.ts";
 import { nodeStoryJson, projectNodeAgentStory } from "./node-agent-story.ts";
 import { nodeJson } from "./node-agent-request.ts";
 
-const NodeQuerySchema = z.object({ nodeId: z.string().trim().min(1).max(120).optional() }).strict();
-const StoryRouteSchema = z.object({ storyId: StoryIdSchema }).strict();
-const StoryAutomationRouteSchema = StoryRouteSchema.extend({ automationId: z.string().trim().min(1).max(120) }).strict();
-const StoryActionRouteSchema = StoryRouteSchema.extend({ actionId: z.string().trim().min(1).max(120) }).strict();
-const StoryDecisionRouteSchema = StoryRouteSchema.extend({ decisionId: z.string().trim().min(1).max(160) }).strict();
-const StoryRouteQuerySchema = z.object({ nodeId: z.string().trim().min(1).max(120) }).strict();
+const NodeQuerySchema = z.object({ nodeId: z.string().trim().min(1).max(120).optional() });
+const StoryRouteSchema = z.object({ storyId: StoryIdSchema });
+const StoryAutomationRouteSchema = StoryRouteSchema.extend({ automationId: z.string().trim().min(1).max(120) });
+const StoryActionRouteSchema = StoryRouteSchema.extend({ actionId: z.string().trim().min(1).max(120) });
+const StoryDecisionRouteSchema = StoryRouteSchema.extend({ decisionId: z.string().trim().min(1).max(160) });
+const StoryRouteQuerySchema = z.object({ nodeId: z.string().trim().min(1).max(120) });
 
 async function requireStoryOnNode(service: ControlPlaneService, storyId: string, nodeId: string) {
   const story = await nodeStoryJson(service, nodeId, `/stories/${encodeURIComponent(storyId)}`);
@@ -103,14 +103,14 @@ export function registerStoryRoutes(app: FastifyInstance, service: ControlPlaneS
   });
 
   app.post("/api/stories", async (request, reply) => {
-    const body = z.object({ nodeId: z.string().trim().min(1).max(120), input: StoryCreateInputSchema }).strict().parse(request.body);
+    const body = z.object({ nodeId: z.string().trim().min(1).max(120), input: StoryCreateInputSchema }).parse(request.body);
     const story = await nodeStoryJson(service, body.nodeId, "/stories", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body.input) });
     return reply.code(201).send({ data: story });
   });
 
   app.patch<{ Params: { storyId: string } }>("/api/stories/:storyId", async (request) => {
     const { storyId } = StoryRouteSchema.parse(request.params);
-    const body = z.object({ nodeId: z.string().trim().min(1).max(120), input: StoryUpdateInputSchema }).strict().parse(request.body);
+    const body = z.object({ nodeId: z.string().trim().min(1).max(120), input: StoryUpdateInputSchema }).parse(request.body);
     return { data: await nodeStoryJson(service, body.nodeId, `/stories/${encodeURIComponent(storyId)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body.input) }) };
   });
 
@@ -153,7 +153,7 @@ export function registerStoryRoutes(app: FastifyInstance, service: ControlPlaneS
     const body = z.object({
       nodeId: z.string().trim().min(1).max(120),
       input: StoryContextSettingsUpdateInputSchema,
-    }).strict().parse(request.body);
+    }).parse(request.body);
     await requireStoryOnNode(service, storyId, body.nodeId);
     requireStoryContextSettingsSupport(body.nodeId);
     const data = await nodeJson(service, body.nodeId, `/stories/${encodeURIComponent(storyId)}/settings/context`, {
@@ -169,7 +169,7 @@ export function registerStoryRoutes(app: FastifyInstance, service: ControlPlaneS
     const body = z.object({
       nodeId: z.string().trim().min(1).max(120),
       input: StoryAgentToolPolicyUpdateInputSchema,
-    }).strict().parse(request.body);
+    }).parse(request.body);
     await requireStoryOnNode(service, storyId, body.nodeId);
     const node = service.requireNode(body.nodeId);
     const input = {
@@ -202,7 +202,7 @@ export function registerStoryRoutes(app: FastifyInstance, service: ControlPlaneS
     const body = z.object({
       nodeId: z.string().trim().min(1).max(120),
       input: StoryDecisionDecideInputSchema,
-    }).strict().parse(request.body);
+    }).parse(request.body);
     await requireStoryOnNode(service, storyId, body.nodeId);
     await service.prepareNodeAgentSenderIdentity(body.nodeId);
     return { data: StoryDecisionSchema.parse(await nodeJson(
@@ -225,7 +225,7 @@ export function registerStoryRoutes(app: FastifyInstance, service: ControlPlaneS
     const body = z.object({
       nodeId: z.string().trim().min(1).max(120),
       input: StoryDecisionCancelInputSchema,
-    }).strict().parse(request.body);
+    }).parse(request.body);
     await requireStoryOnNode(service, storyId, body.nodeId);
     return { data: StoryDecisionSchema.parse(await nodeJson(
       service,
@@ -240,7 +240,7 @@ export function registerStoryRoutes(app: FastifyInstance, service: ControlPlaneS
     const body = z.object({
       nodeId: z.string().trim().min(1).max(120),
       input: StoryAgentActionRunInputSchema.omit({ actionId: true }),
-    }).strict().parse(request.body);
+    }).parse(request.body);
     await requireStoryOnNode(service, storyId, body.nodeId);
     await service.prepareNodeAgentSenderIdentity(body.nodeId);
     return { data: StoryActionRunResultSchema.parse(await nodeJson(
@@ -261,14 +261,14 @@ export function registerStoryRoutes(app: FastifyInstance, service: ControlPlaneS
   for (const action of ["archive", "restore"] as const) {
     app.post<{ Params: { storyId: string } }>(`/api/stories/:storyId/${action}`, async (request) => {
       const { storyId } = StoryRouteSchema.parse(request.params);
-      const body = z.object({ nodeId: z.string().trim().min(1).max(120) }).strict().parse(request.body);
+      const body = z.object({ nodeId: z.string().trim().min(1).max(120) }).parse(request.body);
       return { data: await nodeStoryJson(service, body.nodeId, `/stories/${encodeURIComponent(storyId)}/${action}`, { method: "POST" }) };
     });
   }
 
   app.delete<{ Params: { storyId: string } }>("/api/stories/:storyId", async (request) => {
     const { storyId } = StoryRouteSchema.parse(request.params);
-    const { nodeId } = z.object({ nodeId: z.string().trim().min(1).max(120) }).strict().parse(request.query);
+    const { nodeId } = z.object({ nodeId: z.string().trim().min(1).max(120) }).parse(request.query);
     return { data: await nodeJson(service, nodeId, `/stories/${encodeURIComponent(storyId)}`, { method: "DELETE" }) };
   });
 
@@ -280,7 +280,7 @@ export function registerStoryRoutes(app: FastifyInstance, service: ControlPlaneS
 
   app.post("/api/stories/:storyId/automations", async (request, reply) => {
     const { storyId } = StoryRouteSchema.parse(request.params);
-    const body = z.object({ nodeId: z.string().trim().min(1).max(120), input: StoryAutomationInputSchema }).strict().parse(request.body);
+    const body = z.object({ nodeId: z.string().trim().min(1).max(120), input: StoryAutomationInputSchema }).parse(request.body);
     if (body.input.storyId !== storyId) throw Object.assign(new Error("Automation storyId does not match the route."), { code: "STORY_AUTOMATION_STORY_MISMATCH", statusCode: 409 });
     const data = await nodeJson(service, body.nodeId, `/stories/${encodeURIComponent(storyId)}/automations`, {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body.input),
@@ -290,7 +290,7 @@ export function registerStoryRoutes(app: FastifyInstance, service: ControlPlaneS
 
   app.post("/api/stories/:storyId/automations/with-action", async (request, reply) => {
     const { storyId } = StoryRouteSchema.parse(request.params);
-    const body = z.object({ nodeId: z.string().trim().min(1).max(120), input: StoryAutomationWithActionInputSchema }).strict().parse(request.body);
+    const body = z.object({ nodeId: z.string().trim().min(1).max(120), input: StoryAutomationWithActionInputSchema }).parse(request.body);
     const data = await nodeJson(service, body.nodeId, `/stories/${encodeURIComponent(storyId)}/automations/with-action`, {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body.input),
     });
@@ -305,7 +305,7 @@ export function registerStoryRoutes(app: FastifyInstance, service: ControlPlaneS
 
   app.patch("/api/stories/:storyId/automations/:automationId", async (request) => {
     const { storyId, automationId } = StoryAutomationRouteSchema.parse(request.params);
-    const body = z.object({ nodeId: z.string().trim().min(1).max(120), input: StoryAutomationUpdateInputSchema }).strict().parse(request.body);
+    const body = z.object({ nodeId: z.string().trim().min(1).max(120), input: StoryAutomationUpdateInputSchema }).parse(request.body);
     return { data: StoryAutomationStatusSchema.parse(await nodeJson(service, body.nodeId, `/stories/${encodeURIComponent(storyId)}/automations/${encodeURIComponent(automationId)}`, {
       method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body.input),
     })) };
@@ -314,20 +314,20 @@ export function registerStoryRoutes(app: FastifyInstance, service: ControlPlaneS
   app.delete("/api/stories/:storyId/automations/:automationId", async (request) => {
     const { storyId, automationId } = StoryAutomationRouteSchema.parse(request.params);
     const { nodeId } = StoryRouteQuerySchema.parse(request.query);
-    return { data: z.object({ deleted: z.boolean() }).strict().parse(await nodeJson(service, nodeId, `/stories/${encodeURIComponent(storyId)}/automations/${encodeURIComponent(automationId)}`, { method: "DELETE" })) };
+    return { data: z.object({ deleted: z.boolean() }).parse(await nodeJson(service, nodeId, `/stories/${encodeURIComponent(storyId)}/automations/${encodeURIComponent(automationId)}`, { method: "DELETE" })) };
   });
 
   for (const action of ["enable", "disable"] as const) {
     app.post(`/api/stories/:storyId/automations/:automationId/${action}`, async (request) => {
       const { storyId, automationId } = StoryAutomationRouteSchema.parse(request.params);
-      const { nodeId } = z.object({ nodeId: z.string().trim().min(1).max(120) }).strict().parse(request.body);
+      const { nodeId } = z.object({ nodeId: z.string().trim().min(1).max(120) }).parse(request.body);
       return { data: StoryAutomationStatusSchema.parse(await nodeJson(service, nodeId, `/stories/${encodeURIComponent(storyId)}/automations/${encodeURIComponent(automationId)}/${action}`, { method: "POST" })) };
     });
   }
 
   app.post("/api/stories/:storyId/automations/:automationId/run", async (request) => {
     const { storyId, automationId } = StoryAutomationRouteSchema.parse(request.params);
-    const body = z.object({ nodeId: z.string().trim().min(1).max(120), input: StoryAutomationManualRunInputSchema }).strict().parse(request.body);
+    const body = z.object({ nodeId: z.string().trim().min(1).max(120), input: StoryAutomationManualRunInputSchema }).parse(request.body);
     await service.prepareNodeAgentSenderIdentity(body.nodeId);
     return { data: StoryAutomationRunSchema.parse(await nodeJson(service, body.nodeId, `/stories/${encodeURIComponent(storyId)}/automations/${encodeURIComponent(automationId)}/run`, {
       method: "POST",
@@ -347,20 +347,20 @@ export function registerStoryRoutes(app: FastifyInstance, service: ControlPlaneS
 
   app.patch<{ Params: { storyId: string; storyPath: string } }>("/api/stories/:storyId/documents/*", async (request) => {
     const params = request.params as unknown as { storyId: string; "*": string };
-    const body = z.object({ nodeId: z.string().trim().min(1).max(120), input: StoryDocumentUpdateInputSchema }).strict().parse(request.body);
+    const body = z.object({ nodeId: z.string().trim().min(1).max(120), input: StoryDocumentUpdateInputSchema }).parse(request.body);
     const storyPath = StoryPathSchema.parse(decodeURIComponent(params["*"]));
     return { data: await nodeStoryJson(service, body.nodeId, `/stories/${encodeURIComponent(StoryRouteSchema.parse({ storyId: params.storyId }).storyId)}/documents/${encodeURIComponent(storyPath)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body.input) }) };
   });
 
   app.post<{ Params: { storyId: string } }>("/api/stories/:storyId/documents/order", async (request) => {
     const { storyId } = StoryRouteSchema.parse(request.params);
-    const body = z.object({ nodeId: z.string().trim().min(1).max(120), input: StoryDocumentOrderInputSchema }).strict().parse(request.body);
+    const body = z.object({ nodeId: z.string().trim().min(1).max(120), input: StoryDocumentOrderInputSchema }).parse(request.body);
     return { data: await nodeStoryJson(service, body.nodeId, `/stories/${encodeURIComponent(storyId)}/documents/order`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body.input) }) };
   });
 
   app.delete<{ Params: { storyId: string } }>("/api/stories/:storyId/documents/*", async (request) => {
     const params = request.params as unknown as { storyId: string; "*": string };
-    const body = z.object({ nodeId: z.string().trim().min(1).max(120) }).strict().parse(request.body || {});
+    const body = z.object({ nodeId: z.string().trim().min(1).max(120) }).parse(request.body || {});
     const storyPath = StoryPathSchema.parse(decodeURIComponent(params["*"]));
     return { data: await nodeJson(service, body.nodeId, `/stories/${encodeURIComponent(params.storyId)}/documents/${encodeURIComponent(storyPath)}`, { method: "DELETE" }) };
   });
@@ -372,8 +372,8 @@ export function registerStoryRoutes(app: FastifyInstance, service: ControlPlaneS
   });
 
   app.put<{ Params: { instanceId: string; sessionId: string } }>("/api/controlled-instances/:instanceId/ai-sessions/:sessionId/story", async (request) => {
-    const params = z.object({ instanceId: z.string().trim().min(1).max(120), sessionId: z.string().trim().min(1).max(120) }).strict().parse(request.params);
-    const body = z.object({ storyId: StoryIdSchema.nullable() }).strict().parse(request.body || {});
+    const params = z.object({ instanceId: z.string().trim().min(1).max(120), sessionId: z.string().trim().min(1).max(120) }).parse(request.params);
+    const body = z.object({ storyId: StoryIdSchema.nullable() }).parse(request.body || {});
     const instance = await service.requireControlledInstance(params.instanceId, true) as { id: string; nodeId: string };
     const payload = await nodeJson(service, instance.nodeId, `/instances/${encodeURIComponent(instance.id)}/ai-sessions/${encodeURIComponent(params.sessionId)}/story`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     const record = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
@@ -382,7 +382,7 @@ export function registerStoryRoutes(app: FastifyInstance, service: ControlPlaneS
 
   app.get<{ Params: { storyId: string } }>("/api/stories/:storyId/content/file", async (request, reply) => {
     const { storyId } = StoryRouteSchema.parse(request.params);
-    const query = z.object({ nodeId: z.string().trim().min(1).max(120), storyPath: StoryPathSchema }).strict().parse(request.query);
+    const query = z.object({ nodeId: z.string().trim().min(1).max(120), storyPath: StoryPathSchema }).parse(request.query);
     const node = service.requireNode(query.nodeId);
     const response = await service.resolveNodeAgentTransport(node).requestStream(node, `/stories/${encodeURIComponent(storyId)}/content/file?storyPath=${encodeURIComponent(query.storyPath)}`);
     if (!response.ok) {
@@ -396,7 +396,7 @@ export function registerStoryRoutes(app: FastifyInstance, service: ControlPlaneS
 
   app.get<{ Params: { storyId: string } }>("/api/stories/:storyId/content/preview", async (request, reply) => {
     const { storyId } = StoryRouteSchema.parse(request.params);
-    const query = z.object({ nodeId: z.string().trim().min(1).max(120), storyPath: StoryPathSchema }).strict().parse(request.query);
+    const query = z.object({ nodeId: z.string().trim().min(1).max(120), storyPath: StoryPathSchema }).parse(request.query);
     const node = service.requireNode(query.nodeId);
     const response = await service.resolveNodeAgentTransport(node).requestStream(node, `/stories/${encodeURIComponent(storyId)}/content/file?storyPath=${encodeURIComponent(query.storyPath)}`);
     if (!response.ok) return reply.code(response.status).send(await response.json().catch(() => ({ error: { code: "STORY_CONTENT_READ_FAILED", message: "Story content could not be read." } })));

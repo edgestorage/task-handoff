@@ -17,14 +17,13 @@ export type RegisterCatalogRoutesOptions = {
 const ModelReorderRequestSchema = z
   .object({
     ids: z.array(z.string().trim().min(1).max(120)).default([]),
-  })
-  .strict();
+  });
 
 const NodeModelParamsSchema = z.object({
   nodeId: z.string().trim().min(1).max(120),
   modelId: z.string().trim().min(1).max(120).optional(),
-}).strict();
-const FleetModelQuerySchema = z.object({ progressive: z.enum(["true", "false"]).optional() }).strict();
+});
+const FleetModelQuerySchema = z.object({ progressive: z.enum(["true", "false"]).optional() });
 
 export function registerCatalogRoutes({ app, service, events }: RegisterCatalogRoutesOptions) {
   app.get("/api/projects", async (request) => ({

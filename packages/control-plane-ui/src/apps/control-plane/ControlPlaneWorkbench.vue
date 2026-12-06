@@ -494,7 +494,10 @@
           @launch-app="launchStoryResourceApp"
           @instance-context-menu-command="handleInstanceContextMenuCommand"
           @open-browser="openStoryEmbeddedBrowser"
+          @open-browser-target="openBrowserTarget"
+          @open-app-session="openMentionAppSession"
           @open-session="openStoryAiSessionResource"
+          @select-ai-session="selectAiSessionTarget"
           @open-settings="openInstanceSettings"
           @open-repository-workspace="openStoryRepositoryWorkspace"
           @run-action="runStoryAction"
@@ -544,6 +547,9 @@
             @open-th-mini-app="openStoryThMiniAppResource"
             @open-th-mini-apps="openStoryThMiniAppsResource"
             @open-browser="openStoryEmbeddedBrowser"
+            @open-browser-target="openBrowserTarget"
+            @open-app-session="openMentionAppSession"
+            @select-ai-session="selectAiSessionTarget"
             @create-side-chat="createStorySideChat"
             @focus-app-session="(instanceId, sessionId) => storyResourceSidebar.focusApp(instanceId, sessionId)"
             @open-repository="openStoryRepositoryResource"
@@ -562,6 +568,7 @@
         :node-local-folders-by-node-id="nodeLocalFoldersByNodeId"
         @open-ai-session-app="openAiSessionAppFromBoard"
         @open-app-session="focusAppSessionById"
+        @open-browser-target="openBrowserTarget"
         @open-session-file="openAiSessionFileFromBoard"
         @open-instance-settings="openInstanceSettings"
         @resolve-approval="resolveAiSessionApprovalAction"
@@ -643,6 +650,7 @@
         @new-instance="newInstanceOpen = true"
         @open-ai-session-app="openAiSessionApp"
         @open-app-session="focusAppSessionById"
+        @open-browser-target="openBrowserTarget"
         @open-th-mini-app="openThMiniAppFromSettings"
         @open-th-mini-apps-catalog="openActiveThMiniAppsCatalog"
         @open-config-sync="openConfigSync"
@@ -856,7 +864,7 @@ import { buildInstanceDetailPath, openInstanceDetailWindow, switchDesktopInstanc
 import { consumeInstanceDetailSelection, instanceDetailSelectionStorageKey, persistInstanceDetailSelection, type InstanceDetailSelection } from "./instance-detail/instanceDetailSelection";
 import { createWebInstanceWindowCoordinator } from "./instance-detail/instanceWindowCoordinator";
 import { canUseNativeProjectFolderPicker } from "./nodePath";
-import { canUseDesktopThMiniAppDebug } from "../../lib/desktopBridge";
+import { canUseDesktopThMiniAppDebug, listDesktopBrowserTabs } from "../../lib/desktopBridge";
 import WorkbenchLayoutContextMenu from "./shared/WorkbenchLayoutContextMenu.vue";
 import { closeAiSessionBatch } from "./closeAiSessionBatch";
 import type { InstanceContextMenuCommandEvent } from "./shared/instanceContextMenu";
@@ -3015,6 +3023,18 @@ async function selectInstance(id: string) {
 }
 
 function selectAiSessionTarget(instanceId: string, sessionId: string) {
+  if (storyMode.value) {
+    const selection = storySessionSelectionForAiSession(instanceId, sessionId, boardInstancesWithAiSessions.value);
+    if (!selection) {
+      showToast(t("sessions.composer.aiSessionUnavailable"), errorToast);
+      return;
+    }
+    if (!nodeIsVisible(nodeFilter.value, selection.ownerNodeId)) {
+      nodeFilter.value = toggleNodeVisibility(nodeFilter.value, selection.ownerNodeId, true, nodeFilterOptions.value.map((node) => node.id));
+    }
+    storySelection.value = selection;
+    return;
+  }
   selectAiSession(instanceId, sessionId);
   if (standaloneMode.value || activeInstanceId.value === instanceId) return;
   const target = boardInstancesWithAiSessions.value
@@ -3027,6 +3047,71 @@ function selectAiSessionTarget(instanceId: string, sessionId: string) {
   setActiveInstance(instanceId);
   workbenchView.value = "instance";
   closeFloatingLayers();
+}
+
+function openMentionAppSession(instanceId: string, sessionId: string) {
+  if (storyMode.value && storyResourceTargetInstanceId.value === instanceId) {
+    storyResourceSidebar.focusApp(instanceId, sessionId);
+    return;
+  }
+  focusAppSessionById(instanceId, sessionId);
+}
+
+async function openBrowserTarget(instanceId: string, targetId: string) {
+  const result = await listDesktopBrowserTabs(instanceId).catch(() => undefined);
+  const desktopTab = result?.ok ? result.tabs?.find((tab) => tab.tabRef === targetId) : undefined;
+  const pageKey = desktopTab?.sessionKey?.trim();
+  if (!pageKey) {
+    showToast(t("sessions.composer.browserTabUnavailable"), errorToast);
+    return;
+  }
+
+  const storyResource = storyResourceSidebar.allBrowserResources.value.find((resource) => (
+    resource.instanceId === instanceId && storyResourceSidebar.browserPageKeyOf(resource) === pageKey
+  ));
+  if (storyResource) {
+    const selection = storySessionSelectionForAiSession(storyResource.instanceId, storyResource.aiSessionId, boardInstancesWithAiSessions.value);
+    if (selection) {
+      if (!nodeIsVisible(nodeFilter.value, selection.ownerNodeId)) {
+        nodeFilter.value = toggleNodeVisibility(nodeFilter.value, selection.ownerNodeId, true, nodeFilterOptions.value.map((node) => node.id));
+      }
+      storySelection.value = selection;
+      setWorkbenchView("story");
+      await nextTick();
+      storyResourceSidebar.visible.value = true;
+      storyResourceSidebar.select(storyResource);
+      if (storyResourceSidebar.activeKey.value === storyResourceKey(storyResource)) {
+        desktopBridge?.logBrowserDiagnostic?.({ message: `browser mention selected story resource=${storyResourceKey(storyResource).slice(0, 160)} page=${pageKey.slice(0, 160)}`, instanceId });
+        return;
+      }
+    }
+  }
+
+  const localTab = browserSessionTabs.value[instanceId]?.find((tab) => tab.source?.pageKey === pageKey);
+  if (localTab) {
+    const instanceChanged = activeInstanceId.value !== instanceId;
+    if (instanceChanged) setActiveInstance(instanceId);
+    if (instanceChanged || workbenchView.value !== "instance") {
+      workbenchView.value = "instance";
+      await nextTick();
+    }
+    selectSession(localTab.key);
+    desktopBridge?.logBrowserDiagnostic?.({ message: `browser mention selected instance sessionKey=${localTab.key.slice(0, 160)} page=${pageKey.slice(0, 160)}`, instanceId });
+    return;
+  }
+
+  const page = combinedBrowserPages.value[instanceId]?.find((candidate) => candidate.key === pageKey);
+  if (page) {
+    await openCombinedBrowserPage(instanceId, {
+      key: page.key,
+      title: page.title,
+      status: page.status,
+      url: page.currentUrl || page.initialUrl,
+    });
+    return;
+  }
+
+  showToast(t("sessions.composer.browserTabUnavailable"), errorToast);
 }
 
 function beginInstanceSwitch() {

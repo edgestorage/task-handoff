@@ -18,12 +18,12 @@ import {
 } from "../src/node-agent-capabilities.ts";
 import { eventTopic } from "../src/events.ts";
 
-test("AgentDefinition rejects strict input that carries unknown or server-owned fields", () => {
+test("AgentDefinition input ignores unknown or server-owned fields", () => {
   const base = { name: "Reviewer", targetInstanceId: "instance_one", cwdFolderId: "folder_one", providerId: "codex" };
   assert.equal(AgentDefinitionCreateInputSchema.safeParse(base).success, true);
-  assert.equal(AgentDefinitionCreateInputSchema.safeParse({ ...base, ownerNodeId: "node_one" }).success, false);
-  assert.equal(AgentDefinitionCreateInputSchema.safeParse({ ...base, storyId: "story_one" }).success, false);
-  assert.equal(AgentDefinitionCreateInputSchema.safeParse({ ...base, absolutePath: "/host/workspace" }).success, false);
+  assert.equal("ownerNodeId" in AgentDefinitionCreateInputSchema.parse({ ...base, ownerNodeId: "node_one" }), false);
+  assert.equal("storyId" in AgentDefinitionCreateInputSchema.parse({ ...base, storyId: "story_one" }), false);
+  assert.equal("absolutePath" in AgentDefinitionCreateInputSchema.parse({ ...base, absolutePath: "/host/workspace" }), false);
   assert.equal(AgentDefinitionCreateInputSchema.safeParse({ ...base, executionPolicy: { workspaceMaterializer: "copy-on-write", processSandbox: "instance" } }).success, false);
 });
 
@@ -95,7 +95,7 @@ test("Agent definition changes use the agent event topic", () => {
   assert.equal(eventTopic("agent.run.updated"), "agents");
   const event = { agentId: "agent_one", change: "deleted", revision: "a".repeat(64) };
   assert.equal(AgentDefinitionChangedEventSchema.safeParse(event).success, true);
-  assert.equal(AgentDefinitionChangedEventSchema.safeParse({ ...event, nodeId: "node_one" }).success, false);
+  assert.deepEqual(AgentDefinitionChangedEventSchema.parse({ ...event, nodeId: "node_one" }), event);
 });
 
 test("Agent deletion reports the orchestrations removed in the same operation", () => {

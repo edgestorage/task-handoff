@@ -81,7 +81,8 @@ test("git credential routes never surface secret material", async () => {
   ]);
 });
 
-test("git credential client fails closed when a response carries secret fields", async () => {
+test("git credential client strips secret fields from responses", async () => {
   const { api } = fixture(() => ({ data: credential({ token: "leaked" }) }));
-  await assert.rejects(() => api.getCredential("gcr_0000000000001"));
+  const detail = await api.getCredential("gcr_0000000000001");
+  assert.equal("token" in detail, false);
 });

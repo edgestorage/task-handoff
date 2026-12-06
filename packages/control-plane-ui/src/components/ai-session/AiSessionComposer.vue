@@ -2168,6 +2168,11 @@ watch(() => props.busy, (busy) => {
   color: hsl(var(--accent-foreground));
 }
 
+:global(.ai-session-mention-popover__item:disabled) {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
 :global(.ai-session-mention-popover__icon) {
   display: grid;
   width: 20px;

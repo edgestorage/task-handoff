@@ -16,10 +16,10 @@ export const AiSessionPersistenceSettingsInputSchema = z.object({
   historyLimit: z.number().int().min(1).max(AI_SESSION_HISTORY_MAX_LIMIT),
   attachmentRetentionDays: z.number().int().min(0).max(AI_SESSION_ATTACHMENT_RETENTION_MAX_DAYS).optional(),
   maxFileAttachmentBytes: z.number().int().positive().max(AI_SESSION_MAX_CONFIGURABLE_FILE_ATTACHMENT_BYTES).optional(),
-}).strict();
+});
 
 // Disk readers keep known values when another version adds fields. Request
-// inputs use the separate strict schema above.
+// inputs ignore unknown fields for the same cross-version boundary.
 const AiSessionPersistenceSettingsV1Schema = z.object({
   schemaVersion: z.literal(1),
   historyLimit: z.number().int().min(1).max(AI_SESSION_HISTORY_MAX_LIMIT),

@@ -4,7 +4,7 @@ import { ModelProtocolSchema, type ModelProtocol } from "./model-protocol.ts";
 // Compatibility for v0.0.32: older control planes ignore this additive event and
 // retain their connection; current consumers re-read the authoritative health document.
 export const NODE_AGENT_CAPABILITIES_CHANGED_EVENT_TYPE = "node-agent.capabilities.changed";
-export const NodeAgentCapabilitiesChangedEventSchema = z.object({}).strict();
+export const NodeAgentCapabilitiesChangedEventSchema = z.object({});
 export type NodeAgentCapabilitiesChangedEvent = z.infer<typeof NodeAgentCapabilitiesChangedEventSchema>;
 
 /**

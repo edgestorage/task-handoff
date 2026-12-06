@@ -120,10 +120,11 @@ describe('MobileControlPlaneProfile', () => {
     expect(profile.access.kind).toBe('cloud-relay');
     expect(profile.access.accountSession.id).toBe('account_session_01');
     expect(profile.access.resourceAccess).toMatchObject({ kind: 'shared', role: 'role_viewer', revision: 3 });
-    expect(() => MobileCloudRelayControlPlaneProfileSchema.parse({
+    const parsed = MobileCloudRelayControlPlaneProfileSchema.parse({
       ...profile,
       access: { ...profile.access, nodeId: 'node_must_not_cross_boundary' },
-    })).toThrow();
+    });
+    expect('nodeId' in parsed.access).toBe(false);
   });
 
   test('sanitizes future cloud relay fields without losing the profile', () => {

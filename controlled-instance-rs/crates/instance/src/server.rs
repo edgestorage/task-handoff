@@ -813,20 +813,20 @@ fn repository_routes(prefix: &str) -> Router<AppState> {
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct RepositoryDirectoryQuery {
     #[serde(default)]
     path: String,
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct RepositoryFileQuery {
     path: String,
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct RepositoryFileSearchQuery {
     query: String,
     #[serde(default = "default_repository_search_limit")]
@@ -834,7 +834,7 @@ struct RepositoryFileSearchQuery {
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct RepositoryDiffQuery {
     path: String,
     scope: RepositoryChangeScope,
@@ -927,34 +927,34 @@ fn repository_session_inventory(state: &AppState) -> RepositorySessionInventory 
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct RepositoryWorkspaceCwdRequest {
     cwd: RepositoryRuntimePathInput,
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct RepositoryWorkspaceWorktreeCreateRequest {
     cwd: RepositoryRuntimePathInput,
     worktree: RepositoryCreateWorktreeRequest,
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct RepositoryWorkspaceWorktreeRemoveRequest {
     cwd: RepositoryRuntimePathInput,
     removal: RepositoryRemoveWorktreeRequest,
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct RepositoryWorkspaceWorktreeMovePreflightRequest {
     cwd: RepositoryRuntimePathInput,
     preflight: RepositoryMoveWorktreePreflightRequest,
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct RepositoryWorkspaceWorktreeMoveRequest {
     cwd: RepositoryRuntimePathInput,
     #[serde(rename = "move")]
@@ -1551,8 +1551,7 @@ async fn repository_ai_session_workspace_mention_files(
 #[serde(
     tag = "type",
     rename_all = "kebab-case",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
+    rename_all_fields = "camelCase"
 )]
 enum AiSessionCreateWorkspaceSelection {
     CurrentFolder {
@@ -1570,7 +1569,7 @@ enum AiSessionCreateWorkspaceSelection {
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct AiSessionCreateGitSelection {
     mode: String,
     branch: String,
@@ -9314,7 +9313,7 @@ async fn ai_session_detail(
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct RenameAiSessionRequest {
     title: String,
     expected_title: Option<String>,
@@ -10109,28 +10108,14 @@ fn zod_object<'a>(
 }
 
 fn zod_unknown_object_keys(
-    object: &serde_json::Map<String, Value>,
-    allowed: &[&str],
-    path: Vec<Value>,
-    issues: &mut Vec<ZodIssue>,
+    _object: &serde_json::Map<String, Value>,
+    _allowed: &[&str],
+    _path: Vec<Value>,
+    _issues: &mut Vec<ZodIssue>,
 ) {
-    let mut keys = object
-        .keys()
-        .filter(|key| !allowed.contains(&key.as_str()))
-        .cloned()
-        .collect::<Vec<_>>();
-    // Object.keys() lists canonical array indices before other keys, whose
-    // insertion order is retained by serde_json's preserve_order feature.
-    keys.sort_by_key(|key| {
-        key.parse::<u32>()
-            .ok()
-            .filter(|index| *index != u32::MAX && index.to_string() == *key)
-            .map(|index| (false, index))
-            .unwrap_or((true, 0))
-    });
-    if !keys.is_empty() {
-        issues.push(zod_unrecognized_keys(path, keys));
-    }
+    // Cross-version wire models ignore unknown fields so independently
+    // upgraded clients can add query parameters and body fields safely.
+    // Declared fields are still validated by the surrounding validators.
 }
 
 fn zod_optional_string_field_at(
@@ -10767,7 +10752,7 @@ mod next_input_suggestion_settings_tests {
     use serde_json::json;
 
     #[test]
-    fn settings_require_one_boolean_and_no_unknown_fields() {
+    fn settings_require_one_boolean_and_ignore_unknown_fields() {
         assert!(
             validate_ai_session_next_input_suggestion_settings(&json!({ "enabled": true })).is_ok()
         );
@@ -10786,15 +10771,30 @@ mod next_input_suggestion_settings_tests {
             validate_ai_session_next_input_suggestion_settings(&json!({ "enabled": false }))
                 .is_ok()
         );
+        assert!(
+            validate_ai_session_next_input_suggestion_settings(
+                &json!({ "enabled": true, "future": 1 })
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_ai_session_next_input_suggestion_settings(&json!({
+                "enabled": true,
+                "modelSelection": {
+                    "modelEntityId": "mdl_a",
+                    "modelName": "A",
+                    "future": true
+                }
+            }))
+            .is_ok()
+        );
         for invalid in [
             json!({}),
             json!({ "enabled": "true" }),
             json!({ "enabled": true, "reasoningEffort": "future" }),
             json!({ "enabled": true, "reasoningEffort": null }),
-            json!({ "enabled": true, "future": 1 }),
             json!({ "enabled": true, "modelSelection": "model" }),
             json!({ "enabled": true, "modelSelection": {} }),
-            json!({ "enabled": true, "modelSelection": { "modelEntityId": "mdl_a", "modelName": "A", "future": true } }),
             json!([]),
             json!("enabled"),
         ] {
@@ -11088,35 +11088,6 @@ fn parse_agent_tool_invocation(
             None
         }
     };
-
-    let allowed = [
-        "provider",
-        "providerSessionId",
-        "tool",
-        "arguments",
-        "callId",
-    ];
-    let unknown = object
-        .keys()
-        .filter(|key| !allowed.contains(&key.as_str()))
-        .cloned()
-        .collect::<Vec<_>>();
-    if !unknown.is_empty() {
-        let listed = unknown
-            .iter()
-            .map(|key| format!("\"{key}\""))
-            .collect::<Vec<_>>()
-            .join(", ");
-        issues.push(json!({
-            "code": "unrecognized_keys",
-            "keys": unknown,
-            "path": [],
-            "message": format!(
-                "Unrecognized key{}: {listed}",
-                if unknown.len() == 1 { "" } else { "s" }
-            ),
-        }));
-    }
 
     if !issues.is_empty() {
         return Err(agent_tool_zod_error(issues));
@@ -12243,7 +12214,7 @@ async fn ai_session_browser_target_mentions(
 }
 
 #[derive(Debug, serde::Deserialize, Default)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct AiSessionMentionFileSearchRequest {
     #[serde(default)]
     query: String,
@@ -12707,7 +12678,7 @@ async fn interrupt_ai_session(State(state): State<AppState>, Path(id): Path<Stri
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct AiSessionApprovalRequest {
     decision: String,
     approval_request_id: Option<String>,
@@ -12743,7 +12714,7 @@ async fn resolve_ai_session_approval(
 }
 
 #[derive(Debug, serde::Deserialize, Default)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct ResumeAiSessionRequest {
     #[serde(default)]
     model_selection: Option<controlled_instance_ai_session::AiSessionModelSelection>,
@@ -12880,7 +12851,7 @@ async fn resume_ai_session(
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct OpenAiSessionAppRequest {
     client_request_id: String,
 }
@@ -13055,7 +13026,7 @@ async fn await_open_ai_session_app_binding(
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct ForkAiSessionWorkspace {
     mode: String,
 }
@@ -13069,7 +13040,7 @@ impl Default for ForkAiSessionWorkspace {
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct ForkAiSessionRequest {
     client_request_id: String,
     #[serde(default)]
@@ -13194,7 +13165,7 @@ async fn delete_ai_session_side_chat(
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct UpdateAiSessionModelSelectionRequest {
     client_request_id: String,
     model_selection: controlled_instance_ai_session::AiSessionModelSelection,
@@ -13240,7 +13211,7 @@ async fn update_ai_session_model_selection(
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct UpdateAiSessionReasoningEffortRequest {
     client_request_id: String,
     reasoning_effort: String,
@@ -13286,7 +13257,7 @@ async fn update_ai_session_reasoning_effort(
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct CloseAiSessionRequest {
     client_request_id: String,
 }
@@ -13641,7 +13612,7 @@ async fn ai_session_tool_activity_window(
 }
 
 #[derive(Debug, serde::Deserialize, Default)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct AiSessionTimelineSyncRequest {
     #[serde(default)]
     known_items: Vec<controlled_instance_protocol::AiSessionTimelineItemRevision>,
@@ -14438,7 +14409,7 @@ fn ai_session_attachment_error(
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct AiSessionQueueEditRequest {
     expected_revision: u64,
     message: String,
@@ -14446,7 +14417,7 @@ struct AiSessionQueueEditRequest {
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct AiSessionQueueAttachmentEdit {
     id: String,
     #[serde(default)]
@@ -14461,7 +14432,7 @@ struct AiSessionQueueAttachmentEdit {
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct AiSessionQueueAttachmentSource {
     #[serde(rename = "type")]
     source_type: String,
@@ -14664,7 +14635,7 @@ async fn edit_ai_session_queue_item(
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct AiSessionQueueReorderRequest {
     expected_revision: u64,
     queue_ids: Vec<String>,
@@ -14700,7 +14671,6 @@ async fn reorder_ai_session_queue(
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
 struct AiSessionQueuePauseRequest {
     paused: bool,
 }
@@ -14925,7 +14895,7 @@ async fn ai_session_instance_idle_retention(
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct PrivateCloseAiSessionRequest {
     client_request_id: String,
 }
@@ -14955,7 +14925,7 @@ async fn close_ai_session_if_idle(
 }
 
 #[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct CloseAiSessionForStoryDeletionRequest {
     client_request_id: String,
     story_id: String,
@@ -15560,7 +15530,7 @@ async fn shutdown(State(state): State<AppState>) -> (StatusCode, Json<ApiEnvelop
 }
 
 #[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct UpdateNodeAgentConnectionRequest {
     node_agent_url: String,
 }
@@ -20047,7 +20017,7 @@ mod tests {
             "/api/triggers",
             json!({
                 "name": "Invalid",
-                "source": { "type": "schedule", "intervalMs": 60000, "timezone": "UTC" },
+                "source": { "type": "schedule", "intervalMs": 1, "timezone": "UTC" },
                 "action": { "promptTemplate": "Run" },
                 "deployment": {
                     "target": { "type": "ai-session", "aiSessionId": "ses_0000000000001" }
@@ -21779,7 +21749,7 @@ mod tests {
         assert_eq!(config["model_verbosity"].as_str(), Some("high"));
         assert_eq!(config["agents"]["enabled"].as_bool(), Some(false));
 
-        let rejected = app
+        let accepted = app
             .oneshot(
                 Request::builder()
                     .method("PUT")
@@ -21791,15 +21761,8 @@ mod tests {
             )
             .await
             .expect("settings");
-        assert_eq!(rejected.status(), StatusCode::INTERNAL_SERVER_ERROR);
-        assert_eq!(
-            body_json(rejected).await,
-            json!({
-                "statusCode": 500,
-                "error": "Internal Server Error",
-                "message": "[\n  {\n    \"code\": \"unrecognized_keys\",\n    \"keys\": [\n      \"futureField\"\n    ],\n    \"path\": [],\n    \"message\": \"Unrecognized key: \\\"futureField\\\"\"\n  }\n]"
-            })
-        );
+        assert_eq!(accepted.status(), StatusCode::OK);
+        assert_eq!(body_json(accepted).await["data"]["applied"], true);
     }
 
     #[tokio::test]
@@ -26776,13 +26739,13 @@ mod tests {
             json!({"deploymentId": "   "}),
             json!({"deploymentId": "x".repeat(241)}),
             json!({"promptOverride": null}),
-            json!({"unknown": true}),
         ] {
             assert!(
                 parse_trigger_run_input(&invalid).is_err(),
                 "expected rejection for {invalid}"
             );
         }
+        assert!(parse_trigger_run_input(&json!({"unknown": true})).is_ok());
     }
 
     #[test]

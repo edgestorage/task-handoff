@@ -30,19 +30,19 @@ import { STORY_TEXT_PREVIEW_MAX_BYTES, StoryContentListSchema, StoryContentPrevi
 import { AiSessionCreationMentionFileSearchInputSchema } from "@task-handoff/protocol/repository";
 import { AI_SESSION_BROWSER_TARGET_MENTIONS_HEADER, AI_SESSION_MENTIONS_HEADER, AI_SESSION_RESOURCE_MENTIONS_HEADER, AiSessionBrowserTargetMentionQuerySchema, AiSessionTerminalSnapshotQuerySchema } from "@task-handoff/protocol/ai-sessions";
 
-const AiSessionWorkspaceQuerySchema = z.object({ cwdFolderId: z.string().trim().min(1).max(120).optional() }).strict();
+const AiSessionWorkspaceQuerySchema = z.object({ cwdFolderId: z.string().trim().min(1).max(120).optional() });
 const AiSessionProjectionQuerySchema = z.object({
   revision: z.string().trim().min(1).max(64).optional(),
   resourceMentions: z.enum(["1"]).optional(),
   browserTargetMentions: z.enum(["1"]).optional(),
-}).strict();
-const AiSessionTranscriptQuerySchema = z.object({ tail: z.coerce.number().int().min(1).max(1000).optional() }).strict();
-const AppSessionLogsQuerySchema = z.object({ maxBytes: z.coerce.number().int().min(1024).max(512 * 1024).optional() }).strict();
-const StoryContentFileQuerySchema = z.object({ storyPath: z.string().trim().min(1).max(1024) }).strict();
+});
+const AiSessionTranscriptQuerySchema = z.object({ tail: z.coerce.number().int().min(1).max(1000).optional() });
+const AppSessionLogsQuerySchema = z.object({ maxBytes: z.coerce.number().int().min(1024).max(512 * 1024).optional() });
+const StoryContentFileQuerySchema = z.object({ storyPath: z.string().trim().min(1).max(1024) });
 const AttachmentDraftStreamParamsSchema = z.object({
   id: z.string().trim().min(1),
   attachmentId: AiSessionAttachmentDraftStreamIdSchema,
-}).strict();
+});
 
 type StreamingProxyResponse = { status: number; headers: Record<string, string>; body: ReadableStream<Uint8Array> | null };
 
@@ -75,31 +75,27 @@ const AppLaunchRequestSchema = z
     cwdFolderId: z.string().trim().min(1).max(120).optional(),
     options: z.record(z.string(), z.unknown()).default({}),
   })
-  .strict()
   .default({ appId: "terminal-tty", options: {} });
 
 const AppSessionRenameRequestSchema = z
   .object({
     title: z.string().trim().min(1).max(120),
-  })
-  .strict();
+  });
 
 const AppSessionAccessRevokeRequestSchema = z
-  .object({ token: z.string().trim().min(1).max(512) })
-  .strict();
+  .object({ token: z.string().trim().min(1).max(512) });
 
-const EmptyRequestSchema = z.object({}).strict();
+const EmptyRequestSchema = z.object({});
 
 const AppProfileParamsSchema = z
   .object({
     id: z.string().trim().min(1).max(160),
     appId: z.string().trim().min(1).max(120),
-  })
-  .strict();
+  });
 
 const AppProfileTargetParamsSchema = AppProfileParamsSchema.extend({
   profileId: z.string().trim().min(1).max(120),
-}).strict();
+});
 
 function attachmentName(disposition: string | undefined, fallback: string) {
   if (!disposition) return fallback;

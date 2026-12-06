@@ -22,7 +22,7 @@ import {
 import type { ControlPlaneClientTransport } from "./transport.ts";
 
 const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema }).strip();
-const RemoteDesktopSourcesResponseSchema = z.object({ sources: DesktopSourcesSchema }).strict();
+const RemoteDesktopSourcesResponseSchema = z.object({ sources: DesktopSourcesSchema });
 const RemoteDesktopSettingsSchema = z.object({ enabled: z.boolean() }).strip();
 const RemoteDesktopStoppedSchema = z.object({ stopped: z.boolean() }).strip();
 

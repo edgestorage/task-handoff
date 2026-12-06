@@ -73,7 +73,7 @@ function fixture(agent = "opencode") {
 test("rename protocol accepts an empty reset title while v0.0.31 titles and missing capability remain readable", () => {
   assert.deepEqual(AiSessionRenameInputSchema.parse({ title: "  Renamed  ", clientRequestId: "request-1" }), { title: "Renamed", clientRequestId: "request-1" });
   assert.deepEqual(AiSessionRenameInputSchema.parse({ title: "   ", clientRequestId: "request-clear" }), { title: "", clientRequestId: "request-clear" });
-  assert.throws(() => AiSessionRenameInputSchema.parse({ title: "x", clientRequestId: "request-1", extra: true }));
+  assert.deepEqual(AiSessionRenameInputSchema.parse({ title: "x", clientRequestId: "request-1", extra: true }), { title: "x", clientRequestId: "request-1" });
   assert.equal(AiSessionStatusSchema.parse({
     id: "legacy", agent: "codex", title: "x".repeat(240), status: "idle", phase: "unknown",
     startedAt: "2026-09-16T00:00:00.000Z", updatedAt: "2026-09-16T00:00:00.000Z",

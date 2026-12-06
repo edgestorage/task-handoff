@@ -92,14 +92,14 @@ export const EventKeepalivePingSchema = z.object({
   v: z.literal(1),
   type: z.literal("ping"),
   sentAt: z.string().datetime(),
-}).strict();
+});
 
 export const EventKeepalivePongSchema = z.object({
   v: z.literal(1),
   type: z.literal("pong"),
   sentAt: z.string().datetime(),
   receivedAt: z.string().datetime(),
-}).strict();
+});
 
 export type EventKeepalivePing = z.infer<typeof EventKeepalivePingSchema>;
 export type EventKeepalivePong = z.infer<typeof EventKeepalivePongSchema>;
@@ -272,11 +272,11 @@ export const SessionStreamDescriptorSchema = z.object({
   streamId: z.string().trim().min(1).max(240),
   latestRevision: z.number().int().min(0),
   earliestRetainedRevision: z.number().int().min(0),
-}).strict();
+});
 
 export const SessionStreamsHelloSchema = z.object({
   protocolVersion: z.literal(SESSION_STREAM_PROTOCOL_VERSION),
   streams: z.array(SessionStreamDescriptorSchema),
-}).strict();
+});
 
 export const SessionStreamsHelloEventType = "streams.hello";

@@ -44,35 +44,34 @@ const AppCatalogItemSchema = z.object({
       width: z.number().int().min(320).max(7680).optional(),
       height: z.number().int().min(240).max(4320).optional(),
       depth: z.union([z.literal(16), z.literal(24), z.literal(32)]).optional(),
-    }).strict()
+    })
     .optional(),
   defaultDisplayTarget: z
     .object({
       mode: z.enum(["isolated", "shared"]),
       id: z.string().trim().min(1).max(80).regex(/^[a-z0-9][a-z0-9._-]*$/).optional(),
       autoCreate: z.boolean().optional(),
-    }).strict()
+    })
     .optional(),
   automation: z
     .object({
       type: z.literal("cdp"),
       portArg: z.string().optional(),
       endpointPath: z.string().optional(),
-    }).strict()
+    })
     .optional(),
   web: z
     .object({
       portArg: z.string().optional(),
       readyPath: z.string().optional(),
     })
-    .strict()
     .optional(),
-}).strict();
+});
 
 const CustomCatalogBaseSchema = z.object({
   schemaVersion: z.literal(1).default(1),
   items: z.array(AppCatalogItemSchema).default([]),
-}).strict();
+});
 
 function customCatalogSchema(registry: ManagedAppRegistry) {
   return CustomCatalogBaseSchema.superRefine((catalog, context) => {

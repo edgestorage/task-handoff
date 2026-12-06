@@ -48,13 +48,13 @@ const LoopbackEndpointSchema = z.string().trim().url().max(2_048).refine((value)
 export const ThctlInstanceCliCredentialSchema = z.object({
   endpoint: LoopbackEndpointSchema,
   credential: z.string().trim().min(32).max(512),
-}).strict();
+});
 
 export type ThctlInstanceCliCredential = z.infer<typeof ThctlInstanceCliCredentialSchema>;
 
 export const ThctlInstanceCliEnvironmentSchema = ThctlInstanceCliCredentialSchema.extend({
   controlPlaneId: z.string().trim().min(1).max(160).optional(),
-}).strict();
+});
 
 export type ThctlInstanceCliEnvironment = z.infer<typeof ThctlInstanceCliEnvironmentSchema>;
 
@@ -75,7 +75,7 @@ export const ThctlInstanceControlHelloSchema = z.object({
   displayName: z.string().trim().min(1).max(160),
   address: z.string().trim().min(1).max(255).optional(),
   streamTransport: ThctlInstanceStreamTransportCapabilitiesSchema.optional(),
-}).strict();
+});
 
 export type ThctlInstanceControlHello = z.infer<typeof ThctlInstanceControlHelloSchema>;
 
@@ -87,7 +87,7 @@ export const ThctlInstanceControlReadySchema = z.object({
   generation: z.string().trim().min(1).max(160),
   revision: z.number().int().nonnegative(),
   streamTransport: ThctlInstanceStreamTransportCapabilitiesSchema.optional(),
-}).strict();
+});
 
 export type ThctlInstanceControlReady = z.infer<typeof ThctlInstanceControlReadySchema>;
 
@@ -96,7 +96,7 @@ export const ThctlInstanceControlChangedSchema = z.object({
   instanceId: z.string().trim().min(1).max(160),
   generation: z.string().trim().min(1).max(160),
   revision: z.number().int().nonnegative(),
-}).strict();
+});
 
 export type ThctlInstanceControlChanged = z.infer<typeof ThctlInstanceControlChangedSchema>;
 
@@ -122,7 +122,7 @@ export const ThctlInstanceStreamHttpOpenSchema = z.object({
   ...StreamOpenBaseShape,
   kind: z.literal("http"),
   method: z.enum(THCTL_INSTANCE_STREAM_METHODS),
-}).strict();
+});
 
 /** Opens one WebSocket operation inside the approved physical channel. */
 export const ThctlInstanceStreamWebSocketOpenSchema = z.object({
@@ -130,7 +130,7 @@ export const ThctlInstanceStreamWebSocketOpenSchema = z.object({
   kind: z.literal("websocket"),
   attachmentId: ThctlInstanceWebSocketAttachmentIdSchema,
   protocols: z.array(z.string().trim().min(1).max(128)).max(16).default([]),
-}).strict();
+});
 
 export const ThctlInstanceStreamOpenSchema = z.union([
   ThctlInstanceStreamHttpOpenSchema,
@@ -146,14 +146,14 @@ export const ThctlInstanceStreamHttpOpenedSchema = z.object({
   kind: z.literal("http"),
   status: z.number().int().min(100).max(599),
   headers: HttpHeadersSchema,
-}).strict();
+});
 
 export const ThctlInstanceStreamWebSocketOpenedSchema = z.object({
   type: z.literal("stream-opened"),
   streamId: ThctlInstanceStreamIdSchema,
   kind: z.literal("websocket"),
   protocols: z.array(z.string().trim().min(1).max(128)).max(16).default([]),
-}).strict();
+});
 
 export const ThctlInstanceStreamOpenedSchema = z.union([
   ThctlInstanceStreamHttpOpenedSchema,
@@ -161,25 +161,25 @@ export const ThctlInstanceStreamOpenedSchema = z.union([
 ]);
 export type ThctlInstanceStreamOpened = z.infer<typeof ThctlInstanceStreamOpenedSchema>;
 
-export const ThctlInstanceStreamEndSchema = z.object({ type: z.literal("stream-end"), streamId: ThctlInstanceStreamIdSchema }).strict();
-export const ThctlInstanceStreamPauseSchema = z.object({ type: z.literal("stream-pause"), streamId: ThctlInstanceStreamIdSchema }).strict();
-export const ThctlInstanceStreamResumeSchema = z.object({ type: z.literal("stream-resume"), streamId: ThctlInstanceStreamIdSchema }).strict();
+export const ThctlInstanceStreamEndSchema = z.object({ type: z.literal("stream-end"), streamId: ThctlInstanceStreamIdSchema });
+export const ThctlInstanceStreamPauseSchema = z.object({ type: z.literal("stream-pause"), streamId: ThctlInstanceStreamIdSchema });
+export const ThctlInstanceStreamResumeSchema = z.object({ type: z.literal("stream-resume"), streamId: ThctlInstanceStreamIdSchema });
 export const ThctlInstanceStreamCancelSchema = z.object({
   type: z.literal("stream-cancel"),
   streamId: ThctlInstanceStreamIdSchema,
   reason: z.string().trim().max(512).optional(),
-}).strict();
+});
 export const ThctlInstanceStreamCloseSchema = z.object({
   type: z.literal("stream-close"),
   streamId: ThctlInstanceStreamIdSchema,
   code: ThctlInstanceStreamCloseCodeSchema.default(1000),
   reason: z.string().trim().max(123).default(""),
-}).strict();
+});
 export const ThctlInstanceStreamErrorSchema = z.object({
   type: z.literal("stream-error"),
   streamId: ThctlInstanceStreamIdSchema,
   error: ThctlInstanceStreamErrorMessageSchema,
-}).strict();
+});
 
 export const ThctlInstanceStreamControlFrameSchema = z.union([
   ThctlInstanceStreamOpenSchema,
@@ -197,7 +197,7 @@ export const ThctlInstanceControlErrorSchema = z.object({
   type: z.literal("error"),
   code: z.string().trim().min(1).max(120),
   message: z.string().trim().min(1).max(2_000),
-}).strict();
+});
 
 export type ThctlInstanceControlError = z.infer<typeof ThctlInstanceControlErrorSchema>;
 
@@ -212,7 +212,7 @@ export const ThctlInstanceBrokerHttpRequestSchema = z.object({
   bodyBase64: z.string().max(24 * 1024 * 1024).optional(),
   controlPlaneId: z.string().trim().min(1).max(160).optional(),
   writeConfirmed: z.boolean().optional(),
-}).strict();
+});
 
 export type ThctlInstanceBrokerHttpRequest = z.infer<typeof ThctlInstanceBrokerHttpRequestSchema>;
 
@@ -220,7 +220,7 @@ export const ThctlInstanceBrokerHttpResponseSchema = z.object({
   status: z.number().int().min(100).max(599),
   headers: HttpHeadersSchema,
   bodyBase64: z.string().max(24 * 1024 * 1024),
-}).strict();
+});
 
 export type ThctlInstanceBrokerHttpResponse = z.infer<typeof ThctlInstanceBrokerHttpResponseSchema>;
 
@@ -228,7 +228,7 @@ export const ThctlInstanceBrokerWebSocketQuerySchema = z.object({
   path: z.string().trim().startsWith("/api/").max(4_096),
   controlPlaneId: z.string().trim().min(1).max(160).optional(),
   writeConfirmed: z.enum(["0", "1"]).optional(),
-}).strict();
+});
 
 export type ThctlInstanceBrokerWebSocketQuery = z.infer<typeof ThctlInstanceBrokerWebSocketQuerySchema>;
 

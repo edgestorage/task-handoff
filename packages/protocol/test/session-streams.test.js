@@ -103,7 +103,7 @@ test("AI session queue schemas expose revisioned edit and reorder inputs", () =>
   }).attachments.map((attachment) => attachment.source.type), ["retained", "upload-ref"]);
   assert.deepEqual(AiSessionQueueReorderInputSchema.parse({ expectedRevision: 2, queueIds: ["q-2", "q-1"] }), { expectedRevision: 2, queueIds: ["q-2", "q-1"] });
   assert.equal(AiSessionQueueEditInputSchema.safeParse({ message: "missing revision" }).success, false);
-  assert.equal(AiSessionQueueReorderInputSchema.safeParse({ expectedRevision: 2, queueIds: [], extra: true }).success, false);
+  assert.deepEqual(AiSessionQueueReorderInputSchema.parse({ expectedRevision: 2, queueIds: [], extra: true }), { expectedRevision: 2, queueIds: [] });
 });
 
 test("AI session lineage distinguishes user forks from subagents and sanitizes future versions", () => {
@@ -111,8 +111,8 @@ test("AI session lineage distinguishes user forks from subagents and sanitizes f
   const subagent = { kind: "subagent", parentProviderSessionId: "thread-parent" };
   assert.deepEqual(AiSessionLineageSchema.parse(fork), fork);
   assert.deepEqual(AiSessionLineageSchema.parse(subagent), subagent);
-  assert.equal(AiSessionLineageSchema.safeParse({ ...subagent, throughTurnId: "turn-invalid" }).success, false);
-  assert.equal(AiSessionLineageSchema.safeParse({ ...subagent, parentSessionId: "derived" }).success, false);
+  assert.deepEqual(AiSessionLineageSchema.parse({ ...subagent, throughTurnId: "turn-invalid" }), subagent);
+  assert.deepEqual(AiSessionLineageSchema.parse({ ...subagent, parentSessionId: "derived" }), subagent);
   assert.deepEqual(normalizeAiSessionLineage({ ...subagent, parentSessionId: "legacy-derived" }), subagent);
   assert.deepEqual(normalizeAiSessionLineage({ ...fork, futureField: true }), fork);
   assert.equal(normalizeAiSessionLineage({ kind: "future", parentProviderSessionId: "thread-parent" }), undefined);
@@ -211,19 +211,19 @@ test("v0.0.28 projection preserves child records while omitting subagent lineage
   assert.equal(projectAiSessionHistoryItemForConsumer(history, { subagents: true }).lineage?.kind, "subagent");
 });
 
-test("AI session detail, Turn index, and Turn body are independent strict wire models", () => {
+test("AI session detail, Turn index, and Turn body are independent wire models", () => {
   const detail = AiSessionDetailSchema.parse({
     id: "session-a",
     queue: { revision: 0, pendingCount: 0, items: [] },
     subAgents: [],
   });
   assert.equal("turns" in detail, false);
-  assert.equal(AiSessionDetailSchema.safeParse({ ...detail, turns: [] }).success, false);
+  assert.equal("turns" in AiSessionDetailSchema.parse({ ...detail, turns: [] }), false);
 
   const indexTurn = { id: "turn-a", status: "completed", phase: "responding", revision: 2, bodyRevision: "body-v2", startedAt: now, updatedAt: now };
   const index = AiSessionTurnIndexSchema.parse({ sessionId: detail.id, revision: "turns-v2", turns: [indexTurn] });
   assert.deepEqual(index.turns, [indexTurn]);
-  assert.equal(AiSessionTurnIndexSchema.safeParse({ ...index, turns: [{ ...indexTurn, lastMessage: "must stay in the body" }] }).success, false);
+  assert.equal("lastMessage" in AiSessionTurnIndexSchema.parse({ ...index, turns: [{ ...indexTurn, lastMessage: "must stay in the body" }] }).turns[0], false);
 
   const { bodyRevision: _bodyRevision, ...turn } = indexTurn;
   const body = AiSessionTurnBodySchema.parse({ sessionId: detail.id, revision: indexTurn.bodyRevision, turn: { ...turn, lastMessage: "complete response" } });
@@ -232,13 +232,13 @@ test("AI session detail, Turn index, and Turn body are independent strict wire m
   assert.deepEqual(AiSessionDetailReadSchema.parse({ kind: "not-modified", revision: "detail-v1" }), { kind: "not-modified", revision: "detail-v1" });
   assert.deepEqual(AiSessionTurnIndexReadSchema.parse({ kind: "updated", revision: index.revision, index }).index, index);
   assert.deepEqual(AiSessionTurnBodyReadSchema.parse({ kind: "updated", revision: body.revision, body }).body, body);
-  assert.equal(AiSessionDetailReadSchema.safeParse({ kind: "not-modified", revision: "detail-v1", detail }).success, false);
+  assert.equal("detail" in AiSessionDetailReadSchema.parse({ kind: "not-modified", revision: "detail-v1", detail }), false);
 });
 
 test("AI session queue mutations return a minimal revision acknowledgement", () => {
   const receipt = { sessionId: "session-a", queueRevision: 3, action: "edit", queueId: "queue-a" };
   assert.deepEqual(AiSessionQueueMutationResponseSchema.parse(receipt), receipt);
-  assert.equal(AiSessionQueueMutationResponseSchema.safeParse({ ...receipt, session: { id: "session-a" } }).success, false);
+  assert.deepEqual(AiSessionQueueMutationResponseSchema.parse({ ...receipt, session: { id: "session-a" } }), receipt);
 });
 
 test("AI session HTTP action acknowledgement omits the full session and normalizes v0.0.23", () => {
@@ -258,7 +258,7 @@ test("AI session HTTP action acknowledgement omits the full session and normaliz
   assert.equal("session" in expected, false);
 });
 
-test("AI session history schemas expose bounded strict summaries and resume results", () => {
+test("AI session history schemas expose bounded summaries and resume results", () => {
   const item = {
     id: "ai-history-1",
     agent: "codex",
@@ -272,10 +272,10 @@ test("AI session history schemas expose bounded strict summaries and resume resu
     archivedAt: now,
   };
   assert.deepEqual(AiSessionHistoryItemSchema.parse(item), item);
-  assert.equal(AiSessionHistoryItemSchema.safeParse({ ...item, transcriptPath: "/home/agent/.codex/session.jsonl" }).success, false);
+  assert.equal("transcriptPath" in AiSessionHistoryItemSchema.parse({ ...item, transcriptPath: "/home/agent/.codex/session.jsonl" }), false);
   assert.equal(AiSessionHistoryItemSchema.safeParse({ ...item, agent: "" }).success, false);
   assert.equal(AiSessionHistoryIndexSchema.safeParse({ schemaVersion: 1, items: Array.from({ length: AI_SESSION_HISTORY_MAX_ITEMS + 1 }, () => item) }).success, false);
-  assert.equal(AiSessionHistoryListSchema.safeParse({ items: [item], extra: true }).success, false);
+  assert.deepEqual(AiSessionHistoryListSchema.parse({ items: [item], extra: true }), { items: [item] });
   assert.deepEqual(AiSessionHistoryDetailSchema.parse({
     item,
     turns: [{ id: "turn-history-1", userPrompt: "Build it", lastMessage: "Done", status: "completed", startedAt: now }],
@@ -286,7 +286,7 @@ test("AI session history schemas expose bounded strict summaries and resume resu
     status: "completed",
     startedAt: now,
   });
-  assert.equal(AiSessionHistoryDetailSchema.safeParse({ item, turns: [{ id: "turn-history-1", status: "completed", currentTool: {} }] }).success, false);
+  assert.equal("currentTool" in AiSessionHistoryDetailSchema.parse({ item, turns: [{ id: "turn-history-1", status: "completed", currentTool: {} }] }).turns[0], false);
   assert.equal(AiSessionHistoryDetailSchema.safeParse({ item, turns: Array.from({ length: 51 }, (_, index) => ({ id: `turn-${index}`, status: "completed" })) }).success, false);
   assert.deepEqual(AiSessionResumeInputSchema.parse({ reasoningEffort: "high" }), { reasoningEffort: "high" });
   assert.equal(AiSessionResumeInputSchema.safeParse({ reasoningEffort: "invalid" }).success, false);
@@ -318,10 +318,10 @@ test("AI session create, open-app, and close schemas keep trusted identities ser
   };
   assert.deepEqual(AiSessionCreateInputSchema.parse(create), create);
   assert.equal(AiSessionCreateInputSchema.safeParse({ ...create, cwd: { type: "runtime-path", path: "relative/path" } }).success, false);
-  assert.equal(AiSessionCreateInputSchema.safeParse({ ...create, providerSessionId: "client-controlled" }).success, false);
+  assert.equal("providerSessionId" in AiSessionCreateInputSchema.parse({ ...create, providerSessionId: "client-controlled" }), false);
   const { cwd: _cwd, ...createWithoutCwd } = create;
   assert.deepEqual(AiSessionCreateRefInputSchema.parse(createWithoutCwd), createWithoutCwd);
-  assert.equal(AiSessionCreateRefInputSchema.safeParse(create).success, false);
+  assert.equal("cwd" in AiSessionCreateRefInputSchema.parse(create), false);
   assert.deepEqual(AiSessionCreateResultSchema.parse({
     disposition: "created",
     aiSessionId: "ai-1",
@@ -332,8 +332,8 @@ test("AI session create, open-app, and close schemas keep trusted identities ser
   const action = { clientRequestId: "request-action-1" };
   assert.deepEqual(AiSessionOpenAppInputSchema.parse(action), action);
   assert.deepEqual(AiSessionCloseInputSchema.parse(action), action);
-  assert.equal(AiSessionOpenAppInputSchema.safeParse({ ...action, cwd: "/tmp" }).success, false);
-  assert.equal(AiSessionCloseInputSchema.safeParse({ ...action, providerSessionId: "thread-1" }).success, false);
+  assert.equal("cwd" in AiSessionOpenAppInputSchema.parse({ ...action, cwd: "/tmp" }), false);
+  assert.equal("providerSessionId" in AiSessionCloseInputSchema.parse({ ...action, providerSessionId: "thread-1" }), false);
   assert.equal(AiSessionOpenAppResultSchema.parse({
     disposition: "opened",
     aiSessionId: "ai-1",
@@ -349,7 +349,7 @@ test("AI session create, open-app, and close schemas keep trusted identities ser
   }).disposition, "closed");
 });
 
-test("AI session Fork schemas are strict, minimal, and N-1 tolerant", () => {
+test("AI session Fork schemas are minimal and N-1 tolerant", () => {
   assert.deepEqual(AiSessionForkInputSchema.parse({ clientRequestId: "fork-request-1" }), {
     clientRequestId: "fork-request-1",
     workspace: { mode: "current" },
@@ -363,12 +363,14 @@ test("AI session Fork schemas are strict, minimal, and N-1 tolerant", () => {
     throughTurnId: "turn-2",
     workspace: { mode: "managed-worktree" },
   });
-  assert.equal(AiSessionForkInputSchema.safeParse({ clientRequestId: "fork-request-3", cwd: "/workspace" }).success, false);
-  assert.equal(AiSessionForkInputSchema.safeParse({ clientRequestId: "fork-request-3", workspace: { mode: "current", worktreeId: "private" } }).success, false);
+  assert.equal("cwd" in AiSessionForkInputSchema.parse({ clientRequestId: "fork-request-3", cwd: "/workspace" }), false);
+  assert.equal("worktreeId" in AiSessionForkInputSchema.parse({ clientRequestId: "fork-request-3", workspace: { mode: "current", worktreeId: "private" } }).workspace, false);
   const result = { disposition: "created", aiSessionId: "ai-fork", providerSessionId: "thread-fork", creationSource: "ai-session" };
   assert.deepEqual(AiSessionForkResultSchema.parse(result), result);
-  assert.equal(AiSessionForkResultSchema.safeParse({ ...result, lineage: { kind: "fork", parentProviderSessionId: "thread-source" } }).success, false);
-  assert.equal(AiSessionForkResultSchema.safeParse({ ...result, cwd: "/workspace", worktreeId: "private" }).success, false);
+  assert.equal("lineage" in AiSessionForkResultSchema.parse({ ...result, lineage: { kind: "fork", parentProviderSessionId: "thread-source" } }), false);
+  const projectedFork = AiSessionForkResultSchema.parse({ ...result, cwd: "/workspace", worktreeId: "private" });
+  assert.equal("cwd" in projectedFork, false);
+  assert.equal("worktreeId" in projectedFork, false);
 
   const status = AiSessionStatusSchema.parse({
     id: "ai-n-1",
@@ -409,7 +411,7 @@ test("AI session mention schemas enforce canonical references and safe file resu
   assert.equal(AiSessionReferenceSchema.safeParse({ kind: "file", name: "secret", path: "../secret" }).success, false);
   assert.equal(AiSessionReferenceSchema.safeParse({ kind: "directory", name: "src", path: "/workspace/src" }).success, false);
   assert.equal(AiSessionReferenceSchema.safeParse({ kind: "file", name: "main", path: "src\\main.ts" }).success, false);
-  assert.equal(AiSessionReferenceSchema.safeParse({ ...references[0], extra: true }).success, false);
+  assert.equal("extra" in AiSessionReferenceSchema.parse({ ...references[0], extra: true }), false);
   assert.equal(AiSessionMessageInputSchema.safeParse({ message: "Too many", references: Array.from({ length: 21 }, (_, index) => ({ kind: "app", name: `App ${index}`, path: `app://app-${index}` })) }).success, false);
 
   assert.equal(AiSessionMentionCandidateSchema.safeParse({ kind: "file", name: "index.ts", path: "src/index.ts" }).success, true);
@@ -456,9 +458,9 @@ test("AI session tool activity schemas default and project the window count", ()
   assert.equal(projected.toolCallsSinceLastMessage, 3);
 });
 
-test("AI session tool activity schemas remain strict and require atomic realtime values", () => {
-  assert.equal(AiSessionToolSchema.safeParse({ name: "Command", providerOutput: "secret" }).success, false);
-  assert.equal(AiSessionStatusSchema.safeParse(session({ unknownField: true })).success, false);
+test("AI session tool activity schemas require atomic realtime values", () => {
+  assert.equal("providerOutput" in AiSessionToolSchema.parse({ name: "Command", providerOutput: "secret" }), false);
+  assert.equal("unknownField" in AiSessionStatusSchema.parse(session({ unknownField: true })), false);
 
   const baseEvent = { type: "event", source: "realtime", sessionId: "session-a", kind: "tool-activity" };
   assert.equal(AiSessionRealtimeInputSchema.safeParse({ ...baseEvent, currentTool: null, toolCallsSinceLastMessage: 2 }).success, true);
@@ -487,7 +489,7 @@ test("AI session tool activity schemas remain strict and require atomic realtime
   }).success, false);
 });
 
-test("AI session sub-agent state defaults, stays strict, and updates atomically", () => {
+test("AI session sub-agent state defaults and updates atomically", () => {
   const status = AiSessionStatusSchema.parse(session());
   assert.deepEqual(status.subAgents, []);
   const restored = AiSessionStatusSchema.parse({
@@ -505,12 +507,12 @@ test("AI session sub-agent state defaults, stays strict, and updates atomically"
     activity: "interacted",
     updatedAt: now,
   }).success, true);
-  assert.equal(AiSessionSubAgentSchema.safeParse({
+  assert.equal("toolCount" in AiSessionSubAgentSchema.parse({
     threadId: "thread-child",
     status: "running",
     updatedAt: now,
     toolCount: 1,
-  }).success, false);
+  }), false);
 
   const event = {
     type: "event",
@@ -538,10 +540,10 @@ test("AI session context compaction events are structured and turn-scoped", () =
   assert.equal(AiSessionRealtimeInputSchema.safeParse(event).success, true);
   assert.equal(AiSessionRealtimeInputSchema.safeParse({ ...event, contextCompaction: undefined }).success, false);
   assert.equal(AiSessionRealtimeInputSchema.safeParse({ ...event, kind: "turn-started" }).success, false);
-  assert.equal(AiSessionRealtimeInputSchema.safeParse({
+  assert.equal("providerOutput" in AiSessionRealtimeInputSchema.parse({
     ...event,
     contextCompaction: { ...event.contextCompaction, providerOutput: "not allowed" },
-  }).success, false);
+  }).contextCompaction, false);
 });
 
 function meta(overrides = {}) {

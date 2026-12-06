@@ -1,5 +1,5 @@
 import { aiSessionMentionTargetSessionId, terminalMentionTargetId } from "@task-handoff/control-plane-client";
-import { parseAiSessionResourceMentionPath, type AiSessionReference } from "@task-handoff/protocol/ai-sessions";
+import { parseAiSessionBrowserTargetMentionPath, parseAiSessionResourceMentionPath, type AiSessionReference } from "@task-handoff/protocol/ai-sessions";
 
 export type AiSessionMentionReferenceAction = {
   available: boolean;
@@ -52,4 +52,17 @@ export function aiSessionMentionNavigationTarget(
   if (reference.kind !== "ai-session") return undefined;
   const parsed = parseAiSessionResourceMentionPath("ai-session", reference.path);
   return parsed ? { instanceId: parsed.instanceId, sessionId: parsed.resourceId } : undefined;
+}
+
+/**
+ * Browser mentions identify a desktop webview target, not the workspace tab
+ * key. The host resolves targetId through the desktop bridge before selecting
+ * the tab that owns it.
+ */
+export function browserTabMentionNavigationTarget(
+  reference: AiSessionReference,
+): { instanceId: string; targetId: string } | undefined {
+  if (reference.kind !== "browser-tab") return undefined;
+  const parsed = parseAiSessionBrowserTargetMentionPath(reference.path);
+  return parsed ? { instanceId: parsed.instanceId, targetId: parsed.resourceId } : undefined;
 }

@@ -9,7 +9,7 @@ const SecretKeyFileSchema = z.object({
   version: z.literal(1),
   keyId: z.string().regex(/^key_[A-Za-z0-9_-]{16}$/),
   key: EncodedKeySchema,
-}).strict();
+});
 
 export const SecretEnvelopeSchema = z.string().regex(
   /^v1\.key_[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{22}$/,

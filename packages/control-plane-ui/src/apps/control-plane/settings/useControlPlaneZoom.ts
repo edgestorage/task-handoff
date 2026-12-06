@@ -38,7 +38,7 @@ export function useControlPlaneZoom() {
   const previewFactor = computed(() => {
     const current = state.value;
     if (!current) return 1;
-    return current.factor * current.factorStep ** ((draftLevel.value - current.level) / current.step);
+    return current.factor + current.factorStep * ((draftLevel.value - current.level) / current.step);
   });
 
   function previewZoom(level: number) {

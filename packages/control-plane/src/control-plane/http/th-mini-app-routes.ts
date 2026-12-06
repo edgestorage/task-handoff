@@ -31,43 +31,43 @@ import { createThMiniAppEntryDocument, createThMiniAppEntryDocumentCsp } from ".
 const ThMiniAppParamsSchema = z.object({
   id: z.string().trim().min(1).max(160),
   appId: z.string().trim().min(1).max(160),
-}).strict();
+});
 const InstanceSessionParamsSchema = z.object({
   id: z.string().trim().min(1).max(160),
   sessionId: z.string().trim().min(1).max(160),
-}).strict();
+});
 const ThMiniAppLeaseParamsSchema = ThMiniAppParamsSchema.extend({
   leaseId: z.string().trim().min(1).max(160),
-}).strict();
+});
 const ThMiniAppFileParamsSchema = ThMiniAppParamsSchema.extend({
   "*": z.string().min(1).max(4_096),
-}).strict();
+});
 const ThMiniAppFileQuerySchema = ThMiniAppFrontendFileExpectationSchema.extend({
   revision: z.coerce.number().int().positive(),
-}).strict();
+});
 const ThMiniAppEventsQuerySchema = z.object({
   after: z.coerce.number().int().nonnegative().default(0),
   limit: z.coerce.number().int().positive().max(1_000).optional(),
-}).strict();
+});
 const ThMiniAppBridgeParamsSchema = ThMiniAppParamsSchema.extend({
   sessionId: z.string().trim().min(1).max(160),
-}).strict();
+});
 const ThMiniAppRuntimeParamsSchema = z.object({
   token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
   "*": z.string().min(1).max(4_096),
-}).strict();
+});
 const ThMiniAppDebugRequestParamsSchema = ThMiniAppParamsSchema.extend({
   requestRef: z.string().trim().min(1).max(240),
-}).strict();
+});
 const ThMiniAppDebugSessionParamsSchema = ThMiniAppParamsSchema.extend({
   debugSessionRef: z.string().trim().min(1).max(240),
-}).strict();
+});
 const ThMiniAppDebugSocketParamsSchema = ThMiniAppParamsSchema.extend({
   targetRef: z.string().trim().min(1).max(240),
-}).strict();
+});
 const ThMiniAppDebugSocketQuerySchema = z.object({
   token: z.string().trim().min(1).max(512),
-}).strict();
+});
 
 function thMiniAppBridgeActorRef(actor: ControlPlaneActor | undefined) {
   if (!actor) {
@@ -319,7 +319,7 @@ export function registerThMiniAppRoutes(app: FastifyInstance, service: ControlPl
       await authorizeBridge(request);
     },
   }, async (request) => {
-    const { id } = z.object({ id: z.string().trim().min(1).max(160) }).strict().parse(request.params);
+    const { id } = z.object({ id: z.string().trim().min(1).max(160) }).parse(request.params);
     return { data: await service.thMiniAppDebugRequests(id) };
   });
 

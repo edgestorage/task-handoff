@@ -231,7 +231,9 @@
             :node-local-folders="nodeLocalFoldersByNodeId[selectedSessionInstance?.nodeId || ''] || []"
             :selected-ai-session="selectedStorySession"
             @instance-context-menu-command="$emit('instanceContextMenuCommand', $event)"
-            @select-ai-session="handleSelectAiSession"
+            @select-ai-session="(instanceId, sessionId) => $emit('select-ai-session', instanceId, sessionId)"
+            @open-app-session="(instanceId, sessionId) => $emit('open-app-session', instanceId, sessionId)"
+            @open-browser-target="(instanceId, targetId) => $emit('open-browser-target', instanceId, targetId)"
             @launch-app="(target, appId, cwdFolderId, options) => emit('launch-app', target, appId, cwdFolderId, options)"
             @open-ai-session-app="(target, session) => openStoryAiSessionApp(target, session)"
             @open-th-mini-app="openStoryThMiniAppWidgetTab"
@@ -589,6 +591,7 @@
           initial-history-mode
           :instance="storyHistoryPanelInstance"
           :selected-ai-session="storyHistoryPanelSelectedSession"
+          @open-browser-target="(instanceId, targetId) => $emit('open-browser-target', instanceId, targetId)"
           @select-ai-session="handleStoryHistorySessionSelected"
         />
       </div>
@@ -721,7 +724,10 @@ const emit = defineEmits<{
   instanceContextMenuCommand: [event: InstanceContextMenuCommandEvent];
   "launch-app": [instance: InstanceBoardItem, appId: string, cwdFolderId?: string, options?: Record<string, unknown>];
   "open-browser": [instanceId: string, url: string];
+  "open-browser-target": [instanceId: string, targetId: string];
+  "open-app-session": [instanceId: string, sessionId: string];
   "open-session": [instance: InstanceWithAiSessions, session: AiSessionSummary | undefined];
+  "select-ai-session": [instanceId: string, sessionId: string];
   "open-repository-workspace": [target: RepositoryWorkspaceTabTarget & { instanceId: string }];
   "open-settings": [instanceId: string, section?: "ai" | "apps" | "models"];
   "run-action": [story: Story, action: StoryAction, onCreated: (instanceId: string, sessionId: string) => void];
@@ -1777,13 +1783,6 @@ function selectPendingCreatedStorySession() {
   selectSession(pending.story, { instance, session });
 }
 watch(() => props.instances, selectPendingCreatedStorySession);
-function handleSelectAiSession(instanceId: string, sessionId: string) {
-  const resource = selectedResource.value;
-  if (resource?.kind !== "session") return;
-  const instance = props.instances.find((candidate) => candidate.id === instanceId);
-  const session = instance?.aiSessions.sessions.find((candidate) => candidate.id === sessionId && !isAiSessionSideChat(candidate));
-  if (instance && session) selectedResource.value = { kind: "session", story: resource.story, entry: { instance, session } };
-}
 function openStoryAiSessionApp(instance: InstanceBoardItem, session?: AiSessionSummary) {
   emit("open-session", instance as InstanceWithAiSessions, session);
 }

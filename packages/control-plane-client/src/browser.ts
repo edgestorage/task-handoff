@@ -4,7 +4,7 @@ import { z } from "zod";
 import { BrowserAccessHandshakeSchema } from "@task-handoff/protocol/browser-access";
 import type { ControlPlaneClientTransport } from "./transport.ts";
 
-const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema }).strict();
+const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema });
 
 export function createControlPlaneBrowserApi(transport: ControlPlaneClientTransport) {
   return {

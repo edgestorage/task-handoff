@@ -8,8 +8,8 @@ import { OperationApprovals } from "../approvals/operation-approvals.ts";
 import { createId } from "@task-handoff/runtime-shared/persistence/store";
 import { THCTL_INTERNAL_APPROVAL_OWNER_HEADER } from "./internal-headers.ts";
 
-const IdSchema = z.object({ id: z.string().min(1) }).strict();
-const DecisionSchema = z.object({ decision: z.enum(["approve", "deny"]) }).strict();
+const IdSchema = z.object({ id: z.string().min(1) });
+const DecisionSchema = z.object({ decision: z.enum(["approve", "deny"]) });
 
 function forbidden(message: string, statusCode = 403) {
   return Object.assign(new Error(message), { code: "OPERATION_APPROVAL_FORBIDDEN", statusCode });

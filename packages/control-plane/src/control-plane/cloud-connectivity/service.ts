@@ -27,7 +27,7 @@ const CloudConnectivityStateSchema = z.object({
     revision: z.number().int().positive().optional(),
     publishedAt: z.string().datetime().optional(),
     errorCode: z.string().trim().min(1).max(120).optional(),
-  }).strict().optional(),
+  }).optional(),
 }).strip();
 
 /** Serialized shape retained for compatibility with Control Planes at v0.0.46. */

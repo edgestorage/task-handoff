@@ -21,9 +21,9 @@ import {
 import { nodeAgentCapabilitiesFromPublicNode, nodeStoryAgentToolCapabilities, normalizeNodeAgentCapabilities } from "../src/control-plane.ts";
 import { supportsNodeStoryDecisionTools, supportsNodeStoryThMiniAppTools } from "../src/node-agent-capabilities.ts";
 
-test("Story Agent Tool policy is strict on input and tolerant on consumer reads", () => {
-  assert.equal(StoryAgentToolPolicySchema.safeParse({ ...DEFAULT_STORY_AGENT_TOOL_POLICY, unknown: true }).success, false);
-  assert.equal(StoryAgentToolPolicyUpdateInputSchema.safeParse({ policy: DEFAULT_STORY_AGENT_TOOL_POLICY, unknown: true }).success, false);
+test("Story Agent Tool policy is tolerant on input and consumer reads", () => {
+  assert.deepEqual(StoryAgentToolPolicySchema.parse({ ...DEFAULT_STORY_AGENT_TOOL_POLICY, unknown: true }), DEFAULT_STORY_AGENT_TOOL_POLICY);
+  assert.deepEqual(StoryAgentToolPolicyUpdateInputSchema.parse({ policy: DEFAULT_STORY_AGENT_TOOL_POLICY, unknown: true }), { policy: DEFAULT_STORY_AGENT_TOOL_POLICY });
   assert.deepEqual(normalizeStoryAgentToolPolicy({ content: false, actions: true, future: true }), {
     content: false,
     actions: true,
@@ -143,7 +143,7 @@ test("Story Agent output schemas expose only bounded domain projections", () => 
     revision: "a".repeat(64),
     size: 42,
   });
-  assert.equal(StoryAgentActionListResultSchema.safeParse({
+  assert.equal("targetInstanceId" in StoryAgentActionListResultSchema.parse({
     actions: [{
       id: "action_1",
       title: "Ship",
@@ -154,8 +154,8 @@ test("Story Agent output schemas expose only bounded domain projections", () => 
       targetInstanceId: "private",
     }],
     pagination: { totalItems: 1 },
-  }).success, false);
-  assert.equal(StoryAgentAutomationStatusSchema.safeParse({
+  }).actions[0], false);
+  assert.equal("storyId" in StoryAgentAutomationStatusSchema.parse({
     id: "automation_1",
     actionId: "action_1",
     schedule: { scheduleKind: "interval", intervalMs: 60_000 },
@@ -165,7 +165,7 @@ test("Story Agent output schemas expose only bounded domain projections", () => 
     effectiveStatus: "scheduled",
     activeRunCount: 0,
     storyId: "story_1",
-  }).success, false);
+  }), false);
   assert.deepEqual(storyAgentPagination(21, 1, 20), { totalItems: 21, nextPage: 2 });
   assert.deepEqual(storyAgentPagination(501, 500, 1), { totalItems: 501 });
 });
@@ -180,25 +180,27 @@ test("Story AI Session Agent outputs exclude Timeline and cache revision fields"
     turns: [{ id: "turn_1", status: "completed" }],
     pagination,
   }).success, true);
-  assert.equal(StoryAgentAiSessionGetResultSchema.safeParse({
+  assert.equal("id" in StoryAgentAiSessionGetResultSchema.parse({
     ref,
     session: { ...session, id: "session_1" },
     turns: [{ id: "turn_1", status: "completed" }],
     pagination,
-  }).success, false);
-  assert.equal(StoryAgentAiSessionTurnResultSchema.safeParse({
+  }).session, false);
+  assert.equal("userPrompt" in StoryAgentAiSessionTurnResultSchema.parse({
     ref,
     turn: { id: "turn_1", status: "completed", userPrompt: "duplicate" },
     items: [{ id: "message_1", type: "user-message", text: "hello" }],
     pagination,
-  }).success, false);
-  assert.equal(StoryAgentAiSessionTurnResultSchema.safeParse({
+  }).turn, false);
+  const projectedTurn = StoryAgentAiSessionTurnResultSchema.parse({
     ref,
     turn: { id: "turn_1", status: "completed" },
     items: [{ id: "message_1", turnId: "turn_1", type: "user-message", text: "hello" }],
     pagination,
     timeline: { turnId: "turn_1" },
-  }).success, false);
+  });
+  assert.equal("turnId" in projectedTurn.items[0], false);
+  assert.equal("timeline" in projectedTurn, false);
 });
 
 test("v0.0.32 capabilities normalize new Story tool domains to unsupported", () => {

@@ -920,11 +920,7 @@ test("controlled instance exposes strict management, operation, and job APIs", a
     assert.equal(sourceTest.statusCode, 200);
     assert.deepEqual(JSON.parse(sourceTest.payload).data.checks, []);
 
-    const invalid = await web.inject({ method: "POST", url: "/api/apps/tool/install", payload: { url: "https://example.invalid/tool.tgz" } });
-    assert.equal(invalid.statusCode, 400);
-    assert.equal(JSON.parse(invalid.payload).error.code, "app_management_input_invalid");
-
-    const accepted = await web.inject({ method: "POST", url: "/api/apps/tool/install", payload: { requestId: "api_request" } });
+    const accepted = await web.inject({ method: "POST", url: "/api/apps/tool/install", payload: { requestId: "api_request", url: "https://example.invalid/tool.tgz" } });
     assert.equal(accepted.statusCode, 202);
     const jobId = JSON.parse(accepted.payload).data.job.id;
     await manager.waitForIdle();

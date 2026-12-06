@@ -83,7 +83,7 @@ export const WslBaseTemplateManifestSchema = z.object({
   createdAt: z.string().optional(),
   /** 供诊断：模板内 Node/Python/git 等工具版本，MUST NOT 作为行为依据。 */
   tools: z.record(z.string(), z.string()).optional(),
-}).strict();
+});
 
 export type WslBaseTemplateManifest = z.infer<typeof WslBaseTemplateManifestSchema>;
 
@@ -96,14 +96,14 @@ export const WslDistroOwnershipSchema = z.object({
   baseTemplateId: z.string().min(1),
   baseTemplateVersion: z.string().min(1),
   createdAt: z.string().min(1),
-}).strict();
+});
 
 export type WslDistroOwnership = z.infer<typeof WslDistroOwnershipSchema>;
 
 const WslDistroIndexSchema = z.object({
   version: z.literal(1),
   distros: z.record(z.string(), WslDistroOwnershipSchema),
-}).strict();
+});
 
 export type WslRuntimeLabelsInput = {
   instanceId: string;

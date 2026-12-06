@@ -11,13 +11,14 @@ describe('Story action prompt', () => {
     expect(action.promptTemplate).toBe('Deploy {{environment}} in {{mode}} mode');
   });
 
-  test('rejects the removed parameters field', () => {
-    expect(() => StoryActionSchema.parse({
+  test('ignores the removed parameters field', () => {
+    const action = StoryActionSchema.parse({
       id: 'deploy',
       title: 'Deploy',
       promptTemplate: 'Deploy',
       parameters: [{ name: 'environment', label: 'Environment', required: true }],
-    })).toThrow();
+    });
+    expect('parameters' in action).toBe(false);
   });
 
   test('cannot start an Action from an archived Story', () => {

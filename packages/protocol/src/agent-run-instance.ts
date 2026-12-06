@@ -12,7 +12,7 @@ import { ClientRequestIdSchema } from "./client-request-id.ts";
 const RuntimeRootSchema = z.object({
   type: z.literal("runtime-path"),
   path: z.string().trim().min(1).max(4096).refine((value) => value.startsWith("/"), "Agent Run runtime paths must be absolute POSIX paths."),
-}).strict();
+});
 
 /** Private Node Agent -> controlled instance request. Runtime paths are Node-derived. */
 export const AgentRunMemberInstanceCreateInputSchema = z.object({
@@ -21,14 +21,14 @@ export const AgentRunMemberInstanceCreateInputSchema = z.object({
   clientRequestId: ClientRequestIdSchema,
   providerId: AiAgentKindSchema,
   cwd: RuntimeRootSchema,
-  writableRoots: z.object({ workspace: RuntimeRootSchema, shared: RuntimeRootSchema }).strict(),
+  writableRoots: z.object({ workspace: RuntimeRootSchema, shared: RuntimeRootSchema }),
   prompt: z.string().trim().min(1).max(128_000),
   appendedPrompt: z.string().max(32_000),
   permissionMode: AiSessionPermissionModeSchema.optional(),
   modelSelection: AiSessionModelSelectionSchema.optional(),
   reasoningEffort: AiSessionReasoningEffortSchema.optional(),
   enabledTools: z.array(AiSessionAgentToolNameSchema).max(100).default([]),
-}).strict().superRefine((input, context) => {
+}).superRefine((input, context) => {
   if (input.cwd.path !== input.writableRoots.workspace.path) {
     context.addIssue({ code: "custom", path: ["writableRoots", "workspace"], message: "The workspace writable root must be the member cwd." });
   }
@@ -41,7 +41,7 @@ export const AgentRunMemberInstanceCreateResultSchema = z.object({
   disposition: z.enum(["created", "already-created"]),
   aiSessionId: z.string().trim().min(1).max(120),
   providerSessionId: z.string().trim().min(1).max(240),
-}).strict();
+});
 
 export const AgentRunMemberInstanceStatusSchema = z.object({
   runId: AgentRunIdSchema,
@@ -50,7 +50,7 @@ export const AgentRunMemberInstanceStatusSchema = z.object({
   status: z.enum(["running", "completed", "failed"]),
   result: AgentRunResultSchema.optional(),
   error: AgentRunErrorSchema.optional(),
-}).strict().superRefine((value, context) => {
+}).superRefine((value, context) => {
   if (value.status === "completed" && !value.result) context.addIssue({ code: "custom", path: ["result"], message: "Completed member status requires a result." });
   if (value.status === "failed" && !value.error) context.addIssue({ code: "custom", path: ["error"], message: "Failed member status requires an error." });
 });
@@ -60,12 +60,12 @@ export const AgentRunMemberInstanceCloseResultSchema = z.object({
   memberId: AgentRunMemberIdSchema,
   aiSessionId: z.string().trim().min(1).max(120),
   closed: z.boolean(),
-}).strict();
+});
 
 /** Private behavior-probe snapshot. Member sessions are excluded by the controlled instance authority. */
 export const AgentRunInstanceProbeStateSchema = z.object({
   ordinaryAiSessionIds: z.array(z.string().trim().min(1).max(120)).max(10_000),
-}).strict();
+});
 
 export type AgentRunMemberInstanceCreateInput = z.infer<typeof AgentRunMemberInstanceCreateInputSchema>;
 export type AgentRunMemberInstanceStatus = z.infer<typeof AgentRunMemberInstanceStatusSchema>;

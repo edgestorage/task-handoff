@@ -39,7 +39,7 @@ export const IdempotencyOperationSchema = z.enum([
 ]);
 export type IdempotencyOperation = z.infer<typeof IdempotencyOperationSchema>;
 
-export const IdempotencyCacheEntrySchema = z.strictObject({
+export const IdempotencyCacheEntrySchema = z.object({
   accountId: IdSchema,
   deviceSessionId: IdSchema,
   operation: IdempotencyOperationSchema,
@@ -60,7 +60,7 @@ export type IdempotencyCacheEntry = z.infer<typeof IdempotencyCacheEntrySchema>;
  * schema from the single-use, sixty-second allocation ticket, and is never
  * accepted by ticket issuance, allocation, or confirmation.
  */
-export const RelaySessionTranscriptTicketSchema = z.strictObject({
+export const RelaySessionTranscriptTicketSchema = z.object({
   protocolVersion: z.literal(RELAY_SESSION_PROTOCOL_VERSION),
   audience: z.literal(RelaySessionAudience.Transcript),
   transcriptTicketId: IdSchema,
@@ -77,7 +77,7 @@ export const RelaySessionTranscriptTicketSchema = z.strictObject({
 }).superRefine((value, context) => validateControlPlaneAccessFields(value, context));
 export type RelaySessionTranscriptTicket = z.infer<typeof RelaySessionTranscriptTicketSchema>;
 
-export const RelaySessionGrantPayloadSchema = z.strictObject({
+export const RelaySessionGrantPayloadSchema = z.object({
   protocolVersion: z.literal(RELAY_SESSION_PROTOCOL_VERSION),
   audience: z.literal(RelaySessionAudience.Grant),
   sessionId: IdSchema,
@@ -131,7 +131,7 @@ export type RelaySessionGrantPayload = z.infer<typeof RelaySessionGrantPayloadSc
 export const RelaySessionGrantSchema = RelaySessionGrantPayloadSchema.safeExtend({ signature: OpaqueSecretSchema });
 export type RelaySessionGrant = z.infer<typeof RelaySessionGrantSchema>;
 
-export const RelayRoleProofPayloadSchema = z.strictObject({
+export const RelayRoleProofPayloadSchema = z.object({
   protocolVersion: z.literal(RELAY_SESSION_PROTOCOL_VERSION),
   role: z.enum(["client", "control-plane"]),
   sessionId: IdSchema,
@@ -155,7 +155,7 @@ export function relayRoleProofSigningInput(rawProof: unknown): string {
   return `task-handoff:relay-session-proof:v1\n${canonicalJson(proof)}`;
 }
 
-export const RelayInitialAttachMessageSchema = z.strictObject({
+export const RelayInitialAttachMessageSchema = z.object({
   type: z.literal("attach"),
   capability: RelayAttachCapabilitySchema,
   grant: RelaySessionGrantSchema,
@@ -163,14 +163,14 @@ export const RelayInitialAttachMessageSchema = z.strictObject({
 });
 export type RelayInitialAttachMessage = z.infer<typeof RelayInitialAttachMessageSchema>;
 
-export const RelaySessionAttachMessageSchema = z.strictObject({
+export const RelaySessionAttachMessageSchema = z.object({
   type: z.literal("session-attach"),
   grant: RelaySessionGrantSchema,
   proof: RelayRoleProofSchema,
 });
 export type RelaySessionAttachMessage = z.infer<typeof RelaySessionAttachMessageSchema>;
 
-export const RelaySessionRenewMessageSchema = z.strictObject({
+export const RelaySessionRenewMessageSchema = z.object({
   type: z.literal("session-renew"),
   grant: RelaySessionGrantSchema,
   proof: RelayRoleProofSchema,
@@ -205,7 +205,7 @@ export const RelaySessionRenewalResultSchema = z.object({
 });
 export type RelaySessionRenewalResult = z.infer<typeof RelaySessionRenewalResultSchema>;
 
-export const RelaySessionDetachedMessageSchema = z.strictObject({
+export const RelaySessionDetachedMessageSchema = z.object({
   type: z.literal("peer-detached"),
   sessionId: IdSchema,
   retryable: z.literal(true),
@@ -249,7 +249,7 @@ export const RelaySessionProofReplayWindow = Object.freeze({
  * Relay selection. The authenticated account and device session come from the
  * bearer token, never the request body.
  */
-export const RelaySessionBootstrapRequestSchema = z.strictObject({
+export const RelaySessionBootstrapRequestSchema = z.object({
   controlPlaneId: IdSchema,
   trafficClasses: z.array(TrafficClassSchema).min(1).max(3),
   trafficClass: TrafficClassSchema,
@@ -260,7 +260,7 @@ export const RelaySessionBootstrapRequestSchema = z.strictObject({
 });
 export type RelaySessionBootstrapRequest = z.infer<typeof RelaySessionBootstrapRequestSchema>;
 
-export const RelaySessionBootstrapResultSchema = z.strictObject({
+export const RelaySessionBootstrapResultSchema = z.object({
   relayTicket: AccessTicketSchema,
   selection: RelaySelectionSchema,
   clientProofPublicKey: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
@@ -272,15 +272,15 @@ export const RelaySessionConfirmationResultSchema = ConfirmedRelayAllocationSche
 });
 export type RelaySessionConfirmationResult = z.infer<typeof RelaySessionConfirmationResultSchema>;
 
-export const RelaySessionRenewRequestSchema = z.strictObject({
+export const RelaySessionRenewRequestSchema = z.object({
   expectedGeneration: z.number().int().positive(),
 });
 export type RelaySessionRenewRequest = z.infer<typeof RelaySessionRenewRequestSchema>;
 
-export const RelaySessionRenewalResponseSchema = z.strictObject({ grant: RelaySessionGrantSchema });
+export const RelaySessionRenewalResponseSchema = z.object({ grant: RelaySessionGrantSchema });
 export type RelaySessionRenewalResponse = z.infer<typeof RelaySessionRenewalResponseSchema>;
 
-export const RelayRevocationSyncSchema = z.strictObject({
+export const RelayRevocationSyncSchema = z.object({
   protocolVersion: z.literal(RELAY_SESSION_PROTOCOL_VERSION),
   audience: z.literal(RelaySessionAudience.RevocationSync),
   relayId: IdSchema,
@@ -294,10 +294,10 @@ export const RelayRevocationSyncSchema = z.strictObject({
 });
 export type RelayRevocationSync = z.infer<typeof RelayRevocationSyncSchema>;
 
-export const RelayRevocationAckSchema = z.strictObject({ throughEpoch: z.number().int().nonnegative() });
+export const RelayRevocationAckSchema = z.object({ throughEpoch: z.number().int().nonnegative() });
 export type RelayRevocationAck = z.infer<typeof RelayRevocationAckSchema>;
 
-export const RelayCapabilityReportSchema = z.strictObject({
+export const RelayCapabilityReportSchema = z.object({
   capabilities: RelayCapabilitiesSchema,
   requiredCapabilities: RelayCapabilitiesSchema.optional(),
 });

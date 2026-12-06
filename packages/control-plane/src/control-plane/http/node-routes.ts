@@ -30,17 +30,17 @@ import { PUBLIC_CONTROL_PLANE_ROUTE } from "./auth-boundary.ts";
 import { publicNodeDirectory } from "../public-records.ts";
 import { filterRequestNodes, requestCanAccessNode } from "./access-projection.ts";
 
-const DeleteNodeQuerySchema = z.object({ force: z.enum(["true", "false"]).optional() }).strict();
-const NodeListQuerySchema = z.object({ projection: z.literal("directory").optional() }).strict();
-const FleetListQuerySchema = z.object({ progressive: z.enum(["true", "false"]).optional() }).strict();
+const DeleteNodeQuerySchema = z.object({ force: z.enum(["true", "false"]).optional() });
+const NodeListQuerySchema = z.object({ projection: z.literal("directory").optional() });
+const FleetListQuerySchema = z.object({ progressive: z.enum(["true", "false"]).optional() });
 const ControlPlaneTrustRequestParamsSchema = z.object({
   id: z.string().trim().min(1).max(160),
   requestId: z.string().trim().min(1).max(160),
-}).strict();
+});
 const ControlPlaneTrustPinParamsSchema = z.object({
   id: z.string().trim().min(1).max(160),
   pinId: z.string().trim().min(1).max(160),
-}).strict();
+});
 
 type ErrorPayload = (error: unknown) => {
   statusCode: number;

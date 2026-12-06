@@ -36,7 +36,7 @@ const StoryContextSettingsShape = {
   updatedAt: TimestampSchema,
 } as const;
 
-export const StoryContextSettingsSchema = z.object(StoryContextSettingsShape).strict();
+export const StoryContextSettingsSchema = z.object(StoryContextSettingsShape);
 
 const StoryContextSettingsConsumerSchema = z.object(StoryContextSettingsShape).strip();
 
@@ -48,38 +48,38 @@ export const StoryContextSettingsUpdateInputSchema = z.object({
   expectedRevision: StoryContextRevisionSchema,
   projectFolderIds: z.array(FolderIdSchema).max(STORY_CONTEXT_MAX_PROJECTS),
   appendedPrompt: z.string().max(STORY_CONTEXT_APPENDED_PROMPT_MAX_LENGTH),
-}).strict();
+});
 
 export const StoryContextPurposeSchema = z.enum(["session-create", "agent-run"]);
 
 export const StoryContextCallerSchema = z.object({
   instanceId: InstanceIdSchema,
   sessionId: SessionIdSchema.optional(),
-}).strict();
+});
 
 export const StoryContextResolveInputSchema = z.object({
   storyId: StoryIdSchema,
   purpose: StoryContextPurposeSchema,
   caller: StoryContextCallerSchema.optional(),
   excludeSessionIds: z.array(SessionIdSchema).max(STORY_CONTEXT_SESSION_CANDIDATE_LIMIT).default([]),
-}).strict();
+});
 
 export const StoryContextDiagnosticSchema = z.object({
   code: z.string().trim().min(1).max(120),
   message: z.string().trim().min(1).max(2_000),
   resourceId: z.string().trim().min(1).max(240).optional(),
-}).strict();
+});
 
 export const StoryContextProjectDiagnosticSchema = z.object({
   folderId: FolderIdSchema,
   code: z.enum(["missing", "unavailable", "metadata-invalid"]),
-}).strict();
+});
 
 export const StoryContextSessionDiagnosticSchema = z.object({
   sessionId: SessionIdSchema.optional(),
   instanceId: InstanceIdSchema.optional(),
   code: z.enum(["read-failed", "unavailable", "not-root", "wrong-story", "invalid"]),
-}).strict();
+});
 
 export const StoryContextResolutionSchema = z.object({
   protocolVersion: z.literal(STORY_CONTEXT_RESOLVE_PROTOCOL_VERSION),
@@ -92,13 +92,13 @@ export const StoryContextResolutionSchema = z.object({
   omittedProjectCount: z.number().int().nonnegative().default(0),
   omittedSessionCount: z.number().int().nonnegative().default(0),
   sessionCandidateWindowOmittedCount: z.number().int().nonnegative().default(0),
-}).strict();
+});
 
 export const StoryContextClosedSessionRequestSchema = z.object({
   storyId: StoryIdSchema,
   excludeSessionIds: z.array(SessionIdSchema).max(STORY_CONTEXT_SESSION_CANDIDATE_LIMIT).default([]),
   limit: z.number().int().min(1).max(STORY_CONTEXT_SESSION_CANDIDATE_LIMIT).default(STORY_CONTEXT_SESSION_CANDIDATE_LIMIT),
-}).strict();
+});
 
 export const StoryContextSessionSummarySchema = z.object({
   instanceId: InstanceIdSchema,
@@ -109,7 +109,7 @@ export const StoryContextSessionSummarySchema = z.object({
   userPrompt: z.string().max(STORY_CONTEXT_SESSION_USER_PROMPT_MAX_LENGTH).optional(),
   lastResponse: z.string().max(STORY_CONTEXT_SESSION_LAST_RESPONSE_MAX_LENGTH).optional(),
   lastActivityAt: TimestampSchema,
-}).strict();
+});
 
 export const StoryContextClosedSessionResultSchema = z.object({
   protocolVersion: z.literal(STORY_CONTEXT_CLOSED_SESSIONS_PROTOCOL_VERSION),
@@ -117,13 +117,13 @@ export const StoryContextClosedSessionResultSchema = z.object({
   sessions: z.array(StoryContextSessionSummarySchema).max(STORY_CONTEXT_SESSION_CANDIDATE_LIMIT),
   omittedCount: z.number().int().nonnegative().default(0),
   diagnostics: z.array(StoryContextSessionDiagnosticSchema).max(500).default([]),
-}).strict();
+});
 
 export const StoryContextRenderProjectSchema = z.object({
   folderId: FolderIdSchema,
   name: z.string().trim().min(1).max(240),
   path: z.string().trim().min(1).max(4_096),
-}).strict();
+});
 
 export const StoryContextRenderInputSchema = z.object({
   storyId: StoryIdSchema,
@@ -136,7 +136,7 @@ export const StoryContextRenderInputSchema = z.object({
   omittedProjectCount: z.number().int().nonnegative().default(0),
   omittedSessionCount: z.number().int().nonnegative().default(0),
   sessionCandidateWindowOmittedCount: z.number().int().nonnegative().default(0),
-}).strict();
+});
 
 export const StoryContextRenderResultSchema = z.object({
   renderedContext: z.string().max(STORY_CONTEXT_RENDERED_MAX_LENGTH),
@@ -144,7 +144,7 @@ export const StoryContextRenderResultSchema = z.object({
   omittedProjectCount: z.number().int().nonnegative(),
   omittedSessionCount: z.number().int().nonnegative(),
   sessionCandidateWindowOmittedCount: z.number().int().nonnegative(),
-}).strict();
+});
 
 export type StoryContextSettings = z.infer<typeof StoryContextSettingsSchema>;
 export type StoryContextSettingsUpdateInput = z.infer<typeof StoryContextSettingsUpdateInputSchema>;

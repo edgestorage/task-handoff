@@ -45,22 +45,22 @@ const snapshot = {
 test("assistant records keep workspace and visibility state outside the base Story model", () => {
   assert.deepEqual(AssistantStorySchema.parse(assistant), assistant);
   assert.deepEqual(AssistantStorySnapshotSchema.parse(snapshot), snapshot);
-  assert.equal(StorySchema.safeParse({ ...story, assistant }).success, false);
-  assert.equal(StoryListSchema.safeParse({ stories: [story], assistant }).success, false);
+  assert.equal("assistant" in StorySchema.parse({ ...story, assistant }), false);
+  assert.equal("assistant" in StoryListSchema.parse({ stories: [story], assistant }), false);
 });
 
-test("assistant writes are strict and revision checked", () => {
+test("assistant writes ignore unknown fields and are revision checked", () => {
   assert.equal(AssistantStoryWorkspaceUpdateInputSchema.safeParse({
     expectedRevision: 2,
     targetInstanceId: "instance_2",
     cwdFolderId: "folder_2",
   }).success, true);
-  assert.equal(AssistantStoryWorkspaceUpdateInputSchema.safeParse({
+  assert.equal("workspacePath" in AssistantStoryWorkspaceUpdateInputSchema.parse({
     expectedRevision: 2,
     targetInstanceId: "instance_2",
     cwdFolderId: "folder_2",
     workspacePath: "/private/path",
-  }).success, false);
+  }), false);
   assert.equal(AssistantStoryVisibilityInputSchema.safeParse({ expectedRevision: 0 }).success, false);
   assert.equal(AssistantStoryVisibilityInputSchema.safeParse({ expectedRevision: 3 }).success, true);
 });

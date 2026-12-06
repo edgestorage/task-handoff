@@ -27,7 +27,7 @@ const CloudAccountSessionStateSchema = z.object({
     requestId: z.string(),
     scope: z.string().optional(),
     code: z.string(),
-  }).strict().optional(),
+  }).optional(),
   updatedAt: z.string().datetime(),
 }).strip();
 

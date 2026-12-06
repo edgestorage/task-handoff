@@ -60,7 +60,7 @@ const AiSessionAttachmentDraftFields = {
 export const AiSessionAttachmentDraftUploadQuerySchema = z.object({
   ...AiSessionAttachmentDraftFields,
   size: z.coerce.number().int().positive().max(AI_SESSION_MAX_ATTACHMENT_BYTES),
-}).strict();
+});
 
 export const AiSessionAttachmentDraftStreamIdSchema = z.string().regex(/^cia_[a-f0-9]{24}$/);
 
@@ -68,11 +68,11 @@ export const AiSessionAttachmentDraftStreamCreateInputSchema = z.object({
   attachmentId: AiSessionAttachmentDraftStreamIdSchema,
   ...AiSessionAttachmentDraftFields,
   size: z.number().int().positive().max(AI_SESSION_MAX_ATTACHMENT_BYTES),
-}).strict();
+});
 
 export const AiSessionAttachmentDraftStreamOffsetQuerySchema = z.object({
   offset: z.coerce.number().int().nonnegative(),
-}).strict();
+});
 
 export const AiSessionAttachmentDraftStreamOffsetSchema = z.object({
   attachmentId: AiSessionAttachmentDraftStreamIdSchema,
@@ -104,7 +104,7 @@ export const AiSessionConversationAttachmentContentStateSchema = z.enum(["availa
 
 export const AiSessionConversationAttachmentSchema = AiSessionMessageAttachmentBaseSchema.extend({
   contentState: AiSessionConversationAttachmentContentStateSchema.default("available"),
-}).strict();
+});
 
 export const AiSessionLifecycleSchema = z.enum([
   "running",
@@ -129,8 +129,7 @@ export const AiSessionToolSchema = z
     name: NonEmptyTrimmedTextSchema.max(120),
     inputPreview: TrimmedTextSchema.max(500).optional(),
     startedAt: DateTimeStringSchema.optional(),
-  })
-  .strict();
+  });
 
 export const AiSessionTimelineActivityStatusSchema = z.enum([
   "running",
@@ -142,18 +141,18 @@ export const AiSessionTimelineActivityStatusSchema = z.enum([
 const AiSessionTimelineItemBaseSchema = z.object({
   id: NonEmptyTrimmedTextSchema.max(240),
   turnId: NonEmptyTrimmedTextSchema.max(240),
-}).strict();
+});
 
 export const AiSessionTimelineUserMessageSchema = AiSessionTimelineItemBaseSchema.extend({
   type: z.literal("user-message"),
   text: z.string(),
   attachments: z.array(AiSessionConversationAttachmentSchema).max(AI_SESSION_MAX_MESSAGE_ATTACHMENTS).optional(),
-}).strict();
+});
 
 export const AiSessionTimelineAgentMessageSchema = AiSessionTimelineItemBaseSchema.extend({
   type: z.literal("ai-message"),
   text: z.string(),
-}).strict();
+});
 
 export const AiSessionTimelineActivitySchema = AiSessionTimelineItemBaseSchema.extend({
   type: z.literal("activity"),
@@ -166,7 +165,7 @@ export const AiSessionTimelineActivitySchema = AiSessionTimelineItemBaseSchema.e
   paths: z.array(NonEmptyTrimmedTextSchema.max(4096)).max(500).optional(),
   exitCode: z.number().int().optional(),
   durationMs: z.number().int().nonnegative().optional(),
-}).strict();
+});
 
 export const AiSessionTimelineItemSchema = z.discriminatedUnion("type", [
   AiSessionTimelineUserMessageSchema,
@@ -179,14 +178,14 @@ export const AiSessionTimelineSchema = z.object({
   providerSessionId: NonEmptyTrimmedTextSchema.max(240),
   items: z.array(AiSessionTimelineItemSchema),
   generatedAt: DateTimeStringSchema,
-}).strict();
+});
 
 export const AiSessionTurnTimelineSchema = z.object({
   sessionId: NonEmptyTrimmedTextSchema.max(120),
   turnId: NonEmptyTrimmedTextSchema.max(240),
   items: z.array(AiSessionTimelineItemSchema),
   generatedAt: DateTimeStringSchema,
-}).strict();
+});
 
 export const AI_SESSION_TOOL_ACTIVITY_WINDOW_MAX_ITEMS = 50;
 
@@ -205,7 +204,7 @@ export const AiSessionToolActivityWindowSchema = z.object({
   total: z.number().int().min(0),
   truncated: z.boolean(),
   generatedAt: DateTimeStringSchema,
-}).strict();
+});
 
 export const AiSessionSubAgentStatusSchema = z.enum([
   "pending-init",
@@ -231,8 +230,7 @@ export const AiSessionSubAgentSchema = z
     activity: AiSessionSubAgentActivitySchema.optional(),
     message: TrimmedTextSchema.max(1000).optional(),
     updatedAt: DateTimeStringSchema,
-  })
-  .strict();
+  });
 
 export function isCurrentAiSessionSubAgent(
   subAgent: Pick<z.infer<typeof AiSessionSubAgentSchema>, "status">,
@@ -252,7 +250,6 @@ export const AiSessionCountersSchema = z
     edits: z.number().int().min(0).default(0),
     approvals: z.number().int().min(0).default(0),
   })
-  .strict()
   .default({ toolCalls: 0, edits: 0, approvals: 0 });
 
 export const AiSessionGoalStatusSchema = z.enum([
@@ -270,7 +267,7 @@ export const AiSessionGoalSchema = z.object({
   tokenBudget: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable(),
   tokensUsed: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   timeUsedSeconds: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
-}).strict();
+});
 
 export const AiSessionApprovalDecisionSchema = z.enum(["allow", "deny", "skip"]);
 export const AiSessionApprovalRequestSchema = z.object({
@@ -324,17 +321,17 @@ export const AiSessionLineageSchema = z.discriminatedUnion("kind", [
     kind: z.literal("fork"),
     parentProviderSessionId: AiSessionParentProviderSessionIdSchema,
     throughTurnId: NonEmptyTrimmedTextSchema.max(240).optional(),
-  }).strict(),
+  }),
   z.object({
     kind: z.literal("subagent"),
     parentProviderSessionId: AiSessionParentProviderSessionIdSchema,
-  }).strict(),
+  }),
   z.object({
     // Ephemeral side chats have no mode field: this version only supports the
     // provider-native temporary fork.
     kind: z.literal("side-chat"),
     parentProviderSessionId: AiSessionParentProviderSessionIdSchema,
-  }).strict(),
+  }),
 ]);
 
 export function isAiSessionSideChatLineage(lineage: Pick<z.infer<typeof AiSessionLineageSchema>, "kind"> | undefined) {
@@ -400,8 +397,8 @@ export const AiSessionMessageAttachmentSchema = z.union([
       type: z.literal("inline"),
       encoding: z.literal("base64"),
       data: z.string().min(1).max(30 * 1024 * 1024),
-    }).strict(),
-  }).strict().superRefine((attachment, context) => {
+    }),
+  }).superRefine((attachment, context) => {
     const maxBytes = attachment.kind === "image" ? AI_SESSION_MAX_ATTACHMENT_BYTES : AI_SESSION_MAX_INLINE_FILE_BYTES;
     if (attachment.size <= 0 || (attachment.kind === "file" ? attachment.size >= maxBytes : attachment.size > maxBytes)) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ["size"], message: `Inline ${attachment.kind} must be between 1 byte and ${maxBytes} bytes.` });
@@ -411,20 +408,20 @@ export const AiSessionMessageAttachmentSchema = z.union([
     source: z.object({
       type: z.literal("runtime-path"),
       path: NonEmptyTrimmedTextSchema.max(4096),
-    }).strict(),
-  }).strict(),
+    }),
+  }),
 ]);
 
 export const AiSessionMessageAttachmentMetaSchema = AiSessionMessageAttachmentBaseSchema.extend({
   sourceType: z.enum(["inline", "runtime-path"]),
-}).strict();
+});
 
 export const AiSessionMessageAttachmentRefSchema = z.union([
   z.object({
     id: NonEmptyTrimmedTextSchema.max(120),
     kind: AiSessionAttachmentKindSchema.optional(),
-    source: z.object({ type: z.literal("upload-ref") }).strict().default({ type: "upload-ref" }),
-  }).strict(),
+    source: z.object({ type: z.literal("upload-ref") }).default({ type: "upload-ref" }),
+  }),
   z.object({
     id: NonEmptyTrimmedTextSchema.max(120),
     kind: AiSessionAttachmentKindSchema,
@@ -435,8 +432,8 @@ export const AiSessionMessageAttachmentRefSchema = z.union([
     source: z.object({
       type: z.literal("runtime-path"),
       path: NonEmptyTrimmedTextSchema.max(4096),
-    }).strict(),
-  }).strict(),
+    }),
+  }),
 ]);
 
 export const AiSessionSendModeSchema = z.enum(["auto", "queue", "steer", "immediate"]);
@@ -460,7 +457,7 @@ export const AiSessionCommandNameSchema = z.enum(["review", "rename", "goal", "c
 export const AiSessionCommandInputSchema = z.object({
   command: AiSessionCommandNameSchema,
   argument: TrimmedTextSchema.max(4000).optional(),
-}).strict().superRefine((input, context) => {
+}).superRefine((input, context) => {
   if (input.command === "rename" && !input.argument) {
     context.addIssue({ code: "custom", path: ["argument"], message: "Rename requires a thread name." });
   }
@@ -473,20 +470,20 @@ export const AiSessionCommandResultSchema = z.object({
   command: AiSessionCommandNameSchema,
   value: z.string().max(4000).optional(),
   turnId: NonEmptyTrimmedTextSchema.max(240).optional(),
-}).strict();
+});
 
 export const AiSessionRenameInputSchema = z.object({
   title: TrimmedTextSchema.max(120),
   expectedTitle: TrimmedTextSchema.max(240).optional(),
   clientRequestId: ClientRequestIdSchema,
-}).strict();
+});
 
 export const AiSessionRenameResultSchema = z.object({
   disposition: z.enum(["renamed", "already-named"]),
   aiSessionId: NonEmptyTrimmedTextSchema.max(120),
   appSessionId: NonEmptyTrimmedTextSchema.max(120).optional(),
   title: TrimmedTextSchema.max(120),
-}).strict();
+});
 
 export const AiSessionLegacyReferenceKindSchema = z.enum(["skill", "app", "plugin", "file", "directory"]);
 export const AiSessionResourceMentionKindSchema = z.enum(["terminal", "ai-session"]);
@@ -609,44 +606,44 @@ export const AiSessionReferenceSchema = z.discriminatedUnion("kind", [
   AiSessionReferenceBaseSchema.extend({
     kind: z.literal("skill"),
     path: NonEmptyTrimmedTextSchema.max(4096).refine(isAiSessionAbsoluteSkillPath, "Skill paths must be absolute."),
-  }).strict(),
+  }),
   AiSessionReferenceBaseSchema.extend({
     kind: z.literal("app"),
     path: TrimmedTextSchema.min(7).max(4096).regex(/^app:\/\/[^\s/]+$/, "App paths must use app://<id>."),
-  }).strict(),
+  }),
   AiSessionReferenceBaseSchema.extend({
     kind: z.literal("plugin"),
     path: TrimmedTextSchema.min(10).max(4096).regex(/^plugin:\/\/[^\s/]+$/, "Plugin paths must use plugin://<id>."),
-  }).strict(),
+  }),
   AiSessionReferenceBaseSchema.extend({
     kind: z.literal("file"),
     path: AiSessionWorkspaceReferencePathSchema,
-  }).strict(),
+  }),
   AiSessionReferenceBaseSchema.extend({
     kind: z.literal("directory"),
     path: AiSessionWorkspaceReferencePathSchema,
-  }).strict(),
+  }),
   AiSessionReferenceBaseSchema.extend({
     kind: z.literal("terminal"),
     path: NonEmptyTrimmedTextSchema.max(4096).refine(
       (value) => isAiSessionResourceMentionPath("terminal", value),
       "Terminal paths must use terminal://<instanceId>/<appSessionId>.",
     ),
-  }).strict(),
+  }),
   AiSessionReferenceBaseSchema.extend({
     kind: z.literal("ai-session"),
     path: NonEmptyTrimmedTextSchema.max(4096).refine(
       (value) => isAiSessionResourceMentionPath("ai-session", value),
       "AI Session paths must use session://<instanceId>/<aiSessionId>.",
     ),
-  }).strict(),
+  }),
   AiSessionReferenceBaseSchema.extend({
     kind: z.literal("browser-tab"),
     path: NonEmptyTrimmedTextSchema.max(4096).refine(
       (value) => isAiSessionBrowserTargetMentionPath(value),
       "Browser tab paths must use browser-tab://<instanceId>/<targetId>.",
     ),
-  }).strict(),
+  }),
 ]);
 
 export const AiSessionReferencesSchema = z.array(AiSessionReferenceSchema).max(AI_SESSION_MAX_REFERENCES).default([]);
@@ -655,7 +652,7 @@ export const AiSessionMentionSpanSchema = z.object({
   start: z.number().int().nonnegative(),
   end: z.number().int().positive(),
   reference: AiSessionReferenceSchema,
-}).strict();
+});
 
 export const AiSessionMentionSpansSchema = z.array(AiSessionMentionSpanSchema).max(AI_SESSION_MAX_MENTION_SPANS);
 
@@ -711,7 +708,7 @@ export const AiSessionUserMessageDetailSchema = z.object({
   text: z.string(),
   attachments: z.array(AiSessionConversationAttachmentSchema).max(AI_SESSION_MAX_MESSAGE_ATTACHMENTS).default([]),
   mentions: z.unknown().optional(),
-}).strict().transform(({ mentions, ...message }) => {
+}).transform(({ mentions, ...message }) => {
   const spans = readAiSessionMentionSpans(message.text, mentions);
   return { ...message, ...(spans ? { mentions: spans } : {}) };
 });
@@ -789,7 +786,7 @@ export const AiSessionMentionCandidateSchema = z.object({
   description: TrimmedTextSchema.max(AI_SESSION_MENTION_DESCRIPTION_MAX_LENGTH).optional(),
   path: NonEmptyTrimmedTextSchema.max(4096),
   icon: TrimmedTextSchema.max(4096).optional(),
-}).strict().superRefine((candidate, context) => {
+}).superRefine((candidate, context) => {
   if (candidate.kind === "skill" && !isAiSessionAbsoluteSkillPath(candidate.path)) {
     context.addIssue({ code: "custom", path: ["path"], message: "Skill paths must be absolute." });
   }
@@ -808,7 +805,7 @@ export const AiSessionMentionDiagnosticSchema = z.object({
   category: z.enum(["skills", "plugins", "apps", "files"]),
   code: NonEmptyTrimmedTextSchema.max(160),
   message: NonEmptyTrimmedTextSchema.max(2000),
-}).strict();
+});
 
 export const AiSessionMentionCatalogSchema = z.object({
   sessionId: NonEmptyTrimmedTextSchema.max(120),
@@ -816,7 +813,7 @@ export const AiSessionMentionCatalogSchema = z.object({
   cwd: NonEmptyTrimmedTextSchema.max(4096),
   candidates: z.array(AiSessionMentionCandidateSchema).max(1000).default([]),
   diagnostics: z.array(AiSessionMentionDiagnosticSchema).max(20).default([]),
-}).strict();
+});
 
 export const AiSessionResourceMentionCandidateSchema = z.object({
   kind: AiSessionResourceMentionKindSchema,
@@ -826,7 +823,7 @@ export const AiSessionResourceMentionCandidateSchema = z.object({
   status: AiSessionResourceMentionStatusSchema,
   cwd: NonEmptyTrimmedTextSchema.max(4096),
   summary: TrimmedTextSchema.max(AI_SESSION_RESOURCE_MENTION_SUMMARY_MAX_LENGTH).optional(),
-}).strict().superRefine((candidate, context) => {
+}).superRefine((candidate, context) => {
   if (!isAiSessionResourceMentionPath(candidate.kind, candidate.path)) {
     context.addIssue({
       code: "custom",
@@ -843,11 +840,11 @@ export const AiSessionResourceMentionCatalogSchema = z.object({
   cwd: NonEmptyTrimmedTextSchema.max(4096),
   query: TrimmedTextSchema.max(240),
   candidates: z.array(AiSessionResourceMentionCandidateSchema).max(AI_SESSION_RESOURCE_MENTION_MAX_CANDIDATES).default([]),
-}).strict();
+});
 
 export const AiSessionResourceMentionQuerySchema = z.object({
   query: TrimmedTextSchema.max(240).default(""),
-}).strict();
+});
 
 export const AiSessionBrowserTargetMentionStatusSchema = z.enum(["ready", "unavailable"]);
 
@@ -860,7 +857,7 @@ export const AiSessionBrowserTargetMentionCandidateSchema = z.object({
   url: NonEmptyTrimmedTextSchema.max(4096),
   status: AiSessionBrowserTargetMentionStatusSchema,
   pageHost: EmbeddedBrowserPageHostSchema,
-}).strict().superRefine((candidate, context) => {
+}).superRefine((candidate, context) => {
   const parsed = parseAiSessionBrowserTargetMentionPath(candidate.path);
   if (!parsed) {
     context.addIssue({
@@ -885,17 +882,17 @@ export const AiSessionBrowserTargetMentionCatalogSchema = z.object({
   sessionId: NonEmptyTrimmedTextSchema.max(120),
   query: TrimmedTextSchema.max(240),
   candidates: z.array(AiSessionBrowserTargetMentionCandidateSchema).max(AI_SESSION_BROWSER_TARGET_MENTION_MAX_CANDIDATES).default([]),
-}).strict();
+});
 
 export type AiSessionBrowserTargetMentionCatalog = z.infer<typeof AiSessionBrowserTargetMentionCatalogSchema>;
 
 export const AiSessionBrowserTargetMentionQuerySchema = z.object({
   query: TrimmedTextSchema.max(240).default(""),
-}).strict();
+});
 
 export const AiSessionTerminalSnapshotQuerySchema = z.object({
   tail: z.coerce.number().int().positive().max(AI_SESSION_TERMINAL_SNAPSHOT_MAX_TAIL_LINES).default(AI_SESSION_TERMINAL_SNAPSHOT_DEFAULT_TAIL_LINES),
-}).strict();
+});
 
 function utf8ByteLength(value: string) {
   return new TextEncoder().encode(value).length;
@@ -917,7 +914,7 @@ export const AiSessionTerminalSnapshotSchema = z.object({
   byteCount: z.number().int().nonnegative().max(AI_SESSION_TERMINAL_SNAPSHOT_MAX_BYTES),
   truncated: z.boolean(),
   capturedAt: DateTimeStringSchema,
-}).strict().superRefine((snapshot, context) => {
+}).superRefine((snapshot, context) => {
   if (snapshot.byteCount !== utf8ByteLength(snapshot.content)) {
     context.addIssue({ code: "custom", path: ["byteCount"], message: "Terminal snapshot byteCount must match content." });
   }
@@ -928,7 +925,7 @@ export const AiSessionTerminalSnapshotSchema = z.object({
 
 export const AiSessionMentionFileSearchInputSchema = z.object({
   query: TrimmedTextSchema.max(240).default(""),
-}).strict();
+});
 
 export const AiSessionMentionFileSearchSchema = z.object({
   sessionId: NonEmptyTrimmedTextSchema.max(120),
@@ -937,7 +934,7 @@ export const AiSessionMentionFileSearchSchema = z.object({
   requestId: NonEmptyTrimmedTextSchema.max(160),
   candidates: z.array(AiSessionMentionCandidateSchema.refine((candidate) => candidate.kind === "file" || candidate.kind === "directory", "File search only returns files and directories.")).max(200).default([]),
   complete: z.boolean().default(false),
-}).strict();
+});
 
 // Creation-scoped mention search has no AI Session yet. Keep it independent from
 // the session catalog/search models so callers never need a synthetic session id.
@@ -947,7 +944,7 @@ export const AiSessionCreationMentionFileSearchSchema = z.object({
   requestId: NonEmptyTrimmedTextSchema.max(160),
   candidates: z.array(AiSessionMentionCandidateSchema.refine((candidate) => candidate.kind === "file" || candidate.kind === "directory", "File search only returns files and directories.")).max(200).default([]),
   complete: z.boolean().default(false),
-}).strict();
+});
 
 const AiSessionMessageBaseSchema = z.object({
   message: TrimmedTextSchema.max(20000),
@@ -961,7 +958,7 @@ const AiSessionMessageBaseSchema = z.object({
 export const AiSessionMessageInputSchema = AiSessionMessageBaseSchema.extend({
   attachments: z.array(AiSessionMessageAttachmentSchema).max(AI_SESSION_MAX_MESSAGE_ATTACHMENTS).default([]),
   references: AiSessionReferencesSchema,
-}).strict().superRefine((message, context) => {
+}).superRefine((message, context) => {
   checkMentionInput(message, context);
   if (!aiSessionMessageHasContent(message)) {
     context.addIssue({
@@ -983,7 +980,7 @@ export const AiSessionMessageInputSchema = AiSessionMessageBaseSchema.extend({
 export const AiSessionMessageRefInputSchema = AiSessionMessageBaseSchema.extend({
   attachments: z.array(AiSessionMessageAttachmentRefSchema).max(AI_SESSION_MAX_MESSAGE_ATTACHMENTS).default([]),
   references: AiSessionReferencesSchema,
-}).strict().superRefine((message, context) => {
+}).superRefine((message, context) => {
   checkMentionInput(message, context);
   if (!aiSessionMessageHasContent(message)) {
     context.addIssue({
@@ -1000,7 +997,7 @@ export const AiSessionRuntimePathSchema = z.object({
     (value) => value.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value),
     "Runtime paths must be absolute in the target controlled instance.",
   ),
-}).strict();
+});
 
 // Public wire identity only. Endpoint, protocol and credentials remain in the
 // controlled instance's private model catalog.
@@ -1015,7 +1012,7 @@ export const AiSessionModelSelectionSchema = z.object({
   modelEntityId: NonEmptyTrimmedTextSchema.max(120),
   modelName: NonEmptyTrimmedTextSchema.max(240),
   modelUpstreamName: NonEmptyTrimmedTextSchema.max(240).optional(),
-}).strict();
+});
 
 /** Stable model identity of a selection; `modelName` is only the display label. */
 export function aiSessionModelSelectionIdentity(selection: AiSessionModelSelection) {
@@ -1069,24 +1066,24 @@ export const AiSessionCreateWorkspaceSelectionSchema = z.discriminatedUnion("typ
   z.object({
     type: z.literal("current-folder"),
     branch: NonEmptyTrimmedTextSchema.max(1024),
-  }).strict(),
+  }),
   z.object({
     type: z.literal("existing-worktree"),
     repositoryContextId: NonEmptyTrimmedTextSchema.max(160),
     worktreeId: NonEmptyTrimmedTextSchema.max(160),
-  }).strict(),
+  }),
   z.object({
     type: z.literal("new-worktree"),
     branchName: NonEmptyTrimmedTextSchema.max(255),
     startRef: NonEmptyTrimmedTextSchema.max(2048),
     expectedSnapshotId: NonEmptyTrimmedTextSchema.max(160),
-  }).strict(),
+  }),
 ]);
 
 export const AiSessionGitSelectionSchema = z.object({
   mode: z.enum(["current-folder", "worktree"]),
   branch: NonEmptyTrimmedTextSchema.max(1024),
-}).strict();
+});
 
 export const AiSessionCreateInputSchema = AiSessionMessageInputSchema.safeExtend({
   agent: AiAgentKindSchema,
@@ -1098,7 +1095,7 @@ export const AiSessionCreateInputSchema = AiSessionMessageInputSchema.safeExtend
   modelSelection: AiSessionModelSelectionSchema.optional(),
   reasoningEffort: AiSessionReasoningEffortSchema.optional(),
   storyId: StoryIdSchema.optional(),
-}).strict();
+});
 
 export const AiSessionCreateRefInputSchema = AiSessionMessageRefInputSchema.safeExtend({
   agent: AiAgentKindSchema,
@@ -1109,87 +1106,87 @@ export const AiSessionCreateRefInputSchema = AiSessionMessageRefInputSchema.safe
   modelSelection: AiSessionModelSelectionSchema.optional(),
   reasoningEffort: AiSessionReasoningEffortSchema.optional(),
   storyId: StoryIdSchema.optional(),
-}).strict();
+});
 
 export const AiSessionModelSelectionInputSchema = z.object({
   clientRequestId: ClientRequestIdSchema,
   modelSelection: AiSessionModelSelectionSchema,
-}).strict();
+});
 
 export const AiSessionModelSelectionActionResponseSchema = z.object({
   sessionId: NonEmptyTrimmedTextSchema.max(120),
   accepted: z.literal(true),
-}).strict();
+});
 
 export const AiSessionReasoningEffortInputSchema = z.object({
   clientRequestId: ClientRequestIdSchema,
   reasoningEffort: AiSessionReasoningEffortSchema,
-}).strict();
+});
 
 export const AiSessionWorkspaceCheckoutInputSchema = z.object({
   cwdFolderId: NonEmptyTrimmedTextSchema.max(120).optional(),
   branch: NonEmptyTrimmedTextSchema.max(1024),
-}).strict();
+});
 
 export const AiSessionReasoningEffortActionResponseSchema = z.object({
   sessionId: NonEmptyTrimmedTextSchema.max(120),
   accepted: z.literal(true),
-}).strict();
+});
 
 export const AiSessionStoryInputSchema = z.object({
   storyId: StoryIdSchema.nullable(),
-}).strict();
+});
 
 export const AiSessionStoryActionResponseSchema = z.object({
   sessionId: NonEmptyTrimmedTextSchema.max(120),
   storyId: StoryIdSchema.optional(),
-}).strict();
+});
 
 export const AiSessionReadResultSchema = z.object({
   sessionId: NonEmptyTrimmedTextSchema.max(120),
   unread: z.boolean(),
-}).strict();
+});
 
 export const AiSessionTranscriptSchema = z.object({
   path: NonEmptyTrimmedTextSchema.max(4096),
   lineCount: z.number().int().nonnegative(),
   tail: z.string(),
-}).strict();
+});
 
 export const AiSessionCreateResultSchema = z.object({
   disposition: z.enum(["created", "already-created"]),
   aiSessionId: NonEmptyTrimmedTextSchema.max(120),
   providerSessionId: NonEmptyTrimmedTextSchema.max(240),
   creationSource: z.literal("ai-session"),
-}).strict();
+});
 
 export const AiSessionForkWorkspaceSchema = z.object({
   mode: z.enum(["current", "managed-worktree"]).default("current"),
-}).strict().default({ mode: "current" });
+}).default({ mode: "current" });
 
 export const AiSessionForkInputSchema = z.object({
   clientRequestId: ClientRequestIdSchema,
   throughTurnId: NonEmptyTrimmedTextSchema.max(240).optional(),
   workspace: AiSessionForkWorkspaceSchema.optional().default({ mode: "current" }),
-}).strict();
+});
 
 export const AiSessionForkResultSchema = z.object({
   disposition: z.enum(["created", "already-created"]),
   aiSessionId: NonEmptyTrimmedTextSchema.max(120),
   providerSessionId: NonEmptyTrimmedTextSchema.max(240),
   creationSource: z.literal("ai-session"),
-}).strict();
+});
 
 export const AiSessionSideChatCreateInputSchema = z.object({
   clientRequestId: ClientRequestIdSchema,
-}).strict();
+});
 
 export const AiSessionSideChatCreateResultSchema = z.object({
   disposition: z.enum(["created", "already-created"]),
   aiSessionId: NonEmptyTrimmedTextSchema.max(120),
   providerSessionId: NonEmptyTrimmedTextSchema.max(240),
   parentAiSessionId: NonEmptyTrimmedTextSchema.max(120),
-}).strict();
+});
 
 export const AiSessionSideChatSummarySchema = z.object({
   aiSessionId: NonEmptyTrimmedTextSchema.max(120),
@@ -1198,17 +1195,17 @@ export const AiSessionSideChatSummarySchema = z.object({
   title: TrimmedTextSchema.max(240).optional(),
   status: AiSessionLifecycleSchema,
   updatedAt: DateTimeStringSchema,
-}).strict();
+});
 
 export const AiSessionSideChatListSchema = z.object({
   items: z.array(AiSessionSideChatSummarySchema).max(50).default([]),
-}).strict();
+});
 
 export const AiSessionSideChatDeleteResultSchema = z.object({
   disposition: z.enum(["deleted", "already-deleted"]),
   aiSessionId: NonEmptyTrimmedTextSchema.max(120),
   parentAiSessionId: NonEmptyTrimmedTextSchema.max(120),
-}).strict();
+});
 
 export const AiSessionSideChatErrorCodeSchema = z.enum([
   "AI_SESSION_SIDE_CHAT_UNSUPPORTED",
@@ -1225,11 +1222,11 @@ export const AiSessionSideChatErrorSchema = z.object({
   code: AiSessionSideChatErrorCodeSchema,
   message: NonEmptyTrimmedTextSchema.max(4000),
   retryable: z.boolean().default(false),
-}).strict();
+});
 
 export const AiSessionOpenAppInputSchema = z.object({
   clientRequestId: ClientRequestIdSchema,
-}).strict();
+});
 
 export const AiSessionOpenAppResultSchema = z.object({
   disposition: z.enum(["opened", "already-open"]),
@@ -1237,24 +1234,24 @@ export const AiSessionOpenAppResultSchema = z.object({
   providerSessionId: NonEmptyTrimmedTextSchema.max(240),
   appSessionId: NonEmptyTrimmedTextSchema.max(120),
   creationSource: AiSessionCreationSourceSchema,
-}).strict();
+});
 
 export const AiSessionCloseInputSchema = z.object({
   clientRequestId: ClientRequestIdSchema,
-}).strict();
+});
 
 export const AiSessionCloseResultSchema = z.object({
   disposition: z.enum(["closed", "already-closed"]),
   aiSessionId: NonEmptyTrimmedTextSchema.max(120),
   providerSessionId: NonEmptyTrimmedTextSchema.max(240),
   creationSource: AiSessionCreationSourceSchema,
-}).strict();
+});
 
 export const AiSessionClearResultSchema = z.object({
   disposition: z.enum(["cleared", "already-cleared"]),
   aiSessionId: NonEmptyTrimmedTextSchema.max(120),
   clearedSessionIds: z.array(NonEmptyTrimmedTextSchema.max(120)),
-}).strict();
+});
 
 export const AiSessionActionErrorSchema = z.object({
   code: z.enum([
@@ -1271,21 +1268,21 @@ export const AiSessionActionErrorSchema = z.object({
   retryable: z.boolean().default(false),
   aiSessionId: NonEmptyTrimmedTextSchema.max(120).optional(),
   providerSessionId: NonEmptyTrimmedTextSchema.max(240).optional(),
-}).strict();
+});
 
 export const AiSessionApprovalInputSchema = z.object({
   decision: AiSessionApprovalDecisionSchema,
   approvalRequestId: NonEmptyTrimmedTextSchema.max(120).optional(),
-}).strict();
+});
 
 export const AiSessionQueueReorderInputSchema = z.object({
   expectedRevision: z.number().int().min(0),
   queueIds: z.array(NonEmptyTrimmedTextSchema.max(120)).max(100),
-}).strict();
+});
 
 export const AiSessionQueuePauseInputSchema = z.object({
   paused: z.boolean(),
-}).strict();
+});
 
 export const AiSessionQueueEditInputSchema = z.object({
   expectedRevision: z.number().int().min(0),
@@ -1293,11 +1290,11 @@ export const AiSessionQueueEditInputSchema = z.object({
   attachments: z.array(z.union([
     z.object({
       id: NonEmptyTrimmedTextSchema.max(120),
-      source: z.object({ type: z.literal("retained") }).strict(),
-    }).strict(),
+      source: z.object({ type: z.literal("retained") }),
+    }),
     AiSessionMessageAttachmentRefSchema,
   ])).max(AI_SESSION_MAX_MESSAGE_ATTACHMENTS).optional(),
-}).strict();
+});
 
 export const AiSessionControlErrorSchema = z.object({
   code: NonEmptyTrimmedTextSchema.max(160),
@@ -1305,7 +1302,7 @@ export const AiSessionControlErrorSchema = z.object({
   instanceId: NonEmptyTrimmedTextSchema.max(160).optional(),
   nodeId: NonEmptyTrimmedTextSchema.max(160).optional(),
   route: NonEmptyTrimmedTextSchema.max(4096).optional(),
-}).strict();
+});
 
 export const AiSessionQueuedMessageSchema = z
   .object({
@@ -1323,7 +1320,6 @@ export const AiSessionQueuedMessageSchema = z
     /** Internal dispatch provenance. Never accepted from or returned to public callers. */
     senderControlPlaneId: NonEmptyTrimmedTextSchema.max(160).optional(),
   })
-  .strict()
   .superRefine((message, context) => {
     if (!aiSessionMessageHasContent(message)) {
       context.addIssue({
@@ -1358,7 +1354,6 @@ export const AiSessionQueueSchema = z
     paused: z.boolean().optional(),
     items: z.array(AiSessionQueuedMessageSchema).max(100).default([]),
   })
-  .strict()
   .default({ revision: 0, pendingCount: 0, items: [] });
 
 export function projectAiSessionQueueMentions(
@@ -1454,8 +1449,7 @@ export const AiSessionContextCompactionSchema = z
     status: z.enum(["running", "completed"]),
     startedAt: DateTimeStringSchema.optional(),
     completedAt: DateTimeStringSchema.optional(),
-  })
-  .strict();
+  });
 
 export const AiSessionTurnSchema = z
   .object({
@@ -1477,8 +1471,7 @@ export const AiSessionTurnSchema = z
     startedAt: DateTimeStringSchema.optional(),
     updatedAt: DateTimeStringSchema.optional(),
     completedAt: DateTimeStringSchema.optional(),
-  })
-  .strict();
+  });
 
 export const AI_SESSION_NEXT_INPUT_SUGGESTION_MAX_CHARS = 160;
 export const AI_SESSION_NEXT_INPUT_SUGGESTION_ERROR_MAX_CHARS = 1_000;
@@ -1494,8 +1487,7 @@ export const AiSessionNextInputSuggestionSchema = z
       ),
     turnId: AiSessionTurnSchema.shape.id,
     generatedAt: DateTimeStringSchema,
-  })
-  .strict();
+  });
 
 export const AiSessionNextInputSuggestionErrorSchema = z
   .object({
@@ -1503,8 +1495,7 @@ export const AiSessionNextInputSuggestionErrorSchema = z
     message: NonEmptyTrimmedTextSchema.max(AI_SESSION_NEXT_INPUT_SUGGESTION_ERROR_MAX_CHARS),
     turnId: AiSessionTurnSchema.shape.id,
     generatedAt: DateTimeStringSchema,
-  })
-  .strict();
+  });
 
 export const AiSessionHistoryTurnSchema = AiSessionTurnSchema.pick({
   id: true,
@@ -1519,7 +1510,7 @@ export const AiSessionHistoryTurnSchema = AiSessionTurnSchema.pick({
   startedAt: true,
   updatedAt: true,
   completedAt: true,
-}).strict();
+});
 
 export const AiSessionStatusSchema = z
   .object({
@@ -1568,8 +1559,7 @@ export const AiSessionStatusSchema = z
     // Owned by the controlled-instance AI session runtime: set when a turn
     // settles without a reader and cleared by the explicit read action.
     unread: z.boolean().default(false),
-  })
-  .strict();
+  });
 
 // Current detail metadata intentionally excludes Turn bodies. Compatibility
 // for v0.0.23 remains at the client boundary, where a legacy AiSessionStatus
@@ -1584,7 +1574,7 @@ export const AiSessionDetailSchema = AiSessionStatusSchema.pick({
   reasoningEffort: true,
   queue: true,
   subAgents: true,
-}).strict();
+});
 
 export const AiSessionTurnIndexEntrySchema = AiSessionTurnSchema.pick({
   id: true,
@@ -1597,25 +1587,25 @@ export const AiSessionTurnIndexEntrySchema = AiSessionTurnSchema.pick({
   completedAt: true,
 }).extend({
   bodyRevision: NonEmptyTrimmedTextSchema.max(64),
-}).strict();
+});
 
 export const AiSessionTurnIndexSchema = z.object({
   sessionId: NonEmptyTrimmedTextSchema.max(120),
   revision: NonEmptyTrimmedTextSchema.max(64),
   turns: z.array(AiSessionTurnIndexEntrySchema).max(50),
-}).strict();
+});
 
 export const AiSessionTurnBodySchema = z.object({
   sessionId: NonEmptyTrimmedTextSchema.max(120),
   revision: NonEmptyTrimmedTextSchema.max(64),
   turn: AiSessionTurnSchema,
-}).strict();
+});
 
 const AiSessionProjectionRevisionSchema = NonEmptyTrimmedTextSchema.max(64);
 const AiSessionProjectionNotModifiedSchema = z.object({
   kind: z.literal("not-modified"),
   revision: AiSessionProjectionRevisionSchema,
-}).strict();
+});
 
 export const AiSessionDetailReadSchema = z.discriminatedUnion("kind", [
   AiSessionProjectionNotModifiedSchema,
@@ -1623,7 +1613,7 @@ export const AiSessionDetailReadSchema = z.discriminatedUnion("kind", [
     kind: z.literal("updated"),
     revision: AiSessionProjectionRevisionSchema,
     detail: AiSessionDetailSchema,
-  }).strict(),
+  }),
 ]);
 
 export const AiSessionTurnIndexReadSchema = z.discriminatedUnion("kind", [
@@ -1632,7 +1622,7 @@ export const AiSessionTurnIndexReadSchema = z.discriminatedUnion("kind", [
     kind: z.literal("updated"),
     revision: AiSessionProjectionRevisionSchema,
     index: AiSessionTurnIndexSchema,
-  }).strict(),
+  }),
 ]);
 
 export const AiSessionTurnBodyReadSchema = z.discriminatedUnion("kind", [
@@ -1641,7 +1631,7 @@ export const AiSessionTurnBodyReadSchema = z.discriminatedUnion("kind", [
     kind: z.literal("updated"),
     revision: AiSessionProjectionRevisionSchema,
     body: AiSessionTurnBodySchema,
-  }).strict(),
+  }),
 ]);
 
 export const AiSessionTimelineReadSchema = z.discriminatedUnion("kind", [
@@ -1650,7 +1640,7 @@ export const AiSessionTimelineReadSchema = z.discriminatedUnion("kind", [
     kind: z.literal("updated"),
     revision: AiSessionProjectionRevisionSchema,
     timeline: AiSessionTimelineSchema,
-  }).strict(),
+  }),
 ]);
 
 export const AiSessionTurnTimelineReadSchema = z.discriminatedUnion("kind", [
@@ -1659,25 +1649,25 @@ export const AiSessionTurnTimelineReadSchema = z.discriminatedUnion("kind", [
     kind: z.literal("updated"),
     revision: AiSessionProjectionRevisionSchema,
     timeline: AiSessionTurnTimelineSchema,
-  }).strict(),
+  }),
 ]);
 
 export const AiSessionTimelineItemRevisionSchema = z.object({
   id: NonEmptyTrimmedTextSchema.max(240),
   revision: AiSessionProjectionRevisionSchema,
-}).strict();
+});
 
 export const AiSessionTimelineVersionedItemSchema = z.object({
   revision: AiSessionProjectionRevisionSchema,
   item: AiSessionTimelineItemSchema,
-}).strict();
+});
 
 // Timeline sync is deliberately stateless on the server: the client sends the
 // revisions it already holds and receives only items that moved. This avoids a
 // server-side replay window without forcing clients to refetch the full body.
 export const AiSessionTimelineSyncInputSchema = z.object({
   knownItems: z.array(AiSessionTimelineItemRevisionSchema).max(10_000).default([]),
-}).strict();
+});
 
 export const AiSessionTimelineSyncReadSchema = z.discriminatedUnion("kind", [
   AiSessionProjectionNotModifiedSchema,
@@ -1685,7 +1675,7 @@ export const AiSessionTimelineSyncReadSchema = z.discriminatedUnion("kind", [
     kind: z.literal("snapshot"),
     revision: AiSessionProjectionRevisionSchema,
     items: z.array(AiSessionTimelineVersionedItemSchema),
-  }).strict(),
+  }),
   z.object({
     kind: z.literal("delta"),
     revision: AiSessionProjectionRevisionSchema,
@@ -1695,7 +1685,7 @@ export const AiSessionTimelineSyncReadSchema = z.discriminatedUnion("kind", [
     // when removed items and tail-appended upserts fully determine the next
     // order; a full ID list is only needed for middle insertion or reordering.
     order: z.array(NonEmptyTrimmedTextSchema.max(240)).optional(),
-  }).strict(),
+  }),
 ]);
 
 export const AiSessionActionResultSchema = z.object({
@@ -1706,21 +1696,21 @@ export const AiSessionActionResultSchema = z.object({
   turnId: NonEmptyTrimmedTextSchema.max(240).optional(),
   providerTurnId: NonEmptyTrimmedTextSchema.max(240).optional(),
   queueId: NonEmptyTrimmedTextSchema.max(120).optional(),
-}).strict();
+});
 
 // Public action acknowledgement. The runtime-owned full session remains an
 // internal reducer result and must not cross HTTP/reverse-proxy boundaries.
 export const AiSessionActionResponseSchema = AiSessionActionResultSchema.omit({ session: true }).extend({
   sessionId: NonEmptyTrimmedTextSchema.max(120),
   messageId: NonEmptyTrimmedTextSchema.max(240).optional(),
-}).strict();
+});
 
 export const AiSessionQueueMutationResponseSchema = z.object({
   sessionId: NonEmptyTrimmedTextSchema.max(120),
   queueRevision: z.number().int().min(0),
   action: z.enum(["retry", "remove", "edit", "reorder", "pause"]),
   queueId: NonEmptyTrimmedTextSchema.max(120).optional(),
-}).strict();
+});
 
 export function projectAiSessionActionResponse(result: z.infer<typeof AiSessionActionResultSchema>) {
   const latestTurn = result.session.turns?.at(-1);
@@ -1779,26 +1769,26 @@ export const AiSessionHistoryItemSchema = z.object({
   cwdFolderId: NonEmptyTrimmedTextSchema.max(120).optional(),
   lastActiveAt: DateTimeStringSchema,
   archivedAt: DateTimeStringSchema,
-}).strict();
+});
 
 export const AiSessionHistoryIndexSchema = z.object({
   schemaVersion: z.literal(1).default(1),
   items: z.array(AiSessionHistoryItemSchema).max(AI_SESSION_HISTORY_MAX_ITEMS).default([]),
-}).strict();
+});
 
 export const AiSessionHistoryListSchema = z.object({
   items: z.array(AiSessionHistoryItemSchema).max(AI_SESSION_HISTORY_MAX_ITEMS).default([]),
-}).strict();
+});
 
 export const AiSessionHistoryDetailSchema = z.object({
   item: AiSessionHistoryItemSchema,
   turns: z.array(AiSessionHistoryTurnSchema).max(50).default([]),
-}).strict();
+});
 
 export const AiSessionResumeInputSchema = z.object({
   modelSelection: AiSessionModelSelectionSchema.optional(),
   reasoningEffort: AiSessionReasoningEffortSchema.optional(),
-}).strict();
+});
 
 export const AiSessionResumeResultSchema = z.object({
   disposition: z.enum(["resumed", "already-open"]),
@@ -1806,7 +1796,7 @@ export const AiSessionResumeResultSchema = z.object({
   providerSessionId: NonEmptyTrimmedTextSchema.max(240),
   appSessionId: NonEmptyTrimmedTextSchema.max(120).optional(),
   creationSource: AiSessionCreationSourceSchema,
-}).strict();
+});
 
 export const AiSessionSummaryTurnSchema = AiSessionTurnSchema.omit({ userMessages: true });
 
@@ -1865,11 +1855,11 @@ export const AiSessionSummarySchema = AiSessionStatusSchema.pick({
   latestTurnRef: z.object({
     id: AiSessionTurnSchema.shape.id,
     bodyRevision: NonEmptyTrimmedTextSchema.max(64),
-  }).strict().optional(),
+  }).optional(),
   turnCount: z.number().int().min(0).optional(),
   subAgentCount: z.number().int().min(0).optional(),
   lastUserMessageAt: DateTimeStringSchema.optional(),
-}).strict();
+});
 
 export const AiSessionsSnapshotSchema = z
   .object({
@@ -1878,8 +1868,7 @@ export const AiSessionsSnapshotSchema = z
     staleCount: z.number().int().min(0).default(0),
     sessions: z.array(AiSessionSummarySchema).default([]),
     updatedAt: DateTimeStringSchema,
-  })
-  .strict();
+  });
 
 export const AiSessionsStateSchema = z
   .object({
@@ -1887,8 +1876,7 @@ export const AiSessionsStateSchema = z
     revision: z.number().int().min(0),
     lastEventAt: DateTimeStringSchema,
     snapshot: AiSessionsSnapshotSchema,
-  })
-  .strict();
+  });
 
 export const InstanceBoardAiSummarySchema = AiSessionsSnapshotSchema.pick({
   runningCount: true,
@@ -1937,31 +1925,27 @@ export const AiSessionEventMetaSchema = z
     traceId: NonEmptyTrimmedTextSchema.max(160),
     generatedAt: DateTimeStringSchema,
     reason: AiSessionEventReasonSchema,
-  })
-  .strict();
+  });
 
 export const AiSessionSnapshotEventSchema = z
   .object({
     meta: AiSessionEventMetaSchema,
     snapshot: AiSessionsSnapshotSchema,
-  })
-  .strict();
+  });
 
 export const AiSessionPatchEventSchema = z
   .object({
     meta: AiSessionEventMetaSchema,
     upserted: z.array(AiSessionSummarySchema).default([]),
     removed: z.array(NonEmptyTrimmedTextSchema.max(120)).default([]),
-  })
-  .strict();
+  });
 
 export const AiSessionRemovedEventSchema = z
   .object({
     meta: AiSessionEventMetaSchema,
     sessionIds: z.array(NonEmptyTrimmedTextSchema.max(120)).default([]),
     expiresAt: DateTimeStringSchema,
-  })
-  .strict();
+  });
 
 export const AiSessionMessageDeltaEventSchema = z
   .object({
@@ -1975,8 +1959,7 @@ export const AiSessionMessageDeltaEventSchema = z
     itemId: NonEmptyTrimmedTextSchema.max(240),
     delta: z.string().min(1),
     generatedAt: DateTimeStringSchema,
-  })
-  .strict();
+  });
 
 export const AiSessionMessagePositionSchema = z.object({
   streamId: NonEmptyTrimmedTextSchema.max(240),
@@ -1997,8 +1980,7 @@ export type AiSessionMessagePosition = z.infer<typeof AiSessionMessagePositionSc
 export type AiSessionActiveMessageRead = z.infer<typeof AiSessionActiveMessageReadSchema>;
 
 export const AiSessionMessageDeltaCompactEventSchema = AiSessionMessageDeltaEventSchema
-  .omit({ instanceId: true, nodeId: true, providerSessionId: true })
-  .strict();
+  .omit({ instanceId: true, nodeId: true, providerSessionId: true });
 
 export function compactAiSessionMessageDeltaEvent(input: AiSessionMessageDeltaEvent) {
   return AiSessionMessageDeltaCompactEventSchema.parse({
@@ -2025,7 +2007,7 @@ export const AiSessionTimelineItemEventSchema = z.object({
   providerSessionId: NonEmptyTrimmedTextSchema.max(240),
   item: AiSessionTimelineItemSchema,
   generatedAt: DateTimeStringSchema,
-}).strict();
+});
 
 export const AiSessionTimelineItemDeltaEventSchema = z.object({
   // Compatibility for v0.0.28: this remains a separate additive transient
@@ -2039,11 +2021,10 @@ export const AiSessionTimelineItemDeltaEventSchema = z.object({
   field: z.literal("output"),
   delta: z.string().min(1),
   generatedAt: DateTimeStringSchema,
-}).strict();
+});
 
 export const AiSessionTimelineItemDeltaCompactEventSchema = AiSessionTimelineItemDeltaEventSchema
-  .omit({ instanceId: true, nodeId: true, providerSessionId: true })
-  .strict();
+  .omit({ instanceId: true, nodeId: true, providerSessionId: true });
 
 export function compactAiSessionTimelineItemDeltaEvent(input: AiSessionTimelineItemDeltaEvent) {
   return AiSessionTimelineItemDeltaCompactEventSchema.parse({
@@ -2076,12 +2057,11 @@ export const AiSessionDeltaResponseSchema = z
     earliestRetainedRevision: z.number().int().min(0),
     syncRequired: z.boolean().default(false),
     events: z.array(z.discriminatedUnion("type", [
-      z.object({ type: z.literal(AiSessionEventType.Snapshot), payload: AiSessionSnapshotEventSchema }).strict(),
-      z.object({ type: z.literal(AiSessionEventType.Patch), payload: AiSessionPatchEventSchema }).strict(),
-      z.object({ type: z.literal(AiSessionEventType.Removed), payload: AiSessionRemovedEventSchema }).strict(),
+      z.object({ type: z.literal(AiSessionEventType.Snapshot), payload: AiSessionSnapshotEventSchema }),
+      z.object({ type: z.literal(AiSessionEventType.Patch), payload: AiSessionPatchEventSchema }),
+      z.object({ type: z.literal(AiSessionEventType.Removed), payload: AiSessionRemovedEventSchema }),
     ])).default([]),
-  })
-  .strict();
+  });
 
 export const AiSessionInstanceSnapshotSchema = z
   .object({
@@ -2090,8 +2070,7 @@ export const AiSessionInstanceSnapshotSchema = z
     aiSessions: AiSessionsSnapshotSchema,
     revision: z.number().int().min(0),
     lastEventAt: DateTimeStringSchema,
-  })
-  .strict();
+  });
 
 // Reconnect sync: the client states the stream it already holds per instance and the
 // server answers with only what moved. Instances the client never mentions come back
@@ -2106,13 +2085,11 @@ export const AiSessionsSyncRequestSchema = z
             instanceId: NonEmptyTrimmedTextSchema.max(160),
             streamId: NonEmptyTrimmedTextSchema.max(240),
             revision: z.number().int().min(0),
-          })
-          .strict(),
+          }),
       )
       .max(200)
       .default([]),
-  })
-  .strict();
+  });
 
 export const AiSessionsSyncResponseSchema = z
   .object({
@@ -2126,14 +2103,12 @@ export const AiSessionsSyncResponseSchema = z
               instanceId: NonEmptyTrimmedTextSchema.max(160),
               streamId: NonEmptyTrimmedTextSchema.max(240),
               delta: AiSessionDeltaResponseSchema,
-            })
-            .strict(),
+            }),
         ]),
       )
       .default([]),
     removedInstanceIds: z.array(NonEmptyTrimmedTextSchema.max(160)).default([]),
-  })
-  .strict();
+  });
 
 export type AiSessionHierarchyConsumer = {
   subagents?: boolean;
@@ -2396,8 +2371,7 @@ export const AiSessionInputBaseSchema = z
     sourcePriority: z.number().int().min(0).max(100).optional(),
     observedAt: DateTimeStringSchema.optional(),
     snapshotVersion: z.number().int().min(0).optional(),
-  })
-  .strict();
+  });
 
 export const AiSessionSnapshotInputSchema = AiSessionInputBaseSchema.extend({
   type: z.literal("snapshot"),
@@ -2432,7 +2406,7 @@ export const AiSessionSnapshotInputSchema = AiSessionInputBaseSchema.extend({
   transcriptPath: TrimmedTextSchema.max(4096).optional(),
   transcriptSize: z.number().int().min(0).optional(),
   replaceActivity: z.boolean().optional(),
-}).strict();
+});
 
 export const AiSessionRealtimeInputSchema = AiSessionInputBaseSchema.extend({
   type: z.literal("event"),
@@ -2462,8 +2436,8 @@ export const AiSessionRealtimeInputSchema = AiSessionInputBaseSchema.extend({
     toolCalls: z.number().int().min(0).optional(),
     edits: z.number().int().min(0).optional(),
     approvals: z.number().int().min(0).optional(),
-  }).strict().optional(),
-}).strict().superRefine((input, context) => {
+  }).optional(),
+}).superRefine((input, context) => {
   if (input.kind === "model-selection") {
     if (!input.modelSelection) {
       context.addIssue({ code: "custom", path: ["modelSelection"], message: "model-selection events require modelSelection" });

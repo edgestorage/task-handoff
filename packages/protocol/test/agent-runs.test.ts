@@ -67,7 +67,7 @@ function run() {
   } as const;
 }
 
-test("Agent Run write schemas reject unknown and server-owned fields", () => {
+test("Agent Run write schemas ignore unknown and server-owned fields", () => {
   const input = {
     clientRequestId: "request_one",
     orchestrationId: "default:agent_one",
@@ -78,11 +78,11 @@ test("Agent Run write schemas reject unknown and server-owned fields", () => {
   assert.equal(AgentRunCreateInputSchema.safeParse(input).success, true);
   // 入口缺省时由编排唯一的顶级节点解析；同时接受显式入口。
   assert.equal(AgentRunCreateInputSchema.safeParse({ ...input, entryAgentId: "agent_one" }).success, true);
-  assert.equal(AgentRunCreateInputSchema.safeParse({ ...input, runId: "run_injected" }).success, false);
-  assert.equal(AgentRunCreateInputSchema.safeParse({ ...input, absolutePath: "/host/private" }).success, false);
-  assert.equal(AgentRunCreateInputSchema.safeParse({ ...input, input: { prompt: "Review", cwd: "/host/private" } }).success, false);
-  assert.equal(AgentRunCreateInputSchema.safeParse({ ...input, provenance: { ...input.provenance, nodeId: "node_one" } }).success, false);
-  assert.equal(AgentRunSchema.safeParse({ ...run(), futureField: true }).success, false);
+  assert.deepEqual(AgentRunCreateInputSchema.parse({ ...input, runId: "run_injected" }), input);
+  assert.deepEqual(AgentRunCreateInputSchema.parse({ ...input, absolutePath: "/host/private" }), input);
+  assert.deepEqual(AgentRunCreateInputSchema.parse({ ...input, input: { prompt: "Review", cwd: "/host/private" } }), { ...input, input: { prompt: "Review" } });
+  assert.deepEqual(AgentRunCreateInputSchema.parse({ ...input, provenance: { ...input.provenance, nodeId: "node_one" } }), input);
+  assert.deepEqual(AgentRunSchema.parse({ ...run(), futureField: true }), run());
 });
 
 test("Agent Run consumer sanitization ignores additive unknown fields recursively", () => {
@@ -147,10 +147,10 @@ test("Manual Agent Run input keeps authenticated provenance server-owned", () =>
     input: { prompt: "Run the release checks" },
   };
   assert.equal(AgentRunManualCreateInputSchema.safeParse(input).success, true);
-  assert.equal(AgentRunManualCreateInputSchema.safeParse({
+  assert.deepEqual(AgentRunManualCreateInputSchema.parse({
     ...input,
     provenance: { source: "control-plane", authorizationSubject: { kind: "control-plane-user", subjectId: "user_other" } },
-  }).success, false);
+  }), input);
   assert.equal(AgentRunCreateInputSchema.safeParse({ ...input, provenance: { source: "control-plane" } }).success, true);
   assert.equal(AgentRunSchema.safeParse({ ...run(), provenance: { source: "control-plane" } }).success, true);
 });
@@ -158,7 +158,7 @@ test("Manual Agent Run input keeps authenticated provenance server-owned", () =>
 test("Node Agent run events exclude nodeId while aggregate events own it", () => {
   const event = { runId: "run_one", revision: 3, run: run() };
   assert.equal(AgentRunChangedEventSchema.safeParse(event).success, true);
-  assert.equal(AgentRunChangedEventSchema.safeParse({ ...event, nodeId: "node_one" }).success, false);
+  assert.deepEqual(AgentRunChangedEventSchema.parse({ ...event, nodeId: "node_one" }), event);
   assert.equal(AgentRunAggregateEventSchema.safeParse({ nodeId: "node_one", event }).success, true);
   assert.equal(AgentRunAggregateEventSchema.safeParse({ event }).success, false);
 });

@@ -194,7 +194,7 @@ const ProxyDiagnosticSchema = z.object({
   activeHttp: z.number().int().nonnegative(),
   activeStreams: z.number().int().nonnegative(),
   activeWebSockets: z.number().int().nonnegative(),
-}).strict();
+});
 
 const ClaimMutationResultSchema = z.record(z.string(), z.unknown());
 

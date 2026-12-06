@@ -24,7 +24,7 @@ export const AssistantProfileSkillSchema = z.object({
   version: z.string().trim().min(1).max(120),
   path: z.string().trim().min(1).max(512),
   sha256: Sha256Schema,
-}).strict().superRefine((skill, context) => {
+}).superRefine((skill, context) => {
   if (!safeSkillPath(skill.path, skill.name)) {
     context.addIssue({
       code: "custom",
@@ -38,7 +38,7 @@ export const AssistantProfileBundleSchema = z.object({
   url: z.string().trim().url().max(2_048),
   sha256: Sha256Schema,
   sizeBytes: z.number().int().positive(),
-}).strict();
+});
 
 export const AssistantProfileManifestSchema = z.object({
   schemaVersion: z.literal(ASSISTANT_PROFILE_SCHEMA_VERSION),
@@ -49,7 +49,7 @@ export const AssistantProfileManifestSchema = z.object({
   promptSha256: Sha256Schema,
   skills: z.array(AssistantProfileSkillSchema).min(1).max(50),
   bundle: AssistantProfileBundleSchema.optional(),
-}).strict().superRefine((manifest, context) => {
+}).superRefine((manifest, context) => {
   const seenPromptFiles = new Set<string>();
   for (const [index, value] of manifest.promptFiles.entries()) {
     const safe = safePromptPath(value);
@@ -80,8 +80,8 @@ export const InstalledAssistantProfileSchema = AssistantProfileManifestSchema.ex
   files: z.array(z.object({
     path: z.string().trim().min(1).max(1_024),
     sha256: Sha256Schema,
-  }).strict()).min(2).max(10_000),
-}).strict();
+  })).min(2).max(10_000),
+});
 
 export type AssistantProfileSkill = z.infer<typeof AssistantProfileSkillSchema>;
 export type AssistantProfileBundle = z.infer<typeof AssistantProfileBundleSchema>;

@@ -171,6 +171,9 @@
       :launchable-apps="[]"
       :node-local-folders="nodeLocalFoldersByNodeId[activeInstance.nodeId] || []"
       :selected-ai-session="selectedSideChatSession"
+      @open-app-session="(instanceId, sessionId) => emit('open-app-session', instanceId, sessionId)"
+      @open-browser-target="(instanceId, targetId) => emit('open-browser-target', instanceId, targetId)"
+      @select-ai-session="(instanceId, sessionId) => emit('select-ai-session', instanceId, sessionId)"
     />
     <div v-else-if="activeResource?.kind === 'side-chat' && isSideChatPending(activeResource)" class="story-resource-empty">
       <LoaderCircle class="story-resource-spinner" :size="28" aria-hidden="true" />
@@ -259,9 +262,12 @@ const emit = defineEmits<{
   openThMiniApp: [instanceId: string, appId: string];
   openThMiniApps: [instanceId: string, aiSessionId: string];
   openBrowser: [instanceId: string, url?: string];
+  "open-app-session": [instanceId: string, sessionId: string];
+  "open-browser-target": [instanceId: string, targetId: string];
   focusAppSession: [instanceId: string, sessionId: string];
   openRepository: [instanceId: string, sessionKind: RepositorySessionKind, sessionId: string, page: StoryRepositoryPage, filePath?: string, cwdFolderId?: string];
   createSideChat: [];
+  "select-ai-session": [instanceId: string, sessionId: string];
 }>();
 const { t } = useI18n();
 

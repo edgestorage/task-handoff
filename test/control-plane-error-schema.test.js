@@ -35,8 +35,8 @@ test("control-plane HTTP error response schema is strict", () => {
   };
 
   assert.deepEqual(ControlPlaneHttpErrorResponseSchema.parse(valid), valid);
-  assert.equal(ControlPlaneHttpErrorResponseSchema.safeParse({ ...valid, extra: true }).success, false);
-  assert.equal(ControlPlaneHttpErrorResponseSchema.safeParse({ error: { ...valid.error, extra: true } }).success, false);
+  assert.deepEqual(ControlPlaneHttpErrorResponseSchema.parse({ ...valid, extra: true }), valid);
+  assert.deepEqual(ControlPlaneHttpErrorResponseSchema.parse({ error: { ...valid.error, extra: true } }), valid);
 });
 
 test("validation failures have a stable code and schema-compatible payload", () => {

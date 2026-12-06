@@ -4,13 +4,21 @@ import test from "node:test";
 
 const label = fs.readFileSync(new URL("../src/components/ai-session/AiSessionMentionLabel.vue", import.meta.url), "utf8");
 
-test("AI Session mentions use the shared tooltip while Terminal and browser tabs keep their detail popover", () => {
-  assert.match(label, /const usesPopover = computed\(\(\) => props\.reference\.kind === "terminal" \|\| props\.reference\.kind === "browser-tab"\);/);
-  assert.match(label, /<Popover v-if="usesPopover">/);
-  assert.match(label, /<TooltipContent class="ai-session-mention-tooltip"[\s\S]*reference\.name[\s\S]*reference\.path/);
+test("resource mentions use an interactive hover card instead of a click popover", () => {
+  assert.match(label, /<HoverCard :open-delay="120" :close-delay="120">/);
+  assert.match(label, /<HoverCardContent class="ai-session-mention-tooltip"[\s\S]*reference\.name[\s\S]*reference\.path/);
+  assert.doesNotMatch(label, /<Popover\b/);
+  assert.doesNotMatch(label, /PopoverTrigger|PopoverContent/);
 });
 
-test("AI Session tooltip mentions preserve canonical navigation on activation", () => {
-  assert.match(label, /const actionable = computed\(\(\) => openable\.value \|\|[\s\S]*props\.reference\.kind === "ai-session"[\s\S]*resourceAction\.value\?\.available/);
-  assert.match(label, /function activate\(\) \{[\s\S]*props\.reference\.kind === "ai-session" && resourceAction\.value\?\.available\) resourceAction\.value\.open\?\.\(\);/);
+test("hover cards expose a localized go-to action for navigable resources", () => {
+  assert.match(label, /const canGoToResource = computed\(\(\) => Boolean\(resourceAction\.value\?\.available && resourceAction\.value\.open\)\);/);
+  assert.match(label, /t\("sessions\.composer\.goTo"\)/);
+  assert.match(label, /@click\.stop="goToResource"/);
+  assert.match(label, /props\.reference\.kind === "browser-tab"[\s\S]*referenceAction\?\.\(props\.reference\)/);
+});
+
+test("resource mention labels preserve canonical navigation on activation", () => {
+  assert.match(label, /const actionable = computed\(\(\) => openable\.value \|\| canGoToResource\.value\);/);
+  assert.match(label, /function activate\(\) \{[\s\S]*else if \(canGoToResource\.value\) resourceAction\.value\?\.open\?\.\(\);/);
 });

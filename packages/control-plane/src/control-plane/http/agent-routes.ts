@@ -56,18 +56,18 @@ import { nodeJson } from "./node-agent-request.ts";
 import type { ControlPlaneAgentAggregator } from "../agents/agent-aggregator.ts";
 import { controlPlaneRequestActor } from "./request-actor.ts";
 
-const NodeQuerySchema = z.object({ nodeId: z.string().trim().min(1).max(120).optional() }).strict();
-const NodeRequiredQuerySchema = z.object({ nodeId: z.string().trim().min(1).max(120) }).strict();
-const AgentRouteSchema = z.object({ agentId: AgentDefinitionIdSchema }).strict();
-const OrchestrationRouteSchema = z.object({ orchestrationId: AgentOrchestrationIdSchema }).strict();
-const RunRouteSchema = z.object({ runId: AgentRunIdSchema }).strict();
-const RunMemberRouteSchema = RunRouteSchema.extend({ memberId: AgentRunMemberIdSchema }).strict();
-const StoryRouteSchema = z.object({ storyId: StoryIdSchema }).strict();
+const NodeQuerySchema = z.object({ nodeId: z.string().trim().min(1).max(120).optional() });
+const NodeRequiredQuerySchema = z.object({ nodeId: z.string().trim().min(1).max(120) });
+const AgentRouteSchema = z.object({ agentId: AgentDefinitionIdSchema });
+const OrchestrationRouteSchema = z.object({ orchestrationId: AgentOrchestrationIdSchema });
+const RunRouteSchema = z.object({ runId: AgentRunIdSchema });
+const RunMemberRouteSchema = RunRouteSchema.extend({ memberId: AgentRunMemberIdSchema });
+const StoryRouteSchema = z.object({ storyId: StoryIdSchema });
 const AgentDeleteQuerySchema = z.object({
   nodeId: z.string().trim().min(1).max(120),
   /** `delete` 同时删除引用该 Agent 的自定义编排；默认只保留（悬挂引用由 UI 标记）。 */
   referencingOrchestrations: z.enum(["keep", "delete"]).optional(),
-}).strict();
+});
 
 function entryKey(agentId: string, orchestrationId: string) {
   return `${agentId}\u001f${orchestrationId}`;
@@ -249,7 +249,7 @@ export function registerAgentRoutes(app: FastifyInstance, service: ControlPlaneS
     const body = z.object({
       nodeId: z.string().trim().min(1).max(120),
       input: AgentDefinitionCreateInputSchema,
-    }).strict().parse(request.body);
+    }).parse(request.body);
     requireAgentCapableNode(service, request, body.nodeId);
     await requireVisibleInstanceOnNode(service, request, body.nodeId, body.input.targetInstanceId);
     const agent = AgentDefinitionSchema.parse(await nodeJson(service, body.nodeId, "/agents", {
@@ -266,7 +266,7 @@ export function registerAgentRoutes(app: FastifyInstance, service: ControlPlaneS
     const body = z.object({
       nodeId: z.string().trim().min(1).max(120),
       input: AgentDefinitionUpdateInputSchema,
-    }).strict().parse(request.body);
+    }).parse(request.body);
     await requireVisibleAgent(service, request, body.nodeId, agentId);
     if (body.input.targetInstanceId) {
       await requireVisibleInstanceOnNode(service, request, body.nodeId, body.input.targetInstanceId);
@@ -309,7 +309,7 @@ export function registerAgentRoutes(app: FastifyInstance, service: ControlPlaneS
     const body = z.object({
       nodeId: z.string().trim().min(1).max(120),
       input: StoryAgentEntrySetUpdateInputSchema,
-    }).strict().parse(request.body);
+    }).parse(request.body);
     requireStoryEntryCapableNode(service, request, body.nodeId);
     await requireStoryOnNode(service, request, body.nodeId, storyId);
 
@@ -373,7 +373,7 @@ export function registerAgentRoutes(app: FastifyInstance, service: ControlPlaneS
     const body = z.object({
       nodeId: z.string().trim().min(1).max(120),
       input: AgentRunCreateInputSchema,
-    }).strict().parse(request.body);
+    }).parse(request.body);
     if (body.input.provenance.source === "control-plane") {
       throw Object.assign(new Error("Control Plane provenance is derived from the authenticated manual-run endpoint."), {
         statusCode: 400,
@@ -398,7 +398,7 @@ export function registerAgentRoutes(app: FastifyInstance, service: ControlPlaneS
     const body = z.object({
       nodeId: z.string().trim().min(1).max(120),
       input: AgentRunManualCreateInputSchema,
-    }).strict().parse(request.body);
+    }).parse(request.body);
     requireManualRunCapableNode(service, request, body.nodeId);
     await requireVisibleOrchestration(service, request, body.nodeId, body.input.orchestrationId);
     const actor = controlPlaneRequestActor(request);
@@ -448,7 +448,7 @@ export function registerAgentRoutes(app: FastifyInstance, service: ControlPlaneS
     const body = z.object({
       nodeId: z.string().trim().min(1).max(120),
       input: AgentRunCancelInputSchema,
-    }).strict().parse(request.body);
+    }).parse(request.body);
     await requireVisibleRun(service, request, body.nodeId, runId);
     const run = sanitizeAgentRun(await nodeJson(service, body.nodeId, `/agent-runs/${encodeURIComponent(runId)}/cancel`, {
       method: "POST",
@@ -501,7 +501,7 @@ export function registerAgentOrchestrationRoutes(app: FastifyInstance, service: 
     const body = z.object({
       nodeId: z.string().trim().min(1).max(120),
       input: AgentOrchestrationCreateInputSchema,
-    }).strict().parse(request.body);
+    }).parse(request.body);
     requireOrchestrationCapableNode(service, request, body.nodeId);
     await Promise.all(body.input.agentIds.map((agentId) => requireVisibleAgent(service, request, body.nodeId, agentId)));
     const orchestration = sanitizeAgentOrchestration(await nodeJson(service, body.nodeId, "/agent-orchestrations", {
@@ -518,7 +518,7 @@ export function registerAgentOrchestrationRoutes(app: FastifyInstance, service: 
     const body = z.object({
       nodeId: z.string().trim().min(1).max(120),
       input: AgentOrchestrationUpdateInputSchema,
-    }).strict().parse(request.body);
+    }).parse(request.body);
     requireOrchestrationCapableNode(service, request, body.nodeId);
     const current = await requireVisibleOrchestration(service, request, body.nodeId, orchestrationId);
     await Promise.all((body.input.agentIds ?? current.agentIds).map((agentId) => requireVisibleAgent(service, request, body.nodeId, agentId)));

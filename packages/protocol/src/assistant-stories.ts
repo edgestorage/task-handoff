@@ -22,7 +22,7 @@ export const AssistantStoryRevisionSchema = z.number().int().min(1);
 export const AssistantStoryWorkspaceSchema = z.object({
   targetInstanceId: InstanceIdSchema,
   cwdFolderId: FolderIdSchema,
-}).strict();
+});
 
 export const AssistantStorySchema = z.object({
   storyId: StoryIdSchema,
@@ -32,25 +32,25 @@ export const AssistantStorySchema = z.object({
   revision: AssistantStoryRevisionSchema,
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
-}).strict();
+});
 
 export const AssistantStorySnapshotSchema = z.object({
   protocolVersion: z.literal(ASSISTANT_STORY_PROTOCOL_VERSION),
   nodeId: NodeIdSchema,
   story: StorySchema,
   assistant: AssistantStorySchema,
-}).strict();
+});
 
 export const AssistantStoryWorkspaceUpdateInputSchema = z.object({
   expectedRevision: AssistantStoryRevisionSchema,
   targetInstanceId: InstanceIdSchema,
   /** The dedicated assistant folder is immutable; this identifies the existing binding. */
   cwdFolderId: FolderIdSchema,
-}).strict();
+});
 
 export const AssistantStoryVisibilityInputSchema = z.object({
   expectedRevision: AssistantStoryRevisionSchema,
-}).strict();
+});
 
 export const AssistantStoryChangedEventType = "assistant-story.changed";
 
@@ -59,12 +59,12 @@ export const AssistantStoryChangedEventSchema = z.object({
   nodeId: NodeIdSchema,
   change: z.enum(["created", "workspace-updated", "hidden", "shown"]),
   revision: AssistantStoryRevisionSchema,
-}).strict();
+});
 
 export const AssistantStoryExecutionPolicySchema = z.discriminatedUnion("assistant", [
   z.object({
     assistant: z.literal(false),
-  }).strict(),
+  }),
   z.object({
     assistant: z.literal(true),
     protocolVersion: z.literal(ASSISTANT_STORY_PROTOCOL_VERSION),
@@ -74,7 +74,7 @@ export const AssistantStoryExecutionPolicySchema = z.discriminatedUnion("assista
     cwdFolderId: FolderIdSchema,
     runtimeCwd: z.string().trim().min(1).max(4096),
     revision: AssistantStoryRevisionSchema,
-  }).strict(),
+  }),
 ]);
 
 const AssistantStoryExecutionPolicyConsumerSchema = z.discriminatedUnion("assistant", [

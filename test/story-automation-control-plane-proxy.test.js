@@ -75,7 +75,7 @@ test("Control Plane strictly proxies Story Automation updates to the selected No
   assert.equal(requests.length, 1);
 });
 
-test("Control Plane rejects invalid Story Automation responses from a Node", async (t) => {
+test("Control Plane ignores unknown Story Automation response fields from a Node", async (t) => {
   const { app } = fixture({ ...automationStatus, privateState: true });
   t.after(() => app.close());
 
@@ -84,7 +84,8 @@ test("Control Plane rejects invalid Story Automation responses from a Node", asy
     url: "/api/stories/story_1/automations/automation_1?nodeId=node_1",
   });
 
-  assert.equal(response.statusCode, 500);
+  assert.equal(response.statusCode, 200);
+  assert.equal("privateState" in response.json().data, false);
 });
 
 test("Control Plane proxies combined Action and Automation creation as one command", async (t) => {

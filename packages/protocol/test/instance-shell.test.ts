@@ -62,7 +62,7 @@ test("client control frames preserve argv boundaries and validate mode-specific 
   assert.throws(() => parseInstanceShellClientControlFrame(JSON.stringify({ type: "start", mode: "exec", tty: false, command: [] })), InstanceShellProtocolError);
   assert.throws(() => parseInstanceShellClientControlFrame(JSON.stringify({ type: "start", mode: "exec", command: ["x"], tty: false, cols: 80 })), InstanceShellProtocolError);
   assert.throws(() => parseInstanceShellClientControlFrame(JSON.stringify({ type: "start", mode: "exec", command: ["x"], tty: false, cols: 0, rows: 24 })), InstanceShellProtocolError);
-  assert.throws(() => parseInstanceShellClientControlFrame(JSON.stringify({ type: "resize", cols: 80, rows: 24, extra: true })), InstanceShellProtocolError);
+  assert.deepEqual(parseInstanceShellClientControlFrame(JSON.stringify({ type: "resize", cols: 80, rows: 24, extra: true })), { type: "resize", cols: 80, rows: 24 });
   assert.throws(() => parseInstanceShellClientControlFrame("not-json"), InstanceShellProtocolError);
   assert.throws(() => parseInstanceShellClientControlFrame("x".repeat(INSTANCE_SHELL_CONTROL_FRAME_MAX_BYTES + 1)), InstanceShellProtocolError);
 });

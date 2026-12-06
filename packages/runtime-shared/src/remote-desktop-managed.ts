@@ -21,9 +21,9 @@ export const DesktopFallbackAttachSchema = z.object({
   actorId: z.string().min(1).max(4096),
   deviceSessionId: z.string().min(1).max(4096),
   captureSelection: DesktopCaptureSelectionSchema,
-}).strict();
-export const DesktopOwnerSchema = z.object({ actorId: z.string().min(1).max(4096), deviceSessionId: z.string().min(1).max(4096) }).strict();
-const base = z.object({ requestId: DesktopRequestIdSchema, owner: DesktopOwnerSchema }).strict();
+});
+export const DesktopOwnerSchema = z.object({ actorId: z.string().min(1).max(4096), deviceSessionId: z.string().min(1).max(4096) });
+const base = z.object({ requestId: DesktopRequestIdSchema, owner: DesktopOwnerSchema });
 const session = base.extend({ viewerSessionId: z.string().min(1).max(4096) });
 export const DesktopAttachSchema = session.extend({ captureSelection: DesktopCaptureSelectionSchema, attachToken: z.string().min(1).max(4096) });
 export const DesktopManagedSchemas = {
@@ -31,18 +31,18 @@ export const DesktopManagedSchemas = {
   reserve: base.extend({ captureSelection: DesktopCaptureSelectionSchema }),
   takeover: session.extend({ captureSelection: DesktopCaptureSelectionSchema }),
   snapshot: session, stop: session,
-  "force-stop": z.object({ requestId: DesktopRequestIdSchema, viewerSessionId: z.string().min(1).max(4096) }).strict(),
-  "settings-get": z.object({}).strict(),
-  "settings-set": z.object({ enabled: z.boolean() }).strict(),
-  "permissions-get": z.object({}).strict(),
-  "permissions-request": z.object({ kind: z.enum(["screen-capture", "input"]) }).strict(),
-  preflight: z.object({}).strict(),
+  "force-stop": z.object({ requestId: DesktopRequestIdSchema, viewerSessionId: z.string().min(1).max(4096) }),
+  "settings-get": z.object({}),
+  "settings-set": z.object({ enabled: z.boolean() }),
+  "permissions-get": z.object({}),
+  "permissions-request": z.object({ kind: z.enum(["screen-capture", "input"]) }),
+  preflight: z.object({}),
 } as const;
 export type DesktopManagedOperation = keyof typeof DesktopManagedSchemas;
 export const DesktopManagedOperationSchema = z.enum(Object.keys(DesktopManagedSchemas) as [DesktopManagedOperation, ...DesktopManagedOperation[]]);
 export const DesktopManagedSignalSchema = z.union([
   DesktopSignalSchema,
-  z.object({ type: z.literal("configureIce"), requestId: DesktopRequestIdSchema, ...DesktopIceConfigSchema.shape }).strict(),
+  z.object({ type: z.literal("configureIce"), requestId: DesktopRequestIdSchema, ...DesktopIceConfigSchema.shape }),
 ]);
 export function desktopManagedEndpoint(operation: DesktopManagedOperation) {
   if (operation === "settings-get") return { method: "GET", path: "/api/internal/remote-desktop/settings" };

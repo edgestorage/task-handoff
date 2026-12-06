@@ -516,9 +516,9 @@ test("story automation create, update and remove follow the declared wire routes
 
   const redundantStoryId = path.join(directory, "automation-redundant-story.json");
   fs.writeFileSync(redundantStoryId, JSON.stringify({ storyId: "story_fake000001", actionId: "action_fake0001", schedule: { scheduleKind: "interval", intervalMs: 3_600_000 } }));
-  const strictConfig = capture();
-  assert.equal(await runCli(["node", "thctl", "story", "automation", "create", "story_fake000001", "--config", redundantStoryId, "--yes"], { store, streams: strictConfig.streams, fetchImpl: fake.fetchImpl, isTty: false }), 2);
-  assert.match(strictConfig.stderr(), /CLI_INVALID_INPUT/);
+  const legacyConfig = capture();
+  assert.equal(await runCli(["node", "thctl", "story", "automation", "create", "story_fake000001", "--config", redundantStoryId, "--dry-run"], { store, streams: legacyConfig.streams, fetchImpl: fake.fetchImpl, isTty: false }), 0, legacyConfig.stderr());
+  assert.equal(JSON.parse(legacyConfig.stdout()).body.input.storyId, "story_fake000001");
 
   const emptyUpdate = path.join(directory, "automation-empty-update.json");
   fs.writeFileSync(emptyUpdate, JSON.stringify({}));

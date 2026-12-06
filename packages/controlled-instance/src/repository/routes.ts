@@ -65,20 +65,20 @@ type RegisterRepositoryRoutesOptions = {
   workspaceMentions?: WorkspaceMentionSource;
 };
 
-const EmptyQuerySchema = z.object({}).strict();
-const DirectoryQuerySchema = z.object({ path: z.string().max(4096).default("") }).strict();
-const FileQuerySchema = z.object({ path: z.string().min(1).max(4096) }).strict();
+const EmptyQuerySchema = z.object({});
+const DirectoryQuerySchema = z.object({ path: z.string().max(4096).default("") });
+const FileQuerySchema = z.object({ path: z.string().min(1).max(4096) });
 const PathSearchQuerySchema = z.object({
   query: z.string().trim().min(1).max(256),
   limit: z.coerce.number().int().min(1).max(200).default(100),
-}).strict();
+});
 const DiffQuerySchema = z.object({
   path: z.string().min(1).max(4096),
   scope: z.enum(["conflict", "staged", "unstaged", "untracked"]),
   byteLimit: z.coerce.number().int().min(1).max(2 * 1024 * 1024).default(512 * 1024),
   includeContext: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
   contextLines: z.coerce.number().int().min(1).max(3_000).default(20),
-}).strict();
+});
 
 export function registerRepositoryRoutes(app: FastifyInstance, options: RegisterRepositoryRoutesOptions) {
   const resolver = new RepositorySessionResolver({
@@ -169,23 +169,23 @@ export function registerRepositoryRoutes(app: FastifyInstance, options: Register
     } catch (error) { return sendRepositoryError(reply, error); }
   });
 
-  const WorkspaceRequestSchema = z.object({ cwd: RepositoryAiSessionWorkspaceInspectSchema.shape.cwd }).strict();
+  const WorkspaceRequestSchema = z.object({ cwd: RepositoryAiSessionWorkspaceInspectSchema.shape.cwd });
   const WorkspaceCreateWorktreeSchema = z.object({
     cwd: RepositoryAiSessionWorkspaceInspectSchema.shape.cwd,
     worktree: RepositoryCreateWorktreeRequestSchema,
-  }).strict();
+  });
   const WorkspaceRemoveWorktreeSchema = z.object({
     cwd: RepositoryAiSessionWorkspaceInspectSchema.shape.cwd,
     removal: RepositoryRemoveWorktreeRequestSchema,
-  }).strict();
+  });
   const WorkspaceMoveWorktreePreflightSchema = z.object({
     cwd: RepositoryAiSessionWorkspaceInspectSchema.shape.cwd,
     preflight: RepositoryMoveWorktreePreflightRequestSchema,
-  }).strict();
+  });
   const WorkspaceMoveWorktreeSchema = z.object({
     cwd: RepositoryAiSessionWorkspaceInspectSchema.shape.cwd,
     move: RepositoryMoveWorktreeRequestSchema,
-  }).strict();
+  });
 
   app.post<{ Body: unknown }>("/api/repository/workspace/worktrees/list", async (request, reply) => {
     try {

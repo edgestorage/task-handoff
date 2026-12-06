@@ -62,30 +62,30 @@ const binding = {
   actorRef: "user_1",
 };
 
-test("TH Mini App debug session inputs are strict while read models tolerate additions", () => {
+test("TH Mini App debug session inputs ignore additions", () => {
   assert.equal(ThMiniAppDebugSessionBindingSchema.safeParse(binding).success, true);
   assert.equal(ThMiniAppDebugSessionBindingSchema.safeParse({ ...binding, revision: 0 }).success, false);
-  assert.equal(ThMiniAppDebugSessionBindingInputSchema.safeParse({ ...binding, webContentsId: 42 }).success, false);
+  assert.equal("webContentsId" in ThMiniAppDebugSessionBindingInputSchema.parse({ ...binding, webContentsId: 42 }), false);
   assert.deepEqual(ThMiniAppDebugSessionBindingSchema.parse({ ...binding, webContentsId: 42 }), binding);
-  assert.equal(ThMiniAppDebugRequestBindingInputSchema.safeParse({
+  assert.equal("future" in ThMiniAppDebugRequestBindingInputSchema.parse({
     instanceId: binding.instanceId,
     appId: binding.appId,
     revision: binding.revision,
     frontendDigest: binding.frontendDigest,
     future: true,
-  }).success, false);
+  }), false);
 });
 
-test("TH Mini App debug access accepts exactly one request mode and rejects identity overrides", () => {
+test("TH Mini App debug access accepts exactly one request mode and ignores identity overrides", () => {
   assert.equal(ThMiniAppDebugAccessInputSchema.safeParse({ appId: "th_mini_app_1", expectedRevision: 2 }).success, true);
   assert.equal(ThMiniAppDebugAccessInputSchema.safeParse({ requestRef: "request_1" }).success, true);
   assert.equal(ThMiniAppDebugAccessInputSchema.safeParse({ appId: "th_mini_app_1" }).success, false);
   assert.equal(ThMiniAppDebugAccessInputSchema.safeParse({ requestRef: "request_1", appId: "th_mini_app_1", expectedRevision: 2 }).success, false);
-  assert.equal(ThMiniAppDebugAccessInputSchema.safeParse({
+  assert.equal("instanceId" in ThMiniAppDebugAccessInputSchema.parse({
     appId: "th_mini_app_1",
     expectedRevision: 2,
     instanceId: "instance_2",
-  }).success, false);
+  }), false);
 });
 
 test("TH Mini App debug ready result exposes one target and no host identity", () => {
@@ -193,7 +193,7 @@ test("TH Mini App debug claims are host-bound and return the same revision bindi
     backendDigest: digest,
   };
   assert.equal(ThMiniAppDebugClaimInputSchema.safeParse({ requestRef: "request_1", hostRef: "host_1" }).success, true);
-  assert.equal(ThMiniAppDebugClaimInputSchema.safeParse({ requestRef: "request_1", hostRef: "host_1", actorRef: "other" }).success, false);
+  assert.deepEqual(ThMiniAppDebugClaimInputSchema.parse({ requestRef: "request_1", hostRef: "host_1", actorRef: "other" }), { requestRef: "request_1", hostRef: "host_1" });
   assert.equal(ThMiniAppDebugClaimResultSchema.safeParse({
     requestRef: "request_1",
     debugSessionRef: "debug_1",
@@ -218,7 +218,7 @@ test("a claimed request is activated into one complete session binding", () => {
     openingLeaseId: binding.openingLeaseId,
   };
   assert.deepEqual(ThMiniAppDebugSessionActivateInputSchema.parse(activate), activate);
-  assert.equal(ThMiniAppDebugSessionActivateInputSchema.safeParse({ ...activate, actorRef: "forged" }).success, false);
+  assert.deepEqual(ThMiniAppDebugSessionActivateInputSchema.parse({ ...activate, actorRef: "forged" }), activate);
 });
 
 test("shared TH Mini App debug fixtures cover both language boundaries", () => {

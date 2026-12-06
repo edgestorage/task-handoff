@@ -26,8 +26,7 @@ export const AppProfileSchema = z
     diskUsageBytes: z.number().int().nonnegative().optional(),
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime(),
-  })
-  .strict();
+  });
 
 export const AppProfileListSchema = z
   .object({
@@ -35,11 +34,10 @@ export const AppProfileListSchema = z
     defaultProfileId: z.string().trim().min(1).max(120),
     profiles: z.array(AppProfileSchema).max(200),
     observedAt: z.string().datetime(),
-  })
-  .strict();
+  });
 
-export const AppProfileCreateInputSchema = z.object({ name: ProfileNameSchema }).strict();
-export const AppProfileRenameInputSchema = z.object({ name: ProfileNameSchema }).strict();
+export const AppProfileCreateInputSchema = z.object({ name: ProfileNameSchema });
+export const AppProfileRenameInputSchema = z.object({ name: ProfileNameSchema });
 
 export type AppProfile = z.infer<typeof AppProfileSchema>;
 export type AppProfileList = z.infer<typeof AppProfileListSchema>;

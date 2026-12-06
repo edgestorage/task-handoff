@@ -5,7 +5,7 @@ import { JsonFile } from "@task-handoff/runtime-shared/persistence/store";
 const SecretKeySchema = z.object({
   version: z.literal(1),
   key: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
-}).strict();
+});
 
 export class ControlPlaneSecretBox {
   private readonly keyFile: JsonFile<{ version: 1; key: string }>;

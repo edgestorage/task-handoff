@@ -221,7 +221,8 @@ test("Node-local Story Agent entry routes expose strict revision-controlled read
       url: `/api/node-agent/stories/${fixture.story.id}/agent-entries`,
       payload: { expectedRevision: updated.json().data.revision, entries: [], nodeId: "node_other" },
     });
-    assert.equal(invalid.statusCode, 400);
+    assert.equal(invalid.statusCode, 200);
+    assert.deepEqual(invalid.json().data.entries, []);
   } finally {
     await app.close();
     await fixture.close();

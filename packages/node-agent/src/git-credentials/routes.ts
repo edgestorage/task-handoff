@@ -13,9 +13,9 @@ import {
 import type { NodeAgentState } from "../state.ts";
 import { NodeGitCredentialRuntimeBroker } from "./runtime-broker.ts";
 
-const CredentialParamsSchema = z.object({ credentialId: z.string().trim().min(1).max(120) }).strict();
-const InstanceParamsSchema = z.object({ id: z.string().trim().min(1).max(120) }).strict();
-const InvocationParamsSchema = InstanceParamsSchema.extend({ invocationId: z.string().trim().min(1).max(120) }).strict();
+const CredentialParamsSchema = z.object({ credentialId: z.string().trim().min(1).max(120) });
+const InstanceParamsSchema = z.object({ id: z.string().trim().min(1).max(120) });
+const InvocationParamsSchema = InstanceParamsSchema.extend({ invocationId: z.string().trim().min(1).max(120) });
 
 function bearerToken(headers: Record<string, unknown>) {
   const authorization = headers.authorization;

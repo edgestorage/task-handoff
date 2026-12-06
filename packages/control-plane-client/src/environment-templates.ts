@@ -7,7 +7,7 @@ const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema }
 const DeleteResultSchema = z.object({
   deleted: z.boolean(),
   templateId: z.string().trim().min(1).max(120),
-}).strict();
+});
 
 export function createControlPlaneEnvironmentTemplatesApi(transport: ControlPlaneClientTransport) {
   const requestData = async <T>(path: string, schema: z.ZodType<T>, init?: RequestInit) => (

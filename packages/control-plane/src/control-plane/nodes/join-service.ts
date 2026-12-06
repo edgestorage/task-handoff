@@ -24,7 +24,7 @@ const CompleteNodeJoinInputSchema = z.object({
   keyId: z.string().trim().min(1).max(160),
   secret: z.string().trim().min(1).max(4096),
   pairedAt: z.string().datetime().optional(),
-}).strict();
+});
 
 type NodeJoinServiceOptions = {
   nodes: ControlPlaneNodeStorage;

@@ -3,14 +3,14 @@ import { DateTimeSchema, IdSchema, LocaleTextSchema, OpaqueSecretSchema, Sha256D
 import { CloudRelayScopesSchema, ControlPlaneResourceAccessSchema } from "./relay.ts";
 import { CONTROL_PLANE_BINDING_PROTOCOL_VERSION, OfficialAudience } from "./versions.ts";
 
-export const ControlPlaneIdentitySchema = z.strictObject({
+export const ControlPlaneIdentitySchema = z.object({
   controlPlaneId: IdSchema,
   algorithm: z.literal("Ed25519"),
   publicKey: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
   fingerprint: Sha256DigestSchema,
 });
 
-export const BindingChallengeCapabilitySchema = z.strictObject({
+export const BindingChallengeCapabilitySchema = z.object({
   protocolVersion: z.literal(CONTROL_PLANE_BINDING_PROTOCOL_VERSION),
   audience: z.literal(OfficialAudience.Binding),
   challengeId: IdSchema,
@@ -23,7 +23,7 @@ export const BindingChallengeCapabilitySchema = z.strictObject({
   expiresAt: DateTimeSchema,
 });
 
-export const BindingConflictSchema = z.strictObject({
+export const BindingConflictSchema = z.object({
   code: z.enum(["CONTROL_PLANE_ALREADY_BOUND", "REVISION_CONFLICT", "REVOCATION_PENDING", "IDENTITY_CLONE_CONFLICT"]),
   controlPlaneId: IdSchema,
   expectedRevision: z.number().int().nonnegative().optional(),
@@ -31,7 +31,7 @@ export const BindingConflictSchema = z.strictObject({
   retryable: z.boolean(),
 });
 
-export const ControlPlaneDirectoryEntrySchema = z.strictObject({
+export const ControlPlaneDirectoryEntrySchema = z.object({
   // Independently upgraded Coordinators may omit relay binding identity.
   bindingId: IdSchema.optional(),
   controlPlaneId: IdSchema,

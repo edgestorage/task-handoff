@@ -47,15 +47,15 @@ test("model entity ids stay stable while content revisions advance", () => {
   assert.equal(ModelConfigSchema.parse({ id, name: "Codex", ...spec, labels: {}, createdAt: timestamp, updatedAt: timestamp }).id, id);
 });
 
-test("node model public records are strict and never accept a key", () => {
+test("node model public records never accept or expose a key", () => {
   const record = {
     id, name: "Codex", endpoint: spec.endpoint, model: spec.model, app: spec.app,
     enabled: true, order: 100, labels: {}, createdAt: timestamp, updatedAt: timestamp,
     keyPreview: "set", keySet: true, referenceCount: 1, revision,
   };
   assert.equal(NodeModelPublicRecordSchema.safeParse(record).success, true);
-  assert.equal(NodeModelPublicRecordSchema.safeParse({ ...record, key: "leaked" }).success, false);
-  assert.equal(NodeModelPublicRecordSchema.safeParse({ ...record, unknown: true }).success, false);
+  assert.equal("key" in NodeModelPublicRecordSchema.parse({ ...record, key: "leaked" }), false);
+  assert.equal("unknown" in NodeModelPublicRecordSchema.parse({ ...record, unknown: true }), false);
 });
 
 test("node copy payload carries the stable entity identity", () => {
@@ -75,10 +75,10 @@ test("model assignments contain only entity ids and no credentials", () => {
     NodeModelAssignmentSchema.parse({ instanceId: "inst_1", codexModelHash: id, updatedAt: timestamp }).modelEntityIds,
     [id],
   );
-  assert.equal(NodeModelAssignmentSchema.safeParse({ ...assignment, key: "leaked" }).success, false);
-  assert.equal(UpdateNodeModelAssignmentSchema.safeParse({
+  assert.equal("key" in NodeModelAssignmentSchema.parse({ ...assignment, key: "leaked" }), false);
+  assert.equal("env" in UpdateNodeModelAssignmentSchema.parse({
     modelSelection: { codexModelHash: id }, codexModelHash: id, env: { OPENAI_API_KEY: "leaked" },
-  }).success, false);
+  }), false);
   assert.deepEqual(UpdateNodeModelAssignmentSchema.parse({
     modelSelection: { codexModelHash: null },
   }).modelSelection, { codexModelHash: null });

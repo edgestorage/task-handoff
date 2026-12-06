@@ -8,8 +8,8 @@ import { assertCan } from "../auth/authorization.ts";
 import { controlPlaneRequestActor } from "./request-actor.ts";
 import { probeGitSshHostKeys } from "../git-credentials/ssh-host-key-probe.ts";
 
-const IdParamsSchema = z.object({ id: z.string().trim().min(1).max(120) }).strict();
-const AssignmentParamsSchema = z.object({ id: z.string().trim().min(1).max(120), credentialId: z.string().trim().min(1).max(120) }).strict();
+const IdParamsSchema = z.object({ id: z.string().trim().min(1).max(120) });
+const AssignmentParamsSchema = z.object({ id: z.string().trim().min(1).max(120), credentialId: z.string().trim().min(1).max(120) });
 
 function requireSecretManager(request: Parameters<typeof controlPlaneRequestActor>[0]) {
   const actor = controlPlaneRequestActor(request);
@@ -49,7 +49,7 @@ export function registerControlPlaneGitCredentialRoutes(app: FastifyInstance, se
   app.post("/api/controlled-instances/:id/git-credential-assignments", async (request, reply) => {
     requireSecretManager(request);
     const instanceId = IdParamsSchema.parse(request.params).id;
-    const input = z.object({ credentialId: z.string().trim().min(1).max(120) }).strict().parse(request.body);
+    const input = z.object({ credentialId: z.string().trim().min(1).max(120) }).parse(request.body);
     return executeApprovedOperation(request, reply, auth, operationApprovals, "git-credential.assign", instanceId, input, [
       { field: "credentialId", value: input.credentialId },
     ], () => service.authorizeInstanceGitCredential(instanceId, input.credentialId), 201);

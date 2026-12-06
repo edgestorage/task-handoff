@@ -169,9 +169,9 @@ test("client App records expose hasBackend but never backend artifact internals"
   };
   assert.equal(publicThMiniApps.ThMiniAppRecordSchema.safeParse(base).success, true);
   assert.equal(publicThMiniApps.ThMiniAppRecordSchema.safeParse({ ...base, hasBackend: undefined }).success, false);
-  assert.equal(publicThMiniApps.ThMiniAppRecordSchema.safeParse({
+  assert.equal("backend" in publicThMiniApps.ThMiniAppRecordSchema.parse({
     ...base,
     backend: { kind: "backend", digest: `sha256:${"c".repeat(64)}`, sizeBytes: 1, fileCount: 1 },
-  }).success, false);
-  assert.equal(publicThMiniApps.ThMiniAppRecordSchema.safeParse({ ...base, instance: {} }).success, false);
+  }), false);
+  assert.equal("instance" in publicThMiniApps.ThMiniAppRecordSchema.parse({ ...base, instance: {} }), false);
 });

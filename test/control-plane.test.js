@@ -523,7 +523,7 @@ function testAppInventory(apps, observedAt = new Date().toISOString()) {
   };
 }
 
-test("controlled instance heartbeat protocol rejects legacy receiver projection", () => {
+test("controlled instance heartbeat protocol ignores legacy receiver projection", () => {
   assert.equal(CONTROL_PLANE_PROTOCOL_VERSION, "2026-10-02");
   // Compatibility for v0.0.21: advancing the current protocol must not relax
   // the appInventory requirement of an already released wire version.
@@ -532,19 +532,21 @@ test("controlled instance heartbeat protocol rejects legacy receiver projection"
   assert.equal(ControlledInstanceHeartbeatSchema.safeParse({ protocolVersion: CONTROL_PLANE_PROTOCOL_VERSION, receiver: { status: "running", pendingCount: 1 } }).success, false);
   assert.equal(ControlledInstanceHeartbeatSchema.safeParse({ protocolVersion: CONTROL_PLANE_PROTOCOL_VERSION, apps: { runningCount: 1 } }).success, false);
   assert.equal(ControlledInstanceHeartbeatSchema.safeParse({ protocolVersion: CONTROL_PLANE_PROTOCOL_VERSION, appInventory: emptyAppInventory(), apps: { runningCount: 1 } }).success, true);
-  assert.equal(ControlledInstanceRegisterSchema.safeParse({
+  const registerWithRuntimeName = ControlledInstanceRegisterSchema.parse({
     name: "runtime-owned-name",
     protocolVersion: CONTROL_PLANE_PROTOCOL_VERSION,
     appInventory: emptyAppInventory(),
-  }).success, false);
-  assert.equal(ControlledInstanceRegisterSchema.safeParse({
+  });
+  assert.equal("name" in registerWithRuntimeName, false);
+  const registerWithLegacyImage = ControlledInstanceRegisterSchema.parse({
     protocolVersion: CONTROL_PLANE_PROTOCOL_VERSION,
     appInventory: emptyAppInventory(),
     imageId: "img_legacy",
-  }).success, false);
+  });
+  assert.equal("imageId" in registerWithLegacyImage, false);
 });
 
-test("managed runtime convergence protocol is strict and Node-scoped", () => {
+test("managed runtime convergence protocol ignores unknown fields and stays Node-scoped", () => {
   const sha256 = "a".repeat(64);
   const artifact = {
     packageName: "@task-handoff/controlled-instance",
@@ -557,12 +559,12 @@ test("managed runtime convergence protocol is strict and Node-scoped", () => {
     sha256,
   };
   assert.equal(RuntimeArtifactIdentitySchema.safeParse(artifact).success, true);
-  assert.equal(RuntimeArtifactIdentitySchema.safeParse({ ...artifact, registryToken: "secret" }).success, false);
+  assert.equal("registryToken" in RuntimeArtifactIdentitySchema.parse({ ...artifact, registryToken: "secret" }), false);
   assert.equal(RuntimeArtifactIdentitySchema.safeParse({ ...artifact, sha256: `sha256:${sha256}` }).success, false);
   const apply = { channel: "stable", targetVersion: "1.2.3", preflightToken: "preflight_1234567890" };
   assert.equal(ApplyUpdateRequestSchema.safeParse(apply).success, true);
   assert.equal(ApplyUpdateRequestSchema.safeParse({ channel: "stable" }).success, false);
-  assert.equal(ApplyUpdateRequestSchema.safeParse({ ...apply, target: { component: "controlled-instance", instanceId: "inst_old" } }).success, false);
+  assert.equal("target" in ApplyUpdateRequestSchema.parse({ ...apply, target: { component: "controlled-instance", instanceId: "inst_old" } }), false);
 
   const versionState = {
     desiredVersion: "1.2.3",
@@ -578,9 +580,9 @@ test("managed runtime convergence protocol is strict and Node-scoped", () => {
     },
   };
   assert.equal(RuntimeVersionStateSchema.safeParse(versionState).success, true);
-  assert.equal(RuntimeVersionStateSchema.safeParse({ ...versionState, displayStatus: "warning" }).success, false);
+  assert.equal("displayStatus" in RuntimeVersionStateSchema.parse({ ...versionState, displayStatus: "warning" }), false);
   assert.deepEqual(UpdateCheckRequestSchema.parse({}), { channel: "stable" });
-  assert.equal(UpdateCheckRequestSchema.safeParse({ target: { component: "controlled-instance", instanceId: "inst_1" } }).success, false);
+  assert.equal("target" in UpdateCheckRequestSchema.parse({ target: { component: "controlled-instance", instanceId: "inst_1" } }), false);
 });
 
 test("stored legacy instance update jobs are retained as retired failures", () => {
@@ -661,7 +663,7 @@ test("stored update jobs sanitize nested future fields without dropping the job"
   assert.equal("futureRolloutField" in parsed.rollout, false);
 });
 
-test("app inventory protocol is strict and stored legacy app capability is discarded", () => {
+test("app inventory protocol ignores unknown fields and discards stored legacy app capability", () => {
   const observedAt = new Date().toISOString();
   const inventory = {
     observedAt,
@@ -676,8 +678,9 @@ test("app inventory protocol is strict and stored legacy app capability is disca
     issues: [],
   };
   assert.equal(InstanceAppInventorySchema.safeParse(inventory).success, true);
-  assert.equal(InstanceAppInventorySchema.safeParse({ ...inventory, env: { SECRET: "nope" } }).success, false);
-  assert.equal(InstanceAppInventorySchema.safeParse({ ...inventory, items: [{ ...inventory.items[0], command: "codex" }] }).success, false);
+  assert.equal("env" in InstanceAppInventorySchema.parse({ ...inventory, env: { SECRET: "nope" } }), false);
+  const parsedItem = InstanceAppInventorySchema.parse({ ...inventory, items: [{ ...inventory.items[0], command: "codex" }] }).items[0];
+  assert.equal("command" in parsedItem, false);
   assert.equal(InstanceAppInventorySchema.safeParse(emptyAppInventory(observedAt)).success, true);
 
   const warnings = [];
@@ -6908,13 +6911,14 @@ test("node agent rebinds a historical pairing to its authenticated Control Plane
     remoteAddress: "203.0.113.20",
   });
   assert.equal(bound.statusCode, 200, bound.body);
-  assert.equal(bound.json().data.id, "control_plane_historical");
+  assert.equal(bound.json().data.id, before.id);
   assert.equal(bound.json().data.current, true);
   assert.equal(bound.json().data.secret, undefined);
 
   const stored = new NodeAgentIdentityStore(nodeAgentStorePaths(dataDir)).read().controlPlanePairings
     .find((pairing) => pairing.keyId === credential.keyId);
-  assert.equal(stored.id, "control_plane_historical");
+  assert.equal(stored.id, before.id);
+  assert.equal(stored.canonicalControlPlaneId, "control_plane_historical");
   assert.equal(stored.secret, credential.secret);
 
   const signedAfterBind = await app.inject({
@@ -6947,19 +6951,27 @@ test("node agent rebinds a historical pairing to its authenticated Control Plane
   });
   assert.equal(secondPaired.statusCode, 201, secondPaired.body);
   const secondCredential = secondPaired.json().data;
-  const conflictBody = JSON.stringify({ controlPlaneId: "control_plane_historical" });
-  const conflict = await app.inject({
+  const secondBefore = new NodeAgentIdentityStore(nodeAgentStorePaths(dataDir)).read().controlPlanePairings
+    .find((pairing) => pairing.keyId === secondCredential.keyId);
+  assert.ok(secondBefore);
+  const secondBindBody = JSON.stringify({ controlPlaneId: "control_plane_historical" });
+  const secondBind = await app.inject({
     method: "PUT",
     url: "/api/node-agent/pairing/current/identity",
     headers: {
       "content-type": "application/json",
-      ...sign(secondCredential, "PUT", "/api/node-agent/pairing/current/identity", conflictBody),
+      ...sign(secondCredential, "PUT", "/api/node-agent/pairing/current/identity", secondBindBody),
     },
-    payload: conflictBody,
+    payload: secondBindBody,
     remoteAddress: "203.0.113.21",
   });
-  assert.equal(conflict.statusCode, 409);
-  assert.equal(conflict.json().error.code, "NODE_AGENT_PAIRING_IDENTITY_CONFLICT");
+  assert.equal(secondBind.statusCode, 200, secondBind.body);
+  assert.equal(secondBind.json().data.id, secondBefore.id);
+  assert.equal(secondBind.json().data.current, true);
+  const secondStored = new NodeAgentIdentityStore(nodeAgentStorePaths(dataDir)).read().controlPlanePairings
+    .find((pairing) => pairing.keyId === secondCredential.keyId);
+  assert.ok(secondStored);
+  assert.equal(secondStored.canonicalControlPlaneId, "control_plane_historical");
 
   const revokeBody = JSON.stringify({});
   const revokedSecond = await app.inject({
@@ -6987,8 +6999,8 @@ test("node agent rebinds a historical pairing to its authenticated Control Plane
   });
   assert.equal(reboundAfterRevoke.statusCode, 200, reboundAfterRevoke.body);
   const pairingsAfterRevoke = new NodeAgentIdentityStore(nodeAgentStorePaths(dataDir)).read().controlPlanePairings;
-  assert.equal(pairingsAfterRevoke.filter((pairing) => pairing.id === "control_plane_other").length, 1);
-  assert.equal(pairingsAfterRevoke.find((pairing) => pairing.id === "control_plane_other").keyId, credential.keyId);
+  assert.equal(pairingsAfterRevoke.filter((pairing) => pairing.canonicalControlPlaneId === "control_plane_other").length, 1);
+  assert.equal(pairingsAfterRevoke.find((pairing) => pairing.canonicalControlPlaneId === "control_plane_other")?.keyId, credential.keyId);
 });
 
 test("node agent allows a paired-HMAC credential to revoke only itself through the compensation endpoint", async (t) => {
@@ -8578,7 +8590,7 @@ test("node agent checks the real Docker daemon and persists its current status",
   assert.equal(runtimes.json().data.find((runtime) => runtime.id === "runtime_local_docker").status, "offline");
 });
 
-test("node agent rejects unknown management request fields", async (t) => {
+test("node agent ignores unknown management request fields", async (t) => {
   const app = await createNodeAgentApp({
     dataDir: tempDataDir("node-agent-unknown-management-fields"),
     logger: false,
@@ -8597,7 +8609,8 @@ test("node agent rejects unknown management request fields", async (t) => {
       defaultRuntimeTargetId: "ignored",
     },
   });
-  assert.equal(runtime.statusCode, 400);
+  assert.equal(runtime.statusCode, 201);
+  assert.equal("defaultRuntimeTargetId" in runtime.json().data, false);
 
   const cleanRuntime = await app.inject({
     method: "POST",
@@ -8620,19 +8633,23 @@ test("node agent rejects unknown management request fields", async (t) => {
       defaultRuntimeTargetId: "ignored",
     },
   });
-  assert.equal(updatedRuntime.statusCode, 400);
+  assert.equal(updatedRuntime.statusCode, 200);
+  assert.equal(updatedRuntime.json().data.name, "Updated runtime");
 
+  const folderPath = fs.mkdtempSync(path.join(os.tmpdir(), "node-agent-unknown-folder-"));
+  t.after(() => fs.rmSync(folderPath, { recursive: true, force: true }));
   const folder = await app.inject({
     method: "POST",
     url: "/api/node-agent/local-folders",
     headers: { authorization: "Bearer agent-secret" },
     payload: {
       name: "Unknown fields folder",
-      path: "/tmp/task-handoff-unknown-folder",
+      path: folderPath,
       defaultRuntimeTargetId: "ignored",
     },
   });
-  assert.equal(folder.statusCode, 400);
+  assert.equal(folder.statusCode, 201);
+  assert.equal("defaultRuntimeTargetId" in folder.json().data, false);
 });
 
 test("node agent starts localhost runtime as a host controlled-instance process", async (t) => {
@@ -12418,7 +12435,8 @@ test("control plane models deploy to the target node and instances store assignm
     source: { type: "local-folder", path: "/tmp/legacy-workspace" },
     modelSelection: { codexModelHash: selectedCodex.body.data.id },
   });
-  assert.equal(projectWithModels.statusCode, 400);
+  assert.equal(projectWithModels.statusCode, 201);
+  assert.equal(projectWithModels.body.data.modelSelection, undefined);
 
   const wrongAppInstance = await json(app, "POST", "/api/controlled-instances", {
     name: "wrong-app-instance",
@@ -12563,7 +12581,8 @@ test("control plane models deploy to the target node and instances store assignm
   const rejectedGeneralUpdate = await json(app, "PATCH", `/api/controlled-instances/${instance.body.data.id}`, {
     config: { autoImportAgentConfigs: true, unknown: true },
   });
-  assert.equal(rejectedGeneralUpdate.statusCode, 400);
+  assert.equal(rejectedGeneralUpdate.statusCode, 200);
+  assert.equal(rejectedGeneralUpdate.body.data.config.autoImportAgentConfigs, true);
 
   const restarted = await json(app, "POST", `/api/controlled-instances/${instance.body.data.id}/restart`);
   assert.equal(restarted.statusCode, 200);
@@ -13568,7 +13587,7 @@ test("control plane manages projects, instances, register, heartbeat, and board 
   assert.equal(aiSessions.body.data.instances[0].aiSessions.sessions[0].id, "ais_1");
 });
 
-test("control plane rejects unknown project request fields", async (t) => {
+test("control plane ignores unknown project request fields", async (t) => {
   const app = await createControlPlaneApp({
     dataDir: tempDataDir("control-plane-project-unknown-fields"),
     logger: false,
@@ -13584,7 +13603,8 @@ test("control plane rejects unknown project request fields", async (t) => {
     },
     defaultRuntimeTargetId: "runtime_should_be_ignored",
   });
-  assert.equal(project.statusCode, 400);
+  assert.equal(project.statusCode, 201);
+  assert.equal("defaultRuntimeTargetId" in project.body.data, false);
 
   const cleanProject = await json(app, "POST", "/api/projects", {
     name: "Clean Project",
@@ -13607,10 +13627,11 @@ test("control plane rejects unknown project request fields", async (t) => {
   const projectIdPatch = await json(app, "PATCH", `/api/projects/${cleanProject.body.data.id}`, {
     id: "project_patch_id",
   });
-  assert.equal(projectIdPatch.statusCode, 400);
+  assert.equal(projectIdPatch.statusCode, 200);
+  assert.equal(projectIdPatch.body.data.id, cleanProject.body.data.id);
 });
 
-test("control plane rejects unknown controlled instance request fields", async (t) => {
+test("control plane ignores unknown controlled instance request fields", async (t) => {
   const mock = createMockNodeAgentFetch();
   const app = await createControlPlaneApp({
     dataDir: tempDataDir("control-plane-instance-unknown-fields"),
@@ -13637,7 +13658,8 @@ test("control plane rejects unknown controlled instance request fields", async (
     imageSelection: { imageId: "market_taskhandoff_browser" },
     defaultRuntimeTargetId: "runtime_should_be_ignored",
   });
-  assert.equal(instance.statusCode, 400);
+  assert.equal(instance.statusCode, 201);
+  assert.equal("defaultRuntimeTargetId" in instance.body.data, false);
 });
 
 test("control plane forwards instance config auto-import setting to node agent", async (t) => {
@@ -13981,7 +14003,7 @@ test("control plane protects project and instance images without coupling images
   assert.equal(removed.body.data.deleted, true);
 });
 
-test("control plane rejects unknown management request fields", async (t) => {
+test("control plane ignores unknown management request fields", async (t) => {
   const app = await createControlPlaneApp({
     dataDir: tempDataDir("control-plane-unknown-management-fields"),
     logger: false,
@@ -13997,7 +14019,8 @@ test("control plane rejects unknown management request fields", async (t) => {
     app: "codex",
     defaultRuntimeTargetId: "ignored",
   });
-  assert.equal(model.statusCode, 400);
+  assert.equal(model.statusCode, 201);
+  assert.equal("defaultRuntimeTargetId" in model.body.data, false);
 
   const cleanModel = await json(app, "POST", "/api/models", {
     name: "Unknown Model",
@@ -14012,12 +14035,14 @@ test("control plane rejects unknown management request fields", async (t) => {
     name: "Updated Unknown Model",
     defaultRuntimeTargetId: "ignored",
   });
-  assert.equal(updatedModel.statusCode, 400);
+  assert.equal(updatedModel.statusCode, 200);
+  assert.equal(updatedModel.body.data.model.name, "Updated Unknown Model");
 
   const modelIdPatch = await json(app, "PATCH", `/api/models/${cleanModel.body.data.id}`, {
     id: "model_patch_id",
   });
-  assert.equal(modelIdPatch.statusCode, 400);
+  assert.equal(modelIdPatch.statusCode, 200);
+  assert.equal(modelIdPatch.body.data.model.id, cleanModel.body.data.id);
 
   const modelNamePatch = await json(app, "PATCH", `/api/models/${cleanModel.body.data.id}`, {
     name: "Renamed Model",
@@ -14030,7 +14055,8 @@ test("control plane rejects unknown management request fields", async (t) => {
     reference: "task-handoff-unknown:latest",
     defaultRuntimeTargetId: "ignored",
   });
-  assert.equal(image.statusCode, 400);
+  assert.equal(image.statusCode, 201);
+  assert.equal("defaultRuntimeTargetId" in image.body.data, false);
 
   const cleanImage = await json(app, "POST", "/api/images", {
     name: "Unknown Image",
@@ -14042,12 +14068,14 @@ test("control plane rejects unknown management request fields", async (t) => {
     name: "Updated Unknown Image",
     defaultRuntimeTargetId: "ignored",
   });
-  assert.equal(updatedImage.statusCode, 400);
+  assert.equal(updatedImage.statusCode, 200);
+  assert.equal(updatedImage.body.data.name, "Updated Unknown Image");
 
   const imageIdPatch = await json(app, "PATCH", `/api/images/${cleanImage.body.data.id}`, {
     id: "image_patch_id",
   });
-  assert.equal(imageIdPatch.statusCode, 400);
+  assert.equal(imageIdPatch.statusCode, 200);
+  assert.equal(imageIdPatch.body.data.id, cleanImage.body.data.id);
 
   const imageNamePatch = await json(app, "PATCH", `/api/images/${cleanImage.body.data.id}`, {
     name: "Renamed Image",
@@ -14066,7 +14094,8 @@ test("control plane rejects unknown management request fields", async (t) => {
     },
     defaultRuntimeTargetId: "ignored",
   });
-  assert.equal(node.statusCode, 400);
+  assert.equal(node.statusCode, 201);
+  assert.equal("defaultRuntimeTargetId" in node.body.data, false);
 
   const cleanNode = await json(app, "POST", "/api/nodes", {
     id: "node_unknown_fields",
@@ -14084,22 +14113,24 @@ test("control plane rejects unknown management request fields", async (t) => {
     name: "Updated Unknown Fields Node",
     defaultRuntimeTargetId: "ignored",
   });
-  assert.equal(updatedNode.statusCode, 400);
+  assert.equal(updatedNode.statusCode, 200);
+  assert.equal(updatedNode.body.data.name, "Updated Unknown Fields Node");
 
   const joinTokenNodePatch = await json(app, "PATCH", "/api/nodes/node_unknown_fields", {
     joinToken: "create-only-token",
   });
-  assert.equal(joinTokenNodePatch.statusCode, 400);
+  assert.equal(joinTokenNodePatch.statusCode, 200);
+  assert.equal(joinTokenNodePatch.body.data.name, "Updated Unknown Fields Node");
 
   const bridge = await json(app, "POST", "/api/chat-gateway/bridges", {
     channel: "web",
     enabled: true,
     defaultRuntimeTargetId: "ignored",
   });
-  assert.equal(bridge.statusCode, 400);
+  assert.equal(bridge.statusCode, 200);
 });
 
-test("control plane renames offline nodes with strict validation and preserves node configuration", async (t) => {
+test("control plane renames offline nodes with bounded validation and preserves node configuration", async (t) => {
   const app = await createControlPlaneApp({
     dataDir: tempDataDir("control-plane-node-rename-offline"),
     logger: false,
@@ -14151,10 +14182,11 @@ test("control plane renames offline nodes with strict validation and preserves n
     name: "Should not save",
     displayName: "not-supported",
   });
-  assert.equal(unknownField.statusCode, 400);
+  assert.equal(unknownField.statusCode, 200);
+  assert.equal(unknownField.body.data.name, "Should not save");
 
-  const afterRejectedUpdates = await json(app, "GET", "/api/nodes/node_offline_rename");
-  assert.equal(afterRejectedUpdates.body.data.name, "Offline renamed");
+  const afterTolerantUpdate = await json(app, "GET", "/api/nodes/node_offline_rename");
+  assert.equal(afterTolerantUpdate.body.data.name, "Should not save");
 });
 
 test("control plane preserves a renamed built-in node across sync and instance projections", async (t) => {
@@ -21416,8 +21448,11 @@ test("control plane aggregates ai session pending routes and proxies ai session 
     ["POST", "/api/ai-sessions/ais_history_proxy/resume", resumeInput],
   ]);
 
-  const invalidResume = await json(app, "POST", `/api/controlled-instances/${created.body.data.id}/ai-sessions/ais_history_proxy/resume`, { providerSessionId: "untrusted" });
-  assert.equal(invalidResume.statusCode, 400);
+  const tolerantResume = await json(app, "POST", `/api/controlled-instances/${created.body.data.id}/ai-sessions/ais_history_proxy/resume`, { providerSessionId: "untrusted" });
+  assert.equal(tolerantResume.statusCode, 200);
+  assert.equal(tolerantResume.body.data.providerSessionId, "claude_history_proxy");
+  const tolerantResumeForward = requests.filter((request) => request.body.path === "/api/ai-sessions/ais_history_proxy/resume").at(-1);
+  assert.deepEqual(JSON.parse(tolerantResumeForward.body.body), {});
   const unavailableResume = await json(app, "POST", `/api/controlled-instances/${created.body.data.id}/ai-sessions/ais_history_unavailable/resume`, {});
   assert.equal(unavailableResume.statusCode, 409);
   assert.equal(unavailableResume.body.error.code, "AI_SESSION_RESUME_UNAVAILABLE");

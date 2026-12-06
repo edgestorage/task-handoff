@@ -18,7 +18,7 @@ import { GitWorkspaceProvisioningInputSchema, type GitWorkspaceProvisioningInput
 const LifecycleRequestSchema = z.object({
   // Compatibility for v0.0.21: control planes only send this after the managed-Git capability gate.
   gitWorkspaceProvisioning: GitWorkspaceProvisioningInputSchema.optional(),
-}).strict().default({});
+}).default({});
 
 type LifecycleState = {
   requireInstance(id: string): ControlledInstance;

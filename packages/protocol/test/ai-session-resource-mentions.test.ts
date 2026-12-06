@@ -141,7 +141,7 @@ test("browser target candidates require matching canonical paths and bounded cat
     candidates: Array.from({ length: AI_SESSION_BROWSER_TARGET_MENTION_MAX_CANDIDATES + 1 }, () => candidate),
   }).success, false);
   assert.deepEqual(AiSessionBrowserTargetMentionQuerySchema.parse({ query: "  docs  " }), { query: "docs" });
-  assert.equal(AiSessionBrowserTargetMentionQuerySchema.safeParse({ query: "docs", extra: true }).success, false);
+  assert.deepEqual(AiSessionBrowserTargetMentionQuerySchema.parse({ query: "docs", extra: true }), { query: "docs" });
 });
 
 test("browser target capabilities are additive and require discovery plus reference binding", () => {
@@ -242,7 +242,7 @@ test("resource candidates and terminal snapshots are bounded wire models", () =>
   assert.deepEqual(AiSessionResourceMentionQuerySchema.parse({}), { query: "" });
   assert.deepEqual(AiSessionResourceMentionQuerySchema.parse({ query: "  build  " }), { query: "build" });
   assert.equal(AiSessionResourceMentionQuerySchema.safeParse({ query: "x".repeat(241) }).success, false);
-  assert.equal(AiSessionResourceMentionQuerySchema.safeParse({ query: "build", extra: true }).success, false);
+  assert.deepEqual(AiSessionResourceMentionQuerySchema.parse({ query: "build", extra: true }), { query: "build" });
 
   const snapshot = {
     instanceId: "ins_0000000000001",

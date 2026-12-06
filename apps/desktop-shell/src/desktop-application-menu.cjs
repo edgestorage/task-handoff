@@ -1,4 +1,4 @@
-const { changeDesktopZoom, DESKTOP_ZOOM_LEVEL_STEP } = require("./desktop-zoom.cjs");
+const { changeDesktopZoom, DESKTOP_ZOOM_STEP } = require("./desktop-zoom.cjs");
 
 const APPLICATION_MENU_LABELS = Object.freeze({
   zh: Object.freeze({
@@ -97,6 +97,6 @@ function installDesktopApplicationMenu(options) {
 module.exports = {
   buildDesktopApplicationMenuTemplate,
   desktopApplicationMenuLabels,
-  desktopApplicationMenuZoomLevelStep: DESKTOP_ZOOM_LEVEL_STEP,
+  desktopApplicationMenuZoomStep: DESKTOP_ZOOM_STEP,
   installDesktopApplicationMenu,
 };

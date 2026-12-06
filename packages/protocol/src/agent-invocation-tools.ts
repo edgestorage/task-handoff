@@ -17,13 +17,13 @@ export type AgentInvocationToolName = z.infer<typeof AgentInvocationToolNameSche
 export const AgentInvocationTargetSchema = z.object({
   agentId: AgentDefinitionIdSchema,
   orchestrationId: AgentOrchestrationIdSchema,
-}).strict();
+});
 export type AgentInvocationTarget = z.infer<typeof AgentInvocationTargetSchema>;
 
 export const AgentInvocationToolGrantSchema = z.object({
   enabledTools: z.array(AgentInvocationToolNameSchema).max(AGENT_INVOCATION_TOOL_NAMES.length),
   allowedTargets: z.array(AgentInvocationTargetSchema).max(50),
-}).strict();
+});
 export type AgentInvocationToolGrant = z.infer<typeof AgentInvocationToolGrantSchema>;
 
 export const AgentInvocationToolInputSchema = z.object({
@@ -32,7 +32,7 @@ export const AgentInvocationToolInputSchema = z.object({
   orchestrationId: AgentOrchestrationIdSchema.optional(),
   prompt: z.string().trim().min(1).max(128_000),
   budget: AgentRunBudgetSchema.optional(),
-}).strict();
+});
 export type AgentInvocationToolInput = z.infer<typeof AgentInvocationToolInputSchema>;
 
 export const AgentInvocationRequestSchema = z.object({
@@ -40,7 +40,7 @@ export const AgentInvocationRequestSchema = z.object({
   // 且从不作为路径或分支名使用，因此这里不再重复约束字符集。
   clientRequestId: ClientRequestIdSchema,
   input: AgentInvocationToolInputSchema,
-}).strict();
+});
 export type AgentInvocationRequest = z.infer<typeof AgentInvocationRequestSchema>;
 
 export const AGENT_INVOCATION_TOOL_DESCRIPTION =

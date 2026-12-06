@@ -128,7 +128,7 @@ export function decodeRelayResponseFrame(raw: Uint8Array): RelayResponseFrame {
 export const RelayBinaryBodySchema = z.object({
   bodyId: z.number().int().positive().max(0xffff_ffff),
   size: z.number().int().nonnegative().max(RELAY_BODY_MAX_TOTAL_BYTES),
-}).strict();
+});
 export type RelayBinaryBody = z.infer<typeof RelayBinaryBodySchema>;
 
 /** `binaryResponse` on a JSON response envelope: metadata for the frames that follow. */
@@ -137,7 +137,7 @@ export const RelayBinaryResponseSchema = z.object({
   size: z.number().int().nonnegative().max(RELAY_BODY_MAX_TOTAL_BYTES),
   contentType: z.string().trim().min(1).max(255).optional(),
   filename: z.string().trim().min(1).max(512).optional(),
-}).strict();
+});
 export type RelayBinaryResponse = z.infer<typeof RelayBinaryResponseSchema>;
 
 /** Receiver acknowledgement: cumulative bytes accepted for one body. */
@@ -145,7 +145,7 @@ export const RelayBodyAckSchema = z.object({
   type: z.literal("body-ack"),
   bodyId: z.number().int().positive().max(0xffff_ffff),
   offset: z.number().int().nonnegative().max(RELAY_BODY_MAX_TOTAL_BYTES),
-}).strict();
+});
 export type RelayBodyAck = z.infer<typeof RelayBodyAckSchema>;
 
 /** Receiver acknowledgement for one download body. */
@@ -153,5 +153,5 @@ export const RelayResponseAckSchema = z.object({
   type: z.literal("response-ack"),
   responseId: z.number().int().positive().max(0xffff_ffff),
   offset: z.number().int().nonnegative().max(RELAY_BODY_MAX_TOTAL_BYTES),
-}).strict();
+});
 export type RelayResponseAck = z.infer<typeof RelayResponseAckSchema>;

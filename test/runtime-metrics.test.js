@@ -144,10 +144,10 @@ test("one missing container does not poison metrics for healthy containers", asy
   assert.equal(published.findLast((entry) => entry.instanceId === "inst_missing").state, "unavailable");
 });
 
-test("resource metrics protocol remains strict", () => {
+test("resource metrics protocol ignores unknown fields", () => {
   const valid = { instanceId: "inst_1", runtimeKind: "docker", state: "available", sampledAt: "2026-07-17T00:00:00.000Z", cpu: { usagePercent: 2.5 } };
   assert.equal(InstanceResourceMetricsSchema.safeParse(valid).success, true);
-  assert.equal(InstanceResourceMetricsSchema.safeParse({ ...valid, secret: "nope" }).success, false);
+  assert.equal("secret" in InstanceResourceMetricsSchema.parse({ ...valid, secret: "nope" }), false);
   assert.equal(InstanceResourceMetricsSchema.safeParse({ ...valid, cpu: { usagePercent: -1 } }).success, false);
 });
 

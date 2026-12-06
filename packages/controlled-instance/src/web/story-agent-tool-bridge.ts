@@ -44,7 +44,7 @@ const InvocationSchema = z.object({
   tool: z.union([StoryAgentToolNameSchema, ThMiniAppAgentToolNameSchema, AgentInvocationToolNameSchema, BrowserAgentToolNameSchema, ThctlInstanceAgentToolNameSchema]),
   arguments: z.unknown().optional(),
   callId: z.string().trim().min(1).max(240).optional(),
-}).strict();
+});
 
 const STORY_AGENT_READ_ONLY_TOOLS = new Set<StoryAgentToolName>([
   "story_list_content",
@@ -241,7 +241,7 @@ export class StoryAgentToolBridge {
     for (const name of BROWSER_AGENT_TOOL_NAMES) {
       server.registerTool(name, {
         description: BROWSER_AGENT_TOOL_DESCRIPTIONS[name],
-        inputSchema: z.object({}).strict(),
+        inputSchema: z.object({}),
         outputSchema: BrowserCdpAccessToolOutputSchema,
       }, async (_args, extra) => {
         const threadId = typeof extra._meta?.threadId === "string" ? extra._meta.threadId : undefined;

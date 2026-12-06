@@ -1159,6 +1159,7 @@
             @resolve-approval="resolveSelectedApproval"
             @sticky-user-message-change="timelineStickyUserMessage = $event"
             @transitioning-change="setDetailConversationTransitioning"
+            @content-will-reveal="applyDetailSessionStartPositionBeforeReveal"
             @continue-from-turn="forkSession(selectedSession, 'current', $event)"
             @save-as-preset="saveTurnAsPresetAction"
           />
@@ -1570,7 +1571,7 @@ import { useAiSessionQueuePlacement } from "../useAiSessionQueuePlacement";
 import { useAiSessionConversationProjection } from "../useAiSessionConversationProjection";
 import { useAiSessionMessageDeltaDemand, useAiSessionTimelineDemand } from "../useAiSessionEventDemand";
 import AiSessionTimelineView from "../../../components/ai-session/AiSessionTimelineView.vue";
-import { aiSessionMentionNavigationTarget, aiSessionMentionSessionId, terminalMentionAppSessionId, type AiSessionMentionReferenceAction } from "../../../components/ai-session/resourceMentionNavigation";
+import { aiSessionMentionNavigationTarget, aiSessionMentionSessionId, browserTabMentionNavigationTarget, terminalMentionAppSessionId, type AiSessionMentionReferenceAction } from "../../../components/ai-session/resourceMentionNavigation";
 import StoryPresetActionDialog from "../story/StoryPresetActionDialog.vue";
 import { mentionMessageForBindings, type AiSessionMentionBinding } from "../../../components/ai-session/mentions";
 import { aiSessionCreationMentionContext, aiSessionSessionMentionContext, desktopRuntimePathAccess } from "../../../components/ai-session/useAiSessionMentions";
@@ -1776,6 +1777,7 @@ const emit = defineEmits<{
   launchApp: [instance: InstanceBoardItem, appId: string, cwdFolderId?: string, options?: Record<string, unknown>];
   openAiSessionApp: [instance: InstanceBoardItem, session?: AiSessionSummary];
   openAppSession: [instanceId: string, sessionId: string];
+  openBrowserTarget: [instanceId: string, targetId: string];
   openThMiniApp: [instanceId: string, appId: string];
   openRepositoryWorkspace: [target: RepositoryWorkspaceTabTarget];
   selectAiSession: [instanceId: string, sessionId: string];
@@ -2841,9 +2843,18 @@ function applyDetailTransitionState(transitioning: boolean) {
   });
 }
 
+function applyDetailSessionStartPositionBeforeReveal() {
+  applyPendingDetailSessionStartPosition(true);
+}
+
 function applyDetailSessionStartPosition() {
+  applyPendingDetailSessionStartPosition(false);
+}
+
+function applyPendingDetailSessionStartPosition(ignoreTransition: boolean) {
   const viewport = detailScrollViewport;
-  if (!viewport || !detailStartScrollPending || detailScrollLayoutPending || detailTransitioning.value) return;
+  if (!viewport || !detailStartScrollPending || detailScrollLayoutPending) return;
+  if (detailTransitioning.value && !ignoreTransition) return;
   detailStartScrollPending = false;
   if (effectiveTimelineViewMode.value === "full") {
     scrollFollow?.jumpLatest();
@@ -4586,6 +4597,13 @@ function resourceMentionReferenceAction(reference: AiSessionReference): AiSessio
     return {
       available: Boolean(target),
       ...(target ? { open: () => emit("selectAiSession", target.instanceId, target.sessionId) } : {}),
+    };
+  }
+  if (reference.kind === "browser-tab") {
+    const target = browserTabMentionNavigationTarget(reference);
+    return {
+      available: Boolean(target),
+      ...(target ? { open: () => emit("openBrowserTarget", target.instanceId, target.targetId) } : {}),
     };
   }
   return undefined;

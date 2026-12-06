@@ -11,16 +11,16 @@ import { AiSessionTerminalSnapshotQuerySchema, AiSessionTerminalSnapshotSchema }
 import type { ControlPlaneClientTransport } from "./transport.ts";
 import { binaryUnsupported } from "./errors.ts";
 
-const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema }).strict();
+const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema });
 const LaunchAppSessionInputSchema = z.object({
   appId: z.string().trim().min(1).max(120),
   cwdFolderId: z.string().trim().min(1).max(120).optional(),
   /** 目标实例内的绝对工作目录；与 cwdFolderId 二选一。 */
   cwd: z.string().trim().min(1).max(512).optional(),
-}).strict();
+});
 const RenameAppSessionInputSchema = z.object({
   title: z.string().trim().min(1).max(120),
-}).strict();
+});
 
 export const ControlPlaneAppSessionsSchema = z.object({
   updatedAt: z.string().datetime(),
@@ -30,8 +30,8 @@ export const ControlPlaneAppSessionsSchema = z.object({
     appSessions: AppSessionsSnapshotSchema,
     revision: z.number().int().nonnegative().optional(),
     lastEventAt: z.string().datetime().optional(),
-  }).strict()),
-}).strict();
+  })),
+});
 
 export function createControlPlaneAppSessionsApi(transport: ControlPlaneClientTransport) {
   const requestData = async <T>(path: string, schema: z.ZodType<T>, init?: RequestInit) => (

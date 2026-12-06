@@ -19,7 +19,7 @@ export const NodeRelayRegistryStatusSchema = z.enum(["active", "suspended", "rev
  * The only node fields the cloud may hold or project. Endpoints, credentials and
  * business state stay out; the handle is opaque and resolves to nothing by itself.
  */
-export const NodeRelayRegistryProjectionSchema = z.strictObject({
+export const NodeRelayRegistryProjectionSchema = z.object({
   nodeHandle: NodeRelayHandleSchema,
   displayName: z.string().trim().min(1).max(160).optional(),
   publicKeyFingerprint: Sha256DigestSchema,
@@ -38,7 +38,7 @@ export const NodeRelayRegistryProjectionSchema = z.strictObject({
  * onboarding hint carries the Control Plane that generated the command so the
  * cloud can notify it once the node binds; the hint never becomes registry state.
  */
-export const NodeRelayBindingTokenIssueRequestSchema = z.strictObject({
+export const NodeRelayBindingTokenIssueRequestSchema = z.object({
   displayName: z.string().trim().min(1).max(160).optional(),
   onboardingControlPlaneId: IdSchema.optional(),
   onboardingBindingRevision: z.number().int().positive().optional(),
@@ -46,7 +46,7 @@ export const NodeRelayBindingTokenIssueRequestSchema = z.strictObject({
   if (Boolean(value.onboardingControlPlaneId) !== Boolean(value.onboardingBindingRevision)) context.addIssue({ code: "custom", message: "onboarding hint requires both controlPlaneId and bindingRevision" });
 });
 
-export const NodeRelayBindingTokenIssueSchema = z.strictObject({
+export const NodeRelayBindingTokenIssueSchema = z.object({
   tokenId: IdSchema,
   expiresAt: DateTimeSchema,
   /** Full install/CLI command, rendered once and never returned by list endpoints. */
@@ -58,7 +58,7 @@ export const NodeRelayBindingTokenIssueSchema = z.strictObject({
   bindingToken: OpaqueSecretSchema.optional(),
 });
 
-export const NodeRelayBindingRedemptionRequestSchema = z.strictObject({
+export const NodeRelayBindingRedemptionRequestSchema = z.object({
   token: OpaqueSecretSchema,
   /** Stable Node Agent identity, forwarded to the claiming Control Plane. */
   nodeId: IdSchema.optional(),
@@ -67,12 +67,12 @@ export const NodeRelayBindingRedemptionRequestSchema = z.strictObject({
   displayName: z.string().trim().min(1).max(160).optional(),
 });
 
-export const NodeRelayCredentialSchema = z.strictObject({
+export const NodeRelayCredentialSchema = z.object({
   credential: OpaqueSecretSchema,
   expiresAt: DateTimeSchema,
 });
 
-export const NodeRelayBindingRedemptionSchema = z.strictObject({
+export const NodeRelayBindingRedemptionSchema = z.object({
   nodeHandle: NodeRelayHandleSchema,
   accountId: IdSchema,
   /** The cloud origin the node pins its trust to; never contains the token. */
@@ -84,11 +84,11 @@ export const NodeRelayBindingRedemptionSchema = z.strictObject({
    * shipped once at redemption so the node pins a trust anchor instead of
    * trusting whatever arrives over the same channel as the grant.
    */
-  serviceSigningKey: z.strictObject({ kid: z.string().trim().min(1).max(160), publicKey: PublicKeySchema }).optional(),
+  serviceSigningKey: z.object({ kid: z.string().trim().min(1).max(160), publicKey: PublicKeySchema }).optional(),
 });
 
 /** Credential-authenticated node requests: renewal and node-side unbind share this shape. */
-export const NodeRelayCredentialRequestSchema = z.strictObject({
+export const NodeRelayCredentialRequestSchema = z.object({
   credential: OpaqueSecretSchema,
 });
 export const NodeRelayCredentialRenewalRequestSchema = NodeRelayCredentialRequestSchema;
@@ -100,7 +100,7 @@ export const NodeRelayCredentialRenewalRequestSchema = NodeRelayCredentialReques
  * control-plane attach audience.
  */
 export const RelayNodeChannelAttachRoleSchema = z.enum(["node-agent", "control-plane"]);
-export const RelayNodeChannelAttachCapabilitySchema = z.strictObject({
+export const RelayNodeChannelAttachCapabilitySchema = z.object({
   protocolVersion: z.literal(RELAY_FRAMING_PROTOCOL_VERSION),
   channelKind: z.literal("node"),
   audience: z.enum([OfficialAudience.RelayNodeAgentAttach, OfficialAudience.RelayControlPlaneAttach]),
@@ -113,7 +113,7 @@ export const RelayNodeChannelAttachCapabilitySchema = z.strictObject({
   bindingRevision: z.number().int().positive(),
   nodeHandle: NodeRelayHandleSchema,
   trafficClass: TrafficClassSchema,
-  rateLimit: z.strictObject({ bytesPerSecond: z.number().int().positive(), burstBytes: z.number().int().positive() }).optional(),
+  rateLimit: z.object({ bytesPerSecond: z.number().int().positive(), burstBytes: z.number().int().positive() }).optional(),
   maxConcurrentChannels: z.number().int().positive().optional(),
   nonce: z.string().min(16).max(256),
   issuedAt: DateTimeSchema,
@@ -130,7 +130,7 @@ export const RelayNodeChannelAttachCapabilitySchema = z.strictObject({
  * Cloud-signed claim grant. The node verifies it (canonical JSON + Ed25519) to
  * authorize exactly one (nodeHandle, controlPlaneId, bindingRevision) channel.
  */
-export const NodeRelayClaimGrantPayloadSchema = z.strictObject({
+export const NodeRelayClaimGrantPayloadSchema = z.object({
   protocolVersion: z.literal(RELAY_FRAMING_PROTOCOL_VERSION),
   audience: z.literal(OfficialAudience.RelayNodeClaimGrant),
   grantId: IdSchema,
@@ -198,7 +198,7 @@ export function parseNodeRelayFailedControlPlaneIds(value: string | undefined) {
 }
 
 /** The allocation the node fetches for itself (credential-authenticated node API). */
-export const NodeRelayNodeAllocationSchema = z.strictObject({
+export const NodeRelayNodeAllocationSchema = z.object({
   allocationId: IdSchema,
   relayId: IdSchema,
   relayRegion: z.string().trim().min(1).max(80),
@@ -209,7 +209,7 @@ export const NodeRelayNodeAllocationSchema = z.strictObject({
 });
 
 /** The allocation the Coordinator pushes to the claiming Control Plane. */
-export const NodeRelayAllocationEventSchema = z.strictObject({
+export const NodeRelayAllocationEventSchema = z.object({
   type: z.literal("node-relay-allocation"),
   protocolVersion: z.literal(OUTBOUND_CONNECTION_PROTOCOL_VERSION),
   allocationId: IdSchema,
@@ -243,14 +243,14 @@ export const NodeRelayAllocationEventSchema = z.strictObject({
  * Relay attach was already consumed asks for a fresh allocation; otherwise the
  * Coordinator may reuse a live lease so repeated polls stay idempotent.
  */
-export const NodeRelayAllocationRequestSchema = z.strictObject({
+export const NodeRelayAllocationRequestSchema = z.object({
   /** Stable Node Agent identity, used to backfill bindings created before it was recorded. */
   nodeId: IdSchema.optional(),
   controlPlaneId: IdSchema.optional(),
   refreshControlPlaneIds: z.array(IdSchema).max(8).optional(),
 });
 
-export const NodeRelayAllocationResponseSchema = z.strictObject({
+export const NodeRelayAllocationResponseSchema = z.object({
   allocations: z.array(NodeRelayNodeAllocationSchema),
 });
 
@@ -260,7 +260,7 @@ export const NODE_RELAY_PROBE_SAMPLE_COUNT = 2;
 export const NODE_RELAY_PROBE_BUDGET_MS = 1_200;
 export const NODE_RELAY_ADAPTIVE_SELECTION_UNSUPPORTED_CODE = "NODE_RELAY_ADAPTIVE_SELECTION_UNSUPPORTED";
 
-export const NodeRelayProbeTargetSchema = z.strictObject({
+export const NodeRelayProbeTargetSchema = z.object({
   relayId: IdSchema,
   relayUrl: z.string().url(),
 });
@@ -270,14 +270,14 @@ export const NodeRelayProbeTargetSchema = z.strictObject({
  * hint, server score, claim grant or attach capability: those stay server-side
  * until one winner has been selected.
  */
-export const NodeRelayProbeTargetsRequestSchema = z.strictObject({
+export const NodeRelayProbeTargetsRequestSchema = z.object({
   /** Client-owned response budget, bounded by the shared target limit. */
   maxTargets: z.number().int().min(1).max(NODE_RELAY_PROBE_TARGET_LIMIT).optional(),
   nodeId: IdSchema.optional(),
   controlPlaneIds: z.array(IdSchema).max(8).optional(),
 });
 
-export const NodeRelayProbeTargetsResponseSchema = z.strictObject({
+export const NodeRelayProbeTargetsResponseSchema = z.object({
   targets: z.array(NodeRelayProbeTargetSchema).max(NODE_RELAY_PROBE_TARGET_LIMIT),
 });
 
@@ -285,7 +285,7 @@ export const NodeRelayProbeTargetsResponseSchema = z.strictObject({
  * Numeric and sample bounds are validated again by the Coordinator and invalid
  * rows are ignored, so one malformed measurement cannot fail a whole reconnect.
  */
-export const NodeRelayProbeMeasurementSchema = z.strictObject({
+export const NodeRelayProbeMeasurementSchema = z.object({
   relayId: IdSchema,
   rttMs: z.number().finite().nonnegative().optional(),
   sampleCount: z.number().int().nonnegative(),
@@ -293,20 +293,20 @@ export const NodeRelayProbeMeasurementSchema = z.strictObject({
   measuredAt: DateTimeSchema.optional(),
 });
 
-export const NodeRelayProbeEvidenceSchema = z.strictObject({
+export const NodeRelayProbeEvidenceSchema = z.object({
   measurements: z.array(NodeRelayProbeMeasurementSchema).max(32),
 });
 
 /** Node Relay allocation v2. The winner is still the unchanged v1 allocation shape. */
-export const NodeRelayAllocationRequestV2Schema = z.strictObject({
+export const NodeRelayAllocationRequestV2Schema = z.object({
   nodeId: IdSchema.optional(),
   controlPlaneId: IdSchema.optional(),
   refreshControlPlaneIds: z.array(IdSchema).max(8).optional(),
   probeEvidence: NodeRelayProbeEvidenceSchema.optional(),
 });
 
-export const NodeRelayAllocationErrorSchema = z.strictObject({
-  error: z.strictObject({
+export const NodeRelayAllocationErrorSchema = z.object({
+  error: z.object({
     code: z.string().trim().min(1).max(80),
     message: z.string().trim().min(1).max(512),
     retryable: z.boolean().optional(),
@@ -318,37 +318,37 @@ export const NodeRelayAllocationErrorSchema = z.strictObject({
  * on the HTTPS snapshot endpoint, so an event can be lost or duplicated without
  * corrupting relay state.
  */
-export const NodeRelayControlRegisterSchema = z.strictObject({
+export const NodeRelayControlRegisterSchema = z.object({
   type: z.literal("register"),
   protocolVersion: z.literal(NODE_RELAY_CONTROL_PROTOCOL_VERSION),
   nodeId: IdSchema.optional(),
 });
 
-export const NodeRelayControlRegisteredSchema = z.strictObject({
+export const NodeRelayControlRegisteredSchema = z.object({
   type: z.literal("registered"),
   protocolVersion: z.literal(NODE_RELAY_CONTROL_PROTOCOL_VERSION),
   nodeHandle: NodeRelayHandleSchema,
   leaseExpiresAt: DateTimeSchema,
 });
 
-export const NodeRelayControlHeartbeatSchema = z.strictObject({
+export const NodeRelayControlHeartbeatSchema = z.object({
   type: z.literal("heartbeat"),
   protocolVersion: z.literal(NODE_RELAY_CONTROL_PROTOCOL_VERSION),
 });
 
-export const NodeRelayControlHeartbeatAckSchema = z.strictObject({
+export const NodeRelayControlHeartbeatAckSchema = z.object({
   type: z.literal("heartbeat-ack"),
   protocolVersion: z.literal(NODE_RELAY_CONTROL_PROTOCOL_VERSION),
   leaseExpiresAt: DateTimeSchema,
 });
 
-export const NodeRelayControlChangedSchema = z.strictObject({
+export const NodeRelayControlChangedSchema = z.object({
   type: z.literal("node-relay-changed"),
   protocolVersion: z.literal(NODE_RELAY_CONTROL_PROTOCOL_VERSION),
   reason: z.string().trim().min(1).max(80),
 });
 
-export const NodeRelayControlErrorSchema = z.strictObject({
+export const NodeRelayControlErrorSchema = z.object({
   type: z.literal("error"),
   protocolVersion: z.literal(NODE_RELAY_CONTROL_PROTOCOL_VERSION),
   code: z.string().trim().min(1).max(80),

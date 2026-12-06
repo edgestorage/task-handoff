@@ -21,8 +21,7 @@ export const BuiltinProjectMarkerSchema = z
     contentDigest: z.string().trim().regex(/^[a-f0-9]{64}$/),
     instanceId: z.string().trim().min(1).max(120).optional(),
     createdAt: z.string().trim().min(1).max(64),
-  })
-  .strict();
+  });
 export type BuiltinProjectMarker = z.infer<typeof BuiltinProjectMarkerSchema>;
 
 export type BuiltinProjectInitializationOutcome =

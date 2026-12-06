@@ -14,7 +14,7 @@ import {
 } from "@task-handoff/protocol/thctl-instance-connections";
 import type { ControlPlaneClientTransport } from "./transport.ts";
 
-const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema }).strict();
+const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema });
 
 function instanceRoute(instanceId: string) {
   return `/api/controlled-instances/${encodeURIComponent(instanceId)}/thctl-instance-connections`;

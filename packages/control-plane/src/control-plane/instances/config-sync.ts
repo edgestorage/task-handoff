@@ -6,7 +6,7 @@ export const ConfigSyncPreferenceRecordSchema = z.object({
   preferences: ConfigSyncPreferencesSchema,
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
-}).strict();
+});
 
 export type ConfigSyncPreferenceRecord = z.infer<typeof ConfigSyncPreferenceRecordSchema>;
 

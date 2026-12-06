@@ -28,7 +28,7 @@ export const AgentRunAuthorizationSubjectSchema = z.object({
   kind: z.enum(["control-plane-user", "standalone-operator"]),
   subjectId: StableIdSchema,
   authorizationRevision: z.number().int().nonnegative().optional(),
-}).strict();
+});
 export type AgentRunAuthorizationSubject = z.infer<typeof AgentRunAuthorizationSubjectSchema>;
 
 export const AgentRunStoryProvenanceSchema = z.object({
@@ -39,11 +39,11 @@ export const AgentRunStoryProvenanceSchema = z.object({
   // Optional source metadata is retained for audit/N-1 compatibility only. Node Agent execution
   // never treats it as a live authorization lease or re-checks a Control Plane during a Run.
   authorizationSubject: AgentRunAuthorizationSubjectSchema.optional(),
-}).strict();
+});
 export const AgentRunControlPlaneProvenanceSchema = z.object({
   source: z.literal("control-plane"),
   authorizationSubject: AgentRunAuthorizationSubjectSchema.optional(),
-}).strict();
+});
 export const AgentRunProvenanceSchema = z.union([
   AgentRunStoryProvenanceSchema,
   AgentRunControlPlaneProvenanceSchema,
@@ -54,12 +54,12 @@ export const AgentRunBudgetSchema = z.object({
   maxMembers: z.number().int().positive(),
   maxDepth: z.number().int().nonnegative(),
   maxConcurrency: z.number().int().positive(),
-}).strict();
+});
 export type AgentRunBudget = z.infer<typeof AgentRunBudgetSchema>;
 
 export const AgentRunInputSchema = z.object({
   prompt: z.string().trim().min(1).max(128_000),
-}).strict();
+});
 export type AgentRunInput = z.infer<typeof AgentRunInputSchema>;
 
 /** Frozen public execution intent. Runtime paths, credentials and resolved secrets stay internal. */
@@ -75,7 +75,7 @@ export const AgentRunMemberExecutionSnapshotSchema = z.object({
   reasoningEffort: z.string().trim().min(1).max(120).optional(),
   permissionMode: z.string().trim().min(1).max(120).optional(),
   executionPolicy: AgentExecutionPolicySchema,
-}).strict();
+});
 export type AgentRunMemberExecutionSnapshot = z.infer<typeof AgentRunMemberExecutionSnapshotSchema>;
 
 export const AgentRunErrorSchema = z.object({
@@ -83,14 +83,14 @@ export const AgentRunErrorSchema = z.object({
   message: z.string().trim().min(1).max(4_000),
   retryable: z.boolean().default(false),
   details: z.record(z.string(), z.unknown()).optional(),
-}).strict();
+});
 export type AgentRunError = z.infer<typeof AgentRunErrorSchema>;
 
 export const AgentRunResultSchema = z.object({
   text: z.string().max(AGENT_RUN_MAX_RESULT_CHARACTERS),
   truncated: z.boolean().default(false),
   source: z.literal("provider-final-message").default("provider-final-message"),
-}).strict();
+});
 export type AgentRunResult = z.infer<typeof AgentRunResultSchema>;
 
 export const AgentRunResultDeliverySchema = z.object({
@@ -99,7 +99,7 @@ export const AgentRunResultDeliverySchema = z.object({
   updatedAt: z.string().datetime(),
   deliveredAt: z.string().datetime().optional(),
   error: AgentRunErrorSchema.optional(),
-}).strict();
+});
 export type AgentRunResultDelivery = z.infer<typeof AgentRunResultDeliverySchema>;
 
 export const AgentRunToolResultSchema = z.object({
@@ -108,9 +108,9 @@ export const AgentRunToolResultSchema = z.object({
   result: z.object({
     text: z.string().max(AGENT_RUN_MAX_TOOL_RESULT_CHARACTERS),
     truncated: z.boolean(),
-  }).strict().optional(),
+  }).optional(),
   error: AgentRunErrorSchema.optional(),
-}).strict().superRefine((value, context) => {
+}).superRefine((value, context) => {
   if (value.status === "completed" && !value.result) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: "A completed Agent Run tool result requires result text." });
   }
@@ -125,7 +125,7 @@ export const AgentRunCleanupDiagnosticSchema = z.object({
   attempts: z.number().int().nonnegative(),
   message: z.string().max(4_000).optional(),
   updatedAt: z.string().datetime(),
-}).strict();
+});
 export type AgentRunCleanupDiagnostic = z.infer<typeof AgentRunCleanupDiagnosticSchema>;
 
 export const AgentRunSharedSpaceDiagnosticSchema = z.object({
@@ -134,7 +134,7 @@ export const AgentRunSharedSpaceDiagnosticSchema = z.object({
   usageBytes: z.number().int().nonnegative(),
   quotaBytes: z.number().int().positive(),
   expiresAt: z.string().datetime().optional(),
-}).strict();
+});
 export type AgentRunSharedSpaceDiagnostic = z.infer<typeof AgentRunSharedSpaceDiagnosticSchema>;
 
 export const AgentRunMemberSchema = z.object({
@@ -154,7 +154,7 @@ export const AgentRunMemberSchema = z.object({
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
   completedAt: z.string().datetime().optional(),
-}).strict();
+});
 export type AgentRunMember = z.infer<typeof AgentRunMemberSchema>;
 
 export const AgentRunTimelineEntrySchema = z.object({
@@ -164,7 +164,7 @@ export const AgentRunTimelineEntrySchema = z.object({
   kind: z.string().trim().min(1).max(120),
   memberId: AgentRunMemberIdSchema.optional(),
   data: z.record(z.string(), z.unknown()).default({}),
-}).strict();
+});
 export type AgentRunTimelineEntry = z.infer<typeof AgentRunTimelineEntrySchema>;
 
 export const AgentRunSchema = z.object({
@@ -188,7 +188,7 @@ export const AgentRunSchema = z.object({
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
   completedAt: z.string().datetime().optional(),
-}).strict();
+});
 export type AgentRun = z.infer<typeof AgentRunSchema>;
 
 export const AgentRunCreateInputSchema = z.object({
@@ -199,7 +199,7 @@ export const AgentRunCreateInputSchema = z.object({
   input: AgentRunInputSchema,
   provenance: AgentRunProvenanceSchema,
   budget: AgentRunBudgetSchema.optional(),
-}).strict();
+});
 /** Control Plane UI input. Provenance is derived from the authenticated request, never caller supplied. */
 export const AgentRunManualCreateInputSchema = z.object({
   clientRequestId: StableIdSchema,
@@ -207,13 +207,13 @@ export const AgentRunManualCreateInputSchema = z.object({
   entryAgentId: AgentDefinitionIdSchema.optional(),
   input: AgentRunInputSchema,
   budget: AgentRunBudgetSchema.optional(),
-}).strict();
-export const AgentRunCancelInputSchema = z.object({ expectedRevision: AgentRunRevisionSchema.optional() }).strict();
+});
+export const AgentRunCancelInputSchema = z.object({ expectedRevision: AgentRunRevisionSchema.optional() });
 export type AgentRunCreateInput = z.infer<typeof AgentRunCreateInputSchema>;
 export type AgentRunManualCreateInput = z.infer<typeof AgentRunManualCreateInputSchema>;
 export type AgentRunCancelInput = z.infer<typeof AgentRunCancelInputSchema>;
 
-export const AgentRunListSchema = z.object({ runs: z.array(AgentRunSchema) }).strict();
+export const AgentRunListSchema = z.object({ runs: z.array(AgentRunSchema) });
 
 export const AGENT_RUN_SERVICE_ERROR_CODES = [
   "AGENT_RUN_NOT_FOUND",
@@ -236,24 +236,24 @@ export const AgentRunChangedEventSchema = z.object({
   runId: AgentRunIdSchema,
   revision: AgentRunRevisionSchema,
   run: AgentRunSchema,
-}).strict();
+});
 export const AGENT_RUN_MEMBER_CHANGED_EVENT_TYPE = "agent.run.member.changed";
 export const AgentRunMemberChangedEventSchema = z.object({
   runId: AgentRunIdSchema,
   memberId: AgentRunMemberIdSchema,
   revision: AgentRunRevisionSchema,
   member: AgentRunMemberSchema,
-}).strict();
+});
 
 /** Control Plane adds transport-derived node identity in a separate aggregate envelope. */
 export const AgentRunAggregateSchema = z.object({
-  runs: z.array(z.object({ nodeId: StableIdSchema, run: AgentRunSchema }).strict()),
+  runs: z.array(z.object({ nodeId: StableIdSchema, run: AgentRunSchema })),
   unavailableNodeIds: z.array(StableIdSchema).default([]),
-}).strict();
+});
 export const AgentRunAggregateEventSchema = z.object({
   nodeId: StableIdSchema,
   event: z.union([AgentRunChangedEventSchema, AgentRunMemberChangedEventSchema]),
-}).strict();
+});
 
 const MemberConsumerSchema = AgentRunMemberSchema.strip().extend({
   // Compatibility for v0.0.32 and Agent Run members created before input persistence.

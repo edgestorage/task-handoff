@@ -17,8 +17,7 @@ export const ProxyRequestSchema = z
     headers: z.record(z.string(), z.string()).default({}),
     body: z.string().optional(),
     bodyBase64: z.string().optional(),
-  })
-  .strict();
+  });
 
 export const CreateLocalFolderSchema = z
   .object({
@@ -28,21 +27,18 @@ export const CreateLocalFolderSchema = z
     // Compatibility for v0.0.21 control planes; new clients do not associate local folders with images.
     defaultImageSelection: ImageSelectionSchema.optional(),
     labels: z.record(z.string(), z.string()).default({}),
-  })
-  .strict();
+  });
 
 export const UpdateLocalFolderSchema = z
   .object({
     name: z.string().trim().max(160),
-  })
-  .strict();
+  });
 
 export const FolderTreeQuerySchema = z
   .object({
     path: z.string().trim().min(1).max(4096).optional(),
     depth: z.coerce.number().int().min(0).max(1).default(0),
-  })
-  .strict();
+  });
 
 export const CreateNodeInstanceSchema = z
   .object({
@@ -67,11 +63,10 @@ export const CreateNodeInstanceSchema = z
       aiSessionNextInputSuggestionEnabled: z.boolean().optional(),
       aiSessionNextInputSuggestionReasoningEffort: AiSessionNextInputSuggestionReasoningEffortSchema.optional(),
       aiSessionNextInputSuggestionModelSelection: AiSessionModelSelectionSchema.optional(),
-    }).strict().optional(),
+    }).optional(),
     modelSelection: ControlledInstanceSchema.shape.modelSelection,
     gitWorkspaceProvisioning: GitWorkspaceProvisioningInputSchema.optional(),
   })
-  .strict()
   .superRefine((input, context) => {
     if (input.environmentSource && input.imageSelection) {
       context.addIssue({ code: "custom", path: ["environmentSource"], message: "environmentSource and imageSelection are mutually exclusive." });
@@ -99,10 +94,9 @@ export const UpdateNodeInstanceSchema = z
       aiSessionNextInputSuggestionEnabled: z.boolean().optional(),
       aiSessionNextInputSuggestionReasoningEffort: AiSessionNextInputSuggestionReasoningEffortSchema.optional(),
       aiSessionNextInputSuggestionModelSelection: AiSessionModelSelectionSchema.nullable().optional(),
-    }).strict().optional(),
+    }).optional(),
     modelSelection: ControlledInstanceSchema.shape.modelSelection.optional(),
-  })
-  .strict();
+  });
 
 export const CreateNodeRuntimeSchema = z
   .object({
@@ -113,7 +107,6 @@ export const CreateNodeRuntimeSchema = z
     accessStrategy: z.enum(["node-proxy", "direct-port", "kubernetes-ingress", "kubernetes-port-forward"]).optional(),
     capabilities: z.record(z.string(), z.unknown()).default({}),
     labels: z.record(z.string(), z.string()).default({}),
-  })
-  .strict();
+  });
 
-export const UpdateNodeRuntimeSchema = CreateNodeRuntimeSchema.omit({ id: true }).partial().strict();
+export const UpdateNodeRuntimeSchema = CreateNodeRuntimeSchema.omit({ id: true }).partial();

@@ -93,7 +93,7 @@ export class ControlPlaneAuth {
       username: z.string().trim().min(1).max(80),
       password: z.string().min(1).max(4096),
       device: z.custom<ControlPlaneMobileDevice>(),
-    }).strict().parse(input);
+    }).parse(input);
     const result = await this.sessions.loginLocal({ username: parsed.username, password: parsed.password }, { sourceId: context.sourceId, clientType: "mobile", device: parsed.device });
     return {
       sessionToken: result.sessionToken,

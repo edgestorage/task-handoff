@@ -32,19 +32,19 @@ export const ResourceTypeSchema = z.enum(["control-plane", "node"]);
 export const ResourceShareStatusSchema = z.enum(["active", "revoked", "expired"]);
 export const AccessRoleIdSchema = z.string().trim().min(3).max(80).regex(/^role_[a-z0-9][a-z0-9_-]*$/);
 export const AccessRoleStatusSchema = z.enum(["active", "archived"]);
-export const AccessRoleCatalogEntrySchema = z.strictObject({
+export const AccessRoleCatalogEntrySchema = z.object({
   roleId: AccessRoleIdSchema,
   name: z.string().trim().min(1).max(120),
   description: z.string().trim().min(1).max(500).optional(),
   system: z.boolean(),
   status: AccessRoleStatusSchema,
 });
-export const AccessRoleCatalogSnapshotSchema = z.strictObject({
+export const AccessRoleCatalogSnapshotSchema = z.object({
   catalogRevision: z.number().int().positive(),
   roles: z.array(AccessRoleCatalogEntrySchema).min(1).max(256),
 });
 export const PublishAccessRoleCatalogSchema = AccessRoleCatalogSnapshotSchema.extend({ bindingId: IdSchema });
-export const ControlPlaneAccessSettingsSchema = z.strictObject({
+export const ControlPlaneAccessSettingsSchema = z.object({
   bindingId: IdSchema,
   ownerRoleId: AccessRoleIdSchema,
   availableRoleIds: z.array(AccessRoleIdSchema).min(1).max(256),
@@ -59,7 +59,7 @@ export const ControlPlaneAccessSettingsViewSchema = ControlPlaneAccessSettingsSc
   catalogRevision: z.number().int().nonnegative(),
   roles: z.array(AccessRoleCatalogEntrySchema.strip()).max(256),
 });
-export const UpdateControlPlaneAvailableRolesSchema = z.strictObject({
+export const UpdateControlPlaneAvailableRolesSchema = z.object({
   expectedSettingsRevision: z.number().int().positive(),
   availableRoleIds: z.array(AccessRoleIdSchema).min(1).max(256),
 }).superRefine((value, context) => {
@@ -68,10 +68,10 @@ export const UpdateControlPlaneAvailableRolesSchema = z.strictObject({
 export const NodeShareRoleSchema = z.literal("use");
 export const ResourceAccessModeSchema = z.enum(["owner", "shared"]);
 
-const OwnerResourceAccessSchema = z.strictObject({ kind: z.literal("owner") });
+const OwnerResourceAccessSchema = z.object({ kind: z.literal("owner") });
 export const ControlPlaneResourceAccessSchema = z.discriminatedUnion("kind", [
   OwnerResourceAccessSchema,
-  z.strictObject({
+  z.object({
     kind: z.literal("shared"),
     shareId: IdSchema,
     revision: z.number().int().positive(),
@@ -81,7 +81,7 @@ export const ControlPlaneResourceAccessSchema = z.discriminatedUnion("kind", [
 ]);
 export const NodeResourceAccessSchema = z.discriminatedUnion("kind", [
   OwnerResourceAccessSchema,
-  z.strictObject({
+  z.object({
     kind: z.literal("shared"),
     shareId: IdSchema,
     revision: z.number().int().positive(),
@@ -96,7 +96,7 @@ export const NodeResourceAccessSchema = z.discriminatedUnion("kind", [
  * Plane. `accountId` is always the authenticated requester/grantee;
  * `ownerAccountId` identifies the resource owner.
  */
-export const ControlPlaneAccessFieldsSchema = z.strictObject({
+export const ControlPlaneAccessFieldsSchema = z.object({
   ownerAccountId: IdSchema.optional(),
   accessMode: ResourceAccessModeSchema.optional(),
   shareGrantId: IdSchema.optional(),
@@ -104,7 +104,7 @@ export const ControlPlaneAccessFieldsSchema = z.strictObject({
   accessRoleId: AccessRoleIdSchema.optional(),
 });
 
-export const NodeAccessFieldsSchema = z.strictObject({
+export const NodeAccessFieldsSchema = z.object({
   ownerAccountId: IdSchema.optional(),
   accessMode: ResourceAccessModeSchema.optional(),
   shareGrantId: IdSchema.optional(),
@@ -176,7 +176,7 @@ export const CONTROL_PLANE_ACCESS_ROLE_CATALOG_CAPABILITY = "access-role-catalog
  * control connection, and narrowing one scope never touches the other channel.
  */
 export const CloudRelayScopeSchema = z.enum(["device-access", "node-relay"]);
-export const CloudRelayScopesSchema = z.strictObject({
+export const CloudRelayScopesSchema = z.object({
   deviceAccess: z.boolean(),
   nodeRelay: z.boolean(),
 });
@@ -197,7 +197,7 @@ export const RelayTtySnapshotEnvelopeSchema = z.object({
 }).passthrough();
 export type RelayTtySnapshotEnvelope = z.infer<typeof RelayTtySnapshotEnvelopeSchema>;
 
-export const OutboundConnectionRegistrationPayloadSchema = z.strictObject({
+export const OutboundConnectionRegistrationPayloadSchema = z.object({
   protocolVersion: z.literal(CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION),
   audience: z.literal(OfficialAudience.CoordinatorControl),
   connectionId: IdSchema,
@@ -227,7 +227,7 @@ export const OutboundConnectionRegistrationPayloadSchema = z.strictObject({
 
 export const OutboundConnectionRegistrationSchema = OutboundConnectionRegistrationPayloadSchema.safeExtend({ signature: OpaqueSecretSchema });
 
-export const OutboundConnectionRegistrationResponseSchema = z.strictObject({
+export const OutboundConnectionRegistrationResponseSchema = z.object({
   type: z.literal("registered"),
   // Coordinator-generated identity. This is the only value subsequent cloud
   // binding, relay and node operations may use.
@@ -258,7 +258,7 @@ export const ControlPlaneRegistrationChallengeSchema = z.object({
  * deliberately has no client wall-clock fields: the signature covers the nonce
  * and identity, while the Coordinator owns challenge lifetime and replay state.
  */
-export const OutboundConnectionRegistrationV2PayloadSchema = z.strictObject({
+export const OutboundConnectionRegistrationV2PayloadSchema = z.object({
   protocolVersion: z.literal(CONTROL_PLANE_REGISTRATION_PROTOCOL_VERSION_V2),
   audience: z.literal(OfficialAudience.CoordinatorControl),
   challengeId: IdSchema,
@@ -304,7 +304,7 @@ export const ControlPlaneRegistrationRejectedSchema = z.object({
   }).optional(),
 });
 
-export const OutboundConnectionLeaseSchema = z.strictObject({
+export const OutboundConnectionLeaseSchema = z.object({
   connectionId: IdSchema,
   controlPlaneId: IdSchema,
   bindingRevision: z.number().int().positive(),
@@ -315,7 +315,7 @@ export const OutboundConnectionLeaseSchema = z.strictObject({
   expiresAt: DateTimeSchema,
 });
 
-export const AccessTicketSchema = z.strictObject({
+export const AccessTicketSchema = z.object({
   protocolVersion: z.literal(OUTBOUND_CONNECTION_PROTOCOL_VERSION),
   audience: z.literal(OfficialAudience.ControlPlaneAccess),
   ticketId: IdSchema,
@@ -335,7 +335,7 @@ export const AccessTicketSchema = z.strictObject({
   ...ControlPlaneAccessFieldsSchema.shape,
 }).superRefine((value, context) => validateControlPlaneAccessFields(value, context));
 
-export const OfficialIdentityAssertionSchema = z.strictObject({
+export const OfficialIdentityAssertionSchema = z.object({
   audience: z.literal(OfficialAudience.ControlPlaneAccess),
   accountId: IdSchema,
   deviceSessionId: IdSchema,
@@ -348,11 +348,11 @@ export const OfficialIdentityAssertionSchema = z.strictObject({
 });
 
 export const RelayAttachRoleSchema = z.enum(["client", "control-plane"]);
-export const RelayRateLimitSchema = z.strictObject({
+export const RelayRateLimitSchema = z.object({
   bytesPerSecond: z.number().int().positive(),
   burstBytes: z.number().int().positive(),
 });
-export const RelayAttachCapabilitySchema = z.strictObject({
+export const RelayAttachCapabilitySchema = z.object({
   protocolVersion: z.literal(RELAY_FRAMING_PROTOCOL_VERSION),
   audience: z.enum([OfficialAudience.RelayClientAttach, OfficialAudience.RelayControlPlaneAttach]),
   allocationId: IdSchema,
@@ -395,7 +395,7 @@ export const RelayAllocationSchema = z.object({
  * ignore them entirely, and a stale hint is reported with its `updatedAt`
  * instead of being dropped or replaced.
  */
-export const RelayControlPlaneHintSchema = z.strictObject({
+export const RelayControlPlaneHintSchema = z.object({
   relayId: IdSchema,
   rttMs: z.number().nonnegative(),
   updatedAt: DateTimeSchema,
@@ -407,7 +407,7 @@ export const RelayControlPlaneHintSchema = z.strictObject({
  * `allocationId`, so candidates cannot share one, and a losing candidate simply
  * expires. Only the confirmed winner ever gets a control-plane attach.
  */
-export const RelayCandidateSchema = z.strictObject({
+export const RelayCandidateSchema = z.object({
   allocationId: IdSchema,
   relayId: IdSchema,
   relayRegion: z.string().trim().min(1).max(80),
@@ -418,7 +418,7 @@ export const RelayCandidateSchema = z.strictObject({
   cpHint: RelayControlPlaneHintSchema.optional(),
 });
 
-export const RelaySelectionSchema = z.strictObject({
+export const RelaySelectionSchema = z.object({
   selectionId: IdSchema,
   expiresAt: DateTimeSchema,
   /** True when a cached `preferredRelayId` was still eligible and ranked first. */
@@ -426,7 +426,7 @@ export const RelaySelectionSchema = z.strictObject({
   candidates: z.array(RelayCandidateSchema).min(1).max(RELAY_MAX_CANDIDATES),
 });
 
-export const RelayCandidateMeasurementSchema = z.strictObject({
+export const RelayCandidateMeasurementSchema = z.object({
   allocationId: IdSchema,
   relayId: IdSchema,
   mobileRttMs: z.number().nonnegative().optional(),
@@ -440,7 +440,7 @@ export const RelayCandidateMeasurementSchema = z.strictObject({
  */
 export const RelaySelectionFallbackSchema = z.enum(["none", "server-order", "partial-probe", "preferred-miss"]);
 
-export const RelaySelectionConfirmationSchema = z.strictObject({
+export const RelaySelectionConfirmationSchema = z.object({
   winnerAllocationId: IdSchema,
   /** The client's full ranking, so the Coordinator can fall back in the same order. */
   rankedAllocationIds: z.array(IdSchema).max(RELAY_MAX_CANDIDATES).optional(),
@@ -455,7 +455,7 @@ export const ConfirmedRelayAllocationSchema = RelayAllocationSchema.extend({
   substituted: z.boolean().optional(),
 });
 
-export const RelayChannelSchema = z.strictObject({
+export const RelayChannelSchema = z.object({
   channelId: IdSchema,
   allocationId: IdSchema,
   controlPlaneId: IdSchema,
@@ -468,13 +468,13 @@ export const RelayChannelSchema = z.strictObject({
   leaseExpiresAt: DateTimeSchema,
 });
 
-export const RelayCloseSchema = z.strictObject({
+export const RelayCloseSchema = z.object({
   channelId: IdSchema,
   code: z.enum(["normal", "expired", "revoked", "quota-exceeded", "rate-limited", "idle-timeout", "slow-consumer", "protocol-error", "peer-disconnected"]),
   retryable: z.boolean(),
 });
 
-export const RelayRevocationSchema = z.strictObject({
+export const RelayRevocationSchema = z.object({
   protocolVersion: z.literal(RELAY_FRAMING_PROTOCOL_VERSION),
   audience: z.literal(OfficialAudience.RelayRevocation),
   revocationId: IdSchema,
@@ -518,7 +518,7 @@ export const RelayRevocationSchema = z.strictObject({
  * plan is unlimited for this window, and `percentage === null` follows from it.
  * Counts are wire bytes (frame header plus sealed payload) in both directions.
  */
-export const RelayPlanWindowProgressSchema = z.strictObject({
+export const RelayPlanWindowProgressSchema = z.object({
   window: z.enum(["daily", "weekly", "monthly"]),
   limitBytes: z.number().int().nonnegative().nullable(),
   usedBytes: z.number().int().nonnegative(),
@@ -530,7 +530,7 @@ export const RelayPlanWindowProgressSchema = z.strictObject({
 });
 
 /** The account's own view of its relay plan: catalog identity plus window progress. */
-export const RelayPlanProgressSchema = z.strictObject({
+export const RelayPlanProgressSchema = z.object({
   planKey: IdSchema,
   planName: LocaleTextSchema,
   /** True when the resolved plan was reached through the fallback chain. */

@@ -40,12 +40,10 @@ export const AppSessionAccessLeaseSchema = z
     url: z.string().trim().min(1).max(4096),
     token: z.string().trim().min(1).max(512),
     expiresAt: z.string().datetime(),
-  })
-  .strict();
+  });
 
 export const AppSessionAccessRevocationSchema = z
-  .object({ revoked: z.boolean() })
-  .strict();
+  .object({ revoked: z.boolean() });
 
 export const AppSessionLogFileSchema = z
   .object({
@@ -54,8 +52,7 @@ export const AppSessionLogFileSchema = z
     updatedAt: z.string().datetime(),
     truncated: z.boolean(),
     content: z.string(),
-  })
-  .strict();
+  });
 
 export const AppSessionLogsSchema = z
   .object({
@@ -63,8 +60,7 @@ export const AppSessionLogsSchema = z
     logDir: z.string().trim().min(1).max(1024),
     maxBytes: z.number().int().positive(),
     files: z.array(AppSessionLogFileSchema).max(256),
-  })
-  .strict();
+  });
 
 const HIDDEN_APP_SESSION_STATUSES = new Set<AppSessionStatus>(["stopped", "failed", "exited", "closed", "terminated"]);
 
@@ -75,8 +71,7 @@ export const AppSessionBindingSchema = z
     agent: z.string().trim().min(1).max(80).optional(),
     adapter: z.string().trim().min(1).max(80).optional(),
     key: z.string().trim().min(1).max(240).optional(),
-  })
-  .strict();
+  });
 
 export const AppSessionRecordSchema = z.record(z.string(), z.unknown()).and(z.object({
   id: z.string().trim().min(1).max(160),
@@ -89,7 +84,6 @@ export const AppSessionRecordSchema = z.record(z.string(), z.unknown()).and(z.ob
     .object({
       cwd: z.string().trim().max(4096).optional(),
     })
-    .strict()
     .optional(),
   createdAt: z.string().datetime().optional(),
   updatedAt: z.string().datetime().optional(),
@@ -101,8 +95,7 @@ export const AppSessionsSnapshotSchema = z
     problemCount: z.number().int().min(0).default(0),
     sessions: z.array(AppSessionRecordSchema).default([]),
     updatedAt: z.string().datetime(),
-  })
-  .strict();
+  });
 
 export const AppSessionsStateSchema = z
   .object({
@@ -110,8 +103,7 @@ export const AppSessionsStateSchema = z
     revision: z.number().int().min(0),
     lastEventAt: z.string().datetime(),
     snapshot: AppSessionsSnapshotSchema,
-  })
-  .strict();
+  });
 
 export const InstanceBoardAppSummarySchema = AppSessionsSnapshotSchema.pick({
   runningCount: true,
@@ -150,22 +142,19 @@ export const AppSessionEventMetaSchema = z
     traceId: z.string().trim().min(1).max(160),
     generatedAt: z.string().datetime(),
     reason: AppSessionEventReasonSchema,
-  })
-  .strict();
+  });
 
 export const AppSessionSnapshotEventSchema = z
   .object({
     meta: AppSessionEventMetaSchema,
     snapshot: AppSessionsSnapshotSchema,
-  })
-  .strict();
+  });
 
 export const AppSessionPatchEventSchema = z
   .object({
     meta: AppSessionEventMetaSchema,
     session: AppSessionRecordSchema,
-  })
-  .strict();
+  });
 
 export const AppSessionRemovedEventSchema = z
   .object({
@@ -173,8 +162,7 @@ export const AppSessionRemovedEventSchema = z
     sessionId: z.string().trim().min(1).max(160),
     tombstone: AppSessionRecordSchema.optional(),
     expiresAt: z.string().datetime().optional(),
-  })
-  .strict();
+  });
 
 export const AppSessionDeltaResponseSchema = z
   .object({
@@ -185,12 +173,11 @@ export const AppSessionDeltaResponseSchema = z
     earliestRetainedRevision: z.number().int().min(0),
     syncRequired: z.boolean().default(false),
     events: z.array(z.discriminatedUnion("type", [
-      z.object({ type: z.literal(AppSessionEventType.Snapshot), payload: AppSessionSnapshotEventSchema }).strict(),
-      z.object({ type: z.literal(AppSessionEventType.Patch), payload: AppSessionPatchEventSchema }).strict(),
-      z.object({ type: z.literal(AppSessionEventType.Removed), payload: AppSessionRemovedEventSchema }).strict(),
+      z.object({ type: z.literal(AppSessionEventType.Snapshot), payload: AppSessionSnapshotEventSchema }),
+      z.object({ type: z.literal(AppSessionEventType.Patch), payload: AppSessionPatchEventSchema }),
+      z.object({ type: z.literal(AppSessionEventType.Removed), payload: AppSessionRemovedEventSchema }),
     ])).default([]),
-  })
-  .strict();
+  });
 
 export type AppSessionStreamEvent =
   | { type: typeof AppSessionEventType.Snapshot; payload: AppSessionSnapshotEvent }

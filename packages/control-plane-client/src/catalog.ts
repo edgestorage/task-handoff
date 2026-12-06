@@ -14,7 +14,7 @@ import type { ControlPlaneClientTransport } from "./transport.ts";
 import { jsonRequest } from "./json-request.ts";
 
 const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema }).passthrough();
-const DeletedSchema = z.object({ deleted: z.boolean() }).strict();
+const DeletedSchema = z.object({ deleted: z.boolean() });
 const ProjectListSchema = z.array(ProjectSchema);
 const ImageListSchema = z.array(CustomImageProfileSchema);
 const SelectableImageListSchema = z.array(SelectableImageSchema);
@@ -27,7 +27,7 @@ const ModelTestResultSchema = z.object({ success: z.literal(true), latencyMs: z.
 const MarketCatalogResponseSchema = z.object({
   catalog: MarketCatalogSnapshotSchema,
   status: MarketCatalogStatusSchema,
-}).strict();
+});
 // Node model writes return the public record; referenceCount is present on some
 // node-agent versions only, so keep it optional for N-1 reads.
 const NodeModelPublicRecordSchema = PublicModelConfigSchema.extend({ referenceCount: z.number().int().min(0).optional() }).passthrough();

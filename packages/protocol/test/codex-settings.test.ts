@@ -9,7 +9,7 @@ import {
   supportsNodeCodexManagedSettings,
 } from "../src/control-plane.ts";
 
-test("managed Codex settings use a strict bounded model", () => {
+test("managed Codex settings use a bounded model", () => {
   const settings = CodexInstanceSettingsSchema.parse({
     modelVerbosity: "high",
     personality: "pragmatic",
@@ -21,7 +21,7 @@ test("managed Codex settings use a strict bounded model", () => {
     },
   });
   assert.equal(settings.multiAgent.maxConcurrentThreads, 8);
-  assert.equal(CodexInstanceSettingsSchema.safeParse({ ...settings, future: true }).success, false);
+  assert.deepEqual(CodexInstanceSettingsSchema.parse({ ...settings, future: true }), settings);
   assert.equal(CodexInstanceSettingsSchema.safeParse({ multiAgent: { enabled: true, maxConcurrentThreads: 65 } }).success, false);
   assert.deepEqual(parseCodexInstanceSettings({
     ...settings,

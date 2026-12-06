@@ -13,7 +13,7 @@ static TOOL_DEFINITIONS: LazyLock<Vec<Value>> = LazyLock::new(|| {
 });
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct AgentToolInvocationInput {
     pub provider: String,
     pub provider_session_id: String,
@@ -380,16 +380,17 @@ mod tests {
     }
 
     #[test]
-    fn body_parser_rejects_cross_boundary_fields() {
-        let error = serde_json::from_value::<AgentToolInvocationInput>(json!({
+    fn body_parser_ignores_cross_boundary_fields() {
+        let invocation = serde_json::from_value::<AgentToolInvocationInput>(json!({
             "provider": "opencode",
             "providerSessionId": "session-1",
             "tool": "story_list_content",
             "arguments": {},
             "storyId": "story-1"
         }))
-        .expect_err("unknown field must fail");
-        assert!(error.to_string().contains("unknown field"));
+        .expect("unknown fields are ignored");
+        assert_eq!(invocation.provider, "opencode");
+        assert!(invocation.arguments.as_object().expect("arguments").is_empty());
     }
 
     #[test]

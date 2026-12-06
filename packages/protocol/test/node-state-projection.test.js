@@ -16,8 +16,8 @@ test("node state projection carries only public target connection state", () => 
   assert.equal(parsed.connectionEnabled, undefined, "older producers may omit the additive flag");
   assert.equal(parsed.connectionDiagnostics.pingRttMs, 12);
   assert.equal(NodeStateProjectionEventSchema.parse({ ...parsed, connectionEnabled: false }).connectionEnabled, false);
-  assert.throws(() => NodeStateProjectionEventSchema.parse({
+  assert.equal("auth" in NodeStateProjectionEventSchema.parse({
     ...parsed,
     auth: { secret: "must-not-cross-the-event-boundary" },
-  }));
+  }), false);
 });

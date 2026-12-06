@@ -70,10 +70,11 @@ test("story_list_content returns later pages without changing the authoritative 
   assert.deepEqual(documents.map((item) => item.storyPath), Array.from({ length: 7 }, (_, index) => `document-${index + 1}.md`));
 });
 
-test("story_list_content rejects unknown or out-of-range pagination input", async () => {
+test("story_list_content ignores unknown input and rejects out-of-range pagination", async () => {
   const service = serviceWithDocuments([]);
 
-  await assert.rejects(() => service.invoke(session, "story_list_content", { cursor: "next" }));
+  const result = await service.invoke(session, "story_list_content", { cursor: "next" });
+  assert.deepEqual(result.pagination, { totalItems: 0 });
   await assert.rejects(() => service.invoke(session, "story_list_content", { page: 0 }));
   await assert.rejects(() => service.invoke(session, "story_list_content", { pageSize: 101 }));
 });

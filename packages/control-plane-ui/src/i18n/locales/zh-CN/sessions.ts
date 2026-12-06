@@ -97,6 +97,7 @@ export const sessions = {
     conversationWidth: { label: "对话宽度", full: "全宽", bounded: "最大宽度" },
     selected: "已选 AI 会话", sessionDetails: "会话详情", workspace: "工作区", session: "会话", appBinding: "应用绑定", forkedFrom: "分支来源", unknown: "未知",
     notBound: "未绑定", collapse: "收起详情", expand: "展开", collapsePrompt: "收起",
+    adjustmentHistory: "调整过程",
     noSelected: "未选择 AI 会话", loading: "正在加载会话详情…", loadFailed: "无法加载会话详情。", retry: "重试", retryWarning: "连接暂时异常", sessionError: "会话错误", noErrorDetail: "会话失败，未提供诊断详情。",
   },
   markdown: {
@@ -132,7 +133,7 @@ export const sessions = {
     resumePending: "对话已经启动，但运行状态尚未确认，请稍后重试。", continueFailed: "无法继续该对话。",
   },
   composer: {
-    plugins: "插件", skills: "技能", files: "文件", directories: "目录", apps: "应用", terminal: "终端", aiSessions: "AI 会话", browserTabs: "浏览器标签页", openTerminal: "打开终端", openAiSession: "打开 AI 会话", terminalUnavailable: "终端不可用", aiSessionUnavailable: "AI 会话不可用", browserTabUnavailable: "浏览器标签页不可用", browserTargetId: "TargetId：{targetId}", stopTurn: "停止当前 AI 回合", send: "发送消息", sending: "正在发送…", stopping: "正在停止…", editingQueuedMessage: "正在编辑排队消息", editingGoal: "正在编辑目标", saveQueuedMessage: "保存排队消息", saveGoal: "保存目标", saving: "正在保存…", cancelQueuedEdit: "取消编辑排队消息", cancelGoalEdit: "取消编辑目标",
+    plugins: "插件", skills: "技能", files: "文件", directories: "目录", apps: "应用", terminal: "终端", aiSessions: "AI 会话", browserTabs: "浏览器标签页", openTerminal: "打开终端", openAiSession: "打开 AI 会话", goTo: "前往", terminalUnavailable: "终端不可用", aiSessionUnavailable: "AI 会话不可用", browserTabUnavailable: "浏览器标签页不可用", browserTargetId: "TargetId：{targetId}", stopTurn: "停止当前 AI 回合", send: "发送消息", sending: "正在发送…", stopping: "正在停止…", editingQueuedMessage: "正在编辑排队消息", editingGoal: "正在编辑目标", saveQueuedMessage: "保存排队消息", saveGoal: "保存目标", saving: "正在保存…", cancelQueuedEdit: "取消编辑排队消息", cancelGoalEdit: "取消编辑目标",
     askDescription: "访问互联网或编辑工作区外文件前进行询问。", autoReviewDescription: "仅对检测为可能不安全的操作进行询问。",
     fullAccessDescription: "无需审批即可无限制访问互联网和文件。", localPath: "本地路径", removeAttachment: "移除附件", previewImage: "预览 {name}", zoomIn: "放大", zoomOut: "缩小", copyImage: "复制图片", imageCopied: "图片已复制", copyImageFailed: "无法复制图片。", uploadProgress: "正在上传：{progress}%", blankPastedText: "空白文本", textLength: "{count} 个字符", followUp: "请求后续修改", suggestionLabel: "AI", suggestionKey: "Tab", acceptSuggestionHint: "按 Tab 填入这条建议消息", acceptHoverMentionHint: "按 Tab 插入 {'@'}{name} 的 mention", suggestionErrorLabel: "生成失败", suggestionErrorHint: "点击打开 AI 设置", suggestionErrorAria: "AI 建议生成失败：{reason}。点击打开 AI 设置。",
     noMatches: "没有匹配项", commands: "命令", loading: "正在加载...", openCommands: "打开命令菜单", permissionMode: "权限模式：{mode}", choosePermission: "选择权限模式", modelSelectionTitle: "模型：{model}", modelSelectionUnavailable: "当前会话模型不可切换", noModelConfigured: "没有模型", openModelSettings: "去设置", modelGroupSummary: "{model} 等 {count} 个模型", provider: "提供方", model: "模型", reasoningEffort: "思考程度", selectionNotSet: "未设置",
@@ -146,7 +147,7 @@ export const sessions = {
   },
   activity: {
     waitingApproval: "正在等待审批...", waitingApprovalSummary: "正在等待审批 · {summary}", responding: "正在回复...", respondingTools: "正在回复... · 已完成 {count} 个工具调用", editing: "正在编辑...", waiting: "正在等待...",
-    thinking: "正在思考...", thinkingTools: "正在思考... · 已完成 {count} 个工具调用", queue: "队列 · {count}", steer: "引导", retry: "重试", remove: "移除", edit: "编辑", save: "保存", cancel: "取消", reorder: "拖动调整排队消息顺序", moveUp: "上移", moveDown: "下移", pauseQueue: "暂停排队", resumeQueue: "开始排队",
+    thinking: "正在思考...", thinkingTools: "正在思考... · 已完成 {count} 个工具调用", queue: "队列 · {count}", steer: "调整", retry: "重试", remove: "移除", edit: "编辑", save: "保存", cancel: "取消", reorder: "拖动调整排队消息顺序", moveUp: "上移", moveDown: "下移", pauseQueue: "暂停排队", resumeQueue: "开始排队",
     noRecent: "近期没有 AI 活动", runningTool: "正在运行 {tool}", running: "运行中...",
   },
   timeline: {

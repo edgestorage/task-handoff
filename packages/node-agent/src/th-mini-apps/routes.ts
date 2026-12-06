@@ -28,33 +28,33 @@ import {
   ThMiniAppSessionWidgetDismissInputSchema,
 } from "@task-handoff/protocol/th-mini-app-widget";
 
-const InstanceParamsSchema = z.object({ id: z.string().trim().min(1).max(160) }).strict();
+const InstanceParamsSchema = z.object({ id: z.string().trim().min(1).max(160) });
 const InstanceSessionParamsSchema = InstanceParamsSchema.extend({
   sessionId: z.string().trim().min(1).max(160),
-}).strict();
+});
 const AppParamsSchema = z.object({
   id: z.string().trim().min(1).max(160),
   appId: z.string().trim().min(1).max(160),
-}).strict();
+});
 const FrontendFileParamsSchema = AppParamsSchema.extend({
   "*": z.string().trim().min(1).max(4_096),
-}).strict();
+});
 const FrontendFileQuerySchema = ThMiniAppFrontendFileExpectationSchema.extend({
   revision: z.coerce.number().int().positive(),
-}).strict();
-const LeaseParamsSchema = AppParamsSchema.extend({ leaseId: z.string().trim().min(1).max(160) }).strict();
-const BridgeParamsSchema = AppParamsSchema.extend({ sessionId: z.string().trim().min(1).max(160) }).strict();
-const DebugRequestParamsSchema = AppParamsSchema.extend({ requestRef: z.string().trim().min(1).max(240) }).strict();
-const DebugSessionParamsSchema = AppParamsSchema.extend({ debugSessionRef: z.string().trim().min(1).max(240) }).strict();
-const DebugTargetParamsSchema = AppParamsSchema.extend({ targetRef: z.string().trim().min(1).max(240) }).strict();
-const DebugSocketQuerySchema = z.object({ token: z.string().trim().min(1).max(512) }).strict();
+});
+const LeaseParamsSchema = AppParamsSchema.extend({ leaseId: z.string().trim().min(1).max(160) });
+const BridgeParamsSchema = AppParamsSchema.extend({ sessionId: z.string().trim().min(1).max(160) });
+const DebugRequestParamsSchema = AppParamsSchema.extend({ requestRef: z.string().trim().min(1).max(240) });
+const DebugSessionParamsSchema = AppParamsSchema.extend({ debugSessionRef: z.string().trim().min(1).max(240) });
+const DebugTargetParamsSchema = AppParamsSchema.extend({ targetRef: z.string().trim().min(1).max(240) });
+const DebugSocketQuerySchema = z.object({ token: z.string().trim().min(1).max(512) });
 const DebugRequestSchema = z.object({}).passthrough();
 const TrustedDebugActorSchema = z.string().trim().min(1).max(240);
 const TrustedDebugOriginSchema = z.string().url().max(4_096);
 const EventsQuerySchema = z.object({
   after: z.coerce.number().int().nonnegative().default(0),
   limit: z.coerce.number().int().positive().max(1_000).optional(),
-}).strict();
+});
 const BridgeStartSchema = ThMiniAppBridgeBindingSchema.pick({
   sessionId: true,
   actorRef: true,
@@ -62,11 +62,11 @@ const BridgeStartSchema = ThMiniAppBridgeBindingSchema.pick({
 }).extend({
   expectedRevision: z.number().int().positive(),
   frontendDigest: z.string().trim().min(1).max(128),
-}).strict();
-const BridgeRequestSchema = <T extends z.ZodType>(input: T) => z.object({ binding: ThMiniAppBridgeBindingSchema, input }).strict();
+});
+const BridgeRequestSchema = <T extends z.ZodType>(input: T) => z.object({ binding: ThMiniAppBridgeBindingSchema, input });
 const BridgeInvokeRequestSchema = BridgeRequestSchema(ThMiniAppBridgeInvokeInputSchema);
 const BridgeCancelRequestSchema = BridgeRequestSchema(ThMiniAppBridgeCancelInputSchema);
-const BridgeCloseRequestSchema = z.object({ binding: ThMiniAppBridgeBindingSchema }).strict();
+const BridgeCloseRequestSchema = z.object({ binding: ThMiniAppBridgeBindingSchema });
 
 function sendFrontendError(reply: FastifyReply, error: unknown) {
   const record = error && typeof error === "object" ? error as Record<string, unknown> : {};

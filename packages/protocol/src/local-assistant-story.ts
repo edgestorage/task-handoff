@@ -19,12 +19,12 @@ export const LocalAssistantStoryEntrySchema = z.discriminatedUnion("status", [
   z.object({
     status: z.literal("available"),
     snapshot: AssistantStorySnapshotSchema,
-  }).strict(),
+  }),
   z.object({
     status: z.literal("unavailable"),
     reason: LocalAssistantStoryUnavailableReasonSchema,
     nodeId: z.string().trim().min(1).max(120).optional(),
-  }).strict(),
+  }),
 ]);
 
 const LocalAssistantStoryEntryConsumerSchema = z.discriminatedUnion("status", [
@@ -57,11 +57,11 @@ export const LocalAssistantStoryWorkspaceUpdateInputSchema = z.object({
   expectedRevision: z.number().int().min(1),
   targetInstanceId: z.string().trim().min(1).max(120),
   cwdFolderId: z.string().trim().min(1).max(120),
-}).strict();
+});
 
 export const LocalAssistantStoryVisibilityInputSchema = z.object({
   expectedRevision: z.number().int().min(1),
-}).strict();
+});
 
 export type LocalAssistantStoryUnavailableReason = z.infer<typeof LocalAssistantStoryUnavailableReasonSchema>;
 export type LocalAssistantStoryEntry = z.infer<typeof LocalAssistantStoryEntrySchema>;

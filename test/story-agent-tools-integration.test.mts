@@ -235,8 +235,14 @@ test("Agent invocation is session-bound, reauthorized at call time, and rejects 
         input: { agentId: "agent_1", prompt: "Review", provenance: { storyId: "story_other" } },
       },
     });
-    assert.equal(injected.statusCode, 500);
-    assert.equal(context.agentRunCalls.length, 1);
+    assert.equal(injected.statusCode, 200, injected.body);
+    assert.equal(context.agentRunCalls.length, 2);
+    assert.equal("provenance" in context.agentRunCalls[1]!.input, false);
+    assert.deepEqual(context.agentRunCalls[1]!.provenance, {
+      initiatingInstanceId: "instance_1",
+      initiatingAiSessionId: "caller_1",
+      storyId: "story_1",
+    });
 
     context.database.repository.agents.storyEntries.replace("story_1", [], timestamp);
     const revoked = await context.app.inject({
@@ -247,7 +253,7 @@ test("Agent invocation is session-bound, reauthorized at call time, and rejects 
     });
     assert.equal(revoked.statusCode, 403);
     assert.equal(revoked.json().error.code, "STORY_AGENT_INVOCATION_FORBIDDEN");
-    assert.equal(context.agentRunCalls.length, 1);
+    assert.equal(context.agentRunCalls.length, 2);
   } finally {
     await context.close();
   }

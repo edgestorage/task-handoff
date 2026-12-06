@@ -16,48 +16,120 @@
         :style="{ transform: `translateY(${virtualTurn.start - scrollMargin}px)` }"
       >
         <div
-          v-for="message in turns[virtualTurn.index].userMessages"
-          :key="message.id"
+          v-if="promptTurns[virtualTurn.index].firstMessage"
           class="ai-session-timeline-user-message"
           data-role="user-message"
-          :data-message-id="message.id"
+          :data-message-id="promptTurns[virtualTurn.index].id"
         >
-          <AiSessionMessageAttachments
-            v-if="message.attachments?.length && conversationSessionId"
-            :instance-id="instanceId"
-            :session-id="conversationSessionId"
-            :message-id="message.id"
-            :attachments="message.attachments"
-          />
-          <article
-            v-if="message.text.trim()"
-            class="ai-session-timeline-message"
-          >
-            <AiSessionUserMessageContent
-              :content="message.text"
-              :mentions="message.mentions"
-              :code-tools="markdownCodeTools"
-              :open-path="fileLinks ? (path) => emit('openFile', path) : undefined"
-              :reference-action="referenceAction"
-            />
+          <article class="ai-session-timeline-message">
+            <div class="ai-session-timeline-prompt-message">
+              <AiSessionMessageAttachments
+                v-if="promptTurns[virtualTurn.index].firstMessage?.attachments?.length && conversationSessionId"
+                :instance-id="instanceId"
+                :session-id="conversationSessionId"
+                :message-id="promptTurns[virtualTurn.index].firstMessage?.id || ''"
+                :attachments="promptTurns[virtualTurn.index].firstMessage?.attachments || []"
+              />
+              <AiSessionUserMessageContent
+                v-if="promptTurns[virtualTurn.index].firstMessage?.text.trim()"
+                :content="promptTurns[virtualTurn.index].firstMessage?.text || ''"
+                :mentions="promptTurns[virtualTurn.index].firstMessage?.mentions"
+                :code-tools="markdownCodeTools"
+                :open-path="fileLinks ? (path) => emit('openFile', path) : undefined"
+                :reference-action="referenceAction"
+              />
+            </div>
+            <template v-if="promptTurns[virtualTurn.index].adjustments.length">
+              <button
+                v-if="promptTurns[virtualTurn.index].middleAdjustments.length"
+                type="button"
+                class="ai-session-timeline-prompt-history-toggle"
+                :aria-expanded="promptTurns[virtualTurn.index].historyExpanded"
+                @click="togglePromptHistory($event, promptTurns[virtualTurn.index].id)"
+              >
+                <span>{{ t("sessions.detail.adjustmentHistory") }}</span>
+                <ChevronDown :size="12" :class="{ open: promptTurns[virtualTurn.index].historyExpanded }" />
+              </button>
+              <span v-else class="ai-session-timeline-prompt-history-label">{{ t("sessions.detail.adjustmentHistory") }}</span>
+              <Transition
+                name="prompt-history-disclosure"
+                @before-enter="prepareDisclosureEnter"
+                @enter="runDisclosureEnter"
+                @after-enter="finishDisclosureEnter"
+                @enter-cancelled="cancelDisclosureTransition"
+                @before-leave="prepareDisclosureLeave"
+                @leave="runDisclosureLeave"
+                @after-leave="finishDisclosureLeave"
+                @leave-cancelled="cancelDisclosureTransition"
+              >
+                <div
+                  v-if="promptTurns[virtualTurn.index].historyExpanded && promptTurns[virtualTurn.index].middleAdjustments.length"
+                  class="ai-session-timeline-prompt-history"
+                >
+                  <div class="ai-session-timeline-prompt-history-content">
+                    <div
+                      v-for="message in promptTurns[virtualTurn.index].middleAdjustments"
+                      :key="message.id"
+                      class="ai-session-timeline-prompt-message"
+                    >
+                      <AiSessionMessageAttachments
+                        v-if="message.attachments?.length && conversationSessionId"
+                        :instance-id="instanceId"
+                        :session-id="conversationSessionId"
+                        :message-id="message.id"
+                        :attachments="message.attachments"
+                      />
+                      <AiSessionUserMessageContent
+                        v-if="message.text.trim()"
+                        :content="message.text"
+                        :mentions="message.mentions"
+                        :code-tools="markdownCodeTools"
+                        :open-path="fileLinks ? (path) => emit('openFile', path) : undefined"
+                        :reference-action="referenceAction"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </Transition>
+              <div
+                v-if="promptTurns[virtualTurn.index].lastAdjustment"
+                class="ai-session-timeline-prompt-message"
+              >
+                <AiSessionMessageAttachments
+                  v-if="promptTurns[virtualTurn.index].lastAdjustment?.attachments?.length && conversationSessionId"
+                  :instance-id="instanceId"
+                  :session-id="conversationSessionId"
+                  :message-id="promptTurns[virtualTurn.index].lastAdjustment?.id || ''"
+                  :attachments="promptTurns[virtualTurn.index].lastAdjustment?.attachments || []"
+                />
+                <AiSessionUserMessageContent
+                  v-if="promptTurns[virtualTurn.index].lastAdjustment?.text.trim()"
+                  :content="promptTurns[virtualTurn.index].lastAdjustment?.text || ''"
+                  :mentions="promptTurns[virtualTurn.index].lastAdjustment?.mentions"
+                  :code-tools="markdownCodeTools"
+                  :open-path="fileLinks ? (path) => emit('openFile', path) : undefined"
+                  :reference-action="referenceAction"
+                />
+              </div>
+            </template>
           </article>
           <footer class="ai-session-user-message-actions" :aria-label="t('sessions.timeline.turnActions')">
             <time
-              v-if="turns[virtualTurn.index].startedAt"
+              v-if="promptTurns[virtualTurn.index].startedAt"
               class="ai-session-turn-time"
-              :datetime="turns[virtualTurn.index].startedAt"
-              :title="formatTurnDateTime(turns[virtualTurn.index].startedAt || '')"
-            >{{ formatTurnTime(turns[virtualTurn.index].startedAt || '') }}</time>
+              :datetime="promptTurns[virtualTurn.index].startedAt"
+              :title="formatTurnDateTime(promptTurns[virtualTurn.index].startedAt || '')"
+            >{{ formatTurnTime(promptTurns[virtualTurn.index].startedAt || '') }}</time>
             <Button
               type="button"
               size="xs"
               variant="ghost"
               class="ai-session-user-message-copy"
-              :aria-label="copiedMessageId === message.id ? t('sessions.markdown.copied') : t('sessions.markdown.copy')"
-              :title="copiedMessageId === message.id ? t('sessions.markdown.copied') : t('sessions.markdown.copy')"
-              @click="copyMessage(message)"
+              :aria-label="copiedPromptId === promptTurns[virtualTurn.index].id ? t('sessions.markdown.copied') : t('sessions.markdown.copy')"
+              :title="copiedPromptId === promptTurns[virtualTurn.index].id ? t('sessions.markdown.copied') : t('sessions.markdown.copy')"
+              @click="copyTurnPrompt(promptTurns[virtualTurn.index])"
             >
-              <Check v-if="copiedMessageId === message.id" :size="13" />
+              <Check v-if="copiedPromptId === promptTurns[virtualTurn.index].id" :size="13" />
               <Copy v-else :size="13" />
             </Button>
           </footer>
@@ -135,7 +207,7 @@
 import { elementScroll, useVirtualizer } from "@tanstack/vue-virtual";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { Check, Copy } from "@lucide/vue";
+import { Check, ChevronDown, Copy } from "@lucide/vue";
 import MarkdownContent from "@task-handoff/web-theme/MarkdownContent.vue";
 import type { AiSessionHistoryTurn, AiSessionReference, AiSessionTurn, AiSessionMentionSpan } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionSummary } from "../../api/types";
@@ -146,6 +218,17 @@ import AiSessionResult from "./AiSessionResult.vue";
 import AiSessionTurnActions from "./AiSessionTurnActions.vue";
 import AiSessionMessageAttachments from "./AiSessionMessageAttachments.vue";
 import AiSessionUserMessageContent from "./AiSessionUserMessageContent.vue";
+import { joinAiSessionUserMessageText } from "./aiSessionUserMessages";
+import {
+  beginDisclosureTransition,
+  cancelDisclosureTransition,
+  finishDisclosureEnter,
+  finishDisclosureLeave,
+  prepareDisclosureEnter,
+  prepareDisclosureLeave,
+  runDisclosureEnter,
+  runDisclosureLeave,
+} from "./disclosureTransition";
 import type { AiSessionMentionReferenceAction } from "./resourceMentionNavigation";
 import type { TimelineMessage, TimelineTurnNode } from "./timelineActivities";
 import { compactTimelineForTurn, turnElapsedEnd } from "./timelineActivities";
@@ -249,7 +332,22 @@ const turns = computed<DisplayConversationTurn[]>(() => sourceTurns.value.map((t
     retryWarning: timeline.retryWarning,
   };
 }));
-const copiedMessageId = ref("");
+const expandedPromptTurns = ref<Record<string, boolean>>({});
+const promptTurns = computed(() => turns.value.map((turn) => {
+  const adjustments = turn.userMessages.slice(1);
+  const historyExpanded = Boolean(expandedPromptTurns.value[turn.id]);
+  return {
+    id: turn.id,
+    startedAt: turn.startedAt,
+    firstMessage: turn.userMessages[0],
+    adjustments,
+    middleAdjustments: adjustments.slice(0, -1),
+    lastAdjustment: adjustments[adjustments.length - 1],
+    historyExpanded,
+    text: joinAiSessionUserMessageText(turn.userMessages),
+  };
+}));
+const copiedPromptId = ref("");
 const timelineElement = ref<HTMLElement>();
 const scrollElement = ref<HTMLElement>();
 const scrollMargin = ref(0);
@@ -324,13 +422,12 @@ function handleViewportScroll() {
   scheduleStickyUserMessageUpdate();
 }
 
-function updateStickyUserMessage(messageId: string) {
-  if (stickyUserMessageId === messageId) return;
-  stickyUserMessageId = messageId;
-  const message = turns.value
-    .flatMap((turn) => turn.userMessages)
-    .find((item) => item.id === messageId);
-  emit("stickyUserMessageChange", message ? { id: message.id, text: message.text } : undefined);
+function updateStickyUserMessage(turnId: string) {
+  if (stickyUserMessageId === turnId) return;
+  stickyUserMessageId = turnId;
+  const turn = turns.value.find((item) => item.id === turnId);
+  const text = turn ? joinAiSessionUserMessageText(turn.userMessages) : "";
+  emit("stickyUserMessageChange", turn && text ? { id: turn.id, text } : undefined);
 }
 
 function scheduleStickyUserMessageUpdate() {
@@ -419,25 +516,30 @@ function formatTurnDateTime(value: string) {
   }).format(new Date(value));
 }
 
-async function copyMessage(message?: TimelineMessage) {
-  if (!message?.text || !navigator.clipboard?.writeText) return;
+function togglePromptHistory(event: MouseEvent, turnId: string) {
+  if (expandedPromptTurns.value[turnId]) beginDisclosureTransition(event.currentTarget as Element);
+  expandedPromptTurns.value = {
+    ...expandedPromptTurns.value,
+    [turnId]: !expandedPromptTurns.value[turnId],
+  };
+}
+
+async function copyTurnPrompt(prompt?: { id: string; text: string }) {
+  if (!prompt?.text || !navigator.clipboard?.writeText) return;
   try {
-    await navigator.clipboard.writeText(message.text);
+    await navigator.clipboard.writeText(prompt.text);
   } catch {
     return;
   }
-  copiedMessageId.value = message.id;
+  copiedPromptId.value = prompt.id;
   clearTimeout(copiedTurnTimer);
   copiedTurnTimer = setTimeout(() => {
-    if (copiedMessageId.value === message.id) copiedMessageId.value = "";
+    if (copiedPromptId.value === prompt.id) copiedPromptId.value = "";
   }, 1_500);
 }
 
 function turnUserPrompt(index: number) {
-  const turn = turns.value[index];
-  if (!turn) return "";
-  const prompt = turn.userMessages.map((message) => message.text).filter(Boolean).join("\n").trim();
-  return prompt || turn.userMessages[0]?.text || "";
+  return promptTurns.value[index]?.text || "";
 }
 
 function continueFromTurn(turnId: string) {
@@ -504,10 +606,85 @@ watch(() => turns.value.length, () => void nextTick(syncScrollElement));
   min-width: 0;
 }
 
+.ai-session-timeline-prompt-message {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
 .ai-session-timeline-message {
   display: grid;
   gap: 7px;
   min-width: 0;
+}
+
+.ai-session-timeline-prompt-history {
+  display: grid;
+  padding-left: 7px;
+}
+
+.ai-session-timeline-prompt-history-content {
+  display: grid;
+  gap: 12px;
+  padding: 0 0 0 12px;
+  border-left: 1px solid var(--line-subtle);
+}
+
+.ai-session-timeline-prompt-history-toggle,
+.ai-session-timeline-prompt-history-label {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 3px;
+  height: 20px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  line-height: 20px;
+  opacity: 0.6;
+}
+
+.ai-session-timeline-prompt-history-toggle {
+  cursor: pointer;
+}
+
+.ai-session-timeline-prompt-history-label {
+  cursor: default;
+}
+
+.ai-session-timeline-prompt-history-toggle:hover,
+.ai-session-timeline-prompt-history-toggle:focus-visible {
+  color: var(--text);
+  opacity: 1;
+  outline: none;
+}
+
+.ai-session-timeline-prompt-history-toggle svg {
+  transition: transform 180ms ease;
+}
+
+.ai-session-timeline-prompt-history-toggle svg.open {
+  transform: rotate(180deg);
+}
+
+.prompt-history-disclosure-enter-active,
+.prompt-history-disclosure-leave-active {
+  overflow: hidden;
+  transition: height 180ms ease, opacity 180ms ease;
+  will-change: height;
+}
+
+.prompt-history-disclosure-enter-from,
+.prompt-history-disclosure-leave-to {
+  opacity: 0;
+}
+
+.ai-session-timeline-prompt-message :deep(.ai-session-message-attachments) {
+  margin-bottom: 0;
 }
 
 .ai-session-timeline-user-message {
@@ -573,6 +750,17 @@ watch(() => turns.value.length, () => void nextTick(syncScrollElement));
   .ai-session-user-message-actions {
     opacity: 1;
     pointer-events: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-session-timeline-prompt-history-toggle svg {
+    transition-duration: 0ms;
+  }
+
+  .prompt-history-disclosure-enter-active,
+  .prompt-history-disclosure-leave-active {
+    transition-duration: 0ms;
   }
 }
 

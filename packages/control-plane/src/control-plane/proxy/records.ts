@@ -9,7 +9,7 @@ import { z } from "zod";
 
 export const ProxyBindingRecordSchema = PublicProxyBindingSchema.extend({
   credentialHash: z.string().trim().min(32).max(256),
-}).strict();
+});
 
 export type ProxyBindingRecord = z.infer<typeof ProxyBindingRecordSchema>;
 
@@ -21,7 +21,7 @@ export const ControlPlaneProxyAuthoritySchema = z.object({
   // read the authority file, but never persist ephemeral invite material.
   invites: z.array(z.unknown()).length(0).default([]),
   bindings: z.array(ProxyBindingRecordSchema),
-}).strict();
+});
 
 export type ControlPlaneProxyAuthority = z.infer<typeof ControlPlaneProxyAuthoritySchema>;
 

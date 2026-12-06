@@ -89,7 +89,7 @@ import { StoryContentListSchema, StoryContentPreviewSchema } from "@task-handoff
 import { jsonRequest } from "./json-request.ts";
 import { binaryUnsupported } from "./errors.ts";
 
-const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema }).strict();
+const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema });
 
 const CompatibleAiSessionTimelineReadSchema = z.union([
   AiSessionTimelineReadSchema,
@@ -129,8 +129,8 @@ export const ControlPlaneAiSessionsSchema = z.object({
     aiSessions: ControlPlaneAiSessionsSnapshotSchema,
     revision: z.number().int().nonnegative().optional(),
     lastEventAt: z.string().datetime().optional(),
-  }).strict()),
-}).strict();
+  })),
+});
 
 export const AiSessionUploadedAttachmentSchema = z.object({
   id: z.string().trim().min(1),
@@ -139,7 +139,7 @@ export const AiSessionUploadedAttachmentSchema = z.object({
   mime: z.string(),
   size: z.number().int().nonnegative(),
   expiresAt: z.string().datetime().optional(),
-}).strict();
+});
 
 export type AiSessionAttachmentUploadInput = {
   instanceId: string;
@@ -425,7 +425,7 @@ export function createControlPlaneAiSessionsApi(transport: ControlPlaneClientTra
     storyContent(instanceId: string, sessionId: string, signal?: AbortSignal) {
       return requestData(
         `${sessionRoute(instanceId, sessionId)}/story-content`,
-        z.object({ storyId: z.string().trim().min(1), documents: StoryContentListSchema.shape.documents }).strict(),
+        z.object({ storyId: z.string().trim().min(1), documents: StoryContentListSchema.shape.documents }),
         { signal },
       );
     },

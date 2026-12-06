@@ -30,6 +30,7 @@
       />
     </div>
     <div
+      v-if="showMeta || (collapsible && hasOverflow)"
       class="ai-session-user-message-block-actions-reveal"
       :class="{ 'is-active': active }"
       :aria-hidden="!active"
@@ -50,12 +51,13 @@
           <ChevronDown :size="13" :class="{ open: expanded }" />
         </button>
         <time
-          v-if="timestamp"
+          v-if="showMeta && timestamp"
           class="ai-session-user-prompt-time"
           :datetime="timestamp"
           :title="formattedDateTime"
         >{{ formattedTime }}</time>
         <Button
+          v-if="showMeta"
           type="button"
           size="xs"
           variant="ghost"
@@ -93,6 +95,7 @@ const props = withDefaults(defineProps<{
   openPath?: (path: string) => void;
   referenceAction?: (reference: AiSessionReference) => AiSessionMentionReferenceAction | undefined;
   sessionId?: string;
+  showMeta?: boolean;
   timestamp?: string;
 }>(), {
   collapsible: false,
@@ -100,6 +103,7 @@ const props = withDefaults(defineProps<{
   codeTools: undefined,
   instanceId: "",
   sessionId: "",
+  showMeta: true,
 });
 
 const emit = defineEmits<{
@@ -220,19 +224,6 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 6px;
   min-width: 0;
-}
-
-.ai-session-user-message-block + .ai-session-user-message-block {
-  margin-top: 10px;
-}
-
-.ai-session-user-message-block + .ai-session-user-message-block::before {
-  content: "";
-  display: block;
-  width: 44px;
-  height: 1px;
-  margin: 0 0 6px;
-  background: var(--line-subtle);
 }
 
 .ai-session-user-message-block-content {

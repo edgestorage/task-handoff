@@ -31,7 +31,7 @@ export const AGENT_PUBLISHED_EXECUTION_POLICIES: readonly { workspaceMaterialize
 export const AgentExecutionPolicySchema = z.object({
   workspaceMaterializer: AgentWorkspaceMaterializerSchema.default("overlay-copy-on-write"),
   processSandbox: AgentProcessSandboxSchema.default("instance"),
-}).strict();
+});
 export type AgentExecutionPolicy = z.infer<typeof AgentExecutionPolicySchema>;
 
 export function isPublishedAgentExecutionPolicy(policy: AgentExecutionPolicy) {
@@ -62,7 +62,7 @@ export const AgentDefinitionSchema = z.object({
   executionPolicy: AgentExecutionPolicySchema,
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
-}).strict();
+});
 export type AgentDefinition = z.infer<typeof AgentDefinitionSchema>;
 
 const definitionInputShape = {
@@ -80,7 +80,7 @@ const definitionInputShape = {
   executionPolicy: AgentExecutionPolicySchema.optional(),
 } as const;
 
-export const AgentDefinitionCreateInputSchema = z.object(definitionInputShape).strict();
+export const AgentDefinitionCreateInputSchema = z.object(definitionInputShape);
 export type AgentDefinitionCreateInput = z.infer<typeof AgentDefinitionCreateInputSchema>;
 
 /**
@@ -101,22 +101,22 @@ export const AgentDefinitionUpdateInputSchema = z.object({
   reasoningEffort: z.string().trim().min(1).max(120).nullable().optional(),
   permissionMode: z.string().trim().min(1).max(120).nullable().optional(),
   executionPolicy: definitionInputShape.executionPolicy,
-}).strict();
+});
 export type AgentDefinitionUpdateInput = z.infer<typeof AgentDefinitionUpdateInputSchema>;
 
-export const AgentDefinitionListSchema = z.object({ agents: z.array(AgentDefinitionSchema) }).strict();
+export const AgentDefinitionListSchema = z.object({ agents: z.array(AgentDefinitionSchema) });
 /** 删除结果带上被一并删除的编排：UI 用它提示"同时删除了哪些编排"并精确失效缓存。 */
 export const AgentDefinitionDeleteResultSchema = z.object({
   id: AgentDefinitionIdSchema,
   deleted: z.literal(true),
   deletedOrchestrationIds: z.array(z.string().trim().min(1).max(160)).default([]),
-}).strict();
+});
 
 /** Control Plane 聚合信封：Node 身份只出现在信封上，不进入定义本体。 */
 export const AgentDefinitionAggregateSchema = z.object({
-  agents: z.array(z.object({ nodeId: StableIdSchema, agent: AgentDefinitionSchema }).strict()),
+  agents: z.array(z.object({ nodeId: StableIdSchema, agent: AgentDefinitionSchema })),
   unavailableNodeIds: z.array(StableIdSchema).default([]),
-}).strict();
+});
 export type AgentDefinitionAggregate = z.infer<typeof AgentDefinitionAggregateSchema>;
 
 export const AGENT_DEFINITION_ERROR_CODES = [
@@ -136,11 +136,11 @@ export const AgentDefinitionRevisionConflictErrorDetailsSchema = z.object({
   code: z.literal("AGENT_DEFINITION_REVISION_CONFLICT"),
   expectedRevision: AgentDefinitionRevisionSchema,
   actualRevision: AgentDefinitionRevisionSchema,
-}).strict();
+});
 
 export const AgentDefinitionErrorDetailsSchema = z.union([
   AgentDefinitionRevisionConflictErrorDetailsSchema,
-  z.object({ code: AgentDefinitionErrorCodeSchema }).strict(),
+  z.object({ code: AgentDefinitionErrorCodeSchema }),
 ]);
 export type AgentDefinitionErrorDetails = z.infer<typeof AgentDefinitionErrorDetailsSchema>;
 
@@ -154,14 +154,14 @@ export const AgentDefinitionChangedEventSchema = z.object({
   change: z.enum(["created", "updated", "deleted"]),
   revision: AgentDefinitionRevisionSchema.optional(),
   definition: AgentDefinitionSchema.optional(),
-}).strict();
+});
 export type AgentDefinitionChangedEvent = z.infer<typeof AgentDefinitionChangedEventSchema>;
 
 /** Control Plane adds the transport-derived Node identity outside the Node-owned event. */
 export const AgentDefinitionAggregateEventSchema = z.object({
   nodeId: StableIdSchema,
   event: AgentDefinitionChangedEventSchema,
-}).strict();
+});
 
 const AgentDefinitionConsumerSchema = AgentDefinitionSchema.strip().extend({
   executionPolicy: AgentExecutionPolicySchema.strip(),

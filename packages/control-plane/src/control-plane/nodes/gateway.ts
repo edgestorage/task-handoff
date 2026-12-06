@@ -596,9 +596,9 @@ export class ControlPlaneNodeAgentGateway {
 
   discoverModels(node: Node, input: unknown) {
     return this.client.requestSchema(node, "/models/discover", z.object({
-      models: z.array(z.object({ id: z.string(), ownedBy: z.string().optional() }).strict()),
+      models: z.array(z.object({ id: z.string(), ownedBy: z.string().optional() })),
       latencyMs: z.number().nonnegative(),
-    }).strict(), {
+    }), {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(input),
@@ -606,7 +606,7 @@ export class ControlPlaneNodeAgentGateway {
   }
 
   testModel(node: Node, input: unknown) {
-    return this.client.requestSchema(node, "/models/test", z.object({ success: z.literal(true), latencyMs: z.number().nonnegative() }).strict(), {
+    return this.client.requestSchema(node, "/models/test", z.object({ success: z.literal(true), latencyMs: z.number().nonnegative() }), {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(input),
@@ -617,7 +617,7 @@ export class ControlPlaneNodeAgentGateway {
     const result = await this.client.requestSchema(node, `/instances/${encodeURIComponent(instanceId)}/model-assignment`, z.object({
       assignment: NodeModelAssignmentSchema,
       instance: ControlledInstanceSchema,
-    }).strict(), {
+    }), {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(input),
@@ -630,7 +630,7 @@ export class ControlPlaneNodeAgentGateway {
   async syncInstanceModels(node: Node, instanceId: string) {
     return this.client.requestSchema(node, `/instances/${encodeURIComponent(instanceId)}/sync-models`, z.object({
       synced: z.boolean(),
-    }).strict(), { method: "POST" });
+    }), { method: "POST" });
   }
 
   async listFleetModels(nodes: Node[], init: RequestInit = {}): Promise<NodeAgentFleetResult<{ nodeId: string; model: NodeModelPublicRecord }>> {
@@ -901,7 +901,7 @@ export class ControlPlaneNodeAgentGateway {
     return this.client.requestSchema(node, `/environment-templates/${encodeURIComponent(templateId)}`, z.object({
       deleted: z.boolean(),
       templateId: EnvironmentTemplateSchema.shape.id,
-    }).strict(), { method: "DELETE" });
+    }), { method: "DELETE" });
   }
 
   async startInstance(node: Node, instanceId: string, input: unknown = {}) {

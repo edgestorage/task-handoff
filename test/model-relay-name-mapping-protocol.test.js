@@ -91,14 +91,14 @@ function modelRecord(overrides = {}) {
   });
 }
 
-test("management input accepts strict name mappings and rejects ambiguity", () => {
+test("management input ignores unknown name mapping fields and rejects ambiguity", () => {
   const parsed = CreateModelInputSchema.parse(mappedModelInput());
   assert.deepEqual(parsed.modelNames, [{ name: "coding-fast", upstreamName: "provider-model-2026-09", order: 100 }]);
 
-  // Unknown per-entry fields stay rejected on network writes.
-  assert.throws(() => CreateModelInputSchema.parse(mappedModelInput({
+  const tolerantName = CreateModelInputSchema.parse(mappedModelInput({
     modelNames: [{ name: "coding-fast", alias: "provider-model", order: 100 }],
-  })), /alias|Unrecognized key/i);
+  }));
+  assert.equal("alias" in tolerantName.modelNames[0], false);
   // Duplicate external names within one entity are ambiguous and rejected.
   assert.throws(() => CreateModelInputSchema.parse(mappedModelInput({
     modelNames: [
@@ -207,7 +207,7 @@ test("request mappings stay a separate strict list that never changes exposed na
   assert.equal(withMapping.id, base.id);
 });
 
-test("request mapping writes are strict while patches keep absent and empty distinguishable", () => {
+test("request mapping writes ignore unknown entry fields while patches keep absent and empty distinguishable", () => {
   const input = { ...mappedModelInput(), mappings: [{ name: " gpt-5.6-luna ", upstreamName: " provider-model ", order: 200 }] };
   assert.deepEqual(CreateModelInputSchema.parse(input).mappings, [{ name: "gpt-5.6-luna", upstreamName: "provider-model", order: 200 }]);
   assert.deepEqual(CreateNodeModelSchema.parse(input).mappings, [{ name: "gpt-5.6-luna", upstreamName: "provider-model", order: 200 }]);
@@ -215,15 +215,16 @@ test("request mapping writes are strict while patches keep absent and empty dist
     ...modelRecord({ mappings: [mappingInput()] }),
   }).success, true);
 
-  // Duplicate request names, unknown entry fields and oversized lists fail closed.
+  // Duplicate request names and oversized lists fail closed.
   assert.throws(() => CreateModelInputSchema.parse({
     ...mappedModelInput(),
     mappings: [mappingInput(), { ...mappingInput(), upstreamName: "elsewhere" }],
   }), /Duplicate request mapping/i);
-  assert.throws(() => CreateModelInputSchema.parse({
+  const tolerantMapping = CreateModelInputSchema.parse({
     ...mappedModelInput(),
     mappings: [{ ...mappingInput(), alias: "x" }],
-  }), /alias|Unrecognized key/i);
+  });
+  assert.equal("alias" in tolerantMapping.mappings[0], false);
   assert.equal(ModelRequestMappingListSchema.safeParse(
     Array.from({ length: 65 }, (_, index) => ({ name: `n${index}`, upstreamName: "upstream", order: index })),
   ).success, false);
@@ -314,15 +315,17 @@ test("instance directory and AI session projections only carry external names", 
     availableAgents: [],
   };
   assert.equal(ControlPlaneInstanceDirectoryEntrySchema.safeParse(directoryEntry).success, true);
-  assert.equal(ControlPlaneInstanceDirectoryEntrySchema.safeParse({
+  const tolerantDirectory = ControlPlaneInstanceDirectoryEntrySchema.parse({
     ...directoryEntry,
     modelSelection: { modelEntityIds: ["mdl_abcdefghjkmnp"], upstreamName: "provider-model-2026-09" },
-  }).success, false);
+  });
+  assert.equal("upstreamName" in tolerantDirectory.modelSelection, false);
 
   assert.equal(AiSessionModelSelectionSchema.safeParse({ modelEntityId: "mdl_abcdefghjkmnp", modelName: "coding-fast" }).success, true);
-  assert.equal(AiSessionModelSelectionSchema.safeParse({
+  const tolerantAiSelection = AiSessionModelSelectionSchema.parse({
     modelEntityId: "mdl_abcdefghjkmnp", modelName: "coding-fast", upstreamName: "provider-model-2026-09",
-  }).success, false);
+  });
+  assert.equal("upstreamName" in tolerantAiSelection, false);
   const createInput = {
     agent: "codex",
     cwd: { type: "runtime-path", path: "/workspace" },
@@ -332,11 +335,12 @@ test("instance directory and AI session projections only carry external names", 
   assert.equal(AiSessionCreateInputSchema.safeParse({
     ...createInput, modelSelection: { modelEntityId: "mdl_abcdefghjkmnp", modelName: "coding-fast" },
   }).success, true);
-  assert.equal(AiSessionCreateInputSchema.safeParse({
+  const tolerantCreateSelection = AiSessionCreateInputSchema.parse({
     ...createInput,
     modelSelection: { modelEntityId: "mdl_abcdefghjkmnp", modelName: "coding-fast", upstreamName: "provider-model-2026-09" },
-  }).success, false);
-  assert.equal(AiSessionHistoryItemSchema.safeParse({
+  });
+  assert.equal("upstreamName" in tolerantCreateSelection.modelSelection, false);
+  const tolerantHistorySelection = AiSessionHistoryItemSchema.parse({
     id: "session_1",
     agent: "codex",
     creationSource: "ai-session",
@@ -346,14 +350,16 @@ test("instance directory and AI session projections only carry external names", 
     lastActiveAt: timestamp,
     archivedAt: timestamp,
     modelSelection: { modelEntityId: "mdl_abcdefghjkmnp", modelName: "coding-fast", upstreamName: "provider-model-2026-09" },
-  }).success, false);
-  assert.equal(AiSessionRealtimeInputSchema.safeParse({
-    source: "instance",
+  });
+  assert.equal("upstreamName" in tolerantHistorySelection.modelSelection, false);
+  const tolerantRealtimeSelection = AiSessionRealtimeInputSchema.parse({
+    source: "realtime",
     type: "event",
     sessionId: "session_1",
     kind: "model-selection",
     modelSelection: { modelEntityId: "mdl_abcdefghjkmnp", modelName: "coding-fast", upstreamName: "provider-model-2026-09" },
-  }).success, false);
+  });
+  assert.equal("upstreamName" in tolerantRealtimeSelection.modelSelection, false);
 
   const groups = deriveAiSessionModelGroups({
     entities: [{
@@ -516,7 +522,7 @@ test("session selection consumes external names from both catalog projections", 
   assert.equal(AiSessionModelSelectionSchema.safeParse(selection).success, true);
 });
 
-test("node relay settings wire model defaults to enabled and writes strictly", () => {
+test("node relay settings wire model defaults to enabled and ignores unknown write fields", () => {
   const imagePruning = defaultNodeAgentModelRelayImagePruning();
   assert.deepEqual(imagePruning, {
     enabled: false,
@@ -543,7 +549,7 @@ test("node relay settings wire model defaults to enabled and writes strictly", (
   assert.equal(UpdateNodeAgentModelRelaySchema.safeParse({ enabled: true }).success, true);
   assert.equal(UpdateNodeAgentModelRelaySchema.safeParse({ enabled: true, unknownModelPolicy: "passthrough" }).success, true);
   assert.equal(UpdateNodeAgentModelRelaySchema.safeParse({ enabled: true, unknownModelPolicy: "bogus" }).success, false);
-  assert.equal(UpdateNodeAgentModelRelaySchema.safeParse({ enabled: true, scope: "all" }).success, false);
+  assert.deepEqual(UpdateNodeAgentModelRelaySchema.parse({ enabled: true, scope: "all" }), { enabled: true });
   assert.equal(UpdateNodeAgentModelRelaySchema.safeParse({ enabled: "true" }).success, false);
   assert.equal(NodeAgentModelRelayImagePruningSchema.safeParse(imagePruning).success, true);
   assert.equal(NodeAgentModelRelayImagePruningSchema.safeParse({ ...imagePruning, maxInspectBytes: imagePruning.triggerBodyBytes - 1 }).success, false);

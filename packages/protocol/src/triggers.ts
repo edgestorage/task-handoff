@@ -6,20 +6,20 @@ export const ScheduleSourceSchema = z.union([
     type: z.literal("schedule"),
     scheduleKind: z.literal("interval").default("interval"),
     intervalMs: z.number().int().min(1_000),
-  }).strict(),
+  }),
   z.object({
     type: z.literal("schedule"),
     scheduleKind: z.literal("daily"),
     timeOfDay: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
     timezone: NonEmptyTrimmedTextSchema.max(120),
-  }).strict(),
+  }),
   z.object({
     type: z.literal("schedule"),
     scheduleKind: z.literal("weekly"),
     weekdays: z.array(z.number().int().min(0).max(6)).min(1).max(7),
     timeOfDay: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
     timezone: NonEmptyTrimmedTextSchema.max(120),
-  }).strict(),
+  }),
 ]);
 
 export const TriggerSourceSchema = z.union([
@@ -30,24 +30,24 @@ export const TriggerSourceSchema = z.union([
     globs: z.array(NonEmptyTrimmedTextSchema.max(500)).min(1).max(100),
     ignore: z.array(NonEmptyTrimmedTextSchema.max(500)).max(100).optional(),
     debounceMs: z.number().int().min(100).max(60_000).default(1_500),
-  }).strict(),
+  }),
   z.object({
     type: z.literal("ai-session"),
     agent: NonEmptyTrimmedTextSchema.max(80).optional(),
     statuses: z.array(z.enum(["running", "waiting", "idle", "failed"])).max(20).optional(),
     phases: z.array(z.enum(["thinking", "tool", "editing", "approval", "responding", "unknown"])).max(20).optional(),
-  }).strict(),
+  }),
 ]);
 
 export const TriggerActionSchema = z.object({
   promptTemplate: NonEmptyTrimmedTextSchema.max(20_000),
-}).strict();
+});
 
 export const TriggerPolicySchema = z.object({
   cooldownMs: z.number().int().min(0).max(86_400_000).optional(),
   maxConcurrentRuns: z.number().int().min(1).max(20).default(1),
   whenBusy: z.enum(["skip", "queue"]).default("skip"),
-}).strict();
+});
 
 export const TriggerConfigSchema = z.object({
   configHash: TrimmedTextSchema.min(8).max(80),
@@ -58,14 +58,13 @@ export const TriggerConfigSchema = z.object({
   policy: TriggerPolicySchema.default({ maxConcurrentRuns: 1, whenBusy: "skip" }),
   createdAt: DateTimeStringSchema,
   updatedAt: DateTimeStringSchema,
-}).strict();
+});
 
 export const TriggerTargetSchema = z
   .object({
     type: z.literal("ai-session"),
     aiSessionId: NonEmptyTrimmedTextSchema.max(160),
-  })
-  .strict();
+  });
 
 export const TriggerDeploymentSchema = z.object({
   configHash: TrimmedTextSchema.min(8).max(80),
@@ -77,7 +76,7 @@ export const TriggerDeploymentSchema = z.object({
   localName: NonEmptyTrimmedTextSchema.max(160).optional(),
   createdAt: DateTimeStringSchema,
   updatedAt: DateTimeStringSchema,
-}).strict();
+});
 
 export const TriggerRuntimeStateSchema = z.object({
   configHash: TrimmedTextSchema.min(8).max(80),
@@ -90,7 +89,7 @@ export const TriggerRuntimeStateSchema = z.object({
   lastError: TrimmedTextSchema.max(4000).optional(),
   runCount: z.number().int().min(0).default(0),
   skippedCount: z.number().int().min(0).default(0),
-}).strict();
+});
 
 export const TriggerRunSchema = z.object({
   id: NonEmptyTrimmedTextSchema.max(160),
@@ -105,7 +104,7 @@ export const TriggerRunSchema = z.object({
   error: TrimmedTextSchema.max(4000).optional(),
   startedAt: DateTimeStringSchema,
   completedAt: DateTimeStringSchema.optional(),
-}).strict();
+});
 
 export const TriggerIndexSchema = z.object({
   schemaVersion: z.literal(1).default(1),
@@ -113,13 +112,13 @@ export const TriggerIndexSchema = z.object({
   deployments: z.array(TriggerDeploymentSchema).default([]),
   runtime: z.array(TriggerRuntimeStateSchema).default([]),
   recentRuns: z.array(TriggerRunSchema).default([]),
-}).strict();
+});
 
 export const TriggerMutationResultSchema = z.object({
   config: TriggerConfigSchema,
   deployment: TriggerDeploymentSchema,
   runtime: TriggerRuntimeStateSchema.optional(),
-}).strict();
+});
 
 export const ControlPlaneAiSessionTriggerBoundEventSchema = z.object({
   instanceId: NonEmptyTrimmedTextSchema.max(160),
@@ -170,7 +169,7 @@ export const ControlPlaneTriggerTemplateInputSchema = z.object({
   source: TriggerSourceSchema,
   action: TriggerActionSchema,
   policy: TriggerPolicySchema.partial().optional(),
-}).strict();
+});
 
 // Additive mutation diagnostics. Compatibility for v0.0.21: older control
 // planes omit this field, so clients normalize it to an empty list.

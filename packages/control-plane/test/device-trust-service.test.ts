@@ -1113,8 +1113,10 @@ test("stored device trust rows ignore unknown historical fields without leaking 
     assert.equal(storedRequest.id, approved.request.id);
     assert.equal("futureOptionalField" in storedPin, false);
     assert.equal("futureOptionalField" in storedRequest, false);
-    assert.equal(CloudDevicePinRecordSchema.safeParse({ ...approved.pin, futureOptionalField: true }).success, false);
-    assert.equal(CloudDeviceTrustRequestRecordSchema.safeParse({ ...approved.request, futureOptionalField: true }).success, false);
+    const futurePin = CloudDevicePinRecordSchema.parse({ ...approved.pin, futureOptionalField: true });
+    const futureRequest = CloudDeviceTrustRequestRecordSchema.parse({ ...approved.request, futureOptionalField: true });
+    assert.equal("futureOptionalField" in futurePin, false);
+    assert.equal("futureOptionalField" in futureRequest, false);
   } finally {
     await fixture.cleanup();
   }

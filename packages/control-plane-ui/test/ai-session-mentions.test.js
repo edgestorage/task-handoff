@@ -12,7 +12,7 @@ import {
   replaceMentionToken,
   sortMentionCandidates,
 } from "../src/components/ai-session/mentions.ts";
-import { aiSessionMentionNavigationTarget, aiSessionMentionSessionId, terminalMentionAppSessionId } from "../src/components/ai-session/resourceMentionNavigation.ts";
+import { aiSessionMentionNavigationTarget, aiSessionMentionSessionId, browserTabMentionNavigationTarget, terminalMentionAppSessionId } from "../src/components/ai-session/resourceMentionNavigation.ts";
 
 const docs = { kind: "skill", name: "Docs", path: "/workspace/docs/SKILL.md" };
 const plugin = { kind: "plugin", name: "Docs", path: "plugin://docs" };
@@ -299,4 +299,18 @@ test("cross-instance AI Session mentions navigate by canonical URI", () => {
   });
   assert.equal(aiSessionMentionNavigationTarget({ ...reference, path: "session://missing" }), undefined);
   assert.equal(aiSessionMentionNavigationTarget({ ...reference, kind: "terminal" }), undefined);
+});
+
+test("browser tab mentions resolve their desktop target through the canonical URI", () => {
+  const reference = {
+    kind: "browser-tab",
+    name: "Browser",
+    path: "browser-tab://ins_0000000000002/browser_tab_0000000000002",
+  };
+  assert.deepEqual(browserTabMentionNavigationTarget(reference), {
+    instanceId: "ins_0000000000002",
+    targetId: "browser_tab_0000000000002",
+  });
+  assert.equal(browserTabMentionNavigationTarget({ ...reference, path: "browser-tab://missing" }), undefined);
+  assert.equal(browserTabMentionNavigationTarget({ ...reference, kind: "terminal" }), undefined);
 });

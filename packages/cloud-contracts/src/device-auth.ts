@@ -27,7 +27,7 @@ const PublicKeySchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const SignatureSchema = z.string().regex(/^[A-Za-z0-9_-]{86}$/);
 const DeviceTokenSchema = z.string().trim().min(1).max(64).regex(/^[a-z][a-z0-9._-]*$/);
 
-export const CloudDeviceDescriptorSchema = z.strictObject({
+export const CloudDeviceDescriptorSchema = z.object({
   name: z.string().trim().min(1).max(CLOUD_DEVICE_AUTH_MAX_DEVICE_NAME_LENGTH),
   kind: DeviceTokenSchema,
   platform: DeviceTokenSchema,
@@ -35,21 +35,21 @@ export const CloudDeviceDescriptorSchema = z.strictObject({
 });
 export type CloudDeviceDescriptor = z.infer<typeof CloudDeviceDescriptorSchema>;
 
-export const CloudDeviceAuthPayloadSchema = z.strictObject({
+export const CloudDeviceAuthPayloadSchema = z.object({
   protocolVersion: z.literal(CLOUD_DEVICE_AUTH_PROTOCOL_VERSION),
   audience: z.literal(CLOUD_DEVICE_AUTH_AUDIENCE),
 });
 export type CloudDeviceAuthPayload = z.infer<typeof CloudDeviceAuthPayloadSchema>;
 
 /** The signature covers the complete hello context; this schema is only the envelope. */
-export const CloudDeviceAuthSchema = z.strictObject({
+export const CloudDeviceAuthSchema = z.object({
   protocolVersion: z.literal(CLOUD_DEVICE_AUTH_PROTOCOL_VERSION),
   device: CloudDeviceDescriptorSchema,
   signature: SignatureSchema,
 });
 export type CloudDeviceAuth = z.infer<typeof CloudDeviceAuthSchema>;
 
-export const ClientHelloSchema = z.strictObject({
+export const ClientHelloSchema = z.object({
   ticketId: z.string().trim().min(3).max(160),
   deviceSessionId: z.string().trim().min(3).max(160),
   clientEphemeralPublicKey: PublicKeySchema,
@@ -63,7 +63,7 @@ export const ClientHelloSchema = z.strictObject({
 });
 export type ClientHello = z.infer<typeof ClientHelloSchema>;
 
-export const CloudDeviceAuthBindingsSchema = z.strictObject({
+export const CloudDeviceAuthBindingsSchema = z.object({
   protocolVersion: z.literal(CLOUD_DEVICE_AUTH_PROTOCOL_VERSION),
   audience: z.literal(CLOUD_DEVICE_AUTH_AUDIENCE),
   ticketId: IdSchema,
@@ -122,7 +122,7 @@ export const CloudClientTrustReasonSchema = z.enum([
 ]);
 export type CloudClientTrustReason = z.infer<typeof CloudClientTrustReasonSchema>;
 
-const CloudClientTrustOutcomeBaseSchema = z.strictObject({
+const CloudClientTrustOutcomeBaseSchema = z.object({
   protocolVersion: z.literal(CLOUD_DEVICE_AUTH_PROTOCOL_VERSION),
   audience: z.literal(CLOUD_DEVICE_TRUST_AUDIENCE),
   state: CloudClientTrustStateSchema,
@@ -166,7 +166,7 @@ export const CloudClientTrustOutcomeSchema = CloudClientTrustOutcomeBaseSchema.s
 export type CloudClientTrustOutcome = z.infer<typeof CloudClientTrustOutcomeSchema>;
 
 /** Successful replies are only emitted after device authentication and an active pin. */
-export const HandshakeResponseSchema = z.strictObject({
+export const HandshakeResponseSchema = z.object({
   protocolVersion: z.literal(CLOUD_DEVICE_AUTH_PROTOCOL_VERSION),
   audience: z.literal(CLOUD_CLIENT_HANDSHAKE_AUDIENCE),
   state: z.literal("accepted"),

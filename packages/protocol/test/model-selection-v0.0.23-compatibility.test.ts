@@ -183,10 +183,10 @@ test("AI Session model selection is a strict minimal public identity across crea
     clientRequestId: "request_two",
     modelSelection: selection,
   }).modelSelection, selection);
-  assert.equal(AiSessionModelSelectionInputSchema.safeParse({
+  assert.equal("endpoint" in AiSessionModelSelectionInputSchema.parse({
     clientRequestId: "request_two",
     modelSelection: { ...selection, endpoint: "https://must-not-cross.example" },
-  }).success, false);
+  }).modelSelection, false);
 
   const status = AiSessionStatusSchema.parse({
     id: "session_one",

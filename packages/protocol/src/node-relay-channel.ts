@@ -99,7 +99,7 @@ const HandshakeBaseShape = {
 };
 
 /** Unsigned body of the node-initiated handshake; the transcript is defined over exactly these fields. */
-export const NodeRelayHandshakeInitPayloadSchema = z.strictObject({
+export const NodeRelayHandshakeInitPayloadSchema = z.object({
   type: z.literal("node-relay.handshake-init"),
   ...HandshakeBaseShape,
   /** Present on reconnects: the pairing the node stored when the Control Plane first claimed it. */
@@ -109,7 +109,7 @@ export const NodeRelayHandshakeInitPayloadSchema = z.strictObject({
 
 export const NodeRelayHandshakeInitSchema = NodeRelayHandshakeInitPayloadSchema.safeExtend({ signature: z.string().trim().min(16).max(512) });
 
-export const NodeAgentControlPlaneAccessContextSchema = z.strictObject({
+export const NodeAgentControlPlaneAccessContextSchema = z.object({
   accountId: IdSchema,
   ownerAccountId: IdSchema,
   accessMode: z.enum(["owner", "shared"]),
@@ -148,7 +148,7 @@ export const NodeAgentControlPlaneTrustReasonSchema = z.enum([
  * key, pairing secret or channel capability. The Control Plane may use it to
  * explain an onboarding wait, but it must never use it as an authorization.
  */
-export const NodeAgentControlPlaneTrustOutcomePayloadSchema = z.strictObject({
+export const NodeAgentControlPlaneTrustOutcomePayloadSchema = z.object({
   type: z.literal("node-agent.control-plane-trust"),
   protocolVersion: z.literal(NODE_AGENT_CONTROL_PLANE_TRUST_PROTOCOL_VERSION),
   audience: z.literal(NODE_AGENT_CONTROL_PLANE_TRUST_AUDIENCE),
@@ -185,7 +185,7 @@ export const NodeAgentControlPlaneTrustOutcomeSchema = NodeAgentControlPlaneTrus
   signature: z.string().trim().min(16).max(512),
 });
 
-export const NodeRelayHandshakeAcceptPayloadSchema = z.strictObject({
+export const NodeRelayHandshakeAcceptPayloadSchema = z.object({
   type: z.literal("node-relay.handshake-accept"),
   protocolVersion: z.literal(NODE_RELAY_CHANNEL_PROTOCOL_VERSION),
   audience: z.literal(NODE_RELAY_HANDSHAKE_AUDIENCE),
@@ -284,15 +284,15 @@ export function nodeRelayPairingTranscript(payload: unknown): string {
 
 const AuxStreamIdSchema = z.number().int().positive().max(0xffff_ffff);
 
-export const NodeRelayChannelOpenSchema = z.strictObject({ type: z.literal("channel-open"), channelId: IdSchema, streamId: AuxStreamIdSchema });
-export const NodeRelayChannelAcceptSchema = z.strictObject({ type: z.literal("channel-accept"), channelId: IdSchema, streamId: AuxStreamIdSchema });
-export const NodeRelayChannelRejectSchema = z.strictObject({ type: z.literal("channel-reject"), channelId: IdSchema, code: z.string().trim().min(1).max(120), message: z.string().trim().max(512).optional() });
-export const NodeRelayChannelCloseSchema = z.strictObject({ type: z.literal("channel-close"), channelId: IdSchema, code: z.number().int().optional(), reason: z.string().trim().max(512).optional() });
-export const NodeRelayKeepaliveSchema = z.strictObject({ type: z.literal("relay-ping") });
-export const NodeRelayKeepaliveAckSchema = z.strictObject({ type: z.literal("relay-pong") });
+export const NodeRelayChannelOpenSchema = z.object({ type: z.literal("channel-open"), channelId: IdSchema, streamId: AuxStreamIdSchema });
+export const NodeRelayChannelAcceptSchema = z.object({ type: z.literal("channel-accept"), channelId: IdSchema, streamId: AuxStreamIdSchema });
+export const NodeRelayChannelRejectSchema = z.object({ type: z.literal("channel-reject"), channelId: IdSchema, code: z.string().trim().min(1).max(120), message: z.string().trim().max(512).optional() });
+export const NodeRelayChannelCloseSchema = z.object({ type: z.literal("channel-close"), channelId: IdSchema, code: z.number().int().optional(), reason: z.string().trim().max(512).optional() });
+export const NodeRelayKeepaliveSchema = z.object({ type: z.literal("relay-ping") });
+export const NodeRelayKeepaliveAckSchema = z.object({ type: z.literal("relay-pong") });
 const StreamIdSchema = z.number().int().nonnegative().max(0xffff_ffff);
-export const NodeRelayStreamPauseSchema = z.strictObject({ type: z.literal("stream-pause"), streamId: StreamIdSchema });
-export const NodeRelayStreamResumeSchema = z.strictObject({ type: z.literal("stream-resume"), streamId: StreamIdSchema });
+export const NodeRelayStreamPauseSchema = z.object({ type: z.literal("stream-pause"), streamId: StreamIdSchema });
+export const NodeRelayStreamResumeSchema = z.object({ type: z.literal("stream-resume"), streamId: StreamIdSchema });
 
 export interface NodeRelayDataFrame {
   streamId: number;
@@ -350,7 +350,7 @@ export function decodeNodeRelayDataFrame(raw: Uint8Array): NodeRelayDataFrame {
 }
 
 /** The pairing envelope sealed inside the handshake accept. */
-export const NodeRelayPairingEnvelopeSchema = z.strictObject({
+export const NodeRelayPairingEnvelopeSchema = z.object({
   type: z.literal("pairing-envelope"),
   keyId: IdSchema,
   secret: z.string().trim().min(32).max(512),

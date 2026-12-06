@@ -100,7 +100,7 @@ function observeSessionPersistence(name, input) {
         assert.deepEqual(persisted, updated);
         return { loaded, updated, reopened, persisted };
       });
-      assert.throws(() => newSettings().put({ historyLimit: 12, futureRequest: true }));
+      assert.equal(newSettings().put({ historyLimit: 12, futureRequest: true }).historyLimit, 12);
       const defaults = { schemaVersion: 3, historyLimit: 50, attachmentRetentionDays: 30, maxFileAttachmentBytes: 512000 };
       for (const raw of [
         { ...input.settings, schemaVersion: 3, historyLimit: 0, futureSetting: true },

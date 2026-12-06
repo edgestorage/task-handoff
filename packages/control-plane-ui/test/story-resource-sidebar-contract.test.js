@@ -373,11 +373,13 @@ test("only the visible favorite icon reserves room in the title", () => {
 
 test("the new tab address bar uses the shared focus treatment without a doubled input ring", () => {
   const focusStyle = browserAddressBar.match(/\.browser-address-form\[data-home\]:focus-within\s*\{([^}]+)\}/)?.[1] ?? "";
+  assert.match(browserAddressBar, /<PopoverContent[\s\S]*?bg-\[var\(--surface-inset\)\][\s\S]*?>/);
   assert.match(focusStyle, /border-color:color-mix\(in srgb,var\(--brand-accent\) 44%,var\(--line\)\);/);
   assert.match(focusStyle, /background:var\(--surface-inset\);/);
   assert.match(focusStyle, /box-shadow:var\(--shadow-soft\),0 0 0 3px var\(--brand-accent-soft\);/);
   assert.doesNotMatch(focusStyle, /outline/);
   assert.match(browserAddressBar, /\.browser-address-input:focus-visible\s*\{\s*box-shadow:none;/);
+  assert.match(browserAddressBar, /\.browser-address-suggestion \{[^}]*border-radius:calc\(var\(--radius\) - 4px\);/);
   assert.match(browserAddressBar, /\.browser-address-suggestion-copy > span \{[^}]*font-weight:400;/);
 });
 

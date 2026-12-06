@@ -34,12 +34,14 @@ test("repository request validation matches shared Node/Rust HTTP fixtures", asy
     // Valid numbers reach session lookup; invalid numbers fail validation first.
     for (const fixture of fixtures) {
       const response = await app.inject({ method: "GET", url: `/api/ai-sessions/missing/repository/${fixture.suffix}` });
-      assert.deepEqual({ status: response.statusCode, error: response.json().error }, fixture.expected, fixture.name);
+      const error = response.json().error;
+      assert.deepEqual({ status: response.statusCode, error: error ?? null }, fixture.expected, fixture.name);
     }
     const bodies = JSON.parse(fs.readFileSync(path.join(__dirname, "../controlled-instance-rs/crates/instance/tests/fixtures/repository-body-parity.json"), "utf8"));
     for (const fixture of bodies) {
       const response = await app.inject({ method: fixture.method, url: `/api/ai-sessions/missing/repository/${fixture.suffix}`, headers: { "content-type": "application/json" }, payload: JSON.stringify(fixture.body) });
-      assert.deepEqual({ status: response.statusCode, error: response.json().error }, fixture.expected, fixture.name);
+      const error = response.json().error;
+      assert.deepEqual({ status: response.statusCode, error: error ?? null }, fixture.expected, fixture.name);
     }
   } finally {
     await app.close();

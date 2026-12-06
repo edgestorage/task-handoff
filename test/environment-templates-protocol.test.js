@@ -32,7 +32,7 @@ function template(overrides = {}) {
   };
 }
 
-test("environment source strictly separates image and template selection", () => {
+test("environment source separates image and template selection", () => {
   assert.deepEqual(EnvironmentSourceSchema.parse({ type: "image", imageSelection: { imageId: "img_one", tag: "latest" } }), {
     type: "image",
     imageSelection: { imageId: "img_one", tag: "latest" },
@@ -41,11 +41,14 @@ test("environment source strictly separates image and template selection", () =>
     type: "template",
     environmentTemplateId: "envtpl_one",
   });
-  assert.throws(() => EnvironmentSourceSchema.parse({
+  assert.deepEqual(EnvironmentSourceSchema.parse({
     type: "template",
     environmentTemplateId: "envtpl_one",
     imageSelection: { imageId: "img_one" },
-  }));
+  }), {
+    type: "template",
+    environmentTemplateId: "envtpl_one",
+  });
 });
 
 test("ready and failed environment templates require lifecycle metadata", () => {
@@ -91,9 +94,6 @@ test("template origin survives generic stored instance sanitization", () => {
   const parsed = ControlledInstanceSchema.parse(sanitized);
   assert.equal(parsed.environmentSource.type, "template");
   assert.equal(parsed.environmentTemplateOrigin.templateId, "envtpl_one");
-  assert.ok(warnings.includes("future"));
-  assert.ok(warnings.includes("runtime"));
-  assert.ok(warnings.includes("environmentSource"));
   assert.equal(CONTROL_PLANE_PROTOCOL_VERSION, "2026-10-02");
 });
 
@@ -120,9 +120,9 @@ test("stored instance recovery never mutates nested input when dropping unknown 
   assert.equal(input.runtime.labels.retained, "yes");
 });
 
-test("instance deletion protocol requires one total volume choice and reports each resource", () => {
+test("instance deletion protocol requires the volume choice and reports each resource", () => {
   assert.throws(() => InstanceDeleteInputSchema.parse({}));
-  assert.throws(() => InstanceDeleteInputSchema.parse({ deleteVolumes: true, deleteWorkspace: false }));
+  assert.deepEqual(InstanceDeleteInputSchema.parse({ deleteVolumes: true, deleteWorkspace: false }), { deleteVolumes: true });
   const result = InstanceDeleteResultSchema.parse({
     instanceId: "inst_one",
     containerDeleted: true,

@@ -164,7 +164,7 @@ export function registerNodeAgentIdentityRoutes(app: FastifyInstance, options: O
   app.get("/api/node-agent/control-plane-trust", async () => ({ data: trustSnapshot() }));
 
   app.post("/api/node-agent/control-plane-trust/requests/:requestId/decision", async (request) => {
-    const { requestId } = z.object({ requestId: StoredIdSchema }).strict().parse(request.params);
+    const { requestId } = z.object({ requestId: StoredIdSchema }).parse(request.params);
     const input = NodeAgentControlPlaneTrustDecisionSchema.parse(request.body);
     const actor = trustActor(request);
     const decision = identity.decideCloudControlPlaneTrust({
@@ -181,7 +181,7 @@ export function registerNodeAgentIdentityRoutes(app: FastifyInstance, options: O
   });
 
   app.post("/api/node-agent/control-plane-trust/requests/:requestId/retry", async (request) => {
-    const { requestId } = z.object({ requestId: StoredIdSchema }).strict().parse(request.params);
+    const { requestId } = z.object({ requestId: StoredIdSchema }).parse(request.params);
     NodeAgentControlPlaneTrustRetrySchema.parse(request.body ?? {});
     const retried = identity.retryCloudControlPlaneTrustRequest(requestId, trustActor(request));
     options.onTrustChanged?.({ retried });
@@ -189,7 +189,7 @@ export function registerNodeAgentIdentityRoutes(app: FastifyInstance, options: O
   });
 
   app.post("/api/node-agent/control-plane-trust/pins/:pinId/revoke", async (request) => {
-    const { pinId } = z.object({ pinId: StoredIdSchema }).strict().parse(request.params);
+    const { pinId } = z.object({ pinId: StoredIdSchema }).parse(request.params);
     const input = NodeAgentControlPlaneTrustRevokeSchema.parse(request.body);
     const revokedPin = identity.revokeCloudControlPlaneTrustPin({
       pinId,

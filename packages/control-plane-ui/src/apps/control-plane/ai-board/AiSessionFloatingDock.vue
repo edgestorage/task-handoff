@@ -287,7 +287,7 @@ import {
   displayAiSessionTitle,
 } from "../useInstanceSessions";
 import type { AiBoardCard } from "./aiBoardTypes";
-import { aiSessionMentionNavigationTarget, aiSessionMentionSessionId, terminalMentionAppSessionId, type AiSessionMentionReferenceAction } from "../../../components/ai-session/resourceMentionNavigation";
+import { aiSessionMentionNavigationTarget, aiSessionMentionSessionId, browserTabMentionNavigationTarget, terminalMentionAppSessionId, type AiSessionMentionReferenceAction } from "../../../components/ai-session/resourceMentionNavigation";
 
 const { t } = useI18n();
 const { queuePlacement } = useAiSessionQueuePlacement();
@@ -345,6 +345,7 @@ const emit = defineEmits<{
   nextPrompt: [];
   openAiSessionApp: [instance: InstanceWithAiSessions, session?: AiSessionSummary];
   openAppSession: [sessionId: string];
+  openBrowserTarget: [instanceId: string, targetId: string];
   selectAiSession: [instanceId: string, sessionId: string];
   openFile: [path: string];
   previousPrompt: [];
@@ -444,6 +445,13 @@ function resourceMentionReferenceAction(reference: AiSessionReference): AiSessio
     return {
       available: Boolean(target),
       ...(target ? { open: () => emit("selectAiSession", target.instanceId, target.sessionId) } : {}),
+    };
+  }
+  if (reference.kind === "browser-tab") {
+    const target = browserTabMentionNavigationTarget(reference);
+    return {
+      available: Boolean(target),
+      ...(target ? { open: () => emit("openBrowserTarget", target.instanceId, target.targetId) } : {}),
     };
   }
   return undefined;

@@ -32,5 +32,5 @@ test("bounded tool activity windows stay strict and activity-only", () => {
     ...window,
     items: [{ id: "message-2", turnId: "turn-1", type: "ai-message", text: "Not activity" }],
   }).success, false);
-  assert.equal(AiSessionToolActivityWindowSchema.safeParse({ ...window, unexpected: true }).success, false);
+  assert.deepEqual(AiSessionToolActivityWindowSchema.parse({ ...window, unexpected: true }), window);
 });

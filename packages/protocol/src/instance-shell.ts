@@ -54,18 +54,18 @@ export const InstanceShellStartFrameSchema = z.object({
 
 export const InstanceShellStdinCloseFrameSchema = z.object({
   type: z.literal("stdin-close"),
-}).strict();
+});
 
 export const InstanceShellResizeFrameSchema = z.object({
   type: z.literal("resize"),
   cols: TerminalDimensionSchema,
   rows: TerminalDimensionSchema,
-}).strict();
+});
 
 export const InstanceShellSignalFrameSchema = z.object({
   type: z.literal("signal"),
   signal: SignalSchema,
-}).strict();
+});
 
 export const InstanceShellClientControlFrameSchema = z.discriminatedUnion("type", [
   InstanceShellStartFrameSchema,
@@ -79,7 +79,7 @@ export const InstanceShellStartedFrameSchema = z.object({
   protocolVersion: z.literal(INSTANCE_SHELL_PROTOCOL_VERSION),
   mode: z.enum(["interactive", "exec"]),
   tty: z.boolean(),
-}).strict();
+});
 
 export const InstanceShellExitFrameSchema = z.object({
   type: z.literal("exit"),
@@ -95,7 +95,7 @@ export const InstanceShellErrorFrameSchema = z.object({
   type: z.literal("error"),
   code: ErrorCodeSchema,
   message: z.string().trim().min(1).max(500),
-}).strict();
+});
 
 export const InstanceShellServerControlFrameSchema = z.discriminatedUnion("type", [
   InstanceShellStartedFrameSchema,

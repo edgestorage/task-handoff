@@ -136,18 +136,18 @@
     }
   },
   {
-    "name": "authenticated unknown field is rejected",
+    "name": "authenticated unknown field is ignored",
     "type": "application/json",
     "auth": true,
     "body": {
-      "text": "{\"provider\":\"opencode\",\"providerSessionId\":\"fixture-session\",\"tool\":\"story_list_content\",\"arguments\":{},\"extra\":true}"
+      "text": "{\"provider\":\"opencode\",\"providerSessionId\":\"missing\",\"tool\":\"story_list_content\",\"arguments\":{},\"extra\":true}"
     },
     "expected": {
-      "status": 400,
+      "status": 404,
       "body": {
         "error": {
-          "code": "STORY_TOOL_FAILED",
-          "message": "[\n  {\n    \"code\": \"unrecognized_keys\",\n    \"keys\": [\n      \"extra\"\n    ],\n    \"path\": [],\n    \"message\": \"Unrecognized key: \\\"extra\\\"\"\n  }\n]"
+          "code": "AI_SESSION_NOT_FOUND",
+          "message": "AI Session was not found for the Story tool call."
         }
       }
     }

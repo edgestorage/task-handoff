@@ -97,6 +97,7 @@ const props = withDefaults(defineProps<{
   loading?: boolean;
   contentLoaded?: boolean;
   unavailable?: boolean;
+  deferRestoredExpansion?: boolean;
 }>(), {
   currentTool: undefined,
   phase: "unknown",
@@ -111,6 +112,7 @@ const props = withDefaults(defineProps<{
   loading: false,
   contentLoaded: true,
   unavailable: false,
+  deferRestoredExpansion: false,
 });
 const emit = defineEmits<{ addToConversation: [content: string]; load: [] }>();
 const { t } = useI18n();
@@ -128,6 +130,7 @@ const displayNodes = computed<TimelineTurnNode[]>(() => props.nodes.length
 const count = computed(() => Math.max(0, props.toolCallsSinceLastMessage));
 const visible = computed(() => props.status === "running" || props.status === "waiting");
 const TOOL_ACTIVITY_EXPANDED_STORAGE_KEY = "task-handoff.control-plane.ai-session-tool-activity-expanded";
+const RESTORED_EXPANSION_DELAY_MS = 200;
 
 function readExpandedPreference() {
   try {
@@ -149,13 +152,15 @@ function persistExpandedPreference(value: boolean) {
 }
 
 const restoredExpanded = props.interactive && readExpandedPreference();
-const expanded = ref(restoredExpanded && (props.contentLoaded || props.unavailable));
+const expanded = ref(restoredExpanded && !props.deferRestoredExpansion && (props.contentLoaded || props.unavailable));
 const expandPending = ref(restoredExpanded && !expanded.value);
+const restoredExpansionPending = ref(restoredExpanded && props.deferRestoredExpansion);
 const triggerElement = ref<HTMLElement>();
 const shimmerDuration = ref(2.2);
 const shimmerSweepStop = ref("50%");
 const activityTextEl = ref<HTMLElement>();
 let resizeObserver: ResizeObserver | undefined;
+let restoredExpansionTimer: ReturnType<typeof setTimeout> | undefined;
 
 function updateShimmerDuration() {
   const width = activityTextEl.value?.clientWidth || 0;
@@ -177,18 +182,53 @@ watch(activityTextEl, (element) => {
   }
 }, { flush: "post" });
 
-onBeforeUnmount(() => resizeObserver?.disconnect());
+function clearRestoredExpansionTimer() {
+  if (restoredExpansionTimer === undefined) return;
+  clearTimeout(restoredExpansionTimer);
+  restoredExpansionTimer = undefined;
+}
+
+function disclosureTrigger() {
+  return triggerElement.value || activityTextEl.value;
+}
+
+function expandPendingActivity() {
+  if (!expandPending.value || (!props.contentLoaded && !props.unavailable)) return;
+  const trigger = disclosureTrigger();
+  if (trigger) beginDisclosureTransition(trigger);
+  expanded.value = true;
+  expandPending.value = false;
+  restoredExpansionPending.value = false;
+}
+
+function scheduleRestoredExpansion() {
+  if (!restoredExpansionPending.value || restoredExpansionTimer !== undefined) return;
+  restoredExpansionTimer = setTimeout(() => {
+    restoredExpansionTimer = undefined;
+    if (!expandPending.value) return;
+    if (props.contentLoaded || props.unavailable) {
+      expandPendingActivity();
+      return;
+    }
+    if (!props.loading && !props.error) emit("load");
+  }, RESTORED_EXPANSION_DELAY_MS);
+}
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect();
+  clearRestoredExpansionTimer();
+});
 onMounted(() => {
-  if (expandPending.value && !props.loading) emit("load");
+  if (!expandPending.value) return;
+  if (!props.contentLoaded && !props.unavailable && !props.loading && !props.error) emit("load");
+  scheduleRestoredExpansion();
 });
 const loadFailed = computed(() => Boolean(props.error) && !props.contentLoaded && !props.loading && !props.unavailable);
 const awaitingContent = computed(() => expandPending.value && !loadFailed.value);
 watch(() => [props.contentLoaded, props.loading, props.error, props.unavailable] as const, () => {
   if (!expandPending.value || (!props.contentLoaded && !props.unavailable)) return;
-  const trigger = triggerElement.value;
-  if (trigger) beginDisclosureTransition(trigger);
-  expanded.value = true;
-  expandPending.value = false;
+  if (restoredExpansionTimer !== undefined) return;
+  expandPendingActivity();
 });
 function toggleExpanded(event: MouseEvent) {
   const trigger = event.currentTarget as HTMLElement;
@@ -199,7 +239,12 @@ function toggleExpanded(event: MouseEvent) {
     persistExpandedPreference(false);
     return;
   }
-  if (expandPending.value) {
+  const forcingRestoredExpansion = restoredExpansionPending.value;
+  if (forcingRestoredExpansion) {
+    restoredExpansionPending.value = false;
+    clearRestoredExpansionTimer();
+  }
+  if (expandPending.value && !forcingRestoredExpansion) {
     if (loadFailed.value) emit("load");
     else {
       expandPending.value = false;
@@ -210,6 +255,7 @@ function toggleExpanded(event: MouseEvent) {
   if (props.contentLoaded || props.unavailable) {
     beginDisclosureTransition(trigger);
     expanded.value = true;
+    expandPending.value = false;
     persistExpandedPreference(true);
     return;
   }

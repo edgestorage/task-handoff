@@ -37,7 +37,7 @@ export const PendingPairingRevokeSchema = z.object({
   createdAt: z.string().min(1),
   updatedAt: z.string().min(1),
   phase: z.enum(["pending-compensation", "compensating"]).default("pending-compensation"),
-}).strict();
+});
 export type PendingPairingRevoke = z.infer<typeof PendingPairingRevokeSchema>;
 
 type NodeConnectionManagerOptions = {

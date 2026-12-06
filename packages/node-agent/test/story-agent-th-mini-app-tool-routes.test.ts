@@ -366,7 +366,13 @@ test("th-mini-app debug access derives AI Session identity from the route and ex
       expectedRevision: 1,
       instanceId: "instance_2",
     });
-    assert.equal(forged.statusCode, 400, forged.body);
+    assert.equal(forged.statusCode, 200, forged.body);
+    assert.deepEqual(context.calls.at(-1), {
+      operation: "debugAccess",
+      instanceId: "instance_1",
+      sessionId: "story_session",
+      input: { appId: "th_mini_app_story", expectedRevision: 1 },
+    });
   } finally {
     await context.close();
   }

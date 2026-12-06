@@ -23,7 +23,7 @@ export const UserAccountRecordSchema = StoredRecordSchema.extend({
   status: ControlPlaneUserStatusSchema,
   lastLoginAt: z.string().datetime().optional(),
   archivedAt: z.string().datetime().optional(),
-}).strict().superRefine((user, context) => {
+}).superRefine((user, context) => {
   if (user.status === "archived" && !user.archivedAt) {
     context.addIssue({ code: "custom", path: ["archivedAt"], message: "Archived users require archivedAt." });
   }
@@ -42,7 +42,7 @@ export const LoginIdentityRecordSchema = StoredRecordSchema.extend({
   subject: z.string().trim().min(1).max(500).optional(),
   verifiedEmail: z.string().email().optional(),
   lastUsedAt: z.string().datetime().optional(),
-}).strict().superRefine((identity, context) => {
+}).superRefine((identity, context) => {
   if (identity.kind === "local-password") {
     if (!identity.normalizedLoginName) context.addIssue({ code: "custom", path: ["normalizedLoginName"], message: "Local identity requires normalizedLoginName." });
     if (!identity.passwordHash) context.addIssue({ code: "custom", path: ["passwordHash"], message: "Local identity requires passwordHash." });
@@ -63,7 +63,7 @@ export const RoleDefinitionRecordSchema = StoredRecordSchema.extend({
   system: z.boolean(),
   status: ControlPlaneRoleStatusSchema,
   permissionIds: z.array(ControlPlanePermissionIdSchema),
-}).strict();
+});
 
 export const UserAccessGrantRecordSchema = z.object({
   userId: z.string().trim().min(1),
@@ -73,7 +73,7 @@ export const UserAccessGrantRecordSchema = z.object({
   authorizationRevision: z.number().int().positive(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
-}).strict();
+});
 
 export const UserSessionRecordSchema = StoredRecordSchema.extend({
   userId: z.string().trim().min(1),
@@ -88,9 +88,9 @@ export const UserSessionRecordSchema = StoredRecordSchema.extend({
     name: z.string().trim().min(1),
     platform: z.enum(["ios", "android"]),
     appVersion: z.string().trim().min(1).optional(),
-  }).strict().optional(),
+  }).optional(),
   clientInfo: ControlPlaneCliClientSchema.optional(),
-}).strict().refine((session) => session.clientType !== "mobile" || Boolean(session.device), {
+}).refine((session) => session.clientType !== "mobile" || Boolean(session.device), {
   path: ["device"],
   message: "Mobile sessions require device metadata.",
 }).refine((session) => session.clientType !== "cli" || Boolean(session.clientInfo), {
@@ -107,7 +107,7 @@ export const IdentityProviderRecordSchema = StoredRecordSchema.extend({
   clientId: z.string().trim().min(1).max(500),
   clientSecretCiphertext: z.string().trim().min(1),
   callbackUrl: z.string().url(),
-}).strict().superRefine((provider, context) => {
+}).superRefine((provider, context) => {
   if (provider.kind === "oidc" && !provider.issuer) {
     context.addIssue({ code: "custom", path: ["issuer"], message: "OIDC provider requires issuer." });
   }
@@ -122,7 +122,7 @@ export const ExternalIdentityApprovalRecordSchema = StoredRecordSchema.extend({
   expiresAt: z.string().datetime(),
   decidedAt: z.string().datetime().optional(),
   decidedByUserId: z.string().trim().min(1).optional(),
-}).strict();
+});
 
 export const UserAuditRecordSchema = z.object({
   id: z.string().trim().min(1),
@@ -132,7 +132,7 @@ export const UserAuditRecordSchema = z.object({
   targetId: z.string().trim().min(1).optional(),
   details: z.record(z.string(), z.unknown()),
   createdAt: z.string().datetime(),
-}).strict();
+});
 
 export type UserAccountRecord = z.infer<typeof UserAccountRecordSchema>;
 export type LoginIdentityRecord = z.infer<typeof LoginIdentityRecordSchema>;

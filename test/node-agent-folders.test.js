@@ -124,8 +124,8 @@ test("node-agent refuses to persist a local folder until its path passes authori
 test("local folder name updates accept reset-to-folder-name and cannot mutate the path or image", () => {
   assert.deepEqual(UpdateLocalFolderSchema.parse({ name: "Customer Portal" }), { name: "Customer Portal" });
   assert.deepEqual(UpdateLocalFolderSchema.parse({ name: "" }), { name: "" });
-  assert.equal(UpdateLocalFolderSchema.safeParse({ name: "Customer Portal", path: "/other" }).success, false);
-  assert.equal(UpdateLocalFolderSchema.safeParse({ name: "Customer Portal", defaultImageSelection: { imageId: "img_other" } }).success, false);
+  assert.deepEqual(UpdateLocalFolderSchema.parse({ name: "Customer Portal", path: "/other" }), { name: "Customer Portal" });
+  assert.deepEqual(UpdateLocalFolderSchema.parse({ name: "Customer Portal", defaultImageSelection: { imageId: "img_other" } }), { name: "Customer Portal" });
 });
 
 test("local folder API reports a duplicate project with the existing folder identity", async (t) => {

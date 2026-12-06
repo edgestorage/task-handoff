@@ -411,7 +411,10 @@ test("default creation context and panel claims are single-owner compare-and-swa
     sourceRef: "bsr_source_b",
     expectedRevision: 3,
   });
-  assert.throws(() => EmbeddedBrowserDefaultContextClaimRequestSchema.parse({ sourceRef: "bsr_source_b", expectedRevision: 3, targetSourceRef: "bsr_source_a" }), /Unrecognized key/);
+  assert.deepEqual(EmbeddedBrowserDefaultContextClaimRequestSchema.parse({ sourceRef: "bsr_source_b", expectedRevision: 3, targetSourceRef: "bsr_source_a" }), {
+    sourceRef: "bsr_source_b",
+    expectedRevision: 3,
+  });
   assert.deepEqual(EmbeddedBrowserDefaultContextClaimResultSchema.parse({
     sourceRef: "bsr_source_b",
     browserContextId: "bsr_source_b",

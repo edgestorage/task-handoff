@@ -81,14 +81,14 @@ function codexBridgeStub(overrides = {}) {
   };
 }
 
-test("AI and app repository APIs use separate authoritative cwd and strict inputs", async () => {
+test("AI and app repository APIs use separate authoritative cwd and ignore cwd overrides", async () => {
   const aiFixture = createGitFixture();
   const appFixture = createGitFixture();
   const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-repository-api-"));
   const paths = pathsFor(dataRoot);
   const restore = setEnvironment(paths, aiFixture.base);
   const aiSessions = createAiSessionRegistry({ dir: path.join(dataRoot, "ai-sessions") });
-  const ai = aiSessions.start({ agent: "codex", cwd: aiFixture.root, status: "running" });
+  const ai = aiSessions.start({ agent: "codex", creationSource: "ai-session", cwd: aiFixture.root, status: "running" });
   const appRuntime = new AppRuntimeManager(paths);
   let appSession = {
     id: "app-repository", appId: "terminal-tty", title: "Repository", kind: "tty", status: "running",
@@ -107,15 +107,15 @@ test("AI and app repository APIs use separate authoritative cwd and strict input
     assert.equal(appContext.json().data.repositoryRoot, fs.realpathSync(appFixture.root));
     assert.notEqual(aiContext.json().data.repositoryId, appContext.json().data.repositoryId);
 
-    const rejectedQuery = await app.inject({ method: "GET", url: `/api/ai-sessions/${ai.id}/repository/context?cwd=${encodeURIComponent(appFixture.root)}` });
-    assert.equal(rejectedQuery.statusCode, 400);
-    assert.equal(rejectedQuery.json().error.code, "REPOSITORY_REQUEST_INVALID");
-    const rejectedBody = await app.inject({
+    const tolerantQuery = await app.inject({ method: "GET", url: `/api/ai-sessions/${ai.id}/repository/context?cwd=${encodeURIComponent(appFixture.root)}` });
+    assert.equal(tolerantQuery.statusCode, 200);
+    assert.equal(tolerantQuery.json().data.repositoryRoot, fs.realpathSync(aiFixture.root));
+    const tolerantBody = await app.inject({
       method: "POST", url: `/api/ai-sessions/${ai.id}/repository/index/stage`,
       payload: { expectedSnapshotId: aiContext.json().data.snapshotId, paths: [{ path: "tracked.txt", expectedVersion: "version:1234567890" }], cwd: appFixture.root },
     });
-    assert.equal(rejectedBody.statusCode, 400);
-    assert.equal(rejectedBody.json().error.code, "REPOSITORY_REQUEST_INVALID");
+    assert.equal(tolerantBody.statusCode, 409);
+    assert.equal(tolerantBody.json().error.code, "REPOSITORY_STATE_STALE");
 
     appSession.status = "stopped";
     assert.equal((await app.inject({ method: "GET", url: `/api/apps/sessions/${appSession.id}/repository/context` })).json().data.availability, "available");
@@ -291,18 +291,10 @@ test("AI session repository API creates Direct sessions in opaque worktrees and 
     assert.equal(JSON.stringify(selected.json()).includes(externalWorktree), false);
     assert.equal(aiSessions.get(source.id).cwd, fixture.root);
 
-    const strict = await app.inject({
-      method: "POST",
-      url: `${base}/ai-sessions`,
-      payload: { agent: "codex", workspaceSelection: { type: "current" }, message: "Strict request.", clientRequestId: "strict-request", cwd: externalWorktree },
-    });
-    assert.equal(strict.statusCode, 400);
-    assert.equal(strict.json().error.code, "REPOSITORY_REQUEST_INVALID");
-
     const stale = await app.inject({
       method: "POST",
       url: `${base}/ai-sessions`,
-      payload: { agent: "codex", workspaceSelection: { type: "worktree", repositoryContextId: `${listed.repositoryContextId}-stale`, worktreeId: external.id }, message: "Stale request.", clientRequestId: "stale-request" },
+      payload: { agent: "codex", workspaceSelection: { type: "worktree", repositoryContextId: `${listed.repositoryContextId}-stale`, worktreeId: external.id }, message: "Stale request.", clientRequestId: "stale-request", cwd: externalWorktree },
     });
     assert.equal(stale.statusCode, 409);
     assert.equal(stale.json().error.code, "REPOSITORY_STATE_STALE");

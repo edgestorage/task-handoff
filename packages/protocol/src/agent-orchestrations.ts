@@ -36,7 +36,7 @@ export function defaultAgentOrchestrationOwnerAgentId(orchestrationId: string): 
 export const AgentOrchestrationEdgeSchema = z.object({
   fromAgentId: AgentDefinitionIdSchema,
   toAgentId: AgentDefinitionIdSchema,
-}).strict();
+});
 export type AgentOrchestrationEdge = z.infer<typeof AgentOrchestrationEdgeSchema>;
 
 export const AgentOrchestrationSchema = z.object({
@@ -48,14 +48,14 @@ export const AgentOrchestrationSchema = z.object({
   edges: z.array(AgentOrchestrationEdgeSchema).max(AGENT_ORCHESTRATION_MAX_EDGES),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
-}).strict();
+});
 export type AgentOrchestration = z.infer<typeof AgentOrchestrationSchema>;
 
 export const AgentOrchestrationCreateInputSchema = z.object({
   name: z.string().trim().min(1).max(AGENT_ORCHESTRATION_NAME_MAX_LENGTH),
   agentIds: z.array(AgentDefinitionIdSchema).min(1).max(AGENT_ORCHESTRATION_MAX_AGENTS),
   edges: z.array(AgentOrchestrationEdgeSchema).max(AGENT_ORCHESTRATION_MAX_EDGES).default([]),
-}).strict();
+});
 export type AgentOrchestrationCreateInput = z.infer<typeof AgentOrchestrationCreateInputSchema>;
 
 /** 更新必须携带调用方读到的 revision；缺省字段保持当前值，显式给出则整体替换。 */
@@ -64,17 +64,17 @@ export const AgentOrchestrationUpdateInputSchema = z.object({
   name: z.string().trim().min(1).max(AGENT_ORCHESTRATION_NAME_MAX_LENGTH).optional(),
   agentIds: z.array(AgentDefinitionIdSchema).min(1).max(AGENT_ORCHESTRATION_MAX_AGENTS).optional(),
   edges: z.array(AgentOrchestrationEdgeSchema).max(AGENT_ORCHESTRATION_MAX_EDGES).optional(),
-}).strict();
+});
 export type AgentOrchestrationUpdateInput = z.infer<typeof AgentOrchestrationUpdateInputSchema>;
 
-export const AgentOrchestrationListSchema = z.object({ orchestrations: z.array(AgentOrchestrationSchema) }).strict();
-export const AgentOrchestrationDeleteResultSchema = z.object({ id: AgentOrchestrationIdSchema, deleted: z.literal(true) }).strict();
+export const AgentOrchestrationListSchema = z.object({ orchestrations: z.array(AgentOrchestrationSchema) });
+export const AgentOrchestrationDeleteResultSchema = z.object({ id: AgentOrchestrationIdSchema, deleted: z.literal(true) });
 
 /** Control Plane 聚合信封：Node 身份只出现在信封上，不进入编排本体。 */
 export const AgentOrchestrationAggregateSchema = z.object({
-  orchestrations: z.array(z.object({ nodeId: StableIdSchema, orchestration: AgentOrchestrationSchema }).strict()),
+  orchestrations: z.array(z.object({ nodeId: StableIdSchema, orchestration: AgentOrchestrationSchema })),
   unavailableNodeIds: z.array(StableIdSchema).default([]),
-}).strict();
+});
 export type AgentOrchestrationAggregate = z.infer<typeof AgentOrchestrationAggregateSchema>;
 
 export const AGENT_ORCHESTRATION_ERROR_CODES = [
@@ -92,18 +92,18 @@ export type AgentOrchestrationErrorCode = z.infer<typeof AgentOrchestrationError
 export const AgentOrchestrationCycleErrorDetailsSchema = z.object({
   code: z.literal("AGENT_ORCHESTRATION_CYCLE"),
   cycle: z.array(AgentDefinitionIdSchema).min(2),
-}).strict();
+});
 
 export const AgentOrchestrationRevisionConflictErrorDetailsSchema = z.object({
   code: z.literal("AGENT_ORCHESTRATION_REVISION_CONFLICT"),
   expectedRevision: AgentOrchestrationRevisionSchema,
   actualRevision: AgentOrchestrationRevisionSchema,
-}).strict();
+});
 
 export const AgentOrchestrationErrorDetailsSchema = z.union([
   AgentOrchestrationCycleErrorDetailsSchema,
   AgentOrchestrationRevisionConflictErrorDetailsSchema,
-  z.object({ code: AgentOrchestrationErrorCodeSchema }).strict(),
+  z.object({ code: AgentOrchestrationErrorCodeSchema }),
 ]);
 export type AgentOrchestrationErrorDetails = z.infer<typeof AgentOrchestrationErrorDetailsSchema>;
 
@@ -116,13 +116,13 @@ export const AgentOrchestrationChangedEventSchema = z.object({
   change: z.enum(["created", "updated", "deleted"]),
   revision: AgentOrchestrationRevisionSchema.optional(),
   orchestration: AgentOrchestrationSchema.optional(),
-}).strict();
+});
 export type AgentOrchestrationChangedEvent = z.infer<typeof AgentOrchestrationChangedEventSchema>;
 
 export const AgentOrchestrationAggregateEventSchema = z.object({
   nodeId: StableIdSchema,
   event: AgentOrchestrationChangedEventSchema,
-}).strict();
+});
 
 export type AgentOrchestrationGraph = {
   agentIds: readonly string[];

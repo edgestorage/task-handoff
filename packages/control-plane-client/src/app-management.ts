@@ -8,7 +8,7 @@ import {
 import { CustomAppCatalogSchema, CustomAppCatalogUpdateInputSchema, InstanceAppCatalogSchema, type CustomAppCatalogUpdateInput } from "@task-handoff/protocol/app-catalog";
 import type { ControlPlaneClientTransport } from "./transport.ts";
 
-const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema }).strict();
+const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema });
 
 export function createControlPlaneAppManagementApi(transport: ControlPlaneClientTransport) {
   const base = (instanceId: string) => `/api/controlled-instances/${encodeURIComponent(instanceId)}/apps`;

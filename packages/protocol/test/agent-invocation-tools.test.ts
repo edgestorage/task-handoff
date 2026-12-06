@@ -76,8 +76,8 @@ test("Agent invocation accepts only model-owned task fields", () => {
     { credential: "secret" },
     { clientRequestId: "model_owned" },
   ]) {
-    assert.equal(AgentInvocationToolInputSchema.safeParse({ ...input, ...forbidden }).success, false);
+    assert.deepEqual(AgentInvocationToolInputSchema.parse({ ...input, ...forbidden }), input);
   }
   assert.equal(AgentInvocationRequestSchema.safeParse({ clientRequestId: "agent_tool_1", input }).success, true);
-  assert.equal(AgentInvocationRequestSchema.safeParse({ clientRequestId: "agent_tool_1", input, storyId: "story_other" }).success, false);
+  assert.deepEqual(AgentInvocationRequestSchema.parse({ clientRequestId: "agent_tool_1", input, storyId: "story_other" }), { clientRequestId: "agent_tool_1", input });
 });

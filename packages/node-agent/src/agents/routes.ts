@@ -37,13 +37,13 @@ import type { StoryAgentEntryService } from "./story-entry-service.ts";
 import { AgentInvocationRequestSchema } from "@task-handoff/protocol/agent-invocation-tools";
 import type { NodeAgentState } from "../state.ts";
 
-const AgentParamsSchema = z.object({ agentId: AgentDefinitionIdSchema }).strict();
-const AgentDeleteQuerySchema = z.object({ referencingOrchestrations: z.enum(["keep", "delete"]).optional() }).strict();
-const OrchestrationParamsSchema = z.object({ orchestrationId: AgentOrchestrationIdSchema }).strict();
-const RunParamsSchema = z.object({ runId: AgentRunIdSchema }).strict();
-const RunMemberParamsSchema = z.object({ runId: AgentRunIdSchema, memberId: AgentRunMemberIdSchema }).strict();
-const RunMemberSessionParamsSchema = RunMemberParamsSchema.extend({ sessionId: z.string().trim().min(1).max(120) }).strict();
-const StoryAgentEntryParamsSchema = z.object({ storyId: StoryIdSchema }).strict();
+const AgentParamsSchema = z.object({ agentId: AgentDefinitionIdSchema });
+const AgentDeleteQuerySchema = z.object({ referencingOrchestrations: z.enum(["keep", "delete"]).optional() });
+const OrchestrationParamsSchema = z.object({ orchestrationId: AgentOrchestrationIdSchema });
+const RunParamsSchema = z.object({ runId: AgentRunIdSchema });
+const RunMemberParamsSchema = z.object({ runId: AgentRunIdSchema, memberId: AgentRunMemberIdSchema });
+const RunMemberSessionParamsSchema = RunMemberParamsSchema.extend({ sessionId: z.string().trim().min(1).max(120) });
+const StoryAgentEntryParamsSchema = z.object({ storyId: StoryIdSchema });
 
 /**
  * Node Agent 的 AgentDefinition API。Node 上下文只来自路由，定义本体不含 ownerNodeId；

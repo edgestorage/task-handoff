@@ -104,5 +104,5 @@ test("node-agent Control Plane trust outcome leaves freshness to the authoritati
   assert.throws(() => verifyNodeAgentControlPlaneTrustOutcome({ outcome: contradictory, expectation }), { code: "NODE_AGENT_CONTROL_PLANE_TRUST_OUTCOME_INVALID" });
 
   const unknownField = { ...payload, channelKey: "must-not-cross-the-wire", signature: "s".repeat(86) };
-  assert.throws(() => verifyNodeAgentControlPlaneTrustOutcome({ outcome: unknownField, expectation }), { code: "NODE_AGENT_CONTROL_PLANE_TRUST_OUTCOME_INVALID" });
+  assert.throws(() => verifyNodeAgentControlPlaneTrustOutcome({ outcome: unknownField, expectation }), { code: "NODE_AGENT_CONTROL_PLANE_TRUST_OUTCOME_SIGNATURE_INVALID" });
 });

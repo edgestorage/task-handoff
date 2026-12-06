@@ -62,6 +62,11 @@ test("composer arrow keys are only consumed by a menu with selectable items", ()
   assert.match(composer, /if \(!mentions\.open\.value\) return false;[\s\S]*const entries = mentionListEntries\.value;[\s\S]*const length = entries\.length;[\s\S]*if \(!length\) return false;/);
 });
 
+test("idle-only commands are visibly disabled while the session is busy", () => {
+  assert.match(composer, /:disabled="sessionBusy && command\.requiresIdle"/);
+  assert.match(composer, /:global\(\.ai-session-mention-popover__item:disabled\) \{[\s\S]*?cursor: not-allowed;[\s\S]*?opacity: 0\.45;/);
+});
+
 test("typing preserves the active mention and reloads candidate data silently", () => {
   assert.match(composer, /const activeMentionKey = ref\(""\);/);
   assert.match(composer, /const mentionListEntries = computed\(\(\) => hoverMentionListEntries\(/);

@@ -3,8 +3,8 @@ import { TriggerActionSchema, TriggerConfigSchema, TriggerPolicySchema, TriggerS
 import { z } from "zod";
 
 export const ControlPlaneTriggerRecordSchema = TriggerConfigSchema.extend({ id: TriggerConfigSchema.shape.configHash });
-export const CreateControlPlaneTriggerSchema = z.object({ name: TriggerConfigSchema.shape.name, description: TriggerConfigSchema.shape.description, source: TriggerSourceSchema, action: TriggerActionSchema, policy: TriggerPolicySchema.partial().optional() }).strict();
+export const CreateControlPlaneTriggerSchema = z.object({ name: TriggerConfigSchema.shape.name, description: TriggerConfigSchema.shape.description, source: TriggerSourceSchema, action: TriggerActionSchema, policy: TriggerPolicySchema.partial().optional() });
 export const UpdateControlPlaneTriggerSchema = CreateControlPlaneTriggerSchema;
-export const ApplyControlPlaneTriggerSchema = z.object({ instanceIds: z.array(ControlledInstanceSchema.shape.id).min(1), target: TriggerTargetSchema, enabled: z.boolean().optional() }).strict();
-export const BindAiSessionTriggerSchema = z.object({ configHash: TriggerConfigSchema.shape.configHash, enabled: z.boolean().optional() }).strict();
+export const ApplyControlPlaneTriggerSchema = z.object({ instanceIds: z.array(ControlledInstanceSchema.shape.id).min(1), target: TriggerTargetSchema, enabled: z.boolean().optional() });
+export const BindAiSessionTriggerSchema = z.object({ configHash: TriggerConfigSchema.shape.configHash, enabled: z.boolean().optional() });
 export type ControlPlaneTriggerRecord = z.infer<typeof ControlPlaneTriggerRecordSchema>;

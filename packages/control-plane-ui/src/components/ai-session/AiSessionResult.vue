@@ -78,6 +78,7 @@
         :loading="activityLoading"
         :content-loaded="activityLoaded"
         :unavailable="activityUnavailable"
+        :defer-restored-expansion="deferActivityExpansion"
         @add-to-conversation="$emit('addToConversation', $event)"
         @load="$emit('loadToolActivity')"
       />
@@ -160,6 +161,7 @@ const props = withDefaults(defineProps<{
   activityLoading?: boolean;
   activityLoaded?: boolean;
   activityUnavailable?: boolean;
+  deferActivityExpansion?: boolean;
 }>(), {
   busy: false,
   canInterrupt: false,
@@ -182,6 +184,7 @@ const props = withDefaults(defineProps<{
   activityLoading: false,
   activityLoaded: true,
   activityUnavailable: false,
+  deferActivityExpansion: false,
 });
 
 const emit = defineEmits<{

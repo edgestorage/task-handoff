@@ -7,6 +7,6 @@ export const BrowserAccessHandshakeSchema = z.object({
   token: z.string().trim().min(32).max(512),
   expiresAt: z.string().datetime(),
   relayPath: z.literal("/browser-relay"),
-}).strict();
+});
 
 export type BrowserAccessHandshake = z.infer<typeof BrowserAccessHandshakeSchema>;

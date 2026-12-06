@@ -71,7 +71,7 @@ const ThMiniAppAgentToolResolutionConsumerSchema = z.object({
 
 export const ThMiniAppAgentToolResolutionSchema = z.object({
   enabledTools: z.array(ThMiniAppAgentToolNameSchema).max(TH_MINI_APP_AGENT_TOOL_NAMES.length),
-}).strict();
+});
 export type ThMiniAppAgentToolResolution = z.infer<typeof ThMiniAppAgentToolResolutionSchema>;
 
 export function sanitizeThMiniAppAgentToolResolution(input: unknown): ThMiniAppAgentToolResolution {
@@ -87,13 +87,13 @@ export const ThMiniAppAgentListInputSchema = StoryAgentPageInputSchema;
 export const ThMiniAppAgentCreateInputSchema = z.object({
   projectPath: z.string().trim().min(1).max(4096),
   storyId: StoryIdSchema.optional(),
-}).strict();
+});
 export const ThMiniAppAgentUpdateInputSchema = z.object({
   appId: ThMiniAppIdSchema,
   expectedRevision: z.number().int().positive(),
   projectPath: z.string().trim().min(1).max(4096),
   storyId: StoryIdSchema.nullable().optional(),
-}).strict();
+});
 
 export const ThMiniAppAgentSummarySchema = z.object({
   instanceId: z.string().trim().min(1).max(160),
@@ -108,12 +108,12 @@ export const ThMiniAppAgentSummarySchema = z.object({
   updatedAt: z.string().datetime({ offset: true }),
   surfaces: z.array(z.enum(["tab", "widget"])).min(1).max(2).optional(),
   agentToolCount: z.number().int().nonnegative().optional(),
-}).strict();
+});
 
 export const ThMiniAppAgentListResultSchema = z.object({
   apps: z.array(ThMiniAppAgentSummarySchema).max(100),
   pagination: StoryAgentPaginationSchema,
-}).strict();
+});
 export const ThMiniAppAgentResultSchema = ThMiniAppAgentSummarySchema;
 
 export type ThMiniAppAgentListResult = z.infer<typeof ThMiniAppAgentListResultSchema>;

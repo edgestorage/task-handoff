@@ -33,8 +33,7 @@ const UploadSchema = z
     name: z.string().trim().min(1).max(240),
     mime: z.string().trim().min(1).max(120),
     data: z.string().min(1).max(30 * 1024 * 1024),
-  })
-  .strict();
+  });
 
 export type AiSessionAttachmentUpload = z.infer<typeof UploadSchema>;
 

@@ -104,6 +104,7 @@
       @launch-app="(target, appId, cwdFolderId, options) => $emit('launchApp', target, appId, cwdFolderId, options)"
       @open-ai-session-app="(target, aiSession) => $emit('openAiSessionApp', target, aiSession)"
       @open-app-session="(instanceId, sessionId) => $emit('openAppSession', instanceId, sessionId)"
+      @open-browser-target="(instanceId, targetId) => $emit('openBrowserTarget', instanceId, targetId)"
       @open-th-mini-app="(instanceId, appId) => $emit('openThMiniApp', instanceId, appId)"
       @open-repository-workspace="$emit('openRepositoryWorkspace', $event)"
       @open-settings="(instanceId, section) => $emit('openSettings', instanceId, section)"
@@ -215,6 +216,7 @@ defineEmits<{
   launchApp: [instance: InstanceBoardItem, appId: string, cwdFolderId?: string, options?: Record<string, unknown>];
   openAiSessionApp: [instance: InstanceBoardItem, session?: AiSessionSummary];
   openAppSession: [instanceId: string, sessionId: string];
+  openBrowserTarget: [instanceId: string, targetId: string];
   openThMiniApp: [instanceId: string, appId: string];
   openRepositoryWorkspace: [target: RepositoryWorkspaceTabTarget];
   openSettings: [instanceId: string, section?: "ai" | "apps" | "models"];

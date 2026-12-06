@@ -26,12 +26,11 @@ const ThMiniAppPrepareInputSchema = z
   .object({
     revision: z.number().int().positive(),
     projectPath: z.string().trim().min(1).max(4_096),
-  })
-  .strict();
+  });
 
-const ThMiniAppBridgeRequestSchema = <T extends z.ZodType>(input: T) => z.object({ binding: ThMiniAppBridgeBindingSchema, input }).strict();
-const ThMiniAppBridgeCatalogRequestSchema = z.object({ binding: ThMiniAppBridgeBindingSchema }).strict();
-const ThMiniAppBridgeCloseRequestSchema = z.object({ binding: ThMiniAppBridgeBindingSchema }).strict();
+const ThMiniAppBridgeRequestSchema = <T extends z.ZodType>(input: T) => z.object({ binding: ThMiniAppBridgeBindingSchema, input });
+const ThMiniAppBridgeCatalogRequestSchema = z.object({ binding: ThMiniAppBridgeBindingSchema });
+const ThMiniAppBridgeCloseRequestSchema = z.object({ binding: ThMiniAppBridgeBindingSchema });
 
 function isWithinRoot(candidate: string, root: string) {
   const relative = path.relative(root, candidate);

@@ -68,7 +68,7 @@ test('window resize results are strict and carry actual dimensions or a stable f
     {requestId:'r1',mode:'viewport',width:1440,height:900},
   );
   assert.equal(RemoteDesktopWindowResizedPayloadSchema.safeParse({requestId:'r1',mode:'viewport',width:0,height:900}).success,false);
-  assert.equal(RemoteDesktopWindowResizedPayloadSchema.safeParse({requestId:'r1',mode:'viewport',width:1440,height:900,extra:true}).success,false);
+  assert.deepEqual(RemoteDesktopWindowResizedPayloadSchema.parse({requestId:'r1',mode:'viewport',width:1440,height:900,extra:true}), {requestId:'r1',mode:'viewport',width:1440,height:900});
   assert.deepEqual(
     RemoteDesktopWindowResizeFailedPayloadSchema.parse({requestId:'r1',code:'REMOTE_DESKTOP_WINDOW_RESIZE_DENIED'}),
     {requestId:'r1',code:'REMOTE_DESKTOP_WINDOW_RESIZE_DENIED'},

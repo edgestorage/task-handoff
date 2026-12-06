@@ -24,7 +24,7 @@ export const CustomTurnSettingsSchema = z.object({
 }).strip();
 export const CustomTurnUpdateSchema = z.object({
   ...fields, expectedRevision: z.number().int().nonnegative(), secret: z.string().min(1).max(8192).optional(),
-}).strict().superRefine((value, ctx) => {
+}).superRefine((value, ctx) => {
   if (value.authentication === "password" && value.secret && !DesktopIceServerSchema.shape.credential.safeParse(value.secret).success)
     ctx.addIssue({ code: "custom", path: ["secret"], message: "Password exceeds the ICE credential wire limit." });
   if (value.enabled && (!value.urls.length || (value.authentication === "password" && !value.username)))

@@ -25,8 +25,7 @@ import type { NodeConnectionRuntime } from "./connection-runtime.ts";
 const NodeAgentTunnelQuerySchema = z
   .object({
     nodeId: z.string().trim().min(1).max(120),
-  })
-  .strict();
+  });
 
 type ReverseTunnelSocket = {
   send: (data: string) => void;

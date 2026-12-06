@@ -63,8 +63,7 @@ export const BuiltinProjectManifestSchema = z
     localizedNames: BuiltinProjectLocalizedNamesSchema.optional(),
     runtimes: BuiltinProjectRuntimesSchema,
     contentDigest: z.string().trim().regex(/^[a-f0-9]{64}$/),
-  })
-  .strict();
+  });
 export type BuiltinProjectManifest = z.infer<typeof BuiltinProjectManifestSchema>;
 
 /**
@@ -78,8 +77,7 @@ export const BuiltinProjectSkillSchema = z
     name: z.string().trim().min(1).max(64).regex(/^[a-z0-9][a-z0-9._-]*$/),
     /** Path inside the project content directory; defaults to `.agents/skills/<name>`. */
     targetDir: z.string().trim().min(1).max(512).optional(),
-  })
-  .strict();
+  });
 export type BuiltinProjectSkill = z.infer<typeof BuiltinProjectSkillSchema>;
 
 export const BuiltinProjectSourceSchema = z
@@ -90,8 +88,7 @@ export const BuiltinProjectSourceSchema = z
     localizedNames: BuiltinProjectLocalizedNamesSchema.optional(),
     runtimes: BuiltinProjectRuntimesSchema,
     skill: BuiltinProjectSkillSchema.optional(),
-  })
-  .strict();
+  });
 export type BuiltinProjectSource = z.infer<typeof BuiltinProjectSourceSchema>;
 
 /** Safe relative POSIX path for materialized skill content. */

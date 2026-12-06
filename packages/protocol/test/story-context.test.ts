@@ -38,12 +38,16 @@ test("Story context settings keep the base Story wire model separate and validat
     projectFolderIds: ["folder_a"],
     appendedPrompt: "",
   }).success, true);
-  assert.equal(StoryContextSettingsUpdateInputSchema.safeParse({
+  assert.deepEqual(StoryContextSettingsUpdateInputSchema.parse({
     expectedRevision: 0,
     projectFolderIds: ["folder_a"],
     appendedPrompt: "",
     future: true,
-  }).success, false);
+  }), {
+    expectedRevision: 0,
+    projectFolderIds: ["folder_a"],
+    appendedPrompt: "",
+  });
   assert.equal(StoryContextSettingsUpdateInputSchema.safeParse({
     expectedRevision: 0,
     projectFolderIds: Array.from({ length: STORY_CONTEXT_MAX_PROJECTS + 1 }, (_, index) => `folder_${index}`),
@@ -85,8 +89,8 @@ test("Story list and detail models stay unchanged for old clients", () => {
     updatedAt: "2026-11-26T00:00:00.000Z",
   };
   assert.deepEqual(StoryListSchema.parse({ stories: [story] }).stories[0], story);
-  assert.equal(StorySchema.safeParse({ ...story, contextSettings: settings }).success, false);
-  assert.equal(StoryListSchema.safeParse({ stories: [story], contextSettings: settings }).success, false);
+  assert.equal("contextSettings" in StorySchema.parse({ ...story, contextSettings: settings }), false);
+  assert.equal("contextSettings" in StoryListSchema.parse({ stories: [story], contextSettings: settings }), false);
 });
 
 test("Story context renderer uses one deterministic block order and omits empty sections", () => {
@@ -197,7 +201,7 @@ test("Story context resolution rejects provider-private or oversized fields", ()
     sessionCandidateWindowOmittedCount: 0,
   };
   assert.equal(StoryContextResolutionSchema.safeParse(value).success, true);
-  assert.equal(StoryContextResolutionSchema.safeParse({ ...value, transcript: ["secret"] }).success, false);
+  assert.equal("transcript" in StoryContextResolutionSchema.parse({ ...value, transcript: ["secret"] }), false);
   assert.equal(StoryContextResolutionSchema.safeParse({ ...value, renderedContext: "x".repeat(STORY_CONTEXT_RENDERED_MAX_LENGTH + 1) }).success, false);
 });
 

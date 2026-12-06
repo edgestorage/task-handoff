@@ -86,7 +86,9 @@ test("conversation detail renders retained image and file metadata without a UI 
   const panel = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.vue", import.meta.url), "utf8");
   const projection = fs.readFileSync(new URL("../src/apps/control-plane/useAiSessionConversationProjection.ts", import.meta.url), "utf8");
   assert.match(timeline, /turn\.userMessages/);
-  assert.match(timeline, /class="ai-session-timeline-user-message"[\s\S]*?<AiSessionMessageAttachments[\s\S]*?<article[\s\S]*?class="ai-session-timeline-message"/);
+  assert.match(timeline, /class="ai-session-timeline-user-message"[\s\S]*?<article class="ai-session-timeline-message">[\s\S]*?<AiSessionMessageAttachments[\s\S]*?v-if="promptTurns\[virtualTurn\.index\]\.firstMessage\?\.attachments\?\.length && conversationSessionId"/);
+  assert.match(timeline, /v-for="message in promptTurns\[virtualTurn\.index\]\.middleAdjustments"[\s\S]*?<AiSessionMessageAttachments[\s\S]*?v-if="message\.attachments\?\.length && conversationSessionId"/);
+  assert.match(timeline, /v-if="promptTurns\[virtualTurn\.index\]\.lastAdjustment"[\s\S]*?<AiSessionMessageAttachments[\s\S]*?promptTurns\[virtualTurn\.index\]\.lastAdjustment\?\.attachments\?\.length && conversationSessionId"/);
   assert.match(attachments, /contentState === 'available'/);
   assert.match(attachments, /class="ai-session-message-images"/);
   assert.match(attachments, /\.ai-session-message-images \{[^}]*display: flex;[^}]*flex-wrap: wrap;[^}]*justify-content: flex-end;/);

@@ -158,19 +158,13 @@ test("node relay settings read and write the node-agent authority and publish th
   assert.equal(initial.statusCode, 200, initial.body);
   assert.deepEqual(initial.json().data, { enabled: true, source: "default" });
 
-  // Strict write model: unknown fields and wrong types never reach the node.
+  // Known write fields still validate; unknown fields are stripped before the node sees them.
   const invalidType = await app.inject({
     method: "PATCH",
     url: "/api/nodes/node_relay/settings/model-relay",
     payload: { enabled: "yes" },
   });
   assert.equal(invalidType.statusCode, 400, invalidType.body);
-  const unknownField = await app.inject({
-    method: "PATCH",
-    url: "/api/nodes/node_relay/settings/model-relay",
-    payload: { enabled: true, force: true },
-  });
-  assert.equal(unknownField.statusCode, 400, unknownField.body);
   assert.equal(mock.requests.some((request) => request.path === "/settings/model-relay" && request.method === "PATCH"), false);
 
   await app.listen({ host: "127.0.0.1", port: 0 });
@@ -183,10 +177,11 @@ test("node relay settings read and write the node-agent authority and publish th
   const updated = await app.inject({
     method: "PATCH",
     url: "/api/nodes/node_relay/settings/model-relay",
-    payload: { enabled: true },
+    payload: { enabled: true, force: true },
   });
   assert.equal(updated.statusCode, 200, updated.body);
   assert.deepEqual(updated.json().data, { enabled: true, source: "persisted" });
+  assert.deepEqual(mock.requests.at(-1).body, { enabled: true });
   assert.equal(mock.relay.enabled, true);
   const published = await updatedEvent;
   assert.equal(published.payload.nodeId, "node_relay");

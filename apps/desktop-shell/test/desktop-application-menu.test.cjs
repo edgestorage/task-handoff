@@ -4,9 +4,13 @@ const test = require("node:test");
 const {
   buildDesktopApplicationMenuTemplate,
   desktopApplicationMenuLabels,
-  desktopApplicationMenuZoomLevelStep,
+  desktopApplicationMenuZoomStep,
   installDesktopApplicationMenu,
 } = require("../src/desktop-application-menu.cjs");
+const {
+  DESKTOP_ZOOM_MAX_PERCENT,
+  DESKTOP_ZOOM_MIN_PERCENT,
+} = require("../src/desktop-zoom.cjs");
 
 function fakeWindow(contents) {
   const calls = [];
@@ -20,10 +24,10 @@ function fakeWindow(contents) {
       reload: () => calls.push(["reload"]),
       reloadIgnoringCache: () => calls.push(["reloadIgnoringCache"]),
       toggleDevTools: () => calls.push(["toggleDevTools"]),
-      getZoomLevel: () => contents?.zoomLevel ?? 0,
-      setZoomLevel: (value) => {
-        if (contents) contents.zoomLevel = value;
-        calls.push(["setZoomLevel", value]);
+      getZoomFactor: () => contents?.factor ?? 1,
+      setZoomFactor: (value) => {
+        if (contents) contents.factor = value;
+        calls.push(["setZoomFactor", value]);
       },
     },
   };
@@ -53,17 +57,17 @@ test("application menu actions always target the provided Control Plane window",
     ["reload"],
     ["reloadIgnoringCache"],
     ["toggleDevTools"],
-    ["setZoomLevel", 0],
-    ["setZoomLevel", desktopApplicationMenuZoomLevelStep],
-    ["setZoomLevel", -desktopApplicationMenuZoomLevelStep],
+    ["setZoomFactor", 1],
+    ["setZoomFactor", 1.05],
+    ["setZoomFactor", 0.95],
   ]);
 
   menu.find((item) => item.label === "Toggle Full Screen").click();
   assert.deepEqual(window.calls.at(-1), ["setFullScreen", true]);
 });
 
-test("zoom menu items change the zoom factor by 1.05 per step", () => {
-  const contents = { zoomLevel: 0 };
+test("zoom menu items change the zoom factor by five percent per step", () => {
+  const contents = { factor: 1 };
   const window = fakeWindow(contents);
   const menu = viewMenu(
     buildDesktopApplicationMenuTemplate({
@@ -74,16 +78,15 @@ test("zoom menu items change the zoom factor by 1.05 per step", () => {
   );
   const zoomIn = menu.find((item) => item.label === "Zoom In");
   const zoomOut = menu.find((item) => item.label === "Zoom Out");
-  const factor = () => 1.2 ** contents.zoomLevel;
 
   zoomIn.click();
   zoomIn.click();
-  assert.ok(Math.abs(factor() - 1.05 ** 2) < 1e-9, `expected 1.1025, got ${factor()}`);
+  assert.ok(Math.abs(contents.factor - 1.1) < 1e-9, `expected 1.1, got ${contents.factor}`);
 
   zoomOut.click();
-  assert.ok(Math.abs(factor() - 1.05) < 1e-9, `expected 1.05, got ${factor()}`);
+  assert.ok(Math.abs(contents.factor - 1.05) < 1e-9, `expected 1.05, got ${contents.factor}`);
 
-  const maxed = fakeWindow({ zoomLevel: 9 });
+  const maxed = fakeWindow({ factor: DESKTOP_ZOOM_MAX_PERCENT / 100 });
   const maxedMenu = viewMenu(
     buildDesktopApplicationMenuTemplate({
       platform: "darwin",
@@ -92,9 +95,9 @@ test("zoom menu items change the zoom factor by 1.05 per step", () => {
     }),
   );
   maxedMenu.find((item) => item.label === "Zoom In").click();
-  assert.equal(maxed.webContents.getZoomLevel(), 9);
+  assert.equal(maxed.webContents.getZoomFactor(), DESKTOP_ZOOM_MAX_PERCENT / 100);
 
-  const minned = fakeWindow({ zoomLevel: -8 });
+  const minned = fakeWindow({ factor: DESKTOP_ZOOM_MIN_PERCENT / 100 });
   const minnedMenu = viewMenu(
     buildDesktopApplicationMenuTemplate({
       platform: "darwin",
@@ -103,12 +106,12 @@ test("zoom menu items change the zoom factor by 1.05 per step", () => {
     }),
   );
   minnedMenu.find((item) => item.label === "Zoom Out").click();
-  assert.equal(minned.webContents.getZoomLevel(), -8);
+  assert.equal(minned.webContents.getZoomFactor(), DESKTOP_ZOOM_MIN_PERCENT / 100);
 });
 
 test("zoom menu actions publish the resulting shared zoom state", () => {
   const events = [];
-  const window = fakeWindow({ zoomLevel: 0 });
+  const window = fakeWindow({ factor: 1 });
   const menu = viewMenu(
     buildDesktopApplicationMenuTemplate({
       platform: "darwin",
@@ -125,7 +128,7 @@ test("zoom menu actions publish the resulting shared zoom state", () => {
   assert.equal(events.length, 3);
   assert.equal(events[0].contents, window.webContents);
   assert.ok(Math.abs(events[0].state.factor - 1.05) < 1e-9);
-  assert.equal(events[0].state.level, desktopApplicationMenuZoomLevelStep);
+  assert.equal(events[0].state.level, desktopApplicationMenuZoomStep);
   assert.equal(events[0].state.canZoomIn, true);
   assert.equal(events[0].state.canZoomOut, true);
   assert.equal(events[1].state.factor, 1);

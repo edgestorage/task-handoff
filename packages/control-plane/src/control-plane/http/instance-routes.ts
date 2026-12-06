@@ -27,15 +27,15 @@ export type RegisterInstanceRoutesOptions = {
 const ConfigSyncFolderQuerySchema = z.object({
   path: z.string().trim().max(1000).optional(),
   depth: z.coerce.number().int().min(0).max(2).optional(),
-}).strict();
-const InstanceAppParamsSchema = z.object({ id: z.string().trim().min(1), appId: z.string().trim().min(1) }).strict();
-const InstanceAppJobParamsSchema = z.object({ id: z.string().trim().min(1), jobId: z.string().trim().min(1) }).strict();
+});
+const InstanceAppParamsSchema = z.object({ id: z.string().trim().min(1), appId: z.string().trim().min(1) });
+const InstanceAppJobParamsSchema = z.object({ id: z.string().trim().min(1), jobId: z.string().trim().min(1) });
 const InstanceBoardQuerySchema = z.object({
   projection: z.literal("directory").optional(),
   instanceId: z.string().trim().min(1).max(120).optional(),
   progressive: z.enum(["true", "false"]).optional(),
-}).strict();
-const RepositoryWorkspaceQuerySchema = z.object({ cwdFolderId: z.string().trim().min(1).max(120).optional() }).strict();
+});
+const RepositoryWorkspaceQuerySchema = z.object({ cwdFolderId: z.string().trim().min(1).max(120).optional() });
 
 export function registerInstanceRoutes({ app, service, events, onInstanceDeleted, operationApprovals, auth }: RegisterInstanceRoutesOptions) {
   app.get("/api/controlled-instances", async (request) => ({

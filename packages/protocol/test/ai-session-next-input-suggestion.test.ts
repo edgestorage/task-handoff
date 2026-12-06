@@ -72,14 +72,14 @@ test("next-input suggestions are bounded single-line AI session projections", ()
   );
   assert.equal(AiSessionNextInputSuggestionSchema.safeParse({ ...suggestion(), turnId: "" }).success, false);
   assert.equal(AiSessionNextInputSuggestionSchema.safeParse({ ...suggestion(), generatedAt: "yesterday" }).success, false);
-  assert.equal(AiSessionNextInputSuggestionSchema.safeParse({ ...suggestion(), extra: true }).success, false);
+  assert.deepEqual(AiSessionNextInputSuggestionSchema.parse({ ...suggestion(), extra: true }), suggestion());
 });
 
 test("next-input suggestion errors are bounded, structured, and case-exclusive", () => {
   assert.deepEqual(AiSessionNextInputSuggestionErrorSchema.parse(suggestionError()), suggestionError());
   assert.equal(AiSessionNextInputSuggestionErrorSchema.safeParse({ ...suggestionError(), message: "" }).success, false);
   assert.equal(AiSessionNextInputSuggestionErrorSchema.safeParse({ ...suggestionError(), message: "x".repeat(1_001) }).success, false);
-  assert.equal(AiSessionNextInputSuggestionErrorSchema.safeParse({ ...suggestionError(), extra: true }).success, false);
+  assert.deepEqual(AiSessionNextInputSuggestionErrorSchema.parse({ ...suggestionError(), extra: true }), suggestionError());
   const status = AiSessionStatusSchema.parse({
     ...summary(false),
     counters: { toolCalls: 0, edits: 0, approvals: 0 },
@@ -87,7 +87,7 @@ test("next-input suggestion errors are bounded, structured, and case-exclusive",
   });
   assert.deepEqual(status.nextInputSuggestionError, suggestionError());
   assert.deepEqual(AiSessionSummarySchema.parse({ ...summary(false), nextInputSuggestionError: suggestionError() }).nextInputSuggestionError, suggestionError());
-  assert.equal(AiSessionDetailSchema.safeParse({ ...summary(false), nextInputSuggestionError: suggestionError() }).success, false);
+  assert.equal("nextInputSuggestionError" in AiSessionDetailSchema.parse({ ...summary(false), nextInputSuggestionError: suggestionError() }), false);
 });
 
 test("the suggestion only belongs to status and summary projections", () => {
@@ -96,7 +96,7 @@ test("the suggestion only belongs to status and summary projections", () => {
   const projected = AiSessionSummarySchema.parse(summary());
   assert.deepEqual(projected.nextInputSuggestion, suggestion());
   assert.equal("nextInputSuggestion" in AiSessionDetailSchema.shape, false);
-  assert.equal(AiSessionDetailSchema.safeParse({ ...summary(), nextInputSuggestion: suggestion() }).success, false);
+  assert.equal("nextInputSuggestion" in AiSessionDetailSchema.parse({ ...summary(), nextInputSuggestion: suggestion() }), false);
 });
 
 test("realtime next-input events use an explicit object or null payload", () => {

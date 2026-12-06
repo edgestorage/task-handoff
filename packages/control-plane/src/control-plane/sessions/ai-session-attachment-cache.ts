@@ -27,7 +27,7 @@ const CacheManifestSchema = z.object({
   cachedAt: z.string().datetime(),
   lastAccessedAt: z.string().datetime(),
   expiresAt: z.string().datetime(),
-}).strict();
+});
 
 type CacheManifest = z.infer<typeof CacheManifestSchema>;
 

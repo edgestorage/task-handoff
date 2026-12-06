@@ -9,25 +9,25 @@ export type StoryRepositoryPage = z.infer<typeof StoryRepositoryPageSchema>;
 
 const InstanceResourceIdentitySchema = z.object({
   instanceId: z.string().trim().min(1).max(160),
-}).strict();
+});
 
 const AiSessionResourceIdentitySchema = InstanceResourceIdentitySchema.extend({
   aiSessionId: z.string().trim().min(1).max(160),
-}).strict();
+});
 
 export const StoryAppResourceRefSchema = InstanceResourceIdentitySchema.extend({
   kind: z.literal("app-session"),
   sessionId: z.string().trim().min(1).max(160),
-}).strict();
+});
 
 export const StoryThMiniAppResourceRefSchema = AiSessionResourceIdentitySchema.extend({
   kind: z.literal("th-mini-app"),
   appId: z.string().trim().min(1).max(160),
-}).strict();
+});
 
 export const StoryThMiniAppCatalogResourceRefSchema = AiSessionResourceIdentitySchema.extend({
   kind: z.literal("th-mini-app-catalog"),
-}).strict();
+});
 
 export const StoryRepositoryResourceRefSchema = AiSessionResourceIdentitySchema.extend({
   kind: z.literal("repository"),
@@ -37,7 +37,7 @@ export const StoryRepositoryResourceRefSchema = AiSessionResourceIdentitySchema.
   page: StoryRepositoryPageSchema,
   filePath: z.string().trim().min(1).max(4096).optional(),
   fileRequestId: z.number().int().nonnegative().optional(),
-}).strict();
+});
 
 export const StoryEmbeddedBrowserResourceRefSchema = AiSessionResourceIdentitySchema.extend({
   kind: z.literal("embedded-browser"),
@@ -47,18 +47,18 @@ export const StoryEmbeddedBrowserResourceRefSchema = AiSessionResourceIdentitySc
   initialUrl: z.string().trim().min(1).max(2000).optional(),
   currentUrl: z.string().trim().min(1).max(2000).optional(),
   status: z.string().trim().min(1).max(40).optional(),
-}).strict();
+});
 
 export const StoryRemoteDesktopResourceRefSchema = AiSessionResourceIdentitySchema.extend({
   kind: z.literal("remote-desktop"),
-}).strict();
+});
 export type StoryRemoteDesktopResourceRef = z.infer<typeof StoryRemoteDesktopResourceRefSchema>;
 
 export const StorySideChatResourceRefSchema = InstanceResourceIdentitySchema.extend({
   kind: z.literal("side-chat"),
   parentAiSessionId: z.string().trim().min(1).max(160),
   sideChatSessionId: z.string().trim().min(1).max(160),
-}).strict();
+});
 
 export const StoryResourceRefSchema = z.discriminatedUnion("kind", [
   StoryAppResourceRefSchema,

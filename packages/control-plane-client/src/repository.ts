@@ -32,7 +32,7 @@ import type { ControlPlaneClientTransport } from "./transport.ts";
 import { responseSchema } from "@task-handoff/protocol/response-validation";
 import { jsonRequest } from "./json-request.ts";
 
-const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema }).strict();
+const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema });
 
 export type RepositorySessionTarget = {
   instanceId: string;

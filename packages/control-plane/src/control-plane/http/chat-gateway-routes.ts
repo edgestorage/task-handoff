@@ -20,28 +20,28 @@ const ChatGatewayActionSchema = z.object({
     bridgeId: z.string().trim().min(1).max(120).optional(),
     chatSessionId: z.string().trim().min(1).max(240),
     userId: z.string().trim().max(240).optional(),
-  }).strict(),
+  }),
   action: z.discriminatedUnion("type", [
     z.object({
       type: z.literal("ai-session"),
       index: z.number().int().nonnegative(),
-    }).strict(),
+    }),
     z.object({
       type: z.literal("instance-app-menu"),
       instanceId: z.string().trim().min(1).max(120),
-    }).strict(),
+    }),
     z.object({
       type: z.literal("launch-app"),
       instanceId: z.string().trim().min(1).max(120),
       appId: z.string().trim().min(1).max(120),
-    }).strict(),
+    }),
     z.object({
       type: z.literal("pending-decision"),
       routeId: z.string().trim().min(1).max(120),
       decision: z.enum(["allow", "deny", "skip"]),
-    }).strict(),
+    }),
   ]),
-}).strict();
+});
 
 function parseChatGatewayActionInput(input: unknown): ChatGatewayActionInput {
   const parsed = ChatGatewayActionSchema.parse(input);

@@ -119,7 +119,7 @@ test("persisted suggestions are sanitized against corruption, stale turns, and s
   assert.equal(corrupt({ text: "字".repeat(161) }).nextInputSuggestion, undefined);
   assert.equal(corrupt({ turnId: "turn_other" }).nextInputSuggestion, undefined);
   assert.equal(corrupt({ generatedAt: "yesterday" }).nextInputSuggestion, undefined);
-  assert.equal(corrupt({ extra: true }).nextInputSuggestion, undefined);
+  assert.deepEqual(corrupt({ extra: true }).nextInputSuggestion, encoded.nextInputSuggestion);
   assert.equal(decodePersistedAiSession({ ...encoded, status: "running" }).nextInputSuggestion, undefined);
   assert.equal(decodePersistedAiSession({
     ...encoded,

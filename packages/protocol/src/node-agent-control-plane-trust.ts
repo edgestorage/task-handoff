@@ -22,7 +22,7 @@ const TrustSummaryBaseSchema = z.object({
   access: NodeAgentControlPlaneAccessContextSchema,
 });
 
-export const NodeAgentControlPlaneTrustRequestSchema = z.strictObject({
+export const NodeAgentControlPlaneTrustRequestSchema = z.object({
   ...TrustSummaryBaseSchema.shape,
   requestId: IdSchema,
   status: NodeAgentControlPlaneTrustRequestStatusSchema,
@@ -38,7 +38,7 @@ export const NodeAgentControlPlaneTrustRequestSchema = z.strictObject({
   revision: z.number().int().positive(),
 });
 
-export const NodeAgentControlPlaneTrustPinSchema = z.strictObject({
+export const NodeAgentControlPlaneTrustPinSchema = z.object({
   ...TrustSummaryBaseSchema.shape,
   pinId: IdSchema,
   status: NodeAgentControlPlaneTrustPinStatusSchema,
@@ -52,7 +52,7 @@ export const NodeAgentControlPlaneTrustPinSchema = z.strictObject({
 });
 
 /** The node-agent is authoritative; this is a display-safe projection with no public keys or secrets. */
-export const NodeAgentControlPlaneTrustSnapshotSchema = z.strictObject({
+export const NodeAgentControlPlaneTrustSnapshotSchema = z.object({
   nodeId: IdSchema,
   nodeHandle: IdSchema.optional(),
   requests: z.array(NodeAgentControlPlaneTrustRequestSchema),
@@ -60,14 +60,14 @@ export const NodeAgentControlPlaneTrustSnapshotSchema = z.strictObject({
 });
 
 export const NodeAgentControlPlaneTrustDecisionSchema = z.discriminatedUnion("action", [
-  z.strictObject({
+  z.object({
     action: z.literal("approve"),
     expectedFingerprint: FingerprintSchema,
     expectedRevision: z.number().int().positive(),
     retainPreviousKey: z.boolean().optional(),
     reason: z.string().trim().min(1).max(500).optional(),
   }),
-  z.strictObject({
+  z.object({
     action: z.literal("reject"),
     expectedFingerprint: FingerprintSchema,
     expectedRevision: z.number().int().positive(),
@@ -75,17 +75,17 @@ export const NodeAgentControlPlaneTrustDecisionSchema = z.discriminatedUnion("ac
   }),
 ]);
 
-export const NodeAgentControlPlaneTrustRevokeSchema = z.strictObject({
+export const NodeAgentControlPlaneTrustRevokeSchema = z.object({
   expectedFingerprint: FingerprintSchema,
   expectedRevision: z.number().int().positive(),
   reason: z.string().trim().min(1).max(500).optional(),
 });
 
 /** Explicitly reopens a rejected or expired request as a new pending request. */
-export const NodeAgentControlPlaneTrustRetrySchema = z.strictObject({});
+export const NodeAgentControlPlaneTrustRetrySchema = z.object({});
 
 /** An invalidation signal; consumers read the authoritative snapshot after receiving it. */
-export const NodeAgentControlPlaneTrustChangedEventSchema = z.strictObject({
+export const NodeAgentControlPlaneTrustChangedEventSchema = z.object({
   controlPlaneId: IdSchema,
   requestId: IdSchema.optional(),
   state: NodeAgentControlPlaneTrustRequestStatusSchema.optional(),

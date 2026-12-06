@@ -27,7 +27,7 @@ import {
 } from "@task-handoff/protocol/control-plane-access";
 import type { ControlPlaneClientTransport } from "./transport.ts";
 
-const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema }).strict();
+const DataSchema = <T extends z.ZodType>(schema: T) => z.object({ data: schema });
 
 export const ControlPlaneAuthSessionSchema = z.object({
   mode: z.enum(["disabled", "password"]),
@@ -37,13 +37,13 @@ export const ControlPlaneAuthSessionSchema = z.object({
   requiresPasswordChange: z.boolean().optional(),
   user: ControlPlaneAuthenticatedUserSchema.optional(),
   authorization: ControlPlaneCurrentAuthorizationSchema.optional(),
-}).strict();
+});
 
 export const ControlPlaneStepUpResultSchema = z.object({
   authenticatedAt: z.string().datetime(),
   methods: z.array(z.string().trim().min(1).max(80)).min(1).max(10),
   expiresAt: z.string().datetime(),
-}).strict();
+});
 
 export function createControlPlaneAuthApi(transport: ControlPlaneClientTransport) {
   const requestData = async <T>(path: string, schema: z.ZodType<T>, init?: RequestInit) => (
@@ -71,12 +71,12 @@ export function createControlPlaneAuthApi(transport: ControlPlaneClientTransport
       return requestData("/api/auth/bootstrap-admin", ControlPlaneAuthenticatedUserSchema, post(input));
     },
     login(input: { username: string; password: string }) {
-      return requestData("/api/auth/login", z.object({ user: ControlPlaneAuthenticatedUserSchema }).strict(), post(input));
+      return requestData("/api/auth/login", z.object({ user: ControlPlaneAuthenticatedUserSchema }), post(input));
     },
     changePassword(input: { currentPassword: string; newPassword: string }) {
       return requestData(
         "/api/auth/password",
-        z.object({ user: ControlPlaneAuthenticatedUserSchema }).strict(),
+        z.object({ user: ControlPlaneAuthenticatedUserSchema }),
         patch(input),
       );
     },
@@ -88,10 +88,10 @@ export function createControlPlaneAuthApi(transport: ControlPlaneClientTransport
       );
     },
     logout() {
-      return requestData("/api/auth/logout", z.object({ ok: z.boolean() }).strict(), post());
+      return requestData("/api/auth/logout", z.object({ ok: z.boolean() }), post());
     },
     logoutMobile() {
-      return requestData("/api/auth/mobile/logout", z.object({ ok: z.boolean() }).strict(), post());
+      return requestData("/api/auth/mobile/logout", z.object({ ok: z.boolean() }), post());
     },
     renewMobileSession(signal?: AbortSignal) {
       return transport.request(
@@ -157,7 +157,7 @@ export function createControlPlaneAuthApi(transport: ControlPlaneClientTransport
       ).then((response) => response.data);
     },
     logoutCli() {
-      return requestData("/api/auth/cli/logout", z.object({ ok: z.boolean() }).strict(), post());
+      return requestData("/api/auth/cli/logout", z.object({ ok: z.boolean() }), post());
     },
     renewCliSession(signal?: AbortSignal) {
       return transport.request(
