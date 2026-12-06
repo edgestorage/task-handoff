@@ -1127,6 +1127,7 @@ test("conversation Timeline composes every turn from the same compact result com
   const turnActions = fs.readFileSync(new URL("../src/components/ai-session/AiSessionTurnActions.vue", import.meta.url), "utf8");
   const conversation = fs.readFileSync(new URL("../src/components/ai-session/AiSessionConversationContent.vue", import.meta.url), "utf8");
   const compactPrompt = fs.readFileSync(new URL("../src/components/ai-session/AiSessionCompactPrompt.vue", import.meta.url), "utf8");
+  const userMessageBlock = fs.readFileSync(new URL("../src/components/ai-session/AiSessionUserMessageBlock.vue", import.meta.url), "utf8");
   const streamingMarkdown = fs.readFileSync(new URL("../src/components/ai-session/AiSessionStreamingMarkdown.vue", import.meta.url), "utf8");
   const markdownContent = fs.readFileSync(new URL("../../web-theme/MarkdownContent.vue", import.meta.url), "utf8");
   const english = fs.readFileSync(new URL("../src/i18n/locales/en-US/sessions.ts", import.meta.url), "utf8");
@@ -1159,7 +1160,7 @@ test("conversation Timeline composes every turn from the same compact result com
   assert.match(history, /\.ai-session-turn-history-summary \{[\s\S]*user-select: none;/);
   for (const [source, block] of [
     [compactPrompt, "\\.ai-session-user-prompt-content"],
-    [timeline, "\\.ai-session-timeline-message"],
+    [userMessageBlock, "\\.ai-session-user-message-block-content"],
     [timeline, "\\.ai-session-timeline-stored-response"],
     [history, "\\.ai-session-turn-history-message"],
     [result, "\\.ai-session-detail-response"],
@@ -1180,8 +1181,8 @@ test("conversation Timeline composes every turn from the same compact result com
   assert.match(english, /processedUnavailable: "-"/);
   assert.match(chinese, /processedUnavailable: "-"/);
   assert.match(timeline, /\.ai-session-timeline-user-message \{[\s\S]*justify-self: end;[\s\S]*width: fit-content;[\s\S]*max-width: min\(78%, 620px\);/);
-  assert.match(timeline, /\.ai-session-timeline-message \{[\s\S]*border-radius: 14px;[\s\S]*background: var\(--ai-session-user-message-bg, var\(--surface-hover\)\);[\s\S]*padding: 12px 14px;/);
-  assert.doesNotMatch(timeline, /\.ai-session-timeline-message\[data-role="ai-message"\] \{[\s\S]*padding-(?:top|bottom):/);
+  assert.match(timeline, /\.ai-session-timeline-user-message \{[\s\S]*border-radius: 14px;[\s\S]*background: var\(--ai-session-user-message-bg, var\(--surface-hover\)\);[\s\S]*padding: 12px 14px;/);
+  assert.match(timeline, /\.ai-session-timeline-user-message-group \{[\s\S]*display: grid;[\s\S]*min-width: 0;/);
   assert.match(result, /\.ai-session-result \{[\s\S]*--detail-activity-gap: 16px;/);
   assert.match(result, /\.ai-session-result-detail \.ai-session-result-content \{[\s\S]*gap: 0;/);
   assert.match(result, /\.ai-session-result-detail > \.ai-session-result-content > \* \{[\s\S]*margin-top: 0;/);
@@ -1213,20 +1214,19 @@ test("conversation Timeline composes every turn from the same compact result com
   assert.match(timeline, /turnVirtualizer\.value\.resizeItem\(index, Math\.ceil\(turn\.getBoundingClientRect\(\)\.height\)\)/);
   assert.match(timeline, /closest<HTMLElement>\("\[data-task-handoff-scroll-viewport\]"\)/);
   assert.match(timeline, /turnVirtualizer\.value\.measureElement\(element\)/);
-  assert.match(timeline, /:data-message-id="message\.id"/);
+  assert.match(timeline, /:data-message-id="turns\[virtualTurn\.index\]\.userMessageGroup\.id"/);
   assert.match(timeline, /<AiSessionResult[\s\S]*<template #turn-footer>[\s\S]*<AiSessionTurnActions[\s\S]*<\/AiSessionResult>/);
   assert.doesNotMatch(timeline, /<\/AiSessionResult>\s*<footer[^>]*class="ai-session-turn-actions"/);
   assert.match(result, /\.ai-session-result-detail :slotted\(\.ai-session-turn-actions\) \{[\s\S]*margin-top: 8px;/);
   assert.match(timeline, /latestResponse && completedTurn\(turns\[virtualTurn\.index\]\.id\)/);
-  assert.match(timeline, /class="ai-session-user-message-copy"[\s\S]*@click="copyMessage\(message\)"/);
-  assert.match(timeline, /class="ai-session-user-message-actions"[\s\S]*v-if="turns\[virtualTurn\.index\]\.startedAt"[\s\S]*formatTurnTime\(turns\[virtualTurn\.index\]\.startedAt \|\| ''\)/);
-  assert.match(timeline, /class="ai-session-user-message-actions"[\s\S]*class="ai-session-turn-time"[\s\S]*class="ai-session-user-message-copy"/);
+  assert.match(timeline, /<AiSessionUserMessageBlock[\s\S]*:active="activeUserMessageId\(turns\[virtualTurn\.index\]\) === message\.id"/);
+  assert.match(timeline, /@activate="activateUserMessage\(turns\[virtualTurn\.index\]\.id, message\.id\)"/);
   assert.match(timeline, /startedAt: turn\.startedAt/);
   assert.match(timeline, /:content="turns\[virtualTurn\.index\]\.latestResponse\?\.text \|\| ''"/);
-  assert.match(timeline, /copiedMessageId === message\.id/);
-  assert.match(timeline, /\.ai-session-timeline-user-message:hover \.ai-session-user-message-actions,[\s\S]*\.ai-session-timeline-user-message:focus-within \.ai-session-user-message-actions \{[\s\S]*opacity: 1;[\s\S]*pointer-events: auto;/);
-  assert.match(timeline, /\.ai-session-user-message-actions \{[\s\S]*margin-top: 8px;/);
-  assert.match(timeline, /\.ai-session-user-message-actions :deep\(\.ai-session-user-message-copy svg\) \{[\s\S]*width: 13px;[\s\S]*height: 13px;/);
+  assert.match(userMessageBlock, /class="ai-session-user-prompt-copy"[\s\S]*@click\.stop="copyContent"/);
+  assert.match(userMessageBlock, /navigator\.clipboard\.writeText\(props\.message\.text\)/);
+  assert.match(userMessageBlock, /\.ai-session-user-message-block-actions-reveal \{[\s\S]*display: none;/);
+  assert.match(userMessageBlock, /\.ai-session-user-message-block-actions-reveal\.is-active \{[\s\S]*display: block;/);
   assert.match(timeline, /@continue="continueFromTurn\(turns\[virtualTurn\.index\]\.id\)"/);
   assert.match(timeline, /turn\.id === turnId \|\| turn\.providerTurnId === turnId/);
   assert.match(timeline, /turn\?\.completedAt \|\| turn\?\.startedAt/);

@@ -16,6 +16,7 @@ const card = fs.readFileSync(new URL("../src/apps/control-plane/ai-board/AiSessi
 const floatingDock = fs.readFileSync(new URL("../src/apps/control-plane/ai-board/AiSessionFloatingDock.vue", import.meta.url), "utf8");
 const conversation = fs.readFileSync(new URL("../src/components/ai-session/AiSessionConversationContent.vue", import.meta.url), "utf8");
 const compactPrompt = fs.readFileSync(new URL("../src/components/ai-session/AiSessionCompactPrompt.vue", import.meta.url), "utf8");
+const userMessageBlock = fs.readFileSync(new URL("../src/components/ai-session/AiSessionUserMessageBlock.vue", import.meta.url), "utf8");
 const sessions = fs.readFileSync(new URL("../src/apps/control-plane/useInstanceSessions.ts", import.meta.url), "utf8");
 const types = fs.readFileSync(new URL("../src/api/types.ts", import.meta.url), "utf8");
 
@@ -226,20 +227,23 @@ test("floating detail spacing below the prompt divider does not depend on respon
 test("detail user prompts collapse to three lines with a local toggle", () => {
   assert.match(panel, /<AiSessionCompactPrompt[\s\S]*:timestamp="displayedPromptSnapshot\.timestamp"/);
   assert.match(panel, /timestamp: turn\?\.startedAt \|\| session\.startedAt/);
-  assert.match(compactPrompt, /class="ai-session-user-prompt-content"[\s\S]*:class="\{ expanded, 'has-overflow': hasOverflow \}"/);
-  assert.match(compactPrompt, /<AiSessionMessageAttachments[\s\S]*v-for="message in attachmentMessages"[\s\S]*compact/);
-  assert.match(compactPrompt, /v-if="hasOverflow"[\s\S]*:aria-expanded="expanded"[\s\S]*@click="toggleExpanded"/);
-  assert.match(compactPrompt, /max-height: calc\(1\.55em \* 3\)/);
-  assert.match(compactPrompt, /\.ai-session-user-prompt-content\.has-overflow:not\(\.expanded\) \{[\s\S]*-webkit-mask-image: linear-gradient\(to bottom, #000 calc\(100% - 12px\), transparent 100%\);[\s\S]*mask-image: linear-gradient\(to bottom, #000 calc\(100% - 12px\), transparent 100%\);/);
-  assert.match(compactPrompt, /collapsedPromptHeight[\s\S]*if \(!opening\) element\.style\.maxHeight = "none";[\s\S]*expanded\.value = opening;[\s\S]*element\.animate\([\s\S]*duration: 180[\s\S]*fill: "both"/);
-  assert.match(compactPrompt, /animation\.finished\.then[\s\S]*element\.style\.maxHeight = "";[\s\S]*animation\.cancel\(\)/);
-  assert.match(compactPrompt, /class="ai-session-user-prompt-time"[\s\S]*\{\{ formattedTime \}\}/);
-  assert.match(compactPrompt, /\.ai-session-user-prompt-time \{[\s\S]*padding-inline: 0 3px;/);
-  assert.match(compactPrompt, /class="ai-session-user-prompt-copy"[\s\S]*@click="copyContent"/);
-  assert.match(compactPrompt, /navigator\.clipboard\.writeText\(prompt\.value\.content\)/);
-  assert.match(compactPrompt, /\.ai-session-compact-prompt:hover \.ai-session-user-prompt-copy,[\s\S]*opacity: 1;[\s\S]*pointer-events: auto;/);
+  assert.match(compactPrompt, /<AiSessionUserMessageBlock[\s\S]*v-for="message in messages"[\s\S]*:active="activeMessageId === message\.id"[\s\S]*collapsible/);
+  assert.match(userMessageBlock, /class="ai-session-user-message-block-content"[\s\S]*:class="\{ 'is-collapsible': collapsible, expanded, 'has-overflow': hasOverflow \}"/);
+  assert.match(userMessageBlock, /<AiSessionMessageAttachments[\s\S]*v-if="attachmentsVisible"[\s\S]*:compact="compactAttachments"/);
+  assert.match(userMessageBlock, /v-if="collapsible && hasOverflow"[\s\S]*:aria-expanded="expanded"[\s\S]*@click\.stop="toggleExpanded"/);
+  assert.match(userMessageBlock, /max-height: calc\(1\.55em \* 3\)/);
+  assert.match(userMessageBlock, /\.ai-session-user-message-block-content\.has-overflow:not\(\.expanded\) \{[\s\S]*-webkit-mask-image: linear-gradient\(to bottom, #000 calc\(100% - 12px\), transparent 100%\);[\s\S]*mask-image: linear-gradient\(to bottom, #000 calc\(100% - 12px\), transparent 100%\);/);
+  assert.match(userMessageBlock, /collapsedHeight[\s\S]*if \(!opening\) element\.style\.maxHeight = "none";[\s\S]*expanded\.value = opening;[\s\S]*element\.animate\([\s\S]*duration: 180[\s\S]*fill: "both"/);
+  assert.match(userMessageBlock, /animation\.finished\.then[\s\S]*element\.style\.maxHeight = "";[\s\S]*animation\.cancel\(\)/);
+  assert.match(userMessageBlock, /class="ai-session-user-prompt-time"[\s\S]*\{\{ formattedTime \}\}/);
+  assert.match(userMessageBlock, /\.ai-session-user-prompt-time \{[\s\S]*padding-inline: 0 3px;/);
+  assert.match(userMessageBlock, /class="ai-session-user-prompt-copy"[\s\S]*@click\.stop="copyContent"/);
+  assert.match(userMessageBlock, /navigator\.clipboard\.writeText\(props\.message\.text\)/);
+  assert.match(userMessageBlock, /@mouseenter="activate"[\s\S]*@focusin="activate"[\s\S]*@click="activate"/);
+  assert.match(userMessageBlock, /\.ai-session-user-message-block-actions-reveal \{[\s\S]*display: none;/);
+  assert.match(userMessageBlock, /\.ai-session-user-message-block-actions-reveal\.is-active \{[\s\S]*display: block;/);
   assert.match(panel, /watch\(\(\) => `\$\{props\.instance\.id\}\\u0000\$\{selectedSession\.value\?\.id \|\| ""\}`/);
-  assert.match(panel, /const stickyContextVisible = computed\(\(\) => \{[\s\S]*?return detailScrolled\.value && !detailConversationTransitioning\.value;[\s\S]*?\}\);/);
+  assert.match(panel, /const stickyContextVisible = computed\(\(\) => \{[\s\S]*?return detailScrolled\.value && !detailTransitioning\.value;[\s\S]*?\}\);/);
   assert.match(panel, /<article\s+v-if="stickyContextVisible"[\s\S]*?class="session-ai-timeline-sticky-prompt"/);
   assert.doesNotMatch(panelCss, /session-ai-detail\.is-scrolled header/);
   assert.doesNotMatch(panel, /session-ai-detail-head-placeholder|detailHeaderPlaceholderHeight/);

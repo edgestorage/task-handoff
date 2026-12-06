@@ -22,9 +22,9 @@ use controlled_instance_protocol::{
     project_ai_sessions_snapshot_for_consumer, AgentRunError, AgentRunMemberInstanceCloseResult,
     AgentRunMemberInstanceCreateResult, AgentRunMemberInstanceStatus, AgentRunResult,
     AiSessionConsumerProjection, AiSessionConversationAttachment,
-    AiSessionMessageSubscriptionReady, AiSessionResourceMentionStatus, AiSessionTerminalSnapshot,
+    AiSessionMessageSubscriptionReady, AiSessionResourceMentionStatus,
     AiSessionSideChatCreateInput, AiSessionSideChatCreateResult, AiSessionSideChatDeleteResult,
-    AiSessionSideChatList, AiSessionTransientSubscription,
+    AiSessionSideChatList, AiSessionTerminalSnapshot, AiSessionTransientSubscription,
     AiSessionWorkspaceMentionFileSearchInput, AiSessionWorkspaceSelection, ApiEnvelope, ApiError,
     ApiErrorEnvelope, AppDisplayOptions, AppInstallEnvironmentPrepareRequest,
     AppInstallSourceUpdate, AppLaunchRequest, AppManagementOperation,
@@ -18243,7 +18243,7 @@ mod tests {
         workspace
     }
 
-    fn enable_th_mini_apps(state: &mut AppState) {
+    fn set_th_mini_apps_enabled(state: &mut AppState, enabled: bool) {
         let workspace = state
             .repository_service
             .workspace_roots()
@@ -18263,8 +18263,13 @@ mod tests {
                 state.ai_sessions.clone(),
                 state.ai_session_controller.clone(),
             )
-            .with_feature_enabled(true),
+            .with_feature_enabled(enabled)
+            .with_debug_enabled(true),
         );
+    }
+
+    fn enable_th_mini_apps(state: &mut AppState) {
+        set_th_mini_apps_enabled(state, true);
     }
 
     #[cfg(unix)]
@@ -18632,6 +18637,7 @@ mod tests {
         model_config.sync_app_environment(&state.app_runtime);
         state.controlled_models = Arc::new(model_config);
         state.config_sync_environment = environment;
+        set_th_mini_apps_enabled(&mut state, false);
         (state, root)
     }
 

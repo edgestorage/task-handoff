@@ -178,7 +178,16 @@ test("instance capabilities are projected from available inventory items", () =>
     skills: true,
     plugins: true,
     apps: true,
-    references: { files: true, directories: true },
+    terminal: false,
+    aiSessions: false,
+    browserTabs: false,
+    references: {
+      files: true,
+      directories: true,
+      terminal: false,
+      aiSessions: false,
+      browserTabs: false,
+    },
   });
   assert.deepEqual(capabilities.features.aiSessionConversationAttachments.uploadAgents, ["codex"]);
   assert.equal(ControlledInstanceCapabilitiesSchema.safeParse(capabilities).success, true);

@@ -164,12 +164,15 @@ defineExpose({ element: () => editor.value?.view.dom, focus: () => editor.value?
 <style scoped>
 .ai-session-composer-input :deep(.ai-session-composer__input) {
   position: relative;
-  min-height: calc(var(--ai-composer-min-rows, 2) * 1.45em + var(--ai-composer-input-chrome, 20px));
+  min-height: calc(
+    var(--ai-composer-min-rows, 2) * var(--ai-composer-input-line-height, 1.45) * var(--ai-composer-input-font-size, 14px)
+    + var(--ai-composer-input-chrome, 20px)
+  );
   overflow: hidden;
   outline: none;
   color: var(--ai-composer-text, currentColor);
-  font-size: 14px;
-  line-height: 1.45;
+  font-size: var(--ai-composer-input-font-size, 14px);
+  line-height: var(--ai-composer-input-line-height, 1.45);
   padding: 12px var(--ai-composer-input-padding-right, 18px) 8px 18px;
   scrollbar-color: var(--ai-composer-scrollbar-thumb) transparent;
   scrollbar-width: thin;

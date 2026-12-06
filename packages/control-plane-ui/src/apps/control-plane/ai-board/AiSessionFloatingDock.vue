@@ -1120,8 +1120,11 @@ onBeforeUnmount(() => {
   line-height: 1.35;
 }
 
-.ai-board-floating-compose :deep(.ai-session-composer__input) {
+.ai-board-floating-compose {
   --ai-composer-input-chrome: 14px;
+}
+
+.ai-board-floating-compose :deep(.ai-session-composer__input) {
   padding: 10px 14px 4px;
 }
 

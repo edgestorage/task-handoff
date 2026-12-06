@@ -6,6 +6,7 @@ import {
   browserTargetHoverMentionCandidate,
   composerHoverMentionSupported,
   createComposerHoverMentionController,
+  hoverMentionListEntries,
   terminalHoverMentionCandidate,
 } from "../src/components/ai-session/hoverMention.ts";
 
@@ -16,6 +17,7 @@ const resourceSidebar = fs.readFileSync(new URL("../src/apps/control-plane/story
 const resourceTabStrip = fs.readFileSync(new URL("../src/apps/control-plane/story/StoryResourceTabStrip.vue", import.meta.url), "utf8");
 const instancePanel = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.vue", import.meta.url), "utf8");
 const sessionPreview = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/SessionPreview.vue", import.meta.url), "utf8");
+const sessionPaneContent = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/SessionPaneContent.vue", import.meta.url), "utf8");
 const embeddedBrowser = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/EmbeddedBrowserTab.vue", import.meta.url), "utf8");
 
 const terminalCandidate = {
@@ -92,22 +94,51 @@ test("hover mention candidates use canonical AI Session and Terminal paths", () 
   }), browserTargetCandidate);
 });
 
-test("hover mention controller waits, replaces active intent, and ignores unrelated cancels", async () => {
-  const controller = createComposerHoverMentionController(20);
+test("hover mention controller applies immediately, replaces active intent, and ignores unrelated cancels", () => {
+  const controller = createComposerHoverMentionController();
   controller.schedule("session", aiSessionCandidate);
-  await delay(8);
-  assert.equal(controller.candidate.value, undefined);
-  await delay(20);
   assert.deepEqual(controller.candidate.value, aiSessionCandidate);
 
   controller.schedule("terminal", terminalCandidate);
-  assert.equal(controller.candidate.value, undefined);
+  assert.deepEqual(controller.candidate.value, terminalCandidate);
+  assert.deepEqual(controller.recentCandidate.value, terminalCandidate);
   controller.cancel("session");
-  await delay(24);
   assert.deepEqual(controller.candidate.value, terminalCandidate);
   controller.cancel("terminal");
   assert.equal(controller.candidate.value, undefined);
+  assert.deepEqual(controller.recentCandidate.value, terminalCandidate);
+  controller.clear();
+  assert.equal(controller.recentCandidate.value, undefined);
   controller.dispose();
+});
+
+test("the most recently hovered candidate is an independent leading mention entry", () => {
+  const plugin = { kind: "plugin", name: "Review", path: "plugin://review" };
+  const firstTerminal = { ...terminalCandidate, name: "First shell", path: "terminal://inst_0000000000001/app_0000000000001" };
+  const secondTerminal = { ...terminalCandidate, name: "Second shell", path: "terminal://inst_0000000000001/app_0000000000002" };
+  const candidates = [plugin, firstTerminal, secondTerminal, browserTargetCandidate];
+
+  const entries = hoverMentionListEntries(candidates, secondTerminal);
+  assert.equal(entries.length, candidates.length + 1);
+  assert.equal(entries[0].hovered, true);
+  assert.equal(entries[0].candidate, secondTerminal);
+  assert.deepEqual(entries.slice(1).map((entry) => entry.candidate), candidates);
+  assert.equal(entries.filter((entry) => entry.candidate === secondTerminal).length, 2);
+
+  const externalHover = { ...terminalCandidate, name: "External shell", path: "terminal://inst_0000000000001/app_external" };
+  const externalEntries = hoverMentionListEntries([plugin, firstTerminal], externalHover);
+  assert.equal(externalEntries[0].candidate, externalHover);
+  assert.deepEqual(externalEntries.slice(1).map((entry) => entry.candidate), [plugin, firstTerminal]);
+
+  assert.deepEqual(hoverMentionListEntries(candidates, undefined).map((entry) => entry.candidate), candidates);
+});
+
+test("composer renders the hovered mention as a separate leading item without changing groups", () => {
+  assert.match(composer, /const mentionListEntries = computed\(\(\) => hoverMentionListEntries\(/);
+  assert.match(composer, /mentions\.candidates\.value,\s*recentHoverMentionCandidate\.value,/);
+  assert.doesNotMatch(composer, /listedRecentHoverMentionCandidate/);
+  assert.match(composer, /<button\s+v-if="hoverMentionEntry"[\s\S]*class="ai-session-mention-popover__item ai-session-mention-popover__item--hover"[\s\S]*@click="selectMention\(hoverMentionEntry\.candidate/);
+  assert.match(composer, /candidates: mentions\.candidates\.value\.filter\(\(candidate\) => candidate\.kind === group\.kind\)/);
 });
 
 test("hover mention eligibility rejects unsupported and out-of-scope resources", () => {
@@ -171,14 +202,15 @@ test("resource surfaces publish hover mention intents through one workbench cont
   assert.match(resourceTabStrip, /hoverMentions\?\.cancel\(tabMentionKey\(item\)\)/);
   assert.match(instancePanel, /@pointerenter="scheduleSessionHoverMention\(session\)"[\s\S]*@pointerleave="cancelSessionHoverMention\(session\)"/);
   assert.match(sessionPreview, /@mouseenter="enterSessionTab\(\$event, session\)"[\s\S]*@mouseleave="leaveSessionTab\(session\)"/);
-  assert.match(sessionPreview, /terminalHoverMentionCandidate\([\s\S]*instanceId: props\.instance\.id/);
+  assert.doesNotMatch(sessionPreview, /terminalHoverMentionCandidate/);
+  assert.match(sessionPaneContent, /@mouseenter="enterTerminalMentionZone"[\s\S]*@mouseleave="leaveTerminalMentionZone"/);
+  assert.match(sessionPaneContent, /terminalHoverMentionCandidate\(\{[\s\S]*instanceId: props\.instance\.id/);
+  assert.match(sessionPaneContent, /hoverMentions\?\.schedule\(activeTerminalMentionKey, candidate\)/);
   assert.match(embeddedBrowser, /@mouseenter="enterBrowserMentionZone"[\s\S]*@mouseleave="leaveBrowserMentionZone"/);
   assert.match(embeddedBrowser, /browserTargetHoverMentionCandidate\(\{[\s\S]*instanceId: props\.instanceId,[\s\S]*targetId: currentBrowserTargetId\.value/);
-  assert.match(embeddedBrowser, /hoverMentions\?\.schedule\(browserMentionKey\(\), candidate\)/);
+  assert.match(embeddedBrowser, /activeBrowserMentionKey = browserMentionKey\(\);[\s\S]*hoverMentions\?\.schedule\(activeBrowserMentionKey, candidate\)/);
+  assert.match(embeddedBrowser, /watch\(\s*\(\) => \[currentBrowserTargetId\.value, currentPageHost\.value, currentPageTitle\.value, address\.value\],\s*syncBrowserMention/);
+  assert.match(embeddedBrowser, /browserRoot\.value\?\.matches\(":hover"\)/);
   assert.match(embeddedBrowser, /currentBrowserTargetId\.value = result\.tab\.tabRef/);
   assert.match(embeddedBrowser, /currentPageHost\.value = result\.tab\.pageHost/);
 });
-
-function delay(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}

@@ -37,9 +37,11 @@ pub(super) fn files(root: &Path) -> Value {
 }
 
 pub(super) fn open(root: &Path) -> Arc<AiSessionConversationAttachmentStore> {
-    let mut owner = AiSessionConversationAttachmentStore::new(root);
-    owner.now = || 1_793_836_800_000;
-    Arc::new(owner)
+    open_at(root, || 1_793_923_200_000)
+}
+
+pub(super) fn open_at(root: &Path, now: fn() -> i64) -> Arc<AiSessionConversationAttachmentStore> {
+    Arc::new(AiSessionConversationAttachmentStore::with_test_clock(root, now))
 }
 
 fn history(

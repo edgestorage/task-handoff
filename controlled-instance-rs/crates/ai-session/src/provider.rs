@@ -11,13 +11,12 @@ use async_trait::async_trait;
 use chrono::{SecondsFormat, Utc};
 use controlled_instance_protocol::{
     ai_session_side_chat_parent_provider_session_id, is_ai_session_root_lineage,
-    is_ai_session_side_chat_lineage,
-    mint_entity_id, AiSessionAttachmentKind, AiSessionAttachmentScopeType, AiSessionCommandInput,
-    AiSessionCommandResult, AiSessionConversationAttachment, AiSessionGoal, AiSessionHistoryItem,
-    AiSessionMentionCatalog, AiSessionMentionFileSearch, AiSessionMessageAttachmentMeta,
-    AiSessionProviderCapability, AiSessionProviderTimelineCapabilities, AiSessionQueue,
-    AiSessionTimeline, AiSessionTurnTimeline, AppSession, EmbeddedBrowserPage,
-    BROWSER_AGENT_TOOL_NAMES,
+    is_ai_session_side_chat_lineage, mint_entity_id, AiSessionAttachmentKind,
+    AiSessionAttachmentScopeType, AiSessionCommandInput, AiSessionCommandResult,
+    AiSessionConversationAttachment, AiSessionGoal, AiSessionHistoryItem, AiSessionMentionCatalog,
+    AiSessionMentionFileSearch, AiSessionMessageAttachmentMeta, AiSessionProviderCapability,
+    AiSessionProviderTimelineCapabilities, AiSessionQueue, AiSessionTimeline,
+    AiSessionTurnTimeline, AppSession, EmbeddedBrowserPage, BROWSER_AGENT_TOOL_NAMES,
 };
 use futures_util::FutureExt;
 use serde::{Deserialize, Serialize};

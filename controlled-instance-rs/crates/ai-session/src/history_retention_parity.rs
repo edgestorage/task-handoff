@@ -63,6 +63,12 @@ fn owner(
         resources.release_session(id);
     })
 }
+fn attachment_resources(root: &Path) -> Arc<AiSessionConversationAttachmentStore> {
+    Arc::new(AiSessionConversationAttachmentStore::with_test_clock(
+        root,
+        || 1_793_923_200_000,
+    ))
+}
 fn remove(owner: &AiSessionHistoryStore, variant: &str) -> bool {
     match variant {
         "remove" => owner.remove("history-old-root"),
@@ -124,7 +130,7 @@ fn observe(name: &str) -> Value {
         std::fs::write(file, hex::decode(value.as_str().unwrap()).unwrap()).unwrap();
     }
     let index = root.path().join("ai-session-history/index.json");
-    let mut resources = Arc::new(AiSessionConversationAttachmentStore::new(root.path()));
+    let mut resources = attachment_resources(root.path());
     let mut store = owner(root.path(), 10, &resources);
     let result = if name.starts_with("C01-") {
         if name == "C01-limit" {
@@ -189,7 +195,7 @@ fn observe(name: &str) -> Value {
         );
         drop(store);
         drop(resources);
-        resources = Arc::new(AiSessionConversationAttachmentStore::new(root.path()));
+        resources = attachment_resources(root.path());
         store = owner(root.path(), 10, &resources);
         let reopened = capture(root.path(), &store);
         let retry = if name == "C03" {
@@ -218,7 +224,7 @@ fn observe(name: &str) -> Value {
     let limit = store.retention_limit();
     drop(store);
     drop(resources);
-    let resources = Arc::new(AiSessionConversationAttachmentStore::new(root.path()));
+    let resources = attachment_resources(root.path());
     let reopened = capture(root.path(), &owner(root.path(), limit, &resources));
     assert_eq!(after, reopened);
     json!({"result":result,"after":after,"reopened":reopened})

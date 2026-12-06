@@ -15,7 +15,10 @@ use serde_json::json;
 use crate::{
     state::AppState,
     th_mini_app_bridge::ThMiniAppBridgeError,
-    th_mini_apps::{ThMiniAppAgentTool, ThMiniAppPackageError, ThMiniAppPackageErrorCode, ThMiniAppPackageGcInput},
+    th_mini_apps::{
+        ThMiniAppAgentTool, ThMiniAppPackageError, ThMiniAppPackageErrorCode,
+        ThMiniAppPackageGcInput,
+    },
 };
 use controlled_instance_protocol::{
     ThMiniAppBridgeBinding, ThMiniAppBridgeCancelInput, ThMiniAppBridgeErrorCode,
@@ -193,7 +196,9 @@ fn agent_error_code(error: ThMiniAppErrorCode) -> &'static str {
         ThMiniAppErrorCode::Timeout => "AGENT_TOOL_TIMEOUT",
         ThMiniAppErrorCode::Cancelled => "AGENT_TOOL_CANCELLED",
         ThMiniAppErrorCode::InputInvalid => "AGENT_TOOL_INPUT_INVALID",
-        ThMiniAppErrorCode::OutputInvalid | ThMiniAppErrorCode::LimitExceeded => "AGENT_TOOL_OUTPUT_INVALID",
+        ThMiniAppErrorCode::OutputInvalid | ThMiniAppErrorCode::LimitExceeded => {
+            "AGENT_TOOL_OUTPUT_INVALID"
+        }
         ThMiniAppErrorCode::CapabilityDenied => "AGENT_TOOL_APPROVAL_DENIED",
         ThMiniAppErrorCode::CapabilityUnavailable => "AGENT_TOOL_UNAVAILABLE",
         ThMiniAppErrorCode::MethodNotFound => "AGENT_TOOL_NOT_FOUND",
@@ -332,7 +337,9 @@ async fn invoke_agent_backend(
             Ok(value) => value,
             Err(error) => return package_error(error),
         };
-        if let Err(error) = store.read_frontend_delivery(&input.manifest_digest, &input.frontend_digest) {
+        if let Err(error) =
+            store.read_frontend_delivery(&input.manifest_digest, &input.frontend_digest)
+        {
             return package_error(error);
         }
         if manifest.backend.is_some() != input.backend_digest.is_some() {
@@ -391,7 +398,12 @@ async fn invoke_agent_backend(
     let Some(method) = manifest
         .backend
         .as_ref()
-        .and_then(|backend| backend.methods.iter().find(|method| method.id == input.tool))
+        .and_then(|backend| {
+            backend
+                .methods
+                .iter()
+                .find(|method| method.id == input.tool)
+        })
         .cloned()
     else {
         return Json(json!({ "data": agent_tool_error(
@@ -478,12 +490,16 @@ async fn cancel_agent_backend(
     }
     let input: AgentCancelRequest = match serde_json::from_value(body) {
         Ok(input) => input,
-        Err(error) => return invalid_request(format!("Invalid agent cancellation request: {error}")),
+        Err(error) => {
+            return invalid_request(format!("Invalid agent cancellation request: {error}"))
+        }
     };
     if input.request_id.trim().is_empty() {
         return invalid_request("requestId is required.");
     }
-    let cancelled = state.th_mini_app_bridge.cancel_agent(input.request_id.trim());
+    let cancelled = state
+        .th_mini_app_bridge
+        .cancel_agent(input.request_id.trim());
     Json(json!({ "data": { "cancelled": cancelled } })).into_response()
 }
 
@@ -775,14 +791,41 @@ mod tests {
 
     #[test]
     fn agent_error_codes_match_the_shared_mcp_result_contract() {
-        assert_eq!(agent_error_code(ThMiniAppErrorCode::Timeout), "AGENT_TOOL_TIMEOUT");
-        assert_eq!(agent_error_code(ThMiniAppErrorCode::Cancelled), "AGENT_TOOL_CANCELLED");
-        assert_eq!(agent_error_code(ThMiniAppErrorCode::InputInvalid), "AGENT_TOOL_INPUT_INVALID");
-        assert_eq!(agent_error_code(ThMiniAppErrorCode::OutputInvalid), "AGENT_TOOL_OUTPUT_INVALID");
-        assert_eq!(agent_error_code(ThMiniAppErrorCode::LimitExceeded), "AGENT_TOOL_OUTPUT_INVALID");
-        assert_eq!(agent_error_code(ThMiniAppErrorCode::CapabilityDenied), "AGENT_TOOL_APPROVAL_DENIED");
-        assert_eq!(agent_error_code(ThMiniAppErrorCode::CapabilityUnavailable), "AGENT_TOOL_UNAVAILABLE");
-        assert_eq!(agent_error_code(ThMiniAppErrorCode::MethodNotFound), "AGENT_TOOL_NOT_FOUND");
-        assert_eq!(agent_error_code(ThMiniAppErrorCode::ProviderFailed), "AGENT_TOOL_EXECUTION_FAILED");
+        assert_eq!(
+            agent_error_code(ThMiniAppErrorCode::Timeout),
+            "AGENT_TOOL_TIMEOUT"
+        );
+        assert_eq!(
+            agent_error_code(ThMiniAppErrorCode::Cancelled),
+            "AGENT_TOOL_CANCELLED"
+        );
+        assert_eq!(
+            agent_error_code(ThMiniAppErrorCode::InputInvalid),
+            "AGENT_TOOL_INPUT_INVALID"
+        );
+        assert_eq!(
+            agent_error_code(ThMiniAppErrorCode::OutputInvalid),
+            "AGENT_TOOL_OUTPUT_INVALID"
+        );
+        assert_eq!(
+            agent_error_code(ThMiniAppErrorCode::LimitExceeded),
+            "AGENT_TOOL_OUTPUT_INVALID"
+        );
+        assert_eq!(
+            agent_error_code(ThMiniAppErrorCode::CapabilityDenied),
+            "AGENT_TOOL_APPROVAL_DENIED"
+        );
+        assert_eq!(
+            agent_error_code(ThMiniAppErrorCode::CapabilityUnavailable),
+            "AGENT_TOOL_UNAVAILABLE"
+        );
+        assert_eq!(
+            agent_error_code(ThMiniAppErrorCode::MethodNotFound),
+            "AGENT_TOOL_NOT_FOUND"
+        );
+        assert_eq!(
+            agent_error_code(ThMiniAppErrorCode::ProviderFailed),
+            "AGENT_TOOL_EXECUTION_FAILED"
+        );
     }
 }

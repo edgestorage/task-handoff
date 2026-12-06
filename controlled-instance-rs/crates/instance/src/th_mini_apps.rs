@@ -986,9 +986,7 @@ fn validate_agent_config(manifest: &ThMiniAppManifest) -> Result<(), ThMiniAppPa
                         format!("agent.tools[{index}].name"),
                     ));
                 }
-                if description.trim().is_empty()
-                    || description.chars().count() > 4_000
-                {
+                if description.trim().is_empty() || description.chars().count() > 4_000 {
                     return Err(ThMiniAppPackageError::at(
                         ThMiniAppPackageErrorCode::InvalidManifest,
                         "Agent tool descriptions must contain between 1 and 4000 characters.",
@@ -1011,23 +1009,15 @@ fn validate_agent_config(manifest: &ThMiniAppManifest) -> Result<(), ThMiniAppPa
                         format!("agent.tools[{index}].implementation"),
                     ));
                 }
-                if description.trim().is_empty()
-                    || description.chars().count() > 4_000
-                {
+                if description.trim().is_empty() || description.chars().count() > 4_000 {
                     return Err(ThMiniAppPackageError::at(
                         ThMiniAppPackageErrorCode::InvalidManifest,
                         "Agent tool descriptions must contain between 1 and 4000 characters.",
                         format!("agent.tools[{index}].description"),
                     ));
                 }
-                validate_json_schema(
-                    input_schema,
-                    &format!("agent.tools[{index}].inputSchema"),
-                )?;
-                validate_json_schema(
-                    output_schema,
-                    &format!("agent.tools[{index}].outputSchema"),
-                )?;
+                validate_json_schema(input_schema, &format!("agent.tools[{index}].inputSchema"))?;
+                validate_json_schema(output_schema, &format!("agent.tools[{index}].outputSchema"))?;
                 if *timeout_ms == 0 || *timeout_ms > TH_MINI_APP_MAX_TIMEOUT_MS {
                     return Err(ThMiniAppPackageError::at(
                         ThMiniAppPackageErrorCode::InvalidManifest,
@@ -2319,7 +2309,9 @@ mod tests {
                 case["valid"].as_bool().expect("case validity"),
                 "{}: {:?}",
                 case["name"].as_str().unwrap_or_default(),
-                result.err().map(|error| (error.code, error.message, error.path))
+                result
+                    .err()
+                    .map(|error| (error.code, error.message, error.path))
             );
         }
     }

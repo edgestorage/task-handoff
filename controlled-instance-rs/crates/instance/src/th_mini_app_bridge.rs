@@ -177,6 +177,12 @@ impl ThMiniAppBridgeController {
         self
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_debug_enabled(mut self, enabled: bool) -> Self {
+        self.debug_enabled = enabled;
+        self
+    }
+
     pub fn enabled(&self) -> bool {
         self.enabled
     }
@@ -395,14 +401,15 @@ impl ThMiniAppBridgeController {
         method: ThMiniAppMethodDescriptor,
         input: ThMiniAppBridgeInvokeInput,
     ) -> Result<Value, ThMiniAppError> {
-        self.require_enabled()
-            .map_err(|error| ThMiniAppError::new(ThMiniAppErrorCode::FeatureDisabled, error.message))?;
-        let app_data_root = self
-            .app_data_root(&binding.app_id)
-            .map_err(|error| ThMiniAppError::new(ThMiniAppErrorCode::BridgeRequestFailed, error.message))?;
-        let storage_file = self
-            .app_storage_file(&binding.app_id)
-            .map_err(|error| ThMiniAppError::new(ThMiniAppErrorCode::BridgeRequestFailed, error.message))?;
+        self.require_enabled().map_err(|error| {
+            ThMiniAppError::new(ThMiniAppErrorCode::FeatureDisabled, error.message)
+        })?;
+        let app_data_root = self.app_data_root(&binding.app_id).map_err(|error| {
+            ThMiniAppError::new(ThMiniAppErrorCode::BridgeRequestFailed, error.message)
+        })?;
+        let storage_file = self.app_storage_file(&binding.app_id).map_err(|error| {
+            ThMiniAppError::new(ThMiniAppErrorCode::BridgeRequestFailed, error.message)
+        })?;
         let backend_status = self.backend_status(&backend);
         let session = StoredBridgeSession {
             binding: binding.clone(),
@@ -420,9 +427,8 @@ impl ThMiniAppBridgeController {
                     catalog: true,
                 },
                 backend: backend_status,
-                expires_at: (Utc::now()
-                    + chrono::Duration::from_std(self.ttl).unwrap_or_default())
-                .to_rfc3339_opts(SecondsFormat::Millis, true),
+                expires_at: (Utc::now() + chrono::Duration::from_std(self.ttl).unwrap_or_default())
+                    .to_rfc3339_opts(SecondsFormat::Millis, true),
             },
             backend: Some(backend.clone()),
             workspace_root: self.workspace_root.clone(),

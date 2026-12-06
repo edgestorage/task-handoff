@@ -1851,29 +1851,6 @@
   min-width: 0;
 }
 
-.session-ai-detail-prompt-stage > .session-ai-detail-block-user {
-  grid-area: 1 / 1;
-  align-self: start;
-}
-
-.session-ai-prompt-fade-enter-active,
-.session-ai-prompt-fade-leave-active {
-  transition: opacity 180ms ease;
-}
-
-.session-ai-prompt-fade-enter-from,
-.session-ai-prompt-fade-leave-to {
-  opacity: 0;
-}
-
-.session-ai-prompt-fade-leave-active {
-  position: absolute;
-  inset: 0 0 auto;
-  z-index: 1;
-  width: 100%;
-  pointer-events: none;
-}
-
 .session-ai-detail-block-scroll :deep(div) {
   color: var(--text);
   font-size: 14px;
@@ -2469,6 +2446,7 @@
   --ai-composer-primary-text: var(--text);
   --ai-composer-danger: var(--status-danger);
   --ai-composer-shadow: none;
+  --ai-composer-input-chrome: 14px;
   position: absolute;
   right: var(--session-ai-detail-right-inset);
   bottom: var(--session-ai-compose-bottom);
@@ -2529,7 +2507,6 @@
 }
 
 .session-ai-compose :deep(.ai-session-composer__input) {
-  --ai-composer-input-chrome: 14px;
   padding: 10px 14px 4px;
 }
 

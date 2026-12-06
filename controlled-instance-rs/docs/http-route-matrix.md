@@ -316,6 +316,8 @@ These 73 registrations are outside the pinned `v0.0.47` release snapshot.
 | `PUT` | `/api/internal/remote-desktop/settings` | Node Agent | JSON | 200 |
 | `POST` | `/api/internal/node-agent/th-mini-apps/prepare` | Node Agent | JSON | 200 |
 | `POST` | `/api/internal/node-agent/th-mini-apps/gc` | Node Agent | JSON | 200 |
+| `POST` | `/api/internal/node-agent/th-mini-apps/agent/invoke` | Node Agent | JSON | 200 |
+| `POST` | `/api/internal/node-agent/th-mini-apps/agent/cancel` | Node Agent | JSON | 200 |
 | `GET` | `/api/internal/node-agent/th-mini-apps/manifests/:manifestDigest/frontends/:digest` | Node Agent | JSON | 200 |
 | `GET` | `/api/internal/node-agent/th-mini-apps/manifests/:manifestDigest/frontends/:digest/files/*` | Node Agent | File | 200 |
 | `POST` | `/api/internal/node-agent/th-mini-apps/:appId/bridge/sessions` | Node Agent | JSON | 201 |

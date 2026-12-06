@@ -1,7 +1,8 @@
 use super::*;
 
-pub(super) fn seeded_history_state() -> (AppState, tempfile::TempDir) {
-    seeded_history_state_with_commit_time(None)
+fn recent_commit_time() -> String {
+    (chrono::Utc::now() - chrono::Duration::days(1))
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
 pub(super) fn seeded_history_state_with_commit_time(
@@ -46,7 +47,8 @@ async fn history_retention_settings_release_evicted_resources_through_production
         "/../ai-session/tests/fixtures/history-retention-parity.json"
     )))
     .unwrap();
-    let (state, _root) = seeded_history_state();
+    let committed_at = recent_commit_time();
+    let (state, _root) = seeded_history_state_with_commit_time(Some(&committed_at));
     let data = state.config.storage_paths.data_dir.clone();
     let app = router(state.clone());
     let response = app.oneshot(Request::builder().method("PUT")
@@ -65,8 +67,11 @@ async fn history_retention_settings_release_evicted_resources_through_production
         .unwrap()
         .map(|entry| {
             let entry = entry.unwrap();
-            let record: Value =
+            let mut record: Value =
                 serde_json::from_slice(&std::fs::read(entry.path()).unwrap()).unwrap();
+            if record["committedAt"].as_str() == Some(committed_at.as_str()) {
+                record["committedAt"] = json!("2026-11-05T00:00:00.000Z");
+            }
             (
                 format!(
                     "ai-session-attachments/manifests/{}",
@@ -116,7 +121,8 @@ async fn history_retention_settings_release_evicted_resources_through_production
 
 #[tokio::test]
 async fn history_settings_cleanup_failure_keeps_disk_attachment_owner_and_content_retryable() {
-    let (state, _root) = seeded_history_state();
+    let committed_at = recent_commit_time();
+    let (state, _root) = seeded_history_state_with_commit_time(Some(&committed_at));
     let data = state.config.storage_paths.data_dir.clone();
     let manifests = data.join("ai-session-attachments/manifests");
     let (target, record) = std::fs::read_dir(manifests)

@@ -14,7 +14,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } 
 import { Popover, PopoverContent } from "../ui/popover";
 import { ScrollArea } from "../ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
-import { insertMentionCandidate, mentionCandidateIndex, mentionCandidateKey, mentionTokenAt, replaceMentionToken, type AiSessionMentionBinding, type ComposerMentionCandidate } from "./mentions";
+import { insertMentionCandidate, mentionCandidateKey, mentionTokenAt, replaceMentionToken, type AiSessionMentionBinding, type ComposerMentionCandidate } from "./mentions";
 import { commandTokenAt, matchingCommands, parseAiSessionCommand, replaceCommandToken, type AiSessionCommandCandidate } from "@task-handoff/control-plane-client";
 import { useAiSessionMentions, type AiSessionMentionContext } from "./useAiSessionMentions";
 import { useAiSessionPermissionMode } from "../../apps/control-plane/useAiSessionPermissionMode";
@@ -28,7 +28,7 @@ import AiSessionImagePreview from "./AiSessionImagePreview.vue";
 import AiSessionModelMenu from "./AiSessionModelMenu.vue";
 import AiSessionComposerInput from "./AiSessionComposerInput.vue";
 import type { composerDraft } from "./composerDocument";
-import { composerHoverMentionSupported, useComposerHoverMentionController } from "./hoverMention";
+import { composerHoverMentionSupported, hoverMentionListEntries, useComposerHoverMentionController } from "./hoverMention";
 
 export type AiSessionComposerAttachment = {
   id: string;
@@ -121,7 +121,6 @@ const mentionTrigger = computed(() => props.mentionTrigger || "@");
 const commandTrigger = computed(() => props.commandTrigger || "/");
 const mentions = useAiSessionMentions(() => props.mentionContext, t);
 const activeMentionKey = ref("");
-const activeMentionIndex = computed(() => mentionCandidateIndex(mentions.candidates.value, activeMentionKey.value));
 const commandOpen = ref(false);
 const commandQuery = ref("");
 const activeCommandIndex = ref(0);
@@ -132,6 +131,21 @@ const editing = computed(() => Boolean(props.editingLabel));
 const overlayOpen = computed(() => !editing.value && !props.busy && (mentions.open.value || commandOpen.value));
 const hoverMentions = useComposerHoverMentionController();
 const hoverMentionCandidate = computed(() => hoverMentions?.candidate.value);
+const recentHoverMentionCandidate = computed(() => {
+  const candidate = hoverMentions?.recentCandidate.value;
+  return candidate && composerHoverMentionSupported(candidate, props.mentionContext) ? candidate : undefined;
+});
+const mentionListEntries = computed(() => hoverMentionListEntries(
+  mentions.candidates.value,
+  recentHoverMentionCandidate.value,
+));
+const activeMentionIndex = computed(() => {
+  if (!activeMentionKey.value) return 0;
+  const index = mentionListEntries.value.findIndex((entry) => entry.key === activeMentionKey.value);
+  return index >= 0 ? index : 0;
+});
+const activeMentionEntry = computed(() => mentionListEntries.value[activeMentionIndex.value]);
+const hoverMentionEntry = computed(() => mentionListEntries.value.find((entry) => entry.hovered));
 const hoverMentionVisible = computed(() => Boolean(
   inputFocused.value
   && hoverMentionCandidate.value
@@ -256,8 +270,9 @@ const groupedMentionCandidates = computed(() => mentionGroups.map((group) => ({
 })).filter((group) => group.candidates.length || group.diagnostics.length));
 const overlayListHeight = computed(() => {
   if (commandOpen.value) return commandCandidates.value.length ? 30 + commandCandidates.value.length * 36 : 40;
-  if (!groupedMentionCandidates.value.length) return 40;
-  return groupedMentionCandidates.value.reduce((height, group) => (
+  const hoverEntryHeight = hoverMentionEntry.value ? 36 : 0;
+  if (!groupedMentionCandidates.value.length) return hoverEntryHeight || 40;
+  return hoverEntryHeight + groupedMentionCandidates.value.reduce((height, group) => (
     height + 30 + group.candidates.length * 36 + group.diagnostics.length * 40
   ), 0);
 });
@@ -751,7 +766,7 @@ function handleInputKeydown(event: KeyboardEvent) {
     if (event.key === "Tab") return;
   }
   if (mentions.open.value) {
-    const candidate = mentions.candidates.value[activeMentionIndex.value];
+    const candidate = activeMentionEntry.value?.candidate;
     if (selectActive) {
       if (candidate) {
         event.preventDefault();
@@ -846,11 +861,11 @@ function moveActiveMention(direction: 1 | -1) {
     return true;
   }
   if (!mentions.open.value) return false;
-  const candidates = mentions.candidates.value;
-  const length = candidates.length;
+  const entries = mentionListEntries.value;
+  const length = entries.length;
   if (!length) return false;
   const nextIndex = (activeMentionIndex.value + direction + length) % length;
-  activeMentionKey.value = mentionCandidateKey(candidates[nextIndex]!);
+  activeMentionKey.value = entries[nextIndex]!.key;
   void nextTick(() => document.querySelector(".ai-session-mention-popover__item--active")?.scrollIntoView({ block: "nearest" }));
   return true;
 }
@@ -965,13 +980,12 @@ function mentionCandidatePreview(candidate: ComposerMentionCandidate) {
 }
 
 function activateMentionCandidate(candidate: ComposerMentionCandidate) {
-  const index = mentions.candidates.value.findIndex((item) => item.kind === candidate.kind && item.path === candidate.path);
-  if (index >= 0) activeMentionKey.value = mentionCandidateKey(candidate);
+  const key = mentionCandidateKey(candidate);
+  if (mentionListEntries.value.some((entry) => entry.key === key)) activeMentionKey.value = key;
 }
 
 function isActiveMention(candidate: ComposerMentionCandidate) {
-  const active = mentions.candidates.value[activeMentionIndex.value];
-  return active?.kind === candidate.kind && active.path === candidate.path;
+  return activeMentionEntry.value?.key === mentionCandidateKey(candidate);
 }
 
 watch(mentionTrigger, () => mentions.close());
@@ -1199,10 +1213,30 @@ watch(() => props.busy, (busy) => {
               </button>
             </section>
           </template>
-          <div v-else-if="mentions.loading.value && !mentions.candidates.value.length" class="ai-session-mention-popover__state">{{ t("sessions.composer.loading") }}</div>
-          <div v-else-if="mentions.error.value && !mentions.candidates.value.length" class="ai-session-mention-popover__state ai-session-mention-popover__state--error">{{ mentions.error.value }}</div>
-          <div v-else-if="mentions.resourceError.value && !groupedMentionCandidates.length" class="ai-session-mention-popover__state ai-session-mention-popover__state--error">{{ mentions.resourceError.value }}</div>
-          <div v-else-if="!groupedMentionCandidates.length" class="ai-session-mention-popover__state">{{ t("sessions.composer.noMatches") }}</div>
+          <div v-else-if="mentions.loading.value && !mentions.candidates.value.length && !hoverMentionEntry" class="ai-session-mention-popover__state">{{ t("sessions.composer.loading") }}</div>
+          <div v-else-if="mentions.error.value && !mentions.candidates.value.length && !hoverMentionEntry" class="ai-session-mention-popover__state ai-session-mention-popover__state--error">{{ mentions.error.value }}</div>
+          <div v-else-if="mentions.resourceError.value && !groupedMentionCandidates.length && !hoverMentionEntry" class="ai-session-mention-popover__state ai-session-mention-popover__state--error">{{ mentions.resourceError.value }}</div>
+          <div v-else-if="!groupedMentionCandidates.length && !hoverMentionEntry" class="ai-session-mention-popover__state">{{ t("sessions.composer.noMatches") }}</div>
+          <button
+            v-if="hoverMentionEntry"
+            type="button"
+            role="option"
+            class="ai-session-mention-popover__item ai-session-mention-popover__item--hover"
+            :class="{ 'ai-session-mention-popover__item--active': activeMentionEntry?.key === hoverMentionEntry.key }"
+            :aria-selected="activeMentionEntry?.key === hoverMentionEntry.key"
+            @mouseenter="activeMentionKey = hoverMentionEntry.key"
+            @mousedown.prevent
+            @click="selectMention(hoverMentionEntry.candidate, $event)"
+          >
+            <span class="ai-session-mention-popover__icon">
+              <img v-if="mentionIconUrl(hoverMentionEntry.candidate)" :src="mentionIconUrl(hoverMentionEntry.candidate)" alt="" />
+              <component :is="mentionIcon(hoverMentionEntry.candidate)" v-else :size="12" />
+            </span>
+            <span class="ai-session-mention-popover__copy">
+              <strong>{{ hoverMentionEntry.candidate.name }}</strong>
+              <span>{{ mentionCandidatePreview(hoverMentionEntry.candidate) }}</span>
+            </span>
+          </button>
           <section v-for="group in groupedMentionCandidates" :key="group.kind" class="ai-session-mention-popover__group" role="group" :aria-label="group.label">
             <div class="ai-session-mention-popover__group-label">{{ group.label }}</div>
               <button
@@ -1418,6 +1452,9 @@ watch(() => props.busy, (busy) => {
   --ai-composer-scrollbar-thumb-hover: color-mix(in srgb, var(--ai-composer-text, currentColor) 34%, transparent);
   --ai-composer-stop-bg: color-mix(in srgb, var(--ai-composer-text, currentColor) 10%, transparent);
   --ai-composer-stop-text: var(--ai-composer-text, currentColor);
+  --ai-composer-input-chrome: 20px;
+  --ai-composer-input-font-size: 14px;
+  --ai-composer-input-line-height: 1.45;
 }
 
 .ai-session-composer__attachments {
@@ -1583,6 +1620,10 @@ watch(() => props.busy, (busy) => {
 
 .ai-session-composer__input-anchor {
   min-width: 0;
+  min-height: calc(
+    var(--ai-composer-min-rows, 2) * var(--ai-composer-input-line-height) * var(--ai-composer-input-font-size)
+    + var(--ai-composer-input-chrome)
+  );
   flex: 0 0 auto;
 }
 
@@ -1642,15 +1683,11 @@ watch(() => props.busy, (busy) => {
 
 .ai-session-composer__mention-hint {
   border: 1px solid color-mix(in srgb, var(--ai-composer-text, currentColor) 14%, transparent);
-  background: color-mix(in srgb, var(--ai-composer-text, currentColor) 4%, transparent);
   color: var(--ai-composer-muted, currentColor);
-  opacity: 0.82;
 }
 
 .ai-session-composer__mention-hint:is(:hover, :focus-visible) {
-  background: color-mix(in srgb, var(--ai-composer-text, currentColor) 8%, transparent);
   color: var(--ai-composer-text, currentColor);
-  opacity: 1;
 }
 
 .ai-session-composer__mention-hint .ai-session-composer__suggestion-icon {

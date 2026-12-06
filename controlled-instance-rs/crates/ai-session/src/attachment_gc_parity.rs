@@ -1,7 +1,11 @@
-use super::cleanup_parity::{files, input, open};
+use super::cleanup_parity::{files, input, open_at};
 use super::*;
 use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
+
+fn open(root: &Path) -> Arc<AiSessionConversationAttachmentStore> {
+    open_at(root, || 1_793_836_800_000)
+}
 
 fn capture(root: &Path, owner: &AiSessionConversationAttachmentStore) -> Value {
     let mut manifests = owner.lock().manifests.values().cloned().collect::<Vec<_>>();

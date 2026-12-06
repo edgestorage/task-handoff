@@ -11,9 +11,8 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use chrono::{DateTime, SecondsFormat, Utc};
 use controlled_instance_protocol::{
     codex_model_provider_id, is_ai_session_root_lineage, is_ai_session_side_chat_lineage,
-    AiSessionAttachmentKind,
-    AiSessionCommandInput, AiSessionCommandName, AiSessionCommandResult, AiSessionGoal,
-    AiSessionGoalStatus, AiSessionHierarchyCapabilities, AiSessionMentionCandidate,
+    AiSessionAttachmentKind, AiSessionCommandInput, AiSessionCommandName, AiSessionCommandResult,
+    AiSessionGoal, AiSessionGoalStatus, AiSessionHierarchyCapabilities, AiSessionMentionCandidate,
     AiSessionMentionCapabilities, AiSessionMentionCatalog, AiSessionMentionDiagnostic,
     AiSessionMentionDiagnosticCategory, AiSessionMentionFileSearch, AiSessionMentionKind,
     AiSessionModelSelectionCapabilities, AiSessionProviderActions, AiSessionProviderCapability,
@@ -1098,10 +1097,11 @@ impl CodexAppServerClient {
         provider_session_id: &str,
         uses_paginated_history: bool,
     ) {
-        self.inner.paginated_timeline_threads.lock().await.insert(
-            provider_session_id.to_string(),
-            uses_paginated_history,
-        );
+        self.inner
+            .paginated_timeline_threads
+            .lock()
+            .await
+            .insert(provider_session_id.to_string(), uses_paginated_history);
     }
 
     async fn ensure_connected(&self) -> Result<(), ProviderError> {
@@ -7508,11 +7508,7 @@ mod tests {
         assert_eq!(snapshot.model.as_deref(), Some("gpt-test"));
         assert_eq!(snapshot.reasoning_effort.as_deref(), Some("high"));
         assert!(!snapshot.fork_supported);
-        assert!(
-            !client
-                .timeline_uses_paginated_history("thread-side")
-                .await
-        );
+        assert!(!client.timeline_uses_paginated_history("thread-side").await);
         assert!(client
             .inner
             .subscribed_threads

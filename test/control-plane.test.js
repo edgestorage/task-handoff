@@ -738,6 +738,7 @@ test("app inventory protocol is strict and stored legacy app capability is disca
     aiSessionQueuePause: false,
     // Compatibility for v0.0.59: a stored pre-upgrade instance requires text.
     aiSessionAttachmentOnlyMessages: false,
+    aiSessionBrowserTargetMentions: false,
     // Compatibility for v0.0.66: stored instances without inline or resource mention support normalize them to unsupported.
     aiSessionMessageMentions: false,
     aiSessionResourceMentions: false,
@@ -803,8 +804,10 @@ test("app inventory protocol is strict and stored legacy app capability is disca
     },
     // Compatibility for v0.0.63: stored instances without the additive TH小程序 capability normalize it to unsupported.
     thMiniApps: {
+      agentTools: false,
       protocolVersion: "2026-11-28",
       renderers: [],
+      surfaces: { widget: false },
       engines: [],
       bridge: { invoke: false, cancel: false, catalog: false },
     },

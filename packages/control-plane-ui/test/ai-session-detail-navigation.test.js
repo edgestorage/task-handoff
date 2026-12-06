@@ -7,6 +7,7 @@ const panel = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail
 const panelCss = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.css", import.meta.url), "utf8");
 const floatingDock = fs.readFileSync(new URL("../src/apps/control-plane/ai-board/AiSessionFloatingDock.vue", import.meta.url), "utf8");
 const compactPrompt = fs.readFileSync(new URL("../src/components/ai-session/AiSessionCompactPrompt.vue", import.meta.url), "utf8");
+const userMessageBlock = fs.readFileSync(new URL("../src/components/ai-session/AiSessionUserMessageBlock.vue", import.meta.url), "utf8");
 const board = fs.readFileSync(new URL("../src/apps/control-plane/ai-board/AiSessionBoardView.vue", import.meta.url), "utf8");
 const conversation = fs.readFileSync(new URL("../src/components/ai-session/AiSessionConversationContent.vue", import.meta.url), "utf8");
 const runningTurnCapsule = fs.readFileSync(new URL("../src/components/ai-session/AiSessionRunningTurnCapsule.vue", import.meta.url), "utf8");
@@ -113,7 +114,8 @@ test("AI session details render messages without redundant section titles", () =
   assert.match(panel, /<AiSessionConversationContent/);
   assert.match(floatingDock, /<AiSessionCompactPrompt[\s\S]*?:content="detailState === 'ready' \? displayAiSessionTitle/);
   assert.match(floatingDock, /<AiSessionConversationContent/);
-  assert.match(compactPrompt, /<AiSessionUserMessageContent\s+v-if="prompt\.content"\s+:content="prompt\.content"\s+:mentions="prompt\.mentions"\s+:code-tools="codeTools"\s+:open-path="openPath"\s+:reference-action="referenceAction"/);
+  assert.match(compactPrompt, /<AiSessionUserMessageBlock[\s\S]*v-for="message in messages"/);
+  assert.match(userMessageBlock, /<AiSessionUserMessageContent\s+v-if="message\.text\.trim\(\)"\s+:content="message\.text"\s+:mentions="message\.mentions"\s+:code-tools="codeTools"\s+:open-path="openPath"\s+:reference-action="referenceAction"/);
   assert.match(conversation, /<AiSessionResult[\s\S]*?:response-content="detailState === 'ready' \? compactResponseContent : ''"/);
   assert.match(conversation, /compactResponseContent = computed\(\(\) => displayAiSessionResponse/);
   for (const detail of [panel, floatingDock]) assert.doesNotMatch(detail, /message-section-title|response-section-title/);

@@ -1,5 +1,5 @@
 <template>
-  <div class="embedded-browser" :class="{ 'start-page-active': showStartPage, 'capture-active': captureActive }" :data-state="state" @mouseenter="enterBrowserMentionZone" @mouseleave="leaveBrowserMentionZone">
+  <div ref="browserRoot" class="embedded-browser" :class="{ 'start-page-active': showStartPage, 'capture-active': captureActive }" :data-state="state" @mouseenter="enterBrowserMentionZone" @mouseleave="leaveBrowserMentionZone">
     <div class="embedded-browser-toolbar">
       <Button variant="ghost" size="icon" :disabled="!canGoBack" :title="t('sessions.browser.back')" :aria-label="t('sessions.browser.back')" @click="goBack">
         <ArrowLeft :size="15" />
@@ -410,6 +410,7 @@ const emit = defineEmits<{
   closePage: [pageKey: string];
 }>();
 const { t } = useI18n();
+const browserRoot = ref<HTMLElement>();
 const guest = ref<GuestWebView>();
 const deviceStage = ref<HTMLElement>();
 const addressBar = ref<InstanceType<typeof BrowserAddressBar>>();
@@ -425,6 +426,8 @@ const browserTabReady = ref(false);
 const deviceMode = ref(false);
 const deviceControlBusy = ref(false);
 const hoverMentions = useComposerHoverMentionController();
+const browserMentionHovered = ref(false);
+let activeBrowserMentionKey = "";
 const selectedDevicePresetId = ref(DEFAULT_BROWSER_DEVICE_PRESET.id);
 const selectedDeviceZoomId = ref<string>(BROWSER_DEVICE_ZOOM_FIT);
 const deviceScale = ref(1);
@@ -546,8 +549,16 @@ function browserMentionKey() {
   return composerHoverMentionKey("embedded-browser-page", props.instanceId, props.pageKey || "", currentBrowserTargetId.value);
 }
 
-function enterBrowserMentionZone() {
-  if (!currentBrowserTargetId.value || !currentPageHost.value) return;
+function cancelBrowserMention() {
+  if (!activeBrowserMentionKey) return;
+  hoverMentions?.cancel(activeBrowserMentionKey);
+  activeBrowserMentionKey = "";
+}
+
+function syncBrowserMention() {
+  cancelBrowserMention();
+  const pointerInside = browserMentionHovered.value || Boolean(browserRoot.value?.matches(":hover"));
+  if (!pointerInside || !currentBrowserTargetId.value || !currentPageHost.value) return;
   const candidate = browserTargetHoverMentionCandidate({
     instanceId: props.instanceId,
     targetId: currentBrowserTargetId.value,
@@ -555,12 +566,25 @@ function enterBrowserMentionZone() {
     url: address.value || guest.value?.getURL?.() || "about:blank",
     pageHost: currentPageHost.value,
   });
-  if (candidate) hoverMentions?.schedule(browserMentionKey(), candidate);
+  if (!candidate) return;
+  activeBrowserMentionKey = browserMentionKey();
+  hoverMentions?.schedule(activeBrowserMentionKey, candidate);
+}
+
+function enterBrowserMentionZone() {
+  browserMentionHovered.value = true;
+  syncBrowserMention();
 }
 
 function leaveBrowserMentionZone() {
-  hoverMentions?.cancel(browserMentionKey());
+  browserMentionHovered.value = false;
+  cancelBrowserMention();
 }
+
+watch(
+  () => [currentBrowserTargetId.value, currentPageHost.value, currentPageTitle.value, address.value],
+  syncBrowserMention,
+);
 
 function resolveGuestWebContentsId() {
   try {
@@ -1043,6 +1067,7 @@ watch(() => [deviceMode.value, deviceMetrics.width, deviceMetrics.height] as con
 });
 
 onBeforeUnmount(() => {
+  cancelBrowserMention();
   disposed = true;
   logDesktopBrowserDiagnostic(`browser tab unmounted pageKey=${props.pageKey || ""} contextId=${context.value?.contextId || ""}`, props.instanceId);
   stopContextHeartbeat();

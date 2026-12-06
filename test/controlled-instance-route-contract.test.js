@@ -15,7 +15,7 @@ const matrixPath = path.join(root, "controlled-instance-rs", "docs", "http-route
 const BASELINE_HEADING = "## `v0.0.47` compatibility baseline";
 const TARGET_HEADING = "## Target-current Node extensions after `v0.0.47`";
 const BASELINE_ROUTE_COUNT = 202;
-const TARGET_ROUTE_COUNT = 274;
+const TARGET_ROUTE_COUNT = 276;
 const FEATURE_DISABLED_FALLBACKS = new Set([
   "ANY /api/internal/node-agent/th-mini-apps",
   "ANY /api/internal/node-agent/th-mini-apps/*",
@@ -84,6 +84,8 @@ const POST_BASELINE_ROUTES = new Set([
   "GET /api/internal/node-agent/th-mini-apps/manifests/{}/frontends/{}",
   "GET /api/internal/node-agent/th-mini-apps/manifests/{}/frontends/{}/files/*",
   "POST /api/internal/node-agent/th-mini-apps/gc",
+  "POST /api/internal/node-agent/th-mini-apps/agent/cancel",
+  "POST /api/internal/node-agent/th-mini-apps/agent/invoke",
   "POST /api/internal/node-agent/th-mini-apps/prepare",
   "POST /api/internal/node-agent/th-mini-apps/{}/bridge/sessions",
   "POST /api/internal/node-agent/th-mini-apps/{}/bridge/sessions/{}/backend/cancel",

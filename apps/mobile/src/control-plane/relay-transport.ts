@@ -17,7 +17,7 @@ import {
   type CloudDeviceAuth,
 } from '@task-handoff/cloud-contracts/mobile';
 import type { MobileCloudRelayControlPlaneProfile } from './profile';
-import { probeRelayCandidates, RELAY_PROBE_FAST_BUDGET_MS, RELAY_PROBE_FAST_SAMPLES, type RelayProbeTarget } from './relay-prober';
+import { probeRelayCandidates, startRelayProbeCandidates, RELAY_PROBE_FAST_BUDGET_MS, RELAY_PROBE_FAST_SAMPLES, type RelayProbeBatch, type RelayProbeTarget } from './relay-prober';
 import { selectRelayCandidate, type RelayProbeResult, type RelaySelectionFallback } from './relay-scorer';
 import { RelayWinnerCache, type RelayWinnerEntry } from './relay-winner-cache';
 import { COMPACT_EVENT_ENVELOPE_VERSION, type AiSessionTransientSubscription } from '@task-handoff/protocol/events';
@@ -67,6 +67,20 @@ export type RelayChannelFactory = (input: {
 type RelayAttempt = {
   controller: AbortController;
   detachSignal?: () => void;
+};
+
+type RelayConfirmationBody = {
+  winnerAllocationId: string;
+  rankedAllocationIds: string[];
+  fallback: RelaySelectionFallback;
+  measurements?: { allocationId: string; relayId: string; mobileRttMs?: number; sampleCount: number; failureCount: number }[];
+};
+
+type RelayWinnerDecision = {
+  relayId: string;
+  measurements: RelayProbeResult[];
+  probeBatch: RelayProbeBatch;
+  confirmation: RelayConfirmationBody;
 };
 
 // Grants outlive a single Coordinator request. Renewal happens on the existing
@@ -176,7 +190,10 @@ type EncodedRelayRequestBody = { value: unknown; data?: Uint8Array; bytes: numbe
 export interface RelayTransportOptions {
   /** Injected by tests and by the app so the transport does not reach for platform APIs. */
   winnerCache?: RelayWinnerCache;
+  /** Legacy injection point; tests that only return a settled array still work. */
   probeRelayCandidates?: typeof probeRelayCandidates;
+  /** Streaming injection point for early confirmation plus background fallback probes. */
+  startRelayProbeCandidates?: typeof startRelayProbeCandidates;
   allowRelayUrl?: (url: URL) => boolean;
   networkFingerprint?: () => string;
   /** Persistent in production; ephemeral only when a caller supplies no secure store. */
@@ -220,7 +237,7 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
   private readonly ttyStreams = new Map<string, { instanceId: string; sessionId: string }>();
 
   private readonly winnerCache: RelayWinnerCache | undefined;
-  private readonly probe: typeof probeRelayCandidates;
+  private readonly startProbe: typeof startRelayProbeCandidates;
   private readonly allowRelayUrl: ((url: URL) => boolean) | undefined;
   private readonly networkFingerprint: () => string;
   private readonly proofKey: RelayProofKeyProvider;
@@ -239,7 +256,12 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
   constructor(profile: MobileCloudRelayControlPlaneProfile, private readonly account: CloudMobileAccountClient, private readonly openChannel: RelayChannelFactory, options: RelayTransportOptions = {}) {
     this.profile = profile;
     this.winnerCache = options.winnerCache;
-    this.probe = options.probeRelayCandidates ?? probeRelayCandidates;
+    const legacyProbe = options.probeRelayCandidates;
+    this.startProbe = options.startRelayProbeCandidates ?? ((targets, probeOptions) => {
+      if (!legacyProbe) return startRelayProbeCandidates(targets, probeOptions);
+      const result = legacyProbe(targets, probeOptions);
+      return { ready: result, complete: result, cancel() {} };
+    });
     this.allowRelayUrl = options.allowRelayUrl;
     this.networkFingerprint = options.networkFingerprint ?? (() => DEFAULT_NETWORK_FINGERPRINT);
     this.proofKey = options.proofKey ?? createEphemeralRelayProofKey();
@@ -966,7 +988,7 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
       preferredHonored: selection.preferredHonored,
       expiresInMs: Date.parse(selection.expiresAt) - Date.now(),
     });
-    const winner = await this.chooseWinner(selection, cached, networkFingerprint, attemptId);
+    const winner = await this.chooseWinner(selection, cached, networkFingerprint, attemptId, attempt);
     this.assertAttemptCurrent(attempt);
     const confirmOperation: RelayPendingOperation = {
       type: 'confirm',
@@ -978,25 +1000,39 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
     await this.savePendingOperation(confirmOperation);
     const confirmStartedAt = Date.now();
     diagnosticLog.info('relay.confirm.start', { attemptId, winnerRelayId: winner.relayId, fallback: winner.confirmation.fallback, cacheHit: Boolean(cached) });
+    let selectedWinner = winner;
     let confirmed;
     try {
       confirmed = await this.executeIdempotentRelayOperation('confirm', confirmOperation.key, attemptId, attempt,
         () => this.account.confirmRelaySession(confirmOperation.selectionId, confirmOperation.body, confirmOperation.key));
     } catch (error) {
       if (!this.isAttemptCurrent(attempt)) throw attemptCancelled();
-      if (!pendingOperationRetryable(error)) await this.clearPendingOperation();
+      const fallbackEligible = relayConfirmFallbackEligible(error);
+      // A fallback replaces the failed confirmation body, so the old pending
+      // operation must not be replayed while the background probes finish.
+      if (!pendingOperationRetryable(error) || fallbackEligible) await this.clearPendingOperation();
       diagnosticLog.warn('relay.confirm.failed', { attemptId, durationMs: Date.now() - confirmStartedAt, winnerRelayId: winner.relayId, ...diagnosticErrorDetails(error) });
       if (pendingOperationSelectionExpired(error) && !freshRetry) {
         await this.clearPendingOperation();
         return this.runSelection(false, true, attemptId, attempt);
       }
-      throw error;
+      const fallback = fallbackEligible ? await this.confirmFallback(selection, winner, error, attemptId, attempt).catch((fallbackError) => {
+        if (pendingOperationSelectionExpired(fallbackError) && !freshRetry) return 'fresh-retry' as const;
+        throw fallbackError;
+      }) : undefined;
+      if (fallback === 'fresh-retry') {
+        await this.clearPendingOperation();
+        return this.runSelection(false, true, attemptId, attempt);
+      }
+      if (!fallback) throw error;
+      selectedWinner = fallback.winner;
+      confirmed = fallback.confirmed;
     }
     this.assertAttemptCurrent(attempt);
     await this.clearPendingOperation();
-    diagnosticLog.info('relay.confirm.complete', { attemptId, durationMs: Date.now() - confirmStartedAt, winnerRelayId: winner.relayId, relayId: confirmed.relayId, substituted: confirmed.substituted, fallback: winner.confirmation.fallback });
-    const channel = await this.completeConfirmedSelection(controlPlaneId, confirmed, cached, winner.relayId, winner.measurements, allowCachedWinner, attemptId, attempt);
-    diagnosticLog.info('relay.selection.complete', { attemptId, durationMs: Date.now() - startedAt, route: 'selection', relayId: confirmed.relayId, fallback: winner.confirmation.fallback });
+    diagnosticLog.info('relay.confirm.complete', { attemptId, durationMs: Date.now() - confirmStartedAt, winnerRelayId: selectedWinner.relayId, relayId: confirmed.relayId, substituted: confirmed.substituted, fallback: selectedWinner.confirmation.fallback });
+    const channel = await this.completeConfirmedSelection(controlPlaneId, confirmed, cached, selectedWinner.relayId, selectedWinner.measurements, allowCachedWinner, attemptId, attempt);
+    diagnosticLog.info('relay.selection.complete', { attemptId, durationMs: Date.now() - startedAt, route: 'selection', relayId: confirmed.relayId, fallback: selectedWinner.confirmation.fallback });
     return channel;
   }
 
@@ -1097,27 +1133,50 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
   /**
    * Probes the candidates and decides which one to confirm. The cached winner
    * only needs a single validating sample; anything else falls back to probing
-   * the whole set, and if every sample fails the client defers to the
-   * Coordinator's own ranking instead of guessing.
+   * the whole set. The first usable measurement opens a short grace window for
+   * the other in-flight candidates, then the selection is confirmed from the
+   * settled subset instead of waiting for unreachable candidates to time out.
+   * If every sample fails the client defers to the Coordinator's own ranking.
    */
-  private async chooseWinner(selection: CloudRelaySelection, cached: RelayWinnerEntry | undefined, networkFingerprint: string, attemptId: string) {
+  private async chooseWinner(selection: CloudRelaySelection, cached: RelayWinnerEntry | undefined, networkFingerprint: string, attemptId: string, attempt: RelayAttempt): Promise<RelayWinnerDecision> {
     const startedAt = Date.now();
     const trust = this.allowRelayUrl;
     const targets: RelayProbeTarget[] = selection.candidates.map((candidate) => ({ allocationId: candidate.allocationId, relayUrl: candidate.relayUrl }));
     const cachedCandidate = cached ? selection.candidates.find((candidate) => candidate.relayId === cached.relayId) : undefined;
     const fastPath = cachedCandidate !== undefined && cached !== undefined && selection.preferredHonored;
-    const probeOptions = { attemptId, ...(trust ? { allowRelayUrl: trust } : {}) };
+    const probeOptions = { attemptId, signal: attempt.controller.signal, ...(trust ? { allowRelayUrl: trust } : {}) };
     diagnosticLog.info('relay.probe.start', { attemptId, fastPath, candidateCount: targets.length, measuredCandidateCount: fastPath ? 1 : targets.length });
-    let probes = await this.probe(
-      fastPath ? targets.filter((target) => target.allocationId === cachedCandidate!.allocationId) : targets,
+    let requestedTargets = fastPath ? targets.filter((target) => target.allocationId === cachedCandidate!.allocationId) : targets;
+    let batch = this.startProbe(
+      requestedTargets,
       fastPath ? { ...probeOptions, samples: RELAY_PROBE_FAST_SAMPLES, budgetMs: RELAY_PROBE_FAST_BUDGET_MS } : probeOptions,
     );
+    let probes = await batch.ready;
     const fastPathSucceeded = fastPath && probes.some((probe) => probe.mobileRttMs !== undefined);
     if (fastPath && !probes.some((probe) => probe.mobileRttMs !== undefined)) {
       // The remembered winner did not answer, so this is a full selection after all.
       diagnosticLog.warn('relay.probe.fast-path-missed', { attemptId, cachedRelayId: cached?.relayId, fallbackCandidateCount: targets.length });
-      probes = await this.probe(targets, probeOptions);
+      batch.cancel();
+      requestedTargets = targets;
+      batch = this.startProbe(targets, probeOptions);
+      probes = await batch.ready;
     }
+    if (fastPathSucceeded) {
+      // The cached winner is confirmed from one sample, but the remaining
+      // candidates still probe in the background so a Control Plane-side failure
+      // can fall back to a measured alternative without another bootstrap delay.
+      const backupTargets = targets.filter((target) => target.allocationId !== cachedCandidate!.allocationId);
+      if (backupTargets.length) {
+        const backup = this.startProbe(backupTargets, probeOptions);
+        batch = {
+          ready: Promise.resolve(probes),
+          complete: backup.complete.then((backupProbes) => [...probes, ...backupProbes]),
+          cancel: () => backup.cancel(),
+        };
+        diagnosticLog.info('relay.probe.background.start', { attemptId, candidateCount: backupTargets.length });
+      }
+    }
+    const earlyConverged = !fastPathSucceeded && probes.length < requestedTargets.length;
     const scored = selectRelayCandidate({
       candidates: selection.candidates,
       probes,
@@ -1129,27 +1188,38 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
     // so the scorer's "some candidates went unmeasured" signal does not apply.
     const fallback: RelaySelectionFallback = fastPath && probes.some((probe) => probe.mobileRttMs !== undefined) ? 'none' : scored.fallback;
     const winnerCandidate = selection.candidates.find((candidate) => candidate.allocationId === scored.winner)!;
-    const measurements = probes.filter((probe) => probe.sampleCount > 0).map((probe) => ({
-      allocationId: probe.allocationId,
-      relayId: selection.candidates.find((candidate) => candidate.allocationId === probe.allocationId)!.relayId,
-      ...(probe.mobileRttMs === undefined ? {} : { mobileRttMs: probe.mobileRttMs }),
-      sampleCount: probe.sampleCount,
-      failureCount: probe.failureCount,
-    }));
+    const measurements = relayMeasurements(selection, probes);
     diagnosticLog.info('relay.probe.complete', {
       attemptId,
       durationMs: Date.now() - startedAt,
-      mode: fastPath ? (fastPathSucceeded ? 'cached-fast-path' : 'cached-fallback') : 'full',
+      mode: fastPath ? (fastPathSucceeded ? 'cached-fast-path' : 'cached-fallback') : earlyConverged ? 'first-settled' : 'full',
       fastPath,
       fastPathSucceeded,
+      earlyConverged,
       fullFallback: fastPath && !fastPathSucceeded,
+      requestedCandidateCount: requestedTargets.length,
+      settledCandidateCount: probes.length,
+      measuredCandidateCount: probes.filter((probe) => probe.mobileRttMs !== undefined).length,
       winnerRelayId: winnerCandidate.relayId,
       fallback,
       measurements,
     });
+    if (earlyConverged) {
+      void batch.complete.then((completeProbes) => {
+        diagnosticLog.info('relay.probe.background.complete', {
+          attemptId,
+          durationMs: Date.now() - startedAt,
+          settledCandidateCount: completeProbes.length,
+          measuredCandidateCount: completeProbes.filter((probe) => probe.mobileRttMs !== undefined).length,
+        });
+      }).catch((error) => {
+        diagnosticLog.warn('relay.probe.background.failed', { attemptId, durationMs: Date.now() - startedAt, ...diagnosticErrorDetails(error) });
+      });
+    }
     return {
       relayId: winnerCandidate.relayId,
       measurements: probes,
+      probeBatch: batch,
       confirmation: {
         winnerAllocationId: scored.winner,
         rankedAllocationIds: scored.ranked,
@@ -1161,13 +1231,138 @@ export class RelayControlPlaneTransport implements MobileControlPlaneTransport {
     };
   }
 
-  private async rememberWinner(controlPlaneId: string, confirmed: { relayId: string; relayUrl: string }, measurements: readonly RelayProbeResult[], networkFingerprint: string, cached: RelayWinnerEntry | undefined, attemptId: string) {
+  /**
+   * A definite Control Plane delivery failure releases the Coordinator's
+   * confirmation, so the same short-lived selection can be confirmed again with
+   * the next candidate. Arriving here means the original winner failed before
+   * we established a channel; committed selections never take this path.
+   */
+  private async confirmFallback(
+    selection: CloudRelaySelection,
+    winner: RelayWinnerDecision,
+    error: unknown,
+    attemptId: string,
+    attempt: RelayAttempt,
+  ): Promise<{ confirmed: Awaited<ReturnType<CloudMobileAccountClient['confirmRelaySession']>>; winner: RelayWinnerDecision } | undefined> {
+    if (!relayConfirmFallbackEligible(error)) return undefined;
+    const failedAllocationId = winner.confirmation.winnerAllocationId;
+    const reason = String((error as { code?: unknown } | null)?.code ?? 'unknown');
+    const startedAt = Date.now();
+    diagnosticLog.warn('relay.confirm.fallback.start', { attemptId, failedAllocationId, failedRelayId: winner.relayId, reason });
+
+    let completeProbes: RelayProbeResult[];
+    try {
+      completeProbes = await winner.probeBatch.complete;
+    } catch (probeError) {
+      diagnosticLog.warn('relay.confirm.fallback.probe-failed', { attemptId, failedAllocationId, ...diagnosticErrorDetails(probeError) });
+      completeProbes = winner.measurements;
+    }
+    this.assertAttemptCurrent(attempt);
+
+    const failedAllocationIds = [failedAllocationId];
+    const failedRelayIds = [winner.relayId];
+    let candidates = selection.candidates.filter((candidate) => candidate.allocationId !== failedAllocationId);
+    if (!candidates.length) {
+      diagnosticLog.warn('relay.confirm.fallback.unavailable', { attemptId, failedAllocationId, reason: 'no-remaining-candidates' });
+      return undefined;
+    }
+    const probes = completeProbes.filter((probe) => probe.allocationId !== failedAllocationId);
+    const measurements = relayMeasurements(selection, completeProbes);
+    let lastError = error;
+    let retryIndex = 0;
+    while (candidates.length) {
+      const scored = selectRelayCandidate({ candidates, probes, serverOrder: candidates.map((candidate) => candidate.allocationId) });
+      const fallbackCandidate = candidates.find((candidate) => candidate.allocationId === scored.winner)!;
+      const rankedAllocationIds = [...scored.ranked, ...failedAllocationIds].filter((allocationId, index, all) => all.indexOf(allocationId) === index);
+      const confirmation: RelayConfirmationBody = {
+        winnerAllocationId: scored.winner,
+        rankedAllocationIds,
+        fallback: scored.fallback,
+        ...(measurements.length ? { measurements } : {}),
+      };
+      const operation: RelayPendingOperation = {
+        type: 'confirm',
+        selectionId: selection.selectionId,
+        key: idempotencyKey('confirm'),
+        body: confirmation,
+        createdAt: Date.now(),
+      };
+      await this.savePendingOperation(operation);
+      retryIndex += 1;
+      diagnosticLog.info('relay.confirm.fallback.retry', {
+        attemptId,
+        retryIndex,
+        failedAllocationId: failedAllocationIds[failedAllocationIds.length - 1],
+        failedRelayId: failedRelayIds[failedRelayIds.length - 1],
+        fallbackAllocationId: fallbackCandidate.allocationId,
+        fallbackRelayId: fallbackCandidate.relayId,
+        fallback: scored.fallback,
+        remainingCandidateCount: candidates.length,
+        measuredCandidateCount: probes.filter((probe) => probe.mobileRttMs !== undefined).length,
+      });
+      try {
+        const confirmed = await this.executeIdempotentRelayOperation('confirm', operation.key, attemptId, attempt,
+          () => this.account.confirmRelaySession(operation.selectionId, operation.body, operation.key));
+        await this.clearPendingOperation();
+        diagnosticLog.info('relay.confirm.fallback.complete', {
+          attemptId,
+          durationMs: Date.now() - startedAt,
+          failedRelayId: winner.relayId,
+          failedRelayIds,
+          relayId: confirmed.relayId,
+          allocationId: confirmed.allocationId,
+          fallback: scored.fallback,
+          retryIndex,
+        });
+        return {
+          confirmed,
+          winner: { relayId: fallbackCandidate.relayId, measurements: completeProbes, probeBatch: winner.probeBatch, confirmation },
+        };
+      } catch (fallbackError) {
+        if (!this.isAttemptCurrent(attempt)) throw attemptCancelled();
+        if (!relayConfirmFallbackEligible(fallbackError)) {
+          if (!pendingOperationRetryable(fallbackError)) await this.clearPendingOperation();
+          diagnosticLog.warn('relay.confirm.fallback.failed', {
+            attemptId,
+            durationMs: Date.now() - startedAt,
+            failedRelayId: winner.relayId,
+            fallbackRelayId: fallbackCandidate.relayId,
+            ...diagnosticErrorDetails(fallbackError),
+          });
+          throw fallbackError;
+        }
+        await this.clearPendingOperation();
+        lastError = fallbackError;
+        failedAllocationIds.push(fallbackCandidate.allocationId);
+        failedRelayIds.push(fallbackCandidate.relayId);
+        candidates = candidates.filter((candidate) => candidate.allocationId !== fallbackCandidate.allocationId);
+        diagnosticLog.warn('relay.confirm.fallback.retry-failed', {
+          attemptId,
+          retryIndex,
+          failedRelayId: fallbackCandidate.relayId,
+          remainingCandidateCount: candidates.length,
+          ...diagnosticErrorDetails(fallbackError),
+        });
+      }
+    }
+    diagnosticLog.warn('relay.confirm.fallback.unavailable', {
+      attemptId,
+      failedAllocationId: winner.confirmation.winnerAllocationId,
+      failedRelayIds,
+      reason: 'all-candidates-failed',
+    });
+    throw lastError;
+  }
+
+  private async rememberWinner(controlPlaneId: string, confirmed: { allocationId: string; relayId: string; relayUrl: string }, measurements: readonly RelayProbeResult[], networkFingerprint: string, cached: RelayWinnerEntry | undefined, attemptId: string) {
     if (!this.winnerCache) return;
-    const measured = measurements.find((probe) => probe.mobileRttMs !== undefined);
+    const measured = measurements.find((probe) => probe.allocationId === confirmed.allocationId && probe.mobileRttMs !== undefined)
+      ?? measurements.find((probe) => probe.mobileRttMs !== undefined);
+    const cachedWinner = cached?.relayId === confirmed.relayId;
     // The winner still answers, but far slower than the measurement the cache was
     // built from: this network (or that Relay) changed underneath us, so forget the
     // hint and let the next connection run a full selection.
-    if (cached && measured?.mobileRttMs !== undefined && cached.rttMs > 0 && measured.mobileRttMs > cached.rttMs * 2) {
+    if (cachedWinner && measured?.mobileRttMs !== undefined && cached.rttMs > 0 && measured.mobileRttMs > cached.rttMs * 2) {
       await this.winnerCache.clear(controlPlaneId);
       diagnosticLog.warn('relay.winner-cache.invalidated', { attemptId, relayId: confirmed.relayId, cachedRttMs: cached.rttMs, measuredRttMs: measured.mobileRttMs, reason: 'latency-degraded' });
       return;
@@ -1783,6 +1978,37 @@ function aggregateTransientDemand(events: Iterable<MobileControlPlaneEventHandle
   const selected = [...events].filter((entry) => entry.topics?.some((topic) => topic === 'ai.sessions' || topic === '*'));
   if (selected.some((entry) => !entry.aiSessionTransient)) return undefined;
   return mergeMobileAiSessionTransientDemand(selected.map((entry) => entry.aiSessionTransient!));
+}
+
+function relayMeasurements(selection: CloudRelaySelection, probes: readonly RelayProbeResult[]): NonNullable<RelayConfirmationBody['measurements']> {
+  const relayIds = new Map(selection.candidates.map((candidate) => [candidate.allocationId, candidate.relayId]));
+  return probes.flatMap((probe) => {
+    const relayId = relayIds.get(probe.allocationId);
+    if (!relayId || probe.sampleCount <= 0) return [];
+    return [{
+      allocationId: probe.allocationId,
+      relayId,
+      ...(probe.mobileRttMs === undefined ? {} : { mobileRttMs: probe.mobileRttMs }),
+      sampleCount: probe.sampleCount,
+      failureCount: probe.failureCount,
+    }];
+  });
+}
+
+// Only definite delivery failures release the Coordinator confirmation. An
+// ambiguous acknowledgement must keep replaying the same pending confirm, not
+// switch to another winner under the same selection.
+const RELAY_CONFIRM_FALLBACK_CODES = new Set([
+  'RELAY_CONTROL_PLANE_UNREACHABLE',
+  'RELAY_ATTACH_TIMEOUT',
+  'RELAY_HANDSHAKE_TIMEOUT',
+]);
+
+function relayConfirmFallbackEligible(error: unknown) {
+  if (error === null || typeof error !== 'object') return false;
+  const value = error as { code?: unknown; retryable?: unknown };
+  if (value.retryable === true) return false;
+  return typeof value.code === 'string' && RELAY_CONFIRM_FALLBACK_CODES.has(value.code);
 }
 
 function idempotencyKey(operation: 'bootstrap' | 'confirm' | 'renew') {

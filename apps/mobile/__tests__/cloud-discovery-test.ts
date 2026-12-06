@@ -94,6 +94,72 @@ describe('cloud discovery', () => {
     expect(calls).toContain('GET https://backup.thandoff.com/api/read?value=1');
   });
 
+  test('selects the first successful health response and aborts slower candidates', async () => {
+    jest.useFakeTimers();
+    let primaryAborted = false;
+    const fetchImpl: CloudFetch = async (input, init) => {
+      if (input.includes('dns.alidns.com')) return response(200, txtAnswer('v1 primary.thandoff.com backup.thandoff.com'));
+      if (input.startsWith('https://primary.thandoff.com/health')) {
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            primaryAborted = true;
+            reject(new Error('aborted'));
+          }, { once: true });
+        });
+      }
+      if (input.startsWith('https://backup.thandoff.com/health')) return response(200);
+      return response(404);
+    };
+    const resolver = new CloudEndpointResolver({
+      config,
+      fallbackOrigin: config.fallbackOrigin,
+      fetchImpl,
+      healthCheckPath: '/health',
+      queryTimeoutMs: 50,
+      healthTimeoutMs: 2_000,
+    });
+
+    try {
+      const initialization = resolver.initialize();
+      await jest.advanceTimersByTimeAsync(0);
+      await initialization;
+      expect(resolver.activeOrigin).toBe('https://backup.thandoff.com');
+      expect(primaryAborted).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('keeps probing after one candidate fails', async () => {
+    jest.useFakeTimers();
+    const fetchImpl: CloudFetch = async (input) => {
+      if (input.includes('dns.alidns.com')) return response(200, txtAnswer('v1 primary.thandoff.com backup.thandoff.com'));
+      if (input.startsWith('https://primary.thandoff.com/health')) return response(503);
+      if (input.startsWith('https://backup.thandoff.com/health')) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        return response(200);
+      }
+      return response(404);
+    };
+    const resolver = new CloudEndpointResolver({
+      config,
+      fallbackOrigin: config.fallbackOrigin,
+      fetchImpl,
+      healthCheckPath: '/health',
+      queryTimeoutMs: 50,
+      healthTimeoutMs: 2_000,
+    });
+
+    try {
+      const initialization = resolver.initialize();
+      await jest.advanceTimersByTimeAsync(25);
+      await initialization;
+      expect(resolver.activeOrigin).toBe('https://backup.thandoff.com');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test('does not replay unsafe requests across endpoints', async () => {
     const calls: string[] = [];
     const fetchImpl: CloudFetch = async (input, init) => {
@@ -237,6 +303,34 @@ describe('cloud discovery', () => {
     expect(resolver.currentSource).toBe('cache');
     expect(resolver.endpoints).toEqual(['https://primary.thandoff.com', 'https://backup.thandoff.com']);
     expect(resolver.activeOrigin).toBe('https://primary.thandoff.com');
+  });
+
+  test('keeps the cached last-good endpoint when every health check fails', async () => {
+    const store = memoryStore();
+    store.values.set('cloud.discovery.v1', JSON.stringify({
+      record: config.record,
+      recordText: 'v1 primary.thandoff.com backup.thandoff.com',
+      origins: ['https://primary.thandoff.com', 'https://backup.thandoff.com'],
+      fetchedAt: Date.now(),
+      lastGoodOrigin: 'https://backup.thandoff.com',
+    }));
+    const fetchImpl: CloudFetch = async (input) => {
+      if (input.includes('dns.alidns.com') || input.includes('dns-query')) throw new Error('offline');
+      if (input.includes('/health')) return response(503);
+      return response(404);
+    };
+    const resolver = new CloudEndpointResolver({
+      config,
+      fallbackOrigin: config.fallbackOrigin,
+      store,
+      fetchImpl,
+      healthCheckPath: '/health',
+      queryTimeoutMs: 50,
+      healthTimeoutMs: 50,
+    });
+
+    await resolver.initialize();
+    expect(resolver.activeOrigin).toBe('https://backup.thandoff.com');
   });
 });
 

@@ -194,7 +194,7 @@
       ]
     },
     {
-      "source": "packages/controlled-instance/src/web/{agent-run-member-bindings,agent-run-member-status,agent-tool-scope,agent-tool-workspace,ai-session-authority-events,ai-session-message-delta-coalescer,assistant-story-session-policy,auth,browser-tunnel,events,instance-shell,node-agent-client,server,status,story-agent-tool-bridge,story-tool-policy-cache,story-tools,web-proxy-helpers}.ts",
+      "source": "packages/controlled-instance/src/{ai-session-sender,web/agent-run-member-bindings,web/agent-run-member-status,web/agent-tool-scope,web/agent-tool-workspace,web/ai-session-authority-events,web/ai-session-message-delta-coalescer,web/assistant-story-session-policy,web/auth,web/browser-tunnel,web/events,web/instance-shell,web/node-agent-client,web/server,web/status,web/story-agent-tool-bridge,web/story-tool-policy-cache,web/story-tools,web/web-proxy-helpers}.ts",
       "rust": [
         "controlled-instance-rs/crates/instance/src/assistant_story_policy.rs",
         "controlled-instance-rs/crates/instance/src/server.rs",
@@ -225,7 +225,7 @@
       ]
     },
     {
-      "source": "packages/ai-session-runtime/src/{acp,acp-connection,acp-model,acp-timeline,ai-session-attachment-draft-streams,ai-session-attachments,ai-session-close,ai-session-control,ai-session-conversation-attachment-store,ai-session-create,ai-session-discovery,ai-session-fork,ai-session-history-lifecycle,ai-session-history-store,ai-session-mentions,ai-session-next-input,ai-session-open-app,ai-session-persistence-settings,ai-session-provider-registry,ai-session-references,ai-session-registry,ai-session-resume,ai-session-side-chat,ai-session-skills,ai-session-title,ai-session-tool-activity-window,ai-session-turns,claude-control-sock,codex-app-server-protocol,codex-app-server,index,opencode,session-history,session-title-coordinator}.ts",
+      "source": "packages/ai-session-runtime/src/{acp,acp-connection,acp-model,acp-timeline,ai-session-attachment-draft-streams,ai-session-attachments,ai-session-close,ai-session-control,ai-session-conversation-attachment-store,ai-session-create,ai-session-discovery,ai-session-errors,ai-session-fork,ai-session-history-lifecycle,ai-session-history-store,ai-session-mentions,ai-session-next-input,ai-session-open-app,ai-session-persistence-settings,ai-session-provider-registry,ai-session-references,ai-session-registry,ai-session-resource-mentions,ai-session-resume,ai-session-side-chat,ai-session-skills,ai-session-title,ai-session-tool-activity-window,ai-session-turns,claude-control-sock,codex-app-server-protocol,codex-app-server,index,opencode,session-history,session-title-coordinator}.ts",
       "rust": [
         "controlled-instance-rs/crates/ai-session/src/acp.rs",
         "controlled-instance-rs/crates/ai-session/src/acp_connection.rs",
@@ -652,7 +652,7 @@
       ]
     },
     {
-      "source": "packages/protocol/src/{th-mini-app-agent-tools,th-mini-app-debug,th-mini-app-internal,th-mini-app-public}.ts",
+      "source": "packages/protocol/src/{th-mini-app-agent-tools,th-mini-app-debug,th-mini-app-internal,th-mini-app-public,th-mini-app-widget}.ts",
       "rust": [
         "controlled-instance-rs/crates/protocol/src/ai_session_agent_tools.rs",
         "controlled-instance-rs/crates/protocol/src/th_mini_app_debug.rs",

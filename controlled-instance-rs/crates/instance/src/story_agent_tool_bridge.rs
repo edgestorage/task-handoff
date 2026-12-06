@@ -444,6 +444,8 @@ mod tests {
                 "story_get_ai_session",
                 "story_get_ai_session_turn",
                 "th_mini_app_list",
+                "th_mini_app_describe",
+                "th_mini_app_read",
             ]
         );
     }

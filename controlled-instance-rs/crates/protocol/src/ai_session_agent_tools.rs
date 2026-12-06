@@ -22,6 +22,11 @@ pub const AI_SESSION_AGENT_TOOL_NAMES: &[&str] = &[
     "story_get_ai_session_turn",
     "story_request_decision",
     "th_mini_app_list",
+    "th_mini_app_describe",
+    "th_mini_app_present",
+    "th_mini_app_read",
+    "th_mini_app_invoke",
+    "th_mini_app_close",
     "th_mini_app_create",
     "th_mini_app_update",
     "th_mini_app_debug_access",
@@ -33,6 +38,11 @@ pub const AI_SESSION_AGENT_TOOL_NAMES: &[&str] = &[
 pub const BROWSER_AGENT_TOOL_NAMES: &[&str] = &["browser_cdp_access"];
 pub const TH_MINI_APP_AGENT_TOOL_NAMES: &[&str] = &[
     "th_mini_app_list",
+    "th_mini_app_describe",
+    "th_mini_app_present",
+    "th_mini_app_read",
+    "th_mini_app_invoke",
+    "th_mini_app_close",
     "th_mini_app_create",
     "th_mini_app_update",
     "th_mini_app_debug_access",
@@ -59,6 +69,11 @@ pub enum AiSessionAgentToolName {
     StoryGetAiSessionTurn,
     StoryRequestDecision,
     ThMiniAppList,
+    ThMiniAppDescribe,
+    ThMiniAppPresent,
+    ThMiniAppRead,
+    ThMiniAppInvoke,
+    ThMiniAppClose,
     ThMiniAppCreate,
     ThMiniAppUpdate,
     ThMiniAppDebugAccess,
@@ -86,6 +101,11 @@ impl AiSessionAgentToolName {
         Self::StoryGetAiSessionTurn,
         Self::StoryRequestDecision,
         Self::ThMiniAppList,
+        Self::ThMiniAppDescribe,
+        Self::ThMiniAppPresent,
+        Self::ThMiniAppRead,
+        Self::ThMiniAppInvoke,
+        Self::ThMiniAppClose,
         Self::ThMiniAppCreate,
         Self::ThMiniAppUpdate,
         Self::ThMiniAppDebugAccess,
@@ -113,6 +133,11 @@ impl AiSessionAgentToolName {
             Self::StoryGetAiSessionTurn => "story_get_ai_session_turn",
             Self::StoryRequestDecision => "story_request_decision",
             Self::ThMiniAppList => "th_mini_app_list",
+            Self::ThMiniAppDescribe => "th_mini_app_describe",
+            Self::ThMiniAppPresent => "th_mini_app_present",
+            Self::ThMiniAppRead => "th_mini_app_read",
+            Self::ThMiniAppInvoke => "th_mini_app_invoke",
+            Self::ThMiniAppClose => "th_mini_app_close",
             Self::ThMiniAppCreate => "th_mini_app_create",
             Self::ThMiniAppUpdate => "th_mini_app_update",
             Self::ThMiniAppDebugAccess => "th_mini_app_debug_access",
@@ -134,6 +159,11 @@ impl AiSessionAgentToolName {
         matches!(
             self,
             Self::ThMiniAppList
+                | Self::ThMiniAppDescribe
+                | Self::ThMiniAppPresent
+                | Self::ThMiniAppRead
+                | Self::ThMiniAppInvoke
+                | Self::ThMiniAppClose
                 | Self::ThMiniAppCreate
                 | Self::ThMiniAppUpdate
                 | Self::ThMiniAppDebugAccess
