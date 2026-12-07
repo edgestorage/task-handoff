@@ -4,6 +4,16 @@ import test from "node:test";
 
 const label = fs.readFileSync(new URL("../src/components/ai-session/AiSessionMentionLabel.vue", import.meta.url), "utf8");
 
+test("composer and message mentions share a bounded, single-line label", () => {
+  for (const surface of ["AiSessionComposerMention", "AiSessionUserMessageContent"]) {
+    const source = fs.readFileSync(new URL(`../src/components/ai-session/${surface}.vue`, import.meta.url), "utf8");
+    assert.match(source, /<AiSessionMentionLabel\b/);
+  }
+  assert.match(label, /\.ai-session-mention\s*\{[^}]*max-inline-size: min\(100%, 240px\);/);
+  assert.match(label, /\.ai-session-mention-label > span\s*\{[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/);
+  assert.match(label, /:aria-label="reference\.name"/);
+});
+
 test("resource mentions use an interactive hover card instead of a click popover", () => {
   assert.match(label, /<HoverCard :open-delay="120" :close-delay="120">/);
   assert.match(label, /<HoverCardContent class="ai-session-mention-tooltip"[\s\S]*reference\.name[\s\S]*reference\.path/);

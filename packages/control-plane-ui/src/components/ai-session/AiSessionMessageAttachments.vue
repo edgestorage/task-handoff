@@ -19,9 +19,7 @@
                 <span>{{ t('sessions.timeline.image') }}</span>
               </button>
             </TooltipTrigger>
-            <TooltipContent class="ai-session-compact-image-tooltip" side="bottom" :side-offset="8">
-              <img :src="imageState(attachment).src" :alt="attachment.name" />
-            </TooltipContent>
+            <AiSessionImageHoverContent :src="imageState(attachment).src" :alt="attachment.name" />
           </Tooltip>
           <div
             v-else-if="imageState(attachment).status === 'loading'"
@@ -144,9 +142,10 @@ import { formatBytes } from "../../i18n/presentation";
 import type { SupportedLocale } from "../../i18n/locale";
 import { showControlPlaneToast } from "../../apps/control-plane/useControlPlaneToasts";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../ui/context-menu";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
+import { Tooltip, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { acquireAttachmentImage, attachmentImageState, releaseAttachmentImage, retryAttachmentImage } from "./attachmentImageCache";
 import AiSessionImagePreview from "./AiSessionImagePreview.vue";
+import AiSessionImageHoverContent from "./AiSessionImageHoverContent.vue";
 
 const props = defineProps<{
   instanceId: string;
@@ -243,8 +242,6 @@ async function imageBlobAsPng(blob: Blob) {
 .ai-session-message-attachment-pill.unavailable { padding-left: 8px; }
 .ai-session-message-attachment-pill span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-session-message-attachment-pill.unavailable { opacity: .72; }
-:global(.ai-session-compact-image-tooltip) { width: min(280px, calc(100vw - 24px)); max-height: min(280px, calc(100dvh - 24px)); overflow: hidden; border-radius: 7px; padding: 0; }
-:global(.ai-session-compact-image-tooltip img) { display: block; width: 100%; max-height: 270px; border-radius: 4px; object-fit: contain; }
 .ai-session-message-images { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; width: min(100%, 400px); }
 .ai-session-message-image { box-sizing: border-box; display: grid; width: 64px; height: 64px; overflow: hidden; place-items: center; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-subtle); color: var(--text-muted); padding: 0; }
 .ai-session-message-image:not(.image-loading):not(.image-error) { cursor: zoom-in; }

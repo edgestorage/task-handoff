@@ -11,6 +11,7 @@ const props = defineProps<{
   src?: string;
   alt?: string;
   copyable?: boolean;
+  status?: string;
 }>();
 
 const emit = defineEmits<{
@@ -255,6 +256,7 @@ function handleKeydown(event: KeyboardEvent) {
             </ContextMenuItem>
           </ContextMenuContent>
         </ContextMenu>
+        <span v-else-if="status" class="ai-session-image-preview__status" role="status">{{ status }}</span>
       </div>
     </DialogContent>
   </Dialog>
@@ -286,6 +288,14 @@ function handleKeydown(event: KeyboardEvent) {
   overflow: hidden;
   touch-action: none;
   user-select: none;
+}
+
+.ai-session-image-preview__status {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  color: white;
+  font-size: 14px;
 }
 
 .ai-session-image-preview__stage img {

@@ -37,7 +37,8 @@ import { AnimatedDisclosure, DisclosureChevron, DisclosureChevronDown } from './
 import { SessionDisclosureProvider, useSessionDisclosure } from './session-disclosure-state';
 import { getAiSessionViewPreferences, subscribeAiSessionViewPreferences, updateAiSessionViewPreferences } from './session-view-preferences';
 
-import { MessageAttachments, SessionAttachmentContext } from './MessageAttachments';
+import { MessageAttachments } from './MessageAttachments';
+import { SessionMediaContext } from './session-media';
 import { CollapsibleUserMessage } from './CollapsibleUserMessage';
 import { SessionUserMessageContent } from './SessionUserMessageContent';
 import type { PersistedCaptureTarget } from '../remote-desktop/preferences';
@@ -571,7 +572,7 @@ export function SessionDetail({
   return (
     <SessionDisclosureProvider scope={`${instanceId ?? ''}\u0000${session.id}`}>
     <ResourceMentionNavigationContext.Provider value={resourceMentionNavigation}>
-    <SessionAttachmentContext.Provider value={instanceId && session ? { client, instanceId, sessionId: session.id } : undefined}>
+    <SessionMediaContext.Provider value={instanceId && session ? { client, instanceId, sessionId: session.id } : undefined}>
     <Profiler id="detail" onRender={recordDetailRender}>
       <>
         {selectedMode === 'conversation' ? <LegendList
@@ -672,7 +673,7 @@ export function SessionDetail({
         ) : null}
       </>
     </Profiler>
-    </SessionAttachmentContext.Provider>
+    </SessionMediaContext.Provider>
     </ResourceMentionNavigationContext.Provider>
     </SessionDisclosureProvider>
   );

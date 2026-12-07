@@ -90,7 +90,7 @@ function activate() {
 .ai-session-mention {
   display: inline-flex;
   align-items: stretch;
-  max-inline-size: 100%;
+  max-inline-size: min(100%, 240px);
   height: 1lh;
   vertical-align: top;
 }
@@ -99,6 +99,7 @@ function activate() {
   align-items: center;
   gap: 4px;
   height: 100%;
+  min-inline-size: 0;
   max-inline-size: 100%;
   padding-inline: 4px;
   border: 1px solid var(--border);
@@ -110,7 +111,7 @@ function activate() {
   line-height: 1;
 }
 .ai-session-mention-label svg { flex: none; }
-.ai-session-mention-label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-session-mention-label > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-session-mention-label[type="button"] { cursor: pointer; }
 .ai-session-mention-label:focus-visible { outline: 1px solid var(--primary); }
 :global(.ai-session-mention-tooltip) {

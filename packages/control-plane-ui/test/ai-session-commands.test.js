@@ -88,7 +88,7 @@ test("mentions are enabled only by the provider capability document", () => {
   assert.match(mentionLoader, /const filesEnabled = current\.mentions\.files \|\| current\.mentions\.directories;/);
   assert.match(panel, /return aiSessionSessionMentionContext\(\{[\s\S]*capabilities: props\.instance\.capabilities/);
   assert.match(board, /return aiSessionSessionMentionContext\(\{[\s\S]*capabilities: card\.instance\.capabilities/);
-  assert.match(mentionLoader, /if \(!supportsAiSessionCreationMentions\(input\.capabilities\)\) return undefined;/);
+  assert.match(mentionLoader, /const workspaceFiles = Boolean\(input\.cwd\) && supportsAiSessionCreationMentions\(input\.capabilities\);/);
   assert.match(mentionLoader, /searchAiSessionCreationMentionFiles\(current\.instanceId/);
   assert.match(panel, /const newSessionMentionContext = computed\(\(\) => \{[\s\S]*aiSessionCreationMentionContext\(\{[\s\S]*capabilities: props\.instance\.capabilities/);
   assert.match(panel, /:mention-context="newSessionMentionContext"/);
@@ -97,13 +97,14 @@ test("mentions are enabled only by the provider capability document", () => {
   assert.doesNotMatch(mentionLoader, /provider\s*!==?\s*["']codex["']/);
 });
 
-test("structured mention groups are capability-driven and creation stays workspace-only", () => {
+test("structured mention groups are capability-driven and creation uses the session projection", () => {
   assert.match(composer, /\{ kind: "terminal", labelKey: "sessions\.composer\.terminal" \}/);
   assert.match(composer, /\{ kind: "ai-session", labelKey: "sessions\.composer\.aiSessions" \}/);
   assert.match(composer, /candidates: mentions\.candidates\.value\.filter\(\(candidate\) => candidate\.kind === group\.kind\)/);
   assert.match(mentionLoader, /mergeMentionCandidates<ComposerMentionCandidate>\([\s\S]*supportsAiSessionComposerMentionKind/);
   assert.match(mentionLoader, /serverFilteredSourceIndexes: \[2, 3\]/);
   assert.match(mentionLoader, /skills: false,[\s\S]*plugins: false,[\s\S]*apps: false,/);
+  assert.match(mentionLoader, /searchAiSessionMentionCandidates\(current\.instances, current\.instanceId, query\.value\)/);
   assert.doesNotMatch(mentionLoader, /current\.provider\s*[!=]==?\s*["']codex["']/);
 });
 

@@ -34,6 +34,7 @@ import { createAuthoritativeQueryRecovery } from "./authoritativeQueryRecovery.t
 import {
   BROWSER_ACCESS_CHANGED_EVENT,
   BROWSER_ACCESS_REQUEST_CHANGED_EVENT,
+  BROWSER_CDP_SOURCE_ENSURE_REQUESTED_EVENT,
   BROWSER_CREATION_CONTEXT_CHANGED_EVENT,
   dispatchBrowserCreationEvent,
 } from "./instance-detail/browserCreationEvents.ts";
@@ -333,6 +334,7 @@ export function useControlPlaneEvents(input: {
       // approval center even while another instance detail is open.
       const events = normalizedEvents(message).filter((event) =>
         event.type === "browser.access.request.changed"
+        || event.type === "browser.cdp-access.source-ensure-requested"
         || !instanceId
         || !eventInstanceId(event)
         || eventInstanceId(event) === instanceId
@@ -368,6 +370,13 @@ export function useControlPlaneEvents(input: {
     }
     if (event.type === "browser.access.request.changed") {
       dispatchBrowserCreationEvent(BROWSER_ACCESS_REQUEST_CHANGED_EVENT, {
+        instanceId: eventInstanceId(event),
+        payload: event.payload,
+      });
+      return true;
+    }
+    if (event.type === "browser.cdp-access.source-ensure-requested") {
+      dispatchBrowserCreationEvent(BROWSER_CDP_SOURCE_ENSURE_REQUESTED_EVENT, {
         instanceId: eventInstanceId(event),
         payload: event.payload,
       });

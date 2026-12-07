@@ -1,8 +1,8 @@
-import { createElement, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createElement, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { PixelRatio, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import type { AiSessionTimelineActivity } from '@task-handoff/protocol/ai-sessions';
-import { aiSessionActivityDetailInput, aiSessionFileChanges, localizedAiSessionActivityTitle, parseAiSessionDiff, type AiSessionFileChange } from '@task-handoff/control-plane-client';
+import { aiSessionActivityDetailInput, aiSessionFileChanges, localizedAiSessionActivityTitle, parseAiSessionDiff, type AiSessionFileChange, type ControlPlaneClient } from '@task-handoff/control-plane-client';
 import {
   Bot,
   BookOpen,
@@ -18,6 +18,7 @@ import {
   Image as ImageIcon,
   ListTodo,
   ListTree,
+  Maximize2,
   Minimize2,
   Download,
   Plug,
@@ -35,7 +36,9 @@ import { mobileWebMetric, mobileWebType } from '../components/mobile-web-typogra
 import { CodeDiffRows } from '../repository/RepositoryDiffView';
 import { sourceLanguageForPath } from '../repository/sourceLanguage';
 import { AnimatedDisclosure, DisclosureChevron, DisclosureChevronDown } from './AnimatedDisclosure';
+import { ImagePreview } from './AttachmentImage';
 import { useSessionDisclosure } from './session-disclosure-state';
+import { SessionMediaContext, useRemoteSessionImage } from './session-media';
 
 const maxFileDiffPreviewLines = 300;
 
@@ -80,11 +83,14 @@ export function TimelineActivityGroup({
 function TimelineActivity({ activity }: { activity: AiSessionTimelineActivity }) {
   const { colors } = useMobileTheme();
   const { t } = useI18n();
+  const media = useContext(SessionMediaContext);
   const isFileChange = activity.activityKind === 'fileChange';
   const input = aiSessionActivityDetailInput(activity);
   const hasDetails = Boolean(input || activity.output || activity.exitCode !== undefined || (isFileChange && activity.paths?.length));
   const [expanded, toggleExpanded] = useSessionDisclosure(`timeline-activity:${activity.turnId}:${activity.id}`);
   const failed = activity.status === 'failed';
+  const imagePath = activity.activityKind === 'imageView' && !failed && activity.status !== 'running' ? activity.paths?.[0] : undefined;
+  const canPreviewImage = media?.client && imagePath;
   const ActivityIcon = timelineActivityIcon(activity.activityKind);
   const title = activity.activityKind === 'commandExecution'
     ? t(`sessions.timelineCommand.${activity.status || 'unknown'}` as 'sessions.timelineCommand.unknown')
@@ -99,8 +105,13 @@ function TimelineActivity({ activity }: { activity: AiSessionTimelineActivity })
     <Text style={[styles.activityTitle, { color: failed ? colors.error : colors.textMuted }]}>{title}</Text>
     {activitySummary(activity) ? <Text numberOfLines={1} style={[styles.activitySummary, { color: colors.textMuted }]}>· {activitySummary(activity)}</Text> : null}
     {status ? <Text style={[styles.activityStatus, { color: failed ? colors.error : colors.textMuted }]}>{status}</Text> : null}
-    {ActivityIcon && hasDetails ? <DisclosureChevron color={colors.textMuted} expanded={expanded} size={mobileWebMetric(15)} /> : null}
+    {ActivityIcon && hasDetails && !canPreviewImage ? <DisclosureChevron color={colors.textMuted} expanded={expanded} size={mobileWebMetric(15)} /> : null}
   </>;
+  if (media?.client && imagePath) return <TimelineImageActivity
+    activityId={activity.id} client={media.client} instanceId={media.instanceId}
+    key={JSON.stringify([media.instanceId, media.sessionId, activity.turnId, activity.id])}
+    name={runtimePathBasename(imagePath)} sessionId={media.sessionId} turnId={activity.turnId}
+  >{content}</TimelineImageActivity>;
   return <View style={styles.activity}>
     {hasDetails ? <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={toggleExpanded} style={styles.activityHeader}>{content}</Pressable>
       : <View style={styles.activityHeader}>{content}</View>}
@@ -111,6 +122,26 @@ function TimelineActivity({ activity }: { activity: AiSessionTimelineActivity })
           : <TimelineTextResult title={title} input={input} output={activity.output} exitCode={activity.exitCode} />}
     </View></AnimatedDisclosure>
   </View>;
+}
+
+type TimelineImageSource = { client: ControlPlaneClient; instanceId: string; sessionId: string; turnId: string; activityId: string; name: string };
+
+function TimelineImageActivity({ children, ...source }: TimelineImageSource & { children: ReactNode }) {
+  const { colors } = useMobileTheme();
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  return <View style={styles.activity}>
+    <Pressable accessibilityRole="button" accessibilityLabel={t('attachments.previewImage', { name: source.name })} onPress={() => setOpen(true)} style={({ pressed }) => [styles.activityHeader, styles.activityImageTrigger, pressed && styles.pressed]}>
+      {children}<Maximize2 color={colors.textMuted} size={mobileWebMetric(15)} style={styles.activityKindIcon} />
+    </Pressable>
+    {open ? <TimelineImagePreview {...source} onClose={() => setOpen(false)} /> : null}
+  </View>;
+}
+
+function TimelineImagePreview({ client, instanceId, sessionId, turnId, activityId, name, onClose }: TimelineImageSource & { onClose(): void }) {
+  const load = useCallback((signal: AbortSignal) => client.aiSessions.toolActivityImage(instanceId, sessionId, turnId, activityId, signal), [client, instanceId, sessionId, turnId, activityId]);
+  const { uri, failed, retry } = useRemoteSessionImage(load);
+  return <ImagePreview name={name} onClose={onClose} onRetryLoad={failed ? retry : undefined} uri={uri} />;
 }
 
 function TimelineCommandResult({ command, exitCode, output }: { command?: string; exitCode?: number; output?: string }) {
@@ -298,6 +329,7 @@ const styles = StyleSheet.create({
   activityList: { gap: mobileWebMetric(6) },
   activity: { minWidth: 0 },
   activityHeader: { alignItems: 'center', flexDirection: 'row', gap: mobileWebMetric(5), minHeight: mobileWebType.bodyLine },
+  activityImageTrigger: { minHeight: Platform.OS === 'android' ? 48 : Platform.OS === 'ios' ? 44 : mobileWebType.bodyLine },
   activityKindIcon: { flexShrink: 0 },
   activityTitle: { fontSize: mobileWebType.body, lineHeight: mobileWebType.bodyLine },
   activitySummary: { flex: 1, fontSize: mobileWebType.body, lineHeight: mobileWebType.bodyLine },

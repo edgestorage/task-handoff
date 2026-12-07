@@ -352,7 +352,7 @@ test("browser CDP exposes contexts, targets, sessions, discovery and disconnect 
   assert.ok(detachCalls.length >= 2);
 });
 
-test("browser Target.setAutoAttach attaches current pages and supports waiting clients", async () => {
+test("browser Target.setAutoAttach emits attachedToTarget before the response and supports waiting clients", async () => {
   const service = new BrowserControlService();
   const relay = fakeRelay();
   const attachCalls: unknown[] = [];
@@ -378,8 +378,12 @@ test("browser Target.setAutoAttach attaches current pages and supports waiting c
       method: "Target.setAutoAttach",
       params: { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "page" }] },
     });
+    // Chrome acknowledges setAutoAttach only after existing targets have been
+    // attached, so Playwright can read context.pages() as soon as connect resolves.
+    const first = await client.waitFor((message) => message.id === 1 || message.method === "Target.attachedToTarget");
+    assert.equal(first.method, "Target.attachedToTarget");
+    const attached = first;
     assert.deepEqual((await client.response(1)).result, {});
-    const attached = await client.waitFor((message) => message.method === "Target.attachedToTarget");
     assert.equal(attached.params.targetInfo.targetId, "tab_auto");
     assert.equal(attached.params.targetInfo.attached, true);
     assert.equal(attached.params.waitingForDebugger, true);

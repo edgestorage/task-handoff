@@ -94,6 +94,7 @@ import {
 } from "@task-handoff/th-mini-app-runtime";
 import { InstanceShellRuntime, registerInstanceShellRoute } from "./instance-shell";
 import { AiSessionMessageDeltaCoalescer } from "./ai-session-message-delta-coalescer";
+import { openAiSessionToolImage } from "./ai-session-tool-image";
 import { projectAiSessionAuthorityChange } from "./ai-session-authority-events";
 import {
   AiSessionPersistenceSettingsInputSchema,
@@ -296,7 +297,12 @@ import {
   supportsScopedAgentToolVisibility,
   uniqueAgentTools,
 } from "./agent-tool-scope";
-import { EMBEDDED_BROWSER_ACCESS_WAIT_MS, EMBEDDED_BROWSER_CHANNEL_PROTOCOL_VERSION, EmbeddedBrowserCdpAccessResultSchema } from "@task-handoff/protocol/embedded-browser-control";
+import {
+  EMBEDDED_BROWSER_ACCESS_WAIT_MS,
+  EMBEDDED_BROWSER_CHANNEL_PROTOCOL_VERSION,
+  EMBEDDED_BROWSER_SOURCE_READY_WAIT_MS,
+  EmbeddedBrowserCdpAccessResultSchema,
+} from "@task-handoff/protocol/embedded-browser-control";
 
 const WebSocketClient = require("ws");
 
@@ -1088,10 +1094,22 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     pluginPath: fs.existsSync(bundledOpenCodeStoryPlugin) ? bundledOpenCodeStoryPlugin : undefined,
     issueBrowserCdpAccess: async (session) => {
       const expiresInSeconds = (expiresAt: string) => Math.max(0, Math.ceil((Date.parse(expiresAt) - Date.now()) / 1000));
-      if (!browserControl.access().active) {
+      const accessAtRequest = browserControl.access();
+      app.log.info({
+        sessionId: session.id,
+        active: accessAtRequest.active,
+        accessRevision: accessAtRequest.revision,
+        readySources: browserControl.listSources().length,
+      }, "browser.cdp.access.requested");
+      if (!accessAtRequest.active) {
         const request = browserControl.requestInstanceAccess(session.id, session.lastMessageControlPlaneId);
         if (request) {
           const decision = await browserControl.waitForAccessDecision(request.requestRef, EMBEDDED_BROWSER_ACCESS_WAIT_MS);
+          app.log.info({
+            sessionId: session.id,
+            requestRef: request.requestRef,
+            decision: decision.status,
+          }, "browser.cdp.access.approval-resolved");
           if (decision.status !== "granted") {
             return EmbeddedBrowserCdpAccessResultSchema.parse({
               status: decision.status,
@@ -1109,6 +1127,22 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
           }
         }
       }
+      if (browserControl.listSources().length === 0) {
+        app.log.info({ sessionId: session.id }, "browser.cdp.access.source-ensure-requested");
+        browserControl.requestCdpSourceEnsure();
+        const ready = await browserControl.waitForReadySource(EMBEDDED_BROWSER_SOURCE_READY_WAIT_MS);
+        app.log.info({ sessionId: session.id, ready }, "browser.cdp.access.source-ensure-resolved");
+        if (!ready) {
+          throw Object.assign(new Error("The desktop browser source did not become ready. Keep a Control Plane window open and call browser_cdp_access again."), {
+            code: "BROWSER_SOURCE_UNAVAILABLE",
+            statusCode: 503,
+          });
+        }
+      }
+      app.log.info({
+        sessionId: session.id,
+        readySources: browserControl.listSources().length,
+      }, "browser.cdp.access.token-issued");
       const issued = browserControl.issueCdpToken(session.id);
       return EmbeddedBrowserCdpAccessResultSchema.parse({
         status: "granted",
@@ -3313,6 +3347,23 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
         await aiSessionController.toolActivityWindow(request.params.id, request.params.turnId),
       );
       return { data: window };
+    } catch (error: unknown) {
+      return sendAiSessionControlError(reply, error);
+    }
+  });
+
+  app.get<{ Params: { id: string; turnId: string; activityId: string } }>("/api/ai-sessions/:id/turns/:turnId/tool-activity/:activityId/image", async (request, reply) => {
+    const { id, turnId, activityId } = request.params;
+    try {
+      const timeline = await aiSessionController.turnTimeline(id, turnId);
+      const activity = timeline.items.find((item) => item.id === activityId && item.turnId === turnId);
+      const imagePath = activity?.type === "activity" && activity.activityKind === "imageView"
+        && activity.status !== "running" && activity.status !== "failed" && activity.paths?.[0];
+      const image = imagePath ? await openAiSessionToolImage(imagePath, aiSessions.get(id)?.cwd) : undefined;
+      if (!image) return reply.code(404).send({ error: { code: "AI_SESSION_TOOL_IMAGE_UNAVAILABLE", message: "Tool image is unavailable." } });
+      return reply.type(image.mime).header("Content-Length", String(image.size))
+        .header("Cache-Control", "private, no-store").header("X-Content-Type-Options", "nosniff")
+        .header("Content-Security-Policy", "default-src 'none'; sandbox").send(image.stream);
     } catch (error: unknown) {
       return sendAiSessionControlError(reply, error);
     }

@@ -1,9 +1,8 @@
 import { useQueryClient } from "@tanstack/vue-query";
-import { computed, onBeforeUnmount, ref, toValue, watch, type MaybeRefOrGetter } from "vue";
-import type { AiSessionMentionCandidate, AiSessionMentionCatalog, AiSessionMentionDiagnostic, InstanceBoardItem } from "../../api/types";
+import { computed, onBeforeUnmount, ref, toValue, watch, type InjectionKey, type MaybeRefOrGetter, type Ref } from "vue";
+import type { AiSessionMentionCandidate, AiSessionMentionCatalog, AiSessionMentionDiagnostic, InstanceBoardItem, InstanceWithAiSessions } from "../../api/types";
 import {
   hasAiSessionMentions,
-  normalizeAiSessionMentionCapabilities,
   supportsAiSessionComposerMentionKind,
   type AiSessionMentionCapabilities,
 } from "@task-handoff/protocol/ai-session-provider-capabilities";
@@ -13,6 +12,7 @@ import type { AiSessionWorkspaceSelection } from "@task-handoff/protocol/reposit
 import type { AiSessionBrowserTargetMentionCandidate, AiSessionResourceMentionCandidate } from "@task-handoff/protocol/ai-sessions";
 import { getAiSessionBrowserTargetMentionCatalog, getAiSessionMentionCatalog, getAiSessionResourceMentionCatalog, searchAiSessionCreationMentionFiles, searchAiSessionMentionFiles } from "../../api/queries";
 import { mergeMentionCandidates, type ComposerMentionCandidate } from "./mentions";
+import { searchAiSessionMentionCandidates } from "./hoverMention";
 import type { Translate } from "../../i18n/status.ts";
 import { translateApiError } from "../../i18n/apiError.ts";
 
@@ -32,11 +32,14 @@ export type AiSessionSessionMentionContext = AiSessionMentionContextBase & {
 
 export type AiSessionCreationMentionContext = AiSessionMentionContextBase & {
   kind: "creation";
+  instances: readonly InstanceWithAiSessions[];
   cwdFolderId?: string;
   workspaceSelection?: AiSessionWorkspaceSelection;
 };
 
 export type AiSessionMentionContext = AiSessionSessionMentionContext | AiSessionCreationMentionContext;
+
+export const aiSessionMentionInstancesKey: InjectionKey<Readonly<Ref<readonly InstanceWithAiSessions[]>>> = Symbol("ai-session-mention-instances");
 
 const CONTROL_PLANE_LOCAL_NODE_LABEL = "task-handoff.control-plane.local";
 const MENTION_CATALOG_REUSE_MS = 30_000;
@@ -76,23 +79,27 @@ export function aiSessionCreationMentionContext(input: {
   provider: string;
   cwd: string;
   capabilities: unknown;
-  providerCapability: unknown;
+  instances: readonly InstanceWithAiSessions[];
+  includeAiSessions: boolean;
   cwdFolderId?: string;
   workspaceSelection?: AiSessionWorkspaceSelection;
   runtimeType?: "docker" | "kubernetes" | "local" | "wsl";
   runtimePathAccess?: "desktop-local";
 }): AiSessionCreationMentionContext | undefined {
-  if (!supportsAiSessionCreationMentions(input.capabilities)) return undefined;
-  const providerMentions = normalizeAiSessionMentionCapabilities(input.providerCapability);
-  // Creation has no provider session, so only the provider-independent
-  // workspace files/directories domain is available.
+  const features = normalizeControlledInstanceCapabilities(input.capabilities).features;
+  const providerMentions = directoryAiSessionComposerMentionCapabilities(features, input.provider);
+  const workspaceFiles = Boolean(input.cwd) && supportsAiSessionCreationMentions(input.capabilities);
+  const aiSessions = input.includeAiSessions && providerMentions.aiSessions;
   const mentions = {
-    files: providerMentions.files,
-    directories: providerMentions.directories,
+    files: workspaceFiles && providerMentions.files,
+    directories: workspaceFiles && providerMentions.directories,
     skills: false,
     plugins: false,
     apps: false,
-    references: providerMentions.references,
+    terminal: false,
+    aiSessions,
+    browserTabs: false,
+    references: { ...providerMentions.references, terminal: false, aiSessions, browserTabs: false },
   };
   if (!hasAiSessionMentions(mentions)) return undefined;
   return {
@@ -101,6 +108,7 @@ export function aiSessionCreationMentionContext(input: {
     provider: input.provider,
     cwd: input.cwd,
     mentions,
+    instances: input.instances,
     ...(input.cwdFolderId ? { cwdFolderId: input.cwdFolderId } : {}),
     ...(input.workspaceSelection ? { workspaceSelection: input.workspaceSelection } : {}),
     runtimeType: input.runtimeType,
@@ -141,7 +149,9 @@ export function useAiSessionMentions(context: MaybeRefOrGetter<AiSessionMentionC
     const sources: ComposerMentionCandidate[][] = [
       catalog.value?.candidates ?? [],
       fileCandidates.value,
-      resourceCandidates.value,
+      current.kind === "creation" && current.mentions.aiSessions && open.value
+        ? searchAiSessionMentionCandidates(current.instances, current.instanceId, query.value)
+        : resourceCandidates.value,
       browserTargetCandidates.value,
     ];
     return mergeMentionCandidates<ComposerMentionCandidate>(

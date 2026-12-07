@@ -7,13 +7,16 @@ import type { PinchGesture, PanGesture, TapGesture } from 'react-native-gesture-
 import { getAnimatedStyle } from 'react-native-reanimated';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import type { ControlPlaneClient } from '@task-handoff/control-plane-client';
-import { ControlPlaneAiSessionSummarySchema } from '@task-handoff/control-plane-client';
+import { ControlPlaneAiSessionSummarySchema, createControlPlaneClient } from '@task-handoff/control-plane-client';
 import { AiSessionTimelineItemSchema, AiSessionTurnSchema } from '@task-handoff/protocol/ai-sessions';
 
 import { AttachmentImage } from '../src/ai-sessions/AttachmentImage';
-import { MessageAttachments, SessionAttachmentContext } from '../src/ai-sessions/MessageAttachments';
+import { MessageAttachments } from '../src/ai-sessions/MessageAttachments';
+import { TimelineActivityGroup } from '../src/ai-sessions/TimelineActivityGroup';
 import { conversationDetailItems, detailItems, SessionDetail } from '../src/ai-sessions/SessionDetail';
 import { uploadMobileAttachment, uploadingMobileAttachment } from '../src/ai-sessions/attachments';
+import { SessionMediaContext } from '../src/ai-sessions/session-media';
+import { updateAiSessionViewPreferences } from '../src/ai-sessions/session-view-preferences';
 
 const mockCreate = jest.fn();
 const mockWrite = jest.fn();
@@ -39,6 +42,7 @@ jest.mock('expo-file-system', () => ({
 const photo = { id: 'att/photo', kind: 'image' as const, name: 'photo.png', mime: 'image/png', size: 20, contentState: 'available' as const };
 const insets = { top: 40, bottom: 34, left: 0, right: 0 };
 beforeEach(() => jest.clearAllMocks());
+afterEach(() => updateAiSessionViewPreferences({ toolActivityExpanded: false }));
 
 async function openLoadedPreview() {
   const screen = await render(<SafeAreaInsetsContext.Provider value={insets}><AttachmentImage name="photo.png" uri="file:///cache/photo.png" /></SafeAreaInsetsContext.Provider>);
@@ -241,11 +245,11 @@ test('image load failure can retry before enabling gestures', async () => {
 test('remote content uses authoritative message identity, retries failures and releases its cache copy', async () => {
   const attachmentContent = jest.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ body: new Uint8Array([1, 2, 3]) });
   const client = { aiSessions: { attachmentContent } } as unknown as ControlPlaneClient;
-  const screen = await render(<SessionAttachmentContext.Provider value={{ client, instanceId: 'instance/1', sessionId: 'session/1' }}><MessageAttachments messageId="message/1" attachments={[photo]} /></SessionAttachmentContext.Provider>);
+  const screen = await render(<SessionMediaContext.Provider value={{ client, instanceId: 'instance/1', sessionId: 'session/1' }}><MessageAttachments messageId="message/1" attachments={[photo]} /></SessionMediaContext.Provider>);
   await waitFor(() => expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy());
   await fireEvent.press(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Preview photo.png' })).toBeTruthy());
-  expect(attachmentContent).toHaveBeenLastCalledWith('instance/1', 'session/1', 'message/1', 'att/photo');
+  expect(attachmentContent).toHaveBeenLastCalledWith('instance/1', 'session/1', 'message/1', 'att/photo', expect.any(AbortSignal));
   expect(mockWrite).toHaveBeenCalledWith(new Uint8Array([1, 2, 3]));
   await screen.unmount();
   expect(mockDelete).toHaveBeenCalledTimes(1);
@@ -255,7 +259,7 @@ test('an unmounted remote image never materializes a late response', async () =>
   let resolve!: (value: { body: Uint8Array }) => void;
   const attachmentContent = jest.fn().mockImplementation(() => new Promise((done) => { resolve = done; }));
   const client = { aiSessions: { attachmentContent } } as unknown as ControlPlaneClient;
-  const screen = await render(<SessionAttachmentContext.Provider value={{ client, instanceId: 'i', sessionId: 's' }}><MessageAttachments messageId="m" attachments={[photo]} /></SessionAttachmentContext.Provider>);
+  const screen = await render(<SessionMediaContext.Provider value={{ client, instanceId: 'i', sessionId: 's' }}><MessageAttachments messageId="m" attachments={[photo]} /></SessionMediaContext.Provider>);
   await screen.unmount();
   resolve({ body: new Uint8Array([1]) });
   await Promise.resolve();
@@ -265,7 +269,7 @@ test('an unmounted remote image never materializes a late response', async () =>
 test('missing and expired images remain visible without trying to fetch unavailable content', async () => {
   const attachmentContent = jest.fn();
   const client = { aiSessions: { attachmentContent } } as unknown as ControlPlaneClient;
-  const screen = await render(<SessionAttachmentContext.Provider value={{ client, instanceId: 'i', sessionId: 's' }}><MessageAttachments messageId="m" attachments={[{ ...photo, contentState: 'missing' }, { ...photo, id: 'expired', contentState: 'expired' }]} /></SessionAttachmentContext.Provider>);
+  const screen = await render(<SessionMediaContext.Provider value={{ client, instanceId: 'i', sessionId: 's' }}><MessageAttachments messageId="m" attachments={[{ ...photo, contentState: 'missing' }, { ...photo, id: 'expired', contentState: 'expired' }]} /></SessionMediaContext.Provider>);
   expect(screen.getByText('Attachment unavailable')).toBeTruthy();
   expect(screen.getByText('Attachment expired')).toBeTruthy();
   expect(attachmentContent).not.toHaveBeenCalled();
@@ -321,9 +325,57 @@ test('renders turn-body images and files above the prompt without requesting his
   await waitFor(() => expect(screen.getByRole('button', { name: 'Preview photo.png' })).toBeTruthy());
   expect(screen.getByText('notes.pdf')).toBeTruthy();
   expect(screen.getByTestId('session-user-message')).toBeTruthy();
-  expect(attachmentContent).toHaveBeenCalledWith('instance', 'session', 'body-message', 'att/photo');
+  expect(attachmentContent).toHaveBeenCalledWith('instance', 'session', 'body-message', 'att/photo', expect.any(AbortSignal));
   expect(onLoadTimeline).not.toHaveBeenCalled();
   await screen.unmount();
+});
+
+const imageActivity = { id: 'item/image', turnId: 'turn/image', type: 'activity', activityKind: 'imageView', title: 'Viewed image', status: 'completed', paths: ['/tmp/tool-image.png'] } as const;
+
+test.each(['history', 'current'] as const)('%s tool images open the attachment viewer and only download on tap', async (source) => {
+  const requestBinary = jest.fn().mockResolvedValue({ body: new Uint8Array([1, 2, 3]), contentType: 'image/png' });
+  const client = createControlPlaneClient({ request: jest.fn(), requestBinary });
+  const current = source === 'current';
+  const startedAt = '2026-11-07T00:00:00Z';
+  const session = ControlPlaneAiSessionSummarySchema.parse({ id: 'session/image', agent: 'codex', status: current ? 'running' : 'idle', startedAt, updatedAt: startedAt,
+    turns: [{ id: imageActivity.turnId, status: current ? 'running' : 'completed', startedAt, updatedAt: startedAt }],
+  });
+  const activity = AiSessionTimelineItemSchema.parse(imageActivity);
+  if (activity.type !== 'activity') throw new Error('Expected an activity');
+  const timelines = { [activity.turnId]: { status: 'ready' as const, items: current ? [] : [activity] } };
+  const toolActivityWindows = current ? { [activity.turnId]: { status: 'ready' as const, items: [activity], total: 1, truncated: false } } : undefined;
+  const screen = await render(<SafeAreaInsetsContext.Provider value={insets}><SessionDetail client={client} instanceId="instance/image" messages={[]} session={session} timelineEnabled timelines={timelines} toolActivityWindows={toolActivityWindows} /></SafeAreaInsetsContext.Provider>);
+  await fireEvent.press(screen.getByRole('button', { name: current ? 'Thinking…' : 'Process details' }));
+  const trigger = await screen.findByRole('button', { name: 'Preview tool-image.png' });
+  expect(requestBinary).not.toHaveBeenCalled();
+  await fireEvent.press(trigger);
+  const preview = await screen.findByTestId('attachment-image-preview');
+  expect(preview.props.source).toEqual({ uri: 'file:///cache/preview.png' });
+  expect(requestBinary).toHaveBeenCalledWith('/api/controlled-instances/instance%2Fimage/ai-sessions/session%2Fimage/turns/turn%2Fimage/tool-activity/item%2Fimage/image', { signal: expect.any(AbortSignal) });
+  expect(mockWrite).toHaveBeenCalledWith(new Uint8Array([1, 2, 3]));
+  await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+  expect(screen.queryByTestId('attachment-image-preview')).toBeNull();
+  expect(mockDelete).toHaveBeenCalledTimes(1);
+  await screen.unmount();
+});
+
+test('a missing tool image route only fails the preview and closing cancels a retry', async () => {
+  let resolve!: (value: { body: Uint8Array }) => void;
+  const toolActivityImage = jest.fn().mockRejectedValueOnce({ status: 404 }).mockImplementation(() => new Promise((done) => { resolve = done; }));
+  const client = { aiSessions: { toolActivityImage } } as unknown as ControlPlaneClient;
+  const screen = await render(<SafeAreaInsetsContext.Provider value={insets}><SessionMediaContext.Provider value={{ client, instanceId: 'instance', sessionId: 'session' }}>
+    <TimelineActivityGroup activities={[{ ...imageActivity, paths: [...imageActivity.paths] }]} />
+  </SessionMediaContext.Provider></SafeAreaInsetsContext.Provider>);
+  await fireEvent.press(screen.getByRole('button', { name: 'Preview tool-image.png' }));
+  expect(await screen.findByText('Could not load the image.')).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Retry' }));
+  expect(screen.getByLabelText('Loading…')).toBeTruthy();
+  const signal = toolActivityImage.mock.lastCall?.[4] as AbortSignal;
+  await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+  expect(signal.aborted).toBe(true);
+  await act(async () => { resolve({ body: new Uint8Array([1]) }); });
+  expect(mockCreate).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: 'Preview tool-image.png' })).toBeTruthy();
 });
 
 test('pasted images keep their local preview through upload while ordinary temporary uploads are released', async () => {

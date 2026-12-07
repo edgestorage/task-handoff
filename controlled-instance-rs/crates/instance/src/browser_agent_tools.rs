@@ -6,7 +6,7 @@ use crate::{
 use controlled_instance_ai_session::AiSession;
 use controlled_instance_protocol::{
     AiSessionAgentToolName, EMBEDDED_BROWSER_ACCESS_WAIT_MS,
-    EMBEDDED_BROWSER_CHANNEL_PROTOCOL_VERSION,
+    EMBEDDED_BROWSER_CHANNEL_PROTOCOL_VERSION, EMBEDDED_BROWSER_SOURCE_READY_WAIT_MS,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -84,6 +84,22 @@ pub async fn invoke(
                     }));
                 }
             }
+        }
+    }
+
+    if state.browser_control.list_sources().is_empty() {
+        state.browser_control.request_cdp_source_ensure();
+        crate::browser_control_routes::publish_browser_events(state);
+        let ready = state
+            .browser_control
+            .wait_for_ready_source(Duration::from_millis(EMBEDDED_BROWSER_SOURCE_READY_WAIT_MS))
+            .await;
+        if !ready {
+            return Err(StoryToolError::new(
+                "BROWSER_SOURCE_UNAVAILABLE",
+                "The desktop browser source did not become ready. Keep a Control Plane window open and call browser_cdp_access again.",
+                503,
+            ));
         }
     }
 

@@ -2,17 +2,19 @@ import { inject, onBeforeUnmount, provide, shallowRef, type InjectionKey, type R
 import { mentionCandidateKey, type ComposerMentionCandidate } from "@task-handoff/control-plane-client";
 import {
   AI_SESSION_RESOURCE_MENTION_DESCRIPTION_MAX_LENGTH,
+  AI_SESSION_RESOURCE_MENTION_MAX_CANDIDATES,
   AI_SESSION_RESOURCE_MENTION_SUMMARY_MAX_LENGTH,
   AiSessionResourceMentionStatusSchema,
   createAiSessionBrowserTargetMentionPath,
   createAiSessionResourceMentionPath,
+  isAiSessionSideChat,
   parseAiSessionBrowserTargetMentionPath,
   parseAiSessionResourceMentionPath,
   type AiSessionResourceMentionStatus,
 } from "@task-handoff/protocol/ai-sessions";
 import { supportsAiSessionMentionReferenceKind } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import { normalizeAppSessionStatus } from "@task-handoff/protocol/app-sessions";
-import type { AiSessionSummary } from "../../api/types";
+import type { AiSessionSummary, InstanceWithAiSessions } from "../../api/types";
 import type { AiSessionMentionContext } from "./useAiSessionMentions";
 
 export type ComposerHoverMentionController = {
@@ -198,6 +200,25 @@ export function aiSessionHoverMentionCandidate(input: {
     cwd,
     ...(input.session.summary?.trim() ? { summary: truncate(input.session.summary.trim(), AI_SESSION_RESOURCE_MENTION_SUMMARY_MAX_LENGTH) } : {}),
   };
+}
+
+export function searchAiSessionMentionCandidates(
+  instances: readonly Pick<InstanceWithAiSessions, "id" | "name" | "aiSessions">[],
+  currentInstanceId: string,
+  query: string,
+) {
+  const search = query.trim().toLowerCase();
+  return instances.flatMap((instance) => instance.aiSessions.sessions.flatMap((session) => {
+    if (isAiSessionSideChat(session)) return [];
+    const candidate = aiSessionHoverMentionCandidate({ instanceId: instance.id, instanceName: instance.name, session });
+    if (!candidate || (search && ![candidate.name, candidate.description, instance.id, session.cwd, session.status, session.summary]
+      .some((value) => value?.toLowerCase().includes(search)))) return [];
+    return [{ candidate, currentInstance: instance.id === currentInstanceId, updatedAt: session.updatedAt }];
+  })).sort((left, right) => (
+    Date.parse(right.updatedAt) - Date.parse(left.updatedAt)
+    || Number(right.currentInstance) - Number(left.currentInstance)
+    || left.candidate.path.localeCompare(right.candidate.path)
+  )).slice(0, search ? AI_SESSION_RESOURCE_MENTION_MAX_CANDIDATES : 5).map(({ candidate }) => candidate);
 }
 
 export function terminalHoverMentionCandidate(input: {

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import { VueQueryPlugin } from "@tanstack/vue-query";
+import { createServer } from "vite";
+import { createSSRApp, h, ref } from "vue";
+import { renderToString } from "vue/server-renderer";
 import {
   mentionCandidateIndex,
   mentionCandidateKey,
@@ -23,6 +27,48 @@ const events = fs.readFileSync(new URL("../src/apps/control-plane/useControlPlan
 test("session mention context unwraps the instance capability document before provider queries", () => {
   assert.match(mentionLoader, /normalizeControlledInstanceCapabilities\(input\.capabilities\)\.features/);
   assert.match(mentionLoader, /directoryAiSessionComposerMentionCapabilities\(features, input\.provider\)/);
+});
+
+test("creation composer opens session mentions without a materialized workspace or session ID", async (context) => {
+  const server = await createServer({ appType: "custom", logLevel: "silent", server: { middlewareMode: true } });
+  context.after(() => server.close());
+  const { aiSessionCreationMentionContext, useAiSessionMentions } = await server.ssrLoadModule("/src/components/ai-session/useAiSessionMentions.ts");
+  const provider = {
+    agent: "codex", actions: {}, timeline: {},
+    mentions: { files: true, aiSessions: true, references: { aiSessions: true } },
+  };
+  const input = {
+    instanceId: "inst_source", provider: "codex", cwd: "", includeAiSessions: true,
+    capabilities: { features: { aiSessionResourceMentions: true, aiSessionCreationMentions: true, aiSessionProviders: [provider] } },
+    instances: [{ id: "inst_target", name: "Target", aiSessions: { sessions: [{
+      id: "ses_target", title: "Target session", cwd: "/workspace", agent: "codex", status: "idle", updatedAt: "2026-12-07T00:00:00Z",
+    }] } }],
+  };
+  const creation = aiSessionCreationMentionContext(input);
+  assert.equal(creation?.mentions.aiSessions, true);
+  assert.equal(creation.mentions.files, false);
+  assert.equal(aiSessionCreationMentionContext({ ...input, includeAiSessions: false }), undefined);
+  assert.equal(aiSessionCreationMentionContext({ ...input, capabilities: { features: { aiSessionProviders: [provider] } } }), undefined);
+  const withoutStructuredReferences = { ...provider, mentions: { ...provider.mentions, references: {} } };
+  assert.equal(aiSessionCreationMentionContext({ ...input, capabilities: {
+    features: { ...input.capabilities.features, aiSessionProviders: [withoutStructuredReferences] },
+  } }), undefined);
+
+  const app = createSSRApp({
+    async setup() {
+      const current = ref(creation);
+      const mentions = useAiSessionMentions(current, (key) => key);
+      await mentions.show("");
+      assert.equal(mentions.open.value, true);
+      assert.deepEqual(mentions.candidates.value.map(({ path }) => path), ["session://inst_target/ses_target"]);
+      current.value = { ...creation, instances: [] };
+      assert.deepEqual(mentions.candidates.value, []);
+      assert.equal(mentions.open.value, true);
+      return () => h("div");
+    },
+  });
+  app.use(VueQueryPlugin);
+  await renderToString(app);
 });
 
 test("AI Session reads and live events opt in to resource mention spans", () => {

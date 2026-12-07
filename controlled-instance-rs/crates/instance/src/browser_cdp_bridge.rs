@@ -799,7 +799,8 @@ async fn handle_browser_socket_message(
 }
 
 fn notifications_precede_response(method: &str, response: &Value) -> bool {
-    method == "Target.createTarget" && response.get("result").is_some()
+    matches!(method, "Target.createTarget" | "Target.setAutoAttach")
+        && response.get("result").is_some()
 }
 
 fn start_browser_session_command(
@@ -2610,7 +2611,7 @@ mod command_ordering_tests {
     }
 
     #[test]
-    fn other_commands_keep_the_response_before_notifications() {
+    fn auto_attach_notifications_precede_the_response() {
         let (outbound, mut receiver) = mpsc::channel(4);
         send_browser_command_result(
             &outbound,
@@ -2620,7 +2621,25 @@ mod command_ordering_tests {
             None,
         );
 
+        assert_eq!(
+            next_message(&mut receiver)["method"],
+            "Target.attachedToTarget"
+        );
         assert_eq!(next_message(&mut receiver)["id"], 8);
+    }
+
+    #[test]
+    fn other_commands_keep_the_response_before_notifications() {
+        let (outbound, mut receiver) = mpsc::channel(4);
+        send_browser_command_result(
+            &outbound,
+            "Target.attachToTarget",
+            json!({ "id": 9, "result": {} }),
+            vec![json!({ "method": "Target.attachedToTarget" })],
+            None,
+        );
+
+        assert_eq!(next_message(&mut receiver)["id"], 9);
         assert_eq!(
             next_message(&mut receiver)["method"],
             "Target.attachedToTarget"

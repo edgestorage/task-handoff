@@ -1,4 +1,4 @@
-import { fireEvent, render, within } from '@testing-library/react-native';
+import { act, fireEvent, render, within } from '@testing-library/react-native';
 
 import { formatSessionGoalDuration, SessionGoalBar } from '../src/ai-sessions/SessionGoalBar';
 import { translate } from '../src/i18n';
@@ -73,4 +73,20 @@ test('duration formatting omits zero units', () => {
   expect(formatSessionGoalDuration(0, t)).toBe('');
   expect(formatSessionGoalDuration(61, t)).toBe('1m 1s');
   expect(formatSessionGoalDuration(7_200, t)).toBe('2h');
+});
+
+test('active goal time ticks locally between authoritative snapshots', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+  try {
+    const screen = await render(
+      <SessionGoalBar goal={{ ...goal, timeUsedSeconds: 10 }} onCommand={jest.fn()} onEdit={jest.fn()} />,
+    );
+
+    expect(screen.getByText('1,234 / 10,000 tokens · 10s')).toBeTruthy();
+    await act(async () => { jest.advanceTimersByTime(5_000); });
+    expect(screen.getByText('1,234 / 10,000 tokens · 15s')).toBeTruthy();
+  } finally {
+    jest.useRealTimers();
+  }
 });

@@ -31,10 +31,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useNow } from "@vueuse/core";
 import { Pause, Pencil, Play, Target, Trash2 } from "@lucide/vue";
 import type { AiSessionGoal } from "@task-handoff/protocol/ai-sessions";
+import {
+  aiSessionGoalElapsedSeconds,
+  updateAiSessionGoalClockAnchor,
+  type AiSessionGoalClockAnchor,
+} from "@task-handoff/control-plane-client";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 
 const props = withDefaults(defineProps<{
@@ -52,6 +58,18 @@ defineEmits<{
 }>();
 
 const { t, locale } = useI18n();
+const now = useNow({ interval: 1_000 });
+const goalClock = shallowRef<AiSessionGoalClockAnchor>();
+
+watch(
+  () => [props.goal?.objective, props.goal?.status, props.goal?.timeUsedSeconds] as const,
+  () => {
+    goalClock.value = updateAiSessionGoalClockAnchor(goalClock.value, props.goal);
+  },
+  { immediate: true },
+);
+
+const elapsedSeconds = computed(() => aiSessionGoalElapsedSeconds(props.goal, goalClock.value, now.value.getTime()));
 
 const canResume = computed(() => Boolean(props.goal) && props.goal?.status !== "active");
 
@@ -64,7 +82,7 @@ function formatNumber(value: number) {
 }
 
 const durationLabel = computed(() => {
-  const seconds = Math.max(0, Math.floor(props.goal?.timeUsedSeconds ?? 0));
+  const seconds = elapsedSeconds.value;
   if (!seconds) return "";
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);

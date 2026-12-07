@@ -25,7 +25,14 @@
             class="ai-session-activity-item"
             :data-status="activity.status"
           >
-            <button v-if="hasDetails(activity)" type="button" class="ai-session-activity-item-head" :aria-expanded="activityOpen(activity)" @click="toggleActivity(activity.id, $event)">
+            <AiSessionToolImagePreview v-if="toolImageUrl(activity)" :key="toolImageUrl(activity)" :url="toolImageUrl(activity)!" :name="runtimePathBasename(activity.paths![0])" v-slot="{ openPreview }">
+              <button type="button" class="ai-session-activity-item-head ai-session-activity-image-trigger" aria-haspopup="dialog" @click="openPreview">
+                <ImageIcon class="ai-session-activity-kind-icon" :size="15" aria-hidden="true" />
+                <span class="ai-session-activity-title">{{ activityLabel(activity) }}</span>
+                <span class="ai-session-activity-summary">{{ activitySummary(activity) }}</span>
+              </button>
+            </AiSessionToolImagePreview>
+            <button v-else-if="hasDetails(activity)" type="button" class="ai-session-activity-item-head" :aria-expanded="activityOpen(activity)" @click="toggleActivity(activity.id, $event)">
               <ChevronRight v-if="!activityIcon(activity)" class="ai-session-activity-disclosure-icon" :size="15" aria-hidden="true" />
               <component :is="activityIcon(activity)" v-else class="ai-session-activity-kind-icon" :size="15" aria-hidden="true" />
               <span class="ai-session-activity-title">{{ activityLabel(activity) }}</span>
@@ -106,6 +113,7 @@ import { aiSessionActivityDetailInput, aiSessionFileChanges, localizedAiSessionA
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../ui/context-menu";
 import AiSessionActivityResult from "./AiSessionActivityResult.vue";
 import AiSessionFileChanges from "./AiSessionFileChanges.vue";
+import AiSessionToolImagePreview from "./AiSessionToolImagePreview.vue";
 import {
   beginDisclosureTransition,
   cancelDisclosureTransition,
@@ -147,6 +155,8 @@ const activityIcons: Record<string, Component> = {
 
 const props = withDefaults(defineProps<{
   activities: AiSessionTimelineActivity[];
+  instanceId?: string;
+  sessionId?: string;
   open?: boolean;
   summaryVisible?: boolean;
 }>(), { open: false, summaryVisible: true });
@@ -187,6 +197,12 @@ async function copyReasoningText() {
 }
 function hasDetails(activity: AiSessionTimelineActivity) {
   return Boolean(aiSessionActivityDetailInput(activity) || activity.output || activity.exitCode !== undefined);
+}
+function toolImageUrl(activity: AiSessionTimelineActivity) {
+  const { instanceId, sessionId } = props;
+  if (!instanceId || !sessionId || activity.activityKind !== "imageView" || !activity.paths?.[0]
+    || activity.status === "running" || activity.status === "failed") return;
+  return `/api/controlled-instances/${encodeURIComponent(instanceId)}/ai-sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(activity.turnId)}/tool-activity/${encodeURIComponent(activity.id)}/image`;
 }
 function fileChanges(activity: AiSessionTimelineActivity) {
   return fileChangesByActivityId.value.get(activity.id) || [];
@@ -300,6 +316,8 @@ function runtimePathBasename(path: string) {
   font-family: inherit;
   text-align: left;
 }
+.ai-session-activity-item > .ai-session-activity-image-trigger { width: fit-content; max-width: 100%; cursor: zoom-in; }
+.ai-session-activity-image-trigger:is(:hover, :focus-visible) > .ai-session-activity-summary { color: var(--text); text-decoration: underline; }
 .ai-session-activity-item-head > svg {
   flex: 0 0 auto;
   align-self: center;

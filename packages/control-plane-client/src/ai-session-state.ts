@@ -4,6 +4,7 @@ import {
   type AiSessionStreamEvent,
   type AiSessionStatus,
   type AiSessionDetail,
+  type AiSessionGoal,
   type AiSessionQueue,
   type AiSessionSummary,
   type AiSessionSummaryTurn,
@@ -26,6 +27,47 @@ export function aiSessionElapsedSeconds(
   const endedAtMs = endedAt ? Date.parse(endedAt) : now;
   if (!Number.isFinite(startedAtMs) || !Number.isFinite(endedAtMs) || endedAtMs < startedAtMs) return undefined;
   return Math.floor((endedAtMs - startedAtMs) / 1_000);
+}
+
+export type AiSessionGoalClockAnchor = {
+  seconds: number;
+  observedAt: number;
+  objective: string;
+  status: AiSessionGoal["status"];
+};
+
+/**
+ * Codex only persists goal usage at accounting boundaries (tool completion,
+ * turn stop/abort). Keep the last authoritative snapshot as an anchor so the
+ * UI can tick locally, and move the anchor only when that snapshot changes.
+ * Periodic refreshes with unchanged usage must not rewind the local timer.
+ */
+export function updateAiSessionGoalClockAnchor(
+  previous: AiSessionGoalClockAnchor | undefined,
+  goal: Pick<AiSessionGoal, "objective" | "status" | "timeUsedSeconds"> | null | undefined,
+  now = Date.now(),
+): AiSessionGoalClockAnchor | undefined {
+  if (!goal) return undefined;
+  const seconds = Math.max(0, Math.floor(goal.timeUsedSeconds));
+  if (
+    !previous
+    || previous.objective !== goal.objective
+    || previous.status !== goal.status
+    || previous.seconds !== seconds
+  ) {
+    return { seconds, observedAt: now, objective: goal.objective, status: goal.status };
+  }
+  return previous;
+}
+
+export function aiSessionGoalElapsedSeconds(
+  goal: Pick<AiSessionGoal, "status" | "timeUsedSeconds"> | null | undefined,
+  anchor: AiSessionGoalClockAnchor | undefined,
+  now = Date.now(),
+) {
+  const snapshot = Math.max(0, Math.floor(goal?.timeUsedSeconds ?? 0));
+  if (!goal || goal.status !== "active" || !anchor) return snapshot;
+  return anchor.seconds + Math.max(0, Math.floor((now - anchor.observedAt) / 1_000));
 }
 
 export type AiSessionMessageIdentity = {

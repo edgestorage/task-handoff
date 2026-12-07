@@ -52,7 +52,7 @@
               >
                 <MarkdownContent :content="node.message.text" :code-tools="markdownCodeTools" />
               </article>
-              <AiSessionActivityGroup v-else :activities="node.activities" open :summary-visible="false" @add-to-conversation="$emit('addToConversation', $event)" />
+              <AiSessionActivityGroup v-else :activities="node.activities" :instance-id="instanceId" :session-id="sessionId" open :summary-visible="false" @add-to-conversation="$emit('addToConversation', $event)" />
             </template>
           </template>
           <span v-else>{{ t("sessions.timeline.noActivities") }}</span>
@@ -91,6 +91,8 @@ const props = withDefaults(defineProps<{
   toolCallsSinceLastMessage?: number;
   tone?: "detail" | "board";
   activities?: AiSessionTimelineActivity[];
+  instanceId?: string;
+  sessionId?: string;
   nodes?: TimelineTurnNode[];
   error?: string;
   interactive?: boolean;

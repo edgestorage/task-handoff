@@ -36,6 +36,7 @@ const AiSessionProjectionQuerySchema = z.object({
   resourceMentions: z.enum(["1"]).optional(),
   browserTargetMentions: z.enum(["1"]).optional(),
 });
+const AiSessionToolImageParamsSchema = InstanceSessionTurnParamsSchema.extend({ activityId: z.string().trim().min(1).max(240) });
 const AiSessionTranscriptQuerySchema = z.object({ tail: z.coerce.number().int().min(1).max(1000).optional() });
 const AppSessionLogsQuerySchema = z.object({ maxBytes: z.coerce.number().int().min(1024).max(512 * 1024).optional() });
 const StoryContentFileQuerySchema = z.object({ storyPath: z.string().trim().min(1).max(1024) });
@@ -613,6 +614,15 @@ export function registerSessionRoutes({
   app.get("/api/controlled-instances/:id/ai-sessions/:sessionId/turns/:turnId/tool-activity", async (request) => {
     const params = InstanceSessionTurnParamsSchema.parse(request.params);
     return { data: await service.getAiSessionToolActivityWindow(params.id, params.sessionId, params.turnId) };
+  });
+  app.get("/api/controlled-instances/:id/ai-sessions/:sessionId/turns/:turnId/tool-activity/:activityId/image", async (request, reply) => {
+    const { id, sessionId, turnId, activityId } = AiSessionToolImageParamsSchema.parse(request.params);
+    const controller = new AbortController();
+    reply.raw.once("close", () => controller.abort());
+    const response = await service.proxyInstanceHttp(id,
+      `/api/ai-sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(turnId)}/tool-activity/${encodeURIComponent(activityId)}/image`,
+      { method: "GET", signal: controller.signal });
+    return replyInstanceStream(reply, response);
   });
   app.post("/api/controlled-instances/:id/ai-sessions/:sessionId/resume", async (request) => {
     const params = InstanceSessionParamsSchema.parse(request.params);

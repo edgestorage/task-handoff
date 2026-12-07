@@ -869,6 +869,7 @@ import WorkbenchLayoutContextMenu from "./shared/WorkbenchLayoutContextMenu.vue"
 import { closeAiSessionBatch } from "./closeAiSessionBatch";
 import type { InstanceContextMenuCommandEvent } from "./shared/instanceContextMenu";
 import { provideComposerHoverMentionController } from "../../components/ai-session/hoverMention";
+import { aiSessionMentionInstancesKey } from "../../components/ai-session/useAiSessionMentions";
 
 type ProjectFolderSelection = string | { path: string; ownerNodeId?: string };
 
@@ -1328,6 +1329,7 @@ const aiSessionStore = useAiSessionStore({
   queryKey: () => controlPlaneQueryKeys.aiSessions(sessionQueryInstanceId.value),
 });
 const boardInstancesWithAiSessions = aiSessionStore.boardInstancesWithAiSessions;
+provide(aiSessionMentionInstancesKey, boardInstancesWithAiSessions);
 const operationApprovalStore = useOperationApprovalStore();
 const currentControlPlaneId = ref<string>();
 const operationApprovalsAccessible = computed(() => canReadOperationApprovals(authSession.data.value));
@@ -3022,31 +3024,32 @@ async function selectInstance(id: string) {
   window.requestAnimationFrame(() => finishInstanceSwitch(switchSequence));
 }
 
-function selectAiSessionTarget(instanceId: string, sessionId: string) {
+async function selectAiSessionTarget(instanceId: string, sessionId: string) {
   if (storyMode.value) {
     const selection = storySessionSelectionForAiSession(instanceId, sessionId, boardInstancesWithAiSessions.value);
-    if (!selection) {
+    if (selection) {
+      if (!nodeIsVisible(nodeFilter.value, selection.ownerNodeId)) {
+        nodeFilter.value = toggleNodeVisibility(nodeFilter.value, selection.ownerNodeId, true, nodeFilterOptions.value.map((node) => node.id));
+      }
+      storySelection.value = selection;
+      return;
+    }
+  }
+  if (storyMode.value || activeInstanceId.value !== instanceId) {
+    const target = boardInstancesWithAiSessions.value
+      .find((instance) => instance.id === instanceId)
+      ?.aiSessions.sessions.some((session) => session.id === sessionId);
+    if (!target || standaloneMode.value) {
       showToast(t("sessions.composer.aiSessionUnavailable"), errorToast);
       return;
     }
-    if (!nodeIsVisible(nodeFilter.value, selection.ownerNodeId)) {
-      nodeFilter.value = toggleNodeVisibility(nodeFilter.value, selection.ownerNodeId, true, nodeFilterOptions.value.map((node) => node.id));
-    }
-    storySelection.value = selection;
-    return;
+    setActiveInstance(instanceId);
+    workbenchView.value = "instance";
+    closeFloatingLayers();
   }
   selectAiSession(instanceId, sessionId);
-  if (standaloneMode.value || activeInstanceId.value === instanceId) return;
-  const target = boardInstancesWithAiSessions.value
-    .find((instance) => instance.id === instanceId)
-    ?.aiSessions?.sessions.some((session) => session.id === sessionId);
-  if (!target) {
-    showToast(t("sessions.composer.aiSessionUnavailable"), errorToast);
-    return;
-  }
-  setActiveInstance(instanceId);
-  workbenchView.value = "instance";
-  closeFloatingLayers();
+  await nextTick();
+  if (activeInstanceId.value === instanceId) selectSession("ai-sessions");
 }
 
 function openMentionAppSession(instanceId: string, sessionId: string) {

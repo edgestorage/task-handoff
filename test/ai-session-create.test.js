@@ -1229,25 +1229,32 @@ test("Codex app-server client sends strict thread lifecycle requests", async () 
   assert.equal(requests[0].params.cwd, "/workspace");
 });
 
-test("Codex app-server lifecycle requests preserve the managed Story MCP transport", async () => {
-  const client = new CodexAppServerClient();
-  client.serverUserAgent = "codex-cli/0.143.0-alpha.32 (Darwin)";
-  const requests = [];
-  client.request = async (method, params) => {
-    requests.push({ method, params });
-    return { thread: { id: method === "thread/fork" ? "thread-fork" : "thread-story", cwd: "/workspace", ephemeral: false } };
-  };
-  const storyAgentTools = ["story_list_content", "story_list_actions"];
+test("Codex app-server lifecycle exposes allowed Story MCP tools directly on supported versions", async () => {
+  for (const [version, direct] of [["0.146.0", false], ["0.147.0-alpha.1", false], ["0.147.0", true], ["0.165.0", true]]) {
+    const client = new CodexAppServerClient();
+    client.serverUserAgent = `codex-cli/${version} (Darwin)`;
+    const requests = [];
+    client.request = async (method, params) => {
+      requests.push({ method, params });
+      return { thread: { id: method === "thread/fork" ? "thread-fork" : "thread-story", cwd: "/workspace", ephemeral: false } };
+    };
+    const storyAgentTools = ["story_list_content", "story_list_actions"];
+    const enabledConfig = {
+      "mcp_servers.task_handoff.enabled": true,
+      "mcp_servers.task_handoff.enabled_tools": storyAgentTools,
+      ...(direct ? { "mcp_servers.task_handoff.omit_tools_from": ["deferred", "code_mode"] } : {}),
+    };
 
-  await client.startThread({ cwd: "/workspace", storyAgentTools });
-  await client.resumeThread("thread-story", { storyAgentTools });
-  await client.forkThread({ threadId: "thread-story", storyAgentTools });
+    await client.startThread({ cwd: "/workspace", storyAgentTools });
+    await client.resumeThread("thread-story", { storyAgentTools });
+    await client.forkThread({ threadId: "thread-story", storyAgentTools });
+    await client.startThread({ cwd: "/workspace", storyAgentTools: [] });
+    await client.startThread({ cwd: "/workspace" });
 
-  assert.deepEqual(requests.map(({ params }) => params.config), Array.from({ length: 3 }, () => ({
-    "mcp_servers.task_handoff.enabled": true,
-    "mcp_servers.task_handoff.enabled_tools": storyAgentTools,
-  })));
-  assert.equal(requests.every(({ params }) => !("mcp_servers" in params.config)), true);
+    assert.deepEqual(requests.map(({ params }) => params.config), [
+      enabledConfig, enabledConfig, enabledConfig, { "mcp_servers.task_handoff.enabled": false }, undefined,
+    ], version);
+  }
 });
 
 test("Codex app-server capability gate follows released thread/fork wire versions", () => {

@@ -196,7 +196,9 @@ function apiRouteAuthorization(method: string, path: string): { action: ControlP
     if (/\/apps\/catalog\/custom$/.test(path)) return { action: "update", resource: { type: "instance" } };
     if (path.includes("/ai-sessions")) {
       if (path.includes("/triggers")) return { action, resource: { type: "trigger-deployment" } };
-      if (/\/messages\/[^/]+\/attachments\/[^/]+\/content$/.test(path)) return { action: "read-file-content", resource: { type: "attachment" } };
+      if (/\/(?:messages\/[^/]+\/attachments\/[^/]+\/content|turns\/[^/]+\/tool-activity\/[^/]+\/image)$/.test(path)) {
+        return { action: "read-file-content", resource: { type: "attachment" } };
+      }
       // Timeline sync uses POST so the client can send its known item revisions,
       // but it only reads conversation history. Keep it behind the same AI
       // Session read permission as the GET timeline routes.

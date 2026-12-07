@@ -79,6 +79,7 @@ test("composer converts only long pure text pastes through the existing file att
 
 test("conversation detail renders retained image and file metadata without a UI attachment overlay", () => {
   const attachments = fs.readFileSync(new URL("../src/components/ai-session/AiSessionMessageAttachments.vue", import.meta.url), "utf8");
+  const imageHover = fs.readFileSync(new URL("../src/components/ai-session/AiSessionImageHoverContent.vue", import.meta.url), "utf8");
   const imageCache = fs.readFileSync(new URL("../src/components/ai-session/attachmentImageCache.ts", import.meta.url), "utf8");
   const timeline = fs.readFileSync(new URL("../src/components/ai-session/AiSessionTimelineView.vue", import.meta.url), "utf8");
   const board = fs.readFileSync(new URL("../src/apps/control-plane/ai-board/AiSessionBoardView.vue", import.meta.url), "utf8");
@@ -110,8 +111,10 @@ test("conversation detail renders retained image and file metadata without a UI 
   assert.match(attachments, /height: 26px;[\s\S]*font-size: 13px/);
   assert.match(attachments, /width: 18px; height: 18px; flex: 0 0 18px/);
   assert.match(attachments, /sessions\.timeline\.image/);
-  assert.match(attachments, /class="ai-session-compact-image-tooltip"/);
-  assert.match(attachments, /\.ai-session-compact-image-tooltip\) \{[^}]*padding: 0;/);
+  assert.match(attachments, /<AiSessionImageHoverContent :src="imageState\(attachment\)\.src"/);
+  assert.match(imageHover, /class="ai-session-compact-image-tooltip border-0 p-0"/);
+  assert.match(imageHover, /\.ai-session-compact-image-tooltip\) \{[^}]*padding: 0;/);
+  assert.match(imageHover, /\.ai-session-compact-image-tooltip img \{[^}]*border-radius: inherit;/);
   assert.match(attachments, /<TooltipProvider v-if="compact" :delay-duration="200">/);
   assert.match(attachments, /<AiSessionImagePreview/);
   assert.match(panel, /:user-messages="displayedPromptSnapshot\.userMessages"/);

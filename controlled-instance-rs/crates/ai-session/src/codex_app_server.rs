@@ -52,6 +52,7 @@ const THREAD_FORK_THROUGH_TURN_MIN_VERSION: [u64; 3] = [0, 143, 0];
 // the paginated `excludeTurns` fork path introduced by the 0.145 line, so older
 // artifacts must fail closed even if they expose thread/fork.
 const SIDE_CHAT_MIN_VERSION: [u64; 3] = [0, 145, 0];
+const MCP_EXPOSURE_SURFACES_MIN_VERSION: [u64; 3] = [0, 147, 0];
 const THREAD_SETTINGS_UPDATE_MIN_VERSION: [u64; 3] = [0, 133, 0];
 const NATIVE_TIMELINE_MIN_VERSION: [u64; 3] = [0, 145, 0];
 const STRUCTURED_TURN_TIMEOUT: Duration = Duration::from_secs(30);
@@ -1015,6 +1016,18 @@ impl CodexAppServerClient {
             .is_some_and(codex_thread_settings_update_supported)
     }
 
+    fn thread_config(
+        &self,
+        reasoning_effort: Option<&str>,
+        story_agent_tools: Option<&[String]>,
+    ) -> Map<String, Value> {
+        thread_config(
+            reasoning_effort,
+            story_agent_tools,
+            self.capability_version().as_deref(),
+        )
+    }
+
     /// Matches the Node adapter contract: provider reload is available when the
     /// client exposes the archive/unarchive/resume methods as a complete set.
     /// This client always implements all three, so the capability is stable
@@ -1675,7 +1688,7 @@ impl CodexAppServerClient {
         apply_permissions(&mut params, input.permission_mode);
         params.insert("ephemeral".to_string(), Value::Bool(false));
         let story_agent_tools = input.story_agent_tools.clone().unwrap_or_default();
-        let config = thread_config(
+        let config = self.thread_config(
             input
                 .reasoning_effort
                 .as_deref()
@@ -1743,7 +1756,7 @@ impl CodexAppServerClient {
         params.insert("model".to_string(), json!(model));
         params.insert("modelProvider".to_string(), json!(model_provider));
         let story_agent_tools = input.story_agent_tools.clone().unwrap_or_default();
-        let config = thread_config(
+        let config = self.thread_config(
             input
                 .reasoning_effort
                 .as_deref()
@@ -1801,7 +1814,7 @@ impl CodexAppServerClient {
             .as_ref()
             .map(codex_model_provider_for_selection);
         let story_agent_tools = input.story_agent_tools.clone().unwrap_or_default();
-        let config = thread_config(
+        let config = self.thread_config(
             input
                 .reasoning_effort
                 .as_deref()
@@ -1951,7 +1964,7 @@ impl CodexAppServerClient {
         if let Some(model_provider) = options.model_provider {
             params.insert("modelProvider".to_string(), json!(model_provider));
         }
-        let config = thread_config(
+        let config = self.thread_config(
             options.reasoning_effort.as_deref(),
             options.story_agent_tools.as_deref(),
         );
@@ -5861,6 +5874,7 @@ fn temporary_thread_disabled_config() -> serde_json::Map<String, Value> {
 fn thread_config(
     reasoning_effort: Option<&str>,
     story_agent_tools: Option<&[String]>,
+    codex_version: Option<&str>,
 ) -> Map<String, Value> {
     let mut config = Map::new();
     if let Some(reasoning_effort) = reasoning_effort {
@@ -5879,6 +5893,19 @@ fn thread_config(
                 "mcp_servers.task_handoff.enabled_tools".to_string(),
                 json!(tools),
             );
+            if codex_version
+                .and_then(parse_version_components)
+                .is_some_and(|parsed| {
+                    parsed.version > MCP_EXPOSURE_SURFACES_MIN_VERSION
+                        || (parsed.version == MCP_EXPOSURE_SURFACES_MIN_VERSION
+                            && parsed.prerelease.is_none())
+                })
+            {
+                config.insert(
+                    "mcp_servers.task_handoff.omit_tools_from".to_string(),
+                    json!(["deferred", "code_mode"]),
+                );
+            }
         }
     }
     config
@@ -8273,13 +8300,35 @@ mod tests {
 
     #[test]
     fn codex_story_tool_config_disables_mcp_when_the_tool_list_is_empty() {
-        let empty = thread_config(None, Some(&[]));
+        let empty = thread_config(None, Some(&[]), Some("0.165.0"));
         assert_eq!(empty["mcp_servers.task_handoff.enabled"], false);
-        assert!(!empty.contains_key("mcp_servers.task_handoff.enabled_tools"));
+        assert_eq!(empty.len(), 1);
 
-        let omitted = thread_config(None, None);
-        assert!(!omitted.contains_key("mcp_servers.task_handoff.enabled"));
-        assert!(!omitted.contains_key("mcp_servers.task_handoff.enabled_tools"));
+        assert!(thread_config(None, None, Some("0.165.0")).is_empty());
+    }
+
+    #[test]
+    fn codex_story_tool_config_uses_direct_exposure_on_supported_versions() {
+        let tools = ["story_list_content".to_string()];
+        for version in ["0.147.0", "codex-cli/0.165.0 (Darwin)"] {
+            let config = thread_config(None, Some(&tools), Some(version));
+            assert_eq!(
+                config["mcp_servers.task_handoff.enabled_tools"],
+                json!(tools),
+            );
+            assert_eq!(
+                config["mcp_servers.task_handoff.omit_tools_from"],
+                json!(["deferred", "code_mode"]),
+            );
+        }
+        for version in [None, Some("0.146.0"), Some("0.147.0-alpha.1")] {
+            let config = thread_config(None, Some(&tools), version);
+            assert_eq!(
+                config["mcp_servers.task_handoff.enabled_tools"],
+                json!(tools),
+            );
+            assert!(!config.contains_key("mcp_servers.task_handoff.omit_tools_from"));
+        }
     }
 
     #[derive(Default)]

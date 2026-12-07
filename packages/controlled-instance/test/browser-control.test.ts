@@ -162,6 +162,26 @@ test("an AI Session can request instance access and wait for the approval center
   assert.deepEqual(states, ["pending", "approved"]);
 });
 
+test("CDP access can request a desktop source and wait until it is ready", async () => {
+  const service = new BrowserControlService();
+  const events: string[] = [];
+  service.subscribe((event) => events.push(event.type));
+
+  const waiting = service.waitForReadySource(1_000);
+  service.requestCdpSourceEnsure();
+  const source = registerSource(service);
+  syncSource(service, source, []);
+
+  assert.equal(await waiting, true);
+  assert.ok(events.includes("browser.cdp-access.source-ensure-requested"));
+  assert.equal(await service.waitForReadySource(1), true);
+});
+
+test("CDP access source waiting is bounded when no desktop source appears", async () => {
+  const service = new BrowserControlService();
+  assert.equal(await service.waitForReadySource(1), false);
+});
+
 test("a pending access request adopts a newer expected Control Plane without changing identity", () => {
   const service = new BrowserControlService();
   const changes: Array<Record<string, unknown>> = [];

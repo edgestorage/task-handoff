@@ -683,12 +683,19 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
           ...(params.filter ? { filter: params.filter } : {}),
         }
         : undefined;
-      respond({ id, result: {} });
-      if (!connection.autoAttach) return;
+      if (!connection.autoAttach) {
+        respond({ id, result: {} });
+        return;
+      }
+      // Chrome emits attachedToTarget for existing targets before acknowledging
+      // Target.setAutoAttach. Playwright's connectOverCDP returns as soon as the
+      // acknowledgement arrives, so response-first ordering makes an immediate
+      // context.pages() read observe zero pages until the async attach finishes.
       for (const page of service.allPages()) {
         await autoAttachTarget(connection, embeddedBrowserTargetInfoFromPage(page, connection.targetSessions.has(page.tabRef)));
       }
       syncDiscovery(connection);
+      respond({ id, result: {} });
       return;
     }
     if (method === "Target.getTargets") {

@@ -1,4 +1,5 @@
 mod attachment_source;
+mod tool_image;
 
 use axum::{
     body::{to_bytes, Body, Bytes},
@@ -504,6 +505,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/ai-sessions/{id}/turns/{turn_id}/tool-activity",
             get(ai_session_tool_activity_window),
+        )
+        .route(
+            "/api/ai-sessions/{id}/turns/{turn_id}/tool-activity/{activity_id}/image",
+            get(ai_session_tool_activity_image),
         )
         .route(
             "/api/ai-sessions/{id}/turns/{turn_id}",
@@ -13523,6 +13528,80 @@ async fn ai_session_tool_activity_window(
     }
 }
 
+async fn ai_session_tool_activity_image(
+    State(state): State<AppState>,
+    Path((id, turn_id, activity_id)): Path<(String, String, String)>,
+) -> Response {
+    use controlled_instance_protocol::{AiSessionTimelineActivityStatus, AiSessionTimelineItem};
+
+    let timeline = match state
+        .ai_session_controller
+        .turn_timeline(&id, &turn_id)
+        .await
+    {
+        Ok(timeline) => timeline,
+        Err(error) => return ai_session_provider_error(error),
+    };
+    let unavailable = || {
+        api_error(
+            StatusCode::NOT_FOUND,
+            "AI_SESSION_TOOL_IMAGE_UNAVAILABLE",
+            "Tool image is unavailable.",
+        )
+    };
+    let activity = timeline
+        .items
+        .iter()
+        .find(|item| item.id() == activity_id && item.turn_id() == turn_id);
+    let Some(AiSessionTimelineItem::Activity {
+        activity_kind,
+        status,
+        paths,
+        ..
+    }) = activity
+    else {
+        return unavailable();
+    };
+    if activity_kind != "imageView"
+        || matches!(
+            status,
+            Some(
+                AiSessionTimelineActivityStatus::Running | AiSessionTimelineActivityStatus::Failed
+            )
+        )
+    {
+        return unavailable();
+    }
+    let Some(path) = paths.as_ref().and_then(|paths| paths.first()) else {
+        return unavailable();
+    };
+    let session = state.ai_sessions.get(&id);
+    let cwd = session.as_ref().and_then(|session| session.cwd.as_deref());
+    let Some((mime, size, file)) = tool_image::open(path, cwd).await else {
+        return unavailable();
+    };
+    let stream = futures_util::stream::try_unfold(file.take(size), |mut file| async move {
+        let mut buffer = vec![0_u8; 64 * 1024];
+        let read = file.read(&mut buffer).await?;
+        buffer.truncate(read);
+        Ok::<_, io::Error>((read > 0).then(|| (Bytes::from(buffer), file)))
+    });
+    (
+        [
+            (header::CONTENT_TYPE, mime.to_owned()),
+            (header::CONTENT_LENGTH, size.to_string()),
+            (header::CACHE_CONTROL, "private, no-store".to_owned()),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned()),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; sandbox".to_owned(),
+            ),
+        ],
+        Body::from_stream(stream),
+    )
+        .into_response()
+}
+
 #[derive(Debug, serde::Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct AiSessionTimelineSyncRequest {
@@ -22558,6 +22637,85 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ai_session_tool_image_is_scoped_to_the_recorded_activity() {
+        use sha2::{Digest, Sha256};
+
+        let (state, root) = test_state();
+        let session_id = "ses_0000000000005";
+        let mut session = ai_session_record(session_id, "aps_0000000000005");
+        let workspace = root.path().join("workspace");
+        std::fs::create_dir(&workspace).unwrap();
+        session.cwd = Some(workspace.to_string_lossy().into_owned());
+        state.ai_sessions.save(session).unwrap();
+
+        let image_path = root.path().join("tool-screenshot.png");
+        let png = hex::decode("89504e470d0a1a0a0000000d4948445200000001000000010804000000b51c0c020000000b4944415478da63fcff1f0003030200ef9a36240000000049454e44ae426082").unwrap();
+        std::fs::write(&image_path, &png).unwrap();
+        let timeline_dir = state
+            .config
+            .storage_paths
+            .data_dir
+            .join("ai-session-timeline/codex");
+        std::fs::create_dir_all(&timeline_dir).unwrap();
+        let key = hex::encode(Sha256::digest(b"provider-thread"));
+        let activity = |id: &str, kind: &str, status: &str| {
+            json!({
+                "id": id, "turnId": "provider-turn-1", "type": "activity", "activityKind": kind,
+                "title": "View image", "status": status, "paths": [&image_path]
+            })
+        };
+        std::fs::write(
+            timeline_dir.join(format!("{key}.json")),
+            serde_json::to_vec(&json!({
+                "schemaVersion": 1, "providerSessionId": "provider-thread", "items": [
+                    activity("image_1", "imageView", "completed"),
+                    activity("command_1", "commandExecution", "completed"),
+                    activity("failed", "imageView", "failed")
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        state
+            .ai_session_controller
+            .register_provider(Arc::new(DurableTimelineProvider(
+                state.ai_session_timeline.as_ref().clone(),
+            )));
+        let app = router(state);
+        let read = |turn_id: &str, activity_id: &str| {
+            app.clone().oneshot(Request::builder().uri(format!(
+                "/api/ai-sessions/{session_id}/turns/{turn_id}/tool-activity/{activity_id}/image?path=ignored"
+            )).body(Body::empty()).unwrap())
+        };
+        let response = read("provider-turn-1", "image_1").await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "image/png");
+        assert_eq!(
+            response.headers()[header::X_CONTENT_TYPE_OPTIONS],
+            "nosniff"
+        );
+        assert_eq!(
+            to_bytes(response.into_body(), 1024).await.unwrap().as_ref(),
+            png
+        );
+        for (turn, id) in [
+            ("provider-turn-1", "command_1"),
+            ("provider-turn-1", "failed"),
+            ("provider-turn-2", "image_1"),
+        ] {
+            assert_eq!(
+                read(turn, id).await.unwrap().status(),
+                StatusCode::NOT_FOUND
+            );
+        }
+        std::fs::remove_file(image_path).unwrap();
+        assert_eq!(
+            read("provider-turn-1", "image_1").await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    #[tokio::test]
     async fn ai_session_timeline_reads_syncs_and_scopes_turns() {
         use sha2::{Digest, Sha256};
 
@@ -27306,8 +27464,7 @@ mod tests {
             ))
             .await
             .expect("auto attach");
-        let auto_attached = browser_cdp_response(&mut client, 9).await;
-        assert!(auto_attached["result"].is_object());
+        // Chrome acknowledges setAutoAttach only after existing targets are attached.
         let attached = next_browser_cdp_json(&mut client).await;
         assert_eq!(attached["method"], "Target.attachedToTarget");
         assert_eq!(
@@ -27316,6 +27473,8 @@ mod tests {
         );
         assert_eq!(attached["params"]["targetInfo"]["attached"], true);
         assert_eq!(attached["params"]["waitingForDebugger"], true);
+        let auto_attached = browser_cdp_response(&mut client, 9).await;
+        assert!(auto_attached["result"].is_object());
         let attached_session = attached["params"]["sessionId"]
             .as_str()
             .expect("attached session")

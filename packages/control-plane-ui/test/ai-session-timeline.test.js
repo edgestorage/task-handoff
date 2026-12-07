@@ -1103,6 +1103,24 @@ test("Timeline history reads are disclosure-driven, including v0.0.28 session-re
   assert.match(presentation, /const existing = activeTurnTimelineLoads\.get\(key\);\s*if \(existing\) return existing;/);
 });
 
+test("live and historical image tools share the attachment preview on demand", () => {
+  const component = (name) => fs.readFileSync(new URL(`../src/components/ai-session/${name}.vue`, import.meta.url), "utf8");
+  for (const name of ["AiSessionToolActivity", "AiSessionTurnHistory"]) {
+    assert.match(component(name), /<AiSessionActivityGroup[^>]+:instance-id="instanceId" :session-id="sessionId"/);
+  }
+  const group = component("AiSessionActivityGroup");
+  assert.match(group, /<AiSessionToolImagePreview[\s\S]*?<button[^>]+aria-haspopup="dialog" @click="openPreview"/);
+  assert.match(group, /activity\.activityKind !== "imageView"/);
+  assert.match(group, /turns\/\$\{encodeURIComponent\(activity\.turnId\)\}\/tool-activity\/\$\{encodeURIComponent\(activity\.id\)\}\/image/);
+  const toolImage = component("AiSessionToolImagePreview");
+  assert.match(toolImage, /@update:open="setHovering"/);
+  assert.match(toolImage, /if \(hovering\.value\) load\(\)/);
+  assert.match(toolImage, /<AiSessionImageHoverContent :src="image\?\.src"/);
+  assert.match(toolImage, /<AiSessionImagePreview v-if="open" :open="open" :src="image\?\.src"[^>]+@update:open="closePreview"/);
+  assert.match(toolImage, /trigger\?\.focus\(\{ preventScroll: true \}\)/);
+  assert.match(toolImage, /sessions\.timeline\.attachmentMissing/);
+});
+
 test("selected Turn watchers trust the authoritative index revision before issuing a body read", () => {
   const panel = fs.readFileSync(panelUrl, "utf8");
   const board = fs.readFileSync(new URL("../src/apps/control-plane/ai-board/AiSessionBoardView.vue", import.meta.url), "utf8");
@@ -1280,7 +1298,7 @@ test("conversation Timeline composes every turn from the same compact result com
   assert.match(group, /\.ai-session-activity-group-summary\[aria-expanded="false"\] \.ai-session-activity-group-chevron \{ transform: rotate\(-90deg\); \}/);
   assert.match(group, /v-if="groupVisible" class="ai-session-activity-list"/);
   assert.match(group, /<Transition[\s\S]*name="activity-disclosure"[\s\S]*@before-enter="prepareDisclosureEnter"[\s\S]*@after-leave="finishDisclosureLeave"/);
-  assert.match(group, /<button v-if="hasDetails\(activity\)" type="button" class="ai-session-activity-item-head" :aria-expanded="activityOpen\(activity\)"/);
+  assert.match(group, /<button v-else-if="hasDetails\(activity\)" type="button" class="ai-session-activity-item-head" :aria-expanded="activityOpen\(activity\)"/);
   assert.doesNotMatch(group, /<strong>\{\{ activity\.title \}\}<\/strong>/);
   assert.match(group, /ai-session-activity-title[\s\S]*font-weight: 400;/);
   assert.match(group, /\.ai-session-activity-item-head \{[\s\S]*font-size: 14px;/);

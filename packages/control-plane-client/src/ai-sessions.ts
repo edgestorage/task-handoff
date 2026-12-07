@@ -164,6 +164,7 @@ export function createControlPlaneAiSessionsApi(transport: ControlPlaneClientTra
     (await transport.request(path, DataSchema(schema), init)).data
   );
   const sessionRoute = (instanceId: string, sessionId: string) => `/api/controlled-instances/${encodeURIComponent(instanceId)}/ai-sessions/${encodeURIComponent(sessionId)}`;
+  const toolActivityRoute = (instanceId: string, sessionId: string, turnId: string) => `${sessionRoute(instanceId, sessionId)}/turns/${encodeURIComponent(turnId)}/tool-activity`;
   const hierarchyQuery = (consumer?: AiSessionAuthorityConsumerOptions) => {
     const query = new URLSearchParams({ hierarchy: "subagents", nextInputSuggestion: "1" });
     if (consumer?.sideChats) query.set("sideChats", "1");
@@ -240,7 +241,11 @@ export function createControlPlaneAiSessionsApi(transport: ControlPlaneClientTra
       return requestData(`${sessionRoute(instanceId, aiSessionId)}/turns/${encodeURIComponent(turnId)}/timeline${query}`, CompatibleAiSessionTurnTimelineReadSchema, { signal });
     },
     toolActivity(instanceId: string, aiSessionId: string, turnId: string, signal?: AbortSignal) {
-      return requestData(`${sessionRoute(instanceId, aiSessionId)}/turns/${encodeURIComponent(turnId)}/tool-activity`, AiSessionToolActivityWindowSchema, { signal });
+      return requestData(toolActivityRoute(instanceId, aiSessionId, turnId), AiSessionToolActivityWindowSchema, { signal });
+    },
+    async toolActivityImage(instanceId: string, sessionId: string, turnId: string, activityId: string, signal?: AbortSignal) {
+      if (!transport.requestBinary) throw binaryUnsupported();
+      return transport.requestBinary(`${toolActivityRoute(instanceId, sessionId, turnId)}/${encodeURIComponent(activityId)}/image`, { signal });
     },
     syncTimeline(instanceId: string, aiSessionId: string, knownItems: ReadonlyArray<{ id: string; revision: string }>, signal?: AbortSignal) {
       const input = AiSessionTimelineSyncInputSchema.parse({ knownItems });
@@ -439,9 +444,9 @@ export function createControlPlaneAiSessionsApi(transport: ControlPlaneClientTra
     searchMentionFiles(instanceId: string, sessionId: string, query: string, signal?: AbortSignal) {
       return requestData(`${sessionRoute(instanceId, sessionId)}/mentions/files`, AiSessionMentionFileSearchSchema, jsonRequest("POST", { query }, signal));
     },
-    async attachmentContent(instanceId: string, sessionId: string, messageId: string, attachmentId: string) {
+    async attachmentContent(instanceId: string, sessionId: string, messageId: string, attachmentId: string, signal?: AbortSignal) {
       if (!transport.requestBinary) throw binaryUnsupported();
-      return transport.requestBinary(`${sessionRoute(instanceId, sessionId)}/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}/content`);
+      return transport.requestBinary(`${sessionRoute(instanceId, sessionId)}/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}/content`, signal ? { signal } : undefined);
     },
   };
 }

@@ -29,6 +29,8 @@
       <AiSessionTurnHistory
         :key="turnId"
         :nodes="activityHistory"
+        :instance-id="instanceId"
+        :session-id="session.id"
         :loading="activityHistoryStatus === 'loading'"
         :loadable="activityHistoryStatus === 'idle' || activityHistoryStatus === 'stale'"
         :error="activityHistoryError"
@@ -65,6 +67,8 @@
 
       <AiSessionToolActivity
         v-if="isLatest && active"
+        :instance-id="instanceId"
+        :session-id="session.id"
         :current-tool="session.currentTool"
         :phase="session.phase"
         :status="session.status"

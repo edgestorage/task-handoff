@@ -1,7 +1,11 @@
 import { Pause, Pencil, Play, Target, Trash2 } from 'lucide-react-native';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { AiSessionGoal } from '@task-handoff/protocol/ai-sessions';
+import {
+  aiSessionGoalElapsedSeconds,
+  type AiSessionGoalClockAnchor,
+} from '@task-handoff/control-plane-client';
 
 import { useI18n, type Translate } from '../i18n';
 import { useMobileTheme, type MobileThemeColors } from '../components/theme';
@@ -35,6 +39,31 @@ export function formatSessionGoalDuration(seconds: number, t: Translate) {
     minutes ? t('sessions.goal.minutes', { count: minutes }) : '',
     remainingSeconds ? t('sessions.goal.seconds', { count: remainingSeconds }) : '',
   ].filter(Boolean).join(' ');
+}
+
+function GoalUsageText({ goal, t, testID, tokens }: {
+  goal: AiSessionGoal;
+  t: Translate;
+  testID: string;
+  tokens: string;
+}) {
+  const { colors } = useMobileTheme();
+  const [observedAt] = useState(() => Date.now());
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (goal.status !== 'active') return;
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, [goal.status]);
+
+  const anchor: AiSessionGoalClockAnchor = {
+    seconds: Math.max(0, Math.floor(goal.timeUsedSeconds)),
+    observedAt,
+    objective: goal.objective,
+    status: goal.status,
+  };
+  const usageLabel = [tokens, formatSessionGoalDuration(aiSessionGoalElapsedSeconds(goal, anchor, now), t)].filter(Boolean).join(' · ');
+  return <Text numberOfLines={1} style={[styles.usage, { color: colors.textMuted }]} testID={testID}>{usageLabel}</Text>;
 }
 
 export function SessionGoalBar({
@@ -120,7 +149,13 @@ export function SessionGoalBar({
     >
       <View style={styles.detailRow} testID="session-goal-detail">
         <Text numberOfLines={expanded ? undefined : 1} style={[styles.objective, { color: colors.text }]}>{goal.objective}</Text>
-        <Text numberOfLines={1} style={[styles.usage, { color: colors.textMuted }]} testID="session-goal-usage">{usageLabel}</Text>
+        <GoalUsageText
+          key={JSON.stringify([goal.objective, goal.status, goal.timeUsedSeconds])}
+          goal={goal}
+          t={t}
+          testID="session-goal-usage"
+          tokens={tokens}
+        />
       </View>
     </Pressable>
   </View>;

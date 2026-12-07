@@ -43,6 +43,7 @@ export const EMBEDDED_BROWSER_SCREENSHOT_MAX_DIMENSION = 4_096;
 export const EMBEDDED_BROWSER_CDP_ACCESS_TTL_MS = 8 * 60 * 60 * 1000;
 export const EMBEDDED_BROWSER_ACCESS_REQUEST_TTL_MS = 5 * 60_000;
 export const EMBEDDED_BROWSER_ACCESS_WAIT_MS = 10_000;
+export const EMBEDDED_BROWSER_SOURCE_READY_WAIT_MS = 10_000;
 
 export const EMBEDDED_BROWSER_FRAME_TYPES = Object.freeze({
   open: 1,
@@ -1038,6 +1039,12 @@ export const EmbeddedBrowserAccessRequestChangedEventSchema = z.object({
   revision: z.number().int().nonnegative(),
 }).strip();
 export type EmbeddedBrowserAccessRequestChangedEvent = z.infer<typeof EmbeddedBrowserAccessRequestChangedEventSchema>;
+
+export const EmbeddedBrowserCdpSourceEnsureRequestedEventSchema = z.object({
+  type: z.literal("browser.cdp-access.source-ensure-requested"),
+  requestedAt: z.string().datetime(),
+}).strip();
+export type EmbeddedBrowserCdpSourceEnsureRequestedEvent = z.infer<typeof EmbeddedBrowserCdpSourceEnsureRequestedEventSchema>;
 
 export const EmbeddedBrowserCdpAccessSchema = z.object({
   httpEndpoint: z.string().url().max(2_048),

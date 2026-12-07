@@ -76,6 +76,7 @@ const FULL_HISTORY_FORK_MIN_VERSION = [0, 129, 0] as const;
 // paginated `excludeTurns` fork path introduced by the managed 0.145 line, so
 // older app-servers must keep the side-chat action hidden.
 const SIDE_CHAT_MIN_VERSION = [0, 145, 0] as const;
+const MCP_EXPOSURE_SURFACES_MIN_VERSION = [0, 147, 0] as const;
 // Compatibility for v0.0.21: managed Codex 0.144.x creates legacy-history
 // threads. Starting with v0.0.22, capable Codex versions are asked to create
 // paginated threads so Codex owns the authoritative Timeline history.
@@ -134,11 +135,6 @@ function disabledCodexMcpServerConfig(serverNames: string[]): JsonValue {
     }
     return [`mcp_servers.${name}.enabled`, false];
   }));
-}
-
-function codexThreadConfigParam(reasoningEffort?: string, storyAgentTools?: AiSessionAgentToolName[]) {
-  const config = codexThreadConfig(reasoningEffort, storyAgentTools);
-  return Object.keys(config).length > 0 ? { config } : {};
 }
 
 export function parseCodexCliVersion(output: string) {
@@ -379,7 +375,7 @@ export class CodexAppServerClient extends EventEmitter {
       ...(options.developerInstructions ? { developerInstructions: options.developerInstructions } : {}),
       ephemeral: false,
       ...(options.historyMode ? { historyMode: options.historyMode } : {}),
-      ...codexThreadConfigParam(options.reasoningEffort, options.storyAgentTools),
+      ...this.threadConfigParam(options.reasoningEffort, options.storyAgentTools),
       ...(options.dynamicTools ? { dynamicTools: options.dynamicTools } : {}),
       sessionStartSource: "startup",
       threadSource: "user",
@@ -412,6 +408,15 @@ export class CodexAppServerClient extends EventEmitter {
    */
   private capabilityVersion() {
     return this.serverUserAgent || this.resolvedVersion;
+  }
+
+  private threadConfigParam(reasoningEffort?: string, storyAgentTools?: AiSessionAgentToolName[]) {
+    const userAgent = this.capabilityVersion();
+    const version = codexVersion(userAgent);
+    const comparison = version ? compareVersion(version, MCP_EXPOSURE_SURFACES_MIN_VERSION) : -1;
+    const directStoryMcp = comparison > 0 || (comparison === 0 && !/0\.147\.0-/.test(userAgent ?? ""));
+    const config = codexThreadConfig(reasoningEffort, storyAgentTools, directStoryMcp);
+    return Object.keys(config).length > 0 ? { config } : {};
   }
 
   /** Resolves the app-server artifact version once; callers may warm it before start(). */
@@ -501,7 +506,7 @@ export class CodexAppServerClient extends EventEmitter {
         ...(options.model ? { model: options.model } : {}),
         ...(options.modelProvider ? { modelProvider: options.modelProvider } : {}),
         ...(options.developerInstructions ? { developerInstructions: options.developerInstructions } : {}),
-        ...codexThreadConfigParam(options.reasoningEffort, options.storyAgentTools),
+        ...this.threadConfigParam(options.reasoningEffort, options.storyAgentTools),
         ephemeral: options.ephemeral === true,
         ...(options.excludeTurns === true ? { excludeTurns: true } : {}),
       });
@@ -727,7 +732,7 @@ export class CodexAppServerClient extends EventEmitter {
       threadId,
       ...(options.model ? { model: options.model } : {}),
       ...(options.modelProvider ? { modelProvider: options.modelProvider } : {}),
-      ...codexThreadConfigParam(options.reasoningEffort, options.storyAgentTools),
+      ...this.threadConfigParam(options.reasoningEffort, options.storyAgentTools),
     });
     return result.thread && typeof result.thread === "object"
       ? withThreadModelResult(result.thread as CodexThread, result)

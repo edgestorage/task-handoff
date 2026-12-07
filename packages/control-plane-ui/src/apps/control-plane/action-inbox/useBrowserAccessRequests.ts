@@ -5,9 +5,10 @@ import {
   getBrowserControlAccess,
   grantBrowserControlAccess,
 } from "../../../api/browserControl";
-import { ensureDesktopBrowserAgentControl } from "../../../lib/desktopBridge";
+import { ensureDesktopBrowserAgentControl, logDesktopBrowserDiagnostic } from "../../../lib/desktopBridge";
 import {
   BROWSER_ACCESS_REQUEST_CHANGED_EVENT,
+  BROWSER_CDP_SOURCE_ENSURE_REQUESTED_EVENT,
   type BrowserCreationEventDetail,
 } from "../instance-detail/browserCreationEvents";
 import {
@@ -57,11 +58,16 @@ export function useBrowserAccessRequests(
     const attemptKey = `${item.request.requestRef}:${item.request.revision}`;
     if (autoApprovalAttempts.has(attemptKey)) return;
     autoApprovalAttempts.add(attemptKey);
+    logDesktopBrowserDiagnostic(`browser access auto approval ensure start request=${item.request.requestRef}`, instance.id);
     try {
       // The request can only be satisfied when this desktop actually exposes a
       // CDP-capable embedded browser for the instance. If registration fails,
       // leave the request in the inbox for explicit human approval.
       const control = await ensureDesktopBrowserAgentControl(instance.id);
+      logDesktopBrowserDiagnostic(
+        `browser access auto approval ensure result ok=${control.ok} code=${control.code || ""} ready=${control.ready === undefined ? "" : control.ready}`,
+        instance.id,
+      );
       if (
         !control.ok
         || !enabled()
@@ -72,6 +78,7 @@ export function useBrowserAccessRequests(
         requestRef: item.request.requestRef,
         expectedRevision: item.request.revision,
       });
+      logDesktopBrowserDiagnostic(`browser access auto approval granted request=${item.request.requestRef}`, instance.id);
       if (enabled()) await refreshInstance(instance, { force: true });
     } catch {
       // Keep the pending card. A failed automatic attempt must not hide the
@@ -135,7 +142,41 @@ export function useBrowserAccessRequests(
     if (instance) void refreshInstance(instance, { force: true });
   }
 
+  function handleCdpSourceEnsureRequested(event: Event) {
+    const detail = (event as CustomEvent<BrowserCreationEventDetail>).detail;
+    if (!detail?.instanceId) return;
+    const instance = instances().find((entry) => entry.id === detail.instanceId);
+    if (!instance || !isBrowserAccessRequestEligible(instance)) return;
+    logDesktopBrowserDiagnostic("browser cdp access source ensure requested", instance.id);
+    void ensureDesktopBrowserAgentControl(instance.id).then((control) => {
+      logDesktopBrowserDiagnostic(
+        `browser cdp access source ensure result ok=${control.ok} code=${control.code || ""} ready=${control.ready === undefined ? "" : control.ready}`,
+        instance.id,
+      );
+    }).catch((error) => {
+      logDesktopBrowserDiagnostic(
+        `browser cdp access source ensure failed error=${error instanceof Error ? error.message : String(error)}`,
+        instance.id,
+      );
+    });
+  }
+
   async function approve(item: BrowserAccessRequestItem) {
+    // Approval wakes the Agent immediately. Register the local desktop source
+    // first so the issued CDP token cannot race a source that does not exist.
+    // Web-only panels have no desktop bridge; they must still be able to approve.
+    logDesktopBrowserDiagnostic(`browser access manual approval ensure start request=${item.request.requestRef}`, item.instanceId);
+    await ensureDesktopBrowserAgentControl(item.instanceId).then((control) => {
+      logDesktopBrowserDiagnostic(
+        `browser access manual approval ensure result ok=${control.ok} code=${control.code || ""} ready=${control.ready === undefined ? "" : control.ready}`,
+        item.instanceId,
+      );
+    }).catch((error) => {
+      logDesktopBrowserDiagnostic(
+        `browser access manual approval ensure failed error=${error instanceof Error ? error.message : String(error)}`,
+        item.instanceId,
+      );
+    });
     await grantBrowserControlAccess(item.instanceId, {
       requestRef: item.request.requestRef,
       expectedRevision: item.request.revision,
@@ -155,9 +196,13 @@ export function useBrowserAccessRequests(
 
   onMounted(() => {
     window.addEventListener(BROWSER_ACCESS_REQUEST_CHANGED_EVENT, handleEvent);
+    window.addEventListener(BROWSER_CDP_SOURCE_ENSURE_REQUESTED_EVENT, handleCdpSourceEnsureRequested);
     void recover();
   });
-  onBeforeUnmount(() => window.removeEventListener(BROWSER_ACCESS_REQUEST_CHANGED_EVENT, handleEvent));
+  onBeforeUnmount(() => {
+    window.removeEventListener(BROWSER_ACCESS_REQUEST_CHANGED_EVENT, handleEvent);
+    window.removeEventListener(BROWSER_CDP_SOURCE_ENSURE_REQUESTED_EVENT, handleCdpSourceEnsureRequested);
+  });
   watch(
     () => browserAccessRecoveryKey(instances(), enabled()),
     () => void recover(),

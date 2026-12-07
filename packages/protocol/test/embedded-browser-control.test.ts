@@ -10,6 +10,7 @@ import {
   EmbeddedBrowserControlMessageDecoder,
   EmbeddedBrowserAccessViewSchema,
   EmbeddedBrowserAccessRequestChangedEventSchema,
+  EmbeddedBrowserCdpSourceEnsureRequestedEventSchema,
   EmbeddedBrowserCdpAccessResultSchema,
   EmbeddedBrowserCdpCommandSchema,
   EmbeddedBrowserCdpAccessSchema,
@@ -575,6 +576,10 @@ test("snapshot, delta, creation and result contracts are bounded and source-fenc
     state: "pending",
     revision: 0,
   }).state, "pending");
+  assert.equal(EmbeddedBrowserCdpSourceEnsureRequestedEventSchema.parse({
+    type: "browser.cdp-access.source-ensure-requested",
+    requestedAt: accessExpiresAt,
+  }).type, "browser.cdp-access.source-ensure-requested");
   assert.deepEqual(EmbeddedBrowserCdpAccessResultSchema.parse({
     status: "granted",
     httpEndpoint: "http://127.0.0.1:49221",

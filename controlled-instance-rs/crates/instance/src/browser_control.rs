@@ -269,6 +269,7 @@ struct BrowserControlInner {
     access_requests: HashMap<String, AccessRequestRecord>,
     pending_access_request_ref: Option<String>,
     access_changed: watch::Sender<u64>,
+    source_changed: watch::Sender<u64>,
     cdp_tokens: HashMap<String, CdpAccessTokenRecord>,
     history: VecDeque<RegistryHistoryEntry>,
     events: VecDeque<BrowserControlEvent>,
@@ -292,6 +293,7 @@ impl BrowserControlService {
     pub fn new() -> Self {
         let (creation_changed, _) = watch::channel(0);
         let (access_changed, _) = watch::channel(0);
+        let (source_changed, _) = watch::channel(0);
         Self {
             inner: Mutex::new(BrowserControlInner {
                 registry_epoch: mint_entity_id("bep"),
@@ -305,6 +307,7 @@ impl BrowserControlService {
                 access_requests: HashMap::new(),
                 pending_access_request_ref: None,
                 access_changed,
+                source_changed,
                 cdp_tokens: HashMap::new(),
                 history: VecDeque::new(),
                 events: VecDeque::new(),
@@ -609,6 +612,9 @@ impl BrowserControlService {
         let page_host = source.registration.page_host;
         source.state = BrowserSourceState::Ready;
         record_source_event(&mut inner, source_ref, page_host, "ready");
+        inner
+            .source_changed
+            .send_modify(|revision| *revision = revision.wrapping_add(1));
         Ok(true)
     }
 
@@ -1160,6 +1166,38 @@ impl BrowserControlService {
             .cdp_tokens
             .values()
             .any(|record| record.session_ref == session_ref && record.expires_at > now)
+    }
+
+    pub fn request_cdp_source_ensure(&self) {
+        let mut inner = self.lock();
+        push_event(
+            &mut inner,
+            "browser.cdp-access.source-ensure-requested",
+            json!({ "requestedAt": Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true) }),
+        );
+    }
+
+    pub async fn wait_for_ready_source(&self, timeout: StdDuration) -> bool {
+        let mut changed = self.lock().source_changed.subscribe();
+        if !self.list_sources().is_empty() {
+            return true;
+        }
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return !self.list_sources().is_empty();
+            }
+            if tokio::time::timeout(remaining, changed.changed())
+                .await
+                .is_err()
+            {
+                return !self.list_sources().is_empty();
+            }
+            if !self.list_sources().is_empty() {
+                return true;
+            }
+        }
     }
 
     pub fn list_sources(&self) -> Vec<EmbeddedBrowserSource> {
@@ -3912,6 +3950,43 @@ mod tests {
         assert_eq!(
             service.validate_cdp_token(&service.issue_cdp_token("session_1").unwrap().0),
             Some("session_1".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn source_wait_wakes_when_the_desktop_source_becomes_ready() {
+        let service = Arc::new(BrowserControlService::new());
+        let waiting = {
+            let service = service.clone();
+            tokio::spawn(async move {
+                service
+                    .wait_for_ready_source(StdDuration::from_secs(1))
+                    .await
+            })
+        };
+        tokio::task::yield_now().await;
+        service.request_cdp_source_ensure();
+        assert!(service
+            .take_events()
+            .iter()
+            .any(|event| event.event_type == "browser.cdp-access.source-ensure-requested"));
+        let source = service.register_source(renderer_source()).unwrap();
+        sync_source(&service, &source, Vec::new());
+        assert!(waiting.await.unwrap());
+        assert!(
+            service
+                .wait_for_ready_source(StdDuration::from_millis(1))
+                .await
+        );
+    }
+
+    #[tokio::test]
+    async fn source_wait_is_bounded_when_no_desktop_source_appears() {
+        let service = BrowserControlService::new();
+        assert!(
+            !service
+                .wait_for_ready_source(StdDuration::from_millis(1))
+                .await
         );
     }
 

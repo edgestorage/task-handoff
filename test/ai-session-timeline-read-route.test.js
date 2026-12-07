@@ -112,10 +112,58 @@ async function createRuntime() {
   return {
     aiSessions,
     app,
+    dataRoot,
     restore,
     setItems(next) { items = next; },
   };
 }
+
+test("tool image bytes come from the recorded turn activity in the instance", async () => {
+  const { aiSessions, app, dataRoot, restore, setItems } = await createRuntime();
+  try {
+    const workspace = path.join(dataRoot, "workspace");
+    fs.mkdirSync(workspace);
+    const session = aiSessions.start({ agent: "codex", creationSource: "ai-session", status: "running", cwd: workspace });
+    const imagePath = path.join(dataRoot, "screenshot.png");
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aNiQAAAAASUVORK5CYII=", "base64");
+    fs.writeFileSync(imagePath, png);
+    fs.writeFileSync(path.join(workspace, "screenshot.png"), png);
+    const outsidePath = path.resolve(__dirname, "../build/icon.png");
+    const linkPath = path.join(dataRoot, "link.png");
+    fs.symlinkSync(outsidePath, linkPath, "file");
+    const htmlPath = path.join(dataRoot, "page.png");
+    fs.writeFileSync(htmlPath, "<html>not an image</html>");
+    const image = { id: "image_1", turnId: "turn_1", type: "activity", activityKind: "imageView", title: "View image", paths: [imagePath] };
+    setItems([
+      image,
+      { ...image, id: "relative", paths: ["screenshot.png"] },
+      { ...image, id: "command", activityKind: "commandExecution" },
+      { ...image, id: "failed", status: "failed" },
+      { ...image, id: "link", paths: [linkPath] },
+      { ...image, id: "html", paths: [htmlPath] },
+    ]);
+    const read = (activityId, turnId = "turn_1", query = "") => app.inject({
+      method: "GET", url: `/api/ai-sessions/${session.id}/turns/${turnId}/tool-activity/${activityId}/image${query}`,
+    });
+    for (const activityId of ["image_1", "relative"]) {
+      const response = await read(activityId, "turn_1", "?path=/untrusted.png");
+      assert.equal(response.statusCode, 200, response.body);
+      assert.equal(response.headers["content-type"], "image/png");
+      assert.equal(response.headers["x-content-type-options"], "nosniff");
+      assert.deepEqual(response.rawPayload, png);
+    }
+    for (const activityId of ["missing", "command", "failed", "link", "html"]) {
+      assert.equal((await read(activityId)).json().error.code, "AI_SESSION_TOOL_IMAGE_UNAVAILABLE", activityId);
+    }
+    assert.equal((await read("image_1", "turn_2")).statusCode, 404);
+    fs.unlinkSync(imagePath);
+    assert.equal((await read("image_1")).statusCode, 404);
+  } finally {
+    await app.close();
+    restore();
+    fs.rmSync(dataRoot, { recursive: true, force: true });
+  }
+});
 
 test("Controlled-instance Timeline reads use content revisions for conditional recovery", async () => {
   const { aiSessions, app, restore, setItems } = await createRuntime();

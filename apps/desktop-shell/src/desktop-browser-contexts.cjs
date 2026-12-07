@@ -25,6 +25,7 @@ class DesktopBrowserContextManager {
     this.contextDisposals = new Map();
     this.references = new Map();
     this.pendingPrepares = new Map();
+    this.pendingDownloadConfigs = new Map();
     this.senderGenerations = new Map();
     this.closed = false;
     const reapIntervalMs = options.reapIntervalMs ?? 30_000;
@@ -64,6 +65,12 @@ class DesktopBrowserContextManager {
       if (!this.isCurrentContext(context)) throw browserRelayUnavailable();
       const contextId = `browser_context_${crypto.randomUUID().replace(/-/g, "")}`;
       this.references.set(contextId, { key, context, senderId: input.senderId, lastSeenAt: this.now() });
+      const downloadKey = this.downloadConfigKey(input.senderId, input.instanceId);
+      const pendingDownloadConfig = this.pendingDownloadConfigs.get(downloadKey);
+      if (pendingDownloadConfig) {
+        context.downloadConfig = pendingDownloadConfig;
+        this.pendingDownloadConfigs.delete(downloadKey);
+      }
       return { contextId, partition: context.partition };
     } finally {
       const pending = (this.pendingPrepares.get(key) ?? 1) - 1;
@@ -234,8 +241,6 @@ class DesktopBrowserContextManager {
   }
 
   configureDownloads({ senderId, instanceId, behavior, downloadPath, eventsEnabled }) {
-    const context = this.contextForSenderInstance(senderId, instanceId);
-    if (!context) throw browserContextError("BROWSER_SOURCE_NOT_FOUND", "The browser context for downloads is unavailable.");
     if (!["default", "deny", "allow", "allowAndName"].includes(behavior)) {
       throw browserContextError("BROWSER_OPERATION_UNSUPPORTED", "The download behavior is not supported.");
     }
@@ -246,11 +251,20 @@ class DesktopBrowserContextManager {
         throw browserContextError("BROWSER_OPERATION_UNSUPPORTED", "CDP downloads require an absolute downloadPath.");
       }
     }
-    context.downloadConfig = {
+    const downloadConfig = {
       behavior,
       eventsEnabled: eventsEnabled === true,
       ...(resolvedDownloadPath ? { downloadPath: resolvedDownloadPath } : {}),
     };
+    const context = this.contextForSenderInstance(senderId, instanceId);
+    if (!context) {
+      // Playwright configures downloads immediately after connecting to CDP,
+      // before any page (and therefore browser context) may exist. Keep the
+      // configuration for the next context created by this sender.
+      this.pendingDownloadConfigs.set(this.downloadConfigKey(senderId, instanceId), downloadConfig);
+      return {};
+    }
+    context.downloadConfig = downloadConfig;
     return {};
   }
 
@@ -331,6 +345,10 @@ class DesktopBrowserContextManager {
     return undefined;
   }
 
+  downloadConfigKey(senderId, instanceId) {
+    return `${senderId}\0${instanceId}`;
+  }
+
   async release(contextId, senderId) {
     const reference = this.references.get(contextId);
     if (!reference || reference.senderId !== senderId) return false;
@@ -370,6 +388,9 @@ class DesktopBrowserContextManager {
 
   async releaseSender(senderId) {
     this.senderGenerations.set(senderId, (this.senderGenerations.get(senderId) ?? 0) + 1);
+    for (const key of this.pendingDownloadConfigs.keys()) {
+      if (key.startsWith(`${senderId}\0`)) this.pendingDownloadConfigs.delete(key);
+    }
     const ids = [...this.references].filter(([, reference]) => reference.senderId === senderId).map(([id]) => id);
     await Promise.all(ids.map((id) => this.release(id, senderId)));
   }

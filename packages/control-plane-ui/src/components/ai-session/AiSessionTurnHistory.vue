@@ -33,7 +33,7 @@
             >
               <MarkdownContent :content="node.message.text" :code-tools="markdownCodeTools" />
             </article>
-            <AiSessionActivityGroup v-else :activities="node.activities" />
+            <AiSessionActivityGroup v-else :activities="node.activities" :instance-id="instanceId" :session-id="sessionId" />
           </template>
         </div>
       </div>
@@ -65,6 +65,8 @@ import {
 
 const props = defineProps<{
   nodes: TimelineTurnNode[];
+  instanceId: string;
+  sessionId: string;
   loading?: boolean;
   loadable?: boolean;
   error?: string;

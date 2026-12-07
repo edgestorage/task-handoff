@@ -80,6 +80,17 @@ test("cloud and local actors use identical role permissions for every operation"
   }
 });
 
+test("tool image bytes require the same permission as attachment bytes", () => {
+  const base = "/api/controlled-instances/instance_a/ai-sessions/ai_a";
+  const toolImage = `${base}/turns/turn_a/tool-activity/image_a/image`;
+  const attachment = `${base}/messages/message_a/attachments/attachment_a/content`;
+  assert.equal(cloudRelayRouteReachable("GET", toolImage), true);
+  const { action, resource } = routeAuthorization("GET", toolImage);
+  assert.deepEqual({ action, resource }, routeAuthorization("GET", attachment));
+  assert.equal(can(sharedActor("viewer", ["ai-sessions:read", "attachments:read"]), action, resource), false);
+  assert.equal(can(sharedActor("operator", ["attachments:manage"]), action, resource), true);
+});
+
 test("shared event streams follow resolved permissions and unknown families fail closed", () => {
   const actor = sharedActor("role_custom", ["instances:read", "ai-sessions:read"]);
   for (const event of [

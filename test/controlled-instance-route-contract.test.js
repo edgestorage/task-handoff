@@ -15,7 +15,7 @@ const matrixPath = path.join(root, "controlled-instance-rs", "docs", "http-route
 const BASELINE_HEADING = "## `v0.0.47` compatibility baseline";
 const TARGET_HEADING = "## Target-current Node extensions after `v0.0.47`";
 const BASELINE_ROUTE_COUNT = 202;
-const TARGET_ROUTE_COUNT = 276;
+const TARGET_ROUTE_COUNT = 277;
 const FEATURE_DISABLED_FALLBACKS = new Set([
   "ANY /api/internal/node-agent/th-mini-apps",
   "ANY /api/internal/node-agent/th-mini-apps/*",
@@ -38,6 +38,7 @@ const POST_BASELINE_ROUTES = new Set([
   "GET /api/apps/sessions/{}/repository/files/content",
   "GET /api/apps/sessions/{}/terminal-snapshot",
   "GET /api/ai-sessions/{}/turns/{}/tool-activity",
+  "GET /api/ai-sessions/{}/turns/{}/tool-activity/{}/image",
   "POST /api/ai-sessions/{}/unread",
   "GET /api/ai-sessions/{}/side-chats",
   "POST /api/ai-sessions/{}/side-chats",

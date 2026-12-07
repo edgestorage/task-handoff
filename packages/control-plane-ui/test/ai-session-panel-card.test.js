@@ -355,7 +355,7 @@ test("mobile AI sessions keep detail visible and float the session list in a dis
   assert.match(panel, /watch\(\(\) => props\.instance\.id, \(\) => \{\s*sessionListOverlayOpen\.value = false;/);
   assert.doesNotMatch(panel, /if \(compact && !wasCompact\)[\s\S]*sessionListOverlayOpen\.value = true/);
   assert.match(panel, /<TooltipContent side="right" :side-offset="6">\{\{ t\("sessions\.panel\.sessionList"\) \}\}<\/TooltipContent>/);
-  assert.match(panel, /function selectSession\(sessionId: string\) \{[\s\S]*sessionListOverlayOpen\.value = false;[\s\S]*emit\("selectAiSession"/);
+  assert.match(panel, /function selectSession\(sessionId: string, instanceId = props\.instance\.id\) \{[\s\S]*sessionListOverlayOpen\.value = false;[\s\S]*emit\("selectAiSession"/);
   assert.doesNotMatch(panel, /mobilePane|data-mobile-pane|showMobileSessionList/);
   assert.match(styles, /:global\(\.session-ai-sidebar-overlay\) \{\s*background: rgb\(0 0 0 \/ 10%\);/);
   assert.match(panel, /top: `\$\{panelBounds\.top\.value\}px`[\s\S]*bottom: `calc\(100vh - \$\{panelBounds\.bottom\.value\}px\)`[\s\S]*left: `\$\{panelBounds\.left\.value\}px`[\s\S]*width: `\$\{Math\.min\(sidebarWidth\.value, Math\.max\(0, panelBounds\.width\.value - 40\)\)\}px`[\s\S]*padding: "0"/);
@@ -440,7 +440,7 @@ test("an unselected AI session defaults to the new-session surface", () => {
 
 test("entering an existing or new AI session focuses its visible composer", () => {
   assert.match(panel, /ref="newSessionComposerEl"[\s\S]*v-model="newSessionDraft"/);
-  assert.match(panel, /function selectSession\(sessionId: string\)[\s\S]*emit\("selectAiSession", props\.instance\.id, sessionId\);[\s\S]*composerEl\.value\?\.focus\(\)/);
+  assert.match(panel, /function selectSession\(sessionId: string, instanceId = props\.instance\.id\)[\s\S]*emit\("selectAiSession", instanceId, sessionId\);[\s\S]*composerEl\.value\?\.focus\(\)/);
   assert.match(panel, /function beginNewSession\(storyId\?: string\)[\s\S]*newSessionComposerEl\.value\?\.focus\(\)/);
   assert.match(panel, /\[\(\) => props\.instance\.id, showNewSession, \(\) => selectedSession\.value\?\.id, historyMode\][\s\S]*props\.creationMode === "preset"[\s\S]*creating \? newSessionComposerEl\.value : composerEl\.value/);
 });

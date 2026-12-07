@@ -8,8 +8,10 @@ import {
   composerHoverMentionSupported,
   createComposerHoverMentionController,
   hoverMentionListEntries,
+  searchAiSessionMentionCandidates,
   terminalHoverMentionCandidate,
 } from "../src/components/ai-session/hoverMention.ts";
+import { mentionMessageForBindings, replaceMentionToken } from "../src/components/ai-session/mentions.ts";
 
 const composer = fs.readFileSync(new URL("../src/components/ai-session/AiSessionComposer.vue", import.meta.url), "utf8");
 const composerMention = fs.readFileSync(new URL("../src/components/ai-session/AiSessionComposerMention.vue", import.meta.url), "utf8");
@@ -96,6 +98,35 @@ test("hover mention candidates use canonical AI Session and Terminal paths", () 
     url: "https://example.com/docs",
     pageHost: "main-page-pool",
   }), browserTargetCandidate);
+});
+
+test("creation lists recent sessions across instances and searches beyond the recent list", () => {
+  const localId = "inst_0000000000001";
+  const remoteId = "inst_0000000000002";
+  const sessions = Array.from({ length: 6 }, (_, index) => ({
+    id: `ses_search_${index}`,
+    cwd: "/workspace",
+    title: `Release ${index}`,
+    summary: index === 0 ? "Earlier planning" : "",
+    agent: "codex",
+    status: "idle",
+    updatedAt: `2026-12-07T00:0${index}:00Z`,
+  }));
+  const instances = [
+    { id: localId, name: "Local", aiSessions: { sessions: sessions.slice(1) } },
+    { id: remoteId, name: "Remote", aiSessions: { sessions: [sessions[0], {
+      ...sessions[5], id: "ses_side_chat", lineage: { kind: "side-chat" },
+    }] } },
+  ];
+  assert.deepEqual(searchAiSessionMentionCandidates(instances, localId, "").map(({ name }) => name), [
+    "Release 5", "Release 4", "Release 3", "Release 2", "Release 1",
+  ]);
+  const [candidate] = searchAiSessionMentionCandidates(instances, localId, "planning");
+  assert.equal(candidate.path, `session://${remoteId}/ses_search_0`);
+  const draft = replaceMentionToken({ value: "@planning", cursor: 9, trigger: "@", candidate, bindings: [] });
+  assert.deepEqual(mentionMessageForBindings(draft.value, draft.bindings).references, [{
+    kind: "ai-session", name: "Release 0", path: candidate.path,
+  }]);
 });
 
 test("hover mention controller holds the previous candidate while switching and after leave", (t) => {
@@ -259,6 +290,15 @@ test("composer mention tooltips reuse authoritative tab navigation", () => {
   assert.match(floatingDock, /:mention-open-path="\(path\) => emit\('openFile', path\)"/);
 });
 
+test("new-session mention navigation opens the target instead of staying on the creation form", () => {
+  const storyCreator = storyView.match(/<AiSessionPanel v-if="newSessionInstance"[^\n]*@session-created="finishStorySessionCreation">/)?.[0];
+  assert.match(storyCreator, /@select-ai-session="\(instanceId, sessionId\) => emit\('select-ai-session', instanceId, sessionId\)"/);
+  assert.match(instancePanel, /if \(!props\.creationOnly\) emit\("selectAiSession", props\.instance\.id, result\.aiSessionId\);/);
+  assert.match(instancePanel, /open: \(\) => selectSession\(target\.sessionId, target\.instanceId\)/);
+  assert.match(instancePanel, /function selectSession\(sessionId: string, instanceId = props\.instance\.id\) \{\s*newSessionOpen\.value = false;[\s\S]*?emit\("selectAiSession", instanceId, sessionId\);/);
+  assert.match(workbench, /provide\(aiSessionMentionInstancesKey, boardInstancesWithAiSessions\);/);
+  assert.match(workbench, /async function selectAiSessionTarget[\s\S]*?storySelection\.value = selection;[\s\S]*?setActiveInstance\(instanceId\);[\s\S]*?selectSession\("ai-sessions"\);/);
+});
 test("the hover mention badge overlays the editor without reserving input space", () => {
   assert.match(composer, /\.ai-session-composer__input-anchor \{\s*position: relative;[\s\S]*?\}/);
   assert.match(composer, /const inputHintReservesInputSpace = computed\(\(\) => \(\s*inputHintBadgeMode\.value === "suggestion" \|\| inputHintBadgeMode\.value === "suggestion-error"\s*\)\);/);

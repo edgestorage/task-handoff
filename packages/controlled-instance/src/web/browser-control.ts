@@ -327,6 +327,7 @@ export class BrowserControlService {
   private readonly accessRequests = new Map<string, AccessRequestRecord>();
   private pendingAccessRequestRef: string | undefined;
   private readonly accessWaiters = new Set<() => void>();
+  private readonly sourceWaiters = new Set<() => void>();
   private readonly cdpTokens = new Map<string, CdpAccessTokenRecord>();
   private readonly history: EmbeddedBrowserRegistryDelta[] = [];
   private readonly eventQueue: BrowserControlEvent[] = [];
@@ -637,6 +638,7 @@ export class BrowserControlService {
     }
     source.state = "ready";
     this.recordSourceEvent(sourceRef, source.registration.pageHost, "ready");
+    this.notifySourceWaiters();
     return true;
   }
 
@@ -849,6 +851,30 @@ export class BrowserControlService {
     const expiresAtMs = now + EMBEDDED_BROWSER_CDP_ACCESS_TTL_MS;
     this.cdpTokens.set(token, { sessionRef, accessRevision: this.accessState.revision, expiresAtMs });
     return { token, expiresAt: rfc3339(expiresAtMs) };
+  }
+
+  requestCdpSourceEnsure() {
+    this.pushEvent("browser.cdp-access.source-ensure-requested", { requestedAt: rfc3339(nowMs()) });
+  }
+
+  async waitForReadySource(timeoutMs: number): Promise<boolean> {
+    if (this.listSources().length > 0) return true;
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      const finish = (ready: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this.sourceWaiters.delete(waiter);
+        resolve(ready);
+      };
+      const waiter = () => {
+        if (this.listSources().length > 0) finish(true);
+      };
+      const timer = setTimeout(() => finish(this.listSources().length > 0), Math.max(0, timeoutMs));
+      timer.unref?.();
+      this.sourceWaiters.add(waiter);
+    });
   }
 
   validateCdpToken(token: string) {
@@ -1462,6 +1488,10 @@ export class BrowserControlService {
   private notifyAccessWaiters() {
     for (const waiter of [...this.accessWaiters]) waiter();
     this.accessWaiters.clear();
+  }
+
+  private notifySourceWaiters() {
+    for (const waiter of [...this.sourceWaiters]) waiter();
   }
 
   private waitForAccessChange(timeoutMs: number) {

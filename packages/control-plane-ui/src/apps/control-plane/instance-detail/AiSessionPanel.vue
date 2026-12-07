@@ -1507,7 +1507,7 @@
 
 <script setup lang="ts">
 import { aiSessionApprovalDecisions } from "../action-inbox/aiSessionApprovals";
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, type CSSProperties } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, type CSSProperties } from "vue";
 import { useElementBounding, useMediaQuery } from "@vueuse/core";
 import { useI18n } from "vue-i18n";
 import { formatRelativeTime } from "../../../i18n/presentation";
@@ -1581,7 +1581,7 @@ import AiSessionTimelineView from "../../../components/ai-session/AiSessionTimel
 import { aiSessionMentionNavigationTarget, aiSessionMentionSessionId, browserTabMentionNavigationTarget, terminalMentionAppSessionId, type AiSessionMentionReferenceAction } from "../../../components/ai-session/resourceMentionNavigation";
 import StoryPresetActionDialog from "../story/StoryPresetActionDialog.vue";
 import { mentionMessageForBindings, type AiSessionMentionBinding } from "../../../components/ai-session/mentions";
-import { aiSessionCreationMentionContext, aiSessionSessionMentionContext, desktopRuntimePathAccess } from "../../../components/ai-session/useAiSessionMentions";
+import { aiSessionCreationMentionContext, aiSessionMentionInstancesKey, aiSessionSessionMentionContext, desktopRuntimePathAccess } from "../../../components/ai-session/useAiSessionMentions";
 import { aiSessionHoverMentionCandidate, composerHoverMentionKey, useComposerHoverMentionController } from "../../../components/ai-session/hoverMention";
 import AiSessionTurnNavigator from "../../../components/ai-session/AiSessionTurnNavigator.vue";
 import { Button } from "../../../components/ui/button";
@@ -2696,6 +2696,8 @@ const messageAttachments = useAiSessionAttachmentDraft(
 const controlPlaneSettings = useControlPlaneSettingsQuery();
 const mentionTrigger = computed(() => controlPlaneSettings.data.value?.mentionTrigger || "@");
 const commandTrigger = computed(() => controlPlaneSettings.data.value?.commandTrigger || "/");
+const workbenchMentionInstances = inject(aiSessionMentionInstancesKey, undefined);
+const mentionInstances = computed(() => workbenchMentionInstances?.value ?? [props.instance]);
 const mentionContext = computed(() => {
   const session = selectedSession.value;
   if (!session?.cwd) return undefined;
@@ -2719,17 +2721,19 @@ const newSessionMentionWorkspaceSelection = computed<AiSessionWorkspaceSelection
 });
 const newSessionMentionContext = computed(() => {
   const folder = newSessionFolder.value;
-  if (!folder || (newSessionWorkspaceMode.value === "worktree" && !newSessionMentionWorkspaceSelection.value)) return undefined;
+  const workspaceSelection = newSessionMentionWorkspaceSelection.value;
+  const cwd = newSessionWorkspaceMode.value === "worktree" && !workspaceSelection ? "" : folder?.path || "";
   return aiSessionCreationMentionContext({
     instanceId: props.instance.id,
     provider: newSessionApp.value,
-    cwd: folder.path,
+    cwd,
     capabilities: props.instance.capabilities,
-    providerCapability: directoryAiSessionProviderCapability(props.instance.capabilities?.features, newSessionApp.value),
-    ...(folder.cwdFolderId ? { cwdFolderId: folder.cwdFolderId } : {}),
-    ...(newSessionMentionWorkspaceSelection.value ? { workspaceSelection: newSessionMentionWorkspaceSelection.value } : {}),
+    instances: mentionInstances.value,
+    includeAiSessions: props.creationMode !== "preset",
+    ...(folder?.cwdFolderId ? { cwdFolderId: folder.cwdFolderId } : {}),
+    ...(workspaceSelection ? { workspaceSelection } : {}),
     runtimeType: props.instance.runtime?.type,
-    runtimePathAccess: desktopRuntimePathAccess(props.instance),
+    runtimePathAccess: cwd ? desktopRuntimePathAccess(props.instance) : undefined,
   });
 });
 const detailEl = ref<HTMLElement>();
@@ -3484,11 +3488,12 @@ function cancelSessionHoverMention(session: AiSessionSummary) {
   hoverMentions?.cancel(sessionHoverMentionKey(session));
 }
 
-function selectSession(sessionId: string) {
+function selectSession(sessionId: string, instanceId = props.instance.id) {
   newSessionOpen.value = false;
+  if (historyMode.value) void leaveHistoryMode();
   sessionListOverlayOpen.value = false;
   closeSessionListPreview();
-  emit("selectAiSession", props.instance.id, sessionId);
+  emit("selectAiSession", instanceId, sessionId);
   void nextTick(() => composerEl.value?.focus());
 }
 
@@ -4172,7 +4177,7 @@ async function createNewSession(permissionMode?: AiSessionPermissionMode) {
     if (permissionMode) {
       persistAiSessionPermissionMode(aiSessionPermissionKey(props.instance.id, result.aiSessionId), permissionMode);
     }
-    emit("selectAiSession", props.instance.id, result.aiSessionId);
+    if (!props.creationOnly) emit("selectAiSession", props.instance.id, result.aiSessionId);
     emit("sessionCreated", props.instance.id, result.aiSessionId);
     clearAiSessionDraft(activeNewSessionDraftKey.value);
     newSessionDraft.value = "";
@@ -4596,15 +4601,10 @@ function resourceMentionReferenceAction(reference: AiSessionReference): AiSessio
     };
   }
   if (reference.kind === "ai-session") {
-    const sessionId = aiSessionMentionSessionId(props.instance, reference);
-    if (sessionId) {
-      return { available: true, open: () => emit("selectAiSession", props.instance.id, sessionId) };
-    }
     const target = aiSessionMentionNavigationTarget(reference);
-    return {
-      available: Boolean(target),
-      ...(target ? { open: () => emit("selectAiSession", target.instanceId, target.sessionId) } : {}),
-    };
+    const instance = target && mentionInstances.value.find((instance) => instance.id === target.instanceId);
+    if (!target || !instance || !aiSessionMentionSessionId(instance, reference)) return { available: false };
+    return { available: true, open: () => selectSession(target.sessionId, target.instanceId) };
   }
   if (reference.kind === "browser-tab") {
     const target = browserTabMentionNavigationTarget(reference);

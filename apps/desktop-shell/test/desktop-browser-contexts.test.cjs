@@ -209,6 +209,52 @@ test("desktop browser downloads follow CDP behavior and emit Chrome progress eve
   fs.rmSync(downloadDir, { recursive: true, force: true });
 });
 
+test("desktop browser downloads wait for the first browser context created by the sender", async () => {
+  const downloadDir = fs.mkdtempSync(path.join(os.tmpdir(), "th-browser-downloads-pending-"));
+  const manager = new DesktopBrowserContextManager({
+    reapIntervalMs: 0,
+    fetch: async (url) => response(url.endsWith("/api/control-plane/identity")
+      ? { identity: { controlPlaneId: "cp_1" } }
+      : { accessId: "access_1", token: "t".repeat(32), expiresAt: new Date(Date.now() + 1000).toISOString(), relayPath: "/browser-relay" }),
+    WebSocket: class {},
+    BrowserTunnelChannel: FakeTunnelChannel,
+    BrowserSocksServer: class {
+      async start() { return { host: "127.0.0.1", port: 12345 }; }
+      async close() {}
+    },
+    defaultDownloadPath: downloadDir,
+    session: {
+      fromPartition(partition) {
+        return {
+          partition,
+          async setProxy() {},
+          setPermissionRequestHandler() {},
+          on() {},
+          removeListener() {},
+          async closeAllConnections() {},
+        };
+      },
+    },
+  });
+
+  assert.deepEqual(manager.configureDownloads({
+    senderId: 10,
+    instanceId: "instance_1",
+    behavior: "allowAndName",
+    downloadPath: downloadDir,
+    eventsEnabled: true,
+  }), {});
+  const context = await manager.prepare({ controlPlaneUrl: "https://cp.example/", instanceId: "instance_1", senderId: 10 });
+  const browserContext = manager.contextForSenderInstance(10, "instance_1");
+  assert.equal(browserContext.downloadConfig.behavior, "allowAndName");
+  assert.equal(browserContext.downloadConfig.downloadPath, downloadDir);
+  assert.equal(browserContext.downloadConfig.eventsEnabled, true);
+  assert.equal(manager.pendingDownloadConfigs.size, 0);
+
+  await manager.release(context.contextId, 10);
+  fs.rmSync(downloadDir, { recursive: true, force: true });
+});
+
 test("desktop browser context creation is shared while in flight", async () => {
   let connects = 0;
   let releaseConnect;

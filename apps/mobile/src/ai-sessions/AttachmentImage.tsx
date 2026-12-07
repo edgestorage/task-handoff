@@ -35,7 +35,9 @@ function LocalAttachmentImage({ uri, name, compact }: AttachmentImageProps) {
   </>;
 }
 
-function ImagePreview({ uri, name, onClose }: { uri: string; name: string; onClose(): void }) {
+type ImagePreviewProps = { uri?: string; name: string; onClose(): void; onRetryLoad?(): void };
+
+export function ImagePreview({ uri, name, onClose, onRetryLoad }: ImagePreviewProps) {
   const { colors } = useMobileTheme();
   const insets = useSafeAreaInsets();
   const viewport = useWindowDimensions();
@@ -44,13 +46,13 @@ function ImagePreview({ uri, name, onClose }: { uri: string; name: string; onClo
   return <Modal animationType="fade" onRequestClose={onClose} presentationStyle="fullScreen" visible>
     <GestureHandlerRootView style={styles.preview}>
       <View accessibilityViewIsModal onAccessibilityEscape={onClose} style={[styles.preview, { backgroundColor: colors.background, paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]}>
-        <ImagePreviewContent key={`${width}:${height}`} height={height} name={name} onClose={onClose} uri={uri} width={width} />
+        <ImagePreviewContent key={`${width}:${height}:${uri ?? ''}`} height={height} name={name} onClose={onClose} onRetryLoad={onRetryLoad} uri={uri} width={width} />
       </View>
     </GestureHandlerRootView>
   </Modal>;
 }
 
-function ImagePreviewContent({ uri, name, onClose, width, height }: { uri: string; name: string; onClose(): void; width: number; height: number }) {
+function ImagePreviewContent({ uri, name, onClose, onRetryLoad, width, height }: ImagePreviewProps & { width: number; height: number }) {
   const { colors } = useMobileTheme();
   const { t } = useI18n();
   const [zoom, setZoom] = useState(1);
@@ -104,7 +106,7 @@ function ImagePreviewContent({ uri, name, onClose, width, height }: { uri: strin
     .onFinalize(() => {
       panSample.set(null);
     });
-  const tap = Gesture.Tap().withTestId('attachment-image-dismiss').enabled(!failed).maxDistance(8)
+  const tap = Gesture.Tap().withTestId('attachment-image-dismiss').enabled(!failed && !onRetryLoad).maxDistance(8)
     .onTouchesDown((event, manager) => {
       if (event.numberOfTouches > 1) manager.fail();
     })
@@ -124,20 +126,20 @@ function ImagePreviewContent({ uri, name, onClose, width, height }: { uri: strin
   return <>
       <View style={styles.toolbar}>
         <Text numberOfLines={1} style={[styles.title, { color: colors.text }]}>{name}</Text>
-        <ImagePreviewControls canZoomIn={zoom < IMAGE_PREVIEW_MAX_SCALE} canZoomOut={zoom > IMAGE_PREVIEW_MIN_SCALE} onClose={onClose} onZoomIn={() => changeZoom(0.5)} onZoomOut={() => changeZoom(-0.5)} />
+        <ImagePreviewControls canZoomIn={Boolean(uri) && zoom < IMAGE_PREVIEW_MAX_SCALE} canZoomOut={zoom > IMAGE_PREVIEW_MIN_SCALE} onClose={onClose} onZoomIn={() => changeZoom(0.5)} onZoomOut={() => changeZoom(-0.5)} />
       </View>
       <View style={styles.stage}>
         <GestureDetector gesture={Gesture.Race(Gesture.Simultaneous(pinch, pan), tap)}>
           <View collapsable={false} style={styles.canvas} testID="attachment-image-canvas">
-            <Animated.Image accessibilityLabel={name} testID="attachment-image-preview" key={attempt} onError={() => { setFailed(true); setLoading(false); }} onLoad={(event) => {
+            {uri ? <Animated.Image accessibilityLabel={name} testID="attachment-image-preview" key={attempt} onError={() => { setFailed(true); setLoading(false); }} onLoad={(event) => {
               const source = event.nativeEvent.source;
               if (source.width > 0 && source.height > 0) setImage(fitImagePreview(source, viewport));
               setLoading(false);
-            }} resizeMode="contain" source={{ uri }} style={[image, imageStyle]} />
+            }} resizeMode="contain" source={{ uri }} style={[image, imageStyle]} /> : null}
           </View>
         </GestureDetector>
-        {loading ? <View pointerEvents="none" style={styles.overlay}><ActivityIndicator accessibilityLabel={t('common.loading')} color={colors.primary} /></View> : null}
-        {failed ? <View style={styles.overlay}><Text style={[styles.meta, { color: colors.textMuted }]}>{t('attachments.loadFailed')}</Text><Pressable accessibilityRole="button" onPress={() => { setFailed(false); setLoading(true); setAttempt((value) => value + 1); }} style={({ pressed }) => [styles.control, pressed && styles.pressed]}><Text style={{ color: colors.primary }}>{t('common.retry')}</Text></Pressable></View> : null}
+        {loading && !onRetryLoad ? <View pointerEvents="none" style={styles.overlay}><ActivityIndicator accessibilityLabel={t('common.loading')} color={colors.primary} /></View> : null}
+        {failed || onRetryLoad ? <View style={styles.overlay}><Text accessibilityLiveRegion="polite" style={[styles.meta, { color: colors.textMuted }]}>{t('attachments.loadFailed')}</Text><Pressable accessibilityRole="button" onPress={onRetryLoad ?? (() => { setFailed(false); setLoading(true); setAttempt((value) => value + 1); })} style={({ pressed }) => [styles.control, pressed && styles.pressed]}><Text style={{ color: colors.primary }}>{t('common.retry')}</Text></Pressable></View> : null}
       </View>
   </>;
 }

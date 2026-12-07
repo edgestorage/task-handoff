@@ -1569,6 +1569,7 @@ async function ensureDesktopBrowserAgentControl(event, instanceId, senderUrl) {
     return { ok: false, code: "BROWSER_PAGE_HOST_UNAVAILABLE" };
   }
   try {
+    logInfo(`[desktop-shell] embedded browser agent control ensure start instanceId=${instanceId} sender=${event.sender.id}`);
     await desktopBrowserChannelManager.ensureSource({
       controlPlaneUrl: senderUrl,
       instanceId,
@@ -1580,6 +1581,7 @@ async function ensureDesktopBrowserAgentControl(event, instanceId, senderUrl) {
       cdpIdentity: embeddedBrowserCdpIdentity({ userAgent: embeddedBrowserUserAgent() }),
     });
     const source = desktopBrowserChannelManager.infoFor(event.sender.id, instanceId);
+    logInfo(`[desktop-shell] embedded browser agent control ensure ready instanceId=${instanceId} source=${source?.sourceRef || ""} ready=${source?.ready === undefined ? "" : source.ready}`);
     return {
       ok: true,
       ...(source?.sourceRef ? { sourceRef: source.sourceRef } : {}),
