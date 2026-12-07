@@ -7,6 +7,8 @@
     <img src="https://img.shields.io/badge/Vue-3-4FC08D?logo=vuedotjs&logoColor=white" alt="Vue 3">
     <img src="https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white" alt="TypeScript 6">
     <img src="https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white" alt="Docker Ready">
+    <a href="https://apps.apple.com/app/taskhandoff/id6813616304"><img src="https://img.shields.io/badge/App%20Store-Download-0D96F6?logo=appstore&logoColor=white" alt="Download on the App Store"></a>
+    <a href="https://discord.gg/uhSxCsPeHs"><img src="https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white" alt="Discord community"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-D22128" alt="Apache-2.0 License"></a>
   </p>
   <p><strong>English</strong> | <a href="README_CN.md">简体中文</a></p>
@@ -376,7 +378,13 @@ Closing the Desktop control-panel window keeps TaskHandoff running in the system
 
 A stable tag in the exact form `mobile-vX.Y.Z` runs the mobile release checks and starts independent Android and iOS release jobs. GitHub-hosted Linux and macOS runners build and sign both native applications. Android attaches an APK to the corresponding GitHub Release, which is never marked as Latest; after approval through the `ios-production` environment, iOS uploads directly to App Store Connect/TestFlight. Final App Store review remains a manual action, and Android is not submitted to Google Play by this workflow.
 
+Install the released iOS app from the [App Store](https://apps.apple.com/app/taskhandoff/id6813616304), or try the [TestFlight beta](https://testflight.apple.com/join/MWRZvDj9).
+
 See [`apps/mobile/README.md`](apps/mobile/README.md) for the client boundary and development commands, and [`apps/mobile/RELEASE.md`](apps/mobile/RELEASE.md) for credentials, first-build setup, and release operations.
+
+## Community
+
+Join the [TaskHandoff Discord community](https://discord.gg/uhSxCsPeHs) for help, feedback, and release discussion. Bugs and feature requests are welcome in [GitHub Issues](https://github.com/edgestorage/task-handoff/issues).
 
 ## License
 

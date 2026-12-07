@@ -7,6 +7,8 @@
     <img src="https://img.shields.io/badge/Vue-3-4FC08D?logo=vuedotjs&logoColor=white" alt="Vue 3">
     <img src="https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white" alt="TypeScript 6">
     <img src="https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white" alt="Docker Ready">
+    <a href="https://apps.apple.com/app/taskhandoff/id6813616304"><img src="https://img.shields.io/badge/App%20Store-%E4%B8%8B%E8%BD%BD-0D96F6?logo=appstore&logoColor=white" alt="从 App Store 下载"></a>
+    <a href="https://discord.gg/uhSxCsPeHs"><img src="https://img.shields.io/badge/Discord-%E5%8A%A0%E5%85%A5-5865F2?logo=discord&logoColor=white" alt="Discord 社区"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-D22128" alt="Apache-2.0 License"></a>
   </p>
   <p><a href="README.md">English</a> | <strong>简体中文</strong></p>
@@ -352,7 +354,13 @@ Control Plane 的镜像市场默认使用包内置快照；桌面版（GitHub Re
 
 推送严格采用 `mobile-vX.Y.Z` 格式的稳定版本标签时，工作流会执行移动端发布检查，并分别启动 Android 和 iOS 发布任务。Android 生成 APK 并附加到对应 GitHub Release；iOS 通过 `ios-production` 环境审批后构建并提交到 App Store Connect/TestFlight，最终 App Store 审核仍需人工操作。该工作流不会把 Android 构建提交到 Google Play。
 
+iOS 正式版可从 [App Store](https://apps.apple.com/app/taskhandoff/id6813616304) 安装，也可通过 [TestFlight](https://testflight.apple.com/join/MWRZvDj9) 体验测试版。
+
 移动端能力边界与开发命令见 [`apps/mobile/README.md`](apps/mobile/README.md)，凭据、首次构建和发布操作见 [`apps/mobile/RELEASE.md`](apps/mobile/RELEASE.md)。
+
+## 社区
+
+欢迎加入 [TaskHandoff Discord 社区](https://discord.gg/uhSxCsPeHs)，交流使用问题、反馈建议和版本动态。Bug 与功能请求也可以通过 [GitHub Issues](https://github.com/edgestorage/task-handoff/issues) 提交。
 
 ## 许可证
 
