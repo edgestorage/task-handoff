@@ -174,6 +174,62 @@ test("CDP attach, send and detach stay bound to the registered guest", async () 
   assert.deepEqual(calls.map(([name]) => name), ["attach", "attach", "detach"]);
 });
 
+test("keyboard and text input focus the guest webview before reaching the debugger", async () => {
+  const order = [];
+  const debuggerApi = new EventEmitter();
+  debuggerApi.attach = () => undefined;
+  debuggerApi.isAttached = () => false;
+  debuggerApi.sendCommand = async (method, params) => {
+    order.push(["send", method]);
+    return { method, params };
+  };
+  const host = {
+    id: 11,
+    async executeJavaScript(source) {
+      order.push(["focus", source.includes("webview.focus({ preventScroll: true })")]);
+      return true;
+    },
+  };
+  const store = registry();
+  const guest = fakeGuest(41, debuggerApi);
+  store.addGuest({ host, guest, partition: "persist:instance-a" });
+  const tab = store.register({ senderId: host.id, webContentsId: guest.id, instanceId: "instance-a", sessionKey: "key-a", partition: "persist:instance-a" });
+  store.attachDebugger({ tabRef: tab.tabRef, senderId: host.id });
+
+  await store.sendCommand({ tabRef: tab.tabRef, senderId: host.id, method: "Input.insertText", params: { text: "hello" } });
+  await store.sendCommand({ tabRef: tab.tabRef, senderId: host.id, method: "Input.dispatchKeyEvent", params: { type: "char", text: "x" } });
+  await store.sendCommand({ tabRef: tab.tabRef, senderId: host.id, method: "Page.getNavigationHistory", params: {} });
+
+  assert.deepEqual(order, [
+    ["focus", true],
+    ["send", "Input.insertText"],
+    ["focus", true],
+    ["send", "Input.dispatchKeyEvent"],
+    ["send", "Page.getNavigationHistory"],
+  ]);
+});
+
+test("guest focus failures do not block input commands", async () => {
+  const debuggerApi = new EventEmitter();
+  debuggerApi.attach = () => undefined;
+  debuggerApi.isAttached = () => false;
+  debuggerApi.sendCommand = async (method, params) => ({ method, params });
+  const host = {
+    id: 11,
+    executeJavaScript: async () => { throw new Error("host unavailable"); },
+  };
+  const store = registry();
+  const guest = fakeGuest(41, debuggerApi);
+  store.addGuest({ host, guest, partition: "persist:instance-a" });
+  const tab = store.register({ senderId: host.id, webContentsId: guest.id, instanceId: "instance-a", sessionKey: "key-a", partition: "persist:instance-a" });
+  store.attachDebugger({ tabRef: tab.tabRef, senderId: host.id });
+
+  assert.deepEqual(await store.sendCommand({ tabRef: tab.tabRef, senderId: host.id, method: "Input.insertText", params: { text: "hello" } }), {
+    method: "Input.insertText",
+    params: { text: "hello" },
+  });
+});
+
 test("CDP debugger listeners are removed on detach instead of accumulating", () => {
   const events = [];
   const debuggerApi = new EventEmitter();

@@ -630,6 +630,172 @@ test("browser CDP keeps Chrome's targetId === main frame id invariant for Playwr
   }
 });
 
+test("browser CDP delivers Page.getFrameTree before initial page events", async () => {
+  const service = new BrowserControlService();
+  const relay = fakeRelay();
+  const attachCalls: Array<Record<string, any>> = [];
+  const listeners = new Set<(event: any) => void>();
+  relay.targetAttach = async (params) => { attachCalls.push(params as Record<string, any>); return {}; };
+  relay.subscribeCdpEvent = ((listener: (event: any) => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }) as BrowserControlRelayRegistry["subscribeCdpEvent"];
+  relay.cdpSend = async (_sourceRef, _generation, params) => {
+    if (params.method === "Page.getFrameTree") {
+      return { frameTree: { frame: { id: "REAL_EVENT_FRAME", url: "about:blank", loaderId: "L1", mimeType: "text/html", securityOrigin: "://" } } };
+    }
+    return {};
+  };
+  const emit = (event: unknown) => {
+    for (const listener of [...listeners]) listener(event);
+  };
+
+  const source = service.registerSource(registration());
+  syncSource(service, source, [page(source, "tab_event_order")]);
+  service.grantInstanceAccess();
+  const token = service.issueCdpToken("session_one").token;
+  const { app, port } = await startBridge(service, relay);
+  const client = await connectCdp(
+    `ws://127.0.0.1:${port}/devtools/browser/${encodeURIComponent(service.registryEpochValue())}?token=${encodeURIComponent(token)}`,
+  );
+
+  try {
+    client.send({
+      id: 1,
+      method: "Target.setAutoAttach",
+      params: { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: "page" }] },
+    });
+    assert.deepEqual((await client.response(1)).result, {});
+    const attached = await client.waitFor((message) => message.method === "Target.attachedToTarget");
+    const sessionId = attached.params.sessionId;
+
+    client.send({ id: 2, sessionId, method: "Page.enable" });
+    assert.deepEqual((await client.response(2)).result, {});
+    emit({ leaseRef: attachCalls[0]!.leaseRef, method: "Page.lifecycleEvent", params: { frameId: "REAL_EVENT_FRAME", loaderId: "L1", name: "load" } });
+    emit({ leaseRef: attachCalls[0]!.leaseRef, method: "Runtime.executionContextCreated", params: { context: { id: 1, name: "", auxData: { frameId: "REAL_EVENT_FRAME", isDefault: true, type: "default" } } } });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(client.drainMessages().filter((message) => message.method), []);
+
+    client.send({ id: 3, sessionId, method: "Page.getFrameTree" });
+    const first = await client.waitFor((message) => message.id === 3 || message.method === "Page.lifecycleEvent" || message.method === "Runtime.executionContextCreated");
+    assert.equal(first.id, 3);
+    assert.equal(first.result.frameTree.frame.id, "tab_event_order");
+    const lifecycle = await client.waitFor((message) => message.method === "Page.lifecycleEvent");
+    assert.equal(lifecycle.params.frameId, "tab_event_order");
+    const context = await client.waitFor((message) => message.method === "Runtime.executionContextCreated");
+    assert.equal(context.params.context.auxData.frameId, "tab_event_order");
+  } finally {
+    client.close();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    await app.close();
+  }
+});
+
+test("browser CDP holds initial events emitted before Page.enable arrives", async () => {
+  const service = new BrowserControlService();
+  const relay = fakeRelay();
+  const attachCalls: Array<Record<string, any>> = [];
+  const listeners = new Set<(event: any) => void>();
+  relay.targetAttach = async (params) => { attachCalls.push(params as Record<string, any>); return {}; };
+  relay.subscribeCdpEvent = ((listener: (event: any) => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }) as BrowserControlRelayRegistry["subscribeCdpEvent"];
+  relay.cdpSend = async (_sourceRef, _generation, params) => {
+    if (params.method === "Page.getFrameTree") {
+      return { frameTree: { frame: { id: "REAL_EARLY_EVENT_FRAME", url: "about:blank", loaderId: "L1", mimeType: "text/html", securityOrigin: "://" } } };
+    }
+    return {};
+  };
+  const emit = (event: unknown) => {
+    for (const listener of [...listeners]) listener(event);
+  };
+
+  const source = service.registerSource(registration());
+  syncSource(service, source, [page(source, "tab_early_event_order")]);
+  service.grantInstanceAccess();
+  const token = service.issueCdpToken("session_one").token;
+  const { app, port } = await startBridge(service, relay);
+  const client = await connectCdp(
+    `ws://127.0.0.1:${port}/devtools/browser/${encodeURIComponent(service.registryEpochValue())}?token=${encodeURIComponent(token)}`,
+  );
+
+  try {
+    client.send({
+      id: 1,
+      method: "Target.setAutoAttach",
+      params: { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: "page" }] },
+    });
+    assert.deepEqual((await client.response(1)).result, {});
+    const attached = await client.waitFor((message) => message.method === "Target.attachedToTarget");
+    const sessionId = attached.params.sessionId;
+
+    // Electron may emit these immediately after attach, before Page.enable reaches the bridge.
+    emit({ leaseRef: attachCalls[0]!.leaseRef, method: "Page.lifecycleEvent", params: { frameId: "REAL_EARLY_EVENT_FRAME", loaderId: "L1", name: "load" } });
+    emit({ leaseRef: attachCalls[0]!.leaseRef, method: "Runtime.executionContextCreated", params: { context: { id: 1, name: "", auxData: { frameId: "REAL_EARLY_EVENT_FRAME", isDefault: true, type: "default" } } } });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(client.drainMessages().filter((message) => message.method), []);
+
+    client.send({ id: 3, sessionId, method: "Page.getFrameTree" });
+    const first = await client.waitFor((message) => message.id === 3 || message.method === "Page.lifecycleEvent" || message.method === "Runtime.executionContextCreated");
+    assert.equal(first.id, 3);
+    const lifecycle = await client.waitFor((message) => message.method === "Page.lifecycleEvent");
+    assert.equal(lifecycle.params.frameId, "tab_early_event_order");
+    const context = await client.waitFor((message) => message.method === "Runtime.executionContextCreated");
+    assert.equal(context.params.context.auxData.frameId, "tab_early_event_order");
+  } finally {
+    client.close();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    await app.close();
+  }
+});
+
+test("browser CDP flushes held initial events when a peer never requests the frame tree", async () => {
+  const service = new BrowserControlService();
+  const relay = fakeRelay();
+  const attachCalls: Array<Record<string, any>> = [];
+  const listeners = new Set<(event: any) => void>();
+  relay.targetAttach = async (params) => { attachCalls.push(params as Record<string, any>); return {}; };
+  relay.subscribeCdpEvent = ((listener: (event: any) => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }) as BrowserControlRelayRegistry["subscribeCdpEvent"];
+  const emit = (event: unknown) => {
+    for (const listener of [...listeners]) listener(event);
+  };
+
+  const source = service.registerSource(registration());
+  syncSource(service, source, [page(source, "tab_event_fallback")]);
+  service.grantInstanceAccess();
+  const token = service.issueCdpToken("session_one").token;
+  const { app, port } = await startBridge(service, relay);
+  const client = await connectCdp(
+    `ws://127.0.0.1:${port}/devtools/browser/${encodeURIComponent(service.registryEpochValue())}?token=${encodeURIComponent(token)}`,
+  );
+
+  try {
+    client.send({
+      id: 1,
+      method: "Target.setAutoAttach",
+      params: { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: "page" }] },
+    });
+    assert.deepEqual((await client.response(1)).result, {});
+    const attached = await client.waitFor((message) => message.method === "Target.attachedToTarget");
+    const sessionId = attached.params.sessionId;
+
+    emit({ leaseRef: attachCalls[0]!.leaseRef, method: "Page.lifecycleEvent", params: { frameId: "REAL_EVENT_FRAME", loaderId: "L1", name: "load" } });
+    const lifecycle = await client.waitFor((message) => message.method === "Page.lifecycleEvent", 1_000);
+    assert.equal(lifecycle.sessionId, sessionId);
+    // Without Page.getFrameTree the bridge has not learned the Electron frame id,
+    // so the event keeps the host id; the important behavior is the bounded flush.
+    assert.equal(lifecycle.params.frameId, "REAL_EVENT_FRAME");
+  } finally {
+    client.close();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    await app.close();
+  }
+});
+
 test("browser CDP dispatches target-session commands concurrently", async () => {
   const service = new BrowserControlService();
   const relay = fakeRelay();

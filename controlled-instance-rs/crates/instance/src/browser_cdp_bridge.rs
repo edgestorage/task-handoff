@@ -39,6 +39,7 @@ use crate::{browser_control::BrowserControlError, state::AppState};
 
 const CREATION_WAIT: Duration = Duration::from_secs(10);
 const WS_OUTBOUND_QUEUE: usize = 256;
+const INITIAL_CDP_EVENT_HOLD: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Deserialize)]
 struct NewTargetQuery {
@@ -60,31 +61,134 @@ struct BrowserAutoAttach {
 struct BrowserCdpConnection {
     session_ref: String,
     holder_ref: String,
+    outbound: mpsc::Sender<Message>,
     attached: HashMap<String, EmbeddedBrowserLease>,
     browser_sessions: HashSet<String>,
     target_sessions: HashMap<String, String>,
     auto_attached_sessions: HashSet<String>,
     main_frame_ids: Arc<Mutex<HashMap<String, String>>>,
+    initial_event_holds: Arc<Mutex<HashMap<String, InitialEventHold>>>,
+    next_hold_generation: u64,
     auto_attach: Option<BrowserAutoAttach>,
     discover: bool,
     known_targets: BTreeMap<String, EmbeddedBrowserTargetInfo>,
 }
 
 impl BrowserCdpConnection {
-    fn new(session_ref: String) -> Self {
+    fn new(session_ref: String, outbound: mpsc::Sender<Message>) -> Self {
         Self {
             session_ref,
             holder_ref: format!("cdp_{}", uuid::Uuid::new_v4()),
+            outbound,
             attached: HashMap::new(),
             browser_sessions: HashSet::new(),
             target_sessions: HashMap::new(),
             auto_attached_sessions: HashSet::new(),
             main_frame_ids: Arc::new(Mutex::new(HashMap::new())),
+            initial_event_holds: Arc::new(Mutex::new(HashMap::new())),
+            next_hold_generation: 0,
             auto_attach: None,
             discover: false,
             known_targets: BTreeMap::new(),
         }
     }
+}
+
+#[derive(Default)]
+struct InitialEventHold {
+    generation: u64,
+    events: Vec<Value>,
+}
+
+fn begin_initial_event_hold(connection: &mut BrowserCdpConnection, session_id: &str) -> u64 {
+    connection.next_hold_generation = connection.next_hold_generation.wrapping_add(1);
+    let generation = connection.next_hold_generation;
+    connection
+        .initial_event_holds
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(
+            session_id.to_string(),
+            InitialEventHold {
+                generation,
+                events: Vec::new(),
+            },
+        );
+    generation
+}
+
+fn initial_event_hold_generation(
+    holds: &Arc<Mutex<HashMap<String, InitialEventHold>>>,
+    session_id: &str,
+) -> Option<u64> {
+    holds
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(session_id)
+        .map(|hold| hold.generation)
+}
+
+fn buffer_initial_event(
+    holds: &Arc<Mutex<HashMap<String, InitialEventHold>>>,
+    session_id: &str,
+    notification: Value,
+) -> bool {
+    let mut holds = holds
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(hold) = holds.get_mut(session_id) else {
+        return false;
+    };
+    hold.events.push(notification);
+    true
+}
+
+fn flush_initial_event_hold(
+    holds: &Arc<Mutex<HashMap<String, InitialEventHold>>>,
+    outbound: &mpsc::Sender<Message>,
+    session_id: &str,
+    generation: Option<u64>,
+) {
+    let events = {
+        let mut holds = holds
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let matches_generation = holds
+            .get(session_id)
+            .is_some_and(|hold| generation.is_none_or(|generation| hold.generation == generation));
+        if !matches_generation {
+            return;
+        }
+        holds
+            .remove(session_id)
+            .map(|hold| hold.events)
+            .unwrap_or_default()
+    };
+    for event in events {
+        let _ = outbound.try_send(Message::Text(event.to_string().into()));
+    }
+}
+
+fn schedule_initial_event_hold_flush(
+    holds: Arc<Mutex<HashMap<String, InitialEventHold>>>,
+    outbound: mpsc::Sender<Message>,
+    session_id: String,
+    generation: u64,
+) {
+    tokio::spawn(async move {
+        tokio::time::sleep(INITIAL_CDP_EVENT_HOLD).await;
+        flush_initial_event_hold(&holds, &outbound, &session_id, Some(generation));
+    });
+}
+
+fn clear_initial_event_hold(
+    holds: &Arc<Mutex<HashMap<String, InitialEventHold>>>,
+    session_id: &str,
+) {
+    holds
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(session_id);
 }
 
 struct ParsedBrowserCommand {
@@ -598,7 +702,7 @@ async fn handle_browser_socket(state: AppState, socket: WebSocket, session_ref: 
         }
     });
     let mut events = state.events.subscribe();
-    let mut connection = BrowserCdpConnection::new(session_ref.clone());
+    let mut connection = BrowserCdpConnection::new(session_ref.clone(), outbound.clone());
 
     loop {
         tokio::select! {
@@ -673,6 +777,13 @@ async fn handle_browser_socket(state: AppState, socket: WebSocket, session_ref: 
                             "params": params,
                             "sessionId": session_id,
                         });
+                        if buffer_initial_event(
+                            &connection.initial_event_holds,
+                            &session_id,
+                            notification.clone(),
+                        ) {
+                            continue;
+                        }
                         if outbound.try_send(Message::Text(notification.to_string().into())).is_err() {
                             send_failed = true;
                             break;
@@ -903,6 +1014,7 @@ fn start_browser_session_command(
         .is_err()
     {
         connection.attached.remove(&session_id);
+        clear_initial_event_hold(&connection.initial_event_holds, &session_id);
         connection
             .main_frame_ids
             .lock()
@@ -938,6 +1050,12 @@ fn start_browser_session_command(
     let state = state.clone();
     let outbound = outbound.clone();
     let main_frame_ids = Arc::clone(&connection.main_frame_ids);
+    let initial_event_holds = Arc::clone(&connection.initial_event_holds);
+    let hold_generation = if method == "Page.getFrameTree" {
+        initial_event_hold_generation(&initial_event_holds, &session_id)
+    } else {
+        None
+    };
     tokio::spawn(async move {
         let command = EmbeddedBrowserCdpCommand {
             lease_ref: lease.lease_ref.clone(),
@@ -980,6 +1098,14 @@ fn start_browser_session_command(
             Err(error) => browser_error_value(id.clone(), &error),
         };
         send_browser_command_response(&outbound, response, Some(&session_id));
+        if method == "Page.getFrameTree" {
+            flush_initial_event_hold(
+                &initial_event_holds,
+                &outbound,
+                &session_id,
+                hold_generation,
+            );
+        }
     });
 }
 
@@ -1475,6 +1601,7 @@ async fn dispatch_browser_target_command(
                 .collect::<Vec<_>>();
             for (session_id, lease) in detached {
                 connection.attached.remove(&session_id);
+                clear_initial_event_hold(&connection.initial_event_holds, &session_id);
                 connection.auto_attached_sessions.remove(&session_id);
                 connection
                     .main_frame_ids
@@ -1735,6 +1862,7 @@ async fn ensure_target_session(
             }
         }
         connection.attached.remove(&existing_session_id);
+        clear_initial_event_hold(&connection.initial_event_holds, &existing_session_id);
         connection
             .main_frame_ids
             .lock()
@@ -1808,6 +1936,13 @@ async fn ensure_target_session(
     connection
         .target_sessions
         .insert(lease.tab_ref.clone(), session_id.clone());
+    let hold_generation = begin_initial_event_hold(connection, &session_id);
+    schedule_initial_event_hold_flush(
+        Arc::clone(&connection.initial_event_holds),
+        connection.outbound.clone(),
+        session_id.clone(),
+        hold_generation,
+    );
     crate::browser_control_routes::publish_browser_events(state);
     Ok(session_id)
 }
@@ -1839,10 +1974,18 @@ async fn attach_explicit_target_session(
                         .unwrap_or_else(|poisoned| poisoned.into_inner())
                         .insert(session_id.clone(), main_frame_id);
                 }
+                let hold_generation = begin_initial_event_hold(connection, &session_id);
+                schedule_initial_event_hold_flush(
+                    Arc::clone(&connection.initial_event_holds),
+                    connection.outbound.clone(),
+                    session_id.clone(),
+                    hold_generation,
+                );
                 return Ok(session_id);
             }
         }
         connection.attached.remove(&primary_id);
+        clear_initial_event_hold(&connection.initial_event_holds, &primary_id);
         connection
             .main_frame_ids
             .lock()
@@ -1971,6 +2114,7 @@ async fn detach_auto_attached_targets(
         let Some(lease) = connection.attached.remove(&session_id) else {
             continue;
         };
+        clear_initial_event_hold(&connection.initial_event_holds, &session_id);
         connection
             .main_frame_ids
             .lock()
@@ -2320,6 +2464,7 @@ fn prune_stale_browser_attachments(
         .collect::<Vec<_>>();
     for (session_id, lease) in stale {
         connection.attached.remove(&session_id);
+        clear_initial_event_hold(&connection.initial_event_holds, &session_id);
         connection.auto_attached_sessions.remove(&session_id);
         connection
             .main_frame_ids
@@ -2605,6 +2750,62 @@ mod frame_id_translation_tests {
                 "nested": { "parentFrameId": "REAL", "url": "https://example.com/tab_frame" },
             })
         );
+    }
+
+    #[tokio::test]
+    async fn initial_page_events_stay_buffered_until_the_frame_tree_flushes_them() {
+        let (outbound, mut outbound_rx) = mpsc::channel(8);
+        let mut connection = BrowserCdpConnection::new("ses_test".to_string(), outbound.clone());
+        let holds = Arc::clone(&connection.initial_event_holds);
+        let generation = begin_initial_event_hold(&mut connection, "session_a");
+
+        let event = json!({ "method": "Page.lifecycleEvent", "params": { "name": "load" } });
+        assert!(buffer_initial_event(&holds, "session_a", event.clone()));
+        assert!(outbound_rx.try_recv().is_err());
+
+        flush_initial_event_hold(&holds, &outbound, "session_a", Some(generation));
+        let Message::Text(text) = outbound_rx.try_recv().expect("flushed event") else {
+            panic!("expected text event");
+        };
+        assert_eq!(
+            serde_json::from_str::<Value>(&text).expect("event json"),
+            event
+        );
+        assert!(!buffer_initial_event(&holds, "session_a", event));
+
+        let newer_generation = begin_initial_event_hold(&mut connection, "session_a");
+        assert!(buffer_initial_event(
+            &holds,
+            "session_a",
+            json!({ "method": "Runtime.executionContextCreated" })
+        ));
+        flush_initial_event_hold(&holds, &outbound, "session_a", Some(generation));
+        assert!(outbound_rx.try_recv().is_err());
+        flush_initial_event_hold(&holds, &outbound, "session_a", Some(newer_generation));
+        assert!(outbound_rx.try_recv().is_ok());
+    }
+
+    #[tokio::test]
+    async fn session_creation_hold_flushes_without_a_frame_tree_request() {
+        let (outbound, mut outbound_rx) = mpsc::channel(8);
+        let mut connection = BrowserCdpConnection::new("ses_test".to_string(), outbound.clone());
+        let holds = Arc::clone(&connection.initial_event_holds);
+        let generation = begin_initial_event_hold(&mut connection, "session_early");
+        schedule_initial_event_hold_flush(
+            Arc::clone(&holds),
+            outbound,
+            "session_early".to_string(),
+            generation,
+        );
+
+        assert!(buffer_initial_event(
+            &holds,
+            "session_early",
+            json!({ "method": "Runtime.executionContextCreated" })
+        ));
+        assert!(outbound_rx.try_recv().is_err());
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(outbound_rx.try_recv().is_ok());
     }
 }
 

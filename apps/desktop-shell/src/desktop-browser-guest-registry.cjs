@@ -1,6 +1,38 @@
 const crypto = require("node:crypto");
 const { assertEmbeddedBrowserCdpMethod } = require("./embedded-browser-cdp-policy.cjs");
 
+// Electron only routes keyboard and text input to a webview guest after the
+// host renderer focuses the <webview> element. A freshly created background
+// page has an active DOM element but no host focus, so Playwright's fill and
+// keyboard paths silently drop Input.insertText/Input.dispatchKeyEvent. Chrome
+// delivers these commands without an interactive focus change, so mirror that
+// behavior at the Electron page-host boundary.
+const INPUT_METHODS_REQUIRING_GUEST_FOCUS = new Set([
+  "Input.insertText",
+  "Input.dispatchKeyEvent",
+  "Input.dispatchTouchEvent",
+]);
+
+async function focusGuestInputTarget(entry) {
+  const host = entry.host;
+  if (!host || host.isDestroyed?.() || typeof host.executeJavaScript !== "function") return;
+  try {
+    await host.executeJavaScript(`(() => {
+      const guestId = ${JSON.stringify(Number(entry.guest.id))};
+      for (const webview of document.querySelectorAll("webview")) {
+        if (typeof webview.getWebContentsId === "function" && webview.getWebContentsId() === guestId) {
+          webview.focus({ preventScroll: true });
+          return true;
+        }
+      }
+      return false;
+    })()`, true);
+  } catch {
+    // Focus is best effort: the guest may not be mounted yet. The input command
+    // still proceeds so native debugger errors remain visible to the caller.
+  }
+}
+
 class DesktopBrowserGuestRegistry {
   constructor(options = {}) {
     this.createId = options.createId || (() => `browser_tab_${crypto.randomUUID().replace(/-/g, "")}`);
@@ -190,6 +222,9 @@ class DesktopBrowserGuestRegistry {
     const entry = this.requireEntry(tabRef, senderId);
     if (!entry.debuggerAttached) throw browserGuestError("BROWSER_TARGET_NOT_ATTACHED");
     const normalizedMethod = assertEmbeddedBrowserCdpMethod(method);
+    if (INPUT_METHODS_REQUIRING_GUEST_FOCUS.has(normalizedMethod)) {
+      await focusGuestInputTarget(entry);
+    }
     if (normalizedMethod === "Page.captureScreenshot") {
       return capturePageScreenshot(entry, params);
     }

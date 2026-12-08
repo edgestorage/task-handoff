@@ -64,7 +64,51 @@ type BrowserTargetSession = {
   // Chrome uses the page target id as the main frame id. Electron webviews use
   // their own frame id, so the bridge translates between the two.
   mainFrameId?: string;
+  // Chrome answers Page.getFrameTree before delivering the initial page events
+  // enabled by Page.enable. Electron can emit those events first, and Playwright
+  // drops them because its frame tree does not exist yet. Hold them until the
+  // frame tree response is on the wire (with a bounded fallback for other peers).
+  initialEventHold?: {
+    events: Array<{ method: string; params: unknown }>;
+    timer: NodeJS.Timeout;
+    emit: (event: { method: string; params: unknown }) => void;
+  };
 };
+
+const INITIAL_CDP_EVENT_HOLD_MS = 100;
+
+function beginInitialEventHold(
+  session: BrowserTargetSession,
+  emit: (event: { method: string; params: unknown }) => void,
+) {
+  if (session.initialEventHold) {
+    clearTimeout(session.initialEventHold.timer);
+    session.initialEventHold.events = [];
+  }
+  const timer = setTimeout(() => {
+    const hold = session.initialEventHold;
+    if (!hold) return;
+    session.initialEventHold = undefined;
+    for (const event of hold.events) hold.emit(event);
+  }, INITIAL_CDP_EVENT_HOLD_MS);
+  timer.unref?.();
+  session.initialEventHold = { events: [], timer, emit };
+}
+
+function flushInitialEventHold(session: BrowserTargetSession) {
+  const hold = session.initialEventHold;
+  if (!hold) return;
+  session.initialEventHold = undefined;
+  clearTimeout(hold.timer);
+  for (const event of hold.events) hold.emit(event);
+}
+
+function clearInitialEventHold(session: BrowserTargetSession) {
+  const hold = session.initialEventHold;
+  if (!hold) return;
+  session.initialEventHold = undefined;
+  clearTimeout(hold.timer);
+}
 
 type FrameIdTranslation = {
   tabRef: string;
@@ -353,6 +397,7 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
     for (const [sessionId, session] of [...connection.sessions]) {
       if (pageByTabRef.has(session.tabRef)) continue;
       connection.sessions.delete(sessionId);
+      clearInitialEventHold(session);
       if (connection.targetSessions.get(session.tabRef) === sessionId) connection.targetSessions.delete(session.tabRef);
       connection.autoAttachedSessions.delete(sessionId);
       if (connection.discover || connection.autoAttach) {
@@ -398,6 +443,7 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
       for (const [sessionId, session] of [...connection.sessions]) {
         if (session.tabRef !== tabRef) continue;
         connection.sessions.delete(sessionId);
+        clearInitialEventHold(session);
         connection.autoAttachedSessions.delete(sessionId);
         leases.set(session.leaseRef, session);
         if (connection.discover || connection.autoAttach) {
@@ -443,13 +489,21 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
     }
     const mainFrameId = await prefetchMainFrameId(lease);
     const sessionId = createEntityId("tbs");
-    connection.sessions.set(sessionId, {
+    const session: BrowserTargetSession = {
       sessionId,
       leaseRef: lease.leaseRef,
       tabRef: lease.tabRef,
       sourceRef: lease.sourceRef,
       generation: lease.generation,
       ...(mainFrameId ? { mainFrameId } : {}),
+    };
+    connection.sessions.set(sessionId, session);
+    // Electron can emit Runtime.executionContextCreated immediately after attach,
+    // before the client's Page.enable reaches the bridge. Start holding at session
+    // creation so those early events cannot race the Page.getFrameTree response.
+    beginInitialEventHold(session, (event) => {
+      if (connection.closed || connection.sessions.get(session.sessionId) !== session) return;
+      sendJson(connection.socket, { ...event, sessionId: session.sessionId });
     });
     connection.targetSessions.set(lease.tabRef, sessionId);
     if (options.emitAttached) {
@@ -520,6 +574,7 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
       const session = connection.sessions.get(sessionId);
       if (!session) continue;
       connection.sessions.delete(sessionId);
+      clearInitialEventHold(session);
       if (connection.targetSessions.get(session.tabRef) === sessionId) {
         const replacement = [...connection.sessions.values()].find((candidate) =>
           candidate.tabRef === session.tabRef && candidate.leaseRef === session.leaseRef
@@ -584,7 +639,13 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
       try {
         service.leaseCommandTarget(connection.sessionRef, primary.leaseRef);
         const sessionId = createEntityId("tbs");
-        connection.sessions.set(sessionId, { ...primary, sessionId });
+        const { initialEventHold: _inheritedHold, ...base } = primary;
+        const session: BrowserTargetSession = { ...base, sessionId };
+        connection.sessions.set(sessionId, session);
+        beginInitialEventHold(session, (event) => {
+          if (connection.closed || connection.sessions.get(session.sessionId) !== session) return;
+          sendJson(connection.socket, { ...event, sessionId: session.sessionId });
+        });
         return sessionId;
       } catch {
         connection.sessions.delete(primary.sessionId);
@@ -943,8 +1004,10 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
       }, EMBEDDED_BROWSER_REQUEST_TIMEOUT_MS);
       const result = clientResult(session, record.method as string, rawResult);
       if (!connection.closed) sendJson(connection.socket, { id, result, sessionId: session.sessionId });
+      if (record.method === "Page.getFrameTree") flushInitialEventHold(session);
     } catch (error) {
       if (!connection.closed) sendSessionError(connection.socket, id, session.sessionId, error);
+      if (record.method === "Page.getFrameTree") flushInitialEventHold(session);
     }
   };
 
@@ -1171,11 +1234,15 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
       if (connection.closed) return;
       for (const session of connection.sessions.values()) {
         if (event.leaseRef !== session.leaseRef) continue;
-        sendJson(connection.socket, {
+        const message = {
           method: event.method,
           params: clientEventParams(session, event.method, event.params ?? {}),
-          sessionId: session.sessionId,
-        });
+        };
+        if (session.initialEventHold) {
+          session.initialEventHold.events.push(message);
+          continue;
+        }
+        sendJson(connection.socket, { ...message, sessionId: session.sessionId });
       }
     });
     const unsubscribeDownloads = relay.subscribeDownloadEvent((event) => {
@@ -1202,6 +1269,7 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
       const leases = new Map<string, BrowserTargetSession>();
       for (const session of connection.sessions.values()) leases.set(session.leaseRef, session);
       for (const session of leases.values()) {
+        clearInitialEventHold(session);
         void releaseLease(connection.sessionRef, session.leaseRef, connection.holderRef, "browser-websocket-closed");
       }
       connection.sessions.clear();
