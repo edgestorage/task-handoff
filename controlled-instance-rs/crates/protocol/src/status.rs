@@ -176,6 +176,8 @@ pub struct FeatureCapabilities {
     pub repository_path_search: bool,
     #[serde(default)]
     pub repository_file_content: bool,
+    #[serde(default)]
+    pub runtime_files: bool,
     pub repository_worktree_move_to_main: bool,
     pub ai_session_send_idempotency: bool,
     #[serde(default)]

@@ -743,6 +743,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/novnc/{*rest}", get(novnc_static))
         .merge(repository_routes("/api/ai-sessions/{id}/repository"))
         .merge(repository_routes("/api/apps/sessions/{id}/repository"))
+        .merge(runtime_file_routes("/api/ai-sessions/{id}/runtime-files"))
+        .merge(runtime_file_routes("/api/apps/sessions/{id}/runtime-files"))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth_middleware,
@@ -875,6 +877,311 @@ fn repository_routes(prefix: &str) -> Router<AppState> {
             post(repository_publish),
         )
         .route(&format!("{prefix}/delivery/push"), post(repository_push))
+}
+
+fn runtime_file_routes(prefix: &str) -> Router<AppState> {
+    Router::new()
+        .route(
+            &format!("{prefix}/directories"),
+            get(runtime_file_directories),
+        )
+        .route(&format!("{prefix}/files/search"), get(runtime_file_search))
+        .route(&format!("{prefix}/content"), get(runtime_file_content))
+        .route(
+            &format!("{prefix}/files"),
+            get(runtime_file_read)
+                .post(runtime_file_create)
+                .put(runtime_file_write)
+                .delete(runtime_file_delete),
+        )
+        .route(&format!("{prefix}/files/rename"), post(runtime_file_rename))
+}
+
+async fn runtime_file_service(
+    state: &AppState,
+    uri: &Uri,
+    id: &str,
+) -> Result<controlled_instance_workspace::RuntimeFileService, Response> {
+    let resolved = state
+        .repository_service
+        .resolve(repository_target(state, uri, id))
+        .await;
+    let resolved = require_workspace(resolved).map_err(repository_error)?;
+    let worktree_root = resolved
+        .worktree_root
+        .expect("require_workspace returned no root");
+    let cwd = match resolved.context.cwd_relative_path.as_deref() {
+        Some(relative) if !relative.is_empty() => worktree_root.join(relative),
+        _ => worktree_root,
+    };
+    controlled_instance_workspace::RuntimeFileService::new(cwd).map_err(repository_error)
+}
+
+fn runtime_file_query_path(query: &serde_json::Map<String, Value>) -> Result<String, Response> {
+    let Some(path) = fastify_query_string(query, "path") else {
+        return Err(repository_error(RepositoryOperationError::new(
+            "RUNTIME_FILES_REQUEST_INVALID",
+            "path: Required",
+        )));
+    };
+    if path.is_empty() || path.len() > 4_096 || path.contains('\0') {
+        return Err(repository_error(RepositoryOperationError::new(
+            "RUNTIME_FILES_REQUEST_INVALID",
+            "path: Invalid runtime path",
+        )));
+    }
+    Ok(path.to_string())
+}
+
+async fn runtime_file_directories(
+    State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
+    Path(id): Path<String>,
+    FastifyQuery(query): FastifyQuery,
+) -> Response {
+    let path = match runtime_file_query_path(&query) {
+        Ok(path) => path,
+        Err(response) => return response,
+    };
+    let service = match runtime_file_service(&state, &uri, &id).await {
+        Ok(service) => service,
+        Err(response) => return response,
+    };
+    match service.list(&path) {
+        Ok(value) => repository_data(value),
+        Err(error) => repository_error(error),
+    }
+}
+
+async fn runtime_file_search(
+    State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
+    Path(id): Path<String>,
+    FastifyQuery(query): FastifyQuery,
+) -> Response {
+    let path = match runtime_file_query_path(&query) {
+        Ok(path) => path,
+        Err(response) => return response,
+    };
+    let Some(search) = fastify_query_string(&query, "query") else {
+        return repository_error(RepositoryOperationError::new(
+            "RUNTIME_FILES_REQUEST_INVALID",
+            "query: Required",
+        ));
+    };
+    let limit = fastify_query_string(&query, "limit")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(100)
+        .clamp(1, 200);
+    let service = match runtime_file_service(&state, &uri, &id).await {
+        Ok(service) => service,
+        Err(response) => return response,
+    };
+    match service.search(&path, search, limit) {
+        Ok(value) => repository_data(value),
+        Err(error) => repository_error(error),
+    }
+}
+
+async fn runtime_file_content(
+    State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
+    Path(id): Path<String>,
+    FastifyQuery(query): FastifyQuery,
+    request: Request,
+) -> Response {
+    let path = match runtime_file_query_path(&query) {
+        Ok(path) => path,
+        Err(response) => return response,
+    };
+    let service = match runtime_file_service(&state, &uri, &id).await {
+        Ok(service) => service,
+        Err(response) => return response,
+    };
+    let path = match service.content_path(&path) {
+        Ok(path) => path,
+        Err(error) => return repository_error(error),
+    };
+    let mut response = ServeFile::new(path)
+        .oneshot(request)
+        .await
+        .expect("ServeFile is infallible")
+        .into_response();
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("private, no-store"),
+    );
+    response.headers_mut().insert(
+        "x-content-type-options",
+        header::HeaderValue::from_static("nosniff"),
+    );
+    if response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        != Some("application/pdf")
+    {
+        response.headers_mut().insert(
+            "content-security-policy",
+            header::HeaderValue::from_static(
+                "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            ),
+        );
+    }
+    response
+}
+
+async fn runtime_file_read(
+    State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
+    Path(id): Path<String>,
+    FastifyQuery(query): FastifyQuery,
+) -> Response {
+    let path = match runtime_file_query_path(&query) {
+        Ok(path) => path,
+        Err(response) => return response,
+    };
+    let service = match runtime_file_service(&state, &uri, &id).await {
+        Ok(service) => service,
+        Err(response) => return response,
+    };
+    match service.read(&path) {
+        Ok(value) => repository_data(value),
+        Err(error) => repository_error(error),
+    }
+}
+
+fn runtime_file_body_error(error: JsonRejection) -> Response {
+    repository_error(RepositoryOperationError::new(
+        "RUNTIME_FILES_REQUEST_INVALID",
+        format!("Invalid runtime file request: {error}"),
+    ))
+}
+
+async fn runtime_file_create(
+    State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
+    Path(id): Path<String>,
+    payload: Result<JsonValueBody, JsonRejection>,
+) -> Response {
+    let JsonValueBody(value) = match payload {
+        Ok(payload) => payload,
+        Err(error) => return runtime_file_body_error(error),
+    };
+    let request: controlled_instance_protocol::RuntimeFileCreateRequest =
+        match serde_json::from_value(value) {
+            Ok(request) => request,
+            Err(error) => {
+                return repository_error(RepositoryOperationError::new(
+                    "RUNTIME_FILES_REQUEST_INVALID",
+                    format!("Invalid runtime file request: {error}"),
+                ))
+            }
+        };
+    let service = match runtime_file_service(&state, &uri, &id).await {
+        Ok(service) => service,
+        Err(response) => return response,
+    };
+    match service.create(&request) {
+        Ok(value) => repository_data(value),
+        Err(error) => repository_error(error),
+    }
+}
+
+async fn runtime_file_write(
+    State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
+    Path(id): Path<String>,
+    payload: Result<JsonValueBody, JsonRejection>,
+) -> Response {
+    let JsonValueBody(value) = match payload {
+        Ok(payload) => payload,
+        Err(error) => return runtime_file_body_error(error),
+    };
+    let request: controlled_instance_protocol::RuntimeFileWriteRequest =
+        match serde_json::from_value(value) {
+            Ok(request) => request,
+            Err(error) => {
+                return repository_error(RepositoryOperationError::new(
+                    "RUNTIME_FILES_REQUEST_INVALID",
+                    format!("Invalid runtime file request: {error}"),
+                ))
+            }
+        };
+    let service = match runtime_file_service(&state, &uri, &id).await {
+        Ok(service) => service,
+        Err(response) => return response,
+    };
+    match service.write(&request) {
+        Ok(value) => repository_data(value),
+        Err(error) => repository_error(error),
+    }
+}
+
+async fn runtime_file_rename(
+    State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
+    Path(id): Path<String>,
+    payload: Result<JsonValueBody, JsonRejection>,
+) -> Response {
+    let JsonValueBody(value) = match payload {
+        Ok(payload) => payload,
+        Err(error) => return runtime_file_body_error(error),
+    };
+    let request: controlled_instance_protocol::RuntimeFileRenameRequest =
+        match serde_json::from_value(value) {
+            Ok(request) => request,
+            Err(error) => {
+                return repository_error(RepositoryOperationError::new(
+                    "RUNTIME_FILES_REQUEST_INVALID",
+                    format!("Invalid runtime file request: {error}"),
+                ))
+            }
+        };
+    let service = match runtime_file_service(&state, &uri, &id).await {
+        Ok(service) => service,
+        Err(response) => return response,
+    };
+    match service.rename(&request) {
+        Ok(value) => repository_data(value),
+        Err(error) => repository_error(error),
+    }
+}
+
+async fn runtime_file_delete(
+    State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
+    Path(id): Path<String>,
+    payload: Result<JsonValueBody, JsonRejection>,
+) -> Response {
+    let JsonValueBody(value) = match payload {
+        Ok(payload) => payload,
+        Err(error) => return runtime_file_body_error(error),
+    };
+    let request: controlled_instance_protocol::RuntimeFileDeleteRequest =
+        match serde_json::from_value(value) {
+            Ok(request) => request,
+            Err(error) => {
+                return repository_error(RepositoryOperationError::new(
+                    "RUNTIME_FILES_REQUEST_INVALID",
+                    format!("Invalid runtime file request: {error}"),
+                ))
+            }
+        };
+    if !request.confirm {
+        return repository_error(RepositoryOperationError::new(
+            "RUNTIME_FILES_REQUEST_INVALID",
+            "confirm must be true.",
+        ));
+    }
+    let service = match runtime_file_service(&state, &uri, &id).await {
+        Ok(service) => service,
+        Err(response) => return response,
+    };
+    match service.delete(&request) {
+        Ok(value) => repository_data(value),
+        Err(error) => repository_error(error),
+    }
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -2414,7 +2721,18 @@ fn repository_http_status(code: &str) -> StatusCode {
     match code {
         "REPOSITORY_SESSION_NOT_FOUND"
         | "REPOSITORY_FILE_NOT_FOUND"
-        | "REPOSITORY_WORKTREE_NOT_FOUND" => StatusCode::NOT_FOUND,
+        | "REPOSITORY_WORKTREE_NOT_FOUND"
+        | "RUNTIME_FILES_FILE_NOT_FOUND"
+        | "RUNTIME_PATH_NOT_FOUND" => StatusCode::NOT_FOUND,
+        "RUNTIME_FILES_FILE_TOO_LARGE" => StatusCode::PAYLOAD_TOO_LARGE,
+        "RUNTIME_FILES_PATH_INACCESSIBLE"
+        | "RUNTIME_PATH_SCOPE_DENIED"
+        | "RUNTIME_PATH_INACCESSIBLE" => StatusCode::FORBIDDEN,
+        code if code.starts_with("RUNTIME_FILES_")
+            && (code.contains("STALE") || code.contains("EXISTS") || code.contains("BINARY")) =>
+        {
+            StatusCode::CONFLICT
+        }
         "REPOSITORY_GIT_UNAVAILABLE" => StatusCode::SERVICE_UNAVAILABLE,
         "REPOSITORY_FILE_TOO_LARGE" | "REPOSITORY_OUTPUT_LIMIT" => StatusCode::PAYLOAD_TOO_LARGE,
         code if code.contains("STALE")
@@ -11711,7 +12029,7 @@ fn fastify_body_limit(method: &Method, path: &str) -> Option<usize> {
     }
     if matches!(*method, Method::POST | Method::PUT)
         && (path.starts_with("/api/ai-sessions/") || path.starts_with("/api/apps/sessions/"))
-        && path.ends_with("/repository/files")
+        && (path.ends_with("/repository/files") || path.ends_with("/runtime-files/files"))
     {
         return Some(5 * 1024 * 1024);
     }

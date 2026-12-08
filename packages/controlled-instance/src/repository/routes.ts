@@ -50,6 +50,13 @@ import {
 import { RepositoryChangesService, RepositoryOperationError } from "./changes";
 import { RepositoryBranchService } from "./branches";
 import { RepositoryFileError, RepositoryFileService } from "./files";
+import { RuntimeFileError, RuntimeFileService } from "./runtime-files";
+import {
+  RuntimeFileCreateRequestSchema,
+  RuntimeFileDeleteRequestSchema,
+  RuntimeFileRenameRequestSchema,
+  RuntimeFileWriteRequestSchema,
+} from "@task-handoff/protocol/runtime-files";
 import { RepositorySessionResolver, type ResolvedRepository } from "./context";
 import { RepositoryMutationQueue } from "./mutation-queue";
 import { ManagedWorktreeRegistry, RepositoryWorktreeService } from "./worktrees";
@@ -69,6 +76,12 @@ const EmptyQuerySchema = z.object({});
 const DirectoryQuerySchema = z.object({ path: z.string().max(4096).default("") });
 const FileQuerySchema = z.object({ path: z.string().min(1).max(4096) });
 const PathSearchQuerySchema = z.object({
+  query: z.string().trim().min(1).max(256),
+  limit: z.coerce.number().int().min(1).max(200).default(100),
+});
+const RuntimeDirectoryQuerySchema = z.object({ path: z.string().min(1).max(4096) });
+const RuntimeSearchQuerySchema = z.object({
+  path: z.string().min(1).max(4096),
   query: z.string().trim().min(1).max(256),
   limit: z.coerce.number().int().min(1).max(200).default(100),
 });
@@ -267,6 +280,16 @@ export function registerRepositoryRoutes(app: FastifyInstance, options: Register
           return reply.sendFile(path.basename(absolutePath), path.dirname(absolutePath), { cacheControl: false, dotfiles: "allow" });
         } catch (error) { return sendRepositoryError(reply, error); }
       });
+      contentRoutes.get<{ Params: { id: string }; Querystring: unknown }>(`/api/${segment}/:id/runtime-files/content`, async (request, reply) => {
+        try {
+          const query = RuntimeDirectoryQuerySchema.parse(request.query || {});
+          const state = await requireWorkspace(servicesFor(kind, request.params.id).resolve);
+          const absolutePath = runtimeFiles(state).contentPath(query.path);
+          reply.header("Cache-Control", "private, no-store");
+          reply.header("X-Content-Type-Options", "nosniff");
+          return reply.sendFile(path.basename(absolutePath), path.dirname(absolutePath), { cacheControl: false, dotfiles: "allow" });
+        } catch (error) { return sendRuntimeFileError(reply, error); }
+      });
     }
   });
 
@@ -352,6 +375,63 @@ export function registerRepositoryRoutes(app: FastifyInstance, options: Register
         const body = RepositoryDeleteFileRequestSchema.parse(request.body || {});
         return { data: await fileMutation(servicesFor(kind, request.params.id).resolve, queue, options.workspaceRoots, body.expectedSnapshotId, (files) => files.delete(body.path, body.expectedVersion)) };
       } catch (error) { return sendRepositoryError(reply, error); }
+    });
+
+    const runtimeBase = `/api/${segment}/:id/runtime-files`;
+    app.get<{ Params: { id: string }; Querystring: unknown }>(`${runtimeBase}/directories`, async (request, reply) => {
+      try {
+        const query = RuntimeDirectoryQuerySchema.parse(request.query || {});
+        const state = await requireWorkspace(servicesFor(kind, request.params.id).resolve);
+        return { data: runtimeFiles(state).list(query.path) };
+      } catch (error) { return sendRuntimeFileError(reply, error); }
+    });
+
+    app.get<{ Params: { id: string }; Querystring: unknown }>(`${runtimeBase}/files`, async (request, reply) => {
+      try {
+        const query = RuntimeDirectoryQuerySchema.parse(request.query || {});
+        const state = await requireWorkspace(servicesFor(kind, request.params.id).resolve);
+        return { data: runtimeFiles(state).read(query.path) };
+      } catch (error) { return sendRuntimeFileError(reply, error); }
+    });
+
+    app.get<{ Params: { id: string }; Querystring: unknown }>(`${runtimeBase}/files/search`, async (request, reply) => {
+      try {
+        const query = RuntimeSearchQuerySchema.parse(request.query || {});
+        const state = await requireWorkspace(servicesFor(kind, request.params.id).resolve);
+        return { data: runtimeFiles(state).search(query.path, query.query, query.limit) };
+      } catch (error) { return sendRuntimeFileError(reply, error); }
+    });
+
+    app.post<{ Params: { id: string }; Body: unknown }>(`${runtimeBase}/files`, { bodyLimit: 5 * 1024 * 1024 }, async (request, reply) => {
+      try {
+        const body = RuntimeFileCreateRequestSchema.parse(request.body || {});
+        const state = await requireWorkspace(servicesFor(kind, request.params.id).resolve);
+        return { data: runtimeFiles(state).create(body) };
+      } catch (error) { return sendRuntimeFileError(reply, error); }
+    });
+
+    app.put<{ Params: { id: string }; Body: unknown }>(`${runtimeBase}/files`, { bodyLimit: 5 * 1024 * 1024 }, async (request, reply) => {
+      try {
+        const body = RuntimeFileWriteRequestSchema.parse(request.body || {});
+        const state = await requireWorkspace(servicesFor(kind, request.params.id).resolve);
+        return { data: runtimeFiles(state).write(body) };
+      } catch (error) { return sendRuntimeFileError(reply, error); }
+    });
+
+    app.post<{ Params: { id: string }; Body: unknown }>(`${runtimeBase}/files/rename`, async (request, reply) => {
+      try {
+        const body = RuntimeFileRenameRequestSchema.parse(request.body || {});
+        const state = await requireWorkspace(servicesFor(kind, request.params.id).resolve);
+        return { data: runtimeFiles(state).rename(body) };
+      } catch (error) { return sendRuntimeFileError(reply, error); }
+    });
+
+    app.delete<{ Params: { id: string }; Body: unknown }>(`${runtimeBase}/files`, { bodyLimit: 1024 * 1024 }, async (request, reply) => {
+      try {
+        const body = RuntimeFileDeleteRequestSchema.parse(request.body || {});
+        const state = await requireWorkspace(servicesFor(kind, request.params.id).resolve);
+        return { data: runtimeFiles(state).delete(body) };
+      } catch (error) { return sendRuntimeFileError(reply, error); }
     });
 
     app.get<{ Params: { id: string }; Querystring: unknown }>(`${base}/changes`, async (request, reply) => {
@@ -793,6 +873,33 @@ class AiSessionLaunchError extends Error {
     super(message);
     this.name = "AiSessionLaunchError";
   }
+}
+
+function runtimeFiles(state: ResolvedRepository) {
+  if (!state.worktreeRoot) throw new RuntimeFileError("RUNTIME_FILES_BASE_INACCESSIBLE", "The session directory is unavailable.");
+  const base = state.context.cwdRelativePath
+    ? path.join(state.worktreeRoot, ...state.context.cwdRelativePath.split("/"))
+    : state.worktreeRoot;
+  return new RuntimeFileService(base);
+}
+
+function sendRuntimeFileError(reply: FastifyReply, error: unknown) {
+  if (error instanceof z.ZodError) {
+    return reply.code(400).send({ error: { code: "RUNTIME_FILES_REQUEST_INVALID", message: error.issues.map((issue) => `${issue.path.join(".") || "request"}: ${issue.message}`).join("; ") } });
+  }
+  if (error instanceof RuntimeFileError) {
+    const status = error.code === "RUNTIME_FILES_FILE_NOT_FOUND" || error.code.includes("NOT_FOUND")
+      ? 404
+      : error.code.includes("TOO_LARGE")
+        ? 413
+        : error.code.includes("FILE_EXISTS") || error.code.includes("STALE") || error.code.includes("BINARY")
+          ? 409
+          : error.code.includes("SCOPE") || error.code.includes("FORBIDDEN") || error.code.includes("INACCESSIBLE")
+            ? 403
+            : 400;
+    return reply.code(status).send({ error: { code: error.code, message: error.message } });
+  }
+  return sendRepositoryError(reply, error);
 }
 
 async function fileMutation<T>(resolve: () => Promise<ResolvedRepository>, queue: RepositoryMutationQueue, workspaceRoots: string[], expectedSnapshotId: string, operation: (files: RepositoryFileService) => T) {

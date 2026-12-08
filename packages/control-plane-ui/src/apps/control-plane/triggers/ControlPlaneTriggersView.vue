@@ -1102,7 +1102,7 @@ function sourceFromForm(): TriggerTemplateSource {
       type: "script",
       path: createForm.scriptPath.trim() || ".",
       args: listFromLines(createForm.scriptArgs),
-      timeoutMs: boundedInteger(createForm.scriptTimeoutMs, 600_000, 1_000, 86_400_000),
+      timeoutMs: boundedInteger(createForm.scriptTimeoutMs, 600_000, 1_000, Number.MAX_SAFE_INTEGER),
       maxOutputBytes: boundedInteger(createForm.scriptMaxOutputBytes, 65_536, 1_024, 10_000_000),
     };
   }

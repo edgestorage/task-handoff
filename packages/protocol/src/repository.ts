@@ -151,10 +151,11 @@ export const RepositoryDirectoryListingSchema = z.object({
   entries: z.array(RepositoryDirectoryEntrySchema).max(10_000),
   snapshotId: IdSchema,
 });
+export const RepositoryPathKindSchema = z.enum(["directory", "file"]);
 export const RepositoryPathSearchEntrySchema = z.object({
   name: z.string().min(1).max(1024),
   path: RelativePathSchema,
-  kind: z.enum(["directory", "file"]),
+  kind: RepositoryPathKindSchema,
 });
 export const RepositoryPathSearchResultSchema = z.object({
   entries: z.array(RepositoryPathSearchEntrySchema).max(200),

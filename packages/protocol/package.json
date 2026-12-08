@@ -154,6 +154,10 @@
       "types": "./src/embedded-browser-control.ts",
       "default": "./src/embedded-browser-control.ts"
     },
+    "./runtime-files": {
+      "types": "./src/runtime-files.ts",
+      "default": "./src/runtime-files.ts"
+    },
     "./repository": {
       "types": "./src/repository.ts",
       "default": "./src/repository.ts"

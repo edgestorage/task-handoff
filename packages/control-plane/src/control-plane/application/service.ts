@@ -2392,6 +2392,7 @@ export class ControlPlaneService {
   }
 
   createControlledInstance(input: unknown) {
+    rejectHiddenFileAccessScope(input);
     return this.controlledInstanceCreator.create(input);
   }
 
@@ -2401,6 +2402,7 @@ export class ControlPlaneService {
 
   async updateControlledInstance(id: string, input: unknown) {
     const parsedInput: UpdateInstanceInput = UpdateInstanceInputSchema.parse(input);
+    rejectHiddenFileAccessScope(parsedInput);
     const current = await this.requireNodeInstance(id);
     const node = this.requireNode(current.nodeId);
     if (parsedInput.config?.aiSessionHistoryLimit !== undefined) {
@@ -3908,5 +3910,19 @@ function cloudRelayNodeIdentityMismatch(nodeHandle: string, localNodeId: string,
   ), {
     statusCode: 409,
     code: "CLOUD_RELAY_NODE_ID_MISMATCH",
+  });
+}
+
+function rejectHiddenFileAccessScope(input: unknown) {
+  if (process.env.TASK_HANDOFF_FILE_ACCESS_SCOPE_ENABLED === "1") return;
+  const root = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : {};
+  const config = root.config && typeof root.config === "object" && !Array.isArray(root.config) ? root.config as Record<string, unknown> : undefined;
+  const scope = config?.fileAccessScope;
+  if (scope === undefined) return;
+  const mode = scope && typeof scope === "object" && !Array.isArray(scope) ? (scope as Record<string, unknown>).mode : undefined;
+  if (mode === undefined || mode === "unrestricted") return;
+  throw Object.assign(new Error("Instance file access scope is not enabled for this deployment."), {
+    code: "FILE_ACCESS_SCOPE_FEATURE_DISABLED",
+    statusCode: 403,
   });
 }

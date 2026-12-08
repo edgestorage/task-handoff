@@ -268,6 +268,7 @@ export function controlledInstanceCapabilities(
       gitCredentialProxy: gitCredentialBrokerInstalled,
       repositoryPathSearch: true,
       repositoryFileContent: true,
+      runtimeFiles: true,
       repositoryWorktreeMoveToMain: true,
       aiSessionSendIdempotency: true,
       aiSessionMessageMentions: true,

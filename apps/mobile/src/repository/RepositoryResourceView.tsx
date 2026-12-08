@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { repositoryFileLocation, type ControlPlaneClient, type RepositorySessionTarget } from '@task-handoff/control-plane-client';
 import type { RepositoryChanges, RepositoryContext, RepositoryDirectoryListing, RepositoryFileContent, RepositoryWorktrees } from '@task-handoff/protocol/repository';
+import type { RuntimeFileContent, RuntimeFileDirectoryListing } from '@task-handoff/protocol/runtime-files';
 
 import { useResourceBack } from '../components/resource-back';
 import { Icon } from '../components/Icon';
@@ -15,18 +16,71 @@ import { repositoryViewMemory, updateRepositoryViewNavigation } from './view-mem
 import type { RepositoryResourcePage } from '../ai-sessions/resource-workspace-model';
 
 type RepositoryRead =
-  | { kind: 'directory'; data: RepositoryDirectoryListing }
-  | { kind: 'file'; data: RepositoryFileContent }
+  | { kind: 'directory'; data: RepositoryDirectoryListing | RuntimeFileDirectoryListing }
+  | { kind: 'file'; data: RepositoryFileContent | RuntimeFileContent }
   | { kind: 'changes'; context?: RepositoryContext; data: RepositoryChanges }
   | { kind: 'worktrees'; data: RepositoryWorktrees };
 
-function directoriesForFile(path: string) {
+function runtimeFileLocation(href: string, base: string) {
+  let path = href.trim();
+  if (!path) return undefined;
+  const fragment = /#L(\d+)(?:C(\d+))?(?:-L?\d+(?:C\d+)?)?$/i.exec(path);
+  const suffix = fragment ? undefined : /:(\d+)(?::(\d+))?$/.exec(path);
+  const line = fragment ? Number(fragment[1]) : suffix ? Number(suffix[1]) : undefined;
+  const column = fragment?.[2] ? Number(fragment[2]) : suffix?.[2] ? Number(suffix[2]) : undefined;
+  if (fragment) path = path.slice(0, fragment.index);
+  else if (suffix) path = path.slice(0, suffix.index);
+  if (/^file:\/\//i.test(path)) {
+    try {
+      const url = new URL(path);
+      path = url.hostname ? `//${url.hostname}${url.pathname}` : url.pathname;
+      if (/^\/[a-z]:\//i.test(path)) path = path.slice(1);
+    } catch {
+      return undefined;
+    }
+  } else {
+    path = path.split(/[?#]/, 1)[0] || '';
+  }
+  try { path = decodeURIComponent(path); } catch {}
+  path = path.replaceAll('\\', '/');
+  if (!path) return undefined;
+  const absolute = path.startsWith('/') || /^[a-z]:\//i.test(path) || path.startsWith('//');
+  const joined = absolute ? path : `${base.replaceAll('\\', '/').replace(/\/+$/, '')}/${path}`;
+  return { ...(line ? { line } : {}), ...(column ? { column } : {}), path: joined };
+}
+
+function directoriesForFile(path: string, runtimePath = false) {
+  if (runtimePath) {
+    const normalized = path.replaceAll('\\', '/');
+    const root = normalized.startsWith('//') ? '//' : /^[a-zA-Z]:\//.test(normalized) ? normalized.slice(0, 3) : '/';
+    const parts = normalized.slice(root.length).split('/').filter(Boolean);
+    const directories = [root];
+    let current = root.endsWith('/') ? root.slice(0, -1) : root;
+    for (const part of parts.slice(0, -1)) {
+      current = `${current}/${part}`;
+      directories.push(current);
+    }
+    return directories;
+  }
   let current = '';
   return ['', ...path.split('/').slice(0, -1).map((segment) => current = current ? `${current}/${segment}` : segment)];
 }
 
+function runtimeDirectoryAncestors(path: string) {
+  const normalized = path.replaceAll('\\', '/');
+  const root = normalized.startsWith('//') ? '//' : /^[a-zA-Z]:\//.test(normalized) ? normalized.slice(0, 3) : '/';
+  const parts = normalized.slice(root.length).split('/').filter(Boolean);
+  const directories = [root];
+  let current = root.endsWith('/') ? root.slice(0, -1) : root;
+  for (const part of parts) {
+    current = `${current}/${part}`;
+    directories.push(current);
+  }
+  return directories;
+}
+
 /** Explicit, abortable reads. The repository protocol currently has no change-event stream. */
-export function RepositoryResourceView({ active, client, cwdFolderId, fileRequest, onOpenBuiltinBrowser, onOpenFile, onOpenFiles, page, ready, refreshToken = 0, target, workspaceIdentity }: {
+export function RepositoryResourceView({ active, client, cwdFolderId, fileRequest, onOpenBuiltinBrowser, onOpenFile, onOpenFiles, page, ready, refreshToken = 0, runtimeFiles = false, runtimeRoot = '', target, workspaceIdentity }: {
   active: boolean;
   client?: ControlPlaneClient;
   cwdFolderId?: string;
@@ -37,14 +91,18 @@ export function RepositoryResourceView({ active, client, cwdFolderId, fileReques
   page: RepositoryResourcePage;
   ready: boolean;
   refreshToken?: number;
+  runtimeFiles?: boolean;
+  runtimeRoot?: string;
   target: RepositorySessionTarget;
   workspaceIdentity: string;
 }) {
   const { colors } = useMobileTheme();
   const { t } = useI18n();
   const toast = useMobileToast();
-  const memoryKey = JSON.stringify([workspaceIdentity, page]);
-  const memory = useMemo(() => repositoryViewMemory(memoryKey), [memoryKey]);
+  const runtimeFileMode = runtimeFiles && page === 'files';
+  const initialDirectories = runtimeFileMode ? runtimeDirectoryAncestors(runtimeRoot || '/') : [''];
+  const memoryKey = JSON.stringify([workspaceIdentity, page, runtimeFileMode ? 'runtime' : 'repository', runtimeFileMode ? runtimeRoot : '']);
+  const memory = useMemo(() => repositoryViewMemory(memoryKey, initialDirectories), [memoryKey]);
   const [navigationState, setNavigationState] = useState({ memory, value: memory.navigation });
   const navigation = navigationState.memory === memory ? navigationState.value : memory.navigation;
   const { directories, fileLine, filePath } = navigation;
@@ -69,6 +127,22 @@ export function RepositoryResourceView({ active, client, cwdFolderId, fileReques
   useEffect(() => {
     if (!active || !ready || !client || !pendingFileRequest) return;
     const abort = new AbortController();
+    if (runtimeFileMode) {
+      const location = runtimeFileLocation(pendingFileRequest.href, pendingFileRequest.basePath ?? (path || runtimeRoot));
+      if (!location) {
+        setHandledFileRequest(pendingFileRequest.id);
+        toast.show({ title: t('sessionResources.openFileFailed'), tone: 'error' });
+        return;
+      }
+      navigate((current) => ({
+        ...current,
+        directories: directoriesForFile(location.path, true),
+        fileLine: location.line,
+        filePath: location.path,
+      }));
+      setHandledFileRequest(pendingFileRequest.id);
+      return () => abort.abort();
+    }
     void client.repository.context(target, { signal: abort.signal }).then((context) => {
       if (abort.signal.aborted) return;
       const location = repositoryFileLocation(pendingFileRequest.href, {
@@ -93,7 +167,7 @@ export function RepositoryResourceView({ active, client, cwdFolderId, fileReques
       toast.show({ title: t('sessionResources.openFileFailed'), tone: 'error' });
     });
     return () => abort.abort();
-  }, [active, client, navigate, pendingFileRequest, ready, t, target, toast]);
+  }, [active, client, navigate, path, pendingFileRequest, ready, runtimeFileMode, runtimeRoot, t, target, toast]);
 
   useEffect(() => {
     if (!active || !ready || !client || pendingFileRequest) return;
@@ -101,6 +175,10 @@ export function RepositoryResourceView({ active, client, cwdFolderId, fileReques
     const generation = ++request.current;
     const read = async (): Promise<RepositoryRead> => {
       if (page === 'files') {
+        if (runtimeFileMode) {
+          return filePath ? { kind: 'file', data: await client.repository.runtimeFile(target, filePath, { signal: abort.signal }) }
+            : { kind: 'directory', data: await client.repository.runtimeDirectory(target, path, { signal: abort.signal }) };
+        }
         return filePath ? { kind: 'file', data: await client.repository.file(target, filePath, { signal: abort.signal }) }
           : { kind: 'directory', data: await client.repository.directory(target, path, { signal: abort.signal }) };
       }
@@ -123,7 +201,7 @@ export function RepositoryResourceView({ active, client, cwdFolderId, fileReques
     });
     return () => abort.abort();
   // Keys encode the complete request target. A new workspace is mounted with a new identity by the owner.
-  }, [active, client, cwdFolderId, filePath, key, page, path, pendingFileRequest, ready, target]);
+  }, [active, client, cwdFolderId, filePath, key, page, path, pendingFileRequest, ready, runtimeFileMode, target]);
 
   const goBack = useCallback(() => {
     if (filePath) { navigate((current) => ({ ...current, fileLine: undefined, filePath: undefined })); return true; }

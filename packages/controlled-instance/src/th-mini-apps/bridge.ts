@@ -36,6 +36,7 @@ import {
   type ThMiniAppBridgeSessionCreateInput,
 } from "@task-handoff/protocol/th-mini-app-internal";
 import { z } from "zod";
+import { instanceFileAccessBoundaryRoot } from "../web/runtime-path-policy.ts";
 import type { ThMiniAppPackageStore } from "./package-store";
 import type { ThMiniAppStorageProvider } from "@task-handoff/th-mini-app-runtime";
 import {
@@ -489,6 +490,8 @@ export class ThMiniAppBridgeController {
       ...(this.storage ? { storage: this.storage } : {}),
       ...(this.http ? { http: this.http } : {}),
       ...(stored.workspaceRoot ? { workspaceRoot: stored.workspaceRoot, workspaceWritable: true } : {}),
+      instanceRoot: instanceFileAccessBoundaryRoot(),
+      instanceWritable: true,
       ...(this.aiSessions ? { ai: this.aiProvider(stored) } : {}),
       ...(audit ? { audit } : {}),
     };

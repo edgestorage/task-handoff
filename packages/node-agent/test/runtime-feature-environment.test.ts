@@ -1,11 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  fileAccessScopeRuntimeEnvironment,
   localThMiniAppRuntimeEnvironment,
   thMiniAppDebugFeatureEnabled,
   thMiniAppDebugRuntimeEnvironment,
   thMiniAppsRuntimeEnvironment,
 } from "../src/runtimes/runtime-feature-environment.ts";
+
+test("the hidden file access scope gate is enabled only by the exact value 1", () => {
+  assert.deepEqual(fileAccessScopeRuntimeEnvironment({ TASK_HANDOFF_FILE_ACCESS_SCOPE_ENABLED: "1" }), {
+    TASK_HANDOFF_FILE_ACCESS_SCOPE_ENABLED: "1",
+  });
+  for (const value of [undefined, "", "0", "true", "yes", " 1 "]) {
+    assert.deepEqual(fileAccessScopeRuntimeEnvironment({ TASK_HANDOFF_FILE_ACCESS_SCOPE_ENABLED: value }), {
+      TASK_HANDOFF_FILE_ACCESS_SCOPE_ENABLED: "0",
+    });
+  }
+});
 
 test("the th-mini-app feature flag is enabled only by the exact value 1", () => {
   assert.deepEqual(thMiniAppsRuntimeEnvironment({ TASK_HANDOFF_TH_MINI_APPS_ENABLED: "1" }), {

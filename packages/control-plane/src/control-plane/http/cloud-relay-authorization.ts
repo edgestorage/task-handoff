@@ -254,6 +254,9 @@ function instanceProxyAuthorization(method: string, instanceId: string, apiPath:
   if (/^\/api\/(?:ai-sessions|apps\/sessions)\/[^/]+\/repository(?:\/(?:context|directories|files|changes|diff|worktrees|worktrees\/remove|worktrees\/move-to-main|worktrees\/move-to-main\/preflight|branches))?$/.test(apiPath)) {
     return repositoryAuthorization(method, instanceId);
   }
+  if (/^\/api\/(?:ai-sessions|apps\/sessions)\/[^/]+\/runtime-files(?:\/(?:directories|files|files\/search|files\/rename|content))?$/.test(apiPath)) {
+    return repositoryAuthorization(method, instanceId);
+  }
   if ((method === "GET" || method === "HEAD") && /^\/api\/apps\/sessions\/[^/]+\/tty$/.test(apiPath)) {
     return { action: "interactive-access", resource: { type: "app-session", instanceId } };
   }

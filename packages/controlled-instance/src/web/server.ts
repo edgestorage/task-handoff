@@ -2470,7 +2470,6 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   }
   registerThMiniAppRoutes(app, thMiniAppPackageStore, {
     enabled: thMiniAppsEnabled,
-    workspaceRoots: thMiniAppWorkspaceRoots,
     ...(thMiniAppBridge ? { bridge: thMiniAppBridge } : {}),
   });
   app.addHook("onClose", async () => {

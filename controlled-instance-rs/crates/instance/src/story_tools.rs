@@ -7,12 +7,13 @@ use controlled_instance_protocol::{
     StoryContentSetResult, StoryContentTransferError, StoryContentTransferItem,
     AI_SESSION_AGENT_TOOL_NAMES, STORY_DEFAULT_MAX_BATCH_PATHS, STORY_DEFAULT_MAX_FILE_BYTES,
 };
+use controlled_instance_workspace::{file_access_scope_mode, resolve_runtime_path};
 use rand::RngCore;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashMap},
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 use thiserror::Error;
@@ -1338,55 +1339,15 @@ fn require_within_workspace(
             409,
         ));
     }
-    let candidate = Path::new(candidate);
-    let lexical = if candidate.is_absolute() {
-        candidate.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .map_err(|error| raw_fs_error(error, "getcwd", Path::new(""), None))?
-            .join(candidate)
-    };
-    let lexical = normalize_path(&lexical);
-    let mut existing = lexical.clone();
-    while !existing.exists() {
-        let Some(parent) = existing.parent() else {
-            break;
-        };
-        if parent == existing {
-            break;
-        }
-        existing = parent.to_path_buf();
-    }
-    let canonical_base = std::fs::canonicalize(&existing)
-        .map_err(|error| raw_fs_error(error, "lstat", &existing, None))?;
-    let target = if must_exist {
-        std::fs::canonicalize(&lexical)
-            .map_err(|error| raw_fs_error(error, "lstat", &lexical, None))?
-    } else {
-        normalize_path(
-            &canonical_base.join(
-                lexical
-                    .strip_prefix(&existing)
-                    .unwrap_or_else(|_| Path::new("")),
-            ),
-        )
-    };
-    if target != root && !target.starts_with(&root) {
-        return Err(StoryToolError::new(
-            "STORY_RUNTIME_PATH_OUTSIDE_WORKSPACE",
-            "Story runtime path is outside the AI Session workspace.",
-            403,
-        ));
-    }
-    if let Ok(metadata) = std::fs::symlink_metadata(&lexical) {
-        if metadata.file_type().is_symlink() {
-            return Err(StoryToolError::new(
-                "STORY_RUNTIME_PATH_SYMLINK",
-                "Story runtime path must not be a symbolic link.",
-                403,
-            ));
-        }
-    }
+    let target = resolve_runtime_path(candidate, &root, must_exist, file_access_scope_mode())
+        .map_err(|error| {
+            let code = match error.code {
+                "RUNTIME_PATH_SCOPE_DENIED" => "STORY_RUNTIME_PATH_OUTSIDE_SCOPE",
+                "RUNTIME_PATH_NOT_FOUND" => "STORY_RUNTIME_PATH_NOT_FOUND",
+                other => other,
+            };
+            StoryToolError::new(code, error.message, error.status_code)
+        })?;
     Ok(target)
 }
 
@@ -1409,20 +1370,6 @@ fn require_th_mini_app_workspace_path(
     };
     require_within_workspace(session, &resolved.to_string_lossy(), true)
         .map(|path| path.to_string_lossy().into_owned())
-}
-
-fn normalize_path(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                normalized.pop();
-            }
-            _ => normalized.push(component.as_os_str()),
-        }
-    }
-    normalized
 }
 
 fn raw_fs_error(
@@ -1596,7 +1543,7 @@ mod tests {
     }
 
     #[test]
-    fn workspace_resolution_rejects_parent_traversal_and_symlinks() {
+    fn workspace_resolution_allows_outside_paths_and_follows_symlinks() {
         let root = tempfile::tempdir().expect("root");
         let workspace = root.path().join("workspace");
         std::fs::create_dir_all(&workspace).expect("workspace");
@@ -1612,7 +1559,7 @@ mod tests {
             &root.path().join("outside").display().to_string(),
             false
         )
-        .is_err());
+        .is_ok());
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(root.path(), workspace.join("link")).expect("symlink");
@@ -1621,7 +1568,7 @@ mod tests {
                 &workspace.join("link/out").display().to_string(),
                 false
             )
-            .is_err());
+            .is_ok());
         }
     }
 
@@ -1652,9 +1599,13 @@ mod tests {
                 .to_string()
         );
         assert!(outside.is_dir());
-        let error = require_th_mini_app_workspace_path(&state, "../outside").expect_err("escape");
-        assert_eq!(error.code, "STORY_RUNTIME_PATH_OUTSIDE_WORKSPACE");
-        assert_eq!(error.status_code, 403);
+        assert_eq!(
+            require_th_mini_app_workspace_path(&state, "../outside").expect("outside path"),
+            std::fs::canonicalize(&outside)
+                .expect("canonical outside")
+                .display()
+                .to_string()
+        );
     }
 
     #[tokio::test]
@@ -1792,16 +1743,10 @@ mod tests {
         let missing = workspace.join("missing.md");
         let error = require_within_workspace(&state, &missing.display().to_string(), true)
             .expect_err("missing source");
-        assert_eq!(error.code, "ENOENT");
-        assert_eq!(error.status_code, 500);
-        assert!(error.uses_fastify_default());
-        assert_eq!(
-            error.message,
-            format!(
-                "ENOENT: no such file or directory, lstat '{}'",
-                missing.display()
-            )
-        );
+        assert_eq!(error.code, "STORY_RUNTIME_PATH_NOT_FOUND");
+        assert_eq!(error.status_code, 404);
+        assert!(!error.uses_fastify_default());
+        assert_eq!(error.message, "Runtime path does not exist.");
     }
 
     #[test]
@@ -1838,16 +1783,9 @@ mod tests {
         let not_a_directory = file.join("child");
         let error = require_within_workspace(&state, &not_a_directory.display().to_string(), true)
             .expect_err("ENOTDIR source");
-        assert_eq!(error.code, "ENOTDIR");
-        assert_eq!(error.status_code, 500);
-        assert!(error.uses_fastify_default());
-        assert_eq!(
-            error.message,
-            format!(
-                "ENOTDIR: not a directory, lstat '{}'",
-                not_a_directory.display()
-            )
-        );
+        assert_eq!(error.code, "RUNTIME_PATH_INACCESSIBLE");
+        assert_eq!(error.status_code, 403);
+        assert!(!error.uses_fastify_default());
 
         if unsafe { libc::geteuid() } == 0 {
             return;
@@ -1867,13 +1805,9 @@ mod tests {
             std::os::unix::fs::PermissionsExt::from_mode(0o700),
         )
         .expect("restore access");
-        assert_eq!(error.code, "EACCES");
-        assert_eq!(error.status_code, 500);
-        assert!(error.uses_fastify_default());
-        assert_eq!(
-            error.message,
-            format!("EACCES: permission denied, lstat '{}'", denied.display())
-        );
+        assert_eq!(error.code, "RUNTIME_PATH_INACCESSIBLE");
+        assert_eq!(error.status_code, 403);
+        assert!(!error.uses_fastify_default());
     }
 
     #[test]

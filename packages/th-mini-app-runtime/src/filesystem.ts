@@ -27,7 +27,7 @@ export const DEFAULT_TH_MINI_APP_FILE_VIEW_LIMITS: ThMiniAppFileViewLimits = Obj
 
 function inside(root: string, candidate: string) {
   const relative = path.relative(root, candidate);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
 function normalizedVirtualPath(input: string, virtualRoot: string) {
@@ -51,15 +51,19 @@ export class ThMiniAppFileView {
   readonly root: string;
   readonly writable: boolean;
   private readonly limits: ThMiniAppFileViewLimits;
+  private readonly followSymbolicLinks: boolean;
 
   constructor(options: {
     virtualRoot: string;
     root: string;
     writable: boolean;
     limits?: Partial<ThMiniAppFileViewLimits>;
+    /** Resolve symlinks inside the view, still rejecting targets outside its canonical root. */
+    followSymbolicLinks?: boolean;
   }) {
     this.virtualRoot = options.virtualRoot;
     this.writable = options.writable;
+    this.followSymbolicLinks = options.followSymbolicLinks === true;
     this.limits = { ...DEFAULT_TH_MINI_APP_FILE_VIEW_LIMITS, ...options.limits };
     this.root = fs.realpathSync(options.root);
     if (!fs.statSync(this.root).isDirectory()) throw new Error("A th-mini-app file view root must be a directory.");
@@ -71,43 +75,67 @@ export class ThMiniAppFileView {
     }
   }
 
-  private physical(input: string, options: { allowMissing?: boolean } = {}) {
+  private physical(input: string, options: { allowMissing?: boolean; followFinalSymbolicLink?: boolean } = {}) {
     const virtual = normalizedVirtualPath(input, this.virtualRoot);
     const relative = virtual.slice(this.virtualRoot.length).replace(/^\//, "");
+    const segments = relative ? relative.split("/") : [];
     const candidate = path.resolve(this.root, ...(relative ? relative.split("/") : []));
     if (!inside(this.root, candidate)) {
       throw new ThMiniAppProtocolError("capability_denied", "The requested path escapes its capability root.", { path: virtual });
     }
     let current = this.root;
-    for (const segment of relative ? relative.split("/") : []) {
+    let missing = false;
+    for (const [index, segment] of segments.entries()) {
       current = path.join(current, segment);
       let stat: fs.Stats | undefined;
       try {
         stat = fs.lstatSync(current);
       } catch (error) {
-        if (options.allowMissing && error && typeof error === "object" && "code" in error && error.code === "ENOENT") return candidate;
+        if (options.allowMissing && error && typeof error === "object" && "code" in error && error.code === "ENOENT") {
+          missing = true;
+          break;
+        }
         throw this.mapFsError(error, virtual);
       }
       if (stat.isSymbolicLink()) {
+        if (this.followSymbolicLinks && !(index === segments.length - 1 && options.followFinalSymbolicLink === false)) continue;
         throw new ThMiniAppProtocolError("capability_denied", "Symbolic links are not available in a th-mini-app file view.", { path: virtual });
       }
     }
     let real: string;
     try {
-      real = fs.realpathSync(candidate);
+      real = missing ? this.canonicalMissingPath(candidate) : fs.realpathSync(candidate);
     } catch (error) {
       if (options.allowMissing && error && typeof error === "object" && "code" in error && error.code === "ENOENT") {
-        const parent = path.dirname(candidate);
-        const parentReal = fs.realpathSync(parent);
-        if (!inside(this.root, parentReal)) throw new ThMiniAppProtocolError("capability_denied", "The requested path escapes its capability root.", { path: virtual });
-        return candidate;
+        try {
+          real = this.canonicalMissingPath(candidate);
+        } catch (nestedError) {
+          throw this.mapFsError(nestedError, virtual);
+        }
+      } else {
+        throw this.mapFsError(error, virtual);
       }
-      throw this.mapFsError(error, virtual);
     }
     if (!inside(this.root, real)) {
       throw new ThMiniAppProtocolError("capability_denied", "The requested path escapes its capability root.", { path: virtual });
     }
     return real;
+  }
+
+  private canonicalMissingPath(candidate: string) {
+    let current = candidate;
+    const missing: string[] = [];
+    for (;;) {
+      try {
+        return path.join(fs.realpathSync(current), ...missing);
+      } catch (error) {
+        if (!error || typeof error !== "object" || !("code" in error) || error.code !== "ENOENT") throw error;
+        const parent = path.dirname(current);
+        if (parent === current) return candidate;
+        missing.unshift(path.basename(current));
+        current = parent;
+      }
+    }
   }
 
   private mapFsError(error: unknown, virtualPath: string): unknown {
@@ -144,7 +172,7 @@ export class ThMiniAppFileView {
     if (bytes.length > this.limits.maxWriteBytes) {
       throw new ThMiniAppProtocolError("limit_exceeded", "The requested write exceeds the file limit.", { path: input.path });
     }
-    const physical = this.physical(input.path, { allowMissing: true });
+    const physical = this.physical(input.path, { allowMissing: true, followFinalSymbolicLink: false });
     if (fs.existsSync(physical)) {
       const stat = fs.lstatSync(physical);
       if (!stat.isFile() || stat.isSymbolicLink()) {
@@ -179,15 +207,25 @@ export class ThMiniAppFileView {
       throw new ThMiniAppProtocolError("limit_exceeded", "The directory exceeds the entry limit.", { path: virtualPath });
     }
     return entries.map((entry) => {
-      if (entry.isSymbolicLink() || (!entry.isFile() && !entry.isDirectory())) {
+      const entryPath = path.join(physical, entry.name);
+      let entryStat = fs.lstatSync(entryPath);
+      if (entryStat.isSymbolicLink()) {
+        if (!this.followSymbolicLinks) {
+          throw new ThMiniAppProtocolError("capability_denied", "The directory contains an unsupported file type.", { path: virtualPath });
+        }
+        const real = fs.realpathSync(entryPath);
+        if (!inside(this.root, real)) {
+          throw new ThMiniAppProtocolError("capability_denied", "The requested path escapes its capability root.", { path: virtualPath });
+        }
+        entryStat = fs.statSync(real);
+      }
+      if (!entryStat.isFile() && !entryStat.isDirectory()) {
         throw new ThMiniAppProtocolError("capability_denied", "The directory contains an unsupported file type.", { path: virtualPath });
       }
-      const entryPath = path.join(physical, entry.name);
-      const entryStat = fs.lstatSync(entryPath);
       return {
         name: entry.name,
-        type: entry.isDirectory() ? "directory" : "file",
-        sizeBytes: entry.isFile() ? entryStat.size : 0,
+        type: entryStat.isDirectory() ? "directory" : "file",
+        sizeBytes: entryStat.isFile() ? entryStat.size : 0,
       } satisfies ThMiniAppDirectoryEntry;
     });
   }
@@ -207,7 +245,7 @@ export class ThMiniAppFileView {
 
   remove(virtualPath: string): { removed: boolean } {
     this.assertWritable();
-    const physical = this.physical(virtualPath);
+    const physical = this.physical(virtualPath, { followFinalSymbolicLink: false });
     const stat = fs.lstatSync(physical);
     if (stat.isSymbolicLink() || (!stat.isFile() && !stat.isDirectory())) {
       throw new ThMiniAppProtocolError("capability_denied", "The requested path has an unsupported type.", { path: virtualPath });
@@ -221,7 +259,7 @@ export class ThMiniAppFileView {
 
   mkdir(virtualPath: string, recursive: boolean): { created: boolean } {
     this.assertWritable();
-    const physical = this.physical(virtualPath, { allowMissing: true });
+    const physical = this.physical(virtualPath, { allowMissing: true, followFinalSymbolicLink: false });
     if (fs.existsSync(physical)) {
       const stat = fs.lstatSync(physical);
       if (!stat.isDirectory() || stat.isSymbolicLink()) {
@@ -236,8 +274,8 @@ export class ThMiniAppFileView {
 
   rename(from: string, to: string): { from: string; to: string } {
     this.assertWritable();
-    const source = this.physical(from);
-    const destination = this.physical(to, { allowMissing: true });
+    const source = this.physical(from, { followFinalSymbolicLink: false });
+    const destination = this.physical(to, { allowMissing: true, followFinalSymbolicLink: false });
     if (fs.existsSync(destination)) {
       throw new ThMiniAppProtocolError("capability_denied", "The destination already exists.", { path: to });
     }

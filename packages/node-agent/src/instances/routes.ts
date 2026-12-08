@@ -82,7 +82,9 @@ export function registerInstanceManagementRoutes(app: FastifyInstance, operation
   });
 
   app.post("/api/node-agent/instances", async (request, reply) => {
-    const instance = await operations.create(CreateNodeInstanceSchema.parse(request.body));
+    const input = CreateNodeInstanceSchema.parse(request.body);
+    rejectHiddenFileAccessScope(input);
+    const instance = await operations.create(input);
     operations.afterCreate(instance);
     return reply.code(201).send({ data: instance });
   });
@@ -100,9 +102,11 @@ export function registerInstanceManagementRoutes(app: FastifyInstance, operation
   });
 
   app.patch("/api/node-agent/instances/:id", async (request) => {
+    const input = UpdateNodeInstanceSchema.parse(request.body);
+    rejectHiddenFileAccessScope(input);
     const instance = operations.update(
       (request.params as { id: string }).id,
-      UpdateNodeInstanceSchema.parse(request.body),
+      input,
     );
     await operations.afterUpdate(instance);
     return { data: instance };
@@ -125,5 +129,15 @@ export function registerInstanceManagementRoutes(app: FastifyInstance, operation
     const instance = operations.heartbeat(id, ControlledInstanceHeartbeatSchema.parse(payload), bearerToken(request.headers));
     operations.afterReport(instance, "heartbeat");
     return { data: instance };
+  });
+}
+
+function rejectHiddenFileAccessScope(input: { config?: { fileAccessScope?: { mode?: string } } }) {
+  if (process.env.TASK_HANDOFF_FILE_ACCESS_SCOPE_ENABLED === "1") return;
+  const mode = input.config?.fileAccessScope?.mode;
+  if (mode === undefined || mode === "unrestricted") return;
+  throw Object.assign(new Error("Instance file access scope is not enabled for this deployment."), {
+    code: "FILE_ACCESS_SCOPE_FEATURE_DISABLED",
+    statusCode: 403,
   });
 }

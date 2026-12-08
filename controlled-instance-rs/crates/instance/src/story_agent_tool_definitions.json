@@ -84,7 +84,7 @@
   },
   {
     "name": "story_get_content",
-    "description": "Copy documents selected from story_list_content into the current AI Session workspace.",
+    "description": "Copy documents selected from story_list_content into a runtime path. Relative destination paths resolve from the current AI Session working directory.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -175,7 +175,7 @@
   },
   {
     "name": "story_set_content",
-    "description": "Create or replace one indexed Story document from a workspace file; use expectedRevision to prevent overwriting a newer version.",
+    "description": "Create or replace one indexed Story document from a runtime file. Relative source paths resolve from the current AI Session working directory; use expectedRevision to prevent overwriting a newer version.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -3446,7 +3446,7 @@
   },
   {
     "name": "th_mini_app_create",
-    "description": "Create an instance TH Mini App from a project directory containing th-mini-app.json, frontend/, and an optional backend/ inside the current AI Session workspace. Pass storyId only when the App should be bound to that Story.",
+    "description": "Create an instance TH Mini App from a runtime project directory containing th-mini-app.json, frontend/, and an optional backend/. Relative project paths resolve from the current AI Session working directory. Pass storyId only when the App should be bound to that Story.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -4117,7 +4117,7 @@
   },
   {
     "name": "list_session_triggers",
-    "description": "Show the automation rules still attached to the current AI Session: what event fires each rule, which prompt it will send, whether it is active or paused, and how many times it has run. Use this to confirm existing rules, avoid duplicates, and find the sessionTriggerId before editing or removing one. The Session identity and scope come only from the trusted provider runtime context.",
+    "description": "Show the automation rules still attached to the current AI Session. Each entry includes the source, action prompt, policy, lifecycle, state, maxRuns, runsAccepted, runsSkipped, activeRunIds, nextRunAt, and expiresAt. Terminal triggers (exhausted, expired, cancelled, error) are omitted. Use this to confirm existing rules, avoid duplicates, and find the sessionTriggerId before patching or removing one. The Session identity and scope come only from the trusted provider runtime context.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -4449,7 +4449,7 @@
                       "timeoutMs": {
                         "type": "integer",
                         "minimum": 1000,
-                        "maximum": 86400000
+                        "description": "Maximum run time in milliseconds, minimum 1000, with no fixed upper bound. Default 600000. Choose an upper limit sized to the expected wait. The script runs once per rule creation; re-arm or use file-change for longer monitoring."
                       },
                       "maxOutputBytes": {
                         "type": "integer",
@@ -4650,7 +4650,7 @@
   },
   {
     "name": "set_session_trigger",
-    "description": "Create or change an automation rule for the current AI Session. The rule watches one source and, when it fires, sends the configured prompt into this session so the agent continues the work automatically. Omit sessionTriggerId to create a temporary task from inline fields or apply a reusable template with templateId; provide sessionTriggerId to change only that concrete rule. A template copy is independent: editing it never changes the template or other copies, and templateId cannot be combined with sessionTriggerId or an inline definition. The action target is always the trusted current Session. For an ai-session source, sourceRef may select the current Session or another Session in the same Story that this Session is authorized to read; omit it to observe the current Session (or preserve an existing ai-session binding when editing). For a script source, exit code 0 triggers the action with the result, exit code 2 is a silent no-trigger, and any other exit, start failure, or timeout triggers the action with a failure summary. Use maxRuns for a finite task and expiresAt for its deadline. Tool-call retries are idempotent, an unchanged patch reports updated=false, and a cleaned temporary task is not recreated.",
+    "description": "Create, apply, or patch an automation rule that sends a prompt back into the current AI Session when its source fires. Omit templateId and sessionTriggerId to create an inline temporary rule with name, source, and action. templateId applies a stored template and cannot be combined with inline fields. sessionTriggerId patches an existing rule; provide at least one editable field, and the target cannot change. target, providerSessionId, sessionId, instanceId, and clientRequestId are model-owned and rejected. The prompt is delivered as a user message and supports the placeholders documented on action.promptTemplate; make it idempotent and state whether the agent should reply or stay quiet. Source timing, path, payload, policy, and run-limit constraints are documented on the input fields. Tool-call retries are idempotent; an unchanged patch reports updated=false, and a settled temporary task is not recreated.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -4658,11 +4658,13 @@
         "name": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 160
+          "maxLength": 160,
+          "description": "Human-readable rule name, at most 160 characters."
         },
         "description": {
           "type": "string",
-          "maxLength": 1000
+          "maxLength": 1000,
+          "description": "Optional rule description, at most 1000 characters."
         },
         "source": {
           "anyOf": [
@@ -4685,7 +4687,8 @@
                         "intervalMs": {
                           "type": "integer",
                           "minimum": 1000,
-                          "maximum": 9007199254740991
+                          "maximum": 9007199254740991,
+                          "description": "Interval in milliseconds (minimum 1000). The first run happens after this interval; it does not fire immediately."
                         }
                       },
                       "required": [
@@ -4693,7 +4696,8 @@
                         "scheduleKind",
                         "intervalMs"
                       ],
-                      "additionalProperties": false
+                      "additionalProperties": false,
+                      "description": "Recurring interval schedule."
                     },
                     {
                       "type": "object",
@@ -4708,12 +4712,14 @@
                         },
                         "timeOfDay": {
                           "type": "string",
-                          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                          "description": "Local wall-clock time in HH:mm, from 00:00 through 23:59."
                         },
                         "timezone": {
                           "type": "string",
                           "minLength": 1,
-                          "maxLength": 120
+                          "maxLength": 120,
+                          "description": "IANA timezone such as Asia/Shanghai. Required so the server does not depend on its own timezone."
                         }
                       },
                       "required": [
@@ -4722,7 +4728,8 @@
                         "timeOfDay",
                         "timezone"
                       ],
-                      "additionalProperties": false
+                      "additionalProperties": false,
+                      "description": "Daily wall-clock schedule."
                     },
                     {
                       "type": "object",
@@ -4743,16 +4750,19 @@
                             "type": "integer",
                             "minimum": 0,
                             "maximum": 6
-                          }
+                          },
+                          "description": "Weekdays to fire: 0=Sunday through 6=Saturday."
                         },
                         "timeOfDay": {
                           "type": "string",
-                          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                          "description": "Local wall-clock time in HH:mm, from 00:00 through 23:59."
                         },
                         "timezone": {
                           "type": "string",
                           "minLength": 1,
-                          "maxLength": 120
+                          "maxLength": 120,
+                          "description": "IANA timezone such as Asia/Shanghai. Required so the server does not depend on its own timezone."
                         }
                       },
                       "required": [
@@ -4762,7 +4772,8 @@
                         "timeOfDay",
                         "timezone"
                       ],
-                      "additionalProperties": false
+                      "additionalProperties": false,
+                      "description": "Weekly wall-clock schedule."
                     }
                   ]
                 },
@@ -4781,7 +4792,8 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 4096
-                      }
+                      },
+                      "description": "Workspace-relative directories to watch recursively. Create the root before arming the rule."
                     },
                     "globs": {
                       "minItems": 1,
@@ -4791,7 +4803,8 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 500
-                      }
+                      },
+                      "description": "Workspace-relative glob patterns to match, for example **/result.json."
                     },
                     "ignore": {
                       "maxItems": 100,
@@ -4800,13 +4813,15 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 500
-                      }
+                      },
+                      "description": "Optional workspace-relative glob patterns to ignore."
                     },
                     "debounceMs": {
                       "default": 1500,
                       "type": "integer",
                       "minimum": 100,
-                      "maximum": 60000
+                      "maximum": 60000,
+                      "description": "Debounce window in milliseconds, 100-60000. Default 1500. The event summary lists changed files."
                     }
                   },
                   "required": [
@@ -4815,7 +4830,8 @@
                     "globs",
                     "debounceMs"
                   ],
-                  "additionalProperties": false
+                  "additionalProperties": false,
+                  "description": "Watch workspace files and fire when matching files change."
                 },
                 {
                   "type": "object",
@@ -4827,7 +4843,8 @@
                     "agent": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 80
+                      "maxLength": 80,
+                      "description": "Optional source agent filter, for example codex or claude."
                     },
                     "statuses": {
                       "maxItems": 20,
@@ -4840,7 +4857,8 @@
                           "idle",
                           "failed"
                         ]
-                      }
+                      },
+                      "description": "Optional source lifecycle filters."
                     },
                     "phases": {
                       "maxItems": 20,
@@ -4855,7 +4873,8 @@
                           "responding",
                           "unknown"
                         ]
-                      }
+                      },
+                      "description": "Optional source phase filters."
                     },
                     "events": {
                       "minItems": 1,
@@ -4867,13 +4886,15 @@
                           "status",
                           "message"
                         ]
-                      }
+                      },
+                      "description": "Events to observe. Omit to observe status changes. message events require a source agent with live message support."
                     }
                   },
                   "required": [
                     "type"
                   ],
-                  "additionalProperties": false
+                  "additionalProperties": false,
+                  "description": "Watch an authorized AI Session, including this Session."
                 }
               ]
             },
@@ -4891,7 +4912,8 @@
                 "at": {
                   "type": "string",
                   "format": "date-time",
-                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                  "description": "Absolute ISO 8601 time. A past time fires shortly after creation. The rule accepts at most one run."
                 }
               },
               "required": [
@@ -4899,7 +4921,8 @@
                 "scheduleKind",
                 "at"
               ],
-              "additionalProperties": false
+              "additionalProperties": false,
+              "description": "One-shot absolute schedule."
             },
             {
               "type": "object",
@@ -4911,7 +4934,8 @@
                 "path": {
                   "type": "string",
                   "minLength": 1,
-                  "maxLength": 4096
+                  "maxLength": 4096,
+                  "description": "Workspace-relative path to an existing executable script."
                 },
                 "args": {
                   "default": [],
@@ -4920,17 +4944,19 @@
                   "items": {
                     "type": "string",
                     "maxLength": 4096
-                  }
+                  },
+                  "description": "Arguments passed to the script."
                 },
                 "timeoutMs": {
                   "type": "integer",
                   "minimum": 1000,
-                  "maximum": 86400000
+                  "description": "Maximum run time in milliseconds, minimum 1000, with no fixed upper bound. Default 600000. Choose an upper limit sized to the expected wait. The script runs once per rule creation; re-arm or use file-change for longer monitoring."
                 },
                 "maxOutputBytes": {
                   "type": "integer",
                   "minimum": 1024,
-                  "maximum": 10000000
+                  "maximum": 10000000,
+                  "description": "Maximum captured stdout/stderr bytes, 1024-10000000. Default 65536. Exit 0 fires with output in {{event.summary}}; exit 2 settles silently as skipped."
                 }
               },
               "required": [
@@ -4938,9 +4964,11 @@
                 "path",
                 "args"
               ],
-              "additionalProperties": false
+              "additionalProperties": false,
+              "description": "Run a workspace script once per rule creation; its exit code controls whether the action fires."
             }
-          ]
+          ],
+          "description": "What event fires the rule. Provide exactly one source."
         },
         "action": {
           "type": "object",
@@ -4948,13 +4976,15 @@
             "promptTemplate": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 20000
+              "maxLength": 20000,
+              "description": "Prompt delivered as a user message. Supports {{trigger.sessionTriggerId}}, {{trigger.name}}, {{trigger.configHash}}, {{event.type}}, and {{event.summary}}. Make it idempotent and state whether the agent should reply or stay quiet."
             }
           },
           "required": [
             "promptTemplate"
           ],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "description": "Action prompt for the receiving Session."
         },
         "policy": {
           "type": "object",
@@ -4962,13 +4992,15 @@
             "cooldownMs": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 86400000
+              "maximum": 86400000,
+              "description": "Minimum interval between accepted runs in milliseconds, up to 86400000."
             },
             "maxConcurrentRuns": {
               "default": 1,
               "type": "integer",
               "minimum": 1,
-              "maximum": 20
+              "maximum": 20,
+              "description": "Maximum concurrent runs, 1-20. Default 1."
             },
             "whenBusy": {
               "default": "skip",
@@ -4976,10 +5008,12 @@
               "enum": [
                 "skip",
                 "queue"
-              ]
+              ],
+              "description": "skip drops a run while the concurrency limit is reached; queue preserves it for the next slot. Default skip."
             }
           },
-          "additionalProperties": false
+          "additionalProperties": false,
+          "description": "Run gating policy. Use queue when an event must not be dropped."
         },
         "sourceRef": {
           "type": "object",
@@ -4999,27 +5033,32 @@
             "instanceId",
             "sessionId"
           ],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "description": "Only valid for ai-session sources. Omit to observe this Session, or select another Session in the same Story that this Session may read."
         },
         "maxRuns": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 1000000
+          "maximum": 1000000,
+          "description": "Optional cap on accepted runs, 1-1000000. Busy, cooldown, and terminal skips do not consume it."
         },
         "expiresAt": {
           "type": "string",
           "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "description": "Optional absolute ISO 8601 deadline. Expired rules stop firing and are omitted from list_session_triggers."
         },
         "templateId": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 160
+          "maxLength": 160,
+          "description": "Apply a stored trigger template. Cannot be combined with inline definition fields or sessionTriggerId."
         },
         "sessionTriggerId": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 160
+          "maxLength": 160,
+          "description": "Patch an existing rule owned by this Session. Provide at least one editable field; target identity cannot be changed."
         }
       },
       "additionalProperties": false
@@ -5375,7 +5414,7 @@
                           "timeoutMs": {
                             "type": "integer",
                             "minimum": 1000,
-                            "maximum": 86400000
+                            "description": "Maximum run time in milliseconds, minimum 1000, with no fixed upper bound. Default 600000. Choose an upper limit sized to the expected wait. The script runs once per rule creation; re-arm or use file-change for longer monitoring."
                           },
                           "maxOutputBytes": {
                             "type": "integer",
@@ -5588,7 +5627,7 @@
   },
   {
     "name": "remove_session_trigger",
-    "description": "Stop and remove one automation rule from the current AI Session by sessionTriggerId. This removes only that rule; the reusable template and other sessions' copies are untouched. For a script rule, removal cancels the running script without sending a failure notification, while messages already delivered to the Session remain. Removing a missing rule, or one owned by another Session, returns the same idempotent absent result. Never provide a target Session id.",
+    "description": "Stop and remove one automation rule from the current AI Session by sessionTriggerId. This removes only that rule; the reusable template and other Sessions' copies are untouched. For an active script rule, removal cancels the running process without sending a failure notification; already delivered messages and other rules remain. Removing a missing rule, or one owned by another Session, returns the same idempotent absent result. Never provide a target Session id.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -5951,7 +5990,7 @@
                           "timeoutMs": {
                             "type": "integer",
                             "minimum": 1000,
-                            "maximum": 86400000
+                            "description": "Maximum run time in milliseconds, minimum 1000, with no fixed upper bound. Default 600000. Choose an upper limit sized to the expected wait. The script runs once per rule creation; re-arm or use file-change for longer monitoring."
                           },
                           "maxOutputBytes": {
                             "type": "integer",

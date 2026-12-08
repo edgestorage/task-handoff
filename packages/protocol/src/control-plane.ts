@@ -197,6 +197,7 @@ function defaultControlledInstanceFeatures() {
     gitCredentialProxy: false,
     repositoryPathSearch: false,
     repositoryFileContent: false,
+    runtimeFiles: false,
     repositoryWorktreeMoveToMain: false,
     modelRelay: emptyModelRelayCapabilities(),
     managedModelEnvironment: emptyManagedModelEnvironmentCapabilities(),
@@ -393,6 +394,8 @@ export const ControlledInstanceFeatureCapabilitiesSchema = z.object({
   repositoryPathSearch: z.boolean().optional(),
   // Compatibility for v0.0.49: absence disables raw-file previews and downloads.
   repositoryFileContent: z.boolean().optional(),
+  // Additive capability: absence keeps the legacy repository-relative file manager.
+  runtimeFiles: z.boolean().optional(),
   // Compatibility for v0.0.33: absence disables moving a worktree into the main worktree.
   repositoryWorktreeMoveToMain: z.boolean().optional(),
   // Compatibility for v0.0.33: absence means the internal AI Session send route
@@ -484,6 +487,7 @@ type NormalizedControlledInstanceCapabilities = ControlledInstanceCapabilities &
     gitCredentialProxy: boolean;
     repositoryPathSearch: boolean;
     repositoryFileContent: boolean;
+    runtimeFiles: boolean;
     repositoryWorktreeMoveToMain: boolean;
     aiSessionSendIdempotency: boolean;
     aiSessionMessageMentions: boolean;
@@ -537,6 +541,7 @@ export function normalizeControlledInstanceCapabilities(capabilities: unknown): 
     "gitCredentialProxy",
     "repositoryPathSearch",
     "repositoryFileContent",
+    "runtimeFiles",
     "repositoryWorktreeMoveToMain",
     "aiSessionSendIdempotency",
     "aiSessionMessageMentions",
@@ -747,6 +752,11 @@ export function supportsRepositoryPathSearch(capabilities: unknown) {
 
 export function supportsRepositoryFileContent(capabilities: unknown) {
   return normalizeControlledInstanceCapabilities(capabilities).features.repositoryFileContent;
+}
+
+/** Runtime files expose absolute instance paths and mutations beyond a Git worktree. */
+export function supportsControlledInstanceRuntimeFiles(capabilities: unknown) {
+  return normalizeControlledInstanceCapabilities(capabilities).features.runtimeFiles;
 }
 
 export function supportsRepositoryWorktreeMoveToMain(capabilities: unknown) {
@@ -3230,6 +3240,15 @@ export const WorkspaceStatusSchema = z
   })
   .passthrough();
 
+export const INSTANCE_FILE_ACCESS_SCOPE_MODES = ["unrestricted", "instance-directory"] as const;
+export const InstanceFileAccessScopeModeSchema = z.enum(INSTANCE_FILE_ACCESS_SCOPE_MODES);
+export const InstanceFileAccessScopeSchema = z.object({
+  mode: InstanceFileAccessScopeModeSchema.default("unrestricted"),
+}).passthrough();
+export type InstanceFileAccessScopeMode = z.infer<typeof InstanceFileAccessScopeModeSchema>;
+export type InstanceFileAccessScope = z.infer<typeof InstanceFileAccessScopeSchema>;
+export const DEFAULT_INSTANCE_FILE_ACCESS_SCOPE = Object.freeze({ mode: "unrestricted" } as const);
+
 export const ControlledInstanceSchema = z
   .object({
     id: IdSchema,
@@ -3275,6 +3294,7 @@ export const ControlledInstanceSchema = z
         aiSessionNextInputSuggestionEnabled: z.boolean().default(false),
         aiSessionNextInputSuggestionReasoningEffort: AiSessionNextInputSuggestionReasoningEffortSchema.default(AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT),
         aiSessionNextInputSuggestionModelSelection: AiSessionModelSelectionSchema.optional(),
+        fileAccessScope: InstanceFileAccessScopeSchema.optional(),
       })
       .default({ autoImportAgentConfigs: true, codexConfigEnabled: true, codexHomeMode: "taskhandoff", defaultCodexPermissionMode: "ask", aiSessionHistoryLimit: AI_SESSION_HISTORY_DEFAULT_LIMIT, aiSessionAttachmentRetentionDays: AI_SESSION_ATTACHMENT_RETENTION_DEFAULT_DAYS, aiSessionMaxFileAttachmentBytes: AI_SESSION_DEFAULT_MAX_FILE_ATTACHMENT_BYTES, aiSessionNextInputSuggestionEnabled: false, aiSessionNextInputSuggestionReasoningEffort: AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT }),
     workspace: WorkspaceStatusSchema.default({ status: "unknown" }),
@@ -3340,6 +3360,7 @@ export const InstanceConfigInputSchema = z.object({
   aiSessionNextInputSuggestionEnabled: z.boolean().optional(),
   aiSessionNextInputSuggestionReasoningEffort: AiSessionNextInputSuggestionReasoningEffortSchema.optional(),
   aiSessionNextInputSuggestionModelSelection: AiSessionModelSelectionSchema.optional(),
+  fileAccessScope: InstanceFileAccessScopeSchema.optional(),
 });
 
 const UpdateInstanceConfigInputSchema = InstanceConfigInputSchema.extend({
@@ -3599,7 +3620,7 @@ export function sanitizeStoredControlledInstance(
   next.aiSessions = sanitizeStoredAiSessions(source.aiSessions, onWarning, typeof source.id === "string" ? source.id : undefined);
   next.triggers = sanitizeStoredTriggers(source.triggers, onWarning, typeof source.id === "string" ? source.id : undefined);
   next.apps = sanitizeStoredStrictObject(ControlledInstanceSchema.shape.apps.unwrap(), pickObjectFields(source.apps, ["runningCount", "problemCount", "updatedAt", "revision"]), "apps", onWarning, typeof source.id === "string" ? source.id : undefined) || { runningCount: 0, problemCount: 0 };
-  next.config = sanitizeStoredStrictObject(ControlledInstanceSchema.shape.config.unwrap(), pickObjectFields(source.config, ["autoImportAgentConfigs", "codexConfigEnabled", "codexHomeMode", "defaultCodexPermissionMode", "codexSettings", "aiSessionHistoryLimit", "aiSessionAttachmentRetentionDays", "aiSessionMaxFileAttachmentBytes", "aiSessionNextInputSuggestionEnabled", "aiSessionNextInputSuggestionReasoningEffort", "aiSessionNextInputSuggestionModelSelection"]), "config", onWarning, typeof source.id === "string" ? source.id : undefined) || { autoImportAgentConfigs: true, codexConfigEnabled: true, codexHomeMode: "taskhandoff", defaultCodexPermissionMode: "ask", aiSessionHistoryLimit: AI_SESSION_HISTORY_DEFAULT_LIMIT, aiSessionAttachmentRetentionDays: AI_SESSION_ATTACHMENT_RETENTION_DEFAULT_DAYS, aiSessionMaxFileAttachmentBytes: AI_SESSION_DEFAULT_MAX_FILE_ATTACHMENT_BYTES, aiSessionNextInputSuggestionEnabled: false, aiSessionNextInputSuggestionReasoningEffort: AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT };
+  next.config = sanitizeStoredStrictObject(ControlledInstanceSchema.shape.config.unwrap(), pickObjectFields(source.config, ["autoImportAgentConfigs", "codexConfigEnabled", "codexHomeMode", "defaultCodexPermissionMode", "codexSettings", "aiSessionHistoryLimit", "aiSessionAttachmentRetentionDays", "aiSessionMaxFileAttachmentBytes", "aiSessionNextInputSuggestionEnabled", "aiSessionNextInputSuggestionReasoningEffort", "aiSessionNextInputSuggestionModelSelection", "fileAccessScope"]), "config", onWarning, typeof source.id === "string" ? source.id : undefined) || { autoImportAgentConfigs: true, codexConfigEnabled: true, codexHomeMode: "taskhandoff", defaultCodexPermissionMode: "ask", aiSessionHistoryLimit: AI_SESSION_HISTORY_DEFAULT_LIMIT, aiSessionAttachmentRetentionDays: AI_SESSION_ATTACHMENT_RETENTION_DEFAULT_DAYS, aiSessionMaxFileAttachmentBytes: AI_SESSION_DEFAULT_MAX_FILE_ATTACHMENT_BYTES, aiSessionNextInputSuggestionEnabled: false, aiSessionNextInputSuggestionReasoningEffort: AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT };
   next.modelSelection = sanitizeStoredStrictObject(ModelSelectionSchema.unwrap(), pickObjectFields(source.modelSelection, ["modelEntityIds", "codexModelHash", "claudeModelHash", "opencodeModelHash"]), "modelSelection", onWarning, typeof source.id === "string" ? source.id : undefined) || {};
   next.imageSnapshot = sanitizeStoredInstanceImageSnapshot(
     source.imageSnapshot,

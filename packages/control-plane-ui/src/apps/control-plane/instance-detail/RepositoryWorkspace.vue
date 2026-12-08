@@ -95,9 +95,9 @@
           </section>
           <section v-else-if="activeTab" class="repository-workspace-editor">
             <div class="repository-workspace-editor-body">
-              <RepositoryMediaPreview v-if="activeTab.kind === 'media'" :key="activeTab.path" :kind="activeTab.previewKind" :path="activeTab.path" :src="repositoryFileContentUrl(target, activeTab.path)" />
+              <RepositoryMediaPreview v-if="activeTab.kind === 'media'" :key="activeTab.path" :kind="activeTab.previewKind" :path="activeTab.path" :src="runtimeFileContentUrl(target, activeTab.path)" />
               <template v-else>
-                <RepositoryMarkdownPreview v-if="activeTabIsMarkdown && markdownView === 'preview'" :content="activeTab.content" :context="context" :path="activeTab.path" :target="target" :file-content-supported="fileContentSupported" @open-file="openFile" />
+                <RepositoryMarkdownPreview v-if="activeTabIsMarkdown && markdownView === 'preview'" :content="activeTab.content" :context="context" :path="activeTab.path" path-model="runtime" :target="target" :file-content-supported="fileContentSupported" @open-file="openFile" />
                 <RepositoryFilePreview :content="activeTab.content" :line="activeTab.line" :path="activeTab.path" v-else />
               </template>
             </div>
@@ -171,19 +171,21 @@
 <script setup lang="ts">
 import type {
   RepositoryContext,
-  RepositoryDirectoryEntry,
-  RepositoryDirectoryListing,
-  RepositoryFileContent,
-  RepositoryFileMutationResult,
-  RepositoryPathSearchResult,
   RepositorySessionKind,
 } from "@task-handoff/protocol/repository";
+import type {
+  RuntimeFileContent,
+  RuntimeFileDirectoryEntry,
+  RuntimeFileDirectoryListing,
+  RuntimeFileMutationResult,
+  RuntimeFileSearchResult,
+} from "@task-handoff/protocol/runtime-files";
 import { ChevronRight, FilePlus2, GitCompareArrows, LoaderCircle, PencilLine, Trash2 } from "@lucide/vue";
 import { useQueryClient } from "@tanstack/vue-query";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ApiError } from "../../../api/client";
-import { createRepositoryFile, deleteRepositoryFile, getRepositoryChanges, getRepositoryContext, getRepositoryDirectory, getRepositoryFile, getRepositoryFileContentHeaders, renameRepositoryFile, repositoryFileContentUrl, searchRepositoryPaths } from "../../../api/repository";
+import { createRuntimeFile, deleteRuntimeFile, getRepositoryChanges, getRepositoryContext, getRuntimeFile, getRuntimeFileContentHeaders, getRuntimeFileDirectory, renameRuntimeFile, runtimeFileContentUrl, searchRuntimeFiles } from "../../../api/repository";
 import { Button } from "../../../components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
 import { Input } from "../../../components/ui/input";
@@ -197,10 +199,10 @@ import type { RepositoryFileTreeNode } from "./RepositoryFileTree.vue";
 import RepositoryMarkdownPreview from "./RepositoryMarkdownPreview.vue";
 import RepositoryMediaPreview from "./RepositoryMediaPreview.vue";
 import RepositoryWorkspaceFileList from "./RepositoryWorkspaceFileList.vue";
-import { repositoryFileLocation } from "./repositoryFilePath";
 import { isRepositoryMediaPath, repositoryMediaKind, type RepositoryMediaKind } from "./repositoryPreview";
+import { joinRuntimePath, parentRuntimePath, runtimeFileLocation, runtimePathWithin } from "./runtimeFilePath";
 
-type FileTab = RepositoryFileContent & {
+type FileTab = RuntimeFileContent & {
   id: string;
   kind: "file";
   line?: number;
@@ -241,10 +243,13 @@ function openChangesReview() {
 
 const queryClient = useQueryClient();
 const target = computed(() => ({ instanceId: props.instanceId, sessionKind: props.sessionKind, sessionId: props.sessionId }));
-// The file manager serves plain directories too; Git-only affordances stay hidden
-// until the workspace resolves to a real worktree.
-const gitBacked = computed(() => props.context.availability === "available");
-const directories = ref<Map<string, RepositoryDirectoryListing>>(new Map());
+const runtimeRoot = computed(() => {
+  const root = props.context.repositoryRoot || "";
+  if (!root) return "/";
+  if (!props.context.cwdRelativePath) return root;
+  return joinRuntimePath(root, props.context.cwdRelativePath);
+});
+const directories = ref<Map<string, RuntimeFileDirectoryListing>>(new Map());
 const expandedPaths = ref<Set<string>>(new Set());
 const changes = ref<Awaited<ReturnType<typeof getRepositoryChanges>>>();
 const tabs = ref<(FileTab | MediaTab)[]>([]);
@@ -255,7 +260,7 @@ const pathBar = ref<HTMLElement>();
 const breadcrumbExpanded = ref(false);
 const breadcrumbFirstCollapsedIndex = ref<number>();
 const fileSearch = ref("");
-const searchResult = ref<RepositoryPathSearchResult>();
+const searchResult = ref<RuntimeFileSearchResult>();
 const searchLoading = ref(false);
 const searchError = ref<unknown>();
 const loadingWorkspace = ref(false);
@@ -289,16 +294,31 @@ watch(() => [activeTab.value?.path, activeTab.value?.line], () => {
   markdownView.value = activeTab.value?.line ? "source" : "preview";
 });
 const currentFilePath = computed(() => openingFilePath.value || activeTab.value?.path || fileOpenError.value?.path || "");
+const currentDirectoryPath = computed(() => {
+  const filePath = activeTab.value?.path || openingFilePath.value;
+  if (filePath) return parentPath(filePath);
+  return pickerRootPath.value || runtimeRoot.value;
+});
+// Git actions describe the worktree containing the current directory, not a
+// session-wide mode. Browsing outside the repository must hide them entirely.
+const gitBacked = computed(() => props.context.availability === "available"
+  && Boolean(props.context.repositoryRoot)
+  && runtimePathWithin(props.context.repositoryRoot!, currentDirectoryPath.value));
 const breadcrumbSegments = computed<RepositoryBreadcrumbSegment[]>(() => {
-  const rootLabel = props.context.displayName || t("repository.title");
-  const root = { directoryPath: "", label: rootLabel, title: props.context.repositoryRoot || rootLabel };
-  if (!currentFilePath.value) return [root];
-  const parts = currentFilePath.value.split("/");
-  return [root, ...parts.map((label, index) => {
-    const path = parts.slice(0, index + 1).join("/");
-    const directoryPath = index === parts.length - 1 ? parentPath(path) : path;
-    return { directoryPath, label, title: path };
-  })];
+  const current = currentFilePath.value || pickerRootPath.value || runtimeRoot.value;
+  const normalized = current.replaceAll("\\", "/");
+  const root = normalized.startsWith("/") ? "/" : normalized.slice(0, normalized.indexOf("/") + 1) || "/";
+  const relative = normalized.slice(root.length);
+  const parts = relative.split("/").filter(Boolean);
+  const segments: RepositoryBreadcrumbSegment[] = [{ directoryPath: root, label: root, title: root }];
+  let accumulated = root.endsWith("/") ? root.slice(0, -1) : root;
+  for (let index = 0; index < parts.length; index += 1) {
+    accumulated = `${accumulated}/${parts[index]}` || "/";
+    const isLast = index === parts.length - 1;
+    const directoryPath = isLast && currentFilePath.value ? parentPath(accumulated) : accumulated;
+    segments.push({ directoryPath: directoryPath || root, label: parts[index], title: accumulated });
+  }
+  return segments;
 });
 const changeCount = computed(() => changes.value?.entries.length || 0);
 const normalizedFileSearch = computed(() => fileSearch.value.trim());
@@ -315,7 +335,7 @@ const workspaceTreeNodes = computed<RepositoryFileTreeNode[]>(() => {
       active: entry.kind === "file" && activeTab.value?.path === entry.path,
     }));
   }
-  return flattenLoadedDirectories(pickerRootPath.value);
+  return flattenLoadedDirectories(pickerRootPath.value || runtimeRoot.value);
 });
 
 async function updateBreadcrumbPicker(index: number, segment: RepositoryBreadcrumbSegment, nextOpen: boolean) {
@@ -331,7 +351,7 @@ async function updateBreadcrumbPicker(index: number, segment: RepositoryBreadcru
   directoryLoadError.value = undefined;
   if (directories.value.has(segment.directoryPath)) return;
   try {
-    const listing = await getRepositoryDirectory(target.value, segment.directoryPath);
+    const listing = await getRuntimeFileDirectory(target.value, segment.directoryPath);
     directories.value = new Map(directories.value).set(segment.directoryPath, listing);
   } catch (error) {
     if (pickerRootPath.value === segment.directoryPath) directoryLoadError.value = { path: segment.directoryPath, error };
@@ -459,6 +479,14 @@ watch(() => `${props.instanceId}:${props.sessionKind}:${props.sessionId}`, () =>
   void loadWorkspace();
 }, { immediate: true });
 
+watch(gitBacked, (insideRepository) => {
+  if (!insideRepository) {
+    changes.value = undefined;
+    return;
+  }
+  void refreshRepositoryState();
+});
+
 watch(fileSearch, (value, _previous, onCleanup) => {
   searchResult.value = undefined;
   searchError.value = undefined;
@@ -471,7 +499,7 @@ watch(fileSearch, (value, _previous, onCleanup) => {
   const timer = window.setTimeout(async () => {
     searchLoading.value = true;
     try {
-      searchResult.value = await searchRepositoryPaths(target.value, query, 100, { signal: controller.signal });
+      searchResult.value = await searchRuntimeFiles(target.value, pickerRootPath.value || runtimeRoot.value, query, 100, { signal: controller.signal });
     } catch (error) {
       if (!controller.signal.aborted) searchError.value = error;
     } finally {
@@ -500,12 +528,14 @@ async function loadWorkspace() {
   fileOpenRevision += 1;
   openingFilePath.value = undefined;
   try {
+    const rootPath = runtimeRoot.value;
+    pickerRootPath.value = rootPath;
     const [root, nextChanges] = await Promise.all([
-      getRepositoryDirectory(target.value, ""),
+      getRuntimeFileDirectory(target.value, rootPath),
       gitBacked.value ? getRepositoryChanges(target.value) : Promise.resolve(undefined),
     ]);
     if (revision !== loadRevision.value) return;
-    directories.value = new Map([["", root]]);
+    directories.value = new Map([[rootPath, root]]);
     expandedPaths.value = new Set();
     changes.value = nextChanges;
   } catch (error) {
@@ -515,7 +545,7 @@ async function loadWorkspace() {
   }
 }
 
-async function toggleDirectory(entry: RepositoryDirectoryEntry) {
+async function toggleDirectory(entry: RuntimeFileDirectoryEntry) {
   directoryLoadError.value = undefined;
   const next = new Set(expandedPaths.value);
   if (next.has(entry.path)) {
@@ -525,7 +555,7 @@ async function toggleDirectory(entry: RepositoryDirectoryEntry) {
   }
   if (!directories.value.has(entry.path)) {
     try {
-      const listing = await getRepositoryDirectory(target.value, entry.path);
+      const listing = await getRuntimeFileDirectory(target.value, entry.path);
       directories.value = new Map(directories.value).set(entry.path, listing);
     } catch (error) {
       directoryLoadError.value = { path: entry.path, error };
@@ -536,7 +566,7 @@ async function toggleDirectory(entry: RepositoryDirectoryEntry) {
   expandedPaths.value = next;
 }
 
-function flattenLoadedDirectories(path = "", depth = 0, result: RepositoryFileTreeNode[] = []) {
+function flattenLoadedDirectories(path = runtimeRoot.value, depth = 0, result: RepositoryFileTreeNode[] = []) {
   for (const entry of directories.value.get(path)?.entries || []) {
     result.push({
       id: `browse:${entry.path}`,
@@ -568,25 +598,27 @@ function selectWorkspaceTreeNode(node: RepositoryFileTreeNode) {
   void openFile({ path: node.path });
 }
 
-async function revealDirectory(relativePath: string) {
+async function revealDirectory(absolutePath: string) {
   directoryLoadError.value = undefined;
-  const nextExpanded = new Set(expandedPaths.value);
-  let current = "";
-  for (const segment of relativePath.split("/")) {
-    current = current ? `${current}/${segment}` : segment;
-    if (!directories.value.has(current)) {
-      try {
-        const listing = await getRepositoryDirectory(target.value, current);
-        directories.value = new Map(directories.value).set(current, listing);
-      } catch (error) {
-        directoryLoadError.value = { path: current, error };
-        return;
-      }
-    }
-    nextExpanded.add(current);
+  try {
+    await ensureDirectory(absolutePath);
+    const nextExpanded = new Set(expandedPaths.value);
+    nextExpanded.add(absolutePath);
+    expandedPaths.value = nextExpanded;
+    pickerRootPath.value = absolutePath;
+  } catch (error) {
+    directoryLoadError.value = { path: absolutePath, error };
+    return;
   }
-  expandedPaths.value = nextExpanded;
   fileSearch.value = "";
+}
+
+async function ensureDirectory(absolutePath: string) {
+  const existing = directories.value.get(absolutePath);
+  if (existing) return existing;
+  const listing = await getRuntimeFileDirectory(target.value, absolutePath);
+  directories.value = new Map(directories.value).set(absolutePath, listing);
+  return listing;
 }
 
 function directoryEntry(relativePath: string) {
@@ -594,12 +626,11 @@ function directoryEntry(relativePath: string) {
   return directories.value.get(parent)?.entries.find((entry) => entry.path === relativePath);
 }
 
-function parentPath(relativePath: string) {
-  const index = relativePath.lastIndexOf("/");
-  return index < 0 ? "" : relativePath.slice(0, index);
+function parentPath(absolutePath: string) {
+  return parentRuntimePath(absolutePath);
 }
 
-async function openFile(entry: RepositoryDirectoryEntry | { path: string; line?: number }) {
+async function openFile(entry: RuntimeFileDirectoryEntry | { path: string; line?: number }) {
   const revision = ++fileOpenRevision;
   const id = `file:${entry.path}`;
   const line = "line" in entry ? entry.line : undefined;
@@ -630,13 +661,19 @@ async function readFileTab(path: string, id: string, line?: number): Promise<Fil
   const contentSupported = props.fileContentSupported;
   if (!contentSupported || !isRepositoryMediaPath(path)) {
     try {
-      const file = await getRepositoryFile(fileTarget, path);
+      const file = await getRuntimeFile(fileTarget, path);
       return { ...file, id, kind: "file", line };
     } catch (error) {
-      if (!contentSupported || !(error instanceof ApiError) || (error.code !== "REPOSITORY_FILE_BINARY" && error.code !== "REPOSITORY_FILE_TOO_LARGE")) throw error;
+      const binaryOrLarge = error instanceof ApiError && (
+        error.code === "REPOSITORY_FILE_BINARY"
+        || error.code === "REPOSITORY_FILE_TOO_LARGE"
+        || error.code === "RUNTIME_FILES_FILE_BINARY"
+        || error.code === "RUNTIME_FILES_FILE_TOO_LARGE"
+      );
+      if (!contentSupported || !binaryOrLarge) throw error;
     }
   }
-  const headers = await getRepositoryFileContentHeaders(fileTarget, path);
+  const headers = await getRuntimeFileContentHeaders(fileTarget, path);
   return { id, kind: "media", path, previewKind: repositoryMediaKind(headers.get("content-type")) };
 }
 
@@ -652,7 +689,7 @@ watch(
   [() => props.initialFileRequestId, () => props.initialFilePath, () => props.context.repositoryRoot, () => props.context.cwdRelativePath],
   ([, href]) => {
     if (!href) return;
-    const location = repositoryFileLocation(href, props.context);
+    const location = runtimeFileLocation(href, runtimeRoot.value);
     if (location) void openFile(location);
   },
   { immediate: true },
@@ -666,16 +703,17 @@ function openNewFileDialog() {
 }
 
 async function createFile() {
-  const path = newFilePath.value.trim();
-  if (!path || fileActionPending.value) return;
+  const input = newFilePath.value.trim();
+  if (!input || fileActionPending.value) return;
   fileActionPending.value = true;
   newFileError.value = undefined;
   try {
-    const result = await createRepositoryFile(target.value, {
+    const path = joinRuntimePath(currentDirectoryPath.value, input);
+    const listing = await ensureDirectory(parentPath(path));
+    const result = await createRuntimeFile(target.value, {
       path,
       content: "",
-      expectedAbsent: true,
-      expectedSnapshotId: requireSnapshotId(),
+      expectedSnapshotId: listing.snapshotId,
     });
     const file = requireMutationFile(result);
     await applyFileMutation(result);
@@ -685,7 +723,7 @@ async function createFile() {
     newFileDialogOpen.value = false;
   } catch (error) {
     newFileError.value = error;
-    if (isStale(error)) await refreshRepositoryState();
+    if (isStale(error)) await refreshLoadedDirectories();
   } finally {
     fileActionPending.value = false;
   }
@@ -706,12 +744,12 @@ async function renameFile() {
   renameError.value = undefined;
   const oldId = tab.id;
   try {
-    const result = await renameRepositoryFile(target.value, {
+    const listing = await ensureDirectory(parentPath(tab.path));
+    const result = await renameRuntimeFile(target.value, {
       path: tab.path,
-      destination,
+      destination: joinRuntimePath(parentPath(tab.path), destination),
       expectedVersion: tab.version,
-      expectedDestinationAbsent: true,
-      expectedSnapshotId: requireSnapshotId(),
+      expectedSnapshotId: listing.snapshotId,
     });
     const file = requireMutationFile(result);
     await applyFileMutation(result);
@@ -721,7 +759,7 @@ async function renameFile() {
   } catch (error) {
     renameError.value = error;
     if (isStale(error)) {
-      await Promise.all([refreshRepositoryState(), refreshOpenFile(tab)]);
+      await Promise.all([refreshLoadedDirectories(), refreshOpenFile(tab)]);
     }
   } finally {
     fileActionPending.value = false;
@@ -740,10 +778,11 @@ async function deleteFile() {
   fileActionPending.value = true;
   deleteError.value = undefined;
   try {
-    const result = await deleteRepositoryFile(target.value, {
+    const listing = await ensureDirectory(parentPath(tab.path));
+    const result = await deleteRuntimeFile(target.value, {
       path: tab.path,
       expectedVersion: tab.version,
-      expectedSnapshotId: requireSnapshotId(),
+      expectedSnapshotId: listing.snapshotId,
       confirm: true,
     });
     await applyFileMutation(result);
@@ -752,7 +791,7 @@ async function deleteFile() {
   } catch (error) {
     deleteError.value = error;
     if (isStale(error)) {
-      await Promise.all([refreshRepositoryState(), refreshOpenFile(tab)]);
+      await Promise.all([refreshLoadedDirectories(), refreshOpenFile(tab)]);
     }
   } finally {
     fileActionPending.value = false;
@@ -761,7 +800,7 @@ async function deleteFile() {
 
 async function refreshOpenFile(tab: FileTab) {
   try {
-    Object.assign(tab, await getRepositoryFile(target.value, tab.path));
+    Object.assign(tab, await getRuntimeFile(target.value, tab.path));
   } catch {}
 }
 
@@ -770,6 +809,7 @@ async function refreshOpenFiles() {
 }
 
 async function refreshRepositoryState() {
+  if (!gitBacked.value) return;
   try {
     const [nextContext, nextChanges] = await Promise.all([
       getRepositoryContext(target.value),
@@ -782,15 +822,14 @@ async function refreshRepositoryState() {
   }
 }
 
-async function applyFileMutation(result: RepositoryFileMutationResult) {
-  changes.value = result.changes;
-  queryClient.setQueryData(repositoryContextQueryKey(), result.context);
+async function applyFileMutation(_result: RuntimeFileMutationResult) {
+  if (gitBacked.value) await refreshRepositoryState();
   await refreshLoadedDirectories();
 }
 
 async function refreshLoadedDirectories() {
   const paths = [...directories.value.keys()];
-  const refreshed = await Promise.allSettled(paths.map(async (path) => [path, await getRepositoryDirectory(target.value, path)] as const));
+  const refreshed = await Promise.allSettled(paths.map(async (path) => [path, await getRuntimeFileDirectory(target.value, path)] as const));
   const next = new Map(directories.value);
   for (const item of refreshed) if (item.status === "fulfilled") next.set(item.value[0], item.value[1]);
   directories.value = next;
@@ -800,19 +839,13 @@ function repositoryContextQueryKey() {
   return ["repository-context", props.instanceId, props.sessionKind, props.sessionId];
 }
 
-function requireSnapshotId() {
-  const snapshotId = changes.value?.snapshotId || props.context.snapshotId;
-  if (!snapshotId) throw new Error("Repository snapshot is unavailable. Refresh the workspace and try again.");
-  return snapshotId;
-}
-
-function requireMutationFile(result: RepositoryFileMutationResult) {
+function requireMutationFile(result: RuntimeFileMutationResult) {
   if (!result.file) throw new Error("The server did not return the updated file.");
   return result.file;
 }
 
 function isStale(error: unknown) {
-  return error instanceof ApiError && (error.code === "REPOSITORY_FILE_STALE" || error.code === "REPOSITORY_STATE_STALE");
+  return error instanceof ApiError && (error.code === "RUNTIME_FILES_FILE_STALE" || error.code === "RUNTIME_FILES_STATE_STALE" || error.code === "REPOSITORY_FILE_STALE" || error.code === "REPOSITORY_STATE_STALE");
 }
 
 function closeTab(id: string) {

@@ -28,6 +28,19 @@ import {
   type RepositorySessionKind,
   type RepositoryWorktrees,
 } from "@task-handoff/protocol/repository";
+import {
+  RuntimeFileContentSchema,
+  RuntimeFileCreateRequestSchema,
+  RuntimeFileDeleteRequestSchema,
+  RuntimeFileDirectoryListingSchema,
+  RuntimeFileMutationResultSchema,
+  RuntimeFileRenameRequestSchema,
+  RuntimeFileWriteRequestSchema,
+  type RuntimeFileCreateRequest,
+  type RuntimeFileDeleteRequest,
+  type RuntimeFileRenameRequest,
+  type RuntimeFileWriteRequest,
+} from "@task-handoff/protocol/runtime-files";
 import type { ControlPlaneClientTransport } from "./transport.ts";
 import { responseSchema } from "@task-handoff/protocol/response-validation";
 import { jsonRequest } from "./json-request.ts";
@@ -60,6 +73,11 @@ export function repositorySessionBasePath(target: RepositorySessionTarget) {
   return `/instances/${encodeURIComponent(target.instanceId)}/api/${sessionCollection}/${encodeURIComponent(target.sessionId)}/repository`;
 }
 
+export function runtimeFileSessionBasePath(target: RepositorySessionTarget) {
+  const sessionCollection = target.sessionKind === "ai-session" ? "ai-sessions" : "apps/sessions";
+  return `/instances/${encodeURIComponent(target.instanceId)}/api/${sessionCollection}/${encodeURIComponent(target.sessionId)}/runtime-files`;
+}
+
 export function repositoryWorkspaceResource(target: RepositoryWorkspaceTarget, resource: string) {
   const path = `/api/controlled-instances/${encodeURIComponent(target.instanceId)}/repository/${resource}`;
   return target.cwdFolderId ? `${path}?${new URLSearchParams({ cwdFolderId: target.cwdFolderId })}` : path;
@@ -90,6 +108,33 @@ export function createControlPlaneRepositoryApi(transport: ControlPlaneClientTra
     },
     async file(target: RepositorySessionTarget, path: string, options?: { signal?: AbortSignal }) {
       return requestData(repositoryReadUrl(target, "files", { path }), RepositoryFileContentSchema, { signal: options?.signal });
+    },
+    async runtimeDirectory(target: RepositorySessionTarget, path = "", options?: { signal?: AbortSignal }) {
+      return requestData(`${runtimeFileSessionBasePath(target)}/directories?${new URLSearchParams({ path })}`, RuntimeFileDirectoryListingSchema, { signal: options?.signal });
+    },
+    async runtimeFile(target: RepositorySessionTarget, path: string, options?: { signal?: AbortSignal }) {
+      return requestData(`${runtimeFileSessionBasePath(target)}/files?${new URLSearchParams({ path })}`, RuntimeFileContentSchema, { signal: options?.signal });
+    },
+    async createRuntimeFile(target: RepositorySessionTarget, input: RuntimeFileCreateRequest, options?: { signal?: AbortSignal }) {
+      const body = RuntimeFileCreateRequestSchema.parse(input);
+      return requestData(`${runtimeFileSessionBasePath(target)}/files`, RuntimeFileMutationResultSchema, jsonRequest("POST", body, options?.signal));
+    },
+    async writeRuntimeFile(target: RepositorySessionTarget, input: RuntimeFileWriteRequest, options?: { signal?: AbortSignal }) {
+      const body = RuntimeFileWriteRequestSchema.parse(input);
+      return requestData(`${runtimeFileSessionBasePath(target)}/files`, RuntimeFileMutationResultSchema, jsonRequest("PUT", body, options?.signal));
+    },
+    async renameRuntimeFile(target: RepositorySessionTarget, input: RuntimeFileRenameRequest, options?: { signal?: AbortSignal }) {
+      const body = RuntimeFileRenameRequestSchema.parse(input);
+      return requestData(`${runtimeFileSessionBasePath(target)}/files/rename`, RuntimeFileMutationResultSchema, jsonRequest("POST", body, options?.signal));
+    },
+    async deleteRuntimeFile(target: RepositorySessionTarget, input: RuntimeFileDeleteRequest, options?: { signal?: AbortSignal }) {
+      const body = RuntimeFileDeleteRequestSchema.parse(input);
+      return requestData(`${runtimeFileSessionBasePath(target)}/files`, RuntimeFileMutationResultSchema, {
+        body: JSON.stringify(body),
+        headers: { "content-type": "application/json" },
+        method: "DELETE",
+        signal: options?.signal,
+      });
     },
     async changes(target: RepositorySessionTarget, options?: { signal?: AbortSignal }) {
       return requestData(`${repositorySessionBasePath(target)}/changes`, RepositoryChangesSchema, { signal: options?.signal });

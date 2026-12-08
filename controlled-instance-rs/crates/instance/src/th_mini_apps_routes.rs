@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::{Path as FsPath, PathBuf};
+use std::path::PathBuf;
 
 use axum::{
     body::Body,
@@ -23,6 +23,9 @@ use crate::{
 use controlled_instance_protocol::{
     ThMiniAppBridgeBinding, ThMiniAppBridgeCancelInput, ThMiniAppBridgeErrorCode,
     ThMiniAppBridgeInvokeInput, ThMiniAppErrorCode, ThMiniAppInvokeOptions, ThMiniAppMethodEffect,
+};
+use controlled_instance_workspace::{
+    file_access_scope_mode, instance_workspace_root, resolve_runtime_path,
 };
 
 pub(crate) fn routes() -> Router<AppState> {
@@ -271,15 +274,23 @@ fn assert_bridge_path(
     Ok(())
 }
 
-fn is_within_root(candidate: &FsPath, root: &FsPath) -> bool {
-    candidate.strip_prefix(root).is_ok()
-}
-
-fn authorized_package_directory(
-    input: &str,
-    workspace_roots: &[PathBuf],
-) -> Result<PathBuf, ThMiniAppPackageError> {
-    let metadata = fs::symlink_metadata(input).map_err(|_| ThMiniAppPackageError {
+fn authorized_package_directory(input: &str) -> Result<PathBuf, ThMiniAppPackageError> {
+    let resolved = resolve_runtime_path(
+        input,
+        &instance_workspace_root(),
+        true,
+        file_access_scope_mode(),
+    )
+    .map_err(|error| ThMiniAppPackageError {
+        code: if error.code == "RUNTIME_PATH_SCOPE_DENIED" {
+            ThMiniAppPackageErrorCode::UnsafePath
+        } else {
+            ThMiniAppPackageErrorCode::InvalidPackage
+        },
+        message: error.message,
+        path: Some(input.to_string()),
+    })?;
+    let metadata = fs::symlink_metadata(&resolved).map_err(|_| ThMiniAppPackageError {
         code: ThMiniAppPackageErrorCode::InvalidPackage,
         message: "Package source must be an accessible directory.".to_string(),
         path: Some(input.to_string()),
@@ -298,23 +309,7 @@ fn authorized_package_directory(
             path: Some(input.to_string()),
         });
     }
-    let canonical = fs::canonicalize(input).map_err(|error| ThMiniAppPackageError {
-        code: ThMiniAppPackageErrorCode::InvalidPackage,
-        message: format!("Package source is unavailable: {error}"),
-        path: Some(input.to_string()),
-    })?;
-    if workspace_roots
-        .iter()
-        .filter_map(|root| fs::canonicalize(root).ok())
-        .any(|root| is_within_root(&canonical, &root))
-    {
-        return Ok(canonical);
-    }
-    Err(ThMiniAppPackageError {
-        code: ThMiniAppPackageErrorCode::UnsafePath,
-        message: "Package source must stay inside an authorized instance workspace.".to_string(),
-        path: Some(input.to_string()),
-    })
+    Ok(resolved)
 }
 
 async fn invoke_agent_backend(
@@ -523,15 +518,7 @@ async fn prepare_revision(
             "projectPath must be a non-empty string no longer than 4096 characters.",
         );
     }
-    let workspace_roots = {
-        let configured = state.repository_service.workspace_roots();
-        if configured.is_empty() {
-            vec![state.config.workspace_path.clone()]
-        } else {
-            configured.to_vec()
-        }
-    };
-    let project_directory = match authorized_package_directory(&project_path, &workspace_roots) {
+    let project_directory = match authorized_package_directory(&project_path) {
         Ok(path) => path,
         Err(error) => return package_error(error),
     };

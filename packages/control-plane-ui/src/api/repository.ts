@@ -29,6 +29,12 @@ import { useQuery } from "@tanstack/vue-query";
 import { computed, toValue, type MaybeRefOrGetter } from "vue";
 import { createControlPlaneClient, type ControlPlaneClientTransport, type RepositoryWorkspaceTarget } from "@task-handoff/control-plane-client";
 import { deleteUrlData, getUrlData, getUrlHeaders, postUrlData, putUrlData, requestUrlEnvelope } from "./client";
+import type {
+  RuntimeFileContent,
+  RuntimeFileDirectoryListing,
+  RuntimeFileMutationResult,
+  RuntimeFileSearchResult,
+} from "@task-handoff/protocol/runtime-files";
 
 export type RepositorySessionTarget = {
   instanceId: string;
@@ -453,4 +459,64 @@ export function useRepositoryWorkspaceBranchesQuery(
     retry: false,
     refetchOnWindowFocus: true,
   });
+}
+
+// Runtime file browsing is independent from the Git repository-relative model.
+// Paths are absolute or resolved by the controlled instance against the session cwd.
+
+function runtimeFileBasePath(target: RepositorySessionTarget) {
+  const sessionCollection = target.sessionKind === "ai-session" ? "ai-sessions" : "apps/sessions";
+  return `/instances/${encodeURIComponent(target.instanceId)}/api/${sessionCollection}/${encodeURIComponent(target.sessionId)}/runtime-files`;
+}
+
+export function getRuntimeFileDirectory(target: RepositorySessionTarget, path: string, options?: { signal?: AbortSignal }) {
+  return getUrlData<RuntimeFileDirectoryListing>(`${runtimeFileBasePath(target)}/directories?${new URLSearchParams({ path })}`, options);
+}
+
+export function getRuntimeFile(target: RepositorySessionTarget, path: string, options?: { signal?: AbortSignal }) {
+  return getUrlData<RuntimeFileContent>(`${runtimeFileBasePath(target)}/files?${new URLSearchParams({ path })}`, options);
+}
+
+export function runtimeFileContentUrl(target: RepositorySessionTarget, path: string) {
+  return `${runtimeFileBasePath(target)}/content?${new URLSearchParams({ path })}`;
+}
+
+export function getRuntimeFileContentHeaders(target: RepositorySessionTarget, path: string, options?: { signal?: AbortSignal }) {
+  return getUrlHeaders(runtimeFileContentUrl(target, path), options);
+}
+
+export function searchRuntimeFiles(target: RepositorySessionTarget, path: string, query: string, limit = 100, options?: { signal?: AbortSignal }) {
+  return getUrlData<RuntimeFileSearchResult>(`${runtimeFileBasePath(target)}/files/search?${new URLSearchParams({ path, query, limit: String(limit) })}`, options);
+}
+
+export function createRuntimeFile(
+  target: RepositorySessionTarget,
+  input: { path: string; content: string; expectedSnapshotId: string },
+  options?: { signal?: AbortSignal },
+) {
+  return postUrlData<RuntimeFileMutationResult>(`${runtimeFileBasePath(target)}/files`, input, options);
+}
+
+export function writeRuntimeFile(
+  target: RepositorySessionTarget,
+  input: { path: string; content: string; expectedVersion: string; expectedSnapshotId: string },
+  options?: { signal?: AbortSignal },
+) {
+  return putUrlData<RuntimeFileMutationResult>(`${runtimeFileBasePath(target)}/files`, input, options);
+}
+
+export function renameRuntimeFile(
+  target: RepositorySessionTarget,
+  input: { path: string; destination: string; expectedVersion: string; expectedSnapshotId: string },
+  options?: { signal?: AbortSignal },
+) {
+  return postUrlData<RuntimeFileMutationResult>(`${runtimeFileBasePath(target)}/files/rename`, input, options);
+}
+
+export function deleteRuntimeFile(
+  target: RepositorySessionTarget,
+  input: { path: string; expectedVersion: string; expectedSnapshotId: string; confirm: true },
+  options?: { signal?: AbortSignal },
+) {
+  return deleteUrlData<RuntimeFileMutationResult>(`${runtimeFileBasePath(target)}/files`, input, options);
 }

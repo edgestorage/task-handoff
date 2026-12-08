@@ -13,7 +13,7 @@ import { LEGACY_WORKSPACE_GIT_ENV, WORKSPACE_GIT_ENV } from "@task-handoff/proto
 import { packagedDockerBootstrapAssetsDir } from "./bootstrap-assets.ts";
 import { INSTANCE_PRIVATE_CONFIG_FILE_NAME } from "../instances/private-config-store.ts";
 import type { ExecutorContext, ExecutorStartResult, RuntimeLiveness } from "./contracts.ts";
-import { thMiniAppDebugRuntimeEnvironment, thMiniAppsRuntimeEnvironment } from "./runtime-feature-environment.ts";
+import { fileAccessScopeRuntimeEnvironment, thMiniAppDebugRuntimeEnvironment, thMiniAppsRuntimeEnvironment } from "./runtime-feature-environment.ts";
 
 export { defaultCommandRunner, type CommandResult, type CommandRunner } from "@task-handoff/runtime-shared/process/command-runner";
 // 共享契约定义在 ./contracts.ts；这里保留同名 re-export，调用点无需改动。
@@ -1405,6 +1405,7 @@ export function dockerRunArgs(context: ExecutorContext, containerName: string, o
   args.push("--mount", `type=volume,src=${agentRunVolume.name},dst=${agentRunVolume.mountPath}`);
 
   const runtimeEnv = {
+    ...fileAccessScopeRuntimeEnvironment(),
     ...thMiniAppsRuntimeEnvironment(),
     ...thMiniAppDebugRuntimeEnvironment(),
     TASK_HANDOFF_CONTROL_MODE: "controlled",

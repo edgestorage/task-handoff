@@ -65,7 +65,7 @@ import { nowIso as now } from "@task-handoff/core/core/time";
 import type { GitWorkspaceProvisioningInput } from "@task-handoff/protocol/managed-git-credentials";
 import { resolveGitCredential } from "@task-handoff/protocol/managed-git-credentials";
 import { normalizeWslRuntimeCapabilities } from "@task-handoff/protocol/control-plane";
-import { thMiniAppDebugRuntimeEnvironment, thMiniAppsRuntimeEnvironment } from "./runtimes/runtime-feature-environment.ts";
+import { fileAccessScopeRuntimeEnvironment, thMiniAppDebugRuntimeEnvironment, thMiniAppsRuntimeEnvironment } from "./runtimes/runtime-feature-environment.ts";
 import {
   DEFAULT_WORKSPACE_INSTANCE_INITIALIZATION_KEY,
   defaultWorkspaceInstanceName,
@@ -681,6 +681,7 @@ export class NodeAgentState {
       instance.registrationToken,
       {
         ...modelEnvironment,
+        ...fileAccessScopeRuntimeEnvironment(),
         ...thMiniAppsRuntimeEnvironment(),
         ...thMiniAppDebugRuntimeEnvironment(),
         TASK_HANDOFF_RUNTIME_KIND: this.requireRuntime(instance.runtimeId).type,
@@ -690,6 +691,7 @@ export class NodeAgentState {
       instance.config.aiSessionNextInputSuggestionEnabled,
       instance.config.aiSessionNextInputSuggestionReasoningEffort,
       instance.config.aiSessionNextInputSuggestionModelSelection,
+      instance.config.fileAccessScope,
     );
   }
 
@@ -800,6 +802,7 @@ export class NodeAgentState {
         aiSessionMaxFileAttachmentBytes: input.config?.aiSessionMaxFileAttachmentBytes ?? AI_SESSION_DEFAULT_MAX_FILE_ATTACHMENT_BYTES,
         aiSessionNextInputSuggestionEnabled: input.config?.aiSessionNextInputSuggestionEnabled ?? false,
         aiSessionNextInputSuggestionReasoningEffort: input.config?.aiSessionNextInputSuggestionReasoningEffort ?? AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT,
+        fileAccessScope: input.config?.fileAccessScope ?? { mode: "unrestricted" },
         ...(input.config?.aiSessionNextInputSuggestionModelSelection
           ? { aiSessionNextInputSuggestionModelSelection: input.config.aiSessionNextInputSuggestionModelSelection }
           : {}),

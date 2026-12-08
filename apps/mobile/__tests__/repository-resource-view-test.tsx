@@ -41,6 +41,53 @@ test('file navigation stays within the resource and uses explicit reads without 
   expect(directory).toHaveBeenCalledTimes(2);
 });
 
+test('runtime-capable file browsing starts at the session cwd and keeps absolute paths', async () => {
+  const runtimeDirectory = jest.fn().mockResolvedValue({
+    path: '/tmp/runtime', snapshotId: 'snapshot_000000001',
+    entries: [{ name: 'run.sh', path: '/tmp/runtime/run.sh', kind: 'file', traversable: false, editable: true }],
+  });
+  const runtimeFile = jest.fn().mockResolvedValue({ path: '/tmp/runtime/run.sh', content: 'outside workspace', byteLength: 17, version: 'version_000000001', mode: { executable: true } });
+  const repositoryDirectory = jest.fn();
+  const client = { repository: { directory: repositoryDirectory, runtimeDirectory, runtimeFile } } as unknown as ControlPlaneClient;
+  const screen = await render(<RepositoryResourceView active client={client} page="files" ready runtimeFiles runtimeRoot="/tmp/runtime" target={target} workspaceIdentity="runtime-files" />);
+
+  await waitFor(() => expect(screen.getByText('run.sh')).toBeTruthy());
+  expect(runtimeDirectory).toHaveBeenCalledWith(target, '/tmp/runtime', expect.objectContaining({ signal: expect.anything() }));
+  expect(repositoryDirectory).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByText('run.sh'));
+  await waitFor(() => expect(screen.getByText('outside workspace')).toBeTruthy());
+  expect(runtimeFile).toHaveBeenCalledWith(target, '/tmp/runtime/run.sh', expect.objectContaining({ signal: expect.anything() }));
+});
+
+test('runtime file browsing can navigate above the session cwd to the filesystem root', async () => {
+  const runtimeDirectory = jest.fn().mockImplementation((_target, path: string) => Promise.resolve({
+    path,
+    snapshotId: 'snapshot_000000001',
+    entries: [],
+  }));
+  const client = { repository: { runtimeDirectory } } as unknown as ControlPlaneClient;
+  const screen = await render(<RepositoryResourceView active client={client} page="files" ready runtimeFiles runtimeRoot="/tmp/runtime" target={target} workspaceIdentity="runtime-parent-navigation" />);
+
+  await waitFor(() => expect(runtimeDirectory).toHaveBeenCalledWith(target, '/tmp/runtime', expect.objectContaining({ signal: expect.anything() })));
+  await fireEvent.press(screen.getByLabelText(/Back to list|返回列表/));
+  await waitFor(() => expect(runtimeDirectory).toHaveBeenCalledWith(target, '/tmp', expect.objectContaining({ signal: expect.anything() })));
+  await fireEvent.press(screen.getByLabelText(/Back to list|返回列表/));
+  await waitFor(() => expect(runtimeDirectory).toHaveBeenCalledWith(target, '/', expect.objectContaining({ signal: expect.anything() })));
+});
+
+test('runtime file requests resolve markdown-relative links from an absolute current directory', async () => {
+  const runtimeFile = jest.fn().mockResolvedValue({ path: '/tmp/docs/spec.md', content: 'runtime linked file', byteLength: 19, version: 'version_000000001', mode: { executable: false } });
+  const runtimeDirectory = jest.fn().mockResolvedValue({ path: '/tmp/docs', snapshotId: 'snapshot_000000001', entries: [] });
+  const client = { repository: { runtimeDirectory, runtimeFile } } as unknown as ControlPlaneClient;
+  const screen = await render(<RepositoryResourceView active client={client} fileRequest={{ href: 'spec.md:24', basePath: '/tmp/docs', id: 1 }} page="files" ready runtimeFiles runtimeRoot="/tmp" target={target} workspaceIdentity="runtime-file-request" />);
+
+  await waitFor(() => expect(screen.getByText('runtime linked file')).toBeTruthy());
+  expect(runtimeFile).toHaveBeenCalledWith(target, '/tmp/docs/spec.md', expect.objectContaining({ signal: expect.anything() }));
+  expect(runtimeDirectory).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByLabelText(/Back to list|返回列表/));
+  await waitFor(() => expect(runtimeDirectory).toHaveBeenCalledWith(target, '/tmp/docs', expect.objectContaining({ signal: expect.anything() })));
+});
+
 test('markdown file requests resolve against the authoritative repository context before reading', async () => {
   const context: RepositoryContext = {
     availability: 'available',

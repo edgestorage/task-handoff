@@ -134,7 +134,7 @@ export const ThMiniAppVirtualPathSchema = z
   .trim()
   .min(1)
   .max(4096)
-  .refine((value) => value === "/app" || value.startsWith("/app/") || value === "/workspace" || value.startsWith("/workspace/") || value === "/data" || value.startsWith("/data/"), "Path must use /app, /workspace, or /data.");
+  .refine((value) => value === "/app" || value.startsWith("/app/") || value === "/workspace" || value.startsWith("/workspace/") || value === "/instance" || value.startsWith("/instance/") || value === "/data" || value.startsWith("/data/"), "Path must use /app, /workspace, /instance, or /data.");
 
 export const ThMiniAppReadFileInputSchema = z
   .object({
@@ -284,6 +284,7 @@ export function parseThMiniAppExecutorFrame(value: unknown): ThMiniAppExecutorFr
 
 export const TH_MINI_APP_APP_VIRTUAL_ROOT = "/app";
 export const TH_MINI_APP_WORKSPACE_VIRTUAL_ROOT = "/workspace";
+export const TH_MINI_APP_INSTANCE_VIRTUAL_ROOT = "/instance";
 export const TH_MINI_APP_DATA_VIRTUAL_ROOT = "/data";
 export const TH_MINI_APP_BACKEND_ENTRY = "index.js" satisfies string;
 

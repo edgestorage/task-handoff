@@ -120,8 +120,8 @@ export const STORY_AGENT_TOOL_NAMES_BY_CATEGORY = Object.freeze({
 
 export const STORY_AGENT_TOOL_DESCRIPTIONS: Record<StoryAgentToolName, string> = {
   story_list_content: "List indexed documents in the current Story, ordered newest to oldest. Start with page 1 and continue with pagination.nextPage when present.",
-  story_get_content: "Copy documents selected from story_list_content into the current AI Session workspace.",
-  story_set_content: "Create or replace one indexed Story document from a workspace file; use expectedRevision to prevent overwriting a newer version.",
+  story_get_content: "Copy documents selected from story_list_content into a runtime path. Relative destination paths resolve from the current AI Session working directory.",
+  story_set_content: "Create or replace one indexed Story document from a runtime file. Relative source paths resolve from the current AI Session working directory; use expectedRevision to prevent overwriting a newer version.",
   story_delete_content: "Delete one indexed Story document; use expectedRevision to prevent deleting content that changed after it was read.",
   story_list_actions: "List preset Actions in the Story assigned to the current AI Session.",
   story_run_action: "Run one preset Story Action using its configured target instance and session preset.",

@@ -20,7 +20,7 @@ function session(cwd: string, storyId?: string) {
   } as never;
 }
 
-test("th-mini-app Agent tools resolve package paths inside the session workspace without requiring a Story", async () => {
+test("th-mini-app Agent tools resolve runtime package paths relative to the session cwd without requiring a Story", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-th-mini-app-tools-"));
   const calls: Array<{ tool: string; args: any }> = [];
   const nodeAgent = {
@@ -83,15 +83,55 @@ test("th-mini-app Agent tools resolve package paths inside the session workspace
       () => service.invoke(current, "th_mini_app_update", { appId: "th_mini_app_1", expectedRevision: 1 }),
       (error: any) => error.name === "ZodError",
     );
-    await assert.rejects(
-      () => service.invoke(current, "th_mini_app_create", {
-        projectPath: outside,
-      }),
-      (error: any) => error.code === "STORY_RUNTIME_PATH_OUTSIDE_WORKSPACE" && error.statusCode === 403,
-    );
+    await service.invoke(current, "th_mini_app_create", { projectPath: outside });
+    assert.deepEqual(calls.at(-1), {
+      tool: "th_mini_app_create",
+      args: { projectPath: fs.realpathSync(outside) },
+    });
   } finally {
     fs.rmSync(outside, { recursive: true, force: true });
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Story content transfers use runtime paths outside the session workspace", async () => {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-story-workspace-"));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-story-outside-"));
+  const downloadRevision = "a".repeat(64);
+  const uploadRevision = "b".repeat(64);
+  const uploaded: Array<Record<string, unknown>> = [];
+  const service = new StoryAgentToolService({
+    enabled: () => true,
+    async downloadStoryContent(_sessionId: string, _path: string) {
+      return { body: new Response("story body").body, revision: downloadRevision };
+    },
+    async uploadStoryContent(_sessionId: string, input: Record<string, unknown>) {
+      uploaded.push(input);
+      return { title: "Outside note", storyPath: "notes/outside.md", revision: uploadRevision, size: 12 };
+    },
+  } as never);
+  try {
+    const destination = path.join(outside, "downloads");
+    const downloaded = await service.invoke(session(workspace, "story_1"), "story_get_content", {
+      storyPaths: ["notes/inside.md"],
+      destinationPath: destination,
+    });
+    assert.equal(downloaded.items[0]?.path, fs.realpathSync(destination) + "/notes/inside.md");
+    assert.equal(fs.readFileSync(downloaded.items[0]!.path!, "utf8"), "story body");
+
+    const source = path.join(outside, "outside.md");
+    fs.writeFileSync(source, "outside body");
+    const uploadedResult = await service.invoke(session(workspace, "story_1"), "story_set_content", {
+      storyPath: "notes/outside.md",
+      title: "Outside note",
+      sourcePath: source,
+    });
+    assert.equal(uploadedResult.revision, uploadRevision);
+    assert.equal(uploaded.length, 1);
+    assert.equal(uploaded[0]?.storyPath, "notes/outside.md");
+  } finally {
+    fs.rmSync(workspace, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
   }
 });
 

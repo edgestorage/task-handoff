@@ -4,6 +4,13 @@ export function thMiniAppsRuntimeEnvironment(environment: NodeJS.ProcessEnv = pr
   };
 }
 
+/** Keep hidden instance settings and their runtime enforcement on the same gate. */
+export function fileAccessScopeRuntimeEnvironment(environment: NodeJS.ProcessEnv = process.env) {
+  return {
+    TASK_HANDOFF_FILE_ACCESS_SCOPE_ENABLED: environment.TASK_HANDOFF_FILE_ACCESS_SCOPE_ENABLED === "1" ? "1" : "0",
+  };
+}
+
 /** TH Mini App debugging is enabled by default, but can be rolled back without
  * disabling the normal iframe, Bridge, or backend feature. */
 export function thMiniAppDebugFeatureEnabled(environment: NodeJS.ProcessEnv = process.env) {

@@ -223,3 +223,33 @@ test('repository response compatibility does not accept invalid declared fields'
   const { api } = fixture(() => ({ path: '', entries: [], snapshotId: 123, future: true }));
   await assert.rejects(api.directory({ instanceId: 'instance_one', sessionKind: 'ai-session', sessionId: 'session_one' }));
 });
+
+test('runtime file client keeps absolute instance paths outside the repository model', async () => {
+  const snapshotId = 'snapshot_000000001';
+  const version = 'version_000000001';
+  const file = { path: '/tmp/app.ts', content: 'const app = 1;', byteLength: 14, version, mode: { executable: false } };
+  const { api, requests } = fixture((path) => {
+    if (path.includes('/directories?')) {
+      return { path: '/tmp', snapshotId, entries: [{ name: 'app.ts', path: '/tmp/app.ts', kind: 'file', traversable: false, editable: true }] };
+    }
+    if (path.endsWith('/files/rename')) return { file, snapshotId };
+    if (path.includes('/files?')) return file;
+    return { file, snapshotId };
+  });
+  const signal = new AbortController().signal;
+
+  const listing = await api.runtimeDirectory(legacySession, '/tmp', { signal });
+  assert.equal(listing.path, '/tmp');
+  const read = await api.runtimeFile(legacySession, '/tmp/app.ts', { signal });
+  assert.equal(read.path, '/tmp/app.ts');
+  await api.writeRuntimeFile(legacySession, { path: '/tmp/app.ts', content: 'next', expectedVersion: version, expectedSnapshotId: snapshotId }, { signal });
+
+  const base = '/instances/instance%20one/api/ai-sessions/session%20one/runtime-files';
+  assert.deepEqual(requests.map((request) => [request.path, request.init?.method]), [
+    [`${base}/directories?path=%2Ftmp`, undefined],
+    [`${base}/files?path=%2Ftmp%2Fapp.ts`, undefined],
+    [`${base}/files`, 'PUT'],
+  ]);
+  assert.equal(requests[0]!.init?.signal, signal);
+  await assert.rejects(() => api.createRuntimeFile(legacySession, { path: '', content: '', expectedSnapshotId: snapshotId }));
+});

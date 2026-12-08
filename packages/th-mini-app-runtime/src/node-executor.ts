@@ -125,8 +125,9 @@ function assertVirtualPath(value, write) {
     return "app";
   }
   if (value === "/workspace" || value.startsWith("/workspace/")) return write ? "workspace.write" : "workspace.read";
+  if (value === "/instance" || value.startsWith("/instance/")) return write ? "workspace.write" : "workspace.read";
   if (value === "/data" || value.startsWith("/data/")) return "storage";
-  throw Object.assign(new Error("The path is outside /app, /workspace, or /data."), { code: "capability_denied" });
+  throw Object.assign(new Error("The path is outside /app, /workspace, /instance, or /data."), { code: "capability_denied" });
 }
 
 function fileCall(operation, pathValue, input, write) {

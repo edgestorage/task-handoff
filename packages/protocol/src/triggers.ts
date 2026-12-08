@@ -6,28 +6,28 @@ export const ScheduleSourceSchema = z.union([
   z.object({
     type: z.literal("schedule"),
     scheduleKind: z.literal("interval").default("interval"),
-    intervalMs: z.number().int().min(1_000),
-  }),
+    intervalMs: z.number().int().min(1_000).describe("Interval in milliseconds (minimum 1000). The first run happens after this interval; it does not fire immediately."),
+  }).describe("Recurring interval schedule."),
   z.object({
     type: z.literal("schedule"),
     scheduleKind: z.literal("daily"),
-    timeOfDay: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
-    timezone: NonEmptyTrimmedTextSchema.max(120),
-  }),
+    timeOfDay: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).describe("Local wall-clock time in HH:mm, from 00:00 through 23:59."),
+    timezone: NonEmptyTrimmedTextSchema.max(120).describe("IANA timezone such as Asia/Shanghai. Required so the server does not depend on its own timezone."),
+  }).describe("Daily wall-clock schedule."),
   z.object({
     type: z.literal("schedule"),
     scheduleKind: z.literal("weekly"),
-    weekdays: z.array(z.number().int().min(0).max(6)).min(1).max(7),
-    timeOfDay: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
-    timezone: NonEmptyTrimmedTextSchema.max(120),
-  }),
+    weekdays: z.array(z.number().int().min(0).max(6)).min(1).max(7).describe("Weekdays to fire: 0=Sunday through 6=Saturday."),
+    timeOfDay: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).describe("Local wall-clock time in HH:mm, from 00:00 through 23:59."),
+    timezone: NonEmptyTrimmedTextSchema.max(120).describe("IANA timezone such as Asia/Shanghai. Required so the server does not depend on its own timezone."),
+  }).describe("Weekly wall-clock schedule."),
 ]);
 
 export const OnceScheduleSourceSchema = z.object({
   type: z.literal("schedule"),
   scheduleKind: z.literal("once"),
-  at: DateTimeStringSchema,
-});
+  at: DateTimeStringSchema.describe("Absolute ISO 8601 time. A past time fires shortly after creation. The rule accepts at most one run."),
+}).describe("One-shot absolute schedule.");
 
 export const AiSessionTriggerEventSchema = z.enum(["status", "message"]);
 export type AiSessionTriggerEvent = z.infer<typeof AiSessionTriggerEventSchema>;
@@ -36,29 +36,29 @@ export const TriggerSourceSchema = z.union([
   ScheduleSourceSchema,
   z.object({
     type: z.literal("file-change"),
-    roots: z.array(NonEmptyTrimmedTextSchema.max(4096)).min(1).max(50),
-    globs: z.array(NonEmptyTrimmedTextSchema.max(500)).min(1).max(100),
-    ignore: z.array(NonEmptyTrimmedTextSchema.max(500)).max(100).optional(),
-    debounceMs: z.number().int().min(100).max(60_000).default(1_500),
-  }),
+    roots: z.array(NonEmptyTrimmedTextSchema.max(4096)).min(1).max(50).describe("Workspace-relative directories to watch recursively. Create the root before arming the rule."),
+    globs: z.array(NonEmptyTrimmedTextSchema.max(500)).min(1).max(100).describe("Workspace-relative glob patterns to match, for example **/result.json."),
+    ignore: z.array(NonEmptyTrimmedTextSchema.max(500)).max(100).optional().describe("Optional workspace-relative glob patterns to ignore."),
+    debounceMs: z.number().int().min(100).max(60_000).default(1_500).describe("Debounce window in milliseconds, 100-60000. Default 1500. The event summary lists changed files."),
+  }).describe("Watch workspace files and fire when matching files change."),
   z.object({
     type: z.literal("ai-session"),
-    agent: NonEmptyTrimmedTextSchema.max(80).optional(),
-    statuses: z.array(z.enum(["running", "waiting", "idle", "failed"])).max(20).optional(),
-    phases: z.array(z.enum(["thinking", "tool", "editing", "approval", "responding", "unknown"])).max(20).optional(),
-    events: z.array(AiSessionTriggerEventSchema).min(1).max(2).optional(),
-  }),
+    agent: NonEmptyTrimmedTextSchema.max(80).optional().describe("Optional source agent filter, for example codex or claude."),
+    statuses: z.array(z.enum(["running", "waiting", "idle", "failed"])).max(20).optional().describe("Optional source lifecycle filters."),
+    phases: z.array(z.enum(["thinking", "tool", "editing", "approval", "responding", "unknown"])).max(20).optional().describe("Optional source phase filters."),
+    events: z.array(AiSessionTriggerEventSchema).min(1).max(2).optional().describe("Events to observe. Omit to observe status changes. message events require a source agent with live message support."),
+  }).describe("Watch an authorized AI Session, including this Session."),
 ]);
 
 export const TriggerActionSchema = z.object({
-  promptTemplate: NonEmptyTrimmedTextSchema.max(20_000),
-});
+  promptTemplate: NonEmptyTrimmedTextSchema.max(20_000).describe("Prompt delivered as a user message. Supports {{trigger.sessionTriggerId}}, {{trigger.name}}, {{trigger.configHash}}, {{event.type}}, and {{event.summary}}. Make it idempotent and state whether the agent should reply or stay quiet."),
+}).describe("Action prompt for the receiving Session.");
 
 export const TriggerPolicySchema = z.object({
-  cooldownMs: z.number().int().min(0).max(86_400_000).optional(),
-  maxConcurrentRuns: z.number().int().min(1).max(20).default(1),
-  whenBusy: z.enum(["skip", "queue"]).default("skip"),
-});
+  cooldownMs: z.number().int().min(0).max(86_400_000).optional().describe("Minimum interval between accepted runs in milliseconds, up to 86400000."),
+  maxConcurrentRuns: z.number().int().min(1).max(20).default(1).describe("Maximum concurrent runs, 1-20. Default 1."),
+  whenBusy: z.enum(["skip", "queue"]).default("skip").describe("skip drops a run while the concurrency limit is reached; queue preserves it for the next slot. Default skip."),
+}).describe("Run gating policy.");
 
 export const TriggerConfigSchema = z.object({
   configHash: TrimmedTextSchema.min(8).max(80),
@@ -73,11 +73,11 @@ export const TriggerConfigSchema = z.object({
 
 export const ScriptTriggerSourceSchema = z.object({
   type: z.literal("script"),
-  path: NonEmptyTrimmedTextSchema.max(4096),
-  args: z.array(z.string().max(4096)).max(100).default([]),
-  timeoutMs: z.number().int().min(1_000).max(86_400_000).optional(),
-  maxOutputBytes: z.number().int().min(1_024).max(10_000_000).optional(),
-}).strip();
+  path: NonEmptyTrimmedTextSchema.max(4096).describe("Workspace-relative path to an existing executable script."),
+  args: z.array(z.string().max(4096)).max(100).default([]).describe("Arguments passed to the script."),
+  timeoutMs: z.number().int().min(1_000).optional().describe("Maximum run time in milliseconds, minimum 1000, with no fixed upper bound. Default 600000. Choose an upper limit sized to the expected wait. The script runs once per rule creation; re-arm or use file-change for longer monitoring."),
+  maxOutputBytes: z.number().int().min(1_024).max(10_000_000).optional().describe("Maximum captured stdout/stderr bytes, 1024-10000000. Default 65536. Exit 0 fires with output in {{event.summary}}; exit 2 settles silently as skipped."),
+}).strip().describe("Run a workspace script once per rule creation; its exit code controls whether the action fires.");
 
 export const TriggerSourceV2Schema = z.union([
   TriggerSourceSchema,
@@ -445,15 +445,15 @@ export const TriggerTemplateInputSchema = z.object({
 }).strip();
 
 export const SessionTriggerCreateInputSchema = z.object({
-  name: TriggerConfigSchema.shape.name,
-  description: TriggerConfigSchema.shape.description,
-  source: TriggerSourceV2Schema,
+  name: TriggerConfigSchema.shape.name.describe("Human-readable rule name, at most 160 characters."),
+  description: TriggerConfigSchema.shape.description.describe("Optional rule description, at most 1000 characters."),
+  source: TriggerSourceV2Schema.describe("What event fires the rule. Provide exactly one source."),
   action: TriggerActionSchema,
-  policy: TriggerPolicySchema.partial().optional(),
+  policy: TriggerPolicySchema.partial().optional().describe("Run gating policy. Use queue when an event must not be dropped."),
   target: TriggerTargetSchema,
-  sourceRef: TriggerSourceRefSchema.optional(),
-  maxRuns: SessionTriggerSchema.shape.maxRuns,
-  expiresAt: SessionTriggerSchema.shape.expiresAt,
+  sourceRef: TriggerSourceRefSchema.optional().describe("Only valid for ai-session sources. Omit to observe this Session, or select another Session in the same Story that this Session may read."),
+  maxRuns: SessionTriggerSchema.shape.maxRuns.describe("Optional cap on accepted runs, 1-1000000. Busy, cooldown, and terminal skips do not consume it."),
+  expiresAt: SessionTriggerSchema.shape.expiresAt.describe("Optional absolute ISO 8601 deadline. Expired rules stop firing and are omitted from list_session_triggers."),
   clientRequestId: SessionTriggerSchema.shape.clientRequestId,
 }).strip();
 

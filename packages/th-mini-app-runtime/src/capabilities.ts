@@ -37,6 +37,9 @@ export type ThMiniAppCapabilityEnvironment = {
   appRoot: string;
   workspaceRoot?: string;
   workspaceWritable?: boolean;
+  /** Instance-wide file view. `/instance` maps to this root (the instance scope boundary). */
+  instanceRoot?: string;
+  instanceWritable?: boolean;
   dataRoot: string;
   storage?: ThMiniAppStorageProvider;
   http?: ThMiniAppHttpProvider;
@@ -51,7 +54,7 @@ function operationCapability(
   operation: ThMiniAppHostCallOperation,
   appId: string,
   revision: number,
-  views: { app: ThMiniAppFileView; workspace?: ThMiniAppFileView; data: ThMiniAppFileView },
+  views: { app: ThMiniAppFileView; workspace?: ThMiniAppFileView; instance?: ThMiniAppFileView; data: ThMiniAppFileView },
   input: unknown,
 ): ThMiniAppCapability | "app" {
   if (operation.startsWith("storage.")) return "storage";
@@ -63,6 +66,7 @@ function operationCapability(
   const requested = paths.map((value) => {
     if (value === "/app" || value.startsWith("/app/")) return "app" as const;
     if (value === "/workspace" || value.startsWith("/workspace/")) return "workspace" as const;
+    if (value === "/instance" || value.startsWith("/instance/")) return "instance" as const;
     if (value === "/data" || value.startsWith("/data/")) return "data" as const;
     throw new ThMiniAppProtocolError("capability_denied", "The requested path is outside the capability roots.", { path: value });
   });
@@ -75,6 +79,10 @@ function operationCapability(
     return "app";
   }
   if (requested[0] === "data") return "storage";
+  if (requested[0] === "instance") {
+    if (!views.instance) throw new ThMiniAppProtocolError("capability_denied", "No instance file view is authorized for this App.");
+    return write ? "workspace.write" : "workspace.read";
+  }
   if (!views.workspace) throw new ThMiniAppProtocolError("capability_denied", "No workspace is authorized for this App.");
   return write ? "workspace.write" : "workspace.read";
 }
@@ -84,6 +92,7 @@ export class ThMiniAppCapabilityBroker {
   private readonly appView: ThMiniAppFileView;
   private readonly dataView: ThMiniAppFileView;
   private readonly workspaceView?: ThMiniAppFileView;
+  private readonly instanceView?: ThMiniAppFileView;
   private readonly environment: ThMiniAppCapabilityEnvironment;
   private readonly audit: ThMiniAppAuditSink;
 
@@ -95,12 +104,15 @@ export class ThMiniAppCapabilityBroker {
     this.workspaceView = environment.workspaceRoot
       ? new ThMiniAppFileView({ virtualRoot: "/workspace", root: environment.workspaceRoot, writable: environment.workspaceWritable === true })
       : undefined;
+    this.instanceView = environment.instanceRoot
+      ? new ThMiniAppFileView({ virtualRoot: "/instance", root: environment.instanceRoot, writable: environment.instanceWritable === true, followSymbolicLinks: true })
+      : undefined;
     const capabilities: ThMiniAppCapability[] = [];
     const allowed = environment.allowedCapabilities ? new Set(environment.allowedCapabilities) : undefined;
     const canGrant = (capability: ThMiniAppCapability) => !allowed || allowed.has(capability);
     if (environment.storage && canGrant("storage")) capabilities.push("storage");
-    if (this.workspaceView && canGrant("workspace.read")) capabilities.push("workspace.read");
-    if (this.workspaceView?.writable && canGrant("workspace.write")) capabilities.push("workspace.write");
+    if ((this.workspaceView || this.instanceView) && canGrant("workspace.read")) capabilities.push("workspace.read");
+    if ((this.workspaceView?.writable || this.instanceView?.writable) && canGrant("workspace.write")) capabilities.push("workspace.write");
     if (environment.http && canGrant("http.fetch")) capabilities.push("http.fetch");
     if (environment.ai && canGrant("ai")) capabilities.push("ai");
     this.capabilities = Object.freeze(capabilities);
@@ -111,7 +123,7 @@ export class ThMiniAppCapabilityBroker {
   }
 
   async call(call: ThMiniAppHostCallFrame): Promise<unknown> {
-    const views = { app: this.appView, workspace: this.workspaceView, data: this.dataView };
+    const views = { app: this.appView, workspace: this.workspaceView, instance: this.instanceView, data: this.dataView };
     const operation = ThMiniAppHostCallInputSchemas[call.operation];
     if (!operation) throw new ThMiniAppProtocolError("capability_denied", "The host operation is not supported.");
     const input = operation.parse(call.input);
@@ -138,7 +150,7 @@ export class ThMiniAppCapabilityBroker {
   private async dispatch(
     operation: ThMiniAppHostCallOperation,
     input: Record<string, unknown>,
-    views: { app: ThMiniAppFileView; workspace?: ThMiniAppFileView; data: ThMiniAppFileView },
+    views: { app: ThMiniAppFileView; workspace?: ThMiniAppFileView; instance?: ThMiniAppFileView; data: ThMiniAppFileView },
   ) {
     switch (operation) {
       case "fs.readFile": {
@@ -199,10 +211,11 @@ export class ThMiniAppCapabilityBroker {
     }
   }
 
-  private viewForPath(pathValue: string, views: { app: ThMiniAppFileView; workspace?: ThMiniAppFileView; data: ThMiniAppFileView }) {
+  private viewForPath(pathValue: string, views: { app: ThMiniAppFileView; workspace?: ThMiniAppFileView; instance?: ThMiniAppFileView; data: ThMiniAppFileView }) {
     if (pathValue === "/app" || pathValue.startsWith("/app/")) return views.app;
     if (pathValue === "/data" || pathValue.startsWith("/data/")) return views.data;
     if (views.workspace && (pathValue === "/workspace" || pathValue.startsWith("/workspace/"))) return views.workspace;
+    if (views.instance && (pathValue === "/instance" || pathValue.startsWith("/instance/"))) return views.instance;
     throw new ThMiniAppProtocolError("capability_denied", "The requested path is outside the capability roots.", { path: pathValue });
   }
 

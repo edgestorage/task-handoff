@@ -7,10 +7,10 @@ export type RepositoryViewNavigation = {
 
 type ViewMemory = { navigation: RepositoryViewNavigation; offsets: Map<string, number> };
 const memories = new Map<string, ViewMemory>();
-export function repositoryViewMemory(key: string): ViewMemory {
+export function repositoryViewMemory(key: string, initialDirectories: readonly string[] = ['']): ViewMemory {
   let memory = memories.get(key);
   if (!memory) {
-    memory = { navigation: { directories: [''] }, offsets: new Map() };
+    memory = { navigation: { directories: [...initialDirectories] }, offsets: new Map() };
     memories.set(key, memory);
   }
   return memory;

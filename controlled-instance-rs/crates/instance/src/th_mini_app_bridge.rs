@@ -9,6 +9,8 @@ use std::{
     time::Duration,
 };
 
+use controlled_instance_workspace::{file_access_scope_mode, instance_workspace_root};
+
 use base64::Engine as _;
 use chrono::{DateTime, SecondsFormat, Utc};
 use controlled_instance_ai_session::{
@@ -897,8 +899,8 @@ impl ThMiniAppBridgeController {
                     "This capability root is read-only.",
                 ));
             }
-            let source = from_view.resolve(from, false)?;
-            let destination = to_view.resolve(to, true)?;
+            let source = from_view.resolve_for_mutation(from, false)?;
+            let destination = to_view.resolve_for_mutation(to, true)?;
             reject_symlink(&source)?;
             if destination.exists() {
                 return Err(th_mini_app_error(
@@ -993,7 +995,7 @@ impl ThMiniAppBridgeController {
                         "The requested write exceeds the file limit.",
                     ));
                 }
-                let path = view.resolve(virtual_path, true)?;
+                let path = view.resolve_for_mutation(virtual_path, true)?;
                 if path.exists() {
                     reject_symlink(&path)?;
                     if !fs::metadata(&path).map_err(file_error)?.is_file() {
@@ -1017,52 +1019,20 @@ impl ThMiniAppBridgeController {
                     ));
                 }
                 let temporary = parent.join(format!(".th-mini-app-{}.tmp", uuid::Uuid::new_v4()));
-                fs::write(&temporary, &bytes).map_err(file_error)?;
-                fs::rename(&temporary, &path).map_err(|cause| {
-                    let _ = fs::remove_file(&temporary);
-                    file_error(cause)
-                })?;
+                let result = (|| -> Result<(), std::io::Error> {
+                    fs::write(&temporary, &bytes)?;
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        fs::set_permissions(&temporary, fs::Permissions::from_mode(0o600))?;
+                    }
+                    fs::rename(&temporary, &path)
+                })();
+                let _ = fs::remove_file(&temporary);
+                result.map_err(file_error)?;
                 Ok(json!({ "path": virtual_path, "sizeBytes": bytes.len() }))
             }
-            "fs.readdir" => {
-                let path = view.resolve(virtual_path, false)?;
-                reject_symlink(&path)?;
-                if !fs::metadata(&path).map_err(file_error)?.is_dir() {
-                    return Err(th_mini_app_error(
-                        ThMiniAppErrorCode::CapabilityDenied,
-                        "The requested path is not a directory.",
-                    ));
-                }
-                let mut entries = fs::read_dir(&path)
-                    .map_err(file_error)?
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(file_error)?;
-                if entries.len() > TH_MINI_APP_MAX_DIRECTORY_ENTRIES {
-                    return Err(th_mini_app_error(
-                        ThMiniAppErrorCode::LimitExceeded,
-                        "The directory exceeds the entry limit.",
-                    ));
-                }
-                entries.sort_by_key(|entry| entry.file_name());
-                let mut result = Vec::new();
-                for entry in entries {
-                    let metadata = fs::symlink_metadata(entry.path()).map_err(file_error)?;
-                    if metadata.file_type().is_symlink()
-                        || (!metadata.is_file() && !metadata.is_dir())
-                    {
-                        return Err(th_mini_app_error(
-                            ThMiniAppErrorCode::CapabilityDenied,
-                            "The directory contains an unsupported file type.",
-                        ));
-                    }
-                    result.push(json!({
-                        "name": entry.file_name().to_string_lossy(),
-                        "type": if metadata.is_dir() { "directory" } else { "file" },
-                        "sizeBytes": if metadata.is_file() { metadata.len() } else { 0 },
-                    }));
-                }
-                Ok(Value::Array(result))
-            }
+            "fs.readdir" => view.readdir(virtual_path),
             "fs.stat" => {
                 let path = view.resolve(virtual_path, false)?;
                 reject_symlink(&path)?;
@@ -1080,25 +1050,7 @@ impl ThMiniAppBridgeController {
                 }))
             }
             "fs.remove" => {
-                let path = view.resolve(virtual_path, false)?;
-                reject_symlink(&path)?;
-                let metadata = fs::metadata(&path).map_err(file_error)?;
-                if metadata.is_dir() {
-                    if fs::read_dir(&path).map_err(file_error)?.next().is_some() {
-                        return Err(th_mini_app_error(
-                            ThMiniAppErrorCode::CapabilityDenied,
-                            "Non-empty directories cannot be removed.",
-                        ));
-                    }
-                    fs::remove_dir(&path).map_err(file_error)?;
-                } else if metadata.is_file() {
-                    fs::remove_file(&path).map_err(file_error)?;
-                } else {
-                    return Err(th_mini_app_error(
-                        ThMiniAppErrorCode::CapabilityDenied,
-                        "The requested path has an unsupported type.",
-                    ));
-                }
+                view.remove(virtual_path)?;
                 Ok(json!({ "removed": true }))
             }
             "fs.mkdir" => {
@@ -1106,7 +1058,7 @@ impl ThMiniAppBridgeController {
                     .get("recursive")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                let path = view.resolve(virtual_path, true)?;
+                let path = view.resolve_for_mutation(virtual_path, true)?;
                 if path.exists() {
                     reject_symlink(&path)?;
                     if !fs::metadata(&path).map_err(file_error)?.is_dir() {
@@ -1147,6 +1099,7 @@ impl ThMiniAppBridgeController {
                 virtual_root: "/app".to_string(),
                 root: backend.artifact.root.clone(),
                 writable: false,
+                follow_symbolic_links: false,
             });
         }
         if path == "/data" || path.starts_with("/data/") {
@@ -1154,6 +1107,7 @@ impl ThMiniAppBridgeController {
                 virtual_root: "/data".to_string(),
                 root: session.app_data_root.clone(),
                 writable: true,
+                follow_symbolic_links: false,
             });
         }
         if path == "/workspace" || path.starts_with("/workspace/") {
@@ -1167,6 +1121,15 @@ impl ThMiniAppBridgeController {
                 virtual_root: "/workspace".to_string(),
                 root,
                 writable: true,
+                follow_symbolic_links: false,
+            });
+        }
+        if path == "/instance" || path.starts_with("/instance/") {
+            return Ok(VirtualView {
+                virtual_root: "/instance".to_string(),
+                root: instance_file_access_root(),
+                writable: true,
+                follow_symbolic_links: true,
             });
         }
         Err(th_mini_app_error(
@@ -1574,10 +1537,121 @@ struct VirtualView {
     virtual_root: String,
     root: PathBuf,
     writable: bool,
+    follow_symbolic_links: bool,
 }
 
 impl VirtualView {
     fn resolve(&self, input: &str, allow_missing: bool) -> Result<PathBuf, ThMiniAppError> {
+        self.resolve_with_options(input, allow_missing, true)
+    }
+
+    /// Mutations must not be redirected through a final symlink. Intermediate
+    /// symlinks may be followed for the instance view, but the leaf itself is
+    /// always rejected so remove/rename/write cannot unexpectedly target the
+    /// linked object. This mirrors the Node runtime file view.
+    fn resolve_for_mutation(
+        &self,
+        input: &str,
+        allow_missing: bool,
+    ) -> Result<PathBuf, ThMiniAppError> {
+        self.resolve_with_options(input, allow_missing, false)
+    }
+
+    fn remove(&self, input: &str) -> Result<(), ThMiniAppError> {
+        if !self.writable {
+            return Err(th_mini_app_error(
+                ThMiniAppErrorCode::CapabilityDenied,
+                "This capability root is read-only.",
+            ));
+        }
+        let path = self.resolve_for_mutation(input, false)?;
+        let metadata = fs::symlink_metadata(&path).map_err(file_error)?;
+        if metadata.file_type().is_symlink() {
+            return Err(th_mini_app_error(
+                ThMiniAppErrorCode::CapabilityDenied,
+                "Symbolic links are not available in a th-mini-app view.",
+            ));
+        }
+        if metadata.is_dir() {
+            if fs::read_dir(&path).map_err(file_error)?.next().is_some() {
+                return Err(th_mini_app_error(
+                    ThMiniAppErrorCode::CapabilityDenied,
+                    "Non-empty directories cannot be removed.",
+                ));
+            }
+            fs::remove_dir(&path).map_err(file_error)?;
+        } else if metadata.is_file() {
+            fs::remove_file(&path).map_err(file_error)?;
+        } else {
+            return Err(th_mini_app_error(
+                ThMiniAppErrorCode::CapabilityDenied,
+                "The requested path has an unsupported type.",
+            ));
+        }
+        Ok(())
+    }
+
+    fn readdir(&self, input: &str) -> Result<Value, ThMiniAppError> {
+        let path = self.resolve(input, false)?;
+        reject_symlink(&path)?;
+        if !fs::metadata(&path).map_err(file_error)?.is_dir() {
+            return Err(th_mini_app_error(
+                ThMiniAppErrorCode::CapabilityDenied,
+                "The requested path is not a directory.",
+            ));
+        }
+        let mut entries = fs::read_dir(&path)
+            .map_err(file_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(file_error)?;
+        if entries.len() > TH_MINI_APP_MAX_DIRECTORY_ENTRIES {
+            return Err(th_mini_app_error(
+                ThMiniAppErrorCode::LimitExceeded,
+                "The directory exceeds the entry limit.",
+            ));
+        }
+        entries.sort_by_key(|entry| entry.file_name());
+        let mut result = Vec::new();
+        for entry in entries {
+            let entry_path = entry.path();
+            let mut metadata = fs::symlink_metadata(&entry_path).map_err(file_error)?;
+            if metadata.file_type().is_symlink() {
+                if !self.follow_symbolic_links {
+                    return Err(th_mini_app_error(
+                        ThMiniAppErrorCode::CapabilityDenied,
+                        "The directory contains an unsupported file type.",
+                    ));
+                }
+                let target = entry_path.canonicalize().map_err(file_error)?;
+                if !target.starts_with(&self.root) {
+                    return Err(th_mini_app_error(
+                        ThMiniAppErrorCode::CapabilityDenied,
+                        "The requested path escapes its capability root.",
+                    ));
+                }
+                metadata = fs::metadata(&target).map_err(file_error)?;
+            }
+            if !metadata.is_file() && !metadata.is_dir() {
+                return Err(th_mini_app_error(
+                    ThMiniAppErrorCode::CapabilityDenied,
+                    "The directory contains an unsupported file type.",
+                ));
+            }
+            result.push(json!({
+                "name": entry.file_name().to_string_lossy(),
+                "type": if metadata.is_dir() { "directory" } else { "file" },
+                "sizeBytes": if metadata.is_file() { metadata.len() } else { 0 },
+            }));
+        }
+        Ok(Value::Array(result))
+    }
+
+    fn resolve_with_options(
+        &self,
+        input: &str,
+        allow_missing: bool,
+        follow_final_symbolic_link: bool,
+    ) -> Result<PathBuf, ThMiniAppError> {
         if input.is_empty()
             || input.len() > 4_096
             || input.contains('\\')
@@ -1604,11 +1678,19 @@ impl VirtualView {
                     )
                 })?
         };
+        let segments = relative
+            .split('/')
+            .filter(|segment| !segment.is_empty())
+            .collect::<Vec<_>>();
         let mut current = self.root.clone();
-        for segment in relative.split('/').filter(|segment| !segment.is_empty()) {
+        for (index, segment) in segments.iter().enumerate() {
             current.push(segment);
             match fs::symlink_metadata(&current) {
-                Ok(metadata) if metadata.file_type().is_symlink() => {
+                Ok(metadata)
+                    if metadata.file_type().is_symlink()
+                        && (!self.follow_symbolic_links
+                            || (index + 1 == segments.len() && !follow_final_symbolic_link)) =>
+                {
                     return Err(th_mini_app_error(
                         ThMiniAppErrorCode::CapabilityDenied,
                         "Symbolic links are not available in a th-mini-app view.",
@@ -1684,6 +1766,8 @@ fn required_capability(operation: &str, input: &Value) -> Result<HostCapability,
                 Ok("app")
             } else if path == "/workspace" || path.starts_with("/workspace/") {
                 Ok("workspace")
+            } else if path == "/instance" || path.starts_with("/instance/") {
+                Ok("workspace")
             } else if path == "/data" || path.starts_with("/data/") {
                 Ok("data")
             } else {
@@ -1721,6 +1805,20 @@ fn required_capability(operation: &str, input: &Value) -> Result<HostCapability,
             "The requested path is outside the capability roots.",
         )),
     }
+}
+
+fn instance_file_access_root() -> PathBuf {
+    let workspace = instance_workspace_root();
+    if file_access_scope_mode()
+        == controlled_instance_workspace::FileAccessScopeMode::InstanceDirectory
+    {
+        return controlled_instance_workspace::real_path_or_self(workspace);
+    }
+    workspace
+        .ancestors()
+        .last()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("/"))
 }
 
 fn same_binding(left: &ThMiniAppBridgeBinding, right: &ThMiniAppBridgeBinding) -> bool {
@@ -2024,5 +2122,84 @@ mod tests {
 
         assert!(storage_file.starts_with(storage_root.canonicalize().expect("storage root")));
         assert!(!storage_file.starts_with(&app_data_root));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn instance_view_follows_symlinks_without_escaping_its_root() {
+        use std::os::unix::fs::symlink;
+
+        let root = tempfile::tempdir().expect("root");
+        let inside = root.path().join("inside");
+        let outside = tempfile::tempdir().expect("outside");
+        fs::create_dir_all(&inside).expect("inside");
+        fs::write(inside.join("note.txt"), "inside").expect("inside file");
+        fs::write(outside.path().join("note.txt"), "outside").expect("outside file");
+        symlink(&inside, root.path().join("shared")).expect("inside symlink");
+        symlink(outside.path(), root.path().join("escape")).expect("escape symlink");
+        let root = root.path().canonicalize().expect("canonical root");
+
+        let instance = VirtualView {
+            virtual_root: "/instance".to_string(),
+            root: root.clone(),
+            writable: true,
+            follow_symbolic_links: true,
+        };
+        assert_eq!(
+            instance
+                .resolve("/instance/shared/note.txt", false)
+                .expect("inside symlink"),
+            inside
+                .canonicalize()
+                .expect("canonical inside")
+                .join("note.txt")
+        );
+        assert!(instance
+            .resolve("/instance/escape/note.txt", false)
+            .is_err());
+        assert!(instance
+            .resolve_for_mutation("/instance/escape/new-dir", true)
+            .is_err());
+        assert_eq!(
+            instance
+                .resolve("/instance/shared", false)
+                .expect("read follows inside symlink"),
+            inside.canonicalize().expect("canonical inside directory")
+        );
+        let entries = instance
+            .readdir("/instance/shared")
+            .expect("readdir follows inside symlink");
+        assert_eq!(entries.as_array().expect("directory entries").len(), 1);
+        assert_eq!(
+            instance
+                .resolve_for_mutation("/instance/shared", false)
+                .expect_err("mutation rejects final symlink")
+                .code,
+            ThMiniAppErrorCode::CapabilityDenied
+        );
+        assert_eq!(
+            instance
+                .remove("/instance/shared")
+                .expect_err("remove rejects final symlink")
+                .code,
+            ThMiniAppErrorCode::CapabilityDenied
+        );
+        assert!(root.join("shared").symlink_metadata().is_ok());
+        assert!(inside.join("note.txt").is_file());
+
+        fs::write(root.join("remove-me.txt"), "remove").expect("removable file");
+        instance
+            .remove("/instance/remove-me.txt")
+            .expect("regular file removal");
+        assert!(!root.join("remove-me.txt").exists());
+
+        let strict = VirtualView {
+            virtual_root: "/instance".to_string(),
+            root,
+            writable: true,
+            follow_symbolic_links: false,
+        };
+        assert!(strict.resolve("/instance/shared/note.txt", false).is_err());
+        assert!(strict.readdir("/instance/shared").is_err());
     }
 }

@@ -1,4 +1,7 @@
-use super::matcher::normalize_lexical;
+use crate::runtime_path::{
+    file_access_scope_mode, instance_workspace_root, real_path_or_self, resolve_runtime_path,
+    RuntimePathError,
+};
 use controlled_instance_protocol::{ScriptTriggerSource, TriggerSourceV2};
 use std::path::{Path, PathBuf};
 
@@ -9,22 +12,23 @@ pub struct ScriptSourceError {
     pub message: String,
 }
 
-impl ScriptSourceError {
-    fn outside_workspace() -> Self {
+impl From<RuntimePathError> for ScriptSourceError {
+    fn from(error: RuntimePathError) -> Self {
+        let code = match error.code {
+            "RUNTIME_PATH_SCOPE_DENIED" => "TRIGGER_SCRIPT_OUTSIDE_SCOPE",
+            "RUNTIME_PATH_NOT_FOUND" => "TRIGGER_SCRIPT_NOT_FOUND",
+            _ => "TRIGGER_SCRIPT_PATH_INVALID",
+        };
         Self {
-            code: "TRIGGER_SCRIPT_OUTSIDE_WORKSPACE",
-            status_code: 403,
-            message: "Script path must stay inside the instance workspace.".to_string(),
+            code,
+            status_code: error.status_code,
+            message: error.message,
         }
     }
 }
 
 pub fn workspace_root_from_env() -> PathBuf {
-    std::env::var("TASK_HANDOFF_WORKSPACE")
-        .or_else(|_| std::env::var("WORKSPACE"))
-        .ok()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/workspace"))
+    instance_workspace_root()
 }
 
 pub fn normalize_script_source(
@@ -34,24 +38,25 @@ pub fn normalize_script_source(
     let TriggerSourceV2::Script(script) = source else {
         return Ok(source.clone());
     };
-    let resolved = resolve_script_path(workspace_root, &script.path)?;
-    let root = workspace_root
-        .canonicalize()
-        .unwrap_or_else(|_| normalize_lexical(workspace_root));
-    let relative = resolved
-        .strip_prefix(&root)
-        .map_err(|_| ScriptSourceError::outside_workspace())?;
-    let path = relative
-        .components()
-        .map(|component| component.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/");
+    let resolved = resolve_script_path_for(workspace_root, &script.path, false)?;
+    let root = real_path_or_self(workspace_root);
+    let path = match resolved.strip_prefix(&root) {
+        Ok(relative) => {
+            let value = relative
+                .components()
+                .map(|component| component.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            if value.is_empty() {
+                ".".to_string()
+            } else {
+                value
+            }
+        }
+        Err(_) => resolved.to_string_lossy().into_owned(),
+    };
     Ok(TriggerSourceV2::Script(ScriptTriggerSource {
-        path: if path.is_empty() {
-            ".".to_string()
-        } else {
-            path
-        },
+        path,
         ..script.clone()
     }))
 }
@@ -61,25 +66,14 @@ pub fn normalize_stored_source(source: &TriggerSourceV2, workspace_root: &Path) 
 }
 
 pub fn resolve_script_path(workspace_root: &Path, raw: &str) -> Result<PathBuf, ScriptSourceError> {
-    let root = normalize_lexical(
-        &workspace_root
-            .canonicalize()
-            .unwrap_or_else(|_| workspace_root.to_path_buf()),
-    );
-    let candidate = if Path::new(raw).is_absolute() {
-        normalize_lexical(Path::new(raw))
-    } else {
-        normalize_lexical(&root.join(raw))
-    };
-    if !candidate.starts_with(&root) {
-        return Err(ScriptSourceError::outside_workspace());
-    }
-    let resolved = candidate.canonicalize().unwrap_or(candidate);
-    let real_root = workspace_root
-        .canonicalize()
-        .unwrap_or_else(|_| root.clone());
-    if !resolved.starts_with(&real_root) {
-        return Err(ScriptSourceError::outside_workspace());
-    }
-    Ok(resolved)
+    resolve_script_path_for(workspace_root, raw, true)
+}
+
+fn resolve_script_path_for(
+    workspace_root: &Path,
+    raw: &str,
+    must_exist: bool,
+) -> Result<PathBuf, ScriptSourceError> {
+    resolve_runtime_path(raw, workspace_root, must_exist, file_access_scope_mode())
+        .map_err(ScriptSourceError::from)
 }

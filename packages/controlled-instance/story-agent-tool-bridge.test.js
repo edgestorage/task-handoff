@@ -18,7 +18,16 @@ import { THCTL_INSTANCE_AGENT_TOOL_NAMES } from "@task-handoff/protocol/thctl-in
 import {
   SESSION_TRIGGER_AGENT_TOOL_DESCRIPTIONS,
   SESSION_TRIGGER_AGENT_TOOL_NAMES,
+  SESSION_TRIGGER_AGENT_TOOL_SCHEMAS,
 } from "@task-handoff/protocol/session-trigger-agent-tools";
+import { toJsonSchemaCompat } from "@modelcontextprotocol/sdk/server/zod-json-schema-compat.js";
+
+function collectSchemaDescriptions(value, path = [], descriptions = new Map()) {
+  if (!value || typeof value !== "object") return descriptions;
+  if (typeof value.description === "string") descriptions.set(path.join("."), value.description);
+  for (const [key, child] of Object.entries(value)) collectSchemaDescriptions(child, [...path, key], descriptions);
+  return descriptions;
+}
 
 function testBridge(invocations) {
   const removedTriggerIds = new Set();
@@ -310,7 +319,7 @@ test("browser CDP tool description stays aligned across Node and Rust", () => {
   }
 });
 
-test("session trigger tool descriptions stay aligned across Node and Rust", () => {
+test("session trigger tool descriptions and input schemas stay aligned across Node and Rust", () => {
   const definitions = JSON.parse(readFileSync(
     new URL("../../controlled-instance-rs/crates/instance/src/story_agent_tool_definitions.json", import.meta.url),
     "utf8",
@@ -319,11 +328,35 @@ test("session trigger tool descriptions stay aligned across Node and Rust", () =
     const definition = definitions.find((tool) => tool.name === name);
     assert.ok(definition, `Missing ${name} definition`);
     assert.equal(definition.description, SESSION_TRIGGER_AGENT_TOOL_DESCRIPTIONS[name]);
+    const nodeSchema = toJsonSchemaCompat(SESSION_TRIGGER_AGENT_TOOL_SCHEMAS[name].input, {
+      strictUnions: true,
+      pipeStrategy: "input",
+    });
+    assert.deepEqual(
+      collectSchemaDescriptions(definition.inputSchema),
+      collectSchemaDescriptions(nodeSchema),
+      `${name} inputSchema descriptions drifted between Node and Rust`,
+    );
   }
   const setTrigger = definitions.find((tool) => tool.name === "set_session_trigger");
-  assert.match(setTrigger.description, /exit code 0/);
-  assert.match(setTrigger.description, /exit code 2 is a silent no-trigger/);
-  assert.match(setTrigger.description, /start failure, or timeout/);
+  const setSchema = collectSchemaDescriptions(setTrigger.inputSchema);
+  assert.ok(setSchema.size > 0, "set_session_trigger should include field-level guidance");
+  for (const field of ["name", "source", "action", "policy", "sourceRef", "maxRuns", "expiresAt", "templateId", "sessionTriggerId"]) {
+    assert.ok(setSchema.has(`properties.${field}`), `Missing trigger input description: ${field}`);
+  }
+  for (const field of ["intervalMs", "roots", "events", "timeoutMs", "promptTemplate", "whenBusy"]) {
+    assert.ok([...setSchema.keys()].some((path) => path.endsWith(`.${field}`)), `Missing nested trigger input description: ${field}`);
+  }
+  for (const expected of [
+    "{{event.summary}}",
+    "runs once per rule creation",
+    "file-change",
+    "IANA timezone",
+    "Exit 0",
+    "while the concurrency limit is reached",
+  ]) {
+    assert.ok([...setSchema.values()].some((description) => description.includes(expected)), `Missing trigger input guidance: ${expected}`);
+  }
 });
 
 test("instance thctl tools resolve Codex and OpenCode identities from trusted runtime context", async () => {

@@ -11,13 +11,21 @@ import type { RepositoryContext } from "@task-handoff/protocol/repository";
 import MarkdownContent from "@task-handoff/web-theme/MarkdownContent.vue";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import { repositoryFileContentUrl, type RepositorySessionTarget } from "../../../api/repository";
-import { classifyMarkdownLink } from "../../../components/ai-session/markdown-link-target";
+import { repositoryFileContentUrl, runtimeFileContentUrl, type RepositorySessionTarget } from "../../../api/repository";
+import { classifyMarkdownLink, type MarkdownLinkTarget } from "../../../components/ai-session/markdown-link-target";
 import { ScrollArea } from "../../../components/ui/scroll-area";
 import { openDesktopExternalUrl } from "../../../lib/desktopBridge";
 import type { RepositoryFileLocation } from "./repositoryFilePath";
+import { parentRuntimePath, runtimeFileLocation } from "./runtimeFilePath";
 
-const props = defineProps<{ content: string; context: RepositoryContext; path: string; target: RepositorySessionTarget; fileContentSupported: boolean }>();
+const props = withDefaults(defineProps<{
+  content: string;
+  context: RepositoryContext;
+  path: string;
+  pathModel?: "repository" | "runtime";
+  target: RepositorySessionTarget;
+  fileContentSupported: boolean;
+}>(), { pathModel: "repository" });
 const emit = defineEmits<{ openFile: [location: RepositoryFileLocation] }>();
 const { t } = useI18n();
 const codeTools = computed(() => ({
@@ -29,12 +37,31 @@ const documentContext = computed(() => ({
   ...props.context,
   cwdRelativePath: props.path.includes("/") ? props.path.slice(0, props.path.lastIndexOf("/")) : "",
 }));
+const runtimeDirectory = computed(() => parentRuntimePath(props.path));
+
+function runtimeMarkdownTarget(href: string): MarkdownLinkTarget {
+  const classified = classifyMarkdownLink(href);
+  if (classified.kind === "web") return classified;
+  if (classified.kind === "unsupported" && !/^file:\/\//i.test(href.trim())) return classified;
+  const location = runtimeFileLocation(href, runtimeDirectory.value);
+  return location
+    ? { kind: "file", href, path: location.path, ...(location.line !== undefined ? { line: location.line } : {}), ...(location.column !== undefined ? { column: location.column } : {}) }
+    : { kind: "unsupported", href };
+}
+
+function markdownTarget(href: string) {
+  return props.pathModel === "runtime" ? runtimeMarkdownTarget(href) : classifyMarkdownLink(href, documentContext.value);
+}
 
 function resolveImageSrc(href: string) {
   if (href.startsWith("#")) return undefined;
-  const target = classifyMarkdownLink(href, documentContext.value);
+  const target = markdownTarget(href);
   if (target.kind === "web") return target.url;
-  if (target.kind === "file" && props.fileContentSupported) return repositoryFileContentUrl(props.target, target.path);
+  if (target.kind === "file" && props.fileContentSupported) {
+    return props.pathModel === "runtime"
+      ? runtimeFileContentUrl(props.target, target.path)
+      : repositoryFileContentUrl(props.target, target.path);
+  }
   return undefined;
 }
 
@@ -46,10 +73,12 @@ async function handleLinkClick(event: MouseEvent) {
   event.preventDefault();
   event.stopPropagation();
   const fragment = href.startsWith("#");
-  const target = classifyMarkdownLink(
-    fragment ? `${props.path}${href}` : href,
-    fragment ? { ...props.context, cwdRelativePath: "" } : documentContext.value,
-  );
+  const target = props.pathModel === "runtime"
+    ? runtimeMarkdownTarget(fragment ? `${props.path}${href}` : href)
+    : classifyMarkdownLink(
+      fragment ? `${props.path}${href}` : href,
+      fragment ? { ...props.context, cwdRelativePath: "" } : documentContext.value,
+    );
   if (fragment && target.kind === "file" && target.line === undefined) return;
   if (target.kind === "web") {
     const result = await openDesktopExternalUrl(target.url);

@@ -30,7 +30,7 @@ import {
 } from "./local-process-supervisor.ts";
 import { desiredControlledInstanceVersion } from "../runtime-version-state.ts";
 import { localRuntimeCapabilities } from "../state.ts";
-import { localThMiniAppRuntimeEnvironment, thMiniAppDebugRuntimeEnvironment, thMiniAppsRuntimeEnvironment } from "./runtime-feature-environment.ts";
+import { fileAccessScopeRuntimeEnvironment, localThMiniAppRuntimeEnvironment, thMiniAppDebugRuntimeEnvironment, thMiniAppsRuntimeEnvironment } from "./runtime-feature-environment.ts";
 
 function localWorkspacePath(instance: ControlledInstance) {
   if (instance.source.type !== "local-folder") {
@@ -180,6 +180,7 @@ export class LocalhostRuntimeAdapter implements RuntimeAdapter {
       stdio: ["ignore", out, err],
       env: {
         ...process.env,
+        ...fileAccessScopeRuntimeEnvironment(),
         ...thMiniAppsRuntimeEnvironment(),
         ...thMiniAppDebugRuntimeEnvironment(),
         ...localThMiniAppRuntimeEnvironment(),
@@ -199,6 +200,7 @@ export class LocalhostRuntimeAdapter implements RuntimeAdapter {
         TASK_HANDOFF_WORKSPACE_MODE: "local-bind",
         TASK_HANDOFF_DATA_DIR: dataDir,
         TASK_HANDOFF_INSTANCE_PRIVATE_CONFIG_PATH: context.privateConfigPath || "",
+        TASK_HANDOFF_PRIVATE_FILE_ACCESS_SCOPE_JSON: JSON.stringify(context.instance.config.fileAccessScope ?? { mode: "unrestricted" }),
         TASK_HANDOFF_LOG_DIR: logDir,
         TASK_HANDOFF_APP_SESSION_PERSIST: "1",
         TASK_HANDOFF_CODEX_APP_SERVER: process.env.TASK_HANDOFF_CODEX_APP_SERVER || "1",

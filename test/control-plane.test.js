@@ -728,6 +728,7 @@ test("app inventory protocol ignores unknown fields and discards stored legacy a
     gitCredentialProxy: false,
     repositoryPathSearch: false,
     repositoryFileContent: false,
+    runtimeFiles: false,
     // Compatibility for v0.0.33: a stored pre-upgrade instance has no worktree-move capability.
     repositoryWorktreeMoveToMain: false,
     modelRelay: { protocols: [], streaming: false },
@@ -8421,6 +8422,7 @@ test("node agent provisions one built-in local runtime and creates local instanc
     aiSessionMaxFileAttachmentBytes: 500 * 1024,
     aiSessionNextInputSuggestionEnabled: false,
     aiSessionNextInputSuggestionReasoningEffort: "none",
+    fileAccessScope: { mode: "unrestricted" },
   });
 
   const mergedConfigUpdate = await app.inject({
@@ -8440,6 +8442,7 @@ test("node agent provisions one built-in local runtime and creates local instanc
     aiSessionMaxFileAttachmentBytes: 500 * 1024,
     aiSessionNextInputSuggestionEnabled: false,
     aiSessionNextInputSuggestionReasoningEffort: "none",
+    fileAccessScope: { mode: "unrestricted" },
   });
 
   const updatedHistoryLimit = await app.inject({

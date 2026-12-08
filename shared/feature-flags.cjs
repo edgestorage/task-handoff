@@ -25,6 +25,11 @@ const FEATURE_FLAG_DEFINITIONS = Object.freeze({
     environmentVariable: "TASK_HANDOFF_TH_ASSISTANT_ENABLED",
     defaultValue: false,
   }),
+  // Hidden until the instance settings control and all runtime surfaces are ready.
+  fileAccessScope: Object.freeze({
+    environmentVariable: "TASK_HANDOFF_FILE_ACCESS_SCOPE_ENABLED",
+    defaultValue: false,
+  }),
 });
 
 function resolveFeatureFlags(environment = process.env) {

@@ -32,6 +32,7 @@ export * from "./config-sync.ts";
 export * from "./events.ts";
 export * from "./managed-git-credentials.ts";
 export * from "./repository.ts";
+export * from "./runtime-files.ts";
 export * from "./workspace-git.ts";
 export * from "./stories.ts";
 export * from "./assistant-stories.ts";

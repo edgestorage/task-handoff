@@ -9,6 +9,8 @@ mod context;
 mod error;
 mod files;
 mod git;
+mod runtime_files;
+mod runtime_path;
 mod service;
 pub mod triggers;
 mod worktrees;
@@ -23,6 +25,8 @@ pub use git::{
     redact_git_diagnostic, GitCancellation, GitError, GitProcess, GitProcessOptions,
     GitProcessResult,
 };
+pub use runtime_files::*;
+pub use runtime_path::*;
 pub use service::*;
 pub use worktrees::*;
 

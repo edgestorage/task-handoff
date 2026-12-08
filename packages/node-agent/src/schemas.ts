@@ -7,6 +7,7 @@ import {
   EnvironmentSourceSchema,
   ImageSelectionSchema,
   InstanceImageSnapshotSchema,
+  InstanceFileAccessScopeSchema,
   ProjectSourceSchema,
 } from "@task-handoff/protocol/control-plane";
 
@@ -63,6 +64,7 @@ export const CreateNodeInstanceSchema = z
       aiSessionNextInputSuggestionEnabled: z.boolean().optional(),
       aiSessionNextInputSuggestionReasoningEffort: AiSessionNextInputSuggestionReasoningEffortSchema.optional(),
       aiSessionNextInputSuggestionModelSelection: AiSessionModelSelectionSchema.optional(),
+      fileAccessScope: InstanceFileAccessScopeSchema.optional(),
     }).optional(),
     modelSelection: ControlledInstanceSchema.shape.modelSelection,
     gitWorkspaceProvisioning: GitWorkspaceProvisioningInputSchema.optional(),
@@ -94,6 +96,7 @@ export const UpdateNodeInstanceSchema = z
       aiSessionNextInputSuggestionEnabled: z.boolean().optional(),
       aiSessionNextInputSuggestionReasoningEffort: AiSessionNextInputSuggestionReasoningEffortSchema.optional(),
       aiSessionNextInputSuggestionModelSelection: AiSessionModelSelectionSchema.nullable().optional(),
+      fileAccessScope: InstanceFileAccessScopeSchema.optional(),
     }).optional(),
     modelSelection: ControlledInstanceSchema.shape.modelSelection.optional(),
   });

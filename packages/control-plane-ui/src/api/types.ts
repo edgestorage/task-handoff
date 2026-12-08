@@ -883,6 +883,7 @@ export type ControlledInstance = {
     aiSessionNextInputSuggestionEnabled: boolean;
     aiSessionNextInputSuggestionReasoningEffort: AiSessionNextInputSuggestionReasoningEffort;
     aiSessionNextInputSuggestionModelSelection?: AiSessionModelSelection;
+    fileAccessScope?: { mode: "unrestricted" | "instance-directory" };
   };
   workspace: {
     mode?: WorkspacePolicy["mode"];
@@ -1261,6 +1262,7 @@ export type UpdateControlledInstanceInput = {
     aiSessionNextInputSuggestionEnabled?: boolean;
     aiSessionNextInputSuggestionReasoningEffort?: AiSessionNextInputSuggestionReasoningEffort;
     aiSessionNextInputSuggestionModelSelection?: AiSessionModelSelection | null;
+    fileAccessScope?: { mode: "unrestricted" | "instance-directory" };
   };
   modelSelection?: ModelSelection;
 };

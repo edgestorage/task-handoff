@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { ControlPlaneInstanceResourceEntry } from '@task-handoff/control-plane-client';
+import { supportsControlledInstanceRuntimeFiles } from '@task-handoff/protocol/control-plane';
 import { directoryRemoteDesktopCapabilities } from '@task-handoff/protocol/control-plane-directory';
 
 import { AppSessionDetailScreen } from '../app-sessions/AppSessionDetailScreen';
@@ -232,7 +233,8 @@ export function SessionResourcePanel({ contextKey, controlPlaneId, expanded, ins
             key={`${contextKey}:${session?.cwd || ''}:${session?.cwdFolderId || ''}:${resource.page}`}
             active={visible} client={runtime.api} cwdFolderId={session?.cwdFolderId} fileRequest={resource.fileRequest}
             onOpenBuiltinBrowser={openBuiltinBrowser} onOpenFile={openRepositoryFile} onOpenFiles={openFiles}
-            page={resource.page} ready={ready} refreshToken={actionTokens[key] ?? 0} target={target} workspaceIdentity={JSON.stringify([contextKey, session?.cwd || '', session?.cwdFolderId || ''])}
+            page={resource.page} ready={ready} refreshToken={actionTokens[key] ?? 0} runtimeFiles={supportsControlledInstanceRuntimeFiles(instanceCapabilities)} runtimeRoot={session?.cwd}
+            target={target} workspaceIdentity={JSON.stringify([contextKey, session?.cwd || '', session?.cwdFolderId || ''])}
           /> : apps.some((app) => app.id === resource.sessionId) ? <AppSessionDetailScreen resource active={visible && ready} instanceId={instanceId} sessionId={resource.sessionId} onClosed={() => remove(key)} />
             : <EmptyState icon="alert-circle-outline" message={t('sessionResources.unavailable')} />}
         </View>;

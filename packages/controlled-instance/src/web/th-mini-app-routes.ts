@@ -1,5 +1,4 @@
 import fs from "node:fs";
-import path from "node:path";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import {
@@ -21,6 +20,7 @@ import { ThMiniAppInstanceAgentCancelInputSchema } from "@task-handoff/protocol/
 import { nodeAgentApiRoute } from "./auth";
 import { ThMiniAppPackageError, type ThMiniAppPackageStore } from "../th-mini-apps/package-store";
 import { ThMiniAppBridgeError, type ThMiniAppBridgeController } from "../th-mini-apps/bridge";
+import { RuntimePathError, instanceWorkspaceRoot, resolveRuntimePath } from "./runtime-path-policy";
 
 const ThMiniAppPrepareInputSchema = z
   .object({
@@ -32,25 +32,21 @@ const ThMiniAppBridgeRequestSchema = <T extends z.ZodType>(input: T) => z.object
 const ThMiniAppBridgeCatalogRequestSchema = z.object({ binding: ThMiniAppBridgeBindingSchema });
 const ThMiniAppBridgeCloseRequestSchema = z.object({ binding: ThMiniAppBridgeBindingSchema });
 
-function isWithinRoot(candidate: string, root: string) {
-  const relative = path.relative(root, candidate);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
-}
-
-function authorizedPackageDirectory(input: string, workspaceRoots: string[]) {
-  const resolved = path.resolve(input);
+function authorizedPackageDirectory(input: string) {
+  let resolved: string;
+  try {
+    resolved = resolveRuntimePath(input, { base: instanceWorkspaceRoot(), mustExist: true });
+  } catch (error) {
+    if (error instanceof RuntimePathError) {
+      throw new ThMiniAppPackageError(error.code === "RUNTIME_PATH_SCOPE_DENIED" ? "unsafe_path" : "invalid_package", error.message, input);
+    }
+    throw error;
+  }
   const stat = fs.lstatSync(resolved, { throwIfNoEntry: false });
   if (!stat) throw new ThMiniAppPackageError("invalid_package", "Package source must be an accessible directory.", input);
   if (stat.isSymbolicLink()) throw new ThMiniAppPackageError("symlink", "Package source must not be a symbolic link.", input);
   if (!stat.isDirectory()) throw new ThMiniAppPackageError("invalid_package", "Package source must be a directory.", input);
-  const canonical = fs.realpathSync(resolved);
-  const roots = workspaceRoots.flatMap((root) => {
-    try { return [fs.realpathSync(root)]; } catch { return []; }
-  });
-  if (!roots.some((root) => isWithinRoot(canonical, root))) {
-    throw new ThMiniAppPackageError("unsafe_path", "Package source must stay inside an authorized instance workspace.", input);
-  }
-  return canonical;
+  return fs.realpathSync(resolved);
 }
 
 function sendThMiniAppError(reply: FastifyReply, error: unknown) {
@@ -75,7 +71,6 @@ export function registerThMiniAppRoutes(
   store: ThMiniAppPackageStore,
   options: {
     enabled: boolean;
-    workspaceRoots: string[];
     bridge?: ThMiniAppBridgeController;
   },
 ) {
@@ -150,7 +145,7 @@ export function registerThMiniAppRoutes(
   app.post<{ Body: unknown }>("/api/internal/node-agent/th-mini-apps/prepare", route, async (request, reply) => {
     try {
       const input = ThMiniAppPrepareInputSchema.parse(request.body);
-      const projectDir = authorizedPackageDirectory(input.projectPath, options.workspaceRoots);
+      const projectDir = authorizedPackageDirectory(input.projectPath);
       const prepared = store.prepareRevision({
         revision: input.revision,
         projectDir,

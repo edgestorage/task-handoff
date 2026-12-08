@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
-import fs from "node:fs";
 import path from "node:path";
 import type { ScriptTriggerSource } from "@task-handoff/protocol/triggers";
+import { RuntimePathError, instanceWorkspaceRoot, pathWithin, realPathOrSelf, resolveRuntimePath } from "../web/runtime-path-policy.ts";
 
 export const DEFAULT_SCRIPT_TIMEOUT_MS = 10 * 60_000;
 export const DEFAULT_SCRIPT_MAX_OUTPUT_BYTES = 64 * 1024;
@@ -35,15 +35,16 @@ export class ScriptRunError extends Error {
 }
 
 export function workspacePath() {
-  return path.resolve(process.env.TASK_HANDOFF_WORKSPACE || process.env.WORKSPACE || "/workspace");
+  return instanceWorkspaceRoot();
 }
 
 export function normalizeScriptSource(
   source: ScriptTriggerSource,
   workspaceRoot = workspacePath(),
 ): ScriptTriggerSource {
-  const resolved = resolveScriptPath(workspaceRoot, source.path);
+  const resolved = resolveScriptPath(workspaceRoot, source.path, false);
   const realRoot = realPathOrSelf(path.resolve(workspaceRoot));
+  if (!pathWithin(realRoot, resolved)) return { ...source, path: resolved };
   const relative = path.relative(realRoot, resolved);
   return { ...source, path: relative.split(path.sep).join("/") || "." };
 }
@@ -165,40 +166,27 @@ export function scriptOutcomeSummary(outcome: ScriptRunOutcome) {
   return summaryChars.length > MAX_SUMMARY_CHARS ? summaryChars.slice(-MAX_SUMMARY_CHARS).join("") : summary;
 }
 
-function resolveScriptPath(workspaceRoot: string, rawPath: string) {
-  const root = path.resolve(workspaceRoot);
-  const realRoot = realPathOrSelf(root);
-  const candidate = path.resolve(root, rawPath);
-  if (!pathWithin(root, candidate)) {
-    throw new ScriptRunError(
-      "TRIGGER_SCRIPT_OUTSIDE_WORKSPACE",
-      "Script path must stay inside the instance workspace.",
-      403,
-    );
-  }
-  const realCandidate = realPathOrSelf(candidate);
-  if (!pathWithin(realRoot, realCandidate)) {
-    throw new ScriptRunError(
-      "TRIGGER_SCRIPT_OUTSIDE_WORKSPACE",
-      "Script path must stay inside the instance workspace.",
-      403,
-    );
-  }
-  return realCandidate;
-}
-
-function realPathOrSelf(candidate: string) {
+function resolveScriptPath(workspaceRoot: string, rawPath: string, mustExist = true) {
   try {
-    return fs.realpathSync(candidate);
-  } catch {
-    return candidate;
+    return resolveRuntimePath(rawPath, { base: path.resolve(workspaceRoot), mustExist });
+  } catch (error) {
+    if (error instanceof RuntimePathError && error.code === "RUNTIME_PATH_SCOPE_DENIED") {
+      throw new ScriptRunError(
+        "TRIGGER_SCRIPT_OUTSIDE_SCOPE",
+        "Script path is outside the permitted instance file access scope.",
+        403,
+      );
+    }
+    if (error instanceof RuntimePathError && error.code === "RUNTIME_PATH_NOT_FOUND") {
+      throw new ScriptRunError("TRIGGER_SCRIPT_NOT_FOUND", "Script path does not exist.", 404);
+    }
+    if (error instanceof RuntimePathError) {
+      throw new ScriptRunError("TRIGGER_SCRIPT_PATH_INVALID", error.message, error.statusCode);
+    }
+    throw error;
   }
 }
 
-function pathWithin(root: string, candidate: string) {
-  const relative = path.relative(root, candidate);
-  return relative === "" || (!relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative));
-}
 
 function killProcessTree(child: ReturnType<typeof spawn>) {
   if (!child.pid) return;

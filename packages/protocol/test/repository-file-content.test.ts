@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { normalizeControlledInstanceCapabilities, supportsRepositoryFileContent, supportsRepositoryPathSearch } from "../src/control-plane.ts";
+import { normalizeControlledInstanceCapabilities, supportsControlledInstanceRuntimeFiles, supportsRepositoryFileContent, supportsRepositoryPathSearch } from "../src/control-plane.ts";
 
 test("v0.0.49 capability documents keep basic repository access when raw content is absent", () => {
   const previous = { features: { repositoryPathSearch: true } };
@@ -14,4 +14,10 @@ test("raw-file capability is additive and does not coerce malformed or future va
   for (const value of [undefined, null, "true", 1, false]) {
     assert.equal(supportsRepositoryFileContent({ features: { repositoryFileContent: value } }), false);
   }
+});
+
+test("runtime files capability is additive and absent on older instances", () => {
+  assert.equal(supportsControlledInstanceRuntimeFiles({ features: { repositoryFileContent: true } }), false);
+  assert.equal(supportsControlledInstanceRuntimeFiles({ features: { runtimeFiles: true, future: true } }), true);
+  assert.equal(normalizeControlledInstanceCapabilities({ features: { runtimeFiles: "true" } }).features.runtimeFiles, false);
 });

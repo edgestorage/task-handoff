@@ -82,6 +82,16 @@
                     </span>
                     <ControlPlaneInput v-model="instanceName" :disabled="savingGeneral" maxlength="160" :placeholder="t('instances.settings.instanceName')" />
                   </label>
+                  <label v-if="fileAccessScopeEnabled" class="instance-settings-select-control">
+                    <span>
+                      <strong>{{ t("instances.settings.fileAccessScope") }}</strong>
+                      <small>{{ t("instances.settings.fileAccessScopeDescription") }}</small>
+                    </span>
+                    <ControlPlaneSelect v-model="fileAccessScopeMode" :disabled="savingGeneral">
+                      <ControlPlaneSelectItem value="unrestricted">{{ t("instances.settings.fileAccessScopeUnrestricted") }}</ControlPlaneSelectItem>
+                      <ControlPlaneSelectItem value="instance-directory">{{ t("instances.settings.fileAccessScopeInstanceDirectory") }}</ControlPlaneSelectItem>
+                    </ControlPlaneSelect>
+                  </label>
                 </div>
                 <div class="instance-settings-general-actions">
                   <Button size="sm" :disabled="savingGeneral || !generalChanged || !validInstanceName || !validHistoryLimit || !validAttachmentRetention || !validFileAttachmentLimit" @click="saveGeneral">
@@ -600,6 +610,8 @@ const sectionLabelKeys: Record<InstanceSettingsSection, string> = {
 };
 const activeSectionLabel = computed(() => t(sectionLabelKeys[section.value]));
 const instanceName = ref("");
+const fileAccessScopeEnabled = isFeatureEnabled("fileAccessScope");
+const fileAccessScopeMode = ref<"unrestricted" | "instance-directory">("unrestricted");
 const autoImportAgentConfigs = ref(true);
 const codexConfigEnabled = ref(true);
 const codexHomeMode = ref<"default" | "taskhandoff">("taskhandoff");
@@ -826,7 +838,10 @@ async function revokeGitCredential(credentialId: string) {
   finally { gitCredentialBusy.value = false; }
 }
 
-const generalChanged = computed(() => Boolean(props.instance && instanceName.value.trim() !== props.instance.name));
+const generalChanged = computed(() => Boolean(props.instance && (
+  instanceName.value.trim() !== props.instance.name
+  || (fileAccessScopeEnabled && fileAccessScopeMode.value !== (props.instance.config.fileAccessScope?.mode ?? "unrestricted"))
+)));
 const aiChanged = computed(() => Boolean(props.instance && (
   autoImportAgentConfigs.value !== props.instance.config.autoImportAgentConfigs
   || (historyLimitSupported.value && Number(aiSessionHistoryLimit.value) !== props.instance.config.aiSessionHistoryLimit)
@@ -1121,6 +1136,7 @@ watch(
     if (!open || !props.instance) return;
     section.value = props.initialSection || "general";
     instanceName.value = props.instance.name;
+    fileAccessScopeMode.value = props.instance.config.fileAccessScope?.mode ?? "unrestricted";
     autoImportAgentConfigs.value = props.instance.config.autoImportAgentConfigs;
     codexConfigEnabled.value = props.instance.config.codexConfigEnabled;
     codexHomeMode.value = props.instance.config.codexHomeMode;
@@ -1234,6 +1250,7 @@ async function saveGeneral() {
         ...(nextInputSuggestionModelSelectionSupported.value
           ? { aiSessionNextInputSuggestionModelSelection: selectedNextInputSuggestionModelSelection() ?? null }
           : {}),
+        ...(fileAccessScopeEnabled ? { fileAccessScope: { mode: fileAccessScopeMode.value } } : {}),
       },
     };
     if (generalChanged.value) input.name = instanceName.value.trim();
@@ -1242,6 +1259,7 @@ async function saveGeneral() {
     showControlPlaneToast(t("instances.settings.generalSaved"), "success");
   } catch (cause) {
     instanceName.value = props.instance.name;
+    fileAccessScopeMode.value = props.instance.config.fileAccessScope?.mode ?? "unrestricted";
     autoImportAgentConfigs.value = props.instance.config.autoImportAgentConfigs;
     aiSessionHistoryLimit.value = String(props.instance.config.aiSessionHistoryLimit);
     aiSessionAttachmentRetentionDays.value = String(props.instance.config.aiSessionAttachmentRetentionDays);

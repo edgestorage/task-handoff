@@ -3,7 +3,13 @@ import path from "node:path";
 import writeFileAtomic from "write-file-atomic";
 import { z } from "zod";
 import type { NodeAgentStorePaths } from "../persistence/paths.ts";
-import { CodexInstanceSettingsSchema, parseCodexInstanceSettings, type CodexInstanceSettings } from "@task-handoff/protocol/control-plane";
+import {
+  CodexInstanceSettingsSchema,
+  InstanceFileAccessScopeSchema,
+  parseCodexInstanceSettings,
+  type CodexInstanceSettings,
+  type InstanceFileAccessScope,
+} from "@task-handoff/protocol/control-plane";
 import {
   AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT,
   AiSessionModelSelectionSchema,
@@ -32,6 +38,7 @@ export const InstancePrivateConfigSchema = z.object({
   aiSessionNextInputSuggestionEnabled: z.boolean().optional(),
   aiSessionNextInputSuggestionReasoningEffort: AiSessionNextInputSuggestionReasoningEffortSchema.default(AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT),
   aiSessionNextInputSuggestionModelSelection: AiSessionModelSelectionSchema.optional(),
+  fileAccessScope: InstanceFileAccessScopeSchema.optional(),
   updatedAt: z.string().datetime(),
 });
 
@@ -66,6 +73,7 @@ function samePrivateConfigPayload(left: InstancePrivateConfig, right: InstancePr
     aiSessionNextInputSuggestionEnabled: value.aiSessionNextInputSuggestionEnabled,
     aiSessionNextInputSuggestionReasoningEffort: value.aiSessionNextInputSuggestionReasoningEffort,
     aiSessionNextInputSuggestionModelSelection: value.aiSessionNextInputSuggestionModelSelection,
+    fileAccessScope: value.fileAccessScope,
   });
   return payload(left) === payload(right);
 }
@@ -115,6 +123,7 @@ export class InstancePrivateConfigStore {
       aiSessionNextInputSuggestionEnabled: source.aiSessionNextInputSuggestionEnabled === true,
       aiSessionNextInputSuggestionReasoningEffort: AiSessionNextInputSuggestionReasoningEffortSchema.safeParse(source.aiSessionNextInputSuggestionReasoningEffort).data ?? AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT,
       aiSessionNextInputSuggestionModelSelection: AiSessionModelSelectionSchema.safeParse(source.aiSessionNextInputSuggestionModelSelection).data,
+      fileAccessScope: InstanceFileAccessScopeSchema.safeParse(source.fileAccessScope).data ?? { mode: "unrestricted" },
       updatedAt: source.updatedAt,
     });
     if (parsed.instanceId !== instanceId) {
@@ -172,6 +181,7 @@ export class InstancePrivateConfigStore {
     aiSessionNextInputSuggestionEnabled = false,
     aiSessionNextInputSuggestionReasoningEffort: AiSessionNextInputSuggestionReasoningEffort = AI_SESSION_NEXT_INPUT_SUGGESTION_DEFAULT_REASONING_EFFORT,
     aiSessionNextInputSuggestionModelSelection?: AiSessionModelSelection,
+    fileAccessScope: InstanceFileAccessScope = { mode: "unrestricted" },
   ) {
     if (!instanceCredential) {
       throw Object.assign(new Error(`Instance ${instanceId} does not have a long-lived credential.`), {
@@ -189,6 +199,7 @@ export class InstancePrivateConfigStore {
       aiSessionNextInputSuggestionEnabled,
       aiSessionNextInputSuggestionReasoningEffort,
       ...(aiSessionNextInputSuggestionModelSelection ? { aiSessionNextInputSuggestionModelSelection } : {}),
+      fileAccessScope,
       updatedAt: new Date().toISOString(),
     });
     // Runtime convergence reconciles through ExecutorContext, which materializes

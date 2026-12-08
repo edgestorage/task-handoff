@@ -376,19 +376,35 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rejects_scripts_outside_the_workspace() {
+    async fn runs_scripts_outside_the_workspace() {
         let parent = tempfile::tempdir().expect("parent");
         let workspace = parent.path().join("workspace");
         fs::create_dir_all(&workspace).expect("workspace");
         write_script(parent.path(), "outside.sh", "#!/bin/sh\nexit 0\n");
-        let error = run_script_source(
+        let outcome = run_script_source(
             &source("../outside.sh"),
             &workspace,
             Arc::new(ScriptCancellation::new()),
         )
         .await
-        .expect_err("outside script must fail");
-        assert_eq!(error.code, "TRIGGER_SCRIPT_OUTSIDE_WORKSPACE");
+        .expect("outside script should run");
+        assert_eq!(outcome.exit_code, Some(0));
+    }
+
+    #[tokio::test]
+    async fn accepts_timeouts_far_beyond_twenty_four_hours() {
+        let directory = tempfile::tempdir().expect("workspace");
+        write_script(directory.path(), "run.sh", "#!/bin/sh\nexit 0\n");
+        let mut source = source("run.sh");
+        source.timeout_ms = Some(10 * 365 * 24 * 60 * 60 * 1_000);
+        let outcome = run_script_source(
+            &source,
+            directory.path(),
+            Arc::new(ScriptCancellation::new()),
+        )
+        .await
+        .expect("run script with a long timeout");
+        assert_eq!(outcome.exit_code, Some(0));
     }
 
     #[tokio::test]
