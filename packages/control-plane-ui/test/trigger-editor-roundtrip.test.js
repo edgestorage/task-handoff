@@ -22,5 +22,24 @@ test("trigger editor exposes the round-tripped fields instead of hiding preserve
 });
 
 test("editing a different source starts from clean defaults before populating its config", () => {
-  assert.match(view, /function beginEdit\(trigger: ControlPlaneTrigger\)[\s\S]*?resetCreateForm\(\);\s*populateForm\(trigger\.config\);/);
+  assert.match(view, /function beginEdit\(trigger: TriggerBoardItem\)[\s\S]*?resetCreateForm\(\);\s*populateForm\(trigger\.config\);/);
+});
+
+test("editing saves through the stable template identity and prompts for one-time propagation", () => {
+  assert.match(view, /editingTemplateId\.value = trigger\.templateId \|\| trigger\.configHash;/);
+  assert.match(view, /updateControlPlaneTriggerTemplate\(editingTemplateId\.value \|\| editingHash\.value, input\)/);
+  assert.doesNotMatch(view, /updateControlPlaneTrigger\(editingHash/);
+  assert.match(view, /openPropagationPrompt\(updateResult\)/);
+  assert.match(view, /propagationEnabled\.value = false;/);
+  assert.match(view, /defaultTriggerTemplatePropagationSelection\(result\.candidates\)/);
+});
+
+test("template propagation is explicit, excludes forks by default, and reports partial results separately", () => {
+  assert.match(view, /<Checkbox :model-value="propagationEnabled"/);
+  assert.match(view, /:disabled="!propagationEnabled"/);
+  assert.match(view, /includeForked: selected\.some\(\(entry\) => entry\.candidate\.forked\)|buildTriggerTemplatePropagationRequest/);
+  assert.match(view, /summarizeTriggerTemplatePropagation/);
+  assert.match(view, /triggers\.propagation\.failedItems/);
+  assert.match(view, /triggers\.propagation\.failedTargets/);
+  assert.match(view, /void refresh\(\);/);
 });

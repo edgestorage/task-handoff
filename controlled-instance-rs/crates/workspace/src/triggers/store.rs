@@ -62,6 +62,14 @@ impl TriggerStore {
         Ok(trigger_snapshot(self.load()?))
     }
 
+    pub fn replace(&self, index: TriggerIndex) -> Result<(), TriggerStoreError> {
+        let _guard = self
+            .mutation
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.save(index)
+    }
+
     pub fn get(&self, config_hash: &str) -> Result<Option<TriggerEntry>, TriggerStoreError> {
         Ok(trigger_entry(&self.load()?, config_hash))
     }
@@ -553,6 +561,7 @@ pub fn trigger_snapshot(index: TriggerIndex) -> TriggerSnapshot {
             .into_iter()
             .take(TRIGGER_SNAPSHOT_RECENT_RUNS)
             .collect(),
+        active_session_trigger_session_ids: index.active_session_trigger_session_ids,
     }
 }
 
@@ -572,7 +581,7 @@ pub fn trigger_config_hash(
     format!("trg_{}", &hex::encode(hash)[..24])
 }
 
-fn canonicalize(value: Value) -> Value {
+pub(crate) fn canonicalize(value: Value) -> Value {
     match value {
         Value::Array(values) => Value::Array(values.into_iter().map(canonicalize).collect()),
         Value::Object(values) => Value::Object(
@@ -668,20 +677,46 @@ pub fn sanitize_stored_trigger_index(input: Value) -> TriggerIndex {
         .collect::<Vec<_>>();
     let known = [
         "schemaVersion",
+        "revision",
         "configs",
         "deployments",
         "runtime",
         "recentRuns",
+        "activeSessionTriggerSessionIds",
     ];
     if source.keys().any(|key| !known.contains(&key.as_str())) {
         tracing::warn!("historical trigger index contained unknown fields; they were ignored");
     }
+    let mut active_session_trigger_session_ids = match source.get("activeSessionTriggerSessionIds")
+    {
+        Some(value) => value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|value| !value.is_empty() && value.len() <= 160)
+            .map(ToOwned::to_owned)
+            .collect::<Vec<_>>(),
+        None => deployments
+            .iter()
+            .filter(|deployment| deployment.enabled)
+            .filter(|deployment| deployment.target.ai_session_id != "")
+            .map(|deployment| deployment.target.ai_session_id.clone())
+            .collect(),
+    };
+    active_session_trigger_session_ids.sort();
+    active_session_trigger_session_ids.dedup();
     TriggerIndex {
         schema_version: 1,
+        revision: source
+            .get("revision")
+            .and_then(Value::as_u64)
+            .unwrap_or_default(),
         configs,
         deployments,
         runtime,
         recent_runs,
+        active_session_trigger_session_ids,
     }
 }
 
@@ -804,8 +839,12 @@ fn prune_object(value: &Value, keys: &[&str]) -> Map<String, Value> {
 }
 
 fn validate_index(index: TriggerIndex) -> Result<TriggerIndex, TriggerStoreError> {
+    let mut active_session_trigger_session_ids = index.active_session_trigger_session_ids;
+    active_session_trigger_session_ids.sort();
+    active_session_trigger_session_ids.dedup();
     Ok(TriggerIndex {
         schema_version: 1,
+        revision: 0,
         configs: index
             .configs
             .into_iter()
@@ -826,6 +865,7 @@ fn validate_index(index: TriggerIndex) -> Result<TriggerIndex, TriggerStoreError
             .into_iter()
             .map(normalize_run)
             .collect::<Result<_, _>>()?,
+        active_session_trigger_session_ids,
     })
 }
 
@@ -880,9 +920,11 @@ pub fn normalize_source(source: TriggerSource) -> Result<TriggerSource, TriggerS
             time_of_day,
             timezone,
             weekdays,
+            at,
         } => match schedule_kind {
             TriggerScheduleKind::Interval => {
-                if time_of_day.is_some() || timezone.is_some() || weekdays.is_some() {
+                if time_of_day.is_some() || timezone.is_some() || weekdays.is_some() || at.is_some()
+                {
                     return Err(invalid(
                         "source contains fields that are invalid for an interval schedule.",
                     ));
@@ -898,10 +940,11 @@ pub fn normalize_source(source: TriggerSource) -> Result<TriggerSource, TriggerS
                     time_of_day: None,
                     timezone: None,
                     weekdays: None,
+                    at: None,
                 })
             }
             TriggerScheduleKind::Daily => {
-                if interval_ms.is_some() || weekdays.is_some() {
+                if interval_ms.is_some() || weekdays.is_some() || at.is_some() {
                     return Err(invalid(
                         "source contains fields that are invalid for a daily schedule.",
                     ));
@@ -919,10 +962,11 @@ pub fn normalize_source(source: TriggerSource) -> Result<TriggerSource, TriggerS
                     time_of_day: Some(time_of_day),
                     timezone: Some(timezone),
                     weekdays: None,
+                    at: None,
                 })
             }
             TriggerScheduleKind::Weekly => {
-                if interval_ms.is_some() {
+                if interval_ms.is_some() || at.is_some() {
                     return Err(invalid(
                         "source contains fields that are invalid for a weekly schedule.",
                     ));
@@ -947,6 +991,29 @@ pub fn normalize_source(source: TriggerSource) -> Result<TriggerSource, TriggerS
                     time_of_day: Some(time_of_day),
                     timezone: Some(timezone),
                     weekdays: Some(weekdays),
+                    at: None,
+                })
+            }
+            TriggerScheduleKind::Once => {
+                if interval_ms.is_some()
+                    || time_of_day.is_some()
+                    || timezone.is_some()
+                    || weekdays.is_some()
+                {
+                    return Err(invalid(
+                        "source contains fields that are invalid for a one-shot schedule.",
+                    ));
+                }
+                let at = at
+                    .filter(|value| chrono::DateTime::parse_from_rfc3339(value).is_ok())
+                    .ok_or_else(|| invalid("source.at must be a valid RFC3339 timestamp."))?;
+                Ok(TriggerSource::Schedule {
+                    schedule_kind,
+                    interval_ms: None,
+                    time_of_day: None,
+                    timezone: None,
+                    weekdays: None,
+                    at: Some(at),
                 })
             }
         },
@@ -995,6 +1062,7 @@ pub fn normalize_source(source: TriggerSource) -> Result<TriggerSource, TriggerS
             agent,
             statuses,
             phases,
+            events,
         } => {
             if statuses.as_ref().is_some_and(|values| values.len() > 20)
                 || phases.as_ref().is_some_and(|values| values.len() > 20)
@@ -1009,6 +1077,7 @@ pub fn normalize_source(source: TriggerSource) -> Result<TriggerSource, TriggerS
                     .transpose()?,
                 statuses,
                 phases,
+                events,
             })
         }
     }
@@ -1263,6 +1332,7 @@ pub fn source_matches_ai_session(
         agent,
         statuses,
         phases,
+        ..
     } = source
     else {
         return false;
@@ -1330,6 +1400,7 @@ mod tests {
                 time_of_day: None,
                 timezone: None,
                 weekdays: None,
+                at: None,
             },
             action: TriggerAction {
                 prompt_template: prompt.to_string(),
@@ -1461,6 +1532,10 @@ mod tests {
         assert_eq!(index.deployments.len(), 1);
         assert_eq!(index.runtime.len(), 1);
         assert_eq!(index.recent_runs.len(), 1);
+        assert_eq!(
+            index.active_session_trigger_session_ids,
+            vec!["ses_ready".to_string()]
+        );
 
         let created = store
             .create(interval_input("Lifecycle", "Run"))

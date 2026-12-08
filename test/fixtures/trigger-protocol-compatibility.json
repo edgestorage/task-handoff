@@ -1,0 +1,138 @@
+{
+  "legacyV1": {
+    "schemaVersion": 1,
+    "revision": 3,
+    "futureRootField": "ignored",
+    "configs": [
+      {
+        "configHash": "trg_legacy_fixture_0001",
+        "name": "Legacy fixture",
+        "source": {
+          "type": "schedule",
+          "scheduleKind": "interval",
+          "intervalMs": 60000,
+          "futureSourceField": true
+        },
+        "action": { "promptTemplate": "Legacy {{trigger.name}}", "futureActionField": true },
+        "policy": { "maxConcurrentRuns": 1, "whenBusy": "skip", "futurePolicyField": true },
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-02T00:00:00.000Z",
+        "futureConfigField": true
+      }
+    ],
+    "deployments": [
+      {
+        "configHash": "trg_legacy_fixture_0001",
+        "deploymentId": "legacy-deployment",
+        "instanceId": "inst_compat",
+        "origin": "control-plane",
+        "enabled": true,
+        "target": { "type": "ai-session", "aiSessionId": "session-legacy", "futureTargetField": true },
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-02T00:00:00.000Z",
+        "futureDeploymentField": true
+      }
+    ],
+    "runtime": [
+      {
+        "configHash": "trg_legacy_fixture_0001",
+        "deploymentId": "legacy-deployment",
+        "instanceId": "inst_compat",
+        "status": "idle",
+        "runCount": 2,
+        "skippedCount": 1,
+        "futureRuntimeField": true
+      }
+    ],
+    "recentRuns": [
+      {
+        "id": "legacy-run",
+        "configHash": "trg_legacy_fixture_0001",
+        "deploymentId": "legacy-deployment",
+        "instanceId": "inst_compat",
+        "eventType": "schedule",
+        "status": "completed",
+        "target": { "type": "ai-session", "aiSessionId": "session-legacy" },
+        "promptPreview": "Legacy prompt",
+        "startedAt": "2026-01-01T00:00:00.000Z",
+        "completedAt": "2026-01-01T00:01:00.000Z",
+        "futureRunField": true
+      }
+    ]
+  },
+  "currentV2": {
+    "schemaVersion": 2,
+    "revision": 12,
+    "futureRootField": "ignored",
+    "templates": [
+      {
+        "templateId": "tpl_fixture_compat",
+        "definitionHash": "trg_current_fixture_0001",
+        "name": "Current fixture",
+        "source": { "type": "schedule", "scheduleKind": "interval", "intervalMs": 120000, "futureSourceField": true },
+        "action": { "promptTemplate": "Current {{trigger.name}}", "futureActionField": true },
+        "policy": { "maxConcurrentRuns": 1, "whenBusy": "skip", "futurePolicyField": true },
+        "createdAt": "2026-02-01T00:00:00.000Z",
+        "updatedAt": "2026-02-02T00:00:00.000Z",
+        "futureTemplateField": true
+      }
+    ],
+    "sessionTriggers": [
+      {
+        "sessionTriggerId": "stg_fixture_compat",
+        "templateRef": {
+          "templateId": "tpl_fixture_compat",
+          "appliedHash": "trg_current_fixture_0001",
+          "templateName": "Current fixture",
+          "futureTemplateRefField": true
+        },
+        "definitionHash": "trg_current_fixture_0001",
+        "name": "Current fixture",
+        "source": { "type": "schedule", "scheduleKind": "interval", "intervalMs": 120000 },
+        "action": { "promptTemplate": "Current {{trigger.name}}" },
+        "policy": { "maxConcurrentRuns": 1, "whenBusy": "skip" },
+        "target": { "type": "ai-session", "aiSessionId": "session-current" },
+        "lifecycle": "template",
+        "state": "active",
+        "maxRuns": 3,
+        "runsAccepted": 1,
+        "runsSkipped": 0,
+        "activeRunIds": [],
+        "createdAt": "2026-02-01T00:00:00.000Z",
+        "updatedAt": "2026-02-02T00:00:00.000Z",
+        "futureSessionTriggerField": true
+      }
+    ],
+    "runs": [
+      {
+        "runId": "run_fixture_compat",
+        "sessionTriggerId": "stg_fixture_compat",
+        "instanceId": "inst_compat",
+        "eventType": "schedule",
+        "status": "completed",
+        "target": { "type": "ai-session", "aiSessionId": "session-current" },
+        "promptPreview": "Current prompt",
+        "delivery": { "requestId": "trq_fixture_compat", "messageId": "msg_fixture_compat", "state": "written", "futureDeliveryField": true },
+        "quotaConsumed": true,
+        "startedAt": "2026-02-02T00:00:00.000Z",
+        "completedAt": "2026-02-02T00:01:00.000Z",
+        "futureRunField": true
+      }
+    ]
+  },
+  "futureCapabilities": {
+    "features": {
+      "triggers": {
+        "sessionTriggers": true,
+        "revisionedEvents": true,
+        "futureTriggerCapability": true
+      }
+    }
+  },
+  "expected": {
+    "legacyV1": { "configs": 1, "deployments": 1, "runtime": 1, "recentRuns": 1 },
+    "migratedV1": { "templates": 1, "sessionTriggers": 1, "runs": 1, "runsAccepted": 2 },
+    "currentV2": { "revision": 12, "templates": 1, "sessionTriggers": 1, "runs": 1 },
+    "futureCapabilities": { "sessionTriggers": true, "revisionedEvents": true, "script": false }
+  }
+}

@@ -38,6 +38,11 @@ import {
   parseStoredCloudDeviceTrustRequestRecord,
 } from "./cloud-device-trust-records.ts";
 import { ThctlInstanceApprovalRecordSchema } from "../../instances/thctl-instance-approval-record.ts";
+import { createTriggerCatalogRepository } from "./trigger-catalog-repository.ts";
+import {
+  ControlPlaneTriggerTemplateRecordSchema,
+  normalizeTriggerTemplateRecord,
+} from "../../persistence/database/trigger-template-records.ts";
 import * as schema from "./schema-postgresql.ts";
 
 function quoteIdentifier(identifier: string) {
@@ -93,6 +98,54 @@ function collection<T extends { id: string }>(db: any, table: any, recordSchema:
       return recordFromDatabase(recordSchema, values);
     },
     async delete(id) {
+      const rows = await db.delete(table).where(eq(table.id, id)).returning({ id: table.id });
+      return rows.length > 0;
+    },
+  };
+}
+
+function triggerTemplateCollection(db: any) {
+  const table = schema.triggerTemplates;
+  const parse = (row: Record<string, unknown>) => normalizeTriggerTemplateRecord(
+    recordFromDatabase(ControlPlaneTriggerTemplateRecordSchema, { ...row, templateId: row.id }),
+  );
+  return {
+    async list() {
+      const rows = await db.select().from(table).orderBy(asc(table.id));
+      return rows.map(parse);
+    },
+    async get(id: string) {
+      const rows = await db.select().from(table).where(eq(table.id, id)).limit(1);
+      return rows[0] ? parse(rows[0]) : undefined;
+    },
+    async put(input: unknown) {
+      const record = normalizeTriggerTemplateRecord(ControlPlaneTriggerTemplateRecordSchema.parse(input));
+      const values = {
+        id: record.id,
+        configHash: record.configHash,
+        name: record.name,
+        description: record.description ?? null,
+        source: record.source,
+        action: record.action,
+        policy: record.policy,
+        createdAt: record.createdAt,
+        updatedAt: record.updatedAt,
+      };
+      await db.insert(table).values(values).onConflictDoUpdate({
+        target: table.id,
+        set: {
+          configHash: values.configHash,
+          name: values.name,
+          description: values.description,
+          source: values.source,
+          action: values.action,
+          policy: values.policy,
+          updatedAt: values.updatedAt,
+        },
+      });
+      return record;
+    },
+    async delete(id: string) {
       const rows = await db.delete(table).where(eq(table.id, id)).returning({ id: table.id });
       return rows.length > 0;
     },
@@ -479,6 +532,15 @@ function repositoryFor(db: any, close: () => Promise<void>, inTransaction = fals
     gitAudit: gitAuditCollection(db),
     cloudDeviceTrust: cloudDeviceTrustRepository(db),
     thctlInstanceApprovals: thctlInstanceApprovalCollection(db),
+    triggerTemplates: triggerTemplateCollection(db),
+    triggerCatalog: createTriggerCatalogRepository(db, {
+      members: schema.triggerTemplateMembers,
+      snapshots: schema.triggerTemplateSnapshots,
+      presence: schema.sessionTriggerPresence,
+      instanceRevisions: schema.triggerInstanceCatalogRevisions,
+      revisions: schema.triggerCatalogRevisions,
+      changes: schema.triggerCatalogChanges,
+    }),
     desktopTurn: {
       async get() {
         const rows = await db.select().from(schema.metadata).where(eq(schema.metadata.key, "desktop_turn")).limit(1);

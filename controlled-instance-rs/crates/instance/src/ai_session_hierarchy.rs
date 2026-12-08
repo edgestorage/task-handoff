@@ -19,6 +19,7 @@ pub struct AiSessionSubtree {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AiSessionRetentionCandidate {
     pub root_id: String,
+    pub session_ids: Vec<String>,
     pub last_active_at: String,
 }
 
@@ -78,6 +79,7 @@ pub fn derive_retention_candidates(
                 .clone();
             Some(AiSessionRetentionCandidate {
                 root_id: root.id.clone(),
+                session_ids,
                 last_active_at,
             })
         })
@@ -372,6 +374,7 @@ mod tests {
             candidates,
             vec![AiSessionRetentionCandidate {
                 root_id: "ses_idle".to_string(),
+                session_ids: vec!["ses_child".to_string(), "ses_idle".to_string()],
                 last_active_at: "2026-11-02T00:05:00.000Z".to_string(),
             }]
         );

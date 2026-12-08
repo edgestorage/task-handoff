@@ -119,17 +119,17 @@ const traceOpen = ref(false);
 .th-mini-app-state strong { color: var(--text-strong); font-size: 13px; font-weight: 500; }
 .th-mini-app-state span { max-width: 560px; font-size: 12px; overflow-wrap: anywhere; }
 .th-mini-app-spinner { animation: th-mini-app-spin 1s linear infinite; }
-.th-mini-app-debug-toolbar { position: absolute; z-index: 2; top: 8px; right: 8px; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--border-subtle); border-radius: 8px; background: color-mix(in srgb, var(--terminal-bg) 88%, transparent); backdrop-filter: blur(8px); }
+.th-mini-app-debug-toolbar { position: absolute; z-index: 2; top: 8px; right: 8px; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--line-subtle); border-radius: 8px; background: color-mix(in srgb, var(--terminal-bg) 88%, transparent); backdrop-filter: blur(8px); }
 .th-mini-app-debug-status { color: var(--text-muted); font-size: 12px; }
-.th-mini-app-trace-panel { position: absolute; z-index: 3; right: 8px; bottom: 8px; display: flex; width: min(680px, calc(100% - 16px)); height: min(48%, 420px); flex-direction: column; overflow: hidden; border: 1px solid var(--border-subtle); border-radius: 8px; background: color-mix(in srgb, var(--terminal-bg) 94%, transparent); box-shadow: 0 12px 36px rgb(0 0 0 / 24%); backdrop-filter: blur(10px); }
-.th-mini-app-trace-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 10px 12px; border-bottom: 1px solid var(--border-subtle); }
+.th-mini-app-trace-panel { position: absolute; z-index: 3; right: 8px; bottom: 8px; display: flex; width: min(680px, calc(100% - 16px)); height: min(48%, 420px); flex-direction: column; overflow: hidden; border: 1px solid var(--line-subtle); border-radius: 8px; background: color-mix(in srgb, var(--terminal-bg) 94%, transparent); box-shadow: 0 12px 36px rgb(0 0 0 / 24%); backdrop-filter: blur(10px); }
+.th-mini-app-trace-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 10px 12px; border-bottom: 1px solid var(--line-subtle); }
 .th-mini-app-trace-header div { display: flex; min-width: 0; flex-direction: column; gap: 2px; }
 .th-mini-app-trace-header strong { color: var(--text-strong); font-size: 13px; font-weight: 500; }
 .th-mini-app-trace-header span { color: var(--text-muted); font-size: 12px; }
 .th-mini-app-trace-scroll { min-height: 0; flex: 1; }
 .th-mini-app-trace-scroll :deep([data-radix-scroll-area-viewport]) { padding: 8px; }
 .th-mini-app-trace-empty { padding: 28px 12px; color: var(--text-muted); font-size: 12px; text-align: center; }
-.th-mini-app-trace-entry { display: flex; flex-direction: column; gap: 7px; padding: 10px; border: 1px solid var(--border-subtle); border-radius: 7px; background: color-mix(in srgb, var(--terminal-bg) 80%, var(--surface-raised)); }
+.th-mini-app-trace-entry { display: flex; flex-direction: column; gap: 7px; padding: 10px; border: 1px solid var(--line-subtle); border-radius: 7px; background: color-mix(in srgb, var(--terminal-bg) 80%, var(--surface-raised)); }
 .th-mini-app-trace-entry + .th-mini-app-trace-entry { margin-top: 8px; }
 .th-mini-app-trace-entry-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .th-mini-app-trace-entry-head code { min-width: 0; overflow: hidden; color: var(--text-strong); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }

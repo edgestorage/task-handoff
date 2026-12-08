@@ -533,6 +533,32 @@ test("viewer event connections cannot read global trigger template events", () =
   assert.equal(client.sent.length, 0);
 });
 
+test("trigger events preserve authoritative order and instance scope", () => {
+  const events = new ControlPlaneEventBus();
+  const client = socket();
+  events.connect(client.value, {
+    authorization: {
+      userId: "user-a",
+      authorizationRevision: 1,
+      permissionIds: ["ai-sessions:read"],
+      allowedNodeIds: new Set(["node-a"]),
+      allowedInstanceIds: new Set(["instance-a"]),
+    },
+  });
+  client.listeners.message(JSON.stringify({ type: "subscribe", topics: ["triggers"], instanceIds: ["instance-a"] }));
+  events.publish("trigger.session.changed", {
+    instanceId: "instance-a", sessionId: "session-a", sessionTriggerId: "stg_a", revision: 4, change: "created",
+  });
+  events.publish("trigger.run.changed", {
+    instanceId: "instance-a", sessionId: "session-a", sessionTriggerId: "stg_a", runId: "run_a", revision: 5, status: "running",
+  });
+  events.publish("trigger.session.changed", {
+    instanceId: "instance-b", sessionId: "session-b", sessionTriggerId: "stg_b", revision: 6, change: "created",
+  });
+  assert.deepEqual(client.sent.map((event) => event.payload.revision), [4, 5]);
+  assert.deepEqual(client.sent.map((event) => event.scope.instanceId), ["instance-a", "instance-a"]);
+});
+
 test("restricted user legacy subscribe demand is reduced to authorized instances", () => {
   const events = new ControlPlaneEventBus();
   const client = socket();

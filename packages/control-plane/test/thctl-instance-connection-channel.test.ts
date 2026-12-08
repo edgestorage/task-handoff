@@ -472,6 +472,51 @@ test("managed thctl request audit records the approver, method, path and result"
   }
 });
 
+test("managed thctl trigger proxy audit records the real user subject", async () => {
+  const current = await fixture();
+  try {
+    await current.repository.thctlInstanceApprovals.put({
+      instanceId: "instance_one",
+      userId: actor.userId,
+      identityId: actor.identityId,
+      approvedAt: timestamp,
+      updatedAt: timestamp,
+    });
+    const state = { authorizationMode: "valid" as const, opens: [] as any[], audits: [] as any[], httpCalls: [] as any[] };
+    const { channel } = createChannel(current.repository, state);
+    await channel.init();
+    const socket = await readySocket(channel, state);
+    const sent: any[] = [];
+    socket.on("message", (raw: string) => sent.push(JSON.parse(raw)));
+
+    openHttp(socket, 21, {
+      method: "PATCH",
+      path: "/api/controlled-instances/instance_one/ai-sessions/session_one/triggers/stg_one",
+      writeConfirmed: true,
+    });
+    receive(socket, { type: "stream-end", streamId: 21 });
+    await waitFor(() => sent.some((frame) => frame.type === "stream-end" && frame.streamId === 21), "trigger proxy request was not forwarded");
+
+    assert.equal(state.httpCalls[0]?.actor.userId, actor.userId);
+    assert.equal(state.httpCalls[0]?.request.path, "/api/controlled-instances/instance_one/ai-sessions/session_one/triggers/stg_one");
+    assert.deepEqual(state.audits[0], {
+      instanceId: "instance_one",
+      controlPlaneId: "control_plane_one",
+      approverUserId: actor.userId,
+      requestId: "21",
+      streamId: 21,
+      kind: "http",
+      method: "PATCH",
+      path: "/api/controlled-instances/instance_one/ai-sessions/session_one/triggers/stg_one",
+      ok: true,
+      status: 200,
+    });
+    channel.close();
+  } finally {
+    await current.cleanup();
+  }
+});
+
 test("each managed thctl HTTP hop rechecks write confirmation and current approver authorization", async () => {
   const current = await fixture();
   try {

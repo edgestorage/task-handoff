@@ -15,8 +15,13 @@ import {
 } from "@task-handoff/protocol/browser-agent-tools";
 import { EMBEDDED_BROWSER_CHANNEL_PROTOCOL_VERSION } from "@task-handoff/protocol/embedded-browser-control";
 import { THCTL_INSTANCE_AGENT_TOOL_NAMES } from "@task-handoff/protocol/thctl-instance-agent-tools";
+import {
+  SESSION_TRIGGER_AGENT_TOOL_DESCRIPTIONS,
+  SESSION_TRIGGER_AGENT_TOOL_NAMES,
+} from "@task-handoff/protocol/session-trigger-agent-tools";
 
 function testBridge(invocations) {
+  const removedTriggerIds = new Set();
   return new StoryAgentToolBridge({
     token: "bridge-token",
     endpoint: "http://127.0.0.1/unused",
@@ -48,6 +53,25 @@ function testBridge(invocations) {
       expiresInSeconds: 28_800,
       protocolVersion: EMBEDDED_BROWSER_CHANNEL_PROTOCOL_VERSION,
     }),
+    sessionTriggerTools: {
+      invoke: (session, tool, args, clientRequestId) => {
+        invocations.push({ session, tool, args, clientRequestId });
+        if (tool === "list_session_triggers") return { revision: 1, sessionId: session.id, triggers: [] };
+        const snapshot = { revision: 2, sessionId: session.id, triggers: [] };
+        if (tool === "remove_session_trigger") {
+          const absent = removedTriggerIds.has(args.sessionTriggerId);
+          removedTriggerIds.add(args.sessionTriggerId);
+          return { removed: !absent, absent, sessionTriggerId: args.sessionTriggerId, snapshot };
+        }
+        return {
+          created: true,
+          updated: false,
+          settled: false,
+          sessionTriggerId: "stg_test",
+          snapshot,
+        };
+      },
+    },
   });
 }
 
@@ -119,18 +143,23 @@ test("Codex MCP bridge uses trusted request metadata to resolve an existing AI S
   const client = new Client({ name: "story-bridge-test", version: "1.0.0" });
   try {
     await client.connect(transport);
+    assert.equal(client.getInstructions(), readFileSync(new URL(
+      "../../controlled-instance-rs/crates/instance/tests/fixtures/mcp-instructions.txt", import.meta.url,
+    ), "utf8").trimEnd());
     const listed = await client.listTools();
     assert.deepEqual(listed.tools.map((tool) => tool.name).sort(), [
       ...STORY_AGENT_TOOL_NAMES,
       ...TH_MINI_APP_AGENT_TOOL_NAMES,
       ...AGENT_INVOCATION_TOOL_NAMES,
       ...BROWSER_AGENT_TOOL_NAMES,
+      ...SESSION_TRIGGER_AGENT_TOOL_NAMES,
     ].sort());
     const readOnlyTools = listed.tools
       .filter((tool) => tool.annotations?.readOnlyHint === true)
       .map((tool) => tool.name)
       .sort();
     assert.deepEqual(readOnlyTools, [
+      "list_session_triggers",
       "story_get_ai_session",
       "story_get_ai_session_turn",
       "story_list_actions",
@@ -195,6 +224,61 @@ test("Codex MCP bridge uses trusted request metadata to resolve an existing AI S
     assert.equal("providerSessionId" in agentTool.inputSchema.properties, false);
     assert.equal("clientRequestId" in agentTool.inputSchema.properties, false);
     assert.equal("provenance" in agentTool.inputSchema.properties, false);
+    const listedTriggers = await client.callTool({
+      name: "list_session_triggers",
+      arguments: {},
+      _meta: { threadId: "codex-provider-session", sessionId: "spoofed-session" },
+    });
+    assert.equal(listedTriggers.isError, undefined);
+    assert.equal(listedTriggers.structuredContent.sessionId, "codex-ai-session");
+    const setTriggerInput = {
+      name: "Follow up",
+      source: { type: "schedule", scheduleKind: "interval", intervalMs: 60_000 },
+      action: { promptTemplate: "Check status" },
+      maxRuns: 1,
+    };
+    const firstSet = await client.callTool({
+      name: "set_session_trigger",
+      arguments: setTriggerInput,
+      _meta: { threadId: "codex-provider-session", toolCallId: "session-trigger-call-1" },
+    });
+    const retrySet = await client.callTool({
+      name: "set_session_trigger",
+      arguments: setTriggerInput,
+      _meta: { threadId: "codex-provider-session", toolCallId: "session-trigger-call-1" },
+    });
+    assert.equal(firstSet.structuredContent.sessionTriggerId, "stg_test");
+    assert.equal(retrySet.structuredContent.settled, false);
+    assert.equal(retrySet.structuredContent.updated, false);
+    const removedTrigger = await client.callTool({
+      name: "remove_session_trigger",
+      arguments: { sessionTriggerId: "stg_test" },
+      _meta: { threadId: "codex-provider-session" },
+    });
+    assert.equal(removedTrigger.isError, undefined);
+    assert.equal(removedTrigger.structuredContent.removed, true);
+    assert.equal(removedTrigger.structuredContent.absent, false);
+    const repeatedRemoval = await client.callTool({
+      name: "remove_session_trigger",
+      arguments: { sessionTriggerId: "stg_test" },
+      _meta: { threadId: "codex-provider-session" },
+    });
+    assert.equal(repeatedRemoval.structuredContent.removed, false);
+    assert.equal(repeatedRemoval.structuredContent.absent, true);
+    const triggerCalls = invocations.filter((entry) => SESSION_TRIGGER_AGENT_TOOL_NAMES.includes(entry.tool));
+    assert.equal(triggerCalls[0].session.id, "codex-ai-session");
+    assert.equal(triggerCalls[1].session.id, "codex-ai-session");
+    assert.match(triggerCalls[1].clientRequestId, /^agent_tool_[a-f0-9]{64}$/);
+    assert.equal(triggerCalls[1].clientRequestId, triggerCalls[2].clientRequestId);
+    const triggerTool = listed.tools.find((tool) => tool.name === "set_session_trigger");
+    assert.equal("target" in triggerTool.inputSchema.properties, false);
+    assert.ok(triggerTool.inputSchema.properties.sessionTriggerId);
+    assert.equal("providerSessionId" in triggerTool.inputSchema.properties, false);
+    assert.equal("clientRequestId" in triggerTool.inputSchema.properties, false);
+    const removeTool = listed.tools.find((tool) => tool.name === "remove_session_trigger");
+    assert.deepEqual(Object.keys(removeTool.inputSchema.properties), ["sessionTriggerId"]);
+    assert.ok(removeTool.outputSchema.properties.removed);
+    assert.ok(removeTool.outputSchema.properties.absent);
   } finally {
     await client.close();
     await app.close();
@@ -224,6 +308,22 @@ test("browser CDP tool description stays aligned across Node and Rust", () => {
   ]) {
     assert.ok(browserTool.description.includes(expected), `Missing browser CDP tool guidance: ${expected}`);
   }
+});
+
+test("session trigger tool descriptions stay aligned across Node and Rust", () => {
+  const definitions = JSON.parse(readFileSync(
+    new URL("../../controlled-instance-rs/crates/instance/src/story_agent_tool_definitions.json", import.meta.url),
+    "utf8",
+  ));
+  for (const name of SESSION_TRIGGER_AGENT_TOOL_NAMES) {
+    const definition = definitions.find((tool) => tool.name === name);
+    assert.ok(definition, `Missing ${name} definition`);
+    assert.equal(definition.description, SESSION_TRIGGER_AGENT_TOOL_DESCRIPTIONS[name]);
+  }
+  const setTrigger = definitions.find((tool) => tool.name === "set_session_trigger");
+  assert.match(setTrigger.description, /exit code 0/);
+  assert.match(setTrigger.description, /exit code 2 is a silent no-trigger/);
+  assert.match(setTrigger.description, /start failure, or timeout/);
 });
 
 test("instance thctl tools resolve Codex and OpenCode identities from trusted runtime context", async () => {

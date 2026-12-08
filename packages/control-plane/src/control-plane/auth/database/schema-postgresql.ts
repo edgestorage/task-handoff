@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { bigint, boolean, index, integer, jsonb, pgTable, primaryKey, text, uniqueIndex } from "drizzle-orm/pg-core";
+import type { TriggerAction, TriggerPolicy, TriggerSourceV2 } from "@task-handoff/protocol/triggers";
 
 const timestamps = {
   createdAt: text("created_at").notNull(),
@@ -186,4 +187,78 @@ export const thctlInstanceApprovals = pgTable("cp_thctl_instance_approvals", {
   updatedAt: text("updated_at").notNull(),
 }, (table) => [
   index("cp_thctl_instance_approvals_user_idx").on(table.userId),
+]);
+
+export const triggerTemplateMembers = pgTable("cp_trigger_template_members", {
+  instanceId: text("instance_id").notNull(),
+  sessionId: text("session_id").notNull(),
+  sessionTriggerId: text("session_trigger_id").notNull(),
+  templateId: text("template_id").notNull(),
+  definitionHash: text("definition_hash").notNull(),
+  state: text("state").notNull(),
+  lifecycle: text("lifecycle").notNull(),
+  target: jsonb("target").$type<{ type: "ai-session"; aiSessionId: string }>().notNull(),
+  instanceRevision: bigint("instance_revision", { mode: "number" }).notNull(),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.instanceId, table.sessionId, table.sessionTriggerId] }),
+  index("cp_trigger_template_members_template_idx").on(table.templateId),
+  index("cp_trigger_template_members_instance_idx").on(table.instanceId),
+]);
+
+export const sessionTriggerPresence = pgTable("cp_session_trigger_presence", {
+  instanceId: text("instance_id").notNull(),
+  sessionId: text("session_id").notNull(),
+  active: boolean("active").notNull(),
+  instanceRevision: bigint("instance_revision", { mode: "number" }).notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.instanceId, table.sessionId] }),
+  index("cp_session_trigger_presence_instance_idx").on(table.instanceId),
+]);
+
+export const triggerInstanceCatalogRevisions = pgTable("cp_trigger_instance_catalog_revisions", {
+  instanceId: text("instance_id").primaryKey(),
+  revision: bigint("revision", { mode: "number" }).notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const triggerCatalogRevisions = pgTable("cp_trigger_catalog_revisions", {
+  scope: text("scope").primaryKey(),
+  revision: bigint("revision", { mode: "number" }).notNull(),
+});
+
+export const triggerTemplateSnapshots = pgTable("cp_trigger_template_snapshots", {
+  templateId: text("template_id").primaryKey(),
+  template: jsonb("template").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const triggerTemplates = pgTable("cp_trigger_templates", {
+  id: text("id").primaryKey(),
+  configHash: text("config_hash").notNull(),
+  name: text("name").notNull(),
+  description: text("description"),
+  source: jsonb("source").$type<TriggerSourceV2>().notNull(),
+  action: jsonb("action").$type<TriggerAction>().notNull(),
+  policy: jsonb("policy").$type<TriggerPolicy>().notNull(),
+  ...timestamps,
+}, (table) => [
+  index("cp_trigger_templates_config_hash_idx").on(table.configHash),
+]);
+
+export const triggerCatalogChanges = pgTable("cp_trigger_catalog_changes", {
+  revision: bigint("revision", { mode: "number" }).notNull(),
+  sequence: integer("sequence").notNull(),
+  kind: text("kind").notNull(),
+  action: text("action").notNull(),
+  templateId: text("template_id"),
+  instanceId: text("instance_id").notNull(),
+  sessionId: text("session_id").notNull(),
+  sessionTriggerId: text("session_trigger_id"),
+  createdAt: text("created_at").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.revision, table.sequence] }),
+  index("cp_trigger_catalog_changes_revision_idx").on(table.revision),
 ]);

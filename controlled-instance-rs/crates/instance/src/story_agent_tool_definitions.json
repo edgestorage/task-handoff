@@ -3455,11 +3455,11 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096
-      },
-      "storyId": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 160
+        },
+        "storyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
         }
       },
       "required": [
@@ -3558,14 +3558,14 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 4096
-      },
-      "storyId": {
-        "type": [
-          "string",
-          "null"
-        ],
-        "minLength": 1,
-        "maxLength": 160
+        },
+        "storyId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 160
         }
       },
       "required": [
@@ -3670,17 +3670,34 @@
       },
       "anyOf": [
         {
-          "required": ["requestRef"],
+          "required": [
+            "requestRef"
+          ],
           "not": {
             "anyOf": [
-              { "required": ["appId"] },
-              { "required": ["expectedRevision"] }
+              {
+                "required": [
+                  "appId"
+                ]
+              },
+              {
+                "required": [
+                  "expectedRevision"
+                ]
+              }
             ]
           }
         },
         {
-          "required": ["appId", "expectedRevision"],
-          "not": { "required": ["requestRef"] }
+          "required": [
+            "appId",
+            "expectedRevision"
+          ],
+          "not": {
+            "required": [
+              "requestRef"
+            ]
+          }
         }
       ],
       "additionalProperties": false
@@ -3695,7 +3712,14 @@
       "properties": {
         "status": {
           "type": "string",
-          "enum": ["ready", "pending", "unsupported", "denied", "expired", "failed"]
+          "enum": [
+            "ready",
+            "pending",
+            "unsupported",
+            "denied",
+            "expired",
+            "failed"
+          ]
         },
         "requestRef": {
           "type": "string",
@@ -3739,11 +3763,15 @@
         },
         "protocolVersion": {
           "type": "string",
-          "enum": ["2026-11-29"]
+          "enum": [
+            "2026-11-29"
+          ]
         },
         "profile": {
           "type": "string",
-          "enum": ["th-mini-app-cdp@1"]
+          "enum": [
+            "th-mini-app-cdp@1"
+          ]
         },
         "code": {
           "type": "string",
@@ -3759,7 +3787,9 @@
           "type": "boolean"
         }
       },
-      "required": ["status"],
+      "required": [
+        "status"
+      ],
       "additionalProperties": false
     }
   },
@@ -3973,7 +4003,9 @@
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
       "properties": {
-        "retry": { "type": "boolean" }
+        "retry": {
+          "type": "boolean"
+        }
       },
       "required": [],
       "additionalProperties": false
@@ -3988,21 +4020,55 @@
       "properties": {
         "status": {
           "type": "string",
-          "enum": ["granted", "pending", "denied", "expired", "cancelled", "unavailable"]
+          "enum": [
+            "granted",
+            "pending",
+            "denied",
+            "expired",
+            "cancelled",
+            "unavailable"
+          ]
         },
-        "requestRef": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "requestRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
         "connections": {
           "type": "array",
           "maxItems": 32,
           "items": {
             "type": "object",
             "properties": {
-              "controlPlaneId": { "type": "string", "minLength": 1, "maxLength": 160 },
-              "displayName": { "type": "string", "minLength": 1, "maxLength": 160 },
-              "state": { "type": "string", "enum": ["connecting", "connected", "disconnected"] },
-              "expiresAt": { "type": "string", "minLength": 1, "maxLength": 80 }
+              "controlPlaneId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "displayName": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "connecting",
+                  "connected",
+                  "disconnected"
+                ]
+              },
+              "expiresAt": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              }
             },
-            "required": ["controlPlaneId", "displayName", "state"],
+            "required": [
+              "controlPlaneId",
+              "displayName",
+              "state"
+            ],
             "additionalProperties": false
           }
         },
@@ -4012,18 +4078,2088 @@
           "items": {
             "type": "object",
             "properties": {
-              "requestRef": { "type": "string", "minLength": 1, "maxLength": 160 },
-              "createdAt": { "type": "string", "minLength": 1, "maxLength": 80 },
-              "expiresAt": { "type": "string", "minLength": 1, "maxLength": 80 }
+              "requestRef": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "createdAt": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "expiresAt": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              }
             },
-            "required": ["requestRef", "createdAt", "expiresAt"],
+            "required": [
+              "requestRef",
+              "createdAt",
+              "expiresAt"
+            ],
             "additionalProperties": false
           }
         },
-        "message": { "type": "string", "maxLength": 2000 }
+        "message": {
+          "type": "string",
+          "maxLength": 2000
+        }
       },
-      "required": ["status", "connections", "pendingRequests"],
+      "required": [
+        "status",
+        "connections",
+        "pendingRequests"
+      ],
       "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_session_triggers",
+    "description": "Show the automation rules still attached to the current AI Session: what event fires each rule, which prompt it will send, whether it is active or paused, and how many times it has run. Use this to confirm existing rules, avoid duplicates, and find the sessionTriggerId before editing or removing one. The Session identity and scope come only from the trusted provider runtime context.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    },
+    "outputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "revision": {
+          "default": 0,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "triggers": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "sessionTriggerId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "clientRequestId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "templateRef": {
+                "type": "object",
+                "properties": {
+                  "templateId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  },
+                  "appliedHash": {
+                    "type": "string",
+                    "minLength": 8,
+                    "maxLength": 80
+                  },
+                  "templateName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  }
+                },
+                "required": [
+                  "templateId",
+                  "appliedHash"
+                ],
+                "additionalProperties": false
+              },
+              "definitionHash": {
+                "type": "string",
+                "minLength": 8,
+                "maxLength": 80
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 1000
+              },
+              "source": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "const": "schedule"
+                              },
+                              "scheduleKind": {
+                                "default": "interval",
+                                "type": "string",
+                                "const": "interval"
+                              },
+                              "intervalMs": {
+                                "type": "integer",
+                                "minimum": 1000,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "scheduleKind",
+                              "intervalMs"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "const": "schedule"
+                              },
+                              "scheduleKind": {
+                                "type": "string",
+                                "const": "daily"
+                              },
+                              "timeOfDay": {
+                                "type": "string",
+                                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                              },
+                              "timezone": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 120
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "scheduleKind",
+                              "timeOfDay",
+                              "timezone"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "const": "schedule"
+                              },
+                              "scheduleKind": {
+                                "type": "string",
+                                "const": "weekly"
+                              },
+                              "weekdays": {
+                                "minItems": 1,
+                                "maxItems": 7,
+                                "type": "array",
+                                "items": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 6
+                                }
+                              },
+                              "timeOfDay": {
+                                "type": "string",
+                                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                              },
+                              "timezone": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 120
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "scheduleKind",
+                              "weekdays",
+                              "timeOfDay",
+                              "timezone"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "file-change"
+                          },
+                          "roots": {
+                            "minItems": 1,
+                            "maxItems": 50,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 4096
+                            }
+                          },
+                          "globs": {
+                            "minItems": 1,
+                            "maxItems": 100,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            }
+                          },
+                          "ignore": {
+                            "maxItems": 100,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            }
+                          },
+                          "debounceMs": {
+                            "default": 1500,
+                            "type": "integer",
+                            "minimum": 100,
+                            "maximum": 60000
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "roots",
+                          "globs",
+                          "debounceMs"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "ai-session"
+                          },
+                          "agent": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 80
+                          },
+                          "statuses": {
+                            "maxItems": 20,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "running",
+                                "waiting",
+                                "idle",
+                                "failed"
+                              ]
+                            }
+                          },
+                          "phases": {
+                            "maxItems": 20,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "thinking",
+                                "tool",
+                                "editing",
+                                "approval",
+                                "responding",
+                                "unknown"
+                              ]
+                            }
+                          }
+                        },
+                        "required": [
+                          "type"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "schedule"
+                      },
+                      "scheduleKind": {
+                        "type": "string",
+                        "const": "once"
+                      },
+                      "at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "scheduleKind",
+                      "at"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "script"
+                      },
+                      "path": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 4096
+                      },
+                      "args": {
+                        "default": [],
+                        "maxItems": 100,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 4096
+                        }
+                      },
+                      "timeoutMs": {
+                        "type": "integer",
+                        "minimum": 1000,
+                        "maximum": 86400000
+                      },
+                      "maxOutputBytes": {
+                        "type": "integer",
+                        "minimum": 1024,
+                        "maximum": 10000000
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "path",
+                      "args"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "action": {
+                "type": "object",
+                "properties": {
+                  "promptTemplate": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 20000
+                  }
+                },
+                "required": [
+                  "promptTemplate"
+                ],
+                "additionalProperties": false
+              },
+              "policy": {
+                "type": "object",
+                "properties": {
+                  "cooldownMs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 86400000
+                  },
+                  "maxConcurrentRuns": {
+                    "default": 1,
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 20
+                  },
+                  "whenBusy": {
+                    "default": "skip",
+                    "type": "string",
+                    "enum": [
+                      "skip",
+                      "queue"
+                    ]
+                  }
+                },
+                "required": [
+                  "maxConcurrentRuns",
+                  "whenBusy"
+                ],
+                "additionalProperties": false
+              },
+              "target": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "ai-session"
+                  },
+                  "aiSessionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  }
+                },
+                "required": [
+                  "type",
+                  "aiSessionId"
+                ],
+                "additionalProperties": false
+              },
+              "sourceRef": {
+                "type": "object",
+                "properties": {
+                  "instanceId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  },
+                  "sessionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  }
+                },
+                "required": [
+                  "instanceId",
+                  "sessionId"
+                ],
+                "additionalProperties": false
+              },
+              "lifecycle": {
+                "type": "string",
+                "enum": [
+                  "template",
+                  "temporary"
+                ]
+              },
+              "state": {
+                "default": "active",
+                "type": "string",
+                "enum": [
+                  "active",
+                  "paused",
+                  "exhausted",
+                  "expired",
+                  "cancelled",
+                  "error"
+                ]
+              },
+              "maxRuns": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "runsAccepted": {
+                "default": 0,
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "runsSkipped": {
+                "default": 0,
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "activeRunIds": {
+                "default": [],
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 160
+                }
+              },
+              "expiresAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "scheduleAnchorAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "nextRunAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "updatedAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              }
+            },
+            "required": [
+              "sessionTriggerId",
+              "definitionHash",
+              "name",
+              "source",
+              "action",
+              "policy",
+              "target",
+              "lifecycle",
+              "state",
+              "runsAccepted",
+              "runsSkipped",
+              "activeRunIds",
+              "createdAt",
+              "updatedAt"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "revision",
+        "sessionId",
+        "triggers"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "set_session_trigger",
+    "description": "Create or change an automation rule for the current AI Session. The rule watches one source and, when it fires, sends the configured prompt into this session so the agent continues the work automatically. Omit sessionTriggerId to create a temporary task from inline fields or apply a reusable template with templateId; provide sessionTriggerId to change only that concrete rule. A template copy is independent: editing it never changes the template or other copies, and templateId cannot be combined with sessionTriggerId or an inline definition. The action target is always the trusted current Session. For an ai-session source, sourceRef may select the current Session or another Session in the same Story that this Session is authorized to read; omit it to observe the current Session (or preserve an existing ai-session binding when editing). For a script source, exit code 0 triggers the action with the result, exit code 2 is a silent no-trigger, and any other exit, start failure, or timeout triggers the action with a failure summary. Use maxRuns for a finite task and expiresAt for its deadline. Tool-call retries are idempotent, an unchanged patch reports updated=false, and a cleaned temporary task is not recreated.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "source": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "schedule"
+                        },
+                        "scheduleKind": {
+                          "default": "interval",
+                          "type": "string",
+                          "const": "interval"
+                        },
+                        "intervalMs": {
+                          "type": "integer",
+                          "minimum": 1000,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "scheduleKind",
+                        "intervalMs"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "schedule"
+                        },
+                        "scheduleKind": {
+                          "type": "string",
+                          "const": "daily"
+                        },
+                        "timeOfDay": {
+                          "type": "string",
+                          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                        },
+                        "timezone": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 120
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "scheduleKind",
+                        "timeOfDay",
+                        "timezone"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "schedule"
+                        },
+                        "scheduleKind": {
+                          "type": "string",
+                          "const": "weekly"
+                        },
+                        "weekdays": {
+                          "minItems": 1,
+                          "maxItems": 7,
+                          "type": "array",
+                          "items": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 6
+                          }
+                        },
+                        "timeOfDay": {
+                          "type": "string",
+                          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                        },
+                        "timezone": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 120
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "scheduleKind",
+                        "weekdays",
+                        "timeOfDay",
+                        "timezone"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "file-change"
+                    },
+                    "roots": {
+                      "minItems": 1,
+                      "maxItems": 50,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 4096
+                      }
+                    },
+                    "globs": {
+                      "minItems": 1,
+                      "maxItems": 100,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      }
+                    },
+                    "ignore": {
+                      "maxItems": 100,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      }
+                    },
+                    "debounceMs": {
+                      "default": 1500,
+                      "type": "integer",
+                      "minimum": 100,
+                      "maximum": 60000
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "roots",
+                    "globs",
+                    "debounceMs"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "ai-session"
+                    },
+                    "agent": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    },
+                    "statuses": {
+                      "maxItems": 20,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "running",
+                          "waiting",
+                          "idle",
+                          "failed"
+                        ]
+                      }
+                    },
+                    "phases": {
+                      "maxItems": 20,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "thinking",
+                          "tool",
+                          "editing",
+                          "approval",
+                          "responding",
+                          "unknown"
+                        ]
+                      }
+                    },
+                    "events": {
+                      "minItems": 1,
+                      "maxItems": 2,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "status",
+                          "message"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "const": "schedule"
+                },
+                "scheduleKind": {
+                  "type": "string",
+                  "const": "once"
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                }
+              },
+              "required": [
+                "type",
+                "scheduleKind",
+                "at"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "const": "script"
+                },
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                },
+                "args": {
+                  "default": [],
+                  "maxItems": 100,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 4096
+                  }
+                },
+                "timeoutMs": {
+                  "type": "integer",
+                  "minimum": 1000,
+                  "maximum": 86400000
+                },
+                "maxOutputBytes": {
+                  "type": "integer",
+                  "minimum": 1024,
+                  "maximum": 10000000
+                }
+              },
+              "required": [
+                "type",
+                "path",
+                "args"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "action": {
+          "type": "object",
+          "properties": {
+            "promptTemplate": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 20000
+            }
+          },
+          "required": [
+            "promptTemplate"
+          ],
+          "additionalProperties": false
+        },
+        "policy": {
+          "type": "object",
+          "properties": {
+            "cooldownMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 86400000
+            },
+            "maxConcurrentRuns": {
+              "default": 1,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            },
+            "whenBusy": {
+              "default": "skip",
+              "type": "string",
+              "enum": [
+                "skip",
+                "queue"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "sourceRef": {
+          "type": "object",
+          "properties": {
+            "instanceId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "sessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            }
+          },
+          "required": [
+            "instanceId",
+            "sessionId"
+          ],
+          "additionalProperties": false
+        },
+        "maxRuns": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "templateId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "sessionTriggerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "created": {
+          "default": false,
+          "type": "boolean"
+        },
+        "updated": {
+          "default": false,
+          "type": "boolean"
+        },
+        "settled": {
+          "default": false,
+          "type": "boolean"
+        },
+        "sessionTriggerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "snapshot": {
+          "type": "object",
+          "properties": {
+            "revision": {
+              "default": 0,
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "sessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "triggers": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "sessionTriggerId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  },
+                  "clientRequestId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  },
+                  "templateRef": {
+                    "type": "object",
+                    "properties": {
+                      "templateId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "appliedHash": {
+                        "type": "string",
+                        "minLength": 8,
+                        "maxLength": 80
+                      },
+                      "templateName": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      }
+                    },
+                    "required": [
+                      "templateId",
+                      "appliedHash"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "definitionHash": {
+                    "type": "string",
+                    "minLength": 8,
+                    "maxLength": 80
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  },
+                  "description": {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "source": {
+                    "anyOf": [
+                      {
+                        "anyOf": [
+                          {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "const": "schedule"
+                                  },
+                                  "scheduleKind": {
+                                    "default": "interval",
+                                    "type": "string",
+                                    "const": "interval"
+                                  },
+                                  "intervalMs": {
+                                    "type": "integer",
+                                    "minimum": 1000,
+                                    "maximum": 9007199254740991
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "scheduleKind",
+                                  "intervalMs"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "const": "schedule"
+                                  },
+                                  "scheduleKind": {
+                                    "type": "string",
+                                    "const": "daily"
+                                  },
+                                  "timeOfDay": {
+                                    "type": "string",
+                                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                                  },
+                                  "timezone": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 120
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "scheduleKind",
+                                  "timeOfDay",
+                                  "timezone"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "const": "schedule"
+                                  },
+                                  "scheduleKind": {
+                                    "type": "string",
+                                    "const": "weekly"
+                                  },
+                                  "weekdays": {
+                                    "minItems": 1,
+                                    "maxItems": 7,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 6
+                                    }
+                                  },
+                                  "timeOfDay": {
+                                    "type": "string",
+                                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                                  },
+                                  "timezone": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 120
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "scheduleKind",
+                                  "weekdays",
+                                  "timeOfDay",
+                                  "timezone"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "const": "file-change"
+                              },
+                              "roots": {
+                                "minItems": 1,
+                                "maxItems": 50,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 4096
+                                }
+                              },
+                              "globs": {
+                                "minItems": 1,
+                                "maxItems": 100,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 500
+                                }
+                              },
+                              "ignore": {
+                                "maxItems": 100,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 500
+                                }
+                              },
+                              "debounceMs": {
+                                "default": 1500,
+                                "type": "integer",
+                                "minimum": 100,
+                                "maximum": 60000
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "roots",
+                              "globs",
+                              "debounceMs"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "const": "ai-session"
+                              },
+                              "agent": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 80
+                              },
+                              "statuses": {
+                                "maxItems": 20,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "running",
+                                    "waiting",
+                                    "idle",
+                                    "failed"
+                                  ]
+                                }
+                              },
+                              "phases": {
+                                "maxItems": 20,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "thinking",
+                                    "tool",
+                                    "editing",
+                                    "approval",
+                                    "responding",
+                                    "unknown"
+                                  ]
+                                }
+                              },
+                              "events": {
+                                "minItems": 1,
+                                "maxItems": 2,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "status",
+                                    "message"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "type"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "schedule"
+                          },
+                          "scheduleKind": {
+                            "type": "string",
+                            "const": "once"
+                          },
+                          "at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "scheduleKind",
+                          "at"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "script"
+                          },
+                          "path": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 4096
+                          },
+                          "args": {
+                            "default": [],
+                            "maxItems": 100,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 4096
+                            }
+                          },
+                          "timeoutMs": {
+                            "type": "integer",
+                            "minimum": 1000,
+                            "maximum": 86400000
+                          },
+                          "maxOutputBytes": {
+                            "type": "integer",
+                            "minimum": 1024,
+                            "maximum": 10000000
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "path",
+                          "args"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "action": {
+                    "type": "object",
+                    "properties": {
+                      "promptTemplate": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 20000
+                      }
+                    },
+                    "required": [
+                      "promptTemplate"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "policy": {
+                    "type": "object",
+                    "properties": {
+                      "cooldownMs": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 86400000
+                      },
+                      "maxConcurrentRuns": {
+                        "default": 1,
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 20
+                      },
+                      "whenBusy": {
+                        "default": "skip",
+                        "type": "string",
+                        "enum": [
+                          "skip",
+                          "queue"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "maxConcurrentRuns",
+                      "whenBusy"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "target": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "ai-session"
+                      },
+                      "aiSessionId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "aiSessionId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "sourceRef": {
+                    "type": "object",
+                    "properties": {
+                      "instanceId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "sessionId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      }
+                    },
+                    "required": [
+                      "instanceId",
+                      "sessionId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "lifecycle": {
+                    "type": "string",
+                    "enum": [
+                      "template",
+                      "temporary"
+                    ]
+                  },
+                  "state": {
+                    "default": "active",
+                    "type": "string",
+                    "enum": [
+                      "active",
+                      "paused",
+                      "exhausted",
+                      "expired",
+                      "cancelled",
+                      "error"
+                    ]
+                  },
+                  "maxRuns": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000
+                  },
+                  "runsAccepted": {
+                    "default": 0,
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "runsSkipped": {
+                    "default": 0,
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "activeRunIds": {
+                    "default": [],
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 160
+                    }
+                  },
+                  "expiresAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  },
+                  "scheduleAnchorAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  },
+                  "nextRunAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  },
+                  "createdAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  },
+                  "updatedAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  }
+                },
+                "required": [
+                  "sessionTriggerId",
+                  "definitionHash",
+                  "name",
+                  "source",
+                  "action",
+                  "policy",
+                  "target",
+                  "lifecycle",
+                  "state",
+                  "runsAccepted",
+                  "runsSkipped",
+                  "activeRunIds",
+                  "createdAt",
+                  "updatedAt"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "revision",
+            "sessionId",
+            "triggers"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "created",
+        "updated",
+        "settled",
+        "snapshot"
+      ],
+      "additionalProperties": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "remove_session_trigger",
+    "description": "Stop and remove one automation rule from the current AI Session by sessionTriggerId. This removes only that rule; the reusable template and other sessions' copies are untouched. For a script rule, removal cancels the running script without sending a failure notification, while messages already delivered to the Session remain. Removing a missing rule, or one owned by another Session, returns the same idempotent absent result. Never provide a target Session id.",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "sessionTriggerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        }
+      },
+      "required": [
+        "sessionTriggerId"
+      ],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "removed": {
+          "default": false,
+          "type": "boolean"
+        },
+        "absent": {
+          "default": false,
+          "type": "boolean"
+        },
+        "sessionTriggerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "snapshot": {
+          "type": "object",
+          "properties": {
+            "revision": {
+              "default": 0,
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "sessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "triggers": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "sessionTriggerId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  },
+                  "clientRequestId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  },
+                  "templateRef": {
+                    "type": "object",
+                    "properties": {
+                      "templateId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "appliedHash": {
+                        "type": "string",
+                        "minLength": 8,
+                        "maxLength": 80
+                      },
+                      "templateName": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      }
+                    },
+                    "required": [
+                      "templateId",
+                      "appliedHash"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "definitionHash": {
+                    "type": "string",
+                    "minLength": 8,
+                    "maxLength": 80
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  },
+                  "description": {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "source": {
+                    "anyOf": [
+                      {
+                        "anyOf": [
+                          {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "const": "schedule"
+                                  },
+                                  "scheduleKind": {
+                                    "default": "interval",
+                                    "type": "string",
+                                    "const": "interval"
+                                  },
+                                  "intervalMs": {
+                                    "type": "integer",
+                                    "minimum": 1000,
+                                    "maximum": 9007199254740991
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "scheduleKind",
+                                  "intervalMs"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "const": "schedule"
+                                  },
+                                  "scheduleKind": {
+                                    "type": "string",
+                                    "const": "daily"
+                                  },
+                                  "timeOfDay": {
+                                    "type": "string",
+                                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                                  },
+                                  "timezone": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 120
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "scheduleKind",
+                                  "timeOfDay",
+                                  "timezone"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "const": "schedule"
+                                  },
+                                  "scheduleKind": {
+                                    "type": "string",
+                                    "const": "weekly"
+                                  },
+                                  "weekdays": {
+                                    "minItems": 1,
+                                    "maxItems": 7,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 6
+                                    }
+                                  },
+                                  "timeOfDay": {
+                                    "type": "string",
+                                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                                  },
+                                  "timezone": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 120
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "scheduleKind",
+                                  "weekdays",
+                                  "timeOfDay",
+                                  "timezone"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "const": "file-change"
+                              },
+                              "roots": {
+                                "minItems": 1,
+                                "maxItems": 50,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 4096
+                                }
+                              },
+                              "globs": {
+                                "minItems": 1,
+                                "maxItems": 100,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 500
+                                }
+                              },
+                              "ignore": {
+                                "maxItems": 100,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 500
+                                }
+                              },
+                              "debounceMs": {
+                                "default": 1500,
+                                "type": "integer",
+                                "minimum": 100,
+                                "maximum": 60000
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "roots",
+                              "globs",
+                              "debounceMs"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "const": "ai-session"
+                              },
+                              "agent": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 80
+                              },
+                              "statuses": {
+                                "maxItems": 20,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "running",
+                                    "waiting",
+                                    "idle",
+                                    "failed"
+                                  ]
+                                }
+                              },
+                              "phases": {
+                                "maxItems": 20,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "thinking",
+                                    "tool",
+                                    "editing",
+                                    "approval",
+                                    "responding",
+                                    "unknown"
+                                  ]
+                                }
+                              },
+                              "events": {
+                                "minItems": 1,
+                                "maxItems": 2,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "status",
+                                    "message"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "type"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "schedule"
+                          },
+                          "scheduleKind": {
+                            "type": "string",
+                            "const": "once"
+                          },
+                          "at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "scheduleKind",
+                          "at"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "script"
+                          },
+                          "path": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 4096
+                          },
+                          "args": {
+                            "default": [],
+                            "maxItems": 100,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 4096
+                            }
+                          },
+                          "timeoutMs": {
+                            "type": "integer",
+                            "minimum": 1000,
+                            "maximum": 86400000
+                          },
+                          "maxOutputBytes": {
+                            "type": "integer",
+                            "minimum": 1024,
+                            "maximum": 10000000
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "path",
+                          "args"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "action": {
+                    "type": "object",
+                    "properties": {
+                      "promptTemplate": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 20000
+                      }
+                    },
+                    "required": [
+                      "promptTemplate"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "policy": {
+                    "type": "object",
+                    "properties": {
+                      "cooldownMs": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 86400000
+                      },
+                      "maxConcurrentRuns": {
+                        "default": 1,
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 20
+                      },
+                      "whenBusy": {
+                        "default": "skip",
+                        "type": "string",
+                        "enum": [
+                          "skip",
+                          "queue"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "maxConcurrentRuns",
+                      "whenBusy"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "target": {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "ai-session"
+                      },
+                      "aiSessionId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "aiSessionId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "sourceRef": {
+                    "type": "object",
+                    "properties": {
+                      "instanceId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      },
+                      "sessionId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      }
+                    },
+                    "required": [
+                      "instanceId",
+                      "sessionId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "lifecycle": {
+                    "type": "string",
+                    "enum": [
+                      "template",
+                      "temporary"
+                    ]
+                  },
+                  "state": {
+                    "default": "active",
+                    "type": "string",
+                    "enum": [
+                      "active",
+                      "paused",
+                      "exhausted",
+                      "expired",
+                      "cancelled",
+                      "error"
+                    ]
+                  },
+                  "maxRuns": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000000
+                  },
+                  "runsAccepted": {
+                    "default": 0,
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "runsSkipped": {
+                    "default": 0,
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "activeRunIds": {
+                    "default": [],
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 160
+                    }
+                  },
+                  "expiresAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  },
+                  "scheduleAnchorAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  },
+                  "nextRunAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  },
+                  "createdAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  },
+                  "updatedAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  }
+                },
+                "required": [
+                  "sessionTriggerId",
+                  "definitionHash",
+                  "name",
+                  "source",
+                  "action",
+                  "policy",
+                  "target",
+                  "lifecycle",
+                  "state",
+                  "runsAccepted",
+                  "runsSkipped",
+                  "activeRunIds",
+                  "createdAt",
+                  "updatedAt"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "revision",
+            "sessionId",
+            "triggers"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "removed",
+        "absent",
+        "sessionTriggerId",
+        "snapshot"
+      ],
+      "additionalProperties": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
     }
   }
 ]

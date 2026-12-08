@@ -88,7 +88,7 @@
                 :prompt-index="promptIndexFor(card)"
                 :selected="selectedCardKey === card.key"
                 :show-workspace="true"
-                :short-hash="shortHash"
+                :short-hash="shortTriggerHash"
                 :stopping-app-session-key="stoppingAppSessionKey"
                 :forking-session-key="forkingSessionKey"
                 :trigger-action-key="triggerActionKey"
@@ -151,7 +151,7 @@
               :show-agent="gridGroupBy !== 'agent'"
               :show-instance="gridGroupBy !== 'instance'"
               :show-workspace="gridGroupBy !== 'path'"
-              :short-hash="shortHash"
+              :short-hash="shortTriggerHash"
               :stopping-app-session-key="stoppingAppSessionKey"
               :forking-session-key="forkingSessionKey"
               :trigger-action-key="triggerActionKey"
@@ -331,6 +331,7 @@ import AiSessionRenameDialog from "../../../components/ai-session/AiSessionRenam
 import AiSessionFloatingDock from "./AiSessionFloatingDock.vue";
 import type { AiBoardCard, AiBoardColumnKey } from "./aiBoardTypes";
 import { useAiBoardTriggers } from "./useAiBoardTriggers";
+import { shortTriggerHash } from "../triggerDisplay";
 import { nodeLocalFolderDisplayName } from "../nodePath";
 import { createBrowserUuid } from "../../../lib/random-id";
 import { sameModelSelectionRef } from "../../../components/ai-session/modelSelectionRef";
@@ -426,7 +427,6 @@ const mentionContext = computed(() => {
 const {
   boundTriggers,
   isTriggerBound,
-  shortHash,
   toggleTrigger,
   triggerActionKey,
   triggerBusyKey,

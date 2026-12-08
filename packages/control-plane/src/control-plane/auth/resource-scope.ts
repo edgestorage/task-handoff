@@ -77,7 +77,7 @@ export async function resolveRequestResourceScopes(
     return [nodeScope(targetNodeId)];
   }
 
-  if (resource.type === "trigger-deployment" && routePath.endsWith("/apply")) {
+  if (resource.type === "trigger-deployment" && /^\/api\/triggers\/[^/]+\/apply$/.test(routePath)) {
     const instanceIds = Array.isArray(body.instanceIds) ? body.instanceIds.map(stringField).filter((id): id is string => Boolean(id)) : [];
     if (!instanceIds.length) return undefined;
     return Promise.all([...new Set(instanceIds)].map((instanceId) => instanceScope(service, instanceId, actor)));

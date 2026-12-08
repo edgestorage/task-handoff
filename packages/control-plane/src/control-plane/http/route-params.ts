@@ -70,6 +70,10 @@ export const TriggerConfigParamsSchema = z.object({
   configHash: RouteIdSchema,
 });
 
+export const TriggerTemplateParamsSchema = z.object({
+  templateId: RouteIdSchema,
+});
+
 export const InstanceTriggerConfigParamsSchema = z.object({
   id: RouteIdSchema,
   configHash: RouteIdSchema,
@@ -79,6 +83,18 @@ export const InstanceSessionTriggerConfigParamsSchema = z.object({
   id: RouteIdSchema,
   sessionId: RouteIdSchema,
   configHash: RouteIdSchema,
+});
+
+export const InstanceSessionTriggerParamsSchema = z.object({
+  id: RouteIdSchema,
+  sessionId: RouteIdSchema,
+  triggerRef: RouteIdSchema,
+});
+
+export const InstanceSessionSessionTriggerParamsSchema = z.object({
+  id: RouteIdSchema,
+  sessionId: RouteIdSchema,
+  sessionTriggerId: RouteIdSchema,
 });
 
 export const NodeFolderTreeQuerySchema = z.object({

@@ -18,7 +18,7 @@ test("standalone global tools retain browser and thctl when TH Mini Apps are una
   assert.deepEqual(resolveGlobalAgentTools({
     thMiniAppTools: [],
     thctlInstanceConnectionsReady: true,
-  }), ["browser_cdp_access", "thctl_instance_connection"]);
+  }), ["browser_cdp_access", "list_session_triggers", "set_session_trigger", "remove_session_trigger", "thctl_instance_connection"]);
 });
 
 test("global tools merge the th-mini-app capability without duplicating browser access", () => {
@@ -30,5 +30,8 @@ test("global tools merge the th-mini-app capability without duplicating browser 
     "th_mini_app_create",
     "th_mini_app_update",
     "browser_cdp_access",
+    "list_session_triggers",
+    "set_session_trigger",
+    "remove_session_trigger",
   ]);
 });

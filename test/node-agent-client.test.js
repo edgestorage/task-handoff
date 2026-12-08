@@ -45,6 +45,26 @@ function snapshot() {
       runningCount: 1,
       sessions: [{ id: "app_1", appId: "terminal-tty" }],
     },
+    triggers: {
+      enabledCount: 1,
+      runningCount: 0,
+      errorCount: 0,
+      configs: [{
+        configHash: "trg_snapshot_config",
+        config: {
+          configHash: "trg_snapshot_config",
+          name: "Snapshot trigger",
+          source: { type: "schedule", scheduleKind: "interval", intervalMs: 60_000 },
+          action: { promptTemplate: "Continue" },
+          policy: { maxConcurrentRuns: 1, whenBusy: "skip" },
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        },
+        deployments: [],
+        runtime: [],
+      }],
+      recentRuns: [],
+    },
   };
 }
 
@@ -105,6 +125,7 @@ test("controlled instance node agent client posts register and heartbeat payload
   assert.equal(requests[1].body.target, undefined);
   assert.equal(requests[1].body.receiver, undefined);
   assert.equal(requests[1].body.apps.runningCount, 1);
+  assert.deepEqual(requests[1].body.triggers, snapshot().triggers);
   assert.deepEqual(requests[1].body.capabilities.features.instanceShell, snapshot().capabilities.features.instanceShell);
   assert.equal(requests[2].url, "http://node.local/api/node-agent/instances/inst_registered/heartbeat");
 });

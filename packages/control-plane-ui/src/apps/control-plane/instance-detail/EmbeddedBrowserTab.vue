@@ -264,6 +264,7 @@
               ref="guest"
               src="about:blank"
               :partition="context.partition"
+              :style="deviceGuestStyle"
               allowpopups
               @did-attach="scheduleGuestRegistration('did-attach')"
               @dom-ready="handleGuestDomReady"
@@ -367,7 +368,7 @@ import {
   revokeBrowserControlAccess,
   revokeBrowserCreationContext,
 } from "../../../api/browserControl";
-import { attachDesktopBrowserTarget, canRenewDesktopBrowserContext, getDesktopBrowserControlInfo, logDesktopBrowserDiagnostic, onDesktopBrowserDeviceMetricsChanged, onDesktopBrowserFocusAddress, onDesktopBrowserLoadFailure, onDesktopBrowserTabClosed, prepareDesktopBrowserContext, registerDesktopBrowserTab, releaseDesktopBrowserContext, sendDesktopBrowserCdpCommand, setDesktopBrowserTabThrottled, touchDesktopBrowserContext, unregisterDesktopBrowserTab, updateDesktopBrowserTab } from "../../../lib/desktopBridge";
+import { attachDesktopBrowserTarget, canRenewDesktopBrowserContext, getDesktopBrowserControlInfo, getDesktopZoomState, logDesktopBrowserDiagnostic, onDesktopBrowserDeviceMetricsChanged, onDesktopBrowserFocusAddress, onDesktopBrowserLoadFailure, onDesktopBrowserTabClosed, onDesktopZoomChanged, prepareDesktopBrowserContext, registerDesktopBrowserTab, releaseDesktopBrowserContext, sendDesktopBrowserCdpCommand, setDesktopBrowserTabThrottled, touchDesktopBrowserContext, unregisterDesktopBrowserTab, updateDesktopBrowserTab } from "../../../lib/desktopBridge";
 import {
   BROWSER_ACCESS_CHANGED_EVENT,
   BROWSER_CREATION_CONTEXT_CHANGED_EVENT,
@@ -431,6 +432,7 @@ let activeBrowserMentionKey = "";
 const selectedDevicePresetId = ref(DEFAULT_BROWSER_DEVICE_PRESET.id);
 const selectedDeviceZoomId = ref<string>(BROWSER_DEVICE_ZOOM_FIT);
 const deviceScale = ref(1);
+const hostZoomFactor = ref(1);
 const deviceMetrics = reactive<BrowserDeviceMetrics>({
   width: DEFAULT_BROWSER_DEVICE_PRESET.width,
   height: DEFAULT_BROWSER_DEVICE_PRESET.height,
@@ -441,6 +443,7 @@ const DEVICE_STAGE_PADDING = 24;
 const DEVICE_COMMAND_TIMEOUT_MS = 8_000;
 let deviceStageResizeObserver: ResizeObserver | undefined;
 let removeDeviceMetricsListener: (() => void) | undefined;
+let removeHostZoomListener: (() => void) | undefined;
 let deviceCommandSequence = 0;
 const pageHostNotice = ref("");
 const browserSourceRef = ref<string>();
@@ -492,6 +495,11 @@ const deviceFrameStyle = computed<CSSProperties>(() => deviceMode.value
       transformOrigin: "top left",
     }
   : { boxSizing: "border-box", width: "100%", height: "100%" });
+const deviceGuestStyle = computed<CSSProperties>(() => (
+  deviceMode.value && hostZoomFactor.value !== 1
+    ? { transform: `scale(${hostZoomFactor.value})`, transformOrigin: "top left" }
+    : {}
+));
 const showStartPage = ref(true);
 const pinnedDialogOpen = ref(false);
 const pinnedName = ref("");
@@ -1006,6 +1014,15 @@ async function recoverContext(lostContextId: string) {
 
 onMounted(async () => {
   removeDeviceMetricsListener = onDesktopBrowserDeviceMetricsChanged((input) => handleDeviceMetricsChanged(input));
+  removeHostZoomListener = onDesktopZoomChanged((state) => {
+    hostZoomFactor.value = state.factor;
+  });
+  try {
+    const zoomState = await getDesktopZoomState();
+    if (zoomState.ok) hostZoomFactor.value = zoomState.factor;
+  } catch {
+    hostZoomFactor.value = 1;
+  }
   if (deviceStage.value && typeof ResizeObserver !== "undefined") {
     deviceStageResizeObserver = new ResizeObserver(() => updateDeviceScale());
     deviceStageResizeObserver.observe(deviceStage.value);
@@ -1081,6 +1098,7 @@ onBeforeUnmount(() => {
   deviceStageResizeObserver?.disconnect();
   deviceStageResizeObserver = undefined;
   removeDeviceMetricsListener?.();
+  removeHostZoomListener?.();
   stopBrowserFocusAddress?.();
   removeLoadFailureListener?.();
   removeTabClosedListener?.();

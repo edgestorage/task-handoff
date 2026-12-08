@@ -330,6 +330,39 @@ export function createFakeControlPlane(options = {}) {
     deployments: [{ instanceId: instanceEntry.id, instanceName: instanceEntry.name, deployment: triggerDeployment }],
     recentRuns: [],
   };
+  const triggerRun = {
+    runId: "run_fake0000001",
+    sessionTriggerId: triggerDeployment.deploymentId,
+    instanceId: instanceEntry.id,
+    eventType: "manual",
+    status: "running",
+    target: triggerDeployment.target,
+    promptPreview: "Run the fake trigger.",
+    delivery: { requestId: "trq_fake00001", messageId: "msg_fake00001", state: "queued" },
+    quotaConsumed: true,
+    startedAt: now,
+  };
+  const sessionTrigger = {
+    sessionTriggerId: triggerDeployment.deploymentId,
+    templateRef: {
+      templateId: "tpl_fake00000001",
+      appliedHash: triggerConfig.configHash,
+      templateName: triggerConfig.name,
+    },
+    definitionHash: triggerConfig.configHash,
+    name: triggerConfig.name,
+    source: triggerConfig.source,
+    action: triggerConfig.action,
+    policy: triggerConfig.policy,
+    target: triggerDeployment.target,
+    lifecycle: "template",
+    state: "active",
+    runsAccepted: 1,
+    runsSkipped: 0,
+    activeRunIds: [triggerRun.runId],
+    createdAt: now,
+    updatedAt: now,
+  };
 
   const aiSessionsView = {
     updatedAt: now,
@@ -974,7 +1007,7 @@ export function createFakeControlPlane(options = {}) {
       return json(200, { data: { deleted: true } });
     }
     if (method === "POST" && /^\/api\/controlled-instances\/[^/]+\/triggers\/[^/]+\/run$/.test(path)) {
-      return json(200, { data: { runId: "autorun_fake001", status: "queued" } });
+      return json(200, { data: { trigger: sessionTrigger, run: triggerRun } });
     }
     return errorResponse(404, "CONTROL_PLANE_NOT_FOUND", `No fake route for ${method} ${path}.`);
   }

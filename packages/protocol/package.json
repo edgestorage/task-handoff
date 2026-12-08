@@ -178,6 +178,10 @@
       "types": "./src/story-agent-tools.ts",
       "default": "./src/story-agent-tools.ts"
     },
+    "./session-trigger-agent-tools": {
+      "types": "./src/session-trigger-agent-tools.ts",
+      "default": "./src/session-trigger-agent-tools.ts"
+    },
     "./th-mini-app-agent-tools": {
       "types": "./src/th-mini-app-agent-tools.ts",
       "default": "./src/th-mini-app-agent-tools.ts"

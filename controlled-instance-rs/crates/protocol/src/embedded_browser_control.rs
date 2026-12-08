@@ -385,6 +385,8 @@ pub struct EmbeddedBrowserTargetInfo {
     pub url: String,
     #[serde(default)]
     pub attached: bool,
+    #[serde(default)]
+    pub can_access_opener: bool,
     pub browser_context_id: EmbeddedBrowserCdpBrowserContextId,
 }
 
@@ -396,6 +398,7 @@ impl EmbeddedBrowserTargetInfo {
             title: page.title.clone(),
             url: page.url.clone(),
             attached,
+            can_access_opener: false,
             browser_context_id: page.source_ref.clone(),
         }
     }
@@ -413,6 +416,8 @@ pub struct EmbeddedBrowserBrowserTargetInfo {
     pub url: String,
     #[serde(default = "default_true")]
     pub attached: bool,
+    #[serde(default)]
+    pub can_access_opener: bool,
 }
 
 impl EmbeddedBrowserBrowserTargetInfo {
@@ -423,6 +428,7 @@ impl EmbeddedBrowserBrowserTargetInfo {
             title: String::new(),
             url: String::new(),
             attached: true,
+            can_access_opener: false,
         }
     }
 }

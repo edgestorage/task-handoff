@@ -133,6 +133,8 @@ export type AiSessionProviderTimelineItemEvent = {
 
 export type AiSessionProviderTimelineItemListener = (event: AiSessionProviderTimelineItemEvent) => void;
 
+export type AiSessionMessageDeliveryState = "queued" | "written";
+
 export type AiSessionProviderRenameResult = {
   title: string;
   authority: "provider" | "app-session" | "adapter";
@@ -745,6 +747,34 @@ export class AiSessionController {
       throw aiSessionControlError("AI_SESSION_TIMELINE_UNSUPPORTED", `${session.agent} sessions do not expose Timeline reads.`, 409);
     }
     return provider.timeline(session);
+  }
+
+  /**
+   * Correlates a preassigned message identity with authoritative session state.
+   * Queue entries are only queued; accepted or Timeline-visible user messages
+   * prove the message was written to the session.
+   */
+  async messageDeliveryState(sessionId: string, messageId: string): Promise<AiSessionMessageDeliveryState | undefined> {
+    const session = this.registry.get(sessionId);
+    if (!session) return undefined;
+    if (session.queue.items.some((item) => item.messageId === messageId)) return "queued";
+    const accepted = session.turns?.some((turn) => turn.userMessages?.some((message) => message.id === messageId));
+    if (accepted) return "written";
+    let provider: AiSessionControlProvider;
+    try {
+      provider = this.requireProvider(session);
+    } catch {
+      return undefined;
+    }
+    if (!provider.timeline) return undefined;
+    try {
+      const timeline = await provider.timeline(session);
+      return timeline.items.some((item) => item.type === "user-message" && item.id === messageId) ? "written" : undefined;
+    } catch {
+      // A recovery check is best-effort. The durable run remains unknown
+      // rather than being resent when the provider cannot expose history.
+      return undefined;
+    }
   }
 
   async turnTimeline(sessionId: string, turnId: string) {

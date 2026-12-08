@@ -274,6 +274,7 @@ test("browser CDP exposes contexts, targets, sessions, discovery and disconnect 
       title: "",
       url: "",
       attached: true,
+      canAccessOpener: false,
     });
 
     client.send({ id: 2, method: "Target.getTargets" });
@@ -290,9 +291,13 @@ test("browser CDP exposes contexts, targets, sessions, discovery and disconnect 
     assert.equal((await client.response(4)).error.data.code, "BROWSER_OPERATION_UNSUPPORTED");
 
     client.send({ id: 5, method: "Target.setDiscoverTargets", params: { discover: true } });
+    // Chrome emits targetCreated before acknowledging Target.setDiscoverTargets.
+    const firstDiscovered = await client.waitFor((message) => message.id === 5 || message.method === "Target.targetCreated");
+    assert.equal(firstDiscovered.method, "Target.targetCreated");
+    const created = firstDiscovered;
     assert.deepEqual((await client.response(5)).result, {});
-    const created = await client.waitFor((message) => message.method === "Target.targetCreated");
     assert.equal(created.params.targetInfo.targetId, "tab_a");
+    assert.equal(created.params.targetInfo.canAccessOpener, false);
 
     client.send({ id: 6, method: "Target.attachToTarget", params: { targetId: "tab_a", flatten: true } });
     const sessionId = (await client.response(6)).result.sessionId as string;
@@ -306,6 +311,7 @@ test("browser CDP exposes contexts, targets, sessions, discovery and disconnect 
       title: "tab_a",
       url: "https://example.com/tab_a",
       attached: true,
+      canAccessOpener: false,
       browserContextId: source.sourceRef,
     });
 
@@ -386,7 +392,8 @@ test("browser Target.setAutoAttach emits attachedToTarget before the response an
     assert.deepEqual((await client.response(1)).result, {});
     assert.equal(attached.params.targetInfo.targetId, "tab_auto");
     assert.equal(attached.params.targetInfo.attached, true);
-    assert.equal(attached.params.waitingForDebugger, true);
+    assert.equal(attached.params.targetInfo.canAccessOpener, false);
+    assert.equal(attached.params.waitingForDebugger, false);
     assert.equal(attachCalls.length, 1);
 
     client.send({ id: 2, sessionId: attached.params.sessionId, method: "Runtime.runIfWaitingForDebugger" });
@@ -402,6 +409,81 @@ test("browser Target.setAutoAttach emits attachedToTarget before the response an
     } });
     assert.deepEqual((await client.response(3)).result, {});
     assert.equal(commandCalls.length, 0);
+  } finally {
+    client.close();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    await app.close();
+  }
+});
+
+test("browser Target.setAutoAttach fails when an existing target cannot be attached", async () => {
+  const service = new BrowserControlService();
+  const relay = fakeRelay();
+  relay.targetAttach = async () => { throw new Error("target attach failed"); };
+
+  const source = service.registerSource(registration());
+  syncSource(service, source, [page(source, "tab_attach_failure")]);
+  service.grantInstanceAccess();
+  const token = service.issueCdpToken("session_one").token;
+  const { app, port } = await startBridge(service, relay);
+  const client = await connectCdp(
+    `ws://127.0.0.1:${port}/devtools/browser/${encodeURIComponent(service.registryEpochValue())}?token=${encodeURIComponent(token)}`,
+  );
+
+  try {
+    client.send({
+      id: 1,
+      method: "Target.setAutoAttach",
+      params: { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "page" }] },
+    });
+    const response = await client.response(1);
+    assert.equal(response.result, undefined);
+    assert.match(response.error.message, /target attach failed/);
+    assert.equal(service.leaseRefsForSession("session_one").length, 0);
+  } finally {
+    client.close();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    await app.close();
+  }
+});
+
+test("browser Target.setAutoAttach false detaches auto-attached targets before the response", async () => {
+  const service = new BrowserControlService();
+  const relay = fakeRelay();
+  const detachCalls: unknown[] = [];
+  relay.targetAttach = async () => ({});
+  relay.targetDetach = async (params) => { detachCalls.push(params); return {}; };
+
+  const source = service.registerSource(registration());
+  syncSource(service, source, [page(source, "tab_auto_detach")]);
+  service.grantInstanceAccess();
+  const token = service.issueCdpToken("session_one").token;
+  const { app, port } = await startBridge(service, relay);
+  const client = await connectCdp(
+    `ws://127.0.0.1:${port}/devtools/browser/${encodeURIComponent(service.registryEpochValue())}?token=${encodeURIComponent(token)}`,
+  );
+
+  try {
+    client.send({
+      id: 1,
+      method: "Target.setAutoAttach",
+      params: { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "page" }] },
+    });
+    const attached = await client.waitFor((message) => message.method === "Target.attachedToTarget");
+    assert.deepEqual((await client.response(1)).result, {});
+
+    client.send({
+      id: 2,
+      method: "Target.setAutoAttach",
+      params: { autoAttach: false, waitForDebuggerOnStart: true, flatten: true },
+    });
+    const first = await client.waitFor((message) => message.id === 2 || message.method === "Target.detachedFromTarget");
+    assert.equal(first.method, "Target.detachedFromTarget");
+    assert.equal(first.params.sessionId, attached.params.sessionId);
+    assert.equal(first.params.targetId, "tab_auto_detach");
+    assert.deepEqual((await client.response(2)).result, {});
+    assert.equal(service.leaseRefsForSession("session_one").length, 0);
+    assert.equal(detachCalls.length, 1);
   } finally {
     client.close();
     await new Promise((resolve) => setTimeout(resolve, 25));
@@ -1091,7 +1173,7 @@ test("browser Target.createTarget emits attachedToTarget before the create respo
     client.send({
       id: 1,
       method: "Target.setAutoAttach",
-      params: { autoAttach: true, waitForDebuggerOnStart: false, flatten: true },
+      params: { autoAttach: true, waitForDebuggerOnStart: true, flatten: true },
     });
     assert.deepEqual((await client.response(1)).result, {});
 
@@ -1099,6 +1181,7 @@ test("browser Target.createTarget emits attachedToTarget before the create respo
     const first = await client.waitFor((message) => message.id === 2 || message.method === "Target.attachedToTarget");
     assert.equal(first.method, "Target.attachedToTarget");
     assert.equal(first.params.targetInfo.targetId, "tab_ordered");
+    assert.equal(first.params.waitingForDebugger, true);
     assert.deepEqual((await client.response(2)).result, { targetId: "tab_ordered" });
   } finally {
     client.close();

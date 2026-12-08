@@ -31,6 +31,7 @@ export * from "./operation-approvals.ts";
 export * from "./device-trust.ts";
 export * from "./resources.ts";
 export * from "./triggers.ts";
+export * from "./session-trigger-state.ts";
 export * from "./stories.ts";
 export * from "./th-mini-apps.ts";
 export * from "./th-mini-app-bridge.ts";

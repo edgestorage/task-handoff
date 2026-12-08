@@ -349,6 +349,7 @@ export const EmbeddedBrowserTargetInfoSchema = z.object({
   title: z.string().trim().max(512).default(""),
   url: z.string().trim().max(4_096).default("about:blank"),
   attached: z.boolean().default(false),
+  canAccessOpener: z.boolean().default(false),
   browserContextId: EmbeddedBrowserCdpBrowserContextIdSchema,
 }).strip();
 export type EmbeddedBrowserTargetInfo = z.infer<typeof EmbeddedBrowserTargetInfoSchema>;
@@ -359,6 +360,7 @@ export const EmbeddedBrowserBrowserTargetInfoSchema = z.object({
   title: z.string().max(512).default(""),
   url: z.string().max(4_096).default(""),
   attached: z.boolean().default(true),
+  canAccessOpener: z.boolean().default(false),
 }).strip();
 export type EmbeddedBrowserBrowserTargetInfo = z.infer<typeof EmbeddedBrowserBrowserTargetInfoSchema>;
 
@@ -798,6 +800,7 @@ export function embeddedBrowserTargetInfoFromPage(
     title: page.title,
     url: page.url,
     attached,
+    canAccessOpener: false,
     browserContextId: embeddedBrowserBrowserContextId(page.sourceRef),
   });
 }

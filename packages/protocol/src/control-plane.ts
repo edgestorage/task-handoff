@@ -26,7 +26,7 @@ import {
   AiSessionSummarySchema,
   AiSessionsSnapshotSchema,
 } from "./ai-sessions.ts";
-import { TriggerConfigSchema, TriggerDeploymentSchema, TriggerRunSchema, TriggerRuntimeStateSchema } from "./triggers.ts";
+import { TriggerCapabilitiesSchema, TriggerConfigSchema, TriggerDeploymentSchema, TriggerRunSchema, TriggerRuntimeStateSchema, emptyTriggerCapabilities, type TriggerCapabilities } from "./triggers.ts";
 import { ControlPlaneProxyErrorSchema, ProxyTargetStateSchema } from "./control-plane-proxy.ts";
 import { GitCredentialRetentionSchema } from "./managed-git-credentials.ts";
 import { NodeAgentCapabilitiesSchema } from "./node-agent-capabilities.ts";
@@ -215,6 +215,7 @@ function defaultControlledInstanceFeatures() {
     embeddedBrowserChannel: unsupportedEmbeddedBrowserChannelCapabilities(),
     thctlInstanceConnections: unsupportedThctlInstanceConnectionsCapabilities(),
     thMiniApps: unsupportedThMiniAppCapabilities(),
+    triggers: emptyTriggerCapabilities(),
   };
 }
 
@@ -434,6 +435,8 @@ export const ControlledInstanceFeatureCapabilitiesSchema = z.object({
   thMiniApps: ThMiniAppCapabilitiesSchema.optional(),
   // Additive capability: absence disables only Electron TH Mini App debugging.
   thMiniAppDebug: ThMiniAppDebugCapabilitiesSchema.optional(),
+  // Additive capability: absence disables only the trigger feature domain.
+  triggers: TriggerCapabilitiesSchema.optional(),
 }).passthrough();
 
 /** The single capability document for the controlled-instance/control-plane boundary. */
@@ -499,6 +502,7 @@ type NormalizedControlledInstanceCapabilities = ControlledInstanceCapabilities &
     thctlInstanceConnections: ThctlInstanceConnectionsCapabilities;
     thMiniApps: ThMiniAppCapabilities;
     thMiniAppDebug?: ThMiniAppDebugCapabilities;
+    triggers: TriggerCapabilities;
   };
 };
 
@@ -564,6 +568,8 @@ export function normalizeControlledInstanceCapabilities(capabilities: unknown): 
   if (thMiniApps.success) normalizedFeatures.thMiniApps = thMiniApps.data;
   const thMiniAppDebug = ThMiniAppDebugCapabilitiesSchema.safeParse(features.thMiniAppDebug);
   if (thMiniAppDebug.success) normalizedFeatures.thMiniAppDebug = thMiniAppDebug.data;
+  const triggers = TriggerCapabilitiesSchema.safeParse(features.triggers);
+  if (triggers.success) normalizedFeatures.triggers = triggers.data;
   const instanceShell = InstanceShellCapabilitiesSchema.safeParse(features.instanceShell);
   if (instanceShell.success) normalizedFeatures.instanceShell = instanceShell.data;
   const appInstallEnvironment = ControlledInstanceAppInstallEnvironmentCapabilitiesSchema.safeParse(features.appInstallEnvironment);
@@ -577,6 +583,10 @@ export function normalizeControlledInstanceCapabilities(capabilities: unknown): 
 /** Single query for the instance-shell capability declared by this boundary. */
 export function controlledInstanceShellCapabilities(capabilities: unknown): InstanceShellCapabilities {
   return normalizeControlledInstanceCapabilities(capabilities).features.instanceShell;
+}
+
+export function controlledInstanceTriggerCapabilities(capabilities: unknown): TriggerCapabilities {
+  return normalizeControlledInstanceCapabilities(capabilities).features.triggers;
 }
 
 export function controlledInstanceThctlInstanceConnectionsCapabilities(capabilities: unknown) {
@@ -3297,6 +3307,7 @@ export const ControlledInstanceSchema = z
           runtime: z.array(TriggerRuntimeStateSchema).default([]),
         })).default([]),
         recentRuns: z.array(TriggerRunSchema).default([]),
+        activeSessionTriggerSessionIds: z.array(NonEmptyTrimmedTextSchema.max(160)).default([]),
       })
       .optional(),
     runtime: z
@@ -3764,7 +3775,7 @@ function sanitizeStoredAiSessions(input: unknown, onWarning?: (warning: { instan
 function sanitizeStoredTriggers(input: unknown, onWarning?: (warning: { instanceId?: string; field: string }) => void, instanceId?: string) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return undefined;
   const source = input as Record<string, unknown>;
-  if (Object.keys(source).some((key) => !["enabledCount", "runningCount", "errorCount", "configs", "recentRuns"].includes(key))) onWarning?.({ instanceId, field: "triggers" });
+  if (Object.keys(source).some((key) => !["enabledCount", "runningCount", "errorCount", "configs", "recentRuns", "activeSessionTriggerSessionIds"].includes(key))) onWarning?.({ instanceId, field: "triggers" });
   const sanitizeArray = <T>(value: unknown, schema: z.ZodType<T>, field: string) => Array.isArray(value)
     ? value.flatMap((entry, index) => {
       const parsed = sanitizeStoredStrictObject(schema, entry, `${field}.${index}`, onWarning, instanceId);
@@ -3784,12 +3795,21 @@ function sanitizeStoredTriggers(input: unknown, onWarning?: (warning: { instance
       runtime: sanitizeArray(record.runtime, TriggerRuntimeStateSchema, `triggers.configs.${index}.runtime`),
     }];
   }) : [];
+  // Presence marker for list entries. Older persisted snapshots predate the
+  // field; derive it from enabled v1 deployments so upgraded instances do not
+  // lose markers until the next authoritative trigger mutation.
+  const activeSessionTriggerSessionIds = Array.isArray(source.activeSessionTriggerSessionIds)
+    ? source.activeSessionTriggerSessionIds.filter((value): value is string => typeof value === "string" && value.length > 0 && value.length <= 160)
+    : configs.flatMap((entry) => entry.deployments
+      .filter((deployment) => deployment.enabled && deployment.target.type === "ai-session")
+      .map((deployment) => deployment.target.aiSessionId));
   return {
     enabledCount: typeof source.enabledCount === "number" && Number.isInteger(source.enabledCount) && source.enabledCount >= 0 ? source.enabledCount : 0,
     runningCount: typeof source.runningCount === "number" && Number.isInteger(source.runningCount) && source.runningCount >= 0 ? source.runningCount : 0,
     errorCount: typeof source.errorCount === "number" && Number.isInteger(source.errorCount) && source.errorCount >= 0 ? source.errorCount : 0,
     configs,
     recentRuns: sanitizeArray(source.recentRuns, TriggerRunSchema, "triggers.recentRuns"),
+    activeSessionTriggerSessionIds: [...new Set(activeSessionTriggerSessionIds)].sort(),
   };
 }
 

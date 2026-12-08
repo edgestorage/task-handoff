@@ -80,7 +80,7 @@ export class TriggerStore {
     const warned = new Set<string>();
     this.indexStore = new DomainStore(path.join(paths.triggersDir, "index.json"), {
       schema: TriggerIndexSchema,
-      defaultValue: () => ({ schemaVersion: 1, configs: [], deployments: [], runtime: [], recentRuns: [] }),
+      defaultValue: () => ({ schemaVersion: 1, revision: 0, configs: [], deployments: [], runtime: [], recentRuns: [], activeSessionTriggerSessionIds: [] }),
       sanitize: (value) => sanitizeStoredTriggerIndex(value, (warning) => {
         const key = `${warning.kind}:${warning.id}:${warning.reason}`;
         if (warned.has(key)) return;
@@ -412,11 +412,24 @@ export function sanitizeStoredTriggerIndex(input: unknown, onWarning?: (warning:
     return parsedStoredEntry(TriggerRunSchema, candidate, raw, "recent-run", id, onWarning);
   });
 
-  const knownIndex = pick(source, ["schemaVersion", "configs", "deployments", "runtime", "recentRuns"]);
+  const knownIndex = pick(source, ["schemaVersion", "revision", "configs", "deployments", "runtime", "recentRuns", "activeSessionTriggerSessionIds"]);
   if (Object.keys(source).some((key) => !(key in knownIndex))) {
     onWarning?.({ kind: "index", id: "index", reason: "unknown index fields ignored" });
   }
-  return TriggerIndexSchema.parse({ schemaVersion: 1, configs, deployments, runtime, recentRuns });
+  const activeSessionTriggerSessionIds = Array.isArray(knownIndex.activeSessionTriggerSessionIds)
+    ? knownIndex.activeSessionTriggerSessionIds.filter((value): value is string => typeof value === "string" && value.length > 0 && value.length <= 160)
+    : deployments
+      .filter((deployment) => deployment.enabled && deployment.target.type === "ai-session")
+      .map((deployment) => deployment.target.aiSessionId);
+  return TriggerIndexSchema.parse({
+    schemaVersion: 1,
+    revision: Number.isInteger(knownIndex.revision) && Number(knownIndex.revision) >= 0 ? Number(knownIndex.revision) : 0,
+    configs,
+    deployments,
+    runtime,
+    recentRuns,
+    activeSessionTriggerSessionIds: [...new Set(activeSessionTriggerSessionIds)].sort(),
+  });
 }
 
 function storedTriggerConfig(raw: Record<string, unknown>) {

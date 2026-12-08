@@ -1,0 +1,322 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import type { AiSessionStatus } from "@task-handoff/protocol/ai-sessions";
+import { SessionTriggerStore } from "../src/triggers/session-trigger-store.ts";
+import { SessionTriggerAgentToolService } from "../src/web/session-trigger-agent-tools.ts";
+
+function paths() {
+  const triggersDir = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-session-trigger-tools-"));
+  return {
+    configPath: path.join(triggersDir, "config.json"),
+    dataDir: triggersDir,
+    appCatalogDir: path.join(triggersDir, "app-catalog"),
+    appSessionsDir: path.join(triggersDir, "app-sessions"),
+    triggersDir,
+    runtimeDir: path.join(triggersDir, "runtime"),
+    eventsDir: path.join(triggersDir, "events"),
+    artifactDir: path.join(triggersDir, "artifacts"),
+    logDir: path.join(triggersDir, "logs"),
+    webTokenPath: path.join(triggersDir, "web-token"),
+  };
+}
+
+function session(id: string, storyId?: string): AiSessionStatus {
+  return { id, agent: "codex", storyId } as AiSessionStatus;
+}
+
+function fixture(supportsLiveMessageEvents = true) {
+  const store = new SessionTriggerStore(paths(), { instanceId: "inst_test" });
+  const sessions = new Map([
+    ["session-a", session("session-a", "story-1")],
+    ["session-b", session("session-b", "story-1")],
+    ["session-c", session("session-c", "story-2")],
+    ["session-private", session("session-private")],
+  ]);
+  const changes: string[] = [];
+  const service = new SessionTriggerAgentToolService({
+    store,
+    resolveSessionById: (sessionId) => sessions.get(sessionId),
+    supportsLiveMessageEvents: () => supportsLiveMessageEvents,
+    onChanged: (trigger, change) => changes.push(`${change}:${trigger.target.aiSessionId}`),
+  });
+  return { store, service, changes };
+}
+
+const schedule = { type: "schedule", scheduleKind: "interval", intervalMs: 60_000 } as const;
+const action = { promptTemplate: "Continue {{trigger.name}}" };
+
+test("session trigger tools scope reads and writes to the trusted current session", () => {
+  const { store, service, changes } = fixture();
+  const other = store.createSessionTrigger({
+    name: "Other Session",
+    source: schedule,
+    action,
+    target: { type: "ai-session", aiSessionId: "session-b" },
+  });
+  const current = session("session-a", "story-1");
+  for (const [field, value] of Object.entries({
+    target: { type: "ai-session", aiSessionId: "session-b" },
+    providerSessionId: "forged-provider-session",
+    sessionId: "session-b",
+    instanceId: "inst_forged",
+    clientRequestId: "forged-request",
+  })) {
+    assert.throws(() => service.set(current, {
+      name: "Forged identity",
+      source: schedule,
+      action,
+      [field]: value,
+    }, "forged-identity"), (error) => error.code === "TRIGGER_TOOL_IDENTITY_FORBIDDEN");
+  }
+  assert.equal(store.list().sessionTriggers.length, 1);
+
+  const result = service.set(current, {
+    name: "Current Session",
+    source: { type: "ai-session", statuses: ["idle"] },
+    action,
+    maxRuns: 3,
+  }, "call-1");
+
+  assert.equal(result.created, true);
+  assert.equal(result.settled, false);
+  assert.equal(result.snapshot.sessionId, "session-a");
+  assert.deepEqual(result.snapshot.triggers.map((trigger) => trigger.target.aiSessionId), ["session-a"]);
+  assert.deepEqual(result.snapshot.triggers[0].sourceRef, { instanceId: "inst_test", sessionId: "session-a" });
+  assert.equal(result.snapshot.triggers[0].maxRuns, 3);
+  assert.notEqual(result.snapshot.triggers[0].sessionTriggerId, other.trigger.sessionTriggerId);
+  assert.deepEqual(service.list(session("session-a", "story-1")).triggers.map((trigger) => trigger.name), ["Current Session"]);
+  assert.deepEqual(changes, ["created:session-a"]);
+});
+
+test("session trigger tools reject sourceRef for non-session sources", () => {
+  const { store, service } = fixture();
+  assert.throws(() => service.set(session("session-a", "story-1"), {
+    name: "Invalid source binding",
+    source: schedule,
+    action,
+    sourceRef: { instanceId: "inst_test", sessionId: "session-b" },
+  }, "invalid-source-ref"), (error) => error.code === "TRIGGER_SOURCE_UNSUPPORTED");
+  assert.equal(store.list().sessionTriggers.length, 0);
+});
+
+test("session trigger tools reject live message sources without provider support", () => {
+  const { store, service } = fixture(false);
+  assert.throws(() => service.set(session("session-a", "story-1"), {
+    name: "Unsupported reply watcher",
+    source: { type: "ai-session", events: ["message"] },
+    action,
+    sourceRef: { instanceId: "inst_test", sessionId: "session-b" },
+  }, "unsupported-message-events"), (error) => error.code === "TRIGGER_SOURCE_MESSAGE_EVENTS_UNSUPPORTED");
+  assert.equal(store.list().sessionTriggers.length, 0);
+});
+
+test("set_session_trigger creates script triggers active without a separate approval step", () => {
+  const { service } = fixture();
+  const result = service.set(session("session-a", "story-1"), {
+    name: "Run once",
+    source: { type: "script", path: "run.sh" },
+    action,
+  }, "script-tool-call");
+
+  assert.equal(result.created, true);
+  assert.equal(result.snapshot.triggers[0].source.type, "script");
+  assert.equal(result.snapshot.triggers[0].state, "active");
+});
+
+test("session trigger tool creation is idempotent even after temporary cleanup", () => {
+  const { store, service } = fixture();
+  const current = session("session-a", "story-1");
+  const input = { name: "One call", source: schedule, action, maxRuns: 1 };
+  const first = service.set(current, input, "tool-call-1");
+  const retry = service.set(current, input, "tool-call-1");
+  assert.equal(first.created, true);
+  assert.equal(retry.created, false);
+  assert.equal(retry.sessionTriggerId, first.sessionTriggerId);
+  assert.equal(store.list().sessionTriggers.length, 1);
+
+  store.updateSessionTrigger(first.sessionTriggerId!, { state: "cancelled" });
+  store.cleanupTemporary("session-a");
+  const settled = service.set(current, input, "tool-call-1");
+  assert.equal(settled.created, false);
+  assert.equal(settled.settled, true);
+  assert.deepEqual(settled.snapshot.triggers, []);
+  assert.equal(store.list().sessionTriggers.length, 0);
+});
+
+test("session trigger tools only accept authorized same-Story source sessions", () => {
+  const { service } = fixture();
+  const current = session("session-a", "story-1");
+  const allowed = service.set(current, {
+    name: "Watch sibling",
+    source: { type: "ai-session", statuses: ["idle"] },
+    action,
+    sourceRef: { instanceId: "inst_test", sessionId: "session-b" },
+  }, "source-allowed");
+  assert.deepEqual(allowed.snapshot.triggers[0].target, { type: "ai-session", aiSessionId: "session-a" });
+  assert.deepEqual(allowed.snapshot.triggers[0].sourceRef, { instanceId: "inst_test", sessionId: "session-b" });
+
+  for (const sourceRef of [
+    { instanceId: "inst_test", sessionId: "session-c" },
+    { instanceId: "inst_test", sessionId: "session-private" },
+    { instanceId: "inst_other", sessionId: "session-b" },
+  ]) {
+    assert.throws(() => service.set(current, {
+      name: "Forbidden",
+      source: { type: "ai-session" },
+      action,
+      sourceRef,
+    }, `forbidden-${sourceRef.instanceId}-${sourceRef.sessionId}`), (error) => ["TRIGGER_SOURCE_SESSION_FORBIDDEN", "TRIGGER_SOURCE_SCOPE_UNSUPPORTED"].includes(error.code));
+  }
+});
+
+test("session trigger tools apply templates as independent SessionTriggers", () => {
+  const { store, service } = fixture();
+  const { template } = store.saveTemplate({
+    name: "Reusable",
+    source: schedule,
+    action,
+  });
+  const result = service.set(session("session-a", "story-1"), { templateId: template.templateId, maxRuns: 2 }, "template-call-1");
+  assert.equal(result.created, true);
+  assert.equal(result.snapshot.triggers[0].templateRef?.templateId, template.templateId);
+  assert.equal(result.snapshot.triggers[0].templateRef?.appliedHash, template.definitionHash);
+  assert.equal(result.snapshot.triggers[0].lifecycle, "template");
+});
+
+test("set_session_trigger patches an owned trigger without replacing its identity or counters", () => {
+  const { store, service, changes } = fixture();
+  const created = service.set(session("session-a", "story-1"), {
+    name: "Original",
+    source: schedule,
+    action,
+    maxRuns: 4,
+  }, "patch-owner-create");
+  const before = store.getSessionTrigger(created.sessionTriggerId!)!;
+  const patched = service.set(session("session-a", "story-1"), {
+    sessionTriggerId: created.sessionTriggerId,
+    name: "Edited",
+    source: { type: "ai-session", statuses: ["idle"] },
+    action: { promptTemplate: "Edited {{trigger.name}}" },
+    maxRuns: 2,
+  }, "patch-owner");
+
+  assert.equal(patched.created, false);
+  assert.equal(patched.updated, true);
+  assert.equal(patched.settled, false);
+  assert.equal(patched.sessionTriggerId, created.sessionTriggerId);
+  const after = store.getSessionTrigger(created.sessionTriggerId!)!;
+  assert.equal(after.name, "Edited");
+  assert.equal(after.maxRuns, 2);
+  assert.deepEqual(after.source, { type: "ai-session", statuses: ["idle"] });
+  assert.deepEqual(after.sourceRef, { instanceId: "inst_test", sessionId: "session-a" });
+  assert.equal(after.createdAt, before.createdAt);
+  assert.equal(after.runsAccepted, before.runsAccepted);
+  assert.deepEqual(changes, ["created:session-a", "updated:session-a"]);
+});
+
+test("editing an applied template copy leaves the template and sibling copies unchanged", () => {
+  const { store, service } = fixture();
+  const { template } = store.saveTemplate({ name: "Template copy", source: schedule, action });
+  const applied = service.set(session("session-a", "story-1"), {
+    templateId: template.templateId,
+  }, "template-copy-a");
+  const sibling = store.applyTemplate({
+    templateId: template.templateId,
+    target: { type: "ai-session", aiSessionId: "session-b" },
+    clientRequestId: "template-copy-b",
+  });
+
+  const patched = service.set(session("session-a", "story-1"), {
+    sessionTriggerId: applied.sessionTriggerId,
+    name: "Forked copy",
+    action: { promptTemplate: "Forked template copy" },
+  }, "patch-template-copy");
+  assert.equal(patched.updated, true);
+
+  const templateAfter = store.getTemplate(template.templateId)!;
+  const siblingAfter = store.getSessionTrigger(sibling.trigger.sessionTriggerId)!;
+  const copyAfter = store.getSessionTrigger(applied.sessionTriggerId!)!;
+  assert.equal(templateAfter.name, "Template copy");
+  assert.equal(templateAfter.definitionHash, template.definitionHash);
+  assert.equal(siblingAfter.name, "Template copy");
+  assert.deepEqual(siblingAfter.templateRef, copyAfter.templateRef);
+  assert.equal(copyAfter.name, "Forked copy");
+  assert.notEqual(copyAfter.definitionHash, copyAfter.templateRef?.appliedHash);
+});
+
+test("set_session_trigger rejects empty or conflicting patches and keeps no-op patches side-effect free", () => {
+  const { store, service, changes } = fixture();
+  const created = service.set(session("session-a", "story-1"), {
+    name: "Stable",
+    source: schedule,
+    action,
+  }, "stable-create");
+  changes.length = 0;
+  const unchanged = service.set(session("session-a", "story-1"), {
+    sessionTriggerId: created.sessionTriggerId,
+    name: "Stable",
+    source: schedule,
+    action,
+  }, "stable-noop");
+  assert.equal(unchanged.updated, false);
+  assert.deepEqual(changes, []);
+  assert.equal(store.getSessionTrigger(created.sessionTriggerId!)?.updatedAt, created.snapshot.triggers[0].updatedAt);
+
+  assert.throws(() => service.set(session("session-a", "story-1"), {
+    sessionTriggerId: created.sessionTriggerId,
+  }, "empty-patch"), (error) => error.code === "TRIGGER_TOOL_PATCH_REQUIRED");
+  assert.throws(() => service.set(session("session-a", "story-1"), {
+    sessionTriggerId: created.sessionTriggerId,
+    templateId: "tpl_conflict",
+    name: "Conflict",
+  }, "conflicting-patch"), (error) => error.code === "TRIGGER_TOOL_INPUT_CONFLICT");
+});
+
+test("patches and removals are scoped to the trusted current session", () => {
+  const { store, service, changes } = fixture();
+  const other = store.createSessionTrigger({
+    name: "Other Session",
+    source: schedule,
+    action,
+    target: { type: "ai-session", aiSessionId: "session-b" },
+  });
+
+  assert.throws(() => service.set(session("session-a", "story-1"), {
+    sessionTriggerId: other.trigger.sessionTriggerId,
+    name: "Forged patch",
+  }, "wrong-session-patch"), (error) => error.code === "TRIGGER_SESSION_TRIGGER_NOT_FOUND");
+  const absent = service.remove(session("session-a", "story-1"), {
+    sessionTriggerId: other.trigger.sessionTriggerId,
+  });
+  assert.equal(absent.removed, false);
+  assert.equal(absent.absent, true);
+  assert.equal(store.getSessionTrigger(other.trigger.sessionTriggerId)?.name, "Other Session");
+  assert.deepEqual(changes, []);
+});
+
+test("remove_session_trigger is idempotent and never deletes the template", () => {
+  const { store, service, changes } = fixture();
+  const { template } = store.saveTemplate({ name: "Template survives", source: schedule, action });
+  const applied = service.set(session("session-a", "story-1"), {
+    templateId: template.templateId,
+  }, "remove-template-copy");
+
+  const removed = service.remove(session("session-a", "story-1"), {
+    sessionTriggerId: applied.sessionTriggerId,
+  });
+  assert.equal(removed.removed, true);
+  assert.equal(removed.absent, false);
+  assert.deepEqual(removed.snapshot.triggers, []);
+  assert.equal(store.getSessionTrigger(applied.sessionTriggerId!), undefined);
+  assert.equal(store.getTemplate(template.templateId)?.name, "Template survives");
+
+  const repeated = service.remove(session("session-a", "story-1"), {
+    sessionTriggerId: applied.sessionTriggerId,
+  });
+  assert.equal(repeated.removed, false);
+  assert.equal(repeated.absent, true);
+  assert.deepEqual(changes, ["created:session-a", "removed:session-a"]);
+});

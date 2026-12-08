@@ -1288,7 +1288,15 @@
   box-shadow: inset 0 0 0 2px var(--focus-ring);
 }
 
+.session-ai-compact-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
 .session-ai-compact-title {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   color: inherit;
@@ -1297,6 +1305,10 @@
   line-height: 1.3;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.session-ai-compact-label .ai-session-trigger-mark {
+  flex: 0 0 auto;
 }
 
 .session-ai-compact-unread {
@@ -1506,6 +1518,10 @@
 
 .session-ai-state-line {
   gap: 4px;
+}
+
+.session-ai-state-line .ai-session-trigger-mark {
+  align-self: center;
 }
 
 .session-ai-state-line > strong {

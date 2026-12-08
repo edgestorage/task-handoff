@@ -7,6 +7,13 @@ use sha2::{Digest, Sha256};
 use std::sync::LazyLock;
 use uuid::Uuid;
 
+pub(crate) const TASK_HANDOFF_MCP_INSTRUCTIONS: &str = concat!(
+    "TaskHandoff exposes Story and controlled-instance tools. Use the tools available to this AI Session and respect any approval required by the tool.\n\n",
+    "For the Story assigned to this session, you can find, read, and manage indexed documents, list and run preset Actions, manage and run Automations, inspect other active root AI Sessions and their turns, and request human decisions.\n\n",
+    "Other tools can run authorized Agents, manage or use instance-owned TH Mini Apps, request access to the TaskHandoff embedded browser, and request or inspect this instance's Control Plane connections for thctl.\n\n",
+    "Session triggers are automation rules attached to the current AI Session. They watch a schedule, file changes, status changes or new messages in another AI session, or script results, and when a condition fires they send the configured prompt into this session so the agent can continue the work automatically. A trigger can be a temporary task or an independent copy created from a reusable template, and it is bounded by cooldown, busy policy, concurrency, max runs, and expiry. All operations act on the trusted current Session; never provide a Session or target id.",
+);
+
 static TOOL_DEFINITIONS: LazyLock<Vec<Value>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("story_agent_tool_definitions.json"))
         .expect("the MCP tool definitions are valid JSON")
@@ -81,7 +88,19 @@ async fn invoke_for_session(
         arguments,
         call_id,
     } = invocation;
-    if tool.is_browser() {
+    if tool == AiSessionAgentToolName::ListSessionTriggers {
+        crate::session_trigger_agent_tools::list_session_triggers(state, session)
+    } else if tool == AiSessionAgentToolName::SetSessionTrigger {
+        let request_id = invocation_request_id(provider, provider_session_id, call_id);
+        crate::session_trigger_agent_tools::set_session_trigger(
+            state,
+            session,
+            arguments,
+            &request_id,
+        )
+    } else if tool == AiSessionAgentToolName::RemoveSessionTrigger {
+        crate::session_trigger_agent_tools::remove_session_trigger(state, session, arguments)
+    } else if tool.is_browser() {
         let request_id = invocation_request_id(provider, provider_session_id, call_id);
         crate::browser_agent_tools::invoke(state, session, tool, arguments, &request_id).await
     } else if tool == AiSessionAgentToolName::ThctlInstanceConnection {
@@ -154,6 +173,8 @@ pub fn required_thread_id_for(
                 "Browser"
             } else if tool.is_thctl_instance() {
                 "instance thctl"
+            } else if tool.is_session_trigger() {
+                "Session trigger"
             } else {
                 "Story"
             };
@@ -421,6 +442,67 @@ mod tests {
     }
 
     #[test]
+    fn session_trigger_tools_do_not_accept_model_owned_target_identity() {
+        assert!(validate_tool_arguments("list_session_triggers", &json!({})).is_ok());
+        assert!(validate_tool_arguments(
+            "set_session_trigger",
+            &json!({
+                "name": "Follow up",
+                "source": { "type": "schedule", "scheduleKind": "interval", "intervalMs": 60000 },
+                "action": { "promptTemplate": "Continue" },
+                "maxRuns": 1
+            })
+        )
+        .is_ok());
+        assert!(validate_tool_arguments(
+            "set_session_trigger",
+            &json!({
+                "name": "Forged target",
+                "source": { "type": "schedule", "scheduleKind": "interval", "intervalMs": 60000 },
+                "action": { "promptTemplate": "Continue" },
+                "target": { "type": "ai-session", "aiSessionId": "ses_forged" }
+            })
+        )
+        .is_err());
+        assert!(validate_tool_output(
+            "set_session_trigger",
+            &json!({
+                "created": false,
+                "updated": true,
+                "settled": true,
+                "sessionTriggerId": "stg_0000000000001",
+                "snapshot": { "revision": 1, "sessionId": "ses_0000000000001", "triggers": [] }
+            })
+        )
+        .is_ok());
+        assert!(validate_tool_arguments(
+            "set_session_trigger",
+            &json!({ "sessionTriggerId": "stg_0000000000001", "name": "Edited" })
+        )
+        .is_ok());
+        assert!(validate_tool_arguments(
+            "remove_session_trigger",
+            &json!({ "sessionTriggerId": "stg_0000000000001" })
+        )
+        .is_ok());
+        assert!(validate_tool_arguments(
+            "remove_session_trigger",
+            &json!({ "sessionTriggerId": "stg_0000000000001", "target": { "type": "ai-session", "aiSessionId": "ses_forged" } })
+        )
+        .is_err());
+        assert!(validate_tool_output(
+            "remove_session_trigger",
+            &json!({
+                "removed": false,
+                "absent": true,
+                "sessionTriggerId": "stg_0000000000001",
+                "snapshot": { "revision": 1, "sessionId": "ses_0000000000001", "triggers": [] }
+            })
+        )
+        .is_ok());
+    }
+
+    #[test]
     fn codex_identity_comes_only_from_trusted_thread_metadata() {
         let meta = json!({
             "threadId": "thread-1",
@@ -474,6 +556,7 @@ mod tests {
                 "th_mini_app_list",
                 "th_mini_app_describe",
                 "th_mini_app_read",
+                "list_session_triggers",
             ]
         );
     }

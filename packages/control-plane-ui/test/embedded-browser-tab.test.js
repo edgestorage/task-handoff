@@ -298,6 +298,15 @@ test("embedded browser device mode resizes the real guest and mirrors Agent emul
   assert.match(preload, /task-handoff:browser-device-metrics-changed/);
 });
 
+test("device mode compensates the desktop interface zoom for the guest surface", () => {
+  const browser = source("instance-detail/EmbeddedBrowserTab.vue");
+  assert.match(browser, /:style="deviceGuestStyle"/);
+  assert.match(browser, /const deviceGuestStyle = computed<CSSProperties>\(\(\) => \([\s\S]*?deviceMode\.value && hostZoomFactor\.value !== 1[\s\S]*?transform: `scale\(\$\{hostZoomFactor\.value\}\)`/);
+  assert.match(browser, /onDesktopZoomChanged\(\(state\) => \{[\s\S]*?hostZoomFactor\.value = state\.factor/);
+  assert.match(browser, /const zoomState = await getDesktopZoomState\(\);[\s\S]*?hostZoomFactor\.value = zoomState\.factor/);
+  assert.match(browser, /removeHostZoomListener\?\.\(\)/);
+});
+
 test("connected contexts stay in the pages menu and are not shown on the start page", () => {
   const browser = source("instance-detail/EmbeddedBrowserTab.vue");
   assert.match(browser, /t\("sessions\.browser\.browserContexts"\)/);

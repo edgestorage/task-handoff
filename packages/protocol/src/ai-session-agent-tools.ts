@@ -4,12 +4,14 @@ import { BROWSER_AGENT_TOOL_NAMES, BrowserAgentToolNameSchema } from "./browser-
 import { TH_MINI_APP_AGENT_TOOL_NAMES, ThMiniAppAgentToolNameSchema } from "./th-mini-app-agent-tools.ts";
 import { STORY_AGENT_TOOL_NAMES, StoryAgentToolNameSchema } from "./story-agent-tools.ts";
 import { THCTL_INSTANCE_AGENT_TOOL_NAMES, ThctlInstanceAgentToolNameSchema } from "./thctl-instance-agent-tools.ts";
+import { SESSION_TRIGGER_AGENT_TOOL_NAMES, SessionTriggerAgentToolNameSchema } from "./session-trigger-agent-tools.ts";
 
 export const AI_SESSION_AGENT_TOOL_NAMES = [
   ...STORY_AGENT_TOOL_NAMES,
   ...TH_MINI_APP_AGENT_TOOL_NAMES,
   ...AGENT_INVOCATION_TOOL_NAMES,
   ...BROWSER_AGENT_TOOL_NAMES,
+  ...SESSION_TRIGGER_AGENT_TOOL_NAMES,
   ...THCTL_INSTANCE_AGENT_TOOL_NAMES,
 ] as const;
 
@@ -18,6 +20,7 @@ export const AiSessionAgentToolNameSchema = z.union([
   ThMiniAppAgentToolNameSchema,
   AgentInvocationToolNameSchema,
   BrowserAgentToolNameSchema,
+  SessionTriggerAgentToolNameSchema,
   ThctlInstanceAgentToolNameSchema,
 ]);
 export type AiSessionAgentToolName = z.infer<typeof AiSessionAgentToolNameSchema>;

@@ -85,6 +85,7 @@ export type ControlledInstanceSnapshot = {
   };
   aiSessionsStreamId?: string;
   aiSessionsRevision?: number;
+  triggers?: Record<string, unknown>;
 };
 
 export type SnapshotProvider = () => Promise<ControlledInstanceSnapshot>;
@@ -494,6 +495,7 @@ export class NodeAgentRegistrationClient {
         aiSessions: snapshot.aiSessions,
         aiSessionsStreamId: snapshot.aiSessionsStreamId,
         aiSessionsRevision: snapshot.aiSessionsRevision,
+        triggers: snapshot.triggers,
         workspace: snapshot.workspace,
         processIncarnationId: this.processIncarnationId,
       }, this.nodeAgentProtocolVersion);

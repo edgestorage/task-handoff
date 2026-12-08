@@ -11,7 +11,19 @@ import {
 // than to authentication.
 export type ControlPlaneDatabase = ControlPlaneDatabaseRepository;
 
-const collectionMutationMethods = new Set(["put", "delete", "putIfRevision", "insert", "append", "deleteIfCiphertext", "deleteForNode"]);
+const collectionMutationMethods = new Set([
+  "put",
+  "delete",
+  "putIfRevision",
+  "insert",
+  "append",
+  "deleteIfCiphertext",
+  "deleteForNode",
+  "syncInstanceSnapshot",
+  "deleteInstance",
+  "recordTemplateChange",
+  "putTemplateSnapshot",
+]);
 
 function normalizeDatabaseMutationError(error: unknown) {
   let current: unknown = error;

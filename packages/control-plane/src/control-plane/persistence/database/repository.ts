@@ -1,6 +1,14 @@
 import type { z } from "zod";
+import type { SessionTriggerMemberDirectorySnapshot, TriggerTemplate } from "@task-handoff/protocol/triggers";
 import type { DesktopTurnRepository } from "../../remote-desktop/turn-record.ts";
 import { databaseStartupError } from "./migrations.ts";
+import type {
+  TriggerCatalogChangeRecord,
+  TriggerSessionPresenceRecord,
+  TriggerTemplateSnapshotRecord,
+  TriggerTemplateMemberRecord,
+} from "./trigger-catalog-records.ts";
+import type { ControlPlaneTriggerTemplateRecord } from "./trigger-template-records.ts";
 import {
   p0RecordSchemas,
   type ChatBridgeRecord,
@@ -115,6 +123,35 @@ export type ControlPlaneThctlInstanceApprovalCollection = {
   deleteForUser(userId: string): Promise<number>;
 };
 
+export type ControlPlaneTriggerCatalogSyncResult = {
+  applied: boolean;
+  revision: number;
+};
+
+export type ControlPlaneTriggerCatalogDeleteResult = {
+  deleted: boolean;
+  revision: number;
+};
+
+export type ControlPlaneTriggerCatalogTemplateChangeResult = {
+  changed: boolean;
+  revision: number;
+};
+
+export type ControlPlaneTriggerCatalogRepository = {
+  getRevision(): Promise<number>;
+  listTemplateMembers(): Promise<TriggerTemplateMemberRecord[]>;
+  listTemplateSnapshots(): Promise<TriggerTemplateSnapshotRecord[]>;
+  listPresence(): Promise<TriggerSessionPresenceRecord[]>;
+  listChangesSince(revision: number): Promise<TriggerCatalogChangeRecord[]>;
+  putTemplateSnapshot(template: TriggerTemplate): Promise<TriggerTemplateSnapshotRecord>;
+  recordTemplateChange(templateId: string): Promise<ControlPlaneTriggerCatalogTemplateChangeResult>;
+  syncInstanceSnapshot(instanceId: string, snapshot: SessionTriggerMemberDirectorySnapshot): Promise<ControlPlaneTriggerCatalogSyncResult>;
+  deleteInstance(instanceId: string): Promise<ControlPlaneTriggerCatalogDeleteResult>;
+};
+
+export type ControlPlaneTriggerTemplateCollection = ControlPlaneRecordCollection<ControlPlaneTriggerTemplateRecord>;
+
 export type ControlPlaneDatabaseRepository = {
   readonly dialect: "sqlite" | "postgresql";
   readonly users: ControlPlaneRecordCollection<UserAccountRecord>;
@@ -137,6 +174,8 @@ export type ControlPlaneDatabaseRepository = {
   readonly gitAudit: ControlPlaneGitAuditCollection;
   readonly cloudDeviceTrust: ControlPlaneCloudDeviceTrustRepository;
   readonly thctlInstanceApprovals: ControlPlaneThctlInstanceApprovalCollection;
+  readonly triggerTemplates: ControlPlaneTriggerTemplateCollection;
+  readonly triggerCatalog: ControlPlaneTriggerCatalogRepository;
   readonly desktopTurn: DesktopTurnRepository;
   metadata(): Promise<ControlPlaneUserStoreMetadata>;
   putMetadata(metadata: ControlPlaneUserStoreMetadata): Promise<void>;

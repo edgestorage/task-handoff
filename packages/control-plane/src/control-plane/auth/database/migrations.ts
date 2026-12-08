@@ -239,6 +239,160 @@ CREATE TABLE cp_git_audit (
 CREATE INDEX cp_git_audit_created_idx ON cp_git_audit(created_at);
 `;
 
+const sqliteTriggerCatalog = `
+CREATE TABLE cp_trigger_template_members (
+  instance_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  session_trigger_id TEXT NOT NULL,
+  template_id TEXT NOT NULL,
+  definition_hash TEXT NOT NULL,
+  state TEXT NOT NULL,
+  lifecycle TEXT NOT NULL CHECK(lifecycle = 'template'),
+  target TEXT NOT NULL,
+  instance_revision INTEGER NOT NULL CHECK(instance_revision >= 0),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (instance_id, session_id, session_trigger_id)
+);
+CREATE INDEX cp_trigger_template_members_template_idx ON cp_trigger_template_members(template_id);
+CREATE INDEX cp_trigger_template_members_instance_idx ON cp_trigger_template_members(instance_id);
+
+CREATE TABLE cp_session_trigger_presence (
+  instance_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  active INTEGER NOT NULL CHECK(active IN (0,1)),
+  instance_revision INTEGER NOT NULL CHECK(instance_revision >= 0),
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (instance_id, session_id)
+);
+CREATE INDEX cp_session_trigger_presence_instance_idx ON cp_session_trigger_presence(instance_id);
+
+CREATE TABLE cp_trigger_instance_catalog_revisions (
+  instance_id TEXT PRIMARY KEY NOT NULL,
+  revision INTEGER NOT NULL CHECK(revision >= 0),
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE cp_trigger_catalog_revisions (
+  scope TEXT PRIMARY KEY NOT NULL,
+  revision INTEGER NOT NULL CHECK(revision >= 0)
+);
+
+CREATE TABLE cp_trigger_catalog_changes (
+  revision INTEGER NOT NULL CHECK(revision >= 0),
+  sequence INTEGER NOT NULL CHECK(sequence >= 0),
+  kind TEXT NOT NULL CHECK(kind IN ('template','presence')),
+  action TEXT NOT NULL CHECK(action IN ('upsert','remove')),
+  template_id TEXT,
+  instance_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  session_trigger_id TEXT,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (revision, sequence)
+);
+CREATE INDEX cp_trigger_catalog_changes_revision_idx ON cp_trigger_catalog_changes(revision);
+`;
+
+const sqliteTriggerTemplateSnapshots = `
+CREATE TABLE cp_trigger_template_snapshots (
+  template_id TEXT PRIMARY KEY NOT NULL,
+  template TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+`;
+
+const sqliteTriggerTemplates = `
+CREATE TABLE cp_trigger_templates (
+  id TEXT PRIMARY KEY NOT NULL,
+  config_hash TEXT NOT NULL,
+  name TEXT NOT NULL,
+  description TEXT,
+  source TEXT NOT NULL,
+  action TEXT NOT NULL,
+  policy TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX cp_trigger_templates_config_hash_idx ON cp_trigger_templates(config_hash);
+`;
+
+const postgresqlTriggerCatalog = `
+CREATE TABLE cp_trigger_template_members (
+  instance_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  session_trigger_id TEXT NOT NULL,
+  template_id TEXT NOT NULL,
+  definition_hash TEXT NOT NULL,
+  state TEXT NOT NULL,
+  lifecycle TEXT NOT NULL CHECK(lifecycle = 'template'),
+  target JSONB NOT NULL,
+  instance_revision BIGINT NOT NULL CHECK(instance_revision >= 0),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (instance_id, session_id, session_trigger_id)
+);
+CREATE INDEX cp_trigger_template_members_template_idx ON cp_trigger_template_members(template_id);
+CREATE INDEX cp_trigger_template_members_instance_idx ON cp_trigger_template_members(instance_id);
+
+CREATE TABLE cp_session_trigger_presence (
+  instance_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  active BOOLEAN NOT NULL,
+  instance_revision BIGINT NOT NULL CHECK(instance_revision >= 0),
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (instance_id, session_id)
+);
+CREATE INDEX cp_session_trigger_presence_instance_idx ON cp_session_trigger_presence(instance_id);
+
+CREATE TABLE cp_trigger_instance_catalog_revisions (
+  instance_id TEXT PRIMARY KEY NOT NULL,
+  revision BIGINT NOT NULL CHECK(revision >= 0),
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE cp_trigger_catalog_revisions (
+  scope TEXT PRIMARY KEY NOT NULL,
+  revision BIGINT NOT NULL CHECK(revision >= 0)
+);
+
+CREATE TABLE cp_trigger_catalog_changes (
+  revision BIGINT NOT NULL CHECK(revision >= 0),
+  sequence INTEGER NOT NULL CHECK(sequence >= 0),
+  kind TEXT NOT NULL CHECK(kind IN ('template','presence')),
+  action TEXT NOT NULL CHECK(action IN ('upsert','remove')),
+  template_id TEXT,
+  instance_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  session_trigger_id TEXT,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (revision, sequence)
+);
+CREATE INDEX cp_trigger_catalog_changes_revision_idx ON cp_trigger_catalog_changes(revision);
+`;
+
+const postgresqlTriggerTemplateSnapshots = `
+CREATE TABLE cp_trigger_template_snapshots (
+  template_id TEXT PRIMARY KEY NOT NULL,
+  template JSONB NOT NULL,
+  updated_at TEXT NOT NULL
+);
+`;
+
+const postgresqlTriggerTemplates = `
+CREATE TABLE cp_trigger_templates (
+  id TEXT PRIMARY KEY NOT NULL,
+  config_hash TEXT NOT NULL,
+  name TEXT NOT NULL,
+  description TEXT,
+  source JSONB NOT NULL,
+  action JSONB NOT NULL,
+  policy JSONB NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX cp_trigger_templates_config_hash_idx ON cp_trigger_templates(config_hash);
+`;
+
 export const sqliteMigrations = [
   migration("0001_user_access", sqliteInitial),
   migration("0002_p0_persistence", sqliteP0Persistence),
@@ -388,6 +542,9 @@ CREATE TABLE cp_thctl_instance_approvals (
 );
 CREATE INDEX cp_thctl_instance_approvals_user_idx ON cp_thctl_instance_approvals(user_id);
 `),
+  migration("0016_trigger_catalog", sqliteTriggerCatalog),
+  migration("0017_trigger_template_snapshots", sqliteTriggerTemplateSnapshots),
+  migration("0018_trigger_templates", sqliteTriggerTemplates),
 ];
 export const postgresqlMigrations = [
   migration("0001_user_access", postgresqlInitial),
@@ -496,4 +653,7 @@ CREATE TABLE cp_thctl_instance_approvals (
 );
 CREATE INDEX cp_thctl_instance_approvals_user_idx ON cp_thctl_instance_approvals(user_id);
 `),
+  migration("0016_trigger_catalog", postgresqlTriggerCatalog),
+  migration("0017_trigger_template_snapshots", postgresqlTriggerTemplateSnapshots),
+  migration("0018_trigger_templates", postgresqlTriggerTemplates),
 ];

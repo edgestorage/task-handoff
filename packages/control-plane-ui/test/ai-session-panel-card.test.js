@@ -404,7 +404,7 @@ test("instance and board AI session cards expose their toolbar actions from one 
   assert.match(contextMenu, /<ContextMenuSubTrigger class="ai-session-context-menu-item">/);
   assert.match(contextMenu, /@select="\$emit\('openApp'\)"/);
   assert.match(contextMenu, /@select="\$emit\('closeSession'\)"/);
-  assert.match(contextMenu, /@select="\$emit\('toggleTrigger', trigger\.configHash\)"/);
+  assert.match(contextMenu, /@select="\$emit\('toggleTrigger', trigger\.definitionHash\)"/);
   assert.match(contextMenu, /:global\(\.ai-session-context-menu\)[\s\S]*background: var\(--surface-inset\)/);
   assert.match(contextSubMenu, /<ContextMenuPortal>[\s\S]*<ContextMenuSubContent/);
   assert.match(dropdownSubMenu, /<DropdownMenuPortal>[\s\S]*<DropdownMenuSubContent/);

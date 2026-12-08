@@ -360,7 +360,7 @@ test("trigger commands create, bind, update, remove and run triggers", async () 
   assert.equal(removed.code, 0, removed.stderr());
   const ran = await run(fake, store, ["trigger", "run", "instance_fake001", "trg_fake000000000000000001", "--yes", "--json"]);
   assert.equal(ran.code, 0, ran.stderr());
-  assert.equal(JSON.parse(ran.stdout()).status, "queued");
+  assert.equal(JSON.parse(ran.stdout()).run.status, "running");
 
   const invalidFile = path.join(path.dirname(store.file), "invalid-trigger.json");
   fs.writeFileSync(invalidFile, JSON.stringify({ name: "missing source" }));

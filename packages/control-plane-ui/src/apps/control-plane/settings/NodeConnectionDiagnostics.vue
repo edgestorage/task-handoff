@@ -90,7 +90,7 @@ onScopeDispose(() => {
   display: grid;
   gap: 7px;
   padding-bottom: 10px;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--line-subtle);
 }
 
 .node-event-transport-title,

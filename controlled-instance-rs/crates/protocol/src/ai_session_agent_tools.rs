@@ -32,6 +32,9 @@ pub const AI_SESSION_AGENT_TOOL_NAMES: &[&str] = &[
     "th_mini_app_debug_access",
     "agent_run",
     "browser_cdp_access",
+    "list_session_triggers",
+    "set_session_trigger",
+    "remove_session_trigger",
     "thctl_instance_connection",
 ];
 
@@ -48,6 +51,11 @@ pub const TH_MINI_APP_AGENT_TOOL_NAMES: &[&str] = &[
     "th_mini_app_debug_access",
 ];
 pub const THCTL_INSTANCE_AGENT_TOOL_NAMES: &[&str] = &["thctl_instance_connection"];
+pub const SESSION_TRIGGER_AGENT_TOOL_NAMES: &[&str] = &[
+    "list_session_triggers",
+    "set_session_trigger",
+    "remove_session_trigger",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -79,6 +87,9 @@ pub enum AiSessionAgentToolName {
     ThMiniAppDebugAccess,
     AgentRun,
     BrowserCdpAccess,
+    ListSessionTriggers,
+    SetSessionTrigger,
+    RemoveSessionTrigger,
     ThctlInstanceConnection,
 }
 
@@ -111,6 +122,9 @@ impl AiSessionAgentToolName {
         Self::ThMiniAppDebugAccess,
         Self::AgentRun,
         Self::BrowserCdpAccess,
+        Self::ListSessionTriggers,
+        Self::SetSessionTrigger,
+        Self::RemoveSessionTrigger,
         Self::ThctlInstanceConnection,
     ];
 
@@ -143,6 +157,9 @@ impl AiSessionAgentToolName {
             Self::ThMiniAppDebugAccess => "th_mini_app_debug_access",
             Self::AgentRun => "agent_run",
             Self::BrowserCdpAccess => "browser_cdp_access",
+            Self::ListSessionTriggers => "list_session_triggers",
+            Self::SetSessionTrigger => "set_session_trigger",
+            Self::RemoveSessionTrigger => "remove_session_trigger",
             Self::ThctlInstanceConnection => "thctl_instance_connection",
         }
     }
@@ -168,6 +185,10 @@ impl AiSessionAgentToolName {
                 | Self::ThMiniAppUpdate
                 | Self::ThMiniAppDebugAccess
         )
+    }
+
+    pub fn is_session_trigger(self) -> bool {
+        SESSION_TRIGGER_AGENT_TOOL_NAMES.contains(&self.as_str())
     }
 }
 
@@ -205,6 +226,9 @@ mod tests {
         assert!(names.contains("th_mini_app_create"));
         assert!(names.contains("th_mini_app_debug_access"));
         assert!(names.contains("agent_run"));
+        assert!(names.contains("list_session_triggers"));
+        assert!(names.contains("set_session_trigger"));
+        assert!(names.contains("remove_session_trigger"));
         assert!(names.contains("thctl_instance_connection"));
     }
 

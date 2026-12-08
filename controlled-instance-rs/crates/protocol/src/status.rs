@@ -194,6 +194,8 @@ pub struct FeatureCapabilities {
     pub ai_session_conversation_attachments: AiSessionConversationAttachmentCapabilities,
     pub ai_session_providers: Vec<AiSessionProviderCapability>,
     pub instance_shell: InstanceShellCapabilities,
+    #[serde(default)]
+    pub triggers: TriggerCapabilities,
     #[serde(
         default,
         deserialize_with = "crate::deserialize_th_mini_app_capabilities"
@@ -229,6 +231,23 @@ pub struct FeatureCapabilities {
 pub struct ModelRelayCapabilities {
     pub protocols: Vec<String>,
     pub streaming: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct TriggerCapabilities {
+    pub templates: bool,
+    pub session_triggers: bool,
+    pub max_runs: bool,
+    pub expiry: bool,
+    pub source_session: bool,
+    pub message_events: bool,
+    pub script: bool,
+    pub template_propagation: bool,
+    pub cross_instance: bool,
+    pub revisioned_events: bool,
+    pub member_catalog: bool,
+    pub session_presence: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -556,6 +575,52 @@ mod tests {
         let current: ControlledInstanceCapabilities =
             serde_json::from_value(current_value).expect("current capabilities");
         assert!(current.features.ai_session_creation_mentions);
+    }
+
+    #[test]
+    fn missing_trigger_capabilities_disable_only_trigger_features() {
+        let mut legacy_value = serde_json::to_value(ControlledInstanceCapabilities::default())
+            .expect("default capabilities");
+        legacy_value["features"]
+            .as_object_mut()
+            .expect("features object")
+            .remove("triggers");
+        legacy_value["features"]["tty"] = serde_json::json!(true);
+
+        let legacy: ControlledInstanceCapabilities =
+            serde_json::from_value(legacy_value).expect("legacy capabilities without triggers");
+        assert!(legacy.features.tty);
+        assert_eq!(legacy.features.triggers, TriggerCapabilities::default());
+    }
+
+    #[test]
+    fn partial_trigger_capabilities_default_missing_fields_to_false() {
+        let mut value = serde_json::to_value(ControlledInstanceCapabilities::default())
+            .expect("default capabilities");
+        value["features"]["triggers"] = serde_json::json!({ "templates": true });
+
+        let capabilities: ControlledInstanceCapabilities =
+            serde_json::from_value(value).expect("partial trigger capabilities");
+        assert!(capabilities.features.triggers.templates);
+        assert!(!capabilities.features.triggers.session_triggers);
+        assert!(!capabilities.features.triggers.revisioned_events);
+    }
+
+    #[test]
+    fn future_trigger_capability_fields_are_ignored_without_enabling_known_domains() {
+        let mut value = serde_json::to_value(ControlledInstanceCapabilities::default())
+            .expect("default capabilities");
+        value["features"]["triggers"] = serde_json::json!({
+            "sessionTriggers": true,
+            "revisionedEvents": true,
+            "futureTriggerCapability": true
+        });
+
+        let capabilities: ControlledInstanceCapabilities =
+            serde_json::from_value(value).expect("future capability fields");
+        assert!(capabilities.features.triggers.session_triggers);
+        assert!(capabilities.features.triggers.revisioned_events);
+        assert!(!capabilities.features.triggers.script);
     }
 
     #[test]

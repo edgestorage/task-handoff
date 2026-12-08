@@ -42,6 +42,9 @@ test("database setup uses canonical ordered cp-prefixed migrations per dialect",
       "0013_model_pending_node_edits",
       "0014_model_provider_capabilities",
       "0015_thctl_instance_approvals",
+      "0016_trigger_catalog",
+      "0017_trigger_template_snapshots",
+      "0018_trigger_templates",
     ]);
     assert.doesNotMatch(migrations[0]!.sql, /control_plane_/);
     assert.match(migrations[0]!.sql, /CREATE TABLE cp_user_access_grants/);
@@ -61,6 +64,15 @@ test("database setup uses canonical ordered cp-prefixed migrations per dialect",
     const thctlApprovalMigration = migrations.find((migration) => migration.id === "0015_thctl_instance_approvals")!;
     assert.match(thctlApprovalMigration.sql, /CREATE TABLE cp_thctl_instance_approvals/);
     assert.match(thctlApprovalMigration.sql, /instance_id TEXT PRIMARY KEY NOT NULL/);
+    const triggerTemplatesMigration = migrations.find((migration) => migration.id === "0016_trigger_catalog")!;
+    assert.match(triggerTemplatesMigration.sql, /CREATE TABLE cp_trigger_template_members/);
+    assert.match(triggerTemplatesMigration.sql, /CREATE TABLE cp_session_trigger_presence/);
+    const triggerTemplateSnapshotsMigration = migrations.find((migration) => migration.id === "0017_trigger_template_snapshots")!;
+    assert.match(triggerTemplatesMigration.sql, /CREATE TABLE cp_trigger_template_members/);
+    assert.match(triggerTemplateSnapshotsMigration.sql, /CREATE TABLE cp_trigger_template_snapshots/);
+    const triggerTemplatesTableMigration = migrations.find((migration) => migration.id === "0018_trigger_templates")!;
+    assert.match(triggerTemplatesTableMigration.sql, /CREATE TABLE cp_trigger_templates/);
+    assert.match(triggerTemplatesTableMigration.sql, /config_hash/);
     if (migrations === postgresqlMigrations) {
       const revisionMigration = migrations.find((migration) => migration.id === "0011_cloud_device_trust_revision_bigint")!;
       assert.match(revisionMigration.sql, /ALTER COLUMN revision TYPE BIGINT/);
@@ -254,7 +266,14 @@ test("fresh user store defaults to SQLite and initializes canonical system roles
         "cp_node_pairing_revocations",
         "cp_nodes",
         "cp_roles",
+        "cp_session_trigger_presence",
         "cp_thctl_instance_approvals",
+        "cp_trigger_catalog_changes",
+        "cp_trigger_catalog_revisions",
+        "cp_trigger_instance_catalog_revisions",
+        "cp_trigger_template_members",
+        "cp_trigger_template_snapshots",
+        "cp_trigger_templates",
         "cp_user_access_grants",
         "cp_user_audit",
         "cp_user_roles",

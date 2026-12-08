@@ -94,7 +94,7 @@ export function TriggerForm({ initial = emptyTriggerDraft(), submitLabel, onSubm
             {draft.scheduleKind === 'interval' ? <View style={styles.intervalRow}>
               <Field compact keyboard="number-pad" label={t('triggers.form.interval')} onChange={(value) => set('intervalValue', value)} required value={draft.intervalValue} />
               <SegmentedChoices compact onSelect={(value) => set('intervalUnit', value as TriggerFormDraft['intervalUnit'])} options={intervalUnitOptions(t)} selected={draft.intervalUnit} />
-            </View> : <>
+            </View> : draft.scheduleKind === 'once' ? <Field autoCapitalize="none" label={t('triggers.form.onceAt')} maxLength={40} onChange={(value) => set('onceAt', value)} placeholder="2026-12-08T09:00:00Z" required value={draft.onceAt} /> : <>
               <Field autoCapitalize="none" label={t('triggers.form.time')} maxLength={5} onChange={(value) => set('timeOfDay', value)} placeholder="09:00" required value={draft.timeOfDay} />
               <Field autoCapitalize="none" label={t('triggers.form.timezone')} maxLength={120} onChange={(value) => set('timezone', value)} placeholder="Asia/Shanghai" required value={draft.timezone} />
               {draft.scheduleKind === 'weekly' ? <ChipSelect label={t('triggers.form.weekdays')} onChange={(values) => set('weekdays', values.map(Number))} options={weekdayOptions(t)} selected={draft.weekdays.map(String)} /> : null}
@@ -104,10 +104,16 @@ export function TriggerForm({ initial = emptyTriggerDraft(), submitLabel, onSubm
             <Field autoCapitalize="none" label={t('triggers.form.globs')} maxLength={500} onChange={(value) => set('globs', value)} placeholder="**/*.ts, **/*.tsx" required value={draft.globs} />
             <Field autoCapitalize="none" label={t('triggers.form.ignore')} maxLength={500} onChange={(value) => set('ignore', value)} placeholder="node_modules/**, .git/**" value={draft.ignore} />
             <Field keyboard="number-pad" label={t('triggers.form.debounce')} onChange={(value) => set('debounceMs', value)} value={draft.debounceMs} />
+          </> : draft.sourceType === 'script' ? <>
+            <Field autoCapitalize="none" label={t('triggers.form.scriptPath')} maxLength={4096} onChange={(value) => set('scriptPath', value)} placeholder="scripts/trigger.sh" required value={draft.scriptPath} />
+            <Field autoCapitalize="none" label={t('triggers.form.scriptArgs')} multiline onChange={(value) => set('scriptArgs', value)} placeholder={t('triggers.form.scriptArgsPlaceholder')} value={draft.scriptArgs} />
+            <Field keyboard="number-pad" label={t('triggers.form.scriptTimeoutMs')} onChange={(value) => set('scriptTimeoutMs', value)} value={draft.scriptTimeoutMs} />
+            <Field keyboard="number-pad" label={t('triggers.form.scriptMaxOutputBytes')} onChange={(value) => set('scriptMaxOutputBytes', value)} value={draft.scriptMaxOutputBytes} />
           </> : <>
             <Field autoCapitalize="none" label={t('triggers.form.agent')} maxLength={80} onChange={(value) => set('agent', value)} placeholder={t('triggers.form.anyAgent')} value={draft.agent} />
             <ChipSelect label={t('triggers.form.statuses')} onChange={(values) => set('statuses', values as TriggerFormDraft['statuses'])} options={statusOptions(t)} selected={draft.statuses} />
             <ChipSelect label={t('triggers.form.phases')} onChange={(values) => set('phases', values as TriggerFormDraft['phases'])} options={phaseOptions(t)} selected={draft.phases} />
+            <ChipSelect label={t('triggers.form.events')} onChange={(values) => set('events', values as TriggerFormDraft['events'])} options={eventOptions(t)} selected={draft.events} />
           </>}
         </Section>
 
@@ -221,7 +227,7 @@ function Field({ autoCapitalize, compact, keyboard, label, maxLength, multiline,
 
 function SourceChoice({ active, description, label, last, onPress, type }: { active: boolean; description: string; label: string; last: boolean; onPress(): void; type: TriggerSourceType }) {
   const { colors } = useMobileTheme();
-  const icon: IconName = type === 'schedule' ? 'time-outline' : type === 'file-change' ? 'folder-outline' : 'sparkles';
+  const icon: IconName = type === 'schedule' ? 'time-outline' : type === 'file-change' ? 'folder-outline' : type === 'script' ? 'terminal-outline' : 'sparkles';
   return <>
     <Pressable
       accessibilityLabel={label}
@@ -279,6 +285,7 @@ function sourceOptions(t: Translate): { description: string; label: string; valu
     { value: 'schedule', label: t('triggers.form.source.schedule'), description: t('triggers.form.source.scheduleDescription') },
     { value: 'file-change', label: t('triggers.form.source.fileChange'), description: t('triggers.form.source.fileChangeDescription') },
     { value: 'ai-session', label: t('triggers.form.source.aiSession'), description: t('triggers.form.source.aiSessionDescription') },
+    { value: 'script', label: t('triggers.form.source.script'), description: t('triggers.form.source.scriptDescription') },
   ];
 }
 
@@ -286,12 +293,13 @@ function sourceSectionTitle(type: TriggerSourceType, t: Translate) {
   return sourceOptions(t).find((option) => option.value === type)?.label || t('triggers.form.source');
 }
 
-function scheduleOptions(t: Translate): Choice[] { return [{ value: 'interval', label: t('triggers.form.schedule.interval') }, { value: 'daily', label: t('triggers.form.schedule.daily') }, { value: 'weekly', label: t('triggers.form.schedule.weekly') }]; }
+function scheduleOptions(t: Translate): Choice[] { return [{ value: 'interval', label: t('triggers.form.schedule.interval') }, { value: 'daily', label: t('triggers.form.schedule.daily') }, { value: 'weekly', label: t('triggers.form.schedule.weekly') }, { value: 'once', label: t('triggers.form.schedule.once') }]; }
 function intervalUnitOptions(t: Translate): Choice[] { return [{ value: 'minute', label: t('triggers.form.unit.minute') }, { value: 'hour', label: t('triggers.form.unit.hour') }, { value: 'day', label: t('triggers.form.unit.day') }, { value: 'week', label: t('triggers.form.unit.week') }]; }
 function busyOptions(t: Translate): Choice[] { return [{ value: 'skip', label: t('triggers.form.busy.skip') }, { value: 'queue', label: t('triggers.form.busy.queue') }]; }
 function weekdayOptions(t: Translate): Choice[] { return [['1', 'monday'], ['2', 'tuesday'], ['3', 'wednesday'], ['4', 'thursday'], ['5', 'friday'], ['6', 'saturday'], ['0', 'sunday']].map(([value, day]) => ({ value, label: t(`triggers.form.weekday.${day}` as Parameters<Translate>[0]) })); }
 function statusOptions(t: Translate): Choice[] { return ['running', 'waiting', 'idle', 'failed'].map((value) => ({ value, label: t(`triggers.form.status.${value}` as Parameters<Translate>[0]) })); }
 function phaseOptions(t: Translate): Choice[] { return ['thinking', 'tool', 'editing', 'approval', 'responding', 'unknown'].map((value) => ({ value, label: t(`triggers.form.phase.${value}` as Parameters<Translate>[0]) })); }
+function eventOptions(t: Translate): Choice[] { return [{ value: 'status', label: t('triggers.form.event.status') }, { value: 'message', label: t('triggers.form.event.message') }]; }
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },

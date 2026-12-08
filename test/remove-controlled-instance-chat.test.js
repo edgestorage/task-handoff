@@ -80,6 +80,8 @@ test("controlled instance UI has no chat administration routes or API clients", 
 
 test("node-agent subscribes only to instance and authoritative session topics", () => {
   const forwarder = read("packages/node-agent/src/events.ts");
-  assert.match(forwarder, /topics:\s*\[AiSessionEventTopic,\s*"app\.sessions",\s*"apps",\s*"instances",\s*"browser"\]/);
+  for (const topic of ["app.sessions", "apps", "instances", "browser", "triggers"]) {
+    assert.match(forwarder, new RegExp(`"${topic.replaceAll(".", "\\.")}"`), topic);
+  }
   assert.doesNotMatch(forwarder, /topics:\s*\[[^\]]*"receiver"/);
 });

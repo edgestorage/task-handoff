@@ -186,9 +186,12 @@ async function copyPrompt() {
   }, 1_500);
 }
 
-watch(() => middleAdjustments.value.length, (length) => {
-  if (!length) historyExpanded.value = false;
-});
+watch(
+  () => messages.value.map((message) => `${message.id}\u0000${message.text}`).join("\u0001"),
+  () => {
+    historyExpanded.value = false;
+  },
+);
 
 onBeforeUnmount(() => {
   clearTimeout(copiedTimer);

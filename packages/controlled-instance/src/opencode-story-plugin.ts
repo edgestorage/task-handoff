@@ -22,6 +22,12 @@ import {
   THCTL_INSTANCE_AGENT_TOOL_SCHEMAS,
   type ThctlInstanceAgentToolName,
 } from "@task-handoff/protocol/thctl-instance-agent-tools";
+import {
+  SESSION_TRIGGER_AGENT_TOOL_DESCRIPTIONS,
+  SESSION_TRIGGER_AGENT_TOOL_NAMES,
+  SESSION_TRIGGER_AGENT_TOOL_SCHEMAS,
+  type SessionTriggerAgentToolName,
+} from "@task-handoff/protocol/session-trigger-agent-tools";
 
 type OpenCodeToolContext = {
   sessionID: string;
@@ -35,7 +41,7 @@ type PluginOptions = {
   fetch?: typeof globalThis.fetch;
 };
 
-async function invoke(options: PluginOptions, tool: StoryAgentToolName | ThMiniAppAgentToolName | AgentInvocationToolName | BrowserAgentToolName | ThctlInstanceAgentToolName, args: unknown, context: OpenCodeToolContext) {
+async function invoke(options: PluginOptions, tool: StoryAgentToolName | ThMiniAppAgentToolName | AgentInvocationToolName | BrowserAgentToolName | SessionTriggerAgentToolName | ThctlInstanceAgentToolName, args: unknown, context: OpenCodeToolContext) {
   const endpoint = options.endpoint?.trim();
   const token = options.token?.trim();
   if (!endpoint || !token) throw new Error("TaskHandoff Story tools are not configured.");
@@ -89,6 +95,11 @@ export function createOpenCodeStoryPlugin(options: PluginOptions = {
         args: {},
         execute: (args: unknown, context: OpenCodeToolContext) => invoke(options, name, args, context),
       }] as const),
+      ...SESSION_TRIGGER_AGENT_TOOL_NAMES.map((name) => [name, {
+        description: SESSION_TRIGGER_AGENT_TOOL_DESCRIPTIONS[name],
+        args: inputShape(name),
+        execute: (args: unknown, context: OpenCodeToolContext) => invoke(options, name, args, context),
+      }] as const),
       ...(instanceConnectionsEnabled ? [
         ["thctl_instance_connection", {
           description: THCTL_INSTANCE_AGENT_TOOL_DESCRIPTIONS.thctl_instance_connection,
@@ -100,10 +111,12 @@ export function createOpenCodeStoryPlugin(options: PluginOptions = {
   });
 }
 
-function inputShape(name: StoryAgentToolName | ThMiniAppAgentToolName) {
+function inputShape(name: StoryAgentToolName | ThMiniAppAgentToolName | SessionTriggerAgentToolName) {
   const schema = name.startsWith("th_mini_app_")
     ? TH_MINI_APP_AGENT_TOOL_SCHEMAS[name as ThMiniAppAgentToolName].input
-    : STORY_AGENT_TOOL_SCHEMAS[name as StoryAgentToolName].input;
+    : name === "list_session_triggers" || name === "set_session_trigger" || name === "remove_session_trigger"
+      ? SESSION_TRIGGER_AGENT_TOOL_SCHEMAS[name].input
+      : STORY_AGENT_TOOL_SCHEMAS[name as StoryAgentToolName].input;
   if (!(schema instanceof z.ZodObject)) throw new Error(`Story tool ${name} input must be an object schema.`);
   return schema.shape;
 }

@@ -1,18 +1,35 @@
-import type { ControlPlaneTriggers } from '@task-handoff/protocol/triggers';
+import type { ControlPlaneTriggerTemplate, ControlPlaneTriggers, SessionTrigger } from '@task-handoff/protocol/triggers';
+import type { SessionTriggerProjection } from '@task-handoff/control-plane-client';
 
 export type MobileTriggerState = {
   controlPlaneId: string;
   snapshot: ControlPlaneTriggers;
+  templates?: ControlPlaneTriggerTemplate[];
+  templatesLoaded: boolean;
   phase: 'idle' | 'loading' | 'ready' | 'stale' | 'offline' | 'error';
   canMutate: boolean;
+  error?: string;
+};
+
+export type MobileSessionTriggerState = {
+  controlPlaneId: string;
+  instanceId: string;
+  sessionId: string;
+  projection?: SessionTriggerProjection;
+  phase: 'idle' | 'loading' | 'ready' | 'stale' | 'error';
   error?: string;
 };
 
 const emptySnapshot = (): ControlPlaneTriggers => ({ updatedAt: new Date(0).toISOString(), triggers: [] });
 type Listener = () => void;
 
+function sessionKey(controlPlaneId: string, instanceId: string, sessionId: string) {
+  return JSON.stringify([controlPlaneId, instanceId, sessionId]);
+}
+
 export class MobileTriggerStore {
   private readonly states = new Map<string, MobileTriggerState>();
+  private readonly sessionStates = new Map<string, MobileSessionTriggerState>();
   private readonly listeners = new Map<string, Set<Listener>>();
   private readonly generations = new Map<string, number>();
 
@@ -21,7 +38,7 @@ export class MobileTriggerStore {
   state(controlPlaneId: string) {
     const existing = this.states.get(controlPlaneId);
     if (existing) return existing;
-    const initial: MobileTriggerState = { controlPlaneId, snapshot: emptySnapshot(), phase: 'idle', canMutate: false };
+    const initial: MobileTriggerState = { controlPlaneId, snapshot: emptySnapshot(), templatesLoaded: false, phase: 'idle', canMutate: false };
     this.states.set(controlPlaneId, initial);
     return initial;
   }
@@ -37,10 +54,42 @@ export class MobileTriggerStore {
     this.listeners.set(controlPlaneId, listeners);
     return () => { listeners.delete(listener); };
   }
+  sessionState(controlPlaneId: string, instanceId: string, sessionId: string): MobileSessionTriggerState {
+    const key = sessionKey(controlPlaneId, instanceId, sessionId);
+    const existing = this.sessionStates.get(key);
+    if (existing) return existing;
+    const initial: MobileSessionTriggerState = { controlPlaneId, instanceId, sessionId, phase: 'idle' };
+    this.sessionStates.set(key, initial);
+    return initial;
+  }
+  setSession(controlPlaneId: string, instanceId: string, sessionId: string, patch: Partial<Omit<MobileSessionTriggerState, 'controlPlaneId' | 'instanceId' | 'sessionId'>>) {
+    const key = sessionKey(controlPlaneId, instanceId, sessionId);
+    const next = { ...this.sessionState(controlPlaneId, instanceId, sessionId), ...patch, controlPlaneId, instanceId, sessionId };
+    this.sessionStates.set(key, next);
+    for (const listener of this.listeners.get(controlPlaneId) ?? []) listener();
+    return next;
+  }
+  sessionTriggers(controlPlaneId: string, instanceId: string, sessionId: string): SessionTrigger[] {
+    return this.sessionState(controlPlaneId, instanceId, sessionId).projection?.triggers ?? [];
+  }
+  clearSession(controlPlaneId: string, instanceId: string, sessionId: string) {
+    const key = sessionKey(controlPlaneId, instanceId, sessionId);
+    if (this.sessionStates.delete(key)) {
+      for (const listener of this.listeners.get(controlPlaneId) ?? []) listener();
+    }
+  }
   clearProfile(controlPlaneId: string) {
     const deleted = this.states.delete(controlPlaneId);
+    let deletedSessions = false;
+    for (const key of this.sessionStates.keys()) {
+      const [profileId] = JSON.parse(key) as [string, string, string];
+      if (profileId === controlPlaneId) {
+        this.sessionStates.delete(key);
+        deletedSessions = true;
+      }
+    }
     this.generations.set(controlPlaneId, this.generation(controlPlaneId) + 1);
-    if (deleted) for (const listener of this.listeners.get(controlPlaneId) ?? []) listener();
+    if (deleted || deletedSessions) for (const listener of this.listeners.get(controlPlaneId) ?? []) listener();
   }
 }
 

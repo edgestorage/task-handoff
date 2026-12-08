@@ -70,3 +70,13 @@ test("message blocks hide their own metadata on request without adding dividers"
   assert.doesNotMatch(userMessageBlock, />\s*----\s*</);
   assert.match(userMessageBlock, /\.ai-session-user-message-block-actions-reveal \{[\s\S]*?display: none;/);
 });
+
+test("prompt disclosure resets by message identity when switching sessions", () => {
+  assert.match(userMessageBlock, /watch\(\[\(\) => props\.message\.id, \(\) => props\.message\.text, \(\) => props\.collapsible\], resetDisclosure, \{ flush: "pre" \}\)/);
+  assert.match(
+    userMessageBlock,
+    /watch\(\s*\[\(\) => props\.message\.id, \(\) => props\.message\.text, \(\) => props\.collapsible\],\s*updateOverflow,\s*\{ flush: "post" \},?\s*\)/,
+  );
+  assert.doesNotMatch(userMessageBlock, /resetDisclosure[\s\S]{0,200}nextTick\(updateOverflow\)/);
+  assert.match(compactPrompt, /watch\(\s*\(\) => messages\.value\.map\(\(message\) => `\$\{message\.id\}\\u0000\$\{message\.text\}`\)\.join\("\\u0001"\)/);
+});

@@ -27,7 +27,9 @@ import { SessionRenameModal } from '../components/SessionRenameModal';
 import { useI18n } from '../i18n';
 import { useTaskStatusSettings } from '../task-status/settings';
 import { useActiveTriggers } from '../triggers/use-active-triggers';
+import { useSessionTriggers } from '../triggers/use-session-triggers';
 import { deriveAiSessionModelGroups, type AiSessionCatalogModelEntity } from '@task-handoff/control-plane-client';
+import { controlledInstanceTriggerCapabilities } from '@task-handoff/protocol/control-plane';
 import { directoryAiSessionProviderCapability, directoryRemoteDesktopCapabilities } from '@task-handoff/protocol/control-plane-directory';
 import { createMobileControlPlaneClient } from '../control-plane/client';
 import { PaneHeaderRestore } from '../master-detail/use-pane-header-restore';
@@ -106,7 +108,12 @@ export function AiSessionDetailScreen({
     mobileResourceWorkspaceStore.update(contextKey, { ...current, fraction: Math.max(0.25, Math.min(0.75, next)) });
   }, [contextKey]);
   const taskStatus = useTaskStatusSettings();
+  const instance = directories.controlPlaneId === controlPlaneId
+    ? directories.state.instances.find((candidate) => candidate.id === instanceId)
+    : undefined;
   const triggers = useActiveTriggers();
+  const sessionTriggersAvailable = triggers.available && controlledInstanceTriggerCapabilities(instance?.capabilities).sessionTriggers;
+  const sessionTriggers = useSessionTriggers(instanceId, sessionId, sessionTriggersAvailable);
   const sessionView = useActiveAiSessionView(controlPlaneId, instanceId, sessionId, screenFocused);
   const session = sessionView.session;
   const messages = sessionView.messages;
@@ -114,9 +121,6 @@ export function AiSessionDetailScreen({
     !session
     || (sessionView.readError.kind === 'turns' && (session.turnCount ?? 0) > 0 && !session.turns?.length)
   ) ? sessionView.readError.message : undefined;
-  const instance = directories.controlPlaneId === controlPlaneId
-    ? directories.state.instances.find((candidate) => candidate.id === instanceId)
-    : undefined;
   const sessionViewPreferences = useSyncExternalStore(
     subscribeAiSessionViewPreferences,
     getAiSessionViewPreferences,
@@ -302,9 +306,9 @@ export function AiSessionDetailScreen({
       disabled: !trackedHere && (!canTrack || !controlPlaneId),
       onPress: () => handleMenuEvent('live-activity'),
     } satisfies SessionMenuAction] : []),
-    ...(triggers.available ? [{
+    ...(sessionTriggersAvailable ? [{
       id: 'triggers',
-      label: t('triggers.sessionTitle'),
+      label: sessionTriggers.count ? t('triggers.sessionTitleCount', { count: sessionTriggers.count }) : t('triggers.sessionTitle'),
       symbol: 'bolt',
       onPress: () => handleMenuEvent('triggers'),
     } satisfies SessionMenuAction] : []),
@@ -403,7 +407,8 @@ export function AiSessionDetailScreen({
     liveActivityEnabled,
     trackedHere,
     trackedHere,
-    triggers.available,
+    sessionTriggersAvailable,
+    sessionTriggers.count,
     remoteDesktopAvailable,
     closing,
   ].join('|');

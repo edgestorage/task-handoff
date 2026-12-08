@@ -37,11 +37,26 @@ import {
   type ThctlInstanceAgentToolName,
 } from "@task-handoff/protocol/thctl-instance-agent-tools";
 import type { ThctlInstanceAgentTools } from "./thctl-instance-agent-tools.ts";
+import {
+  SESSION_TRIGGER_AGENT_READ_ONLY_TOOLS,
+  SESSION_TRIGGER_AGENT_TOOL_DESCRIPTIONS,
+  SESSION_TRIGGER_AGENT_TOOL_NAMES,
+  SESSION_TRIGGER_AGENT_TOOL_SCHEMAS,
+  SessionTriggerAgentToolNameSchema,
+} from "@task-handoff/protocol/session-trigger-agent-tools";
+import type { SessionTriggerAgentToolService } from "./session-trigger-agent-tools.ts";
+
+const TASK_HANDOFF_MCP_INSTRUCTIONS = [
+  "TaskHandoff exposes Story and controlled-instance tools. Use the tools available to this AI Session and respect any approval required by the tool.",
+  "For the Story assigned to this session, you can find, read, and manage indexed documents, list and run preset Actions, manage and run Automations, inspect other active root AI Sessions and their turns, and request human decisions.",
+  "Other tools can run authorized Agents, manage or use instance-owned TH Mini Apps, request access to the TaskHandoff embedded browser, and request or inspect this instance's Control Plane connections for thctl.",
+  "Session triggers are automation rules attached to the current AI Session. They watch a schedule, file changes, status changes or new messages in another AI session, or script results, and when a condition fires they send the configured prompt into this session so the agent can continue the work automatically. A trigger can be a temporary task or an independent copy created from a reusable template, and it is bounded by cooldown, busy policy, concurrency, max runs, and expiry. All operations act on the trusted current Session; never provide a Session or target id.",
+].join("\n\n");
 
 const InvocationSchema = z.object({
   provider: z.literal("opencode"),
   providerSessionId: z.string().min(1).max(240),
-  tool: z.union([StoryAgentToolNameSchema, ThMiniAppAgentToolNameSchema, AgentInvocationToolNameSchema, BrowserAgentToolNameSchema, ThctlInstanceAgentToolNameSchema]),
+  tool: z.union([StoryAgentToolNameSchema, ThMiniAppAgentToolNameSchema, AgentInvocationToolNameSchema, BrowserAgentToolNameSchema, SessionTriggerAgentToolNameSchema, ThctlInstanceAgentToolNameSchema]),
   arguments: z.unknown().optional(),
   callId: z.string().trim().min(1).max(240).optional(),
 });
@@ -65,6 +80,7 @@ type StoryAgentToolBridgeOptions = {
   token?: string;
   issueBrowserCdpAccess?: (session: AiSessionStatus) => Promise<EmbeddedBrowserCdpAccessResult>;
   thctlInstanceTools?: ThctlInstanceAgentTools;
+  sessionTriggerTools?: SessionTriggerAgentToolService;
 };
 
 // MCP tool output schemas must be a single object shape. The strict union is
@@ -148,7 +164,15 @@ export class StoryAgentToolBridge {
         const input = InvocationSchema.parse(request.body || {});
         const session = this.options.resolveSession(input.provider, input.providerSessionId);
         if (!session) throw Object.assign(new Error("AI Session was not found for the Story tool call."), { code: "AI_SESSION_NOT_FOUND", statusCode: 404 });
-        const data = input.tool === "agent_run"
+        const sessionTriggerTool = SessionTriggerAgentToolNameSchema.safeParse(input.tool);
+        const data = sessionTriggerTool.success
+          ? this.sessionTriggerTools().invoke(
+            session,
+            sessionTriggerTool.data,
+            input.arguments,
+            invocationRequestId(input.provider, input.providerSessionId, input.callId),
+          )
+          : input.tool === "agent_run"
           ? await this.options.service.invokeAgentRun(
             session,
             input.arguments,
@@ -204,7 +228,9 @@ export class StoryAgentToolBridge {
   }
 
   private createMcpServer() {
-    const server = new McpServer({ name: "task-handoff", version: "1.0.0" });
+    const server = new McpServer({ name: "task-handoff", version: "1.0.0" }, {
+      instructions: TASK_HANDOFF_MCP_INSTRUCTIONS,
+    });
     const invoke = async (tool: StoryAgentToolName, args: unknown, extra: { _meta?: Record<string, unknown>; signal: AbortSignal }) => {
       const threadId = typeof extra._meta?.threadId === "string" ? extra._meta.threadId : undefined;
       if (!threadId) throw Object.assign(new Error("Codex did not provide a thread identity for the Story tool call."), { code: "AI_SESSION_IDENTITY_REQUIRED", statusCode: 400 });
@@ -252,6 +278,31 @@ export class StoryAgentToolBridge {
         const result = await this.browserCdpAccess(session);
         return { content: [{ type: "text" as const, text: JSON.stringify(result) }], structuredContent: result };
       });
+    }
+    if (this.options.sessionTriggerTools) {
+      for (const name of SESSION_TRIGGER_AGENT_TOOL_NAMES) {
+        server.registerTool(name, {
+          description: SESSION_TRIGGER_AGENT_TOOL_DESCRIPTIONS[name],
+          inputSchema: SESSION_TRIGGER_AGENT_TOOL_SCHEMAS[name].input,
+          outputSchema: SESSION_TRIGGER_AGENT_TOOL_SCHEMAS[name].output,
+          ...(SESSION_TRIGGER_AGENT_READ_ONLY_TOOLS.has(name) ? { annotations: { readOnlyHint: true } } : {}),
+        }, (args, extra) => {
+          const threadId = typeof extra._meta?.threadId === "string" ? extra._meta.threadId : undefined;
+          if (!threadId) throw Object.assign(new Error("Codex did not provide a thread identity for the Session trigger tool call."), { code: "AI_SESSION_IDENTITY_REQUIRED", statusCode: 400 });
+          const session = this.options.resolveSession("codex", threadId);
+          if (!session) throw Object.assign(new Error("AI Session was not found for the Session trigger tool call."), { code: "AI_SESSION_NOT_FOUND", statusCode: 404 });
+          const callId = [extra._meta?.toolCallId, extra._meta?.callId].find((value): value is string => typeof value === "string" && value.length > 0);
+          const result = SESSION_TRIGGER_AGENT_TOOL_SCHEMAS[name].output.parse(
+            this.sessionTriggerTools().invoke(
+              session,
+              name,
+              args,
+              invocationRequestId("codex", threadId, callId),
+            ),
+          );
+          return { content: [{ type: "text" as const, text: JSON.stringify(result) }], structuredContent: result };
+        });
+      }
     }
     if (this.options.thctlInstanceTools) {
       for (const name of THCTL_INSTANCE_AGENT_TOOL_NAMES) {
@@ -310,5 +361,15 @@ export class StoryAgentToolBridge {
       });
     }
     return this.options.thctlInstanceTools;
+  }
+
+  private sessionTriggerTools() {
+    if (!this.options.sessionTriggerTools) {
+      throw Object.assign(new Error("Session trigger tools are not available in this controlled instance."), {
+        code: "SESSION_TRIGGER_TOOLS_UNAVAILABLE",
+        statusCode: 409,
+      });
+    }
+    return this.options.sessionTriggerTools;
   }
 }

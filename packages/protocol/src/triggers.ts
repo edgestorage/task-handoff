@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { DateTimeStringSchema, NonEmptyTrimmedTextSchema, TrimmedTextSchema } from "./internal/text-schemas.ts";
+import { AiSessionLifecycleSchema, AiSessionPhaseSchema } from "./ai-sessions.ts";
 
 export const ScheduleSourceSchema = z.union([
   z.object({
@@ -22,6 +23,15 @@ export const ScheduleSourceSchema = z.union([
   }),
 ]);
 
+export const OnceScheduleSourceSchema = z.object({
+  type: z.literal("schedule"),
+  scheduleKind: z.literal("once"),
+  at: DateTimeStringSchema,
+});
+
+export const AiSessionTriggerEventSchema = z.enum(["status", "message"]);
+export type AiSessionTriggerEvent = z.infer<typeof AiSessionTriggerEventSchema>;
+
 export const TriggerSourceSchema = z.union([
   ScheduleSourceSchema,
   z.object({
@@ -36,6 +46,7 @@ export const TriggerSourceSchema = z.union([
     agent: NonEmptyTrimmedTextSchema.max(80).optional(),
     statuses: z.array(z.enum(["running", "waiting", "idle", "failed"])).max(20).optional(),
     phases: z.array(z.enum(["thinking", "tool", "editing", "approval", "responding", "unknown"])).max(20).optional(),
+    events: z.array(AiSessionTriggerEventSchema).min(1).max(2).optional(),
   }),
 ]);
 
@@ -60,11 +71,250 @@ export const TriggerConfigSchema = z.object({
   updatedAt: DateTimeStringSchema,
 });
 
+export const ScriptTriggerSourceSchema = z.object({
+  type: z.literal("script"),
+  path: NonEmptyTrimmedTextSchema.max(4096),
+  args: z.array(z.string().max(4096)).max(100).default([]),
+  timeoutMs: z.number().int().min(1_000).max(86_400_000).optional(),
+  maxOutputBytes: z.number().int().min(1_024).max(10_000_000).optional(),
+}).strip();
+
+export const TriggerSourceV2Schema = z.union([
+  TriggerSourceSchema,
+  OnceScheduleSourceSchema,
+  ScriptTriggerSourceSchema,
+]);
+
+// Content identity for execution definitions. It is deliberately not a global
+// trigger identity: only a template's stable templateId may aggregate members
+// across instances and nodes.
+export const TriggerDefinitionHashSchema = TrimmedTextSchema.min(8).max(80);
+
+export const TriggerTemplateSchema = z.object({
+  templateId: NonEmptyTrimmedTextSchema.max(160),
+  definitionHash: TriggerDefinitionHashSchema,
+  name: NonEmptyTrimmedTextSchema.max(160),
+  description: TrimmedTextSchema.max(1000).optional(),
+  source: TriggerSourceV2Schema,
+  action: TriggerActionSchema,
+  policy: TriggerPolicySchema.default({ maxConcurrentRuns: 1, whenBusy: "skip" }),
+  createdAt: DateTimeStringSchema,
+  updatedAt: DateTimeStringSchema,
+}).strip();
+
+export const TriggerTemplateRefSchema = z.object({
+  templateId: NonEmptyTrimmedTextSchema.max(160),
+  appliedHash: TriggerDefinitionHashSchema,
+  templateName: NonEmptyTrimmedTextSchema.max(160).optional(),
+}).strip();
+
+export const TriggerCapabilitiesSchema = z.object({
+  templates: z.boolean().default(false),
+  sessionTriggers: z.boolean().default(false),
+  maxRuns: z.boolean().default(false),
+  expiry: z.boolean().default(false),
+  sourceSession: z.boolean().default(false),
+  messageEvents: z.boolean().default(false),
+  script: z.boolean().default(false),
+  templatePropagation: z.boolean().default(false),
+  crossInstance: z.boolean().default(false),
+  revisionedEvents: z.boolean().default(false),
+  memberCatalog: z.boolean().default(false),
+  sessionPresence: z.boolean().default(false),
+}).passthrough();
+
+export function triggerTemplateSourceAvailable(
+  capabilities: TriggerCapabilities,
+  source: TriggerSourceV2,
+) {
+  if (!capabilities.templates || !capabilities.sessionTriggers) return false;
+  if (source.type === "script" && !capabilities.script) return false;
+  if (source.type === "ai-session") {
+    if (!capabilities.sourceSession) return false;
+    if (source.events?.length && !capabilities.messageEvents) return false;
+  }
+  return true;
+}
+
+export function emptyTriggerCapabilities(): z.infer<typeof TriggerCapabilitiesSchema> {
+  return TriggerCapabilitiesSchema.parse({});
+}
+
 export const TriggerTargetSchema = z
   .object({
     type: z.literal("ai-session"),
     aiSessionId: NonEmptyTrimmedTextSchema.max(160),
   });
+
+export const TriggerSourceRefSchema = z.object({
+  instanceId: NonEmptyTrimmedTextSchema.max(160),
+  sessionId: NonEmptyTrimmedTextSchema.max(160),
+}).strip();
+
+export const SessionTriggerSourceBindingSchema = z.object({
+  instanceId: NonEmptyTrimmedTextSchema.max(160),
+  sessionTriggerId: NonEmptyTrimmedTextSchema.max(160),
+  targetSessionId: NonEmptyTrimmedTextSchema.max(160),
+  sourceRef: TriggerSourceRefSchema,
+  state: z.literal("active"),
+  revision: z.number().int().min(0),
+}).strip();
+
+export const SessionTriggerSourceBindingListSchema = z.object({
+  revision: z.number().int().min(0).default(0),
+  bindings: z.array(SessionTriggerSourceBindingSchema).default([]),
+}).strip();
+
+export const TriggerSourceEventSchema = z.object({
+  sourceRef: TriggerSourceRefSchema,
+  eventKind: z.enum(["status", "message", "unavailable"]),
+  eventId: NonEmptyTrimmedTextSchema.max(240),
+  generatedAt: DateTimeStringSchema,
+  sourceStoryId: NonEmptyTrimmedTextSchema.max(160).optional(),
+  sourceAgent: NonEmptyTrimmedTextSchema.max(80).optional(),
+  cursor: NonEmptyTrimmedTextSchema.max(500).optional(),
+  previousStatus: AiSessionLifecycleSchema.optional(),
+  previousPhase: AiSessionPhaseSchema.optional(),
+  status: AiSessionLifecycleSchema.optional(),
+  phase: AiSessionPhaseSchema.optional(),
+  turnId: NonEmptyTrimmedTextSchema.max(240).optional(),
+  itemId: NonEmptyTrimmedTextSchema.max(240).optional(),
+  reason: NonEmptyTrimmedTextSchema.max(160).optional(),
+}).strip();
+
+export const SessionTriggerLifecycleSchema = z.enum(["template", "temporary"]);
+export const SessionTriggerStateSchema = z.enum([
+  "active",
+  "paused",
+  "exhausted",
+  "expired",
+  "cancelled",
+  "error",
+]);
+export const TriggerDeliveryStateSchema = z.enum(["none", "queued", "written", "unknown"]);
+
+// Minimal membership reported by a controlled instance. A temporary trigger
+// keeps its definitionHash only as a content version; it never enters the
+// Control Plane template catalog.
+export const SessionTriggerMemberSchema = z.object({
+  sessionId: NonEmptyTrimmedTextSchema.max(160),
+  sessionTriggerId: NonEmptyTrimmedTextSchema.max(160),
+  templateId: NonEmptyTrimmedTextSchema.max(160).optional(),
+  definitionHash: TriggerDefinitionHashSchema,
+  state: SessionTriggerStateSchema,
+  lifecycle: SessionTriggerLifecycleSchema,
+  target: TriggerTargetSchema,
+}).strip();
+
+export const SessionTriggerMemberDirectorySnapshotSchema = z.object({
+  revision: z.number().int().min(0),
+  members: z.array(SessionTriggerMemberSchema).default([]),
+}).strip();
+
+export const SessionTriggerMemberRefSchema = z.object({
+  sessionId: NonEmptyTrimmedTextSchema.max(160),
+  sessionTriggerId: NonEmptyTrimmedTextSchema.max(160),
+}).strip();
+
+export const SessionTriggerMemberDirectoryDeltaSchema = z.object({
+  revision: z.number().int().min(0),
+  sinceRevision: z.number().int().min(0),
+  syncRequired: z.boolean().default(false),
+  upserts: z.array(SessionTriggerMemberSchema).default([]),
+  removed: z.array(SessionTriggerMemberRefSchema).default([]),
+}).strip();
+
+export const TriggerTemplateMemberSchema = SessionTriggerMemberSchema.extend({
+  instanceId: NonEmptyTrimmedTextSchema.max(160),
+  templateId: NonEmptyTrimmedTextSchema.max(160),
+  lifecycle: z.literal("template"),
+  revision: z.number().int().min(0),
+}).strip();
+
+export const TriggerTemplateCatalogEntrySchema = z.object({
+  templateId: NonEmptyTrimmedTextSchema.max(160),
+  // The catalog only contains templateIds with applied members. A deleted
+  // template keeps its last known definition while members still reference it.
+  template: TriggerTemplateSchema.optional(),
+  members: z.array(TriggerTemplateMemberSchema).default([]),
+}).strip();
+
+export const TriggerTemplateCatalogSnapshotSchema = z.object({
+  revision: z.number().int().min(0).default(0),
+  templates: z.array(TriggerTemplateCatalogEntrySchema).default([]),
+}).strip();
+
+export const TriggerTemplateCatalogDeltaSchema = z.object({
+  revision: z.number().int().min(0),
+  sinceRevision: z.number().int().min(0),
+  syncRequired: z.boolean().default(false),
+  templates: z.array(TriggerTemplateCatalogEntrySchema).default([]),
+  removedTemplateIds: z.array(NonEmptyTrimmedTextSchema.max(160)).default([]),
+}).strip();
+
+export const SessionTriggerPresenceSchema = z.object({
+  instanceId: NonEmptyTrimmedTextSchema.max(160),
+  sessionId: NonEmptyTrimmedTextSchema.max(160),
+  active: z.boolean(),
+  revision: z.number().int().min(0),
+}).strip();
+
+export const TriggerPresenceSnapshotSchema = z.object({
+  revision: z.number().int().min(0).default(0),
+  presences: z.array(SessionTriggerPresenceSchema).default([]),
+}).strip();
+
+export const TriggerSessionRefSchema = z.object({
+  instanceId: NonEmptyTrimmedTextSchema.max(160),
+  sessionId: NonEmptyTrimmedTextSchema.max(160),
+}).strip();
+
+export const TriggerPresenceDeltaSchema = z.object({
+  revision: z.number().int().min(0),
+  sinceRevision: z.number().int().min(0),
+  syncRequired: z.boolean().default(false),
+  upserts: z.array(SessionTriggerPresenceSchema).default([]),
+  removed: z.array(TriggerSessionRefSchema).default([]),
+}).strip();
+
+export const TriggerChangedEventSchema = z.object({
+  scope: z.enum(["control-plane", "instance"]),
+  resourceKind: z.enum(["template", "session-trigger", "run"]),
+  change: z.enum(["upsert", "remove"]),
+  revision: z.number().int().min(0),
+  templateId: NonEmptyTrimmedTextSchema.max(160).optional(),
+  definitionHash: TriggerDefinitionHashSchema.optional(),
+  instanceId: NonEmptyTrimmedTextSchema.max(160).optional(),
+  sessionId: NonEmptyTrimmedTextSchema.max(160).optional(),
+  sessionTriggerId: NonEmptyTrimmedTextSchema.max(160).optional(),
+  runId: NonEmptyTrimmedTextSchema.max(160).optional(),
+}).strip();
+
+export const SessionTriggerSchema = z.object({
+  sessionTriggerId: NonEmptyTrimmedTextSchema.max(160),
+  // Caller-supplied idempotency key for retry-safe session trigger creation.
+  clientRequestId: NonEmptyTrimmedTextSchema.max(160).optional(),
+  templateRef: TriggerTemplateRefSchema.optional(),
+  definitionHash: TriggerDefinitionHashSchema,
+  name: NonEmptyTrimmedTextSchema.max(160),
+  description: TrimmedTextSchema.max(1000).optional(),
+  source: TriggerSourceV2Schema,
+  action: TriggerActionSchema,
+  policy: TriggerPolicySchema,
+  target: TriggerTargetSchema,
+  sourceRef: TriggerSourceRefSchema.optional(),
+  lifecycle: SessionTriggerLifecycleSchema,
+  state: SessionTriggerStateSchema.default("active"),
+  maxRuns: z.number().int().min(1).max(1_000_000).optional(),
+  runsAccepted: z.number().int().min(0).default(0),
+  runsSkipped: z.number().int().min(0).default(0),
+  activeRunIds: z.array(NonEmptyTrimmedTextSchema.max(160)).max(100).default([]),
+  expiresAt: DateTimeStringSchema.optional(),
+  scheduleAnchorAt: DateTimeStringSchema.optional(),
+  nextRunAt: DateTimeStringSchema.optional(),
+  createdAt: DateTimeStringSchema,
+  updatedAt: DateTimeStringSchema,
+}).strip();
 
 export const TriggerDeploymentSchema = z.object({
   configHash: TrimmedTextSchema.min(8).max(80),
@@ -106,12 +356,283 @@ export const TriggerRunSchema = z.object({
   completedAt: DateTimeStringSchema.optional(),
 });
 
+export const SessionTriggerRunSchema = z.object({
+  runId: NonEmptyTrimmedTextSchema.max(160),
+  sessionTriggerId: NonEmptyTrimmedTextSchema.max(160),
+  instanceId: NonEmptyTrimmedTextSchema.max(160),
+  eventType: z.enum(["manual", "schedule", "file-change", "ai-session", "script"]),
+  status: z.enum(["reserved", "running", "completed", "failed", "skipped", "unknown"]),
+  eventKey: NonEmptyTrimmedTextSchema.max(240).optional(),
+  sourceEventId: NonEmptyTrimmedTextSchema.max(240).optional(),
+  sourceCursor: NonEmptyTrimmedTextSchema.max(500).optional(),
+  target: TriggerTargetSchema,
+  promptPreview: TrimmedTextSchema.max(500),
+  eventSummary: TrimmedTextSchema.max(1000).optional(),
+  error: TrimmedTextSchema.max(4000).optional(),
+  delivery: z.object({
+    requestId: NonEmptyTrimmedTextSchema.max(160),
+    messageId: NonEmptyTrimmedTextSchema.max(160).optional(),
+    state: TriggerDeliveryStateSchema.default("none"),
+  }).strip().optional(),
+  quotaConsumed: z.boolean().default(false),
+  startedAt: DateTimeStringSchema,
+  completedAt: DateTimeStringSchema.optional(),
+}).strip();
+
+export const TriggerTemplateSnapshotSchema = z.object({
+  revision: z.number().int().min(0).default(0),
+  templates: z.array(TriggerTemplateSchema).default([]),
+}).strip();
+
+export const SessionTriggerChangeSchema = z.object({
+  revision: z.number().int().min(0),
+  sessionId: NonEmptyTrimmedTextSchema.max(160),
+  sessionTriggerId: NonEmptyTrimmedTextSchema.max(160),
+  change: z.enum(["upsert", "remove"]),
+}).strip();
+
+// Persisted only for retry-safe SessionTrigger creation. It intentionally
+// stores no prompt, source body, or target session data beyond the owning
+// session identity needed for idempotency scoping.
+export const SessionTriggerRequestReceiptSchema = z.object({
+  sessionId: NonEmptyTrimmedTextSchema.max(160),
+  clientRequestId: NonEmptyTrimmedTextSchema.max(160),
+  sessionTriggerId: NonEmptyTrimmedTextSchema.max(160),
+  createdAt: DateTimeStringSchema,
+}).strip();
+
+// Compact source-event dedupe ledger. It is independent from the bounded run
+// history so replaying an old source event cannot execute twice merely because
+// the corresponding run fell out of the 500-run projection.
+export const SessionTriggerSourceReceiptSchema = z.object({
+  sessionTriggerId: NonEmptyTrimmedTextSchema.max(160),
+  dedupeKey: NonEmptyTrimmedTextSchema.max(600),
+  createdAt: DateTimeStringSchema,
+}).strip();
+
+export const TriggerV2IndexSchema = z.object({
+  schemaVersion: z.literal(2).default(2),
+  revision: z.number().int().min(0).default(0),
+  templates: z.array(TriggerTemplateSchema).default([]),
+  sessionTriggers: z.array(SessionTriggerSchema).default([]),
+  runs: z.array(SessionTriggerRunSchema).default([]),
+  sessionTriggerChanges: z.array(SessionTriggerChangeSchema).default([]),
+  requestReceipts: z.array(SessionTriggerRequestReceiptSchema).default([]),
+  sourceReceipts: z.array(SessionTriggerSourceReceiptSchema).default([]),
+}).strip();
+
+export const SessionTriggerSnapshotSchema = z.object({
+  revision: z.number().int().min(0).default(0),
+  sessionId: NonEmptyTrimmedTextSchema.max(160),
+  triggers: z.array(SessionTriggerSchema).default([]),
+}).strip();
+
+export const SessionTriggerDeltaSchema = z.object({
+  revision: z.number().int().min(0),
+  sessionId: NonEmptyTrimmedTextSchema.max(160),
+  sinceRevision: z.number().int().min(0),
+  syncRequired: z.boolean().default(false),
+  upserts: z.array(SessionTriggerSchema).default([]),
+  removedSessionTriggerIds: z.array(NonEmptyTrimmedTextSchema.max(160)).default([]),
+}).strip();
+
+export const TriggerTemplateInputSchema = z.object({
+  name: TriggerConfigSchema.shape.name,
+  description: TriggerConfigSchema.shape.description,
+  source: TriggerSourceV2Schema,
+  action: TriggerActionSchema,
+  policy: TriggerPolicySchema.partial().optional(),
+}).strip();
+
+export const SessionTriggerCreateInputSchema = z.object({
+  name: TriggerConfigSchema.shape.name,
+  description: TriggerConfigSchema.shape.description,
+  source: TriggerSourceV2Schema,
+  action: TriggerActionSchema,
+  policy: TriggerPolicySchema.partial().optional(),
+  target: TriggerTargetSchema,
+  sourceRef: TriggerSourceRefSchema.optional(),
+  maxRuns: SessionTriggerSchema.shape.maxRuns,
+  expiresAt: SessionTriggerSchema.shape.expiresAt,
+  clientRequestId: SessionTriggerSchema.shape.clientRequestId,
+}).strip();
+
+export const SessionTriggerApplyTemplateInputSchema = z.object({
+  target: TriggerTargetSchema,
+  sourceRef: TriggerSourceRefSchema.optional(),
+  maxRuns: SessionTriggerSchema.shape.maxRuns,
+  expiresAt: SessionTriggerSchema.shape.expiresAt,
+  clientRequestId: SessionTriggerSchema.shape.clientRequestId,
+}).strip();
+
+export const SessionTriggerUpdateInputSchema = z.object({
+  name: TriggerConfigSchema.shape.name.optional(),
+  description: TriggerConfigSchema.shape.description.nullable().optional(),
+  source: TriggerSourceV2Schema.optional(),
+  action: TriggerActionSchema.optional(),
+  policy: TriggerPolicySchema.partial().optional(),
+  state: SessionTriggerStateSchema.optional(),
+  maxRuns: SessionTriggerSchema.shape.maxRuns,
+  expiresAt: SessionTriggerSchema.shape.expiresAt,
+  scheduleAnchorAt: SessionTriggerSchema.shape.scheduleAnchorAt,
+  nextRunAt: SessionTriggerSchema.shape.nextRunAt,
+}).strip();
+
+export const SessionTriggerRunRequestSchema = z.object({
+  promptOverride: NonEmptyTrimmedTextSchema.max(20_000).optional(),
+  eventSummary: TrimmedTextSchema.max(1000).optional(),
+  sourceEventId: NonEmptyTrimmedTextSchema.max(240).optional(),
+  sourceCursor: NonEmptyTrimmedTextSchema.max(500).optional(),
+}).strip();
+
+export const SessionTriggerMutationResultSchema = z.object({
+  trigger: SessionTriggerSchema,
+  created: z.boolean().default(false),
+}).strip();
+
+export const SessionTriggerDeleteResultSchema = z.object({
+  deleted: z.literal(true),
+  sessionTriggerId: NonEmptyTrimmedTextSchema.max(160),
+}).strip();
+
+export const SessionTriggerUnbindResultSchema = z.object({
+  deleted: z.literal(true),
+  // Compatibility for v0.0.69: the legacy deployment DELETE returned only
+  // `{ deleted: true }`; current Control Plates also report the removed IDs.
+  sessionTriggerIds: z.array(NonEmptyTrimmedTextSchema.max(160)).default([]),
+}).strip();
+
+// The instance also returns the provider action payload. Consumers of this
+// boundary only need the authoritative trigger/run projection and ignore the
+// implementation-specific result field.
+export const SessionTriggerRunResultSchema = z.object({
+  trigger: SessionTriggerSchema,
+  run: SessionTriggerRunSchema,
+}).strip();
+
+// Compatibility for v0.0.69: instance-level manual runs projected the legacy
+// TriggerRun and did not include a SessionTrigger. New instances return the
+// SessionTrigger result above; keeping the legacy branch here lets newer
+// clients operate an older Control Plane without weakening the session route.
+export const InstanceTriggerRunResultSchema = z.object({
+  run: TriggerRunSchema,
+}).strip();
+
+export const ControlPlaneTriggerRunResultSchema = z.union([
+  SessionTriggerRunResultSchema,
+  InstanceTriggerRunResultSchema,
+]);
+
+export const TriggerTemplateMutationResultSchema = z.object({
+  template: TriggerTemplateSchema,
+  created: z.boolean().default(false),
+}).strip();
+
+export const SessionTriggerCandidateSchema = z.object({
+  sessionId: NonEmptyTrimmedTextSchema.max(160),
+  sessionTriggerId: NonEmptyTrimmedTextSchema.max(160),
+  templateId: NonEmptyTrimmedTextSchema.max(160),
+  templateName: NonEmptyTrimmedTextSchema.max(160).optional(),
+  appliedHash: TriggerDefinitionHashSchema,
+  definitionHash: TriggerDefinitionHashSchema,
+  forked: z.boolean(),
+  lifecycle: SessionTriggerLifecycleSchema,
+  state: SessionTriggerStateSchema,
+  maxRuns: SessionTriggerSchema.shape.maxRuns,
+  runsAccepted: z.number().int().min(0),
+  expiresAt: SessionTriggerSchema.shape.expiresAt,
+}).strip();
+
+export const SessionTriggerCandidateListSchema = z.object({
+  revision: z.number().int().min(0),
+  templateId: NonEmptyTrimmedTextSchema.max(160),
+  candidates: z.array(SessionTriggerCandidateSchema).default([]),
+}).strip();
+
+export const SessionTriggerPropagationItemSchema = z.object({
+  sessionId: NonEmptyTrimmedTextSchema.max(160),
+  sessionTriggerId: NonEmptyTrimmedTextSchema.max(160),
+}).strip();
+
+export const SessionTriggerPropagationInputSchema = z.object({
+  source: TriggerSourceV2Schema,
+  action: TriggerActionSchema,
+  policy: TriggerPolicySchema.partial().optional(),
+  definitionHash: TriggerDefinitionHashSchema,
+  templateName: NonEmptyTrimmedTextSchema.max(160).optional(),
+  items: z.array(SessionTriggerPropagationItemSchema).min(1).max(500),
+  includeForked: z.boolean().default(false),
+}).strip();
+
+export const SessionTriggerPropagationItemResultSchema = z.object({
+  sessionId: NonEmptyTrimmedTextSchema.max(160),
+  sessionTriggerId: NonEmptyTrimmedTextSchema.max(160),
+  updated: z.boolean(),
+  forked: z.boolean().default(false),
+  error: z.object({
+    code: NonEmptyTrimmedTextSchema.max(160),
+    message: NonEmptyTrimmedTextSchema.max(4000),
+  }).strip().optional(),
+}).strip();
+
+export const SessionTriggerPropagationResultSchema = z.object({
+  templateId: NonEmptyTrimmedTextSchema.max(160),
+  definitionHash: TriggerDefinitionHashSchema,
+  revision: z.number().int().min(0),
+  results: z.array(SessionTriggerPropagationItemResultSchema).default([]),
+}).strip();
+
+export const TriggerTemplateChangedEventSchema = z.object({
+  instanceId: NonEmptyTrimmedTextSchema.max(160).optional(),
+  templateId: NonEmptyTrimmedTextSchema.max(160),
+  definitionHash: TriggerDefinitionHashSchema,
+  revision: z.number().int().min(0),
+  change: z.enum(["created", "updated", "deleted"]),
+}).strip();
+
+export const TriggerSessionChangedEventSchema = z.object({
+  instanceId: NonEmptyTrimmedTextSchema.max(160),
+  sessionId: NonEmptyTrimmedTextSchema.max(160),
+  sessionTriggerId: NonEmptyTrimmedTextSchema.max(160),
+  templateId: NonEmptyTrimmedTextSchema.max(160).optional(),
+  sourceRef: TriggerSourceRefSchema.optional(),
+  revision: z.number().int().min(0),
+  change: z.enum(["created", "updated", "removed"]),
+  state: SessionTriggerStateSchema.optional(),
+  lifecycle: SessionTriggerLifecycleSchema.optional(),
+  // Compatibility for v0.0.69: older producers did not report aggregate
+  // presence. Current producers compute this from all triggers targeting the
+  // session so one removal cannot hide another active trigger's marker.
+  sessionActive: z.boolean().optional(),
+  maxRuns: z.number().int().min(1).max(1_000_000).optional(),
+  runsAccepted: z.number().int().min(0).optional(),
+  expiresAt: DateTimeStringSchema.optional(),
+}).strip();
+
+export const TriggerRunChangedEventSchema = z.object({
+  instanceId: NonEmptyTrimmedTextSchema.max(160),
+  sessionId: NonEmptyTrimmedTextSchema.max(160),
+  sessionTriggerId: NonEmptyTrimmedTextSchema.max(160),
+  runId: NonEmptyTrimmedTextSchema.max(160),
+  revision: z.number().int().min(0),
+  status: z.enum(["reserved", "running", "completed", "failed", "skipped", "unknown"]),
+  deliveryState: TriggerDeliveryStateSchema.optional(),
+}).strip();
+
 export const TriggerIndexSchema = z.object({
   schemaVersion: z.literal(1).default(1),
+  // Additive recovery cursor for clients that consume the legacy projection.
+  // v1-only readers ignore it; current clients use it to reject stale snapshots.
+  revision: z.number().int().min(0).default(0),
   configs: z.array(TriggerConfigSchema).default([]),
   deployments: z.array(TriggerDeploymentSchema).default([]),
   runtime: z.array(TriggerRuntimeStateSchema).default([]),
   recentRuns: z.array(TriggerRunSchema).default([]),
+  // Presence-only projection for list markers. It includes temporary
+  // SessionTriggers that intentionally do not enter the v1 config/deployment
+  // projection, so clients can mark a session without loading its full trigger
+  // snapshot. This is derived from the authoritative SessionTrigger store.
+  activeSessionTriggerSessionIds: z.array(NonEmptyTrimmedTextSchema.max(160)).default([]),
 });
 
 export const TriggerMutationResultSchema = z.object({
@@ -146,6 +667,7 @@ export const ControlPlaneTriggerRunSchema = TriggerRunSchema.extend({
 }).strip();
 
 export const ControlPlaneTriggerSchema = z.object({
+  templateId: NonEmptyTrimmedTextSchema.max(160).optional(),
   configHash: TrimmedTextSchema.min(8).max(80),
   config: TriggerConfigSchema,
   deploymentCount: z.number().int().min(0),
@@ -163,13 +685,73 @@ export const ControlPlaneTriggersSchema = z.object({
   triggers: z.array(ControlPlaneTriggerSchema),
 }).strip();
 
+export const ControlPlaneTriggerTemplateSchema = TriggerTemplateSchema.extend({
+  ownedByControlPlane: z.boolean().default(true),
+}).strip();
+
+export const ControlPlaneTriggerTemplatesSchema = z.object({
+  updatedAt: DateTimeStringSchema,
+  templates: z.array(ControlPlaneTriggerTemplateSchema).default([]),
+}).strip();
+
 export const ControlPlaneTriggerTemplateInputSchema = z.object({
   name: TriggerConfigSchema.shape.name,
   description: TriggerConfigSchema.shape.description,
-  source: TriggerSourceSchema,
+  source: TriggerSourceV2Schema,
   action: TriggerActionSchema,
   policy: TriggerPolicySchema.partial().optional(),
 });
+
+export const ControlPlaneTriggerTemplateCandidateSchema = z.object({
+  instanceId: NonEmptyTrimmedTextSchema.max(160),
+  instanceName: NonEmptyTrimmedTextSchema.max(160).optional(),
+  candidate: SessionTriggerCandidateSchema,
+}).strip();
+
+export const ControlPlaneTriggerTemplateCandidatesSchema = z.object({
+  templateId: NonEmptyTrimmedTextSchema.max(160),
+  candidates: z.array(ControlPlaneTriggerTemplateCandidateSchema).default([]),
+  partialFailures: z.array(z.object({
+    instanceId: NonEmptyTrimmedTextSchema.max(160),
+    code: NonEmptyTrimmedTextSchema.max(160),
+    message: NonEmptyTrimmedTextSchema.max(4000),
+  }).strip()).default([]),
+}).strip();
+
+export const ControlPlaneTriggerTemplatePropagationItemSchema = z.object({
+  instanceId: NonEmptyTrimmedTextSchema.max(160),
+  sessionId: NonEmptyTrimmedTextSchema.max(160),
+  sessionTriggerId: NonEmptyTrimmedTextSchema.max(160),
+}).strip();
+
+export const ControlPlaneTriggerTemplatePropagationInputSchema = z.object({
+  definitionHash: TriggerDefinitionHashSchema,
+  items: z.array(ControlPlaneTriggerTemplatePropagationItemSchema).min(1).max(500),
+  includeForked: z.boolean().default(false),
+}).strip();
+
+export const ControlPlaneTriggerTemplatePropagationResultSchema = z.object({
+  templateId: NonEmptyTrimmedTextSchema.max(160),
+  definitionHash: TriggerDefinitionHashSchema,
+  results: z.array(z.object({
+    instanceId: NonEmptyTrimmedTextSchema.max(160),
+    sessionId: NonEmptyTrimmedTextSchema.max(160),
+    sessionTriggerId: NonEmptyTrimmedTextSchema.max(160),
+    updated: z.boolean(),
+    forked: z.boolean().default(false),
+    error: z.object({
+      code: NonEmptyTrimmedTextSchema.max(160),
+      message: NonEmptyTrimmedTextSchema.max(4000),
+    }).strip().optional(),
+  }).strip()).default([]),
+  partialFailures: z.array(z.object({
+    scope: z.enum(["node", "instance"]),
+    nodeId: NonEmptyTrimmedTextSchema.max(160).optional(),
+    instanceId: NonEmptyTrimmedTextSchema.max(160).optional(),
+    code: NonEmptyTrimmedTextSchema.max(160),
+    message: NonEmptyTrimmedTextSchema.max(4000),
+  }).strip()).default([]),
+}).strip();
 
 // Additive mutation diagnostics. Compatibility for v0.0.21: older control
 // planes omit this field, so clients normalize it to an empty list.
@@ -179,6 +761,13 @@ export const ControlPlaneTriggerMutationFailureSchema = z.object({
   instanceId: NonEmptyTrimmedTextSchema.max(160).optional(),
   code: NonEmptyTrimmedTextSchema.max(160),
   message: NonEmptyTrimmedTextSchema.max(4000),
+}).strip();
+
+export const ControlPlaneTriggerTemplateUpdateResultSchema = z.object({
+  previousDefinitionHash: TriggerDefinitionHashSchema.optional(),
+  template: ControlPlaneTriggerTemplateSchema,
+  candidates: z.array(ControlPlaneTriggerTemplateCandidateSchema).default([]),
+  candidatePartialFailures: z.array(ControlPlaneTriggerMutationFailureSchema).default([]),
 }).strip();
 
 export type TriggerSource = z.infer<typeof TriggerSourceSchema>;
@@ -193,12 +782,70 @@ export type TriggerIndex = z.infer<typeof TriggerIndexSchema>;
 export type TriggerMutationResult = z.infer<typeof TriggerMutationResultSchema>;
 export type ControlPlaneTrigger = z.infer<typeof ControlPlaneTriggerSchema>;
 export type ControlPlaneTriggers = z.infer<typeof ControlPlaneTriggersSchema>;
+export type ControlPlaneTriggerTemplate = z.infer<typeof ControlPlaneTriggerTemplateSchema>;
+export type ControlPlaneTriggerTemplates = z.infer<typeof ControlPlaneTriggerTemplatesSchema>;
 export type ControlPlaneTriggerTemplateInput = z.infer<typeof ControlPlaneTriggerTemplateInputSchema>;
 export type ControlPlaneTriggerMutationFailure = z.infer<typeof ControlPlaneTriggerMutationFailureSchema>;
+export type ControlPlaneTriggerTemplateUpdateResult = z.infer<typeof ControlPlaneTriggerTemplateUpdateResultSchema>;
+export type ScriptTriggerSource = z.infer<typeof ScriptTriggerSourceSchema>;
+export type TriggerSourceV2 = z.infer<typeof TriggerSourceV2Schema>;
+export type TriggerTemplate = z.infer<typeof TriggerTemplateSchema>;
+export type TriggerTemplateRef = z.infer<typeof TriggerTemplateRefSchema>;
+export type TriggerCapabilities = z.infer<typeof TriggerCapabilitiesSchema>;
+export type TriggerSourceRef = z.infer<typeof TriggerSourceRefSchema>;
+export type SessionTriggerSourceBinding = z.infer<typeof SessionTriggerSourceBindingSchema>;
+export type SessionTriggerSourceBindingList = z.infer<typeof SessionTriggerSourceBindingListSchema>;
+export type TriggerSourceEvent = z.infer<typeof TriggerSourceEventSchema>;
+export type SessionTriggerLifecycle = z.infer<typeof SessionTriggerLifecycleSchema>;
+export type SessionTriggerState = z.infer<typeof SessionTriggerStateSchema>;
+export type TriggerDeliveryState = z.infer<typeof TriggerDeliveryStateSchema>;
+export type SessionTriggerMember = z.infer<typeof SessionTriggerMemberSchema>;
+export type SessionTriggerMemberDirectorySnapshot = z.infer<typeof SessionTriggerMemberDirectorySnapshotSchema>;
+export type SessionTriggerMemberDirectoryDelta = z.infer<typeof SessionTriggerMemberDirectoryDeltaSchema>;
+export type TriggerTemplateMember = z.infer<typeof TriggerTemplateMemberSchema>;
+export type TriggerTemplateCatalogEntry = z.infer<typeof TriggerTemplateCatalogEntrySchema>;
+export type TriggerTemplateCatalogSnapshot = z.infer<typeof TriggerTemplateCatalogSnapshotSchema>;
+export type TriggerTemplateCatalogDelta = z.infer<typeof TriggerTemplateCatalogDeltaSchema>;
+export type SessionTriggerPresence = z.infer<typeof SessionTriggerPresenceSchema>;
+export type TriggerPresenceSnapshot = z.infer<typeof TriggerPresenceSnapshotSchema>;
+export type TriggerPresenceDelta = z.infer<typeof TriggerPresenceDeltaSchema>;
+export type TriggerChangedEvent = z.infer<typeof TriggerChangedEventSchema>;
+export type SessionTrigger = z.infer<typeof SessionTriggerSchema>;
+export type SessionTriggerRun = z.infer<typeof SessionTriggerRunSchema>;
+export type SessionTriggerRequestReceipt = z.infer<typeof SessionTriggerRequestReceiptSchema>;
+export type SessionTriggerSourceReceipt = z.infer<typeof SessionTriggerSourceReceiptSchema>;
+export type TriggerTemplateSnapshot = z.infer<typeof TriggerTemplateSnapshotSchema>;
+export type TriggerV2Index = z.infer<typeof TriggerV2IndexSchema>;
+export type SessionTriggerSnapshot = z.infer<typeof SessionTriggerSnapshotSchema>;
+export type SessionTriggerChange = z.infer<typeof SessionTriggerChangeSchema>;
+export type SessionTriggerDelta = z.infer<typeof SessionTriggerDeltaSchema>;
+export type TriggerTemplateChangedEvent = z.infer<typeof TriggerTemplateChangedEventSchema>;
+export type TriggerSessionChangedEvent = z.infer<typeof TriggerSessionChangedEventSchema>;
+export type TriggerRunChangedEvent = z.infer<typeof TriggerRunChangedEventSchema>;
+export type TriggerTemplateInput = z.infer<typeof TriggerTemplateInputSchema>;
+export type SessionTriggerCreateInput = z.infer<typeof SessionTriggerCreateInputSchema>;
+export type SessionTriggerApplyTemplateInput = z.infer<typeof SessionTriggerApplyTemplateInputSchema>;
+export type SessionTriggerUpdateInput = z.infer<typeof SessionTriggerUpdateInputSchema>;
+export type SessionTriggerRunRequest = z.infer<typeof SessionTriggerRunRequestSchema>;
+export type SessionTriggerMutationResult = z.infer<typeof SessionTriggerMutationResultSchema>;
+export type SessionTriggerDeleteResult = z.infer<typeof SessionTriggerDeleteResultSchema>;
+export type SessionTriggerUnbindResult = z.infer<typeof SessionTriggerUnbindResultSchema>;
+export type SessionTriggerRunResult = z.infer<typeof SessionTriggerRunResultSchema>;
+export type InstanceTriggerRunResult = z.infer<typeof InstanceTriggerRunResultSchema>;
+export type ControlPlaneTriggerRunResult = z.infer<typeof ControlPlaneTriggerRunResultSchema>;
+export type TriggerTemplateMutationResult = z.infer<typeof TriggerTemplateMutationResultSchema>;
+export type SessionTriggerCandidate = z.infer<typeof SessionTriggerCandidateSchema>;
+export type SessionTriggerCandidateList = z.infer<typeof SessionTriggerCandidateListSchema>;
+export type SessionTriggerPropagationInput = z.infer<typeof SessionTriggerPropagationInputSchema>;
+export type SessionTriggerPropagationResult = z.infer<typeof SessionTriggerPropagationResultSchema>;
+export type ControlPlaneTriggerTemplateCandidate = z.infer<typeof ControlPlaneTriggerTemplateCandidateSchema>;
+export type ControlPlaneTriggerTemplateCandidates = z.infer<typeof ControlPlaneTriggerTemplateCandidatesSchema>;
+export type ControlPlaneTriggerTemplatePropagationInput = z.infer<typeof ControlPlaneTriggerTemplatePropagationInputSchema>;
+export type ControlPlaneTriggerTemplatePropagationResult = z.infer<typeof ControlPlaneTriggerTemplatePropagationResultSchema>;
 
-type HashInput = Pick<TriggerConfig, "source" | "action" | "policy">;
+type HashInput = Pick<TriggerConfig, "action" | "policy"> & { source: TriggerSourceV2 };
 
-export function triggerConfigHash(input: HashInput) {
+export function triggerDefinitionHash(input: HashInput) {
   const canonical = canonicalize({
     source: input.source,
     action: input.action,
@@ -206,6 +853,9 @@ export function triggerConfigHash(input: HashInput) {
   });
   return `trg_${sha256Hex(JSON.stringify(canonical)).slice(0, 24)}`;
 }
+
+// v1 adapter only. v2 wire models use definitionHash.
+export const triggerConfigHash = triggerDefinitionHash;
 
 const SHA256_CONSTANTS = [
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,

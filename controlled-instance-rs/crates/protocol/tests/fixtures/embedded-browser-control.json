@@ -902,6 +902,7 @@
       "title": "Example",
       "url": "https://example.com/",
       "attached": false,
+      "canAccessOpener": false,
       "browserContextId": "source_main_pool"
     },
     "targetInfoChanged": {
@@ -910,6 +911,7 @@
       "title": "Renderer page updated",
       "url": "https://renderer.example/updated",
       "attached": true,
+      "canAccessOpener": false,
       "browserContextId": "source_renderer"
     },
     "targetGetTargets": {
@@ -920,6 +922,7 @@
           "title": "Example",
           "url": "https://example.com/",
           "attached": false,
+          "canAccessOpener": false,
           "browserContextId": "source_main_pool"
         },
         {
@@ -928,6 +931,7 @@
           "title": "Renderer page",
           "url": "https://renderer.example/",
           "attached": true,
+          "canAccessOpener": false,
           "browserContextId": "source_renderer"
         }
       ]
@@ -942,6 +946,7 @@
         "title": "Renderer page",
         "url": "https://renderer.example/",
         "attached": true,
+        "canAccessOpener": false,
         "browserContextId": "source_renderer"
       }
     },
@@ -951,7 +956,8 @@
         "type": "browser",
         "title": "",
         "url": "",
-        "attached": true
+        "attached": true,
+        "canAccessOpener": false
       }
     },
     "browserSetDownloadBehaviorParams": {
@@ -1015,6 +1021,7 @@
           "title": "Renderer page",
           "url": "https://renderer.example/",
           "attached": true,
+          "canAccessOpener": false,
           "browserContextId": "source_renderer"
         },
         "waitingForDebugger": false
@@ -1029,6 +1036,7 @@
           "title": "Example",
           "url": "https://example.com/",
           "attached": false,
+          "canAccessOpener": false,
           "browserContextId": "source_main_pool"
         }
       }
@@ -1042,6 +1050,7 @@
           "title": "Renderer page",
           "url": "https://renderer.example/",
           "attached": true,
+          "canAccessOpener": false,
           "browserContextId": "source_renderer"
         }
       }

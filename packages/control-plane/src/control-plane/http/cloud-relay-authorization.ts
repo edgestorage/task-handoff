@@ -230,7 +230,7 @@ function apiRouteAuthorization(method: string, path: string): { action: ControlP
   if (path.startsWith("/api/images") || path.startsWith("/api/image-options") || path.startsWith("/api/market")) {
     return { action, resource: { type: "image" } };
   }
-  if (path.startsWith("/api/triggers")) {
+  if (path.startsWith("/api/triggers") || path.startsWith("/api/trigger-templates") || path === "/api/trigger-template-catalog" || path === "/api/session-trigger-presence") {
     if (path.endsWith("/apply")) return { action: "create", resource: { type: "trigger-deployment" } };
     return { action, resource: { type: "trigger-template" } };
   }

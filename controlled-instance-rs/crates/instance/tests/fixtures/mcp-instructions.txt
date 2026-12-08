@@ -1,0 +1,7 @@
+TaskHandoff exposes Story and controlled-instance tools. Use the tools available to this AI Session and respect any approval required by the tool.
+
+For the Story assigned to this session, you can find, read, and manage indexed documents, list and run preset Actions, manage and run Automations, inspect other active root AI Sessions and their turns, and request human decisions.
+
+Other tools can run authorized Agents, manage or use instance-owned TH Mini Apps, request access to the TaskHandoff embedded browser, and request or inspect this instance's Control Plane connections for thctl.
+
+Session triggers are automation rules attached to the current AI Session. They watch a schedule, file changes, status changes or new messages in another AI session, or script results, and when a condition fires they send the configured prompt into this session so the agent can continue the work automatically. A trigger can be a temporary task or an independent copy created from a reusable template, and it is bounded by cooldown, busy policy, concurrency, max runs, and expiry. All operations act on the trusted current Session; never provide a Session or target id.

@@ -248,10 +248,24 @@ This section freezes 202 explicit Node registrations at tag `v0.0.47`, including
 
 ## Target-current Node extensions after `v0.0.47`
 
-These 74 registrations are outside the pinned `v0.0.47` release snapshot.
+These 92 registrations are outside the pinned `v0.0.47` release snapshot.
 
 | Method | Path | Auth | Transport | Success / notes |
 | --- | --- | --- | --- | --- |
+| `GET` | `/api/trigger-templates` | Web | JSON | 200 |
+| `POST` | `/api/trigger-templates` | Web | JSON | 200 |
+| `PUT` | `/api/trigger-templates/:templateId` | Web | JSON | 200 |
+| `DELETE` | `/api/trigger-templates/:templateId` | Web | JSON | 200 |
+| `GET` | `/api/trigger-templates/:templateId/session-triggers` | Web | JSON | 200 |
+| `POST` | `/api/trigger-templates/:templateId/propagate` | Web | JSON | 200 |
+| `GET` | `/api/ai-sessions/:id/triggers` | Web | JSON | 200 |
+| `POST` | `/api/ai-sessions/:id/triggers` | Web | JSON | 200 |
+| `POST` | `/api/ai-sessions/:id/triggers/apply` | Web | JSON | 200 |
+| `GET` | `/api/ai-sessions/:id/triggers/runs` | Web | JSON | 200 |
+| `PATCH` | `/api/ai-sessions/:id/triggers/:sessionTriggerId` | Web | JSON | 200 |
+| `DELETE` | `/api/ai-sessions/:id/triggers/:sessionTriggerId` | Web | JSON | 200 |
+| `POST` | `/api/ai-sessions/:id/triggers/:sessionTriggerId/cancel` | Web | JSON | 200 |
+| `POST` | `/api/ai-sessions/:id/triggers/:sessionTriggerId/run` | Web | JSON | 200 |
 | `GET` | `/api/apps/install-environment` | Web | JSON | 200 |
 | `PUT` | `/api/apps/install-environment` | Web | JSON | 200 |
 | `POST` | `/api/apps/install-environment/test` | Web | JSON | 200 |
@@ -279,6 +293,8 @@ These 74 registrations are outside the pinned `v0.0.47` release snapshot.
 | `POST` | `/api/repository/ai-session-workspace/mentions/files` | Web | JSON | 200 |
 | `PUT` | `/api/internal/ai-session-next-input-suggestion-settings` | Node Agent | JSON | 200 |
 | `POST` | `/api/internal/node-agent/story-ai-sessions/closed-summaries` | Node Agent | JSON | 200 |
+| `GET` | `/api/internal/node-agent/session-trigger-sources` | Node Agent | JSON | 200 |
+| `POST` | `/api/internal/node-agent/session-trigger-sources/events` | Node Agent | JSON | 200 |
 | `DELETE` | `/api/browser-control/access` | Browser control proxy | JSON | 200 |
 | `DELETE` | `/api/browser-control/creation-context` | Browser control proxy | JSON | 200 |
 | `DELETE` | `/api/browser-control/sources/:sourceRef` | Browser control proxy | JSON | 200 |
@@ -345,7 +361,7 @@ These 74 registrations are outside the pinned `v0.0.47` release snapshot.
 - HTTP, WebSocket, Node Agent, private model/config, agent-tool, App Runtime, repository, Trigger, Config Sync, Story and Git credential domains have Rust handlers and contract tests in their owning crates.
 - AI Session message and Timeline deltas use the same 20-50ms coalescing window (32ms default), insertion order, authoritative-event flush and `event-source-close` behavior as Node. Diagnostics expose the live coalescer counters instead of placeholders.
 - Non-`/api` paths use the frozen UI's `index.html` with HTTP `200` for SPA route refreshes; unmatched `/api/*` paths remain structured `404` responses.
-- Tests compare the pinned release snapshot, the 275-route target-current matrix, and the Node/Rust registrations. Compatibility fixtures still need a separate per-route body/error corpus; registration parity alone is not a behavioral differential proof.
+- Tests compare the pinned release snapshot, the 293-route target-current matrix, and the Node/Rust registrations. Compatibility fixtures still need a separate per-route body/error corpus; registration parity alone is not a behavioral differential proof.
 
 ## Remaining fixture work
 

@@ -6,6 +6,7 @@ import { TH_MINI_APP_AGENT_TOOL_NAMES } from "@task-handoff/protocol/th-mini-app
 import { AGENT_INVOCATION_TOOL_NAMES } from "@task-handoff/protocol/agent-invocation-tools";
 import { BROWSER_AGENT_TOOL_NAMES, BROWSER_CDP_ACCESS_DESCRIPTION } from "@task-handoff/protocol/browser-agent-tools";
 import { THCTL_INSTANCE_AGENT_TOOL_NAMES } from "@task-handoff/protocol/thctl-instance-agent-tools";
+import { SESSION_TRIGGER_AGENT_TOOL_NAMES } from "@task-handoff/protocol/session-trigger-agent-tools";
 
 test("OpenCode Story plugin forwards the host-provided session identity", async () => {
   let request;
@@ -44,6 +45,7 @@ test("OpenCode Story plugin does not expose session identity as a model argument
     ...TH_MINI_APP_AGENT_TOOL_NAMES,
     ...AGENT_INVOCATION_TOOL_NAMES,
     ...BROWSER_AGENT_TOOL_NAMES,
+    ...SESSION_TRIGGER_AGENT_TOOL_NAMES,
   ]);
   assert.equal(hooks.tool.browser_cdp_access.description, BROWSER_CDP_ACCESS_DESCRIPTION);
   assert.deepEqual(Object.keys(hooks.tool.th_mini_app_create.args), ["projectPath", "storyId"]);

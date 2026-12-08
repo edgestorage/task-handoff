@@ -748,6 +748,21 @@ test("app inventory protocol ignores unknown fields and discards stored legacy a
     aiSessionTimeline: { sessionReadAgents: [], turnReadAgents: [], liveItemAgents: [], toolActivityAgents: [] },
     aiSessionConversationAttachments: { metadataAgents: [], contentAgents: [], uploadAgents: [], retentionSettings: false, fileSizeLimitSettings: false },
     aiSessionProviders: [],
+    // Compatibility for v0.0.69: stored instances without session-scoped triggers normalize every trigger feature to unsupported.
+    triggers: {
+      templates: false,
+      sessionTriggers: false,
+      maxRuns: false,
+      expiry: false,
+      sourceSession: false,
+      messageEvents: false,
+      script: false,
+      templatePropagation: false,
+      crossInstance: false,
+      revisionedEvents: false,
+      memberCatalog: false,
+      sessionPresence: false,
+    },
     // Compatibility for v0.0.46: stored instances without the additive Instance Shell capability normalize it to unsupported.
     instanceShell: {
       protocolVersion: "2026-10-31",

@@ -36,6 +36,7 @@
                       <ControlPlaneSelectItem value="schedule">{{ t("triggers.sourceType.schedule") }}</ControlPlaneSelectItem>
                       <ControlPlaneSelectItem value="file-change">{{ t("triggers.sourceType.fileChange") }}</ControlPlaneSelectItem>
                       <ControlPlaneSelectItem value="ai-session">{{ t("triggers.sourceType.aiSession") }}</ControlPlaneSelectItem>
+                      <ControlPlaneSelectItem value="script">{{ t("triggers.sourceType.script") }}</ControlPlaneSelectItem>
                     </ControlPlaneSelect>
                   </label>
                   <label class="trigger-create-full-width">
@@ -55,6 +56,7 @@
                       <ControlPlaneSelectItem value="interval">{{ t("triggers.scheduleMode.interval") }}</ControlPlaneSelectItem>
                       <ControlPlaneSelectItem value="daily">{{ t("triggers.scheduleMode.daily") }}</ControlPlaneSelectItem>
                       <ControlPlaneSelectItem value="weekly">{{ t("triggers.scheduleMode.weekly") }}</ControlPlaneSelectItem>
+                      <ControlPlaneSelectItem value="once">{{ t("triggers.scheduleMode.once") }}</ControlPlaneSelectItem>
                     </ControlPlaneSelect>
                   </label>
                   <label class="trigger-interval-field">
@@ -68,9 +70,10 @@
                         <ControlPlaneSelectItem value="week">{{ t("triggers.intervalUnit.week") }}</ControlPlaneSelectItem>
                       </ControlPlaneSelect>
                     </div>
+                    <Input v-else-if="createForm.scheduleKind === 'once'" v-model="createForm.onceAt" type="datetime-local" />
                     <ControlPlaneTimePicker v-else v-model="createForm.timeOfDay" :hour-label="t('triggers.intervalUnit.hour')" :minute-label="t('triggers.intervalUnit.minute')" />
                   </label>
-                  <label v-if="createForm.scheduleKind !== 'interval'">
+                  <label v-if="createForm.scheduleKind !== 'interval' && createForm.scheduleKind !== 'once'">
                     <span>{{ t("triggers.create.timezone") }}</span>
                     <ControlPlaneSelect v-model="createForm.timezone" trigger-class="trigger-board-select" :placeholder="t('triggers.create.timezone')">
                       <ControlPlaneSelectItem v-for="timezone in timezoneOptions" :key="timezone" :value="timezone">{{ timezone }}</ControlPlaneSelectItem>
@@ -105,6 +108,24 @@
                   <label>
                     <span>{{ t("triggers.create.debounceMs") }}</span>
                     <Input v-model="createForm.debounceMs" placeholder="1500" />
+                  </label>
+                </div>
+                <div v-else-if="createForm.sourceType === 'script'" class="trigger-board-source-grid">
+                  <label class="trigger-create-full-width">
+                    <span>{{ t("triggers.create.scriptPath") }}</span>
+                    <Input v-model="createForm.scriptPath" placeholder="scripts/trigger.sh" />
+                  </label>
+                  <label class="trigger-create-full-width">
+                    <span>{{ t("triggers.create.scriptArgs") }}</span>
+                    <Textarea v-model="createForm.scriptArgs" rows="3" :placeholder="t('triggers.create.scriptArgsPlaceholder')" />
+                  </label>
+                  <label>
+                    <span>{{ t("triggers.create.scriptTimeoutMs") }}</span>
+                    <Input v-model="createForm.scriptTimeoutMs" type="number" min="1000" step="1000" placeholder="600000" />
+                  </label>
+                  <label>
+                    <span>{{ t("triggers.create.scriptMaxOutputBytes") }}</span>
+                    <Input v-model="createForm.scriptMaxOutputBytes" type="number" min="1024" step="1024" placeholder="65536" />
                   </label>
                 </div>
                 <div v-else class="trigger-board-source-grid">
@@ -155,6 +176,19 @@
                         </DropdownMenuCheckboxItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
+                  </label>
+                  <label class="trigger-create-full-width">
+                    <span>{{ t("triggers.create.events") }}</span>
+                    <div class="trigger-weekday-grid">
+                      <label class="trigger-weekday-option">
+                        <Checkbox :model-value="createForm.events.includes('status')" @update:model-value="toggleStringOption(createForm.events, 'status', Boolean($event))" />
+                        <span>{{ t("triggers.sessionEvent.status") }}</span>
+                      </label>
+                      <label class="trigger-weekday-option">
+                        <Checkbox :model-value="createForm.events.includes('message')" @update:model-value="toggleStringOption(createForm.events, 'message', Boolean($event))" />
+                        <span>{{ t("triggers.sessionEvent.message") }}</span>
+                      </label>
+                    </div>
                   </label>
                 </div>
               </section>
@@ -230,6 +264,7 @@
         <ControlPlaneSelectItem value="schedule">{{ t("triggers.sourceType.schedule") }}</ControlPlaneSelectItem>
         <ControlPlaneSelectItem value="file-change">{{ t("triggers.sourceType.fileChange") }}</ControlPlaneSelectItem>
         <ControlPlaneSelectItem value="ai-session">{{ t("triggers.sourceType.aiSession") }}</ControlPlaneSelectItem>
+        <ControlPlaneSelectItem value="script">{{ t("triggers.sourceType.script") }}</ControlPlaneSelectItem>
       </ControlPlaneSelect>
       <ControlPlaneSelect v-model="statusFilter" :aria-label="t('triggers.filters.status')">
         <ControlPlaneSelectItem value="all">{{ t("triggers.filters.allStatuses") }}</ControlPlaneSelectItem>
@@ -242,7 +277,7 @@
     </div>
 
     <div class="trigger-board-overview" :aria-label="t('triggers.overview.label')">
-      <div class="trigger-board-stat"><Zap :size="15" /><span>{{ t("triggers.overview.templates") }}</span><strong>{{ triggers.data.value?.triggers.length || 0 }}</strong></div>
+      <div class="trigger-board-stat"><Zap :size="15" /><span>{{ t("triggers.overview.templates") }}</span><strong>{{ boardItems.length }}</strong></div>
       <div class="trigger-board-stat"><MapPin :size="15" /><span>{{ t("triggers.overview.deployments") }}</span><strong>{{ overview.deploymentCount }}</strong></div>
       <div class="trigger-board-stat"><Activity :size="15" /><span>{{ t("triggers.overview.running") }}</span><strong>{{ overview.runningCount }}</strong></div>
       <div class="trigger-board-stat" :class="{ 'is-danger': overview.errorCount > 0 }"><CircleAlert :size="15" /><span>{{ t("triggers.overview.errors") }}</span><strong>{{ overview.errorCount }}</strong></div>
@@ -251,7 +286,7 @@
     <section class="trigger-directory" :aria-label="t('triggers.libraryTitle', { count: filteredTriggers.length })">
       <header class="trigger-directory-head">
         <strong>{{ t("triggers.libraryTitle", { count: filteredTriggers.length }) }}</strong>
-        <span v-if="hasActiveFilters">{{ t("triggers.filters.filteredFrom", { count: triggers.data.value?.triggers.length || 0 }) }}</span>
+        <span v-if="hasActiveFilters">{{ t("triggers.filters.filteredFrom", { count: boardItems.length }) }}</span>
       </header>
       <div v-if="triggers.error.value" class="trigger-state trigger-state-error"><span>{{ errorText }}</span><Button variant="outline" size="sm" @click="triggers.refetch()">{{ t("common.actions.retry") }}</Button></div>
       <div v-else-if="filteredTriggers.length" class="trigger-list">
@@ -260,7 +295,7 @@
             <div class="trigger-identity">
               <div class="trigger-title-line">
                 <strong>{{ trigger.config.name }}</strong>
-                <Badge variant="secondary">{{ sourceTypeLabel(trigger.config.source.type) }}</Badge>
+                <Badge variant="secondary">{{ sourceTypeLabel(trigger.config.source) }}</Badge>
                 <Badge :variant="trigger.errorCount ? 'destructive' : 'secondary'">{{ triggerStatusLabel(trigger) }}</Badge>
                 <Badge v-if="!trigger.ownedByControlPlane" variant="secondary">{{ t("triggers.ownership.instanceLocal") }}</Badge>
               </div>
@@ -270,7 +305,7 @@
                 <Bot v-else :size="14" />
                 <span :title="sourceText(trigger.config.source)">{{ sourceText(trigger.config.source) }}</span>
               </span>
-              <span class="trigger-description" :title="trigger.config.description || trigger.configHash">{{ trigger.config.description || shortHash(trigger.configHash) }}</span>
+              <span class="trigger-description" :title="trigger.config.description || trigger.configHash">{{ trigger.config.description || shortTriggerHash(trigger.configHash) }}</span>
             </div>
 
             <div class="trigger-summary">
@@ -291,8 +326,8 @@
                         <div class="trigger-deployment-copy"><strong>{{ entry.instanceName }}</strong><span :title="targetText(entry.deployment.target)">{{ sessionTitle(entry.instanceId, entry.deployment.target.aiSessionId) }}</span></div>
                         <div class="trigger-deployment-status"><span class="trigger-runtime-dot" :data-status="entry.runtime?.status || (entry.deployment.enabled ? 'idle' : 'disabled')" /><span :title="entry.runtime?.lastError">{{ runtimeStatusLabel(entry.runtime?.status || (entry.deployment.enabled ? "idle" : "disabled")) }}</span></div>
                         <div class="trigger-deployment-actions">
-                          <Button variant="ghost" size="icon" :aria-label="t('triggers.actions.run')" :title="t('triggers.actions.run')" @click="run(entry.instanceId, trigger.configHash, entry.deployment.deploymentId || entry.deployment.configHash)"><Play :size="14" /></Button>
-                          <Button v-if="trigger.ownedByControlPlane && entry.deployment.origin === 'control-plane'" variant="ghost" size="icon" :disabled="bindingBusyKey === deploymentKey(entry.instanceId, entry.deployment.target.aiSessionId, trigger.configHash)" :aria-label="t('triggers.actions.unbind')" :title="t('triggers.actions.unbind')" @click="unbind(trigger.configHash, entry.instanceId, entry.deployment.target.aiSessionId)"><Unlink :size="14" /></Button>
+                          <Button variant="ghost" size="icon" :aria-label="t('triggers.actions.run')" :title="t('triggers.actions.run')" @click="run(entry.instanceId, entry.deployment.target.aiSessionId, trigger.configHash, entry.deployment.deploymentId)"><Play :size="14" /></Button>
+                          <Button v-if="trigger.ownedByControlPlane && entry.deployment.origin === 'control-plane'" variant="ghost" size="icon" :disabled="bindingBusyKey === deploymentKey(entry.instanceId, entry.deployment.target.aiSessionId, trigger.templateId)" :aria-label="t('triggers.actions.unbind')" :title="t('triggers.actions.unbind')" @click="unbind(trigger, entry)"><Unlink :size="14" /></Button>
                         </div>
                       </div>
                     </div>
@@ -329,9 +364,9 @@
             <div class="trigger-row-actions">
               <Button variant="outline" size="sm" :disabled="!trigger.ownedByControlPlane" :title="trigger.ownedByControlPlane ? t('triggers.actions.editTitle') : t('triggers.ownership.editOwnedElsewhere')" @click="beginEdit(trigger)"><Pencil :size="14" /><span>{{ t("triggers.actions.configure") }}</span></Button>
               <DropdownMenu>
-                <DropdownMenuTrigger as-child><Button variant="ghost" size="icon" :aria-label="t('triggers.actions.more')" :disabled="deletingHash === trigger.configHash"><MoreHorizontal :size="16" /></Button></DropdownMenuTrigger>
+                <DropdownMenuTrigger as-child><Button variant="ghost" size="icon" :aria-label="t('triggers.actions.more')" :disabled="deletingHash === trigger.templateId"><MoreHorizontal :size="16" /></Button></DropdownMenuTrigger>
                 <DropdownMenuContent align="end" :side-offset="6">
-                  <DropdownMenuItem :disabled="!trigger.ownedByControlPlane || !availableSessions(trigger).length" @select="openDeployDialog(trigger.configHash)"><MapPinPlus :size="14" /><span>{{ t("triggers.actions.deploy") }}</span></DropdownMenuItem>
+                  <DropdownMenuItem :disabled="!trigger.ownedByControlPlane || !availableSessions(trigger).length" @select="openDeployDialog(trigger.templateId)"><MapPinPlus :size="14" /><span>{{ t("triggers.actions.deploy") }}</span></DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem class="trigger-delete-item" :disabled="!trigger.ownedByControlPlane" @select="requestDelete(trigger)"><Trash2 :size="14" /><span>{{ t("triggers.actions.delete") }}</span></DropdownMenuItem>
                 </DropdownMenuContent>
@@ -363,6 +398,89 @@
       </DialogContent>
     </Dialog>
 
+    <Dialog v-model:open="propagationDialogOpen">
+      <DialogContent class="trigger-propagation-dialog w-[min(680px,calc(100vw-32px))] max-w-none gap-0 overflow-hidden p-0">
+        <DialogHeader class="trigger-create-head flex-row items-center justify-between space-y-0">
+          <div>
+            <DialogTitle>{{ t(propagationResult ? "triggers.propagation.resultTitle" : "triggers.propagation.title") }}</DialogTitle>
+            <DialogDescription>{{ t(propagationResult ? "triggers.propagation.resultDescription" : "triggers.propagation.description") }}</DialogDescription>
+          </div>
+          <DialogClose as-child>
+            <Button variant="ghost" size="icon" class="trigger-create-close" :aria-label="t('triggers.propagation.close')"><X :size="16" /></Button>
+          </DialogClose>
+        </DialogHeader>
+        <ScrollArea class="trigger-propagation-scroll" :horizontal="false">
+          <div class="trigger-propagation-body">
+            <template v-if="!propagationResult">
+              <section class="trigger-propagation-intro">
+                <div class="trigger-propagation-summary">
+                  <strong>{{ t("triggers.propagation.candidateCount", { count: propagationCandidates.length }) }}</strong>
+                  <span>{{ t("triggers.propagation.candidateHint") }}</span>
+                </div>
+                <label class="trigger-propagation-toggle">
+                  <Checkbox :model-value="propagationEnabled" :aria-label="t('triggers.propagation.toggle')" @update:model-value="(value) => propagationEnabled = value === true" />
+                  <span>
+                    <strong>{{ t("triggers.propagation.toggle") }}</strong>
+                    <small>{{ t("triggers.propagation.toggleHint") }}</small>
+                  </span>
+                </label>
+              </section>
+              <p v-if="propagationTemplate?.candidatePartialFailures.length" class="trigger-propagation-warning">
+                {{ t("triggers.propagation.partialWarning", { count: propagationTemplate.candidatePartialFailures.length }) }}
+              </p>
+              <div class="trigger-propagation-list" :aria-label="t('triggers.propagation.candidateList')">
+                <label v-for="entry in propagationCandidates" :key="triggerTemplateCandidateKey(entry)" class="trigger-propagation-row" :class="{ 'is-forked': entry.candidate.forked }">
+                  <Checkbox
+                    :model-value="propagationSelections.includes(triggerTemplateCandidateKey(entry))"
+                    :disabled="!propagationEnabled"
+                    :aria-label="candidateTitle(entry)"
+                    @update:model-value="(value) => togglePropagationCandidate(triggerTemplateCandidateKey(entry), value === true)"
+                  />
+                  <span class="trigger-propagation-copy">
+                    <span class="trigger-propagation-name"><strong>{{ candidateTitle(entry) }}</strong><Badge v-if="entry.candidate.forked" variant="secondary">{{ t("triggers.propagation.forked") }}</Badge><Badge variant="secondary">{{ sessionTriggerStateLabel(entry.candidate.state) }}</Badge></span>
+                    <small>{{ candidateInstanceName(entry) }} · {{ entry.candidate.sessionId }}</small>
+                    <code>{{ entry.candidate.sessionTriggerId }}</code>
+                  </span>
+                </label>
+              </div>
+              <p v-if="propagationEnabled && !propagationSelections.length" class="trigger-propagation-hint">{{ t("triggers.propagation.noSelection") }}</p>
+            </template>
+            <template v-else>
+              <section class="trigger-propagation-result" :class="{ 'has-failures': propagationOutcome?.failed }">
+                <div class="trigger-propagation-result-summary">
+                  <strong>{{ t("triggers.propagation.resultSummary", { success: propagationOutcome?.success || 0, failed: propagationOutcome?.failed || 0 }) }}</strong>
+                  <span>{{ propagationOutcome?.failed ? t("triggers.propagation.resultPartial") : t("triggers.propagation.resultComplete") }}</span>
+                </div>
+                <div v-if="propagationOutcome?.failedItems.length" class="trigger-propagation-failures">
+                  <strong>{{ t("triggers.propagation.failedItems") }}</strong>
+                  <div v-for="failure in propagationOutcome.failedItems" :key="`${failure.instanceId}:${failure.sessionId}:${failure.sessionTriggerId}`" class="trigger-propagation-failure-row">
+                    <span>{{ propagationInstanceName(failure.instanceId) }} · {{ sessionTitle(failure.instanceId, failure.sessionId) }}</span>
+                    <small>{{ failure.sessionTriggerId }} · {{ failure.error?.message || failure.error?.code || t("triggers.propagation.notUpdated") }}</small>
+                  </div>
+                </div>
+                <div v-if="propagationOutcome?.orphanFailures.length" class="trigger-propagation-failures">
+                  <strong>{{ t("triggers.propagation.failedTargets") }}</strong>
+                  <div v-for="(failure, index) in propagationOutcome.orphanFailures" :key="`${failure.instanceId || failure.nodeId || index}`" class="trigger-propagation-failure-row">
+                    <span>{{ failure.instanceId ? propagationInstanceName(failure.instanceId) : failure.nodeId || t("triggers.feedback.unknownTarget") }}</span>
+                    <small>{{ failure.message }}</small>
+                  </div>
+                </div>
+              </section>
+            </template>
+          </div>
+        </ScrollArea>
+        <DialogFooter class="trigger-create-footer">
+          <template v-if="!propagationResult">
+            <DialogClose as-child><Button variant="outline" size="sm">{{ t("triggers.propagation.notNow") }}</Button></DialogClose>
+            <Button size="sm" :disabled="!propagationCanSubmit" @click="propagateSelectedTemplate">
+              {{ propagating ? t("triggers.propagation.updating") : t("triggers.propagation.updateSelected", { count: propagationSelections.length }) }}
+            </Button>
+          </template>
+          <DialogClose v-else as-child><Button size="sm">{{ t("triggers.propagation.closeResult") }}</Button></DialogClose>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
     <AlertDialog :open="Boolean(pendingDelete)" @update:open="(open) => { if (!open) pendingDelete = undefined; }">
       <AlertDialogContent class="w-[min(440px,calc(100vw-32px))] max-w-none">
         <AlertDialogHeader>
@@ -383,11 +501,17 @@ import { computed, reactive, ref } from "vue";
 import { isAiSessionSideChat } from "@task-handoff/protocol/ai-sessions";
 import { useQueryClient } from "@tanstack/vue-query";
 import { useI18n } from "vue-i18n";
-import type { ControlPlaneTriggerMutationFailure } from "@task-handoff/protocol/triggers";
+import type {
+  ControlPlaneTriggerMutationFailure,
+  ControlPlaneTriggerTemplateCandidate,
+  ControlPlaneTriggerTemplatePropagationResult,
+  ControlPlaneTriggerTemplateUpdateResult,
+  TriggerTemplate,
+} from "@task-handoff/protocol/triggers";
 import { Activity, Bot, ChevronDown, CircleAlert, Clock3, FolderSync, History, MapPin, MapPinPlus, MoreHorizontal, Pencil, Play, Plus, Search, Trash2, Unlink, X, Zap } from "@lucide/vue";
-import { bindAiSessionTrigger, createControlPlaneTrigger, deleteControlPlaneTrigger, runControlledInstanceTrigger, unbindAiSessionTrigger, updateControlPlaneTrigger, useControlPlaneAiSessionsQuery, useControlPlaneTriggersQuery } from "../../../api/queries";
+import { createControlPlaneTriggerTemplate, deleteControlPlaneTriggerTemplate, propagateControlPlaneTriggerTemplate, runControlledInstanceTrigger, unbindAiSessionTrigger, updateControlPlaneTriggerTemplate, useControlPlaneAiSessionsQuery, useControlPlaneTriggerTemplatesQuery, useControlPlaneTriggersQuery } from "../../../api/queries";
 import { controlPlaneQueryKeys } from "../../../api/queryKeys.ts";
-import type { ControlPlaneTrigger, InstanceBoardItem, TriggerRun, TriggerSource, TriggerTarget } from "../../../api/types";
+import type { ControlPlaneTrigger, InstanceBoardItem, TriggerRun, TriggerSource, TriggerTarget, TriggerTemplateSource } from "../../../api/types";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../../../components/ui/alert-dialog";
 import { Badge } from "../../../components/ui/badge";
 import { Button } from "../../../components/ui/button";
@@ -404,28 +528,49 @@ import ControlPlaneSelectItem from "../shared/ControlPlaneSelectItem.vue";
 import ControlPlaneTimePicker from "../shared/ControlPlaneTimePicker.vue";
 import { currentTimezone, timezoneOptions as buildTimezoneOptions } from "../../../lib/timezones";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
+import { sharedControlPlaneClient } from "../../../api/sharedClient.ts";
+import { sessionTriggerState } from "../sessionTriggerState.ts";
+import { shortTriggerHash } from "../triggerDisplay";
 import { formatDateTime } from "../../../i18n/presentation";
 import { translateApiError } from "../../../i18n/apiError";
 import type { SupportedLocale } from "../../../i18n";
+import {
+  buildTriggerTemplatePropagationRequest,
+  defaultTriggerTemplatePropagationSelection,
+  summarizeTriggerTemplatePropagation,
+  triggerTemplateCandidateKey,
+} from "../triggerTemplatePropagation";
 
 type AiSessionTriggerSource = Extract<TriggerSource, { type: "ai-session" }>;
+type TriggerBoardItem = Omit<ControlPlaneTrigger, "config" | "templateId"> & {
+  templateId: string;
+  config: TriggerTemplate;
+};
 
 const queryClient = useQueryClient();
 const { locale, t } = useI18n();
 const props = defineProps<{ instances: InstanceBoardItem[] }>();
 const triggers = useControlPlaneTriggersQuery();
+const templates = useControlPlaneTriggerTemplatesQuery();
 const aiSessions = useControlPlaneAiSessionsQuery();
 const filter = ref("");
 const sourceFilter = ref<"all" | TriggerSource["type"]>("all");
 const statusFilter = ref<"all" | TriggerStatus>("all");
 const saving = ref(false);
 const editingHash = ref("");
+const editingTemplateId = ref("");
 const deletingHash = ref("");
 const bindingBusyKey = ref("");
 const createDialogOpen = ref(false);
 const deployDialogOpen = ref(false);
 const deployTriggerHash = ref("");
-const pendingDelete = ref<ControlPlaneTrigger>();
+const propagationDialogOpen = ref(false);
+const propagationTemplate = ref<ControlPlaneTriggerTemplateUpdateResult>();
+const propagationEnabled = ref(false);
+const propagationSelections = ref<string[]>([]);
+const propagating = ref(false);
+const propagationResult = ref<ControlPlaneTriggerTemplatePropagationResult>();
+const pendingDelete = ref<TriggerBoardItem>();
 const createForm = reactive({
   name: "",
   description: "",
@@ -434,6 +579,7 @@ const createForm = reactive({
   intervalValue: "1",
   intervalUnit: "hour" as IntervalUnit,
   timeOfDay: "09:00",
+  onceAt: "",
   timezone: currentTimezone(),
   weekdays: [1, 2, 3, 4, 5],
   roots: "/workspace",
@@ -442,7 +588,12 @@ const createForm = reactive({
   debounceMs: "1500",
   statuses: ["idle", "failed"] as AiSessionTriggerSource["statuses"],
   phases: [] as AiSessionTriggerSource["phases"],
+  events: ["status"] as NonNullable<AiSessionTriggerSource["events"]>,
   agent: "",
+  scriptPath: "",
+  scriptArgs: "",
+  scriptTimeoutMs: "600000",
+  scriptMaxOutputBytes: "65536",
   cooldownPreset: "none" as CooldownPreset,
   customCooldownValue: "5",
   customCooldownUnit: "minute" as CooldownUnit,
@@ -451,7 +602,7 @@ const createForm = reactive({
   promptTemplate: "Please review the current context and continue with the next useful step.",
 });
 
-type ScheduleKind = "interval" | "daily" | "weekly";
+type ScheduleKind = "interval" | "daily" | "weekly" | "once";
 type IntervalUnit = "minute" | "hour" | "day" | "week";
 type CooldownPreset = "none" | "30s" | "1m" | "5m" | "15m" | "1h" | "custom";
 type CooldownUnit = "second" | "minute" | "hour";
@@ -510,20 +661,67 @@ const cooldownUnitMs: Record<CooldownUnit, number> = {
 
 const errorText = computed(() => (triggers.error.value instanceof Error ? triggers.error.value.message : String(triggers.error.value || "")));
 const sourceSectionHint = computed(() => {
+  if (createForm.sourceType === "script") {
+    return t("triggers.sourceHint.script");
+  }
   if (createForm.sourceType === "file-change") {
     return t("triggers.sourceHint.fileChange");
   }
   if (createForm.sourceType === "ai-session") {
     return t("triggers.sourceHint.aiSession");
   }
+  if (createForm.sourceType === "schedule" && createForm.scheduleKind === "once") {
+    return t("triggers.sourceHint.once");
+  }
   if (createForm.scheduleKind === "interval") {
     return t("triggers.sourceHint.interval");
   }
   return t("triggers.sourceHint.wallClock");
 });
+const boardItems = computed<TriggerBoardItem[]>(() => {
+  const projected = triggers.data.value?.triggers || [];
+  const availableTemplates = templates.data.value?.templates || [];
+  const byTemplateId = new Map(projected.flatMap((item) => item.templateId ? [[item.templateId, item] as const] : []));
+  const byConfigHash = new Map(projected.map((item) => [item.configHash, item] as const));
+  const controlPlaneItems = availableTemplates.map((template) => {
+    const projection = byTemplateId.get(template.templateId) ?? byConfigHash.get(template.definitionHash);
+    return {
+      templateId: template.templateId,
+      configHash: template.definitionHash,
+      config: template,
+      deploymentCount: projection?.deploymentCount ?? 0,
+      enabledCount: projection?.enabledCount ?? 0,
+      runningCount: projection?.runningCount ?? 0,
+      errorCount: projection?.errorCount ?? 0,
+      ownedByControlPlane: template.ownedByControlPlane !== false,
+      controlPlaneDeploymentCount: projection?.controlPlaneDeploymentCount ?? 0,
+      deployments: projection?.deployments ?? [],
+      recentRuns: projection?.recentRuns ?? [],
+    };
+  });
+  if (!availableTemplates.length) {
+    return projected.map((item) => ({
+      ...item,
+      templateId: item.templateId || item.configHash,
+      config: { ...item.config, templateId: item.templateId || item.configHash, definitionHash: item.configHash } as TriggerTemplate,
+    }));
+  }
+  const templateIds = new Set(controlPlaneItems.map((item) => item.templateId));
+  const configHashes = new Set(controlPlaneItems.map((item) => item.configHash));
+  return [
+    ...controlPlaneItems,
+    ...projected
+      .filter((item) => item.ownedByControlPlane === false && !templateIds.has(item.templateId || "") && !configHashes.has(item.configHash))
+      .map((item) => ({
+        ...item,
+        templateId: item.templateId || item.configHash,
+        config: { ...item.config, templateId: item.templateId || item.configHash, definitionHash: item.configHash } as TriggerTemplate,
+      })),
+  ];
+});
 const filteredTriggers = computed(() => {
   const value = filter.value.trim().toLowerCase();
-  const items = triggers.data.value?.triggers || [];
+  const items = boardItems.value;
   return items.filter((trigger) => {
     const matchesText = !value || `${trigger.config.name} ${trigger.config.description || ""} ${trigger.configHash} ${trigger.config.source.type} ${sourceText(trigger.config.source)}`.toLowerCase().includes(value);
     const matchesSource = sourceFilter.value === "all" || trigger.config.source.type === sourceFilter.value;
@@ -532,7 +730,7 @@ const filteredTriggers = computed(() => {
   });
 });
 const hasActiveFilters = computed(() => Boolean(filter.value.trim()) || sourceFilter.value !== "all" || statusFilter.value !== "all");
-const overview = computed(() => (triggers.data.value?.triggers || []).reduce((result, trigger) => ({
+const overview = computed(() => boardItems.value.reduce((result, trigger) => ({
   deploymentCount: result.deploymentCount + trigger.deploymentCount,
   runningCount: result.runningCount + trigger.runningCount,
   errorCount: result.errorCount + trigger.errorCount,
@@ -542,14 +740,17 @@ const allSessions = computed(() => (aiSessions.data.value?.instances || []).flat
   return entry.aiSessions.sessions.filter((session) => !isAiSessionSideChat(session))
     .map((session) => ({ ...session, instanceId: entry.instanceId, instanceName: instance?.name || entry.instanceId }));
 }));
-const selectedTrigger = computed(() => (triggers.data.value?.triggers || []).find((trigger) => trigger.configHash === deployTriggerHash.value));
+const selectedTrigger = computed(() => boardItems.value.find((trigger) => trigger.templateId === deployTriggerHash.value));
 const selectedTriggerSessions = computed(() => selectedTrigger.value ? availableSessions(selectedTrigger.value) : []);
+const propagationCandidates = computed(() => propagationTemplate.value?.candidates || []);
+const propagationCanSubmit = computed(() => propagationEnabled.value && propagationSelections.value.length > 0 && !propagating.value);
+const propagationOutcome = computed(() => propagationResult.value ? summarizeTriggerTemplatePropagation(propagationResult.value) : undefined);
 
-function triggerStatusLabel(trigger: ControlPlaneTrigger) {
+function triggerStatusLabel(trigger: TriggerBoardItem) {
   return t(`triggers.status.${triggerStatus(trigger) === "not-deployed" ? "notDeployed" : triggerStatus(trigger)}`);
 }
 
-function triggerStatus(trigger: ControlPlaneTrigger): TriggerStatus {
+function triggerStatus(trigger: TriggerBoardItem): TriggerStatus {
   if (trigger.errorCount) return "error";
   if (trigger.runningCount) return "running";
   if (!trigger.deploymentCount) return "not-deployed";
@@ -563,7 +764,7 @@ function clearFilters() {
   statusFilter.value = "all";
 }
 
-function availableSessions(trigger: ControlPlaneTrigger) {
+function availableSessions(trigger: TriggerBoardItem) {
   const deployed = new Set(trigger.deployments.map((entry) => `${entry.instanceId}:${entry.deployment.target.aiSessionId}`));
   return allSessions.value.filter((session) => !deployed.has(`${session.instanceId}:${session.id}`));
 }
@@ -584,9 +785,16 @@ function openDeployDialog(configHash: string) {
 
 async function bindSelectedTrigger(instanceId: string, sessionId: string) {
   if (!deployTriggerHash.value || bindingBusyKey.value) return;
+  const template = boardItems.value.find((entry) => entry.templateId === deployTriggerHash.value);
+  if (!template) return;
   bindingBusyKey.value = deploymentKey(instanceId, sessionId, deployTriggerHash.value);
   try {
-    await bindAiSessionTrigger(instanceId, sessionId, deployTriggerHash.value);
+    await sharedControlPlaneClient.triggers.applySessionTriggerTemplate(instanceId, sessionId, {
+      templateId: template.templateId,
+      target: { type: "ai-session", aiSessionId: sessionId },
+      clientRequestId: `control-plane-bind-${template.templateId}`,
+    });
+    await sessionTriggerState.recoverTracked(instanceId, sessionId, sharedControlPlaneClient).catch(() => false);
     deployDialogOpen.value = false;
     await refresh();
   } catch (error) {
@@ -596,11 +804,18 @@ async function bindSelectedTrigger(instanceId: string, sessionId: string) {
   }
 }
 
-async function unbind(configHash: string, instanceId: string, sessionId: string) {
+async function unbind(trigger: TriggerBoardItem, entry: TriggerBoardItem["deployments"][number]) {
   if (bindingBusyKey.value) return;
-  bindingBusyKey.value = deploymentKey(instanceId, sessionId, configHash);
+  const { instanceId, deployment } = entry;
+  const sessionId = deployment.target.aiSessionId;
+  bindingBusyKey.value = deploymentKey(instanceId, sessionId, trigger.templateId);
   try {
-    await unbindAiSessionTrigger(instanceId, sessionId, configHash);
+    if (deployment.deploymentId) {
+      await sharedControlPlaneClient.triggers.removeSessionTrigger(instanceId, sessionId, deployment.deploymentId);
+    } else {
+      await unbindAiSessionTrigger(instanceId, sessionId, deployment.configHash);
+    }
+    await sessionTriggerState.recoverTracked(instanceId, sessionId, sharedControlPlaneClient).catch(() => false);
     await refresh();
   } catch (error) {
     showControlPlaneToast(translateApiError(error, t), "error");
@@ -609,9 +824,13 @@ async function unbind(configHash: string, instanceId: string, sessionId: string)
   }
 }
 
-async function run(instanceId: string, configHash: string, deploymentId?: string) {
+async function run(instanceId: string, sessionId: string, configHash: string, deploymentId?: string) {
   try {
-    await runControlledInstanceTrigger(instanceId, configHash, { deploymentId });
+    if (deploymentId) {
+      await sharedControlPlaneClient.triggers.runSessionTrigger(instanceId, sessionId, deploymentId);
+    } else {
+      await runControlledInstanceTrigger(instanceId, configHash);
+    }
     await refresh();
   } catch (error) {
     showControlPlaneToast(translateApiError(error, t), "error");
@@ -620,6 +839,7 @@ async function run(instanceId: string, configHash: string, deploymentId?: string
 
 function beginCreate() {
   editingHash.value = "";
+  editingTemplateId.value = "";
   resetCreateForm();
 }
 
@@ -637,6 +857,7 @@ function resetCreateForm() {
     intervalValue: "1",
     intervalUnit: "hour",
     timeOfDay: "09:00",
+    onceAt: "",
     timezone: currentTimezone(),
     weekdays: [1, 2, 3, 4, 5],
     roots: "/workspace",
@@ -645,7 +866,12 @@ function resetCreateForm() {
     debounceMs: "1500",
     statuses: ["idle", "failed"],
     phases: [],
+    events: ["status"],
     agent: "",
+    scriptPath: "",
+    scriptArgs: "",
+    scriptTimeoutMs: "600000",
+    scriptMaxOutputBytes: "65536",
     cooldownPreset: "none",
     customCooldownValue: "5",
     customCooldownUnit: "minute",
@@ -655,9 +881,10 @@ function resetCreateForm() {
   });
 }
 
-function beginEdit(trigger: ControlPlaneTrigger) {
+function beginEdit(trigger: TriggerBoardItem) {
   if (!trigger.ownedByControlPlane) return;
   editingHash.value = trigger.configHash;
+  editingTemplateId.value = trigger.templateId || trigger.configHash;
   resetCreateForm();
   populateForm(trigger.config);
   createDialogOpen.value = true;
@@ -677,15 +904,19 @@ async function saveTemplate() {
         whenBusy: createForm.whenBusy,
       },
     };
+    let updateResult: ControlPlaneTriggerTemplateUpdateResult | undefined;
     if (editingHash.value) {
-      const result = await updateControlPlaneTrigger(editingHash.value, input);
-      showMutationFailures(result.partialFailures);
+      updateResult = await updateControlPlaneTriggerTemplate(editingTemplateId.value || editingHash.value, input);
+      showMutationFailures(updateResult.candidatePartialFailures);
     } else {
-      await createControlPlaneTrigger(input);
+      await createControlPlaneTriggerTemplate(input);
     }
     createForm.name = "";
     createDialogOpen.value = false;
-    await refresh();
+    if (updateResult) {
+      openPropagationPrompt(updateResult);
+    }
+    void refresh();
   } catch (error) {
     showControlPlaneToast(translateApiError(error, t), "error");
   } finally {
@@ -693,7 +924,62 @@ async function saveTemplate() {
   }
 }
 
-function populateForm(config: ControlPlaneTrigger["config"]) {
+function openPropagationPrompt(result: ControlPlaneTriggerTemplateUpdateResult) {
+  propagationTemplate.value = result;
+  propagationResult.value = undefined;
+  propagationEnabled.value = false;
+  propagationSelections.value = defaultTriggerTemplatePropagationSelection(result.candidates);
+  propagationDialogOpen.value = result.candidates.length > 0;
+  if (!result.candidates.length) {
+    showControlPlaneToast(t("triggers.feedback.templateUpdated"), "success");
+  }
+}
+
+function candidateTitle(entry: ControlPlaneTriggerTemplateCandidate) {
+  return sessionTitle(entry.instanceId, entry.candidate.sessionId);
+}
+
+function candidateInstanceName(entry: ControlPlaneTriggerTemplateCandidate) {
+  return entry.instanceName || propagationInstanceName(entry.instanceId);
+}
+
+function propagationInstanceName(instanceId: string) {
+  return props.instances.find((instance) => instance.id === instanceId)?.name || instanceId;
+}
+
+function togglePropagationCandidate(key: string, checked: boolean) {
+  if (!propagationEnabled.value) return;
+  const next = new Set(propagationSelections.value);
+  if (checked) {
+    next.add(key);
+  } else {
+    next.delete(key);
+  }
+  propagationSelections.value = [...next];
+}
+
+async function propagateSelectedTemplate() {
+  const template = propagationTemplate.value;
+  const selected = propagationCandidates.value.filter((entry) => propagationSelections.value.includes(triggerTemplateCandidateKey(entry)));
+  if (!template || !selected.length || propagating.value) return;
+  propagating.value = true;
+  try {
+    propagationResult.value = await propagateControlPlaneTriggerTemplate(
+      template.template.templateId,
+      buildTriggerTemplatePropagationRequest(template.template.definitionHash, selected),
+    );
+    await Promise.all(selected.map((entry) => (
+      sessionTriggerState.recoverTracked(entry.instanceId, entry.candidate.sessionId, sharedControlPlaneClient).catch(() => false)
+    )));
+    void refresh();
+  } catch (error) {
+    showControlPlaneToast(translateApiError(error, t), "error");
+  } finally {
+    propagating.value = false;
+  }
+}
+
+function populateForm(config: TriggerTemplate) {
   createForm.name = config.name;
   createForm.description = config.description || "";
   createForm.sourceType = config.source.type;
@@ -710,6 +996,15 @@ function populateForm(config: ControlPlaneTrigger["config"]) {
     createForm.agent = config.source.agent || "";
     createForm.statuses = [...(config.source.statuses || [])];
     createForm.phases = [...(config.source.phases || [])];
+    createForm.events = [...(config.source.events || ["status"])];
+  } else if (config.source.type === "script") {
+    createForm.scriptPath = config.source.path;
+    createForm.scriptArgs = config.source.args.join("\n");
+    createForm.scriptTimeoutMs = String(config.source.timeoutMs || 600_000);
+    createForm.scriptMaxOutputBytes = String(config.source.maxOutputBytes || 65_536);
+  } else if (config.source.scheduleKind === "once") {
+    createForm.scheduleKind = "once";
+    createForm.onceAt = toDateTimeLocalValue(config.source.at);
   } else if ("intervalMs" in config.source) {
     createForm.scheduleKind = "interval";
     const intervalMs = config.source.intervalMs;
@@ -736,7 +1031,7 @@ function setCooldown(cooldownMs: number) {
   createForm.customCooldownValue = String(cooldownMs / cooldownUnitMs[unit]);
 }
 
-function requestDelete(trigger: ControlPlaneTrigger) {
+function requestDelete(trigger: TriggerBoardItem) {
   if (!trigger.ownedByControlPlane) return;
   pendingDelete.value = trigger;
 }
@@ -744,18 +1039,18 @@ function requestDelete(trigger: ControlPlaneTrigger) {
 async function confirmDelete() {
   const target = pendingDelete.value;
   if (!target) return;
-  if (await deleteTemplate(target.configHash)) {
+  if (await deleteTemplate(target.templateId)) {
     pendingDelete.value = undefined;
   }
 }
 
-async function deleteTemplate(configHash: string) {
+async function deleteTemplate(templateId: string) {
   if (deletingHash.value) {
     return false;
   }
-  deletingHash.value = configHash;
+  deletingHash.value = templateId;
   try {
-    const result = await deleteControlPlaneTrigger(configHash);
+    const result = await deleteControlPlaneTriggerTemplate(templateId);
     showMutationFailures(result.partialFailures);
     await refresh();
     return true;
@@ -778,11 +1073,12 @@ function showMutationFailures(failures: ControlPlaneTriggerMutationFailure[] | u
 
 async function refresh() {
   await queryClient.invalidateQueries({ queryKey: ["control-plane-triggers"] });
+  await queryClient.invalidateQueries({ queryKey: ["control-plane-trigger-templates"] });
   await queryClient.invalidateQueries({ queryKey: controlPlaneQueryKeys.instanceBoard });
   await queryClient.invalidateQueries({ queryKey: ["control-plane-ai-sessions"] });
 }
 
-function sourceFromForm(): TriggerSource {
+function sourceFromForm(): TriggerTemplateSource {
   if (createForm.sourceType === "file-change") {
     return {
       type: "file-change",
@@ -798,15 +1094,31 @@ function sourceFromForm(): TriggerSource {
       agent: createForm.agent.trim() || undefined,
       statuses: createForm.statuses.length ? createForm.statuses : undefined,
       phases: createForm.phases.length ? createForm.phases : undefined,
+      events: createForm.events.length ? createForm.events : ["status"],
+    };
+  }
+  if (createForm.sourceType === "script") {
+    return {
+      type: "script",
+      path: createForm.scriptPath.trim() || ".",
+      args: listFromLines(createForm.scriptArgs),
+      timeoutMs: boundedInteger(createForm.scriptTimeoutMs, 600_000, 1_000, 86_400_000),
+      maxOutputBytes: boundedInteger(createForm.scriptMaxOutputBytes, 65_536, 1_024, 10_000_000),
     };
   }
   return {
     ...scheduleSourceFromForm(),
     type: "schedule",
-  } as TriggerSource;
+  } as TriggerTemplateSource;
 }
 
 function scheduleSourceFromForm() {
+  if (createForm.scheduleKind === "once") {
+    return {
+      scheduleKind: "once" as const,
+      at: fromDateTimeLocalValue(createForm.onceAt),
+    };
+  }
   if (createForm.scheduleKind === "daily") {
     return {
       scheduleKind: "daily" as const,
@@ -846,6 +1158,22 @@ function listFromCsv(value: string, fallback: string[] = []) {
   return items.length ? items : fallback;
 }
 
+function listFromLines(value: string) {
+  return value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
+}
+
+function toDateTimeLocalValue(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const offset = date.getTimezoneOffset() * 60_000;
+  return new Date(date.getTime() - offset).toISOString().slice(0, 16);
+}
+
+function fromDateTimeLocalValue(value: string) {
+  const date = value ? new Date(value) : new Date(Date.now() + 60_000);
+  return (Number.isNaN(date.getTime()) ? new Date(Date.now() + 60_000) : date).toISOString();
+}
+
 function positiveNumber(value: string, fallback: number) {
   return Math.max(1, Number(value) || fallback);
 }
@@ -856,12 +1184,11 @@ function boundedInteger(value: string, fallback: number, minimum: number, maximu
   return Math.min(maximum, Math.max(minimum, normalized));
 }
 
-function shortHash(value: string) {
-  return value.length > 14 ? `${value.slice(0, 10)}...` : value;
-}
-
 function sourceText(source: TriggerSource) {
   if (source.type === "schedule") {
+    if (source.scheduleKind === "once") {
+      return t("triggers.sourceSummary.once", { time: formatDate(source.at) });
+    }
     if ("intervalMs" in source) {
       return t("triggers.sourceSummary.interval", { interval: formatInterval(source.intervalMs) });
     }
@@ -873,18 +1200,30 @@ function sourceText(source: TriggerSource) {
   if (source.type === "file-change") {
     return `${source.roots.join(", ")} · ${source.globs.join(", ")}`;
   }
+  if (source.type === "script") {
+    return [source.path, ...source.args].join(" ");
+  }
   const filters = [
     source.agent ? t("triggers.sourceSummary.agent", { value: source.agent }) : undefined,
     source.statuses?.length ? t("triggers.sourceSummary.statuses", { value: source.statuses.map(sessionStatusLabel).join(", ") }) : undefined,
     source.phases?.length ? t("triggers.sourceSummary.phases", { value: source.phases.map(sessionPhaseLabel).join(", ") }) : undefined,
+    source.events?.length ? t("triggers.sourceSummary.events", { value: source.events.map(sessionEventLabel).join(", ") }) : undefined,
   ].filter(Boolean);
   return filters.join(" · ") || t("triggers.sourceSummary.anyAiSessionUpdate");
 }
 
-function sourceTypeLabel(value: TriggerSource["type"]) {
-  if (value === "schedule") return t("triggers.sourceType.schedule");
-  if (value === "file-change") return t("triggers.sourceType.fileChange");
-  if (value === "ai-session") return t("triggers.sourceType.aiSession");
+function sourceTypeLabel(source: TriggerSource) {
+  if (source.type === "schedule" && source.scheduleKind === "once") return t("triggers.sourceType.once");
+  if (source.type === "schedule") return t("triggers.sourceType.schedule");
+  if (source.type === "file-change") return t("triggers.sourceType.fileChange");
+  if (source.type === "ai-session") return t("triggers.sourceType.aiSession");
+  if (source.type === "script") return t("triggers.sourceType.script");
+  return String((source as { type?: unknown }).type ?? "unknown");
+}
+
+function sessionEventLabel(value: string) {
+  if (value === "status") return t("triggers.sessionEvent.status");
+  if (value === "message") return t("triggers.sessionEvent.message");
   return value;
 }
 
@@ -903,6 +1242,16 @@ function sessionPhaseLabel(value: string) {
   if (value === "approval") return t("triggers.sessionPhase.approval");
   if (value === "responding") return t("triggers.sessionPhase.responding");
   if (value === "unknown") return t("triggers.sessionPhase.unknown");
+  return value;
+}
+
+function sessionTriggerStateLabel(value: string) {
+  if (value === "active") return t("triggers.session.state.active");
+  if (value === "paused") return t("triggers.session.state.paused");
+  if (value === "exhausted") return t("triggers.session.state.exhausted");
+  if (value === "expired") return t("triggers.session.state.expired");
+  if (value === "cancelled") return t("triggers.session.state.cancelled");
+  if (value === "error") return t("triggers.session.state.error");
   return value;
 }
 

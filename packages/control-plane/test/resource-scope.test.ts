@@ -3,6 +3,7 @@ import test from "node:test";
 import { canAccessResolvedResource } from "../src/control-plane/auth/authorization.ts";
 import { resolveRequestResourceScopes } from "../src/control-plane/auth/resource-scope.ts";
 import { projectFederatedModelRegistry } from "../src/control-plane/http/access-projection.ts";
+import { routeAuthorization } from "../src/control-plane/http/cloud-relay-authorization.ts";
 import { setControlPlaneRequestActor } from "../src/control-plane/http/request-actor.ts";
 import { ControlPlaneService } from "../src/control-plane/application/service.ts";
 
@@ -107,6 +108,58 @@ test("selected instance scope is independent from node scope", async () => {
   const sameNodeUnselected = await resolveRequestResourceScopes(service, request({ id: "instance-a" }), "/api/controlled-instances/:id/ai-sessions", { type: "ai-session" }, actor as any);
   assert.equal(canAccessResolvedResource(actor as any, "read", { type: "ai-session" }, selected![0]), true);
   assert.equal(canAccessResolvedResource(actor as any, "read", { type: "ai-session" }, sameNodeUnselected![0]), false);
+});
+
+test("session trigger proxy authorization follows the route instance and real trigger operation", async () => {
+  const { service } = serviceFixture();
+  const actor = {
+    type: "user",
+    userId: "user-a",
+    identityId: "identity-a",
+    roleIds: ["role_operator"],
+    permissionIds: ["triggers:read", "triggers:manage"],
+    nodeScope: { kind: "selected", nodeIds: ["node-a"] },
+    instanceScope: { kind: "selected", instanceIds: ["instance-a"] },
+    authorizationRevision: 1,
+  } as const;
+  const base = "/api/controlled-instances/instance-a/ai-sessions/session-a/triggers";
+  const routes = [
+    { method: "GET", url: base, action: "read" },
+    { method: "POST", url: base, action: "create" },
+    { method: "POST", url: `${base}/apply`, action: "create" },
+    { method: "GET", url: `${base}/runs`, action: "read" },
+    { method: "PATCH", url: `${base}/stg_one`, action: "update" },
+    { method: "DELETE", url: `${base}/stg_one`, action: "delete" },
+    { method: "POST", url: `${base}/stg_one/cancel`, action: "create" },
+    { method: "POST", url: `${base}/stg_one/run`, action: "create" },
+  ] as const;
+
+  for (const route of routes) {
+    assert.deepEqual(routeAuthorization(route.method, route.url), {
+      action: route.action,
+      resource: { type: "trigger-deployment" },
+    });
+    const scopes = await resolveRequestResourceScopes(
+      service,
+      request({ id: "instance-a", sessionId: "session-a", triggerRef: "stg_one" }, { instanceId: "instance-b", sessionId: "session-b" }),
+      route.url,
+      { type: "trigger-deployment" },
+      actor,
+      route.action,
+    );
+    assert.deepEqual(scopes, [{ kind: "instance-derived", nodeId: "node-a", instanceId: "instance-a" }]);
+    assert.equal(canAccessResolvedResource(actor as any, route.action, { type: "trigger-deployment" }, scopes![0]), true);
+  }
+
+  const hiddenScopes = await resolveRequestResourceScopes(
+    service,
+    request({ id: "instance-b", sessionId: "session-b", triggerRef: "stg_one" }),
+    "/api/controlled-instances/instance-b/ai-sessions/session-b/triggers/stg_one",
+    { type: "trigger-deployment" },
+    actor,
+    "update",
+  );
+  assert.equal(canAccessResolvedResource(actor as any, "update", { type: "trigger-deployment" }, hiddenScopes![0]), false);
 });
 
 test("instance creation authorizes the resolved default node", async () => {

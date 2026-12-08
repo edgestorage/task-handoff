@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { QueryClient } from "@tanstack/vue-query";
 import { controlPlaneQueryKeys } from "../src/api/queryKeys.ts";
-import { removeInstanceTriggerBinding, upsertInstanceTriggerBinding } from "../src/apps/control-plane/instanceTriggerCache.ts";
+import { applyInstanceSessionTriggerChange, removeInstanceTriggerBinding, upsertInstanceTriggerBinding } from "../src/apps/control-plane/instanceTriggerCache.ts";
 
 const timestamp = "2026-08-27T13:18:47.000Z";
 
@@ -59,7 +59,7 @@ test("trigger mutations update global and scoped board caches idempotently", () 
   }
 });
 
-test("trigger removal deletes only the matching AI Session deployment", () => {
+test("trigger removal deletes only the matching AI Session deployment without guessing aggregate presence", () => {
   const queryClient = new QueryClient();
   queryClient.setQueryData(controlPlaneQueryKeys.instanceBoard, { data: [instance("inst_target")] });
   upsertInstanceTriggerBinding(queryClient, "inst_target", mutation());
@@ -68,5 +68,107 @@ test("trigger removal deletes only the matching AI Session deployment", () => {
 
   const triggers = queryClient.getQueryData(controlPlaneQueryKeys.instanceBoard).data[0].triggers;
   assert.deepEqual(triggers.configs, []);
+  assert.deepEqual(triggers.activeSessionTriggerSessionIds, ["ais_target"]);
   assert.equal(triggers.updatedAt, "2026-08-27T13:18:48.000Z");
+});
+
+test("v1 mutation cache only adds positive presence and never invents removal", () => {
+  const queryClient = new QueryClient();
+  queryClient.setQueryData(controlPlaneQueryKeys.instanceBoard, { data: [instance("inst_target")] });
+
+  upsertInstanceTriggerBinding(queryClient, "inst_target", mutation());
+  let triggers = queryClient.getQueryData(controlPlaneQueryKeys.instanceBoard).data[0].triggers;
+  assert.deepEqual(triggers.activeSessionTriggerSessionIds, ["ais_target"]);
+
+  const paused = mutation();
+  paused.deployment.enabled = false;
+  upsertInstanceTriggerBinding(queryClient, "inst_target", paused);
+  triggers = queryClient.getQueryData(controlPlaneQueryKeys.instanceBoard).data[0].triggers;
+  assert.deepEqual(triggers.activeSessionTriggerSessionIds, ["ais_target"]);
+
+  removeInstanceTriggerBinding(queryClient, "inst_target", "ais_target", mutation().config.configHash);
+  triggers = queryClient.getQueryData(controlPlaneQueryKeys.instanceBoard).data[0].triggers;
+  assert.deepEqual(triggers.activeSessionTriggerSessionIds, ["ais_target"]);
+
+  applyInstanceSessionTriggerChange(queryClient, {
+    instanceId: "inst_target",
+    sessionId: "ais_target",
+    sessionTriggerId: "deployment_1",
+    kind: "removed",
+    sessionActive: false,
+  });
+  triggers = queryClient.getQueryData(controlPlaneQueryKeys.instanceBoard).data[0].triggers;
+  assert.deepEqual(triggers.activeSessionTriggerSessionIds, []);
+});
+
+test("session trigger events update presence incrementally without a full v1 recovery", () => {
+  const queryClient = new QueryClient();
+  queryClient.setQueryData(controlPlaneQueryKeys.instanceBoard, { data: [instance("inst_target")] });
+  upsertInstanceTriggerBinding(queryClient, "inst_target", mutation());
+
+  applyInstanceSessionTriggerChange(queryClient, {
+    instanceId: "inst_target",
+    sessionId: "ais_target",
+    sessionTriggerId: "deployment_1",
+    kind: "updated",
+    state: "paused",
+  });
+  let triggers = queryClient.getQueryData(controlPlaneQueryKeys.instanceBoard).data[0].triggers;
+  assert.equal(triggers.configs[0].deployments[0].enabled, false);
+  assert.deepEqual(triggers.activeSessionTriggerSessionIds, []);
+
+  applyInstanceSessionTriggerChange(queryClient, {
+    instanceId: "inst_target",
+    sessionId: "ais_target",
+    sessionTriggerId: "deployment_1",
+    kind: "updated",
+    state: "active",
+  });
+  triggers = queryClient.getQueryData(controlPlaneQueryKeys.instanceBoard).data[0].triggers;
+  assert.equal(triggers.configs[0].deployments[0].enabled, true);
+  assert.deepEqual(triggers.activeSessionTriggerSessionIds, ["ais_target"]);
+
+  applyInstanceSessionTriggerChange(queryClient, {
+    instanceId: "inst_target",
+    sessionId: "ais_target",
+    sessionTriggerId: "deployment_1",
+    kind: "removed",
+  });
+  triggers = queryClient.getQueryData(controlPlaneQueryKeys.instanceBoard).data[0].triggers;
+  assert.deepEqual(triggers.configs, []);
+  assert.deepEqual(triggers.activeSessionTriggerSessionIds, []);
+});
+
+test("aggregate session presence survives removing one of several temporary triggers", () => {
+  const queryClient = new QueryClient();
+  queryClient.setQueryData(controlPlaneQueryKeys.instanceBoard, {
+    data: [{
+      id: "inst_target",
+      triggers: {
+        configs: [],
+        recentRuns: [],
+        activeSessionTriggerSessionIds: ["ais_target"],
+      },
+    }],
+  });
+
+  applyInstanceSessionTriggerChange(queryClient, {
+    instanceId: "inst_target",
+    sessionId: "ais_target",
+    sessionTriggerId: "stg_one",
+    kind: "removed",
+    sessionActive: true,
+  });
+  let triggers = queryClient.getQueryData(controlPlaneQueryKeys.instanceBoard).data[0].triggers;
+  assert.deepEqual(triggers.activeSessionTriggerSessionIds, ["ais_target"]);
+
+  applyInstanceSessionTriggerChange(queryClient, {
+    instanceId: "inst_target",
+    sessionId: "ais_target",
+    sessionTriggerId: "stg_two",
+    kind: "removed",
+    sessionActive: false,
+  });
+  triggers = queryClient.getQueryData(controlPlaneQueryKeys.instanceBoard).data[0].triggers;
+  assert.deepEqual(triggers.activeSessionTriggerSessionIds, []);
 });

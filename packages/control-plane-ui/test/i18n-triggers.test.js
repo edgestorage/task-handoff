@@ -20,6 +20,12 @@ test("trigger presentation strings render in English and Simplified Chinese", ()
   assert.equal(chinese("triggers.sourceSummary.daily", { time: "09:00", timezone: "Asia/Shanghai" }), "每天 09:00 · Asia/Shanghai");
   assert.equal(english("triggers.status.unknown", { value: "future-state" }), "Unknown (future-state)");
   assert.equal(chinese("triggers.status.unknown", { value: "future-state" }), "未知（future-state）");
+  assert.equal(english("triggers.propagation.toggle"), "Also update applied session triggers");
+  assert.equal(chinese("triggers.propagation.toggle"), "同时更新已应用的会话触发器");
+  assert.equal(english("triggers.propagation.resultSummary", { success: 2, failed: 1 }), "2 updated, 1 failed");
+  assert.equal(chinese("triggers.propagation.resultSummary", { success: 2, failed: 1 }), "成功 2 个，失败 1 个");
+  assert.equal(english("triggers.feedback.templateUpdated"), "Trigger template updated");
+  assert.equal(chinese("triggers.feedback.templateUpdated"), "触发器模板已更新");
 });
 
 test("trigger view localizes presentation while preserving authoritative values and diagnostics", async () => {

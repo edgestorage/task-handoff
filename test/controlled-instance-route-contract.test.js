@@ -15,7 +15,7 @@ const matrixPath = path.join(root, "controlled-instance-rs", "docs", "http-route
 const BASELINE_HEADING = "## `v0.0.47` compatibility baseline";
 const TARGET_HEADING = "## Target-current Node extensions after `v0.0.47`";
 const BASELINE_ROUTE_COUNT = 202;
-const TARGET_ROUTE_COUNT = 277;
+const TARGET_ROUTE_COUNT = 293;
 const FEATURE_DISABLED_FALLBACKS = new Set([
   "ANY /api/internal/node-agent/th-mini-apps",
   "ANY /api/internal/node-agent/th-mini-apps/*",
@@ -44,6 +44,8 @@ const POST_BASELINE_ROUTES = new Set([
   "POST /api/ai-sessions/{}/side-chats",
   "DELETE /api/ai-sessions/{}/side-chats/{}",
   "POST /api/internal/node-agent/story-ai-sessions/closed-summaries",
+  "GET /api/internal/node-agent/session-trigger-sources",
+  "POST /api/internal/node-agent/session-trigger-sources/events",
   "GET /devtools/browser/{}",
   "GET /devtools/page/{}",
   "GET /json/close/{}",
@@ -96,6 +98,20 @@ const POST_BASELINE_ROUTES = new Set([
   "POST /api/repository/ai-session-workspace/mentions/files",
   "PUT /api/thctl-instance-connections/connect",
   "PUT /api/thctl-instance-connections/default",
+  "GET /api/trigger-templates",
+  "POST /api/trigger-templates",
+  "PUT /api/trigger-templates/{}",
+  "DELETE /api/trigger-templates/{}",
+  "GET /api/trigger-templates/{}/session-triggers",
+  "POST /api/trigger-templates/{}/propagate",
+  "GET /api/ai-sessions/{}/triggers",
+  "POST /api/ai-sessions/{}/triggers",
+  "POST /api/ai-sessions/{}/triggers/apply",
+  "GET /api/ai-sessions/{}/triggers/runs",
+  "PATCH /api/ai-sessions/{}/triggers/{}",
+  "DELETE /api/ai-sessions/{}/triggers/{}",
+  "POST /api/ai-sessions/{}/triggers/{}/cancel",
+  "POST /api/ai-sessions/{}/triggers/{}/run",
 ]);
 const WEB_PROXY_METHODS = ["DELETE", "GET", "OPTIONS", "PATCH", "POST", "PUT"];
 const WEB_PROXY_ALIAS_PATH = "/api/apps/sessions/{}/web/";

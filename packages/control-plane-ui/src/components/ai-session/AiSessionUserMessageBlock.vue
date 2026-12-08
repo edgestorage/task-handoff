@@ -140,7 +140,11 @@ function formatTimestamp(value: string, options: Intl.DateTimeFormatOptions) {
 
 function updateOverflow() {
   const element = contentElement.value;
-  if (!element || !props.collapsible || expanded.value) return;
+  if (!element || !props.collapsible) {
+    hasOverflow.value = false;
+    return;
+  }
+  if (expanded.value) return;
   hasOverflow.value = element.scrollHeight > element.clientHeight + 1;
 }
 
@@ -196,12 +200,19 @@ function resetDisclosure() {
   heightAnimation = undefined;
   if (contentElement.value) contentElement.value.style.maxHeight = "";
   expanded.value = false;
-  hasOverflow.value = false;
-  void nextTick(updateOverflow);
 }
 
-watch(() => props.message.text, resetDisclosure);
-watch(() => props.collapsible, resetDisclosure);
+watch([() => props.message.id, () => props.message.text, () => props.collapsible], resetDisclosure, { flush: "pre" });
+
+// The prompt transition samples the stage height in nextTick after the message
+// patch. Measure overflow in the post-flush phase so the expand action row is
+// already part of that height instead of mounting one frame later and pushing
+// the timestamp (and the conversation below) down by a full row.
+watch(
+  [() => props.message.id, () => props.message.text, () => props.collapsible],
+  updateOverflow,
+  { flush: "post" },
+);
 
 onMounted(() => {
   if (typeof ResizeObserver !== "undefined") {

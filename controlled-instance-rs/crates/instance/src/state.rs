@@ -22,7 +22,10 @@ use controlled_instance_protocol::{
     WorkspaceGitStatus, WorkspaceStatus, WorkspaceStorageStatus, SESSION_STREAM_PROTOCOL_VERSION,
 };
 use controlled_instance_workspace::{
-    triggers::{local_instance_id, TriggerExecutor, TriggerManager, TriggerStore},
+    triggers::{
+        local_instance_id, project_trigger_v1_index, trigger_snapshot, SessionTriggerStore,
+        SessionTriggerStoreOptions, TriggerExecutor, TriggerManager, TriggerStore,
+    },
     ConfigSyncEnvironment, RepositoryService,
 };
 use serde_json::{json, Value};
@@ -318,6 +321,7 @@ pub struct AppState {
     pub agent_run_bindings: Arc<AgentRunMemberBindingStore>,
     pub repository_service: RepositoryService,
     pub trigger_store: Arc<TriggerStore>,
+    pub session_trigger_store: Arc<SessionTriggerStore>,
     pub trigger_executor: Arc<TriggerExecutor>,
     pub trigger_manager: Arc<TriggerManager>,
     pub config_sync_environment: ConfigSyncEnvironment,
@@ -753,10 +757,23 @@ impl AppState {
             &config.storage_paths.triggers_dir,
             local_instance_id(),
         ));
-        let trigger_executor = Arc::new(TriggerExecutor::new(
-            trigger_store.clone(),
-            ai_session_controller.clone(),
+        let session_trigger_store = Arc::new(SessionTriggerStore::new(
+            &config.storage_paths.triggers_dir,
+            local_instance_id(),
+            SessionTriggerStoreOptions {
+                runtime_store: trigger_store.clone(),
+                workspace_root: Some(config.workspace_path.clone()),
+            },
         ));
+        session_trigger_store.ensure_initialized()?;
+        session_trigger_store.recover_interrupted_runs()?;
+        session_trigger_store.reconcile()?;
+        session_trigger_store.cleanup_temporary(None)?;
+        let trigger_executor = Arc::new(
+            TriggerExecutor::new(trigger_store.clone(), ai_session_controller.clone())
+                .with_workspace(config.workspace_path.clone())
+                .with_session_store(session_trigger_store.clone()),
+        );
         let trigger_events = events.clone();
         let trigger_manager = TriggerManager::new(
             trigger_store.clone(),
@@ -766,6 +783,15 @@ impl AppState {
                 trigger_events.publish(event_type, payload);
             }),
         );
+        trigger_manager.attach_session_store(session_trigger_store.clone());
+        let restart_manager = Arc::downgrade(&trigger_manager);
+        session_trigger_store.set_restart_hook(Arc::new(move || {
+            if let Some(manager) = restart_manager.upgrade() {
+                if let Err(error) = manager.restart() {
+                    tracing::warn!(%error, "failed to restart triggers after a session trigger mutation");
+                }
+            }
+        }));
         let ai_session_authority = Arc::new(Mutex::new(
             AiSessionAuthority::new(
                 &config.instance_id,
@@ -1074,6 +1100,7 @@ impl AppState {
             agent_run_bindings,
             repository_service,
             trigger_store,
+            session_trigger_store,
             trigger_executor,
             trigger_manager,
             config_sync_environment,
@@ -1172,7 +1199,7 @@ impl AppState {
         let app_runtime = self.app_runtime.clone();
         let ai_sessions = self.ai_sessions.clone();
         let ai_session_controller = self.ai_session_controller.clone();
-        let trigger_store = self.trigger_store.clone();
+        let session_trigger_store = self.session_trigger_store.clone();
         let git_credential_broker_installed = self.git_credential_broker_installed.clone();
         let install_environment = self.install_environment.clone();
         let desktop = self.desktop_service.clone();
@@ -1185,7 +1212,7 @@ impl AppState {
                 &app_runtime,
                 &ai_sessions,
                 &ai_session_controller,
-                trigger_store.snapshot().ok(),
+                trigger_status_snapshot(&session_trigger_store),
                 git_credential_broker_installed.load(Ordering::SeqCst),
                 Some(&install_environment),
                 th_mini_apps.clone(),
@@ -1940,6 +1967,17 @@ impl AppState {
                 let mut payload = self.ai_session_event_payload(&session, &provider_session_id);
                 insert_event_fields(&mut payload, json!({ "item": item }));
                 self.events.publish("ai-session.timeline-item", payload);
+                if matches!(
+                    &item,
+                    controlled_instance_protocol::AiSessionTimelineItem::AiMessage { .. }
+                ) {
+                    let generated_at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+                    self.trigger_manager.handle_ai_session_timeline_item(
+                        &session.id,
+                        &item,
+                        &generated_at,
+                    );
+                }
             }
             ProviderEvent::TimelineItemDelta {
                 provider_session_id,
@@ -2210,7 +2248,7 @@ impl AppState {
             &self.app_runtime,
             &self.ai_sessions,
             &self.ai_session_controller,
-            self.trigger_store.snapshot().ok(),
+            trigger_status_snapshot(&self.session_trigger_store),
             self.git_credential_broker_installed.load(Ordering::SeqCst),
             Some(&self.install_environment),
             self.th_mini_app_bridge.capabilities(),
@@ -2447,6 +2485,20 @@ impl AppState {
         derive_retention_candidates(&records, &statuses, &last_active)
     }
 
+    pub(crate) fn session_tree_has_active_triggers(&self, session_ids: &[String]) -> bool {
+        let session_ids = session_ids
+            .iter()
+            .map(String::as_str)
+            .collect::<HashSet<_>>();
+        match self.session_trigger_store.load() {
+            Ok(index) => index.session_triggers.iter().any(|trigger| {
+                trigger.state == controlled_instance_protocol::SessionTriggerState::Active
+                    && session_ids.contains(trigger.target.ai_session_id.as_str())
+            }),
+            Err(_) => true,
+        }
+    }
+
     pub fn ai_sessions_state(&self) -> AiSessionsState {
         let authority = self
             .ai_session_authority
@@ -2504,7 +2556,24 @@ impl AppState {
             }
         }
         let prepared = prepared?;
-        self.trigger_manager.handle_ai_sessions(&snapshot);
+        let removed_session_ids = if prepared.event_type == "ai-session.patch" {
+            prepared
+                .payload
+                .get("removed")
+                .and_then(Value::as_array)
+                .map(|removed| {
+                    removed
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        self.trigger_manager
+            .handle_ai_sessions_with_removals(&snapshot, &removed_session_ids);
         Some(self.events.publish(prepared.event_type, prepared.payload))
     }
 
@@ -2765,14 +2834,16 @@ impl AppState {
                 .iter()
                 .map(hierarchy_record_for_session)
                 .collect::<Vec<_>>();
-            if derive_subtree(&records, &session.id).is_some_and(|subtree| {
-                subtree
-                    .postorder
-                    .iter()
-                    .filter_map(|id| self.ai_sessions.get(id))
-                    .any(|session| session.status != "idle")
-            }) {
-                return Ok(None);
+            if let Some(subtree) = derive_subtree(&records, &session.id) {
+                if self.session_tree_has_active_triggers(&subtree.postorder)
+                    || subtree
+                        .postorder
+                        .iter()
+                        .filter_map(|id| self.ai_sessions.get(id))
+                        .any(|session| session.status != "idle")
+                {
+                    return Ok(None);
+                }
             }
         }
         self.close_ai_session_subtree(target_id).await
@@ -3053,6 +3124,16 @@ impl AppState {
     }
 }
 
+fn trigger_status_snapshot(
+    store: &SessionTriggerStore,
+) -> Option<controlled_instance_protocol::TriggerSnapshot> {
+    let index = store.load().ok()?;
+    Some(trigger_snapshot(project_trigger_v1_index(
+        &index,
+        store.instance_id(),
+    )))
+}
+
 fn hierarchy_record_for_session(
     session: &controlled_instance_ai_session::AiSession,
 ) -> AiSessionHierarchyRecord {
@@ -3207,6 +3288,20 @@ fn controlled_instance_capabilities(
     capabilities.features.ai_session_queue_pause = true;
     capabilities.features.ai_session_attachment_only_messages = true;
     capabilities.features.private_model_catalog = true;
+    capabilities.features.triggers = controlled_instance_protocol::TriggerCapabilities {
+        templates: true,
+        session_triggers: true,
+        max_runs: true,
+        expiry: true,
+        source_session: true,
+        message_events: true,
+        script: true,
+        template_propagation: true,
+        cross_instance: true,
+        revisioned_events: true,
+        member_catalog: false,
+        session_presence: false,
+    };
     capabilities.features.codex_managed_settings = true;
     capabilities.features.git_cli_credential_broker = git_credential_broker_installed;
     capabilities.features.git_credential_proxy = git_credential_broker_installed;

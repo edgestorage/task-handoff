@@ -39,6 +39,11 @@ import {
   parseStoredCloudDeviceTrustRequestRecord,
 } from "./cloud-device-trust-records.ts";
 import { ThctlInstanceApprovalRecordSchema } from "../../instances/thctl-instance-approval-record.ts";
+import { createTriggerCatalogRepository } from "./trigger-catalog-repository.ts";
+import {
+  ControlPlaneTriggerTemplateRecordSchema,
+  normalizeTriggerTemplateRecord,
+} from "../../persistence/database/trigger-template-records.ts";
 import type { ExternalIdentityApprovalRecord, UserAccessGrantRecord } from "../user-records.ts";
 import * as schema from "./schema-sqlite.ts";
 
@@ -102,6 +107,58 @@ function collection<T extends { id: string }>(
       });
     },
     async delete(id) {
+      return mutate(async () => {
+        const result = await db.delete(table).where(eq(table.id, id));
+        return Number(result.changes) > 0;
+      });
+    },
+  };
+}
+
+function triggerTemplateCollection(db: any, mutate: <R>(operation: () => Promise<R>) => Promise<R>) {
+  const table = schema.triggerTemplates;
+  const parse = (row: Record<string, unknown>) => normalizeTriggerTemplateRecord(
+    recordFromDatabase(ControlPlaneTriggerTemplateRecordSchema, { ...row, templateId: row.id }),
+  );
+  return {
+    async list() {
+      const rows = await db.select().from(table).orderBy(asc(table.id));
+      return rows.map(parse);
+    },
+    async get(id: string) {
+      const rows = await db.select().from(table).where(eq(table.id, id)).limit(1);
+      return rows[0] ? parse(rows[0]) : undefined;
+    },
+    async put(input: unknown) {
+      return mutate(async () => {
+        const record = normalizeTriggerTemplateRecord(ControlPlaneTriggerTemplateRecordSchema.parse(input));
+        const values = {
+          id: record.id,
+          configHash: record.configHash,
+          name: record.name,
+          description: record.description ?? null,
+          source: record.source,
+          action: record.action,
+          policy: record.policy,
+          createdAt: record.createdAt,
+          updatedAt: record.updatedAt,
+        };
+        await db.insert(table).values(values).onConflictDoUpdate({
+          target: table.id,
+          set: {
+            configHash: values.configHash,
+            name: values.name,
+            description: values.description,
+            source: values.source,
+            action: values.action,
+            policy: values.policy,
+            updatedAt: values.updatedAt,
+          },
+        });
+        return record;
+      });
+    },
+    async delete(id: string) {
       return mutate(async () => {
         const result = await db.delete(table).where(eq(table.id, id));
         return Number(result.changes) > 0;
@@ -547,6 +604,15 @@ function repositoryFor(
     gitAudit: gitAuditCollection(db, mutate),
     cloudDeviceTrust: cloudDeviceTrustRepository(db, mutate),
     thctlInstanceApprovals: thctlInstanceApprovalCollection(db, mutate),
+    triggerTemplates: triggerTemplateCollection(db, mutate),
+    triggerCatalog: createTriggerCatalogRepository(db, {
+      members: schema.triggerTemplateMembers,
+      snapshots: schema.triggerTemplateSnapshots,
+      presence: schema.sessionTriggerPresence,
+      instanceRevisions: schema.triggerInstanceCatalogRevisions,
+      revisions: schema.triggerCatalogRevisions,
+      changes: schema.triggerCatalogChanges,
+    }),
     desktopTurn: {
       async get() {
         const rows = await db.select().from(schema.metadata).where(eq(schema.metadata.key, "desktop_turn")).limit(1);

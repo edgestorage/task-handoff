@@ -4,12 +4,14 @@ import { useI18n } from "vue-i18n";
 import { supportsAiSessionMentionReferenceKind } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import { formatBytes, formatNumber } from "../../i18n/presentation";
 import type { SupportedLocale } from "../../i18n/locale";
-import { AppWindow, ArrowUp, Box, Check, Copy, CornerDownRight, File, FileText, Folder, Globe2, Hand, LoaderCircle, MessagesSquare, Minimize2, Pencil, Plus, Puzzle, ScanSearch, ShieldAlert, ShieldCheck, Square, SquareTerminal, Target, TriangleAlert, WandSparkles, X } from "@lucide/vue";
+import { AppWindow, ArrowUp, Box, Check, Copy, CornerDownRight, File, FileText, Folder, Globe2, Hand, LoaderCircle, MessagesSquare, Minimize2, Pencil, Plus, Puzzle, ScanSearch, ShieldAlert, ShieldCheck, Square, SquareTerminal, Target, Trash2, TriangleAlert, WandSparkles, X, Zap } from "@lucide/vue";
 import { PopoverAnchor } from "reka-ui";
 import type { AiSessionCommandInput, AiSessionPermissionMode, AiSessionReference } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionModelSelection, AiSessionNextInputSuggestion, AiSessionNextInputSuggestionError, AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionModelGroup } from "@task-handoff/control-plane-client";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
+import type { SessionTrigger } from "@task-handoff/protocol/triggers";
+import type { ControlPlaneTriggerTemplate } from "../../api/types";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "../ui/context-menu";
 import { Popover, PopoverContent } from "../ui/popover";
 import { ScrollArea } from "../ui/scroll-area";
@@ -87,6 +89,10 @@ const props = defineProps<{
   nextInputSuggestion?: AiSessionNextInputSuggestion;
   nextInputSuggestionError?: AiSessionNextInputSuggestionError;
   suggestionKey?: string;
+  sessionTriggers?: SessionTrigger[];
+  sessionTriggerTemplates?: ControlPlaneTriggerTemplate[];
+  sessionTriggersBusy?: boolean;
+  sessionTriggersCanMutate?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -102,6 +108,8 @@ const emit = defineEmits<{
   (event: "openModelSettings"): void;
   (event: "openSuggestionSettings"): void;
   (event: "selectReasoningEffort", value: AiSessionReasoningEffort): void;
+  (event: "removeSessionTrigger", sessionTriggerId: string): void;
+  (event: "applySessionTriggerTemplate", templateId: string): void;
 }>();
 const { locale, t } = useI18n();
 
@@ -170,6 +178,9 @@ const hoverMentionVisible = computed(() => Boolean(
 const suggestionHintId = `ai-session-suggestion-hint-${Math.random().toString(36).slice(2)}`;
 const hoverMentionHintId = `ai-session-hover-mention-hint-${Math.random().toString(36).slice(2)}`;
 const consumedSuggestions = new Set<string>();
+function sessionTriggerStateLabel(state: string) {
+  return t(`triggers.session.state.${state}` as never);
+}
 function rememberConsumedSuggestion(key: string) {
   consumedSuggestions.add(key);
   if (consumedSuggestions.size <= 2_000) return;
@@ -1360,6 +1371,62 @@ watch(() => props.busy, (busy) => {
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        <DropdownMenu v-if="sessionTriggers">
+          <DropdownMenuTrigger as-child>
+            <button
+              type="button"
+              class="ai-session-composer__session-trigger-trigger"
+              :class="{ 'has-count': sessionTriggers.length }"
+              :aria-label="t('triggers.session.entry', { count: sessionTriggers.length })"
+              :title="t('triggers.session.entry', { count: sessionTriggers.length })"
+            >
+              <Zap :size="16" />
+              <span v-if="sessionTriggers.length" class="ai-session-composer__session-trigger-count">{{ sessionTriggers.length }}</span>
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent class="ai-session-session-trigger-menu" side="top" align="start" :side-offset="8">
+            <DropdownMenuLabel>{{ t("triggers.session.current") }}</DropdownMenuLabel>
+            <DropdownMenuItem v-if="!sessionTriggers.length" disabled>{{ t("triggers.session.empty") }}</DropdownMenuItem>
+            <template v-for="trigger in sessionTriggers" :key="trigger.sessionTriggerId">
+              <DropdownMenuItem
+                class="ai-session-session-trigger-menu__item"
+                :disabled="sessionTriggersBusy || sessionTriggersCanMutate === false"
+              >
+                <Zap :size="15" />
+                <span class="ai-session-session-trigger-menu__copy">
+                  <strong>{{ trigger.name }}</strong>
+                  <small>{{ sessionTriggerStateLabel(trigger.state) }}</small>
+                </span>
+                <button
+                  type="button"
+                  class="ai-session-session-trigger-menu__delete"
+                  :aria-label="t('triggers.session.remove')"
+                  :title="t('triggers.session.remove')"
+                  :disabled="sessionTriggersBusy || sessionTriggersCanMutate === false"
+                  @click.stop="emit('removeSessionTrigger', trigger.sessionTriggerId)"
+                  @pointerdown.stop
+                >
+                  <Trash2 :size="14" />
+                </button>
+              </DropdownMenuItem>
+            </template>
+            <DropdownMenuSeparator v-if="sessionTriggerTemplates?.length" />
+            <DropdownMenuSub v-if="sessionTriggerTemplates?.length">
+              <DropdownMenuSubTrigger>{{ t("triggers.session.applyTemplate") }}</DropdownMenuSubTrigger>
+              <DropdownMenuSubContent class="ai-session-session-trigger-template-menu">
+                <DropdownMenuItem
+                  v-for="template in sessionTriggerTemplates"
+                  :key="template.templateId"
+                  :disabled="sessionTriggersBusy || sessionTriggersCanMutate === false || !template.templateId"
+                  @select="template.templateId && emit('applySessionTriggerTemplate', template.templateId)"
+                >
+                  <Zap :size="15" />
+                  <span>{{ template.name }}</span>
+                </DropdownMenuItem>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
       <div class="ai-session-composer__actions">
         <button
@@ -1962,6 +2029,128 @@ watch(() => props.busy, (busy) => {
 .ai-session-composer__permission-trigger:disabled {
   cursor: not-allowed;
   opacity: 0.55;
+}
+
+.ai-session-composer__session-trigger-trigger {
+  display: inline-flex;
+  width: 32px;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  gap: 5px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ai-composer-muted, currentColor);
+  cursor: pointer;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.ai-session-composer__session-trigger-trigger.has-count {
+  width: auto;
+  padding: 0 9px;
+}
+
+.ai-session-composer__session-trigger-trigger:is(:hover, :focus-visible) {
+  background: var(--ai-composer-hover, color-mix(in srgb, currentColor 8%, transparent));
+}
+
+.ai-session-composer__session-trigger-count {
+  display: inline-grid;
+  min-width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  font-size: 11px;
+  line-height: 16px;
+  place-items: center;
+}
+
+.ai-session-session-trigger-menu {
+  min-width: 240px;
+}
+
+.ai-session-session-trigger-menu__copy {
+  display: grid;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 2px;
+}
+
+.ai-session-session-trigger-menu__item {
+  gap: 8px;
+}
+
+.ai-session-session-trigger-menu__delete {
+  display: inline-flex;
+  width: 22px;
+  height: 22px;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  opacity: 0;
+  padding: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.ai-session-session-trigger-menu__item:hover .ai-session-session-trigger-menu__delete,
+.ai-session-session-trigger-menu__delete:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.ai-session-session-trigger-menu__delete:is(:hover, :focus-visible) {
+  background: var(--surface-hover);
+  color: var(--status-danger);
+  outline: none;
+}
+
+.ai-session-session-trigger-menu__delete:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.ai-session-session-trigger-menu__delete:disabled {
+  display: none;
+}
+
+@media (hover: none) {
+  .ai-session-session-trigger-menu__delete {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-session-session-trigger-menu__delete {
+    transition: none;
+  }
+}
+
+.ai-session-session-trigger-menu__copy strong,
+.ai-session-session-trigger-menu__copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-session-session-trigger-menu__copy strong {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.ai-session-session-trigger-menu__copy small {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 400;
 }
 
 @container ai-session-composer (max-width: 420px) {

@@ -1,5 +1,12 @@
 import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
-import type { ControlPlaneTriggerMutationFailure, ControlPlaneTriggerTemplateInput } from '@task-handoff/protocol/triggers';
+import type {
+  ControlPlaneTriggerMutationFailure,
+  ControlPlaneTriggerTemplateInput,
+  SessionTriggerApplyTemplateInput,
+  SessionTriggerCreateInput,
+  SessionTriggerRunRequest,
+  SessionTriggerUpdateInput,
+} from '@task-handoff/protocol/triggers';
 
 import { useMobileControlPlaneRuntime } from '../control-plane/use-mobile-control-plane-runtime';
 import { MobileTriggerController } from './controller';
@@ -16,8 +23,17 @@ type ActiveTriggers = {
   update(configHash: string, input: ControlPlaneTriggerTemplateInput): Promise<TriggerMutationResult>;
   remove(configHash: string): Promise<TriggerMutationResult>;
   bindSession(instanceId: string, sessionId: string, configHash: string): Promise<unknown>;
-  unbindSession(instanceId: string, sessionId: string, configHash: string): Promise<unknown>;
+  unbindSession(instanceId: string, sessionId: string, reference: string, deploymentId?: string): Promise<unknown>;
   run(instanceId: string, configHash: string, deploymentId?: string): Promise<unknown>;
+  openSession(instanceId: string, sessionId: string): void;
+  closeSession(instanceId: string, sessionId: string): void;
+  refreshSession(instanceId: string, sessionId: string, full?: boolean): Promise<void>;
+  createSessionTrigger(instanceId: string, sessionId: string, input: SessionTriggerCreateInput): Promise<unknown>;
+  applySessionTemplate(instanceId: string, sessionId: string, templateId: string, input: SessionTriggerApplyTemplateInput): Promise<unknown>;
+  updateSessionTrigger(instanceId: string, sessionId: string, sessionTriggerId: string, input: SessionTriggerUpdateInput): Promise<unknown>;
+  removeSessionTrigger(instanceId: string, sessionId: string, sessionTriggerId: string): Promise<unknown>;
+  cancelSessionTrigger(instanceId: string, sessionId: string, sessionTriggerId: string): Promise<unknown>;
+  runSessionTrigger(instanceId: string, sessionId: string, sessionTriggerId: string, input?: SessionTriggerRunRequest): Promise<unknown>;
   refresh(): Promise<void>;
 };
 
@@ -58,8 +74,17 @@ export function ActiveTriggersProvider({ children }: { children: ReactNode }) {
     update: (hash, input) => invoke((target) => target.update(hash, input)),
     remove: (hash) => invoke((target) => target.remove(hash)),
     bindSession: (instanceId, sessionId, hash) => invoke((target) => target.bindSession(instanceId, sessionId, hash)),
-    unbindSession: (instanceId, sessionId, hash) => invoke((target) => target.unbindSession(instanceId, sessionId, hash)),
+    unbindSession: (instanceId, sessionId, reference, deploymentId) => invoke((target) => target.unbindSession(instanceId, sessionId, reference, deploymentId)),
     run: (instanceId, hash, deploymentId) => invoke((target) => target.run(instanceId, hash, deploymentId)),
+    openSession: (instanceId, sessionId) => { controller?.openSession(instanceId, sessionId); },
+    closeSession: (instanceId, sessionId) => { controller?.closeSession(instanceId, sessionId); },
+    refreshSession: (instanceId, sessionId, full) => invoke((target) => target.refreshSession(instanceId, sessionId, full)),
+    createSessionTrigger: (instanceId, sessionId, input) => invoke((target) => target.createSessionTrigger(instanceId, sessionId, input)),
+    applySessionTemplate: (instanceId, sessionId, templateId, input) => invoke((target) => target.applySessionTemplate(instanceId, sessionId, templateId, input)),
+    updateSessionTrigger: (instanceId, sessionId, sessionTriggerId, input) => invoke((target) => target.updateSessionTrigger(instanceId, sessionId, sessionTriggerId, input)),
+    removeSessionTrigger: (instanceId, sessionId, sessionTriggerId) => invoke((target) => target.removeSessionTrigger(instanceId, sessionId, sessionTriggerId)),
+    cancelSessionTrigger: (instanceId, sessionId, sessionTriggerId) => invoke((target) => target.cancelSessionTrigger(instanceId, sessionId, sessionTriggerId)),
+    runSessionTrigger: (instanceId, sessionId, sessionTriggerId, input) => invoke((target) => target.runSessionTrigger(instanceId, sessionId, sessionTriggerId, input)),
     refresh: () => invoke((target) => target.refresh()),
   }), [available, invoke, state]);
   return createElement(Context.Provider, { value }, children);

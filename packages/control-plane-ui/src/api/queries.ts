@@ -850,6 +850,14 @@ export function useControlPlaneTriggersQuery() {
   });
 }
 
+export function useControlPlaneTriggerTemplatesQuery() {
+  return useQuery({
+    queryKey: ["control-plane-trigger-templates"],
+    queryFn: () => sharedControlPlaneClient.triggers.listTemplates(),
+    retry: false,
+  });
+}
+
 export function runControlledInstanceTrigger(instanceId: string, configHash: string, input: { deploymentId?: string } = {}) {
   return postApiData<Record<string, unknown>>(`controlled-instances/${instanceId}/triggers/${configHash}/run`, input);
 }
@@ -858,12 +866,35 @@ export function createControlPlaneTrigger(input: CreateControlPlaneTriggerInput)
   return postApiData<Record<string, unknown>>("triggers", input);
 }
 
+export function createControlPlaneTriggerTemplate(input: CreateControlPlaneTriggerInput) {
+  return sharedControlPlaneClient.triggers.createTemplate(input);
+}
+
 export function updateControlPlaneTrigger(configHash: string, input: CreateControlPlaneTriggerInput) {
   return putApiData<ControlPlaneTriggerMutationResult>(`triggers/${configHash}`, input);
 }
 
+export function updateControlPlaneTriggerTemplate(templateId: string, input: CreateControlPlaneTriggerInput) {
+  return sharedControlPlaneClient.triggers.updateTemplate(templateId, input);
+}
+
+export function listControlPlaneTriggerTemplateCandidates(templateId: string) {
+  return sharedControlPlaneClient.triggers.listTemplateCandidates(templateId);
+}
+
+export function propagateControlPlaneTriggerTemplate(
+  templateId: string,
+  input: Parameters<typeof sharedControlPlaneClient.triggers.propagateTemplate>[1],
+) {
+  return sharedControlPlaneClient.triggers.propagateTemplate(templateId, input);
+}
+
 export function deleteControlPlaneTrigger(configHash: string) {
   return deleteApiData<ControlPlaneTriggerMutationResult>(`triggers/${configHash}`);
+}
+
+export function deleteControlPlaneTriggerTemplate(templateId: string) {
+  return sharedControlPlaneClient.triggers.removeTemplate(templateId);
 }
 
 export function applyControlPlaneTrigger(configHash: string, instanceIds: string[]) {

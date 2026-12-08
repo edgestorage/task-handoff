@@ -53,6 +53,7 @@
                 <TooltipContent side="top" :side-offset="8">{{ agentDisplayName }}</TooltipContent>
               </Tooltip>
             </template>
+            <AiSessionTriggerMark v-if="hasActiveSessionTrigger(card.instance, card.session.id)" />
           </span>
         </button>
       </TooltipProvider>
@@ -121,6 +122,7 @@
       :is-marking-unread="isMarkingUnread"
       :is-stopping-app-session="isStoppingAppSession"
       :is-unread="card.session.unread"
+      :show-trigger-actions="triggerCapabilities.sessionTriggers"
       :session-id="card.session.id"
       :session-name="card.session.title || displayAiSessionTitle(card.session, undefined, t) || card.session.id"
       :session-path="card.session.cwd"
@@ -128,7 +130,7 @@
       :is-trigger-busy="(configHash) => triggerBusyKey === triggerActionKey(card, configHash)"
       :short-hash="shortHash"
       :story-target="storyTarget"
-      :trigger-templates="triggerTemplates"
+      :trigger-templates="availableTriggerTemplates"
       @close-session="$emit('stopAppSession', card)"
       @mark-unread="$emit('markUnread', card)"
       @open-app="$emit('openAiSessionApp', card.instance, card.session)"
@@ -151,10 +153,12 @@ import { isAiAgentId, type AiAgentId } from "../../../components/aiAgentIcon";
 import AiSessionCardContextMenu from "../../../components/ai-session/AiSessionCardContextMenu.vue";
 import AiSessionCardMarks from "../../../components/ai-session/AiSessionCardMarks.vue";
 import AiSessionStatusIndicator from "../../../components/ai-session/AiSessionStatusIndicator.vue";
+import AiSessionTriggerMark from "../../../components/ai-session/AiSessionTriggerMark.vue";
 import AiSessionToolActivity from "../../../components/ai-session/AiSessionToolActivity.vue";
 import { aiSessionApprovalDecisions } from "../action-inbox/aiSessionApprovals";
 import { aiSessionStoryTarget, type AiSessionStoryTarget } from "../../../components/ai-session/storyTarget";
-import type { AiSessionSummary, ControlPlaneTrigger, InstanceBoardItem, InstanceWithAiSessions, TriggerDeployment } from "../../../api/types";
+import { hasActiveSessionTrigger } from "../sessionTriggerPresence";
+import type { AiSessionSummary, ControlPlaneTriggerTemplate, InstanceBoardItem, InstanceWithAiSessions, TriggerDeployment } from "../../../api/types";
 import { ContextMenu, ContextMenuTrigger } from "../../../components/ui/context-menu";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../../components/ui/tooltip";
 import AiSessionStreamingMarkdown from "../../../components/ai-session/AiSessionStreamingMarkdown.vue";
@@ -165,6 +169,8 @@ import {
   displayAiSessionTitle,
 } from "../useInstanceSessions";
 import type { AiBoardCard } from "./aiBoardTypes";
+import { controlledInstanceTriggerCapabilities } from "@task-handoff/protocol/control-plane";
+import { triggerTemplateAvailable } from "../useAiSessionTriggers";
 
 const { t } = useI18n();
 
@@ -187,12 +193,14 @@ const props = withDefaults(defineProps<{
   forkingSessionKey?: string;
   triggerActionKey: (card: AiBoardCard, configHash: string) => string;
   triggerBusyKey: string;
-  triggerTemplates: ControlPlaneTrigger[];
+  triggerTemplates: ControlPlaneTriggerTemplate[];
 }>(), {
   showAgent: true,
   showInstance: true,
 });
 const approvalDecisions = computed(() => aiSessionApprovalDecisions(props.card.session, props.card.instance.capabilities?.features));
+const triggerCapabilities = computed(() => controlledInstanceTriggerCapabilities(props.card.instance.capabilities));
+const availableTriggerTemplates = computed(() => props.triggerTemplates.filter((template) => triggerTemplateAvailable(props.card.instance, template)));
 
 const emit = defineEmits<{
   nextPrompt: [card: AiBoardCard];

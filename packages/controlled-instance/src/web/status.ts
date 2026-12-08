@@ -27,7 +27,8 @@ import {
   TH_MINI_APP_DEBUG_PROTOCOL_VERSION,
 } from "@task-handoff/protocol/th-mini-app-debug";
 import type { ThMiniAppEngineCapability } from "@task-handoff/th-mini-app-protocol";
-import { TriggerStore } from "../triggers/store";
+import { SessionTriggerStore } from "../triggers/session-trigger-store";
+import { projectTriggerV1Index } from "../triggers/v1-projection";
 
 // The controlled-instance artifact is hot-swapped inside an older base image.
 // TASK_HANDOFF_VERSION describes that image and must not override the active
@@ -286,6 +287,20 @@ export function controlledInstanceCapabilities(
       thMiniApps: thMiniAppEngines === undefined
         ? unsupportedThMiniAppCapabilities()
         : supportedThMiniAppCapabilities({ engines: thMiniAppEngines }),
+      triggers: {
+        templates: true,
+        sessionTriggers: true,
+        maxRuns: true,
+        expiry: true,
+        sourceSession: true,
+        messageEvents: true,
+        script: true,
+        templatePropagation: true,
+        crossInstance: true,
+        revisionedEvents: true,
+        memberCatalog: false,
+        sessionPresence: false,
+      },
       ...(thMiniAppEngines === undefined ? {} : {
         thMiniAppDebug: {
           protocolVersion: TH_MINI_APP_DEBUG_PROTOCOL_VERSION,
@@ -306,8 +321,9 @@ export function controlledInstanceCapabilities(
   });
 }
 
-export function triggerSnapshot(triggers: TriggerStore) {
-  const index = triggers.list();
+export function triggerSnapshot(triggers: SessionTriggerStore) {
+  const stored = triggers.list();
+  const index = projectTriggerV1Index(stored, process.env.TASK_HANDOFF_INSTANCE_ID || "local");
   return {
     enabledCount: index.deployments.filter((entry) => entry.enabled).length,
     runningCount: index.runtime.filter((entry) => entry.status === "running").length,
@@ -319,6 +335,7 @@ export function triggerSnapshot(triggers: TriggerStore) {
       runtime: index.runtime.filter((entry) => entry.configHash === config.configHash),
     })),
     recentRuns: index.recentRuns.slice(0, 20),
+    activeSessionTriggerSessionIds: index.activeSessionTriggerSessionIds,
   };
 }
 
@@ -326,7 +343,7 @@ export async function controlledInstanceSnapshot(
   appRuntime: AppRuntimeManager,
   paths: TaskHandoffStoragePaths,
   aiSessions: ReturnType<typeof createAiSessionRegistry>,
-  triggers: TriggerStore | undefined,
+  triggers: SessionTriggerStore | undefined,
   aiSessionTimeline: AiSessionTimelineCapabilities,
   aiSessionProviders: AiSessionProviderCapability[] = [],
   gitCredentialBrokerInstalled = false,

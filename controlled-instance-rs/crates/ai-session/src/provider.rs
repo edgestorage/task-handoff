@@ -16,7 +16,8 @@ use controlled_instance_protocol::{
     AiSessionConversationAttachment, AiSessionGoal, AiSessionHistoryItem, AiSessionMentionCatalog,
     AiSessionMentionFileSearch, AiSessionMessageAttachmentMeta, AiSessionProviderCapability,
     AiSessionProviderTimelineCapabilities, AiSessionQueue, AiSessionTimeline,
-    AiSessionTurnTimeline, AppSession, EmbeddedBrowserPage, BROWSER_AGENT_TOOL_NAMES,
+    AiSessionTimelineItem, AiSessionTurnTimeline, AppSession, EmbeddedBrowserPage,
+    BROWSER_AGENT_TOOL_NAMES,
 };
 use futures_util::FutureExt;
 use serde::{Deserialize, Serialize};
@@ -352,6 +353,12 @@ pub struct ProviderMessage {
     pub message_id: Option<String>,
     pub user_message_attachments: Vec<AiSessionConversationAttachment>,
     pub story_agent_tools: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiSessionMessageDeliveryState {
+    Queued,
+    Written,
 }
 
 #[derive(Debug, Clone)]
@@ -2539,7 +2546,7 @@ impl AiSessionController {
             ));
         }
         input.message.message = message;
-        let staged = self.stage_message(session, &input.message)?;
+        let staged = self.stage_message(session, &input.message, input.message_id.as_deref())?;
         if allow_queue {
             let mode = input.message.mode.unwrap_or(AiSessionSendMode::Auto);
             if mode == AiSessionSendMode::Queue
@@ -2567,8 +2574,11 @@ impl AiSessionController {
         &self,
         session: &AiSession,
         input: &AiSessionMessageInput,
+        message_id: Option<&str>,
     ) -> Result<StagedAiSessionMessageAttachments, ProviderError> {
-        let message_id = format!("msg_{}", &Uuid::new_v4().simple().to_string()[..24]);
+        let message_id = message_id
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("msg_{}", &Uuid::new_v4().simple().to_string()[..24]));
         let mut attachments = Vec::new();
         let mut draft_ids = Vec::new();
         for attachment in &input.attachments {
@@ -3259,6 +3269,47 @@ impl AiSessionController {
     pub async fn timeline(&self, session_id: &str) -> Result<AiSessionTimeline, ProviderError> {
         let session = self.require_session(session_id)?;
         self.provider(&session.agent)?.timeline(&session).await
+    }
+
+    pub async fn message_delivery_state(
+        &self,
+        session_id: &str,
+        message_id: &str,
+    ) -> Option<AiSessionMessageDeliveryState> {
+        let session = self.runtime.get(session_id)?;
+        if session
+            .queue
+            .items
+            .iter()
+            .any(|item| item.get("messageId").and_then(Value::as_str) == Some(message_id))
+        {
+            return Some(AiSessionMessageDeliveryState::Queued);
+        }
+        if session
+            .turns
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .any(|turn| {
+                turn.get("userMessages")
+                    .and_then(Value::as_array)
+                    .is_some_and(|messages| {
+                        messages.iter().any(|message| {
+                            message.get("id").and_then(Value::as_str) == Some(message_id)
+                        })
+                    })
+            })
+        {
+            return Some(AiSessionMessageDeliveryState::Written);
+        }
+        let timeline = self.timeline(session_id).await.ok()?;
+        timeline
+            .items
+            .iter()
+            .any(|item| {
+                matches!(item, AiSessionTimelineItem::UserMessage { id, .. } if id == message_id)
+            })
+            .then_some(AiSessionMessageDeliveryState::Written)
     }
 
     pub async fn turn_timeline(

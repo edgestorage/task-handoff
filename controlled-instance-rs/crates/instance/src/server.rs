@@ -1,5 +1,14 @@
 mod attachment_source;
 mod tool_image;
+pub(crate) mod trigger_routes;
+
+use trigger_routes::{
+    apply_template, cancel_session_trigger, create_session_trigger, create_template,
+    delete_session_trigger, delete_template, list_session_runs, list_session_triggers,
+    list_source_bindings, list_template_candidates, list_templates, propagate_template,
+    publish_run_change, publish_session_change, publish_template_change, receive_source_event,
+    run_session_trigger, update_session_trigger, update_template,
+};
 
 use axum::{
     body::{to_bytes, Body, Bytes},
@@ -42,27 +51,30 @@ use controlled_instance_protocol::{
     RepositoryPublishRequest, RepositoryPullRequest, RepositoryPushRequest,
     RepositoryRemoveWorktreeRequest, RepositoryRenameFileRequest, RepositoryRuntimePathInput,
     RepositorySessionKind, RepositoryStartAiSessionRequest, RepositoryWriteFileRequest,
-    StoryAutomationInstanceCreateResult, StoryContextPurpose, TriggerAction, TriggerAiSessionPhase,
-    TriggerAiSessionStatus, TriggerCreateInput, TriggerDeploymentCreateInput,
-    TriggerDeploymentOrigin, TriggerPatchInput, TriggerPolicyInput, TriggerRunInput,
-    TriggerScheduleKind, TriggerSource, TriggerTarget, TriggerWhenBusy,
-    AI_SESSION_TERMINAL_SNAPSHOT_DEFAULT_TAIL_LINES, AI_SESSION_TERMINAL_SNAPSHOT_MAX_BYTES,
-    AI_SESSION_TERMINAL_SNAPSHOT_MAX_TAIL_LINES, COMPACT_EVENT_ENVELOPE_VERSION,
-    TTY_STREAM_PROTOCOL_VERSION,
+    SessionTrigger, SessionTriggerState, SessionTriggerUpdateInput,
+    StoryAutomationInstanceCreateResult, StoryContextPurpose, TriggerAction, TriggerAiSessionEvent,
+    TriggerAiSessionPhase, TriggerAiSessionStatus, TriggerCreateInput,
+    TriggerDeploymentCreateInput, TriggerDeploymentOrigin, TriggerIndex, TriggerPatchInput,
+    TriggerPolicyInput, TriggerRunInput, TriggerScheduleKind, TriggerSessionChange, TriggerSource,
+    TriggerSourceV2, TriggerTarget, TriggerTemplateChange, TriggerTemplateInput, TriggerV2Index,
+    TriggerWhenBusy, AI_SESSION_TERMINAL_SNAPSHOT_DEFAULT_TAIL_LINES,
+    AI_SESSION_TERMINAL_SNAPSHOT_MAX_BYTES, AI_SESSION_TERMINAL_SNAPSHOT_MAX_TAIL_LINES,
+    COMPACT_EVENT_ENVELOPE_VERSION, TTY_STREAM_PROTOCOL_VERSION,
 };
 use controlled_instance_workspace::{
     branch_mutation_result, checkout_branch, checkout_branch_for_ai_session, commit_repository,
     create_branch, create_tracking_branch, delete_branch, discard_all_tracked_paths,
     discard_worktree_paths, fetch_remote, list_branches, mutation_result, publish_branch,
     pull_branch, push_branch, repository_diff, require_repository, require_workspace, stage_paths,
-    triggers::{trigger_snapshot, TriggerStoreError},
-    unstage_paths, ConfigSyncBrowserProfile, ConfigSyncError, ConfigSyncService,
-    RepositoryOperationError, RepositorySessionInventory, RepositorySessionTarget,
+    triggers::project_trigger_v1_index, unstage_paths, ConfigSyncBrowserProfile, ConfigSyncError,
+    ConfigSyncService, RepositoryOperationError, RepositorySessionInventory,
+    RepositorySessionTarget,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    collections::HashSet,
     convert::Infallible,
     io,
     net::SocketAddr,
@@ -242,7 +254,7 @@ use crate::{
     story_agent_tool_bridge::{
         invoke_for_provider_session, optional_call_id, required_thread_id_for,
         tool_definitions_for, validate_tool_arguments, validate_tool_output,
-        AgentToolInvocationInput, StoryToolInvocation,
+        AgentToolInvocationInput, StoryToolInvocation, TASK_HANDOFF_MCP_INSTRUCTIONS,
     },
 };
 
@@ -666,6 +678,54 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/ai-sessions/{id}/repository/worktrees/ai-sessions",
             post(repository_create_worktree_ai_session),
+        )
+        .route(
+            "/api/trigger-templates",
+            get(list_templates).post(create_template),
+        )
+        .route(
+            "/api/trigger-templates/{template_id}",
+            put(update_template).delete(delete_template),
+        )
+        .route(
+            "/api/trigger-templates/{template_id}/session-triggers",
+            get(list_template_candidates),
+        )
+        .route(
+            "/api/trigger-templates/{template_id}/propagate",
+            post(propagate_template),
+        )
+        .route(
+            "/api/ai-sessions/{session_id}/triggers",
+            get(list_session_triggers).post(create_session_trigger),
+        )
+        .route(
+            "/api/ai-sessions/{session_id}/triggers/apply",
+            post(apply_template),
+        )
+        .route(
+            "/api/ai-sessions/{session_id}/triggers/runs",
+            get(list_session_runs),
+        )
+        .route(
+            "/api/ai-sessions/{session_id}/triggers/{session_trigger_id}",
+            patch(update_session_trigger).delete(delete_session_trigger),
+        )
+        .route(
+            "/api/ai-sessions/{session_id}/triggers/{session_trigger_id}/cancel",
+            post(cancel_session_trigger),
+        )
+        .route(
+            "/api/ai-sessions/{session_id}/triggers/{session_trigger_id}/run",
+            post(run_session_trigger),
+        )
+        .route(
+            "/api/internal/node-agent/session-trigger-sources",
+            get(list_source_bindings),
+        )
+        .route(
+            "/api/internal/node-agent/session-trigger-sources/events",
+            post(receive_source_event),
         )
         .route("/api/triggers", get(trigger_list).post(trigger_create))
         .route("/api/triggers/runs", get(trigger_runs))
@@ -4516,18 +4576,133 @@ async fn health(State(state): State<AppState>) -> Json<ApiEnvelope<Value>> {
     })
 }
 
+fn legacy_trigger_index(state: &AppState) -> Result<TriggerIndex, Response> {
+    state
+        .session_trigger_store
+        .load()
+        .map(|index| project_trigger_v1_index(&index, state.session_trigger_store.instance_id()))
+        .map_err(trigger_routes::session_store_error)
+}
+
+fn resolve_legacy_config_hash(index: &TriggerV2Index, requested: &str) -> String {
+    if index
+        .templates
+        .iter()
+        .any(|template| template.definition_hash == requested)
+    {
+        return requested.to_string();
+    }
+    index
+        .session_triggers
+        .iter()
+        .filter(|trigger| {
+            trigger.lifecycle == controlled_instance_protocol::SessionTriggerLifecycle::Template
+        })
+        .filter_map(|trigger| trigger.template_ref.as_ref())
+        .find(|template_ref| template_ref.applied_hash == requested)
+        .and_then(|template_ref| {
+            index
+                .templates
+                .iter()
+                .find(|template| template.template_id == template_ref.template_id)
+        })
+        .map(|template| template.definition_hash.clone())
+        .unwrap_or_else(|| requested.to_string())
+}
+
+fn legacy_config_entry(index: &TriggerIndex, config_hash: &str) -> Option<Value> {
+    let config = index
+        .configs
+        .iter()
+        .find(|config| config.config_hash == config_hash)?;
+    Some(json!({
+        "config": config,
+        "deployments": index.deployments.iter().filter(|deployment| deployment.config_hash == config_hash).collect::<Vec<_>>(),
+        "runtime": index.runtime.iter().filter(|runtime| runtime.config_hash == config_hash).collect::<Vec<_>>(),
+        "recentRuns": index.recent_runs.iter().filter(|run| run.config_hash == config_hash).collect::<Vec<_>>(),
+    }))
+}
+
+fn legacy_session_trigger_entry(
+    state: &AppState,
+    session_trigger_id: &str,
+    config_hash: &str,
+) -> Option<Value> {
+    let v2 = state.session_trigger_store.load().ok()?;
+    let config_hash = resolve_legacy_config_hash(&v2, config_hash);
+    let index = project_trigger_v1_index(&v2, state.session_trigger_store.instance_id());
+    let config = index
+        .configs
+        .iter()
+        .find(|config| config.config_hash == config_hash)?;
+    let deployment = index
+        .deployments
+        .iter()
+        .find(|deployment| deployment.deployment_id.as_deref() == Some(session_trigger_id))?;
+    let runtime = index
+        .runtime
+        .iter()
+        .find(|runtime| runtime.deployment_id.as_deref() == Some(session_trigger_id))?;
+    Some(json!({ "config": config, "deployment": deployment, "runtime": runtime }))
+}
+
+fn legacy_session_triggers_for_config(
+    index: &TriggerV2Index,
+    config_hash: &str,
+) -> Vec<SessionTrigger> {
+    let template_ids = index
+        .templates
+        .iter()
+        .filter(|template| template.definition_hash == config_hash)
+        .map(|template| template.template_id.as_str())
+        .collect::<HashSet<_>>();
+    index
+        .session_triggers
+        .iter()
+        .filter(|trigger| {
+            trigger.lifecycle == controlled_instance_protocol::SessionTriggerLifecycle::Template
+        })
+        .filter(|trigger| {
+            trigger.template_ref.as_ref().is_some_and(|template_ref| {
+                template_ids.contains(template_ref.template_id.as_str())
+                    || template_ref.applied_hash == config_hash
+            })
+        })
+        .cloned()
+        .collect()
+}
+
+fn legacy_ai_session_id_from_deployment_id(deployment_id: &str) -> Option<String> {
+    let config_start = deployment_id.find("_trg_")?;
+    if !deployment_id.starts_with("ai_") || config_start <= 3 {
+        return None;
+    }
+    use base64::Engine as _;
+    let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(deployment_id[3..config_start].as_bytes())
+        .ok()?;
+    String::from_utf8(decoded)
+        .ok()
+        .filter(|value| !value.is_empty())
+}
+
 async fn trigger_list(State(state): State<AppState>) -> Response {
-    match state.trigger_store.load() {
+    match legacy_trigger_index(&state) {
         Ok(index) => Json(ApiEnvelope { data: index }).into_response(),
-        Err(error) => trigger_store_error(error),
+        Err(response) => response,
     }
 }
 
 async fn trigger_get(State(state): State<AppState>, Path(config_hash): Path<String>) -> Response {
-    match state.trigger_store.get(&config_hash) {
-        Ok(Some(entry)) => Json(ApiEnvelope { data: entry }).into_response(),
-        Ok(None) => trigger_not_found(),
-        Err(error) => trigger_store_error(error),
+    let v2 = match state.session_trigger_store.load() {
+        Ok(index) => index,
+        Err(error) => return trigger_routes::session_store_error(error),
+    };
+    let projection_hash = resolve_legacy_config_hash(&v2, &config_hash);
+    let index = project_trigger_v1_index(&v2, state.session_trigger_store.instance_id());
+    match legacy_config_entry(&index, &projection_hash) {
+        Some(entry) => Json(ApiEnvelope { data: entry }).into_response(),
+        None => trigger_not_found(),
     }
 }
 
@@ -4543,19 +4718,99 @@ async fn trigger_create(
         Ok(input) => input,
         Err(issues) => return trigger_invalid(zod_issue_message(&issues)),
     };
-    match state.trigger_store.create(input) {
-        Ok(created) => {
-            if let Err(error) = state.trigger_manager.restart() {
-                warn!(%error, "failed to restart triggers after creation");
-            }
-            state.events.publish(
-                "trigger.created",
-                serde_json::to_value(&created).unwrap_or(Value::Null),
+    let deployment = input.deployment;
+    let template_result = match state.session_trigger_store.save_template(
+        None,
+        TriggerTemplateInput {
+            name: input.name,
+            description: input.description,
+            source: Some(TriggerSourceV2::Trigger(input.source)),
+            action: input.action,
+            policy: input.policy,
+        },
+    ) {
+        Ok(result) => result,
+        Err(error) => return trigger_routes::session_store_error(error),
+    };
+    publish_template_change(
+        &state,
+        &template_result.template,
+        if template_result.created {
+            TriggerTemplateChange::Created
+        } else {
+            TriggerTemplateChange::Updated
+        },
+    );
+    let Some(deployment) = deployment else {
+        let data = legacy_session_trigger_entry(
+            &state,
+            "",
+            &template_result.template.definition_hash,
+        )
+        .or_else(|| {
+            let index = project_trigger_v1_index(
+                &state.session_trigger_store.load().ok()?,
+                state.session_trigger_store.instance_id(),
             );
-            publish_trigger_snapshot(&state);
-            Json(ApiEnvelope { data: created }).into_response()
+            index
+                .configs
+                .iter()
+                .find(|config| config.config_hash == template_result.template.definition_hash)
+                .map(|config| json!({ "config": config, "deployments": [], "runtime": [], "recentRuns": [] }))
+        });
+        return match data {
+            Some(data) => Json(ApiEnvelope { data }).into_response(),
+            None => trigger_not_found(),
+        };
+    };
+    let applied = match state.session_trigger_store.apply_template(
+        &template_result.template.template_id,
+        controlled_instance_protocol::SessionTriggerApplyTemplateInput {
+            target: deployment.target,
+            source_ref: None,
+            max_runs: None,
+            expires_at: None,
+            client_request_id: None,
+        },
+    ) {
+        Ok(result) => result,
+        Err(error) => return trigger_routes::session_store_error(error),
+    };
+    let mut trigger = applied.trigger;
+    if let Some(local_name) = deployment.local_name.filter(|name| !name.trim().is_empty()) {
+        match state.session_trigger_store.update_session_trigger(
+            &trigger.session_trigger_id,
+            SessionTriggerUpdateInput {
+                name: Some(local_name),
+                ..SessionTriggerUpdateInput::default()
+            },
+        ) {
+            Ok(Some(updated)) => trigger = updated,
+            Ok(None) => return trigger_not_found(),
+            Err(error) => return trigger_routes::session_store_error(error),
         }
-        Err(error) => trigger_store_error(error),
+    }
+    if deployment.enabled == Some(false) {
+        match state.session_trigger_store.update_session_trigger(
+            &trigger.session_trigger_id,
+            SessionTriggerUpdateInput {
+                state: Some(SessionTriggerState::Paused),
+                ..SessionTriggerUpdateInput::default()
+            },
+        ) {
+            Ok(Some(updated)) => trigger = updated,
+            Ok(None) => return trigger_not_found(),
+            Err(error) => return trigger_routes::session_store_error(error),
+        }
+    }
+    publish_session_change(&state, &trigger, TriggerSessionChange::Created);
+    match legacy_session_trigger_entry(
+        &state,
+        &trigger.session_trigger_id,
+        &template_result.template.definition_hash,
+    ) {
+        Some(data) => Json(ApiEnvelope { data }).into_response(),
+        None => trigger_not_found(),
     }
 }
 
@@ -4572,23 +4827,47 @@ async fn trigger_patch(
         Ok(input) => input,
         Err(issues) => return trigger_invalid(zod_issue_message(&issues)),
     };
-    match state.trigger_store.patch(&config_hash, input) {
-        Ok(Some(updated)) => {
-            if let Err(error) = state.trigger_manager.restart() {
-                warn!(%error, "failed to restart triggers after update");
+    let templates = match state
+        .session_trigger_store
+        .find_templates_by_hash(&config_hash)
+    {
+        Ok(templates) => templates,
+        Err(error) => return trigger_routes::session_store_error(error),
+    };
+    if templates.is_empty() {
+        return trigger_not_found();
+    }
+    let mut last = None;
+    for template in templates {
+        let description = match input.description.clone() {
+            Some(None) => None,
+            Some(Some(description)) => Some(description),
+            None => template.description.clone(),
+        };
+        match state.session_trigger_store.save_template(
+            Some(template.template_id.as_str()),
+            TriggerTemplateInput {
+                name: input.name.clone().unwrap_or(template.name),
+                description,
+                source: Some(template.source),
+                action: template.action,
+                policy: Some(TriggerPolicyInput {
+                    cooldown_ms: template.policy.cooldown_ms,
+                    max_concurrent_runs: Some(template.policy.max_concurrent_runs),
+                    when_busy: Some(template.policy.when_busy),
+                }),
+            },
+        ) {
+            Ok(result) => {
+                publish_template_change(&state, &result.template, TriggerTemplateChange::Updated);
+                last = Some(result.template);
             }
-            let entry = state
-                .trigger_store
-                .get(&config_hash)
-                .ok()
-                .flatten()
-                .map(|entry| serde_json::to_value(entry).unwrap_or(Value::Null))
-                .unwrap_or(Value::Null);
-            state.events.publish("trigger.updated", entry);
-            Json(ApiEnvelope { data: updated }).into_response()
+            Err(error) => return trigger_routes::session_store_error(error),
         }
-        Ok(None) => trigger_not_found(),
-        Err(error) => trigger_store_error(error),
+    }
+    match last {
+        Some(template) => Json(ApiEnvelope { data: template }).into_response(),
+        None => trigger_not_found(),
     }
 }
 
@@ -4596,54 +4875,83 @@ async fn trigger_delete(
     State(state): State<AppState>,
     Path(config_hash): Path<String>,
 ) -> Response {
-    match state.trigger_store.delete(&config_hash) {
-        Ok(true) => {
-            if let Err(error) = state.trigger_manager.restart() {
-                warn!(%error, "failed to restart triggers after deletion");
-            }
-            state
-                .events
-                .publish("trigger.deleted", json!({ "configHash": config_hash }));
-            publish_trigger_snapshot(&state);
-            Json(ApiEnvelope {
-                data: json!({ "deleted": true }),
-            })
-            .into_response()
-        }
-        Ok(false) => trigger_not_found(),
-        Err(error) => trigger_store_error(error),
+    let templates = match state
+        .session_trigger_store
+        .find_templates_by_hash(&config_hash)
+    {
+        Ok(templates) => templates,
+        Err(error) => return trigger_routes::session_store_error(error),
+    };
+    if templates.is_empty() {
+        return trigger_not_found();
     }
+    for template in templates {
+        match state
+            .session_trigger_store
+            .delete_template(&template.template_id)
+        {
+            Ok(Some(deleted)) => {
+                publish_template_change(&state, &deleted, TriggerTemplateChange::Deleted)
+            }
+            Ok(None) => {}
+            Err(error) => return trigger_routes::session_store_error(error),
+        }
+    }
+    Json(ApiEnvelope {
+        data: json!({ "deleted": true }),
+    })
+    .into_response()
 }
 
 async fn trigger_deployment_delete(
     State(state): State<AppState>,
     Path((config_hash, deployment_id)): Path<(String, String)>,
 ) -> Response {
-    match state
-        .trigger_store
-        .delete_deployment(&config_hash, &deployment_id)
+    let index = match state.session_trigger_store.load() {
+        Ok(index) => index,
+        Err(error) => return trigger_routes::session_store_error(error),
+    };
+    let legacy_session_id = legacy_ai_session_id_from_deployment_id(&deployment_id);
+    let matches = if let Some(exact) = index
+        .session_triggers
+        .iter()
+        .find(|trigger| trigger.session_trigger_id == deployment_id)
+        .cloned()
     {
-        Ok(true) => {
-            if let Err(error) = state.trigger_manager.restart() {
-                warn!(%error, "failed to restart triggers after deployment deletion");
-            }
-            state.events.publish(
-                "trigger.deployment.deleted",
-                json!({ "configHash": config_hash, "deploymentId": deployment_id }),
-            );
-            publish_trigger_snapshot(&state);
-            Json(ApiEnvelope {
-                data: json!({ "deleted": true }),
+        vec![exact]
+    } else {
+        legacy_session_triggers_for_config(&index, &config_hash)
+            .into_iter()
+            .filter(|trigger| {
+                legacy_session_id
+                    .as_deref()
+                    .is_none_or(|session_id| trigger.target.ai_session_id == session_id)
             })
-            .into_response()
-        }
-        Ok(false) => api_error(
+            .collect()
+    };
+    if matches.is_empty() {
+        return api_error(
             StatusCode::NOT_FOUND,
             "TRIGGER_DEPLOYMENT_NOT_FOUND",
             "Trigger deployment not found.",
-        ),
-        Err(error) => trigger_store_error(error),
+        );
     }
+    for trigger in matches {
+        match state
+            .session_trigger_store
+            .remove_session_trigger(&trigger.session_trigger_id)
+        {
+            Ok(Some(removed)) => {
+                publish_session_change(&state, &removed, TriggerSessionChange::Removed)
+            }
+            Ok(None) => {}
+            Err(error) => return trigger_routes::session_store_error(error),
+        }
+    }
+    Json(ApiEnvelope {
+        data: json!({ "deleted": true }),
+    })
+    .into_response()
 }
 
 async fn trigger_enable(
@@ -4661,24 +4969,42 @@ async fn trigger_disable(
 }
 
 async fn set_trigger_enabled(state: AppState, config_hash: String, enabled: bool) -> Response {
-    match state.trigger_store.set_enabled(&config_hash, enabled) {
-        Ok(Some(updated)) => {
-            if let Err(error) = state.trigger_manager.restart() {
-                warn!(%error, "failed to restart triggers after enabled-state update");
-            }
-            state.events.publish(
-                if enabled {
-                    "trigger.enabled"
+    let index = match state.session_trigger_store.load() {
+        Ok(index) => index,
+        Err(error) => return trigger_routes::session_store_error(error),
+    };
+    let matches = legacy_session_triggers_for_config(&index, &config_hash);
+    if matches.is_empty() {
+        return trigger_not_found();
+    }
+    for trigger in matches {
+        match state.session_trigger_store.update_session_trigger(
+            &trigger.session_trigger_id,
+            SessionTriggerUpdateInput {
+                state: Some(if enabled {
+                    SessionTriggerState::Active
                 } else {
-                    "trigger.disabled"
-                },
-                serde_json::to_value(&updated).unwrap_or(Value::Null),
-            );
-            publish_trigger_snapshot(&state);
-            Json(ApiEnvelope { data: updated }).into_response()
+                    SessionTriggerState::Paused
+                }),
+                ..SessionTriggerUpdateInput::default()
+            },
+        ) {
+            Ok(Some(updated)) => {
+                publish_session_change(&state, &updated, TriggerSessionChange::Updated)
+            }
+            Ok(None) => return trigger_not_found(),
+            Err(error) => return trigger_routes::session_store_error(error),
         }
-        Ok(None) => trigger_not_found(),
-        Err(error) => trigger_store_error(error),
+    }
+    let index = match state.session_trigger_store.load() {
+        Ok(index) => index,
+        Err(error) => return trigger_routes::session_store_error(error),
+    };
+    let projection_hash = resolve_legacy_config_hash(&index, &config_hash);
+    let projected = project_trigger_v1_index(&index, state.session_trigger_store.instance_id());
+    match legacy_config_entry(&projected, &projection_hash) {
+        Some(entry) => Json(ApiEnvelope { data: entry }).into_response(),
+        None => trigger_not_found(),
     }
 }
 
@@ -4691,88 +5017,71 @@ async fn trigger_run(
         Ok(payload) => payload,
         Err(error) => return trigger_invalid(error.body_text()),
     };
-    state
-        .events
-        .publish("trigger.run.started", json!({ "configHash": config_hash }));
     let input = match parse_trigger_run_input(&body) {
         Ok(input) => input,
         Err(issues) => {
             let message = zod_issue_message(&issues);
-            state.events.publish(
-                "trigger.run.failed",
-                json!({ "configHash": config_hash, "error": message }),
-            );
             return api_error(StatusCode::BAD_REQUEST, "TRIGGER_RUN_FAILED", &message);
         }
     };
-    let entry = match state.trigger_store.get(&config_hash) {
-        Ok(Some(entry)) => entry,
-        Ok(None) => {
-            let message = "Trigger not found.";
-            state.events.publish(
-                "trigger.run.failed",
-                json!({ "configHash": config_hash, "error": message }),
-            );
-            return api_error(StatusCode::NOT_FOUND, "TRIGGER_NOT_FOUND", message);
-        }
-        Err(error) => {
-            let message = error.to_string();
-            state.events.publish(
-                "trigger.run.failed",
-                json!({ "configHash": config_hash, "error": message }),
-            );
-            return trigger_store_error(error);
-        }
+    let index = match state.session_trigger_store.load() {
+        Ok(index) => index,
+        Err(error) => return trigger_routes::session_store_error(error),
     };
-    let deployment = match input.deployment_id.as_deref() {
-        Some(deployment_id) => entry
-            .deployments
-            .iter()
-            .find(|deployment| deployment.key() == deployment_id)
-            .cloned(),
-        None => entry.deployments.first().cloned(),
-    };
-    let Some(deployment) = deployment else {
-        let message = "Trigger has no deployment.";
-        state.events.publish(
-            "trigger.run.failed",
-            json!({ "configHash": config_hash, "error": message }),
-        );
+    let trigger = input
+        .deployment_id
+        .as_deref()
+        .and_then(|deployment_id| {
+            index
+                .session_triggers
+                .iter()
+                .find(|trigger| trigger.session_trigger_id == deployment_id)
+                .cloned()
+        })
+        .or_else(|| {
+            legacy_session_triggers_for_config(&index, &config_hash)
+                .into_iter()
+                .next()
+        });
+    let Some(trigger) = trigger else {
         return api_error(
-            StatusCode::BAD_REQUEST,
-            "TRIGGER_DEPLOYMENT_NOT_FOUND",
-            message,
+            StatusCode::NOT_FOUND,
+            "TRIGGER_NOT_FOUND",
+            "Trigger not found.",
         );
     };
     match state
         .trigger_executor
-        .execute(
-            controlled_instance_workspace::triggers::TriggerExecuteInput {
-                config: entry.config,
-                deployment,
-                event_type: controlled_instance_protocol::TriggerEventType::Manual,
-                event_summary: input.event_summary,
-                prompt_override: input.prompt_override,
-            },
+        .execute_session_trigger(
+            &trigger.session_trigger_id,
+            controlled_instance_protocol::SessionTriggerEventType::Manual,
+            input.event_summary,
+            input.prompt_override,
+            None,
+            None,
         )
         .await
     {
         Ok(result) => {
-            state.events.publish(
-                "trigger.run.completed",
-                serde_json::to_value(&result).unwrap_or(Value::Null),
-            );
-            publish_trigger_snapshot(&state);
-            Json(ApiEnvelope { data: result }).into_response()
+            publish_run_change(&state, &result.trigger, &result.run);
+            Json(ApiEnvelope {
+                data: json!({
+                    "trigger": result.trigger,
+                    "run": result.run,
+                    "result": result.result,
+                }),
+            })
+            .into_response()
         }
         Err(error) => {
-            let code = error.code().to_string();
-            let message = error.to_string();
-            state.events.publish(
-                "trigger.run.failed",
-                json!({ "configHash": config_hash, "error": message }),
-            );
-            api_error(StatusCode::BAD_REQUEST, &code, &message)
+            if let (Some(trigger), Some(run)) = (error.trigger.as_ref(), error.run.as_ref()) {
+                publish_run_change(&state, trigger, run);
+            }
+            api_error(
+                StatusCode::from_u16(error.status_code).unwrap_or(StatusCode::BAD_REQUEST),
+                &error.code,
+                &error.message,
+            )
         }
     }
 }
@@ -4896,6 +5205,7 @@ fn parse_trigger_schedule_source(
                 time_of_day: None,
                 timezone: None,
                 weekdays: None,
+                at: None,
             })
         }
         "daily" => {
@@ -4917,6 +5227,7 @@ fn parse_trigger_schedule_source(
                 time_of_day,
                 timezone,
                 weekdays: None,
+                at: None,
             })
         }
         "weekly" => {
@@ -4950,6 +5261,31 @@ fn parse_trigger_schedule_source(
                 time_of_day,
                 timezone,
                 weekdays,
+                at: None,
+            })
+        }
+        "once" => {
+            let at = zod_required_string_field_at(object, "at", 1, 128, &source_path, issues);
+            if at
+                .as_deref()
+                .is_some_and(|value| chrono::DateTime::parse_from_rfc3339(value).is_err())
+            {
+                issues.push(zod_custom(
+                    vec![json!("source"), json!("at")],
+                    "Invalid input",
+                ));
+            }
+            zod_unknown_object_keys(object, &["type", "scheduleKind", "at"], source_path, issues);
+            if !issues.is_empty() {
+                return None;
+            }
+            Some(TriggerSource::Schedule {
+                schedule_kind: TriggerScheduleKind::Once,
+                interval_ms: None,
+                time_of_day: None,
+                timezone: None,
+                weekdays: None,
+                at,
             })
         }
         _ => {
@@ -5046,9 +5382,21 @@ fn parse_trigger_ai_session_source(
         &source_path,
         &mut branch_issues,
     );
+    let events = zod_enum_array_field_at(
+        object,
+        "events",
+        &["status", "message"],
+        |value| match value {
+            "status" => Some(TriggerAiSessionEvent::Status),
+            "message" => Some(TriggerAiSessionEvent::Message),
+            _ => None,
+        },
+        &source_path,
+        &mut branch_issues,
+    );
     zod_unknown_object_keys(
         object,
-        &["type", "agent", "statuses", "phases"],
+        &["type", "agent", "statuses", "phases", "events"],
         source_path,
         &mut branch_issues,
     );
@@ -5060,6 +5408,7 @@ fn parse_trigger_ai_session_source(
         agent,
         statuses,
         phases,
+        events,
     })
 }
 
@@ -5501,36 +5850,12 @@ fn parse_trigger_run_input(body: &Value) -> Result<TriggerRunInput, Vec<ZodIssue
 }
 
 async fn trigger_runs(State(state): State<AppState>) -> Response {
-    match state.trigger_store.load() {
+    match legacy_trigger_index(&state) {
         Ok(index) => Json(ApiEnvelope {
             data: index.recent_runs,
         })
         .into_response(),
-        Err(error) => trigger_store_error(error),
-    }
-}
-
-fn publish_trigger_snapshot(state: &AppState) {
-    match state.trigger_store.load() {
-        Ok(index) => {
-            let snapshot = trigger_snapshot(index);
-            state.events.publish(
-                "trigger.updated",
-                serde_json::to_value(snapshot).unwrap_or(Value::Null),
-            );
-        }
-        Err(error) => warn!(%error, "failed to publish trigger snapshot"),
-    }
-}
-
-fn trigger_store_error(error: TriggerStoreError) -> Response {
-    match error {
-        TriggerStoreError::Invalid(message) => trigger_invalid(message),
-        other => api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "TRIGGER_PERSISTENCE_FAILED",
-            &other.to_string(),
-        ),
+        Err(response) => response,
     }
 }
 
@@ -10905,6 +11230,8 @@ fn parse_agent_tool_invocation(
                 *value != "agent_run"
                     && !controlled_instance_protocol::BROWSER_AGENT_TOOL_NAMES.contains(value)
                     && !controlled_instance_protocol::TH_MINI_APP_AGENT_TOOL_NAMES.contains(value)
+                    && !controlled_instance_protocol::SESSION_TRIGGER_AGENT_TOOL_NAMES
+                        .contains(value)
                     && !controlled_instance_protocol::THCTL_INSTANCE_AGENT_TOOL_NAMES
                         .contains(value)
             })
@@ -10922,6 +11249,12 @@ fn parse_agent_tool_invocation(
             .join("|");
         let browser_values = controlled_instance_protocol::BROWSER_AGENT_TOOL_NAMES;
         let browser_message = browser_values
+            .iter()
+            .map(|value| format!("\"{value}\""))
+            .collect::<Vec<_>>()
+            .join("|");
+        let session_trigger_values = controlled_instance_protocol::SESSION_TRIGGER_AGENT_TOOL_NAMES;
+        let session_trigger_message = session_trigger_values
             .iter()
             .map(|value| format!("\"{value}\""))
             .collect::<Vec<_>>()
@@ -10958,6 +11291,12 @@ fn parse_agent_tool_invocation(
                     "values": browser_values,
                     "path": [],
                     "message": format!("Invalid input: expected {browser_message}"),
+                }],
+                [{
+                    "code": "invalid_value",
+                    "values": session_trigger_values,
+                    "path": [],
+                    "message": format!("Invalid option: expected one of {session_trigger_message}"),
                 }],
                 [{
                     "code": "invalid_value",
@@ -11770,7 +12109,8 @@ async fn process_mcp_request(state: &AppState, request: Value) -> Option<Value> 
             Some(json!({
                 "protocolVersion": protocol_version,
                 "capabilities": {"tools": {"listChanged": true}},
-                "serverInfo": {"name": "task-handoff-story", "version": "1.0.0"}
+                "serverInfo": {"name": "task-handoff-story", "version": "1.0.0"},
+                "instructions": TASK_HANDOFF_MCP_INSTRUCTIONS
             }))
         }
         "ping" => Some(json!({})),
@@ -14858,6 +15198,9 @@ async fn ai_session_idle_retention(State(state): State<AppState>) -> Json<ApiEnv
         .filter_map(|candidate| {
             let session = state.ai_sessions.get(&candidate.root_id)?;
             let story_id = session.story_id?;
+            if state.session_tree_has_active_triggers(&candidate.session_ids) {
+                return None;
+            }
             Some(json!({
                 "sessionId": candidate.root_id,
                 "storyId": story_id,
@@ -16444,6 +16787,17 @@ async fn auth_middleware(State(state): State<AppState>, request: Request, next: 
         }
         return next.run(request).await;
     }
+    if is_session_trigger_mutation_path(path, request.method()) {
+        let expected = state.config.registration_token.as_deref();
+        let authorized = state.config.control_mode == ControlMode::Controlled
+            && expected
+                .zip(token.as_deref())
+                .map(|(expected, token)| tokens_match(expected, token))
+                .unwrap_or(false);
+        if authorized {
+            return next.run(request).await;
+        }
+    }
     let managed_model_forbidden = match path {
         "/api/internal/model-environment" => Some("MANAGED_MODEL_ENVIRONMENT_FORBIDDEN"),
         "/api/internal/model-catalog" => Some("MANAGED_MODEL_CATALOG_FORBIDDEN"),
@@ -16507,6 +16861,21 @@ fn ai_session_path_id(path: &str) -> Option<&str> {
     let rest = path.strip_prefix("/api/ai-sessions/")?;
     let session_id = rest.split('/').next().unwrap_or_default();
     (!session_id.is_empty()).then_some(session_id)
+}
+
+fn is_session_trigger_mutation_path(path: &str, method: &Method) -> bool {
+    if !matches!(
+        method,
+        &Method::POST | &Method::PATCH | &Method::PUT | &Method::DELETE
+    ) {
+        return false;
+    }
+    let segments = path.split('/').collect::<Vec<_>>();
+    (segments.len() == 5 || segments.len() == 6)
+        && segments[1] == "api"
+        && segments[2] == "ai-sessions"
+        && !segments[3].is_empty()
+        && segments[4] == "triggers"
 }
 
 pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<String> {
@@ -17045,6 +17414,10 @@ mod tests {
         assert_eq!(
             payloads[0]["result"]["serverInfo"]["name"],
             "task-handoff-story"
+        );
+        assert_eq!(
+            payloads[0]["result"]["instructions"],
+            include_str!("../tests/fixtures/mcp-instructions.txt").trim_end()
         );
     }
 
@@ -18256,6 +18629,463 @@ mod tests {
 
     fn test_state_standalone() -> (AppState, tempfile::TempDir) {
         test_state_with_control_mode(ControlMode::Standalone)
+    }
+
+    fn trigger_tool_session(
+        id: &str,
+        provider_session_id: &str,
+        story_id: Option<&str>,
+    ) -> AiSession {
+        let mut session = ai_session_record(id, &format!("app-{id}"));
+        session.provider_session_id = Some(provider_session_id.to_string());
+        session.story_id = story_id.map(ToString::to_string);
+        session
+    }
+
+    async fn invoke_session_trigger_tool(
+        state: &AppState,
+        provider_session_id: &str,
+        tool: controlled_instance_protocol::AiSessionAgentToolName,
+        arguments: Value,
+        call_id: Option<&str>,
+    ) -> Result<Value, crate::story_tools::StoryToolError> {
+        invoke_for_provider_session(
+            state,
+            StoryToolInvocation {
+                provider: "codex",
+                provider_session_id,
+                tool,
+                arguments,
+                call_id,
+            },
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn session_trigger_tools_use_trusted_identity_and_survive_retries_after_cleanup() {
+        let (state, _root) = test_state();
+        state
+            .ai_sessions
+            .save(trigger_tool_session(
+                "ses_0000000000001",
+                "thread-a",
+                Some("story-1"),
+            ))
+            .expect("seed current session");
+        for (field, value) in [
+            (
+                "target",
+                json!({ "type": "ai-session", "aiSessionId": "ses_forged" }),
+            ),
+            ("providerSessionId", json!("forged-thread")),
+            ("sessionId", json!("ses_0000000000002")),
+            ("instanceId", json!("ins_forged")),
+            ("clientRequestId", json!("forged-request")),
+        ] {
+            let mut forged = json!({
+                "name": "Forged identity",
+                "source": { "type": "schedule", "scheduleKind": "interval", "intervalMs": 60000 },
+                "action": { "promptTemplate": "Continue" }
+            });
+            forged[field] = value;
+            let error = invoke_session_trigger_tool(
+                &state,
+                "thread-a",
+                controlled_instance_protocol::AiSessionAgentToolName::SetSessionTrigger,
+                forged,
+                Some("forged-identity"),
+            )
+            .await
+            .expect_err("model-owned identity is rejected");
+            assert_eq!(error.code, "TRIGGER_TOOL_IDENTITY_FORBIDDEN");
+        }
+        let arguments = json!({
+            "name": "Temporary follow-up",
+            "source": { "type": "schedule", "scheduleKind": "interval", "intervalMs": 60000 },
+            "action": { "promptTemplate": "Continue" },
+            "maxRuns": 1
+        });
+        let first = invoke_session_trigger_tool(
+            &state,
+            "thread-a",
+            controlled_instance_protocol::AiSessionAgentToolName::SetSessionTrigger,
+            arguments.clone(),
+            Some("tool-call-1"),
+        )
+        .await
+        .expect("create session trigger");
+        assert_eq!(first["created"], true);
+        assert_eq!(first["snapshot"]["sessionId"], "ses_0000000000001");
+        assert_eq!(
+            first["snapshot"]["triggers"][0]["target"]["aiSessionId"],
+            "ses_0000000000001"
+        );
+        let session_trigger_id = first["sessionTriggerId"]
+            .as_str()
+            .expect("session trigger id")
+            .to_string();
+        let retry = invoke_session_trigger_tool(
+            &state,
+            "thread-a",
+            controlled_instance_protocol::AiSessionAgentToolName::SetSessionTrigger,
+            arguments.clone(),
+            Some("tool-call-1"),
+        )
+        .await
+        .expect("retry session trigger");
+        assert_eq!(retry["created"], false);
+        assert_eq!(retry["sessionTriggerId"], session_trigger_id);
+        assert_eq!(
+            retry["snapshot"]["triggers"]
+                .as_array()
+                .expect("triggers")
+                .len(),
+            1
+        );
+
+        state
+            .session_trigger_store
+            .update_session_trigger(
+                &session_trigger_id,
+                SessionTriggerUpdateInput {
+                    state: Some(SessionTriggerState::Cancelled),
+                    ..SessionTriggerUpdateInput::default()
+                },
+            )
+            .expect("cancel trigger")
+            .expect("cancelled trigger");
+        state
+            .session_trigger_store
+            .cleanup_temporary(Some("ses_0000000000001"))
+            .expect("cleanup temporary");
+        let settled = invoke_session_trigger_tool(
+            &state,
+            "thread-a",
+            controlled_instance_protocol::AiSessionAgentToolName::SetSessionTrigger,
+            arguments,
+            Some("tool-call-1"),
+        )
+        .await
+        .expect("settled retry");
+        assert_eq!(settled["created"], false);
+        assert_eq!(settled["settled"], true);
+        assert_eq!(
+            settled["snapshot"]["triggers"]
+                .as_array()
+                .expect("triggers")
+                .len(),
+            0
+        );
+        let listed = invoke_session_trigger_tool(
+            &state,
+            "thread-a",
+            controlled_instance_protocol::AiSessionAgentToolName::ListSessionTriggers,
+            json!({}),
+            None,
+        )
+        .await
+        .expect("list session triggers");
+        assert_eq!(listed["sessionId"], "ses_0000000000001");
+        assert_eq!(listed["triggers"].as_array().expect("triggers").len(), 0);
+    }
+
+    #[tokio::test]
+    async fn session_trigger_tools_create_patch_template_copies_and_remove_idempotently() {
+        let (state, _root) = test_state();
+        for (id, thread) in [
+            ("ses_0000000000001", "thread-a"),
+            ("ses_0000000000002", "thread-b"),
+        ] {
+            state
+                .ai_sessions
+                .save(trigger_tool_session(id, thread, Some("story-1")))
+                .expect("seed session");
+        }
+        let template = state
+            .session_trigger_store
+            .save_template(
+                None,
+                TriggerTemplateInput {
+                    name: "Template copy".to_string(),
+                    description: None,
+                    source: Some(TriggerSourceV2::Trigger(TriggerSource::Schedule {
+                        schedule_kind: TriggerScheduleKind::Interval,
+                        interval_ms: Some(60_000),
+                        time_of_day: None,
+                        timezone: None,
+                        weekdays: None,
+                        at: None,
+                    })),
+                    action: TriggerAction {
+                        prompt_template: "Continue".to_string(),
+                    },
+                    policy: None,
+                },
+            )
+            .expect("save template")
+            .template;
+        let first = invoke_session_trigger_tool(
+            &state,
+            "thread-a",
+            controlled_instance_protocol::AiSessionAgentToolName::SetSessionTrigger,
+            json!({ "templateId": template.template_id, "maxRuns": 3 }),
+            Some("apply-a"),
+        )
+        .await
+        .expect("apply template to A");
+        let copy_a = first["sessionTriggerId"]
+            .as_str()
+            .expect("copy A")
+            .to_string();
+        let second = invoke_session_trigger_tool(
+            &state,
+            "thread-b",
+            controlled_instance_protocol::AiSessionAgentToolName::SetSessionTrigger,
+            json!({ "templateId": template.template_id }),
+            Some("apply-b"),
+        )
+        .await
+        .expect("apply template to B");
+        let copy_b = second["sessionTriggerId"]
+            .as_str()
+            .expect("copy B")
+            .to_string();
+        let created_at = state
+            .session_trigger_store
+            .get_session_trigger(&copy_a)
+            .expect("copy A")
+            .expect("copy A exists")
+            .created_at;
+
+        let patch_arguments = json!({
+            "sessionTriggerId": copy_a,
+            "name": "Forked copy",
+            "action": { "promptTemplate": "Forked action" },
+            "maxRuns": 2
+        });
+        let patched = invoke_session_trigger_tool(
+            &state,
+            "thread-a",
+            controlled_instance_protocol::AiSessionAgentToolName::SetSessionTrigger,
+            patch_arguments.clone(),
+            Some("patch-a"),
+        )
+        .await
+        .expect("patch copy A");
+        assert_eq!(patched["created"], false);
+        assert_eq!(patched["updated"], true);
+        let patched_a = state
+            .session_trigger_store
+            .get_session_trigger(&copy_a)
+            .expect("copy A")
+            .expect("copy A exists");
+        assert_eq!(patched_a.name, "Forked copy");
+        assert_eq!(patched_a.created_at, created_at);
+        assert_eq!(patched_a.max_runs, Some(2));
+        assert_ne!(
+            patched_a.definition_hash,
+            patched_a
+                .template_ref
+                .as_ref()
+                .expect("template ref")
+                .applied_hash
+        );
+        assert_eq!(
+            state
+                .session_trigger_store
+                .get_session_trigger(&copy_b)
+                .expect("copy B")
+                .expect("copy B exists")
+                .name,
+            "Template copy"
+        );
+        assert_eq!(
+            state
+                .session_trigger_store
+                .get_template(&template.template_id)
+                .expect("template")
+                .expect("template exists")
+                .name,
+            "Template copy"
+        );
+
+        let unchanged = invoke_session_trigger_tool(
+            &state,
+            "thread-a",
+            controlled_instance_protocol::AiSessionAgentToolName::SetSessionTrigger,
+            patch_arguments,
+            Some("patch-a-noop"),
+        )
+        .await
+        .expect("no-op patch");
+        assert_eq!(unchanged["updated"], false);
+        let empty_error = invoke_session_trigger_tool(
+            &state,
+            "thread-a",
+            controlled_instance_protocol::AiSessionAgentToolName::SetSessionTrigger,
+            json!({ "sessionTriggerId": copy_a }),
+            Some("empty-patch"),
+        )
+        .await
+        .expect_err("empty patch is rejected");
+        assert_eq!(empty_error.code, "TRIGGER_TOOL_PATCH_REQUIRED");
+        let conflict_error = invoke_session_trigger_tool(
+            &state,
+            "thread-a",
+            controlled_instance_protocol::AiSessionAgentToolName::SetSessionTrigger,
+            json!({ "sessionTriggerId": copy_a, "templateId": template.template_id }),
+            Some("conflicting-patch"),
+        )
+        .await
+        .expect_err("template and patch ids conflict");
+        assert_eq!(conflict_error.code, "TRIGGER_TOOL_INPUT_CONFLICT");
+
+        let wrong_session = invoke_session_trigger_tool(
+            &state,
+            "thread-b",
+            controlled_instance_protocol::AiSessionAgentToolName::RemoveSessionTrigger,
+            json!({ "sessionTriggerId": copy_a }),
+            None,
+        )
+        .await
+        .expect("wrong-session removal is absent");
+        assert_eq!(wrong_session["removed"], false);
+        assert_eq!(wrong_session["absent"], true);
+        assert!(state
+            .session_trigger_store
+            .get_session_trigger(&copy_a)
+            .expect("copy A")
+            .is_some());
+
+        let removed = invoke_session_trigger_tool(
+            &state,
+            "thread-a",
+            controlled_instance_protocol::AiSessionAgentToolName::RemoveSessionTrigger,
+            json!({ "sessionTriggerId": copy_a }),
+            None,
+        )
+        .await
+        .expect("remove copy A");
+        assert_eq!(removed["removed"], true);
+        assert_eq!(removed["absent"], false);
+        let repeated = invoke_session_trigger_tool(
+            &state,
+            "thread-a",
+            controlled_instance_protocol::AiSessionAgentToolName::RemoveSessionTrigger,
+            json!({ "sessionTriggerId": copy_a }),
+            None,
+        )
+        .await
+        .expect("repeat removal");
+        assert_eq!(repeated["removed"], false);
+        assert_eq!(repeated["absent"], true);
+        assert!(state
+            .session_trigger_store
+            .get_template(&template.template_id)
+            .expect("template")
+            .is_some());
+        assert!(state
+            .session_trigger_store
+            .get_session_trigger(&copy_b)
+            .expect("copy B")
+            .is_some());
+    }
+
+    #[tokio::test]
+    async fn session_trigger_tools_require_an_authorized_same_story_source() {
+        let (state, _root) = test_state();
+        for (id, thread, story) in [
+            ("ses_0000000000001", "thread-a", Some("story-1")),
+            ("ses_0000000000002", "thread-b", Some("story-1")),
+            ("ses_0000000000003", "thread-c", Some("story-2")),
+        ] {
+            state
+                .ai_sessions
+                .save(trigger_tool_session(id, thread, story))
+                .expect("seed session");
+        }
+        let instance_id = state.session_trigger_store.instance_id().to_string();
+        let allowed = invoke_session_trigger_tool(
+            &state,
+            "thread-a",
+            controlled_instance_protocol::AiSessionAgentToolName::SetSessionTrigger,
+            json!({
+                "name": "Watch sibling",
+                "source": { "type": "ai-session", "statuses": ["idle"] },
+                "action": { "promptTemplate": "Tell A" },
+                "sourceRef": { "instanceId": instance_id.clone(), "sessionId": "ses_0000000000002" }
+            }),
+            Some("source-allowed"),
+        )
+        .await
+        .expect("authorized source");
+        assert_eq!(
+            allowed["snapshot"]["triggers"][0]["target"]["aiSessionId"],
+            "ses_0000000000001"
+        );
+        assert_eq!(
+            allowed["snapshot"]["triggers"][0]["sourceRef"]["sessionId"],
+            "ses_0000000000002"
+        );
+        for source_ref in [
+            json!({ "instanceId": instance_id.clone(), "sessionId": "ses_0000000000003" }),
+            json!({ "instanceId": "ins_other", "sessionId": "ses_0000000000002" }),
+        ] {
+            let error = invoke_session_trigger_tool(
+                &state,
+                "thread-a",
+                controlled_instance_protocol::AiSessionAgentToolName::SetSessionTrigger,
+                json!({
+                    "name": "Forbidden source",
+                    "source": { "type": "ai-session" },
+                    "action": { "promptTemplate": "Should not exist" },
+                    "sourceRef": source_ref
+                }),
+                Some("source-forbidden"),
+            )
+            .await
+            .expect_err("unauthorized source");
+            assert!(matches!(
+                error.code.as_str(),
+                "TRIGGER_SOURCE_SESSION_FORBIDDEN" | "TRIGGER_SOURCE_SCOPE_UNSUPPORTED"
+            ));
+        }
+        let error = invoke_session_trigger_tool(
+            &state,
+            "thread-a",
+            controlled_instance_protocol::AiSessionAgentToolName::SetSessionTrigger,
+            json!({
+                "name": "Invalid source binding",
+                "source": { "type": "schedule", "scheduleKind": "interval", "intervalMs": 60000 },
+                "action": { "promptTemplate": "Should not exist" },
+                "sourceRef": { "instanceId": instance_id, "sessionId": "ses_0000000000002" }
+            }),
+            Some("source-unsupported"),
+        )
+        .await
+        .expect_err("sourceRef requires an ai-session source");
+        assert_eq!(error.code, "TRIGGER_SOURCE_UNSUPPORTED");
+    }
+
+    #[tokio::test]
+    async fn instance_capabilities_advertise_the_supported_trigger_features() {
+        let (state, _root) = test_state();
+        let app = router(state);
+        let capabilities = get_json(&app, "/api/instance/capabilities").await;
+        assert_eq!(capabilities.status(), StatusCode::OK);
+        let capabilities = body_json(capabilities).await;
+        let triggers = &capabilities["data"]["features"]["triggers"];
+        assert_eq!(triggers["templates"], true);
+        assert_eq!(triggers["sessionTriggers"], true);
+        assert_eq!(triggers["maxRuns"], true);
+        assert_eq!(triggers["expiry"], true);
+        assert_eq!(triggers["sourceSession"], true);
+        assert_eq!(triggers["messageEvents"], true);
+        assert_eq!(triggers["script"], true);
+        assert_eq!(triggers["templatePropagation"], true);
+        assert_eq!(triggers["crossInstance"], true);
+        assert_eq!(triggers["revisionedEvents"], true);
     }
 
     #[cfg(unix)]
@@ -20167,12 +20997,17 @@ mod tests {
             listed["data"]["configs"].as_array().expect("configs").len(),
             1
         );
+        let deployment_id = listed["data"]["deployments"][0]["deploymentId"]
+            .as_str()
+            .expect("deployment id")
+            .to_string();
+        assert!(deployment_id.starts_with("stg_"), "{deployment_id}");
 
         let fetched = get_json(&app, &format!("/api/triggers/{config_hash}")).await;
         assert_eq!(fetched.status(), StatusCode::OK);
         assert_eq!(
             body_json(fetched).await["data"]["deployments"][0]["deploymentId"],
-            "dep-smoke"
+            deployment_id
         );
 
         let patched = app
@@ -20255,12 +21090,10 @@ mod tests {
             seen.push(event.r#type);
         }
         for expected in [
-            "trigger.created",
+            "trigger.template.changed",
+            "trigger.session.changed",
+            "trigger.run.changed",
             "trigger.updated",
-            "trigger.disabled",
-            "trigger.enabled",
-            "trigger.run.started",
-            "trigger.run.completed",
         ] {
             assert!(
                 seen.iter().any(|event| event == expected),
@@ -20273,15 +21106,384 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method("DELETE")
-                    .uri(format!("/api/triggers/{config_hash}/deployments/dep-smoke"))
+                    .uri(format!(
+                        "/api/triggers/{config_hash}/deployments/{deployment_id}"
+                    ))
                     .body(Body::empty())
                     .expect("request"),
             )
             .await
             .expect("delete deployment");
         assert_eq!(deployment_deleted.status(), StatusCode::OK);
-        let missing = get_json(&app, &format!("/api/triggers/{config_hash}")).await;
-        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        let remaining = get_json(&app, &format!("/api/triggers/{config_hash}")).await;
+        assert_eq!(remaining.status(), StatusCode::OK);
+        let remaining = body_json(remaining).await;
+        assert_eq!(
+            remaining["data"]["deployments"]
+                .as_array()
+                .expect("deployments")
+                .len(),
+            0
+        );
+        assert_eq!(remaining["data"]["config"]["configHash"], config_hash);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn creating_a_script_trigger_runs_it_once() {
+        use controlled_instance_protocol::SessionTriggerRunStatus;
+        use std::os::unix::fs::PermissionsExt;
+
+        let (state, _root) = test_state();
+        state
+            .ai_session_controller
+            .register_provider(Arc::new(TriggerSendProvider));
+        let mut session = ai_session_record("ses_0000000000102", "app-session-102");
+        session.status = "idle".to_string();
+        session.phase = "unknown".to_string();
+        session.active_turn_id = None;
+        state.ai_sessions.save(session).expect("seed session");
+        let workspace_root = state.config.workspace_path.clone();
+        std::fs::create_dir_all(&workspace_root).expect("workspace");
+        let workspace = workspace_root.canonicalize().expect("canonical workspace");
+        let script = workspace.join("approved.sh");
+        std::fs::write(&script, "#!/bin/sh\nprintf 'approved script ran\\n'\n").expect("script");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod script");
+        state
+            .trigger_manager
+            .start()
+            .expect("start trigger manager");
+        let app = router(state.clone());
+
+        let created = post_json(
+            &app,
+            "/api/ai-sessions/ses_0000000000102/triggers",
+            json!({
+                "name": "Approved script",
+                "source": { "type": "script", "path": script.display().to_string() },
+                "action": { "promptTemplate": "{{event.summary}}" },
+                "target": { "type": "ai-session", "aiSessionId": "ses_0000000000102" }
+            }),
+        )
+        .await;
+        assert_eq!(created.status(), StatusCode::OK);
+        let created = body_json(created).await;
+        let session_trigger_id = created["data"]["trigger"]["sessionTriggerId"]
+            .as_str()
+            .expect("session trigger id")
+            .to_string();
+        assert_eq!(created["data"]["trigger"]["state"], "active");
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let snapshot = state.session_trigger_store.load().expect("store");
+            let runs = snapshot
+                .runs
+                .iter()
+                .filter(|run| run.session_trigger_id == session_trigger_id)
+                .collect::<Vec<_>>();
+            let completed = runs
+                .iter()
+                .filter(|run| run.status == SessionTriggerRunStatus::Completed)
+                .count();
+            if completed == 1 {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "created script did not run: runs={runs:?}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        state.trigger_manager.stop();
+    }
+
+    #[tokio::test]
+    async fn session_trigger_routes_cover_template_isolation_propagation_and_temporary_tasks() {
+        let (state, _root) = test_state();
+        state
+            .ai_session_controller
+            .register_provider(Arc::new(TriggerSendProvider));
+        let mut session = ai_session_record("ses_0000000000101", "app-session-101");
+        session.status = "idle".to_string();
+        session.phase = "unknown".to_string();
+        session.active_turn_id = None;
+        state.ai_sessions.save(session).expect("seed session");
+        let mut events = state.events.subscribe();
+        let app = router(state.clone());
+
+        let created_template = post_json(
+            &app,
+            "/api/trigger-templates",
+            json!({
+                "name": "Session template",
+                "source": { "type": "schedule", "scheduleKind": "interval", "intervalMs": 60000 },
+                "action": { "promptTemplate": "Template {{trigger.name}}" }
+            }),
+        )
+        .await;
+        assert_eq!(created_template.status(), StatusCode::OK);
+        let created_template = body_json(created_template).await;
+        let template_id = created_template["data"]["template"]["templateId"]
+            .as_str()
+            .expect("template id")
+            .to_string();
+        let original_hash = created_template["data"]["template"]["definitionHash"]
+            .as_str()
+            .expect("template hash")
+            .to_string();
+
+        let applied = post_json(
+            &app,
+            "/api/ai-sessions/ses_0000000000101/triggers/apply",
+            json!({
+                "templateId": template_id,
+                "target": { "type": "ai-session", "aiSessionId": "ses_0000000000101" },
+                "maxRuns": 3
+            }),
+        )
+        .await;
+        assert_eq!(applied.status(), StatusCode::OK);
+        let applied = body_json(applied).await;
+        let session_trigger_id = applied["data"]["trigger"]["sessionTriggerId"]
+            .as_str()
+            .expect("session trigger id")
+            .to_string();
+        assert_eq!(
+            applied["data"]["trigger"]["templateRef"]["appliedHash"],
+            original_hash
+        );
+
+        let edited_template = put_json(
+            &app,
+            &format!("/api/trigger-templates/{template_id}"),
+            json!({
+                "name": "Session template v2",
+                "source": { "type": "schedule", "scheduleKind": "interval", "intervalMs": 120000 },
+                "action": { "promptTemplate": "Template v2 {{trigger.name}}" }
+            }),
+        )
+        .await;
+        assert_eq!(edited_template.status(), StatusCode::OK);
+        let edited_template = body_json(edited_template).await;
+        let edited_hash = edited_template["data"]["template"]["definitionHash"]
+            .as_str()
+            .expect("edited hash")
+            .to_string();
+        assert_eq!(
+            edited_template["data"]["template"]["templateId"],
+            template_id
+        );
+        assert_ne!(edited_hash, original_hash);
+
+        let unchanged = get_json(&app, "/api/ai-sessions/ses_0000000000101/triggers").await;
+        assert_eq!(unchanged.status(), StatusCode::OK);
+        let unchanged = body_json(unchanged).await;
+        assert_eq!(
+            unchanged["data"]["triggers"][0]["sessionTriggerId"],
+            session_trigger_id
+        );
+        assert_eq!(
+            unchanged["data"]["triggers"][0]["templateRef"]["appliedHash"],
+            original_hash
+        );
+
+        let forked = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PATCH")
+                    .uri(format!(
+                        "/api/ai-sessions/ses_0000000000101/triggers/{session_trigger_id}"
+                    ))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(&json!({
+                            "action": { "promptTemplate": "Locally edited {{trigger.name}}" }
+                        }))
+                        .expect("json"),
+                    ))
+                    .expect("request"),
+            )
+            .await
+            .expect("patch session trigger");
+        assert_eq!(forked.status(), StatusCode::OK);
+
+        let candidates = get_json(
+            &app,
+            &format!("/api/trigger-templates/{template_id}/session-triggers"),
+        )
+        .await;
+        assert_eq!(candidates.status(), StatusCode::OK);
+        let candidates = body_json(candidates).await;
+        assert_eq!(candidates["data"]["candidates"][0]["forked"], true);
+
+        let skipped = post_json(
+            &app,
+            &format!("/api/trigger-templates/{template_id}/propagate"),
+            json!({
+                "definitionHash": edited_hash,
+                "items": [{
+                    "sessionId": "ses_0000000000101",
+                    "sessionTriggerId": session_trigger_id
+                }]
+            }),
+        )
+        .await;
+        assert_eq!(skipped.status(), StatusCode::OK);
+        let skipped = body_json(skipped).await;
+        assert_eq!(skipped["data"]["results"][0]["updated"], false);
+        assert_eq!(
+            skipped["data"]["results"][0]["error"]["code"],
+            "TRIGGER_SESSION_TRIGGER_FORKED"
+        );
+
+        let propagated = post_json(
+            &app,
+            &format!("/api/trigger-templates/{template_id}/propagate"),
+            json!({
+                "definitionHash": edited_hash,
+                "includeForked": true,
+                "items": [{
+                    "sessionId": "ses_0000000000101",
+                    "sessionTriggerId": session_trigger_id
+                }]
+            }),
+        )
+        .await;
+        assert_eq!(propagated.status(), StatusCode::OK);
+        let propagated = body_json(propagated).await;
+        assert_eq!(propagated["data"]["results"][0]["updated"], true);
+
+        let propagated_trigger =
+            get_json(&app, "/api/ai-sessions/ses_0000000000101/triggers").await;
+        let propagated_trigger = body_json(propagated_trigger).await;
+        assert_eq!(
+            propagated_trigger["data"]["triggers"][0]["sessionTriggerId"],
+            session_trigger_id
+        );
+        assert_eq!(
+            propagated_trigger["data"]["triggers"][0]["templateRef"]["appliedHash"],
+            edited_hash
+        );
+        assert_eq!(propagated_trigger["data"]["triggers"][0]["maxRuns"], 3);
+
+        let temporary_payload = json!({
+            "name": "Temporary route task",
+            "source": { "type": "schedule", "scheduleKind": "interval", "intervalMs": 30000 },
+            "action": { "promptTemplate": "Temporary {{trigger.name}}" },
+            "target": { "type": "ai-session", "aiSessionId": "ses_0000000000101" },
+            "maxRuns": 1,
+            "clientRequestId": "temporary-route-request"
+        });
+        let temporary = post_json(
+            &app,
+            "/api/ai-sessions/ses_0000000000101/triggers",
+            temporary_payload.clone(),
+        )
+        .await;
+        assert_eq!(temporary.status(), StatusCode::OK);
+        let temporary = body_json(temporary).await;
+        assert_eq!(temporary["data"]["created"], true);
+        let temporary_id = temporary["data"]["trigger"]["sessionTriggerId"]
+            .as_str()
+            .expect("temporary trigger id")
+            .to_string();
+        let mut temporary_retry_payload = temporary_payload;
+        temporary_retry_payload["name"] = json!("Temporary retry");
+        let temporary_retry = post_json(
+            &app,
+            "/api/ai-sessions/ses_0000000000101/triggers",
+            temporary_retry_payload,
+        )
+        .await;
+        assert_eq!(temporary_retry.status(), StatusCode::OK);
+        let temporary_retry = body_json(temporary_retry).await;
+        assert_eq!(temporary_retry["data"]["created"], false);
+        assert_eq!(
+            temporary_retry["data"]["trigger"]["sessionTriggerId"],
+            temporary_id
+        );
+
+        let legacy = get_json(&app, "/api/triggers").await;
+        assert_eq!(legacy.status(), StatusCode::OK);
+        let legacy = body_json(legacy).await;
+        assert_eq!(legacy["data"]["configs"][0]["configHash"], edited_hash);
+        assert_eq!(
+            legacy["data"]["deployments"][0]["deploymentId"],
+            session_trigger_id
+        );
+        assert!(!serde_json::to_string(&legacy)
+            .expect("legacy json")
+            .contains("Temporary {{trigger.name}}"));
+
+        let run = post_json(
+            &app,
+            &format!("/api/ai-sessions/ses_0000000000101/triggers/{session_trigger_id}/run"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(run.status(), StatusCode::OK);
+        let run = body_json(run).await;
+        assert_eq!(run["data"]["run"]["status"], "completed");
+        assert_eq!(run["data"]["result"]["action"], "send");
+
+        let runs = get_json(&app, "/api/ai-sessions/ses_0000000000101/triggers/runs").await;
+        assert_eq!(runs.status(), StatusCode::OK);
+        assert_eq!(body_json(runs).await["data"][0]["status"], "completed");
+
+        let cancelled = post_json(
+            &app,
+            &format!("/api/ai-sessions/ses_0000000000101/triggers/{session_trigger_id}/cancel"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(cancelled.status(), StatusCode::OK);
+        assert_eq!(body_json(cancelled).await["data"]["state"], "cancelled");
+
+        let deleted = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!(
+                        "/api/ai-sessions/ses_0000000000101/triggers/{session_trigger_id}"
+                    ))
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("delete session trigger");
+        assert_eq!(deleted.status(), StatusCode::OK);
+        let remaining = get_json(&app, "/api/ai-sessions/ses_0000000000101/triggers").await;
+        let remaining = body_json(remaining).await;
+        assert_eq!(
+            remaining["data"]["triggers"]
+                .as_array()
+                .expect("triggers")
+                .len(),
+            1
+        );
+        assert_eq!(
+            remaining["data"]["triggers"][0]["sessionTriggerId"],
+            temporary_id
+        );
+
+        let mut seen = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            seen.push(event.r#type);
+        }
+        for expected in [
+            "trigger.template.changed",
+            "trigger.session.changed",
+            "trigger.run.changed",
+            "trigger.updated",
+        ] {
+            assert!(
+                seen.iter().any(|event| event == expected),
+                "missing {expected}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -27431,6 +28633,10 @@ mod tests {
             source.source_ref
         );
         assert_eq!(targets["result"]["targetInfos"][0]["attached"], false);
+        assert_eq!(
+            targets["result"]["targetInfos"][0]["canAccessOpener"],
+            false
+        );
 
         state
             .browser_control
@@ -27469,7 +28675,8 @@ mod tests {
             ))
             .await
             .expect("auto attach");
-        // Chrome acknowledges setAutoAttach only after existing targets are attached.
+        // Chrome acknowledges setAutoAttach only after existing targets are attached,
+        // and does not pause targets that were already running.
         let attached = next_browser_cdp_json(&mut client).await;
         assert_eq!(attached["method"], "Target.attachedToTarget");
         assert_eq!(
@@ -27477,7 +28684,8 @@ mod tests {
             "browser_tab_a"
         );
         assert_eq!(attached["params"]["targetInfo"]["attached"], true);
-        assert_eq!(attached["params"]["waitingForDebugger"], true);
+        assert_eq!(attached["params"]["targetInfo"]["canAccessOpener"], false);
+        assert_eq!(attached["params"]["waitingForDebugger"], false);
         let auto_attached = browser_cdp_response(&mut client, 9).await;
         assert!(auto_attached["result"].is_object());
         let attached_session = attached["params"]["sessionId"]
@@ -27595,6 +28803,30 @@ mod tests {
         client
             .send(tokio_tungstenite::tungstenite::Message::Text(
                 json!({
+                    "id": 12,
+                    "method": "Target.setAutoAttach",
+                    "params": {
+                        "autoAttach": false,
+                        "waitForDebuggerOnStart": true,
+                        "flatten": true
+                    }
+                })
+                .to_string()
+                .into(),
+            ))
+            .await
+            .expect("disable auto attach");
+        // Chrome emits detachedFromTarget before acknowledging setAutoAttach(false).
+        let detached = next_browser_cdp_json(&mut client).await;
+        assert_eq!(detached["method"], "Target.detachedFromTarget");
+        assert_eq!(detached["params"]["sessionId"], attached_session);
+        assert_eq!(detached["params"]["targetId"], "browser_tab_a");
+        let auto_detached = browser_cdp_response(&mut client, 12).await;
+        assert!(auto_detached["result"].is_object());
+
+        client
+            .send(tokio_tungstenite::tungstenite::Message::Text(
+                json!({
                     "id": 6,
                     "method": "Target.setDiscoverTargets",
                     "params": { "discover": true }
@@ -27604,14 +28836,17 @@ mod tests {
             ))
             .await
             .expect("discover targets");
-        let discovered = browser_cdp_response(&mut client, 6).await;
-        assert!(discovered["result"].is_object());
+        // Chrome emits targetCreated for existing targets before acknowledging
+        // Target.setDiscoverTargets.
         let created = next_browser_cdp_json(&mut client).await;
         assert_eq!(created["method"], "Target.targetCreated");
         assert_eq!(
             created["params"]["targetInfo"]["browserContextId"],
             source.source_ref
         );
+        assert_eq!(created["params"]["targetInfo"]["canAccessOpener"], false);
+        let discovered = browser_cdp_response(&mut client, 6).await;
+        assert!(discovered["result"].is_object());
 
         client.close(None).await.expect("close browser CDP");
         task.abort();

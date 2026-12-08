@@ -192,7 +192,7 @@ function normalizeString(value, roots) {
   return normalized
     .replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\b/g, "<timestamp>")
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/gi, "<uuid>")
-    .replace(/\b(app|aps|ais|att|brp|evt|inst|job|msg|q|ses|turn|item)_[A-Za-z0-9_-]+\b/g, "<$1>")
+    .replace(/\b(app|aps|ais|att|brp|evt|inst|job|msg|q|ses|stg|turn|item)_[A-Za-z0-9_-]+\b/g, "<$1>")
     .replace(/\b[0-9a-f]{32,64}\b/gi, "<hash>");
 }
 

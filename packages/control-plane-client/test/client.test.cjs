@@ -1432,14 +1432,58 @@ test("shared trigger client owns template, binding, and run routes", async () =>
     createdAt: timestamp,
     updatedAt: timestamp,
   };
+  const sessionTriggerId = "stg_1234567890abcdef";
+  const sessionTrigger = {
+    sessionTriggerId,
+    definitionHash: config.configHash,
+    name: config.name,
+    source: config.source,
+    action: config.action,
+    policy: config.policy,
+    target: deployment.target,
+    lifecycle: "template",
+    state: "active",
+    runsAccepted: 1,
+    runsSkipped: 0,
+    activeRunIds: [],
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  };
+  const sessionTriggerRun = {
+    runId: "run_1234567890abcdef",
+    sessionTriggerId,
+    instanceId: deployment.instanceId,
+    eventType: "manual",
+    status: "completed",
+    target: deployment.target,
+    promptPreview: config.action.promptTemplate,
+    startedAt: timestamp,
+    completedAt: timestamp,
+  };
+  const legacyRun = {
+    id: "run_legacy_1234567890",
+    configHash: config.configHash,
+    deploymentId: deployment.deploymentId,
+    instanceId: deployment.instanceId,
+    eventType: "manual",
+    status: "completed",
+    target: deployment.target,
+    promptPreview: config.action.promptTemplate,
+    startedAt: timestamp,
+    completedAt: timestamp,
+  };
   const transport = {
     async request(path, schema, init) {
       requests.push({ path, init });
       if (path === "/api/triggers" && !init?.method) return schema.parse({ data: { updatedAt: timestamp, triggers: [{ configHash: config.configHash, config, deploymentCount: 0, enabledCount: 0, runningCount: 0, errorCount: 0, ownedByControlPlane: true, controlPlaneDeploymentCount: 0, deployments: [], recentRuns: [], futureField: true }] } });
       if (path === "/api/triggers" && init.method === "POST") return schema.parse({ data: { ...config, id: config.configHash } });
+      if (path.endsWith("/run") && path.includes("/ai-sessions/")) return schema.parse({ data: { trigger: sessionTrigger, run: sessionTriggerRun, result: { futureField: true } } });
+      // Compatibility for v0.0.69: the instance run route returned only the
+      // legacy TriggerRun and provider result.
+      if (path.endsWith("/run")) return schema.parse({ data: { run: legacyRun, result: { futureField: true } } });
       if (path.includes("/ai-sessions/") && init.method === "POST") return schema.parse({ data: { config, deployment } });
+      if (path.includes("/session-triggers/") && init.method === "DELETE") return schema.parse({ data: { deleted: true, sessionTriggerId } });
       if (path.includes("/ai-sessions/") && init.method === "DELETE") return schema.parse({ data: { deleted: true } });
-      if (path.endsWith("/run")) return schema.parse({ data: { status: "completed" } });
       if (path.endsWith("/apply")) return schema.parse({ data: { configHash: config.configHash, results: [{ instanceId: "instance/1" }] } });
       return schema.parse({ data: init.method === "PUT" ? {
         previousConfigHash: config.configHash,
@@ -1456,8 +1500,10 @@ test("shared trigger client owns template, binding, and run routes", async () =>
   const updated = await api.triggers.update(config.configHash, input);
   const applied = await api.triggers.apply(config.configHash, { instanceIds: ["instance/1"], target: { type: "ai-session", aiSessionId: "session/1" } });
   await api.triggers.bindSession("instance/1", "session/1", config.configHash);
-  await api.triggers.run("instance/1", config.configHash, deployment.deploymentId);
-  await api.triggers.unbindSession("instance/1", "session/1", config.configHash);
+  const instanceRun = await api.triggers.run("instance/1", config.configHash, deployment.deploymentId);
+  const sessionRun = await api.triggers.runSessionTrigger("instance/1", "session/1", sessionTriggerId, { promptOverride: "Continue" });
+  const removedSessionTrigger = await api.triggers.removeSessionTrigger("instance/1", "session/1", sessionTriggerId);
+  const unbound = await api.triggers.unbindSession("instance/1", "session/1", config.configHash);
   const removed = await api.triggers.remove(config.configHash);
 
   assert.equal("futureField" in listed.triggers[0], false);
@@ -1470,11 +1516,22 @@ test("shared trigger client owns template, binding, and run routes", async () =>
     `/api/triggers/${config.configHash}/apply`,
     `/api/controlled-instances/instance%2F1/ai-sessions/session%2F1/triggers`,
     `/api/controlled-instances/instance%2F1/triggers/${config.configHash}/run`,
+    `/api/controlled-instances/instance%2F1/ai-sessions/session%2F1/triggers/${sessionTriggerId}/run`,
+    `/api/controlled-instances/instance%2F1/ai-sessions/session%2F1/session-triggers/${sessionTriggerId}`,
     `/api/controlled-instances/instance%2F1/ai-sessions/session%2F1/triggers/${config.configHash}`,
     `/api/triggers/${config.configHash}`,
   ]);
   assert.equal(applied.configHash, config.configHash);
   assert.deepEqual(JSON.parse(requests[5].init.body), { deploymentId: deployment.deploymentId });
+  assert.equal(instanceRun.run.status, "completed");
+  assert.equal(instanceRun.run.id, legacyRun.id);
+  assert.equal("trigger" in instanceRun, false);
+  assert.equal(sessionRun.trigger.sessionTriggerId, sessionTriggerId);
+  assert.equal("result" in instanceRun, false);
+  assert.equal("result" in sessionRun, false);
+  assert.deepEqual(removedSessionTrigger, { deleted: true, sessionTriggerId });
+  // Compatibility for v0.0.69: the legacy unbind route returned only deleted.
+  assert.deepEqual(unbound, { deleted: true, sessionTriggerIds: [] });
 });
 
 test("shared AI Session state preserves Web sorting, approval, and delta behavior", () => {

@@ -19,6 +19,8 @@ pub enum ScheduleError {
     MissingWeekdays,
     #[error("schedule has no upcoming occurrence")]
     NoUpcomingOccurrence,
+    #[error("schedule.at must be a valid RFC3339 timestamp")]
+    InvalidAt,
 }
 
 pub fn next_schedule_time(
@@ -31,10 +33,23 @@ pub fn next_schedule_time(
         time_of_day,
         timezone,
         weekdays,
+        at,
     } = source
     else {
         return Err(ScheduleError::NotSchedule);
     };
+    if *schedule_kind == TriggerScheduleKind::Once {
+        let run_at = at
+            .as_deref()
+            .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+            .map(|value| value.with_timezone(&Utc))
+            .ok_or(ScheduleError::InvalidAt)?;
+        return if run_at > now {
+            Ok(run_at)
+        } else {
+            Err(ScheduleError::NoUpcomingOccurrence)
+        };
+    }
     if *schedule_kind == TriggerScheduleKind::Interval {
         let interval_ms = interval_ms
             .filter(|value| *value > 0)
@@ -75,6 +90,7 @@ pub fn next_schedule_time(
             }
             dates
         }
+        TriggerScheduleKind::Once => unreachable!(),
     };
     dates
         .into_iter()
@@ -157,6 +173,7 @@ mod tests {
             time_of_day: Some("09:30".to_string()),
             timezone: Some("Asia/Shanghai".to_string()),
             weekdays: Some(vec![1, 3, 5]),
+            at: None,
         }
     }
 
@@ -182,6 +199,7 @@ mod tests {
             time_of_day: None,
             timezone: None,
             weekdays: None,
+            at: None,
         };
         assert_eq!(
             next_schedule_time(&source, now)
@@ -232,6 +250,7 @@ mod tests {
             time_of_day: None,
             timezone: None,
             weekdays: None,
+            at: None,
         };
         assert_eq!(
             next_schedule_time(&interval, now),

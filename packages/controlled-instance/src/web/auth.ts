@@ -11,6 +11,26 @@ export type WebAuthState = {
   token?: string;
 };
 
+const SESSION_TRIGGER_API_PATH = /^\/api\/ai-sessions\/[^/]+\/triggers(?:\/|$)/u;
+const TRIGGER_MANAGEMENT_API_PATH = /^\/api\/(?:triggers|trigger-templates)(?:\/|$)/u;
+
+/**
+ * The control plane proxies the complete trigger-management surface with the
+ * instance registration credential. Keep the boundary in one place so reads,
+ * deltas, runs and template propagation cannot drift from the mutation routes.
+ */
+export function isNodeAgentTriggerPath(path: string) {
+  const pathname = path.split("?")[0];
+  return SESSION_TRIGGER_API_PATH.test(pathname) || TRIGGER_MANAGEMENT_API_PATH.test(pathname);
+}
+
+export function isNodeAgentRequest(request: Pick<FastifyRequest, "headers" | "method" | "url">) {
+  if (process.env.TASK_HANDOFF_CONTROL_MODE !== "controlled") return false;
+  const expectedToken = process.env.TASK_HANDOFF_REGISTRATION_TOKEN?.trim();
+  if (!expectedToken || !sameToken(requestToken(request), expectedToken)) return false;
+  return isNodeAgentTriggerPath(request.url);
+}
+
 declare module "fastify" {
   interface FastifyContextConfig {
     taskHandoffAuth?: "public" | "web" | "node-agent";
@@ -74,7 +94,7 @@ export function resolveWebAuth(paths: TaskHandoffStoragePaths): WebAuthState {
   return { enabled: false, tokenFile: paths.webTokenPath };
 }
 
-export function requestToken(request: FastifyRequest) {
+export function requestToken(request: Pick<FastifyRequest, "headers" | "url">) {
   const authorization = request.headers.authorization || "";
   const match = authorization.match(/^Bearer\s+(.+)$/i);
   if (match?.[1]) {
@@ -92,6 +112,9 @@ export function registerAuth(app: FastifyInstance, auth: WebAuthState) {
   app.addHook("preHandler", async (request, reply) => {
     const policy = request.routeOptions.config.taskHandoffAuth;
     if (!auth.enabled || policy === "public" || policy === "node-agent" || !request.url.startsWith("/api/")) {
+      return;
+    }
+    if (isNodeAgentRequest(request)) {
       return;
     }
     if (requestToken(request) === auth.token) {

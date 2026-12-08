@@ -29,9 +29,18 @@ import {
 } from "@task-handoff/core/core/instance-private-model-catalog";
 import { acquireLocalControlledInstanceLock } from "@task-handoff/core/core/local-controlled-instance-lock";
 import { processStartIdentity } from "@task-handoff/core/core/process-singleton-lock";
-import { TriggerExecutor } from "../triggers/executor";
-import { TriggerManager } from "../triggers/manager";
+import { SessionTriggerExecutor } from "../triggers/executor";
+import { SessionTriggerManager } from "../triggers/manager";
+import { SessionTriggerStore } from "../triggers/session-trigger-store";
+import { resolveSessionTriggerSourceRef } from "../triggers/source-authorization";
+import { SessionTriggerAgentToolService } from "./session-trigger-agent-tools";
 import { TriggerStore, type TriggerCreateInput } from "../triggers/store";
+import {
+  projectSessionTriggerV1Result,
+  projectTriggerV1ConfigEntry,
+  projectTriggerV1Index,
+} from "../triggers/v1-projection";
+import { runChangedEvent, sessionChangedEvent, templateChangedEvent } from "../triggers/trigger-events";
 import { resolveStoragePaths } from "@task-handoff/core/storage/paths";
 import { installLogStreamErrorHandlers, withSafeLogDestination } from "@task-handoff/core/storage/log-sink";
 import { AppRuntimeManager } from "@task-handoff/app-runtime/runtime";
@@ -81,7 +90,7 @@ import { StoryAgentToolService } from "./story-tools";
 import { StoryAgentToolBridge } from "./story-agent-tool-bridge";
 import { AgentRunMemberBindingStore } from "./agent-run-member-bindings";
 import { projectAgentRunMemberStatus } from "./agent-run-member-status";
-import { nodeAgentApiRoute, publicApiRoute, registerAuth, resolveWebAuth } from "./auth";
+import { isNodeAgentRequest, nodeAgentApiRoute, publicApiRoute, registerAuth, resolveWebAuth } from "./auth";
 import { registerThMiniAppRoutes } from "./th-mini-app-routes";
 import { ThMiniAppPackageStore } from "../th-mini-apps/package-store";
 import { ThMiniAppBridgeController } from "../th-mini-apps/bridge";
@@ -105,7 +114,7 @@ import { AppManagementManager, AppManagementRequestError } from "./app-managemen
 import { AppInstallEnvironmentError, AppInstallEnvironmentManager } from "./app-install-environment";
 import { configSyncPresets, configSyncPrograms, listConfigSyncFolders, runConfigSync, runConfigSyncBatch, type ConfigSyncOptions } from "./config-sync";
 import { ConfigSyncRequestSchema } from "@task-handoff/protocol/config-sync";
-import { aiSessionRetentionCandidates, aiSessionRootNode, deriveAiSessionForest } from "@task-handoff/protocol/ai-session-hierarchy";
+import { aiSessionRetentionCandidates, aiSessionRootNode, aiSessionSubtreePostorder, deriveAiSessionForest } from "@task-handoff/protocol/ai-session-hierarchy";
 import { applyManagedCodexModelConfig, codexProviderId } from "./codex-model-config";
 import { ControlledPrivateModelCatalogSchema, readControlledPrivateAiSessionNextInputSuggestionEnabled, readControlledPrivateAiSessionNextInputSuggestionModelSelection, readControlledPrivateAiSessionNextInputSuggestionReasoningEffort, readControlledPrivateCodexSettings, readControlledPrivateModelCatalog, readControlledPrivateModelCatalogSource, resolveControlledNextInputSuggestionModelSelection, resolveControlledPrivateModelSelection, type ControlledPrivateModelCatalogSource } from "./private-model-catalog";
 import { prepareAcpLaunchConfig } from "./acp-model-config";
@@ -258,7 +267,22 @@ import {
   type AppSessionsSnapshot,
 } from "@task-handoff/protocol/app-sessions";
 import { AppProfileCreateInputSchema, AppProfileListSchema, AppProfileRenameInputSchema, AppProfileSchema } from "@task-handoff/protocol/app-profiles";
-import { TriggerSourceSchema, TriggerActionSchema, TriggerPolicySchema, TriggerTargetSchema } from "@task-handoff/protocol/triggers";
+import {
+  SessionTriggerApplyTemplateInputSchema,
+  SessionTriggerCreateInputSchema,
+  SessionTriggerRunRequestSchema,
+  SessionTriggerSourceBindingListSchema,
+  SessionTriggerUpdateInputSchema,
+  TriggerSourceEventSchema,
+  TriggerSourceSchema,
+  TriggerActionSchema,
+  TriggerPolicySchema,
+  TriggerTargetSchema,
+  TriggerTemplateInputSchema,
+  TriggerTemplateSchema,
+  SessionTriggerPropagationInputSchema,
+  type SessionTrigger,
+} from "@task-handoff/protocol/triggers";
 import { bridgeWebSockets, TASK_HANDOFF_WEBSOCKET_SERVER_OPTIONS } from "@task-handoff/protocol/websocket-bridge";
 import { SESSION_STREAM_PROTOCOL_VERSION, SessionStreamsHelloEventType } from "@task-handoff/protocol/events";
 import { AppInstallEnvironmentPrepareRequestSchema, AppInstallSourceUpdateSchema, AppManagementOperationRequestSchema, CodexInstanceSettingsSchema, UpdateControlledInstanceNodeAgentConnectionSchema } from "@task-handoff/protocol/control-plane";
@@ -770,6 +794,19 @@ function sendProxyError(reply: { code: (statusCode: number) => { send: (payload:
   return reply.code(statusCode).send({ error: { code, message } });
 }
 
+function sendTriggerError(
+  reply: { code: (statusCode: number) => { send: (payload: unknown) => unknown } },
+  error: unknown,
+  fallbackCode = "TRIGGER_INVALID",
+) {
+  const record = error && typeof error === "object" ? error as { code?: unknown; statusCode?: unknown } : undefined;
+  const code = typeof record?.code === "string" && record.code ? record.code : fallbackCode;
+  const statusCode = typeof record?.statusCode === "number"
+    ? record.statusCode
+    : error instanceof z.ZodError ? 400 : 400;
+  return reply.code(statusCode).send({ error: { code, message: appLaunchInvalidMessage(error) } });
+}
+
 function tailTextFile(filePath: string, maxLines = 200) {
   const normalizedMaxLines = Math.min(Math.max(1, Number(maxLines) || 200), 1000);
   const content = fs.readFileSync(filePath, "utf8");
@@ -800,19 +837,56 @@ function withoutAgentRunMemberSessions(snapshot: AiSessionsSnapshot, bindings: A
   };
 }
 
-async function runTriggerOnce(triggers: TriggerStore, executor: TriggerExecutor, configHash: string, input: unknown = {}) {
-  const parsed = TriggerRunRequestSchema.parse(input || {});
-  const entry = triggers.get(configHash);
-  if (!entry) {
-    throw Object.assign(new Error("Trigger not found."), { code: "TRIGGER_NOT_FOUND", statusCode: 404 });
+async function runSessionTriggerOnce(
+  triggers: SessionTriggerStore,
+  executor: SessionTriggerExecutor,
+  sessionId: string,
+  sessionTriggerId: string,
+  input: unknown = {},
+) {
+  const parsed = SessionTriggerRunRequestSchema.parse(input || {});
+  const trigger = triggers.getSessionTrigger(sessionTriggerId);
+  if (!trigger || trigger.target.aiSessionId !== sessionId) {
+    throw Object.assign(new Error("Session trigger not found."), { code: "TRIGGER_SESSION_TRIGGER_NOT_FOUND", statusCode: 404 });
   }
-  const deployment = parsed.deploymentId
-    ? entry.deployments.find((item) => (item.deploymentId || item.configHash) === parsed.deploymentId)
-    : entry.deployments[0];
-  if (!deployment) {
-    throw Object.assign(new Error("Trigger has no deployment."), { code: "TRIGGER_DEPLOYMENT_NOT_FOUND", statusCode: 404 });
+  return executor.execute({
+    trigger,
+    eventType: "manual",
+    eventSummary: parsed.eventSummary,
+    promptOverride: parsed.promptOverride,
+    sourceEventId: parsed.sourceEventId,
+    sourceCursor: parsed.sourceCursor,
+  });
+}
+
+function sessionTriggersForV1ConfigHash(triggers: SessionTriggerStore, configHash: string) {
+  const templateIds = new Set(triggers.findTemplatesByDefinitionHash(configHash).map((template) => template.templateId));
+  return triggers.list().sessionTriggers.filter((trigger) => (
+    trigger.lifecycle === "template"
+    && trigger.templateRef
+    && (templateIds.has(trigger.templateRef.templateId) || trigger.templateRef.appliedHash === configHash)
+  ));
+}
+
+function v1ProjectionConfigHash(triggers: SessionTriggerStore, instanceId: string, configHash: string) {
+  if (projectTriggerV1ConfigEntry(triggers.list(), instanceId, configHash)) {
+    return configHash;
   }
-  return executor.execute({ config: entry.config, deployment, eventType: "manual", eventSummary: parsed.eventSummary, promptOverride: parsed.promptOverride });
+  const currentTemplate = sessionTriggersForV1ConfigHash(triggers, configHash)
+    .map((trigger) => triggers.getTemplate(trigger.templateRef!.templateId))
+    .find((template) => template !== undefined);
+  return currentTemplate?.definitionHash ?? configHash;
+}
+
+function legacyAiSessionIdFromDeploymentId(deploymentId: string) {
+  if (!deploymentId.startsWith("ai_")) return undefined;
+  const configStart = deploymentId.indexOf("_trg_");
+  if (configStart <= 3) return undefined;
+  try {
+    return Buffer.from(deploymentId.slice(3, configStart), "base64url").toString("utf8") || undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
@@ -1033,9 +1107,44 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   });
   let aiSessionClose: AiSessionCloseCoordinator | undefined;
   const aiSessionProviderCapabilities = () => aiSessionProviders.capabilities();
-  const triggers = new TriggerStore(storagePaths);
-  const triggerExecutor = new TriggerExecutor(triggers, aiSessionController);
-  const triggerManager = new TriggerManager(triggers, triggerExecutor, storagePaths, (type, payload) => events.publish(type, payload));
+  const legacyTriggers = new TriggerStore(storagePaths);
+  const triggers = new SessionTriggerStore(storagePaths, {
+    instanceId,
+    legacyIndex: () => legacyTriggers.list(),
+    legacyPath: legacyTriggers.indexPath(),
+  });
+  const triggerExecutor = new SessionTriggerExecutor(triggers, aiSessionController);
+  const triggerManager = new SessionTriggerManager(
+    triggers,
+    triggerExecutor,
+    storagePaths,
+    (type, payload) => events.publish(type, payload),
+    instanceId,
+  );
+  const publishLegacyTriggerSnapshot = () => {
+    events.publish("trigger.updated", projectTriggerV1Index(triggers.list(), instanceId));
+  };
+  const publishTemplateChange = (template: { templateId: string; definitionHash: string }, change: "created" | "updated" | "deleted") => {
+    events.publish("trigger.template.changed", templateChangedEvent(template, triggers.revision(), change, instanceId));
+    publishLegacyTriggerSnapshot();
+  };
+  const publishSessionEvent = (trigger: SessionTrigger, change: "created" | "updated" | "removed") => {
+    events.publish("trigger.session.changed", sessionChangedEvent(
+      trigger,
+      triggers.revision(),
+      change,
+      instanceId,
+      triggers.hasActiveSessionTriggers(trigger.target.aiSessionId),
+    ));
+  };
+  const publishSessionChange = (trigger: SessionTrigger, change: "created" | "updated" | "removed") => {
+    publishSessionEvent(trigger, change);
+    publishLegacyTriggerSnapshot();
+  };
+  const publishRunChange = (run: Awaited<ReturnType<SessionTriggerExecutor["execute"]>>) => {
+    events.publish("trigger.run.changed", runChangedEvent(run.trigger!, run.run, triggers.revision()));
+    publishSessionEvent(run.trigger!, "updated");
+  };
   nodeAgentClient = new NodeAgentRegistrationClient(nodeAgentRegistrationConfigFromEnv(), async () => ({
     ...(await controlledInstanceSnapshot(
       appRuntime,
@@ -1090,12 +1199,22 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   );
   const thMiniAppAgentTools = new ThMiniAppAgentToolService(nodeAgentClient);
   const bundledOpenCodeStoryPlugin = path.join(__dirname, "opencode-story-plugin.mjs");
+  const sessionTriggerAgentTools = new SessionTriggerAgentToolService({
+    store: triggers,
+    resolveSessionById: (sessionId) => aiSessions.get(sessionId),
+    supportsLiveMessageEvents: (agent) => Boolean(agent && aiSessionController.timelineCapabilities().liveItemAgents.includes(agent)),
+    onChanged: (trigger, change) => {
+      publishSessionChange(trigger, change);
+      triggerManager.restart();
+    },
+  });
   const storyAgentToolBridge = nodeAgentClient.enabled() ? new StoryAgentToolBridge({
     service: storyAgentTools,
     thMiniAppService: thMiniAppAgentTools,
     resolveSession: (provider, providerSessionId) => aiSessions.getByProviderSessionId(provider, providerSessionId),
     endpoint: `${browserCdpHttpEndpoint}/api/internal/agent-tools`,
     pluginPath: fs.existsSync(bundledOpenCodeStoryPlugin) ? bundledOpenCodeStoryPlugin : undefined,
+    sessionTriggerTools: sessionTriggerAgentTools,
     issueBrowserCdpAccess: async (session) => {
       const expiresInSeconds = (expiresAt: string) => Math.max(0, Math.ceil((Date.parse(expiresAt) - Date.now()) / 1000));
       const accessAtRequest = browserControl.access();
@@ -1735,6 +1854,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   }
   const aiSessionHistoryLifecycle = new AiSessionHistoryLifecycle(aiSessionHistory, (agent) => Boolean(aiSessionProviders.get(agent)));
   const unsubscribeTimelineItems = aiSessionController.subscribeTimelineItems((timelineItem) => {
+    const generatedAt = new Date().toISOString();
     if (timelineItem.item.type === "ai-message") aiSessionMessageDeltas.flush({
       instanceId,
       sessionId: timelineItem.sessionId,
@@ -1751,8 +1871,15 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       instanceId,
       nodeId: process.env.TASK_HANDOFF_NODE_ID,
       ...timelineItem,
-      generatedAt: new Date().toISOString(),
+      generatedAt,
     }));
+    if (timelineItem.item.type === "ai-message") {
+      triggerManager.handleAiSessionTimelineItem({
+        sessionId: timelineItem.sessionId,
+        item: timelineItem.item,
+        generatedAt,
+      });
+    }
   });
   app.addHook("onClose", async () => unsubscribeTimelineItems());
   aiSessionDiscovery.register(new ClaudeAppSessionBindingProvider());
@@ -1989,7 +2116,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
         : { type: AiSessionEventType.Patch, payload: createAiSessionPatchEvent(change, reason) };
       publishAiSessionEvent(event, snapshot, reason);
       lastAiSessionSnapshot = snapshot;
-      triggerManager.handleAiSessions(snapshot);
+      triggerManager.handleAiSessions(snapshot, change.kind === "patch" ? change.removed : []);
       if (reason === "discovery-scan") {
         streamDiagnostics.aiDiscoveryCorrections += 1;
         app.log.info({ instanceId, streamId: aiSessionStreamId, revision: aiSessionSnapshotRevision, correctionCount: streamDiagnostics.aiDiscoveryCorrections }, "ai-session.discovery.corrected");
@@ -2363,8 +2490,11 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   const idleRetentionCandidates = () => aiSessionRetentionCandidates(deriveAiSessionForest(
     aiSessions.boundSessions(appSessionsWithSharedCodexAppServer()),
   ));
+  const storyIdleRetentionCandidates = () => idleRetentionCandidates().filter((candidate) =>
+    Boolean(candidate.root.storyId)
+    && !candidate.sessionIds.some((sessionId) => triggers.hasActiveSessionTriggers(sessionId)));
   app.get("/api/internal/node-agent/ai-sessions/idle-retention", nodeAgentProcessRoute, async () => ({
-    data: idleRetentionCandidates().flatMap((candidate) => candidate.root.storyId ? [{
+    data: storyIdleRetentionCandidates().flatMap((candidate) => candidate.root.storyId ? [{
       sessionId: candidate.root.id,
       storyId: candidate.root.storyId,
       status: "idle" as const,
@@ -2387,6 +2517,13 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   app.post<{ Params: { id: string }; Body: unknown }>("/api/internal/node-agent/ai-sessions/:id/close", nodeAgentProcessRoute, async (request, reply) => {
     try {
       AiSessionCloseInputSchema.parse(request.body || {});
+      const session = aiSessions.get(request.params.id);
+      if (session) {
+        const subtree = aiSessionSubtreePostorder(deriveAiSessionForest(aiSessions.all()), session.id);
+        if (subtree.some((node) => triggers.hasActiveSessionTriggers(node.session.id))) {
+          return reply.code(204).send();
+        }
+      }
       const closed = await aiSessionClose.closeIfIdle(request.params.id);
       if (!closed) return reply.code(204).send();
       const result = AiSessionCloseResultSchema.parse(closed);
@@ -2796,105 +2933,387 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     },
   }));
 
-  app.get("/api/triggers", async () => ({
-    data: triggers.list(),
+  app.get("/api/trigger-templates", async () => ({ data: triggers.templateSnapshot() }));
+
+  app.post<{ Body: unknown }>("/api/trigger-templates", async (request, reply) => {
+    try {
+      const parsed = TriggerTemplateInputSchema.parse(request.body || {});
+      const result = triggers.saveTemplate({ ...parsed, source: parsed.source! });
+      publishTemplateChange(result.template, result.created ? "created" : "updated");
+      return { data: result };
+    } catch (error) {
+      return sendTriggerError(reply, error);
+    }
+  });
+
+  app.put<{ Params: { templateId: string }; Body: unknown }>("/api/trigger-templates/:templateId", async (request, reply) => {
+    try {
+      const parsed = TriggerTemplateInputSchema.parse(request.body || {});
+      const result = triggers.saveTemplate({
+        ...parsed,
+        source: parsed.source!,
+        templateId: request.params.templateId,
+      });
+      publishTemplateChange(result.template, result.created ? "created" : "updated");
+      return { data: result };
+    } catch (error) {
+      return sendTriggerError(reply, error);
+    }
+  });
+
+  app.delete<{ Params: { templateId: string } }>("/api/trigger-templates/:templateId", async (request, reply) => {
+    const template = triggers.getTemplate(request.params.templateId);
+    if (!template || !triggers.deleteTemplate(request.params.templateId)) {
+      return reply.code(404).send({ error: { code: "TRIGGER_TEMPLATE_NOT_FOUND", message: "Trigger template not found." } });
+    }
+    publishTemplateChange(template, "deleted");
+    return { data: { deleted: true, templateId: template.templateId } };
+  });
+
+  app.get<{ Params: { templateId: string } }>("/api/trigger-templates/:templateId/session-triggers", async (request) => ({
+    data: {
+      revision: triggers.revision(),
+      templateId: request.params.templateId,
+      candidates: triggers.templateCandidates(request.params.templateId, true),
+    },
   }));
 
+  app.post<{ Params: { templateId: string }; Body: unknown }>("/api/trigger-templates/:templateId/propagate", async (request, reply) => {
+    try {
+      const template = triggers.getTemplate(request.params.templateId);
+      if (!template) {
+        return reply.code(404).send({ error: { code: "TRIGGER_TEMPLATE_NOT_FOUND", message: "Trigger template not found." } });
+      }
+      const parsed = SessionTriggerPropagationInputSchema.parse(request.body || {});
+      if (parsed.definitionHash !== template.definitionHash) {
+        return reply.code(409).send({ error: { code: "TRIGGER_TEMPLATE_CHANGED", message: "The template changed before propagation." } });
+      }
+      const result = triggers.propagateTemplate(template.templateId, {
+        ...parsed,
+        source: template.source,
+        action: template.action,
+        policy: template.policy,
+        templateName: template.name,
+      });
+      for (const item of result.results.filter((entry) => entry.updated)) {
+        const updated = triggers.getSessionTrigger(item.sessionTriggerId);
+        if (updated) events.publish("trigger.session.changed", sessionChangedEvent(
+          updated,
+          triggers.revision(),
+          "updated",
+          instanceId,
+          triggers.hasActiveSessionTriggers(updated.target.aiSessionId),
+        ));
+      }
+      triggerManager.restart();
+      publishLegacyTriggerSnapshot();
+      return { data: result };
+    } catch (error) {
+      return sendTriggerError(reply, error);
+    }
+  });
+
+  app.get<{ Params: { sessionId: string }; Querystring: { sinceRevision?: string } }>("/api/ai-sessions/:sessionId/triggers", async (request, reply) => {
+    if (request.query.sinceRevision === undefined) {
+      return { data: triggers.sessionSnapshot(request.params.sessionId) };
+    }
+    const sinceRevision = Number(request.query.sinceRevision);
+    if (!Number.isInteger(sinceRevision) || sinceRevision < 0) {
+      return reply.code(400).send({ error: { code: "TRIGGER_SESSION_DELTA_INVALID", message: "sinceRevision must be a non-negative integer." } });
+    }
+    return { data: triggers.sessionDelta(request.params.sessionId, sinceRevision) };
+  });
+
+  app.post<{ Params: { sessionId: string }; Body: unknown }>("/api/ai-sessions/:sessionId/triggers", async (request, reply) => {
+    try {
+      const parsed = SessionTriggerCreateInputSchema.parse(request.body || {});
+      if (parsed.target.aiSessionId !== request.params.sessionId) {
+        return reply.code(400).send({ error: { code: "TRIGGER_TARGET_MISMATCH", message: "The target session does not match the route session." } });
+      }
+      const sourceRef = resolveSessionTriggerSourceRef({
+        source: parsed.source!,
+        sourceRef: parsed.sourceRef,
+        target: { id: request.params.sessionId, storyId: aiSessions.get(request.params.sessionId)?.storyId },
+        instanceId: triggers.instanceIdValue(),
+        allowCrossInstance: isNodeAgentRequest(request),
+        resolveSessionById: (sessionId) => aiSessions.get(sessionId),
+        sourceSessionSupportsLiveMessages: (source) => aiSessionController.timelineCapabilities().liveItemAgents.includes(source.agent ?? ""),
+      });
+      const result = triggers.createSessionTrigger({ ...parsed, source: parsed.source!, sourceRef, lifecycle: "temporary" });
+      triggerManager.restart();
+      if (result.created) publishSessionChange(result.trigger, "created");
+      return { data: result };
+    } catch (error) {
+      return sendTriggerError(reply, error);
+    }
+  });
+
+  app.post<{ Params: { sessionId: string }; Body: unknown }>("/api/ai-sessions/:sessionId/triggers/apply", async (request, reply) => {
+    try {
+      const parsed = SessionTriggerApplyTemplateInputSchema.parse(request.body || {});
+      if (parsed.target.aiSessionId !== request.params.sessionId) {
+        return reply.code(400).send({ error: { code: "TRIGGER_TARGET_MISMATCH", message: "The target session does not match the route session." } });
+      }
+      const body = request.body as { templateId?: unknown };
+      if (typeof body?.templateId !== "string" || !body.templateId.trim()) {
+        return reply.code(400).send({ error: { code: "TRIGGER_TEMPLATE_ID_REQUIRED", message: "templateId is required." } });
+      }
+      const template = triggers.getTemplate(body.templateId);
+      if (!template) {
+        return reply.code(404).send({ error: { code: "TRIGGER_TEMPLATE_NOT_FOUND", message: `Trigger template ${body.templateId} was not found.` } });
+      }
+      const sourceRef = resolveSessionTriggerSourceRef({
+        source: template.source,
+        sourceRef: parsed.sourceRef,
+        target: { id: request.params.sessionId, storyId: aiSessions.get(request.params.sessionId)?.storyId },
+        instanceId: triggers.instanceIdValue(),
+        allowCrossInstance: isNodeAgentRequest(request),
+        resolveSessionById: (sessionId) => aiSessions.get(sessionId),
+        sourceSessionSupportsLiveMessages: (source) => aiSessionController.timelineCapabilities().liveItemAgents.includes(source.agent ?? ""),
+      });
+      const result = triggers.applyTemplate({ templateId: body.templateId, ...parsed, sourceRef });
+      triggerManager.restart();
+      if (result.created) publishSessionChange(result.trigger, "created");
+      return { data: result };
+    } catch (error) {
+      return sendTriggerError(reply, error);
+    }
+  });
+
+  app.get<{ Params: { sessionId: string } }>("/api/ai-sessions/:sessionId/triggers/runs", async (request) => {
+    const ids = new Set(triggers.listSessionTriggers(request.params.sessionId).map((trigger) => trigger.sessionTriggerId));
+    return { data: triggers.list().runs.filter((run) => ids.has(run.sessionTriggerId)) };
+  });
+
+  app.patch<{ Params: { sessionId: string; sessionTriggerId: string }; Body: unknown }>("/api/ai-sessions/:sessionId/triggers/:sessionTriggerId", async (request, reply) => {
+    try {
+      const current = triggers.getSessionTrigger(request.params.sessionTriggerId);
+      if (!current || current.target.aiSessionId !== request.params.sessionId) {
+        return reply.code(404).send({ error: { code: "TRIGGER_SESSION_TRIGGER_NOT_FOUND", message: "Session trigger not found." } });
+      }
+      const parsed = SessionTriggerUpdateInputSchema.parse(request.body || {});
+      const source = parsed.source ?? current.source;
+      const sourceRef = source.type === "ai-session"
+        ? resolveSessionTriggerSourceRef({
+          source,
+          sourceRef: current.sourceRef,
+          target: { id: current.target.aiSessionId, storyId: aiSessions.get(current.target.aiSessionId)?.storyId },
+          instanceId: triggers.instanceIdValue(),
+          allowCrossInstance: isNodeAgentRequest(request),
+          resolveSessionById: (sessionId) => aiSessions.get(sessionId),
+          sourceSessionSupportsLiveMessages: (source) => aiSessionController.timelineCapabilities().liveItemAgents.includes(source.agent ?? ""),
+        })
+        : undefined;
+      const updated = triggers.updateSessionTrigger(request.params.sessionTriggerId, { ...parsed, sourceRef });
+      if (!updated) {
+        return reply.code(404).send({ error: { code: "TRIGGER_SESSION_TRIGGER_NOT_FOUND", message: "Session trigger not found." } });
+      }
+      triggerManager.restart();
+      publishSessionChange(updated, "updated");
+      return { data: updated };
+    } catch (error) {
+      return sendTriggerError(reply, error);
+    }
+  });
+
+  app.delete<{ Params: { sessionId: string; sessionTriggerId: string } }>("/api/ai-sessions/:sessionId/triggers/:sessionTriggerId", async (request, reply) => {
+    const current = triggers.getSessionTrigger(request.params.sessionTriggerId);
+    if (!current || current.target.aiSessionId !== request.params.sessionId || !triggers.removeSessionTrigger(request.params.sessionTriggerId)) {
+      return reply.code(404).send({ error: { code: "TRIGGER_SESSION_TRIGGER_NOT_FOUND", message: "Session trigger not found." } });
+    }
+    triggerManager.restart();
+    publishSessionChange(current, "removed");
+    return { data: { deleted: true, sessionTriggerId: current.sessionTriggerId } };
+  });
+
+  app.post<{ Params: { sessionId: string; sessionTriggerId: string } }>("/api/ai-sessions/:sessionId/triggers/:sessionTriggerId/cancel", async (request, reply) => {
+    const current = triggers.getSessionTrigger(request.params.sessionTriggerId);
+    if (!current || current.target.aiSessionId !== request.params.sessionId) {
+      return reply.code(404).send({ error: { code: "TRIGGER_SESSION_TRIGGER_NOT_FOUND", message: "Session trigger not found." } });
+    }
+    const updated = triggers.cancelSessionTrigger(request.params.sessionTriggerId);
+    triggerManager.restart();
+    if (updated) publishSessionChange(updated, "updated");
+    return { data: updated };
+  });
+
+  app.post<{ Params: { sessionId: string; sessionTriggerId: string }; Body: unknown }>("/api/ai-sessions/:sessionId/triggers/:sessionTriggerId/run", async (request, reply) => {
+    try {
+      const result = await runSessionTriggerOnce(triggers, triggerExecutor, request.params.sessionId, request.params.sessionTriggerId, request.body || {});
+      publishRunChange(result);
+      return { data: result };
+    } catch (error) {
+      return sendTriggerError(reply, error, "TRIGGER_RUN_FAILED");
+    }
+  });
+
+  // Compatibility for v0.0.68: the legacy trigger API is a read-only v1
+  // projection plus wrappers over template and SessionTrigger mutations.
+  app.get("/api/triggers", async () => ({ data: projectTriggerV1Index(triggers.list(), instanceId) }));
+
   app.get<{ Params: { configHash: string } }>("/api/triggers/:configHash", async (request, reply) => {
-    const entry = triggers.get(request.params.configHash);
+    const projectionHash = v1ProjectionConfigHash(triggers, instanceId, request.params.configHash);
+    const entry = projectTriggerV1ConfigEntry(triggers.list(), instanceId, projectionHash);
     return entry ? { data: entry } : reply.code(404).send({ error: { code: "TRIGGER_NOT_FOUND", message: "Trigger not found." } });
   });
 
   app.post<{ Body: unknown }>("/api/triggers", async (request, reply) => {
     try {
       const body = TriggerCreateSchema.parse(request.body || {}) as TriggerCreateInput;
-      const created = triggers.create(body);
+      const templateResult = triggers.saveTemplate({
+        name: body.name,
+        description: body.description,
+        source: body.source,
+        action: body.action,
+        policy: body.policy,
+      });
+      if (!body.deployment) {
+        publishTemplateChange(templateResult.template, templateResult.created ? "created" : "updated");
+        return { data: projectTriggerV1ConfigEntry(triggers.list(), instanceId, templateResult.template.definitionHash) };
+      }
+      const applied = triggers.applyTemplate({
+        templateId: templateResult.template.templateId,
+        target: body.deployment.target,
+        name: body.deployment.localName,
+      });
+      if (body.deployment.enabled === false) {
+        triggers.updateSessionTrigger(applied.trigger.sessionTriggerId, { state: "paused" });
+      }
       triggerManager.restart();
-      events.publish("trigger.created", created);
-      events.publish("trigger.updated", triggerSnapshot(triggers));
-      return { data: created };
-    } catch (error: unknown) {
-      return reply.code(400).send({ error: { code: "TRIGGER_INVALID", message: appLaunchInvalidMessage(error) } });
+      publishTemplateChange(templateResult.template, templateResult.created ? "created" : "updated");
+      publishSessionChange(triggers.getSessionTrigger(applied.trigger.sessionTriggerId)!, "created");
+      return { data: projectSessionTriggerV1Result(triggers.getSessionTrigger(applied.trigger.sessionTriggerId)!, templateResult.template, instanceId) };
+    } catch (error) {
+      return sendTriggerError(reply, error);
     }
   });
 
   app.patch<{ Params: { configHash: string }; Body: unknown }>("/api/triggers/:configHash", async (request, reply) => {
     try {
       const body = TriggerPatchSchema.parse(request.body || {});
-      const updated = triggers.patch(request.params.configHash, body);
-      if (!updated) {
+      const templates = triggers.findTemplatesByDefinitionHash(request.params.configHash);
+      if (!templates.length) {
         return reply.code(404).send({ error: { code: "TRIGGER_NOT_FOUND", message: "Trigger not found." } });
       }
-      triggerManager.restart();
-      events.publish("trigger.updated", triggers.get(request.params.configHash));
-      return { data: updated };
-    } catch (error: unknown) {
-      return reply.code(400).send({ error: { code: "TRIGGER_INVALID", message: appLaunchInvalidMessage(error) } });
+      let last: ReturnType<SessionTriggerStore["saveTemplate"]>["template"] | undefined;
+      for (const template of templates) {
+        last = triggers.saveTemplate({
+          templateId: template.templateId,
+          name: body.name ?? template.name,
+          description: body.description === null ? undefined : body.description ?? template.description,
+          source: template.source!,
+          action: template.action,
+          policy: template.policy,
+        }).template;
+        publishTemplateChange(last, "updated");
+      }
+      return { data: last! };
+    } catch (error) {
+      return sendTriggerError(reply, error);
     }
   });
 
   app.delete<{ Params: { configHash: string } }>("/api/triggers/:configHash", async (request, reply) => {
-    const deleted = triggers.delete(request.params.configHash);
-    if (!deleted) {
+    const templates = triggers.findTemplatesByDefinitionHash(request.params.configHash);
+    if (!templates.length) {
       return reply.code(404).send({ error: { code: "TRIGGER_NOT_FOUND", message: "Trigger not found." } });
     }
-    triggerManager.restart();
-    events.publish("trigger.deleted", { configHash: request.params.configHash });
-    events.publish("trigger.updated", triggerSnapshot(triggers));
-    return { data: { deleted } };
+    for (const template of templates) {
+      triggers.deleteTemplate(template.templateId);
+      publishTemplateChange(template, "deleted");
+    }
+    return { data: { deleted: true } };
   });
 
   app.delete<{ Params: { configHash: string; deploymentId: string } }>("/api/triggers/:configHash/deployments/:deploymentId", async (request, reply) => {
-    const deleted = triggers.deleteDeployment(request.params.configHash, request.params.deploymentId);
-    if (!deleted) {
+    const exact = triggers.getSessionTrigger(request.params.deploymentId);
+    const legacySessionId = legacyAiSessionIdFromDeploymentId(request.params.deploymentId);
+    const matches = exact ? [exact] : sessionTriggersForV1ConfigHash(triggers, request.params.configHash).filter((trigger) => (
+      !legacySessionId || trigger.target.aiSessionId === legacySessionId
+    ));
+    if (!matches.length) {
       return reply.code(404).send({ error: { code: "TRIGGER_DEPLOYMENT_NOT_FOUND", message: "Trigger deployment not found." } });
     }
+    for (const trigger of matches) {
+      triggers.removeSessionTrigger(trigger.sessionTriggerId);
+      publishSessionChange(trigger, "removed");
+    }
     triggerManager.restart();
-    events.publish("trigger.deployment.deleted", { configHash: request.params.configHash, deploymentId: request.params.deploymentId });
-    events.publish("trigger.updated", triggerSnapshot(triggers));
-    return { data: { deleted } };
+    return { data: { deleted: true } };
   });
 
   app.post<{ Params: { configHash: string } }>("/api/triggers/:configHash/enable", async (request, reply) => {
-    const updated = triggers.setEnabled(request.params.configHash, true);
-    if (!updated) {
-      return reply.code(404).send({ error: { code: "TRIGGER_NOT_FOUND", message: "Trigger not found." } });
+    const matches = sessionTriggersForV1ConfigHash(triggers, request.params.configHash);
+    if (!matches.length) return reply.code(404).send({ error: { code: "TRIGGER_NOT_FOUND", message: "Trigger not found." } });
+    for (const trigger of matches) {
+      const updated = triggers.updateSessionTrigger(trigger.sessionTriggerId, { state: "active" });
+      if (updated) publishSessionChange(updated, "updated");
     }
     triggerManager.restart();
-    events.publish("trigger.enabled", updated);
-    events.publish("trigger.updated", triggerSnapshot(triggers));
-    return { data: updated };
+    return { data: projectTriggerV1ConfigEntry(triggers.list(), instanceId, v1ProjectionConfigHash(triggers, instanceId, request.params.configHash)) };
   });
 
   app.post<{ Params: { configHash: string } }>("/api/triggers/:configHash/disable", async (request, reply) => {
-    const updated = triggers.setEnabled(request.params.configHash, false);
-    if (!updated) {
-      return reply.code(404).send({ error: { code: "TRIGGER_NOT_FOUND", message: "Trigger not found." } });
+    const matches = sessionTriggersForV1ConfigHash(triggers, request.params.configHash);
+    if (!matches.length) return reply.code(404).send({ error: { code: "TRIGGER_NOT_FOUND", message: "Trigger not found." } });
+    for (const trigger of matches) {
+      const updated = triggers.updateSessionTrigger(trigger.sessionTriggerId, { state: "paused" });
+      if (updated) publishSessionChange(updated, "updated");
     }
     triggerManager.restart();
-    events.publish("trigger.disabled", updated);
-    events.publish("trigger.updated", triggerSnapshot(triggers));
-    return { data: updated };
+    return { data: projectTriggerV1ConfigEntry(triggers.list(), instanceId, v1ProjectionConfigHash(triggers, instanceId, request.params.configHash)) };
+  });
+
+  const crossInstanceSourceRoute = nodeAgentApiRoute({
+    code: "SESSION_TRIGGER_SOURCE_FORBIDDEN",
+    message: "Instance registration token is required.",
+  });
+  app.get("/api/internal/node-agent/session-trigger-sources", crossInstanceSourceRoute, async () => ({
+    data: SessionTriggerSourceBindingListSchema.parse({
+      revision: triggers.revision(),
+      bindings: triggers.list().sessionTriggers
+        .filter((trigger) => trigger.state === "active"
+          && trigger.source.type === "ai-session"
+          && trigger.sourceRef
+          && trigger.sourceRef.instanceId !== instanceId)
+        .map((trigger) => ({
+          instanceId,
+          sessionTriggerId: trigger.sessionTriggerId,
+          targetSessionId: trigger.target.aiSessionId,
+          sourceRef: trigger.sourceRef,
+          state: "active",
+          revision: triggers.revision(),
+        })),
+    }),
+  }));
+  app.post<{ Body: unknown }>("/api/internal/node-agent/session-trigger-sources/events", crossInstanceSourceRoute, async (request, reply) => {
+    try {
+      const event = TriggerSourceEventSchema.parse(request.body || {});
+      triggerManager.handleCrossInstanceSourceEvent(event);
+      return { data: { accepted: true } };
+    } catch (error) {
+      return sendTriggerError(reply, error);
+    }
   });
 
   app.post<{ Params: { configHash: string }; Body: unknown }>("/api/triggers/:configHash/run", async (request, reply) => {
     try {
-      events.publish("trigger.run.started", { configHash: request.params.configHash });
-      const result = await runTriggerOnce(triggers, triggerExecutor, request.params.configHash, request.body || {});
-      events.publish("trigger.run.completed", result);
-      events.publish("trigger.updated", triggerSnapshot(triggers));
+      const parsed = TriggerRunRequestSchema.parse(request.body || {});
+      const exact = parsed.deploymentId ? triggers.getSessionTrigger(parsed.deploymentId) : undefined;
+      const trigger = exact ?? sessionTriggersForV1ConfigHash(triggers, request.params.configHash)[0];
+      if (!trigger) {
+        return reply.code(404).send({ error: { code: "TRIGGER_NOT_FOUND", message: "Trigger not found." } });
+      }
+      const result = await runSessionTriggerOnce(triggers, triggerExecutor, trigger.target.aiSessionId, trigger.sessionTriggerId, request.body || {});
+      publishRunChange(result);
       return { data: result };
-    } catch (error: unknown) {
-      const code = error && typeof error === "object" && "code" in error ? String(error.code) : "TRIGGER_RUN_FAILED";
-      events.publish("trigger.run.failed", { configHash: request.params.configHash, error: appLaunchInvalidMessage(error) });
-      return reply.code(code === "TRIGGER_NOT_FOUND" ? 404 : 400).send({
-        error: { code, message: appLaunchInvalidMessage(error) },
-      });
+    } catch (error) {
+      return sendTriggerError(reply, error, "TRIGGER_RUN_FAILED");
     }
   });
 
   app.get("/api/triggers/runs", async () => ({
-    data: triggers.list().recentRuns,
+    data: projectTriggerV1Index(triggers.list(), instanceId).recentRuns,
   }));
 
   app.get<{ Querystring: { agents?: string; hierarchy?: string } }>("/api/ai-sessions/history", async (request) => {

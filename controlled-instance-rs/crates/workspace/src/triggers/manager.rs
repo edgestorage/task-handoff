@@ -1,16 +1,24 @@
 use super::{
-    executor::{trigger_event_type_name, TriggerExecuteInput, TriggerExecutor},
+    executor::{
+        trigger_event_type_name, SessionTriggerExecutionError, SessionTriggerExecutionResult,
+        TriggerExecuteInput, TriggerExecutor,
+    },
     matcher::{
         default_ignored, resolve_path, root_within_workspace, workspace_relative_path,
         FileTriggerMatcher,
     },
-    schedule::{delay_until, next_schedule_time},
+    schedule::{delay_until, next_schedule_time, ScheduleError},
     scheduler::{Scheduler, SchedulerSkipReason, SubmitDecision},
-    store::{source_matches_ai_session, TriggerStore, TriggerStoreError},
+    session_store::{project_trigger_v1_index, SessionTriggerStore},
+    store::{local_instance_id, source_matches_ai_session, TriggerStore, TriggerStoreError},
 };
 use controlled_instance_core::text::cmp_utf16;
 use controlled_instance_protocol::{
-    AiSessionsSnapshot, TriggerConfig, TriggerDeployment, TriggerEventType, TriggerSource,
+    AiSessionTimelineItem, AiSessionsSnapshot, SessionTrigger, SessionTriggerEventType,
+    SessionTriggerRun, TriggerAiSessionEvent, TriggerAiSessionPhase, TriggerAiSessionStatus,
+    TriggerConfig, TriggerDeployment, TriggerEventType, TriggerRunChangedEvent,
+    TriggerSessionChange, TriggerSessionChangedEvent, TriggerSource, TriggerSourceEvent,
+    TriggerSourceEventKind, TriggerSourceV2,
 };
 use notify::{
     event::{CreateKind, ModifyKind, RemoveKind, RenameMode},
@@ -20,7 +28,10 @@ use serde_json::{Map, Value};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::Duration,
 };
 use tokio::{sync::mpsc, task::JoinHandle, time::Instant};
@@ -37,6 +48,15 @@ pub struct TriggerExecutionEvent {
     pub deployment: TriggerDeployment,
     pub event_type: TriggerEventType,
     pub event_summary: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct SessionTriggerExecutionEvent {
+    pub trigger: SessionTrigger,
+    pub event_type: SessionTriggerEventType,
+    pub event_summary: Option<String>,
+    pub source_event_id: Option<String>,
+    pub source_cursor: Option<String>,
 }
 
 struct WatchHandle {
@@ -215,8 +235,10 @@ fn seed_materialized_files(
 
 #[derive(Debug, Clone)]
 struct AiSessionState {
+    agent: String,
     status: String,
     phase: String,
+    story_id: Option<String>,
 }
 
 pub struct TriggerManager {
@@ -225,9 +247,18 @@ pub struct TriggerManager {
     workspace: PathBuf,
     publisher: TriggerPublisher,
     scheduler: Scheduler<TriggerExecutionEvent>,
+    session_scheduler: Scheduler<SessionTriggerExecutionEvent>,
     timers: Mutex<HashMap<String, JoinHandle<()>>>,
+    session_timers: Mutex<HashMap<String, JoinHandle<()>>>,
     watches: Mutex<HashMap<String, WatchHandle>>,
     previous_ai_sessions: Mutex<HashMap<String, AiSessionState>>,
+    session_store: Mutex<Option<Arc<SessionTriggerStore>>>,
+    session_recovered: AtomicBool,
+    recovering_session_schedules: Mutex<HashSet<String>>,
+    started_scripts: Mutex<HashSet<String>>,
+    pending_source_events: Mutex<HashSet<String>>,
+    restarting: AtomicBool,
+    restart_pending: AtomicBool,
 }
 
 impl TriggerManager {
@@ -245,17 +276,48 @@ impl TriggerManager {
             workspace,
             publisher: publish,
             scheduler: Scheduler::new(),
+            session_scheduler: Scheduler::new(),
             timers: Mutex::new(HashMap::new()),
+            session_timers: Mutex::new(HashMap::new()),
             watches: Mutex::new(HashMap::new()),
             previous_ai_sessions: Mutex::new(HashMap::new()),
+            session_store: Mutex::new(None),
+            session_recovered: AtomicBool::new(false),
+            recovering_session_schedules: Mutex::new(HashSet::new()),
+            started_scripts: Mutex::new(HashSet::new()),
+            pending_source_events: Mutex::new(HashSet::new()),
+            restarting: AtomicBool::new(false),
+            restart_pending: AtomicBool::new(false),
         })
+    }
+
+    pub fn attach_session_store(&self, store: Arc<SessionTriggerStore>) {
+        *self
+            .session_store
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(store);
     }
 
     pub fn start(self: &Arc<Self>) -> Result<(), TriggerStoreError> {
         self.stop();
         self.scheduler.start();
+        self.session_scheduler.start();
+        self.recover_session_triggers();
+        self.schedule_unknown_delivery_reconciliation();
+        self.reconcile_session_triggers();
         let index = self.store.load()?;
         for deployment in index.deployments.iter().filter(|entry| entry.enabled) {
+            if self
+                .session_trigger_for_deployment(deployment)
+                .is_some_and(|trigger| {
+                    matches!(
+                        trigger.source,
+                        TriggerSourceV2::Trigger(TriggerSource::Schedule { .. })
+                    )
+                })
+            {
+                continue;
+            }
             let Some(config) = index
                 .configs
                 .iter()
@@ -274,17 +336,65 @@ impl TriggerManager {
                 TriggerSource::AiSession { .. } => {}
             }
         }
+        if let Some(store) = self.session_store() {
+            let triggers = store
+                .load()
+                .map(|index| index.session_triggers)
+                .unwrap_or_default();
+            let runnable = triggers
+                .into_iter()
+                .filter(|trigger| trigger.is_runnable())
+                .collect::<Vec<_>>();
+            let active_scripts = runnable
+                .iter()
+                .filter(|trigger| matches!(trigger.source, TriggerSourceV2::Script(_)))
+                .map(|trigger| trigger.session_trigger_id.clone())
+                .collect::<HashSet<_>>();
+            self.executor.cancel_inactive_scripts(&active_scripts);
+            for trigger in runnable {
+                match trigger.source {
+                    TriggerSourceV2::Trigger(TriggerSource::Schedule { .. }) => {
+                        self.start_session_schedule(trigger);
+                    }
+                    TriggerSourceV2::Script(_) => {
+                        self.start_session_script(trigger);
+                    }
+                    _ => {}
+                }
+            }
+        }
         Ok(())
     }
 
     pub fn restart(self: &Arc<Self>) -> Result<(), TriggerStoreError> {
-        self.start()
+        if self.restarting.swap(true, Ordering::SeqCst) {
+            self.restart_pending.store(true, Ordering::SeqCst);
+            return Ok(());
+        }
+        loop {
+            self.restart_pending.store(false, Ordering::SeqCst);
+            let result = self.start();
+            if self.restart_pending.swap(false, Ordering::SeqCst) {
+                continue;
+            }
+            self.restarting.store(false, Ordering::SeqCst);
+            return result;
+        }
     }
 
     pub fn stop(&self) {
         let queued = self.scheduler.stop();
+        let session_queued = self.session_scheduler.stop();
         for (_, task) in self
             .timers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .drain()
+        {
+            task.abort();
+        }
+        for (_, task) in self
+            .session_timers
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .drain()
@@ -302,6 +412,16 @@ impl TriggerManager {
         for execution in queued {
             self.skip(execution.event, SchedulerSkipReason::SchedulerStopped);
         }
+        for execution in session_queued {
+            self.record_session_skip(
+                &execution.event.trigger,
+                execution.event.event_type,
+                execution.event.event_summary.clone(),
+                SchedulerSkipReason::SchedulerStopped.message(),
+                execution.event.source_event_id.clone(),
+                execution.event.source_cursor.clone(),
+            );
+        }
     }
 
     pub fn set_draining(self: &Arc<Self>, draining: bool) -> Result<(), TriggerStoreError> {
@@ -316,6 +436,54 @@ impl TriggerManager {
     }
 
     pub fn handle_ai_sessions(self: &Arc<Self>, snapshot: &AiSessionsSnapshot) {
+        self.handle_ai_sessions_with_removals(snapshot, &[]);
+    }
+
+    pub fn handle_ai_sessions_with_removals(
+        self: &Arc<Self>,
+        snapshot: &AiSessionsSnapshot,
+        removed_session_ids: &[String],
+    ) {
+        self.handle_session_trigger_removals(removed_session_ids);
+        if !removed_session_ids.is_empty() {
+            let removed_session_ids = removed_session_ids
+                .iter()
+                .map(String::as_str)
+                .collect::<HashSet<_>>();
+            let deployments = self
+                .store
+                .load()
+                .map(|index| {
+                    index
+                        .deployments
+                        .into_iter()
+                        .filter(|deployment| {
+                            deployment.target.ai_session_id.as_str() != ""
+                                && removed_session_ids
+                                    .contains(deployment.target.ai_session_id.as_str())
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            if !deployments.is_empty() {
+                for deployment in &deployments {
+                    if let Err(error) = self
+                        .store
+                        .delete_deployment(&deployment.config_hash, deployment.key())
+                    {
+                        tracing::warn!(%error, "failed to remove an authoritative AI session trigger deployment");
+                    }
+                }
+                if let Err(error) = self.restart() {
+                    tracing::warn!(%error, "failed to restart triggers after authoritative AI session removal");
+                }
+                self.publish(
+                    "trigger.deployment.pruned",
+                    serde_json::json!({ "deployments": deployments }),
+                );
+                self.publish_index();
+            }
+        }
         let current = snapshot
             .sessions
             .iter()
@@ -323,29 +491,14 @@ impl TriggerManager {
                 (
                     session.id.clone(),
                     AiSessionState {
+                        agent: session.agent.clone(),
                         status: session.status.clone(),
                         phase: session.phase.clone(),
+                        story_id: session.story_id.clone(),
                     },
                 )
             })
             .collect::<HashMap<_, _>>();
-        let active_ids = current.keys().cloned().collect::<HashSet<_>>();
-        match self.store.prune_missing_ai_session_deployments(&active_ids) {
-            Ok(pruned) if !pruned.is_empty() => {
-                if let Err(error) = self.restart() {
-                    tracing::warn!(%error, "failed to restart triggers after pruning AI session deployments");
-                }
-                self.publish(
-                    "trigger.deployment.pruned",
-                    serde_json::json!({ "deployments": pruned }),
-                );
-                self.publish_index();
-            }
-            Ok(_) => {}
-            Err(error) => {
-                tracing::warn!(%error, "failed to prune missing AI session trigger deployments");
-            }
-        }
         let previous = self
             .previous_ai_sessions
             .lock()
@@ -355,6 +508,9 @@ impl TriggerManager {
             return;
         };
         for deployment in index.deployments.iter().filter(|entry| entry.enabled) {
+            if self.session_trigger_for_deployment(deployment).is_some() {
+                continue;
+            }
             let Some(config) = index
                 .configs
                 .iter()
@@ -388,10 +544,553 @@ impl TriggerManager {
                 });
             }
         }
+        self.pause_unauthorized_sources(&current, &removed_session_ids);
+        if let Some(store) = self.session_store() {
+            if let Ok(index) = store.load() {
+                let instance_id = store.instance_id().to_string();
+                for trigger in index
+                    .session_triggers
+                    .iter()
+                    .filter(|trigger| trigger.is_runnable())
+                {
+                    let TriggerSourceV2::Trigger(source @ TriggerSource::AiSession { .. }) =
+                        &trigger.source
+                    else {
+                        continue;
+                    };
+                    if !observes_status(source) {
+                        continue;
+                    }
+                    let source_sessions = match trigger.source_ref.as_ref() {
+                        Some(source_ref) if source_ref.instance_id != instance_id => Vec::new(),
+                        Some(source_ref) => snapshot
+                            .sessions
+                            .iter()
+                            .filter(|session| session.id == source_ref.session_id)
+                            .collect::<Vec<_>>(),
+                        None => snapshot.sessions.iter().collect::<Vec<_>>(),
+                    };
+                    for session in source_sessions {
+                        let Some(before) = previous.get(&session.id) else {
+                            continue;
+                        };
+                        if !source_matches_ai_session(source, session) {
+                            continue;
+                        }
+                        if before.status == session.status && before.phase == session.phase {
+                            continue;
+                        }
+                        let summary = format!(
+                            "AI session {}: {}/{} -> {}/{}",
+                            session.id, before.status, before.phase, session.status, session.phase
+                        );
+                        self.submit_session(SessionTriggerExecutionEvent {
+                            trigger: trigger.clone(),
+                            event_type: SessionTriggerEventType::AiSession,
+                            event_summary: Some(summary),
+                            source_event_id: Some(format!(
+                                "{}:{}:{}:{}",
+                                session.id, session.status, session.phase, snapshot.updated_at
+                            )),
+                            source_cursor: Some(snapshot.updated_at.clone()),
+                        });
+                    }
+                }
+            }
+        }
         *self
             .previous_ai_sessions
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = current;
+        self.reconcile_session_triggers();
+    }
+
+    pub fn handle_ai_session_timeline_item(
+        self: &Arc<Self>,
+        source_session_id: &str,
+        item: &AiSessionTimelineItem,
+        generated_at: &str,
+    ) {
+        let AiSessionTimelineItem::AiMessage { id, turn_id, .. } = item else {
+            return;
+        };
+        let previous = self
+            .previous_ai_sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let Some(source) = previous.get(source_session_id) else {
+            return;
+        };
+        let Some(event_time) = parse_datetime(generated_at) else {
+            return;
+        };
+        let Some(store) = self.session_store() else {
+            return;
+        };
+        let Ok(index) = store.load() else {
+            return;
+        };
+        let instance_id = store.instance_id().to_string();
+        for trigger in index
+            .session_triggers
+            .iter()
+            .filter(|trigger| trigger.is_runnable())
+        {
+            let TriggerSourceV2::Trigger(source_filter @ TriggerSource::AiSession { .. }) =
+                &trigger.source
+            else {
+                continue;
+            };
+            if !observes_message(source_filter) {
+                continue;
+            }
+            let Some(source_ref) = trigger.source_ref.as_ref() else {
+                continue;
+            };
+            if source_ref.instance_id != instance_id || source_ref.session_id != source_session_id {
+                continue;
+            }
+            if let TriggerSource::AiSession { agent, .. } = source_filter {
+                if agent.as_deref().is_some_and(|agent| agent != source.agent) {
+                    continue;
+                }
+            }
+            let Some(target) = previous.get(&trigger.target.ai_session_id) else {
+                continue;
+            };
+            if !session_can_read_source(
+                &trigger.target.ai_session_id,
+                target,
+                source_session_id,
+                source,
+            ) {
+                self.pause_session_source(trigger, "TRIGGER_SOURCE_AUTHORIZATION_REVOKED");
+                continue;
+            }
+            let Some(created_at) = parse_datetime(&trigger.created_at) else {
+                continue;
+            };
+            if event_time < created_at {
+                continue;
+            }
+            self.submit_session(SessionTriggerExecutionEvent {
+                trigger: trigger.clone(),
+                event_type: SessionTriggerEventType::AiSession,
+                event_summary: Some(format!(
+                    "AI session {source_session_id} completed reply {id} in turn {turn_id}"
+                )),
+                source_event_id: Some(format!("{source_session_id}:{turn_id}:{id}")),
+                source_cursor: Some(format!("{turn_id}:{id}")),
+            });
+        }
+    }
+
+    pub fn handle_cross_instance_source_event(self: &Arc<Self>, input: TriggerSourceEvent) {
+        let Some(store) = self.session_store() else {
+            return;
+        };
+        let instance_id = store.instance_id().to_string();
+        if input.source_ref.instance_id == instance_id {
+            return;
+        }
+        let Ok(index) = store.load() else {
+            return;
+        };
+        let matching = index
+            .session_triggers
+            .into_iter()
+            .filter(|trigger| {
+                trigger.is_runnable()
+                    && matches!(
+                        trigger.source,
+                        TriggerSourceV2::Trigger(TriggerSource::AiSession { .. })
+                    )
+                    && trigger.source_ref.as_ref().is_some_and(|source_ref| {
+                        source_ref.instance_id == input.source_ref.instance_id
+                            && source_ref.session_id == input.source_ref.session_id
+                    })
+            })
+            .collect::<Vec<_>>();
+        if matching.is_empty() {
+            return;
+        }
+        if input.event_kind == TriggerSourceEventKind::Unavailable {
+            let reason = input
+                .reason
+                .as_deref()
+                .unwrap_or("TRIGGER_SOURCE_UNAVAILABLE");
+            for trigger in &matching {
+                self.pause_session_source(trigger, reason);
+            }
+            return;
+        }
+        let Some(event_time) = parse_datetime(&input.generated_at) else {
+            return;
+        };
+        for trigger in matching {
+            let Some(target) = self
+                .previous_ai_sessions
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get(&trigger.target.ai_session_id)
+                .cloned()
+            else {
+                continue;
+            };
+            if target.story_id.is_none() || target.story_id != input.source_story_id {
+                self.pause_session_source(&trigger, "TRIGGER_SOURCE_AUTHORIZATION_REVOKED");
+                continue;
+            }
+            let Some(created_at) = parse_datetime(&trigger.created_at) else {
+                continue;
+            };
+            if event_time < created_at {
+                continue;
+            }
+            let TriggerSourceV2::Trigger(source_filter @ TriggerSource::AiSession { .. }) =
+                &trigger.source
+            else {
+                continue;
+            };
+            match input.event_kind {
+                TriggerSourceEventKind::Status => {
+                    if !observes_status(source_filter) {
+                        continue;
+                    }
+                    let (Some(previous_status), Some(previous_phase), Some(status), Some(phase)) = (
+                        input.previous_status,
+                        input.previous_phase,
+                        input.status,
+                        input.phase,
+                    ) else {
+                        continue;
+                    };
+                    if previous_status == status && previous_phase == phase {
+                        continue;
+                    }
+                    if let TriggerSource::AiSession {
+                        agent,
+                        statuses,
+                        phases,
+                        ..
+                    } = source_filter
+                    {
+                        if agent
+                            .as_deref()
+                            .is_some_and(|agent| input.source_agent.as_deref() != Some(agent))
+                        {
+                            continue;
+                        }
+                        if statuses
+                            .as_ref()
+                            .is_some_and(|statuses| !statuses.contains(&status))
+                        {
+                            continue;
+                        }
+                        if phases
+                            .as_ref()
+                            .is_some_and(|phases| !phases.contains(&phase))
+                        {
+                            continue;
+                        }
+                    }
+                    self.submit_session(SessionTriggerExecutionEvent {
+                        trigger,
+                        event_type: SessionTriggerEventType::AiSession,
+                        event_summary: Some(format!(
+                            "AI session {}/{}: {}/{} -> {}/{}",
+                            input.source_ref.instance_id,
+                            input.source_ref.session_id,
+                            trigger_ai_status(previous_status),
+                            trigger_ai_phase(previous_phase),
+                            trigger_ai_status(status),
+                            trigger_ai_phase(phase)
+                        )),
+                        source_event_id: Some(input.event_id.clone()),
+                        source_cursor: input.cursor.clone(),
+                    });
+                }
+                TriggerSourceEventKind::Message => {
+                    if !observes_message(source_filter) {
+                        continue;
+                    }
+                    let (Some(turn_id), Some(item_id)) = (&input.turn_id, &input.item_id) else {
+                        continue;
+                    };
+                    if let TriggerSource::AiSession { agent, .. } = source_filter {
+                        if agent
+                            .as_deref()
+                            .is_some_and(|agent| input.source_agent.as_deref() != Some(agent))
+                        {
+                            continue;
+                        }
+                    }
+                    self.submit_session(SessionTriggerExecutionEvent {
+                        trigger,
+                        event_type: SessionTriggerEventType::AiSession,
+                        event_summary: Some(format!(
+                            "AI session {}/{} completed reply {item_id} in turn {turn_id}",
+                            input.source_ref.instance_id, input.source_ref.session_id
+                        )),
+                        source_event_id: Some(input.event_id.clone()),
+                        source_cursor: input.cursor.clone(),
+                    });
+                }
+                TriggerSourceEventKind::Unavailable => {}
+            }
+        }
+    }
+
+    fn pause_unauthorized_sources(
+        self: &Arc<Self>,
+        sessions: &HashMap<String, AiSessionState>,
+        removed_session_ids: &[String],
+    ) {
+        let Some(store) = self.session_store() else {
+            return;
+        };
+        let Ok(index) = store.load() else {
+            return;
+        };
+        let instance_id = store.instance_id().to_string();
+        let removed = removed_session_ids
+            .iter()
+            .map(String::as_str)
+            .collect::<HashSet<_>>();
+        for trigger in index
+            .session_triggers
+            .iter()
+            .filter(|trigger| trigger.is_runnable())
+        {
+            let TriggerSourceV2::Trigger(TriggerSource::AiSession { .. }) = &trigger.source else {
+                continue;
+            };
+            let Some(source_ref) = trigger.source_ref.as_ref() else {
+                continue;
+            };
+            if source_ref.instance_id != instance_id {
+                continue;
+            }
+            if removed.contains(source_ref.session_id.as_str()) {
+                self.pause_session_source(trigger, "TRIGGER_SOURCE_SESSION_REMOVED");
+                continue;
+            }
+            let (Some(target), Some(source)) = (
+                sessions.get(&trigger.target.ai_session_id),
+                sessions.get(&source_ref.session_id),
+            ) else {
+                continue;
+            };
+            if !session_can_read_source(
+                &trigger.target.ai_session_id,
+                target,
+                &source_ref.session_id,
+                source,
+            ) {
+                self.pause_session_source(trigger, "TRIGGER_SOURCE_AUTHORIZATION_REVOKED");
+            }
+        }
+    }
+
+    fn pause_session_source(&self, trigger: &SessionTrigger, reason: &str) {
+        let Some(store) = self.session_store() else {
+            return;
+        };
+        let result = store.update_session_trigger(
+            &trigger.session_trigger_id,
+            controlled_instance_protocol::SessionTriggerUpdateInput {
+                state: Some(controlled_instance_protocol::SessionTriggerState::Paused),
+                ..controlled_instance_protocol::SessionTriggerUpdateInput::default()
+            },
+        );
+        let Ok(Some(updated)) = result else {
+            return;
+        };
+        self.publish_session_trigger(&updated, TriggerSessionChange::Updated);
+        self.publish(
+            "trigger.source.unavailable",
+            serde_json::json!({
+                "instanceId": self.session_instance_id(),
+                "sessionId": updated.target.ai_session_id,
+                "sessionTriggerId": updated.session_trigger_id,
+                "reason": reason,
+            }),
+        );
+    }
+
+    fn start_session_schedule(self: &Arc<Self>, trigger: SessionTrigger) {
+        if !trigger.is_runnable() {
+            return;
+        }
+        let TriggerSourceV2::Trigger(source @ TriggerSource::Schedule { .. }) = &trigger.source
+        else {
+            return;
+        };
+        let summary = session_schedule_summary(source);
+        let now = chrono::Utc::now();
+        let due = trigger
+            .next_run_at
+            .as_deref()
+            .and_then(parse_datetime)
+            .is_some_and(|next| next <= now);
+        if due {
+            let should_recover = self
+                .recovering_session_schedules
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(trigger.session_trigger_id.clone());
+            if should_recover {
+                let decision = self.submit_session(SessionTriggerExecutionEvent {
+                    trigger: trigger.clone(),
+                    event_type: SessionTriggerEventType::Schedule,
+                    event_summary: Some(summary),
+                    source_event_id: None,
+                    source_cursor: None,
+                });
+                self.recovering_session_schedules
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .remove(&trigger.session_trigger_id);
+                if !is_one_shot_session_schedule(source)
+                    || matches!(decision, SubmitDecision::Skipped(_))
+                {
+                    self.schedule_next_session(&trigger.session_trigger_id);
+                }
+                return;
+            }
+        }
+        self.schedule_next_session(&trigger.session_trigger_id);
+    }
+
+    fn start_session_script(self: &Arc<Self>, trigger: SessionTrigger) {
+        if !matches!(trigger.source, TriggerSourceV2::Script(_))
+            || !trigger.is_runnable()
+            || trigger.runs_accepted > 0
+            || !trigger.active_run_ids.is_empty()
+        {
+            return;
+        }
+        let should_start = self
+            .started_scripts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(trigger.session_trigger_id.clone());
+        if !should_start {
+            return;
+        }
+        let decision = self.submit_session(SessionTriggerExecutionEvent {
+            trigger: trigger.clone(),
+            event_type: SessionTriggerEventType::Script,
+            event_summary: Some(format!("Script execution for {}", trigger.name)),
+            source_event_id: None,
+            source_cursor: None,
+        });
+        if matches!(decision, SubmitDecision::Skipped(_)) {
+            self.started_scripts
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(&trigger.session_trigger_id);
+        }
+    }
+
+    fn schedule_next_session(self: &Arc<Self>, session_trigger_id: &str) {
+        let Some(store) = self.session_store() else {
+            return;
+        };
+        let Some(trigger) = store.get_session_trigger(session_trigger_id).ok().flatten() else {
+            return;
+        };
+        if !trigger.is_runnable() {
+            return;
+        }
+        let TriggerSourceV2::Trigger(source @ TriggerSource::Schedule { .. }) = &trigger.source
+        else {
+            return;
+        };
+        let one_shot = is_one_shot_session_schedule(source);
+        if one_shot && trigger.runs_accepted > 0 {
+            return;
+        }
+        let now = chrono::Utc::now();
+        let anchor = trigger
+            .schedule_anchor_at
+            .as_deref()
+            .and_then(parse_datetime)
+            .or_else(|| parse_datetime(&trigger.created_at))
+            .unwrap_or(now);
+        let next = match next_session_schedule_time(source, now, anchor) {
+            Ok(next) => next,
+            Err(error) => {
+                tracing::warn!(%error, session_trigger_id, "invalid session trigger schedule");
+                return;
+            }
+        };
+        let next_iso = next.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        if trigger.next_run_at.as_deref() != Some(next_iso.as_str()) {
+            match store.set_next_run_at(session_trigger_id, Some(next_iso.clone())) {
+                Ok(Some(updated)) => {
+                    self.publish_session_trigger(&updated, TriggerSessionChange::Updated)
+                }
+                Ok(None) => return,
+                Err(error) => {
+                    tracing::warn!(%error, "failed to persist the next session trigger run");
+                    return;
+                }
+            }
+        }
+        let delay = if one_shot && next <= now {
+            (next - now)
+                .num_milliseconds()
+                .max(5_000)
+                .try_into()
+                .map(std::time::Duration::from_millis)
+                .unwrap_or_else(|_| std::time::Duration::from_secs(5))
+        } else {
+            delay_until(next, now)
+        };
+        let manager = Arc::downgrade(self);
+        let timer_session_trigger_id = session_trigger_id.to_string();
+        let timer_next_iso = next_iso;
+        let task = tokio::spawn(async move {
+            tokio::time::sleep(delay).await;
+            let Some(manager) = manager.upgrade() else {
+                return;
+            };
+            let Some(current) = manager.session_store().and_then(|store| {
+                store
+                    .get_session_trigger(&timer_session_trigger_id)
+                    .ok()
+                    .flatten()
+            }) else {
+                return;
+            };
+            if !current.is_runnable() {
+                return;
+            }
+            let TriggerSourceV2::Trigger(source @ TriggerSource::Schedule { .. }) = &current.source
+            else {
+                return;
+            };
+            let summary = session_schedule_summary(source);
+            let decision = manager.submit_session(SessionTriggerExecutionEvent {
+                trigger: current,
+                event_type: SessionTriggerEventType::Schedule,
+                event_summary: Some(summary),
+                source_event_id: Some(timer_next_iso.clone()),
+                source_cursor: Some(timer_next_iso),
+            });
+            if !one_shot || matches!(decision, SubmitDecision::Skipped(_)) {
+                manager.schedule_next_session(&timer_session_trigger_id);
+            }
+        });
+        let mut timers = self
+            .session_timers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(previous) = timers.insert(session_trigger_id.to_string(), task) {
+            previous.abort();
+        }
     }
 
     fn start_schedule(
@@ -629,7 +1328,57 @@ impl TriggerManager {
         });
     }
 
+    fn submit_session(self: &Arc<Self>, event: SessionTriggerExecutionEvent) -> SubmitDecision {
+        let key = event.trigger.session_trigger_id.clone();
+        let pending_key = session_source_event_key(&event);
+        if let Some(pending_key) = pending_key.as_ref() {
+            let mut pending = self
+                .pending_source_events
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if !pending.insert(pending_key.clone()) {
+                return SubmitDecision::Queued;
+            }
+        }
+        let decision =
+            self.session_scheduler
+                .submit(key.clone(), event.clone(), event.trigger.policy.clone());
+        match &decision {
+            SubmitDecision::Started => self.spawn_session_execution(key, event),
+            SubmitDecision::Queued => {}
+            SubmitDecision::Skipped(reason) => {
+                self.clear_pending_source_event(&event.trigger, event.source_event_id.as_deref());
+                self.record_session_skip(
+                    &event.trigger,
+                    event.event_type,
+                    event.event_summary.clone(),
+                    reason.message(),
+                    event.source_event_id.clone(),
+                    event.source_cursor.clone(),
+                )
+            }
+        }
+        decision
+    }
+
+    fn spawn_session_execution(self: &Arc<Self>, key: String, event: SessionTriggerExecutionEvent) {
+        let manager = self.clone();
+        let pending_key = session_source_event_key(&event);
+        tokio::spawn(async move {
+            manager.execute_session_trigger_event(event).await;
+            manager.clear_pending_source_event_key(pending_key);
+            if let Some(next) = manager.session_scheduler.finish(&key) {
+                manager.spawn_session_execution(key, next.event);
+            }
+        });
+    }
+
     async fn execute_now(&self, event: TriggerExecutionEvent) {
+        if let Some(trigger) = self.session_trigger_for_deployment(&event.deployment) {
+            self.execute_session_trigger_now(event, trigger).await;
+            self.reconcile_session_triggers();
+            return;
+        }
         let mut started = Map::new();
         started.insert(
             "configHash".to_string(),
@@ -673,7 +1422,139 @@ impl TriggerManager {
         self.publish_index();
     }
 
+    async fn execute_session_trigger_now(
+        &self,
+        event: TriggerExecutionEvent,
+        trigger: SessionTrigger,
+    ) {
+        self.execute_session_trigger_event(SessionTriggerExecutionEvent {
+            trigger,
+            event_type: session_event_type(event.event_type),
+            event_summary: event.event_summary,
+            source_event_id: None,
+            source_cursor: None,
+        })
+        .await;
+    }
+
+    async fn execute_session_trigger_event(&self, event: SessionTriggerExecutionEvent) {
+        let Some(trigger) = self
+            .session_store()
+            .and_then(|store| {
+                store
+                    .get_session_trigger(&event.trigger.session_trigger_id)
+                    .ok()
+                    .flatten()
+            })
+            .filter(SessionTrigger::is_runnable)
+        else {
+            self.started_scripts
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(&event.trigger.session_trigger_id);
+            self.reconcile_session_triggers();
+            return;
+        };
+        let event_type = event.event_type;
+        let event_summary = event.event_summary.clone();
+        let source_event_id = event.source_event_id.clone();
+        let source_cursor = event.source_cursor.clone();
+        let result = self
+            .executor
+            .execute_session_trigger(
+                &trigger.session_trigger_id,
+                event_type,
+                event_summary.clone(),
+                None,
+                source_event_id.clone(),
+                source_cursor.clone(),
+            )
+            .await;
+        self.started_scripts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&trigger.session_trigger_id);
+        self.apply_session_trigger_result(
+            &trigger,
+            event_type,
+            event_summary,
+            source_event_id,
+            source_cursor,
+            result,
+        );
+        self.reconcile_session_triggers();
+    }
+
+    fn apply_session_trigger_result(
+        &self,
+        trigger: &SessionTrigger,
+        event_type: SessionTriggerEventType,
+        event_summary: Option<String>,
+        source_event_id: Option<String>,
+        source_cursor: Option<String>,
+        result: Result<SessionTriggerExecutionResult, SessionTriggerExecutionError>,
+    ) {
+        match result {
+            Ok(result) => {
+                self.publish_session_trigger(&result.trigger, TriggerSessionChange::Updated);
+                self.publish_session_run(&result.trigger, &result.run);
+            }
+            Err(error) => {
+                if matches!(
+                    error.code.as_str(),
+                    "TRIGGER_SESSION_TRIGGER_EXHAUSTED"
+                        | "TRIGGER_SESSION_TRIGGER_EXPIRED"
+                        | "TRIGGER_SESSION_TRIGGER_INACTIVE"
+                ) {
+                    self.record_session_skip(
+                        trigger,
+                        event_type,
+                        event_summary,
+                        session_skip_reason(&error.code),
+                        source_event_id,
+                        source_cursor,
+                    );
+                    return;
+                }
+                if error.code.as_str() == "TRIGGER_SOURCE_EVENT_DUPLICATE" {
+                    return;
+                }
+                if let (Some(run), Some(current)) = (error.run, error.trigger.clone()) {
+                    self.publish_session_run(&current, &run);
+                }
+                if let Some(current) = self.session_store().and_then(|store| {
+                    store
+                        .get_session_trigger(&trigger.session_trigger_id)
+                        .ok()
+                        .flatten()
+                }) {
+                    self.publish_session_trigger(&current, TriggerSessionChange::Updated);
+                }
+                self.publish(
+                    "trigger.run.failed",
+                    serde_json::json!({
+                        "instanceId": self.session_instance_id(),
+                        "sessionId": trigger.target.ai_session_id,
+                        "sessionTriggerId": trigger.session_trigger_id,
+                        "error": error.message,
+                    }),
+                );
+            }
+        }
+    }
+
     fn skip(&self, event: TriggerExecutionEvent, reason: SchedulerSkipReason) {
+        if let Some(trigger) = self.session_trigger_for_deployment(&event.deployment) {
+            self.record_session_skip(
+                &trigger,
+                session_event_type(event.event_type),
+                event.event_summary,
+                reason.message(),
+                None,
+                None,
+            );
+            return;
+        }
         if let Err(error) = self.store.skip_run(
             &event.config,
             &event.deployment,
@@ -697,7 +1578,241 @@ impl TriggerManager {
         self.publish("trigger.run.skipped", Value::Object(payload));
     }
 
+    fn session_store(&self) -> Option<Arc<SessionTriggerStore>> {
+        self.session_store
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    fn clear_pending_source_event(&self, trigger: &SessionTrigger, source_event_id: Option<&str>) {
+        self.clear_pending_source_event_key(session_source_event_key_parts(
+            &trigger.session_trigger_id,
+            source_event_id,
+        ));
+    }
+
+    fn clear_pending_source_event_key(&self, key: Option<String>) {
+        let Some(key) = key else {
+            return;
+        };
+        self.pending_source_events
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&key);
+    }
+
+    fn session_instance_id(&self) -> String {
+        self.session_store()
+            .map(|store| store.instance_id().to_string())
+            .unwrap_or_else(local_instance_id)
+    }
+
+    fn session_trigger_for_deployment(
+        &self,
+        deployment: &TriggerDeployment,
+    ) -> Option<SessionTrigger> {
+        let session_trigger_id = deployment.deployment_id.as_deref()?;
+        self.session_store()?
+            .get_session_trigger(session_trigger_id)
+            .ok()
+            .flatten()
+    }
+
+    fn recover_session_triggers(&self) {
+        if self.session_recovered.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let Some(store) = self.session_store() else {
+            return;
+        };
+        if let Err(error) = store.recover_interrupted_runs() {
+            tracing::warn!(%error, "failed to recover interrupted session trigger runs");
+        }
+    }
+
+    fn schedule_unknown_delivery_reconciliation(self: &Arc<Self>) {
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let manager = self.clone();
+        handle.spawn(async move {
+            if let Err(error) = manager.reconcile_unknown_deliveries().await {
+                tracing::warn!(%error, "failed to reconcile unknown session trigger deliveries");
+            }
+        });
+    }
+
+    pub async fn reconcile_unknown_deliveries(
+        &self,
+    ) -> Result<
+        Vec<(SessionTrigger, SessionTriggerRun)>,
+        super::session_store::SessionTriggerStoreError,
+    > {
+        let reconciled = self.executor.reconcile_unknown_deliveries().await?;
+        for (trigger, run) in &reconciled {
+            self.publish_session_run(trigger, run);
+        }
+        Ok(reconciled)
+    }
+
+    fn reconcile_session_triggers(&self) {
+        let Some(store) = self.session_store() else {
+            return;
+        };
+        let changed = match store.reconcile() {
+            Ok(changed) => changed,
+            Err(error) => {
+                tracing::warn!(%error, "failed to reconcile session trigger lifecycle");
+                return;
+            }
+        };
+        for session_trigger_id in changed {
+            if let Ok(Some(trigger)) = store.get_session_trigger(&session_trigger_id) {
+                self.publish_session_trigger(&trigger, TriggerSessionChange::Updated);
+            }
+        }
+        match store.cleanup_temporary(None) {
+            Ok(removed) => {
+                for trigger in removed {
+                    self.publish_session_trigger(&trigger, TriggerSessionChange::Removed);
+                }
+            }
+            Err(error) => tracing::warn!(%error, "failed to clean up terminal temporary triggers"),
+        }
+    }
+
+    fn handle_session_trigger_removals(&self, session_ids: &[String]) {
+        if session_ids.is_empty() {
+            return;
+        }
+        let Some(store) = self.session_store() else {
+            return;
+        };
+        for session_id in session_ids {
+            match store.interrupt_session_runs(session_id) {
+                Ok(interrupted) => {
+                    for (trigger, run) in interrupted {
+                        self.publish_session_run(&trigger, &run);
+                        self.publish_session_trigger(&trigger, TriggerSessionChange::Updated);
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "failed to interrupt session trigger runs for an authoritative AI session deletion")
+                }
+            }
+            match store.session_removed(session_id) {
+                Ok(removed) => {
+                    for trigger in removed {
+                        self.publish_session_trigger(&trigger, TriggerSessionChange::Removed);
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "failed to remove session triggers for an authoritative AI session deletion")
+                }
+            }
+        }
+    }
+
+    fn record_session_skip(
+        &self,
+        trigger: &SessionTrigger,
+        event_type: SessionTriggerEventType,
+        event_summary: Option<String>,
+        reason: &str,
+        source_event_id: Option<String>,
+        source_cursor: Option<String>,
+    ) {
+        self.clear_pending_source_event(trigger, source_event_id.as_deref());
+        let Some(store) = self.session_store() else {
+            return;
+        };
+        match store.skip_run(
+            &trigger.session_trigger_id,
+            event_type,
+            event_summary,
+            source_event_id,
+            source_cursor,
+            reason,
+        ) {
+            Ok((updated, run)) => {
+                self.publish_session_trigger(&updated, TriggerSessionChange::Updated);
+                self.publish_session_run(&updated, &run);
+            }
+            Err(super::session_store::SessionTriggerStoreError::NotFound(_)) => {}
+            Err(super::session_store::SessionTriggerStoreError::DuplicateSourceEvent(_)) => {}
+            Err(error) => tracing::warn!(%error, "failed to persist a skipped session trigger run"),
+        }
+    }
+
+    fn publish_session_trigger(&self, trigger: &SessionTrigger, change: TriggerSessionChange) {
+        let Some(store) = self.session_store() else {
+            return;
+        };
+        let event = TriggerSessionChangedEvent {
+            instance_id: store.instance_id().to_string(),
+            session_id: trigger.target.ai_session_id.clone(),
+            session_trigger_id: trigger.session_trigger_id.clone(),
+            template_id: trigger
+                .template_ref
+                .as_ref()
+                .map(|template| template.template_id.clone()),
+            source_ref: trigger.source_ref.clone(),
+            revision: store.revision().unwrap_or_default(),
+            change,
+            state: Some(trigger.state),
+            lifecycle: Some(trigger.lifecycle),
+            session_active: store
+                .has_active_session_triggers(&trigger.target.ai_session_id)
+                .ok(),
+            max_runs: trigger.max_runs,
+            runs_accepted: Some(trigger.runs_accepted),
+            expires_at: trigger.expires_at.clone(),
+        };
+        self.publish(
+            "trigger.session.changed",
+            serde_json::to_value(event).unwrap_or(Value::Null),
+        );
+    }
+
+    fn publish_session_run(&self, trigger: &SessionTrigger, run: &SessionTriggerRun) {
+        let event = TriggerRunChangedEvent {
+            instance_id: run.instance_id.clone(),
+            session_id: trigger.target.ai_session_id.clone(),
+            session_trigger_id: trigger.session_trigger_id.clone(),
+            run_id: run.run_id.clone(),
+            revision: self
+                .session_store()
+                .and_then(|store| store.revision().ok())
+                .unwrap_or_default(),
+            status: run.status,
+            delivery_state: run.delivery.as_ref().map(|delivery| delivery.state),
+        };
+        self.publish(
+            "trigger.run.changed",
+            serde_json::to_value(event).unwrap_or(Value::Null),
+        );
+    }
+
+    fn publish_legacy_session_snapshot(&self) {
+        let Some(store) = self.session_store() else {
+            return;
+        };
+        match store.load() {
+            Ok(index) => self.publish(
+                "trigger.updated",
+                serde_json::to_value(project_trigger_v1_index(&index, store.instance_id()))
+                    .unwrap_or(Value::Null),
+            ),
+            Err(error) => tracing::warn!(%error, "failed to publish the legacy trigger projection"),
+        }
+    }
+
     fn publish_index(&self) {
+        if self.session_store().is_some() {
+            self.publish_legacy_session_snapshot();
+            return;
+        }
         match self.store.load() {
             Ok(index) => self.publish(
                 "trigger.updated",
@@ -732,6 +1847,181 @@ impl TriggerManager {
     pub fn store(&self) -> &Arc<TriggerStore> {
         &self.store
     }
+}
+
+fn session_event_type(event_type: TriggerEventType) -> SessionTriggerEventType {
+    match event_type {
+        TriggerEventType::Manual => SessionTriggerEventType::Manual,
+        TriggerEventType::Schedule => SessionTriggerEventType::Schedule,
+        TriggerEventType::FileChange => SessionTriggerEventType::FileChange,
+        TriggerEventType::AiSession => SessionTriggerEventType::AiSession,
+    }
+}
+
+fn observes_status(source: &TriggerSource) -> bool {
+    match source {
+        TriggerSource::AiSession { events: None, .. } => true,
+        TriggerSource::AiSession {
+            events: Some(events),
+            ..
+        } => events.contains(&TriggerAiSessionEvent::Status),
+        _ => false,
+    }
+}
+
+fn session_source_event_key(event: &SessionTriggerExecutionEvent) -> Option<String> {
+    session_source_event_key_parts(
+        &event.trigger.session_trigger_id,
+        event.source_event_id.as_deref(),
+    )
+}
+
+fn session_source_event_key_parts(
+    session_trigger_id: &str,
+    source_event_id: Option<&str>,
+) -> Option<String> {
+    source_event_id.map(|source_event_id| format!("{session_trigger_id}\n{source_event_id}"))
+}
+
+fn observes_message(source: &TriggerSource) -> bool {
+    match source {
+        TriggerSource::AiSession {
+            events: Some(events),
+            ..
+        } => events.contains(&TriggerAiSessionEvent::Message),
+        _ => false,
+    }
+}
+
+fn trigger_ai_status(status: TriggerAiSessionStatus) -> &'static str {
+    match status {
+        TriggerAiSessionStatus::Running => "running",
+        TriggerAiSessionStatus::Waiting => "waiting",
+        TriggerAiSessionStatus::Idle => "idle",
+        TriggerAiSessionStatus::Failed => "failed",
+    }
+}
+
+fn trigger_ai_phase(phase: TriggerAiSessionPhase) -> &'static str {
+    match phase {
+        TriggerAiSessionPhase::Thinking => "thinking",
+        TriggerAiSessionPhase::Tool => "tool",
+        TriggerAiSessionPhase::Editing => "editing",
+        TriggerAiSessionPhase::Approval => "approval",
+        TriggerAiSessionPhase::Responding => "responding",
+        TriggerAiSessionPhase::Unknown => "unknown",
+    }
+}
+
+fn session_can_read_source(
+    target_id: &str,
+    target: &AiSessionState,
+    source_id: &str,
+    source: &AiSessionState,
+) -> bool {
+    target_id == source_id
+        || matches!(
+            (target.story_id.as_deref(), source.story_id.as_deref()),
+            (Some(target_story), Some(source_story)) if target_story == source_story
+        )
+}
+
+fn session_skip_reason(code: &str) -> &'static str {
+    match code {
+        "TRIGGER_SESSION_TRIGGER_EXHAUSTED" => "Session trigger has no remaining runs.",
+        "TRIGGER_SESSION_TRIGGER_EXPIRED" => "Session trigger has expired.",
+        "TRIGGER_SESSION_TRIGGER_INACTIVE" => "Session trigger is not active.",
+        _ => "Session trigger run was skipped.",
+    }
+}
+
+fn parse_datetime(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    chrono::DateTime::parse_from_rfc3339(value)
+        .ok()
+        .map(|value| value.with_timezone(&chrono::Utc))
+}
+
+fn next_session_schedule_time(
+    source: &TriggerSource,
+    now: chrono::DateTime<chrono::Utc>,
+    anchor: chrono::DateTime<chrono::Utc>,
+) -> Result<chrono::DateTime<chrono::Utc>, ScheduleError> {
+    if let TriggerSource::Schedule {
+        schedule_kind: controlled_instance_protocol::TriggerScheduleKind::Once,
+        at,
+        ..
+    } = source
+    {
+        return at
+            .as_deref()
+            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+            .map(|value| value.with_timezone(&chrono::Utc))
+            .ok_or(ScheduleError::InvalidAt);
+    }
+    if let TriggerSource::Schedule {
+        schedule_kind: controlled_instance_protocol::TriggerScheduleKind::Interval,
+        interval_ms,
+        ..
+    } = source
+    {
+        let interval_ms = interval_ms
+            .filter(|value| *value > 0)
+            .ok_or(ScheduleError::InvalidInterval)?;
+        let interval = interval_ms.min(i64::MAX as u64) as i64;
+        let elapsed = (now - anchor).num_milliseconds().max(0);
+        let slots = elapsed / interval + 1;
+        return Ok(anchor + chrono::Duration::milliseconds(interval.saturating_mul(slots)));
+    }
+    next_schedule_time(source, now)
+}
+
+fn is_one_shot_session_schedule(source: &TriggerSource) -> bool {
+    matches!(
+        source,
+        TriggerSource::Schedule {
+            schedule_kind: controlled_instance_protocol::TriggerScheduleKind::Once,
+            ..
+        }
+    )
+}
+
+fn session_schedule_summary(source: &TriggerSource) -> String {
+    let TriggerSource::Schedule {
+        schedule_kind,
+        interval_ms,
+        time_of_day,
+        timezone,
+        weekdays,
+        at,
+    } = source
+    else {
+        return "Schedule".to_string();
+    };
+    if *schedule_kind == controlled_instance_protocol::TriggerScheduleKind::Interval {
+        return format!("Interval {}ms", interval_ms.unwrap_or_default());
+    }
+    if *schedule_kind == controlled_instance_protocol::TriggerScheduleKind::Daily {
+        return format!(
+            "Daily at {} {}",
+            time_of_day.as_deref().unwrap_or_default(),
+            timezone.as_deref().unwrap_or_default()
+        );
+    }
+    if *schedule_kind == controlled_instance_protocol::TriggerScheduleKind::Once {
+        return format!("Once at {}", at.as_deref().unwrap_or_default());
+    }
+    format!(
+        "Weekly on {} at {} {}",
+        weekdays
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .map(u8::to_string)
+            .collect::<Vec<_>>()
+            .join(","),
+        time_of_day.as_deref().unwrap_or_default(),
+        timezone.as_deref().unwrap_or_default()
+    )
 }
 
 fn observed_file_events(event: &Event) -> Vec<(PathBuf, ObservedFileEvent)> {
@@ -806,9 +2096,11 @@ mod tests {
     };
     use controlled_instance_protocol::{
         AiSessionProviderActions, AiSessionProviderCapability,
-        AiSessionProviderTimelineCapabilities, TriggerAction, TriggerCreateInput,
+        AiSessionProviderTimelineCapabilities, ScriptTriggerSource, ScriptTriggerSourceType,
+        SessionTriggerCreateInput, SessionTriggerLifecycle, SessionTriggerRunStatus,
+        SessionTriggerUpdateInput, TriggerAction, TriggerCreateInput, TriggerDeliveryState,
         TriggerDeploymentCreateInput, TriggerPolicyInput, TriggerRunStatus, TriggerRuntimeStatus,
-        TriggerTarget,
+        TriggerSourceRef, TriggerTarget,
     };
     use std::{
         path::Path,
@@ -934,7 +2226,32 @@ mod tests {
         messages: Arc<StdMutex<Vec<String>>>,
     }
 
+    struct SessionFixture {
+        _root: tempfile::TempDir,
+        session_store: Arc<SessionTriggerStore>,
+        manager: Arc<TriggerManager>,
+        executor: Arc<TriggerExecutor>,
+        controller: Arc<AiSessionController>,
+        messages: Arc<StdMutex<Vec<String>>>,
+    }
+
     fn session(id: &str) -> AiSession {
+        named_session(id, "idle", "unknown")
+    }
+
+    fn named_session(id: &str, status: &str, phase: &str) -> AiSession {
+        named_session_in_story(id, status, phase, None)
+    }
+
+    fn named_session_in_story(
+        id: &str,
+        status: &str,
+        phase: &str,
+        story_id: Option<&str>,
+    ) -> AiSession {
+        let story = story_id
+            .map(|story_id| serde_json::json!(story_id))
+            .unwrap_or(Value::Null);
         serde_json::from_value(serde_json::json!({
             "id": id,
             "agent": "codex",
@@ -942,8 +2259,9 @@ mod tests {
             "providerSessionId": "provider-thread",
             "title": "Trigger session",
             "cwd": "/workspace",
-            "status": "idle",
-            "phase": "unknown",
+            "storyId": story,
+            "status": status,
+            "phase": phase,
             "startedAt": "2026-11-02T00:00:00.000Z",
             "updatedAt": "2026-11-02T00:00:00.000Z"
         }))
@@ -969,6 +2287,28 @@ mod tests {
         }
     }
 
+    fn session_trigger_input(
+        source: TriggerSourceV2,
+        target: &str,
+        source_ref: Option<TriggerSourceRef>,
+        prompt: &str,
+    ) -> SessionTriggerCreateInput {
+        SessionTriggerCreateInput {
+            name: "Session trigger".to_string(),
+            description: None,
+            source,
+            action: TriggerAction {
+                prompt_template: prompt.to_string(),
+            },
+            policy: Some(TriggerPolicyInput::default()),
+            target: TriggerTarget::ai_session(target),
+            source_ref,
+            max_runs: None,
+            expires_at: None,
+            client_request_id: None,
+        }
+    }
+
     async fn fixture(workspace: &Path) -> Fixture {
         let root = tempfile::tempdir().expect("tempdir");
         let data = root.path().join("data");
@@ -987,12 +2327,71 @@ mod tests {
         }));
         let store = Arc::new(TriggerStore::new(data.join("triggers"), "instance"));
         let executor = Arc::new(TriggerExecutor::new(store.clone(), controller));
-        let manager = TriggerManager::new(store.clone(), executor, workspace, Arc::new(|_, _| {}));
+        let manager = TriggerManager::new(
+            store.clone(),
+            executor.clone(),
+            workspace,
+            Arc::new(|_, _| {}),
+        );
         manager.start().expect("start manager");
         Fixture {
             _root: root,
             store,
             manager,
+            messages,
+        }
+    }
+
+    async fn session_fixture(workspace: &Path) -> SessionFixture {
+        let root = tempfile::tempdir().expect("tempdir");
+        let data = root.path().join("data");
+        std::fs::create_dir_all(&data).expect("data");
+        let runtime = Arc::new(AiSessionRuntime::new(
+            "instance",
+            Some(data.join("ai-sessions")),
+        ));
+        runtime
+            .save(named_session("ses_target", "idle", "unknown"))
+            .expect("target session");
+        runtime
+            .save(named_session("ses_source", "idle", "unknown"))
+            .expect("source session");
+        let attachments = Arc::new(AiSessionConversationAttachmentStore::new(&data));
+        let streams = Arc::new(attachments.draft_streams());
+        let controller = AiSessionController::new(runtime, attachments, streams, None);
+        let messages = Arc::new(StdMutex::new(Vec::new()));
+        controller.register_provider(Arc::new(RecordingProvider {
+            messages: messages.clone(),
+        }));
+        let store = Arc::new(TriggerStore::new(data.join("triggers"), "instance"));
+        let session_store = Arc::new(SessionTriggerStore::new(
+            data.join("triggers"),
+            "instance",
+            super::super::session_store::SessionTriggerStoreOptions {
+                runtime_store: store.clone(),
+                workspace_root: Some(workspace.to_path_buf()),
+            },
+        ));
+        session_store.ensure_initialized().expect("session store");
+        let executor = Arc::new(
+            TriggerExecutor::new(store.clone(), controller.clone())
+                .with_workspace(workspace.to_path_buf())
+                .with_session_store(session_store.clone()),
+        );
+        let manager = TriggerManager::new(
+            store.clone(),
+            executor.clone(),
+            workspace,
+            Arc::new(|_, _| {}),
+        );
+        manager.attach_session_store(session_store.clone());
+        manager.start().expect("start manager");
+        SessionFixture {
+            _root: root,
+            session_store,
+            manager,
+            executor,
+            controller,
             messages,
         }
     }
@@ -1008,6 +2407,67 @@ mod tests {
         })
         .await
         .expect("trigger run timeout");
+    }
+
+    async fn wait_for_session_runs(store: &SessionTriggerStore, count: usize) {
+        tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                let completed = store
+                    .load()
+                    .expect("store")
+                    .runs
+                    .iter()
+                    .filter(|run| run.status == SessionTriggerRunStatus::Completed)
+                    .count();
+                if completed >= count {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("session trigger run timeout");
+    }
+
+    fn script_source_for_test(path: &str, timeout_ms: Option<u64>) -> TriggerSourceV2 {
+        TriggerSourceV2::Script(ScriptTriggerSource {
+            source_type: ScriptTriggerSourceType::Script,
+            path: path.to_string(),
+            args: Vec::new(),
+            timeout_ms,
+            max_output_bytes: None,
+        })
+    }
+
+    #[cfg(unix)]
+    fn write_test_script(workspace: &Path, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let path = workspace.join("run.sh");
+        std::fs::write(&path, body).expect("write script");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod script");
+    }
+
+    async fn wait_for_session_run_status(
+        store: &SessionTriggerStore,
+        status: SessionTriggerRunStatus,
+    ) {
+        tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                if store
+                    .load()
+                    .expect("store")
+                    .runs
+                    .iter()
+                    .any(|run| run.status == status)
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("session trigger run status timeout");
     }
 
     #[tokio::test]
@@ -1059,6 +2519,7 @@ mod tests {
                         controlled_instance_protocol::TriggerAiSessionStatus::Running,
                     ]),
                     phases: None,
+                    events: None,
                 },
                 "ses_0000000000001",
                 "AI {{event.summary}}",
@@ -1081,6 +2542,1167 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn session_schedule_uses_the_anchor_and_replays_a_due_occurrence_after_restart() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let fixture = session_fixture(workspace.path()).await;
+        let created = fixture
+            .session_store
+            .create_session_trigger(
+                session_trigger_input(
+                    TriggerSourceV2::Trigger(TriggerSource::Schedule {
+                        schedule_kind: controlled_instance_protocol::TriggerScheduleKind::Interval,
+                        interval_ms: Some(5_000),
+                        time_of_day: None,
+                        timezone: None,
+                        weekdays: None,
+                        at: None,
+                    }),
+                    "ses_target",
+                    None,
+                    "Scheduled {{event.type}}",
+                ),
+                None,
+                None,
+                false,
+            )
+            .expect("create session trigger");
+        let anchor = parse_datetime(
+            &(chrono::Utc::now() - chrono::Duration::milliseconds(6_000))
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        )
+        .expect("anchor");
+        let due = chrono::Utc::now() - chrono::Duration::milliseconds(500);
+        fixture
+            .session_store
+            .update_session_trigger(
+                &created.trigger.session_trigger_id,
+                SessionTriggerUpdateInput {
+                    schedule_anchor_at: Some(
+                        anchor.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                    ),
+                    next_run_at: Some(due.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+                    ..SessionTriggerUpdateInput::default()
+                },
+            )
+            .expect("set anchor");
+
+        fixture.manager.restart().expect("restart manager");
+        wait_for_session_runs(&fixture.session_store, 1).await;
+        let index = fixture.session_store.load().expect("store");
+        let run = index
+            .runs
+            .iter()
+            .find(|run| run.session_trigger_id == created.trigger.session_trigger_id)
+            .expect("run");
+        assert_eq!(run.event_type, SessionTriggerEventType::Schedule);
+        assert_eq!(run.status, SessionTriggerRunStatus::Completed);
+        let trigger = fixture
+            .session_store
+            .get_session_trigger(&created.trigger.session_trigger_id)
+            .expect("store")
+            .expect("trigger");
+        let next = parse_datetime(trigger.next_run_at.as_deref().expect("next run"))
+            .expect("next run timestamp");
+        assert!(next > chrono::Utc::now());
+        assert_eq!(
+            (next - anchor).num_milliseconds() % 5_000,
+            0,
+            "the next occurrence must stay aligned with the schedule anchor"
+        );
+        assert!((next - anchor).num_milliseconds() >= 10_000);
+        assert_eq!(
+            fixture.messages.lock().unwrap().as_slice(),
+            ["Scheduled schedule"]
+        );
+        fixture.manager.stop();
+    }
+
+    #[tokio::test]
+    async fn one_shot_session_schedule_replays_after_restart_and_never_runs_again() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let fixture = session_fixture(workspace.path()).await;
+        let at = (chrono::Utc::now() - chrono::Duration::milliseconds(500))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let mut input = session_trigger_input(
+            TriggerSourceV2::Trigger(TriggerSource::Schedule {
+                schedule_kind: controlled_instance_protocol::TriggerScheduleKind::Once,
+                interval_ms: None,
+                time_of_day: None,
+                timezone: None,
+                weekdays: None,
+                at: Some(at.clone()),
+            }),
+            "ses_target",
+            None,
+            "One-shot {{event.type}}",
+        );
+        input.max_runs = Some(1);
+        let created = fixture
+            .session_store
+            .create_session_trigger(input, None, None, false)
+            .expect("create one-shot trigger");
+        assert_eq!(created.trigger.next_run_at.as_deref(), Some(at.as_str()));
+
+        fixture.manager.restart().expect("restart manager");
+        wait_for_message_count(&fixture.messages, 1).await;
+        assert!(fixture
+            .session_store
+            .get_session_trigger(&created.trigger.session_trigger_id)
+            .expect("store")
+            .is_none());
+
+        fixture.manager.stop();
+        fixture.manager.start().expect("restart completed manager");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(
+            fixture.messages.lock().unwrap().as_slice(),
+            ["One-shot schedule"]
+        );
+        fixture.manager.stop();
+    }
+
+    #[tokio::test]
+    async fn restarted_session_trigger_correlates_unknown_deliveries_without_resending() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let fixture = session_fixture(workspace.path()).await;
+        let written = fixture
+            .session_store
+            .create_session_trigger(
+                session_trigger_input(
+                    TriggerSourceV2::Trigger(TriggerSource::Schedule {
+                        schedule_kind: controlled_instance_protocol::TriggerScheduleKind::Interval,
+                        interval_ms: Some(60_000),
+                        time_of_day: None,
+                        timezone: None,
+                        weekdays: None,
+                        at: None,
+                    }),
+                    "ses_target",
+                    None,
+                    "Written before restart",
+                ),
+                None,
+                None,
+                false,
+            )
+            .expect("create written trigger");
+        let unknown = fixture
+            .session_store
+            .create_session_trigger(
+                session_trigger_input(
+                    TriggerSourceV2::Trigger(TriggerSource::Schedule {
+                        schedule_kind: controlled_instance_protocol::TriggerScheduleKind::Interval,
+                        interval_ms: Some(60_000),
+                        time_of_day: None,
+                        timezone: None,
+                        weekdays: None,
+                        at: None,
+                    }),
+                    "ses_source",
+                    None,
+                    "Still unknown",
+                ),
+                None,
+                None,
+                false,
+            )
+            .expect("create unknown trigger");
+        let (_, written_run) = fixture
+            .session_store
+            .reserve_run(
+                &written.trigger.session_trigger_id,
+                SessionTriggerEventType::Schedule,
+                None,
+                None,
+                None,
+            )
+            .expect("reserve written run");
+        fixture
+            .session_store
+            .start_run(&written_run.run_id)
+            .expect("start written run");
+        let (_, unknown_run) = fixture
+            .session_store
+            .reserve_run(
+                &unknown.trigger.session_trigger_id,
+                SessionTriggerEventType::Schedule,
+                None,
+                None,
+                None,
+            )
+            .expect("reserve unknown run");
+        fixture
+            .session_store
+            .start_run(&unknown_run.run_id)
+            .expect("start unknown run");
+        let written_message_id = written_run
+            .delivery
+            .as_ref()
+            .and_then(|delivery| delivery.message_id.clone())
+            .expect("written message id");
+        fixture
+            .controller
+            .runtime()
+            .update("ses_target", |session| {
+                session.turns = Some(vec![serde_json::json!({
+                    "id": "turn-written",
+                    "userMessages": [{
+                        "id": written_message_id,
+                        "text": "Written before restart",
+                        "attachments": []
+                    }]
+                })]);
+                Ok(true)
+            })
+            .expect("record authoritative user message");
+
+        fixture
+            .session_store
+            .recover_interrupted_runs()
+            .expect("recover interrupted runs");
+        let recovered = fixture
+            .session_store
+            .load()
+            .expect("store")
+            .runs
+            .into_iter()
+            .find(|run| run.run_id == written_run.run_id)
+            .expect("recovered run");
+        assert_eq!(recovered.status, SessionTriggerRunStatus::Unknown);
+        assert_eq!(
+            recovered.delivery.as_ref().map(|delivery| delivery.state),
+            Some(TriggerDeliveryState::Unknown)
+        );
+
+        let reconciled = fixture
+            .manager
+            .reconcile_unknown_deliveries()
+            .await
+            .expect("reconcile deliveries");
+        assert_eq!(reconciled.len(), 1);
+        assert_eq!(reconciled[0].1.run_id, written_run.run_id);
+        let runs = fixture.session_store.load().expect("store").runs;
+        assert_eq!(
+            runs.iter()
+                .find(|run| run.run_id == written_run.run_id)
+                .and_then(|run| run.delivery.as_ref())
+                .map(|delivery| delivery.state),
+            Some(TriggerDeliveryState::Written)
+        );
+        assert_eq!(
+            runs.iter()
+                .find(|run| run.run_id == unknown_run.run_id)
+                .and_then(|run| run.delivery.as_ref())
+                .map(|delivery| delivery.state),
+            Some(TriggerDeliveryState::Unknown)
+        );
+        assert!(fixture.messages.lock().unwrap().is_empty());
+        fixture.manager.stop();
+    }
+
+    #[tokio::test]
+    async fn session_trigger_execution_preassigns_the_durable_message_identity() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let fixture = session_fixture(workspace.path()).await;
+        let created = fixture
+            .session_store
+            .create_session_trigger(
+                session_trigger_input(
+                    TriggerSourceV2::Trigger(TriggerSource::Schedule {
+                        schedule_kind: controlled_instance_protocol::TriggerScheduleKind::Interval,
+                        interval_ms: Some(60_000),
+                        time_of_day: None,
+                        timezone: None,
+                        weekdays: None,
+                        at: None,
+                    }),
+                    "ses_target",
+                    None,
+                    "Stable identity",
+                ),
+                None,
+                None,
+                false,
+            )
+            .expect("create trigger");
+        let executed = fixture
+            .executor
+            .execute_session_trigger(
+                &created.trigger.session_trigger_id,
+                SessionTriggerEventType::Schedule,
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+            .expect("execute trigger");
+        let message_id = executed
+            .run
+            .delivery
+            .as_ref()
+            .and_then(|delivery| delivery.message_id.clone())
+            .expect("delivery message id");
+        assert!(message_id.starts_with("msg_"));
+        assert_eq!(
+            executed
+                .run
+                .delivery
+                .as_ref()
+                .map(|delivery| delivery.state),
+            Some(TriggerDeliveryState::Written)
+        );
+        let session = fixture
+            .controller
+            .runtime()
+            .get("ses_target")
+            .expect("target session");
+        let written_id = session
+            .turns
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|turn| turn.get("userMessages").and_then(Value::as_array))
+            .flatten()
+            .filter_map(|message| message.get("id").and_then(Value::as_str))
+            .last();
+        assert_eq!(written_id, Some(message_id.as_str()));
+        assert_eq!(
+            fixture.messages.lock().unwrap().as_slice(),
+            ["Stable identity"]
+        );
+        fixture.manager.stop();
+    }
+
+    #[tokio::test]
+    async fn session_source_ref_only_observes_the_selected_source_session() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let fixture = session_fixture(workspace.path()).await;
+        let source = TriggerSourceV2::Trigger(TriggerSource::AiSession {
+            agent: Some("codex".to_string()),
+            statuses: Some(vec![
+                controlled_instance_protocol::TriggerAiSessionStatus::Running,
+            ]),
+            phases: None,
+            events: None,
+        });
+        fixture
+            .session_store
+            .create_session_trigger(
+                session_trigger_input(
+                    source.clone(),
+                    "ses_target",
+                    Some(TriggerSourceRef {
+                        instance_id: "instance".to_string(),
+                        session_id: "ses_source".to_string(),
+                    }),
+                    "Observed {{event.summary}}",
+                ),
+                None,
+                None,
+                false,
+            )
+            .expect("create source-bound trigger");
+        fixture
+            .session_store
+            .create_session_trigger(
+                session_trigger_input(
+                    source,
+                    "ses_target",
+                    Some(TriggerSourceRef {
+                        instance_id: "another-instance".to_string(),
+                        session_id: "ses_source".to_string(),
+                    }),
+                    "Must not run",
+                ),
+                None,
+                None,
+                false,
+            )
+            .expect("create foreign-bound trigger");
+
+        let idle_target = named_session_in_story("ses_target", "idle", "unknown", Some("story_a"));
+        let idle_source = named_session_in_story("ses_source", "idle", "unknown", Some("story_a"));
+        let mut running_source = idle_source.clone();
+        running_source.status = "running".to_string();
+        running_source.phase = "thinking".to_string();
+        fixture
+            .manager
+            .handle_ai_sessions(&snapshot_all(&[idle_target.clone(), idle_source]));
+        fixture
+            .manager
+            .handle_ai_sessions(&snapshot_all(&[idle_target, running_source]));
+
+        wait_for_session_runs(&fixture.session_store, 1).await;
+        let index = fixture.session_store.load().expect("store");
+        let completed = index
+            .runs
+            .iter()
+            .filter(|run| run.status == SessionTriggerRunStatus::Completed)
+            .collect::<Vec<_>>();
+        assert_eq!(completed.len(), 1);
+        assert_eq!(
+            completed[0].source_event_id.as_deref(),
+            Some("ses_source:running:thinking:2026-11-02T00:00:00.000Z")
+        );
+        assert_eq!(
+            fixture.messages.lock().unwrap().as_slice(),
+            ["Observed AI session ses_source: idle/unknown -> running/thinking"]
+        );
+        fixture.manager.stop();
+    }
+
+    #[tokio::test]
+    async fn ai_session_message_source_runs_once_and_ignores_history_and_user_messages() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let fixture = session_fixture(workspace.path()).await;
+        let target = named_session_in_story("ses_target", "idle", "unknown", Some("story_a"));
+        let source = named_session_in_story("ses_source", "idle", "unknown", Some("story_a"));
+        fixture
+            .manager
+            .handle_ai_sessions(&snapshot_all(&[target, source]));
+        let trigger = fixture
+            .session_store
+            .create_session_trigger(
+                session_trigger_input(
+                    TriggerSourceV2::Trigger(TriggerSource::AiSession {
+                        agent: Some("codex".to_string()),
+                        statuses: None,
+                        phases: None,
+                        events: Some(vec![TriggerAiSessionEvent::Message]),
+                    }),
+                    "ses_target",
+                    Some(TriggerSourceRef {
+                        instance_id: "instance".to_string(),
+                        session_id: "ses_source".to_string(),
+                    }),
+                    "Observed {{event.summary}}",
+                ),
+                None,
+                None,
+                false,
+            )
+            .expect("create message trigger");
+        let future = (chrono::Utc::now() + chrono::Duration::seconds(2))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+
+        let user_message = AiSessionTimelineItem::UserMessage {
+            id: "user-1".to_string(),
+            turn_id: "turn-1".to_string(),
+            text: "user text".to_string(),
+            attachments: None,
+        };
+        fixture
+            .manager
+            .handle_ai_session_timeline_item("ses_source", &user_message, &future);
+        let reply = AiSessionTimelineItem::AiMessage {
+            id: "reply-1".to_string(),
+            turn_id: "turn-1".to_string(),
+            text: "secret reply text".to_string(),
+        };
+        fixture.manager.handle_ai_session_timeline_item(
+            "ses_source",
+            &reply,
+            "2020-01-01T00:00:00.000Z",
+        );
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(fixture.session_store.load().expect("store").runs.is_empty());
+
+        fixture
+            .manager
+            .handle_ai_session_timeline_item("ses_source", &reply, &future);
+        wait_for_session_runs(&fixture.session_store, 1).await;
+        fixture
+            .manager
+            .handle_ai_session_timeline_item("ses_source", &reply, &future);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+
+        let index = fixture.session_store.load().expect("store");
+        let runs = index
+            .runs
+            .iter()
+            .filter(|run| run.session_trigger_id == trigger.trigger.session_trigger_id)
+            .collect::<Vec<_>>();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(
+            runs[0].source_event_id.as_deref(),
+            Some("ses_source:turn-1:reply-1")
+        );
+        let summary = runs[0].event_summary.as_deref().unwrap_or_default();
+        assert!(summary.contains("completed reply reply-1"));
+        assert!(!summary.contains("secret reply text"));
+        let messages = fixture.messages.lock().unwrap().clone();
+        assert_eq!(messages.len(), 1);
+        assert!(!messages[0].contains("secret reply text"));
+        fixture.manager.stop();
+    }
+
+    #[tokio::test]
+    async fn ai_session_message_source_pauses_when_story_authorization_is_revoked() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let fixture = session_fixture(workspace.path()).await;
+        let shared_target =
+            named_session_in_story("ses_target", "idle", "unknown", Some("story_a"));
+        let shared_source =
+            named_session_in_story("ses_source", "idle", "unknown", Some("story_a"));
+        fixture
+            .manager
+            .handle_ai_sessions(&snapshot_all(&[shared_target, shared_source]));
+        let trigger = fixture
+            .session_store
+            .create_session_trigger(
+                session_trigger_input(
+                    TriggerSourceV2::Trigger(TriggerSource::AiSession {
+                        agent: None,
+                        statuses: None,
+                        phases: None,
+                        events: Some(vec![TriggerAiSessionEvent::Message]),
+                    }),
+                    "ses_target",
+                    Some(TriggerSourceRef {
+                        instance_id: "instance".to_string(),
+                        session_id: "ses_source".to_string(),
+                    }),
+                    "Observed {{event.summary}}",
+                ),
+                None,
+                None,
+                false,
+            )
+            .expect("create message trigger");
+        fixture.manager.handle_ai_sessions(&snapshot_all(&[
+            named_session_in_story("ses_target", "idle", "unknown", Some("story_b")),
+            named_session_in_story("ses_source", "idle", "unknown", Some("story_a")),
+        ]));
+        let paused = fixture
+            .session_store
+            .get_session_trigger(&trigger.trigger.session_trigger_id)
+            .expect("read trigger")
+            .expect("trigger");
+        assert_eq!(
+            paused.state,
+            controlled_instance_protocol::SessionTriggerState::Paused
+        );
+
+        let future = (chrono::Utc::now() + chrono::Duration::seconds(2))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        fixture.manager.handle_ai_session_timeline_item(
+            "ses_source",
+            &AiSessionTimelineItem::AiMessage {
+                id: "reply-2".to_string(),
+                turn_id: "turn-2".to_string(),
+                text: "ignored".to_string(),
+            },
+            &future,
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(fixture.session_store.load().expect("store").runs.is_empty());
+        fixture.manager.stop();
+    }
+
+    #[tokio::test]
+    async fn session_trigger_message_listener_fixture_matches_shared_node_contract() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../../../test/fixtures/session-trigger-message-listeners.json"
+        ))
+        .expect("session trigger message listener fixture");
+        let workspace = tempfile::tempdir().expect("workspace");
+        let session_fixture = session_fixture(workspace.path()).await;
+        let target_id = fixture["target"]["id"].as_str().expect("target id");
+        let target_story = fixture["target"]["storyId"].as_str().expect("target story");
+        let source_id = fixture["source"]["id"].as_str().expect("source id");
+        let source_story = fixture["source"]["storyId"].as_str().expect("source story");
+        let target = named_session_in_story(target_id, "idle", "responding", Some(target_story));
+        let source = named_session_in_story(source_id, "running", "responding", Some(source_story));
+        session_fixture
+            .manager
+            .handle_ai_sessions(&snapshot_all(&[target, source]));
+
+        let trigger = session_fixture
+            .session_store
+            .create_session_trigger(
+                session_trigger_input(
+                    TriggerSourceV2::Trigger(TriggerSource::AiSession {
+                        agent: None,
+                        statuses: None,
+                        phases: None,
+                        events: Some(vec![TriggerAiSessionEvent::Message]),
+                    }),
+                    target_id,
+                    Some(TriggerSourceRef {
+                        instance_id: "instance".to_string(),
+                        session_id: source_id.to_string(),
+                    }),
+                    "Observed {{event.summary}}",
+                ),
+                None,
+                None,
+                false,
+            )
+            .expect("create message trigger")
+            .trigger;
+        let created_at = parse_datetime(&trigger.created_at).expect("created at");
+        for entry in fixture["timeline"].as_array().expect("timeline") {
+            let item = entry["item"].clone();
+            let item_type = item["type"].as_str().unwrap_or_default();
+            if item_type != "ai-message" && item_type != "user-message" {
+                continue;
+            }
+            let item: AiSessionTimelineItem = serde_json::from_value(item).expect("timeline item");
+            let generated_at = created_at
+                + chrono::Duration::milliseconds(
+                    entry["offsetMs"].as_i64().expect("timeline offset"),
+                );
+            session_fixture.manager.handle_ai_session_timeline_item(
+                entry["sessionId"].as_str().expect("timeline session"),
+                &item,
+                &generated_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            );
+        }
+
+        let expected = &fixture["expected"];
+        wait_for_session_runs(
+            &session_fixture.session_store,
+            expected["completedRuns"].as_u64().expect("completed runs") as usize,
+        )
+        .await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let index = session_fixture.session_store.load().expect("store");
+        let runs = index
+            .runs
+            .iter()
+            .filter(|run| run.session_trigger_id == trigger.session_trigger_id)
+            .collect::<Vec<_>>();
+        let completed = runs
+            .iter()
+            .filter(|run| run.status == SessionTriggerRunStatus::Completed)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            completed.len(),
+            expected["completedRuns"].as_u64().expect("completed runs") as usize
+        );
+        let run = completed.first().expect("completed run");
+        assert_eq!(
+            run.source_event_id.as_deref(),
+            expected["sourceEventId"].as_str()
+        );
+        assert_eq!(
+            run.source_cursor.as_deref(),
+            expected["sourceCursor"].as_str()
+        );
+        let summary = run.event_summary.as_deref().unwrap_or_default();
+        for text in expected["summaryIncludes"].as_array().expect("includes") {
+            assert!(summary.contains(text.as_str().expect("summary include")));
+        }
+        for text in expected["summaryExcludes"].as_array().expect("excludes") {
+            assert!(!summary.contains(text.as_str().expect("summary exclude")));
+        }
+        for message in session_fixture.messages.lock().unwrap().iter() {
+            for text in expected["messagesExclude"]
+                .as_array()
+                .expect("message excludes")
+            {
+                assert!(!message.contains(text.as_str().expect("message exclude")));
+            }
+        }
+        let revoked_target = fixture["authorizationRevocation"]["targetStoryId"]
+            .as_str()
+            .expect("revoked target story");
+        let revoked_source = fixture["authorizationRevocation"]["sourceStoryId"]
+            .as_str()
+            .expect("revoked source story");
+        session_fixture.manager.handle_ai_sessions(&snapshot_all(&[
+            named_session_in_story(target_id, "idle", "responding", Some(revoked_target)),
+            named_session_in_story(source_id, "running", "responding", Some(revoked_source)),
+        ]));
+        let paused = session_fixture
+            .session_store
+            .get_session_trigger(&trigger.session_trigger_id)
+            .expect("read trigger")
+            .expect("trigger");
+        assert_eq!(
+            paused.state,
+            controlled_instance_protocol::SessionTriggerState::Paused
+        );
+
+        session_fixture.manager.handle_ai_session_timeline_item(
+            source_id,
+            &AiSessionTimelineItem::AiMessage {
+                id: "msg_after_revoke".to_string(),
+                turn_id: "turn_three".to_string(),
+                text: "ignored".to_string(),
+            },
+            &(created_at + chrono::Duration::milliseconds(5_000))
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let completed_after_revoke = session_fixture
+            .session_store
+            .load()
+            .expect("store")
+            .runs
+            .iter()
+            .filter(|run| run.status == SessionTriggerRunStatus::Completed)
+            .count();
+        assert_eq!(completed_after_revoke, completed.len());
+        session_fixture.manager.stop();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn script_trigger_runs_once_after_creation() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        write_test_script(
+            workspace.path(),
+            "#!/bin/sh\nprintf 'hello from script\\n'\n",
+        );
+        let fixture = session_fixture(workspace.path()).await;
+        let trigger = fixture
+            .session_store
+            .create_session_trigger(
+                session_trigger_input(
+                    script_source_for_test("run.sh", None),
+                    "ses_target",
+                    None,
+                    "Result: {{event.summary}}",
+                ),
+                None,
+                Some(SessionTriggerLifecycle::Temporary),
+                false,
+            )
+            .expect("create script trigger")
+            .trigger;
+        assert_eq!(
+            trigger.state,
+            controlled_instance_protocol::SessionTriggerState::Active
+        );
+        fixture.manager.restart().expect("restart");
+        wait_for_session_runs(&fixture.session_store, 1).await;
+        let messages = fixture.messages.lock().unwrap().clone();
+        assert_eq!(messages.len(), 1);
+        assert!(messages[0].contains("Script exited with code 0"));
+        assert!(messages[0].contains("hello from script"));
+        let current = fixture
+            .session_store
+            .get_session_trigger(&trigger.session_trigger_id)
+            .expect("read trigger")
+            .expect("trigger");
+        assert_eq!(current.runs_accepted, 1);
+        let edited = fixture
+            .session_store
+            .update_session_trigger_with_source_ref(
+                &trigger.session_trigger_id,
+                SessionTriggerUpdateInput {
+                    name: Some("Edited script trigger".to_string()),
+                    source: Some(script_source_for_test("run.sh", Some(60_000))),
+                    action: Some(controlled_instance_protocol::TriggerAction {
+                        prompt_template: "Edited: {{event.summary}}".to_string(),
+                    }),
+                    ..SessionTriggerUpdateInput::default()
+                },
+                None,
+            )
+            .expect("edit script trigger")
+            .expect("script trigger exists");
+        assert!(edited.updated);
+        fixture.manager.restart().expect("restart after completion");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(fixture.messages.lock().unwrap().len(), 1);
+        fixture.manager.stop();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn script_trigger_exit_two_is_silent_and_not_rerun() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        write_test_script(
+            workspace.path(),
+            "#!/bin/sh\necho silent output >&2\nexit 2\n",
+        );
+        let fixture = session_fixture(workspace.path()).await;
+        let trigger = fixture
+            .session_store
+            .create_session_trigger(
+                session_trigger_input(
+                    script_source_for_test("run.sh", None),
+                    "ses_target",
+                    None,
+                    "{{event.summary}}",
+                ),
+                None,
+                Some(SessionTriggerLifecycle::Temporary),
+                false,
+            )
+            .expect("create silent script trigger")
+            .trigger;
+        fixture.manager.restart().expect("restart");
+        wait_for_session_run_status(&fixture.session_store, SessionTriggerRunStatus::Skipped).await;
+        assert!(fixture.messages.lock().unwrap().is_empty());
+        let current = fixture
+            .session_store
+            .get_session_trigger(&trigger.session_trigger_id)
+            .expect("read trigger")
+            .expect("trigger");
+        assert_eq!(current.runs_accepted, 1);
+        let run = fixture
+            .session_store
+            .load()
+            .expect("store")
+            .runs
+            .into_iter()
+            .find(|run| run.session_trigger_id == trigger.session_trigger_id)
+            .expect("silent run");
+        assert_eq!(run.status, SessionTriggerRunStatus::Skipped);
+        assert!(run.error.unwrap_or_default().contains("code 2"));
+        let delivery = run.delivery.expect("delivery");
+        assert_eq!(delivery.state, TriggerDeliveryState::None);
+        assert!(delivery.message_id.is_none());
+
+        fixture
+            .manager
+            .restart()
+            .expect("restart after silent exit");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(fixture.messages.lock().unwrap().is_empty());
+        assert_eq!(
+            fixture
+                .session_store
+                .load()
+                .expect("store")
+                .runs
+                .into_iter()
+                .filter(|run| run.session_trigger_id == trigger.session_trigger_id)
+                .count(),
+            1
+        );
+        fixture.manager.stop();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn script_failures_notify_and_settle_as_failed() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        write_test_script(
+            workspace.path(),
+            "#!/bin/sh\necho failed output >&2\nexit 7\n",
+        );
+        let fixture = session_fixture(workspace.path()).await;
+        let trigger = fixture
+            .session_store
+            .create_session_trigger(
+                session_trigger_input(
+                    script_source_for_test("run.sh", None),
+                    "ses_target",
+                    None,
+                    "{{event.summary}}",
+                ),
+                None,
+                Some(SessionTriggerLifecycle::Temporary),
+                false,
+            )
+            .expect("create script trigger")
+            .trigger;
+        fixture
+            .session_store
+            .update_session_trigger(
+                &trigger.session_trigger_id,
+                SessionTriggerUpdateInput {
+                    state: Some(controlled_instance_protocol::SessionTriggerState::Active),
+                    ..SessionTriggerUpdateInput::default()
+                },
+            )
+            .expect("activate script trigger");
+        fixture.manager.restart().expect("restart");
+        wait_for_session_run_status(&fixture.session_store, SessionTriggerRunStatus::Failed).await;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while fixture.messages.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("non-zero failure notification");
+        let message = fixture.messages.lock().unwrap()[0].clone();
+        assert!(message.contains("Script exited with code 7"));
+        assert!(message.contains("failed output"));
+        let failed = fixture
+            .session_store
+            .load()
+            .expect("store")
+            .runs
+            .into_iter()
+            .find(|run| run.session_trigger_id == trigger.session_trigger_id)
+            .expect("failed run");
+        assert_eq!(failed.status, SessionTriggerRunStatus::Failed);
+        assert!(failed.error.unwrap_or_default().contains("code 7"));
+        assert_eq!(
+            failed.delivery.expect("delivery").state,
+            TriggerDeliveryState::Written
+        );
+
+        let timeout_workspace = tempfile::tempdir().expect("timeout workspace");
+        write_test_script(timeout_workspace.path(), "#!/bin/sh\nsleep 30\n");
+        let timeout_fixture = session_fixture(timeout_workspace.path()).await;
+        let timeout_trigger = timeout_fixture
+            .session_store
+            .create_session_trigger(
+                session_trigger_input(
+                    script_source_for_test("run.sh", Some(1_000)),
+                    "ses_target",
+                    None,
+                    "{{event.summary}}",
+                ),
+                None,
+                Some(SessionTriggerLifecycle::Temporary),
+                false,
+            )
+            .expect("create timeout trigger")
+            .trigger;
+        timeout_fixture
+            .session_store
+            .update_session_trigger(
+                &timeout_trigger.session_trigger_id,
+                SessionTriggerUpdateInput {
+                    state: Some(controlled_instance_protocol::SessionTriggerState::Active),
+                    ..SessionTriggerUpdateInput::default()
+                },
+            )
+            .expect("activate timeout trigger");
+        timeout_fixture.manager.restart().expect("restart timeout");
+        wait_for_session_run_status(
+            &timeout_fixture.session_store,
+            SessionTriggerRunStatus::Failed,
+        )
+        .await;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while timeout_fixture.messages.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("timeout failure notification");
+        let failed = timeout_fixture
+            .session_store
+            .load()
+            .expect("store")
+            .runs
+            .into_iter()
+            .find(|run| run.status == SessionTriggerRunStatus::Failed)
+            .expect("failed run");
+        assert!(failed.error.unwrap_or_default().contains("timed out"));
+        let timeout_message = timeout_fixture.messages.lock().unwrap()[0].clone();
+        assert!(timeout_message.contains("Script failed before triggering"));
+        assert!(timeout_message.contains("timed out"));
+
+        let start_failure_workspace = tempfile::tempdir().expect("start failure workspace");
+        let start_failure_fixture = session_fixture(start_failure_workspace.path()).await;
+        start_failure_fixture
+            .session_store
+            .create_session_trigger(
+                session_trigger_input(
+                    script_source_for_test("missing.sh", None),
+                    "ses_target",
+                    None,
+                    "{{event.summary}}",
+                ),
+                None,
+                Some(SessionTriggerLifecycle::Temporary),
+                false,
+            )
+            .expect("create start failure trigger");
+        start_failure_fixture
+            .manager
+            .restart()
+            .expect("restart start failure");
+        wait_for_session_run_status(
+            &start_failure_fixture.session_store,
+            SessionTriggerRunStatus::Failed,
+        )
+        .await;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while start_failure_fixture.messages.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("start failure notification");
+        assert!(start_failure_fixture.messages.lock().unwrap()[0].contains("could not be started"));
+        fixture.manager.stop();
+        timeout_fixture.manager.stop();
+        start_failure_fixture.manager.stop();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancelling_or_restarting_does_not_rerun_an_active_script() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        write_test_script(
+            workspace.path(),
+            "#!/bin/sh\necho rerun >> marker.txt\nsleep 30\n",
+        );
+        let fixture = session_fixture(workspace.path()).await;
+        let trigger = fixture
+            .session_store
+            .create_session_trigger(
+                session_trigger_input(
+                    script_source_for_test("run.sh", None),
+                    "ses_target",
+                    None,
+                    "{{event.summary}}",
+                ),
+                None,
+                Some(SessionTriggerLifecycle::Temporary),
+                false,
+            )
+            .expect("create script trigger")
+            .trigger;
+        fixture
+            .session_store
+            .update_session_trigger(
+                &trigger.session_trigger_id,
+                SessionTriggerUpdateInput {
+                    state: Some(controlled_instance_protocol::SessionTriggerState::Active),
+                    ..SessionTriggerUpdateInput::default()
+                },
+            )
+            .expect("activate script trigger");
+        fixture.manager.restart().expect("restart");
+        wait_for_session_run_status(&fixture.session_store, SessionTriggerRunStatus::Running).await;
+        let started = std::time::Instant::now();
+        fixture
+            .session_store
+            .update_session_trigger(
+                &trigger.session_trigger_id,
+                SessionTriggerUpdateInput {
+                    state: Some(controlled_instance_protocol::SessionTriggerState::Cancelled),
+                    ..SessionTriggerUpdateInput::default()
+                },
+            )
+            .expect("cancel script trigger");
+        fixture.manager.restart().expect("restart after cancel");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if fixture
+                    .session_store
+                    .get_session_trigger(&trigger.session_trigger_id)
+                    .expect("read trigger")
+                    .is_none()
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("cancelled script cleanup timeout");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(fixture.messages.lock().unwrap().is_empty());
+        fixture.manager.stop();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn recovered_unknown_script_result_is_never_rerun() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        write_test_script(workspace.path(), "#!/bin/sh\necho rerun >> marker.txt\n");
+        let fixture = session_fixture(workspace.path()).await;
+        let trigger = fixture
+            .session_store
+            .create_session_trigger(
+                session_trigger_input(
+                    script_source_for_test("run.sh", None),
+                    "ses_target",
+                    None,
+                    "{{event.summary}}",
+                ),
+                None,
+                Some(SessionTriggerLifecycle::Temporary),
+                false,
+            )
+            .expect("create script trigger")
+            .trigger;
+        fixture
+            .session_store
+            .update_session_trigger(
+                &trigger.session_trigger_id,
+                SessionTriggerUpdateInput {
+                    state: Some(controlled_instance_protocol::SessionTriggerState::Active),
+                    ..SessionTriggerUpdateInput::default()
+                },
+            )
+            .expect("activate script trigger");
+        let reservation = fixture
+            .session_store
+            .reserve_run(
+                &trigger.session_trigger_id,
+                SessionTriggerEventType::Script,
+                None,
+                None,
+                None,
+            )
+            .expect("reserve previous script run");
+        fixture
+            .session_store
+            .start_run(&reservation.1.run_id)
+            .expect("start previous script run");
+        fixture
+            .session_store
+            .recover_interrupted_runs()
+            .expect("recover interrupted runs");
+        fixture.manager.restart().expect("restart");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!workspace.path().join("marker.txt").exists());
+        assert!(fixture.messages.lock().unwrap().is_empty());
+        let current = fixture
+            .session_store
+            .get_session_trigger(&trigger.session_trigger_id)
+            .expect("read trigger")
+            .expect("trigger");
+        assert_eq!(current.runs_accepted, 1);
+        let run = fixture
+            .session_store
+            .load()
+            .expect("store")
+            .runs
+            .into_iter()
+            .find(|run| run.run_id == reservation.1.run_id)
+            .expect("recovered run");
+        assert_eq!(run.status, SessionTriggerRunStatus::Unknown);
+        fixture.manager.stop();
+    }
+
+    #[tokio::test]
+    async fn ai_session_snapshot_without_an_authoritative_removal_keeps_trigger_deployments() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let fixture = fixture(workspace.path()).await;
+        fixture
+            .store
+            .create(create_input(
+                TriggerSource::AiSession {
+                    agent: None,
+                    statuses: None,
+                    phases: None,
+                    events: None,
+                },
+                "ses_0000000000001",
+                "Notify {{event.summary}}",
+            ))
+            .expect("create trigger");
+
+        let populated = snapshot(&session("ses_0000000000001"));
+        fixture.manager.handle_ai_sessions(&populated);
+        let mut missing = populated.clone();
+        missing.sessions.clear();
+        fixture.manager.handle_ai_sessions(&missing);
+        assert_eq!(fixture.store.load().expect("store").deployments.len(), 1);
+
+        fixture
+            .manager
+            .handle_ai_sessions_with_removals(&missing, &["ses_0000000000001".to_string()]);
+        assert!(fixture.store.load().expect("store").deployments.is_empty());
+        fixture.manager.stop();
+    }
+
+    #[tokio::test]
     async fn invalid_schedule_timezone_surfaces_an_error_and_does_not_start_a_fallback_timer() {
         let workspace = tempfile::tempdir().expect("workspace");
         let fixture = fixture(workspace.path()).await;
@@ -1093,6 +3715,7 @@ mod tests {
                     time_of_day: Some("09:00".to_string()),
                     timezone: Some("Not/A_Timezone".to_string()),
                     weekdays: None,
+                    at: None,
                 },
                 "ses_0000000000001",
                 "Scheduled run",
@@ -1878,11 +4501,21 @@ mod tests {
     }
 
     fn snapshot(session: &AiSession) -> AiSessionsSnapshot {
+        snapshot_all(std::slice::from_ref(session))
+    }
+
+    fn snapshot_all(sessions: &[AiSession]) -> AiSessionsSnapshot {
         AiSessionsSnapshot {
-            running_count: u64::from(session.status == "running"),
-            waiting_count: u64::from(session.status == "waiting"),
+            running_count: sessions
+                .iter()
+                .filter(|session| session.status == "running")
+                .count() as u64,
+            waiting_count: sessions
+                .iter()
+                .filter(|session| session.status == "waiting")
+                .count() as u64,
             stale_count: 0,
-            sessions: vec![session.summary()],
+            sessions: sessions.iter().map(AiSession::summary).collect(),
             updated_at: "2026-11-02T00:00:00.000Z".to_string(),
         }
     }

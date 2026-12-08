@@ -230,13 +230,11 @@ import { publicInstance, publicInstanceWithAccess, publicNode, publicNodeAgentCa
 import { controlPlaneDiagnosticLogsEnabled, errorDiagnostic, errorMessage, now, throwNotFound } from "./helpers.ts";
 import {
   CreateNodeControlPlaneConnectionInputSchema,
-  ControlPlaneTriggerRecordSchema,
   ControlPlaneSettingsSchema,
   sanitizeStoredControlPlaneSettings,
   UpdateInstanceInputSchema,
   UpdateNodeInputSchema,
   type ControlPlaneSettings,
-  type ControlPlaneTriggerRecord,
   type UpdateInstanceInput,
   type UpdateNodeInput,
 } from "./inputs.ts";
@@ -358,7 +356,6 @@ export class ControlPlaneService {
   private readonly pendingPairingRevokes: ControlPlanePairingRevokeStorage;
   private readonly pairingRevokeStore: ControlPlanePairingRevokeStore;
   private readonly chatStore: ControlPlaneChatStore;
-  readonly triggers: JsonCollection<ControlPlaneTriggerRecord>;
   private readonly nodeJoinService: NodeJoinService;
   private readonly configSyncPreferences: JsonCollection<ConfigSyncPreferenceRecord>;
   private readonly settings: JsonFile<ControlPlaneSettings>;
@@ -519,7 +516,6 @@ export class ControlPlaneService {
       warn: (data, message) => this.logWarn(data, message),
     });
     this.chatStore = new ControlPlaneChatStore(new ControlPlaneChatRepository(options.database, options.secrets));
-    this.triggers = new JsonCollection(paths.triggersDir, storeOptions(ControlPlaneTriggerRecordSchema));
     this.nodeJoinService = new NodeJoinService({
       nodes: this.nodes,
     });
@@ -580,9 +576,11 @@ export class ControlPlaneService {
       gitCredentials: this.gitCredentials,
     });
     this.controlPlaneTriggerService = new ControlPlaneTriggerService({
-      triggers: this.triggers,
+      triggers: options.database.triggerTemplates,
+      database: options.database,
       listInstances: () => this.listCachedNodeInstances(),
-      listMutationInstances: () => this.listTriggerMutationInstances(),
+      listAiSessions: (options) => this.listAiSessions(options),
+      listMutationInstances: (options) => this.listTriggerMutationInstances(options),
       requireInstance: async (instanceId) => this.requireControlledInstance(instanceId, true) as Promise<ControlledInstance>,
       instanceRequest: (instance, route, init) => this.instanceRequest(instance, route, init),
     });
@@ -909,7 +907,6 @@ export class ControlPlaneService {
     await this.pairingRevokeStore.init();
     await this.modelService.init();
     await this.chatStore.init();
-    this.triggers.init();
     await this.gitCredentials.init();
     await this.desktopTurn.init();
     this.proxyPrivateStore.init();
@@ -2446,6 +2443,11 @@ export class ControlPlaneService {
     if (result.completed) {
       this.configSyncPreferences.delete(id);
       await this.gitCredentials.revokeInstance(id);
+      try {
+        await this.controlPlaneTriggerService.deleteInstanceTriggerCatalog(id);
+      } catch (error) {
+        this.logWarn({ instanceId: id, error }, "failed to clear the instance trigger catalog after deletion");
+      }
     }
     return result;
   }
@@ -2622,12 +2624,40 @@ export class ControlPlaneService {
     return this.controlPlaneTriggerService.listTriggers();
   }
 
-  createTrigger(input: unknown) {
+  async listTriggerTemplates() {
+    return this.controlPlaneTriggerService.listTriggerTemplates();
+  }
+
+  async listTriggerTemplateCatalog(sinceRevision?: number) {
+    return this.controlPlaneTriggerService.listTriggerTemplateCatalog(sinceRevision);
+  }
+
+  async listSessionTriggerPresence(sinceRevision?: number) {
+    return this.controlPlaneTriggerService.listSessionTriggerPresence(sinceRevision);
+  }
+
+  async syncInstanceTriggerCatalog(instanceId: string, input: unknown) {
+    return this.controlPlaneTriggerService.syncInstanceTriggerCatalog(instanceId, input);
+  }
+
+  async deleteInstanceTriggerCatalog(instanceId: string) {
+    return this.controlPlaneTriggerService.deleteInstanceTriggerCatalog(instanceId);
+  }
+
+  async createTrigger(input: unknown) {
     return this.controlPlaneTriggerService.createTrigger(input);
+  }
+
+  async createTriggerTemplate(input: unknown) {
+    return this.controlPlaneTriggerService.createTriggerTemplate(input);
   }
 
   async updateTrigger(configHash: string, input: unknown) {
     return this.controlPlaneTriggerService.updateTrigger(configHash, input);
+  }
+
+  async updateTriggerWithCandidates(templateId: string, input: unknown) {
+    return this.controlPlaneTriggerService.updateTriggerWithCandidates(templateId, input);
   }
 
   async deleteTrigger(configHash: string) {
@@ -2638,8 +2668,64 @@ export class ControlPlaneService {
     return this.controlPlaneTriggerService.applyTrigger(configHash, input);
   }
 
+  async listTriggerTemplateCandidates(reference: string) {
+    return this.controlPlaneTriggerService.listTemplateCandidates(reference);
+  }
+
+  async propagateTriggerTemplate(reference: string, input: unknown) {
+    return this.controlPlaneTriggerService.propagateTemplate(reference, input);
+  }
+
   async listInstanceTriggers(instanceId: string) {
     return this.controlPlaneTriggerService.listInstanceTriggers(instanceId);
+  }
+
+  async listSessionTriggers(instanceId: string, sessionId: string) {
+    return this.controlPlaneTriggerService.listSessionTriggers(instanceId, sessionId);
+  }
+
+  async listSessionTriggerSourceBindings(instanceId: string) {
+    return this.controlPlaneTriggerService.listSessionTriggerSourceBindings(instanceId);
+  }
+
+  async listSessionTriggerSourceBindingDirectory(options: { refresh?: boolean } = {}) {
+    return this.controlPlaneTriggerService.listSessionTriggerSourceBindingDirectory(options);
+  }
+
+  async forwardSessionTriggerSourceEvent(instanceId: string, input: Parameters<ControlPlaneTriggerService["forwardSessionTriggerSourceEvent"]>[1]) {
+    return this.controlPlaneTriggerService.forwardSessionTriggerSourceEvent(instanceId, input);
+  }
+
+  async syncSessionTriggers(instanceId: string, sessionId: string, sinceRevision: number) {
+    return this.controlPlaneTriggerService.syncSessionTriggers(instanceId, sessionId, sinceRevision);
+  }
+
+  async createSessionTrigger(instanceId: string, sessionId: string, input: unknown, actor?: Parameters<ControlPlaneTriggerService["createSessionTrigger"]>[3]) {
+    return this.controlPlaneTriggerService.createSessionTrigger(instanceId, sessionId, input, actor);
+  }
+
+  async applySessionTriggerTemplate(instanceId: string, sessionId: string, input: unknown, actor?: Parameters<ControlPlaneTriggerService["applySessionTriggerTemplate"]>[3]) {
+    return this.controlPlaneTriggerService.applySessionTriggerTemplate(instanceId, sessionId, input, actor);
+  }
+
+  async listSessionTriggerRuns(instanceId: string, sessionId: string) {
+    return this.controlPlaneTriggerService.listSessionTriggerRuns(instanceId, sessionId);
+  }
+
+  async updateSessionTrigger(instanceId: string, sessionId: string, sessionTriggerId: string, input: unknown, actor?: Parameters<ControlPlaneTriggerService["updateSessionTrigger"]>[4]) {
+    return this.controlPlaneTriggerService.updateSessionTrigger(instanceId, sessionId, sessionTriggerId, input, actor);
+  }
+
+  async removeSessionTrigger(instanceId: string, sessionId: string, sessionTriggerId: string) {
+    return this.controlPlaneTriggerService.removeSessionTrigger(instanceId, sessionId, sessionTriggerId);
+  }
+
+  async cancelSessionTrigger(instanceId: string, sessionId: string, sessionTriggerId: string) {
+    return this.controlPlaneTriggerService.cancelSessionTrigger(instanceId, sessionId, sessionTriggerId);
+  }
+
+  async runSessionTrigger(instanceId: string, sessionId: string, sessionTriggerId: string, input: unknown) {
+    return this.controlPlaneTriggerService.runSessionTrigger(instanceId, sessionId, sessionTriggerId, input);
   }
 
   async bindAiSessionTrigger(instanceId: string, sessionId: string, input: unknown) {
@@ -3536,12 +3622,12 @@ export class ControlPlaneService {
     return items.flat();
   }
 
-  private async listTriggerMutationInstances() {
+  private async listTriggerMutationInstances(options: { refresh?: boolean } = {}) {
     const nodes = this.listNodes().map((node) => this.projectNodeConnection(node));
     // Join an in-flight first load, but respect the gateway's retry backoff for
     // nodes already known to be unavailable. Trigger mutations are best-effort:
     // only ready node snapshots participate in fan-out.
-    await this.nodeAgentGateway.refreshFleetInstances(nodes);
+    if (options.refresh !== false) await this.nodeAgentGateway.refreshFleetInstances(nodes);
     const result = this.nodeAgentGateway.readFleetInstances(nodes);
     const readyNodeIds = new Set(result.nodeStates
       .filter((state) => state.phase === "ready")

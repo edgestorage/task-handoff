@@ -12,18 +12,18 @@
         <ContextMenuItem
           v-for="trigger in triggerTemplates"
           v-else
-          :key="trigger.configHash"
+          :key="trigger.templateId"
           class="ai-session-context-trigger-item"
-          :disabled="isTriggerBusy(trigger.configHash)"
-          @select="$emit('toggleTrigger', trigger.configHash)"
+          :disabled="isTriggerBusy(trigger.definitionHash)"
+          @select="$emit('toggleTrigger', trigger.definitionHash)"
         >
-          <Check v-if="isTriggerBound(trigger.configHash)" :size="13" />
+          <Check v-if="isTriggerBound(trigger.definitionHash)" :size="13" />
           <Zap v-else :size="13" />
           <span>
-            <strong>{{ trigger.config.name }}</strong>
-            <small>{{ trigger.config.source.type }} · {{ shortHash(trigger.configHash) }}</small>
+            <strong>{{ trigger.name }}</strong>
+            <small>{{ trigger.source.type }} · {{ shortHash(trigger.definitionHash) }}</small>
           </span>
-          <small>{{ isTriggerBound(trigger.configHash) ? t("sessions.actions.remove") : t("sessions.actions.add") }}</small>
+          <small>{{ isTriggerBound(trigger.definitionHash) ? t("sessions.actions.remove") : t("sessions.actions.add") }}</small>
         </ContextMenuItem>
       </ContextMenuSubContent>
     </ContextMenuSub>
@@ -118,7 +118,7 @@
 import { BookOpen, Check, Copy, ExternalLink, Folder, Hash, Mail, Pencil, Split, Square, SquareTerminal, Type, Zap } from "@lucide/vue";
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import type { ControlPlaneTrigger } from "../../api/types";
+import type { ControlPlaneTriggerTemplate } from "../../api/types";
 import { assignAiSessionToStory, listStories } from "../../api/queries";
 import type { Story } from "@task-handoff/protocol/stories";
 import { showControlPlaneToast } from "../../apps/control-plane/useControlPlaneToasts";
@@ -156,7 +156,7 @@ const props = withDefaults(defineProps<{
   isTriggerBound: (configHash: string) => boolean;
   isTriggerBusy: (configHash: string) => boolean;
   shortHash: (value: string) => string;
-  triggerTemplates: ControlPlaneTrigger[];
+  triggerTemplates: ControlPlaneTriggerTemplate[];
 }>(), {
   canCloseSession: true,
   canMarkUnread: true,
@@ -300,7 +300,7 @@ async function assignToStory(storyId: string) {
 
 :global(.ai-session-context-trigger-item small) {
   color: var(--ai-board-muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.2;
 }
 
@@ -340,7 +340,7 @@ async function assignToStory(storyId: string) {
 
 :global(.ai-session-context-story-item small) {
   color: var(--ai-board-muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.2;
 }
 </style>

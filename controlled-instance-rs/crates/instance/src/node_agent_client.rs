@@ -1206,7 +1206,7 @@ fn heartbeat_payload(
     snapshot: &InstanceStatusSnapshot,
     process_incarnation_id: &str,
 ) -> Result<Value, serde_json::Error> {
-    Ok(json!({
+    let mut payload = json!({
         "status": snapshot.status,
         "health": snapshot.health,
         "protocolVersion": snapshot.protocol_version,
@@ -1217,7 +1217,11 @@ fn heartbeat_payload(
         "aiSessions": snapshot.ai_sessions,
         "workspace": snapshot.workspace,
         "processIncarnationId": process_incarnation_id,
-    }))
+    });
+    if let (Some(triggers), Some(payload)) = (&snapshot.triggers, payload.as_object_mut()) {
+        payload.insert("triggers".to_string(), triggers.clone());
+    }
+    Ok(payload)
 }
 
 fn insert_optional(payload: &mut Map<String, Value>, key: &str, value: Option<String>) {
@@ -1413,6 +1417,20 @@ mod tests {
         assert!(value.get("nodeId").is_none());
         assert!(value.get("registrationToken").is_none());
         assert_eq!(value["processIncarnationId"], "uuid");
+    }
+
+    #[test]
+    fn heartbeat_payload_publishes_the_trigger_snapshot() {
+        let mut snapshot = snapshot();
+        snapshot.triggers = Some(json!({
+            "enabledCount": 0,
+            "runningCount": 0,
+            "errorCount": 0,
+            "configs": [],
+            "recentRuns": []
+        }));
+        let value = heartbeat_payload(&snapshot, "uuid").expect("payload");
+        assert_eq!(value["triggers"]["configs"], json!([]));
     }
 
     #[test]

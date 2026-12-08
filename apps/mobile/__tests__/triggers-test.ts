@@ -1,12 +1,47 @@
 import type { ControlPlaneClient } from '@task-handoff/control-plane-client';
-import { ControlPlaneTriggerTemplateInputSchema, type ControlPlaneTriggers } from '@task-handoff/protocol/triggers';
+import { ControlPlaneTriggerTemplateInputSchema, ControlPlaneTriggerTemplateSchema, SessionTriggerSchema, type ControlPlaneTriggers } from '@task-handoff/protocol/triggers';
 
 import { MobileTriggerController } from '../src/triggers/controller';
+import { mobileTriggerDirectory } from '../src/triggers/directory';
 import { emptyTriggerDraft, triggerInput } from '../src/triggers/model';
 import { MobileTriggerStore } from '../src/triggers/store';
+import { MobileControlPlaneTransportError } from '../src/control-plane/transport';
 
 const timestamp = '2026-08-09T00:00:00.000Z';
 const emptySnapshot = (): ControlPlaneTriggers => ({ updatedAt: timestamp, triggers: [] });
+
+function sessionTrigger(id: string, name = id) {
+  return SessionTriggerSchema.parse({
+    sessionTriggerId: id,
+    definitionHash: 'trg_0123456789abcdef',
+    name,
+    source: { type: 'schedule', scheduleKind: 'interval', intervalMs: 60_000 },
+    action: { promptTemplate: 'Continue' },
+    policy: { maxConcurrentRuns: 1, whenBusy: 'skip' },
+    target: { type: 'ai-session', aiSessionId: 'session-a' },
+    lifecycle: 'temporary',
+    state: 'active',
+    runsAccepted: 0,
+    runsSkipped: 0,
+    activeRunIds: [],
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  });
+}
+
+function template(id: string, source: unknown = { type: 'schedule', scheduleKind: 'interval', intervalMs: 60_000 }) {
+  return ControlPlaneTriggerTemplateSchema.parse({
+    templateId: id,
+    definitionHash: `trg_${id.slice(-8).padStart(8, '0')}`,
+    name: id,
+    source,
+    action: { promptTemplate: 'Continue' },
+    policy: { maxConcurrentRuns: 1, whenBusy: 'skip' },
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    ownedByControlPlane: true,
+  });
+}
 
 describe('mobile triggers', () => {
   test('normalizes all source forms into the shared trigger contract', () => {
@@ -19,8 +54,64 @@ describe('mobile triggers', () => {
     expect(ControlPlaneTriggerTemplateInputSchema.parse(triggerInput(files)).source).toEqual(expect.objectContaining({ type: 'file-change', roots: ['/workspace', '/workspace/docs'], globs: ['**/*.md'] }));
 
     const sessions = emptyTriggerDraft();
-    sessions.name = 'Failures'; sessions.sourceType = 'ai-session'; sessions.statuses = ['failed']; sessions.phases = ['approval'];
-    expect(ControlPlaneTriggerTemplateInputSchema.parse(triggerInput(sessions)).source).toEqual({ type: 'ai-session', statuses: ['failed'], phases: ['approval'] });
+    sessions.name = 'Failures'; sessions.sourceType = 'ai-session'; sessions.statuses = ['failed']; sessions.phases = ['approval']; sessions.events = ['message'];
+    expect(ControlPlaneTriggerTemplateInputSchema.parse(triggerInput(sessions)).source).toEqual({ type: 'ai-session', statuses: ['failed'], phases: ['approval'], events: ['message'] });
+
+    const script = emptyTriggerDraft();
+    script.name = 'Script'; script.sourceType = 'script'; script.scriptPath = 'scripts/check.sh'; script.scriptArgs = '--once\nvalue';
+    expect(ControlPlaneTriggerTemplateInputSchema.parse(triggerInput(script)).source).toEqual(expect.objectContaining({ type: 'script', path: 'scripts/check.sh', args: ['--once', 'value'] }));
+
+    const once = emptyTriggerDraft();
+    once.name = 'Once'; once.scheduleKind = 'once'; once.onceAt = '2026-12-08T09:00:00Z';
+    expect(ControlPlaneTriggerTemplateInputSchema.parse(triggerInput(once)).source).toEqual({ type: 'schedule', scheduleKind: 'once', at: '2026-12-08T09:00:00.000Z' });
+  });
+
+  test('builds the directory from templates while retaining v1 deployment summaries', () => {
+    const snapshot = emptySnapshot();
+    snapshot.triggers.push({
+      templateId: 'tpl_script',
+      configHash: 'trg_00000001',
+      config: { configHash: 'trg_00000001', name: 'legacy', source: { type: 'schedule', scheduleKind: 'interval', intervalMs: 60_000 }, action: { promptTemplate: 'Continue' }, policy: { maxConcurrentRuns: 1, whenBusy: 'skip' }, createdAt: timestamp, updatedAt: timestamp },
+      deploymentCount: 2,
+      enabledCount: 1,
+      runningCount: 1,
+      errorCount: 0,
+      ownedByControlPlane: true,
+      controlPlaneDeploymentCount: 2,
+      deployments: [],
+      recentRuns: [],
+    });
+    const entries = mobileTriggerDirectory(snapshot, [template('tpl_script'), template('tpl_once', { type: 'schedule', scheduleKind: 'once', at: '2026-12-08T09:00:00.000Z' })], true);
+    expect(entries.map((entry) => entry.reference)).toEqual(['tpl_once', 'tpl_script']);
+    expect(entries.find((entry) => entry.reference === 'tpl_script')?.group?.deploymentCount).toBe(2);
+  });
+
+  test('uses the template API for directory mutations and template application', async () => {
+    const calls: string[] = [];
+    const client = {
+      auth: { session: async () => ({ authenticated: true, user: { role: 'operator' } }) },
+      triggers: {
+        list: async () => emptySnapshot(),
+        listTemplates: async () => ({ updatedAt: timestamp, templates: [template('tpl_script')] }),
+        createTemplate: async () => { calls.push('createTemplate'); return { template: template('tpl_new'), created: true }; },
+        updateTemplate: async () => { calls.push('updateTemplate'); return { previousDefinitionHash: 'trg_00000001', template: template('tpl_script'), candidates: [], candidatePartialFailures: [] }; },
+        removeTemplate: async () => { calls.push('removeTemplate'); return { templateId: 'tpl_script', deletedTemplate: true, results: [], partialFailures: [] }; },
+        applySessionTriggerTemplate: async () => { calls.push('applyTemplate'); return { trigger: sessionTrigger('stg_template'), created: true }; },
+        removeSessionTrigger: async () => { calls.push('removeSessionTrigger'); return { deleted: true, sessionTriggerId: 'deployment_1' }; },
+        unbindSession: async () => { calls.push('legacyUnbind'); return { deleted: true, sessionTriggerIds: [] }; },
+      },
+    } as unknown as ControlPlaneClient;
+    const store = new MobileTriggerStore();
+    const controller = new MobileTriggerController('cp-template-api', client, store);
+    await controller.start();
+    expect(store.state('cp-template-api').templates?.map((entry) => entry.templateId)).toEqual(['tpl_script']);
+
+    await controller.create({ name: 'New', source: { type: 'schedule', scheduleKind: 'interval', intervalMs: 60_000 }, action: { promptTemplate: 'Continue' } });
+    await controller.update('tpl_script', { name: 'Updated', source: { type: 'schedule', scheduleKind: 'interval', intervalMs: 60_000 }, action: { promptTemplate: 'Continue' } });
+    await controller.remove('tpl_script');
+    await controller.bindSession('instance-a', 'session-a', 'tpl_script');
+    await controller.unbindSession('instance-a', 'session-a', 'tpl_script', 'deployment_1');
+    expect(calls).toEqual(['createTemplate', 'updateTemplate', 'removeTemplate', 'applyTemplate', 'removeSessionTrigger']);
   });
 
   test('loads role and snapshot and refreshes from trigger events', async () => {
@@ -28,7 +119,10 @@ describe('mobile triggers', () => {
     let listCount = 0;
     const client = {
       auth: { session: async () => ({ authenticated: true, user: { role: 'operator' } }) },
-      triggers: { list: async () => { listCount += 1; return emptySnapshot(); } },
+      triggers: {
+        list: async () => { listCount += 1; return emptySnapshot(); },
+        listTemplates: async () => ({ updatedAt: timestamp, templates: [] }),
+      },
     } as unknown as ControlPlaneClient;
     const store = new MobileTriggerStore();
     const controller = new MobileTriggerController('cp-1', client, store);
@@ -45,7 +139,10 @@ describe('mobile triggers', () => {
   test('allows trigger mutations when control plane authentication is disabled', async () => {
     const client = {
       auth: { session: async () => ({ mode: 'disabled', enabled: false, requiresBootstrap: false, authenticated: true }) },
-      triggers: { list: async () => emptySnapshot() },
+      triggers: {
+        list: async () => emptySnapshot(),
+        listTemplates: async () => ({ updatedAt: timestamp, templates: [] }),
+      },
     } as unknown as ControlPlaneClient;
     const store = new MobileTriggerStore();
     const controller = new MobileTriggerController('cp-disabled-auth', client, store);
@@ -53,5 +150,162 @@ describe('mobile triggers', () => {
     await controller.start();
 
     expect(store.state('cp-disabled-auth')).toEqual(expect.objectContaining({ phase: 'ready', canMutate: true }));
+  });
+
+  test('keeps session trigger projections current from snapshots and revision deltas', async () => {
+    const calls: unknown[][] = [];
+    const client = {
+      auth: { session: async () => ({ mode: 'disabled', enabled: false, requiresBootstrap: false, authenticated: true }) },
+      triggers: {
+        list: async () => emptySnapshot(),
+        listTemplates: async () => ({ updatedAt: timestamp, templates: [] }),
+        listSessionTriggers: async (instanceId: string, sessionId: string) => {
+          calls.push(['snapshot', instanceId, sessionId]);
+          return { revision: 2, sessionId, triggers: [sessionTrigger('stg_a')] };
+        },
+        syncSessionTriggers: async (instanceId: string, sessionId: string, sinceRevision: number) => {
+          calls.push(['delta', instanceId, sessionId, sinceRevision]);
+          return {
+            revision: 4,
+            sessionId,
+            sinceRevision,
+            syncRequired: false,
+            upserts: [sessionTrigger('stg_a', 'Updated'), sessionTrigger('stg_b')],
+            removedSessionTriggerIds: [],
+          };
+        },
+      },
+    } as unknown as ControlPlaneClient;
+    const store = new MobileTriggerStore();
+    const controller = new MobileTriggerController('cp-session', client, store);
+    await controller.start();
+    controller.openSession('instance-a', 'session-a');
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(store.sessionState('cp-session', 'instance-a', 'session-a')).toEqual(expect.objectContaining({ phase: 'ready', projection: expect.objectContaining({ revision: 2 }) }));
+
+    controller.applyEvent({
+      type: 'trigger.session.changed',
+      topic: 'triggers',
+      payload: { instanceId: 'instance-a', sessionId: 'session-a', sessionTriggerId: 'stg_a', revision: 1, change: 'updated' },
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(calls).toEqual([['snapshot', 'instance-a', 'session-a']]);
+
+    controller.applyEvent({
+      type: 'trigger.session.changed',
+      topic: 'triggers',
+      payload: { instanceId: 'instance-a', sessionId: 'session-a', sessionTriggerId: 'stg_a', revision: 4, change: 'updated' },
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(store.sessionTriggers('cp-session', 'instance-a', 'session-a').map((entry) => [entry.sessionTriggerId, entry.name])).toEqual([
+      ['stg_a', 'Updated'],
+      ['stg_b', 'stg_b'],
+    ]);
+    expect(calls).toEqual([
+      ['snapshot', 'instance-a', 'session-a'],
+      ['delta', 'instance-a', 'session-a', 2],
+    ]);
+    controller.closeSession('instance-a', 'session-a');
+    expect(store.sessionState('cp-session', 'instance-a', 'session-a').projection).toBeUndefined();
+    controller.stop();
+  });
+
+  test('keeps the v1 fallback only for a missing template endpoint', async () => {
+    const unbindSession = jest.fn(async () => ({ deleted: true, sessionTriggerIds: [] }));
+    const removeSessionTrigger = jest.fn(async () => ({ deleted: true, sessionTriggerId: 'deployment_1' }));
+    const client = {
+      auth: { session: async () => ({ mode: 'disabled', enabled: false, requiresBootstrap: false, authenticated: true }) },
+      triggers: {
+        list: async () => emptySnapshot(),
+        listTemplates: async () => { throw new MobileControlPlaneTransportError('NOT_FOUND', 'Not found', false, 404); },
+        unbindSession,
+        removeSessionTrigger,
+      },
+    } as unknown as ControlPlaneClient;
+    const store = new MobileTriggerStore();
+    const controller = new MobileTriggerController('cp-legacy-templates', client, store);
+    await controller.start();
+    expect(store.state('cp-legacy-templates').phase).toBe('ready');
+    expect(store.state('cp-legacy-templates').templates).toBeUndefined();
+    await controller.unbindSession('instance-a', 'session-a', 'trg_00000001', 'deployment_1');
+    expect(unbindSession).toHaveBeenCalledWith('instance-a', 'session-a', 'trg_00000001');
+    expect(removeSessionTrigger).not.toHaveBeenCalled();
+    controller.stop();
+
+    const failedClient = {
+      auth: { session: async () => ({ mode: 'disabled', enabled: false, requiresBootstrap: false, authenticated: true }) },
+      triggers: {
+        list: async () => emptySnapshot(),
+        listTemplates: async () => { throw new MobileControlPlaneTransportError('INTERNAL_ERROR', 'Server failed', true, 500); },
+      },
+    } as unknown as ControlPlaneClient;
+    const failedStore = new MobileTriggerStore();
+    const failed = new MobileTriggerController('cp-template-failure', failedClient, failedStore);
+    await expect(failed.start()).rejects.toThrow('Server failed');
+    expect(failedStore.state('cp-template-failure').phase).toBe('error');
+    failed.stop();
+  });
+
+  test('reconnect recovers a watched session instead of reusing the stopped generation request', async () => {
+    let resolveFirst!: (value: unknown) => void;
+    let resolveSecond!: (value: unknown) => void;
+    const first = new Promise((resolve) => { resolveFirst = resolve; });
+    const second = new Promise((resolve) => { resolveSecond = resolve; });
+    let snapshots = 0;
+    const client = {
+      auth: { session: async () => ({ mode: 'disabled', enabled: false, requiresBootstrap: false, authenticated: true }) },
+      triggers: {
+        list: async () => emptySnapshot(),
+        listTemplates: async () => ({ updatedAt: timestamp, templates: [] }),
+        listSessionTriggers: async (_instanceId: string, sessionId: string) => {
+          snapshots += 1;
+          return snapshots === 1
+            ? first
+            : second;
+        },
+        syncSessionTriggers: async (_instanceId: string, sessionId: string, sinceRevision: number) => ({
+          revision: sinceRevision,
+          sessionId,
+          sinceRevision,
+          syncRequired: false,
+          upserts: [],
+          removedSessionTriggerIds: [],
+        }),
+      },
+    } as unknown as ControlPlaneClient;
+    const store = new MobileTriggerStore();
+    const controller = new MobileTriggerController('cp-session-reconnect', client, store);
+    await controller.start();
+    controller.openSession('instance-a', 'session-a');
+    await new Promise((resolve) => setImmediate(resolve));
+
+    controller.offline();
+    const reconnecting = controller.start();
+    await new Promise((resolve) => setImmediate(resolve));
+    resolveSecond({ revision: 2, sessionId: 'session-a', triggers: [sessionTrigger('stg_new')] });
+    await reconnecting;
+
+    expect(snapshots).toBe(2);
+    expect(store.sessionState('cp-session-reconnect', 'instance-a', 'session-a')).toEqual(expect.objectContaining({
+      phase: 'ready',
+      projection: expect.objectContaining({ revision: 2 }),
+    }));
+
+    resolveFirst({ revision: 1, sessionId: 'session-a', triggers: [sessionTrigger('stg_stale')] });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(store.sessionTriggers('cp-session-reconnect', 'instance-a', 'session-a').map((entry) => entry.sessionTriggerId)).toEqual(['stg_new']);
+    controller.stop();
+  });
+
+  test('clearing a profile notifies subscribers even when only session state exists', () => {
+    const store = new MobileTriggerStore();
+    const listener = jest.fn();
+    store.subscribe('cp-session-only', listener);
+    store.sessionState('cp-session-only', 'instance-a', 'session-a');
+
+    store.clearProfile('cp-session-only');
+
+    expect(store.sessionState('cp-session-only', 'instance-a', 'session-a').phase).toBe('idle');
+    expect(listener).toHaveBeenCalledTimes(1);
   });
 });

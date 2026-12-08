@@ -1,5 +1,6 @@
 import { AI_SESSION_AGENT_TOOL_NAMES, type AiSessionAgentToolName } from "@task-handoff/protocol/ai-session-agent-tools";
 import { BROWSER_AGENT_TOOL_NAMES } from "@task-handoff/protocol/browser-agent-tools";
+import { SESSION_TRIGGER_AGENT_TOOL_NAMES } from "@task-handoff/protocol/session-trigger-agent-tools";
 import { THCTL_INSTANCE_AGENT_TOOL_NAMES } from "@task-handoff/protocol/thctl-instance-agent-tools";
 
 const SCOPED_AGENT_TOOLS_SUPPORTED = new Set(["codex", "opencode"]);
@@ -23,6 +24,7 @@ export function resolveGlobalAgentTools(input: {
   return uniqueAgentTools([
     ...input.thMiniAppTools,
     ...BROWSER_AGENT_TOOL_NAMES,
+    ...SESSION_TRIGGER_AGENT_TOOL_NAMES,
     ...(input.thctlInstanceConnectionsReady ? THCTL_INSTANCE_AGENT_TOOL_NAMES : []),
   ]);
 }

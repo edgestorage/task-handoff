@@ -1,0 +1,115 @@
+{
+  "instanceId": "inst_test",
+  "story": "story-one",
+  "target": {
+    "id": "ses_target",
+    "storyId": "story-one",
+    "agent": "codex",
+    "status": "idle",
+    "phase": "responding"
+  },
+  "source": {
+    "id": "ses_source",
+    "storyId": "story-one",
+    "agent": "codex",
+    "status": "running",
+    "phase": "responding"
+  },
+  "timeline": [
+    {
+      "label": "history",
+      "offsetMs": -1000,
+      "sessionId": "ses_source",
+      "item": {
+        "type": "ai-message",
+        "id": "msg_history",
+        "turnId": "turn_history",
+        "text": "history body"
+      }
+    },
+    {
+      "label": "user",
+      "offsetMs": 1000,
+      "sessionId": "ses_source",
+      "item": {
+        "type": "user-message",
+        "id": "msg_user",
+        "turnId": "turn_one",
+        "text": "user body"
+      }
+    },
+    {
+      "label": "delta",
+      "offsetMs": 1500,
+      "sessionId": "ses_source",
+      "item": {
+        "type": "ai-message-delta",
+        "id": "msg_reply_one",
+        "turnId": "turn_one",
+        "text": "streamed fragment"
+      }
+    },
+    {
+      "label": "complete",
+      "offsetMs": 2000,
+      "sessionId": "ses_source",
+      "item": {
+        "type": "ai-message",
+        "id": "msg_reply_one",
+        "turnId": "turn_one",
+        "text": "private reply body"
+      }
+    },
+    {
+      "label": "duplicate",
+      "offsetMs": 3000,
+      "sessionId": "ses_source",
+      "item": {
+        "type": "ai-message",
+        "id": "msg_reply_one",
+        "turnId": "turn_one",
+        "text": "private reply body"
+      }
+    },
+    {
+      "label": "other-session",
+      "offsetMs": 3500,
+      "sessionId": "session-c",
+      "item": {
+        "type": "ai-message",
+        "id": "msg_other",
+        "turnId": "turn_two",
+        "text": "other session body"
+      }
+    }
+  ],
+  "authorizationRevocation": {
+    "targetStoryId": "story-two",
+    "sourceStoryId": "story-one"
+  },
+  "expected": {
+    "executions": 1,
+    "sourceEventId": "ses_source:turn_one:msg_reply_one",
+    "sourceCursor": "turn_one:msg_reply_one",
+    "summaryIncludes": [
+      "completed reply msg_reply_one",
+      "turn turn_one"
+    ],
+    "summaryExcludes": [
+      "private reply body",
+      "history body",
+      "user body",
+      "streamed fragment",
+      "other session body"
+    ],
+    "messagesExclude": [
+      "private reply body",
+      "history body",
+      "user body",
+      "streamed fragment",
+      "other session body"
+    ],
+    "completedRuns": 1,
+    "stateAfterRevocation": "paused"
+  }
+}

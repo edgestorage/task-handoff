@@ -157,7 +157,19 @@ test("trigger deployment events update the instance trigger projection and recov
 });
 
 test("trigger recovery timestamps snapshots before starting the request", () => {
-  assert.match(source, /const observedAt = new Date\(\)\.toISOString\(\);\s*try \{\s*replaceInstanceTriggerSnapshot\(queryClient, instanceId, await getControlledInstanceTriggers\(instanceId\), observedAt\)/);
+  assert.match(source, /const observedAt = new Date\(\)\.toISOString\(\);\s*try \{\s*const snapshot = await getControlledInstanceTriggers\(instanceId\);\s*triggerRevisions\.baseline\(instanceId, snapshot\.revision\);\s*replaceInstanceTriggerSnapshot\(queryClient, instanceId, snapshot, observedAt\)/);
+});
+
+test("trigger stream events stay scoped to template and session trigger caches", () => {
+  const templateHandler = source.match(/if \(event\.type === "trigger\.template\.changed"\)[\s\S]*?\n    \}/)?.[0] || "";
+  assert.match(templateHandler, /queueInvalidation\(\["control-plane-trigger-templates"\]\)/);
+  assert.match(templateHandler, /queueInvalidation\(\["control-plane-triggers"\]\)/);
+  assert.doesNotMatch(templateHandler, /recoverInstanceTriggers/);
+  assert.match(source, /event\.type === "trigger\.session\.changed" \|\| event\.type === "trigger\.run\.changed"/);
+  assert.match(source, /parseSessionTriggerRuntimeEvent\(event\.payload\)/);
+  assert.match(source, /sessionTriggerState\.applyRuntimeEvent\(runtimeEvent, sharedControlPlaneClient\)/);
+  assert.match(source, /if \(runtimeEvent\.kind === "run"\) return true;/);
+  assert.match(source, /applyInstanceSessionTriggerChange\(queryClient/);
 });
 
 test("the session stream starts only after both initial authoritative snapshots settle", () => {

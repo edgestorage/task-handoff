@@ -11,6 +11,7 @@ pub enum TriggerScheduleKind {
     Interval,
     Daily,
     Weekly,
+    Once,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -33,6 +34,13 @@ pub enum TriggerAiSessionPhase {
     Unknown,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TriggerAiSessionEvent {
+    Status,
+    Message,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(
     tag = "type",
@@ -51,6 +59,8 @@ pub enum TriggerSource {
         timezone: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         weekdays: Option<Vec<u8>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<String>,
     },
     FileChange {
         roots: Vec<String>,
@@ -67,11 +77,13 @@ pub enum TriggerSource {
         statuses: Option<Vec<TriggerAiSessionStatus>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         phases: Option<Vec<TriggerAiSessionPhase>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        events: Option<Vec<TriggerAiSessionEvent>>,
     },
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct TriggerScheduleWire {
     #[serde(rename = "type")]
     source_type: String,
@@ -88,10 +100,12 @@ struct TriggerScheduleWire {
     timezone: Option<String>,
     #[serde(default)]
     weekdays: Option<Vec<u8>>,
+    #[serde(default)]
+    at: Option<String>,
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct TriggerFileChangeWire {
     #[serde(rename = "type")]
     source_type: String,
@@ -107,7 +121,7 @@ struct TriggerFileChangeWire {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct TriggerAiSessionWire {
     #[serde(rename = "type")]
     source_type: String,
@@ -117,6 +131,8 @@ struct TriggerAiSessionWire {
     statuses: Option<Vec<TriggerAiSessionStatus>>,
     #[serde(default)]
     phases: Option<Vec<TriggerAiSessionPhase>>,
+    #[serde(default)]
+    events: Option<Vec<TriggerAiSessionEvent>>,
 }
 
 impl<'de> Deserialize<'de> for TriggerSource {
@@ -142,6 +158,7 @@ impl<'de> Deserialize<'de> for TriggerSource {
                     time_of_day: wire.time_of_day,
                     timezone: wire.timezone,
                     weekdays: wire.weekdays,
+                    at: wire.at,
                 })
             }
             "file-change" => {
@@ -167,6 +184,7 @@ impl<'de> Deserialize<'de> for TriggerSource {
                     agent: wire.agent,
                     statuses: wire.statuses,
                     phases: wire.phases,
+                    events: wire.events,
                 })
             }
             _ => Err(serde::de::Error::custom("trigger source type is invalid")),
@@ -194,6 +212,7 @@ impl TriggerSource {
             time_of_day,
             timezone,
             weekdays,
+            at,
         } = self
         else {
             return None;
@@ -220,12 +239,13 @@ impl TriggerSource {
                 time_of_day.as_deref().unwrap_or_default(),
                 timezone.as_deref().unwrap_or_default()
             ),
+            TriggerScheduleKind::Once => format!("Once at {}", at.as_deref().unwrap_or_default()),
         })
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TriggerAction {
     pub prompt_template: String,
 }
@@ -238,7 +258,7 @@ pub enum TriggerWhenBusy {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TriggerPolicy {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cooldown_ms: Option<u64>,
@@ -267,7 +287,7 @@ fn default_when_busy() -> TriggerWhenBusy {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TriggerConfig {
     pub config_hash: String,
     pub name: String,
@@ -282,7 +302,7 @@ pub struct TriggerConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TriggerTarget {
     #[serde(rename = "type")]
     pub target_type: String,
@@ -307,7 +327,7 @@ pub enum TriggerDeploymentOrigin {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TriggerDeployment {
     pub config_hash: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -347,7 +367,7 @@ pub enum TriggerRuntimeStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TriggerRuntimeState {
     pub config_hash: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -396,7 +416,7 @@ pub enum TriggerRunStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TriggerRun {
     pub id: String,
     pub config_hash: String,
@@ -417,10 +437,12 @@ pub struct TriggerRun {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TriggerIndex {
     #[serde(default = "default_schema_version")]
     pub schema_version: u8,
+    #[serde(default)]
+    pub revision: u64,
     #[serde(default)]
     pub configs: Vec<TriggerConfig>,
     #[serde(default)]
@@ -429,6 +451,8 @@ pub struct TriggerIndex {
     pub runtime: Vec<TriggerRuntimeState>,
     #[serde(default)]
     pub recent_runs: Vec<TriggerRun>,
+    #[serde(default)]
+    pub active_session_trigger_session_ids: Vec<String>,
 }
 
 fn default_schema_version() -> u8 {
@@ -439,16 +463,18 @@ impl Default for TriggerIndex {
     fn default() -> Self {
         Self {
             schema_version: default_schema_version(),
+            revision: 0,
             configs: Vec::new(),
             deployments: Vec::new(),
             runtime: Vec::new(),
             recent_runs: Vec::new(),
+            active_session_trigger_session_ids: Vec::new(),
         }
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TriggerEntry {
     pub config: TriggerConfig,
     pub deployments: Vec<TriggerDeployment>,
@@ -457,7 +483,7 @@ pub struct TriggerEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TriggerMutationResult {
     pub config: TriggerConfig,
     pub deployment: TriggerDeployment,
@@ -466,7 +492,7 @@ pub struct TriggerMutationResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TriggerSnapshotConfig {
     pub config_hash: String,
     pub config: TriggerConfig,
@@ -475,17 +501,19 @@ pub struct TriggerSnapshotConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TriggerSnapshot {
     pub enabled_count: usize,
     pub running_count: usize,
     pub error_count: usize,
     pub configs: Vec<TriggerSnapshotConfig>,
     pub recent_runs: Vec<TriggerRun>,
+    #[serde(default)]
+    pub active_session_trigger_session_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TriggerPolicyInput {
     #[serde(default)]
     pub cooldown_ms: Option<u64>,
@@ -496,7 +524,7 @@ pub struct TriggerPolicyInput {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TriggerDeploymentCreateInput {
     #[serde(default)]
     pub deployment_id: Option<String>,
@@ -510,7 +538,7 @@ pub struct TriggerDeploymentCreateInput {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TriggerCreateInput {
     pub name: String,
     #[serde(default)]
@@ -524,7 +552,7 @@ pub struct TriggerCreateInput {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TriggerPatchInput {
     #[serde(default)]
     pub name: Option<String>,
@@ -542,7 +570,7 @@ where
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TriggerRunInput {
     #[serde(default)]
     pub prompt_override: Option<String>,
@@ -557,6 +585,667 @@ pub struct TriggerRunInput {
 pub struct TriggerExecutionResult {
     pub run: TriggerRun,
     pub result: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ScriptTriggerSourceType {
+    Script,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptTriggerSource {
+    #[serde(rename = "type")]
+    pub source_type: ScriptTriggerSourceType,
+    pub path: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum TriggerSourceV2 {
+    Trigger(TriggerSource),
+    Script(ScriptTriggerSource),
+}
+
+impl TriggerSourceV2 {
+    pub fn as_v1(&self) -> Option<&TriggerSource> {
+        match self {
+            Self::Trigger(TriggerSource::Schedule {
+                schedule_kind: TriggerScheduleKind::Once,
+                ..
+            })
+            | Self::Script(_) => None,
+            Self::Trigger(source) => Some(source),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TriggerTemplate {
+    pub template_id: String,
+    pub definition_hash: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub source: TriggerSourceV2,
+    pub action: TriggerAction,
+    #[serde(default)]
+    pub policy: TriggerPolicy,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl TriggerTemplate {
+    pub fn runtime_config(&self) -> Option<TriggerConfig> {
+        let source = self.source.as_v1()?.clone();
+        Some(TriggerConfig {
+            config_hash: self.definition_hash.clone(),
+            name: self.name.clone(),
+            description: self.description.clone(),
+            source,
+            action: self.action.clone(),
+            policy: self.policy.clone(),
+            created_at: self.created_at.clone(),
+            updated_at: self.updated_at.clone(),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TriggerTemplateRef {
+    pub template_id: String,
+    pub applied_hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TriggerSourceRef {
+    pub instance_id: String,
+    pub session_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTriggerSourceBinding {
+    pub instance_id: String,
+    pub session_trigger_id: String,
+    pub target_session_id: String,
+    pub source_ref: TriggerSourceRef,
+    pub state: SessionTriggerState,
+    pub revision: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTriggerSourceBindingList {
+    #[serde(default)]
+    pub revision: u64,
+    #[serde(default)]
+    pub bindings: Vec<SessionTriggerSourceBinding>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TriggerSourceEventKind {
+    Status,
+    Message,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TriggerSourceEvent {
+    pub source_ref: TriggerSourceRef,
+    pub event_kind: TriggerSourceEventKind,
+    pub event_id: String,
+    pub generated_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_story_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_status: Option<TriggerAiSessionStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_phase: Option<TriggerAiSessionPhase>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<TriggerAiSessionStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<TriggerAiSessionPhase>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SessionTriggerLifecycle {
+    Template,
+    Temporary,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum SessionTriggerState {
+    Active,
+    Paused,
+    Exhausted,
+    Expired,
+    Cancelled,
+    Error,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TriggerDeliveryState {
+    None,
+    Queued,
+    Written,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SessionTriggerEventType {
+    Manual,
+    Schedule,
+    FileChange,
+    AiSession,
+    Script,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SessionTriggerRunStatus {
+    Reserved,
+    Running,
+    Completed,
+    Failed,
+    Skipped,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TriggerDelivery {
+    pub request_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
+    #[serde(default = "default_delivery_state")]
+    pub state: TriggerDeliveryState,
+}
+
+fn default_delivery_state() -> TriggerDeliveryState {
+    TriggerDeliveryState::None
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTrigger {
+    pub session_trigger_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_request_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template_ref: Option<TriggerTemplateRef>,
+    pub definition_hash: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub source: TriggerSourceV2,
+    pub action: TriggerAction,
+    pub policy: TriggerPolicy,
+    pub target: TriggerTarget,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_ref: Option<TriggerSourceRef>,
+    pub lifecycle: SessionTriggerLifecycle,
+    #[serde(default = "default_session_trigger_state")]
+    pub state: SessionTriggerState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_runs: Option<u32>,
+    #[serde(default)]
+    pub runs_accepted: u32,
+    #[serde(default)]
+    pub runs_skipped: u32,
+    #[serde(default)]
+    pub active_run_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule_anchor_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_run_at: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+fn default_session_trigger_state() -> SessionTriggerState {
+    SessionTriggerState::Active
+}
+
+impl SessionTrigger {
+    pub fn is_runnable(&self) -> bool {
+        self.state == SessionTriggerState::Active
+    }
+
+    pub fn is_forked(&self) -> bool {
+        self.template_ref
+            .as_ref()
+            .is_some_and(|template_ref| template_ref.applied_hash != self.definition_hash)
+    }
+
+    pub fn runtime_config(&self) -> Option<TriggerConfig> {
+        let source = self.source.as_v1()?.clone();
+        Some(TriggerConfig {
+            config_hash: self.definition_hash.clone(),
+            name: self.name.clone(),
+            description: self.description.clone(),
+            source,
+            action: self.action.clone(),
+            policy: self.policy.clone(),
+            created_at: self.created_at.clone(),
+            updated_at: self.updated_at.clone(),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTriggerRun {
+    pub run_id: String,
+    pub session_trigger_id: String,
+    pub instance_id: String,
+    pub event_type: SessionTriggerEventType,
+    pub status: SessionTriggerRunStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_event_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_cursor: Option<String>,
+    pub target: TriggerTarget,
+    pub prompt_preview: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<TriggerDelivery>,
+    #[serde(default)]
+    pub quota_consumed: bool,
+    pub started_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TriggerTemplateSnapshot {
+    #[serde(default)]
+    pub revision: u64,
+    #[serde(default)]
+    pub templates: Vec<TriggerTemplate>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTriggerSnapshot {
+    #[serde(default)]
+    pub revision: u64,
+    pub session_id: String,
+    #[serde(default)]
+    pub triggers: Vec<SessionTrigger>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SessionTriggerChangeKind {
+    Upsert,
+    Remove,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTriggerChange {
+    pub revision: u64,
+    pub session_id: String,
+    pub session_trigger_id: String,
+    pub change: SessionTriggerChangeKind,
+}
+
+/// Persisted only for retry-safe SessionTrigger creation. It stores no prompt,
+/// source body, or action target beyond the owning session identity.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTriggerRequestReceipt {
+    pub session_id: String,
+    pub client_request_id: String,
+    pub session_trigger_id: String,
+    pub created_at: String,
+}
+
+/// Compact source-event dedupe ledger, independent from bounded run history.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTriggerSourceReceipt {
+    pub session_trigger_id: String,
+    pub dedupe_key: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTriggerDelta {
+    pub revision: u64,
+    pub session_id: String,
+    pub since_revision: u64,
+    #[serde(default)]
+    pub sync_required: bool,
+    #[serde(default)]
+    pub upserts: Vec<SessionTrigger>,
+    #[serde(default)]
+    pub removed_session_trigger_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TriggerV2Index {
+    #[serde(default = "default_trigger_v2_schema_version")]
+    pub schema_version: u8,
+    #[serde(default)]
+    pub revision: u64,
+    #[serde(default)]
+    pub templates: Vec<TriggerTemplate>,
+    #[serde(default)]
+    pub session_triggers: Vec<SessionTrigger>,
+    #[serde(default)]
+    pub runs: Vec<SessionTriggerRun>,
+    #[serde(default)]
+    pub session_trigger_changes: Vec<SessionTriggerChange>,
+    #[serde(default)]
+    pub request_receipts: Vec<SessionTriggerRequestReceipt>,
+    #[serde(default)]
+    pub source_receipts: Vec<SessionTriggerSourceReceipt>,
+}
+
+fn default_trigger_v2_schema_version() -> u8 {
+    2
+}
+
+impl Default for TriggerV2Index {
+    fn default() -> Self {
+        Self {
+            schema_version: 2,
+            revision: 0,
+            templates: Vec::new(),
+            session_triggers: Vec::new(),
+            runs: Vec::new(),
+            session_trigger_changes: Vec::new(),
+            request_receipts: Vec::new(),
+            source_receipts: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TriggerTemplateInput {
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    pub source: Option<TriggerSourceV2>,
+    pub action: TriggerAction,
+    #[serde(default)]
+    pub policy: Option<TriggerPolicyInput>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTriggerCreateInput {
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    pub source: TriggerSourceV2,
+    pub action: TriggerAction,
+    #[serde(default)]
+    pub policy: Option<TriggerPolicyInput>,
+    pub target: TriggerTarget,
+    #[serde(default)]
+    pub source_ref: Option<TriggerSourceRef>,
+    #[serde(default)]
+    pub max_runs: Option<u32>,
+    #[serde(default)]
+    pub expires_at: Option<String>,
+    #[serde(default)]
+    pub client_request_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTriggerApplyTemplateInput {
+    pub target: TriggerTarget,
+    #[serde(default)]
+    pub source_ref: Option<TriggerSourceRef>,
+    #[serde(default)]
+    pub max_runs: Option<u32>,
+    #[serde(default)]
+    pub expires_at: Option<String>,
+    #[serde(default)]
+    pub client_request_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTriggerUpdateInput {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_optional_nullable_string")]
+    pub description: Option<Option<String>>,
+    #[serde(default)]
+    pub source: Option<TriggerSourceV2>,
+    #[serde(default)]
+    pub action: Option<TriggerAction>,
+    #[serde(default)]
+    pub policy: Option<TriggerPolicyInput>,
+    #[serde(default)]
+    pub state: Option<SessionTriggerState>,
+    #[serde(default)]
+    pub max_runs: Option<u32>,
+    #[serde(default)]
+    pub expires_at: Option<String>,
+    #[serde(default)]
+    pub schedule_anchor_at: Option<String>,
+    #[serde(default)]
+    pub next_run_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTriggerRunRequest {
+    #[serde(default)]
+    pub prompt_override: Option<String>,
+    #[serde(default)]
+    pub event_summary: Option<String>,
+    #[serde(default)]
+    pub source_event_id: Option<String>,
+    #[serde(default)]
+    pub source_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTriggerMutationResult {
+    pub trigger: SessionTrigger,
+    #[serde(default)]
+    pub created: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TriggerTemplateMutationResult {
+    pub template: TriggerTemplate,
+    #[serde(default)]
+    pub created: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTriggerCandidate {
+    pub session_id: String,
+    pub session_trigger_id: String,
+    pub template_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template_name: Option<String>,
+    pub applied_hash: String,
+    pub definition_hash: String,
+    pub forked: bool,
+    pub lifecycle: SessionTriggerLifecycle,
+    pub state: SessionTriggerState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_runs: Option<u32>,
+    pub runs_accepted: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTriggerCandidateList {
+    pub revision: u64,
+    pub template_id: String,
+    #[serde(default)]
+    pub candidates: Vec<SessionTriggerCandidate>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTriggerPropagationItem {
+    pub session_id: String,
+    pub session_trigger_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTriggerPropagationInput {
+    pub source: TriggerSourceV2,
+    pub action: TriggerAction,
+    #[serde(default)]
+    pub policy: Option<TriggerPolicyInput>,
+    pub definition_hash: String,
+    #[serde(default)]
+    pub template_name: Option<String>,
+    pub items: Vec<SessionTriggerPropagationItem>,
+    #[serde(default)]
+    pub include_forked: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTriggerPropagationItemError {
+    pub code: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTriggerPropagationItemResult {
+    pub session_id: String,
+    pub session_trigger_id: String,
+    pub updated: bool,
+    #[serde(default)]
+    pub forked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<SessionTriggerPropagationItemError>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTriggerPropagationResult {
+    pub template_id: String,
+    pub definition_hash: String,
+    pub revision: u64,
+    #[serde(default)]
+    pub results: Vec<SessionTriggerPropagationItemResult>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum TriggerTemplateChange {
+    Created,
+    Updated,
+    Deleted,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum TriggerSessionChange {
+    Created,
+    Updated,
+    Removed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TriggerTemplateChangedEvent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance_id: Option<String>,
+    pub template_id: String,
+    pub definition_hash: String,
+    pub revision: u64,
+    pub change: TriggerTemplateChange,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TriggerSessionChangedEvent {
+    pub instance_id: String,
+    pub session_id: String,
+    pub session_trigger_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_ref: Option<TriggerSourceRef>,
+    pub revision: u64,
+    pub change: TriggerSessionChange,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<SessionTriggerState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifecycle: Option<SessionTriggerLifecycle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_active: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_runs: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs_accepted: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TriggerRunChangedEvent {
+    pub instance_id: String,
+    pub session_id: String,
+    pub session_trigger_id: String,
+    pub run_id: String,
+    pub revision: u64,
+    pub status: SessionTriggerRunStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_state: Option<TriggerDeliveryState>,
 }
 
 #[cfg(test)]
@@ -595,6 +1284,46 @@ mod tests {
                 "debounceMs": 1500
             })
         );
+    }
+
+    #[test]
+    fn trigger_index_presence_projection_defaults_empty_and_round_trips() {
+        let index: TriggerIndex = serde_json::from_value(json!({})).expect("default index");
+        assert!(index.active_session_trigger_session_ids.is_empty());
+        let encoded = serde_json::to_value(TriggerIndex {
+            active_session_trigger_session_ids: vec!["ses_active".to_string()],
+            ..TriggerIndex::default()
+        })
+        .expect("index json");
+        assert_eq!(
+            encoded["activeSessionTriggerSessionIds"],
+            json!(["ses_active"])
+        );
+    }
+
+    #[test]
+    fn trigger_session_event_presence_is_optional_for_legacy_producers() {
+        let legacy: TriggerSessionChangedEvent = serde_json::from_value(json!({
+            "instanceId": "inst_1",
+            "sessionId": "ses_1",
+            "sessionTriggerId": "stg_1",
+            "revision": 3,
+            "change": "updated",
+            "state": "active"
+        }))
+        .expect("legacy session event");
+        assert_eq!(legacy.session_active, None);
+
+        let current: TriggerSessionChangedEvent = serde_json::from_value(json!({
+            "instanceId": "inst_1",
+            "sessionId": "ses_1",
+            "sessionTriggerId": "stg_1",
+            "revision": 4,
+            "change": "removed",
+            "sessionActive": true
+        }))
+        .expect("current session event");
+        assert_eq!(current.session_active, Some(true));
     }
 
     #[test]

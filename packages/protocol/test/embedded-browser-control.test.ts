@@ -253,6 +253,7 @@ test("Target.getTargetInfo accepts browser-root discovery without a target id", 
   });
   assert.equal(parsed.targetInfo.type, "browser");
   assert.equal(parsed.targetInfo.targetId, "browser-root");
+  assert.equal(parsed.targetInfo.canAccessOpener, false);
 });
 
 test("Target.setAutoAttach accepts Chrome filters and requires flattened sessions", () => {
@@ -290,6 +291,7 @@ test("browser-level Target CDP reuses sourceRef and tabRef as context and target
     title: "A",
     url: "https://a.example/",
     attached: false,
+    canAccessOpener: false,
     browserContextId: "bsr_source_a",
   });
   assert.equal(EmbeddedBrowserTargetInfoSchema.parse({
@@ -343,6 +345,7 @@ test("browser-level Target methods and discovery events stay in a separate allow
         title: "A",
         url: "https://a.example/",
         attached: true,
+        canAccessOpener: false,
         browserContextId: "bsr_source_a",
       },
     },
@@ -373,6 +376,7 @@ test("browser-level Target methods and discovery events stay in a separate allow
         title: "A",
         url: "https://a.example/",
         attached: true,
+        canAccessOpener: false,
         browserContextId: "bsr_source_a",
       },
       waitingForDebugger: true,

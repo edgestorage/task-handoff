@@ -12,5 +12,6 @@ export function controlledInstanceTriggerSnapshot(index: TriggerIndex) {
       runtime: index.runtime.filter((entry) => entry.configHash === config.configHash),
     })),
     recentRuns: index.recentRuns.slice(0, 20),
+    activeSessionTriggerSessionIds: index.activeSessionTriggerSessionIds,
   };
 }

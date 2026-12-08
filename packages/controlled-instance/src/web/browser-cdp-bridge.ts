@@ -85,6 +85,7 @@ type BrowserConnection = {
   targets: Map<string, EmbeddedBrowserTargetInfo>;
   sessions: Map<string, BrowserTargetSession>;
   targetSessions: Map<string, string>;
+  autoAttachedSessions: Set<string>;
   pendingAttachments: Map<string, Promise<string>>;
   browserSessions: Set<string>;
 };
@@ -110,6 +111,7 @@ function browserTargetInfo(browserRef: string) {
     title: "",
     url: "",
     attached: true,
+    canAccessOpener: false,
   });
 }
 
@@ -352,6 +354,7 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
       if (pageByTabRef.has(session.tabRef)) continue;
       connection.sessions.delete(sessionId);
       if (connection.targetSessions.get(session.tabRef) === sessionId) connection.targetSessions.delete(session.tabRef);
+      connection.autoAttachedSessions.delete(sessionId);
       if (connection.discover || connection.autoAttach) {
         sendJson(connection.socket, {
           method: "Target.detachedFromTarget",
@@ -382,7 +385,11 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
       if (connection.discover) sendJson(connection.socket, { method: "Target.targetDestroyed", params: { targetId: tabRef } });
     }
     connection.targets = nextTargets;
-    for (const targetInfo of newTargets) void autoAttachTarget(connection, targetInfo);
+    for (const targetInfo of newTargets) {
+      // A registry event may race a target disappearing. The explicit
+      // Target.setAutoAttach path must surface attach failures instead.
+      void autoAttachTarget(connection, targetInfo).catch(() => undefined);
+    }
   };
 
   const detachTargetSessionsEverywhere = (tabRef: string, reason: string) => {
@@ -391,6 +398,7 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
       for (const [sessionId, session] of [...connection.sessions]) {
         if (session.tabRef !== tabRef) continue;
         connection.sessions.delete(sessionId);
+        connection.autoAttachedSessions.delete(sessionId);
         leases.set(session.leaseRef, session);
         if (connection.discover || connection.autoAttach) {
           sendJson(connection.socket, {
@@ -488,19 +496,44 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
     return attachment;
   };
 
-  const autoAttachTarget = async (connection: BrowserConnection, targetInfo: EmbeddedBrowserTargetInfo) => {
+  const autoAttachTarget = async (
+    connection: BrowserConnection,
+    targetInfo: EmbeddedBrowserTargetInfo,
+    options: { waitingForDebugger?: boolean } = {},
+  ) => {
     if (!connection.autoAttach || connection.closed) return false;
     if (!targetMatchesAutoAttachFilter(targetInfo, connection.autoAttach.filter)) return false;
     if (connection.targetSessions.has(targetInfo.targetId)) return false;
-    try {
-      await attachTargetSession(connection, targetInfo.targetId, {
-        emitAttached: true,
-        waitingForDebugger: connection.autoAttach.waitForDebuggerOnStart,
+    const sessionId = await attachTargetSession(connection, targetInfo.targetId, {
+      emitAttached: true,
+      waitingForDebugger: options.waitingForDebugger ?? connection.autoAttach.waitForDebuggerOnStart,
+    });
+    connection.autoAttachedSessions.add(sessionId);
+    syncDiscovery(connection);
+    return true;
+  };
+
+  const detachAutoAttachedSessions = (connection: BrowserConnection) => {
+    const sessionIds = [...connection.autoAttachedSessions];
+    connection.autoAttachedSessions.clear();
+    for (const sessionId of sessionIds) {
+      const session = connection.sessions.get(sessionId);
+      if (!session) continue;
+      connection.sessions.delete(sessionId);
+      if (connection.targetSessions.get(session.tabRef) === sessionId) {
+        const replacement = [...connection.sessions.values()].find((candidate) =>
+          candidate.tabRef === session.tabRef && candidate.leaseRef === session.leaseRef
+        );
+        if (replacement) connection.targetSessions.set(session.tabRef, replacement.sessionId);
+        else connection.targetSessions.delete(session.tabRef);
+      }
+      sendJson(connection.socket, {
+        method: "Target.detachedFromTarget",
+        params: { sessionId, targetId: session.tabRef },
       });
-      syncDiscovery(connection);
-      return true;
-    } catch {
-      return false;
+      if (![...connection.sessions.values()].some((candidate) => candidate.leaseRef === session.leaseRef)) {
+        void releaseLease(connection.sessionRef, session.leaseRef, connection.holderRef, "target.auto-detached");
+      }
     }
   };
 
@@ -684,6 +717,7 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
         }
         : undefined;
       if (!connection.autoAttach) {
+        detachAutoAttachedSessions(connection);
         respond({ id, result: {} });
         return;
       }
@@ -692,7 +726,13 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
       // acknowledgement arrives, so response-first ordering makes an immediate
       // context.pages() read observe zero pages until the async attach finishes.
       for (const page of service.allPages()) {
-        await autoAttachTarget(connection, embeddedBrowserTargetInfoFromPage(page, connection.targetSessions.has(page.tabRef)));
+        // Chrome's waitForDebuggerOnStart applies to newly created targets, not
+        // to pages that were already running when setAutoAttach was called.
+        await autoAttachTarget(
+          connection,
+          embeddedBrowserTargetInfoFromPage(page, connection.targetSessions.has(page.tabRef)),
+          { waitingForDebugger: false },
+        );
       }
       syncDiscovery(connection);
       respond({ id, result: {} });
@@ -727,8 +767,8 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
       if (params.discover) {
         connection.discover = true;
         connection.targets = new Map();
-        respond({ id, result: {} });
         syncDiscovery(connection);
+        respond({ id, result: {} });
       } else {
         connection.discover = false;
         connection.targets.clear();
@@ -758,6 +798,7 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
       const session = sessionId ? connection.sessions.get(sessionId) : undefined;
       if (session && (!params.targetId || params.targetId === session.tabRef)) {
         connection.sessions.delete(session.sessionId);
+        connection.autoAttachedSessions.delete(session.sessionId);
         if (connection.targetSessions.get(session.tabRef) === session.sessionId) {
           const replacement = [...connection.sessions.values()].find((candidate) =>
             candidate.tabRef === session.tabRef && candidate.leaseRef === session.leaseRef
@@ -1122,6 +1163,7 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
       sessions: new Map(),
       targetSessions: new Map(),
       pendingAttachments: new Map(),
+      autoAttachedSessions: new Set(),
       browserSessions: new Set(),
     };
     browserConnections.add(connection);

@@ -29,6 +29,8 @@ mod private_model;
 mod remote_desktop;
 pub mod server;
 mod session_titles;
+mod session_trigger_agent_tools;
+mod session_trigger_sources;
 pub mod state;
 mod story_agent_tool_bridge;
 mod story_tools;

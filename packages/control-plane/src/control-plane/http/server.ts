@@ -51,6 +51,7 @@ import { controlPlaneStorePaths } from "../persistence/paths.ts";
 import { createControlPlaneDatabase } from "../persistence/database/index.ts";
 import { importLegacyP0Json } from "../persistence/database/legacy-p0-import.ts";
 import { migrateLegacyIdentityProviderSecrets } from "../persistence/database/legacy-identity-provider-import.ts";
+import { importLegacyTriggerTemplatesJson } from "../persistence/database/legacy-trigger-template-import.ts";
 import { SecretEnvelopeService } from "../persistence/secret-envelope.ts";
 import { acquireControlPlaneSingletonLock, defaultControlPlaneSingletonLockPath } from "../process/singleton-lock.ts";
 import { assertCan, assertCanAccessResolvedResource, cloudAccountAuthorization, instanceScopeAllows, type ControlPlaneActor } from "../auth/authorization.ts";
@@ -63,6 +64,7 @@ import { registerControlPlaneManagementRoutes } from "./management-routes.ts";
 import { registerInstanceProxyRoutes } from "./instance-proxy-routes.ts";
 import { InstanceShellSessionManager, registerInstanceShellRoutes } from "./instance-shell-routes.ts";
 import { ControlPlaneAiSessionAggregator } from "../sessions/ai-session-aggregator.ts";
+import { ControlPlaneSessionTriggerSourceRouter } from "../triggers/source-router.ts";
 import { StorySessionIndex } from "../sessions/story-session-index.ts";
 import { ControlPlaneAppSessionAggregator } from "../sessions/app-session-aggregator.ts";
 import { nodeAgentInstallScript } from "../nodes/install-script.ts";
@@ -558,6 +560,9 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     onWarning: (warning) => app.log.warn(warning, "legacy Control Plane P0 persistence archive deferred"),
   });
   await migrateLegacyIdentityProviderSecrets(database, secrets, paths);
+  await importLegacyTriggerTemplatesJson(database, paths, {
+    onWarning: (warning) => app.log.warn(warning, "legacy trigger template archive deferred"),
+  });
   app.addContentTypeParser("application/octet-stream", (_request, payload, done) => done(null, payload));
   const events = new ControlPlaneEventBus();
   const configuredApprovalPolicy = options.operationApprovalPolicy ?? (process.env.TASK_HANDOFF_OPERATION_APPROVAL_POLICY
@@ -1109,6 +1114,17 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
   });
   nodeEventSubscriber.start();
   for (const node of service.listNodes()) updateCenter?.refreshNode(node.id);
+  const triggerSourceRouter = new ControlPlaneSessionTriggerSourceRouter({
+    events,
+    triggers: {
+      listSessionTriggerSourceBindingDirectory: () => service.listSessionTriggerSourceBindingDirectory(),
+      forwardSessionTriggerSourceEvent: (instanceId, input) => service.forwardSessionTriggerSourceEvent(instanceId, input),
+    },
+    initialDirectory: () => service.listSessionTriggerSourceBindingDirectory({ refresh: false }),
+    listAiSessions: () => service.listAiSessions(),
+    logger: diagnosticLogger,
+  });
+  triggerSourceRouter.start();
   await app.register(cookie);
   await app.register(websocket, { options: TASK_HANDOFF_WEBSOCKET_SERVER_OPTIONS });
   app.addHook("onClose", async () => {
@@ -1122,6 +1138,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     proxyEventHub.stop();
     proxyStateSubscriber.stop();
     nodeEventSubscriber.stop();
+    triggerSourceRouter.stop();
     stopAiSessionTransientDemand();
     stopResourceMetricDemand();
     chatGateway.stopAll();

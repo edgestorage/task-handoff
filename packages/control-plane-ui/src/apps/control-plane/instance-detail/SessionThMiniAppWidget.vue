@@ -1,5 +1,11 @@
 <template>
-  <section class="session-th-mini-app-widget" :aria-label="t('sessions.widget.regionLabel')" :style="{ height: `${height}px`, minHeight: `${minHeight}px`, maxHeight: `${maxHeight}px` }">
+  <section
+    class="session-th-mini-app-widget"
+    :class="{ 'is-session-switching': switching }"
+    :aria-label="t('sessions.widget.regionLabel')"
+    :aria-hidden="switching || undefined"
+    :style="{ height: `${height}px`, minHeight: `${minHeight}px`, maxHeight: `${maxHeight}px` }"
+  >
     <header class="session-th-mini-app-widget-header">
       <div class="session-th-mini-app-widget-heading">
         <strong>{{ app?.name || t("sessions.tabs.thMiniApps") }}</strong>
@@ -52,6 +58,7 @@ const props = defineProps<{
   appRevision: number;
   instanceId: string;
   sessionId: string;
+  switching?: boolean;
 }>();
 
 const emit = defineEmits<{ dismissed: []; openTab: [appId: string] }>();
@@ -176,9 +183,15 @@ defineExpose({ processPending });
   min-width: 0;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
+  border: 1px solid var(--line-subtle);
+  border-radius: 10px;
   background: var(--surface-raised);
+  transition: opacity 140ms ease;
+}
+.session-th-mini-app-widget.is-session-switching {
+  opacity: 0;
+  pointer-events: none;
+  transition: none;
 }
 .session-th-mini-app-widget-header {
   display: flex;
@@ -186,16 +199,46 @@ defineExpose({ processPending });
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 40px;
+  min-height: 36px;
   padding: 6px 8px 6px 12px;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--line-subtle);
 }
-.session-th-mini-app-widget-heading { display: flex; min-width: 0; flex-direction: column; }
-.session-th-mini-app-widget-heading strong { overflow: hidden; color: var(--text-strong); font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-.session-th-mini-app-widget-heading small { color: var(--text-muted); font-size: 12px; font-weight: 400; }
+.session-th-mini-app-widget-heading {
+  display: flex;
+  align-items: baseline;
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  gap: 2px 6px;
+  min-width: 0;
+}
+.session-th-mini-app-widget-heading strong {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-strong);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-th-mini-app-widget-heading small {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .session-th-mini-app-widget-actions { display: flex; flex: none; align-items: center; gap: 2px; }
 .session-th-mini-app-widget-body { display: flex; flex: 1; min-height: 0; }
 .session-th-mini-app-widget-body :deep(.th-mini-app-surface) { flex: 1; }
 .session-th-mini-app-widget-state { display: flex; flex: 1; align-items: center; justify-content: center; color: var(--text-muted); font-size: 12px; }
 .session-th-mini-app-widget-error { margin: 0; padding: 8px 12px; color: var(--status-danger); font-size: 12px; }
+@media (prefers-reduced-motion: reduce) {
+  .session-th-mini-app-widget { transition: none; }
+}
 </style>

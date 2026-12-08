@@ -63,6 +63,7 @@ struct BrowserCdpConnection {
     attached: HashMap<String, EmbeddedBrowserLease>,
     browser_sessions: HashSet<String>,
     target_sessions: HashMap<String, String>,
+    auto_attached_sessions: HashSet<String>,
     main_frame_ids: Arc<Mutex<HashMap<String, String>>>,
     auto_attach: Option<BrowserAutoAttach>,
     discover: bool,
@@ -77,6 +78,7 @@ impl BrowserCdpConnection {
             attached: HashMap::new(),
             browser_sessions: HashSet::new(),
             target_sessions: HashMap::new(),
+            auto_attached_sessions: HashSet::new(),
             main_frame_ids: Arc::new(Mutex::new(HashMap::new())),
             auto_attach: None,
             discover: false,
@@ -707,9 +709,23 @@ async fn handle_browser_socket(state: AppState, socket: WebSocket, session_ref: 
                     continue;
                 }
                 prune_stale_browser_attachments(&state, &mut connection, &outbound);
-                for notification in auto_attach_new_targets(&state, &mut connection).await {
-                    if outbound.try_send(Message::Text(notification.to_string().into())).is_err() {
-                        break;
+                let wait_for_debugger = connection
+                    .auto_attach
+                    .as_ref()
+                    .is_some_and(|auto_attach| auto_attach.wait_for_debugger_on_start);
+                match auto_attach_new_targets(&state, &mut connection, wait_for_debugger).await {
+                    Ok(notifications) => {
+                        for notification in notifications {
+                            if outbound
+                                .try_send(Message::Text(notification.to_string().into()))
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!(?error, "failed to auto-attach a browser target");
                     }
                 }
                 if connection.discover {
@@ -799,8 +815,10 @@ async fn handle_browser_socket_message(
 }
 
 fn notifications_precede_response(method: &str, response: &Value) -> bool {
-    matches!(method, "Target.createTarget" | "Target.setAutoAttach")
-        && response.get("result").is_some()
+    matches!(
+        method,
+        "Target.createTarget" | "Target.setAutoAttach" | "Target.setDiscoverTargets"
+    ) && response.get("result").is_some()
 }
 
 fn start_browser_session_command(
@@ -1267,7 +1285,20 @@ async fn dispatch_browser_target_command(
                 wait_for_debugger_on_start: params.wait_for_debugger_on_start,
                 filter: params.filter,
             });
-            let notifications = auto_attach_new_targets(state, connection).await;
+            if connection.auto_attach.is_none() {
+                let notifications = detach_auto_attached_targets(state, connection).await;
+                return (
+                    json!({
+                        "id": id,
+                        "result": EmbeddedBrowserTargetSetAutoAttachResult {},
+                    }),
+                    notifications,
+                );
+            }
+            let notifications = match auto_attach_new_targets(state, connection, false).await {
+                Ok(notifications) => notifications,
+                Err(error) => return (browser_error_value(id.clone(), &error), Vec::new()),
+            };
             (
                 json!({
                     "id": id,
@@ -1368,6 +1399,7 @@ async fn dispatch_browser_target_command(
                     Vec::new(),
                 );
             }
+            connection.auto_attached_sessions.remove(&session_id);
             let mut release_lease =
                 connection.target_sessions.get(&lease.tab_ref) == Some(&session_id);
             if release_lease {
@@ -1443,6 +1475,7 @@ async fn dispatch_browser_target_command(
                 .collect::<Vec<_>>();
             for (session_id, lease) in detached {
                 connection.attached.remove(&session_id);
+                connection.auto_attached_sessions.remove(&session_id);
                 connection
                     .main_frame_ids
                     .lock()
@@ -1666,12 +1699,17 @@ async fn dispatch_browser_target_command(
                 };
             connection.discover = params.discover;
             connection.known_targets.clear();
+            let notifications = if params.discover {
+                discovery_notifications(state, connection)
+            } else {
+                Vec::new()
+            };
             (
                 json!({
                     "id": id,
                     "result": EmbeddedBrowserTargetSetDiscoverTargetsResult {},
                 }),
-                Vec::new(),
+                notifications,
             )
         }
         _ => (
@@ -1895,9 +1933,10 @@ async fn prefetch_main_frame_id(state: &AppState, lease: &EmbeddedBrowserLease) 
 async fn auto_attach_new_targets(
     state: &AppState,
     connection: &mut BrowserCdpConnection,
-) -> Vec<Value> {
+    waiting_for_debugger: bool,
+) -> Result<Vec<Value>, BrowserControlError> {
     let Some(auto_attach) = connection.auto_attach.clone() else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let mut notifications = Vec::new();
     for page in state.browser_control.all_pages() {
@@ -1908,14 +1947,66 @@ async fn auto_attach_new_targets(
         if !target_matches_auto_attach_filter(&target_info, auto_attach.filter.as_deref()) {
             continue;
         }
-        let Ok(session_id) = ensure_target_session(state, connection, &page.tab_ref).await else {
-            continue;
-        };
+        let session_id = ensure_target_session(state, connection, &page.tab_ref).await?;
+        connection.auto_attached_sessions.insert(session_id.clone());
         notifications.push(attached_notification(
             &session_id,
             &EmbeddedBrowserTargetInfo::from_page(&page, true),
-            auto_attach.wait_for_debugger_on_start,
+            waiting_for_debugger,
         ));
+    }
+    Ok(notifications)
+}
+
+async fn detach_auto_attached_targets(
+    state: &AppState,
+    connection: &mut BrowserCdpConnection,
+) -> Vec<Value> {
+    let session_ids = connection
+        .auto_attached_sessions
+        .drain()
+        .collect::<Vec<_>>();
+    let mut notifications = Vec::new();
+    for session_id in session_ids {
+        let Some(lease) = connection.attached.remove(&session_id) else {
+            continue;
+        };
+        connection
+            .main_frame_ids
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&session_id);
+        if connection.target_sessions.get(&lease.tab_ref) == Some(&session_id) {
+            let replacement = connection
+                .attached
+                .iter()
+                .find_map(|(candidate_id, candidate)| {
+                    (candidate_id != &session_id && candidate.lease_ref == lease.lease_ref)
+                        .then(|| candidate_id.clone())
+                });
+            if let Some(replacement) = replacement {
+                connection
+                    .target_sessions
+                    .insert(lease.tab_ref.clone(), replacement);
+            } else {
+                connection.target_sessions.remove(&lease.tab_ref);
+            }
+        }
+        notifications.push(detached_notification(&session_id, &lease.tab_ref));
+        if !connection
+            .attached
+            .values()
+            .any(|candidate| candidate.lease_ref == lease.lease_ref)
+        {
+            release_lease_holder(
+                state,
+                &connection.session_ref,
+                &connection.holder_ref,
+                &lease,
+                "target-auto-detached",
+            )
+            .await;
+        }
     }
     notifications
 }
@@ -1963,8 +2054,14 @@ fn emit_discovery_changes(
     connection: &mut BrowserCdpConnection,
     outbound: &mpsc::Sender<Message>,
 ) {
+    for notification in discovery_notifications(state, connection) {
+        let _ = outbound.try_send(Message::Text(notification.to_string().into()));
+    }
+}
+
+fn discovery_notifications(state: &AppState, connection: &mut BrowserCdpConnection) -> Vec<Value> {
     if !connection.discover {
-        return;
+        return Vec::new();
     }
     let attached: HashSet<String> = connection
         .attached
@@ -2000,9 +2097,7 @@ fn emit_discovery_changes(
         }
     }
     connection.known_targets = current;
-    for notification in notifications {
-        let _ = outbound.try_send(Message::Text(notification.to_string().into()));
-    }
+    notifications
 }
 
 async fn handle_page_socket(
@@ -2225,6 +2320,7 @@ fn prune_stale_browser_attachments(
         .collect::<Vec<_>>();
     for (session_id, lease) in stale {
         connection.attached.remove(&session_id);
+        connection.auto_attached_sessions.remove(&session_id);
         connection
             .main_frame_ids
             .lock()
@@ -2252,6 +2348,7 @@ async fn cleanup_browser_attachments(state: &AppState, connection: &mut BrowserC
         .filter(|lease| seen_leases.insert(lease.lease_ref.clone()))
         .collect::<Vec<_>>();
     connection.target_sessions.clear();
+    connection.auto_attached_sessions.clear();
     connection
         .main_frame_ids
         .lock()

@@ -208,7 +208,10 @@
                       />
                     </button>
                   </span>
-                  <span class="session-ai-compact-title">{{ session.title || displayAiSessionTitle(session, latestPromptIndex(session), t) || session.id }}</span>
+                  <span class="session-ai-compact-label">
+                    <span class="session-ai-compact-title">{{ session.title || displayAiSessionTitle(session, latestPromptIndex(session), t) || session.id }}</span>
+                    <AiSessionTriggerMark v-if="hasActiveSessionTrigger(props.instance, session.id)" />
+                  </span>
                   <span v-if="session.unread" class="session-ai-compact-unread" :aria-label="t('sessions.actions.unread')" :title="t('sessions.actions.unread')" />
                 </div>
                 <article
@@ -254,6 +257,7 @@
                     </span>
                     <span class="session-ai-state-line">
                       <strong>{{ aiSessionAppDisplayName(aiSessionAppTab(instance, session), session.agent, t) }}</strong>
+                      <AiSessionTriggerMark v-if="hasActiveSessionTrigger(props.instance, session.id)" />
                       <span v-if="!groupSessionsByPath" class="session-ai-card-workspace">
                         <span aria-hidden="true">·</span>
                         <TooltipProvider :delay-duration="120">
@@ -313,7 +317,7 @@
                 </article>
                   </ContextMenuTrigger>
                   <AiSessionCardContextMenu
-                    :bound-trigger-count="boundTriggers(session).length"
+                    :bound-trigger-count="session.id === selectedSession?.id ? selectedSessionTriggerCount : boundTriggers(session).length"
                     :has-app-session="Boolean(aiSessionAppTab(instance, session))"
                     :can-open-app="Boolean(aiSessionAppTab(instance, session) || session.actions?.openApp)"
                     :can-open-terminal="Boolean(terminalLaunchAppId)"
@@ -327,11 +331,12 @@
                     :session-id="session.id"
                     :session-name="session.title || displayAiSessionTitle(session, undefined, t) || session.id"
                     :session-path="session.cwd"
+                    :show-trigger-actions="triggerCapabilities.sessionTriggers"
                     :is-trigger-bound="(configHash) => isTriggerBound(session, configHash)"
                     :is-trigger-busy="(configHash) => triggerBusyKey === triggerActionKey(session, configHash)"
-                    :short-hash="shortHash"
+                    :short-hash="shortTriggerHash"
                     :story-target="storyTargetFor(session)"
-                    :trigger-templates="triggerTemplates"
+                    :trigger-templates="availableTriggerTemplates"
                     @close-session="closeSession(session)"
                     @mark-unread="markSessionUnread(session)"
                     @open-app="openSessionApp(session)"
@@ -1168,6 +1173,10 @@
             @continue-from-turn="forkSession(selectedSession, 'current', $event)"
             @save-as-preset="saveTurnAsPresetAction"
           />
+          <AiSessionTriggerList
+            v-if="showEndedSessionTriggerList"
+            :triggers="selectedSessionTriggers.triggers.value"
+          />
           <div
             v-if="selectedSessionRemoteDesktopLink && remoteDesktopAvailableForInstance"
             class="session-remote-desktop-card-group"
@@ -1197,6 +1206,7 @@
             :app-revision="sessionThMiniAppWidget.appRevision"
             :instance-id="instance.id"
             :session-id="sessionThMiniAppWidgetSessionId"
+            :switching="selectedSessionContentState === 'loading' || detailTransitioning"
             @open-tab="emit('openThMiniApp', instance.id, $event)"
           />
           <span ref="detailBottomAnchorEl" class="session-ai-detail-bottom-anchor" aria-hidden="true" />
@@ -1324,9 +1334,15 @@
             :next-input-suggestion="selectedNextInputSuggestion"
             :next-input-suggestion-error="selectedNextInputSuggestionError"
             :suggestion-key="`${instance.id}:${selectedSession.id}`"
+            :session-triggers="selectedSessionTriggers.triggers.value"
+            :session-trigger-templates="availableTriggerTemplates"
+            :session-triggers-busy="Boolean(sessionTriggerBusy)"
+            :session-triggers-can-mutate="triggerCapabilities.sessionTriggers"
             @cancel-edit="cancelComposerEdit"
             @command="executeSelectedSessionCommand"
+            @apply-session-trigger-template="applySelectedSessionTriggerTemplate"
             @run="runSelectedSessionAction"
+            @remove-session-trigger="removeSelectedSessionTrigger"
             @select-model="selectExistingSessionModel"
             @open-model-settings="emit('openSettings', instance.id, 'models')"
             @open-suggestion-settings="emit('openSettings', instance.id, 'ai')"
@@ -1523,6 +1539,7 @@ import MarkdownContent from "@task-handoff/web-theme/MarkdownContent.vue";
 import AiSessionCardContextMenu from "../../../components/ai-session/AiSessionCardContextMenu.vue";
 import AiSessionRenameDialog from "../../../components/ai-session/AiSessionRenameDialog.vue";
 import AiSessionCardMarks from "../../../components/ai-session/AiSessionCardMarks.vue";
+import AiSessionTriggerMark from "../../../components/ai-session/AiSessionTriggerMark.vue";
 import AiSessionStatusIndicator from "../../../components/ai-session/AiSessionStatusIndicator.vue";
 import ThctlInstanceConnectionsPopover from "./ThctlInstanceConnectionsPopover.vue";
 import AiSessionGoalBadge from "../../../components/ai-session/AiSessionGoalBadge.vue";
@@ -1531,7 +1548,7 @@ import AiAgentIcon from "../../../components/AiAgentIcon.vue";
 import { isAiAgentId, type AiAgentId } from "../../../components/aiAgentIcon";
 import AiSessionForkConfirmDialog from "../../../components/ai-session/AiSessionForkConfirmDialog.vue";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
-import { bindAiSessionTrigger, checkoutAiSessionWorkspaceBranch, closeAiSession, createAiSession, createNodeLocalFolder, editAiSessionQueuedMessage, getAiSessionHistory, getAiSessionHistoryDetail, getAiSessionWorkspace, interruptAiSession, listNodeFolderPlaces, listNodeFolderTree, listNodeLocalFolders, markAiSessionRead, markAiSessionUnread, openAiSessionApp, removeAiSessionQueuedMessage, reorderAiSessionQueuedMessages, resolveAiSessionApproval, resumeAiSession, retryAiSessionQueuedMessage, sendAiSessionMessage, setAiSessionQueuePaused, steerAiSessionQueuedMessage, unbindAiSessionTrigger, updateAiSessionModelSelection, updateAiSessionReasoningEffort, updateControlledInstance, updateNodeLocalFolder, uploadAiSessionAttachment, useControlPlaneSettingsQuery, useControlPlaneTriggersQuery, useModelsQuery, useStoriesQuery } from "../../../api/queries";
+import { checkoutAiSessionWorkspaceBranch, closeAiSession, createAiSession, createNodeLocalFolder, editAiSessionQueuedMessage, getAiSessionHistory, getAiSessionHistoryDetail, getAiSessionWorkspace, interruptAiSession, listNodeFolderPlaces, listNodeFolderTree, listNodeLocalFolders, markAiSessionRead, markAiSessionUnread, openAiSessionApp, removeAiSessionQueuedMessage, reorderAiSessionQueuedMessages, resolveAiSessionApproval, resumeAiSession, retryAiSessionQueuedMessage, sendAiSessionMessage, setAiSessionQueuePaused, steerAiSessionQueuedMessage, updateAiSessionModelSelection, updateAiSessionReasoningEffort, updateControlledInstance, updateNodeLocalFolder, uploadAiSessionAttachment, useControlPlaneSettingsQuery, useModelsQuery, useStoriesQuery } from "../../../api/queries";
 import { createRepositoryWorkspaceWorktree, getRepositoryContext } from "../../../api/repository";
 import { controlPlaneQueryKeys } from "../../../api/queryKeys.ts";
 import { executeAiSessionCommand } from "../../../api/ai-session-commands";
@@ -1549,6 +1566,7 @@ import type { AiSessionWorkspaceSelection, RepositoryAiSessionWorkspace, Reposit
 import { directoryAiSessionProviderCapability } from "@task-handoff/protocol/control-plane-directory";
 import { supportsAiSessionAttachmentOnlyMessages, supportsAiSessionMessageMentions, supportsAiSessionQueuePause, supportsAiSessionWorkspaceCheckout } from "@task-handoff/protocol/control-plane";
 import { supportsControlledInstanceThMiniAppWidgets } from "@task-handoff/protocol/control-plane";
+import { sharedControlPlaneClient } from "../../../api/sharedClient.ts";
 import { isFeatureEnabled } from "../../../lib/featureFlags";
 import SessionThMiniAppWidget from "./SessionThMiniAppWidget.vue";
 import { useThMiniAppWidgetStore } from "./useThMiniAppWidgetStore.ts";
@@ -1558,7 +1576,10 @@ import { supportedAiSessionReasoningEfforts } from "../../../components/ai-sessi
 import { sameModelSelectionRef } from "../../../components/ai-session/modelSelectionRef";
 import type { LaunchableApp } from "../useInstanceSessions";
 import type { InstanceAction } from "../useInstanceActions";
-import { isAiSessionTriggerDeployment, removeInstanceTriggerBinding, upsertInstanceTriggerBinding } from "../instanceTriggerCache.ts";
+import { hasActiveSessionTrigger } from "../sessionTriggerPresence.ts";
+import { useSessionTriggers } from "../useSessionTriggers";
+import { useAiSessionTriggers } from "../useAiSessionTriggers";
+import { shortTriggerHash } from "../triggerDisplay";
 import AiSessionComposer, { type AiSessionComposerAttachment } from "../../../components/ai-session/AiSessionComposer.vue";
 import AiSessionRunningTurnCapsule from "../../../components/ai-session/AiSessionRunningTurnCapsule.vue";
 import AiSessionDecisionPrompt from "../../../components/ai-session/AiSessionDecisionPrompt.vue";
@@ -1566,6 +1587,7 @@ import AiSessionHeightTransition from "../../../components/ai-session/AiSessionH
 import AiSessionQueue from "../../../components/ai-session/AiSessionQueue.vue";
 import { prepareQueuedMessageEditAttachments, queuedMessageComposerAttachments, uploadAiSessionComposerAttachment } from "../../../components/ai-session/attachmentUpload";
 import AiSessionConversationContent from "../../../components/ai-session/AiSessionConversationContent.vue";
+import AiSessionTriggerList from "../../../components/ai-session/AiSessionTriggerList.vue";
 import AiSessionCompactPrompt from "../../../components/ai-session/AiSessionCompactPrompt.vue";
 import AiSessionPromptTransition from "../../../components/ai-session/AiSessionPromptTransition.vue";
 import AiSessionStreamingMarkdown from "../../../components/ai-session/AiSessionStreamingMarkdown.vue";
@@ -1957,6 +1979,11 @@ const displayedSessionGroups = computed<AiSessionPathGroup[]>(() => groupSession
 // transition (for example running -> idle) must not make the selected session
 // disappear merely because the sidebar filter changed its membership.
 const selectedSession = computed(() => props.selectedAiSession(props.instance, visibleAiSessions.value));
+const selectedSessionTriggers = useSessionTriggers(computed(() => selectedSession.value ? {
+  instanceId: props.instance.id,
+  sessionId: selectedSession.value.id,
+} : undefined));
+const selectedSessionTriggerCount = computed(() => selectedSessionTriggers.count.value);
 const selectedSessionRemoteDesktopLink = computed(() => {
   const session = selectedSession.value;
   return session ? sessionRemoteDesktopLinkFor(props.instance.id, session.id) : undefined;
@@ -2040,6 +2067,12 @@ const effectiveTimelineViewMode = computed(() => (
     ? timelineViewMode.value
     : "compact"
 ));
+const showEndedSessionTriggerList = computed(() => {
+  const session = selectedSession.value;
+  if (!session || session.status !== "idle" || !selectedSessionTriggers.triggers.value.length) return false;
+  if (effectiveTimelineViewMode.value === "full") return true;
+  return promptIndexFor(session) >= promptCount(session) - 1;
+});
 const selectedSessionContentState = computed(() => {
   if (selectedSessionDetailState.value !== "ready" || effectiveTimelineViewMode.value === "full") {
     return selectedSessionDetailState.value;
@@ -2814,9 +2847,18 @@ const markingUnreadSessionId = ref("");
 const renameSessionTarget = ref<AiSessionSummary>();
 const openingAiSessionId = ref("");
 const { isForking, pendingBusyFork, confirmBusyFork, requestFork } = useAiSessionFork();
-const triggerBusyKey = ref("");
-const triggers = useControlPlaneTriggersQuery();
-const triggerTemplates = computed(() => triggers.data.value?.triggers || []);
+const sessionTriggerBusy = ref("");
+const {
+  boundTriggers: boundSessionTriggers,
+  isTriggerBound: isSessionTriggerBound,
+  toggleTrigger: toggleSessionTrigger,
+  triggerActionKey: sessionTriggerActionKey,
+  triggerBusyKey,
+  triggerCapabilitiesFor,
+  triggerTemplatesFor,
+} = useAiSessionTriggers();
+const triggerCapabilities = computed(() => triggerCapabilitiesFor(props.instance));
+const availableTriggerTemplates = computed(() => triggerTemplatesFor(props.instance));
 
 function updateDetailStickyThreshold() {
   if (detailScrolled.value || detailTransitioning.value) return;
@@ -4720,8 +4762,12 @@ function forkSession(session: AiSessionSummary, mode: AiSessionForkMode, through
     : undefined, (forked) => selectSession(forked.id), throughTurnId);
 }
 
+function sessionTriggerTarget(session: AiSessionSummary) {
+  return { instance: props.instance, session };
+}
+
 function boundTriggers(session: AiSessionSummary) {
-  return (props.instance.triggers?.configs || []).flatMap((entry) => entry.deployments.filter((deployment) => isAiSessionTriggerDeployment(deployment, session.id)));
+  return boundSessionTriggers(sessionTriggerTarget(session));
 }
 
 function parentSessionLabel(session: AiSessionSummary) {
@@ -4732,35 +4778,44 @@ function parentSessionLabel(session: AiSessionSummary) {
 }
 
 function isTriggerBound(session: AiSessionSummary, configHash: string) {
-  return boundTriggers(session).some((deployment) => deployment.configHash === configHash);
+  return isSessionTriggerBound(sessionTriggerTarget(session), configHash);
 }
 
 function triggerActionKey(session: AiSessionSummary, configHash: string) {
-  return `${props.instance.id}:${session.id}:${configHash}`;
+  return sessionTriggerActionKey(sessionTriggerTarget(session), configHash);
 }
 
 async function toggleTrigger(session: AiSessionSummary, configHash: string) {
-  const key = triggerActionKey(session, configHash);
-  if (triggerBusyKey.value) {
-    return;
-  }
-  triggerBusyKey.value = key;
+  await toggleSessionTrigger(sessionTriggerTarget(session), configHash);
+  if (session.id === selectedSession.value?.id) await selectedSessionTriggers.refresh();
+}
+
+async function applySelectedSessionTriggerTemplate(templateId: string) {
+  if (!selectedSession.value || sessionTriggerBusy.value) return;
+  sessionTriggerBusy.value = `apply:${templateId}`;
   try {
-    if (isTriggerBound(session, configHash)) {
-      await unbindAiSessionTrigger(props.instance.id, session.id, configHash);
-      removeInstanceTriggerBinding(queryClient, props.instance.id, session.id, configHash);
-    } else {
-      const created = await bindAiSessionTrigger(props.instance.id, session.id, configHash);
-      upsertInstanceTriggerBinding(queryClient, props.instance.id, created);
-    }
-    await queryClient.invalidateQueries({ queryKey: ["control-plane-triggers"] });
+    await selectedSessionTriggers.applyTemplate(templateId, {
+      target: { type: "ai-session", aiSessionId: selectedSession.value.id },
+    });
+    showControlPlaneToast(t("triggers.session.applied"), "success");
+  } catch (error) {
+    showControlPlaneToast(translateApiError(error, t, t("triggers.session.actionFailed")), "error");
   } finally {
-    triggerBusyKey.value = "";
+    sessionTriggerBusy.value = "";
   }
 }
 
-function shortHash(value: string) {
-  return value.length > 14 ? `${value.slice(0, 10)}...` : value;
+async function removeSelectedSessionTrigger(sessionTriggerId: string) {
+  if (sessionTriggerBusy.value) return;
+  sessionTriggerBusy.value = `remove:${sessionTriggerId}`;
+  try {
+    await selectedSessionTriggers.remove(sessionTriggerId);
+    showControlPlaneToast(t("triggers.session.removed"), "success");
+  } catch (error) {
+    showControlPlaneToast(translateApiError(error, t, t("triggers.session.actionFailed")), "error");
+  } finally {
+    sessionTriggerBusy.value = "";
+  }
 }
 
 function syncComposerOffset() {

@@ -22,12 +22,14 @@ import { AiSessionEventType as ProtocolAiSessionEventType, AiSessionTimelineItem
 import { safeParseResponse } from "@task-handoff/protocol/response-validation";
 import { ThctlInstanceConnectionsChangedEventSchema, type ThctlInstanceConnectionsChangedEvent } from "@task-handoff/protocol/thctl-instance-connections";
 import { ControlPlaneNodeFleetUpdatedEventSchema } from "@task-handoff/protocol/control-plane-directory";
-import { ControlPlaneAiSessionTriggerBoundEventSchema, ControlPlaneAiSessionTriggerUnboundEventSchema } from "@task-handoff/protocol/triggers";
+import { ControlPlaneAiSessionTriggerBoundEventSchema, ControlPlaneAiSessionTriggerUnboundEventSchema, TriggerIndexSchema, TriggerTemplateChangedEventSchema } from "@task-handoff/protocol/triggers";
+import { parseSessionTriggerRuntimeEvent } from "@task-handoff/control-plane-client";
 import type { SessionStreamDescriptor } from "@task-handoff/protocol/events";
 import type { AppManagementEvent } from "../../api/types";
 import type { InstanceResourceMetrics } from "../../api/types";
 import type { InstanceTriggerMutationResult } from "../../api/types";
 import type { InstanceBoardPayload } from "../../api/types";
+import type { TriggerConfig as UiTriggerConfig } from "../../api/types";
 import { controlPlaneQueryKeys } from "../../api/queryKeys.ts";
 import { getControlledInstanceTriggers } from "../../api/queries.ts";
 import { controlPlaneDomainQueryKeys, type ControlPlaneQueryDomain } from "../../api/queryInvalidation.ts";
@@ -41,7 +43,10 @@ import {
 } from "./instance-detail/browserCreationEvents.ts";
 import { recordAiSessionRead } from "./aiSessionReadDiagnostics.ts";
 import { applyInstanceAppInventory, applyInstanceLifecycle, applyInstanceLifecycleHeartbeat, applyNodeFleetState, applyNodeStateProjection } from "./instanceLifecycleCache.ts";
-import { removeInstanceTriggerBinding, replaceInstanceTriggerSnapshot, upsertInstanceTriggerBinding } from "./instanceTriggerCache.ts";
+import { applyInstanceSessionTriggerChange, removeInstanceTriggerBinding, replaceInstanceTriggerSnapshot, upsertInstanceTriggerBinding } from "./instanceTriggerCache.ts";
+import { TriggerRevisionTracker, triggerEventRevision } from "./triggerEventRecovery.ts";
+import { sessionTriggerState } from "./sessionTriggerState.ts";
+import { sharedControlPlaneClient } from "../../api/sharedClient.ts";
 import { appManagementEventChangesInstanceInventory, controlPlaneEventDomains } from "./eventInvalidation.ts";
 import { aiSessionMessageDeltaDemand, aiSessionTimelineDemand } from "./useAiSessionEventDemand.ts";
 import {
@@ -168,6 +173,7 @@ export function useControlPlaneEvents(input: {
   ));
   let hasOpened = false;
   const seenTransientEventIds = new Set<string>();
+  const triggerRevisions = new TriggerRevisionTracker();
   const messageSubscriptions = new Map<string, {
     requestId: string;
     confirmed: boolean;
@@ -211,6 +217,7 @@ export function useControlPlaneEvents(input: {
       const recovering = hasOpened;
       hasOpened = true;
       const instanceId = toValue(input.instanceId || "");
+      triggerRevisions.reset(instanceId || undefined);
       sendSubscription(current);
       startKeepalive(current);
       for (const recovery of authoritativeRecoveries) void recovery.start();
@@ -221,6 +228,7 @@ export function useControlPlaneEvents(input: {
       for (const triggerInstanceId of cachedInstanceIds(instanceId)) {
         void recoverInstanceTriggers(triggerInstanceId);
       }
+      void sessionTriggerState.recoverOpen(sharedControlPlaneClient);
       if (recovering) input.aiSessions.recoverTimelineItems();
     });
     current.addEventListener("message", (event) => {
@@ -232,6 +240,7 @@ export function useControlPlaneEvents(input: {
       input.onAuthoritativeState?.(false, event.code === 4001);
       stopKeepalive();
       stopAuthoritativeRecovery();
+      sessionTriggerState.reset();
       socket = undefined;
       if (!closing && !reconnectTimer) {
         const { delay } = reconnectBackoff.next();
@@ -449,11 +458,77 @@ export function useControlPlaneEvents(input: {
       const unbound = safeParseResponse(ControlPlaneAiSessionTriggerUnboundEventSchema, event.payload);
       if (!unbound.success) return false;
       removeInstanceTriggerBinding(queryClient, unbound.data.instanceId, unbound.data.sessionId, unbound.data.configHash);
+      void recoverInstanceTriggers(unbound.data.instanceId);
       queueInvalidation(["control-plane-triggers"]);
       return true;
     }
+    if (event.type === "trigger.template.changed") {
+      if (!safeParseResponse(TriggerTemplateChangedEventSchema, event.payload).success) return false;
+      queueInvalidation(["control-plane-trigger-templates"]);
+      queueInvalidation(["control-plane-triggers"]);
+      return true;
+    }
+    if (event.type === "trigger.created" || event.type === "trigger.deleted" || event.type === "trigger.applied"
+      || (event.type === "trigger.updated" && !eventInstanceId(event))) {
+      queueInvalidation(["control-plane-trigger-templates"]);
+      queueInvalidation(["control-plane-triggers"]);
+      return true;
+    }
+    if (event.type === "trigger.updated" && eventInstanceId(event)) {
+      // Compatibility for v0.0.69: older instances publish the full v1 trigger
+      // index here, and current instances retain it for legacy template/session
+      // mutations that old clients still consume. Keep the typed full recovery
+      // until that support window ends; current run/presence traffic uses the
+      // revisioned trigger events below instead.
+      const snapshot = safeParseResponse(TriggerIndexSchema, event.payload);
+      if (snapshot.success) {
+        replaceInstanceTriggerSnapshot(queryClient, eventInstanceId(event)!, {
+          schemaVersion: 1,
+          revision: snapshot.data.revision,
+          activeSessionTriggerSessionIds: snapshot.data.activeSessionTriggerSessionIds,
+          configs: snapshot.data.configs.flatMap((config): UiTriggerConfig[] => (
+            config.source ? [{ ...config, source: config.source }] : []
+          )),
+          deployments: snapshot.data.deployments,
+          runtime: snapshot.data.runtime,
+          recentRuns: snapshot.data.recentRuns,
+        });
+      } else {
+        void recoverInstanceTriggers(eventInstanceId(event)!);
+      }
+      queueInvalidation(["control-plane-triggers"]);
+      return true;
+    }
+    if (event.type === "trigger.session.changed" || event.type === "trigger.run.changed") {
+      const runtimeEvent = parseSessionTriggerRuntimeEvent(event.payload);
+      if (!runtimeEvent) return false;
+      sessionTriggerState.applyRuntimeEvent(runtimeEvent, sharedControlPlaneClient);
+      if (runtimeEvent.kind === "run") return true;
+      const sessionChange = runtimeEvent.payload;
+      applyInstanceSessionTriggerChange(queryClient, {
+        instanceId: sessionChange.instanceId,
+        sessionId: sessionChange.sessionId,
+        sessionTriggerId: sessionChange.sessionTriggerId,
+        kind: sessionChange.change,
+        state: sessionChange.state,
+        sessionActive: sessionChange.sessionActive,
+      });
+      if (sessionChange.change === "created" || sessionChange.change === "removed") {
+        queueInvalidation(["control-plane-triggers"]);
+      }
+      return true;
+    }
     if (event.type?.startsWith("trigger.") && eventInstanceId(event)) {
-      void recoverInstanceTriggers(eventInstanceId(event)!);
+      const instanceId = eventInstanceId(event)!;
+      const revision = triggerEventRevision(event.payload);
+      if (revision !== undefined) {
+        const observation = triggerRevisions.observe(instanceId, revision);
+        if (!observation.accepted) return true;
+        if (observation.gap) {
+          console.warn("CONTROL_PLANE_TRIGGER_REVISION_GAP", { instanceId, revision });
+        }
+      }
+      void recoverInstanceTriggers(instanceId);
       queueInvalidation(["control-plane-triggers"]);
       return true;
     }
@@ -575,7 +650,9 @@ export function useControlPlaneEvents(input: {
   async function recoverInstanceTriggers(instanceId: string) {
     const observedAt = new Date().toISOString();
     try {
-      replaceInstanceTriggerSnapshot(queryClient, instanceId, await getControlledInstanceTriggers(instanceId), observedAt);
+      const snapshot = await getControlledInstanceTriggers(instanceId);
+      triggerRevisions.baseline(instanceId, snapshot.revision);
+      replaceInstanceTriggerSnapshot(queryClient, instanceId, snapshot, observedAt);
     } catch (error) {
       console.warn("CONTROL_PLANE_TRIGGER_RECOVERY_FAILED", { instanceId, error });
     }

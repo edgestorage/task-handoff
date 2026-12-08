@@ -36,7 +36,13 @@ import type {
 } from "@task-handoff/protocol/ai-sessions";
 import { AiSessionEventType as ProtocolAiSessionEventType } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionSubAgent as ProtocolAiSessionSubAgent } from "@task-handoff/protocol/ai-sessions";
-import type { ControlPlaneTriggerMutationFailure } from "@task-handoff/protocol/triggers";
+import type {
+  ControlPlaneTriggerMutationFailure,
+  ControlPlaneTriggerTemplate as ProtocolControlPlaneTriggerTemplate,
+  TriggerSourceV2 as ProtocolTriggerSourceV2,
+  TriggerTemplate as ProtocolTriggerTemplate,
+  TriggerTemplateInput as ProtocolTriggerTemplateInput,
+} from "@task-handoff/protocol/triggers";
 import type { ControlPlaneNodeFleetState } from "@task-handoff/protocol/control-plane-directory";
 import type {
   AppSessionDeltaResponse as ProtocolAppSessionDeltaResponse,
@@ -895,6 +901,8 @@ export type ControlledInstance = {
   };
   aiSessions: AiSessionsSnapshot;
   triggers?: {
+    revision?: number;
+    activeSessionTriggerSessionIds?: string[];
     configs: Array<{
       configHash: string;
       config: TriggerConfig;
@@ -949,12 +957,14 @@ export type {
   ManagedAppUpdateState,
 } from "@task-handoff/protocol/control-plane";
 
-export type TriggerSource =
-  | { type: "schedule"; scheduleKind?: "interval"; intervalMs: number }
-  | { type: "schedule"; scheduleKind: "daily"; timeOfDay: string; timezone: string }
-  | { type: "schedule"; scheduleKind: "weekly"; weekdays: number[]; timeOfDay: string; timezone: string }
-  | { type: "file-change"; roots: string[]; globs: string[]; ignore?: string[]; debounceMs: number }
-  | { type: "ai-session"; agent?: string; statuses?: string[]; phases?: string[] };
+export type TriggerSource = ProtocolTriggerSourceV2;
+export type TriggerTemplateSource = ProtocolTriggerSourceV2;
+export type TriggerTemplate = ProtocolTriggerTemplate;
+export type TriggerTemplateInput = ProtocolTriggerTemplateInput;
+export type ControlPlaneTriggerTemplate = ProtocolControlPlaneTriggerTemplate;
+
+export type TriggerSessionStatus = "running" | "waiting" | "idle" | "failed";
+export type TriggerSessionPhase = "thinking" | "tool" | "editing" | "approval" | "responding" | "unknown";
 
 export type TriggerTarget = { type: "ai-session"; aiSessionId: string };
 
@@ -1022,6 +1032,8 @@ export type InstanceTriggerMutationResult = {
 
 export type InstanceTriggerIndex = {
   schemaVersion: 1;
+  revision?: number;
+  activeSessionTriggerSessionIds?: string[];
   configs: TriggerConfig[];
   deployments: TriggerDeployment[];
   runtime: TriggerRuntimeState[];
@@ -1029,6 +1041,7 @@ export type InstanceTriggerIndex = {
 };
 
 export type ControlPlaneTrigger = {
+  templateId?: string;
   configHash: string;
   config: TriggerConfig;
   deploymentCount: number;
@@ -1071,7 +1084,7 @@ export type ControlPlaneAppSessions = {
 export type CreateControlPlaneTriggerInput = {
   name: string;
   description?: string;
-  source: TriggerSource;
+  source: TriggerTemplateSource;
   action: { promptTemplate: string };
   policy?: Partial<TriggerConfig["policy"]>;
 };
