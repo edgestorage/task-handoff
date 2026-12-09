@@ -515,6 +515,7 @@
           @instance-context-menu-command="handleInstanceContextMenuCommand"
           @open-browser="openStoryEmbeddedBrowser"
           @open-browser-target="openBrowserTarget"
+          @create-side-chat="createStorySideChat"
           @open-app-session="openMentionAppSession"
           @open-session="openStoryAiSessionResource"
           @select-ai-session="selectAiSessionTarget"
@@ -684,6 +685,7 @@
         @new-instance="newInstanceOpen = true"
         @open-ai-session-app="openAiSessionApp"
         @open-app-session="focusAppSessionById"
+        @open-browser="openComposerBrowser"
         @open-browser-target="openBrowserTarget"
         @open-th-mini-app="openThMiniAppFromSettings"
         @open-th-mini-apps-catalog="openActiveThMiniAppsCatalog"
@@ -843,7 +845,7 @@ import { useQueries, useQueryClient } from "@tanstack/vue-query";
 import { useEventListener } from "@vueuse/core";
 import { BookOpen, Bot, Boxes, Check, ChevronDown, CircleAlert, ClipboardCheck, Container, Download, House, Laptop, LayoutGrid, LoaderCircle, LogOut, Maximize2, Minus, PanelRight, Pause, RefreshCw, Search, Settings, UserRound, X } from "@lucide/vue";
 import "@xterm/xterm/css/xterm.css";
-import { cancelStoryDecision, checkInstanceAppUpdate, controlPlaneQueryKeys, createAiSessionSideChat, decideNodeControlPlaneTrust, decideStoryDecision, deleteAiSessionSideChat, fetchInstanceBoardPayload, getInstanceAppManagement, getInstanceResourceMetrics, installInstanceApp, instanceBoardQueryOptions, launchAppSession, listAiSessionSideChats, listNodeControlPlaneTrust, logoutControlPlane, nodeLocalFoldersQueryOptions, renameAppSession, resolveAiSessionApproval, saveEnvironmentTemplate, stopAppSession, uninstallInstanceApp, updateControlledInstance, updateInstanceApp, useAuthSessionQuery, useCloudAccountNodesQuery, useControlPlaneAiSessionsQuery, useControlPlaneAppSessionsQuery, useControlPlaneSettingsQuery, useControlPlaneStatusQuery, useCurrentAccessQuery, useInstanceBoardQuery, useInstanceDirectoryQuery, useModelsQuery, useNodesQuery } from "../../api/queries";
+import { cancelStoryDecision, checkInstanceAppUpdate, controlPlaneQueryKeys, createAiSessionSideChat, decideNodeControlPlaneTrust, decideStoryDecision, deleteAiSessionSideChat, fetchInstanceBoardPayload, getInstanceAppManagement, getInstanceResourceMetrics, installInstanceApp, instanceBoardQueryOptions, launchAppSession, listAiSessionSideChats, listNodeControlPlaneTrust, logoutControlPlane, nodeLocalFoldersQueryOptions, renameAppSession, resolveAiSessionApproval, saveEnvironmentTemplate, sendAiSessionMessage, stopAppSession, uninstallInstanceApp, updateControlledInstance, updateInstanceApp, useAuthSessionQuery, useCloudAccountNodesQuery, useControlPlaneAiSessionsQuery, useControlPlaneAppSessionsQuery, useControlPlaneSettingsQuery, useControlPlaneStatusQuery, useCurrentAccessQuery, useInstanceBoardQuery, useInstanceDirectoryQuery, useModelsQuery, useNodesQuery } from "../../api/queries";
 import { clearThMiniAppFrontendCache } from "./instance-detail/thMiniAppFrontendRuntime.ts";
 import { useThMiniAppWidgetStore } from "./instance-detail/useThMiniAppWidgetStore.ts";
 import { sharedControlPlaneClient } from "../../api/sharedClient";
@@ -3621,6 +3623,15 @@ function openStoryEmbeddedBrowser(instanceId: string, url?: string) {
   storyResourceSidebar.openBrowser(instanceId, url);
 }
 
+function openComposerBrowser(instanceId: string, url?: string) {
+  if (storyMode.value) {
+    openStoryEmbeddedBrowser(instanceId, url);
+    return;
+  }
+  if (instanceId !== activeInstanceId.value) return;
+  openBrowserTab(instanceId, url?.trim() || undefined);
+}
+
 function openStoryRepositoryWorkspace(target: RepositoryWorkspaceTabTarget & { instanceId: string }) {
   openStoryRepositoryResource(
     target.instanceId,
@@ -3656,10 +3667,11 @@ function openStoryThMiniAppsResource(instanceId: string, aiSessionId: string) {
   storyResourceSidebar.openThMiniAppCatalog(instanceId, aiSessionId);
 }
 
-async function createStorySideChat() {
-  const instanceId = storyResourceTargetInstanceId.value;
-  const parentAiSessionId = storyResourceTargetAiSessionId.value;
+async function createStorySideChat(targetInstanceId?: string, targetParentAiSessionId?: string, initialMessage?: string) {
+  const instanceId = targetInstanceId || storyResourceTargetInstanceId.value;
+  const parentAiSessionId = targetParentAiSessionId || storyResourceTargetAiSessionId.value;
   if (!instanceId || !parentAiSessionId) return;
+  if (instanceId !== storyResourceTargetInstanceId.value || parentAiSessionId !== storyResourceTargetAiSessionId.value) return;
   const pending = storyResourceSidebar.beginSideChat(instanceId, parentAiSessionId);
   if (!pending) return;
   let created: Awaited<ReturnType<typeof createAiSessionSideChat>> | undefined;
@@ -3683,7 +3695,15 @@ async function createStorySideChat() {
       return;
     }
     const retained = storyResourceSidebar.completeSideChat(pending, created.aiSessionId);
-    if (!retained) await deleteAiSessionSideChat(instanceId, parentAiSessionId, created.aiSessionId);
+    if (!retained) {
+      await deleteAiSessionSideChat(instanceId, parentAiSessionId, created.aiSessionId);
+      return;
+    }
+    if (initialMessage?.trim()) {
+      await sendAiSessionMessage(instanceId, created.aiSessionId, initialMessage.trim()).catch((error) => {
+        showToast(translateApiError(error, t, t("sessions.panel.sendFailed")), storyResourceErrorToast);
+      });
+    }
   } catch (error) {
     storyResourceSidebar.failSideChat(pending);
     if (created) await deleteAiSessionSideChat(instanceId, parentAiSessionId, created.aiSessionId).catch(() => undefined);

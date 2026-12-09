@@ -77,7 +77,7 @@ test("AI session Markdown file links are routed into File Explorer", async () =>
   assert.match(markdown, /emit\("openFile", href\)/);
   assert.match(panel, /@open-file="openMarkdownFile/);
   assert.match(panel, /emit\("openRepositoryWorkspace"/);
-  assert.match(workspace, /repositoryFileLocation\(href, props\.context\)/);
+  assert.match(workspace, /runtimeFileLocation\(href, runtimeRoot\.value\)/);
   assert.match(workspace, /void openFile\(location\)/);
 });
 

@@ -1329,6 +1329,7 @@
             :mention-open-path="(path) => openMarkdownFile(selectedSession, path)"
             :mention-reference-action="resourceMentionReferenceAction"
             :command-trigger="commandTrigger"
+            :local-actions="selectedSessionLocalActions"
             :cancel-edit-label="goalComposerEdit ? t('sessions.composer.cancelGoalEdit') : undefined"
             :editing-label="queueComposerEdit ? t('sessions.composer.editingQueuedMessage') : goalComposerEdit ? t('sessions.composer.editingGoal') : undefined"
             :session-busy="selectedSession?.status === 'running' || selectedSession?.status === 'waiting'"
@@ -1343,6 +1344,7 @@
             @cancel-edit="cancelComposerEdit"
             @command="executeSelectedSessionCommand"
             @apply-session-trigger-template="applySelectedSessionTriggerTemplate"
+            @local-command="executeSelectedSessionLocalCommand"
             @run="runSelectedSessionAction"
             @remove-session-trigger="removeSelectedSessionTrigger"
             @select-model="selectExistingSessionModel"
@@ -1566,8 +1568,8 @@ import {
 import type { StorySessionPreset } from "@task-handoff/protocol/stories";
 import { normalizeAiSessionModelSelectionCapabilities, normalizeAiSessionReasoningEffortCapabilities, supportsAiSessionHistoryResume } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import type { AiSessionWorkspaceSelection, RepositoryAiSessionWorkspace, RepositoryAiSessionWorkspaceBranch, RepositoryWorktree } from "@task-handoff/protocol/repository";
-import { directoryAiSessionProviderCapability } from "@task-handoff/protocol/control-plane-directory";
-import { supportsAiSessionAttachmentOnlyMessages, supportsAiSessionMessageMentions, supportsAiSessionQueuePause, supportsAiSessionWorkspaceCheckout } from "@task-handoff/protocol/control-plane";
+import { directoryAiSessionProviderCapability, supportsDirectoryBrowserTunnel } from "@task-handoff/protocol/control-plane-directory";
+import { supportsAiSessionAttachmentOnlyMessages, supportsAiSessionMessageMentions, supportsAiSessionQueuePause, supportsAiSessionWorkspaceCheckout, supportsBrowserTunnel } from "@task-handoff/protocol/control-plane";
 import { supportsControlledInstanceThMiniAppWidgets } from "@task-handoff/protocol/control-plane";
 import { sharedControlPlaneClient } from "../../../api/sharedClient.ts";
 import { isFeatureEnabled } from "../../../lib/featureFlags";
@@ -1584,6 +1586,7 @@ import { useSessionTriggers } from "../useSessionTriggers";
 import { useAiSessionTriggers } from "../useAiSessionTriggers";
 import { shortTriggerHash } from "../triggerDisplay";
 import AiSessionComposer, { type AiSessionComposerAttachment } from "../../../components/ai-session/AiSessionComposer.vue";
+import { aiSessionComposerLocalActions, resolveComposerBrowserUrl, type AiSessionComposerLocalActionName, type AiSessionComposerLocalCommand } from "../../../components/ai-session/composerCommandActions";
 import AiSessionRunningTurnCapsule from "../../../components/ai-session/AiSessionRunningTurnCapsule.vue";
 import AiSessionDecisionPrompt from "../../../components/ai-session/AiSessionDecisionPrompt.vue";
 import AiSessionHeightTransition from "../../../components/ai-session/AiSessionHeightTransition.vue";
@@ -1625,7 +1628,7 @@ import ControlPlaneInput from "../shared/ControlPlaneInput.vue";
 import InstanceActionMenuContent from "../shared/InstanceActionMenuContent.vue";
 import type { InstanceContextMenuCommand } from "../shared/instanceContextMenu";
 import { nodeSupportsLocalFolderNameUpdate } from "../../../api/nodeCapabilities";
-import { canOpenDesktopLocalPath, openDesktopLocalPath } from "../../../lib/desktopBridge";
+import { canOpenDesktopLocalPath, canUseDesktopBrowserContext, openDesktopLocalPath } from "../../../lib/desktopBridge";
 import { scrollHorizontalOverflow, updateHorizontalOverflowFromEvent, vHorizontalOverflow } from "../../../lib/horizontalOverflow";
 import RepositoryEnvironment from "./RepositoryEnvironment.vue";
 import NewWorktreeDialog, { type NewWorktreeSelection } from "./NewWorktreeDialog.vue";
@@ -1802,13 +1805,16 @@ const props = defineProps<{
   launchingApp?: boolean;
   nodeLocalFolders?: NodeLocalFolder[];
   selectedAiSession: (instance: InstanceBoardItem, sessions?: AiSessionSummary[]) => AiSessionSummary | undefined;
+  sideChatAvailable?: boolean;
 }>();
 const emit = defineEmits<{
   creationPresetSubmit: [draft: AiSessionCreationPresetDraft];
+  createSideChat: [instanceId: string, parentAiSessionId: string, initialMessage?: string];
   instanceContextMenuCommand: [command: InstanceContextMenuCommand];
   launchApp: [instance: InstanceBoardItem, appId: string, cwdFolderId?: string, options?: Record<string, unknown>];
   openAiSessionApp: [instance: InstanceBoardItem, session?: AiSessionSummary];
   openAppSession: [instanceId: string, sessionId: string];
+  openBrowser: [instanceId: string, url?: string];
   openBrowserTarget: [instanceId: string, targetId: string];
   openThMiniApp: [instanceId: string, appId: string];
   openRepositoryWorkspace: [target: RepositoryWorkspaceTabTarget];
@@ -2390,6 +2396,14 @@ const aiSessionLaunchableApps = computed(() => (props.launchableApps || []).filt
   return capability ? capability.actions.create === true : app.id === "codex";
 }));
 const terminalLaunchAppId = computed(() => terminalAppIdForLaunchableApps(props.launchableApps));
+const composerBrowserAvailable = computed(() => canUseDesktopBrowserContext()
+  && (supportsBrowserTunnel(props.instance.capabilities) || supportsDirectoryBrowserTunnel(props.instance.capabilities)));
+const selectedSessionLocalActions = computed<AiSessionComposerLocalActionName[]>(() => aiSessionComposerLocalActions({
+  session: selectedSession.value,
+  sideChatContext: props.sideChatAvailable === true,
+  browserAvailable: composerBrowserAvailable.value,
+  terminalAvailable: Boolean(terminalLaunchAppId.value),
+}));
 
 function modelSelectionCapability(agent: string) {
   // Controlled-instance capabilities are wrapped in the public `features` document.
@@ -3760,7 +3774,7 @@ function beginNewSession(storyId?: string) {
 }
 
 function openNewSession() {
-  beginNewSession(props.creationStoryId);
+  beginNewSession(props.creationStoryId || selectedSession.value?.storyId);
 }
 
 
@@ -4416,6 +4430,66 @@ async function executeSelectedSessionCommand(input: AiSessionCommandInput) {
   } finally {
     aiSessionActionBusy.value = false;
   }
+}
+
+async function executeSelectedSessionLocalCommand(input: AiSessionComposerLocalCommand) {
+  const session = selectedSession.value;
+  if (!session || aiSessionActionBusy.value || !selectedSessionLocalActions.value.includes(input.action)) return;
+  const clearComposer = () => {
+    clearAiSessionDraft(session.id);
+    messageDraft.value = "";
+    messageMentionBindings.value = [];
+    messageAttachments.value = [];
+  };
+  if (input.action === "browser") {
+    const target = resolveComposerBrowserUrl(input.argument);
+    if (!target.ok) {
+      showControlPlaneToast(t("sessions.browser.invalidUrl"), "error");
+      return;
+    }
+    clearComposer();
+    emit("openBrowser", props.instance.id, target.url);
+    return;
+  }
+  if (input.action === "side") {
+    clearComposer();
+    emit("createSideChat", props.instance.id, session.id, input.argument?.trim() || undefined);
+    return;
+  }
+
+  clearComposer();
+  if (input.action === "files") {
+    emit("openRepositoryWorkspace", {
+      initialView: "files",
+      ...(session.cwdFolderId ? { cwdFolderId: session.cwdFolderId } : {}),
+      sessionId: session.id,
+      sessionKind: "ai-session",
+    });
+    return;
+  }
+  if (input.action === "diff") {
+    emit("openRepositoryWorkspace", {
+      initialView: "changes",
+      page: "changes-review",
+      ...(session.cwdFolderId ? { cwdFolderId: session.cwdFolderId } : {}),
+      sessionId: session.id,
+      sessionKind: "ai-session",
+    });
+    return;
+  }
+  if (input.action === "terminal") {
+    openSessionTerminal(session);
+    return;
+  }
+  if (input.action === "fork") {
+    await forkSession(session, "current");
+    return;
+  }
+  if (input.action === "resume") {
+    await enterHistoryMode();
+    return;
+  }
+  openNewSession();
 }
 
 function executeSelectedGoalCommand(argument: "pause" | "resume" | "clear") {

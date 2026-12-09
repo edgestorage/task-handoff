@@ -4,14 +4,16 @@ import test from "node:test";
 import ts from "typescript";
 import * as vue from "vue";
 import { compileScript, parse } from "vue/compiler-sfc";
-import * as locations from "../src/apps/control-plane/instance-detail/repositoryFilePath.ts";
 import * as previews from "../src/apps/control-plane/instance-detail/repositoryPreview.ts";
+import * as runtimeFiles from "../src/apps/control-plane/instance-detail/runtimeFilePath.ts";
 import * as links from "../src/components/ai-session/markdown-link-target.ts";
 
 const componentRoot = new URL("../src/apps/control-plane/instance-detail/", import.meta.url);
 class ApiError extends Error { constructor(code) { super(code); this.code = code; } }
 const tick = async () => { await new Promise(setImmediate); await vue.nextTick(); };
 const context = { availability: "not-worktree", displayName: "project", repositoryRoot: "/workspace/project", cwdRelativePath: "session/subdir" };
+const runtimeRoot = "/workspace/project/session/subdir";
+const runtimePath = (value = "") => value ? `${runtimeRoot}/${value}` : runtimeRoot;
 const entry = (path, kind = "file") => ({ path, name: path.split("/").at(-1), kind, traversable: kind === "directory" });
 
 function mountComponent(name, initialProps, modules) {
@@ -47,18 +49,28 @@ async function workspace(t, apiOverrides = {}, propOverrides = {}) {
   globalThis.window = { setTimeout, clearTimeout };
   const calls = [];
   const api = {
-    async getRepositoryDirectory(_target, path) { calls.push(["directory", path]); return { path, entries: path ? [entry("docs/guide.md")] : [entry("docs", "directory"), entry("README.md")] }; },
-    async getRepositoryFile(_target, path) { calls.push(["text", path]); return { path, content: "# Heading\n\nBody", version: "version", byteLength: 15, mode: {} }; },
-    async getRepositoryFileContentHeaders(_target, path) { calls.push(["raw", path]); return new Headers({ "content-type": "video/mp4" }); },
-    async searchRepositoryPaths(_target, query) { return { entries: [entry(`${query}.md`)], truncated: false }; },
+    async getRuntimeFileDirectory(_target, path) {
+      calls.push(["directory", path]);
+      return {
+        path,
+        snapshotId: `snapshot:${path}`,
+        entries: path === runtimeRoot
+          ? [entry(runtimePath("docs"), "directory"), entry(runtimePath("README.md"))]
+          : [entry(runtimePath("docs/guide.md"))],
+      };
+    },
+    async getRuntimeFile(_target, path) { calls.push(["text", path]); return { path, content: "# Heading\n\nBody", version: "version", byteLength: 15, mode: {} }; },
+    async getRuntimeFileContentHeaders(_target, path) { calls.push(["raw", path]); return new Headers({ "content-type": "video/mp4" }); },
+    async searchRuntimeFiles(_target, path, query) { return { path, snapshotId: `snapshot:${path}`, entries: [entry(runtimePath(`${query}.md`))], truncated: false }; },
     ...apiOverrides,
   };
   const mounted = mountComponent("RepositoryWorkspace.vue", { context, instanceId: "instance", sessionId: "session", sessionKind: "ai-session", pathSearchSupported: true, fileContentSupported: true, ...propOverrides }, {
     "@tanstack/vue-query": { useQueryClient: () => ({ setQueryData() {} }) },
     "../../../api/client": { ApiError },
     "../../../api/repository": api,
-    "./repositoryFilePath": locations,
+    "./runtimeFilePath": runtimeFiles,
     "./repositoryPreview": previews,
+    "../workbenchSearch": { useWorkbenchOpenFiles: () => {} },
   });
   t.after(() => { mounted.stop(); globalThis.document = previousDocument; globalThis.window = previousWindow; });
   await tick();
@@ -68,42 +80,43 @@ async function workspace(t, apiOverrides = {}, propOverrides = {}) {
 test("the initial browser uses loaded root files and shares expanded/search state with the breadcrumb picker", async (t) => {
   const { state, calls } = await workspace(t);
   assert.equal(state.activeTab.value, undefined);
-  assert.deepEqual(state.breadcrumbSegments.value.map((part) => part.label), ["project"]);
-  assert.deepEqual(state.workspaceTreeNodes.value.map((node) => node.path), ["docs", "README.md"]);
-  await state.toggleDirectory(entry("docs", "directory"));
-  await state.updateBreadcrumbPicker(0, state.breadcrumbSegments.value[0], true);
-  assert.deepEqual(state.workspaceTreeNodes.value.map((node) => node.path), ["docs", "docs/guide.md", "README.md"]);
-  assert.equal(calls.filter(([type, path]) => type === "directory" && path === "").length, 1);
+  assert.deepEqual(state.breadcrumbSegments.value.map((part) => part.label), ["/", "workspace", "project", "session", "subdir"]);
+  assert.deepEqual(state.workspaceTreeNodes.value.map((node) => node.path), [runtimePath("docs"), runtimePath("README.md")]);
+  await state.toggleDirectory(entry(runtimePath("docs"), "directory"));
+  const segments = state.breadcrumbSegments.value;
+  await state.updateBreadcrumbPicker(segments.length - 1, segments.at(-1), true);
+  assert.deepEqual(state.workspaceTreeNodes.value.map((node) => node.path), [runtimePath("docs"), runtimePath("docs/guide.md"), runtimePath("README.md")]);
+  assert.equal(calls.filter(([type, path]) => type === "directory" && path === runtimeRoot).length, 1);
   state.fileSearch.value = "read";
   await new Promise((resolve) => setTimeout(resolve, 210));
-  assert.equal(state.workspaceTreeNodes.value[0].path, "read.md");
+  assert.equal(state.workspaceTreeNodes.value[0].path, runtimePath("read.md"));
   state.openBreadcrumbIndex.value = undefined;
   await tick();
   assert.equal(state.fileSearch.value, "read");
-  assert.equal(state.workspaceTreeNodes.value[0].path, "read.md");
+  assert.equal(state.workspaceTreeNodes.value[0].path, runtimePath("read.md"));
 });
 
 test("Markdown defaults to rendered preview and source-line requests always select source, including cached files", async (t) => {
   const { state, calls } = await workspace(t);
-  await state.openFile({ path: "README.md" });
+  await state.openFile({ path: runtimePath("README.md") });
   await tick();
   assert.equal(state.activeTabIsMarkdown.value, true);
   assert.equal(state.markdownView.value, "preview");
   state.setMarkdownView("source");
   assert.equal(state.markdownView.value, "source");
-  await state.openFile({ path: "README.md", line: 2 });
+  await state.openFile({ path: runtimePath("README.md"), line: 2 });
   await tick();
   state.setMarkdownView("preview");
-  await state.openFile({ path: "README.md", line: 2 });
+  await state.openFile({ path: runtimePath("README.md"), line: 2 });
   assert.equal(state.markdownView.value, "source");
   assert.equal(calls.filter(([type]) => type === "text").length, 1);
-  await state.openFile({ path: "index.ts" });
+  await state.openFile({ path: runtimePath("index.ts") });
   assert.equal(state.activeTabIsMarkdown.value, false);
 });
 
 test("media uses raw metadata instead of the text reader and chooses a viewer from the authoritative MIME", async (t) => {
   const { state, calls } = await workspace(t);
-  await state.openFile({ path: "recording.PNG" });
+  await state.openFile({ path: runtimePath("recording.PNG") });
   assert.deepEqual(calls.filter(([type]) => type === "text"), []);
   assert.equal(state.activeTab.value.kind, "media");
   assert.equal(state.activeTab.value.previewKind, "video");
@@ -112,31 +125,31 @@ test("media uses raw metadata instead of the text reader and chooses a viewer fr
 
 test("unknown binary and large text files use a download view after an explicit text-reader rejection", async (t) => {
   const { state } = await workspace(t, {
-    async getRepositoryFile() { throw new ApiError("REPOSITORY_FILE_BINARY"); },
-    async getRepositoryFileContentHeaders() { return new Headers({ "content-type": "application/octet-stream" }); },
+    async getRuntimeFile() { throw new ApiError("RUNTIME_FILES_FILE_BINARY"); },
+    async getRuntimeFileContentHeaders() { return new Headers({ "content-type": "application/octet-stream" }); },
   });
-  await state.openFile({ path: "archive.bin" });
+  await state.openFile({ path: runtimePath("archive.bin") });
   assert.equal(state.activeTab.value.previewKind, "download");
   assert.equal(state.fileOpenError.value, undefined);
 });
 
 test("v0.0.49 instances without raw-file capability keep text browsing and never receive content requests", async (t) => {
   const { state, calls } = await workspace(t, {}, { fileContentSupported: false });
-  await state.openFile({ path: "README.md" });
+  await state.openFile({ path: runtimePath("README.md") });
   assert.equal(state.activeTab.value.kind, "file");
-  await state.openFile({ path: "photo.png" });
+  await state.openFile({ path: runtimePath("photo.png") });
   assert.equal(calls.some(([type]) => type === "raw"), false);
 });
 
 test("a late media response cannot replace a subsequently selected text file", async (t) => {
   let finish;
-  const { state } = await workspace(t, { getRepositoryFileContentHeaders: () => new Promise((resolve) => { finish = resolve; }) });
-  const pending = state.openFile({ path: "movie.mp4" });
-  assert.equal(state.openingFilePath.value, "movie.mp4");
-  await state.openFile({ path: "README.md" });
+  const { state } = await workspace(t, { getRuntimeFileContentHeaders: () => new Promise((resolve) => { finish = resolve; }) });
+  const pending = state.openFile({ path: runtimePath("movie.mp4") });
+  assert.equal(state.openingFilePath.value, runtimePath("movie.mp4"));
+  await state.openFile({ path: runtimePath("README.md") });
   finish(new Headers({ "content-type": "video/mp4" }));
   await pending;
-  assert.equal(state.activeTab.value.path, "README.md");
+  assert.equal(state.activeTab.value.path, runtimePath("README.md"));
   assert.equal(state.tabs.value.length, 1);
 });
 
@@ -153,6 +166,7 @@ test("Markdown images resolve relative to the document rather than the session c
     "../../../api/repository": { repositoryFileContentUrl: (_target, path) => `/raw?${new URLSearchParams({ path })}` },
     "../../../components/ai-session/markdown-link-target": links,
     "../../../lib/desktopBridge": {},
+    "./runtimeFilePath": runtimeFiles,
   });
   t.after(mounted.stop);
   assert.equal(mounted.state.resolveImageSrc("./images/a%20b.png"), "/raw?path=docs%2Fimages%2Fa+b.png");
@@ -173,6 +187,7 @@ test("Markdown file links use the document directory and same-file source fragme
     "../../../api/repository": {},
     "../../../components/ai-session/markdown-link-target": links,
     "../../../lib/desktopBridge": {},
+    "./runtimeFilePath": runtimeFiles,
   });
   t.after(() => { mounted.stop(); globalThis.Element = previousElement; });
   const click = async (href) => {

@@ -4,7 +4,7 @@ import { useI18n } from "vue-i18n";
 import { supportsAiSessionMentionReferenceKind } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import { formatBytes, formatNumber } from "../../i18n/presentation";
 import type { SupportedLocale } from "../../i18n/locale";
-import { AppWindow, ArrowUp, Box, Check, Copy, CornerDownRight, File, FileText, Folder, Globe2, Hand, LoaderCircle, MessagesSquare, Minimize2, Pencil, Plus, Puzzle, ScanSearch, ShieldAlert, ShieldCheck, Square, SquareTerminal, Target, Trash2, TriangleAlert, WandSparkles, X, Zap } from "@lucide/vue";
+import { AppWindow, ArrowUp, Box, Check, Copy, CornerDownRight, File, FileDiff, FileText, Folder, Globe2, Hand, History, LoaderCircle, MessagesSquare, Minimize2, Pencil, Plus, Puzzle, ScanSearch, ShieldAlert, ShieldCheck, Split, Square, SquareTerminal, Target, Trash2, TriangleAlert, WandSparkles, X, Zap } from "@lucide/vue";
 import { PopoverAnchor } from "reka-ui";
 import type { AiSessionCommandInput, AiSessionPermissionMode, AiSessionReference } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionModelSelection, AiSessionNextInputSuggestion, AiSessionNextInputSuggestionError, AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
@@ -17,7 +17,16 @@ import { Popover, PopoverContent } from "../ui/popover";
 import { ScrollArea } from "../ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { insertMentionCandidate, mentionCandidateKey, mentionTokenAt, replaceMentionToken, type AiSessionMentionBinding, type ComposerMentionCandidate } from "./mentions";
-import { commandTokenAt, matchingCommands, parseAiSessionCommand, replaceCommandToken, type AiSessionCommandCandidate } from "@task-handoff/control-plane-client";
+import { parseAiSessionCommand } from "@task-handoff/control-plane-client";
+import { commandTokenAt } from "@task-handoff/control-plane-client";
+import {
+  matchingComposerCommands,
+  parseComposerLocalCommand,
+  replaceComposerCommandToken,
+  type AiSessionComposerCommandCandidate,
+  type AiSessionComposerLocalActionName,
+  type AiSessionComposerLocalCommand,
+} from "./composerCommandActions";
 import { useAiSessionMentions, type AiSessionMentionContext } from "./useAiSessionMentions";
 import { useAiSessionPermissionMode } from "../../apps/control-plane/useAiSessionPermissionMode";
 import { AI_SESSION_COMPOSER_MAX_ROWS, AI_SESSION_COMPOSER_MIN_ROWS, useAiSessionComposerMinRows } from "../../apps/control-plane/useAiSessionComposerMinRows";
@@ -67,6 +76,7 @@ const props = defineProps<{
   mentionOpenPath?: (path: string) => void;
   mentionReferenceAction?: (reference: AiSessionReference) => AiSessionMentionReferenceAction | undefined;
   commandTrigger?: string;
+  localActions?: AiSessionComposerLocalActionName[];
   sessionBusy?: boolean;
   provider?: string;
   permissionKey?: string;
@@ -103,6 +113,7 @@ const emit = defineEmits<{
   (event: "run", permissionMode?: AiSessionPermissionMode): void;
   (event: "steer"): void;
   (event: "command", value: AiSessionCommandInput): void;
+  (event: "localCommand", value: AiSessionComposerLocalCommand): void;
   (event: "cancelEdit"): void;
   (event: "selectModel", value: AiSessionModelSelection): void;
   (event: "openModelSettings"): void;
@@ -146,7 +157,9 @@ const activeMentionKey = ref("");
 const commandOpen = ref(false);
 const commandQuery = ref("");
 const activeCommandIndex = ref(0);
-const commandCandidates = computed(() => matchingCommands(commandQuery.value));
+const providerCommandsEnabled = computed(() => props.mentionContext?.provider === "codex");
+const localActions = computed(() => props.localActions || []);
+const commandCandidates = computed(() => matchingComposerCommands(commandQuery.value, props.mentionContext?.provider, localActions.value));
 const previewAttachment = ref<AiSessionComposerAttachment>();
 const pastedTextSequence = ref(0);
 const editing = computed(() => Boolean(props.editingLabel));
@@ -353,7 +366,12 @@ const actionTitle = computed(() => {
       ? t("sessions.composer.saveQueuedMessage")
       : t("sessions.composer.send");
 });
-const commandLauncherDisabled = computed(() => Boolean(editing.value || props.busy || props.modelValue.length || props.mentionContext?.provider !== "codex"));
+const commandLauncherDisabled = computed(() => Boolean(
+  editing.value
+  || props.busy
+  || props.modelValue.length
+  || (!providerCommandsEnabled.value && !localActions.value.length)
+));
 const permissionProvider = computed(() => props.provider || props.mentionContext?.provider);
 const storedPermissionMode = useAiSessionPermissionMode(
   () => props.permissionKey || (props.mentionContext?.kind === "session" ? props.mentionContext.sessionId : ""),
@@ -766,6 +784,12 @@ function handleDrop(event: DragEvent) {
 function submit() {
   if (props.submitHidden) return;
   if (!props.busy && canRun.value) {
+    const localCommand = editing.value ? undefined : parseComposerLocalCommand(props.modelValue, commandTrigger.value, localActions.value);
+    if (localCommand) {
+      emit("localCommand", localCommand);
+      retainFocusAfterAction();
+      return;
+    }
     const command = editing.value ? undefined : parseAiSessionCommand(props.modelValue, commandTrigger.value, props.mentionContext?.provider);
     if (command) {
       emit("command", command);
@@ -938,7 +962,7 @@ function updateOverlayMenu({ value, cursor, bindings }: ReturnType<typeof compos
     return;
   }
   const commandToken = commandTokenAt(value, cursor, commandTrigger.value);
-  if (commandToken && props.mentionContext?.provider === "codex") {
+  if (commandToken && (providerCommandsEnabled.value || localActions.value.length > 0)) {
     mentions.close();
     if (!commandOpen.value || commandQuery.value !== commandToken.query) activeCommandIndex.value = 0;
     commandOpen.value = true;
@@ -965,24 +989,34 @@ function openCommandMenu() {
   activeCommandIndex.value = 0;
 }
 
-function selectCommand(command: AiSessionCommandCandidate, event?: Event) {
+function selectCommand(command: AiSessionComposerCommandCandidate, event?: Event) {
   event?.preventDefault();
   if (props.busy) return;
   if (props.sessionBusy && command.requiresIdle) return;
   const draft = inputEl.value?.read();
   if (draft?.cursor === undefined) return;
   const active = commandTokenAt(draft.value, draft.cursor, commandTrigger.value);
-  const result = replaceCommandToken(draft.value, draft.cursor, commandTrigger.value, command);
+  const result = replaceComposerCommandToken(draft.value, draft.cursor, commandTrigger.value, command);
   if (!active || !result) return;
   inputEl.value?.replaceRange(active.start, active.end, result.value.slice(active.start, result.cursor));
   commandOpen.value = false;
 }
 
-function commandIcon(command: AiSessionCommandCandidate) {
-  if (command.name === "review") return ScanSearch;
-  if (command.name === "rename") return Pencil;
-  if (command.name === "goal") return Target;
-  return Minimize2;
+function commandIcon(command: AiSessionComposerCommandCandidate) {
+  if (command.kind === "provider") {
+    if (command.name === "review") return ScanSearch;
+    if (command.name === "rename") return Pencil;
+    if (command.name === "goal") return Target;
+    return Minimize2;
+  }
+  if (command.name === "side") return MessagesSquare;
+  if (command.name === "browser") return Globe2;
+  if (command.name === "files") return Folder;
+  if (command.name === "diff") return FileDiff;
+  if (command.name === "resume") return History;
+  if (command.name === "terminal") return SquareTerminal;
+  if (command.name === "fork") return Split;
+  return Plus;
 }
 
 function selectMention(candidate: ComposerMentionCandidate, event?: Event) {
@@ -1249,7 +1283,7 @@ watch(() => props.busy, (busy) => {
               <div class="ai-session-mention-popover__group-label">{{ t("sessions.composer.commands") }}</div>
               <button
                 v-for="(command, index) in commandCandidates"
-                :key="command.name"
+                :key="command.key"
                 type="button"
                 role="option"
                 class="ai-session-mention-popover__item"

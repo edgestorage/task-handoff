@@ -357,6 +357,8 @@ fn parent_missing() -> RepositoryOperationError {
 }
 
 fn atomic_write(absolute: &Path, buffer: &[u8], mode: u32) -> Result<(), RepositoryOperationError> {
+    #[cfg(not(unix))]
+    let _ = mode;
     let parent = absolute.parent().ok_or_else(parent_missing)?;
     if !parent.is_dir() {
         return Err(parent_missing());
@@ -368,11 +370,11 @@ fn atomic_write(absolute: &Path, buffer: &[u8], mode: u32) -> Result<(), Reposit
         uuid::Uuid::new_v4()
     ));
     let result = (|| -> Result<(), std::io::Error> {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temporary)?;
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options.open(&temporary)?;
         file.write_all(buffer)?;
         file.sync_all()?;
         drop(file);
@@ -425,7 +427,10 @@ fn file_mode(metadata: &fs::Metadata) -> RepositoryFileMode {
         metadata.permissions().mode() & 0o111 != 0
     };
     #[cfg(not(unix))]
-    let executable = false;
+    let executable = {
+        let _ = metadata;
+        false
+    };
     RepositoryFileMode {
         executable,
         git_mode: Some(if executable { "100755" } else { "100644" }.to_string()),
@@ -439,7 +444,10 @@ fn file_version(buffer: &[u8], metadata: &fs::Metadata) -> String {
         metadata.permissions().mode() & 0o777
     };
     #[cfg(not(unix))]
-    let mode = 0;
+    let mode = {
+        let _ = metadata;
+        0
+    };
     let mut hasher = Sha256::new();
     hasher.update(buffer);
     hasher.update(mode.to_string());

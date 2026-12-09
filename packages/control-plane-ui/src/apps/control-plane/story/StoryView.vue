@@ -231,10 +231,13 @@
             :launching-app="launchingApp"
             :node-local-folders="nodeLocalFoldersByNodeId[selectedSessionInstance?.nodeId || ''] || []"
             :selected-ai-session="selectedStorySession"
+            :side-chat-available="selectedStorySideChatAvailable"
+            @create-side-chat="(instanceId, sessionId, message) => emit('create-side-chat', instanceId, sessionId, message)"
             @instance-context-menu-command="$emit('instanceContextMenuCommand', $event)"
             @select-ai-session="(instanceId, sessionId) => $emit('select-ai-session', instanceId, sessionId)"
             @open-app-session="(instanceId, sessionId) => $emit('open-app-session', instanceId, sessionId)"
             @open-browser-target="(instanceId, targetId) => $emit('open-browser-target', instanceId, targetId)"
+            @open-browser="(instanceId, url) => emit('open-browser', instanceId, url || '')"
             @launch-app="(target, appId, cwdFolderId, options) => emit('launch-app', target, appId, cwdFolderId, options)"
             @open-ai-session-app="(target, session) => openStoryAiSessionApp(target, session)"
             @open-th-mini-app="openStoryThMiniAppWidgetTab"
@@ -696,6 +699,7 @@ import type { StoryAgentEntrySet } from "@task-handoff/protocol/story-agent-auth
 import { storySelectionKey, type StorySelection } from "./storySelection";
 import { storyDecisionSessionInstance } from "./storyDecisionSession";
 import { storyBrowserRequestKey } from "./storyBrowser";
+import { storySideChatAvailable } from "./storySideChat";
 import type { HeaderDensity } from "../useWorkbenchLayoutPreferences";
 
 const props = withDefaults(defineProps<{
@@ -730,6 +734,7 @@ const emit = defineEmits<{
   "open-browser": [instanceId: string, url: string];
   "open-browser-target": [instanceId: string, targetId: string];
   "open-app-session": [instanceId: string, sessionId: string];
+  "create-side-chat": [instanceId: string, sessionId: string, initialMessage?: string];
   "open-session": [instance: InstanceWithAiSessions, session: AiSessionSummary | undefined];
   "select-ai-session": [instanceId: string, sessionId: string];
   "open-repository-workspace": [target: RepositoryWorkspaceTabTarget & { instanceId: string }];
@@ -1574,6 +1579,12 @@ const selectedStorySession = (_instance: InstanceBoardItem, sessions?: AiSession
   const entryId = resource.entry.session.id;
   return sessions?.find((session) => session.id === entryId) || resource.entry.session;
 };
+const selectedStorySideChatAvailable = computed(() => {
+  const resource = selectedResource.value;
+  return resource?.kind === "session"
+    ? storySideChatAvailable(selectedSessionInstance.value, resource.entry.session.id)
+    : false;
+});
 const availableSessions = computed(() => {
   const story = selectedResource.value?.story;
   if (!story) return [];

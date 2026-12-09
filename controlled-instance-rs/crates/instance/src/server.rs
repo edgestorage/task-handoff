@@ -20014,6 +20014,17 @@ mod tests {
         assert_eq!(gc["data"]["removedBackendDigests"], json!([]));
         assert_eq!(gc["data"]["skippedRecent"], 0);
 
+        let previous_scope_enabled = std::env::var_os("TASK_HANDOFF_FILE_ACCESS_SCOPE_ENABLED");
+        let previous_scope_json = std::env::var_os("TASK_HANDOFF_PRIVATE_FILE_ACCESS_SCOPE_JSON");
+        let previous_private_config = std::env::var_os("TASK_HANDOFF_INSTANCE_PRIVATE_CONFIG_PATH");
+        let previous_workspace = std::env::var_os("TASK_HANDOFF_WORKSPACE");
+        std::env::set_var("TASK_HANDOFF_FILE_ACCESS_SCOPE_ENABLED", "1");
+        std::env::set_var(
+            "TASK_HANDOFF_PRIVATE_FILE_ACCESS_SCOPE_JSON",
+            r#"{"mode":"instance-directory"}"#,
+        );
+        std::env::remove_var("TASK_HANDOFF_INSTANCE_PRIVATE_CONFIG_PATH");
+        std::env::set_var("TASK_HANDOFF_WORKSPACE", &workspace);
         let outside = app
             .oneshot(
                 Request::builder()
@@ -20032,6 +20043,23 @@ mod tests {
             )
             .await
             .expect("outside response");
+        let restore = |key: &str, value: Option<std::ffi::OsString>| match value {
+            Some(value) => std::env::set_var(key, value),
+            None => std::env::remove_var(key),
+        };
+        restore(
+            "TASK_HANDOFF_FILE_ACCESS_SCOPE_ENABLED",
+            previous_scope_enabled,
+        );
+        restore(
+            "TASK_HANDOFF_PRIVATE_FILE_ACCESS_SCOPE_JSON",
+            previous_scope_json,
+        );
+        restore(
+            "TASK_HANDOFF_INSTANCE_PRIVATE_CONFIG_PATH",
+            previous_private_config,
+        );
+        restore("TASK_HANDOFF_WORKSPACE", previous_workspace);
         assert_eq!(outside.status(), StatusCode::BAD_REQUEST);
         assert_eq!(body_json(outside).await["error"]["code"], "unsafe_path");
     }

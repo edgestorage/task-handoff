@@ -287,7 +287,7 @@ test("Repository workspace opens as a session tab with a floating searchable fil
   const expandedBreadcrumbRule = workspace.match(/\[data-picker-open\] \.repository-workspace-path-segment\[data-collapsed="true"\],[\s\S]*?\{([^}]*)\}/);
   assert.ok(expandedBreadcrumbRule, "collapsed breadcrumb group must expand on hover");
   assert.doesNotMatch(expandedBreadcrumbRule[1], /background/);
-  assert.match(workspace, /searchRepositoryPaths\(target\.value, query, 100/);
+  assert.match(workspace, /searchRuntimeFiles\(target\.value, pickerRootPath\.value \|\| runtimeRoot\.value, query, 100/);
   assert.match(workspace, /function flattenLoadedDirectories/);
   assert.match(workspace, /function revealDirectory/);
   assert.doesNotMatch(workspace, /repository-workspace-sidebar|startSidebarResize|sidebarWidth/);
@@ -322,9 +322,9 @@ test("Repository workspace opens as a session tab with a floating searchable fil
   assert.match(workspace, /\.repository-workspace-main \{[^}]*grid-template-rows: minmax\(0, 1fr\)/);
   assert.match(tree, /export type RepositoryFileTreeNode/);
   assert.match(tree, /emit\("toggle", node\)/);
-  assert.match(repositoryApi, /getRepositoryDirectory/);
-  assert.match(repositoryApi, /getRepositoryFile/);
-  assert.match(repositoryApi, /searchRepositoryPaths/);
+  assert.match(repositoryApi, /getRuntimeFileDirectory/);
+  assert.match(repositoryApi, /getRuntimeFile/);
+  assert.match(repositoryApi, /searchRuntimeFiles/);
   assert.match(repositoryApi, /getRepositoryDiff/);
 });
 
@@ -357,7 +357,7 @@ test("Repository file content shows a loading state while the file is fetched", 
     workspace,
     /<section v-else-if="openingFilePath" class="repository-workspace-editor repository-workspace-file-loading">[\s\S]*repository-workspace-spin[\s\S]*repository\.workspace\.fileLoading[\s\S]*\{\{ openingFilePath \}\}/,
   );
-  assert.match(openFile, /openingFilePath\.value = entry\.path;[\s\S]*await getRepositoryFile/);
+  assert.match(openFile, /openingFilePath\.value = entry\.path;[\s\S]*await getRuntimeFile/);
   assert.match(openFile, /finally \{[\s\S]*if \(revision === fileOpenRevision\) openingFilePath\.value = undefined;/);
   assert.match(selectTab, /openingFilePath\.value = undefined;/);
   assert.match(workspace, /\.repository-workspace-file-loading-body \{ align-items: center; justify-content: center;/);
@@ -388,12 +388,12 @@ test("Repository file actions keep previews read-only and refresh stale server c
   assert.match(workspace, /repository\.workspace\.deleteTitle/);
   assert.match(workspace, /confirm: true/);
   assert.match(workspace, /refreshOpenFiles\(\)/);
-  assert.match(workspace, /Object\.assign\(tab, await getRepositoryFile\(target\.value, tab\.path\)\)/);
+  assert.match(workspace, /Object\.assign\(tab, await getRuntimeFile\(target\.value, tab\.path\)\)/);
   assert.doesNotMatch(workspace, /draft|staleServer|writeRepositoryFile/);
-  assert.match(repositoryApi, /postUrlData<RepositoryFileMutationResult>\(`\$\{repositoryTargetBasePath\(target\)\}\/files`/);
-  assert.match(repositoryApi, /putUrlData<RepositoryFileMutationResult>/);
+  assert.match(repositoryApi, /postUrlData<RuntimeFileMutationResult>\(`\$\{runtimeFileBasePath\(target\)\}\/files`/);
+  assert.match(repositoryApi, /putUrlData<RuntimeFileMutationResult>/);
   assert.match(repositoryApi, /\/files\/rename/);
-  assert.match(repositoryApi, /deleteUrlData<RepositoryFileMutationResult>/);
+  assert.match(repositoryApi, /deleteUrlData<RuntimeFileMutationResult>/);
 });
 
 test("Changes review owns versioned stage, unstage, and discard mutations", async () => {
@@ -561,10 +561,10 @@ test("Repository file manager stays usable without a Git worktree", async () => 
   ]);
 
   // Browsing and file mutations only need the server-resolved workspace root.
-  assert.match(workspace, /const gitBacked = computed\(\(\) => props\.context\.availability === "available"\)/);
+  assert.match(workspace, /const gitBacked = computed\(\(\) => props\.context\.availability === "available"\s*&& Boolean\(props\.context\.repositoryRoot\)\s*&& runtimePathWithin\(props\.context\.repositoryRoot!, currentDirectoryPath\.value\)\)/);
   assert.match(workspace, /gitBacked\.value \? getRepositoryChanges\(target\.value\) : Promise\.resolve\(undefined\)/);
   assert.match(workspace, /v-if="gitBacked"[\s\S]{0,200}repository-workspace-view-switch/);
-  assert.match(workspace, /snapshotId = changes\.value\?\.snapshotId \|\| props\.context\.snapshotId/);
+  assert.match(workspace, /expectedSnapshotId: listing\.snapshotId/);
   assert.match(workspaceTab, /<RepositoryWorkspace[\s\S]*:context="contextQuery\.data\.value"/);
 
   assert.match(environment, /const workspaceBrowsable = computed\(\(\) => Boolean\(context\.value\?\.repositoryRoot\)\)/);

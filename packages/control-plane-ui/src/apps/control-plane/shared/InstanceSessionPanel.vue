@@ -9,8 +9,11 @@
     :is-closing-all-sessions="instanceActionMenu.isClosingAllSessions"
     :is-instance-action-busy="instanceActionMenu.isInstanceActionBusy"
     :selected-ai-session="selectedAiSession"
+    :side-chat-available="sideChatAvailable"
+    @create-side-chat="(instanceId, sessionId, message) => emit('createSideChat', instanceId, sessionId, message)"
     @instance-context-menu-command="forwardCommand"
     @open-app-session="(instanceId, sessionId) => emit('openAppSession', instanceId, sessionId)"
+    @open-browser="(instanceId, url) => emit('openBrowser', instanceId, url)"
     @open-browser-target="(instanceId, targetId) => emit('openBrowserTarget', instanceId, targetId)"
     @open-th-mini-app="(instanceId, appId) => emit('openThMiniApp', instanceId, appId)"
     @select-ai-session="(instanceId, sessionId) => emit('selectAiSession', instanceId, sessionId)"
@@ -36,11 +39,14 @@ const props = defineProps<{
   instance: InstanceWithAiSessions;
   instanceActionMenu: InstanceActionMenuBindings;
   selectedAiSession: (instance: InstanceBoardItem, sessions?: AiSessionSummary[]) => AiSessionSummary | undefined;
+  sideChatAvailable?: boolean;
 }>();
 
 const emit = defineEmits<{
+  createSideChat: [instanceId: string, sessionId: string, initialMessage?: string];
   instanceContextMenuCommand: [event: InstanceContextMenuCommandEvent];
   openAppSession: [instanceId: string, sessionId: string];
+  openBrowser: [instanceId: string, url?: string];
   openBrowserTarget: [instanceId: string, targetId: string];
   openThMiniApp: [instanceId: string, appId: string];
   selectAiSession: [instanceId: string, sessionId: string];

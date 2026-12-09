@@ -717,6 +717,7 @@ test("app inventory protocol ignores unknown fields and discards stored legacy a
     aiSessionCreationMentions: false,
     aiSessionMessageMentions: false,
     aiSessionWorkspaceCheckout: false,
+    aiSessionHistorySearch: false,
     aiSessionPersistenceSettings: false,
     aiSessionNextInputSuggestion: false,
     aiSessionNextInputSuggestionReasoningEffort: false,

@@ -15,7 +15,7 @@ const matrixPath = path.join(root, "controlled-instance-rs", "docs", "http-route
 const BASELINE_HEADING = "## `v0.0.47` compatibility baseline";
 const TARGET_HEADING = "## Target-current Node extensions after `v0.0.47`";
 const BASELINE_ROUTE_COUNT = 202;
-const TARGET_ROUTE_COUNT = 293;
+const TARGET_ROUTE_COUNT = 310;
 const FEATURE_DISABLED_FALLBACKS = new Set([
   "ANY /api/internal/node-agent/th-mini-apps",
   "ANY /api/internal/node-agent/th-mini-apps/*",
@@ -32,10 +32,27 @@ const POST_BASELINE_ROUTES = new Set([
   "POST /api/apps/install-environment/test",
   "POST /api/apps/install-environment/prepare",
   "GET /api/ai-sessions/{}/repository/files/content",
+  "GET /api/ai-sessions/{}/runtime-files/content",
+  "GET /api/ai-sessions/{}/runtime-files/directories",
+  "GET /api/ai-sessions/{}/runtime-files/files",
+  "POST /api/ai-sessions/{}/runtime-files/files",
+  "PUT /api/ai-sessions/{}/runtime-files/files",
+  "DELETE /api/ai-sessions/{}/runtime-files/files",
+  "POST /api/ai-sessions/{}/runtime-files/files/rename",
+  "GET /api/ai-sessions/{}/runtime-files/files/search",
   "GET /api/ai-sessions/{}/active-message",
+  "POST /api/ai-sessions/history/search",
   "GET /api/ai-sessions/{}/mentions/browser-targets",
   "GET /api/ai-sessions/{}/mentions/resources",
   "GET /api/apps/sessions/{}/repository/files/content",
+  "GET /api/apps/sessions/{}/runtime-files/content",
+  "GET /api/apps/sessions/{}/runtime-files/directories",
+  "GET /api/apps/sessions/{}/runtime-files/files",
+  "POST /api/apps/sessions/{}/runtime-files/files",
+  "PUT /api/apps/sessions/{}/runtime-files/files",
+  "DELETE /api/apps/sessions/{}/runtime-files/files",
+  "POST /api/apps/sessions/{}/runtime-files/files/rename",
+  "GET /api/apps/sessions/{}/runtime-files/files/search",
   "GET /api/apps/sessions/{}/terminal-snapshot",
   "GET /api/ai-sessions/{}/turns/{}/tool-activity",
   "GET /api/ai-sessions/{}/turns/{}/tool-activity/{}/image",
@@ -176,7 +193,7 @@ function routeBlocks(source) {
         if (depth === 0) break;
       }
     }
-    result.push(source.slice(start, index));
+    result.push({ block: source.slice(start, index), start });
     cursor = index + 1;
   }
   return result;
@@ -322,21 +339,26 @@ function rustRouteSurface() {
     .join("\n");
   const functions = rustFunctions(production);
   const routeConstants = rustRouteStringConstants();
+  const mergePrefixes = new Map();
+  for (const match of serverProduction.matchAll(/\.merge\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*"([^"]+)"\s*\)\s*\)/g)) {
+    const prefixes = mergePrefixes.get(match[1]) ?? [];
+    prefixes.push(match[2]);
+    mergePrefixes.set(match[1], prefixes);
+  }
   const routes = new Map();
   const unresolved = [];
 
-  for (const block of routeBlocks(production)) {
+  for (const { block, start } of routeBlocks(production)) {
     const route = parseRustRoute(block, block.slice(0, 80), routeConstants);
     if (!route) {
       unresolved.push("unparsed .route() registration");
       continue;
     }
     if (route.methods.size === 0) unresolved.push(`no methods for ${route.path}`);
+    const routeFunction = [...production.slice(0, start).matchAll(/^\s*(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)/gm)].at(-1)?.[1];
+    const prefixes = mergePrefixes.get(routeFunction) ?? ["/api/ai-sessions/{id}/repository", "/api/apps/sessions/{id}/repository"];
     const paths = route.path.includes("{prefix}")
-      ? [
-        route.path.replace("{prefix}", "/api/ai-sessions/{id}/repository"),
-        route.path.replace("{prefix}", "/api/apps/sessions/{id}/repository"),
-      ]
+      ? prefixes.map((prefix) => route.path.replace("{prefix}", prefix))
       : [route.path];
     for (const routePath of paths) {
       for (const [method, handler] of route.methods) {

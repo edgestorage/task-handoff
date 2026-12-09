@@ -377,8 +377,7 @@ export function registerRepositoryRoutes(app: FastifyInstance, options: Register
       } catch (error) { return sendRepositoryError(reply, error); }
     });
 
-    const runtimeBase = `/api/${segment}/:id/runtime-files`;
-    app.get<{ Params: { id: string }; Querystring: unknown }>(`${runtimeBase}/directories`, async (request, reply) => {
+    app.get<{ Params: { id: string }; Querystring: unknown }>(`/api/${segment}/:id/runtime-files/directories`, async (request, reply) => {
       try {
         const query = RuntimeDirectoryQuerySchema.parse(request.query || {});
         const state = await requireWorkspace(servicesFor(kind, request.params.id).resolve);
@@ -386,7 +385,7 @@ export function registerRepositoryRoutes(app: FastifyInstance, options: Register
       } catch (error) { return sendRuntimeFileError(reply, error); }
     });
 
-    app.get<{ Params: { id: string }; Querystring: unknown }>(`${runtimeBase}/files`, async (request, reply) => {
+    app.get<{ Params: { id: string }; Querystring: unknown }>(`/api/${segment}/:id/runtime-files/files`, async (request, reply) => {
       try {
         const query = RuntimeDirectoryQuerySchema.parse(request.query || {});
         const state = await requireWorkspace(servicesFor(kind, request.params.id).resolve);
@@ -394,7 +393,7 @@ export function registerRepositoryRoutes(app: FastifyInstance, options: Register
       } catch (error) { return sendRuntimeFileError(reply, error); }
     });
 
-    app.get<{ Params: { id: string }; Querystring: unknown }>(`${runtimeBase}/files/search`, async (request, reply) => {
+    app.get<{ Params: { id: string }; Querystring: unknown }>(`/api/${segment}/:id/runtime-files/files/search`, async (request, reply) => {
       try {
         const query = RuntimeSearchQuerySchema.parse(request.query || {});
         const state = await requireWorkspace(servicesFor(kind, request.params.id).resolve);
@@ -402,7 +401,7 @@ export function registerRepositoryRoutes(app: FastifyInstance, options: Register
       } catch (error) { return sendRuntimeFileError(reply, error); }
     });
 
-    app.post<{ Params: { id: string }; Body: unknown }>(`${runtimeBase}/files`, { bodyLimit: 5 * 1024 * 1024 }, async (request, reply) => {
+    app.post<{ Params: { id: string }; Body: unknown }>(`/api/${segment}/:id/runtime-files/files`, { bodyLimit: 5 * 1024 * 1024 }, async (request, reply) => {
       try {
         const body = RuntimeFileCreateRequestSchema.parse(request.body || {});
         const state = await requireWorkspace(servicesFor(kind, request.params.id).resolve);
@@ -410,7 +409,7 @@ export function registerRepositoryRoutes(app: FastifyInstance, options: Register
       } catch (error) { return sendRuntimeFileError(reply, error); }
     });
 
-    app.put<{ Params: { id: string }; Body: unknown }>(`${runtimeBase}/files`, { bodyLimit: 5 * 1024 * 1024 }, async (request, reply) => {
+    app.put<{ Params: { id: string }; Body: unknown }>(`/api/${segment}/:id/runtime-files/files`, { bodyLimit: 5 * 1024 * 1024 }, async (request, reply) => {
       try {
         const body = RuntimeFileWriteRequestSchema.parse(request.body || {});
         const state = await requireWorkspace(servicesFor(kind, request.params.id).resolve);
@@ -418,7 +417,7 @@ export function registerRepositoryRoutes(app: FastifyInstance, options: Register
       } catch (error) { return sendRuntimeFileError(reply, error); }
     });
 
-    app.post<{ Params: { id: string }; Body: unknown }>(`${runtimeBase}/files/rename`, async (request, reply) => {
+    app.post<{ Params: { id: string }; Body: unknown }>(`/api/${segment}/:id/runtime-files/files/rename`, async (request, reply) => {
       try {
         const body = RuntimeFileRenameRequestSchema.parse(request.body || {});
         const state = await requireWorkspace(servicesFor(kind, request.params.id).resolve);
@@ -426,7 +425,7 @@ export function registerRepositoryRoutes(app: FastifyInstance, options: Register
       } catch (error) { return sendRuntimeFileError(reply, error); }
     });
 
-    app.delete<{ Params: { id: string }; Body: unknown }>(`${runtimeBase}/files`, { bodyLimit: 1024 * 1024 }, async (request, reply) => {
+    app.delete<{ Params: { id: string }; Body: unknown }>(`/api/${segment}/:id/runtime-files/files`, { bodyLimit: 1024 * 1024 }, async (request, reply) => {
       try {
         const body = RuntimeFileDeleteRequestSchema.parse(request.body || {});
         const state = await requireWorkspace(servicesFor(kind, request.params.id).resolve);

@@ -3495,11 +3495,20 @@ mod tests {
 
         let start_failure_workspace = tempfile::tempdir().expect("start failure workspace");
         let start_failure_fixture = session_fixture(start_failure_workspace.path()).await;
+        write_test_script(start_failure_workspace.path(), "#!/bin/sh\nexit 0\n");
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(
+                start_failure_workspace.path().join("run.sh"),
+                std::fs::Permissions::from_mode(0o644),
+            )
+            .expect("chmod start failure script");
+        }
         start_failure_fixture
             .session_store
             .create_session_trigger(
                 session_trigger_input(
-                    script_source_for_test("missing.sh", None),
+                    script_source_for_test("run.sh", None),
                     "ses_target",
                     None,
                     "{{event.summary}}",

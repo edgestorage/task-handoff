@@ -87,6 +87,34 @@
       ]
     },
     {
+      "source": "packages/controlled-instance/src/repository/runtime-files.ts",
+      "rust": [
+        "controlled-instance-rs/crates/workspace/src/runtime_files.rs"
+      ],
+      "tests": [
+        "controlled-instance-rs/crates/workspace/src/runtime_files.rs"
+      ],
+      "status": "implemented",
+      "verification": "unit-and-contract-tested",
+      "limitations": [
+        "Runtime file route fixtures and Node/Rust differential coverage remain pending."
+      ]
+    },
+    {
+      "source": "packages/controlled-instance/src/web/runtime-path-policy.ts",
+      "rust": [
+        "controlled-instance-rs/crates/workspace/src/runtime_path.rs"
+      ],
+      "tests": [
+        "controlled-instance-rs/crates/workspace/src/runtime_path.rs"
+      ],
+      "status": "implemented",
+      "verification": "unit-and-contract-tested",
+      "limitations": [
+        "Cross-platform canonicalization cases are covered by Rust unit tests; differential HTTP fixtures remain pending."
+      ]
+    },
+    {
       "source": "packages/controlled-instance/src/triggers/*.ts",
       "rust": [
         "controlled-instance-rs/crates/workspace/src/triggers/manager.rs",
@@ -200,7 +228,7 @@
       ]
     },
     {
-      "source": "packages/controlled-instance/src/{ai-session-sender,web/agent-run-member-bindings,web/agent-run-member-status,web/agent-tool-scope,web/agent-tool-workspace,web/ai-session-authority-events,web/ai-session-message-delta-coalescer,web/ai-session-tool-image,web/assistant-story-session-policy,web/auth,web/browser-tunnel,web/events,web/instance-shell,web/node-agent-client,web/server,web/session-trigger-agent-tools,web/status,web/story-agent-tool-bridge,web/story-tool-policy-cache,web/story-tools,web/web-proxy-helpers}.ts",
+      "source": "packages/controlled-instance/src/{ai-session-sender,web/agent-run-member-bindings,web/agent-run-member-status,web/agent-tool-scope,web/agent-tool-workspace,web/ai-session-authority-events,web/ai-session-history-search,web/ai-session-message-delta-coalescer,web/ai-session-tool-image,web/assistant-story-session-policy,web/auth,web/browser-tunnel,web/events,web/instance-shell,web/node-agent-client,web/server,web/session-trigger-agent-tools,web/status,web/story-agent-tool-bridge,web/story-tool-policy-cache,web/story-tools,web/web-proxy-helpers}.ts",
       "rust": [
         "controlled-instance-rs/crates/instance/src/assistant_story_policy.rs",
         "controlled-instance-rs/crates/instance/src/server.rs",
@@ -209,6 +237,7 @@
         "controlled-instance-rs/crates/instance/src/node_agent_client.rs",
         "controlled-instance-rs/crates/instance/src/instance_shell.rs",
         "controlled-instance-rs/crates/instance/src/browser_tunnel.rs",
+        "controlled-instance-rs/crates/instance/src/ai_session_history_search.rs",
         "controlled-instance-rs/crates/instance/src/server/tool_image.rs",
         "controlled-instance-rs/crates/instance/src/session_trigger_agent_tools.rs",
         "controlled-instance-rs/crates/instance/src/session_trigger_sources.rs"
@@ -216,6 +245,7 @@
       "tests": [
         "controlled-instance-rs/crates/instance/src/agent_run_bindings.rs",
         "controlled-instance-rs/crates/instance/src/ai_session_authority.rs",
+        "controlled-instance-rs/crates/instance/src/ai_session_history_search.rs",
         "controlled-instance-rs/crates/instance/src/ai_session_delta_coalescer.rs",
         "controlled-instance-rs/crates/instance/src/assistant_story_policy.rs",
         "controlled-instance-rs/crates/instance/src/auth.rs",
@@ -570,13 +600,14 @@
       ]
     },
     {
-      "source": "packages/protocol/src/{agent-invocation-tools,agent-run-instance,agent-runs,ai-session-agent-tools,ai-session-hierarchy,ai-session-provider-capabilities,ai-sessions,app-profiles,app-sessions,browser-tunnel,client-request-id,config-sync,control-plane,events,instance-shell,internal/text-schemas,managed-git-credentials,model-protocol,repository,response-validation,session-trigger-agent-tools,stories,story-agent-authorization,story-agent-tools,story-automation-instance,story-context,story-id,triggers,websocket-bridge,workspace-git}.ts",
+      "source": "packages/protocol/src/{agent-invocation-tools,agent-run-instance,agent-runs,ai-session-agent-tools,ai-session-hierarchy,ai-session-provider-capabilities,ai-sessions,app-profiles,app-sessions,browser-tunnel,client-request-id,config-sync,control-plane,events,instance-shell,internal/text-schemas,managed-git-credentials,model-protocol,repository,response-validation,runtime-files,session-trigger-agent-tools,stories,story-agent-authorization,story-agent-tools,story-automation-instance,story-context,story-id,triggers,websocket-bridge,workspace-git}.ts",
       "rust": [
         "controlled-instance-rs/crates/protocol/src/lib.rs",
         "controlled-instance-rs/crates/protocol/src/event.rs",
         "controlled-instance-rs/crates/protocol/src/status.rs",
         "controlled-instance-rs/crates/protocol/src/ai_session.rs",
         "controlled-instance-rs/crates/protocol/src/repository.rs",
+        "controlled-instance-rs/crates/protocol/src/runtime_files.rs",
         "controlled-instance-rs/crates/protocol/src/story_context.rs",
         "controlled-instance-rs/crates/protocol/src/ai_session_agent_tools.rs"
       ],
@@ -586,6 +617,7 @@
         "controlled-instance-rs/crates/protocol/src/status.rs",
         "controlled-instance-rs/crates/protocol/src/ai_session.rs",
         "controlled-instance-rs/crates/protocol/src/repository.rs",
+        "controlled-instance-rs/crates/protocol/src/runtime_files.rs",
         "controlled-instance-rs/crates/protocol/src/story_context.rs",
         "controlled-instance-rs/crates/protocol/src/ai_session_agent_tools.rs"
       ],

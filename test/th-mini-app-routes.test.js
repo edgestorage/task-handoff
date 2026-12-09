@@ -139,12 +139,31 @@ test("private th-mini-app routes deliver frontend files and prepare frontend plu
   assert.equal(removedBackend.statusCode, 200, removedBackend.body);
   assert.equal("backend" in removedBackend.json().data.appRevision, false);
 
-  const outside = await app.inject({
-    method: "POST",
-    url: "/api/internal/node-agent/th-mini-apps/prepare",
-    headers: authorization,
-    payload: { revision: 17, projectPath: os.tmpdir() },
-  });
+  const previousScope = {
+    enabled: process.env.TASK_HANDOFF_FILE_ACCESS_SCOPE_ENABLED,
+    json: process.env.TASK_HANDOFF_PRIVATE_FILE_ACCESS_SCOPE_JSON,
+    privateConfig: process.env.TASK_HANDOFF_INSTANCE_PRIVATE_CONFIG_PATH,
+    workspace: process.env.TASK_HANDOFF_WORKSPACE,
+  };
+  let outside;
+  try {
+    process.env.TASK_HANDOFF_FILE_ACCESS_SCOPE_ENABLED = "1";
+    process.env.TASK_HANDOFF_PRIVATE_FILE_ACCESS_SCOPE_JSON = JSON.stringify({ mode: "instance-directory" });
+    delete process.env.TASK_HANDOFF_INSTANCE_PRIVATE_CONFIG_PATH;
+    process.env.TASK_HANDOFF_WORKSPACE = workspaceRoot;
+    outside = await app.inject({
+      method: "POST",
+      url: "/api/internal/node-agent/th-mini-apps/prepare",
+      headers: authorization,
+      payload: { revision: 17, projectPath: os.tmpdir() },
+    });
+  } finally {
+    const restore = (key, value) => value === undefined ? delete process.env[key] : process.env[key] = value;
+    restore("TASK_HANDOFF_FILE_ACCESS_SCOPE_ENABLED", previousScope.enabled);
+    restore("TASK_HANDOFF_PRIVATE_FILE_ACCESS_SCOPE_JSON", previousScope.json);
+    restore("TASK_HANDOFF_INSTANCE_PRIVATE_CONFIG_PATH", previousScope.privateConfig);
+    restore("TASK_HANDOFF_WORKSPACE", previousScope.workspace);
+  }
   assert.equal(outside.statusCode, 400);
   assert.equal(outside.json().error.code, "unsafe_path");
 

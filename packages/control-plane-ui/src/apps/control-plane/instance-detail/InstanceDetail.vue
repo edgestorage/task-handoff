@@ -257,6 +257,7 @@
         @set-session-split-ratio="$emit('setSessionSplitRatio', $event)"
         @open-ai-session-app="(target, session) => $emit('openAiSessionApp', target, session)"
         @open-app-session="(instanceId, sessionId) => $emit('openAppSession', instanceId, sessionId)"
+        @open-browser="(instanceId, url) => $emit('openBrowser', instanceId, url)"
         @open-browser-target="(instanceId, targetId) => $emit('openBrowserTarget', instanceId, targetId)"
         @open-th-mini-app="(instanceId, appId) => $emit('openThMiniApp', instanceId, appId)"
         @open-th-mini-apps-catalog="$emit('openThMiniAppsCatalog')"
@@ -380,6 +381,7 @@ const emit = defineEmits<{
   newInstance: [];
   openAiSessionApp: [instance: InstanceBoardItem, session?: AiSessionSummary];
   openAppSession: [instanceId: string, sessionId: string];
+  openBrowser: [instanceId: string, url?: string];
   openBrowserTarget: [instanceId: string, targetId: string];
   openThMiniApp: [instanceId: string, appId: string];
   openThMiniAppsCatalog: [];

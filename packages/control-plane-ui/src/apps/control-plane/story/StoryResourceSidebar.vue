@@ -172,7 +172,9 @@
       :node-local-folders="nodeLocalFoldersByNodeId[activeInstance.nodeId] || []"
       :selected-ai-session="selectedSideChatSession"
       @open-app-session="(instanceId, sessionId) => emit('open-app-session', instanceId, sessionId)"
+      @open-browser="(instanceId, url) => emit('openBrowser', instanceId, url)"
       @open-browser-target="(instanceId, targetId) => emit('open-browser-target', instanceId, targetId)"
+      @open-repository-workspace="openRepositoryFromContent"
       @select-ai-session="(instanceId, sessionId) => emit('select-ai-session', instanceId, sessionId)"
     />
     <div v-else-if="activeResource?.kind === 'side-chat' && isSideChatPending(activeResource)" class="story-resource-empty">
