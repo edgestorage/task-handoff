@@ -115,6 +115,8 @@ import { AppInstallEnvironmentError, AppInstallEnvironmentManager } from "./app-
 import { configSyncPresets, configSyncPrograms, listConfigSyncFolders, runConfigSync, runConfigSyncBatch, type ConfigSyncOptions } from "./config-sync";
 import { ConfigSyncRequestSchema } from "@task-handoff/protocol/config-sync";
 import { aiSessionRetentionCandidates, aiSessionRootNode, aiSessionSubtreePostorder, deriveAiSessionForest } from "@task-handoff/protocol/ai-session-hierarchy";
+import { AiSessionHistorySearchInputSchema, isAiSessionSideChat } from "@task-handoff/protocol/ai-sessions";
+import { searchInstanceAiSessionHistory } from "./ai-session-history-search.ts";
 import { applyManagedCodexModelConfig, codexProviderId } from "./codex-model-config";
 import { ControlledPrivateModelCatalogSchema, readControlledPrivateAiSessionNextInputSuggestionEnabled, readControlledPrivateAiSessionNextInputSuggestionModelSelection, readControlledPrivateAiSessionNextInputSuggestionReasoningEffort, readControlledPrivateCodexSettings, readControlledPrivateModelCatalog, readControlledPrivateModelCatalogSource, resolveControlledNextInputSuggestionModelSelection, resolveControlledPrivateModelSelection, type ControlledPrivateModelCatalogSource } from "./private-model-catalog";
 import { prepareAcpLaunchConfig } from "./acp-model-config";
@@ -3314,6 +3316,23 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
   app.get("/api/triggers/runs", async () => ({
     data: projectTriggerV1Index(triggers.list(), instanceId).recentRuns,
   }));
+
+  let historySearchInProgress = false;
+  app.post("/api/ai-sessions/history/search", { bodyLimit: 4096 }, async (request, reply) => {
+    const input = AiSessionHistorySearchInputSchema.safeParse(request.body);
+    if (!input.success) return reply.code(400).send({ error: { code: "AI_SESSION_HISTORY_SEARCH_INVALID", message: "Invalid history search query." } });
+    if (historySearchInProgress) return reply.code(429).send({ error: { code: "AI_SESSION_HISTORY_SEARCH_BUSY", message: "History search is busy." } });
+    historySearchInProgress = true;
+    try {
+      const snapshot = withoutAgentRunMemberSessions(aiSessions.boundSnapshot(appSessionsWithSharedCodexAppServer()), agentRunMembers);
+      const visible = new Set(snapshot.sessions.filter((session) => !isAiSessionSideChat(session)).map((session) => session.id));
+      reply.header("Cache-Control", "private, no-store");
+      return { data: await searchInstanceAiSessionHistory(input.data.query, aiSessions.all(), aiSessionHistory, visible,
+        (item) => !isAiSessionSideChat(item) && !agentRunMembers.getBySession(item.id)) };
+    } finally {
+      historySearchInProgress = false;
+    }
+  });
 
   app.get<{ Querystring: { agents?: string; hierarchy?: string } }>("/api/ai-sessions/history", async (request) => {
     // Compatibility for v0.0.21: legacy clients parse history agents as codex | claude.

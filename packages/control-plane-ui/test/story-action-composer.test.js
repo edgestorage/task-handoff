@@ -17,7 +17,7 @@ test("Story preset actions reuse the complete new-session creation panel", () =>
   assert.doesNotMatch(storyView, /actionDraftModelGroups|actionDraftPermissionMode|actionDraftGitBranch/);
   assert.match(panel, /props\.creationMode === "preset"[\s\S]*?emit\("creationPresetSubmit", \{/);
   assert.match(panel, /:submit-hidden="creationMode === 'preset'"/);
-  assert.match(panel, /defineExpose\(\{ submitCreation \}\)/);
+  assert.match(panel, /defineExpose\(\{[^}]*\bsubmitCreation\b[^}]*\}\)/);
   assert.match(storyView, /const sessionPreset: StorySessionPreset = \{\s*\.\.\.draft\.sessionPreset,[\s\S]*?mode: actionDraftMode\.value/);
 });
 

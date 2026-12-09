@@ -200,6 +200,7 @@ import type { RepositoryFileTreeNode } from "./RepositoryFileTree.vue";
 import RepositoryMarkdownPreview from "./RepositoryMarkdownPreview.vue";
 import RepositoryMediaPreview from "./RepositoryMediaPreview.vue";
 import RepositoryWorkspaceFileList from "./RepositoryWorkspaceFileList.vue";
+import { useWorkbenchOpenFiles } from "../workbenchSearch";
 import { repositoryFileLocation } from "./repositoryFilePath";
 import { isRepositoryMediaPath, repositoryMediaKind, type RepositoryMediaKind } from "./repositoryPreview";
 
@@ -251,6 +252,7 @@ const directories = ref<Map<string, RepositoryDirectoryListing>>(new Map());
 const expandedPaths = ref<Set<string>>(new Set());
 const changes = ref<Awaited<ReturnType<typeof getRepositoryChanges>>>();
 const tabs = ref<(FileTab | MediaTab)[]>([]);
+useWorkbenchOpenFiles(() => ({ target: target.value, files: tabs.value.map((tab) => tab.path).reverse() }));
 const activeTabId = ref("");
 const pickerRootPath = ref("");
 const openBreadcrumbIndex = ref<number>();

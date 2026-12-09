@@ -19,6 +19,8 @@ import {
   AiSessionsSyncResponseSchema,
   AiSessionHistoryDetailSchema,
   AiSessionHistoryListSchema,
+  ControlPlaneAiSessionHistorySearchInputSchema,
+  ControlPlaneAiSessionHistorySearchResultSchema,
   AiSessionTimelineSchema,
   AiSessionTimelineReadSchema,
   AiSessionTimelineSyncInputSchema,
@@ -172,6 +174,10 @@ export function createControlPlaneAiSessionsApi(transport: ControlPlaneClientTra
   };
 
   return {
+    searchHistory(query: string, signal?: AbortSignal) {
+      return requestData("/api/ai-sessions/history/search", ControlPlaneAiSessionHistorySearchResultSchema,
+        jsonRequest("POST", ControlPlaneAiSessionHistorySearchInputSchema.parse({ query }), signal));
+    },
     list(signal?: AbortSignal, instanceId?: string, consumer?: AiSessionAuthorityConsumerOptions) {
       const query = hierarchyQuery(consumer);
       if (instanceId) query.set("instanceId", instanceId);

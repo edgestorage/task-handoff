@@ -47,12 +47,14 @@ import { floatingSessionMenuActions, nativeSessionMenuItems, type SessionMenuAct
 export function AiSessionDetailScreen({
   instanceId,
   embeddedHeader = false,
+  initialTurnId,
   onClosed,
   onOpenSession,
   pane = false,
   sessionId,
 }: {
   instanceId: string;
+  initialTurnId?: string;
   embeddedHeader?: boolean;
   onClosed?(): void;
   onOpenSession?(instanceId: string, sessionId: string): void;
@@ -434,6 +436,7 @@ export function AiSessionDetailScreen({
     detailMode={detailMode}
     instanceId={instanceId}
     instanceName={instanceName}
+    initialTurnId={initialTurnId}
     instanceCapabilities={instance?.capabilities}
     messages={messages}
     nodeId={instance?.nodeId}

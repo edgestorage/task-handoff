@@ -241,6 +241,7 @@ export function controlledInstanceCapabilities(
       aiSessionWorkspaceSelection: true,
       aiSessionCreationMentions: true,
       aiSessionWorkspaceCheckout: true,
+      aiSessionHistorySearch: true,
       aiSessionPersistenceSettings: true,
       aiSessionNextInputSuggestion: true,
       aiSessionNextInputSuggestionReasoningEffort: true,

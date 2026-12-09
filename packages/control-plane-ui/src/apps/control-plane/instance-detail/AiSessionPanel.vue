@@ -559,6 +559,7 @@
             <AiSessionTimelineView
               v-else
               :instance-id="instance.id"
+              :initial-turn-id="historyInitialTurnId"
               :conversation-session-id="historyDetail.item.id"
               file-links
               :stored-turns="historyDetail.turns"
@@ -1139,6 +1140,7 @@
             :can-resolve-approval="canResolveApproval(selectedSession)"
             :approval-decisions="approvalDecisions(selectedSession)"
             :instance-id="instance.id"
+            :initial-turn-id="activeInitialTurnId"
             :detail-state="selectedSessionContentState"
             file-links
             :mode="effectiveTimelineViewMode"
@@ -1530,6 +1532,7 @@ import { formatRelativeTime } from "../../../i18n/presentation";
 import type { SupportedLocale } from "../../../i18n/locale";
 import { translateApiError } from "../../../i18n/apiError";
 import { waitForAiSessionProjection } from "../ai-session-projection";
+import { workbenchHistoryTarget } from "../workbenchSearch";
 import { useAiSessionFork, type AiSessionForkMode } from "../useAiSessionFork";
 import { ArrowLeft, Ban, Boxes, Check, ChevronDown, ChevronRight, CircleHelp, ExternalLink, Filter, Folder, FolderOpen, GitBranch, History, LoaderCircle, Mail, MessageSquare, MessageSquarePlus, Monitor, MoreHorizontal, PanelLeftOpen, Pencil, Plus, SearchX, Server, SlidersHorizontal, Sparkles, Split, Square, SquareTerminal, X } from "@lucide/vue";
 import { instanceStatusKeys, translateStatus } from "../../../i18n/status";
@@ -2637,6 +2640,9 @@ const newSessionWorktreeDialogInitialSelection = computed<NewWorktreeSelection |
 const queryClient = useQueryClient();
 const sidebarEl = ref<HTMLElement>();
 const historyMode = ref(Boolean(props.initialHistoryMode));
+const historyInitialTurnId = ref<string>();
+const activeInitialTurnId = ref<string>();
+const workbenchHistorySelection = inject(workbenchHistoryTarget, undefined);
 const historyItems = ref<AiSessionHistoryItem[]>([]);
 const historyLoading = ref(false);
 const historyError = ref("");
@@ -3571,12 +3577,35 @@ async function leaveHistoryMode() {
   historyDetailRevision += 1;
   historyMode.value = false;
   timelineStickyUserMessage.value = undefined;
+  historyInitialTurnId.value = undefined;
   historyMessageDraft.value = "";
   historyMessageAttachments.value = [];
   await nextTick();
   const viewport = sidebarViewport();
   if (viewport) viewport.scrollTop = currentListScrollTop;
 }
+
+watch([workbenchHistorySelection, () => props.instance.id, selectedConversationSession, historyItems], async ([target]) => {
+  if (!target || target.instanceId !== props.instance.id) return;
+  const hit = target;
+  if (hit.archived) {
+    if (!historyMode.value) await enterHistoryMode();
+    const item = historyItems.value.find((candidate) => candidate.id === hit.sessionId);
+    if (!item) return;
+    await selectHistoryItem(item);
+    historyInitialTurnId.value = hit.turnId;
+    workbenchHistorySelection.value = undefined;
+    return;
+  }
+  if (historyMode.value) await leaveHistoryMode();
+  const session = selectedConversationSession.value;
+  if (session?.id !== hit.sessionId) return;
+  const index = aiSessionTurns(session).findIndex((turn) => turn.id === hit.turnId || turn.providerTurnId === hit.turnId);
+  if (index < 0) return;
+  activeInitialTurnId.value = hit.turnId;
+  await setPromptIndex(session, index);
+  workbenchHistorySelection.value = undefined;
+}, { flush: "post" });
 
 async function loadHistory() {
   if (historyLoading.value) return;
@@ -3733,6 +3762,7 @@ function beginNewSession(storyId?: string) {
 function openNewSession() {
   beginNewSession(props.creationStoryId);
 }
+
 
 function newSessionFolderIdForPath(sessionPath: string) {
   const runtimeIsLocal = props.instance.runtime?.type === "local" || props.instance.runtime?.kind === "local";
@@ -4239,7 +4269,7 @@ function submitCreation() {
   void createNewSession(newSessionPermissionMode.value);
 }
 
-defineExpose({ submitCreation });
+defineExpose({ submitCreation, openNewSession });
 
 async function selectExistingSessionModel(modelSelection: AiSessionModelSelection) {
   const session = selectedSession.value;

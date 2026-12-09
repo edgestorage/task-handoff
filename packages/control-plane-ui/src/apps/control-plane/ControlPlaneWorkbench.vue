@@ -234,6 +234,7 @@
             <TooltipContent side="bottom" :side-offset="8">{{ updateIndicatorLabel }}</TooltipContent>
           </Tooltip>
         </TooltipProvider>
+        <span v-if="updateIndicatorVisible" class="story-resource-toggle-divider" aria-hidden="true" />
         <div class="workbench-view-switcher" :class="{ inactive: settingsMode }" :data-active-view="workbenchView" :data-option-count="workbenchViewOptions.length" :style="workbenchViewSwitcherStyle" :aria-label="t('navigation.workbenchView')">
           <button
             v-for="option in workbenchViewOptions"
@@ -312,6 +313,19 @@
           </div>
         </Transition>
         <span class="story-resource-toggle-divider" aria-hidden="true" />
+        <TooltipProvider :delay-duration="120">
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <Button variant="ghost" size="icon" class="control-plane-icon-button" data-workbench-search-trigger :aria-label="t('navigation.search.title')" @click="openWorkbenchSearch">
+                <Search :size="16" aria-hidden="true" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" :side-offset="8" data-workbench-search-tooltip class="flex items-center gap-2">
+              <span>{{ t("navigation.search.title") }}</span>
+              <kbd class="rounded border border-border/70 px-1.5 py-0.5 font-sans text-[11px] font-normal leading-none text-muted-foreground">{{ t("navigation.search.shortcut") }}</kbd>
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
         <TooltipProvider :delay-duration="120">
           <Tooltip>
             <TooltipTrigger as-child>
@@ -483,6 +497,7 @@
         @keydown.esc="closeStoryResourceOverlay"
       >
         <StoryView
+          ref="searchStoryView"
           v-model:selection="storySelection"
           :active-action-label="activeActionLabel"
           :can-export-config="canExportConfig"
@@ -598,6 +613,15 @@
         @open-instance-settings="openInstanceSettings"
         @open-update-center="openUpdateCenter"
         @section-change="settingsSection = $event"
+      />
+
+      <InstanceSelectionEmpty
+        v-else-if="!standaloneMode && instanceViewMode && !settingsMode && !activeInstanceWithAiSessions && !board.error.value"
+        :instances="sortedInstances"
+        :loading="board.isLoading.value"
+        :instance-display-name="instanceDisplayName"
+        @select-instance="selectInstance"
+        @new-instance="newInstanceOpen = true"
       />
 
       <InstanceDetail
@@ -717,6 +741,22 @@
       </div>
     </Transition>
 
+    <WorkbenchSearchPalette
+      v-if="!standaloneMode"
+      v-model:open="workbenchSearchOpen"
+      v-model:query="workbenchSearchQuery"
+      v-model:category="workbenchSearchCategory"
+      :categories="workbenchSearchCategories"
+      :groups="workbenchSearchGroups"
+      :status="workbenchSearchStatus"
+      :history-available="workbenchHistoryAvailable"
+      :history-busy="workbenchHistoryBusy"
+      :history-status="workbenchHistoryStatus"
+      @search-history="runWorkbenchHistorySearch"
+      @activate="activateWorkbenchSearchResult"
+      @restore-focus="restoreWorkbenchSearchFocus"
+    />
+
     <NewInstanceModal v-if="!standaloneMode && newInstanceOpen" :choose-project-folder="desktopBridge?.chooseProjectFolder" @close="newInstanceOpen = false" @created="handleInstanceCreated" @open-model-settings="openControlPlaneModelSettings" />
 
     <AccountSecurityDialog v-model:open="accountSecurityOpen" />
@@ -801,7 +841,7 @@ import type { SupportedLocale } from "../../i18n/locale";
 import { translateApiError } from "../../i18n/apiError";
 import { useQueries, useQueryClient } from "@tanstack/vue-query";
 import { useEventListener } from "@vueuse/core";
-import { BookOpen, Bot, Boxes, Check, ChevronDown, CircleAlert, ClipboardCheck, Container, Download, House, Laptop, LayoutGrid, LoaderCircle, LogOut, Maximize2, Minus, PanelRight, Pause, RefreshCw, Settings, UserRound, X } from "@lucide/vue";
+import { BookOpen, Bot, Boxes, Check, ChevronDown, CircleAlert, ClipboardCheck, Container, Download, House, Laptop, LayoutGrid, LoaderCircle, LogOut, Maximize2, Minus, PanelRight, Pause, RefreshCw, Search, Settings, UserRound, X } from "@lucide/vue";
 import "@xterm/xterm/css/xterm.css";
 import { cancelStoryDecision, checkInstanceAppUpdate, controlPlaneQueryKeys, createAiSessionSideChat, decideNodeControlPlaneTrust, decideStoryDecision, deleteAiSessionSideChat, fetchInstanceBoardPayload, getInstanceAppManagement, getInstanceResourceMetrics, installInstanceApp, instanceBoardQueryOptions, launchAppSession, listAiSessionSideChats, listNodeControlPlaneTrust, logoutControlPlane, nodeLocalFoldersQueryOptions, renameAppSession, resolveAiSessionApproval, saveEnvironmentTemplate, stopAppSession, uninstallInstanceApp, updateControlledInstance, updateInstanceApp, useAuthSessionQuery, useCloudAccountNodesQuery, useControlPlaneAiSessionsQuery, useControlPlaneAppSessionsQuery, useControlPlaneSettingsQuery, useControlPlaneStatusQuery, useCurrentAccessQuery, useInstanceBoardQuery, useInstanceDirectoryQuery, useModelsQuery, useNodesQuery } from "../../api/queries";
 import { clearThMiniAppFrontendCache } from "./instance-detail/thMiniAppFrontendRuntime.ts";
@@ -849,9 +889,16 @@ import type { NodeLoadState } from "./shared/nodeQueryLoad";
 import { loadNodeVisibilityFilter, persistNodeVisibilityFilter } from "./shared/nodeVisibilityPreference";
 import { useNodeConnectionActions } from "./useNodeConnectionActions";
 import { useStoryCatalog } from "./story/useStoryCatalog";
-import { allNodesVisible, nodeIsVisible, nodeIsSelected, normalizeNodeVisibilityFilter, selectOnlyNode, toggleNodeVisibility, type NodeVisibilityFilter } from "@task-handoff/control-plane-client";
+import { aiSessionHistorySearchIncomplete, allNodesVisible, matchAiSessionPreview, nodeIsVisible, nodeIsSelected, normalizeNodeVisibilityFilter, selectOnlyNode, toggleNodeVisibility, type NodeVisibilityFilter } from "@task-handoff/control-plane-client";
+import { AI_SESSION_HISTORY_SEARCH_QUERY_MAX, type ControlPlaneAiSessionHistorySearchResult } from "@task-handoff/protocol/ai-sessions";
 import InstanceBoardView from "./board/InstanceBoardView.vue";
 import InstanceDetail from "./instance-detail/InstanceDetail.vue";
+import InstanceSelectionEmpty from "./instance-detail/InstanceSelectionEmpty.vue";
+import WorkbenchSearchPalette from "./WorkbenchSearchPalette.vue";
+import { newWorkbenchSession, useWorkbenchFileSearch, useWorkbenchSearchShortcut, workbenchHistoryTarget, workbenchOpenFiles, type SearchCategory, type SearchGroup } from "./workbenchSearch";
+import { getRepositoryContext, searchRepositoryPaths, searchRuntimeFiles, type RepositorySessionTarget } from "../../api/repository";
+import { joinRuntimePath, runtimePathWithin } from "./instance-detail/runtimeFilePath";
+import { supportsControlledInstanceRuntimeFiles, supportsRepositoryPathSearch } from "@task-handoff/protocol/control-plane";
 import EmbeddedBrowserSurfaceLayer from "./instance-detail/EmbeddedBrowserSurfaceLayer.vue";
 import SessionRemoteDesktopSurfaceHost from "../../components/remote-desktop/SessionRemoteDesktopSurfaceHost.vue";
 import { createSessionRemoteDesktopSurfaces, sessionRemoteDesktopSurfacesKey } from "./instance-detail/sessionRemoteDesktopSurfaces";
@@ -884,7 +931,7 @@ import { useBoardTerminalPreviews } from "./board/useBoardTerminalPreviews";
 import { useInstanceActions } from "./useInstanceActions";
 import { useWorkbenchLayoutPreferences } from "./useWorkbenchLayoutPreferences";
 import { useInstanceBoardSessions, type BoardSessionTab } from "./board/useInstanceBoardSessions";
-import { appDisplayName, buildAppSessionTabs, EMBEDDED_BROWSER_APP_ID, type RepositoryWorkspaceTabTarget, type SessionTab } from "./useInstanceSessions";
+import { aiSessionLaunchableAppsForInstance, appDisplayName, buildAppSessionTabs, EMBEDDED_BROWSER_APP_ID, type RepositoryWorkspaceTabTarget, type SessionTab } from "./useInstanceSessions";
 import { isInstanceAppReady, needsInstanceBoardConnectionRefresh } from "./useInstanceStatus";
 import { applyInstanceBoardTargetSnapshot } from "./instanceBoardCache.ts";
 import { useResizableInstancesSidebar } from "./instance-list/useResizableInstancesSidebar";
@@ -900,7 +947,7 @@ import { buildInstanceDetailPath, openInstanceDetailWindow, switchDesktopInstanc
 import { consumeInstanceDetailSelection, instanceDetailSelectionStorageKey, persistInstanceDetailSelection, type InstanceDetailSelection } from "./instance-detail/instanceDetailSelection";
 import { createWebInstanceWindowCoordinator } from "./instance-detail/instanceWindowCoordinator";
 import { canUseNativeProjectFolderPicker } from "./nodePath";
-import { canUseDesktopThMiniAppDebug, listDesktopBrowserTabs } from "../../lib/desktopBridge";
+import { canUseDesktopThMiniAppDebug, listDesktopBrowserTabs, onDesktopWorkbenchSearchOpen } from "../../lib/desktopBridge";
 import WorkbenchLayoutContextMenu from "./shared/WorkbenchLayoutContextMenu.vue";
 import { closeAiSessionBatch } from "./closeAiSessionBatch";
 import type { InstanceContextMenuCommandEvent } from "./shared/instanceContextMenu";
@@ -2700,7 +2747,261 @@ watch(
 useEventListener(window, "click", handleGlobalClick);
 useEventListener(window, "keydown", handleGlobalKeydown);
 
+const searchStoryView = ref<InstanceType<typeof StoryView>>();
+const workbenchSearchOpen = ref(false);
+const workbenchSearchQuery = ref("");
+const workbenchSearchCategory = ref<SearchCategory>("all");
+const newWorkbenchSessionRequest = ref<{ instanceId: string }>();
+provide(newWorkbenchSession, newWorkbenchSessionRequest);
+const workbenchHistorySelection = ref<{ instanceId: string; sessionId: string; turnId: string; archived: boolean }>();
+provide(workbenchHistoryTarget, workbenchHistorySelection);
+const workbenchFileReaders = reactive(new Set<() => { target: RepositorySessionTarget; files: string[] }>());
+provide(workbenchOpenFiles, workbenchFileReaders);
+let workbenchSearchPreviousFocus: HTMLElement | undefined;
+let workbenchSearchResultActivated = false;
+
+function searchShortcutBlocked() {
+  return standaloneMode.value || workbenchSearchOpen.value || document.visibilityState !== "visible"
+    || Boolean(document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'));
+}
+
+const resetWorkbenchSearchGesture = useWorkbenchSearchShortcut(openWorkbenchSearch, () => !document.hasFocus() || searchShortcutBlocked()
+  || Boolean(document.activeElement?.closest(".remote-desktop-surface, iframe, webview")));
+
+function openWorkbenchSearch() {
+  if (searchShortcutBlocked()) return;
+  workbenchSearchPreviousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+  workbenchSearchResultActivated = false;
+  workbenchSearchQuery.value = "";
+  workbenchSearchCategory.value = "all";
+  resetWorkbenchSearchGesture();
+  workbenchSearchOpen.value = true;
+}
+
+function restoreWorkbenchSearchFocus(event: Event) {
+  event.preventDefault();
+  if (workbenchSearchResultActivated) return;
+  const previous = workbenchSearchPreviousFocus;
+  const trigger = document.querySelector<HTMLElement>("[data-workbench-search-trigger]");
+  if (previous?.isConnected && previous !== document.body) previous.focus({ preventScroll: true });
+  if (document.activeElement !== previous || previous === document.body) trigger?.focus({ preventScroll: true });
+}
+
+const workbenchSearchTerm = computed(() => workbenchSearchQuery.value.trim().toLocaleLowerCase());
+const workbenchSearchIdentity = computed(() => JSON.stringify([authSession.data.value?.user?.id, currentAccess.data.value?.permissionIds]));
+watch(workbenchSearchIdentity, () => { workbenchSearchOpen.value = false; });
+
+const workbenchHistoryAvailable = computed(() => workbenchSearchOpen.value && !standaloneMode.value
+  && ["all", "sessions"].includes(workbenchSearchCategory.value) && canUseWorkbenchSearchPermission("ai-sessions:read")
+  && workbenchSearchQuery.value.trim().length > 0 && workbenchSearchQuery.value.trim().length <= AI_SESSION_HISTORY_SEARCH_QUERY_MAX);
+const workbenchHistoryResult = ref<ControlPlaneAiSessionHistorySearchResult>();
+const workbenchHistoryBusy = ref(false);
+const workbenchHistoryFailed = ref(false);
+let workbenchHistoryRequest: AbortController | undefined;
+function clearWorkbenchHistorySearch() {
+  workbenchHistoryRequest?.abort();
+  workbenchHistoryRequest = undefined;
+  workbenchHistoryResult.value = undefined;
+  workbenchHistoryBusy.value = false;
+  workbenchHistoryFailed.value = false;
+}
+watch([workbenchSearchQuery, workbenchSearchCategory, workbenchSearchIdentity, workbenchHistoryAvailable, activeInstanceId, workbenchView], clearWorkbenchHistorySearch, { flush: "sync" });
+onBeforeUnmount(clearWorkbenchHistorySearch);
+async function runWorkbenchHistorySearch() {
+  if (!workbenchHistoryAvailable.value || workbenchHistoryBusy.value) return;
+  clearWorkbenchHistorySearch();
+  const request = new AbortController();
+  workbenchHistoryRequest = request;
+  workbenchHistoryBusy.value = true;
+  try {
+    const result = await sharedControlPlaneClient.aiSessions.searchHistory(workbenchSearchQuery.value, request.signal);
+    if (workbenchHistoryRequest === request) workbenchHistoryResult.value = result;
+  } catch {
+    if (workbenchHistoryRequest === request) workbenchHistoryFailed.value = true;
+  } finally {
+    if (workbenchHistoryRequest === request) workbenchHistoryBusy.value = false;
+  }
+}
+const workbenchHistoryStatus = computed(() => {
+  if (workbenchHistoryBusy.value) return t("navigation.search.searchingHistory");
+  if (workbenchHistoryFailed.value) return t("navigation.search.historyUnavailable");
+  const result = workbenchHistoryResult.value;
+  if (!result) return "";
+  if (aiSessionHistorySearchIncomplete(result)) return t("navigation.search.historyCoverage", result.coverage);
+  return result.hits.length ? "" : t("navigation.search.noHistoryResults");
+});
+
+function openWorkbenchHistoryHit(hit: ControlPlaneAiSessionHistorySearchResult["hits"][number]) {
+  const instance = boardInstancesWithAiSessions.value.find((candidate) => candidate.id === hit.instanceId);
+  if (!instance) {
+    showToast(t("navigation.search.historyUnavailable"), errorToast);
+    return;
+  }
+  settingsMode.value = false;
+  setActiveInstance(hit.instanceId);
+  workbenchView.value = "instance";
+  closeFloatingLayers();
+  if (!hit.archived) selectAiSession(hit.instanceId, hit.sessionId);
+  selectSession("ai-sessions");
+  workbenchHistorySelection.value = hit;
+}
+function canUseWorkbenchSearchPermission(permission: "ai-sessions:read" | "ai-sessions:manage" | "repositories:read") {
+  return currentAccess.data.value?.permissionIds.includes(permission) === true;
+}
+
+const workbenchFileTarget = computed(() => {
+  if (!workbenchSearchOpen.value || settingsMode.value || !canUseWorkbenchSearchPermission("repositories:read")) return;
+  const inStory = storyMode.value;
+  const instance = inStory ? storyResourceTargetInstance.value : instanceViewMode.value ? activeInstanceWithAiSessions.value : undefined;
+  if (!instance || instance.connectionStatus !== "online") return;
+  const runtime = supportsControlledInstanceRuntimeFiles(instance.capabilities);
+  if (!runtime && !supportsRepositoryPathSearch(instance.capabilities)) return;
+  const aiSession = inStory
+    ? instance.aiSessions.sessions.find((session) => session.id === storyResourceTargetAiSessionId.value)
+    : instance.aiSessions.sessions.find((session) => session.id === selectedAiSession(instance, instance.aiSessions.sessions)?.id);
+  if (inStory && !aiSession) return;
+  const storyResource = storyResourceSidebar.visible.value ? storyResourceSidebar.activeResource.value : undefined;
+  const repository = inStory
+    ? storyResource?.kind === "repository" ? storyResource : undefined
+    : activeSession.value?.kind === "repository" ? activeSession.value.source : undefined;
+  const sessionKind = repository?.sessionKind === "app-session" ? "app-session" : "ai-session";
+  const sessionId = typeof repository?.sessionId === "string" ? repository.sessionId : aiSession?.id;
+  if (!sessionId) return;
+  const target: RepositorySessionTarget = { instanceId: instance.id, sessionId, sessionKind };
+  return {
+    target, inStory, runtime,
+    cwd: sessionKind === "ai-session" ? instance.aiSessions.sessions.find((session) => session.id === sessionId)?.cwd : undefined,
+    cwdFolderId: typeof repository?.cwdFolderId === "string" ? repository.cwdFolderId : aiSession?.cwdFolderId,
+  };
+});
+
+const workbenchSearchCategories = computed<SearchCategory[]>(() => workbenchFileTarget.value
+  ? ["all", "sessions", "actions", "files"] : ["all", "sessions", "actions"]);
+watch(workbenchSearchCategories, (categories) => {
+  if (!categories.includes(workbenchSearchCategory.value)) workbenchSearchCategory.value = "all";
+});
+
+const workbenchFileResults = useWorkbenchFileSearch(() => {
+  const scope = workbenchFileTarget.value;
+  const query = workbenchSearchQuery.value.trim();
+  if (!scope || !query || !["all", "files"].includes(workbenchSearchCategory.value)) return;
+  return {
+    query,
+    search: async (input, signal) => {
+      const context = scope.cwd && scope.runtime ? undefined : await getRepositoryContext(scope.target, { signal });
+      if (!scope.runtime) {
+        const result = await searchRepositoryPaths(scope.target, input, 60, { signal });
+        const prefix = context?.cwdRelativePath?.replace(/\/+$/, "");
+        return { ...result, entries: result.entries.filter((entry) => !prefix || entry.path.startsWith(`${prefix}/`)) };
+      }
+      const root = scope.cwd || (context?.repositoryRoot && joinRuntimePath(context.repositoryRoot, context.cwdRelativePath || ""));
+      if (!root) throw new Error("Workspace root unavailable");
+      return searchRuntimeFiles(scope.target, root, input, 60, { signal });
+    },
+  };
+});
+
+function openWorkbenchFile(scope: NonNullable<typeof workbenchFileTarget.value>, filePath?: string) {
+  const { target, cwdFolderId } = scope;
+  if (scope.inStory) openStoryRepositoryResource(target.instanceId, target.sessionKind, target.sessionId, "files", filePath, cwdFolderId);
+  else openRepositoryWorkspace({ initialView: "files", ...target, filePath, cwdFolderId });
+}
+
+const workbenchSearchGroups = computed<SearchGroup[]>(() => {
+  if (!workbenchSearchOpen.value) return [];
+  const groups: SearchGroup[] = [];
+  const query = workbenchSearchTerm.value;
+  const include = (category: SearchCategory) => workbenchSearchCategory.value === "all" || workbenchSearchCategory.value === category;
+  const matches = (label: string) => label.toLocaleLowerCase().includes(query);
+  const scope = workbenchFileTarget.value;
+
+  if (include("actions")) {
+    const actions: SearchGroup["items"] = [];
+    const instance = activeInstanceWithAiSessions.value;
+    const newTitle = t("navigation.search.newSession");
+    if (!settingsMode.value && matches(newTitle) && canUseWorkbenchSearchPermission("ai-sessions:manage")) {
+      if (storyMode.value && searchStoryView.value?.canStartSelectedStorySession()) {
+        actions.push({ id: "new-session", title: newTitle, run: () => searchStoryView.value?.startSelectedStorySession() });
+      } else if (!storyMode.value && instance?.connectionStatus === "online" && sessionTabs.value.some((tab) => tab.key === "ai-sessions") && aiSessionLaunchableAppsForInstance(instance, t).length) {
+        actions.push({ id: JSON.stringify(["new-session", instance.id]), title: newTitle, run: () => {
+          workbenchView.value = "instance";
+          selectSession("ai-sessions");
+          newWorkbenchSessionRequest.value = { instanceId: instance.id };
+        } });
+      }
+    }
+    const filesTitle = t("navigation.search.openFiles");
+    if (scope && matches(filesTitle)) actions.push({ id: JSON.stringify(["open-files", scope.target]), title: filesTitle, run: () => openWorkbenchFile(scope) });
+    if (actions.length) groups.push({ category: "actions", title: t("navigation.search.quickActions"), items: actions });
+  }
+
+  if (include("sessions") && canUseWorkbenchSearchPermission("ai-sessions:read")) {
+    const visibleStories = storyMode.value ? new Set(storyCatalog.stories.value
+      .filter((story) => !story.archivedAt && nodeIsVisible(nodeFilter.value, story.ownerNodeId))
+      .map((story) => JSON.stringify([story.ownerNodeId, story.id]))) : undefined;
+    const sessions = boardInstancesWithAiSessions.value.flatMap((instance) => {
+      if (instanceViewMode.value && activeInstanceId.value !== instance.id) return [];
+      return instance.aiSessions.sessions.flatMap((session) => {
+        if (isAiSessionSideChat(session) || (visibleStories && !visibleStories.has(JSON.stringify([instance.nodeId, session.storyId])))) return [];
+        const title = session.title?.trim() || session.id;
+        const previewMatch = matchAiSessionPreview(session, workbenchSearchQuery.value);
+        if (!matches(title) && !previewMatch) return [];
+        return [{
+          id: JSON.stringify(["session", instance.id, session.id]), title,
+          detail: previewMatch ? t("navigation.search.previewMatch", { snippet: previewMatch, instance: instanceDisplayName(instance) }) : instanceDisplayName(instance),
+          updated: session.updatedAt || "", run: () => { settingsMode.value = false; void selectAiSessionTarget(instance.id, session.id); },
+        }];
+      });
+    });
+    sessions.sort((left, right) => right.updated.localeCompare(left.updated) || left.id.localeCompare(right.id));
+    if (sessions.length) groups.push({ category: "sessions", title: t(query ? "navigation.search.category.sessions" : "navigation.search.recentSessions"), items: sessions.slice(0, query ? 60 : 8) });
+  }
+
+  const files = workbenchFileResults.value;
+  if (workbenchHistoryAvailable.value && workbenchHistoryResult.value?.hits.length) {
+    groups.push({ category: "history", title: t("navigation.search.historyResults"), items: workbenchHistoryResult.value.hits.map((hit) => ({
+      id: JSON.stringify(["history", hit.instanceId, hit.sessionId, hit.turnId]),
+      title: hit.title || hit.sessionId, detail: hit.snippet, run: () => openWorkbenchHistoryHit(hit),
+    })) });
+  }
+  if (scope && include("files")) {
+    const paths = query
+      ? files.phase === "ready" ? files.value.entries.filter((entry) => entry.kind === "file").map((entry) => entry.path) : []
+      : [...workbenchFileReaders].flatMap((reader) => {
+        const { target, files } = reader();
+        if (target.instanceId !== scope.target.instanceId || target.sessionId !== scope.target.sessionId || target.sessionKind !== scope.target.sessionKind) return [];
+        return scope.runtime && scope.cwd ? files.filter((path) => runtimePathWithin(scope.cwd!, path)) : files;
+      });
+    const items = [...new Set(paths)].slice(0, query ? 60 : 6).map((path) => ({
+      id: JSON.stringify(["file", scope.target, path]), title: path.split("/").at(-1) || path,
+      detail: path, run: () => openWorkbenchFile(scope, path),
+    }));
+    if (items.length) groups.push({ category: "files", title: t(query ? "navigation.search.category.files" : "navigation.search.recentFiles"), items });
+  }
+  return groups;
+});
+
+const workbenchSearchStatus = computed(() => {
+  if (!workbenchSearchOpen.value) return "";
+  const files = workbenchFileResults.value;
+  if (files.phase === "loading") return t("navigation.search.loadingFiles");
+  if (files.phase === "failed") return t("navigation.search.filesUnavailable");
+  if (files.phase === "ready" && files.value.truncated) return t("navigation.search.filesTruncated");
+  return workbenchSearchGroups.value.length ? "" : t("navigation.search.noResults");
+});
+
+function activateWorkbenchSearchResult(id: string) {
+  const result = workbenchSearchGroups.value.flatMap((group) => group.items).find((item) => item.id === id);
+  if (!result) return;
+  workbenchSearchResultActivated = true;
+  workbenchSearchOpen.value = false;
+  result.run();
+}
+
+const stopDesktopWorkbenchSearch = onDesktopWorkbenchSearchOpen(openWorkbenchSearch);
+
 onBeforeUnmount(() => {
+  stopDesktopWorkbenchSearch?.();
   window.removeEventListener("task-handoff:open-instance-git-credentials", openActiveInstanceGitCredentials);
   instanceSwitcherResizeObserver?.disconnect();
   instanceSwitcherResizeObserver = undefined;

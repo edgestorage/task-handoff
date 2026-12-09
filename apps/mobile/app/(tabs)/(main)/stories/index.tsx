@@ -61,10 +61,9 @@ export default function StoriesRoute() {
     if (selectedSession) storySessionDetailSelection.clear();
     else storyDetailSelection.clear();
   });
-  if (!runtime.storyCapability) {
-    return <Screen><EmptyState icon="book-outline" message={t('stories.unsupported')} style={{ flex: 1 }} /></Screen>;
-  }
   const splitView = Platform.OS === 'ios' && wide;
+  const unsupported = <Screen><EmptyState icon="book-outline" message={t('stories.unsupported')} style={{ flex: 1 }} /></Screen>;
+  if (!runtime.storyCapability && !splitView) return unsupported;
   const nativeSplitOptions = splitView ? {
     detail: iosSplitDetailHeaderOptions(dark, t('stories.singular')),
     list: {
@@ -74,7 +73,7 @@ export default function StoriesRoute() {
     },
   } : undefined;
   return <MasterDetailLayout
-    detail={selectedSession && selected ? <AiSessionDetailScreen
+    detail={!runtime.storyCapability ? undefined : selectedSession && selected ? <AiSessionDetailScreen
       embeddedHeader={Boolean(nativeSplitOptions)}
       instanceId={selectedSession.instanceId}
       key={`${selectedSession.instanceId}:${selectedSession.sessionId}`}
@@ -95,7 +94,7 @@ export default function StoriesRoute() {
       storyId={selected.storyId}
     /> : undefined}
     emptyDetail={nativeSplitOptions ? <NativeSplitEmptyDetail icon="book-outline" message={t('masterDetail.selectStory')} testID="story-detail-empty" title={t('stories.singular')} /> : <MasterDetailEmptyState icon="book-outline" message={t('masterDetail.selectStory')} testID="story-detail-empty" />}
-    list={<StoryInbox
+    list={!runtime.storyCapability ? unsupported : <StoryInbox
       onAddAction={(story) => router.push({ pathname: '/stories/[storyId]/actions/new' as never, params: { storyId: story.id, nodeId: story.ownerNodeId } })}
       onAddAutomation={(story) => router.push({ pathname: '/stories/[storyId]/automations/new' as never, params: { storyId: story.id, nodeId: story.ownerNodeId } })}
       onAddExisting={(story) => router.push({ pathname: '/stories/[storyId]/sessions/assign' as never, params: { storyId: story.id, nodeId: story.ownerNodeId } })}

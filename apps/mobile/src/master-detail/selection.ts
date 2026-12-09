@@ -4,6 +4,7 @@ export type AiSessionDetailSelection = {
   controlPlaneId: string;
   instanceId: string;
   sessionId: string;
+  turnId?: string;
 };
 
 export type StoryDetailSelection = {

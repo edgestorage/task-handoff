@@ -406,6 +406,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/ai-sessions/state", get(ai_sessions_state))
         .route("/api/ai-sessions/history", get(ai_session_history))
         .route(
+            "/api/ai-sessions/history/search",
+            post(crate::ai_session_history_search::search_route),
+        )
+        .route(
             "/api/ai-sessions/history/{id}",
             get(ai_session_history_detail),
         )

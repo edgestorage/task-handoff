@@ -1746,6 +1746,40 @@ export const AiSessionActionCompatibleResponseSchema = z.union([
 ]);
 
 export const AI_SESSION_HISTORY_DEFAULT_LIMIT = 50;
+export const AI_SESSION_HISTORY_SEARCH_QUERY_MAX = 120;
+export const AI_SESSION_HISTORY_SEARCH_INSTANCE_LIMIT = 20;
+export const AI_SESSION_HISTORY_SEARCH_RESULT_LIMIT = 50;
+export const AiSessionHistorySearchInputSchema = z.object({
+  query: z.string().trim().min(1).max(AI_SESSION_HISTORY_SEARCH_QUERY_MAX),
+});
+const AiSessionHistorySearchLocationSchema = z.object({
+  sessionId: NonEmptyTrimmedTextSchema,
+  turnId: NonEmptyTrimmedTextSchema,
+  archived: z.boolean(),
+  updatedAt: z.iso.datetime(),
+  title: z.string().max(240).optional(),
+  snippet: z.string().min(1).max(320),
+});
+export const InstanceAiSessionHistorySearchResultSchema = z.object({
+  hits: z.array(AiSessionHistorySearchLocationSchema).max(AI_SESSION_HISTORY_SEARCH_INSTANCE_LIMIT),
+  limited: z.boolean(),
+});
+export const ControlPlaneAiSessionHistorySearchInputSchema = z.object({
+  query: AiSessionHistorySearchInputSchema.shape.query,
+});
+export const ControlPlaneAiSessionHistorySearchResultSchema = z.object({
+  hits: z.array(AiSessionHistorySearchLocationSchema.extend({ instanceId: NonEmptyTrimmedTextSchema })).max(AI_SESSION_HISTORY_SEARCH_RESULT_LIMIT),
+  coverage: z.object({
+    searched: z.number().int().nonnegative(),
+    offline: z.number().int().nonnegative(),
+    unsupported: z.number().int().nonnegative(),
+    timedOut: z.number().int().nonnegative(),
+    failed: z.number().int().nonnegative(),
+    limited: z.boolean(),
+  }),
+});
+export type InstanceAiSessionHistorySearchResult = z.infer<typeof InstanceAiSessionHistorySearchResultSchema>;
+export type ControlPlaneAiSessionHistorySearchResult = z.infer<typeof ControlPlaneAiSessionHistorySearchResultSchema>;
 export const AI_SESSION_HISTORY_MAX_LIMIT = 500;
 export const AI_SESSION_HISTORY_MAX_ITEMS = 10_000;
 export const AI_SESSION_ATTACHMENT_RETENTION_DEFAULT_DAYS = 30;

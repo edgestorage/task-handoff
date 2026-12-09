@@ -134,6 +134,7 @@
       "shared/cloud-environment-build.cjs",
       "shared/cloud-environments.cjs",
       "shared/process-start-identity.cjs",
+      "shared/workbench-search-gesture.mjs",
       "bin/task-handoff.js",
       "docker/entrypoint.sh",
       "docker/git-provision.sh",

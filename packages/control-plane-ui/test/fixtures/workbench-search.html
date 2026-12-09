@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Workbench search fixture</title></head><body><div id="app"></div>
+<script type="module">
+import { computed, createApp, h, ref } from "vue";
+import { i18n } from "/src/i18n/index.ts";
+import Palette from "/src/apps/control-plane/WorkbenchSearchPalette.vue";
+import { useWorkbenchSearchShortcut } from "/src/apps/control-plane/workbenchSearch.ts";
+import "/src/styles/app.css";
+import "/src/styles/color-themes.css";
+createApp({setup() {
+  const open = ref(false), query = ref(""), category = ref("all"), chosen = ref("");
+  const results = Array.from({ length: 40 }, (_, index) => ({ id: `item-${index}`, title: `Session ${index}` }));
+  const groups = computed(() => category.value === "actions"
+    ? [{ category: "actions", title: "Actions", items: [{ id: "action", title: "New session" }] }]
+    : [{ category: "sessions", title: "Sessions", items: results.filter((item) => item.title.toLowerCase().includes(query.value.toLowerCase())) }]);
+  useWorkbenchSearchShortcut(() => { open.value = true; }, () => open.value);
+  return () => h("main", [h("button", { id: "search", onClick: () => { open.value = true; } }, "Search"), h("output", { id: "chosen" }, chosen.value), h(Palette, {
+    open: open.value, query: query.value, category: category.value, categories: ["all", "sessions", "actions"], groups: groups.value, status: "",
+    "onUpdate:open": (value) => { open.value = value; }, "onUpdate:query": (value) => { query.value = value; }, "onUpdate:category": (value) => { category.value = value; },
+    onActivate: (id) => { chosen.value = id; open.value = false; },
+    onRestoreFocus: (event) => { event.preventDefault(); document.querySelector("#search").focus(); },
+  })]);
+}}).use(i18n).mount("#app");
+</script></body></html>

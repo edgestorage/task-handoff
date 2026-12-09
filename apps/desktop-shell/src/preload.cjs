@@ -118,6 +118,11 @@ contextBridge.exposeInMainWorld("taskHandoffDesktop", {
     ipcRenderer.on("task-handoff:browser-focus-address", handler);
     return () => ipcRenderer.removeListener("task-handoff:browser-focus-address", handler);
   },
+  onWorkbenchSearchOpen: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on("task-handoff:workbench-search-open", handler);
+    return () => ipcRenderer.removeListener("task-handoff:workbench-search-open", handler);
+  },
   onBrowserLoadFailure: (listener) => {
     const handler = (_event, input) => listener(input);
     ipcRenderer.on("task-handoff:browser-load-failure", handler);

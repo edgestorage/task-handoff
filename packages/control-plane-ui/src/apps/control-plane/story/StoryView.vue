@@ -2184,6 +2184,18 @@ async function commitStoryTitleEdit() {
     savingStoryTitle.value = false;
   }
 }
+function canStartSelectedStorySession() {
+  const story = selectedResource.value?.story;
+  return Boolean(story && !story.archivedAt && storyIsOnline(story) && sessionInstancesForStory(story).length);
+}
+
+function startSelectedStorySession() {
+  const story = selectedResource.value?.story;
+  if (story && canStartSelectedStorySession()) openNewSession(story);
+}
+
+defineExpose({ canStartSelectedStorySession, startSelectedStorySession });
+
 function openNewSession(story: Story) {
   if (!storyIsOnline(story)) return;
   const latest = latestSessionFor(story);

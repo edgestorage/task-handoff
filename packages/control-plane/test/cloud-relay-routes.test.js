@@ -78,6 +78,7 @@ test("relayed cloud accounts reach credential-free bootstrap and mapped routes o
   assert.equal(cloudRelayRouteReachable("POST", "/api/ai-sessions/sync?hierarchy=subagents"), true);
   for (const [method, path] of [
     ["POST", "/api/ai-sessions/sync"],
+    ["POST", "/api/ai-sessions/history/search"],
     ["GET", "/api/ai-sessions"],
   ]) {
     const authorization = routeAuthorization(method, path);

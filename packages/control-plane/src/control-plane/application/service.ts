@@ -1702,6 +1702,10 @@ export class ControlPlaneService {
     return result.items.map(publicInstanceWithAccess);
   }
 
+  async listControlledInstancesForAiSessionSearch() {
+    return (await this.listNodeInstancesWithDiagnostics()).items;
+  }
+
   async listControlledInstancesWithDiagnostics() {
     // Compatibility for v0.0.21: retain the complete legacy fleet snapshot.
     const result = await this.listNodeInstancesWithDiagnostics();
@@ -3550,6 +3554,15 @@ export class ControlPlaneService {
       updatedAt: timestamp,
     });
     return result;
+  }
+
+  searchInstanceAiSessionHistory(instance: ControlledInstance, query: string, signal: AbortSignal) {
+    return this.instanceRequest(instance, "/ai-sessions/history/search", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ query }),
+      signal,
+    });
   }
 
   private async instanceRequest(

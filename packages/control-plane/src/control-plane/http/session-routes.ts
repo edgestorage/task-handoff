@@ -9,6 +9,8 @@ import type { ControlPlaneService } from "../application/service.ts";
 import { AppProfileCreateInputSchema, AppProfileRenameInputSchema } from "@task-handoff/protocol/app-profiles";
 import type { ControlPlaneEventBus } from "../events/bus.ts";
 import type { ControlPlaneAiSessionAggregator } from "../sessions/ai-session-aggregator.ts";
+import { searchControlPlaneAiSessionHistory } from "../sessions/ai-session-history-search.ts";
+import { ControlPlaneAiSessionHistorySearchInputSchema } from "@task-handoff/protocol/ai-sessions";
 import type { ControlPlaneAppSessionAggregator } from "../sessions/app-session-aggregator.ts";
 import type { AiSessionAttachmentStore } from "../sessions/ai-session-attachments.ts";
 import type { AiSessionAttachmentCache } from "../sessions/ai-session-attachment-cache.ts";
@@ -971,6 +973,22 @@ export function registerSessionRoutes({
       ...view,
       instances: view.instances.map((entry) => ({ ...entry, aiSessions: projectAiSessionsSnapshotForConsumer(entry.aiSessions, hierarchy) })),
     } };
+  });
+
+  app.post("/api/ai-sessions/history/search", { bodyLimit: 4096 }, async (request, reply) => {
+    const input = ControlPlaneAiSessionHistorySearchInputSchema.safeParse(request.body);
+    if (!input.success) return reply.code(400).send({ error: { code: "AI_SESSION_HISTORY_SEARCH_INVALID", message: "Invalid history search query." } });
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    reply.raw.once("close", abort);
+    try {
+      const visible = (await service.listControlledInstancesForAiSessionSearch()).filter((instance) => requestCanAccessInstance(request, instance));
+      reply.header("Cache-Control", "private, no-store");
+      return { data: await searchControlPlaneAiSessionHistory(visible,
+        (instance, signal) => service.searchInstanceAiSessionHistory(instance, input.data.query, signal), controller.signal) };
+    } finally {
+      reply.raw.off("close", abort);
+    }
   });
 
   app.post("/api/ai-sessions/sync", async (request) => {

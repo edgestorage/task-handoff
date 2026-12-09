@@ -214,6 +214,17 @@ export class AiSessionHistoryStore {
     return this.list().find((item) => item.id === id);
   }
 
+  async searchIndex(maxBytes: number) {
+    const raw = await readSearchJson(this.filePath, maxBytes);
+    return raw === undefined ? [] : sanitizeAiSessionHistoryIndex(raw, undefined, this.limit).items;
+  }
+
+  async searchTurns(item: AiSessionHistoryItem, maxBytes: number) {
+    const raw = await readSearchJson(this.detailPath(item.id), maxBytes);
+    if (raw === undefined) return [];
+    return this.sanitizeDetail(item, raw, false).detail.turns;
+  }
+
   detail(id: string): AiSessionHistoryDetail | undefined {
     const item = this.get(id);
     if (!item) return undefined;
@@ -361,7 +372,7 @@ export class AiSessionHistoryStore {
     writeFileAtomic.sync(this.filePath, `${JSON.stringify(normalized, null, 2)}\n`, { mode: 0o600 });
   }
 
-  private sanitizeDetail(item: AiSessionHistoryItem, value: unknown): { detail: AiSessionHistoryDetail; rewrite: boolean } {
+  private sanitizeDetail(item: AiSessionHistoryItem, value: unknown, repair = true): { detail: AiSessionHistoryDetail; rewrite: boolean } {
     const record = recordValue(value);
     if (!record || recordValue(record.item)?.id !== item.id || !Array.isArray(record.turns)) {
       this.onWarning?.({ kind: "detail", id: item.id, reason: "invalid detail replaced with empty turns" });
@@ -377,7 +388,7 @@ export class AiSessionHistoryStore {
       return [parsed.data];
     }).slice(-50);
     const detail = AiSessionHistoryDetailSchema.parse({ item, turns });
-    return { detail, rewrite: JSON.stringify(value) !== JSON.stringify(detail) };
+    return { detail, rewrite: repair && JSON.stringify(value) !== JSON.stringify(detail) };
   }
 
   private detailPath(id: string) {
@@ -406,5 +417,27 @@ export class AiSessionHistoryStore {
   private removeEntries(ids: readonly string[], releaseResources = true) {
     this.removeDetails(ids);
     if (releaseResources) for (const id of new Set(ids)) this.onRemove?.(id);
+  }
+}
+
+async function readSearchJson(filePath: string, maxBytes: number): Promise<unknown> {
+  const file = await fs.promises.open(filePath, "r").catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (!file) return;
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile() || stat.size > maxBytes) throw new Error("Search file exceeds budget");
+    const data = Buffer.alloc(stat.size + 1);
+    let offset = 0;
+    while (offset < data.length) {
+      const { bytesRead } = await file.read(data, offset, data.length - offset, offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    if (offset !== stat.size) throw new Error("Search file changed during read");
+    return JSON.parse(data.toString("utf8", 0, offset));
+  } finally {
+    await file.close();
   }
 }

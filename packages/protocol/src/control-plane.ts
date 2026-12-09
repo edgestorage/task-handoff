@@ -186,6 +186,7 @@ function defaultControlledInstanceFeatures() {
     aiSessionWorkspaceSelection: false,
     aiSessionCreationMentions: false,
     aiSessionWorkspaceCheckout: false,
+    aiSessionHistorySearch: false,
     aiSessionPersistenceSettings: false,
     aiSessionNextInputSuggestion: false,
     aiSessionNextInputSuggestionReasoningEffort: false,
@@ -372,6 +373,7 @@ export const ControlledInstanceFeatureCapabilitiesSchema = z.object({
   aiSessionCreationMentions: z.boolean().optional(),
   // Compatibility for v0.0.31: absence disables pre-session current-folder checkout.
   aiSessionWorkspaceCheckout: z.boolean().optional(),
+  aiSessionHistorySearch: z.boolean().optional(),
   aiSessionPersistenceSettings: z.boolean().default(false),
   // Additive capability: older instances do not accept the suggestion settings route.
   aiSessionNextInputSuggestion: z.boolean().optional(),
@@ -483,6 +485,7 @@ type NormalizedControlledInstanceCapabilities = ControlledInstanceCapabilities &
     aiSessionConversationAttachments: AiSessionConversationAttachmentCapabilities;
     aiSessionProviders: AiSessionProviderCapability[];
     aiSessionWorkspaceCheckout: boolean;
+    aiSessionHistorySearch: boolean;
     gitCliCredentialBroker: boolean;
     gitCredentialProxy: boolean;
     repositoryPathSearch: boolean;
@@ -530,6 +533,7 @@ export function normalizeControlledInstanceCapabilities(capabilities: unknown): 
     "aiSessionWorkspaceSelection",
     "aiSessionCreationMentions",
     "aiSessionWorkspaceCheckout",
+    "aiSessionHistorySearch",
     "aiSessionPersistenceSettings",
     "aiSessionNextInputSuggestion",
     "aiSessionNextInputSuggestionReasoningEffort",
@@ -655,6 +659,10 @@ export function supportsAiSessionWorkspaceSelection(capabilities: unknown) {
 
 export function supportsAiSessionWorkspaceCheckout(capabilities: unknown) {
   return normalizeControlledInstanceCapabilities(capabilities).features.aiSessionWorkspaceCheckout;
+}
+
+export function controlledInstanceSupportsAiSessionHistorySearch(capabilities: unknown) {
+  return normalizeControlledInstanceCapabilities(capabilities).features.aiSessionHistorySearch;
 }
 
 export function supportsAiSessionCreationMentions(capabilities: unknown) {

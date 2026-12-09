@@ -19,6 +19,8 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits)
 
 const allItems = ref<Map<string, string>>(new Map())
 const allGroups = ref<Map<string, Set<string>>>(new Map())
+const listbox = ref<{ highlightFirstItem: () => void }>()
+defineExpose({ highlightFirstItem: () => listbox.value?.highlightFirstItem() })
 
 const { contains } = useFilter({ sensitivity: "base" })
 const filterState = reactive({
@@ -78,6 +80,7 @@ provideCommandContext({
 
 <template>
   <ListboxRoot
+    ref="listbox"
     v-bind="forwarded"
     :class="cn('flex h-full w-full flex-col overflow-hidden rounded-md bg-[var(--surface-inset)] text-popover-foreground', props.class)"
   >

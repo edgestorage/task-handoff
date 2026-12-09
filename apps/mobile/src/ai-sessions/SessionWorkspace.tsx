@@ -75,6 +75,7 @@ export function SessionWorkspace({
   controlPlaneId,
   instanceId,
   instanceName,
+  initialTurnId,
   nodeId,
   session,
   messages,
@@ -114,6 +115,7 @@ export function SessionWorkspace({
   controlPlaneId: string;
   instanceId: string;
   instanceName?: string;
+  initialTurnId?: string;
   nodeId?: string;
   session?: ControlPlaneAiSessionSummary;
   messages: readonly MobileStreamingMessage[];
@@ -410,6 +412,16 @@ export function SessionWorkspace({
       toast.show({ detail: t('sessions.turnLoadFailed'), title: t('toast.actionFailed', { action: t('sessions.turn') }), tone: 'error' });
     });
   }, [controlPlaneId, ensureTurnBody, instanceId, session, sessionId, t, toast, turnScope]);
+  const handledInitialTurn = useRef('');
+  useEffect(() => {
+    if (!initialTurnId || !session || !sessionId) return;
+    const key = `${sessionId}:${initialTurnId}`;
+    if (handledInitialTurn.current === key) return;
+    const index = (session.turns || []).findIndex((turn) => turn.id === initialTurnId || turn.providerTurnId === initialTurnId);
+    if (index < 0) return;
+    handledInitialTurn.current = key;
+    requestTurnSelection(index);
+  }, [initialTurnId, requestTurnSelection, session, sessionId]);
   const loadTurnPickerSummaries = useCallback(() => {
     if (!sessionId || !session || !client?.aiSessions.turnBody) return;
     void Promise.allSettled((session.turns || []).map((turn) => ensureTurnBody(turn.id)));

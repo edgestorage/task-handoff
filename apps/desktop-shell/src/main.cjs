@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const net = require("node:net");
 const path = require("node:path");
+const { createDoubleShiftGesture } = require("../../../shared/workbench-search-gesture.mjs");
 const { setTimeout: delay } = require("node:timers/promises");
 const { app, BrowserView, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net: electronNet, Notification, session, shell, Tray, webContents } = require("electron");
 const WebSocket = require("ws");
@@ -585,7 +586,25 @@ function configureBrowserTabGuests(host) {
         logError(`[desktop-shell] browser context menu failed guest=${guest.id} error=${error instanceof Error ? error.message : String(error)}`);
       }
     });
+    const searchGesture = createDoubleShiftGesture();
+    guest.on("blur", searchGesture.reset);
+    guest.on("before-mouse-event", (_event, input) => {
+      if (input.type === "mouseDown") searchGesture.reset();
+    });
     guest.on("before-input-event", (event, input) => {
+      if (attachment && !host.isDestroyed() && !guest.isDestroyed()) {
+        const owner = BrowserWindow.fromWebContents(host);
+        if (owner === mainWindow && owner?.isFocused() && guest.isFocused()) {
+          if (searchGesture.input({
+            type: input.type === "keyDown" ? "down" : "up",
+            key: input.key,
+            code: input.code,
+            now: performance.now(),
+            repeat: input.isAutoRepeat,
+            blocked: input.control || input.alt || input.meta || input.isComposing,
+          })) host.send("task-handoff:workbench-search-open");
+        } else searchGesture.reset();
+      }
       if (input.type !== "keyDown" || input.key?.toLowerCase() !== "l" || (!input.meta && !input.control) || input.alt || input.shift) return;
       event.preventDefault();
       if (!host.isDestroyed()) host.send("task-handoff:browser-focus-address", { webContentsId: guest.id });

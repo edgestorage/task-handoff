@@ -1,4 +1,4 @@
-import type { PropsWithChildren } from 'react';
+import type { PropsWithChildren, Ref } from 'react';
 import { ScrollView, StyleSheet, View, type ScrollViewProps, type StyleProp, type ViewStyle } from 'react-native';
 import {
   adaptiveContentContainerStyle,
@@ -12,10 +12,11 @@ type ScreenProps = PropsWithChildren<{
   contentInsetAdjustmentBehavior?: ScrollViewProps['contentInsetAdjustmentBehavior'];
   contentContainerStyle?: StyleProp<ViewStyle>;
   maxContentWidth?: number;
+  scrollRef?: Ref<ScrollView>;
   testID?: string;
 }>;
 
-export function Screen({ alwaysBounceVertical, automaticallyAdjustKeyboardInsets = true, children, contentContainerStyle, contentInsetAdjustmentBehavior = 'automatic', maxContentWidth, testID }: ScreenProps) {
+export function Screen({ alwaysBounceVertical, automaticallyAdjustKeyboardInsets = true, children, contentContainerStyle, contentInsetAdjustmentBehavior = 'automatic', maxContentWidth, scrollRef, testID }: ScreenProps) {
   const { colors } = useMobileTheme();
   const adaptive = useAdaptiveContentLayout(maxContentWidth);
 
@@ -32,6 +33,7 @@ export function Screen({ alwaysBounceVertical, automaticallyAdjustKeyboardInsets
         ], adaptive.contentInsets)}
         keyboardDismissMode="interactive"
         keyboardShouldPersistTaps="handled"
+        ref={scrollRef}
         scrollIndicatorInsets={adaptive.scrollIndicatorInsets}
         style={styles.fill}
         testID={testID}

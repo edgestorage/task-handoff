@@ -160,6 +160,8 @@ pub struct FeatureCapabilities {
     pub ai_session_workspace_selection: bool,
     pub ai_session_workspace_checkout: bool,
     #[serde(default)]
+    pub ai_session_history_search: bool,
+    #[serde(default)]
     pub ai_session_creation_mentions: bool,
     pub ai_session_persistence_settings: bool,
     #[serde(default)]

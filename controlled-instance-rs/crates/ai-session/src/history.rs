@@ -8,6 +8,7 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
+    io::Read,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicUsize, Ordering},
@@ -48,6 +49,24 @@ pub enum AiSessionHistoryError {
         commit: Box<AiSessionHistoryError>,
         rollback: std::io::Error,
     },
+}
+
+fn read_search_json(path: &Path, max_bytes: usize) -> Result<Option<Value>, AiSessionHistoryError> {
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() > max_bytes as u64 {
+        return Err(std::io::Error::other("Search file exceeds budget").into());
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    file.take(metadata.len() + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != metadata.len() {
+        return Err(std::io::Error::other("Search file changed during read").into());
+    }
+    Ok(Some(serde_json::from_slice(&bytes)?))
 }
 
 type HistoryResourceReleaser = dyn Fn(&str) + Send + Sync;
@@ -174,6 +193,27 @@ impl AiSessionHistoryStore {
 
     pub fn get(&self, id: &str) -> Option<AiSessionHistoryItem> {
         self.list(None).into_iter().find(|item| item.id == id)
+    }
+
+    pub fn search_index(
+        &self,
+        max_bytes: usize,
+    ) -> Result<Vec<AiSessionHistoryItem>, AiSessionHistoryError> {
+        Ok(
+            read_search_json(&self.directory.join("index.json"), max_bytes)?
+                .map(|raw| sanitize_index(&raw, self.retention_limit()))
+                .unwrap_or_default(),
+        )
+    }
+
+    pub fn search_turns(
+        &self,
+        item: &AiSessionHistoryItem,
+        max_bytes: usize,
+    ) -> Result<Vec<Value>, AiSessionHistoryError> {
+        Ok(read_search_json(&self.detail_path(&item.id), max_bytes)?
+            .map(|raw| sanitize_detail(item, &raw).0.turns)
+            .unwrap_or_default())
     }
 
     pub fn detail(&self, id: &str) -> Option<AiSessionHistoryDetail> {

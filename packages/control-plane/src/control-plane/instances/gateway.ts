@@ -55,6 +55,7 @@ export class ControlledInstanceGateway {
     const startedAt = performance.now();
     const response = await this.nodeAgentTransport(node).request(node, `/instances/${encodeURIComponent(instance.id)}/proxy`, {
       method: "POST",
+      signal: init.signal,
       headers: {
         "content-type": "application/json",
         ...(applicationHeaders[TRACE_ID_HEADER] ? { [TRACE_ID_HEADER]: applicationHeaders[TRACE_ID_HEADER] } : {}),

@@ -305,6 +305,7 @@ pub struct AppState {
     pub ai_session_opencode: Arc<OpenCodeSessionProvider>,
     ai_session_acp: BTreeMap<&'static str, Arc<AcpSessionProvider>>,
     pub ai_session_history: Arc<AiSessionHistoryStore>,
+    pub(crate) ai_session_history_search: Arc<tokio::sync::Semaphore>,
     pub ai_session_persistence_settings: Arc<AiSessionPersistenceSettingsStore>,
     pub ai_session_timeline: Arc<AiSessionTimelineStore>,
     pub ai_session_attachments: Arc<AiSessionConversationAttachmentStore>,
@@ -1084,6 +1085,7 @@ impl AppState {
             ai_session_opencode,
             ai_session_acp,
             ai_session_history,
+            ai_session_history_search: Arc::new(tokio::sync::Semaphore::new(1)),
             ai_session_persistence_settings,
             ai_session_timeline,
             ai_session_attachments,
@@ -3268,6 +3270,7 @@ fn controlled_instance_capabilities(
     capabilities.features.logs = true;
     capabilities.features.ai_session_workspace_selection = true;
     capabilities.features.ai_session_workspace_checkout = true;
+    capabilities.features.ai_session_history_search = true;
     capabilities.features.ai_session_creation_mentions = true;
     capabilities.features.ai_session_persistence_settings = true;
     capabilities.features.ai_session_next_input_suggestion = true;

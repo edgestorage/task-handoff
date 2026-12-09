@@ -161,9 +161,9 @@ function apiRouteAuthorization(method: string, path: string): { action: ControlP
     return { action: "manage-node-auth", resource: { type: "node" } };
   }
   // AI session aggregates are read surfaces: the reconnect sync route posts its
-  // known checkpoints but only reads session metadata. Both routes share the AI
+  // known checkpoints but only reads session metadata. These routes share the AI
   // Session read permission and filter by visible instances in the handler.
-  if (path === "/api/ai-sessions" || path === "/api/ai-sessions/sync") {
+  if (path === "/api/ai-sessions" || path === "/api/ai-sessions/sync" || path === "/api/ai-sessions/history/search") {
     return { action: "read", resource: { type: "ai-session" } };
   }
   if (path.startsWith("/api/control-plane-proxy")) {

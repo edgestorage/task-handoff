@@ -6,6 +6,7 @@ import { createContext, useContext, type ReactNode } from 'react';
 import { Icon } from './Icon';
 import { iosTransparentHeaderOptions } from './navigation-header';
 import { useMobileTheme } from './theme';
+import { workbenchSearchHeaderOptions } from './WorkbenchSearchTitle';
 import { useApprovalCenterHeaderInset } from '../approval-center/use-approval-center-header';
 import { InstanceScopeHeaderButton } from '../instance-scope/InstanceScopeHeaderButton';
 
@@ -68,10 +69,8 @@ export function PrimaryTabStack({
       headerTintColor: colors.primary,
       headerTitleStyle: { color: colors.text, fontSize: 17, fontWeight: '600' },
       title,
+      ...workbenchSearchHeaderOptions(title),
       ...(Platform.OS === 'ios' ? {
-        headerLargeStyle: { backgroundColor: 'transparent' },
-        headerLargeTitle: true,
-        headerLargeTitleShadowVisible: true,
         ...iosTransparentHeaderOptions(dark),
         headerLeft: () => scopeButton,
         ...(iosHeaderRightItems ? { unstable_headerRightItems: iosHeaderRightItems } : iosHeaderRight ? { headerRight: iosHeaderRight } : undefined),

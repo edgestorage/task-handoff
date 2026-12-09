@@ -1,5 +1,6 @@
 <template>
   <AiSessionPanel
+    ref="panel"
     v-bind="$attrs"
     :active-action-label="instanceActionMenu.activeActionLabel"
     :active-session="activeSession"
@@ -17,7 +18,9 @@
 </template>
 
 <script setup lang="ts">
+import { inject, ref, watch } from "vue";
 import type { AiSessionSummary, InstanceBoardItem, InstanceWithAiSessions } from "../../../api/types";
+import { newWorkbenchSession } from "../workbenchSearch";
 import AiSessionPanel from "../instance-detail/AiSessionPanel.vue";
 import type { SessionTab } from "../useInstanceSessions";
 import type {
@@ -46,4 +49,12 @@ const emit = defineEmits<{
 function forwardCommand(command: InstanceContextMenuCommand) {
   emit("instanceContextMenuCommand", { command, instance: props.instance });
 }
+
+const panel = ref<InstanceType<typeof AiSessionPanel>>();
+const workbenchNewSession = inject(newWorkbenchSession, undefined);
+watch([panel, () => workbenchNewSession?.value], ([composer, request]) => {
+  if (!workbenchNewSession || !composer || request?.instanceId !== props.instance.id) return;
+  workbenchNewSession.value = undefined;
+  composer.openNewSession();
+}, { flush: "post" });
 </script>

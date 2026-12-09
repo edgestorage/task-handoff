@@ -201,6 +201,7 @@ import RepositoryMediaPreview from "./RepositoryMediaPreview.vue";
 import RepositoryWorkspaceFileList from "./RepositoryWorkspaceFileList.vue";
 import { isRepositoryMediaPath, repositoryMediaKind, type RepositoryMediaKind } from "./repositoryPreview";
 import { joinRuntimePath, parentRuntimePath, runtimeFileLocation, runtimePathWithin } from "./runtimeFilePath";
+import { useWorkbenchOpenFiles } from "../workbenchSearch";
 
 type FileTab = RuntimeFileContent & {
   id: string;
@@ -253,6 +254,7 @@ const directories = ref<Map<string, RuntimeFileDirectoryListing>>(new Map());
 const expandedPaths = ref<Set<string>>(new Set());
 const changes = ref<Awaited<ReturnType<typeof getRepositoryChanges>>>();
 const tabs = ref<(FileTab | MediaTab)[]>([]);
+useWorkbenchOpenFiles(() => ({ target: target.value, files: tabs.value.map((tab) => tab.path).reverse() }));
 const activeTabId = ref("");
 const pickerRootPath = ref("");
 const openBreadcrumbIndex = ref<number>();

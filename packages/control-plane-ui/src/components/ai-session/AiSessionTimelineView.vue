@@ -241,6 +241,7 @@ const props = withDefaults(defineProps<{
   approvalDecisions?: Array<"allow" | "deny" | "skip">;
   fileLinks?: boolean;
   instanceId: string;
+  initialTurnId?: string;
   conversationSessionId?: string;
   session?: AiSessionSummary;
   storedTurns?: AiSessionHistoryTurn[];
@@ -582,6 +583,14 @@ watch(() => props.turnTimelines, () => void nextTick(scheduleStickyUserMessageUp
 watch(virtualTurns, () => void nextTick(scheduleStickyUserMessageUpdate), { flush: "post" });
 watch(virtualTotalSize, () => void nextTick(() => emit("layoutCommitted")), { flush: "post" });
 watch(() => turns.value.length, () => void nextTick(syncScrollElement));
+watch([() => props.initialTurnId, () => turns.value.length], async ([turnId]) => {
+  if (!turnId) return;
+  await nextTick();
+  requestAnimationFrame(() => {
+    const index = turns.value.findIndex((turn) => turn.id === turnId);
+    if (index >= 0) turnVirtualizer.value.scrollToIndex(index, { align: "center" });
+  });
+}, { flush: "post" });
 </script>
 
 <style scoped>

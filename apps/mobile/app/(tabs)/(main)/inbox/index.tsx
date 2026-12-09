@@ -55,6 +55,7 @@ export default function InboxRoute() {
   return <MasterDetailLayout
     detail={selected ? <AiSessionDetailScreen
       instanceId={selected.instanceId}
+      initialTurnId={selected.turnId}
       key={`${selected.instanceId}:${selected.sessionId}`}
       embeddedHeader={Boolean(nativeSplitOptions)}
       onClosed={() => aiSessionDetailSelection.clear()}

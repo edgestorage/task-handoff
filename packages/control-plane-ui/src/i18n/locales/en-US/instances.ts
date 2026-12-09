@@ -551,6 +551,12 @@ export const instances = {
     protocolMismatch: "protocol mismatch",
     emptyTitle: "Ready for a first instance",
     emptyDescription: "Create a project-backed controlled instance to register a worker into this control plane.",
+    selectTitle: "Select an instance",
+    selectDescription: "Choose an instance to open its sessions and runtime.",
+    openInstance: "Open {name}",
+    loadingInstancesTitle: "Loading instances",
+    loadingInstancesDescription: "Fetching the instances available on your nodes.",
+    loadingInstances: "Loading instances…",
     renameFailed: "Failed to rename instance.",
   },
   lifecycle: {

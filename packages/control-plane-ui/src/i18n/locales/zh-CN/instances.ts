@@ -554,6 +554,12 @@ export const instances = {
     protocolMismatch: "协议不匹配",
     emptyTitle: "准备创建第一个实例",
     emptyDescription: "创建一个基于项目的受管实例，将工作节点注册到此控制面板。",
+    selectTitle: "选择一个实例",
+    selectDescription: "选择要打开的实例，继续使用它的会话和运行环境。",
+    openInstance: "打开 {name}",
+    loadingInstancesTitle: "正在加载实例",
+    loadingInstancesDescription: "正在获取节点上的实例列表，请稍候。",
+    loadingInstances: "正在加载实例…",
     renameFailed: "实例重命名失败。",
   },
   lifecycle: {

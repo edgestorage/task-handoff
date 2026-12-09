@@ -1,6 +1,6 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AI_SESSION_DEFAULT_REASONING_EFFORT, type AiSessionHistoryDetail, type AiSessionModelSelection, type AiSessionReasoningEffort } from '@task-handoff/protocol/ai-sessions';
 import { defaultAiSessionModelSelection, deriveAiSessionModelGroups, type AiSessionCatalogModelEntity } from '@task-handoff/control-plane-client';
@@ -31,7 +31,8 @@ export default function HistoryDetailRoute() {
   const adaptive = useAdaptiveContentLayout();
   const toast = useMobileToast();
   const directories = useActiveDirectories();
-  const { instanceId, historyId } = useLocalSearchParams<{ instanceId: string; historyId: string }>();
+  const { instanceId, historyId, turnId } = useLocalSearchParams<{ instanceId: string; historyId: string; turnId?: string }>();
+  const targetTurnId = Array.isArray(turnId) ? turnId[0] : turnId;
   const [detail, setDetail] = useState<AiSessionHistoryDetail>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -39,12 +40,21 @@ export default function HistoryDetailRoute() {
   const [modelSelection, setModelSelection] = useState<AiSessionModelSelection>();
   const [reasoningEffort, setReasoningEffort] = useState<AiSessionReasoningEffort>();
   const [actionsHeight, setActionsHeight] = useState(0);
+  const [turnOffsets, setTurnOffsets] = useState<Record<string, number>>({});
+  const scrollRef = useRef<ScrollView>(null);
+  const scrolledTurn = useRef('');
   const actionsBottom = Math.max(insets.bottom, 12);
   useEffect(() => {
     let live = true;
     void withClient((api) => api.aiSessions.historyDetail(instanceId, historyId, undefined, true)).then((result) => { if (live) { setDetail(result); setModelSelection(result.item.modelSelection); setReasoningEffort(result.item.reasoningEffort || (result.item.agent === 'codex' ? AI_SESSION_DEFAULT_REASONING_EFFORT : undefined)); } }).catch((cause) => { if (live) setError(lifecycleGuidance(cause).message); });
     return () => { live = false; };
   }, [historyId, instanceId]);
+  useEffect(() => {
+    const offset = targetTurnId ? turnOffsets[targetTurnId] : undefined;
+    if (!detail || !targetTurnId || offset === undefined || scrolledTurn.current === targetTurnId) return;
+    scrolledTurn.current = targetTurnId;
+    requestAnimationFrame(() => scrollRef.current?.scrollTo({ animated: false, y: Math.max(0, offset - 16) }));
+  }, [detail, targetTurnId, turnOffsets]);
   useEffect(() => {
     const abort = new AbortController();
     void withClient((api) => api.resources.models(abort.signal)).then((registry) => {
@@ -84,7 +94,7 @@ export default function HistoryDetailRoute() {
   return <>
   <Stack.Screen options={{ title: detail?.item.title || t('nav.sessionHistory') }} />
   <View style={[styles.page, { backgroundColor: colors.background }]}>
-  <Screen contentContainerStyle={detail ? { paddingBottom: actionsHeight + actionsBottom + 16 } : undefined} testID="history-detail-scroll">
+  <Screen contentContainerStyle={detail ? { paddingBottom: actionsHeight + actionsBottom + 16 } : undefined} scrollRef={scrollRef} testID="history-detail-scroll">
     {detail ? <>
       <View style={styles.header}>
         <View style={[styles.historyIcon, { backgroundColor: colors.primarySoft }]}>
@@ -104,7 +114,11 @@ export default function HistoryDetailRoute() {
         <Text style={[styles.sectionTitle, { color: colors.text }]}>{t('history.conversation')}</Text>
         <Text style={[styles.count, { color: colors.textMuted }]}>{t('history.turnCount', { count: detail.turns.length })}</Text>
       </View>
-      {detail.turns.length ? detail.turns.map((turn) => <View key={turn.id} style={styles.turn}>
+      {detail.turns.length ? detail.turns.map((turn) => <View
+        key={turn.id}
+        onLayout={(event) => setTurnOffsets((offsets) => offsets[turn.id] === event.nativeEvent.layout.y ? offsets : { ...offsets, [turn.id]: event.nativeEvent.layout.y })}
+        style={[styles.turn, turn.id === targetTurnId && { backgroundColor: colors.workbenchSelectionBackground, borderRadius: 14, padding: 10 }]}
+      >
         {(turn.userMessages?.length ? turn.userMessages : turn.userPrompt ? [{ id: turn.id, text: turn.userPrompt, mentions: undefined }] : [])
           .filter((message) => message.text.trim()).map((message) => <View key={message.id} style={styles.userMessage}>
             <Text style={[styles.role, { color: colors.textMuted }]}>{t('history.you')}</Text>
