@@ -21,6 +21,7 @@ pub struct ProviderSessionSnapshot {
     pub error: Option<String>,
     pub current_tool: Option<Value>,
     pub tool_calls_since_last_message: u64,
+    pub sub_agents: Option<Vec<Value>>,
 }
 
 fn identity(left: &Value, right: &Value) -> bool {
@@ -134,6 +135,9 @@ pub(crate) fn apply_snapshot(session: &mut AiSession, snapshot: ProviderSessionS
     }
     if snapshot.reasoning_effort.is_some() {
         session.reasoning_effort = snapshot.reasoning_effort;
+    }
+    if let Some(sub_agents) = snapshot.sub_agents {
+        session.sub_agents = sub_agents;
     }
     let previous = session.turns.as_deref().unwrap_or_default();
     let active = session

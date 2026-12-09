@@ -31,7 +31,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc;
 
@@ -40,6 +40,13 @@ use crate::{browser_control::BrowserControlError, state::AppState};
 const CREATION_WAIT: Duration = Duration::from_secs(10);
 const WS_OUTBOUND_QUEUE: usize = 256;
 const INITIAL_CDP_EVENT_HOLD: Duration = Duration::from_millis(100);
+
+// Electron's debugger emits the default execution context once per target
+// attach, not once per CDP session. A later session on the same lease must
+// receive a replay when Runtime.enable arrives or Playwright never binds the
+// main world.
+static DEFAULT_EXECUTION_CONTEXTS: LazyLock<Mutex<HashMap<String, BTreeMap<String, Value>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 #[derive(Debug, Deserialize)]
 struct NewTargetQuery {
@@ -66,6 +73,7 @@ struct BrowserCdpConnection {
     browser_sessions: HashSet<String>,
     target_sessions: HashMap<String, String>,
     auto_attached_sessions: HashSet<String>,
+    context_replay_sessions: HashSet<String>,
     main_frame_ids: Arc<Mutex<HashMap<String, String>>>,
     initial_event_holds: Arc<Mutex<HashMap<String, InitialEventHold>>>,
     next_hold_generation: u64,
@@ -84,6 +92,7 @@ impl BrowserCdpConnection {
             browser_sessions: HashSet::new(),
             target_sessions: HashMap::new(),
             auto_attached_sessions: HashSet::new(),
+            context_replay_sessions: HashSet::new(),
             main_frame_ids: Arc::new(Mutex::new(HashMap::new())),
             initial_event_holds: Arc::new(Mutex::new(HashMap::new())),
             next_hold_generation: 0,
@@ -94,10 +103,16 @@ impl BrowserCdpConnection {
     }
 }
 
+struct HeldInitialEvent {
+    method: String,
+    params: Value,
+    tab_ref: String,
+}
+
 #[derive(Default)]
 struct InitialEventHold {
     generation: u64,
-    events: Vec<Value>,
+    events: Vec<HeldInitialEvent>,
 }
 
 fn begin_initial_event_hold(connection: &mut BrowserCdpConnection, session_id: &str) -> u64 {
@@ -131,7 +146,9 @@ fn initial_event_hold_generation(
 fn buffer_initial_event(
     holds: &Arc<Mutex<HashMap<String, InitialEventHold>>>,
     session_id: &str,
-    notification: Value,
+    method: &str,
+    params: &Value,
+    tab_ref: &str,
 ) -> bool {
     let mut holds = holds
         .lock()
@@ -139,12 +156,17 @@ fn buffer_initial_event(
     let Some(hold) = holds.get_mut(session_id) else {
         return false;
     };
-    hold.events.push(notification);
+    hold.events.push(HeldInitialEvent {
+        method: method.to_string(),
+        params: params.clone(),
+        tab_ref: tab_ref.to_string(),
+    });
     true
 }
 
 fn flush_initial_event_hold(
     holds: &Arc<Mutex<HashMap<String, InitialEventHold>>>,
+    main_frame_ids: &Arc<Mutex<HashMap<String, String>>>,
     outbound: &mpsc::Sender<Message>,
     session_id: &str,
     generation: Option<u64>,
@@ -165,19 +187,40 @@ fn flush_initial_event_hold(
             .unwrap_or_default()
     };
     for event in events {
-        let _ = outbound.try_send(Message::Text(event.to_string().into()));
+        let main_frame_id = main_frame_ids
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(session_id)
+            .cloned();
+        let params = main_frame_id
+            .as_deref()
+            .map(|main_frame_id| replace_strings(&event.params, main_frame_id, &event.tab_ref))
+            .unwrap_or(event.params);
+        let notification = json!({
+            "method": event.method,
+            "params": params,
+            "sessionId": session_id,
+        });
+        let _ = outbound.try_send(Message::Text(notification.to_string().into()));
     }
 }
 
 fn schedule_initial_event_hold_flush(
     holds: Arc<Mutex<HashMap<String, InitialEventHold>>>,
+    main_frame_ids: Arc<Mutex<HashMap<String, String>>>,
     outbound: mpsc::Sender<Message>,
     session_id: String,
     generation: u64,
 ) {
     tokio::spawn(async move {
         tokio::time::sleep(INITIAL_CDP_EVENT_HOLD).await;
-        flush_initial_event_hold(&holds, &outbound, &session_id, Some(generation));
+        flush_initial_event_hold(
+            &holds,
+            &main_frame_ids,
+            &outbound,
+            &session_id,
+            Some(generation),
+        );
     });
 }
 
@@ -189,6 +232,101 @@ fn clear_initial_event_hold(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .remove(session_id);
+}
+
+fn execution_context_cache_key(value: &Value) -> Option<String> {
+    match value {
+        Value::String(key) => Some(key.clone()),
+        Value::Number(key) => Some(key.to_string()),
+        _ => None,
+    }
+}
+
+fn remember_default_execution_context(lease_ref: &str, method: &str, params: &Value) {
+    let mut cache = DEFAULT_EXECUTION_CONTEXTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    match method {
+        "Runtime.executionContextCreated" => {
+            let context = params.get("context");
+            let aux_data = context.and_then(|context| context.get("auxData"));
+            let is_default = aux_data
+                .and_then(|aux_data| aux_data.get("isDefault"))
+                .and_then(Value::as_bool)
+                == Some(true)
+                || aux_data
+                    .and_then(|aux_data| aux_data.get("type"))
+                    .and_then(Value::as_str)
+                    == Some("default");
+            if !is_default {
+                return;
+            }
+            let Some(key) = context
+                .and_then(|context| context.get("id"))
+                .or_else(|| context.and_then(|context| context.get("uniqueId")))
+                .and_then(execution_context_cache_key)
+            else {
+                return;
+            };
+            let frame_id = aux_data
+                .and_then(|aux_data| aux_data.get("frameId"))
+                .and_then(Value::as_str);
+            let contexts = cache.entry(lease_ref.to_string()).or_default();
+            if let Some(frame_id) = frame_id {
+                contexts.retain(|_, existing| {
+                    existing
+                        .pointer("/context/auxData/frameId")
+                        .and_then(Value::as_str)
+                        != Some(frame_id)
+                });
+            }
+            contexts.insert(key, params.clone());
+        }
+        "Runtime.executionContextDestroyed" => {
+            let Some(key) = params
+                .get("executionContextId")
+                .and_then(execution_context_cache_key)
+            else {
+                return;
+            };
+            let empty = {
+                let Some(contexts) = cache.get_mut(lease_ref) else {
+                    return;
+                };
+                contexts.remove(&key);
+                contexts.is_empty()
+            };
+            if empty {
+                cache.remove(lease_ref);
+            }
+        }
+        "Runtime.executionContextsCleared" => {
+            cache.remove(lease_ref);
+        }
+        _ => {}
+    }
+}
+
+fn take_replay_contexts(
+    connection: &mut BrowserCdpConnection,
+    session_id: &str,
+) -> Option<Vec<Value>> {
+    if !connection.context_replay_sessions.remove(session_id) {
+        return None;
+    }
+    let lease_ref = connection.attached.get(session_id)?.lease_ref.clone();
+    let cache = DEFAULT_EXECUTION_CONTEXTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let contexts = cache.get(&lease_ref)?;
+    (!contexts.is_empty()).then(|| contexts.values().cloned().collect())
+}
+
+fn forget_default_execution_contexts(lease_ref: &str) {
+    DEFAULT_EXECUTION_CONTEXTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(lease_ref);
 }
 
 struct ParsedBrowserCommand {
@@ -731,6 +869,9 @@ async fn handle_browser_socket(state: AppState, socket: WebSocket, session_ref: 
                         continue;
                     }
                     let Some(lease_ref) = payload.get("leaseRef").and_then(Value::as_str) else { continue; };
+                    let Some(method) = payload.get("method").and_then(Value::as_str) else { continue; };
+                    let params = payload.get("params").cloned().unwrap_or_else(|| json!({}));
+                    remember_default_execution_context(lease_ref, method, &params);
                     let sessions = connection
                         .attached
                         .iter()
@@ -742,8 +883,6 @@ async fn handle_browser_socket(state: AppState, socket: WebSocket, session_ref: 
                     if sessions.is_empty() {
                         continue;
                     }
-                    let Some(method) = payload.get("method").and_then(Value::as_str) else { continue; };
-                    let params = payload.get("params").cloned().unwrap_or_else(|| json!({}));
                     let mut send_failed = false;
                     for (session_id, tab_ref) in sessions {
                         if method == "Page.frameNavigated" {
@@ -762,6 +901,15 @@ async fn handle_browser_socket(state: AppState, socket: WebSocket, session_ref: 
                                     .insert(session_id.clone(), main_frame_id);
                             }
                         }
+                        if buffer_initial_event(
+                            &connection.initial_event_holds,
+                            &session_id,
+                            method,
+                            &params,
+                            &tab_ref,
+                        ) {
+                            continue;
+                        }
                         let main_frame_id = connection
                             .main_frame_ids
                             .lock()
@@ -777,13 +925,6 @@ async fn handle_browser_socket(state: AppState, socket: WebSocket, session_ref: 
                             "params": params,
                             "sessionId": session_id,
                         });
-                        if buffer_initial_event(
-                            &connection.initial_event_holds,
-                            &session_id,
-                            notification.clone(),
-                        ) {
-                            continue;
-                        }
                         if outbound.try_send(Message::Text(notification.to_string().into())).is_err() {
                             send_failed = true;
                             break;
@@ -1014,6 +1155,7 @@ fn start_browser_session_command(
         .is_err()
     {
         connection.attached.remove(&session_id);
+        connection.context_replay_sessions.remove(&session_id);
         clear_initial_event_hold(&connection.initial_event_holds, &session_id);
         connection
             .main_frame_ids
@@ -1037,6 +1179,11 @@ fn start_browser_session_command(
         ));
         return;
     }
+    let replay_contexts = if method == "Runtime.enable" {
+        take_replay_contexts(connection, &session_id)
+    } else {
+        None
+    };
     let main_frame_id = connection
         .main_frame_ids
         .lock()
@@ -1101,10 +1248,43 @@ fn start_browser_session_command(
         if method == "Page.getFrameTree" {
             flush_initial_event_hold(
                 &initial_event_holds,
+                &main_frame_ids,
                 &outbound,
                 &session_id,
                 hold_generation,
             );
+        }
+        if method == "Runtime.enable" {
+            if let Some(contexts) = replay_contexts {
+                for params in contexts {
+                    if buffer_initial_event(
+                        &initial_event_holds,
+                        &session_id,
+                        "Runtime.executionContextCreated",
+                        &params,
+                        &lease.tab_ref,
+                    ) {
+                        continue;
+                    }
+                    let main_frame_id = main_frame_ids
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .get(&session_id)
+                        .cloned();
+                    let params = main_frame_id
+                        .as_deref()
+                        .map(|main_frame_id| {
+                            replace_strings(&params, main_frame_id, &lease.tab_ref)
+                        })
+                        .unwrap_or(params);
+                    let notification = json!({
+                        "method": "Runtime.executionContextCreated",
+                        "params": params,
+                        "sessionId": session_id,
+                    });
+                    let _ = outbound.try_send(Message::Text(notification.to_string().into()));
+                }
+            }
         }
     });
 }
@@ -1601,6 +1781,7 @@ async fn dispatch_browser_target_command(
                 .collect::<Vec<_>>();
             for (session_id, lease) in detached {
                 connection.attached.remove(&session_id);
+                connection.context_replay_sessions.remove(&session_id);
                 clear_initial_event_hold(&connection.initial_event_holds, &session_id);
                 connection.auto_attached_sessions.remove(&session_id);
                 connection
@@ -1862,6 +2043,9 @@ async fn ensure_target_session(
             }
         }
         connection.attached.remove(&existing_session_id);
+        connection
+            .context_replay_sessions
+            .remove(&existing_session_id);
         clear_initial_event_hold(&connection.initial_event_holds, &existing_session_id);
         connection
             .main_frame_ids
@@ -1921,11 +2105,27 @@ async fn ensure_target_session(
             return Err(error);
         }
     }
-    let main_frame_id = prefetch_main_frame_id(state, &lease).await;
     let session_id = mint_entity_id("tbs");
     connection
         .attached
         .insert(session_id.clone(), lease.clone());
+    if existing_lease.is_some() {
+        connection
+            .context_replay_sessions
+            .insert(session_id.clone());
+    }
+    connection
+        .target_sessions
+        .insert(lease.tab_ref.clone(), session_id.clone());
+    connection
+        .context_replay_sessions
+        .insert(session_id.clone());
+    let hold_generation = begin_initial_event_hold(connection, &session_id);
+    // Register the session before prefetching the frame id. Chrome can emit the
+    // default Runtime execution context as soon as the target attaches, so a
+    // second CDP connection that attaches while another is prefetching would
+    // otherwise lose that event and Playwright could never resolve the page.
+    let main_frame_id = prefetch_main_frame_id(state, &lease).await;
     if let Some(main_frame_id) = main_frame_id {
         connection
             .main_frame_ids
@@ -1933,12 +2133,9 @@ async fn ensure_target_session(
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(session_id.clone(), main_frame_id);
     }
-    connection
-        .target_sessions
-        .insert(lease.tab_ref.clone(), session_id.clone());
-    let hold_generation = begin_initial_event_hold(connection, &session_id);
     schedule_initial_event_hold_flush(
         Arc::clone(&connection.initial_event_holds),
+        Arc::clone(&connection.main_frame_ids),
         connection.outbound.clone(),
         session_id.clone(),
         hold_generation,
@@ -1977,6 +2174,7 @@ async fn attach_explicit_target_session(
                 let hold_generation = begin_initial_event_hold(connection, &session_id);
                 schedule_initial_event_hold_flush(
                     Arc::clone(&connection.initial_event_holds),
+                    Arc::clone(&connection.main_frame_ids),
                     connection.outbound.clone(),
                     session_id.clone(),
                     hold_generation,
@@ -1985,6 +2183,7 @@ async fn attach_explicit_target_session(
             }
         }
         connection.attached.remove(&primary_id);
+        connection.context_replay_sessions.remove(&primary_id);
         clear_initial_event_hold(&connection.initial_event_holds, &primary_id);
         connection
             .main_frame_ids
@@ -2114,6 +2313,7 @@ async fn detach_auto_attached_targets(
         let Some(lease) = connection.attached.remove(&session_id) else {
             continue;
         };
+        connection.context_replay_sessions.remove(&session_id);
         clear_initial_event_hold(&connection.initial_event_holds, &session_id);
         connection
             .main_frame_ids
@@ -2464,6 +2664,7 @@ fn prune_stale_browser_attachments(
         .collect::<Vec<_>>();
     for (session_id, lease) in stale {
         connection.attached.remove(&session_id);
+        connection.context_replay_sessions.remove(&session_id);
         clear_initial_event_hold(&connection.initial_event_holds, &session_id);
         connection.auto_attached_sessions.remove(&session_id);
         connection
@@ -2531,6 +2732,7 @@ async fn release_lease_holder(
             .browser_control
             .release_lease_holder(session_ref, &lease.lease_ref, holder_ref);
     if released {
+        forget_default_execution_contexts(&lease.lease_ref);
         if let Some(target) = target {
             let _ = tokio::time::timeout(
                 Duration::from_secs(3),
@@ -2757,32 +2959,102 @@ mod frame_id_translation_tests {
         let (outbound, mut outbound_rx) = mpsc::channel(8);
         let mut connection = BrowserCdpConnection::new("ses_test".to_string(), outbound.clone());
         let holds = Arc::clone(&connection.initial_event_holds);
+        let main_frame_ids = Arc::clone(&connection.main_frame_ids);
         let generation = begin_initial_event_hold(&mut connection, "session_a");
 
-        let event = json!({ "method": "Page.lifecycleEvent", "params": { "name": "load" } });
-        assert!(buffer_initial_event(&holds, "session_a", event.clone()));
+        let params = json!({ "name": "load" });
+        assert!(buffer_initial_event(
+            &holds,
+            "session_a",
+            "Page.lifecycleEvent",
+            &params,
+            "tab_a"
+        ));
         assert!(outbound_rx.try_recv().is_err());
 
-        flush_initial_event_hold(&holds, &outbound, "session_a", Some(generation));
+        flush_initial_event_hold(
+            &holds,
+            &main_frame_ids,
+            &outbound,
+            "session_a",
+            Some(generation),
+        );
         let Message::Text(text) = outbound_rx.try_recv().expect("flushed event") else {
             panic!("expected text event");
         };
         assert_eq!(
             serde_json::from_str::<Value>(&text).expect("event json"),
-            event
+            json!({ "method": "Page.lifecycleEvent", "params": params, "sessionId": "session_a" })
         );
-        assert!(!buffer_initial_event(&holds, "session_a", event));
+        assert!(!buffer_initial_event(
+            &holds,
+            "session_a",
+            "Page.lifecycleEvent",
+            &params,
+            "tab_a"
+        ));
 
         let newer_generation = begin_initial_event_hold(&mut connection, "session_a");
         assert!(buffer_initial_event(
             &holds,
             "session_a",
-            json!({ "method": "Runtime.executionContextCreated" })
+            "Runtime.executionContextCreated",
+            &json!({}),
+            "tab_a",
         ));
-        flush_initial_event_hold(&holds, &outbound, "session_a", Some(generation));
+        flush_initial_event_hold(
+            &holds,
+            &main_frame_ids,
+            &outbound,
+            "session_a",
+            Some(generation),
+        );
         assert!(outbound_rx.try_recv().is_err());
-        flush_initial_event_hold(&holds, &outbound, "session_a", Some(newer_generation));
+        flush_initial_event_hold(
+            &holds,
+            &main_frame_ids,
+            &outbound,
+            "session_a",
+            Some(newer_generation),
+        );
         assert!(outbound_rx.try_recv().is_ok());
+    }
+
+    #[tokio::test]
+    async fn held_events_translate_frame_ids_discovered_after_buffering() {
+        let (outbound, mut outbound_rx) = mpsc::channel(8);
+        let mut connection = BrowserCdpConnection::new("ses_test".to_string(), outbound.clone());
+        let holds = Arc::clone(&connection.initial_event_holds);
+        let main_frame_ids = Arc::clone(&connection.main_frame_ids);
+        let generation = begin_initial_event_hold(&mut connection, "session_a");
+        let params =
+            json!({ "context": { "auxData": { "frameId": "REAL_FRAME", "isDefault": true } } });
+
+        assert!(buffer_initial_event(
+            &holds,
+            "session_a",
+            "Runtime.executionContextCreated",
+            &params,
+            "tab_a",
+        ));
+        main_frame_ids
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert("session_a".to_string(), "REAL_FRAME".to_string());
+        flush_initial_event_hold(
+            &holds,
+            &main_frame_ids,
+            &outbound,
+            "session_a",
+            Some(generation),
+        );
+
+        let Message::Text(text) = outbound_rx.try_recv().expect("flushed event") else {
+            panic!("expected text event");
+        };
+        let event = serde_json::from_str::<Value>(&text).expect("event json");
+        assert_eq!(event["params"]["context"]["auxData"]["frameId"], "tab_a");
+        assert_eq!(event["params"]["context"]["auxData"]["isDefault"], true);
     }
 
     #[tokio::test]
@@ -2790,9 +3062,11 @@ mod frame_id_translation_tests {
         let (outbound, mut outbound_rx) = mpsc::channel(8);
         let mut connection = BrowserCdpConnection::new("ses_test".to_string(), outbound.clone());
         let holds = Arc::clone(&connection.initial_event_holds);
+        let main_frame_ids = Arc::clone(&connection.main_frame_ids);
         let generation = begin_initial_event_hold(&mut connection, "session_early");
         schedule_initial_event_hold_flush(
             Arc::clone(&holds),
+            Arc::clone(&main_frame_ids),
             outbound,
             "session_early".to_string(),
             generation,
@@ -2801,11 +3075,94 @@ mod frame_id_translation_tests {
         assert!(buffer_initial_event(
             &holds,
             "session_early",
-            json!({ "method": "Runtime.executionContextCreated" })
+            "Runtime.executionContextCreated",
+            &json!({}),
+            "tab_early",
         ));
         assert!(outbound_rx.try_recv().is_err());
         tokio::time::sleep(Duration::from_millis(150)).await;
         assert!(outbound_rx.try_recv().is_ok());
+    }
+
+    #[test]
+    fn default_execution_context_cache_replaces_navigations_and_honors_destruction() {
+        let lease_ref = format!("blr_test_{}", uuid::Uuid::new_v4());
+        let created = |id: u64, frame: &str| {
+            json!({
+                "context": {
+                    "id": id,
+                    "name": "",
+                    "auxData": { "frameId": frame, "isDefault": true, "type": "default" },
+                },
+            })
+        };
+
+        remember_default_execution_context(
+            &lease_ref,
+            "Runtime.executionContextCreated",
+            &created(1, "REAL_FRAME"),
+        );
+        remember_default_execution_context(
+            &lease_ref,
+            "Runtime.executionContextCreated",
+            &json!({
+                "context": {
+                    "id": 9,
+                    "name": "__playwright",
+                    "auxData": { "frameId": "REAL_FRAME", "isDefault": false, "type": "isolated" },
+                },
+            }),
+        );
+        {
+            let cache = DEFAULT_EXECUTION_CONTEXTS
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let contexts = cache.get(&lease_ref).expect("cached default context");
+            assert_eq!(contexts.len(), 1);
+            assert_eq!(contexts["1"]["context"]["auxData"]["frameId"], "REAL_FRAME");
+        }
+
+        remember_default_execution_context(
+            &lease_ref,
+            "Runtime.executionContextCreated",
+            &created(2, "REAL_FRAME"),
+        );
+        {
+            let cache = DEFAULT_EXECUTION_CONTEXTS
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let contexts = cache.get(&lease_ref).expect("cached default context");
+            assert_eq!(contexts.len(), 1);
+            assert!(contexts.contains_key("2"));
+        }
+
+        remember_default_execution_context(
+            &lease_ref,
+            "Runtime.executionContextDestroyed",
+            &json!({ "executionContextId": 2 }),
+        );
+        {
+            let cache = DEFAULT_EXECUTION_CONTEXTS
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            assert!(!cache.contains_key(&lease_ref));
+        }
+
+        remember_default_execution_context(
+            &lease_ref,
+            "Runtime.executionContextCreated",
+            &created(3, "REAL_FRAME"),
+        );
+        remember_default_execution_context(
+            &lease_ref,
+            "Runtime.executionContextsCleared",
+            &json!({}),
+        );
+        forget_default_execution_contexts(&lease_ref);
+        let cache = DEFAULT_EXECUTION_CONTEXTS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert!(!cache.contains_key(&lease_ref));
     }
 }
 

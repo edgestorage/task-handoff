@@ -5507,10 +5507,6 @@ onBeforeUnmount(() => {
   cursor: default;
 }
 
-.remote-desktop-surface:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--brand-accent);
-}
-
 .remote-desktop-surface video,
 .remote-desktop-surface canvas {
   display: block;

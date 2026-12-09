@@ -677,13 +677,13 @@ impl AiSessionForkCoordinator {
                 operation.provider_session_id = Some(creation.created.provider_session_id.clone());
                 operation.stage = ForkStage::ProviderCreated;
                 self.update_operation(&operation).await;
-                state
+                let snapshot = state
                     .ai_session_controller
                     .read_session(&source.agent, &creation.created.provider_session_id)
                     .await?;
                 let result = state
                     .ai_session_controller
-                    .materialize_fork_session(&creation)?;
+                    .materialize_fork_session(&creation, snapshot)?;
                 operation.ai_session_id = Some(result.ai_session_id.clone());
                 operation.stage = ForkStage::Materialized;
                 self.update_operation(&operation).await;
@@ -698,7 +698,7 @@ impl AiSessionForkCoordinator {
                         "Managed Fork worktree validation is unavailable.",
                     )
                 })?;
-                state
+                let snapshot = state
                     .ai_session_controller
                     .read_session(
                         &source.agent,
@@ -712,6 +712,7 @@ impl AiSessionForkCoordinator {
                         operation.provider_session_id.as_deref().unwrap_or_default(),
                         operation.through_turn_id.clone(),
                         cwd,
+                        snapshot,
                     )?;
                 operation.ai_session_id = Some(result.ai_session_id.clone());
                 operation.stage = ForkStage::Materialized;

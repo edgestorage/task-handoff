@@ -35,7 +35,7 @@ test("session trigger rows use a hover-revealed delete action", () => {
   assert.match(composer, /@click\.stop="emit\('removeSessionTrigger', trigger\.sessionTriggerId\)"/);
   assert.doesNotMatch(composer, /runSessionTriggerAction/);
   assert.match(composer, /\.ai-session-session-trigger-menu__item:hover \.ai-session-session-trigger-menu__delete/);
-  assert.match(composer, /\.ai-session-session-trigger-menu__delete:focus-visible/);
+  assert.match(composer, /\.ai-session-session-trigger-menu__delete:is\(:hover, :focus-visible\)/);
   assert.doesNotMatch(composer, /__item:is\(:hover, :focus-within\)/);
 });
 

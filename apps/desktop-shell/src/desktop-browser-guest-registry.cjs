@@ -7,10 +7,20 @@ const { assertEmbeddedBrowserCdpMethod } = require("./embedded-browser-cdp-polic
 // keyboard paths silently drop Input.insertText/Input.dispatchKeyEvent. Chrome
 // delivers these commands without an interactive focus change, so mirror that
 // behavior at the Electron page-host boundary.
-const INPUT_METHODS_REQUIRING_GUEST_FOCUS = new Set([
+const COMMANDS_REQUIRING_GUEST_FOCUS = new Set([
   "Input.insertText",
   "Input.dispatchKeyEvent",
   "Input.dispatchTouchEvent",
+  "Input.dispatchMouseEvent",
+  // Playwright focuses the target element with injected JavaScript before it
+  // sends Input.insertText. Focusing the host webview at that point resets the
+  // guest's focused frame back to the main document, so establish host focus
+  // before these commands run as well.
+  "Runtime.evaluate",
+  "Runtime.callFunctionOn",
+  "Runtime.runScript",
+  "Runtime.compileScript",
+  "DOM.focus",
 ]);
 
 async function focusGuestInputTarget(entry) {
@@ -31,6 +41,14 @@ async function focusGuestInputTarget(entry) {
     // Focus is best effort: the guest may not be mounted yet. The input command
     // still proceeds so native debugger errors remain visible to the caller.
   }
+}
+
+async function ensureGuestInputFocus(entry) {
+  const pending = entry.guestFocusReady;
+  entry.guestFocusReady = undefined;
+  if (pending) await pending.catch(() => undefined);
+  if (typeof entry.guest.isFocused === "function" && entry.guest.isFocused() === true) return;
+  await focusGuestInputTarget(entry);
 }
 
 class DesktopBrowserGuestRegistry {
@@ -74,6 +92,7 @@ class DesktopBrowserGuestRegistry {
       state: "attached",
       debuggerAttached: false,
       debuggerApi: undefined,
+      guestFocusReady: undefined,
       backgroundThrottled: undefined,
       captureSurface: this.captureSurface,
       captureTimeoutMs: this.captureTimeoutMs,
@@ -208,6 +227,9 @@ class DesktopBrowserGuestRegistry {
     entry.debuggerMessageHandler = onMessage;
     debuggerApi.on?.("detach", onDetach);
     debuggerApi.on?.("message", onMessage);
+    // Attach happens before Playwright drives the page. Focus now so a later
+    // element.focus() inside an iframe survives the host's own focus change.
+    entry.guestFocusReady = focusGuestInputTarget(entry);
     return this.publicEntry(entry);
   }
 
@@ -222,8 +244,8 @@ class DesktopBrowserGuestRegistry {
     const entry = this.requireEntry(tabRef, senderId);
     if (!entry.debuggerAttached) throw browserGuestError("BROWSER_TARGET_NOT_ATTACHED");
     const normalizedMethod = assertEmbeddedBrowserCdpMethod(method);
-    if (INPUT_METHODS_REQUIRING_GUEST_FOCUS.has(normalizedMethod)) {
-      await focusGuestInputTarget(entry);
+    if (COMMANDS_REQUIRING_GUEST_FOCUS.has(normalizedMethod)) {
+      await ensureGuestInputFocus(entry);
     }
     if (normalizedMethod === "Page.captureScreenshot") {
       return capturePageScreenshot(entry, params);
@@ -339,6 +361,7 @@ function detachGuestDebugger(entry, options = {}) {
   entry.debuggerMessageHandler = undefined;
   entry.debuggerDetachHandler = undefined;
   entry.debuggerApi = undefined;
+  entry.guestFocusReady = undefined;
   if (!options.alreadyDetached && !entry.guestDestroyed && entry.debuggerAttached) {
     try { debuggerApi?.detach?.(); } catch { /* debugger is already gone */ }
   }

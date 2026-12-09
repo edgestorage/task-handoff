@@ -38,15 +38,15 @@ export function summarizeThreadTurns(thread: CodexThread): {
   const turns = Array.isArray(thread.turns) ? thread.turns : [];
   for (const [index, turn] of turns.entries()) {
     const record = asRecord(turn);
-    const turnId = typeof record.id === "string" && record.id.trim()
-      ? record.id.trim()
-      : `turn_${index}`;
+    const providerTurnId = typeof record.id === "string" ? record.id.trim() || undefined : undefined;
+    const turnId = providerTurnId ?? `turn_${index}`;
     const providerStatus = typeof record.status === "string" ? record.status : "completed";
     const startedAt = isoTimestampFromSeconds(record.startedAt);
     const completedAt = isoTimestampFromSeconds(record.completedAt)
       || completedAtFromDuration(startedAt, record.durationMs);
     const historyTurn: NonNullable<AiSessionStatus["turns"]>[number] = {
       id: turnId,
+      ...(providerTurnId ? { providerTurnId } : {}),
       status: providerStatus === "inProgress"
         ? "running"
         : providerStatus === "failed"

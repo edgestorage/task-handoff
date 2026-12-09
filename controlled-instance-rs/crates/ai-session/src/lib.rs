@@ -5,6 +5,7 @@ mod acp_timeline;
 mod attachments;
 mod claude_control_sock;
 mod codex_app_server;
+mod codex_thread_history;
 mod history;
 mod mention_spans;
 mod next_input;
@@ -60,6 +61,7 @@ pub use codex_app_server::{
     CodexAppServerClient, CodexAppServerProvider, CodexAppServerTarget,
     CodexAppServerTargetResolver, CodexThreadSnapshot,
 };
+pub use codex_thread_history::CodexThreadHistory;
 pub use history::{AiSessionHistoryError, AiSessionHistoryRetentionResult, AiSessionHistoryStore};
 pub use mention_spans::{
     ai_session_mention_targets_match, read_ai_session_mention_spans, AiSessionMentionSpan,

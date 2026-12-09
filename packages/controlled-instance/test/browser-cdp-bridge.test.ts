@@ -750,6 +750,77 @@ test("browser CDP holds initial events emitted before Page.enable arrives", asyn
   }
 });
 
+test("browser CDP keeps default context events emitted while the frame id is prefetching", async () => {
+  const service = new BrowserControlService();
+  const relay = fakeRelay();
+  const attachCalls: Array<Record<string, any>> = [];
+  const listeners = new Set<(event: any) => void>();
+  let releasePrefetch!: () => void;
+  const prefetchGate = new Promise<void>((resolve) => { releasePrefetch = resolve; });
+  let markPrefetchStarted!: () => void;
+  const prefetchStarted = new Promise<void>((resolve) => { markPrefetchStarted = resolve; });
+  let frameTreeCalls = 0;
+  relay.targetAttach = async (params) => { attachCalls.push(params as Record<string, any>); return {}; };
+  relay.subscribeCdpEvent = ((listener: (event: any) => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }) as BrowserControlRelayRegistry["subscribeCdpEvent"];
+  relay.cdpSend = async (_sourceRef, _generation, params) => {
+    if (params.method === "Page.getFrameTree") {
+      frameTreeCalls += 1;
+      if (frameTreeCalls === 1) {
+        markPrefetchStarted();
+        await prefetchGate;
+      }
+      return { frameTree: { frame: { id: "REAL_PREFETCH_FRAME", url: "about:blank", loaderId: "L1", mimeType: "text/html", securityOrigin: "://" } } };
+    }
+    return {};
+  };
+  const emit = (event: unknown) => {
+    for (const listener of [...listeners]) listener(event);
+  };
+
+  const source = service.registerSource(registration());
+  syncSource(service, source, [page(source, "tab_prefetch_window")]);
+  service.grantInstanceAccess();
+  const token = service.issueCdpToken("session_one").token;
+  const { app, port } = await startBridge(service, relay);
+  const client = await connectCdp(
+    `ws://127.0.0.1:${port}/devtools/browser/${encodeURIComponent(service.registryEpochValue())}?token=${encodeURIComponent(token)}`,
+  );
+
+  try {
+    client.send({
+      id: 1,
+      method: "Target.setAutoAttach",
+      params: { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: "page" }] },
+    });
+    await prefetchStarted;
+    assert.equal(attachCalls.length, 1);
+    // A second connection attaching to the same lease can receive the default
+    // execution context before its own frame-tree prefetch completes.
+    emit({
+      leaseRef: attachCalls[0]!.leaseRef,
+      method: "Runtime.executionContextCreated",
+      params: { context: { id: 1, name: "", auxData: { frameId: "REAL_PREFETCH_FRAME", isDefault: true, type: "default" } } },
+    });
+    releasePrefetch();
+    assert.deepEqual((await client.response(1)).result, {});
+    const attached = await client.waitFor((message) => message.method === "Target.attachedToTarget");
+    const sessionId = attached.params.sessionId;
+
+    client.send({ id: 2, sessionId, method: "Page.getFrameTree" });
+    assert.deepEqual((await client.response(2)).result.frameTree.frame.id, "tab_prefetch_window");
+    const context = await client.waitFor((message) => message.method === "Runtime.executionContextCreated");
+    assert.equal(context.params.context.auxData.frameId, "tab_prefetch_window");
+    assert.equal(context.params.context.auxData.isDefault, true);
+  } finally {
+    client.close();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    await app.close();
+  }
+});
+
 test("browser CDP flushes held initial events when a peer never requests the frame tree", async () => {
   const service = new BrowserControlService();
   const relay = fakeRelay();
@@ -791,6 +862,83 @@ test("browser CDP flushes held initial events when a peer never requests the fra
     assert.equal(lifecycle.params.frameId, "REAL_EVENT_FRAME");
   } finally {
     client.close();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    await app.close();
+  }
+});
+
+test("browser CDP replays the default execution context to a second connection", async () => {
+  const service = new BrowserControlService();
+  const relay = fakeRelay();
+  const attachCalls: Array<Record<string, any>> = [];
+  const listeners = new Set<(event: any) => void>();
+  relay.targetAttach = async (params) => { attachCalls.push(params as Record<string, any>); return {}; };
+  relay.subscribeCdpEvent = ((listener: (event: any) => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }) as BrowserControlRelayRegistry["subscribeCdpEvent"];
+  relay.cdpSend = async (_sourceRef, _generation, params) => {
+    if (params.method === "Page.getFrameTree") {
+      return { frameTree: { frame: { id: "REAL_REPLAY_FRAME", url: "about:blank", loaderId: "L1", mimeType: "text/html", securityOrigin: "://" } } };
+    }
+    return {};
+  };
+  const emit = (event: unknown) => {
+    for (const listener of [...listeners]) listener(event);
+  };
+
+  const source = service.registerSource(registration());
+  syncSource(service, source, [page(source, "tab_replay")]);
+  service.grantInstanceAccess();
+  const token = service.issueCdpToken("session_one").token;
+  const url = `ws://127.0.0.1:PORT/devtools/browser/${encodeURIComponent(service.registryEpochValue())}?token=${encodeURIComponent(token)}`;
+  const { app, port } = await startBridge(service, relay);
+  const first = await connectCdp(url.replace("PORT", String(port)));
+
+  try {
+    first.send({
+      id: 1,
+      method: "Target.setAutoAttach",
+      params: { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: "page" }] },
+    });
+    assert.deepEqual((await first.response(1)).result, {});
+    const firstAttached = await first.waitFor((message) => message.method === "Target.attachedToTarget");
+    assert.equal(attachCalls.length, 1);
+    emit({
+      leaseRef: attachCalls[0]!.leaseRef,
+      method: "Runtime.executionContextCreated",
+      params: { context: { id: 1, name: "", auxData: { frameId: "REAL_REPLAY_FRAME", isDefault: true, type: "default" } } },
+    });
+    first.send({ id: 2, sessionId: firstAttached.params.sessionId, method: "Page.getFrameTree" });
+    await first.response(2);
+    const natural = await first.waitFor((message) => message.method === "Runtime.executionContextCreated");
+    assert.equal(natural.params.context.auxData.frameId, "tab_replay");
+
+    const second = await connectCdp(url.replace("PORT", String(port)));
+    try {
+      second.send({
+        id: 1,
+        method: "Target.setAutoAttach",
+        params: { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: "page" }] },
+      });
+      assert.deepEqual((await second.response(1)).result, {});
+      const secondAttached = await second.waitFor((message) => message.method === "Target.attachedToTarget");
+      assert.notEqual(secondAttached.params.sessionId, firstAttached.params.sessionId);
+      assert.equal(attachCalls.length, 1, "the shared lease should not attach the target twice");
+
+      second.send({ id: 2, sessionId: secondAttached.params.sessionId, method: "Runtime.enable" });
+      assert.deepEqual((await second.response(2)).result, {});
+      second.send({ id: 3, sessionId: secondAttached.params.sessionId, method: "Page.getFrameTree" });
+      await second.response(3);
+      const replay = await second.waitFor((message) => message.method === "Runtime.executionContextCreated");
+      assert.equal(replay.params.context.auxData.frameId, "tab_replay");
+      assert.equal(replay.params.context.auxData.isDefault, true);
+      assert.equal(replay.params.context.id, 1);
+    } finally {
+      second.close();
+    }
+  } finally {
+    first.close();
     await new Promise((resolve) => setTimeout(resolve, 25));
     await app.close();
   }

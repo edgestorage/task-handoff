@@ -146,6 +146,7 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
   private readonly timelineItemListeners = new Set<AiSessionProviderTimelineItemListener>();
   private readonly timelineSourceByThread = new Map<string, "adapter-store" | "codex-native">();
   private readonly timelineSourceReads = new Map<string, Promise<"adapter-store" | "codex-native">>();
+  private readonly checkedForkTurnIdentities = new Set<string>();
   private directCreateRequests = 0;
   private readonly pendingThreadSettings = new Set<string>();
 
@@ -179,6 +180,7 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
         this.discardEphemeralSideChats();
         this.timelineSourceByThread.clear();
         this.timelineSourceReads.clear();
+        this.checkedForkTurnIdentities.clear();
         this.options.onEventSourceClose?.();
         this.approvalCoordinator?.resetConnection();
         this.projector?.resetConnection();
@@ -357,6 +359,9 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
       if (!turns.length) {
         return Boolean(session.userPrompt?.trim() || session.lastMessage?.trim());
       }
+      if (!this.checkedForkTurnIdentities.has(session.id) && turns.some((turn) => !turn.providerTurnId)) {
+        return true;
+      }
       const throughTurnId = session.lineage.throughTurnId;
       return Boolean(throughTurnId) && !turns.some((turn) => (
         turn.id === throughTurnId || turn.providerTurnId === throughTurnId
@@ -366,9 +371,10 @@ export class CodexAppServerSessionBridge implements AiSessionControlProvider, Ai
       if (!isCurrent()) return;
       try {
         const thread = await ready.client.readThread?.(session.providerSessionId as string, { includeTurns: true });
-        if (!thread || !isCurrent()) continue;
+        if (!Array.isArray(thread?.turns) || !isCurrent()) continue;
         this.recordTimelineHistorySource(thread);
         this.projector.applyThreadSnapshot(thread, { creationSource: session.creationSource });
+        this.checkedForkTurnIdentities.add(session.id);
       } catch (error) {
         this.options.onDiagnostic?.({
           code: "AI_SESSION_FORK_HISTORY_REPAIR_FAILED",

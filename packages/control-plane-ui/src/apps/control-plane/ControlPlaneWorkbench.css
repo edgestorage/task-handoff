@@ -362,8 +362,8 @@
 }
 
 .window-control:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .control-plane-title {
@@ -454,8 +454,8 @@
 }
 
 .control-plane-instance-switcher:focus-visible {
-  outline: 1px solid hsl(var(--ring) / 0.5);
-  outline-offset: -1px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .control-plane-instance-switcher-title {
@@ -1032,8 +1032,8 @@
 .workbench-view-option:focus-visible {
   position: relative;
   z-index: 1;
-  outline: 1px solid hsl(var(--ring));
-  outline-offset: 1px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .control-plane-settings-trigger.inline-flex,
@@ -1125,8 +1125,8 @@
 }
 
 .control-plane-actions .control-plane-icon-button.inline-flex:focus-visible {
-  outline: 1px solid hsl(var(--ring));
-  outline-offset: 1px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .control-plane-actions .control-plane-icon-button.inline-flex:disabled,

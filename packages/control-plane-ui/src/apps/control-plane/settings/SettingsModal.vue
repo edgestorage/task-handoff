@@ -2515,8 +2515,8 @@ function errorText(error: unknown) {
 }
 
 .project-model-picker label:has(input:focus-visible) {
-  outline: 2px solid var(--brand-accent);
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .project-model-picker label:has(input:checked) {

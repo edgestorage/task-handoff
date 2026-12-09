@@ -217,11 +217,6 @@ const usageLabel = computed(() => {
   color: var(--goal-strong);
 }
 
-.ai-session-goal-actions button:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px var(--focus-ring, var(--goal-strong));
-}
-
 .ai-session-goal-actions button:disabled {
   cursor: not-allowed;
   opacity: 0.55;

@@ -852,6 +852,56 @@ test("Codex bridge Fork projects forkedFromId without using thread sessionId as 
   assert.deepEqual(forked.lineage, { kind: "fork", parentProviderSessionId: "thread-source" });
 });
 
+test("Story Codex forks configure scoped MCP and can fork again through inherited turns", async () => {
+  const { registry, controller } = runtime();
+  const source = registry.applyAdapterSnapshot({
+    agent: "codex", providerSessionId: "thread-story", cwd: "/workspace",
+    storyId: "story-fork", actions: { fork: true }, status: "idle",
+  });
+  const client = new CodexAppServerClient();
+  client.serverUserAgent = "codex-cli/0.165.0 (Darwin)";
+  client.start = async () => {};
+  client.isConnected = () => true;
+  const loaded = [source.providerSessionId];
+  client.listLoadedThreadIds = async () => loaded;
+  const forks = [];
+  client.request = async (method, params) => {
+    assert.equal(method, "thread/fork");
+    forks.push(params);
+    const id = `thread-story-fork-${forks.length}`;
+    loaded.push(id);
+    return { thread: {
+      id, cwd: source.cwd,
+      turns: [{ id: "provider-turn", status: "completed", items: [{
+        id: "user-item", type: "userMessage", content: [{ type: "text", text: "Keep this turn" }],
+      }] }],
+    } };
+  };
+  controller.register(new CodexAppServerSessionBridge(registry, client));
+  const coordinator = new AiSessionForkCoordinator({
+    registry, controller,
+    resolveStoryAgentTools: async (session) => {
+      assert.equal(session.storyId, "story-fork");
+      return ["story_list_content"];
+    },
+  });
+
+  const result = await coordinator.fork(source.id, { clientRequestId: "story-fork-first" });
+  const child = registry.get(result.aiSessionId);
+  assert.equal(child.storyId, source.storyId);
+  assert.equal(child.actions.fork, true);
+  assert.equal(child.turns[0].providerTurnId, "provider-turn");
+  const nested = await coordinator.fork(child.id, { clientRequestId: "story-fork-nested", throughTurnId: child.turns[0].id });
+  assert.equal(registry.get(nested.aiSessionId).storyId, source.storyId);
+  assert.deepEqual(forks.map((params) => [params.threadId, params.lastTurnId]), [
+    [source.providerSessionId, undefined], [child.providerSessionId, "provider-turn"],
+  ]);
+  for (const params of forks) {
+    assert.equal(params.config["mcp_servers.task_handoff.enabled"], true);
+    assert.deepEqual(params.config["mcp_servers.task_handoff.enabled_tools"], ["story_list_content"]);
+  }
+});
+
 test("Codex thread reads project persisted multi-level subagents independently from activity summaries", async () => {
   const { registry } = runtime();
   const threads = [

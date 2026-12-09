@@ -3308,11 +3308,33 @@ impl AiSessionControlProvider for CodexAppServerProvider {
         })
     }
 
-    async fn read_session(&self, provider_session_id: &str) -> Result<(), ProviderError> {
-        self.client.ensure_ready().await?;
-        let snapshot = self.client.read_thread(provider_session_id).await?;
-        publish_thread_snapshot(&self.client, &snapshot);
-        Ok(())
+    async fn read_session(
+        &self,
+        provider_session_id: &str,
+    ) -> Result<Option<crate::ProviderSessionSnapshot>, ProviderError> {
+        let snapshot = CodexAppServerProvider::read_session(self, provider_session_id).await?;
+        if !snapshot.turns_authoritative {
+            return Ok(None);
+        }
+        let history = crate::CodexThreadHistory::from_snapshot(&snapshot);
+        Ok(Some(crate::ProviderSessionSnapshot {
+            cwd: snapshot.cwd,
+            title: snapshot.name.unwrap_or_default(),
+            model_selection: None,
+            reasoning_effort: snapshot.reasoning_effort,
+            status: snapshot.status,
+            phase: snapshot.phase,
+            turns: history.turns,
+            active_turn_id: history.active_turn_id,
+            user_prompt: history.user_prompt,
+            last_message: history.last_message,
+            last_message_item_id: history.last_message_item_id,
+            summary: history.summary,
+            error: history.error,
+            current_tool: None,
+            tool_calls_since_last_message: 0,
+            sub_agents: Some(history.sub_agents),
+        }))
     }
 
     async fn start_message(
@@ -6880,6 +6902,106 @@ mod tests {
             )
             .await
             .unwrap();
+        responder.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn story_codex_forks_configure_scoped_mcp_and_preserve_inherited_turn_identity() {
+        struct StoryTools;
+
+        #[async_trait]
+        impl crate::AiSessionStoryAgentToolResolver for StoryTools {
+            async fn resolve(&self, agent: &str, story_id: Option<&str>) -> Vec<String> {
+                assert_eq!(agent, "codex");
+                assert_eq!(story_id, Some("story-fork"));
+                vec!["story_list_content".to_string()]
+            }
+        }
+
+        let runtime = Arc::new(crate::AiSessionRuntime::new("test", None));
+        let directory = tempfile::tempdir().unwrap();
+        let attachments = Arc::new(crate::AiSessionConversationAttachmentStore::new(
+            directory.path(),
+        ));
+        let controller = crate::AiSessionController::new(
+            runtime.clone(),
+            attachments.clone(),
+            Arc::new(attachments.draft_streams()),
+            None,
+        );
+        controller.set_story_agent_tool_resolver(Arc::new(StoryTools));
+        let mut source = test_session();
+        source.story_id = Some("story-fork".to_string());
+        source.actions = Some(json!({"fork": true}));
+        runtime.save(source.clone()).unwrap();
+
+        let client = test_client();
+        *client.inner.capability_version.write().unwrap() = Some("0.165.0".into());
+        let mut written = rpc_test_transport(&client).await;
+        let server = client.clone();
+        let responder = tokio::spawn(async move {
+            for (parent, child, boundary) in [
+                ("thread-1", "fork-1", Value::Null),
+                ("fork-1", "fork-2", json!("provider-turn")),
+            ] {
+                let fork: Value = serde_json::from_str(&written.recv().await.unwrap()).unwrap();
+                assert_eq!(fork["method"], "thread/fork");
+                assert_eq!(fork["params"]["threadId"], parent);
+                assert_eq!(fork["params"]["lastTurnId"], boundary);
+                let config = &fork["params"]["config"];
+                assert_eq!(config["mcp_servers.task_handoff.enabled"], true);
+                assert!(config["mcp_servers.task_handoff.enabled_tools"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("story_list_content")));
+                let thread = json!({
+                    "id": child, "cwd": "/workspace", "status": {"type": "idle"},
+                    "turns": [{"id": "provider-turn", "status": "completed", "items": [
+                        {"type": "userMessage", "content": [{"type": "text", "text": "Keep this turn"}]}
+                    ]}]
+                });
+                respond_to_rpc(&server, &fork, Ok(json!({"thread": thread}))).await;
+                let read: Value = serde_json::from_str(&written.recv().await.unwrap()).unwrap();
+                assert_eq!(read["method"], "thread/read");
+                assert_eq!(
+                    read["params"],
+                    json!({"threadId": child, "includeTurns": true})
+                );
+                respond_to_rpc(&server, &read, Ok(json!({"thread": thread}))).await;
+            }
+        });
+        controller.register_provider(Arc::new(CodexAppServerProvider::new(client, None)));
+        let result = controller
+            .fork_session(
+                &source.id,
+                ProviderForkInput {
+                    through_turn_id: None,
+                    cwd: None,
+                    story_agent_tools: None,
+                },
+            )
+            .await
+            .unwrap();
+        let child = runtime.get(&result.ai_session_id).unwrap();
+        assert_eq!(child.story_id, source.story_id);
+        assert_eq!(child.actions.as_ref().unwrap()["fork"], true);
+        let turn = &child.turns.as_ref().unwrap()[0];
+        assert_eq!(turn["providerTurnId"], "provider-turn");
+        let nested = controller
+            .fork_session(
+                &child.id,
+                ProviderForkInput {
+                    through_turn_id: turn["id"].as_str().map(ToString::to_string),
+                    cwd: None,
+                    story_agent_tools: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            runtime.get(&nested.ai_session_id).unwrap().story_id,
+            source.story_id
+        );
         responder.await.unwrap();
     }
 

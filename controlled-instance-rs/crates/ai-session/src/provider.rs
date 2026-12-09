@@ -645,8 +645,11 @@ pub trait AiSessionControlProvider: Send + Sync {
         )))
     }
 
-    async fn read_session(&self, _provider_session_id: &str) -> Result<(), ProviderError> {
-        Ok(())
+    async fn read_session(
+        &self,
+        _provider_session_id: &str,
+    ) -> Result<Option<crate::ProviderSessionSnapshot>, ProviderError> {
+        Ok(None)
     }
 
     async fn start_message(
@@ -1844,7 +1847,7 @@ impl AiSessionController {
         &self,
         agent: &str,
         provider_session_id: &str,
-    ) -> Result<(), ProviderError> {
+    ) -> Result<Option<crate::ProviderSessionSnapshot>, ProviderError> {
         self.provider(agent)?
             .read_session(provider_session_id)
             .await
@@ -2247,14 +2250,35 @@ impl AiSessionController {
     pub fn materialize_fork_session(
         &self,
         creation: &ProviderForkCreation,
+        snapshot: Option<crate::ProviderSessionSnapshot>,
     ) -> Result<AiSessionForkResult, ProviderError> {
         let source = &creation.source;
         let created = &creation.created;
-        if let Some(existing) = self.runtime.list().into_iter().find(|session| {
-            session.agent == source.agent
-                && session.provider_session_id.as_deref()
-                    == Some(created.provider_session_id.as_str())
-        }) {
+        let apply_fork_context = |session: &mut AiSession| {
+            if let Some(snapshot) = snapshot {
+                crate::provider_snapshot::apply_snapshot(session, snapshot);
+            }
+            session.lineage = Some(json!({
+                "kind": "fork",
+                "parentProviderSessionId": source.provider_session_id,
+                "throughTurnId": creation.through_turn_id,
+            }));
+            session.story_id.clone_from(&source.story_id);
+            session.cwd_folder_id.clone_from(&source.cwd_folder_id);
+            if let Some(title) = source
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|title| !title.is_empty())
+            {
+                session.title = Some(title.to_string());
+            }
+            session.actions = Some(self.session_actions_for(session, Some(&session.status)));
+        };
+        if let Some(existing) = self
+            .runtime
+            .get_by_provider_session_id(&source.agent, &created.provider_session_id)
+        {
             if existing.creation_source != "ai-session"
                 || existing.app_session_id.is_some()
                 || source.provider_session_id.as_deref()
@@ -2265,6 +2289,13 @@ impl AiSessionController {
                     "Fork did not materialize as an independent Direct AI Session.",
                 ));
             }
+            let updated = self.runtime.update(&existing.id, |session| {
+                apply_fork_context(session);
+                Ok(*session != existing)
+            })?;
+            if updated != existing {
+                self.notify_change();
+            }
             return Ok(AiSessionForkResult {
                 disposition: "already-created".to_string(),
                 ai_session_id: existing.id,
@@ -2273,7 +2304,7 @@ impl AiSessionController {
             });
         }
         let id = mint_entity_id("ses");
-        let session = AiSession {
+        let mut session = AiSession {
             id: id.clone(),
             agent: source.agent.clone(),
             creation_source: "ai-session".to_string(),
@@ -2284,11 +2315,7 @@ impl AiSessionController {
                 source.agent.clone()
             }),
             provider_session_id: Some(created.provider_session_id.clone()),
-            lineage: Some(json!({
-                "kind": "fork",
-                "parentProviderSessionId": source.provider_session_id,
-                "throughTurnId": creation.through_turn_id,
-            })),
+            lineage: None,
             provider_meta: None,
             model_selection: created
                 .model_selection
@@ -2304,18 +2331,13 @@ impl AiSessionController {
                 .reasoning_effort
                 .clone()
                 .or_else(|| source.reasoning_effort.clone()),
-            story_id: source.story_id.clone(),
+            story_id: None,
             app_binding_keys: None,
-            actions: Some(self.actions_for_agent(&source.agent, None)),
+            actions: None,
             active_turn_id: None,
-            title: source
-                .title
-                .as_deref()
-                .map(str::trim)
-                .filter(|title| !title.is_empty())
-                .map(ToString::to_string),
+            title: None,
             cwd: Some(created.cwd.display().to_string()),
-            cwd_folder_id: source.cwd_folder_id.clone(),
+            cwd_folder_id: None,
             user_prompt: None,
             turns: None,
             status: "idle".to_string(),
@@ -2340,6 +2362,7 @@ impl AiSessionController {
             next_input_suggestion_error: None,
             unread: false,
         };
+        apply_fork_context(&mut session);
         self.runtime.save(session)?;
         self.notify_change();
         Ok(AiSessionForkResult {
@@ -2356,6 +2379,7 @@ impl AiSessionController {
         provider_session_id: &str,
         through_turn_id: Option<String>,
         cwd: PathBuf,
+        snapshot: Option<crate::ProviderSessionSnapshot>,
     ) -> Result<AiSessionForkResult, ProviderError> {
         let source = self.require_session(source_session_id)?;
         let model_selection = source
@@ -2373,7 +2397,7 @@ impl AiSessionController {
                 reasoning_effort,
             },
         };
-        self.materialize_fork_session(&creation)
+        self.materialize_fork_session(&creation, snapshot)
     }
 
     pub async fn fork_session(
@@ -2382,7 +2406,13 @@ impl AiSessionController {
         input: ProviderForkInput,
     ) -> Result<AiSessionForkResult, ProviderError> {
         let creation = self.fork_provider_session(source_session_id, input).await?;
-        self.materialize_fork_session(&creation)
+        let snapshot = self
+            .read_session(
+                &creation.source.agent,
+                &creation.created.provider_session_id,
+            )
+            .await?;
+        self.materialize_fork_session(&creation, snapshot)
     }
 
     pub async fn update_model_selection(
@@ -6294,11 +6324,14 @@ mod tests {
             })
         }
 
-        async fn read_session(&self, provider_session_id: &str) -> Result<(), ProviderError> {
+        async fn read_session(
+            &self,
+            provider_session_id: &str,
+        ) -> Result<Option<crate::ProviderSessionSnapshot>, ProviderError> {
             assert_eq!(provider_session_id, "forked-provider-session");
             self.read_sessions
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            Ok(())
+            Ok(None)
         }
     }
 

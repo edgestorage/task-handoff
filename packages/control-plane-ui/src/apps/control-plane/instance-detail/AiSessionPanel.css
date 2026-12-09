@@ -959,15 +959,6 @@
   min-width: 0;
 }
 
-.session-ai-history-select:hover,
-.session-ai-history-select:focus-visible {
-  outline: none;
-}
-
-.session-ai-history-select:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--focus-ring);
-}
-
 .session-ai-history-row-head {
   display: flex;
   align-items: center;
@@ -1274,7 +1265,6 @@
 
 .session-ai-compact-row:hover,
 .session-ai-compact-row:focus-visible {
-  outline: none;
   background: var(--ai-session-row-hover-bg, var(--surface-hover));
   color: var(--text-strong);
 }
@@ -1282,10 +1272,6 @@
 .session-ai-compact-row[data-selected="true"] {
   background: var(--ai-session-row-selected-bg);
   color: var(--text-strong);
-}
-
-.session-ai-compact-row:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--focus-ring);
 }
 
 .session-ai-compact-label {
@@ -1471,11 +1457,9 @@
 .session-ai-tree-disclosure:hover,
 .session-ai-tree-disclosure:focus-visible {
   color: var(--text-strong);
-  outline: none;
 }
 
 .session-ai-tree-disclosure:focus-visible {
-  box-shadow: 0 0 0 2px var(--focus-ring);
   opacity: 1;
 }
 
@@ -1608,13 +1592,6 @@
   text-align: left;
 }
 
-.session-ai-select:hover,
-.session-ai-select:focus-visible,
-.session-ai-detail-head-actions button:hover,
-.session-ai-detail-head-actions button:focus-visible {
-  outline: none;
-}
-
 .session-ai-timeline-state {
   display: grid;
   gap: 12px;
@@ -1636,8 +1613,8 @@
 
 .session-ai-select:focus-visible,
 .session-ai-detail-head-actions button:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .session-ai-row strong,
@@ -2175,8 +2152,8 @@
 
 .session-ai-detail-folder:focus-visible {
   border-radius: 3px;
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .session-ai-detail-context-path {

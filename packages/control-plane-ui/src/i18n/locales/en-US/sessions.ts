@@ -194,7 +194,7 @@ export const sessions = {
     },
   },
   subAgents: {
-    label: "Sub-agent activity", summary: "Sub-agents · {details}", pending: "Pending", running: "Running", interrupted: "Interrupted", completed: "Completed",
+    label: "Sub-agents", pending: "Pending", running: "Running", interrupted: "Interrupted", completed: "Completed",
     errored: "Errored", shutdown: "Shutdown", notFound: "Not found", started: "Started", interacted: "Interacted",
   },
   tabs: {

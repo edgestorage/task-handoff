@@ -89,6 +89,8 @@
 
       <AiSessionSubAgents
         v-if="isLatest && session.subAgents?.length"
+        :instance-id="instanceId"
+        :session-id="session.id"
         :sub-agents="session.subAgents"
       />
 

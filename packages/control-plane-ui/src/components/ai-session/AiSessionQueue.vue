@@ -258,7 +258,6 @@ watch(() => props.queue.revision, cancelQueueDrag);
 }
 
 .ai-session-detail-queue-pause:hover { background: var(--queue-hover); color: var(--queue-strong); }
-.ai-session-detail-queue-pause:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring, var(--queue-strong)); }
 .ai-session-detail-queue-pause:disabled { cursor: not-allowed; opacity: 0.55; }
 .ai-session-detail-queue-pause[data-paused="true"] { color: var(--queue-strong); }
 
@@ -339,7 +338,7 @@ watch(() => props.queue.revision, cancelQueueDrag);
 }
 
 .ai-session-detail-queue-drag-handle:active { cursor: grabbing; }
-.ai-session-detail-queue-drag-handle:focus-visible { border-radius: 5px; box-shadow: 0 0 0 2px color-mix(in srgb, var(--queue-text) 35%, transparent); }
+.ai-session-detail-queue-drag-handle:focus-visible { border-radius: 5px; }
 .ai-session-detail-queue-drag-handle[aria-disabled="true"] { cursor: default; opacity: 0.35; }
 .ai-session-detail-queue-item-dragging { background: color-mix(in srgb, var(--queue-text) 6%, transparent); opacity: 0.72; }
 .ai-session-detail-queue-item[data-state="failed"] .ai-session-detail-queue-icon { color: var(--queue-danger); }
@@ -406,7 +405,6 @@ watch(() => props.queue.revision, cancelQueueDrag);
 }
 
 .ai-session-detail-queue-actions button:hover { background: var(--queue-hover); color: var(--queue-strong); }
-.ai-session-detail-queue-actions button:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring, var(--queue-strong)); }
 .ai-session-detail-queue-actions button:disabled { cursor: not-allowed; opacity: 0.55; }
 .ai-session-detail-queue-actions .ai-session-detail-queue-remove:hover { background: color-mix(in srgb, var(--queue-danger) 12%, transparent); color: var(--queue-danger); }
 

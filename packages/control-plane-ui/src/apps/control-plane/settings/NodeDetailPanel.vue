@@ -1098,7 +1098,6 @@ watch(
 
 .node-detail-inline-meta:focus-visible {
   border-radius: 4px;
-  box-shadow: 0 0 0 2px var(--ring);
 }
 
 .node-detail-header-actions {
@@ -1245,8 +1244,6 @@ watch(
 
 .node-diagnostic-badge:focus-visible {
   border-radius: 5px;
-  outline: none;
-  box-shadow: 0 0 0 2px var(--ring);
 }
 
 .node-listener-form {

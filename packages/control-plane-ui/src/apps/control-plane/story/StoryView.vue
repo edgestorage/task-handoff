@@ -2574,8 +2574,8 @@ onBeforeUnmount(() => {
 .story-session-disclosure { z-index:1; display:grid; width:20px; height:20px; place-items:center; border:0; border-radius:4px; background:transparent; color:var(--text-muted); cursor:pointer; padding:0; opacity:0; }
 .story-session-chevron { display:block; transform-origin:center; transition:transform 180ms ease; }
 .story-session-chevron.expanded { transform:rotate(90deg); }
-.story-session-disclosure:hover,.story-session-disclosure:focus-visible { color:var(--text-strong); outline:none; }
-.story-session-disclosure:focus-visible { box-shadow:0 0 0 2px var(--focus-ring); opacity:1; }
+.story-session-disclosure:hover,.story-session-disclosure:focus-visible { color:var(--text-strong); }
+.story-session-disclosure:focus-visible { opacity:1; }
 .story-session-tree-row:hover .story-session-disclosure,.story-session-tree-row:focus-within .story-session-disclosure,
 .story-session-resource-row:hover .story-session-disclosure,.story-session-resource-row:focus-within .story-session-disclosure { opacity:1; }
 .story-session-tree-row:hover .story-session-leading:has(.story-session-disclosure) .story-session-semantic,

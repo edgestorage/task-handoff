@@ -193,7 +193,6 @@ function handleHandleKeydown(event: KeyboardEvent, index: number, key: number) {
 .model-entry-drag-handle { align-items: center; align-self: stretch; background: transparent; border: 0; border-radius: 5px; color: var(--text-muted); cursor: grab; display: flex; justify-content: center; min-height: 36px; padding: 0; touch-action: none; }
 .model-entry-drag-handle:hover { background: var(--surface-hover); color: var(--text-strong); }
 .model-entry-drag-handle:active { cursor: grabbing; }
-.model-entry-drag-handle:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring); outline: none; }
 .model-entry-row-dragging { opacity: 0; }
 @media(max-width:560px) {
   .model-entry-columns { display: none; }

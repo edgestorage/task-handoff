@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { JSDOM } from "jsdom";
+import ts from "typescript";
+import { compileScript, parse } from "vue/compiler-sfc";
 
 const component = fs.readFileSync(new URL("../src/components/ai-session/AiSessionSubAgents.vue", import.meta.url), "utf8");
 const panel = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.vue", import.meta.url), "utf8");
@@ -19,24 +23,108 @@ test("AI session detail renders sub-agents after the main tool activity", () => 
   assert.match(conversation, /<AiSessionResult/);
   assert.match(result, /<AiSessionToolActivity[\s\S]*?\/>\s*<AiSessionSubAgents/);
   assert.match(result, /v-if="isLatest && session\.subAgents\?\.length"/);
+  assert.match(result, /<AiSessionSubAgents[\s\S]*?:instance-id="instanceId"\s+:session-id="session\.id"/);
   assert.match(result, /:sub-agents="session\.subAgents"/);
 });
 
 test("sub-agent activity is independent from tool activity", () => {
   assert.match(component, /import type \{ AiSessionSubAgent \}/);
-  assert.match(component, /t\("sessions\.subAgents\.summary", \{ details: parts\.join\(" · "\) \}\)/);
+  assert.match(component, /:summary="summary"/);
   assert.match(component, /:key="agent\.threadId"/);
   assert.match(component, /agent\.path \|\| agent\.threadId/);
   assert.doesNotMatch(component, /Thinking/);
   assert.doesNotMatch(component, /toolCallsSinceLastMessage|currentTool/);
 });
 
-test("active and problem sub-agents expand while completed agents stay compact", () => {
-  assert.match(component, /\["pending-init", "running", "interrupted", "errored"\]\.includes\(agent\.status\)/);
-  assert.match(component, /const expanded = ref\(defaultExpanded\(props\.subAgents\)\)/);
-  assert.match(component, /watch\(agentsRevision/);
-  assert.match(component, /:aria-expanded="expanded"/);
-  assert.match(component, /v-if="expanded" class="ai-session-sub-agents-list"/);
+function compileComponent(path, modules) {
+  const source = fs.readFileSync(new URL(`../src/components/${path}`, import.meta.url), "utf8");
+  const script = compileScript(parse(source, { filename: path }).descriptor, { id: path, inlineTemplate: true });
+  const code = ts.transpileModule(script.content, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+  const exports = {};
+  new Function("require", "exports", code)((name) => {
+    assert.ok(name in modules, `Unexpected import: ${name}`);
+    return modules[name];
+  }, exports);
+  return exports.default;
+}
+
+test("sub-agent expansion follows live status until changed, then persists per session", async (context) => {
+  const { window } = new JSDOM('<main id="app"></main>', { url: "http://localhost", pretendToBeVisual: true });
+  for (const key of ["window", "document", "Element", "HTMLElement", "SVGElement", "Storage", "StorageEvent", "CustomEvent", "Event", "Node", "MutationObserver"]) {
+    globalThis[key] = window[key];
+  }
+  for (const key of ["getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"]) {
+    globalThis[key] = window[key].bind(window);
+  }
+  let app;
+  context.after(() => { app?.unmount(); window.close(); });
+
+  const vue = await import("vue");
+  const modules = {
+    vue,
+    "@lucide/vue": await import("@lucide/vue"),
+    "@vueuse/core": await import("@vueuse/core"),
+    "reka-ui": await import("reka-ui"),
+    "vue-i18n": { useI18n: () => ({ t: (key) => key }) },
+    "../../i18n/index.ts": { useControlPlaneLocale: () => ({ locale: vue.ref("en-US") }) },
+    "../../i18n/presentation.ts": { formatTime: (date) => date.toISOString() },
+  };
+  modules["../ui/collapsible"] = Object.fromEntries(["Collapsible", "CollapsibleContent", "CollapsibleTrigger"].map(
+    (name) => [name, compileComponent(`ui/collapsible/${name}.vue`, modules)],
+  ));
+  modules["./AiSessionInlineList.vue"] = compileComponent("ai-session/AiSessionInlineList.vue", modules);
+  const SubAgents = compileComponent("ai-session/AiSessionSubAgents.vue", modules);
+  modules["../../i18n/presentation"] = { formatDateTime: (value) => value };
+  const TriggerList = compileComponent("ai-session/AiSessionTriggerList.vue", modules);
+  const props = vue.reactive({ instanceId: "instance-a", sessionId: "session-a", subAgents: [{ threadId: "thread-a", status: "completed" }] });
+  const mount = () => {
+    const app = vue.createApp({ render: () => [
+      vue.h(SubAgents, { ...props }),
+      vue.h(TriggerList, { triggers: [{ sessionTriggerId: "trigger-a", name: "Daily check", state: "active" }] }),
+    ] });
+    app.mount("#app");
+    return app;
+  };
+  app = mount();
+  const trigger = () => document.querySelector("#app button");
+  const isExpanded = () => trigger().getAttribute("aria-expanded") === "true";
+
+  assert.equal(isExpanded(), false);
+  assert.equal(window.localStorage.length, 0);
+  const triggerList = document.querySelector('section[aria-label="triggers.session.listTitle"]');
+  assert.ok(triggerList.querySelector("header"));
+  assert.equal(triggerList.querySelector("button"), null);
+  assert.match(triggerList.querySelector("li").textContent, /Daily check/);
+  props.subAgents[0].status = "running";
+  await vue.nextTick();
+  assert.equal(isExpanded(), true);
+  await setImmediate();
+  const content = document.getElementById(trigger().getAttribute("aria-controls"));
+  assert.match(content?.querySelector("li")?.textContent ?? "", /thread-a/);
+
+  trigger().click();
+  props.subAgents.push({ threadId: "thread-b", status: "errored" });
+  await vue.nextTick();
+  assert.equal(isExpanded(), false);
+  app.unmount();
+  app = mount();
+  assert.equal(isExpanded(), false);
+
+  props.sessionId = "session-b";
+  await vue.nextTick();
+  assert.equal(isExpanded(), true);
+  props.sessionId = "session-a";
+  await vue.nextTick();
+  assert.equal(isExpanded(), false);
+
+  trigger().click();
+  app.unmount();
+  props.subAgents = [{ threadId: "thread-a", status: "completed" }];
+  app = mount();
+  assert.equal(isExpanded(), true);
+  props.instanceId = "instance-b";
+  await vue.nextTick();
+  assert.equal(isExpanded(), false);
 });
 
 test("sub-agent rows expose lifecycle, latest activity, message, and update time", () => {

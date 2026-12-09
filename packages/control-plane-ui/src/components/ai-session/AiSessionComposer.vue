@@ -2111,11 +2111,6 @@ watch(() => props.busy, (busy) => {
 .ai-session-session-trigger-menu__delete:is(:hover, :focus-visible) {
   background: var(--surface-hover);
   color: var(--status-danger);
-  outline: none;
-}
-
-.ai-session-session-trigger-menu__delete:focus-visible {
-  box-shadow: 0 0 0 2px var(--focus-ring);
 }
 
 .ai-session-session-trigger-menu__delete:disabled {

@@ -18770,7 +18770,10 @@ mod tests {
         async fn read_session(
             &self,
             _provider_session_id: &str,
-        ) -> Result<(), controlled_instance_ai_session::ProviderError> {
+        ) -> Result<
+            Option<controlled_instance_ai_session::ProviderSessionSnapshot>,
+            controlled_instance_ai_session::ProviderError,
+        > {
             self.read_started.notify_one();
             self.continue_read.notified().await;
             Err(controlled_instance_ai_session::ProviderError::bad_gateway(

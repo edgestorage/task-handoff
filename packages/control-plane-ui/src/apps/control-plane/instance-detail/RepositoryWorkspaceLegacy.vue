@@ -845,7 +845,6 @@ function closeTab(id: string) {
 .repository-workspace-path[data-picker-open] .repository-workspace-path-separator[data-collapsed="true"],
 .repository-workspace-path[data-expanded] .repository-workspace-path-separator[data-collapsed="true"] { width: 14px; opacity: 0.72; }
 .repository-workspace-path-segment:hover, .repository-workspace-path-segment:focus-visible, .repository-workspace-path-segment[data-state="open"] { background: var(--surface-subtle); color: var(--text); }
-.repository-workspace-path-segment:focus-visible { box-shadow: inset 0 0 0 1px var(--focus-ring); }
 .repository-workspace-path-segment[data-current="true"] { flex: 0 1 auto; color: var(--text-strong); font-weight: 500; }
 .repository-workspace-path:not([data-expanded]):not([data-picker-open]) .repository-workspace-path-segment[data-current="true"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .repository-workspace-head-actions { display: flex; min-width: max-content; flex: 0 0 auto; align-items: center; gap: 2px; }

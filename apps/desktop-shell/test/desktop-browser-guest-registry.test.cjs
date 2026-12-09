@@ -174,7 +174,7 @@ test("CDP attach, send and detach stay bound to the registered guest", async () 
   assert.deepEqual(calls.map(([name]) => name), ["attach", "attach", "detach"]);
 });
 
-test("keyboard and text input focus the guest webview before reaching the debugger", async () => {
+test("CDP attach and input commands focus the guest webview before reaching the debugger", async () => {
   const order = [];
   const debuggerApi = new EventEmitter();
   debuggerApi.attach = () => undefined;
@@ -202,11 +202,40 @@ test("keyboard and text input focus the guest webview before reaching the debugg
 
   assert.deepEqual(order, [
     ["focus", true],
+    ["focus", true],
     ["send", "Input.insertText"],
     ["focus", true],
     ["send", "Input.dispatchKeyEvent"],
     ["send", "Page.getNavigationHistory"],
   ]);
+});
+
+test("input commands keep an already focused guest and preserve iframe focus", async () => {
+  let focusCalls = 0;
+  const debuggerApi = new EventEmitter();
+  debuggerApi.attach = () => undefined;
+  debuggerApi.isAttached = () => false;
+  debuggerApi.sendCommand = async (method, params) => ({ method, params });
+  const host = {
+    id: 11,
+    async executeJavaScript() {
+      focusCalls += 1;
+      return true;
+    },
+  };
+  const store = registry();
+  const guest = fakeGuest(41, debuggerApi);
+  guest.isFocused = () => true;
+  store.addGuest({ host, guest, partition: "persist:instance-a" });
+  const tab = store.register({ senderId: host.id, webContentsId: guest.id, instanceId: "instance-a", sessionKey: "key-a", partition: "persist:instance-a" });
+  store.attachDebugger({ tabRef: tab.tabRef, senderId: host.id });
+  await Promise.resolve();
+
+  await store.sendCommand({ tabRef: tab.tabRef, senderId: host.id, method: "Runtime.callFunctionOn", params: { functionDeclaration: "() => {}" } });
+  await store.sendCommand({ tabRef: tab.tabRef, senderId: host.id, method: "Input.insertText", params: { text: "hello" } });
+  await store.sendCommand({ tabRef: tab.tabRef, senderId: host.id, method: "Input.dispatchKeyEvent", params: { type: "char", text: "x" } });
+
+  assert.equal(focusCalls, 1);
 });
 
 test("guest focus failures do not block input commands", async () => {

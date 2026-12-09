@@ -382,11 +382,6 @@ function modelDescription(model: ModelConfig) {
   cursor: grabbing;
 }
 
-.model-entity-drag-handle:focus-visible {
-  box-shadow: 0 0 0 2px var(--focus-ring);
-  outline: none;
-}
-
 .model-entity-drag-handle:disabled {
   cursor: not-allowed;
   opacity: 0.5;

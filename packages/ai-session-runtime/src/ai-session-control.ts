@@ -328,7 +328,7 @@ export class AiSessionController {
         throw aiSessionControlError("AI_SESSION_FORK_TURN_NOT_FOUND", "Fork turn has no provider identity.", 409);
       }
     }
-    return provider.forkSession({ source, throughTurnId: input.throughTurnId, providerThroughTurnId, cwd: input.cwd });
+    return provider.forkSession({ source, throughTurnId: input.throughTurnId, providerThroughTurnId, cwd: input.cwd, storyAgentTools: input.storyAgentTools });
   }
 
   async forkSideChat(sessionId: string, input: { storyAgentTools?: AiSessionAgentToolName[] } = {}) {

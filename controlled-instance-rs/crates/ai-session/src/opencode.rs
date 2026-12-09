@@ -1651,6 +1651,7 @@ impl OpenCodeSessionProvider {
             error: projection.error.clone(),
             current_tool: projection.current_tool.clone(),
             tool_calls_since_last_message: projection.active_tool_count,
+            sub_agents: None,
         }
     }
 
@@ -2486,7 +2487,10 @@ impl AiSessionControlProvider for OpenCodeSessionProvider {
         })
     }
 
-    async fn read_session(&self, provider_session_id: &str) -> Result<(), ProviderError> {
+    async fn read_session(
+        &self,
+        provider_session_id: &str,
+    ) -> Result<Option<crate::ProviderSessionSnapshot>, ProviderError> {
         self.ensure_ready().await?;
         let directory = self.resolve_directory(provider_session_id).await?;
         let projection = self
@@ -2497,7 +2501,7 @@ impl AiSessionControlProvider for OpenCodeSessionProvider {
             &projection.lifecycle,
             &projection.phase,
         );
-        Ok(())
+        Ok(Some(Self::projection_snapshot(&projection)))
     }
 
     async fn start_message(

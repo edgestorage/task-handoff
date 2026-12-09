@@ -197,7 +197,7 @@ export const sessions = {
     },
   },
   subAgents: {
-    label: "子 Agent 活动", summary: "子 Agent · {details}", pending: "等待中", running: "运行中", interrupted: "已中断", completed: "已完成",
+    label: "子 Agent", pending: "等待中", running: "运行中", interrupted: "已中断", completed: "已完成",
     errored: "出错", shutdown: "已关闭", notFound: "未找到", started: "已启动", interacted: "已交互",
   },
   tabs: {

@@ -61,16 +61,23 @@ type BrowserTargetSession = {
   tabRef: string;
   sourceRef: string;
   generation: number;
+  // Electron's debugger emits the default execution context once per target
+  // attach, not once per CDP session. A later session on the same lease must
+  // receive a replay when Runtime.enable arrives or Playwright never binds the
+  // main world.
+  needsContextReplay?: boolean;
+  replayedContexts?: boolean;
   // Chrome uses the page target id as the main frame id. Electron webviews use
   // their own frame id, so the bridge translates between the two.
   mainFrameId?: string;
+  attachEmitted?: boolean;
   // Chrome answers Page.getFrameTree before delivering the initial page events
   // enabled by Page.enable. Electron can emit those events first, and Playwright
   // drops them because its frame tree does not exist yet. Hold them until the
   // frame tree response is on the wire (with a bounded fallback for other peers).
   initialEventHold?: {
     events: Array<{ method: string; params: unknown }>;
-    timer: NodeJS.Timeout;
+    timer?: NodeJS.Timeout;
     emit: (event: { method: string; params: unknown }) => void;
   };
 };
@@ -82,24 +89,33 @@ function beginInitialEventHold(
   emit: (event: { method: string; params: unknown }) => void,
 ) {
   if (session.initialEventHold) {
-    clearTimeout(session.initialEventHold.timer);
+    if (session.initialEventHold.timer) clearTimeout(session.initialEventHold.timer);
     session.initialEventHold.events = [];
   }
+  // Register the hold immediately so events emitted while the target attach and
+  // frame-tree prefetch are still in flight are not dropped. The bounded fallback
+  // timer starts only once Target.attachedToTarget has been sent to the peer.
+  session.initialEventHold = { events: [], emit };
+}
+
+function armInitialEventHold(session: BrowserTargetSession) {
+  const hold = session.initialEventHold;
+  if (!hold || hold.timer) return;
   const timer = setTimeout(() => {
-    const hold = session.initialEventHold;
-    if (!hold) return;
+    const current = session.initialEventHold;
+    if (!current || current.timer !== timer) return;
     session.initialEventHold = undefined;
-    for (const event of hold.events) hold.emit(event);
+    for (const event of current.events) current.emit(event);
   }, INITIAL_CDP_EVENT_HOLD_MS);
   timer.unref?.();
-  session.initialEventHold = { events: [], timer, emit };
+  hold.timer = timer;
 }
 
 function flushInitialEventHold(session: BrowserTargetSession) {
   const hold = session.initialEventHold;
   if (!hold) return;
   session.initialEventHold = undefined;
-  clearTimeout(hold.timer);
+  if (hold.timer) clearTimeout(hold.timer);
   for (const event of hold.events) hold.emit(event);
 }
 
@@ -107,7 +123,7 @@ function clearInitialEventHold(session: BrowserTargetSession) {
   const hold = session.initialEventHold;
   if (!hold) return;
   session.initialEventHold = undefined;
-  clearTimeout(hold.timer);
+  if (hold.timer) clearTimeout(hold.timer);
 }
 
 type FrameIdTranslation = {
@@ -348,11 +364,67 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
   const { app, service, relay, httpEndpoint, sessionExists } = options;
   const creationWaitMs = options.creationWaitMs ?? EMBEDDED_BROWSER_CREATION_WAIT_MS;
   const browserConnections = new Set<BrowserConnection>();
+  const defaultExecutionContexts = new Map<string, Map<string, unknown>>();
+
+  const rememberDefaultExecutionContext = (event: BrowserControlCdpEvent) => {
+    if (event.method === "Runtime.executionContextCreated") {
+      const context = (event.params as { context?: { id?: unknown; uniqueId?: unknown; auxData?: { frameId?: unknown; isDefault?: unknown; type?: unknown } } } | undefined)?.context;
+      const auxData = context?.auxData;
+      if (auxData?.isDefault !== true && auxData?.type !== "default") return;
+      const key = context?.id ?? context?.uniqueId;
+      if (key === undefined || key === null) return;
+      let contexts = defaultExecutionContexts.get(event.leaseRef);
+      if (!contexts) {
+        contexts = new Map();
+        defaultExecutionContexts.set(event.leaseRef, contexts);
+      }
+      const frameId = auxData.frameId;
+      if (typeof frameId === "string") {
+        for (const [id, params] of contexts) {
+          const existing = (params as { context?: { auxData?: { frameId?: unknown } } }).context?.auxData?.frameId;
+          if (existing === frameId) contexts.delete(id);
+        }
+      }
+      contexts.set(String(key), event.params);
+      return;
+    }
+    if (event.method === "Runtime.executionContextDestroyed") {
+      const contexts = defaultExecutionContexts.get(event.leaseRef);
+      if (!contexts) return;
+      const id = (event.params as { executionContextId?: unknown } | undefined)?.executionContextId;
+      if (id !== undefined && id !== null) contexts.delete(String(id));
+      if (!contexts.size) defaultExecutionContexts.delete(event.leaseRef);
+      return;
+    }
+    if (event.method === "Runtime.executionContextsCleared") {
+      defaultExecutionContexts.delete(event.leaseRef);
+    }
+  };
+
+  const replayDefaultExecutionContexts = (connection: BrowserConnection, session: BrowserTargetSession) => {
+    if (!session.needsContextReplay || session.replayedContexts) return;
+    session.replayedContexts = true;
+    const contexts = defaultExecutionContexts.get(session.leaseRef);
+    if (!contexts?.size) return;
+    for (const params of contexts.values()) {
+      if (session.initialEventHold) {
+        session.initialEventHold.events.push({ method: "Runtime.executionContextCreated", params });
+        continue;
+      }
+      if (connection.closed || connection.sessions.get(session.sessionId) !== session) continue;
+      sendJson(connection.socket, {
+        method: "Runtime.executionContextCreated",
+        params: clientEventParams(session, "Runtime.executionContextCreated", params),
+        sessionId: session.sessionId,
+      });
+    }
+  };
 
   const releaseLease = async (sessionRef: string, leaseRef: string, holderRef: string, reason: string) => {
     let target;
     try { target = service.leaseCommandTarget(sessionRef, leaseRef); } catch { target = undefined; }
     const released = service.releaseLease(sessionRef, leaseRef, holderRef);
+    if (released) defaultExecutionContexts.delete(leaseRef);
     if (released && target) {
       await detachWithTimeout(relay.targetDetach({
         leaseRef: target.lease.leaseRef,
@@ -487,7 +559,6 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
       await releaseLease(connection.sessionRef, lease.leaseRef, connection.holderRef, "target.attach.failed");
       throw error;
     }
-    const mainFrameId = await prefetchMainFrameId(lease);
     const sessionId = createEntityId("tbs");
     const session: BrowserTargetSession = {
       sessionId,
@@ -495,28 +566,48 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
       tabRef: lease.tabRef,
       sourceRef: lease.sourceRef,
       generation: lease.generation,
-      ...(mainFrameId ? { mainFrameId } : {}),
+      ...(existingLease ? { needsContextReplay: true } : {}),
     };
+    // Register the session before prefetching the frame id. Chrome can emit the
+    // default Runtime execution context as soon as the target attaches, so a
+    // second CDP connection that attaches while another is prefetching would
+    // otherwise lose that event and Playwright could never resolve the page.
     connection.sessions.set(sessionId, session);
-    // Electron can emit Runtime.executionContextCreated immediately after attach,
-    // before the client's Page.enable reaches the bridge. Start holding at session
-    // creation so those early events cannot race the Page.getFrameTree response.
     beginInitialEventHold(session, (event) => {
       if (connection.closed || connection.sessions.get(session.sessionId) !== session) return;
-      sendJson(connection.socket, { ...event, sessionId: session.sessionId });
+      const params = clientEventParams(session, event.method, event.params);
+      sendJson(connection.socket, { method: event.method, params, sessionId: session.sessionId });
     });
     connection.targetSessions.set(lease.tabRef, sessionId);
-    if (options.emitAttached) {
-      sendJson(connection.socket, {
-        method: "Target.attachedToTarget",
-        params: {
-          sessionId,
-          targetInfo: embeddedBrowserTargetInfoFromPage(target.page, true),
-          waitingForDebugger: options.waitingForDebugger === true,
-        },
-      });
-    }
+    const mainFrameId = await prefetchMainFrameId(lease);
+    if (mainFrameId) session.mainFrameId = mainFrameId;
+    if (options.emitAttached) emitAttachedTarget(connection, session, target.page, options.waitingForDebugger);
+    armInitialEventHold(session);
     return sessionId;
+  };
+
+  const emitAttachedTarget = (
+    connection: BrowserConnection,
+    session: BrowserTargetSession,
+    page: ReturnType<BrowserControlService["page"]>,
+    waitingForDebugger: boolean | undefined,
+  ) => {
+    if (session.attachEmitted) return;
+    session.attachEmitted = true;
+    sendJson(connection.socket, {
+      method: "Target.attachedToTarget",
+      params: {
+        sessionId: session.sessionId,
+        targetInfo: embeddedBrowserTargetInfoFromPage(page, true),
+        waitingForDebugger: waitingForDebugger === true,
+      },
+    });
+  };
+
+  const ensureAttachedTarget = (connection: BrowserConnection, sessionId: string, waitingForDebugger?: boolean) => {
+    const session = connection.sessions.get(sessionId);
+    if (!session || session.attachEmitted) return;
+    emitAttachedTarget(connection, session, service.page(session.tabRef), waitingForDebugger);
   };
 
   const attachTargetSession = (
@@ -524,12 +615,22 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
     targetId: string,
     options: { emitAttached?: boolean; waitingForDebugger?: boolean } = {},
   ) => {
+    const pending = connection.pendingAttachments.get(targetId);
+    if (pending) {
+      return options.emitAttached
+        ? pending.then((sessionId) => {
+          ensureAttachedTarget(connection, sessionId, options.waitingForDebugger);
+          return sessionId;
+        })
+        : pending;
+    }
     const existingSessionId = connection.targetSessions.get(targetId);
     if (existingSessionId) {
       const existing = connection.sessions.get(existingSessionId);
       if (existing) {
         try {
           service.leaseCommandTarget(connection.sessionRef, existing.leaseRef);
+          if (options.emitAttached) ensureAttachedTarget(connection, existing.sessionId, options.waitingForDebugger);
           return Promise.resolve(existing.sessionId);
         } catch {
           connection.sessions.delete(existingSessionId);
@@ -537,8 +638,6 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
         }
       }
     }
-    const pending = connection.pendingAttachments.get(targetId);
-    if (pending) return pending;
     const attachment = createTargetSession(connection, targetId, options);
     connection.pendingAttachments.set(targetId, attachment);
     const clearPending = () => {
@@ -644,8 +743,10 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
         connection.sessions.set(sessionId, session);
         beginInitialEventHold(session, (event) => {
           if (connection.closed || connection.sessions.get(session.sessionId) !== session) return;
-          sendJson(connection.socket, { ...event, sessionId: session.sessionId });
+          const params = clientEventParams(session, event.method, event.params);
+          sendJson(connection.socket, { method: event.method, params, sessionId: session.sessionId });
         });
+        armInitialEventHold(session);
         return sessionId;
       } catch {
         connection.sessions.delete(primary.sessionId);
@@ -1005,9 +1106,11 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
       const result = clientResult(session, record.method as string, rawResult);
       if (!connection.closed) sendJson(connection.socket, { id, result, sessionId: session.sessionId });
       if (record.method === "Page.getFrameTree") flushInitialEventHold(session);
+      else if (record.method === "Runtime.enable") replayDefaultExecutionContexts(connection, session);
     } catch (error) {
       if (!connection.closed) sendSessionError(connection.socket, id, session.sessionId, error);
       if (record.method === "Page.getFrameTree") flushInitialEventHold(session);
+      else if (record.method === "Runtime.enable") replayDefaultExecutionContexts(connection, session);
     }
   };
 
@@ -1231,18 +1334,25 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
     };
     browserConnections.add(connection);
     const unsubscribeRelay = relay.subscribeCdpEvent((event: BrowserControlCdpEvent) => {
+      rememberDefaultExecutionContext(event);
       if (connection.closed) return;
       for (const session of connection.sessions.values()) {
         if (event.leaseRef !== session.leaseRef) continue;
-        const message = {
-          method: event.method,
-          params: clientEventParams(session, event.method, event.params ?? {}),
-        };
+        const params = event.params ?? {};
+        // Keep the frame tree state current, but translate held events only when
+        // they are flushed. The main frame id may still be prefetching while the
+        // event arrives, and buffering the already-translated form would leak
+        // Electron's internal frame id to the peer.
+        noteMainFrameNavigation(session, event.method, params);
         if (session.initialEventHold) {
-          session.initialEventHold.events.push(message);
+          session.initialEventHold.events.push({ method: event.method, params });
           continue;
         }
-        sendJson(connection.socket, { ...message, sessionId: session.sessionId });
+        sendJson(connection.socket, {
+          method: event.method,
+          params: clientEventParams(session, event.method, params),
+          sessionId: session.sessionId,
+        });
       }
     });
     const unsubscribeDownloads = relay.subscribeDownloadEvent((event) => {

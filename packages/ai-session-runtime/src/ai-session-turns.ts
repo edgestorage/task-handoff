@@ -362,6 +362,8 @@ function mergeTurns(current?: AiSessionStatus["turns"], next?: AiSessionStatus["
       } else {
         insertTurn(updated, incomingIndex);
       }
+    } else if (existing && !existing.providerTurnId && turn.providerTurnId) {
+      merged[existingIndex] = { ...existing, providerTurnId: turn.providerTurnId };
     }
   }
   return { turns: merged.slice(-50), baseline };

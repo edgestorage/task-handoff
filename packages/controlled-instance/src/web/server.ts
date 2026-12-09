@@ -1948,7 +1948,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     prepareManagedWorktree: async (source, clientRequestId) => repositoryAiSessionWorkspace.prepareForkWorktree(source.id, clientRequestId),
     validateManagedWorktree: async (source, worktreeId, cwd) => repositoryAiSessionWorkspace.validateForkWorktree(source.id, worktreeId, cwd),
     removeManagedWorktree: async (source, worktreeId) => repositoryAiSessionWorkspace.removeForkWorktree(source.id, worktreeId),
-    resolveStoryAgentTools: resolveTaskHandoffAgentToolsForSession,
+    resolveStoryAgentTools: (source) => resolveTaskHandoffAgentToolsForStory(source.storyId, source.agent),
     onDiagnostic: (diagnostic) => app.log.warn({ diagnostic }, "AI session Fork compensation"),
   });
   const aiSessionOpenApp = new AiSessionOpenAppCoordinator({

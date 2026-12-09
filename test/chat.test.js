@@ -1759,6 +1759,7 @@ test("codex app-server thread summary preserves context-compaction-only turns", 
 
   assert.deepEqual(summary.turns, [{
     id: "turn_compact",
+    providerTurnId: "turn_compact",
     status: "completed",
     revision: 0,
     contextCompactions: [{ id: "context_compaction:turn_compact", status: "completed" }],
@@ -9162,6 +9163,39 @@ test("Codex sync backfills inherited turns of a fork that already has new turns"
   const summary = registry.snapshot().sessions.find((candidate) => candidate.id === broken.id);
   assert.equal(summary.turnCount, 2);
   assert.equal(summary.latestTurnRef.id, "turn_post_fork");
+});
+
+test("Codex sync restores missing provider IDs in v0.0.70 fork history without replacing newer turn bodies", async () => {
+  const registry = createAiSessionRegistry({ dir: fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-codex-fork-turn-id-")) });
+  const broken = registry.applyAdapterSnapshot({
+    agent: "codex", creationSource: "ai-session", providerSessionId: "fork_without_turn_ids",
+    cwd: "/workspace", storyId: "story-fork", status: "idle",
+    lineage: { kind: "fork", parentProviderSessionId: "thread_parent" },
+    turns: [{ id: "provider-turn", status: "completed", revision: 2, userPrompt: "Stored prompt", lastMessage: "Newer answer" }],
+  });
+  let readCount = 0;
+  class FakeCodexClient extends EventEmitter {
+    async start() {}
+    stop() {}
+    async listLoadedThreadIds() { return []; }
+    threadForkCapabilities() { return { fullHistory: true, throughTurn: true }; }
+    async readThread(threadId, options) {
+      assert.equal(options.includeTurns, true);
+      readCount += 1;
+      return { id: threadId, cwd: "/workspace", status: { type: "idle" }, turns: [{
+        id: "provider-turn", status: "completed", items: [{ type: "agentMessage", text: "Older answer" }],
+      }] };
+    }
+  }
+  const bridge = new CodexAppServerSessionBridge(registry, new FakeCodexClient(), { projectUnboundThreads: false });
+  await bridge.sync();
+  await bridge.sync();
+  const repaired = registry.get(broken.id);
+  assert.equal(readCount, 1);
+  assert.equal(repaired.storyId, broken.storyId);
+  assert.equal(repaired.actions.fork, true);
+  assert.equal(repaired.turns[0].providerTurnId, "provider-turn");
+  assert.equal(repaired.turns[0].lastMessage, "Newer answer");
 });
 
 test("Codex App binding metadata read does not clear existing turns", async () => {

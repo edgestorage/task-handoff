@@ -6,6 +6,9 @@
 :root {
   --control-plane-titlebar-height: 56px;
   --th-assistant-accent: #849bcf;
+  --focus-ring-width: 0px;
+  --focus-ring-offset: -2px;
+  --focus-ring-color: var(--theme-accent-muted, var(--focus-ring));
   --native-titlebar-controls-left-width: max(
     0px,
     calc(env(titlebar-area-x, 16px) - 12px)
@@ -384,4 +387,14 @@ strong {
 a {
   color: inherit;
   text-decoration: none;
+}
+
+/*
+ * One switch owns keyboard-focus rings across native controls, scoped component
+ * styles, and third-party widgets. The current zero width hides the ring while
+ * keeping the inset geometry ready for a single-token re-enable.
+ */
+:root :focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color) !important;
+  outline-offset: var(--focus-ring-offset) !important;
 }
