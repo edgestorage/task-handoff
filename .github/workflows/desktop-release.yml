@@ -274,6 +274,19 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
 
+      - name: Install unzip for dependency postinstall
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install unzip --no-progress --yes
+
+      - name: Use a short pnpm virtual store on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $drive = [System.IO.Path]::GetPathRoot($env:RUNNER_TEMP)
+          $virtualStore = Join-Path $drive 'p'
+          "npm_config_virtual_store_dir=$virtualStore" >> $env:GITHUB_ENV
+
       - name: Resolve release version
         id: version
         shell: bash
