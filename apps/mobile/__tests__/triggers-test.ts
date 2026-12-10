@@ -3,7 +3,7 @@ import { ControlPlaneTriggerTemplateInputSchema, ControlPlaneTriggerTemplateSche
 
 import { MobileTriggerController } from '../src/triggers/controller';
 import { mobileTriggerDirectory } from '../src/triggers/directory';
-import { emptyTriggerDraft, triggerInput } from '../src/triggers/model';
+import { emptyTriggerDraft, triggerDraft, triggerInput } from '../src/triggers/model';
 import { MobileTriggerStore } from '../src/triggers/store';
 import { MobileControlPlaneTransportError } from '../src/control-plane/transport';
 
@@ -64,6 +64,12 @@ describe('mobile triggers', () => {
     const once = emptyTriggerDraft();
     once.name = 'Once'; once.scheduleKind = 'once'; once.onceAt = '2026-12-08T09:00:00Z';
     expect(ControlPlaneTriggerTemplateInputSchema.parse(triggerInput(once)).source).toEqual({ type: 'schedule', scheduleKind: 'once', at: '2026-12-08T09:00:00.000Z' });
+  });
+
+  test('round trips the Steer busy policy when editing a trigger', () => {
+    const draft = triggerDraft({ ...template('tpl_steer'), policy: { maxConcurrentRuns: 2, whenBusy: 'steer' } });
+    expect(draft.whenBusy).toBe('steer');
+    expect(ControlPlaneTriggerTemplateInputSchema.parse(triggerInput(draft)).policy).toEqual({ cooldownMs: 0, maxConcurrentRuns: 2, whenBusy: 'steer' });
   });
 
   test('builds the directory from templates while retaining v1 deployment summaries', () => {
@@ -134,6 +140,51 @@ describe('mobile triggers', () => {
     expect(listCount).toBe(2);
     controller.stop();
     jest.useRealTimers();
+  });
+
+  test('loads authoritative session presence and applies live trigger changes', async () => {
+    const client = {
+      auth: { session: async () => ({ mode: 'disabled', enabled: false, requiresBootstrap: false, authenticated: true }) },
+      triggers: {
+        list: async () => emptySnapshot(),
+        listTemplates: async () => ({ updatedAt: timestamp, templates: [] }),
+        listSessionTriggerPresence: async () => ({
+          revision: 3,
+          presences: [
+            { instanceId: 'instance-a', sessionId: 'session-a', active: true, revision: 3 },
+            { instanceId: 'instance-a', sessionId: 'session-b', active: false, revision: 3 },
+          ],
+        }),
+      },
+    } as unknown as ControlPlaneClient;
+    const store = new MobileTriggerStore();
+    const controller = new MobileTriggerController('cp-presence', client, store);
+
+    await controller.start();
+    expect(store.state('cp-presence').presence.presences).toEqual([
+      { instanceId: 'instance-a', sessionId: 'session-a', active: true, revision: 3 },
+      { instanceId: 'instance-a', sessionId: 'session-b', active: false, revision: 3 },
+    ]);
+
+    controller.applyEvent({
+      type: 'trigger.session.changed',
+      topic: 'triggers',
+      payload: {
+        instanceId: 'instance-a',
+        sessionId: 'session-a',
+        sessionTriggerId: 'stg_a',
+        revision: 4,
+        change: 'removed',
+        sessionActive: false,
+      },
+    });
+    expect(store.state('cp-presence').presence.presences).toContainEqual({
+      instanceId: 'instance-a',
+      sessionId: 'session-a',
+      active: false,
+      revision: 4,
+    });
+    controller.stop();
   });
 
   test('allows trigger mutations when control plane authentication is disabled', async () => {

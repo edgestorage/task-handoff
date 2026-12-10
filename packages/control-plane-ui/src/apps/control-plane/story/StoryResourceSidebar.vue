@@ -52,7 +52,7 @@
             >
               <template v-if="desktopAvailable" #app-actions>
                 <DropdownMenuItem class="app-launch-menu-item story-resource-menu-item" @select="openDesktop">
-                  <Monitor :size="14" />{{ t("instances.remoteDesktop.title") }}
+                  <Monitor :size="16" />{{ t("instances.remoteDesktop.title") }}
                 </DropdownMenuItem>
               </template>
             </AppLaunchMenuItems>
@@ -60,19 +60,19 @@
             <DropdownMenuSeparator />
             <DropdownMenuLabel>{{ t("stories.resources.repository") }}</DropdownMenuLabel>
             <DropdownMenuItem v-for="option in repositoryOpenOptions" :key="option.key" class="app-launch-menu-item story-resource-menu-item" @select="runOpenOption(option)">
-              <component :is="option.icon" :size="14" />{{ option.label }}
+              <component :is="option.icon" :size="16" />{{ option.label }}
             </DropdownMenuItem>
             <template v-if="sideChatAvailable">
               <DropdownMenuSeparator />
               <DropdownMenuItem class="app-launch-menu-item story-resource-menu-item" @select="requestSideChat">
-                <MessageCircle :size="14" />{{ t("stories.resources.sideChat") }}
+                <MessageCircle :size="16" />{{ t("stories.resources.sideChat") }}
               </DropdownMenuItem>
             </template>
             <template v-if="browserAvailable">
               <DropdownMenuSeparator />
               <DropdownMenuLabel>{{ t("sessions.tabs.embeddedBrowser") }}</DropdownMenuLabel>
               <DropdownMenuItem class="app-launch-menu-item story-resource-menu-item" @select="openTargetBrowser()">
-                <Globe2 :size="14" />{{ t("sessions.browser.newTab") }}
+                <Globe2 :size="16" />{{ t("sessions.browser.newTab") }}
               </DropdownMenuItem>
             </template>
       </StoryResourceAddMenu>
@@ -500,6 +500,7 @@ const activeSession = computed<SessionTab | undefined>(() => {
       browserTabId: resource.browserTabId,
       ...(resource.initialUrl ? { initialUrl: resource.initialUrl } : {}),
       ...(resource.currentUrl ? { currentUrl: resource.currentUrl } : {}),
+      ...(resource.faviconUrl ? { faviconUrl: resource.faviconUrl } : {}),
     },
   };
   return {
@@ -558,6 +559,7 @@ const tabItems = computed<StoryResourceTabItem[]>(() => props.resources.map((res
     key: storyResourceKey(resource), label, instanceLabel, description: `${label} · ${instanceLabel}`,
     closeLabel: resource.kind === "app-session" ? t("stories.resources.stopApp") : t("stories.resources.closeTab"),
     kind: resource.kind === "repository" ? resource.page : resource.kind === "th-mini-app" ? "th-mini-app" : resource.kind === "th-mini-app-catalog" ? "th-mini-app-catalog" : resource.kind === "embedded-browser" || resource.kind === "remote-desktop" ? resource.kind : app?.kind === "terminal" ? "terminal" : "app",
+    ...(resource.kind === "embedded-browser" && resource.faviconUrl ? { faviconUrl: resource.faviconUrl } : {}),
     ...(mentionCandidate ? { mentionCandidate } : {}),
     closing: props.closingKey === storyResourceKey(resource), rename: storyResourceRenameState(resource, instance),
     status: resource.kind === "side-chat" && isSideChatPending(resource) ? "pending" : resource.kind === "embedded-browser" ? resource.status : app?.status,
@@ -658,6 +660,10 @@ const noSelectedAiSession = (_instance: InstanceBoardItem, _sessions?: AiSession
 :global(.story-resource-target-instance > svg), :global(.story-resource-target-node > svg) { flex:0 0 auto; }
 :global(.story-resource-target-separator) { flex:0 0 auto; color:var(--line-strong); }
 :global(.app-launch-menu-item.story-resource-menu-item) { min-height:32px; }
+:global(.app-launch-menu.story-resource-add-menu .app-launch-menu-item) { font-size:13px; font-weight:400; }
+:global(.app-launch-menu.story-resource-add-menu .app-launch-menu-item strong) { font-size:13px; font-weight:400; }
+:global(.app-launch-menu.story-resource-add-menu .app-launch-menu-item > svg),
+:global(.app-launch-menu.story-resource-add-menu .app-launch-menu-item > .ai-agent-icon) { flex:0 0 16px; width:16px; height:16px; }
 .story-resource-instance-status { width:7px; height:7px; flex:0 0 auto; border-radius:50%; background:var(--text-muted); }
 .story-resource-instance-status[data-state="online"] { background:var(--status-success); }
 </style>

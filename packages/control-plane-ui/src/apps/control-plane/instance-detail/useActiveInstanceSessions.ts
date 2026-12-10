@@ -29,6 +29,7 @@ import { sharedControlPlaneClient } from "../../../api/sharedClient";
 import { remoteDesktopAvailable } from "../remoteDesktopCapability";
 import { CLOSE_SESSION_REMOTE_DESKTOP_EVENT, OPEN_SESSION_REMOTE_DESKTOP_EVENT, type CloseSessionRemoteDesktopDetail, type OpenSessionRemoteDesktopDetail } from "./sessionRemoteDesktopEvents";
 import { ensureBrowserPageSlot, type BrowserPageSurface, type BrowserTabSlot } from "./browserPageTabs";
+import { normalizeBrowserFaviconUrl } from "../shared/browserFavicon.ts";
 import { thMiniAppTabRenderMode, thMiniAppTabSource, syncThMiniAppTabSources } from "./thMiniAppTabs";
 export type { BrowserPageSurface } from "./browserPageTabs";
 import {
@@ -174,6 +175,7 @@ export function useActiveInstanceSessions({
             pageKey: slot.pageKey,
             ...(page?.initialUrl ? { initialUrl: page.initialUrl } : {}),
             ...(page?.currentUrl ? { currentUrl: page.currentUrl } : {}),
+            ...(page?.faviconUrl ? { faviconUrl: page.faviconUrl } : {}),
             ...(page?.creationRef ? { creationRef: page.creationRef } : {}),
           },
         };
@@ -812,17 +814,19 @@ export function useActiveInstanceSessions({
    */
   function openBrowserPageTab(
     instanceId: string,
-    page: { key: string; title?: string; url?: string; status?: string; initialUrl?: string; currentUrl?: string; creationRef?: string },
+    page: { key: string; title?: string; url?: string; status?: string; faviconUrl?: string; initialUrl?: string; currentUrl?: string; creationRef?: string },
   ) {
     const pageKey = page.key?.trim();
     if (!instanceId || !pageKey) return "";
     const pages = browserPages[instanceId] ||= reactive<BrowserPageRecord[]>([]);
     let record = pages.find((candidate) => candidate.key === pageKey);
     if (!record) {
+      const faviconUrl = normalizeBrowserFaviconUrl(page.faviconUrl);
       record = {
         key: pageKey,
         title: page.title?.trim() || t("sessions.tabs.embeddedBrowser"),
         status: page.status?.trim() || "running",
+        ...(faviconUrl ? { faviconUrl } : {}),
         ...(page.initialUrl ? { initialUrl: page.initialUrl } : {}),
         ...(page.currentUrl || page.url ? { currentUrl: page.currentUrl || page.url } : {}),
         ...(page.creationRef ? { creationRef: page.creationRef } : {}),
@@ -947,11 +951,13 @@ export function useActiveInstanceSessions({
     return typeof session.source?.pageKey === "string" ? session.source.pageKey : "";
   }
 
-  function createBrowserPage(instanceId: string, input: { title: string; status: string; initialUrl?: string; currentUrl?: string; creationRef?: string }): BrowserPageRecord {
+  function createBrowserPage(instanceId: string, input: { title: string; status: string; faviconUrl?: string; initialUrl?: string; currentUrl?: string; creationRef?: string }): BrowserPageRecord {
+    const faviconUrl = normalizeBrowserFaviconUrl(input.faviconUrl);
     const page: BrowserPageRecord = {
       key: `${BROWSER_PAGE_PREFIX}${createBrowserUuid()}`,
       title: input.title,
       status: input.status,
+      ...(faviconUrl ? { faviconUrl } : {}),
       ...(input.initialUrl ? { initialUrl: input.initialUrl } : {}),
       ...(input.currentUrl ? { currentUrl: input.currentUrl } : {}),
       ...(input.creationRef ? { creationRef: input.creationRef } : {}),
@@ -1045,12 +1051,17 @@ export function useActiveInstanceSessions({
     window.removeEventListener(CLOSE_SESSION_REMOTE_DESKTOP_EVENT, handleCloseRemoteDesktopRequest);
   });
 
-  function updateBrowserTab(instanceId: string, pageKey: string, patch: { title?: string; url?: string; status?: string }) {
+  function updateBrowserTab(instanceId: string, pageKey: string, patch: { title?: string; url?: string; status?: string; faviconUrl?: string }) {
     const page = browserPages[instanceId]?.find((candidate) => candidate.key === pageKey);
     if (!page) return;
     if (typeof patch.title === "string" && patch.title.trim()) page.title = patch.title.trim().slice(0, 120);
     if (typeof patch.url === "string" && patch.url.trim()) page.currentUrl = patch.url.trim().slice(0, 2000);
     if (typeof patch.status === "string" && patch.status.trim()) page.status = patch.status.trim();
+    if (patch.faviconUrl !== undefined) {
+      const faviconUrl = normalizeBrowserFaviconUrl(patch.faviconUrl);
+      if (faviconUrl) page.faviconUrl = faviconUrl;
+      else delete page.faviconUrl;
+    }
   }
 
   function pruneBrowserInstances(validInstanceIds: ReadonlySet<string>) {

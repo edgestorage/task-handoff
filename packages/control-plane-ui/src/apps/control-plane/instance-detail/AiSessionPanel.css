@@ -461,10 +461,18 @@
   padding: 5px;
 }
 
+:global(.session-ai-project-menu > [role="separator"]) {
+  margin-block: 2px;
+}
+
 :global(.session-ai-project-picker-menu) {
   max-height: min(420px, var(--reka-dropdown-menu-content-available-height, calc(100vh - 16px)));
   grid-template-rows: auto minmax(0, 1fr) auto auto;
   overflow: hidden;
+}
+
+:global(.session-ai-project-picker-menu--scroll-only) {
+  grid-template-rows: auto minmax(0, 1fr);
 }
 
 .session-ai-project-list {
@@ -486,7 +494,8 @@
   font-size: 12px;
   line-height: 1;
   outline: none;
-  padding: 0 8px;
+  padding: 0 8px 4px;
+  margin-bottom: 2px;
 }
 
 .session-ai-project-search::placeholder { color: var(--text-muted); }
@@ -2245,7 +2254,7 @@
 
 :global(.session-ai-detail-actions-menu .session-ai-detail-actions-menu-item) {
   min-height: 32px;
-  border-radius: 6px;
+  border-radius: var(--control-plane-menu-item-radius);
   font-size: 13px;
   padding: 6px 8px;
 }
@@ -2266,7 +2275,7 @@
   min-width: 0;
   height: 28px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--control-plane-menu-item-radius);
   background: transparent;
   color: var(--text-muted);
   font-size: 12px;
@@ -2296,7 +2305,7 @@
   min-width: 0;
   height: 28px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--control-plane-menu-item-radius);
   background: transparent;
   color: var(--text-muted);
   padding: 0;

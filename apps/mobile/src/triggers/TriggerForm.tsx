@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import type { ControlPlaneTriggerTemplateInput } from '@task-handoff/protocol/triggers';
@@ -107,7 +107,11 @@ export function TriggerForm({ initial = emptyTriggerDraft(), submitLabel, onSubm
           </> : draft.sourceType === 'script' ? <>
             <Field autoCapitalize="none" label={t('triggers.form.scriptPath')} maxLength={4096} onChange={(value) => set('scriptPath', value)} placeholder="scripts/trigger.sh" required value={draft.scriptPath} />
             <Field autoCapitalize="none" label={t('triggers.form.scriptArgs')} multiline onChange={(value) => set('scriptArgs', value)} placeholder={t('triggers.form.scriptArgsPlaceholder')} value={draft.scriptArgs} />
-            <Field keyboard="number-pad" label={t('triggers.form.scriptTimeoutMs')} onChange={(value) => set('scriptTimeoutMs', value)} value={draft.scriptTimeoutMs} />
+            <View style={styles.fieldLabelRow}>
+              <Text style={[styles.label, { color: colors.text }]}>{t('triggers.form.scriptRunWithInstance')}</Text>
+              <Switch accessibilityLabel={t('triggers.form.scriptRunWithInstance')} accessibilityHint={t('triggers.form.scriptRunWithInstanceHint')} onValueChange={(value) => set('scriptRunWithInstance', value)} value={draft.scriptRunWithInstance} />
+            </View>
+            <Field keyboard="number-pad" label={t('triggers.form.scriptTimeoutMs')} onChange={(value) => set('scriptTimeoutMs', value)} placeholder={draft.scriptRunWithInstance ? t('triggers.form.scriptNoTimeout') : '600000'} value={draft.scriptTimeoutMs} />
             <Field keyboard="number-pad" label={t('triggers.form.scriptMaxOutputBytes')} onChange={(value) => set('scriptMaxOutputBytes', value)} value={draft.scriptMaxOutputBytes} />
           </> : <>
             <Field autoCapitalize="none" label={t('triggers.form.agent')} maxLength={80} onChange={(value) => set('agent', value)} placeholder={t('triggers.form.anyAgent')} value={draft.agent} />
@@ -295,7 +299,7 @@ function sourceSectionTitle(type: TriggerSourceType, t: Translate) {
 
 function scheduleOptions(t: Translate): Choice[] { return [{ value: 'interval', label: t('triggers.form.schedule.interval') }, { value: 'daily', label: t('triggers.form.schedule.daily') }, { value: 'weekly', label: t('triggers.form.schedule.weekly') }, { value: 'once', label: t('triggers.form.schedule.once') }]; }
 function intervalUnitOptions(t: Translate): Choice[] { return [{ value: 'minute', label: t('triggers.form.unit.minute') }, { value: 'hour', label: t('triggers.form.unit.hour') }, { value: 'day', label: t('triggers.form.unit.day') }, { value: 'week', label: t('triggers.form.unit.week') }]; }
-function busyOptions(t: Translate): Choice[] { return [{ value: 'skip', label: t('triggers.form.busy.skip') }, { value: 'queue', label: t('triggers.form.busy.queue') }]; }
+function busyOptions(t: Translate): Choice[] { return [{ value: 'skip', label: t('triggers.form.busy.skip') }, { value: 'queue', label: t('triggers.form.busy.queue') }, { value: 'steer', label: t('triggers.form.busy.steer') }]; }
 function weekdayOptions(t: Translate): Choice[] { return [['1', 'monday'], ['2', 'tuesday'], ['3', 'wednesday'], ['4', 'thursday'], ['5', 'friday'], ['6', 'saturday'], ['0', 'sunday']].map(([value, day]) => ({ value, label: t(`triggers.form.weekday.${day}` as Parameters<Translate>[0]) })); }
 function statusOptions(t: Translate): Choice[] { return ['running', 'waiting', 'idle', 'failed'].map((value) => ({ value, label: t(`triggers.form.status.${value}` as Parameters<Translate>[0]) })); }
 function phaseOptions(t: Translate): Choice[] { return ['thinking', 'tool', 'editing', 'approval', 'responding', 'unknown'].map((value) => ({ value, label: t(`triggers.form.phase.${value}` as Parameters<Translate>[0]) })); }

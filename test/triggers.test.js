@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
+const { once } = require("node:events");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
@@ -32,6 +33,8 @@ const {
   triggerConfigHash,
 } = require("../packages/protocol/src/triggers.ts");
 const { SessionTriggerExecutor, TriggerExecutor } = require("../packages/controlled-instance/src/triggers/executor.ts");
+const { AiSessionController } = require("../packages/ai-session-runtime/src/ai-session-control.ts");
+const { createAiSessionRegistry } = require("../packages/ai-session-runtime/src/ai-session-registry.ts");
 const { scriptOutcomeSummary } = require("../packages/controlled-instance/src/triggers/script-runner.ts");
 const { SessionTriggerManager, fileTriggerMatcher, nextScheduleTime } = require("../packages/controlled-instance/src/triggers/manager.ts");
 const { SchedulerExecutionRuntime, nextSchedulerTime, schedulerExecutionKey } = require("../packages/core/src/core/scheduler-runtime.ts");
@@ -39,7 +42,7 @@ const { TriggerStore, sanitizeStoredTriggerIndex } = require("../packages/contro
 const { ControlPlaneTriggerService } = require("../packages/control-plane/src/control-plane/triggers/service.ts");
 const { controlledInstanceTriggerCapabilities } = require("../packages/protocol/src/control-plane.ts");
 
-function sampleSessionTrigger({ sessionId, templateId, configHash, state = "active" }) {
+function sampleSessionTrigger({ sessionId, templateId, configHash, state = "active", whenBusy = "skip" }) {
   return SessionTriggerSchema.parse({
     sessionTriggerId: `stg_${sessionId.replace(/[^a-z0-9]/gi, "_")}`,
     templateRef: { templateId, appliedHash: configHash, templateName: "Template" },
@@ -47,7 +50,7 @@ function sampleSessionTrigger({ sessionId, templateId, configHash, state = "acti
     name: "Applied trigger",
     source: { type: "schedule", scheduleKind: "interval", intervalMs: 60_000 },
     action: { promptTemplate: "Continue" },
-    policy: { maxConcurrentRuns: 1, whenBusy: "skip" },
+    policy: { maxConcurrentRuns: 1, whenBusy },
     target: { type: "ai-session", aiSessionId: sessionId },
     lifecycle: "template",
     state,
@@ -534,7 +537,7 @@ test("applying a trigger fans out across instances without serial blocking", asy
   assert.equal(result.templateId, trigger.templateId);
 });
 
-test("applying a session trigger template installs the template before applying it", async () => {
+test("applying a session trigger template installs it with its busy policy before applying it", async () => {
   const records = new Map();
   const collection = {
     list: () => [...records.values()],
@@ -561,6 +564,7 @@ test("applying a session trigger template installs the template before applying 
           sessionId: "ais_1",
           templateId: template.templateId,
           configHash: template.configHash,
+          whenBusy: template.policy.whenBusy,
         }),
         created: true,
       };
@@ -570,6 +574,7 @@ test("applying a session trigger template installs the template before applying 
     name: "Apply installed template",
     source: { type: "schedule", scheduleKind: "interval", intervalMs: 60_000 },
     action: { promptTemplate: "Continue" },
+    policy: { whenBusy: "steer" },
   });
 
   const result = await service.applySessionTriggerTemplate("inst_1", "ais_1", {
@@ -583,9 +588,11 @@ test("applying a session trigger template installs the template before applying 
     { route: "/ai-sessions/ais_1/triggers/apply", method: "POST" },
   ]);
   assert.equal(requests[0].body.name, template.name);
+  assert.deepEqual(requests[0].body.policy, { maxConcurrentRuns: 1, whenBusy: "steer" });
   assert.equal(requests[1].body.templateId, template.templateId);
   assert.equal(result.created, true);
   assert.equal(result.trigger.templateRef.templateId, template.templateId);
+  assert.equal(result.trigger.policy.whenBusy, "steer");
 });
 
 test("legacy session bind installs the template and applies it by templateId", async () => {
@@ -1032,7 +1039,7 @@ test("trigger executor sends directly to the target AI session", async () => {
     },
   });
   const result = await executor.execute({
-    config: { name: "Continue", configHash: "trg_abcdefgh", action: { promptTemplate: "Hello {{event.type}}" } },
+    config: { name: "Continue", configHash: "trg_abcdefgh", action: { promptTemplate: "Hello {{event.type}}" }, policy: { maxConcurrentRuns: 1, whenBusy: "skip" } },
     deployment: { configHash: "trg_abcdefgh", target: { type: "ai-session", aiSessionId: "ai_1" } },
     eventType: "manual",
   });
@@ -1052,7 +1059,7 @@ test("trigger executor rejects new work while runtime convergence is draining", 
     sendMessage: async () => { sent += 1; },
   });
   const input = {
-    config: { name: "Continue", configHash: "trg_abcdefgh", action: { promptTemplate: "Hello" } },
+    config: { name: "Continue", configHash: "trg_abcdefgh", action: { promptTemplate: "Hello" }, policy: { maxConcurrentRuns: 1, whenBusy: "skip" } },
     deployment: { configHash: "trg_abcdefgh", target: { type: "ai-session", aiSessionId: "ai_1" } },
     eventType: "manual",
   };
@@ -1079,7 +1086,7 @@ test("trigger executor removes a deployment when its AI session no longer exists
   const missing = Object.assign(new Error("AI session not found"), { code: "AI_SESSION_NOT_FOUND" });
   const executor = new TriggerExecutor(store, { sendMessage: async () => { throw missing; } });
   await assert.rejects(() => executor.execute({
-    config: { name: "Continue", configHash: "trg_abcdefgh", action: { promptTemplate: "Hello" } },
+    config: { name: "Continue", configHash: "trg_abcdefgh", action: { promptTemplate: "Hello" }, policy: { maxConcurrentRuns: 1, whenBusy: "skip" } },
     deployment: { configHash: "trg_abcdefgh", deploymentId: "dep_missing", target: { type: "ai-session", aiSessionId: "ai_missing" } },
     eventType: "manual",
   }), /AI session not found/);
@@ -1567,6 +1574,53 @@ test("session trigger execution preassigns the durable message identity", async 
   assert.equal(executed.run.delivery.state, "written");
 });
 
+test("session trigger Adjust steers a busy session, starts an idle session and never queues on unsupported steering", async (context) => {
+  const paths = temporaryTriggerPaths();
+  context.after(() => fs.rmSync(paths.triggersDir, { recursive: true, force: true }));
+  const registry = createAiSessionRegistry({ dir: path.join(paths.triggersDir, "ai-sessions") });
+  const controller = new AiSessionController(registry);
+  const calls = [];
+  const startMessage = async (session, input) => {
+    calls.push(["send", session.id, input.message]);
+    return { session, provider: session.agent, action: "send" };
+  };
+  controller.register({ agent: "claude", sendMessage: startMessage });
+  controller.register({
+    agent: "codex",
+    startMessage,
+    async steerMessage(session, input) {
+      calls.push(["steer", session.id, input.message]);
+      assert.equal(session.activeTurnId, "active-turn");
+      return { session, provider: session.agent, action: "steer" };
+    },
+  });
+  const store = new SessionTriggerStore(paths, { instanceId: "inst_test" });
+  const executor = new SessionTriggerExecutor(store, controller);
+  for (const [agent, status, expected] of [["codex", "idle", "send"], ["codex", "running", "steer"], ["claude", "running", "failed"]]) {
+    const session = registry.start({ agent, status: "idle", appSessionId: `${agent}-${status}` });
+    if (status === "running") {
+      registry.applyRealtimeEvent(session.id, {
+        kind: "send-ack", activeTurnId: "active-turn", userPrompt: "Original prompt", source: "control",
+      });
+    }
+    const { trigger } = store.createSessionTrigger({
+      name: "Adjust", source: triggerSource, action: triggerAction, target: triggerTarget(session.id),
+      policy: { whenBusy: "steer" },
+    });
+    const run = executor.execute({ trigger, eventType: "schedule" });
+    if (expected === "failed") {
+      await assert.rejects(run, (error) => error.code === "AI_SESSION_STEER_UNSUPPORTED" && error.run.status === "failed");
+    } else {
+      const result = await run;
+      assert.equal(result.result.action, expected);
+      assert.equal(result.run.delivery.state, "written");
+      assert.deepEqual(calls.at(-1), [expected, session.id, "Check Adjust"]);
+    }
+    assert.equal(registry.get(session.id).queue?.items.length ?? 0, 0);
+  }
+  assert.equal(calls.length, 2);
+});
+
 test("session trigger manager only removes session state from authoritative session removals", () => {
   const paths = temporaryTriggerPaths();
   const store = new SessionTriggerStore(paths, { instanceId: "inst_test" });
@@ -1988,6 +2042,49 @@ test("session trigger propagation keeps a source reference only while the source
   assert.equal(store.getSessionTrigger(applied.sessionTriggerId).sourceRef, undefined);
 });
 
+test("session file watchers deliver repeated changes to the same file from a workspace-relative root", async (context) => {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-file-trigger-workspace-"));
+  const paths = temporaryTriggerPaths();
+  const previousWorkspace = process.env.TASK_HANDOFF_WORKSPACE;
+  process.env.TASK_HANDOFF_WORKSPACE = workspace;
+  const store = new SessionTriggerStore(paths, { instanceId: "inst_test", workspaceRoot: workspace });
+  const executor = new SessionTriggerExecutor(store, {
+    async sendMessage(sessionId, input) {
+      return { provider: "test", action: "send", session: { turns: [{ userMessages: [{ id: input.messageId }] }] } };
+    },
+  }, { workspaceRoot: workspace });
+  const manager = new SessionTriggerManager(store, executor, paths, undefined, "inst_test");
+  context.after(() => {
+    manager.stop();
+    if (previousWorkspace === undefined) delete process.env.TASK_HANDOFF_WORKSPACE;
+    else process.env.TASK_HANDOFF_WORKSPACE = previousWorkspace;
+    fs.rmSync(workspace, { recursive: true, force: true });
+    fs.rmSync(paths.triggersDir, { recursive: true, force: true });
+  });
+
+  fs.mkdirSync(path.join(workspace, "watched"));
+  const { trigger } = store.createSessionTrigger({
+    name: "Watch result",
+    source: { type: "file-change", roots: ["watched"], globs: ["watched/result.txt"], debounceMs: 100 },
+    action: { promptTemplate: "{{event.summary}}" },
+    target: triggerTarget("session-a"),
+  });
+  manager.start();
+  const watchState = manager.watches.get(trigger.sessionTriggerId);
+  assert.ok(watchState, "the relative root should resolve inside the workspace");
+  await once(watchState.watcher, "ready");
+
+  const file = path.join(workspace, "watched/result.txt");
+  const changes = [() => fs.writeFileSync(file, "created"), () => fs.appendFileSync(file, " changed"), () => fs.unlinkSync(file)];
+  for (const [index, change] of changes.entries()) {
+    change();
+    await waitFor(() => store.list().runs.filter((run) => run.status === "completed").length === index + 1, `file change ${index + 1} did not run`);
+  }
+  const runs = store.list().runs;
+  assert.equal(new Set(runs.map((run) => run.delivery.messageId)).size, 3);
+  assert.ok(runs.every((run) => run.eventType === "file-change" && run.eventSummary === "Changed files:\nwatched/result.txt"));
+});
+
 test("script triggers run once immediately after creation", async () => {
   const { workspace, paths } = scriptWorkspace("#!/bin/sh\nprintf 'hello from script\\n'\n");
   const store = new SessionTriggerStore(paths, { instanceId: "inst_test", workspaceRoot: workspace });
@@ -2029,6 +2126,72 @@ test("script triggers run once immediately after creation", async () => {
   assert.equal(sent.length, 1);
   assert.equal(store.getSessionTrigger(trigger.sessionTriggerId).runsAccepted, 1);
   manager.stop();
+});
+
+test("instance-lifetime scripts stop silently and relaunch after reopening persisted rules", { skip: process.platform === "win32" }, async (context) => {
+  const { workspace, paths } = scriptWorkspace("#!/bin/sh\necho $$ >> launches\nwhile [ ! -f finish ]; do sleep 0.05; done\nprintf 'natural exit\\n'\n");
+  const launched = () => {
+    const marker = path.join(workspace, "launches");
+    return fs.existsSync(marker) ? fs.readFileSync(marker, "utf8").trim().split("\n").filter(Boolean).map(Number) : [];
+  };
+  const sent = [];
+  const runtimes = [];
+  const createRuntime = () => {
+    const store = new SessionTriggerStore(paths, { instanceId: "inst_test", workspaceRoot: workspace });
+    const executor = new SessionTriggerExecutor(store, {
+      async sendMessage(_sessionId, input) {
+        sent.push(input.message);
+        return { action: "send", session: { turns: [{ userMessages: [{ id: input.messageId }] }] } };
+      },
+    }, { workspaceRoot: workspace });
+    const manager = new SessionTriggerManager(store, executor, paths, () => {}, "inst_test");
+    const close = async () => {
+      executor.beginDrain();
+      manager.stop();
+      await executor.waitForScriptsToStop();
+    };
+    runtimes.push(close);
+    return { store, manager, close };
+  };
+  context.after(async () => {
+    await Promise.all(runtimes.map((close) => close()));
+    fs.rmSync(workspace, { recursive: true, force: true });
+  });
+
+  const first = createRuntime();
+  const { trigger } = first.store.createSessionTrigger({
+    name: "Follow instance",
+    source: { type: "script", path: "run.sh", args: [], runWithInstance: true },
+    action: { promptTemplate: "Result: {{event.summary}}" },
+    target: triggerTarget("session-a"),
+    lifecycle: "temporary",
+    maxRuns: 3,
+  });
+  first.manager.start();
+  await waitFor(() => launched().length === 1, "first runtime must launch the script");
+  first.manager.restart();
+  await first.close();
+  assert.throws(() => process.kill(launched()[0], 0), { code: "ESRCH" });
+  assert.equal(launched().length, 1);
+  assert.equal(first.store.getSessionTrigger(trigger.sessionTriggerId).runsAccepted, 0);
+  assert.deepEqual(sent, []);
+
+  const second = createRuntime();
+  second.manager.start();
+  await waitFor(() => launched().length === 2, "second runtime must relaunch the script");
+  fs.writeFileSync(path.join(workspace, "finish"), "");
+  await waitFor(() => second.store.list().runs.some((run) => run.status === "completed"), "natural exit must deliver the action");
+  second.manager.restart();
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.equal(launched().length, 2);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /natural exit/);
+
+  await second.close();
+  const third = createRuntime();
+  third.manager.start();
+  await waitFor(() => third.store.getSessionTrigger(trigger.sessionTriggerId)?.runsAccepted === 2, "the next runtime must launch even after a prior natural exit");
+  assert.equal(launched().length, 3);
 });
 
 test("script exit code 2 completes silently and is not rerun", async () => {

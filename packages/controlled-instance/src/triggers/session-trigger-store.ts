@@ -268,7 +268,7 @@ export class SessionTriggerStore {
       ? index.templates.find((template) => template.templateId === input.templateId)
       : undefined;
     const policy = normalizePolicy(input.policy, existing?.policy);
-    const source = normalizeStoredSource(input.source, this.workspaceRoot);
+    const source = normalizeStoredSource(input.source, this.workspaceRoot, existing?.source);
     const template = TriggerTemplateSchema.parse({
       templateId: existing?.templateId ?? input.templateId ?? createEntityId("tpl"),
       definitionHash: triggerDefinitionHash({ source, action: input.action, policy }),
@@ -431,7 +431,7 @@ export class SessionTriggerStore {
       return undefined;
     }
     const timestamp = nowIso();
-    const source = normalizeStoredSource(patch.source ?? existing.source, this.workspaceRoot);
+    const source = normalizeStoredSource(patch.source ?? existing.source, this.workspaceRoot, existing.source);
     const action = patch.action ?? existing.action;
     const policy = normalizePolicy(patch.policy, existing.policy);
     const sourceChanged = JSON.stringify(source) !== JSON.stringify(existing.source);
@@ -1000,8 +1000,11 @@ function comparableSessionTrigger(trigger: SessionTrigger) {
   return comparable;
 }
 
-function normalizeStoredSource(source: SessionTrigger["source"], workspaceRoot: string) {
+function normalizeStoredSource(source: SessionTrigger["source"], workspaceRoot: string, previous?: SessionTrigger["source"]) {
   if (source.type !== "script") return source;
+  if (source.runWithInstance === undefined && previous?.type === "script" && previous.runWithInstance !== undefined) {
+    source = { ...source, runWithInstance: previous.runWithInstance };
+  }
   try {
     return normalizeScriptSource(source, workspaceRoot);
   } catch {

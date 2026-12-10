@@ -41,6 +41,7 @@ import { useSessionDisclosure } from './session-disclosure-state';
 import { SessionMediaContext, useRemoteSessionImage } from './session-media';
 
 const maxFileDiffPreviewLines = 300;
+const activityIndicatorSize = mobileWebMetric(15);
 
 export function TimelineActivityGroup({
   activities,
@@ -105,7 +106,7 @@ function TimelineActivity({ activity }: { activity: AiSessionTimelineActivity })
     <Text style={[styles.activityTitle, { color: failed ? colors.error : colors.textMuted }]}>{title}</Text>
     {activitySummary(activity) ? <Text numberOfLines={1} style={[styles.activitySummary, { color: colors.textMuted }]}>· {activitySummary(activity)}</Text> : null}
     {status ? <Text style={[styles.activityStatus, { color: failed ? colors.error : colors.textMuted }]}>{status}</Text> : null}
-    {ActivityIcon && hasDetails && !canPreviewImage ? <DisclosureChevron color={colors.textMuted} expanded={expanded} size={mobileWebMetric(15)} /> : null}
+    {ActivityIcon && hasDetails && !canPreviewImage ? <DisclosureChevron color={colors.textMuted} expanded={expanded} size={activityIndicatorSize} /> : null}
   </>;
   if (media?.client && imagePath) return <TimelineImageActivity
     activityId={activity.id} client={media.client} instanceId={media.instanceId}
@@ -131,8 +132,9 @@ function TimelineImageActivity({ children, ...source }: TimelineImageSource & { 
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   return <View style={styles.activity}>
-    <Pressable accessibilityRole="button" accessibilityLabel={t('attachments.previewImage', { name: source.name })} onPress={() => setOpen(true)} style={({ pressed }) => [styles.activityHeader, styles.activityImageTrigger, pressed && styles.pressed]}>
-      {children}<Maximize2 color={colors.textMuted} size={mobileWebMetric(15)} style={styles.activityKindIcon} />
+    <Pressable accessibilityRole="button" accessibilityLabel={t('attachments.previewImage', { name: source.name })} onPress={() => setOpen(true)} style={({ pressed }) => [styles.activityHeader, pressed && styles.pressed]}>
+      {children}
+      <View style={styles.activityImageIndicator}><Maximize2 color={colors.textMuted} size={mobileWebMetric(12)} /></View>
     </Pressable>
     {open ? <TimelineImagePreview {...source} onClose={() => setOpen(false)} /> : null}
   </View>;
@@ -329,7 +331,7 @@ const styles = StyleSheet.create({
   activityList: { gap: mobileWebMetric(6) },
   activity: { minWidth: 0 },
   activityHeader: { alignItems: 'center', flexDirection: 'row', gap: mobileWebMetric(5), minHeight: mobileWebType.bodyLine },
-  activityImageTrigger: { minHeight: Platform.OS === 'android' ? 48 : Platform.OS === 'ios' ? 44 : mobileWebType.bodyLine },
+  activityImageIndicator: { alignItems: 'center', flexShrink: 0, width: activityIndicatorSize },
   activityKindIcon: { flexShrink: 0 },
   activityTitle: { fontSize: mobileWebType.body, lineHeight: mobileWebType.bodyLine },
   activitySummary: { flex: 1, fontSize: mobileWebType.body, lineHeight: mobileWebType.bodyLine },

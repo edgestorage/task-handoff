@@ -18,6 +18,7 @@ import {
 import { reorderStoryResourceKeys, type StoryResourceDropPlacement } from "./storyResourceOrder.ts";
 import { createBrowserUuid } from "../../../lib/random-id.ts";
 import type { BrowserPageSurface } from "../instance-detail/browserPageTabs.ts";
+import { normalizeBrowserFaviconUrl } from "../shared/browserFavicon.ts";
 
 export const STORY_RESOURCE_SIDEBAR_MIN_WIDTH = 320;
 export const STORY_RESOURCE_SIDEBAR_DEFAULT_WIDTH = 420;
@@ -249,7 +250,7 @@ export function useStoryResourceSidebar(input: {
     instanceId: string,
     aiSessionId: string,
     pageKey: string,
-    metadata: { title?: string; status?: string; initialUrl?: string; currentUrl?: string; creationRef?: string } = {},
+    metadata: { title?: string; status?: string; faviconUrl?: string; initialUrl?: string; currentUrl?: string; creationRef?: string } = {},
   ) {
     if (!instanceId || !aiSessionId || !pageKey) return undefined;
     const resource: StoryEmbeddedBrowserResourceRef = {
@@ -284,35 +285,42 @@ export function useStoryResourceSidebar(input: {
     return allBrowserResourceList().find((resource) => browserPageKeyOf(resource) === pageKey);
   }
 
-  function browserMetadataFields(resource: { title?: string; status?: string; initialUrl?: string; currentUrl?: string; creationRef?: string }) {
+  function browserMetadataFields(resource: { title?: string; status?: string; faviconUrl?: string; initialUrl?: string; currentUrl?: string; creationRef?: string }) {
     return {
       ...(resource.title ? { title: resource.title } : {}),
       ...(resource.status ? { status: resource.status } : {}),
+      ...(resource.faviconUrl ? { faviconUrl: resource.faviconUrl } : {}),
       ...(resource.initialUrl ? { initialUrl: resource.initialUrl } : {}),
       ...(resource.currentUrl ? { currentUrl: resource.currentUrl } : {}),
       ...(resource.creationRef ? { creationRef: resource.creationRef } : {}),
     };
   }
 
-  function updateBrowserPage(pageKey: string, patch: { title?: string; url?: string; status?: string }) {
+  function updateBrowserPage(pageKey: string, patch: { title?: string; url?: string; status?: string; faviconUrl?: string }) {
     const resource = browserResourceForPage(pageKey);
     if (!resource) return false;
     updateBrowser(resource, patch);
     return true;
   }
 
-  function updateBrowser(resource: StoryEmbeddedBrowserResourceRef, patch: { title?: string; url?: string; status?: string }) {
+  function updateBrowser(resource: StoryEmbeddedBrowserResourceRef, patch: { title?: string; url?: string; status?: string; faviconUrl?: string }) {
     const resourceContextKey = aiSessionResourceContextKey(resource.instanceId, resource.aiSessionId);
     const current = browserByAiSession[resourceContextKey] || [];
     const index = current.findIndex((candidate) => candidate.browserTabId === resource.browserTabId && candidate.instanceId === resource.instanceId);
     if (index < 0) return;
     const next = [...current];
-    next[index] = {
+    const updated: StoryEmbeddedBrowserResourceRef = {
       ...next[index]!,
       ...(patch.title?.trim() ? { title: patch.title.trim().slice(0, 120) } : {}),
       ...(patch.url?.trim() ? { currentUrl: patch.url.trim().slice(0, 2000) } : {}),
       ...(patch.status?.trim() ? { status: patch.status.trim().slice(0, 40) } : {}),
     };
+    if (patch.faviconUrl !== undefined) {
+      const faviconUrl = normalizeBrowserFaviconUrl(patch.faviconUrl);
+      if (faviconUrl) updated.faviconUrl = faviconUrl;
+      else delete updated.faviconUrl;
+    }
+    next[index] = updated;
     browserByAiSession[resourceContextKey] = next;
   }
 

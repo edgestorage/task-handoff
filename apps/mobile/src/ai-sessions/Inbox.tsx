@@ -45,6 +45,8 @@ import {
 import { getAiSessionInboxViewPreferences, subscribeAiSessionInboxViewPreferences, updateAiSessionInboxViewPreferences } from './inbox-view-preferences';
 import { mobileAiSessionBusyKey, type MobileAiSessionActionCoordinator } from './actions';
 import { formatSessionUpdatedTime } from '../session-time';
+import { TriggerMark } from '../triggers/TriggerMark';
+import { sessionTriggerPresenceKey } from '../triggers/presence';
 
 export { inboxCardContent, inboxEntries, sessionScopeOptions } from './InboxModel';
 
@@ -56,6 +58,7 @@ const LIST_LEADING_SLOT_WIDTH = 20;
 
 export function AiSessionInbox({
   actions,
+  activeSessionTriggerKeys,
   api,
   state,
   onOpen,
@@ -66,6 +69,7 @@ export function AiSessionInbox({
   selected,
 }: {
   actions?: MobileAiSessionActionCoordinator;
+  activeSessionTriggerKeys?: ReadonlySet<string>;
   api?: Pick<ControlPlaneClient, 'resources'>;
   state: MobileAiSessionProfileState;
   onOpen?(entry: { instanceId: string; sessionId: string }): void;
@@ -258,6 +262,7 @@ export function AiSessionInbox({
     const workspace = workspaceLabel(item.session.cwd, t);
     const instanceName = instanceNames.get(item.instanceId) || item.instanceId;
     const isSelected = selected?.instanceId === item.instanceId && selected.sessionId === item.session.id;
+    const triggerActive = activeSessionTriggerKeys?.has(sessionTriggerPresenceKey(item.instanceId, item.session.id)) ?? false;
     const updatedAt = aiSessionLastUserMessageAt(item.session) || item.session.startedAt;
     const timeLabel = formatSessionUpdatedTime(updatedAt, locale, t('sessions.yesterday'));
     if (listLayout) return (
@@ -278,7 +283,10 @@ export function AiSessionInbox({
           testID="session-disclosure"
         ><Icon color={colors.textMuted} name={expandedSessionIds.has(item.session.id) ? 'chevron-down' : 'chevron-forward'} size={17} /></Pressable> : <View style={styles.listStatus} testID="session-status-leading"><SessionStatusIndicator group={statusGroup} hideIdle label={statusLabel} /></View>}
         <View style={styles.listCopy}>
-          <Text numberOfLines={1} style={[styles.listTitle, { color: colors.text }]}>{markdownPlainText(content.prompt)}</Text>
+          <View style={styles.listTitleRow}>
+            <Text numberOfLines={1} style={[styles.listTitle, { color: colors.text }]}>{markdownPlainText(content.prompt)}</Text>
+            {triggerActive ? <TriggerMark /> : null}
+          </View>
           <Text numberOfLines={1} style={[styles.listMeta, { color: colors.textMuted }]}>{instanceName} · {workspace}</Text>
         </View>
         {item.session.unread ? <View accessibilityLabel={t('sessions.unread')} style={[styles.listUnread, { backgroundColor: colors.primary }]} /> : null}
@@ -305,6 +313,7 @@ export function AiSessionInbox({
             <View style={styles.sessionIdentityText}>
               <SessionContextRow agent={item.session.agent} instanceName={instanceName} style={styles.workspaceContext} workspace={workspace} />
             </View>
+            {triggerActive ? <TriggerMark /> : null}
           </View>
         </View>
         <Text numberOfLines={2} style={[styles.promptPreview, { color: colors.text }]}>{markdownPlainText(content.prompt)}</Text>
@@ -415,7 +424,8 @@ const styles = StyleSheet.create({
   listDisclosure: { alignItems: 'center', height: 24, justifyContent: 'center', width: LIST_LEADING_SLOT_WIDTH },
   listStatus: { alignItems: 'center', height: 24, justifyContent: 'center', width: LIST_LEADING_SLOT_WIDTH },
   listCopy: { flex: 1, gap: 1, minWidth: 0 },
-  listTitle: { fontSize: 15, fontWeight: '500', lineHeight: 20 },
+  listTitleRow: { alignItems: 'center', flexDirection: 'row', gap: 4, minWidth: 0 },
+  listTitle: { flexShrink: 1, fontSize: 15, fontWeight: '500', lineHeight: 20 },
   listMeta: { fontSize: 12, lineHeight: 16 },
   listUnread: { borderRadius: 999, flexShrink: 0, height: 7, width: 7 },
   listTime: { flexShrink: 0, fontSize: 12, lineHeight: 17 },

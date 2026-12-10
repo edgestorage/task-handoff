@@ -10,6 +10,7 @@ import type {
 
 import { useMobileControlPlaneRuntime } from '../control-plane/use-mobile-control-plane-runtime';
 import { MobileTriggerController } from './controller';
+import { activeSessionTriggerKeys } from './presence';
 import { mobileTriggerStore } from './store';
 
 type TriggerMutationResult = {
@@ -18,6 +19,7 @@ type TriggerMutationResult = {
 
 type ActiveTriggers = {
   available: boolean;
+  activeSessionTriggerKeys: ReadonlySet<string>;
   state: ReturnType<typeof mobileTriggerStore.state>;
   create(input: ControlPlaneTriggerTemplateInput): Promise<unknown>;
   update(configHash: string, input: ControlPlaneTriggerTemplateInput): Promise<TriggerMutationResult>;
@@ -69,6 +71,7 @@ export function ActiveTriggersProvider({ children }: { children: ReactNode }) {
   }, [controller]);
   const value = useMemo<ActiveTriggers>(() => ({
     available,
+    activeSessionTriggerKeys: activeSessionTriggerKeys(state.presence.presences),
     state,
     create: (input) => invoke((target) => target.create(input)),
     update: (hash, input) => invoke((target) => target.update(hash, input)),

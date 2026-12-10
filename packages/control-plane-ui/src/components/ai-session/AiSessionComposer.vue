@@ -22,7 +22,6 @@ import { commandTokenAt } from "@task-handoff/control-plane-client";
 import {
   matchingComposerCommands,
   parseComposerLocalCommand,
-  replaceComposerCommandToken,
   type AiSessionComposerCommandCandidate,
   type AiSessionComposerLocalActionName,
   type AiSessionComposerLocalCommand,
@@ -829,9 +828,9 @@ function handleInputKeydown(event: KeyboardEvent) {
   if (commandOpen.value) {
     const command = commandCandidates.value[activeCommandIndex.value];
     if (selectActive) {
-      if (command && !(props.sessionBusy && command.requiresIdle)) {
+      if (command && !(props.sessionBusy && command.kind === "provider" && command.requiresIdle)) {
         event.preventDefault();
-        selectCommand(command);
+        executeComposerCommand(command);
       } else if (event.key === "Enter") {
         event.preventDefault();
       }
@@ -989,17 +988,17 @@ function openCommandMenu() {
   activeCommandIndex.value = 0;
 }
 
-function selectCommand(command: AiSessionComposerCommandCandidate, event?: Event) {
+function executeComposerCommand(command: AiSessionComposerCommandCandidate, event?: Event) {
   event?.preventDefault();
   if (props.busy) return;
-  if (props.sessionBusy && command.requiresIdle) return;
-  const draft = inputEl.value?.read();
-  if (draft?.cursor === undefined) return;
-  const active = commandTokenAt(draft.value, draft.cursor, commandTrigger.value);
-  const result = replaceComposerCommandToken(draft.value, draft.cursor, commandTrigger.value, command);
-  if (!active || !result) return;
-  inputEl.value?.replaceRange(active.start, active.end, result.value.slice(active.start, result.cursor));
+  if (props.sessionBusy && command.kind === "provider" && command.requiresIdle) return;
   commandOpen.value = false;
+  commandQuery.value = "";
+  activeCommandIndex.value = 0;
+  inputEl.value?.replaceRange(0, props.modelValue.length, "");
+  if (command.kind === "local") emit("localCommand", { action: command.name });
+  else emit("command", { command: command.name });
+  retainFocusAfterAction();
 }
 
 function commandIcon(command: AiSessionComposerCommandCandidate) {
@@ -1288,16 +1287,16 @@ watch(() => props.busy, (busy) => {
                 role="option"
                 class="ai-session-mention-popover__item"
                 :class="{ 'ai-session-mention-popover__item--active': activeCommandIndex === index }"
-                :disabled="sessionBusy && command.requiresIdle"
+                :disabled="sessionBusy && command.kind === 'provider' && command.requiresIdle"
                 :aria-selected="activeCommandIndex === index"
                 @mouseenter="activeCommandIndex = index"
                 @mousedown.prevent
-                @click="selectCommand(command, $event)"
+                @click="executeComposerCommand(command, $event)"
               >
                 <span class="ai-session-mention-popover__icon"><component :is="commandIcon(command)" :size="12" /></span>
                 <span class="ai-session-mention-popover__copy">
-                  <strong>{{ commandTrigger }}{{ command.name }}<template v-if="command.argumentHintKey"> &lt;{{ t(command.argumentHintKey) }}&gt;</template></strong>
-                  <span>{{ t(command.descriptionKey) }}<template v-if="sessionBusy && command.requiresIdle"> · {{ t("sessions.composer.availableIdle") }}</template></span>
+                  <strong>{{ commandTrigger }}{{ command.name }}</strong>
+                  <span>{{ t(command.descriptionKey) }}<template v-if="sessionBusy && command.kind === 'provider' && command.requiresIdle"> · {{ t("sessions.composer.availableIdle") }}</template></span>
                 </span>
               </button>
             </section>

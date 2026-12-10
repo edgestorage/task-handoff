@@ -446,9 +446,10 @@ impl SessionTriggerStore {
                 "Trigger template not found.".to_string(),
             ));
         }
-        let source = input.source.ok_or_else(|| {
+        let mut source = input.source.ok_or_else(|| {
             SessionTriggerStoreError::Invalid("A trigger source is required.".to_string())
         })?;
+        preserve_script_lifetime(&mut source, existing.as_ref().map(|entry| &entry.source));
         let source =
             super::script_source::normalize_stored_source(&source, self.workspace_root.as_path());
         let policy = normalize_policy(input.policy, existing.as_ref().map(|entry| &entry.policy));
@@ -676,10 +677,10 @@ impl SessionTriggerStore {
             return Ok(None);
         };
         let timestamp = now_iso();
-        let source = super::script_source::normalize_stored_source(
-            &patch.source.unwrap_or_else(|| existing.source.clone()),
-            self.workspace_root.as_path(),
-        );
+        let mut source = patch.source.unwrap_or_else(|| existing.source.clone());
+        preserve_script_lifetime(&mut source, Some(&existing.source));
+        let source =
+            super::script_source::normalize_stored_source(&source, self.workspace_root.as_path());
         let action = patch.action.unwrap_or_else(|| existing.action.clone());
         let policy = normalize_policy(patch.policy, Some(&existing.policy));
         let source_changed = source != existing.source;
@@ -2244,6 +2245,7 @@ mod tests {
 
     fn script_source(args: Vec<&str>) -> TriggerSourceV2 {
         TriggerSourceV2::Script(ScriptTriggerSource {
+            run_with_instance: None,
             source_type: ScriptTriggerSourceType::Script,
             path: "./run.sh".to_string(),
             args: args.into_iter().map(str::to_string).collect(),
@@ -3297,6 +3299,14 @@ mod tests {
             runtime.deployments[0].deployment_id.as_deref(),
             Some("legacy-deployment")
         );
+    }
+}
+
+fn preserve_script_lifetime(source: &mut TriggerSourceV2, previous: Option<&TriggerSourceV2>) {
+    if let (TriggerSourceV2::Script(script), Some(TriggerSourceV2::Script(previous))) =
+        (source, previous)
+    {
+        script.run_with_instance = script.run_with_instance.or(previous.run_with_instance);
     }
 }
 

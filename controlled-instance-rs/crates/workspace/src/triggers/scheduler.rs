@@ -110,7 +110,7 @@ impl<T> Scheduler<T> {
         }
         let running = self.running(&key);
         if running >= usize::from(policy.max_concurrent_runs) {
-            if policy.when_busy == TriggerWhenBusy::Skip {
+            if policy.when_busy != TriggerWhenBusy::Queue {
                 return SubmitDecision::Skipped(SchedulerSkipReason::Busy);
             }
             let mut queued = self
@@ -285,6 +285,14 @@ mod tests {
         let next = scheduler.finish("two").expect("queued execution");
         assert_eq!(next.event, "queued");
         assert_eq!(scheduler.current_running_count("two"), 1);
+        assert_eq!(
+            scheduler.submit(
+                "two".to_string(),
+                "steer",
+                policy(1, TriggerWhenBusy::Steer, None)
+            ),
+            SubmitDecision::Skipped(SchedulerSkipReason::Busy)
+        );
         scheduler.finish("two");
 
         let stopped = scheduler.stop();

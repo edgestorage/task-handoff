@@ -19,6 +19,8 @@ import {
   SessionTriggerUnbindResultSchema,
   TriggerConfigSchema,
   TriggerDeploymentSchema,
+  TriggerPresenceDeltaSchema,
+  TriggerPresenceSnapshotSchema,
   TriggerRuntimeStateSchema,
   TriggerTargetSchema,
   type ControlPlaneTriggerTemplateInput,
@@ -71,6 +73,16 @@ export function createControlPlaneTriggersApi(transport: ControlPlaneClientTrans
     },
     listTemplates(signal?: AbortSignal) {
       return requestData("/api/trigger-templates", ControlPlaneTriggerTemplatesSchema, { signal });
+    },
+    listSessionTriggerPresence(sinceRevision?: number, signal?: AbortSignal) {
+      if (sinceRevision === undefined) {
+        return requestData("/api/session-trigger-presence", TriggerPresenceSnapshotSchema, { signal });
+      }
+      return requestData(
+        `/api/session-trigger-presence?sinceRevision=${encodeURIComponent(String(sinceRevision))}`,
+        TriggerPresenceDeltaSchema,
+        { signal },
+      );
     },
     createTemplate(input: ControlPlaneTriggerTemplateInput) {
       return requestData("/api/trigger-templates", TriggerTemplateCreateResultSchema, jsonRequest("POST", ControlPlaneTriggerTemplateInputSchema.parse(input)));

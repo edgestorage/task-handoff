@@ -6,6 +6,7 @@ import {
   type SessionTriggerApplyTemplateInput,
   type SessionTriggerCreateInput,
   type SessionTriggerRunRequest,
+  type TriggerPresenceSnapshot,
   type SessionTriggerUpdateInput,
 } from '@task-handoff/protocol/triggers';
 
@@ -32,15 +33,17 @@ export class MobileTriggerController {
     const current = this.store.state(this.controlPlaneId);
     this.store.set(this.controlPlaneId, { phase: current.snapshot.triggers.length ? 'stale' : 'loading', error: undefined });
     try {
-      const [snapshot, templates, session] = await Promise.all([
+      const [snapshot, templates, session, presence] = await Promise.all([
         this.client.triggers.list(signal),
         this.loadTemplates(signal),
         this.client.auth.session(signal),
+        this.loadPresence(signal),
       ]);
       const authorization = session.enabled ? await this.client.users.currentAuthorization(signal) : undefined;
       if (!this.live(epoch)) return false;
       this.store.set(this.controlPlaneId, {
         snapshot,
+        ...(presence ? { presence } : {}),
         ...(templates !== undefined ? { templates, templatesLoaded: true } : {}),
         canMutate: !session.enabled || authorization?.permissionIds.includes('triggers:manage') === true,
         phase: 'ready',
@@ -81,6 +84,14 @@ export class MobileTriggerController {
     if (event.topic !== 'triggers') return false;
     const runtimeEvent = parseSessionTriggerRuntimeEvent(event.payload);
     if (runtimeEvent) {
+      if (runtimeEvent.kind === 'session' && typeof runtimeEvent.payload.sessionActive === 'boolean') {
+        this.store.applyPresence(this.controlPlaneId, {
+          instanceId: runtimeEvent.payload.instanceId,
+          sessionId: runtimeEvent.payload.sessionId,
+          active: runtimeEvent.payload.sessionActive,
+          revision: runtimeEvent.payload.revision,
+        });
+      }
       const payload = runtimeEvent.payload;
       const session = this.sessions.get(sessionKey(payload.instanceId, payload.sessionId));
       if (session) {
@@ -249,6 +260,19 @@ export class MobileTriggerController {
     } catch (cause) {
       // Compatibility for v0.0.68: the template endpoint is absent on older
       // Control Planes, so retain the v1 projection as a read-only fallback.
+      if (cause instanceof MobileControlPlaneTransportError && cause.status === 404) return undefined;
+      throw cause;
+    }
+  }
+
+  private async loadPresence(signal?: AbortSignal): Promise<TriggerPresenceSnapshot | undefined> {
+    if (!this.client.triggers.listSessionTriggerPresence) return undefined;
+    try {
+      return await this.client.triggers.listSessionTriggerPresence(undefined, signal) as TriggerPresenceSnapshot;
+    } catch (cause) {
+      // Compatibility for v0.0.69: older Control Planes expose triggers but not
+      // the presence-only projection. List markers stay hidden without disabling
+      // the rest of the trigger feature.
       if (cause instanceof MobileControlPlaneTransportError && cause.status === 404) return undefined;
       throw cause;
     }

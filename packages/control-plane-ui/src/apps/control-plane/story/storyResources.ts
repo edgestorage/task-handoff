@@ -46,6 +46,7 @@ export const StoryEmbeddedBrowserResourceRefSchema = AiSessionResourceIdentitySc
   title: z.string().trim().min(1).max(120).optional(),
   initialUrl: z.string().trim().min(1).max(2000).optional(),
   currentUrl: z.string().trim().min(1).max(2000).optional(),
+  faviconUrl: z.string().trim().min(1).max(262_144).optional(),
   status: z.string().trim().min(1).max(40).optional(),
 });
 

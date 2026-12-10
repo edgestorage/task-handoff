@@ -67,6 +67,6 @@
 
 .instance-action-menu .instance-action-separator {
   height: 1px;
-  margin: 4px -5px;
+  margin: 4px;
   background: var(--line);
 }

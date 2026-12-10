@@ -13,6 +13,26 @@ test("embedded browser is a local session tab and never launches an AppSession",
   assert.match(sessions, /session\.kind === "embedded-browser"[\s\S]*?browserSessionTabs/);
 });
 
+test("browser tab icons consume page favicons with a safe fallback", () => {
+  const browser = source("instance-detail/EmbeddedBrowserTab.vue");
+  const icon = source("shared/BrowserTabIcon.vue");
+  const favicon = source("shared/browserFavicon.ts");
+  const storyStrip = source("story/StoryResourceTabStrip.vue");
+  const sessionPreview = source("instance-detail/SessionPreview.vue");
+
+  assert.match(browser, /page-favicon-updated/);
+  assert.match(browser, /firstBrowserFaviconUrl\(event\.favicons\)/);
+  assert.match(browser, /publishTabPatch\(\{ faviconUrl \}\)/);
+  assert.match(browser, /const navigationStarted = [\s\S]*?faviconUrl: ""/);
+  assert.match(browser, /<BrowserTabIcon :src="page\.faviconUrl"/);
+  assert.match(favicon, /data:image/);
+  assert.match(favicon, /url\.protocol === "http:" \|\| url\.protocol === "https:"/);
+  assert.match(icon, /@error="failed = true"/);
+  assert.match(icon, /<Globe2/);
+  assert.match(storyStrip, /<BrowserTabIcon v-else-if="item\.kind === 'embedded-browser'/);
+  assert.match(sessionPreview, /<BrowserTabIcon v-else-if="session\.kind === 'embedded-browser'/);
+});
+
 test("embedded browser mounts an isolated webview only after desktop context preparation", () => {
   const component = source("instance-detail/EmbeddedBrowserTab.vue");
   const addresses = source("instance-detail/browserAddressSuggestions.ts");

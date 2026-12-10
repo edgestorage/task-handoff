@@ -1,8 +1,8 @@
 import {
   AI_SESSION_COMMANDS,
-  commandTokenAt,
   type AiSessionCommandCandidate,
 } from "@task-handoff/control-plane-client";
+import type { AiSessionCommandName } from "@task-handoff/protocol/ai-sessions";
 
 export const AI_SESSION_COMPOSER_LOCAL_ACTIONS = [
   "side",
@@ -19,19 +19,16 @@ export type AiSessionComposerLocalActionName = (typeof AI_SESSION_COMPOSER_LOCAL
 
 type LocalActionDefinition = {
   descriptionKey: string;
-  argumentHintKey?: string;
   aliases?: readonly string[];
 };
 
 const LOCAL_ACTION_DEFINITIONS: Record<AiSessionComposerLocalActionName, LocalActionDefinition> = {
   side: {
     descriptionKey: "sessions.composer.side",
-    argumentHintKey: "sessions.composer.sideMessage",
     aliases: ["btw"],
   },
   browser: {
     descriptionKey: "sessions.composer.browser",
-    argumentHintKey: "sessions.composer.browserUrl",
   },
   files: { descriptionKey: "sessions.composer.filesAction" },
   diff: { descriptionKey: "sessions.composer.diff" },
@@ -41,14 +38,20 @@ const LOCAL_ACTION_DEFINITIONS: Record<AiSessionComposerLocalActionName, LocalAc
   new: { descriptionKey: "sessions.composer.newSession" },
 };
 
-export type AiSessionComposerCommandCandidate = {
-  key: string;
-  kind: "provider" | "local";
-  name: string;
-  descriptionKey: string;
-  argumentHintKey?: string;
-  requiresIdle?: boolean;
-};
+export type AiSessionComposerCommandCandidate =
+  | {
+      key: string;
+      kind: "local";
+      name: AiSessionComposerLocalActionName;
+      descriptionKey: string;
+    }
+  | {
+      key: string;
+      kind: "provider";
+      name: AiSessionCommandName;
+      descriptionKey: string;
+      requiresIdle?: boolean;
+    };
 
 export type AiSessionComposerLocalCommand = {
   action: AiSessionComposerLocalActionName;
@@ -76,7 +79,6 @@ function localActionCandidate(action: AiSessionComposerLocalActionName): AiSessi
     kind: "local",
     name: action,
     descriptionKey: definition.descriptionKey,
-    ...(definition.argumentHintKey ? { argumentHintKey: definition.argumentHintKey } : {}),
   };
 }
 
@@ -86,7 +88,6 @@ function providerActionCandidate(command: AiSessionCommandCandidate): AiSessionC
     kind: "provider",
     name: command.name,
     descriptionKey: command.descriptionKey,
-    ...(command.argumentHintKey ? { argumentHintKey: command.argumentHintKey } : {}),
     ...(command.requiresIdle ? { requiresIdle: true } : {}),
   };
 }
@@ -120,18 +121,6 @@ export function matchingComposerCommands(
     .map(localActionCandidate);
   const providerCommands = provider === "codex" ? AI_SESSION_COMMANDS.map(providerActionCandidate) : [];
   return [...local, ...providerCommands].filter((command) => !normalized || command.name.startsWith(normalized));
-}
-
-export function replaceComposerCommandToken(
-  value: string,
-  cursor: number,
-  trigger: string,
-  command: Pick<AiSessionComposerCommandCandidate, "name" | "argumentHintKey">,
-) {
-  const active = commandTokenAt(value, cursor, trigger);
-  if (!active) return undefined;
-  const inserted = `${trigger}${command.name}${command.argumentHintKey ? " " : ""}`;
-  return { value: `${inserted}${value.slice(active.end)}`, cursor: inserted.length };
 }
 
 function localActionForToken(token: string) {

@@ -36,6 +36,7 @@ import { buildResourceDispatchContext } from "./ai-session-resource-mentions";
 export type AiSessionSendInput = {
   message: string;
   mode?: AiSessionSendMode;
+  steerWhenBusy?: boolean;
   /** Optional caller-supplied idempotency key; a retry with the same key reuses the first result. */
   clientRequestId?: string;
   attachments?: AiSessionMessageAttachment[];
@@ -435,7 +436,7 @@ export class AiSessionController {
     this.assertNoSettingsUpdate(session.id);
     const message = input.message.trim();
     this.assertMessageContent({ ...input, message });
-    const mode = input.mode || "auto";
+    const mode = input.steerWhenBusy ? (isSessionBusy(session) ? "steer" : "immediate") : input.mode || "auto";
     const prepared = this.prepareMessage(session, { ...input, message });
     if (mode === "queue" || (mode === "auto" && isSessionBusy(session))) {
       const queued = this.registry.enqueueMessage(session.id, message, prepared.attachments || [], input.references || [], input.permissionMode, prepared.messageId, input.mentions, input.senderControlPlaneId);
@@ -519,7 +520,7 @@ export class AiSessionController {
     options: { rollbackAttachmentsOnError?: boolean } = {},
   ) {
     const provider = this.requireProvider(session);
-    const steer = provider.steerMessage || provider.sendMessage;
+    const steer = provider.steerMessage || (input.steerWhenBusy ? undefined : provider.sendMessage);
     if (!steer) {
       throw aiSessionControlError("AI_SESSION_STEER_UNSUPPORTED", `${session.agent} sessions do not support turn steering.`, 400);
     }
@@ -825,6 +826,7 @@ function sendOperationFingerprint(sessionId: string, input: AiSessionSendInput) 
     input.references || [],
     input.attachments?.map((attachment) => attachment.id) || [],
     ...(input.mentions?.length ? [input.mentions] : []),
+    ...(input.steerWhenBusy ? [true] : []),
   ])).digest("hex");
 }
 

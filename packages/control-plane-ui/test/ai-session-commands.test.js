@@ -63,7 +63,7 @@ test("composer arrow keys are only consumed by a menu with selectable items", ()
 });
 
 test("idle-only commands are visibly disabled while the session is busy", () => {
-  assert.match(composer, /:disabled="sessionBusy && command\.requiresIdle"/);
+  assert.match(composer, /:disabled="sessionBusy && command\.kind === 'provider' && command\.requiresIdle"/);
   assert.match(composer, /:global\(\.ai-session-mention-popover__item:disabled\) \{[\s\S]*?cursor: not-allowed;[\s\S]*?opacity: 0\.45;/);
 });
 

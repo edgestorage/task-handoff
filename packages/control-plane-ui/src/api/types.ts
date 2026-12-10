@@ -39,6 +39,7 @@ import type { AiSessionSubAgent as ProtocolAiSessionSubAgent } from "@task-hando
 import type {
   ControlPlaneTriggerMutationFailure,
   ControlPlaneTriggerTemplate as ProtocolControlPlaneTriggerTemplate,
+  TriggerPolicy as ProtocolTriggerPolicy,
   TriggerSourceV2 as ProtocolTriggerSourceV2,
   TriggerTemplate as ProtocolTriggerTemplate,
   TriggerTemplateInput as ProtocolTriggerTemplateInput,
@@ -975,11 +976,7 @@ export type TriggerConfig = {
   description?: string;
   source: TriggerSource;
   action: { promptTemplate: string };
-  policy: {
-    cooldownMs?: number;
-    maxConcurrentRuns: number;
-    whenBusy: "skip" | "queue";
-  };
+  policy: ProtocolTriggerPolicy;
   createdAt: string;
   updatedAt: string;
 };

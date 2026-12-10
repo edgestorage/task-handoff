@@ -15,6 +15,12 @@ import {
   workspacePath,
 } from "./script-runner.ts";
 
+type ScriptResult = { summary?: string; failure?: string; skipped?: string };
+
+function scriptCancelled() {
+  return Object.assign(new Error("Script execution was cancelled."), { code: "TRIGGER_SCRIPT_CANCELLED", statusCode: 409 });
+}
+
 export type TriggerExecuteInput = {
   config: TriggerConfig;
   deployment: TriggerDeployment;
@@ -58,7 +64,10 @@ export class TriggerExecutor {
     try {
       let result: unknown;
       try {
-        result = await this.aiSessionController.sendMessage(input.deployment.target.aiSessionId, { message: text });
+        result = await this.aiSessionController.sendMessage(input.deployment.target.aiSessionId, {
+          message: text,
+          ...(input.config.policy.whenBusy === "steer" ? { steerWhenBusy: true } : {}),
+        });
       } catch (error) {
         if (error && typeof error === "object" && "code" in error && String(error.code) === "AI_SESSION_NOT_FOUND") {
           this.store.deleteDeployment(input.deployment.configHash, input.deployment.deploymentId || input.deployment.configHash);
@@ -88,6 +97,7 @@ export class SessionTriggerExecutor {
   private readonly aiSessionController: AiSessionController;
   private draining = false;
   private readonly scriptRuns = new Map<string, Set<AbortController>>();
+  private readonly scriptCompletions = new Set<Promise<void>>();
   private readonly workspaceRoot: string;
 
   constructor(
@@ -109,15 +119,26 @@ export class SessionTriggerExecutor {
     this.draining = false;
   }
 
+  async waitForScriptsToStop() {
+    await Promise.all(this.scriptCompletions);
+  }
+
   async execute(input: SessionTriggerExecuteInput) {
     if (this.draining) {
       throw Object.assign(new Error("Triggers are unavailable while the controlled instance is draining for a runtime update."), {
         code: "TRIGGER_RUNTIME_DRAINING",
       });
     }
-    const trigger = this.store.getSessionTrigger(input.trigger.sessionTriggerId);
+    let trigger = this.store.getSessionTrigger(input.trigger.sessionTriggerId);
     if (!trigger) {
       throw Object.assign(new Error("Session trigger not found."), { code: "TRIGGER_SESSION_TRIGGER_NOT_FOUND", statusCode: 404 });
+    }
+    const script = input.eventType === "script" && trigger.source.type === "script" ? trigger.source : undefined;
+    const observed = script?.runWithInstance ? await this.observeScript(trigger, script) : undefined;
+    if (observed) {
+      const current = this.store.getSessionTrigger(trigger.sessionTriggerId);
+      if (this.draining || current?.state !== "active" || JSON.stringify(current.source) !== JSON.stringify(script)) throw scriptCancelled();
+      trigger = current;
     }
     const reservation = this.store.reserveRun({
       sessionTriggerId: trigger.sessionTriggerId,
@@ -131,47 +152,19 @@ export class SessionTriggerExecutor {
     let scriptFailure: string | undefined;
     let messageAttempted = false;
     try {
-      if (trigger.source.type === "script" && input.eventType === "script") {
-        const latest = this.store.getSessionTrigger(trigger.sessionTriggerId);
-        if (!latest || latest.state !== "active") {
-          throw Object.assign(new Error(`Session trigger is ${latest?.state ?? "missing"}.`), {
-            code: "TRIGGER_SESSION_TRIGGER_INACTIVE",
-            statusCode: 409,
+      if (script) {
+        const result = observed ?? await this.observeScript(trigger, script);
+        if (result.skipped !== undefined) {
+          const settled = this.store.settleRun({
+            runId: reservation.run.runId,
+            status: "skipped",
+            error: result.skipped,
+            delivery: deliveryWithoutMessage(started),
           });
+          return { ...settled, result: undefined };
         }
-        const controller = new AbortController();
-        const runs = this.scriptRuns.get(trigger.sessionTriggerId) ?? new Set<AbortController>();
-        runs.add(controller);
-        this.scriptRuns.set(trigger.sessionTriggerId, runs);
-        const registered = this.store.getSessionTrigger(trigger.sessionTriggerId);
-        if (!registered || registered.state !== "active") controller.abort();
-        try {
-          const outcome = await runScriptSource(trigger.source, {
-            signal: controller.signal,
-            workspaceRoot: this.workspaceRoot,
-          });
-          const disposition = scriptOutcomeDisposition(outcome);
-          if (disposition === "skip") {
-            const settled = this.store.settleRun({
-              runId: reservation.run.runId,
-              status: "skipped",
-              error: `Script exited with code ${outcome.exitCode}; notification skipped.`,
-              delivery: deliveryWithoutMessage(started),
-            });
-            return { ...settled, result: undefined };
-          }
-          eventSummary = scriptOutcomeSummary(outcome);
-          if (disposition === "failure") scriptFailure = eventSummary;
-        } catch (error) {
-          if (error && typeof error === "object" && "code" in error && String(error.code) === "TRIGGER_SCRIPT_CANCELLED") {
-            throw error;
-          }
-          scriptFailure = `Script failed before triggering:\n${errorMessage(error)}`;
-          eventSummary = scriptFailure;
-        } finally {
-          runs.delete(controller);
-          if (!runs.size) this.scriptRuns.delete(trigger.sessionTriggerId);
-        }
+        eventSummary = result.summary ?? eventSummary;
+        scriptFailure = result.failure;
       }
       const text = input.promptOverride || renderSessionPrompt(trigger.action.promptTemplate, {
         trigger,
@@ -184,6 +177,7 @@ export class SessionTriggerExecutor {
           message: text,
           clientRequestId: started.delivery?.requestId,
           messageId: started.delivery?.messageId,
+          ...(trigger.policy.whenBusy === "steer" ? { steerWhenBusy: true } : {}),
         });
       } catch (error) {
         if (error && typeof error === "object" && "code" in error && String(error.code) === "AI_SESSION_NOT_FOUND") {
@@ -230,6 +224,44 @@ export class SessionTriggerExecutor {
         throw settleError;
       }
       throw Object.assign(error instanceof Error ? error : new Error(String(error)), { run: failed.run, trigger: failed.trigger });
+    }
+  }
+
+  private async observeScript(trigger: SessionTrigger, source: Extract<SessionTrigger["source"], { type: "script" }>): Promise<ScriptResult> {
+    const controller = new AbortController();
+    let complete!: () => void;
+    const completion = new Promise<void>((resolve) => { complete = resolve; });
+    this.scriptCompletions.add(completion);
+    const runs = this.scriptRuns.get(trigger.sessionTriggerId) ?? new Set<AbortController>();
+    runs.add(controller);
+    this.scriptRuns.set(trigger.sessionTriggerId, runs);
+    let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+    const expiresAt = source.runWithInstance && trigger.expiresAt ? Date.parse(trigger.expiresAt) : undefined;
+    const armExpiry = () => {
+      if (expiresAt === undefined) return;
+      const remaining = expiresAt - Date.now();
+      if (remaining <= 0) controller.abort();
+      else expiryTimer = setTimeout(armExpiry, Math.min(2_147_483_647, remaining));
+    };
+    if (this.draining || this.store.getSessionTrigger(trigger.sessionTriggerId)?.state !== "active") controller.abort();
+    armExpiry();
+    try {
+      const outcome = await runScriptSource(source, { signal: controller.signal, workspaceRoot: this.workspaceRoot });
+      if (controller.signal.aborted) throw scriptCancelled();
+      const disposition = scriptOutcomeDisposition(outcome);
+      if (disposition === "skip") return { skipped: `Script exited with code ${outcome.exitCode}; notification skipped.` };
+      const summary = scriptOutcomeSummary(outcome);
+      return { summary, failure: disposition === "failure" ? summary : undefined };
+    } catch (error) {
+      if (controller.signal.aborted) throw scriptCancelled();
+      const failure = `Script failed before triggering:\n${errorMessage(error)}`;
+      return { summary: failure, failure };
+    } finally {
+      clearTimeout(expiryTimer);
+      runs.delete(controller);
+      if (!runs.size) this.scriptRuns.delete(trigger.sessionTriggerId);
+      this.scriptCompletions.delete(completion);
+      complete();
     }
   }
 

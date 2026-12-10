@@ -189,6 +189,7 @@
     --control-plane-select-item-highlight-text: var(--white);
     --control-plane-menu-text: var(--text);
     --control-plane-menu-hover-text: var(--text-strong);
+    --control-plane-menu-item-radius: 6px;
     --control-plane-icon-button-border: var(--line-strong);
     --control-plane-icon-button-bg: var(--surface-hover);
     --control-plane-icon-button-text: var(--text-muted);
@@ -449,6 +450,7 @@
     --control-plane-select-item-highlight-text: #ffffff;
     --control-plane-menu-text: var(--terminal-text);
     --control-plane-menu-hover-text: var(--white);
+    --control-plane-menu-item-radius: 6px;
     --control-plane-icon-button-border: var(--line-strong);
     --control-plane-icon-button-bg: var(--surface-hover);
     --control-plane-icon-button-text: var(--text-muted);

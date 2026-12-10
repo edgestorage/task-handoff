@@ -7,8 +7,11 @@ const route = fs.readFileSync(path.join(__dirname, '..', 'app', 'sessions', '[in
 test('mobile session more menu exposes the trigger page with the live count', () => {
   expect(detail).toMatch(/id: 'triggers',\s*label: sessionTriggers\.count \? t\('triggers\.sessionTitleCount', \{ count: sessionTriggers\.count \}\) : t\('triggers\.sessionTitle'\)/);
   expect(detail).toMatch(/event === 'triggers'\) router\.push\(\{ pathname: '\/sessions\/\[instanceId\]\/\[sessionId\]\/triggers'/);
-  expect(detail).toMatch(/controlledInstanceTriggerCapabilities\(instance\?\.capabilities\)\.sessionTriggers/);
+  expect(detail).toMatch(/directoryTriggerCapabilities\(instance\?\.capabilities\)\.sessionTriggers/);
   expect(detail).toMatch(/sessionTriggersAvailable/);
+  expect(detail).toMatch(/testID="session-trigger-toggle"/);
+  expect(detail).toMatch(/identifier: 'session-triggers'/);
+  expect(detail).toMatch(/activeSessionTriggerKeys\.has\(sessionTriggerPresenceKey\(instanceId, sessionId\)\)/);
 });
 
 test('mobile session trigger page uses the scoped session store and does not add composer controls', () => {

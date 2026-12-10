@@ -31,6 +31,7 @@ export function createStreamingScrollFollow(
   let autoScrolling = false;
   let frame: number | undefined;
   let manuallyPaused = false;
+  let followsLayoutCorrections = false;
   let restoreOnBottom = false;
   let movedAwayAfterManualPause = false;
   let observedScrollHeight: number | undefined;
@@ -85,7 +86,7 @@ export function createStreamingScrollFollow(
     if (following && !autoScrolling && contentGrew) {
       const contentGrowth = Math.max(0, viewport.scrollHeight - (previousScrollHeight || viewport.scrollHeight));
       const expectedDistance = (previousDistance || 0) + contentGrowth;
-      if (distance > expectedDistance + 1) {
+      if (distance > expectedDistance + 1 && !followsLayoutCorrections) {
         setFollowing(false);
         return;
       }
@@ -97,6 +98,7 @@ export function createStreamingScrollFollow(
       if (distanceFromBottom(viewport) <= threshold) setAutoScrolling(false);
       return;
     }
+    if (distance > threshold) followsLayoutCorrections = false;
     setFollowing(distanceFromBottom(viewport) <= threshold);
   }
 
@@ -137,6 +139,7 @@ export function createStreamingScrollFollow(
 
   function followLatest() {
     manuallyPaused = false;
+    followsLayoutCorrections = true;
     restoreOnBottom = false;
     movedAwayAfterManualPause = false;
     setFollowing(true);
@@ -147,6 +150,7 @@ export function createStreamingScrollFollow(
   function jumpLatest() {
     cancelAutomaticScroll();
     manuallyPaused = false;
+    followsLayoutCorrections = true;
     restoreOnBottom = false;
     movedAwayAfterManualPause = false;
     setFollowing(true);
@@ -158,6 +162,7 @@ export function createStreamingScrollFollow(
   }
 
   function pauseFollowing(manual = false) {
+    followsLayoutCorrections = false;
     cancelAutomaticScroll();
     const viewport = getViewport();
     if (viewport) {
@@ -184,6 +189,7 @@ export function createStreamingScrollFollow(
   function stopFollowing() {
     cancelAutomaticScroll();
     manuallyPaused = true;
+    followsLayoutCorrections = false;
     restoreOnBottom = false;
     movedAwayAfterManualPause = false;
     setFollowing(false);

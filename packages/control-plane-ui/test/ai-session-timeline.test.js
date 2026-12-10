@@ -1163,8 +1163,10 @@ test("conversation Timeline composes every turn from the same compact result com
   assert.doesNotMatch(timeline, /shouldDeferTurnTimelineLoad/);
   assert.match(timeline, /\.ai-session-timeline-turn \{[\s\S]*gap: 24px;/);
   assert.match(timeline, /@click\.capture="handleDisclosureClick"/);
-  assert.match(timeline, /anchorTo: "end"/);
-  assert.match(timeline, /watch\(disclosureAnimationActive, \(active\) => \{[\s\S]*shouldAdjustScrollPositionOnItemSizeChange = active \? \(\) => false : undefined/);
+  assert.match(timeline, /const VIRTUALIZER_ANCHOR = "end" as const/);
+  assert.match(timeline, /anchorTo: scrollAdjustmentSuppressed\.value \? "start" : VIRTUALIZER_ANCHOR/);
+  assert.match(timeline, /const scrollAdjustmentSuppressed = computed\(\(\) => disclosureAnimationActive\.value \|\| layoutAnimationCount\.value > 0\)/);
+  assert.match(timeline, /watch\(scrollAdjustmentSuppressed, \(active\) => \{[\s\S]*shouldAdjustScrollPositionOnItemSizeChange = active \? \(\) => false : undefined/);
   assert.match(timeline, /function handleDisclosureClick[\s\S]*target\.closest\("button\[aria-expanded\]"\)[\s\S]*}, 240\)/);
   assert.match(timeline, /\.ai-session-timeline\.is-disclosure-animating[\s\S]*overflow-anchor: none !important;/);
   assert.match(disclosureTransition, /closest<HTMLElement>\("\[data-task-handoff-scroll-viewport\]"\)/);
@@ -1219,9 +1221,9 @@ test("conversation Timeline composes every turn from the same compact result com
   assert.match(timeline, /v-for="virtualTurn in virtualTurns"[\s\S]*:ref="measureVirtualTurn"[\s\S]*:data-index="virtualTurn\.index"[\s\S]*virtualTurn\.start - scrollMargin/);
   assert.match(timeline, /const timelineOverscan = ref\(1\)/);
   assert.match(timeline, /useVirtualizer\(computed\(\(\) => \(\{[\s\S]*count: turns\.value\.length,[\s\S]*gap: 24,[\s\S]*initialOffset: \(\) => \{[\s\S]*return overflow > viewportHeight \? overflow : 0;[\s\S]*getItemKey:[\s\S]*getScrollElement:[\s\S]*overscan: timelineOverscan\.value,[\s\S]*scrollMargin: scrollMargin\.value/);
-  assert.match(timeline, /scrollToFn:[\s\S]*?\(timelineElement\.value \?\? scrollElement\.value\)\?\.closest\("\.ai-session-conversation-stage"\)[\s\S]*?querySelectorAll\("\.ai-session-conversation-layer"\)\.length > 1\) return/);
+  assert.match(timeline, /scrollToFn:[\s\S]*?\(timelineElement\.value \?\? scrollElement\.value\)\?\.closest\("\.ai-session-conversation-stage"\)[\s\S]*?querySelectorAll\(":scope > \.ai-session-conversation-layer:not\(\.is-outgoing-overlay\)"\)\.length > 1\) return/);
   assert.match(panel, /classList\.toggle\("is-user-layout-changing", active\)/);
-  assert.match(timeline, /anchorTo: "end"/);
+  assert.match(timeline, /anchorTo: scrollAdjustmentSuppressed\.value \? "start" : VIRTUALIZER_ANCHOR/);
   assert.match(timeline, /scrollToFn:[\s\S]*options\.adjustments[\s\S]*disclosureAnimationActive\.value[\s\S]*closest\("\.is-user-layout-changing"\)[\s\S]*return/);
   assert.match(timeline, /scrollEndThreshold: 48/);
   assert.match(timeline, /overscanRestoreTimer = setTimeout\(\(\) => \{[\s\S]*timelineOverscan\.value = 3;[\s\S]*\}, 360\)/);

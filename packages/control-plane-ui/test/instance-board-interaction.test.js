@@ -149,6 +149,7 @@ test("app launch menus scroll overflowing content inside the shared menu surface
   assert.match(appLaunchItems, /<ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll"[^>]*>/);
   assert.match(appLaunchItems, /:global\(\.app-launch-menu-scroll\) \{[\s\S]*?min-height: 0;[\s\S]*?max-height: calc\(var\(--reka-dropdown-menu-content-available-height\) - var\(--app-launch-menu-chrome, 12px\)\);/);
   assert.match(appLaunchItems, /:global\(\.app-launch-menu-scroll > \[data-task-handoff-scroll-viewport\]\) \{[\s\S]*?display: grid;[\s\S]*?gap: 2px;[\s\S]*?height: auto;[\s\S]*?max-height: inherit;/);
+  assert.match(appLaunchItems, /:global\(\.app-launch-project-search\) \{[\s\S]*?margin-bottom: 2px;[\s\S]*?padding: 0 8px 4px;/);
 });
 
 test("app launch menu names and paths use the shared menu typography", () => {

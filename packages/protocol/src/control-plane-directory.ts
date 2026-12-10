@@ -17,6 +17,7 @@ import {
   type ThctlInstanceConnectionsCapabilities,
 } from "./thctl-instance-connections.ts";
 import { TH_MINI_APP_PROTOCOL_VERSION, ThMiniAppCapabilitiesSchema, type ThMiniAppCapabilities } from "./th-mini-app-public.ts";
+import { TriggerCapabilitiesSchema, type TriggerCapabilities } from "./triggers.ts";
 
 const IdSchema = z.string().trim().min(1).max(120).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/);
 const TimestampSchema = z.string().datetime();
@@ -88,7 +89,29 @@ export const ControlPlaneInstanceDirectoryCapabilitiesSchema = z.object({
     const parsed = ThMiniAppCapabilitiesSchema.safeParse(value);
     return parsed.success ? parsed.data : undefined;
   }, ThMiniAppCapabilitiesSchema.optional()),
+  // Compatibility for v0.0.71: older directory producers omit this additive
+  // projection. A missing or malformed value disables only session triggers.
+  triggers: z.preprocess((value) => {
+    const parsed = TriggerCapabilitiesSchema.safeParse(value);
+    return parsed.success ? parsed.data : undefined;
+  }, TriggerCapabilitiesSchema.optional()),
 }).passthrough();
+
+/**
+ * Projects the controlled-instance capability document into the public
+ * directory boundary. Every directory capability key is forwarded
+ * automatically so adding a mobile-visible capability cannot be forgotten in
+ * a second hand-maintained list.
+ */
+export function projectControlPlaneDirectoryCapabilities(features: unknown): ControlPlaneInstanceDirectoryCapabilities {
+  const source = features && typeof features === "object" && !Array.isArray(features)
+    ? features as Record<string, unknown>
+    : {};
+  return ControlPlaneInstanceDirectoryCapabilitiesSchema.parse(Object.fromEntries(
+    Object.keys(ControlPlaneInstanceDirectoryCapabilitiesSchema.shape)
+      .flatMap((key) => key in source ? [[key, source[key]]] : []),
+  ));
+}
 
 export function directoryRemoteDesktopCapabilities(capabilities: unknown): RemoteDesktopCapabilities | undefined {
   const parsed = ControlPlaneInstanceDirectoryCapabilitiesSchema.safeParse(capabilities);
@@ -167,6 +190,11 @@ export function directoryThMiniAppCapabilities(capabilities: unknown): ThMiniApp
 export function supportsDirectoryThMiniApps(capabilities: unknown) {
   const thMiniApps = directoryThMiniAppCapabilities(capabilities);
   return thMiniApps?.protocolVersion === TH_MINI_APP_PROTOCOL_VERSION && thMiniApps.renderers.includes("web");
+}
+
+export function directoryTriggerCapabilities(capabilities: unknown): TriggerCapabilities {
+  const parsed = ControlPlaneInstanceDirectoryCapabilitiesSchema.safeParse(capabilities);
+  return TriggerCapabilitiesSchema.parse(parsed.success ? parsed.data.triggers ?? {} : {});
 }
 
 export function directoryAiSessionProviderCapability(capabilities: unknown, agent: string) {

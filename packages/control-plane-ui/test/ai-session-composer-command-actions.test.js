@@ -5,12 +5,12 @@ import {
   aiSessionComposerLocalActions,
   matchingComposerCommands,
   parseComposerLocalCommand,
-  replaceComposerCommandToken,
   resolveComposerBrowserUrl,
 } from "../src/components/ai-session/composerCommandActions.ts";
 
 const composer = fs.readFileSync(new URL("../src/components/ai-session/AiSessionComposer.vue", import.meta.url), "utf8");
 const panel = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.vue", import.meta.url), "utf8");
+const board = fs.readFileSync(new URL("../src/apps/control-plane/ai-board/AiSessionBoardView.vue", import.meta.url), "utf8");
 
 test("local composer actions merge with provider commands and keep the btw alias hidden", () => {
   assert.deepEqual(
@@ -24,6 +24,7 @@ test("local composer actions merge with provider commands and keep the btw alias
   assert.deepEqual(matchingComposerCommands("btw", undefined, ["side"]), []);
   assert.deepEqual(parseComposerLocalCommand("/btw explain this", "/", ["side"]), { action: "side", argument: "explain this" });
   assert.deepEqual(parseComposerLocalCommand("/side", "/", ["side"]), { action: "side" });
+  assert.ok(matchingComposerCommands("", "codex", ["side", "browser"]).every((command) => !("argumentHintKey" in command)));
 });
 
 test("local command parsing only accepts available actions and leaves unknown slashes to the provider", () => {
@@ -36,15 +37,11 @@ test("local command parsing only accepts available actions and leaves unknown sl
   assert.equal(parseComposerLocalCommand("open /diff", "/", ["diff"]), undefined);
 });
 
-test("composer command replacement supports local actions without changing provider behavior", () => {
-  assert.deepEqual(replaceComposerCommandToken("/bro", 4, "/", { name: "browser", argumentHintKey: "url" }), {
-    value: "/browser ",
-    cursor: 9,
-  });
-  assert.deepEqual(replaceComposerCommandToken("/diff", 5, "/", { name: "diff" }), {
-    value: "/diff",
-    cursor: 5,
-  });
+test("composer command selection executes directly and clears the command draft", () => {
+  assert.match(composer, /function executeComposerCommand[\s\S]*replaceRange\(0, props\.modelValue\.length, ""\)[\s\S]*command\.kind === "local"[\s\S]*emit\("localCommand", \{ action: command\.name \}\)[\s\S]*emit\("command", \{ command: command\.name \}\)/);
+  assert.match(composer, /executeComposerCommand\(command\);/);
+  assert.match(composer, /@click="executeComposerCommand\(command, \$event\)"/);
+  assert.doesNotMatch(composer, /command\.argumentHintKey|replaceComposerCommandToken|function selectCommand/);
 });
 
 test("browser command accepts only http and https URLs", () => {
@@ -91,4 +88,6 @@ test("the composer and session panel wire local actions separately from provider
   assert.match(panel, /@local-command="executeSelectedSessionLocalCommand"/);
   const localHandler = panel.slice(panel.indexOf("async function executeSelectedSessionLocalCommand"), panel.indexOf("function executeSelectedGoalCommand"));
   assert.doesNotMatch(localHandler, /executeAiSessionCommand/);
+  assert.match(panel, /if \(input\.command === "rename" && !input\.argument\)[\s\S]*renameSessionTarget\.value = session/);
+  assert.match(board, /if \(input\.command === "rename" && !input\.argument\)[\s\S]*renameSessionTarget\.value = card/);
 });

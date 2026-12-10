@@ -1704,6 +1704,7 @@ impl AiSessionController {
                 ProviderMessageInput::from_wire(&input.message)
                     .with_sender(sender_control_plane_id.as_deref()),
                 false,
+                false,
             ),
         )
         .await
@@ -1765,6 +1766,16 @@ impl AiSessionController {
         session_id: &str,
         input: ProviderMessageInput,
     ) -> Result<AiSessionActionResult, ProviderError> {
+        self.send_message_with_steering(session_id, input, false)
+            .await
+    }
+
+    pub async fn send_message_with_steering(
+        self: &Arc<Self>,
+        session_id: &str,
+        input: ProviderMessageInput,
+        steer_when_busy: bool,
+    ) -> Result<AiSessionActionResult, ProviderError> {
         let session = self.require_session(session_id)?;
         let Some(client_request_id) = input.message.client_request_id.clone() else {
             let controller = self.clone();
@@ -1773,7 +1784,9 @@ impl AiSessionController {
                 let session_lock = controller.lock_for_session(&operation_session_id).await;
                 let _guard = session_lock.lock().await;
                 let previous_revision = controller.runtime.revision();
-                let result = controller.send_prepared(&session, input, true).await;
+                let result = controller
+                    .send_prepared(&session, input, true, steer_when_busy)
+                    .await;
                 controller.notify_if_runtime_changed(previous_revision);
                 result
             }
@@ -1784,7 +1797,7 @@ impl AiSessionController {
             tokio::spawn(operation.clone());
             return operation.await;
         };
-        let fingerprint = send_fingerprint(session_id, &input.message);
+        let fingerprint = send_fingerprint(session_id, &input.message, steer_when_busy);
         let mut pending_sends = self.pending_sends.lock().await;
         if let Some((known_fingerprint, result)) = self
             .completed_sends
@@ -1817,7 +1830,7 @@ impl AiSessionController {
             let _guard = session_lock.lock().await;
             let previous_revision = controller.runtime.revision();
             let result = controller
-                .send_prepared(&current_session, owned_input, true)
+                .send_prepared(&current_session, owned_input, true, steer_when_busy)
                 .await;
             if let Ok(sent) = &result {
                 controller.completed_sends.lock().await.insert(
@@ -2557,8 +2570,13 @@ impl AiSessionController {
         session: &AiSession,
         mut input: ProviderMessageInput,
         allow_queue: bool,
+        steer_when_busy: bool,
     ) -> Result<AiSessionActionResult, ProviderError> {
         self.assert_no_pending_settings(&session.id).await?;
+        let current_session = steer_when_busy
+            .then(|| self.require_session(&session.id))
+            .transpose()?;
+        let session = current_session.as_ref().unwrap_or(session);
         let message = input
             .message
             .message
@@ -2578,7 +2596,15 @@ impl AiSessionController {
         input.message.message = message;
         let staged = self.stage_message(session, &input.message, input.message_id.as_deref())?;
         if allow_queue {
-            let mode = input.message.mode.unwrap_or(AiSessionSendMode::Auto);
+            let mode = if steer_when_busy {
+                if is_session_busy(session) {
+                    AiSessionSendMode::Steer
+                } else {
+                    AiSessionSendMode::Immediate
+                }
+            } else {
+                input.message.mode.unwrap_or(AiSessionSendMode::Auto)
+            };
             if mode == AiSessionSendMode::Queue
                 || (mode == AiSessionSendMode::Auto && is_session_busy(session))
             {
@@ -4851,7 +4877,11 @@ fn is_create_fingerprint(value: &str) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn send_fingerprint(session_id: &str, input: &AiSessionMessageInput) -> String {
+fn send_fingerprint(
+    session_id: &str,
+    input: &AiSessionMessageInput,
+    steer_when_busy: bool,
+) -> String {
     let mut value = json!({
         "sessionId": session_id,
         "message": input.message,
@@ -4866,6 +4896,9 @@ fn send_fingerprint(session_id: &str, input: &AiSessionMessageInput) -> String {
     });
     if !input.mentions.is_empty() {
         value["mentions"] = json!(input.mentions);
+    }
+    if steer_when_busy {
+        value["steerWhenBusy"] = json!(true);
     }
     hex::encode(Sha256::digest(canonical_json_bytes(&value)))
 }

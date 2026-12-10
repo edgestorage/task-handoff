@@ -42,12 +42,13 @@ function mountComponent(name, initialProps, modules) {
   return { props, state, events, stop: () => app.unmount() };
 }
 
-async function workspace(t, apiOverrides = {}, propOverrides = {}) {
+async function workspace(t, apiOverrides = {}, propOverrides = {}, desktopOverrides = {}) {
   const previousDocument = globalThis.document;
   const previousWindow = globalThis.window;
   globalThis.document = {};
   globalThis.window = { setTimeout, clearTimeout };
   const calls = [];
+  const toasts = [];
   const api = {
     async getRuntimeFileDirectory(_target, path) {
       calls.push(["directory", path]);
@@ -68,14 +69,133 @@ async function workspace(t, apiOverrides = {}, propOverrides = {}) {
     "@tanstack/vue-query": { useQueryClient: () => ({ setQueryData() {} }) },
     "../../../api/client": { ApiError },
     "../../../api/repository": api,
+    "../../../lib/desktopBridge": { canOpenDesktopLocalPath: () => false, canRevealDesktopLocalPath: () => false, ...desktopOverrides },
     "./runtimeFilePath": runtimeFiles,
     "./repositoryPreview": previews,
+    "../useControlPlaneToasts": { showControlPlaneToast: (...args) => toasts.push(args) },
     "../workbenchSearch": { useWorkbenchOpenFiles: () => {} },
   });
   t.after(() => { mounted.stop(); globalThis.document = previousDocument; globalThis.window = previousWindow; });
   await tick();
-  return { ...mounted, calls };
+  return { ...mounted, calls, toasts };
 }
+
+test("up from a preview browses its containing directory, then continues up from the directory", async (t) => {
+  const { state, calls } = await workspace(t);
+  const path = runtimePath("docs/guide.md");
+  await state.openFile({ path });
+  state.fileSearch.value = "guide";
+  await state.goToParentDirectory();
+  assert.equal(state.activeTab.value, undefined);
+  assert.equal(state.currentDirectoryPath.value, runtimePath("docs"));
+  assert.equal(state.fileSearch.value, "");
+  assert.deepEqual(state.workspaceTreeNodes.value.map((node) => node.path), [path]);
+  assert.deepEqual(calls.filter(([type]) => type === "directory"), [["directory", runtimeRoot], ["directory", runtimePath("docs")]]);
+  await state.goToParentDirectory();
+  assert.equal(state.currentDirectoryPath.value, runtimeRoot);
+  assert.equal(state.tabs.value.some((tab) => tab.path === path), true);
+});
+
+test("up is a no-op at the filesystem root", async (t) => {
+  const { state, calls } = await workspace(t, {}, { context: { ...context, repositoryRoot: "/", cwdRelativePath: "" } });
+  assert.equal(state.parentDirectoryPath.value, undefined);
+  await state.goToParentDirectory();
+  assert.deepEqual(calls, [["directory", "/"]]);
+});
+
+test("a rejected parent lookup leaves the preview in place and surfaces an error", async (t) => {
+  const directoryError = new Error("Permission denied");
+  const { state, toasts } = await workspace(t, {
+    async getRuntimeFileDirectory(_target, path) {
+      if (path !== runtimeRoot) throw directoryError;
+      return { path, snapshotId: "root", entries: [] };
+    },
+  });
+  const path = runtimePath("docs/guide.md");
+  await state.openFile({ path });
+  await state.goToParentDirectory();
+  assert.equal(state.activeTab.value.path, path);
+  assert.deepEqual(state.directoryLoadError.value, { path: runtimePath("docs"), error: directoryError });
+  assert.deepEqual(toasts, [["repository.errors.directoryLoad", "error"]]);
+});
+
+test("a late parent lookup does not replace a subsequently opened file", async (t) => {
+  let finish;
+  const { state } = await workspace(t, {
+    async getRuntimeFileDirectory(_target, path) {
+      if (path === runtimeRoot) return { path, snapshotId: "root", entries: [] };
+      return new Promise((resolve) => { finish = () => resolve({ path, snapshotId: "parent", entries: [] }); });
+    },
+  });
+  await state.openFile({ path: runtimePath("docs/guide.md") });
+  const pending = state.goToParentDirectory();
+  await state.openFile({ path: runtimePath("README.md") });
+  finish();
+  await pending;
+  assert.equal(state.activeTab.value.path, runtimePath("README.md"));
+});
+
+test("system file manager requires a desktop-local runtime and a matching bridge method", async (t) => {
+  const desktopCalls = [];
+  const { state, props, toasts } = await workspace(t, {}, {}, {
+    canOpenDesktopLocalPath: () => true,
+    canRevealDesktopLocalPath: () => true,
+    async openDesktopLocalPath(path) { desktopCalls.push(["open", path]); return { ok: true }; },
+    async revealDesktopLocalPath(path) { desktopCalls.push(["reveal", path]); return { ok: false }; },
+  });
+  await state.openInSystemFileManager();
+  assert.deepEqual(desktopCalls, []);
+  props.runtimePathAccess = "desktop-local";
+  await vue.nextTick();
+  await state.openInSystemFileManager();
+  await state.openFile({ path: runtimePath("photo.png") });
+  assert.equal(state.actionFile.value, undefined);
+  await state.openInSystemFileManager();
+  assert.deepEqual(desktopCalls, [["open", runtimeRoot], ["reveal", runtimePath("photo.png")]]);
+  assert.deepEqual(toasts, [["repository.fileManager.openInSystemFileManagerError", "error"]]);
+});
+
+test("an older desktop with no bridge methods does not offer system file manager actions", async (t) => {
+  const { state } = await workspace(t, {}, { runtimePathAccess: "desktop-local" });
+  assert.equal(state.desktopPath.value, undefined);
+  await state.openFile({ path: runtimePath("README.md") });
+  assert.equal(state.desktopPath.value, undefined);
+});
+
+test("rename and delete use server versions and deletion returns to the containing directory", async (t) => {
+  const mutations = [];
+  const oldPath = runtimePath("docs/guide.md");
+  const renamed = runtimePath("docs/new-guide.md");
+  const { state } = await workspace(t, {
+    async renameRuntimeFile(_target, input) {
+      mutations.push(input);
+      return { file: { path: renamed, content: "# Heading", version: "new-version", byteLength: 9, mode: {} } };
+    },
+    async deleteRuntimeFile(_target, input) { mutations.push(input); return {}; },
+  });
+  await state.openFile({ path: runtimePath("README.md") });
+  await state.openFile({ path: oldPath });
+  state.openRenameDialog(state.actionFile.value);
+  state.renameDestination.value = "new-guide.md";
+  await state.renameFile();
+  assert.equal(state.activeTab.value.path, renamed);
+  state.openDeleteDialog(state.actionFile.value);
+  assert.equal(mutations.length, 1);
+  await state.deleteFile();
+  assert.deepEqual(mutations, [
+    { path: oldPath, destination: renamed, expectedVersion: "version", expectedSnapshotId: `snapshot:${runtimePath("docs")}` },
+    { path: renamed, expectedVersion: "new-version", expectedSnapshotId: `snapshot:${runtimePath("docs")}`, confirm: true },
+  ]);
+  assert.equal(state.activeTab.value, undefined);
+  assert.equal(state.currentDirectoryPath.value, runtimePath("docs"));
+});
+
+test("runtime parent resolution keeps Windows drive and UNC share roots intact", () => {
+  assert.equal(runtimeFiles.parentRuntimePath("C:\\"), "C:/");
+  assert.equal(runtimeFiles.parentRuntimePath("C:\\file.txt"), "C:/");
+  assert.equal(runtimeFiles.parentRuntimePath("\\\\host\\share"), "//host/share");
+  assert.equal(runtimeFiles.parentRuntimePath("\\\\host\\share\\file.txt"), "//host/share");
+});
 
 test("the initial browser uses loaded root files and shares expanded/search state with the breadcrumb picker", async (t) => {
   const { state, calls } = await workspace(t);

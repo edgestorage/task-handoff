@@ -49,7 +49,8 @@
         :aria-label="t('navigation.search.categories')"
         @update:model-value="selectCategory"
       >
-        <ToggleGroupItem v-for="option in categories" :key="option" :value="option" size="sm" class="workbench-search-category">
+        <ToggleGroupItem v-for="option in categories" :key="option" :value="option" size="sm" class="workbench-search-category px-2 text-[13px]">
+          <component :is="icons[option]" aria-hidden="true" />
           {{ t(`navigation.search.category.${option}`) }}
         </ToggleGroupItem>
       </ToggleGroup>
@@ -58,7 +59,7 @@
 </template>
 
 <script setup lang="ts">
-import { File, History, MessageSquare, Zap } from "@lucide/vue";
+import { File, History, LayoutGrid, MessageSquare, Zap } from "@lucide/vue";
 import { ListboxFilter } from "reka-ui";
 import { nextTick, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -67,7 +68,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import type { SearchCategory, SearchGroup } from "./workbenchSearch";
+import { createWorkbenchHighlightIntent, type SearchCategory, type SearchGroup } from "./workbenchSearch";
 
 const props = defineProps<{ open: boolean; query: string; category: SearchCategory; categories: SearchCategory[]; groups: SearchGroup[]; status: string; historyAvailable?: boolean; historyBusy?: boolean; historyStatus?: string }>();
 const emit = defineEmits<{
@@ -80,9 +81,10 @@ const emit = defineEmits<{
 }>();
 const { t } = useI18n();
 const listId = useId();
-const icons = { actions: Zap, sessions: MessageSquare, files: File, history: History };
+const icons = { all: LayoutGrid, actions: Zap, sessions: MessageSquare, files: File, history: History };
 const field = ref<HTMLElement>();
 const command = ref<InstanceType<typeof Command>>();
+const highlightIntent = createWorkbenchHighlightIntent();
 
 function selectCategory(next: unknown) {
   const match = props.categories.find((option) => option === next);
@@ -92,12 +94,32 @@ function selectCategory(next: unknown) {
 function focusInput(event: Event) {
   event.preventDefault();
   field.value?.querySelector("input")?.focus();
-  command.value?.highlightFirstItem();
+  requestFirstResultHighlight();
 }
 
-watch([() => props.category, () => props.groups.map((group) => group.items.map((item) => item.id).join("\u0000")).join("\u0001")], async () => {
-  await nextTick();
-  if (props.open) command.value?.highlightFirstItem();
+function highlightFirstResultWhenReady() {
+  if (!props.open || !command.value || !highlightIntent.consume(props.groups.length > 0)) return;
+  command.value.highlightFirstItem();
+}
+
+function requestFirstResultHighlight() {
+  if (!props.open) return;
+  highlightIntent.request();
+  void nextTick(highlightFirstResultWhenReady);
+}
+
+watch(() => props.open, (open) => {
+  if (!open) {
+    highlightIntent.reset();
+    return;
+  }
+  requestFirstResultHighlight();
+}, { flush: "post" });
+
+watch([() => props.query, () => props.category], requestFirstResultHighlight, { flush: "post" });
+
+watch(() => props.groups.map((group) => group.items.map((item) => item.id).join("\u0000")).join("\u0001"), () => {
+  void nextTick(highlightFirstResultWhenReady);
 }, { flush: "post" });
 </script>
 
@@ -136,7 +158,7 @@ watch([() => props.category, () => props.groups.map((group) => group.items.map((
 .workbench-search-history-status { color: hsl(var(--muted-foreground)); font-size: 12px; }
 .workbench-search-categories { position: relative; display: flex; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-start; gap: 3px; padding: 4px; }
 .workbench-search-categories::before { position: absolute; top: 0; right: 8px; left: 8px; height: 1px; background: hsl(var(--border)); content: ""; }
-.workbench-search-categories :deep(.workbench-search-category) { min-width: 56px; padding-inline: 12px; font-size: 14px; font-weight: 400; }
+.workbench-search-categories :deep(.workbench-search-category) { font-weight: 400; }
 .workbench-search-categories :deep(.workbench-search-category[data-state="off"]:hover) { background: var(--surface-hover); color: var(--text-strong); }
 .workbench-search-categories :deep(.workbench-search-category[data-state="on"]) { background: var(--surface-active); color: var(--text-strong); font-weight: 500; }
 .workbench-search-categories :deep(.workbench-search-category:focus-visible) { background: var(--surface-active); color: var(--text-strong); }

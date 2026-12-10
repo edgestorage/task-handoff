@@ -1042,6 +1042,13 @@ async function sendSelectedSessionMessage(permissionMode?: AiSessionPermissionMo
 async function executeSelectedSessionCommand(input: AiSessionCommandInput) {
   const card = selectedCard.value;
   if (!card || aiSessionActionBusy.value) return;
+  if (input.command === "rename" && !input.argument) {
+    clearAiSessionDraft(card.session.id);
+    messageDraft.value = "";
+    messageMentionBindings.value = [];
+    if (card.session.actions?.rename === true) renameSessionTarget.value = card;
+    return;
+  }
   aiSessionActionBusy.value = true;
   try {
     const result = await executeAiSessionCommand(card.instance.id, card.session.id, input);
@@ -1487,7 +1494,7 @@ watch([() => selectedCard.value?.session.id, messageDraft, messageMentionBinding
 }
 
 .ai-board-options-separator {
-  margin: 4px -5px;
+  margin: 4px;
   background: var(--line);
 }
 

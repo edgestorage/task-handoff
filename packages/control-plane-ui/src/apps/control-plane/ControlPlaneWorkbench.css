@@ -91,6 +91,7 @@
 
 .control-plane-topbar {
   -webkit-app-region: drag;
+  --topbar-divider-color: color-mix(in srgb, var(--line-strong) 72%, transparent);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -432,7 +433,7 @@
   width: 1px;
   height: 12px;
   flex: 0 0 auto;
-  background: color-mix(in srgb, var(--line-strong) 72%, transparent);
+  background: var(--topbar-divider-color);
   margin: 0 3px 0 8px;
 }
 
@@ -1057,7 +1058,7 @@
   left: -8px;
   width: 1px;
   height: 16px;
-  background: color-mix(in srgb, var(--line) 72%, transparent);
+  background: var(--topbar-divider-color);
   transform: translateY(-50%);
 }
 
@@ -1168,7 +1169,7 @@
   height: 18px;
   flex: 0 0 1px;
   margin-left: 0;
-  background: color-mix(in srgb, var(--line) 72%, transparent);
+  background: var(--topbar-divider-color);
 }
 
 /*

@@ -113,7 +113,7 @@
     />
     <RepositoryChangesReviewTab v-else-if="session?.kind === 'repository' && session.source?.page === 'changes-review'" :instance-id="instance.id" :session="session" @open-workspace="$emit('openRepositoryWorkspace', $event)" />
     <RepositoryWorktreesTab v-else-if="session?.kind === 'repository' && session.source?.page === 'worktrees'" :instance-id="instance.id" :move-to-main-supported="supportsRepositoryWorktreeMoveToMain(instance.capabilities)" :session="session" />
-    <RepositoryWorkspaceTab v-else-if="session?.kind === 'repository'" :instance-id="instance.id" :path-search-supported="supportsRepositoryPathSearch(instance.capabilities)" :file-content-supported="supportsRepositoryFileContent(instance.capabilities)" :runtime-files-supported="supportsControlledInstanceRuntimeFiles(instance.capabilities)" :session="session" @open-workspace="$emit('openRepositoryWorkspace', $event)" />
+    <RepositoryWorkspaceTab v-else-if="session?.kind === 'repository'" :instance-id="instance.id" :path-search-supported="supportsRepositoryPathSearch(instance.capabilities)" :file-content-supported="supportsRepositoryFileContent(instance.capabilities)" :runtime-files-supported="supportsControlledInstanceRuntimeFiles(instance.capabilities)" :runtime-path-access="desktopRuntimePathAccess(instance)" :session="session" @open-workspace="$emit('openRepositoryWorkspace', $event)" />
     <ThMiniAppsCatalog
       v-else-if="session?.kind === 'th-mini-app-catalog'"
       :apps="thMiniApps"
@@ -188,6 +188,7 @@ import type { NativeNodeFolderPicker } from "../nodePath";
 import type { InstanceActionMenuBindings, InstanceContextMenuCommandEvent } from "../shared/instanceContextMenu";
 import type { SessionPaneId } from "./useActiveInstanceSessions";
 import { composerHoverMentionKey, terminalHoverMentionCandidate, useComposerHoverMentionController } from "../../../components/ai-session/hoverMention";
+import { desktopRuntimePathAccess } from "../../../components/ai-session/useAiSessionMentions";
 
 const { locale, t } = useI18n();
 

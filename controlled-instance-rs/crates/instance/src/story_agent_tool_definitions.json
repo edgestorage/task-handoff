@@ -4221,7 +4221,8 @@
                               "intervalMs": {
                                 "type": "integer",
                                 "minimum": 1000,
-                                "maximum": 9007199254740991
+                                "maximum": 9007199254740991,
+                                "description": "Interval in milliseconds (minimum 1000). The first run happens after this interval; it does not fire immediately."
                               }
                             },
                             "required": [
@@ -4229,7 +4230,8 @@
                               "scheduleKind",
                               "intervalMs"
                             ],
-                            "additionalProperties": false
+                            "additionalProperties": false,
+                            "description": "Recurring interval schedule."
                           },
                           {
                             "type": "object",
@@ -4244,12 +4246,14 @@
                               },
                               "timeOfDay": {
                                 "type": "string",
-                                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                                "description": "Local wall-clock time in HH:mm, from 00:00 through 23:59."
                               },
                               "timezone": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 120
+                                "maxLength": 120,
+                                "description": "IANA timezone such as Asia/Shanghai. Required so the server does not depend on its own timezone."
                               }
                             },
                             "required": [
@@ -4258,7 +4262,8 @@
                               "timeOfDay",
                               "timezone"
                             ],
-                            "additionalProperties": false
+                            "additionalProperties": false,
+                            "description": "Daily wall-clock schedule."
                           },
                           {
                             "type": "object",
@@ -4279,16 +4284,19 @@
                                   "type": "integer",
                                   "minimum": 0,
                                   "maximum": 6
-                                }
+                                },
+                                "description": "Weekdays to fire: 0=Sunday through 6=Saturday."
                               },
                               "timeOfDay": {
                                 "type": "string",
-                                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                                "description": "Local wall-clock time in HH:mm, from 00:00 through 23:59."
                               },
                               "timezone": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 120
+                                "maxLength": 120,
+                                "description": "IANA timezone such as Asia/Shanghai. Required so the server does not depend on its own timezone."
                               }
                             },
                             "required": [
@@ -4298,7 +4306,8 @@
                               "timeOfDay",
                               "timezone"
                             ],
-                            "additionalProperties": false
+                            "additionalProperties": false,
+                            "description": "Weekly wall-clock schedule."
                           }
                         ]
                       },
@@ -4317,7 +4326,8 @@
                               "type": "string",
                               "minLength": 1,
                               "maxLength": 4096
-                            }
+                            },
+                            "description": "Workspace-relative directories to watch recursively. Create the root before arming the rule."
                           },
                           "globs": {
                             "minItems": 1,
@@ -4327,9 +4337,11 @@
                               "type": "string",
                               "minLength": 1,
                               "maxLength": 500
-                            }
+                            },
+                            "description": "Workspace-relative glob patterns to match, for example **/result.json."
                           },
                           "ignore": {
+                            "description": "Optional workspace-relative glob patterns to ignore.",
                             "maxItems": 100,
                             "type": "array",
                             "items": {
@@ -4340,6 +4352,7 @@
                           },
                           "debounceMs": {
                             "default": 1500,
+                            "description": "Debounce window in milliseconds, 100-60000. Default 1500. The event summary lists changed files.",
                             "type": "integer",
                             "minimum": 100,
                             "maximum": 60000
@@ -4351,7 +4364,8 @@
                           "globs",
                           "debounceMs"
                         ],
-                        "additionalProperties": false
+                        "additionalProperties": false,
+                        "description": "Watch workspace files and fire when matching files change."
                       },
                       {
                         "type": "object",
@@ -4361,11 +4375,13 @@
                             "const": "ai-session"
                           },
                           "agent": {
+                            "description": "Optional source agent filter, for example codex or claude.",
                             "type": "string",
                             "minLength": 1,
                             "maxLength": 80
                           },
                           "statuses": {
+                            "description": "Optional source lifecycle filters.",
                             "maxItems": 20,
                             "type": "array",
                             "items": {
@@ -4379,6 +4395,7 @@
                             }
                           },
                           "phases": {
+                            "description": "Optional source phase filters.",
                             "maxItems": 20,
                             "type": "array",
                             "items": {
@@ -4392,12 +4409,26 @@
                                 "unknown"
                               ]
                             }
+                          },
+                          "events": {
+                            "description": "Events to observe. Omit to observe status changes. message events require a source agent with live message support.",
+                            "minItems": 1,
+                            "maxItems": 2,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "status",
+                                "message"
+                              ]
+                            }
                           }
                         },
                         "required": [
                           "type"
                         ],
-                        "additionalProperties": false
+                        "additionalProperties": false,
+                        "description": "Watch an authorized AI Session, including this Session."
                       }
                     ]
                   },
@@ -4415,7 +4446,8 @@
                       "at": {
                         "type": "string",
                         "format": "date-time",
-                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                        "description": "Absolute ISO 8601 time. A past time fires shortly after creation. The rule accepts at most one run."
                       }
                     },
                     "required": [
@@ -4423,7 +4455,8 @@
                       "scheduleKind",
                       "at"
                     ],
-                    "additionalProperties": false
+                    "additionalProperties": false,
+                    "description": "One-shot absolute schedule."
                   },
                   {
                     "type": "object",
@@ -4435,10 +4468,12 @@
                       "path": {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 4096
+                        "maxLength": 4096,
+                        "description": "Workspace-relative path to an existing executable script."
                       },
                       "args": {
                         "default": [],
+                        "description": "Arguments passed to the script.",
                         "maxItems": 100,
                         "type": "array",
                         "items": {
@@ -4446,12 +4481,18 @@
                           "maxLength": 4096
                         }
                       },
+                      "runWithInstance": {
+                        "description": "Defaults to true for new inline MCP rules. Start once when the enabled rule is created and once per subsequent instance start while the rule is active. Instance stop, pause, expiry, or removal stops the script without sending a prompt or using a run. An exit does not restart the script during the same instance run. Set false for a one-shot script. Templates retain their saved setting; rules saved without this field run once.",
+                        "type": "boolean"
+                      },
                       "timeoutMs": {
+                        "description": "Optional maximum script runtime in milliseconds (minimum 1000). If omitted, an instance-lifetime script has no runtime timeout; a one-shot script defaults to 600000.",
                         "type": "integer",
                         "minimum": 1000,
-                        "description": "Maximum run time in milliseconds, minimum 1000, with no fixed upper bound. Default 600000. Choose an upper limit sized to the expected wait. The script runs once per rule creation; re-arm or use file-change for longer monitoring."
+                        "maximum": 9007199254740991
                       },
                       "maxOutputBytes": {
+                        "description": "Maximum captured stdout/stderr bytes, 1024-10000000. Default 65536. Exit 0 fires with output in {{event.summary}}; exit 2 settles silently as skipped.",
                         "type": "integer",
                         "minimum": 1024,
                         "maximum": 10000000
@@ -4462,7 +4503,8 @@
                       "path",
                       "args"
                     ],
-                    "additionalProperties": false
+                    "additionalProperties": false,
+                    "description": "Run a workspace script; its exit code controls whether the action fires. Use runWithInstance for long-lived listeners that should start again when the instance starts."
                   }
                 ]
               },
@@ -4472,18 +4514,21 @@
                   "promptTemplate": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 20000
+                    "maxLength": 20000,
+                    "description": "Prompt delivered as a user message. Supports {{trigger.sessionTriggerId}}, {{trigger.name}}, {{trigger.configHash}}, {{event.type}}, and {{event.summary}}. Make it idempotent and state whether the agent should reply or stay quiet."
                   }
                 },
                 "required": [
                   "promptTemplate"
                 ],
-                "additionalProperties": false
+                "additionalProperties": false,
+                "description": "Action prompt for the receiving Session."
               },
               "policy": {
                 "type": "object",
                 "properties": {
                   "cooldownMs": {
+                    "description": "Minimum interval between accepted runs in milliseconds, up to 86400000.",
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 86400000
@@ -4492,15 +4537,18 @@
                     "default": 1,
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 20
+                    "maximum": 20,
+                    "description": "Maximum concurrent runs, 1-20. Default 1."
                   },
                   "whenBusy": {
                     "default": "skip",
                     "type": "string",
                     "enum": [
                       "skip",
-                      "queue"
-                    ]
+                      "queue",
+                      "steer"
+                    ],
+                    "description": "skip drops a run while the trigger concurrency limit is reached; queue preserves it for the next slot. steer sends the prompt into the receiving Session's active turn or starts a new turn if idle. steer still skips when all trigger execution slots are full and fails without queueing if the active provider cannot steer. Default skip."
                   }
                 },
                 "required": [
@@ -4650,7 +4698,7 @@
   },
   {
     "name": "set_session_trigger",
-    "description": "Create, apply, or patch an automation rule that sends a prompt back into the current AI Session when its source fires. Omit templateId and sessionTriggerId to create an inline temporary rule with name, source, and action. templateId applies a stored template and cannot be combined with inline fields. sessionTriggerId patches an existing rule; provide at least one editable field, and the target cannot change. target, providerSessionId, sessionId, instanceId, and clientRequestId are model-owned and rejected. The prompt is delivered as a user message and supports the placeholders documented on action.promptTemplate; make it idempotent and state whether the agent should reply or stay quiet. Source timing, path, payload, policy, and run-limit constraints are documented on the input fields. Tool-call retries are idempotent; an unchanged patch reports updated=false, and a settled temporary task is not recreated.",
+    "description": "Create, apply, or patch an automation rule that sends a prompt back into the current AI Session when its source fires. Use a trigger when waiting for a long-running operation or when the wait time is not known in advance. Omit templateId and sessionTriggerId to create an inline temporary rule with name, source, and action. New inline script rules default to source.runWithInstance=true: start now and on later instance starts while active, and stop quietly with the instance. For a one-shot script set source.runWithInstance=false. A natural exit does not restart the script immediately. policy.whenBusy accepts skip, queue, or steer (default skip). Use steer to inject the prompt into the current turn if busy, or start a turn if idle. It respects cooldown and concurrency limits, skips when no execution slot is free, and fails without queueing if the active provider cannot steer. templateId applies a stored template and cannot be combined with inline fields. sessionTriggerId patches an existing rule; provide at least one editable field, and the target cannot change. target, providerSessionId, sessionId, instanceId, and clientRequestId are model-owned and rejected. The prompt is delivered as a user message and supports the placeholders documented on action.promptTemplate; make it idempotent and state whether the agent should reply or stay quiet. Source timing, path, payload, policy, and run-limit constraints are documented on the input fields. Tool-call retries are idempotent; an unchanged patch reports updated=false, and a settled temporary task is not recreated.",
     "inputSchema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
@@ -4662,9 +4710,9 @@
           "description": "Human-readable rule name, at most 160 characters."
         },
         "description": {
+          "description": "Optional rule description, at most 1000 characters.",
           "type": "string",
-          "maxLength": 1000,
-          "description": "Optional rule description, at most 1000 characters."
+          "maxLength": 1000
         },
         "source": {
           "anyOf": [
@@ -4693,10 +4741,8 @@
                       },
                       "required": [
                         "type",
-                        "scheduleKind",
                         "intervalMs"
                       ],
-                      "additionalProperties": false,
                       "description": "Recurring interval schedule."
                     },
                     {
@@ -4728,7 +4774,6 @@
                         "timeOfDay",
                         "timezone"
                       ],
-                      "additionalProperties": false,
                       "description": "Daily wall-clock schedule."
                     },
                     {
@@ -4772,7 +4817,6 @@
                         "timeOfDay",
                         "timezone"
                       ],
-                      "additionalProperties": false,
                       "description": "Weekly wall-clock schedule."
                     }
                   ]
@@ -4807,30 +4851,28 @@
                       "description": "Workspace-relative glob patterns to match, for example **/result.json."
                     },
                     "ignore": {
+                      "description": "Optional workspace-relative glob patterns to ignore.",
                       "maxItems": 100,
                       "type": "array",
                       "items": {
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 500
-                      },
-                      "description": "Optional workspace-relative glob patterns to ignore."
+                      }
                     },
                     "debounceMs": {
                       "default": 1500,
+                      "description": "Debounce window in milliseconds, 100-60000. Default 1500. The event summary lists changed files.",
                       "type": "integer",
                       "minimum": 100,
-                      "maximum": 60000,
-                      "description": "Debounce window in milliseconds, 100-60000. Default 1500. The event summary lists changed files."
+                      "maximum": 60000
                     }
                   },
                   "required": [
                     "type",
                     "roots",
-                    "globs",
-                    "debounceMs"
+                    "globs"
                   ],
-                  "additionalProperties": false,
                   "description": "Watch workspace files and fire when matching files change."
                 },
                 {
@@ -4841,12 +4883,13 @@
                       "const": "ai-session"
                     },
                     "agent": {
+                      "description": "Optional source agent filter, for example codex or claude.",
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 80,
-                      "description": "Optional source agent filter, for example codex or claude."
+                      "maxLength": 80
                     },
                     "statuses": {
+                      "description": "Optional source lifecycle filters.",
                       "maxItems": 20,
                       "type": "array",
                       "items": {
@@ -4857,10 +4900,10 @@
                           "idle",
                           "failed"
                         ]
-                      },
-                      "description": "Optional source lifecycle filters."
+                      }
                     },
                     "phases": {
+                      "description": "Optional source phase filters.",
                       "maxItems": 20,
                       "type": "array",
                       "items": {
@@ -4873,10 +4916,10 @@
                           "responding",
                           "unknown"
                         ]
-                      },
-                      "description": "Optional source phase filters."
+                      }
                     },
                     "events": {
+                      "description": "Events to observe. Omit to observe status changes. message events require a source agent with live message support.",
                       "minItems": 1,
                       "maxItems": 2,
                       "type": "array",
@@ -4886,14 +4929,12 @@
                           "status",
                           "message"
                         ]
-                      },
-                      "description": "Events to observe. Omit to observe status changes. message events require a source agent with live message support."
+                      }
                     }
                   },
                   "required": [
                     "type"
                   ],
-                  "additionalProperties": false,
                   "description": "Watch an authorized AI Session, including this Session."
                 }
               ]
@@ -4921,7 +4962,6 @@
                 "scheduleKind",
                 "at"
               ],
-              "additionalProperties": false,
               "description": "One-shot absolute schedule."
             },
             {
@@ -4939,33 +4979,36 @@
                 },
                 "args": {
                   "default": [],
+                  "description": "Arguments passed to the script.",
                   "maxItems": 100,
                   "type": "array",
                   "items": {
                     "type": "string",
                     "maxLength": 4096
-                  },
-                  "description": "Arguments passed to the script."
+                  }
+                },
+                "runWithInstance": {
+                  "description": "Defaults to true for new inline MCP rules. Start once when the enabled rule is created and once per subsequent instance start while the rule is active. Instance stop, pause, expiry, or removal stops the script without sending a prompt or using a run. An exit does not restart the script during the same instance run. Set false for a one-shot script. Templates retain their saved setting; rules saved without this field run once.",
+                  "type": "boolean"
                 },
                 "timeoutMs": {
+                  "description": "Optional maximum script runtime in milliseconds (minimum 1000). If omitted, an instance-lifetime script has no runtime timeout; a one-shot script defaults to 600000.",
                   "type": "integer",
                   "minimum": 1000,
-                  "description": "Maximum run time in milliseconds, minimum 1000, with no fixed upper bound. Default 600000. Choose an upper limit sized to the expected wait. The script runs once per rule creation; re-arm or use file-change for longer monitoring."
+                  "maximum": 9007199254740991
                 },
                 "maxOutputBytes": {
+                  "description": "Maximum captured stdout/stderr bytes, 1024-10000000. Default 65536. Exit 0 fires with output in {{event.summary}}; exit 2 settles silently as skipped.",
                   "type": "integer",
                   "minimum": 1024,
-                  "maximum": 10000000,
-                  "description": "Maximum captured stdout/stderr bytes, 1024-10000000. Default 65536. Exit 0 fires with output in {{event.summary}}; exit 2 settles silently as skipped."
+                  "maximum": 10000000
                 }
               },
               "required": [
                 "type",
-                "path",
-                "args"
+                "path"
               ],
-              "additionalProperties": false,
-              "description": "Run a workspace script once per rule creation; its exit code controls whether the action fires."
+              "description": "Run a workspace script; its exit code controls whether the action fires. Use runWithInstance for long-lived listeners that should start again when the instance starts."
             }
           ],
           "description": "What event fires the rule. Provide exactly one source."
@@ -4983,39 +5026,37 @@
           "required": [
             "promptTemplate"
           ],
-          "additionalProperties": false,
           "description": "Action prompt for the receiving Session."
         },
         "policy": {
+          "description": "Run gating and delivery policy. Use whenBusy=queue to preserve events when the trigger has no free execution slots.",
           "type": "object",
           "properties": {
             "cooldownMs": {
+              "description": "Minimum interval between accepted runs in milliseconds, up to 86400000.",
               "type": "integer",
               "minimum": 0,
-              "maximum": 86400000,
-              "description": "Minimum interval between accepted runs in milliseconds, up to 86400000."
+              "maximum": 86400000
             },
             "maxConcurrentRuns": {
-              "default": 1,
               "type": "integer",
               "minimum": 1,
               "maximum": 20,
               "description": "Maximum concurrent runs, 1-20. Default 1."
             },
             "whenBusy": {
-              "default": "skip",
               "type": "string",
               "enum": [
                 "skip",
-                "queue"
+                "queue",
+                "steer"
               ],
-              "description": "skip drops a run while the concurrency limit is reached; queue preserves it for the next slot. Default skip."
+              "description": "skip drops a run while the trigger concurrency limit is reached; queue preserves it for the next slot. steer sends the prompt into the receiving Session's active turn or starts a new turn if idle. steer still skips when all trigger execution slots are full and fails without queueing if the active provider cannot steer. Default skip."
             }
-          },
-          "additionalProperties": false,
-          "description": "Run gating policy. Use queue when an event must not be dropped."
+          }
         },
         "sourceRef": {
+          "description": "Only valid for ai-session sources. Omit to observe this Session, or select another Session in the same Story that this Session may read.",
           "type": "object",
           "properties": {
             "instanceId": {
@@ -5032,33 +5073,31 @@
           "required": [
             "instanceId",
             "sessionId"
-          ],
-          "additionalProperties": false,
-          "description": "Only valid for ai-session sources. Omit to observe this Session, or select another Session in the same Story that this Session may read."
+          ]
         },
         "maxRuns": {
+          "description": "Optional cap on accepted runs, 1-1000000. Busy, cooldown, and terminal skips do not consume it.",
           "type": "integer",
           "minimum": 1,
-          "maximum": 1000000,
-          "description": "Optional cap on accepted runs, 1-1000000. Busy, cooldown, and terminal skips do not consume it."
+          "maximum": 1000000
         },
         "expiresAt": {
+          "description": "Optional absolute ISO 8601 deadline. Expired rules stop firing and are omitted from list_session_triggers.",
           "type": "string",
           "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
-          "description": "Optional absolute ISO 8601 deadline. Expired rules stop firing and are omitted from list_session_triggers."
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
         },
         "templateId": {
+          "description": "Apply a stored trigger template. Cannot be combined with inline definition fields or sessionTriggerId.",
           "type": "string",
           "minLength": 1,
-          "maxLength": 160,
-          "description": "Apply a stored trigger template. Cannot be combined with inline definition fields or sessionTriggerId."
+          "maxLength": 160
         },
         "sessionTriggerId": {
+          "description": "Patch an existing rule owned by this Session. Provide at least one editable field; target identity cannot be changed.",
           "type": "string",
           "minLength": 1,
-          "maxLength": 160,
-          "description": "Patch an existing rule owned by this Session. Provide at least one editable field; target identity cannot be changed."
+          "maxLength": 160
         }
       },
       "additionalProperties": false
@@ -5174,7 +5213,8 @@
                                   "intervalMs": {
                                     "type": "integer",
                                     "minimum": 1000,
-                                    "maximum": 9007199254740991
+                                    "maximum": 9007199254740991,
+                                    "description": "Interval in milliseconds (minimum 1000). The first run happens after this interval; it does not fire immediately."
                                   }
                                 },
                                 "required": [
@@ -5182,7 +5222,8 @@
                                   "scheduleKind",
                                   "intervalMs"
                                 ],
-                                "additionalProperties": false
+                                "additionalProperties": false,
+                                "description": "Recurring interval schedule."
                               },
                               {
                                 "type": "object",
@@ -5197,12 +5238,14 @@
                                   },
                                   "timeOfDay": {
                                     "type": "string",
-                                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                                    "description": "Local wall-clock time in HH:mm, from 00:00 through 23:59."
                                   },
                                   "timezone": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 120
+                                    "maxLength": 120,
+                                    "description": "IANA timezone such as Asia/Shanghai. Required so the server does not depend on its own timezone."
                                   }
                                 },
                                 "required": [
@@ -5211,7 +5254,8 @@
                                   "timeOfDay",
                                   "timezone"
                                 ],
-                                "additionalProperties": false
+                                "additionalProperties": false,
+                                "description": "Daily wall-clock schedule."
                               },
                               {
                                 "type": "object",
@@ -5232,16 +5276,19 @@
                                       "type": "integer",
                                       "minimum": 0,
                                       "maximum": 6
-                                    }
+                                    },
+                                    "description": "Weekdays to fire: 0=Sunday through 6=Saturday."
                                   },
                                   "timeOfDay": {
                                     "type": "string",
-                                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                                    "description": "Local wall-clock time in HH:mm, from 00:00 through 23:59."
                                   },
                                   "timezone": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 120
+                                    "maxLength": 120,
+                                    "description": "IANA timezone such as Asia/Shanghai. Required so the server does not depend on its own timezone."
                                   }
                                 },
                                 "required": [
@@ -5251,7 +5298,8 @@
                                   "timeOfDay",
                                   "timezone"
                                 ],
-                                "additionalProperties": false
+                                "additionalProperties": false,
+                                "description": "Weekly wall-clock schedule."
                               }
                             ]
                           },
@@ -5270,7 +5318,8 @@
                                   "type": "string",
                                   "minLength": 1,
                                   "maxLength": 4096
-                                }
+                                },
+                                "description": "Workspace-relative directories to watch recursively. Create the root before arming the rule."
                               },
                               "globs": {
                                 "minItems": 1,
@@ -5280,9 +5329,11 @@
                                   "type": "string",
                                   "minLength": 1,
                                   "maxLength": 500
-                                }
+                                },
+                                "description": "Workspace-relative glob patterns to match, for example **/result.json."
                               },
                               "ignore": {
+                                "description": "Optional workspace-relative glob patterns to ignore.",
                                 "maxItems": 100,
                                 "type": "array",
                                 "items": {
@@ -5293,6 +5344,7 @@
                               },
                               "debounceMs": {
                                 "default": 1500,
+                                "description": "Debounce window in milliseconds, 100-60000. Default 1500. The event summary lists changed files.",
                                 "type": "integer",
                                 "minimum": 100,
                                 "maximum": 60000
@@ -5304,7 +5356,8 @@
                               "globs",
                               "debounceMs"
                             ],
-                            "additionalProperties": false
+                            "additionalProperties": false,
+                            "description": "Watch workspace files and fire when matching files change."
                           },
                           {
                             "type": "object",
@@ -5314,11 +5367,13 @@
                                 "const": "ai-session"
                               },
                               "agent": {
+                                "description": "Optional source agent filter, for example codex or claude.",
                                 "type": "string",
                                 "minLength": 1,
                                 "maxLength": 80
                               },
                               "statuses": {
+                                "description": "Optional source lifecycle filters.",
                                 "maxItems": 20,
                                 "type": "array",
                                 "items": {
@@ -5332,6 +5387,7 @@
                                 }
                               },
                               "phases": {
+                                "description": "Optional source phase filters.",
                                 "maxItems": 20,
                                 "type": "array",
                                 "items": {
@@ -5347,6 +5403,7 @@
                                 }
                               },
                               "events": {
+                                "description": "Events to observe. Omit to observe status changes. message events require a source agent with live message support.",
                                 "minItems": 1,
                                 "maxItems": 2,
                                 "type": "array",
@@ -5362,7 +5419,8 @@
                             "required": [
                               "type"
                             ],
-                            "additionalProperties": false
+                            "additionalProperties": false,
+                            "description": "Watch an authorized AI Session, including this Session."
                           }
                         ]
                       },
@@ -5380,7 +5438,8 @@
                           "at": {
                             "type": "string",
                             "format": "date-time",
-                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                            "description": "Absolute ISO 8601 time. A past time fires shortly after creation. The rule accepts at most one run."
                           }
                         },
                         "required": [
@@ -5388,7 +5447,8 @@
                           "scheduleKind",
                           "at"
                         ],
-                        "additionalProperties": false
+                        "additionalProperties": false,
+                        "description": "One-shot absolute schedule."
                       },
                       {
                         "type": "object",
@@ -5400,10 +5460,12 @@
                           "path": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 4096
+                            "maxLength": 4096,
+                            "description": "Workspace-relative path to an existing executable script."
                           },
                           "args": {
                             "default": [],
+                            "description": "Arguments passed to the script.",
                             "maxItems": 100,
                             "type": "array",
                             "items": {
@@ -5411,12 +5473,18 @@
                               "maxLength": 4096
                             }
                           },
+                          "runWithInstance": {
+                            "description": "Defaults to true for new inline MCP rules. Start once when the enabled rule is created and once per subsequent instance start while the rule is active. Instance stop, pause, expiry, or removal stops the script without sending a prompt or using a run. An exit does not restart the script during the same instance run. Set false for a one-shot script. Templates retain their saved setting; rules saved without this field run once.",
+                            "type": "boolean"
+                          },
                           "timeoutMs": {
+                            "description": "Optional maximum script runtime in milliseconds (minimum 1000). If omitted, an instance-lifetime script has no runtime timeout; a one-shot script defaults to 600000.",
                             "type": "integer",
                             "minimum": 1000,
-                            "description": "Maximum run time in milliseconds, minimum 1000, with no fixed upper bound. Default 600000. Choose an upper limit sized to the expected wait. The script runs once per rule creation; re-arm or use file-change for longer monitoring."
+                            "maximum": 9007199254740991
                           },
                           "maxOutputBytes": {
+                            "description": "Maximum captured stdout/stderr bytes, 1024-10000000. Default 65536. Exit 0 fires with output in {{event.summary}}; exit 2 settles silently as skipped.",
                             "type": "integer",
                             "minimum": 1024,
                             "maximum": 10000000
@@ -5427,7 +5495,8 @@
                           "path",
                           "args"
                         ],
-                        "additionalProperties": false
+                        "additionalProperties": false,
+                        "description": "Run a workspace script; its exit code controls whether the action fires. Use runWithInstance for long-lived listeners that should start again when the instance starts."
                       }
                     ]
                   },
@@ -5437,18 +5506,21 @@
                       "promptTemplate": {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 20000
+                        "maxLength": 20000,
+                        "description": "Prompt delivered as a user message. Supports {{trigger.sessionTriggerId}}, {{trigger.name}}, {{trigger.configHash}}, {{event.type}}, and {{event.summary}}. Make it idempotent and state whether the agent should reply or stay quiet."
                       }
                     },
                     "required": [
                       "promptTemplate"
                     ],
-                    "additionalProperties": false
+                    "additionalProperties": false,
+                    "description": "Action prompt for the receiving Session."
                   },
                   "policy": {
                     "type": "object",
                     "properties": {
                       "cooldownMs": {
+                        "description": "Minimum interval between accepted runs in milliseconds, up to 86400000.",
                         "type": "integer",
                         "minimum": 0,
                         "maximum": 86400000
@@ -5457,15 +5529,18 @@
                         "default": 1,
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 20
+                        "maximum": 20,
+                        "description": "Maximum concurrent runs, 1-20. Default 1."
                       },
                       "whenBusy": {
                         "default": "skip",
                         "type": "string",
                         "enum": [
                           "skip",
-                          "queue"
-                        ]
+                          "queue",
+                          "steer"
+                        ],
+                        "description": "skip drops a run while the trigger concurrency limit is reached; queue preserves it for the next slot. steer sends the prompt into the receiving Session's active turn or starts a new turn if idle. steer still skips when all trigger execution slots are full and fails without queueing if the active provider cannot steer. Default skip."
                       }
                     },
                     "required": [
@@ -5750,7 +5825,8 @@
                                   "intervalMs": {
                                     "type": "integer",
                                     "minimum": 1000,
-                                    "maximum": 9007199254740991
+                                    "maximum": 9007199254740991,
+                                    "description": "Interval in milliseconds (minimum 1000). The first run happens after this interval; it does not fire immediately."
                                   }
                                 },
                                 "required": [
@@ -5758,7 +5834,8 @@
                                   "scheduleKind",
                                   "intervalMs"
                                 ],
-                                "additionalProperties": false
+                                "additionalProperties": false,
+                                "description": "Recurring interval schedule."
                               },
                               {
                                 "type": "object",
@@ -5773,12 +5850,14 @@
                                   },
                                   "timeOfDay": {
                                     "type": "string",
-                                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                                    "description": "Local wall-clock time in HH:mm, from 00:00 through 23:59."
                                   },
                                   "timezone": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 120
+                                    "maxLength": 120,
+                                    "description": "IANA timezone such as Asia/Shanghai. Required so the server does not depend on its own timezone."
                                   }
                                 },
                                 "required": [
@@ -5787,7 +5866,8 @@
                                   "timeOfDay",
                                   "timezone"
                                 ],
-                                "additionalProperties": false
+                                "additionalProperties": false,
+                                "description": "Daily wall-clock schedule."
                               },
                               {
                                 "type": "object",
@@ -5808,16 +5888,19 @@
                                       "type": "integer",
                                       "minimum": 0,
                                       "maximum": 6
-                                    }
+                                    },
+                                    "description": "Weekdays to fire: 0=Sunday through 6=Saturday."
                                   },
                                   "timeOfDay": {
                                     "type": "string",
-                                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                                    "description": "Local wall-clock time in HH:mm, from 00:00 through 23:59."
                                   },
                                   "timezone": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 120
+                                    "maxLength": 120,
+                                    "description": "IANA timezone such as Asia/Shanghai. Required so the server does not depend on its own timezone."
                                   }
                                 },
                                 "required": [
@@ -5827,7 +5910,8 @@
                                   "timeOfDay",
                                   "timezone"
                                 ],
-                                "additionalProperties": false
+                                "additionalProperties": false,
+                                "description": "Weekly wall-clock schedule."
                               }
                             ]
                           },
@@ -5846,7 +5930,8 @@
                                   "type": "string",
                                   "minLength": 1,
                                   "maxLength": 4096
-                                }
+                                },
+                                "description": "Workspace-relative directories to watch recursively. Create the root before arming the rule."
                               },
                               "globs": {
                                 "minItems": 1,
@@ -5856,9 +5941,11 @@
                                   "type": "string",
                                   "minLength": 1,
                                   "maxLength": 500
-                                }
+                                },
+                                "description": "Workspace-relative glob patterns to match, for example **/result.json."
                               },
                               "ignore": {
+                                "description": "Optional workspace-relative glob patterns to ignore.",
                                 "maxItems": 100,
                                 "type": "array",
                                 "items": {
@@ -5869,6 +5956,7 @@
                               },
                               "debounceMs": {
                                 "default": 1500,
+                                "description": "Debounce window in milliseconds, 100-60000. Default 1500. The event summary lists changed files.",
                                 "type": "integer",
                                 "minimum": 100,
                                 "maximum": 60000
@@ -5880,7 +5968,8 @@
                               "globs",
                               "debounceMs"
                             ],
-                            "additionalProperties": false
+                            "additionalProperties": false,
+                            "description": "Watch workspace files and fire when matching files change."
                           },
                           {
                             "type": "object",
@@ -5890,11 +5979,13 @@
                                 "const": "ai-session"
                               },
                               "agent": {
+                                "description": "Optional source agent filter, for example codex or claude.",
                                 "type": "string",
                                 "minLength": 1,
                                 "maxLength": 80
                               },
                               "statuses": {
+                                "description": "Optional source lifecycle filters.",
                                 "maxItems": 20,
                                 "type": "array",
                                 "items": {
@@ -5908,6 +5999,7 @@
                                 }
                               },
                               "phases": {
+                                "description": "Optional source phase filters.",
                                 "maxItems": 20,
                                 "type": "array",
                                 "items": {
@@ -5923,6 +6015,7 @@
                                 }
                               },
                               "events": {
+                                "description": "Events to observe. Omit to observe status changes. message events require a source agent with live message support.",
                                 "minItems": 1,
                                 "maxItems": 2,
                                 "type": "array",
@@ -5938,7 +6031,8 @@
                             "required": [
                               "type"
                             ],
-                            "additionalProperties": false
+                            "additionalProperties": false,
+                            "description": "Watch an authorized AI Session, including this Session."
                           }
                         ]
                       },
@@ -5956,7 +6050,8 @@
                           "at": {
                             "type": "string",
                             "format": "date-time",
-                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                            "description": "Absolute ISO 8601 time. A past time fires shortly after creation. The rule accepts at most one run."
                           }
                         },
                         "required": [
@@ -5964,7 +6059,8 @@
                           "scheduleKind",
                           "at"
                         ],
-                        "additionalProperties": false
+                        "additionalProperties": false,
+                        "description": "One-shot absolute schedule."
                       },
                       {
                         "type": "object",
@@ -5976,10 +6072,12 @@
                           "path": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 4096
+                            "maxLength": 4096,
+                            "description": "Workspace-relative path to an existing executable script."
                           },
                           "args": {
                             "default": [],
+                            "description": "Arguments passed to the script.",
                             "maxItems": 100,
                             "type": "array",
                             "items": {
@@ -5987,12 +6085,18 @@
                               "maxLength": 4096
                             }
                           },
+                          "runWithInstance": {
+                            "description": "Defaults to true for new inline MCP rules. Start once when the enabled rule is created and once per subsequent instance start while the rule is active. Instance stop, pause, expiry, or removal stops the script without sending a prompt or using a run. An exit does not restart the script during the same instance run. Set false for a one-shot script. Templates retain their saved setting; rules saved without this field run once.",
+                            "type": "boolean"
+                          },
                           "timeoutMs": {
+                            "description": "Optional maximum script runtime in milliseconds (minimum 1000). If omitted, an instance-lifetime script has no runtime timeout; a one-shot script defaults to 600000.",
                             "type": "integer",
                             "minimum": 1000,
-                            "description": "Maximum run time in milliseconds, minimum 1000, with no fixed upper bound. Default 600000. Choose an upper limit sized to the expected wait. The script runs once per rule creation; re-arm or use file-change for longer monitoring."
+                            "maximum": 9007199254740991
                           },
                           "maxOutputBytes": {
+                            "description": "Maximum captured stdout/stderr bytes, 1024-10000000. Default 65536. Exit 0 fires with output in {{event.summary}}; exit 2 settles silently as skipped.",
                             "type": "integer",
                             "minimum": 1024,
                             "maximum": 10000000
@@ -6003,7 +6107,8 @@
                           "path",
                           "args"
                         ],
-                        "additionalProperties": false
+                        "additionalProperties": false,
+                        "description": "Run a workspace script; its exit code controls whether the action fires. Use runWithInstance for long-lived listeners that should start again when the instance starts."
                       }
                     ]
                   },
@@ -6013,18 +6118,21 @@
                       "promptTemplate": {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 20000
+                        "maxLength": 20000,
+                        "description": "Prompt delivered as a user message. Supports {{trigger.sessionTriggerId}}, {{trigger.name}}, {{trigger.configHash}}, {{event.type}}, and {{event.summary}}. Make it idempotent and state whether the agent should reply or stay quiet."
                       }
                     },
                     "required": [
                       "promptTemplate"
                     ],
-                    "additionalProperties": false
+                    "additionalProperties": false,
+                    "description": "Action prompt for the receiving Session."
                   },
                   "policy": {
                     "type": "object",
                     "properties": {
                       "cooldownMs": {
+                        "description": "Minimum interval between accepted runs in milliseconds, up to 86400000.",
                         "type": "integer",
                         "minimum": 0,
                         "maximum": 86400000
@@ -6033,15 +6141,18 @@
                         "default": 1,
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 20
+                        "maximum": 20,
+                        "description": "Maximum concurrent runs, 1-20. Default 1."
                       },
                       "whenBusy": {
                         "default": "skip",
                         "type": "string",
                         "enum": [
                           "skip",
-                          "queue"
-                        ]
+                          "queue",
+                          "steer"
+                        ],
+                        "description": "skip drops a run while the trigger concurrency limit is reached; queue preserves it for the next slot. steer sends the prompt into the receiving Session's active turn or starts a new turn if idle. steer still skips when all trigger execution slots are full and fails without queueing if the active provider cannot steer. Default skip."
                       }
                     },
                     "required": [

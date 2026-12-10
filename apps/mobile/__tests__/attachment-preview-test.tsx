@@ -332,6 +332,19 @@ test('renders turn-body images and files above the prompt without requesting his
 
 const imageActivity = { id: 'item/image', turnId: 'turn/image', type: 'activity', activityKind: 'imageView', title: 'Viewed image', status: 'completed', paths: ['/tmp/tool-image.png'] } as const;
 
+test('tool image preview rows use the same layout as command rows', async () => {
+  const client = createControlPlaneClient({ request: jest.fn() });
+  const screen = await render(<SessionMediaContext.Provider value={{ client, instanceId: 'instance', sessionId: 'session' }}>
+    <TimelineActivityGroup summaryVisible={false} activities={[
+      { ...imageActivity, paths: [...imageActivity.paths] },
+      { id: 'command', turnId: imageActivity.turnId, type: 'activity', activityKind: 'commandExecution', title: 'Command', status: 'completed', input: 'ls' },
+    ]} />
+  </SessionMediaContext.Provider>);
+  const preview = screen.getByRole('button', { name: 'Preview tool-image.png' });
+  const command = screen.getByRole('button', { name: /Ran command/ });
+  expect(StyleSheet.flatten(preview.props.style)).toEqual(StyleSheet.flatten(command.props.style));
+});
+
 test.each(['history', 'current'] as const)('%s tool images open the attachment viewer and only download on tap', async (source) => {
   const requestBinary = jest.fn().mockResolvedValue({ body: new Uint8Array([1, 2, 3]), contentType: 'image/png' });
   const client = createControlPlaneClient({ request: jest.fn(), requestBinary });

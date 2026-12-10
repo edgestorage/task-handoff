@@ -4,6 +4,18 @@ import test from "node:test";
 
 const workspaceUrl = new URL("../src/apps/control-plane/instance-detail/RepositoryWorkspace.vue", import.meta.url);
 
+test("the toolbar exposes parent navigation and keeps file commands in the portal menu", async () => {
+  const workspace = await readFile(workspaceUrl, "utf8");
+  const head = workspace.slice(workspace.indexOf("<header"), workspace.indexOf("</header>"));
+  const menu = head.slice(head.indexOf("<DropdownMenuContent"), head.indexOf("</DropdownMenuContent>"));
+
+  assert.match(head, /:disabled="!parentDirectoryPath[^\"]*"[\s\S]*@click="goToParentDirectory"/);
+  for (const action of ["openInSystemFileManager", "copyCurrentPath", "openChangesReview", "openRenameDialog", "openDeleteDialog"]) {
+    assert.match(menu, new RegExp(`@select="${action}`));
+    assert.doesNotMatch(head, new RegExp(`@click="${action}`));
+  }
+});
+
 test("repository path bar hides the scrollbar while retaining direct wheel scrolling", async () => {
   const workspace = await readFile(workspaceUrl, "utf8");
 

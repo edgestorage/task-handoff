@@ -35,3 +35,30 @@ test("queue item count changes animate dynamic row height", () => {
   assert.match(queue, /\.ai-session-queue-item-enter-from,[\s\S]*?\.ai-session-queue-item-leave-to \{[\s\S]*?grid-template-rows: 0fr;/);
   assert.match(queue, /prefers-reduced-motion[\s\S]*?\.ai-session-detail-queue-item-shell/);
 });
+
+test("latest turn height reclaim animates instead of snapping", () => {
+  const result = source("components/ai-session/AiSessionResult.vue");
+
+  assert.match(result, /animateHeightReclaim/);
+  assert.match(result, /if \(enabled && nextHeight < previousHeight\)/);
+  assert.match(result, /getComputedStyle\(turnElement\.value\)\.minHeight/);
+  assert.match(result, /prefersReducedMotion\(\)/);
+  assert.match(result, /cancelHeightReclaim\(\)/);
+});
+
+test("height reclaim keeps the virtualizer scroll suppression active until the animation ends", () => {
+  const result = source("components/ai-session/AiSessionResult.vue");
+  const timeline = source("components/ai-session/AiSessionTimelineView.vue");
+
+  assert.match(result, /layoutAnimationStart: \[\]/);
+  assert.match(result, /layoutAnimationEnd: \[\]/);
+  assert.match(result, /beginHeightReclaimLayout\(\)/);
+  assert.match(result, /endHeightReclaimLayout\(\)/);
+  assert.match(result, /releaseHeightReclaimAnchor\(\) \{\n[\s\S]*?endHeightReclaimLayout\(\)/);
+
+  assert.match(timeline, /@layout-animation-start="beginLayoutAnimation"/);
+  assert.match(timeline, /@layout-animation-end="endLayoutAnimation"/);
+  assert.match(timeline, /layoutAnimationCount/);
+  assert.match(timeline, /shouldAdjustScrollPositionOnItemSizeChange = active \? \(\) => false : undefined/);
+  assert.match(timeline, /anchorTo: scrollAdjustmentSuppressed\.value \? "start" : VIRTUALIZER_ANCHOR/);
+});

@@ -8,12 +8,14 @@ import {
 } from "@task-handoff/protocol/control-plane";
 import { INSTANCE_SHELL_PROTOCOL_VERSION } from "@task-handoff/protocol/instance-shell";
 import {
+  directoryTriggerCapabilities,
   supportsDirectoryInstanceShell,
   supportsDirectoryThMiniApps,
   supportsDirectoryThctlInstanceConnections,
 } from "@task-handoff/protocol/control-plane-directory";
 import { TH_MINI_APP_PROTOCOL_VERSION } from "@task-handoff/protocol/th-mini-apps";
 import { THCTL_INSTANCE_CONNECTIONS_PROTOCOL_VERSION } from "@task-handoff/protocol/thctl-instance-connections";
+import { TriggerCapabilitiesSchema } from "@task-handoff/protocol/triggers";
 import { InstanceBoardReader } from "../src/control-plane/instances/board-reader.ts";
 import { publicInstanceDirectory } from "../src/control-plane/public-records.ts";
 
@@ -152,4 +154,19 @@ test("public instance directory preserves the additive thctl connection capabili
   assert.deepEqual(directory.capabilities.thctlInstanceConnections, thctlInstanceConnections);
   assert.equal(supportsDirectoryThctlInstanceConnections(directory.capabilities), true);
   assert.equal(supportsDirectoryThctlInstanceConnections({}), false);
+});
+
+test("public instance directory preserves the additive trigger capability", () => {
+  const triggers = TriggerCapabilitiesSchema.parse({
+    revisionedEvents: true,
+    sessionPresence: true,
+    sessionTriggers: true,
+    templates: true,
+  });
+  const directory = publicInstanceDirectory(board(node(), instance({
+    capabilities: { features: { triggers } },
+  })));
+
+  assert.deepEqual(directory.capabilities.triggers, triggers);
+  assert.equal(directoryTriggerCapabilities(directory.capabilities).sessionTriggers, true);
 });

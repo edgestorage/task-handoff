@@ -18,9 +18,11 @@ import { useOpenInstanceDrawer } from '../../../../src/instance-scope/use-open-i
 import { useI18n } from '../../../../src/i18n';
 import { aiSessionDetailSelection, useDetailSelection } from '../../../../src/master-detail/selection';
 import { useCompactDetailOnResize } from '../../../../src/master-detail/use-compact-detail-on-resize';
+import { useActiveTriggers } from '../../../../src/triggers/use-active-triggers';
 
 export default function InboxRoute() {
   const { actions, refresh, state } = useActiveAiSessions();
+  const triggers = useActiveTriggers();
   const runtime = useMobileControlPlaneRuntime();
   const { state: directory } = useActiveDirectories();
   const { scope, setScope } = useInstanceScope();
@@ -66,6 +68,7 @@ export default function InboxRoute() {
     emptyDetail={nativeSplitOptions ? <NativeSplitEmptyDetail icon="chatbubbles-outline" message={t('masterDetail.selectAiSession')} testID="ai-session-detail-empty" title={t('nav.aiSession')} /> : <MasterDetailEmptyState icon="chatbubbles-outline" message={t('masterDetail.selectAiSession')} testID="ai-session-detail-empty" />}
     list={<AiSessionInbox
       actions={actions}
+      activeSessionTriggerKeys={triggers.activeSessionTriggerKeys}
       api={runtime.api}
       connection={{ phase: runtime.phase, relay: runtime.profile?.access.kind === 'cloud-relay' }}
       directory={directory}

@@ -1,5 +1,5 @@
 import type { ControlledInstance } from "@task-handoff/protocol/control-plane";
-import { createEntityId } from "@task-handoff/protocol/control-plane";
+import { controlledInstanceTriggerCapabilities, createEntityId } from "@task-handoff/protocol/control-plane";
 import type { AiSessionSummary } from "@task-handoff/protocol/ai-sessions";
 import {
   ControlPlaneTriggersSchema,
@@ -37,6 +37,7 @@ import {
   TriggerTemplateCatalogSnapshotSchema,
   TriggerTemplateSchema,
   triggerDefinitionHash,
+  triggerScriptLifetimeAvailable,
   type ControlPlaneTriggerMutationFailure,
   type SessionTrigger,
   type SessionTriggerSourceBindingList,
@@ -291,14 +292,17 @@ export class ControlPlaneTriggerService {
       ...existing.policy,
       ...parsed.policy,
     });
-    const configHash = triggerDefinitionHash({ source: parsed.source, action: parsed.action, policy });
+    const source = parsed.source.type === "script" && existing.source.type === "script" && parsed.source.runWithInstance === undefined
+      ? { ...parsed.source, runWithInstance: existing.source.runWithInstance }
+      : parsed.source;
+    const configHash = triggerDefinitionHash({ source, action: parsed.action, policy });
     const record = ControlPlaneTriggerTemplateRecordSchema.parse({
       id: existing.id,
       templateId: triggerRecordTemplateId(existing),
       configHash,
       name: parsed.name,
       description: parsed.description,
-      source: parsed.source,
+      source,
       action: parsed.action,
       policy,
       createdAt: existing.createdAt,
@@ -415,6 +419,7 @@ export class ControlPlaneTriggerService {
     }
     await this.authorizeSource(parsed.source, parsed.sourceRef, instanceId, sessionId, actor);
     const instance = await this.requireInstance(instanceId);
+    this.assertScriptLifetimeAvailable(instance, parsed.source);
     return SessionTriggerMutationResultSchema.parse(await this.trustedInstanceRequest(
       instance,
       `/ai-sessions/${encodeURIComponent(sessionId)}/triggers`,
@@ -462,6 +467,7 @@ export class ControlPlaneTriggerService {
     const sourceRef = source.type === "ai-session" ? current.sourceRef : undefined;
     await this.authorizeSource(source, sourceRef, instanceId, sessionId, actor);
     const instance = await this.requireInstance(instanceId);
+    if (parsed.source) this.assertScriptLifetimeAvailable(instance, source);
     return SessionTriggerSchema.parse(await this.trustedInstanceRequest(
       instance,
       `/ai-sessions/${encodeURIComponent(sessionId)}/triggers/${encodeURIComponent(sessionTriggerId)}`,
@@ -781,6 +787,7 @@ export class ControlPlaneTriggerService {
   }
 
   private async installTemplateOnInstance(instance: ControlledInstance, record: ControlPlaneTriggerTemplateRecord) {
+    this.assertScriptLifetimeAvailable(instance, record.source);
     return this.trustedInstanceRequest(instance, `/trigger-templates/${encodeURIComponent(triggerRecordTemplateId(record))}`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
@@ -792,6 +799,12 @@ export class ControlPlaneTriggerService {
         policy: record.policy,
       }),
     });
+  }
+
+  private assertScriptLifetimeAvailable(instance: ControlledInstance, source: SessionTrigger["source"]) {
+    if (!triggerScriptLifetimeAvailable(controlledInstanceTriggerCapabilities(instance.capabilities), source)) {
+      throw triggerError("TRIGGER_SCRIPT_LIFETIME_UNSUPPORTED", "This instance does not support scripts that run with the instance. Update the instance or use a one-shot script.", 409);
+    }
   }
 
   private publicTemplate(record: ControlPlaneTriggerTemplateRecord): TriggerTemplate {

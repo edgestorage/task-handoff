@@ -97,7 +97,7 @@ function selectOrchestration(value: unknown) {
 :global(.agent-view-switcher-menu.agent-view-switcher-menu) { display:flex; flex-direction:column; width:min(300px,var(--reka-dropdown-menu-content-available-width)); max-height:min(360px,var(--reka-dropdown-menu-content-available-height)); overflow:hidden; border-color:var(--line-strong); padding:4px; }
 :global(.agent-view-switcher-menu .agent-view-switcher-pinned) { flex:none; }
 :global(.agent-view-switcher-menu .agent-view-switcher-list) { display:grid; align-content:start; gap:2px; min-height:0; overflow-y:auto; }
-:global(.agent-view-switcher-menu .agent-view-switcher-separator) { flex:none; margin:4px -4px; background:var(--line); }
+:global(.agent-view-switcher-menu .agent-view-switcher-separator) { flex:none; margin:4px; background:var(--line); }
 :global(.agent-view-switcher-menu .agent-view-switcher-create.agent-view-switcher-create) { flex:none; }
 :global(.agent-view-switcher-menu .agent-view-switcher-label) { color:var(--text-muted); font-size:12px; font-weight:400; padding:8px 8px 4px; }
 :global(.agent-view-switcher-menu .agent-view-switcher-item) { width:100%; min-width:0; gap:8px; cursor:pointer; font-size:13px; }

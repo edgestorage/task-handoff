@@ -252,7 +252,7 @@ test("Story terminal uses instance-scoped cache and only mounts for the active r
 
 test("resource menu exposes Apps, TH Mini Apps, Files, Review Changes, and Worktrees", () => {
   assert.match(sidebar, /<AppLaunchMenuItems/);
-  assert.match(resourceAddMenu, /<DropdownMenuContent\s+class="app-launch-menu"\s+align="end"\s+:collision-padding="12"\s+:side-offset="8"[\s\S]*?<ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll"/);
+  assert.match(resourceAddMenu, /<DropdownMenuContent\s+class="app-launch-menu story-resource-add-menu"\s+align="end"\s+:collision-padding="12"\s+:side-offset="8"[\s\S]*?<ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll"/);
   assert.match(sidebar, /<StoryResourceAddMenu[\s\S]*?:expanded="newTabVisible"[\s\S]*?@home="emit\('select', ''\)"[\s\S]*?@close-home="closeNewTab"[\s\S]*?>\s*<DropdownMenuLabel class="story-resource-target-label">/);
   assert.match(sidebar, /:th-mini-apps="thMiniApps"/);
   assert.match(sidebar, /:has-app-actions="desktopAvailable"[\s\S]*?single-line-apps[\s\S]*?<template v-if="desktopAvailable" #app-actions>[\s\S]*?openDesktop/);
@@ -266,6 +266,9 @@ test("resource menu exposes Apps, TH Mini Apps, Files, Review Changes, and Workt
   assert.match(sidebar, /\{ page: "changes-review", labelKey: "stories\.resources\.reviewChanges", icon: FileDiff \}/);
   assert.match(sidebar, /\{ page: "worktrees", labelKey: "stories\.resources\.worktrees", icon: GitBranch \}/);
   assert.match(sidebar, /:global\(\.app-launch-menu-item\.story-resource-menu-item\)\s*\{\s*min-height:32px;/);
+  assert.match(sidebar, /:global\(\.app-launch-menu\.story-resource-add-menu \.app-launch-menu-item\)\s*\{\s*font-size:13px;\s*font-weight:400;/);
+  assert.match(sidebar, /:global\(\.app-launch-menu\.story-resource-add-menu \.app-launch-menu-item strong\)\s*\{\s*font-size:13px;\s*font-weight:400;/);
+  assert.match(sidebar, /\.app-launch-menu-item > svg\)[\s\S]*?\.app-launch-menu-item > \.ai-agent-icon\)\s*\{\s*flex:0 0 16px;\s*width:16px;\s*height:16px;/);
   assert.match(appLaunchMenuItems, /<ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll" @pointerenter="emit\('submenuPointerEnter', \$event\)" @pointerleave="emit\('submenuPointerLeave', \$event\)"/);
   assert.match(sidebar, /@submenu-pointer-enter="cancelHoverClose"\s+@submenu-pointer-leave="scheduleHoverClose"/);
   assert.match(workbench, /:th-mini-apps="thMiniAppCatalog\.apps\(storyResourceTargetInstanceId\)"/);

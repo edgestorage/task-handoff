@@ -72,6 +72,9 @@ export const triggers = {
     scriptArgs: "Arguments",
     scriptArgsPlaceholder: "One argument per line",
     scriptTimeoutMs: "Timeout ms",
+    scriptNoTimeout: "No timeout",
+    scriptRunWithInstance: "Run with instance",
+    scriptRunWithInstanceDescription: "Starts now and on each instance startup while enabled. Stopping the instance stops the script without triggering a message. Turn off to run only once.",
     scriptMaxOutputBytes: "Max output bytes",
     promptHint: "This prompt is sent to the target session when the trigger runs.",
     promptTemplate: "Prompt template",
@@ -181,6 +184,7 @@ export const triggers = {
   busyPolicy: {
     skip: "Skip",
     queue: "Queue",
+    steer: "Adjust (Steer)",
   },
   sourceHint: {
     fileChange: "Watch workspace paths and debounce matching file changes.",

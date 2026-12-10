@@ -28,9 +28,9 @@ import { useI18n } from '../i18n';
 import { useTaskStatusSettings } from '../task-status/settings';
 import { useActiveTriggers } from '../triggers/use-active-triggers';
 import { useSessionTriggers } from '../triggers/use-session-triggers';
+import { sessionTriggerPresenceKey } from '../triggers/presence';
 import { deriveAiSessionModelGroups, type AiSessionCatalogModelEntity } from '@task-handoff/control-plane-client';
-import { controlledInstanceTriggerCapabilities } from '@task-handoff/protocol/control-plane';
-import { directoryAiSessionProviderCapability, directoryRemoteDesktopCapabilities } from '@task-handoff/protocol/control-plane-directory';
+import { directoryAiSessionProviderCapability, directoryRemoteDesktopCapabilities, directoryTriggerCapabilities } from '@task-handoff/protocol/control-plane-directory';
 import { createMobileControlPlaneClient } from '../control-plane/client';
 import { PaneHeaderRestore } from '../master-detail/use-pane-header-restore';
 import { closeRemoteDesktopControllersForSession, remoteDesktopControllerFor } from '../remote-desktop/controller-registry';
@@ -114,7 +114,8 @@ export function AiSessionDetailScreen({
     ? directories.state.instances.find((candidate) => candidate.id === instanceId)
     : undefined;
   const triggers = useActiveTriggers();
-  const sessionTriggersAvailable = triggers.available && controlledInstanceTriggerCapabilities(instance?.capabilities).sessionTriggers;
+  const sessionTriggersAvailable = triggers.available && directoryTriggerCapabilities(instance?.capabilities).sessionTriggers;
+  const sessionTriggerActive = triggers.activeSessionTriggerKeys.has(sessionTriggerPresenceKey(instanceId, sessionId));
   const sessionTriggers = useSessionTriggers(instanceId, sessionId, sessionTriggersAvailable);
   const sessionView = useActiveAiSessionView(controlPlaneId, instanceId, sessionId, screenFocused);
   const session = sessionView.session;
@@ -361,9 +362,22 @@ export function AiSessionDetailScreen({
     </Pressable>
   </MenuView>;
   const nativeMenuActions = nativeSessionMenuItems(sessionMenuItems, [closeSessionAction]);
+  const sessionTriggerLabel = sessionTriggers.count
+    ? t('triggers.sessionTitleCount', { count: sessionTriggers.count })
+    : t('triggers.sessionTitle');
   const resourceIconSize = 20;
   const resourceSymbolPointSize = 18;
   const nativeHeaderRightItems = () => [
+    ...(sessionTriggersAvailable ? [{
+      accessibilityLabel: sessionTriggerLabel,
+      icon: { name: sessionTriggerActive ? 'bolt.fill' : 'bolt', pointSize: resourceSymbolPointSize, type: 'sfSymbol' as const } as NativeStackHeaderItemButton['icon'],
+      identifier: 'session-triggers',
+      label: sessionTriggerLabel,
+      onPress: () => handleMenuEvent('triggers'),
+      sharesBackground: false,
+      tintColor: sessionTriggerActive ? colors.noticeText : colors.primary,
+      type: 'button' as const,
+    }] : []),
     {
       accessibilityLabel: t(resourceExpanded ? 'sessionResources.collapse' : 'sessionResources.expand'),
       icon: { name: 'rectangle.stack', pointSize: resourceSymbolPointSize, type: 'sfSymbol' as const } as NativeStackHeaderItemButton['icon'],
@@ -390,6 +404,10 @@ export function AiSessionDetailScreen({
   useLayoutEffect(() => { nativeHeaderRightItemsRef.current = nativeHeaderRightItems; });
   const embeddedHeaderRightItems = useCallback(() => nativeHeaderRightItemsRef.current(), []);
   const headerActions = <View style={styles.headerActions}>
+    {sessionTriggersAvailable ? <Pressable accessibilityLabel={sessionTriggerLabel} accessibilityRole="button" hitSlop={6}
+      onPress={() => handleMenuEvent('triggers')} style={({ pressed }) => [styles.menuButton, pressed && styles.menuButtonPressed]} testID="session-trigger-toggle">
+      <Icon color={sessionTriggerActive ? colors.noticeText : colors.primary} name={sessionTriggerActive ? 'flash' : 'flash-outline'} size={resourceIconSize} />
+    </Pressable> : null}
     <Pressable ref={resourceButton} accessibilityRole="button" accessibilityLabel={t(resourceExpanded ? 'sessionResources.collapse' : 'sessionResources.expand')} hitSlop={6}
       accessibilityState={{ expanded: resourceExpanded }} onPress={toggleResources} style={({ pressed }) => [styles.resourceButton, resourceExpanded && { backgroundColor: colors.primarySoft }, pressed && styles.menuButtonPressed]} testID="session-resource-toggle">
       <Icon color={colors.primary} name="albums-outline" size={resourceIconSize} />
@@ -410,6 +428,7 @@ export function AiSessionDetailScreen({
     trackedHere,
     trackedHere,
     sessionTriggersAvailable,
+    sessionTriggerActive,
     sessionTriggers.count,
     remoteDesktopAvailable,
     closing,

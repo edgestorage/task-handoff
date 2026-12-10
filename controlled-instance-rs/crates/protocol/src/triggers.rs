@@ -255,6 +255,7 @@ pub struct TriggerAction {
 pub enum TriggerWhenBusy {
     Skip,
     Queue,
+    Steer,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -601,6 +602,8 @@ pub struct ScriptTriggerSource {
     pub path: String,
     #[serde(default)]
     pub args: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_with_instance: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

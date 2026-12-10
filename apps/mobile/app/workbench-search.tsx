@@ -47,11 +47,19 @@ function WorkbenchSearch() {
   const { colors } = useMobileTheme();
   const { t } = useI18n();
   const [query, setQuery] = useState('');
-  const [historyResult, setHistoryResult] = useState<ControlPlaneAiSessionHistorySearchResult>();
-  const [historyBusy, setHistoryBusy] = useState(false);
-  const [historyFailed, setHistoryFailed] = useState(false);
+  const [historySearch, setHistorySearch] = useState<{
+    busy: boolean;
+    failed: boolean;
+    key: string;
+    result?: ControlPlaneAiSessionHistorySearchResult;
+  }>();
   const historyRequest = useRef<AbortController | undefined>(undefined);
   const navigating = useRef(false);
+  const historyKey = JSON.stringify([aiRuntime.controlPlaneId, query]);
+  const currentHistorySearch = historySearch?.key === historyKey ? historySearch : undefined;
+  const historyResult = currentHistorySearch?.result;
+  const historyBusy = currentHistorySearch?.busy ?? false;
+  const historyFailed = currentHistorySearch?.failed ?? false;
   const results = useMemo(() => workbenchSearchResults({
     aiSessions: runtime.aiSessionsCapability ? aiSessions.snapshot : undefined,
     appSessions: appSessions.snapshot,
@@ -66,11 +74,11 @@ function WorkbenchSearch() {
   useEffect(() => {
     historyRequest.current?.abort();
     historyRequest.current = undefined;
-    setHistoryResult(undefined);
-    setHistoryBusy(false);
-    setHistoryFailed(false);
-  }, [query, aiRuntime.controlPlaneId]);
-  useEffect(() => () => historyRequest.current?.abort(), []);
+  }, [historyKey]);
+  useEffect(() => () => {
+    historyRequest.current?.abort();
+    historyRequest.current = undefined;
+  }, []);
 
   async function searchHistory() {
     const client = aiRuntime.client;
@@ -79,16 +87,19 @@ function WorkbenchSearch() {
     historyRequest.current?.abort();
     const request = new AbortController();
     historyRequest.current = request;
-    setHistoryResult(undefined);
-    setHistoryFailed(false);
-    setHistoryBusy(true);
+    const requestKey = historyKey;
+    setHistorySearch({ key: requestKey, busy: true, failed: false });
     try {
       const result = await client.aiSessions.searchHistory(input, request.signal);
-      if (historyRequest.current === request) setHistoryResult(result);
+      if (historyRequest.current === request) {
+        historyRequest.current = undefined;
+        setHistorySearch({ key: requestKey, busy: false, failed: false, result });
+      }
     } catch {
-      if (historyRequest.current === request) setHistoryFailed(true);
-    } finally {
-      if (historyRequest.current === request) setHistoryBusy(false);
+      if (historyRequest.current === request) {
+        historyRequest.current = undefined;
+        setHistorySearch({ key: requestKey, busy: false, failed: true });
+      }
     }
   }
 

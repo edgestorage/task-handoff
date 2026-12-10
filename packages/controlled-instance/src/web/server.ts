@@ -278,7 +278,7 @@ import {
   TriggerSourceEventSchema,
   TriggerSourceSchema,
   TriggerActionSchema,
-  TriggerPolicySchema,
+  TriggerPolicyInputSchema,
   TriggerTargetSchema,
   TriggerTemplateInputSchema,
   TriggerTemplateSchema,
@@ -599,7 +599,7 @@ const TriggerCreateSchema = z.object({
   description: z.string().trim().max(1000).optional(),
   source: TriggerSourceSchema,
   action: TriggerActionSchema,
-  policy: TriggerPolicySchema.partial().optional(),
+  policy: TriggerPolicyInputSchema.optional(),
   deployment: z.object({
     deploymentId: z.string().trim().min(1).max(240).optional(),
     origin: z.enum(["control-plane", "controlled-instance"]).optional(),
@@ -2393,6 +2393,9 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     // Preserve the registry for discovery/recovery after restart; explicit App
     // exits and Close AI Session remain responsible for provider archival.
     serviceClosing = true;
+    triggerExecutor.beginDrain();
+    triggerManager.stop();
+    await triggerExecutor.waitForScriptsToStop();
     appRuntime.beginDrain();
     codexAppServer.stop();
     openCode.close();
@@ -2769,6 +2772,7 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     await desktopService.close();
     triggerExecutor.beginDrain();
     triggerManager.stop();
+    await triggerExecutor.waitForScriptsToStop();
     await appRuntime.stopAll();
     publishAppSessionSnapshot("app-session-updated");
     await refreshAndPublishAiSessions("app-session-updated");

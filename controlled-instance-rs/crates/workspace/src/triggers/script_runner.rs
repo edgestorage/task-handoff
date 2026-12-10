@@ -76,7 +76,7 @@ impl ScriptCancellation {
 
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
-        self.notify.notify_waiters();
+        self.notify.notify_one();
     }
 
     pub fn is_cancelled(&self) -> bool {
@@ -104,7 +104,9 @@ pub async fn run_script_source(
     }
     let executable = resolve_script_path(workspace_root, &source.path)
         .map_err(|error| ScriptRunError::new(error.code, error.status_code, error.message))?;
-    let timeout_ms = source.timeout_ms.unwrap_or(DEFAULT_SCRIPT_TIMEOUT_MS);
+    let timeout_ms = source
+        .timeout_ms
+        .or_else(|| (source.run_with_instance != Some(true)).then_some(DEFAULT_SCRIPT_TIMEOUT_MS));
     let max_output_bytes = source
         .max_output_bytes
         .unwrap_or(DEFAULT_SCRIPT_MAX_OUTPUT_BYTES) as usize;
@@ -153,8 +155,16 @@ pub async fn run_script_source(
     });
     let wait = child.wait();
     tokio::pin!(wait);
-    let timeout = Duration::from_millis(timeout_ms.max(1));
+    let timeout = async {
+        if let Some(timeout_ms) = timeout_ms {
+            tokio::time::sleep(Duration::from_millis(timeout_ms)).await;
+            timeout_ms
+        } else {
+            std::future::pending().await
+        }
+    };
     let status = tokio::select! {
+        biased;
         _ = cancellation.notify.notified() => {
             kill_process_tree(pid);
             let _ = (&mut wait).await;
@@ -164,22 +174,22 @@ pub async fn run_script_source(
                 "Script execution was cancelled.",
             ));
         }
-        result = tokio::time::timeout(timeout, &mut wait) => match result {
-            Ok(Ok(status)) => status,
-            Ok(Err(error)) => {
+        timeout_ms = timeout => {
+            kill_process_tree(pid);
+            let _ = (&mut wait).await;
+            return Err(ScriptRunError::new(
+                "TRIGGER_SCRIPT_TIMEOUT",
+                504,
+                format!("Script timed out after {timeout_ms}ms and was terminated."),
+            ));
+        }
+        result = &mut wait => match result {
+            Ok(status) => status,
+            Err(error) => {
                 return Err(ScriptRunError::new(
                     "TRIGGER_SCRIPT_START_FAILED",
                     500,
                     format!("Script could not be started: {error}"),
-                ));
-            }
-            Err(_) => {
-                kill_process_tree(pid);
-                let _ = (&mut wait).await;
-                return Err(ScriptRunError::new(
-                    "TRIGGER_SCRIPT_TIMEOUT",
-                    504,
-                    format!("Script timed out after {timeout_ms}ms and was terminated."),
                 ));
             }
         }
@@ -316,6 +326,7 @@ mod tests {
 
     fn source(path: &str) -> ScriptTriggerSource {
         ScriptTriggerSource {
+            run_with_instance: None,
             source_type: ScriptTriggerSourceType::Script,
             path: path.to_string(),
             args: Vec::new(),

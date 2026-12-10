@@ -339,21 +339,26 @@ test("session trigger tool descriptions and input schemas stay aligned across No
     );
   }
   const setTrigger = definitions.find((tool) => tool.name === "set_session_trigger");
+  assert.match(setTrigger.description, /long-running operation or when the wait time is not known in advance/);
+  const policyFields = setTrigger.inputSchema.properties.policy.properties;
+  assert.deepEqual(policyFields.whenBusy.enum, ["skip", "queue", "steer"]);
+  assert.equal("steerWhenBusy" in policyFields, false);
   const setSchema = collectSchemaDescriptions(setTrigger.inputSchema);
   assert.ok(setSchema.size > 0, "set_session_trigger should include field-level guidance");
   for (const field of ["name", "source", "action", "policy", "sourceRef", "maxRuns", "expiresAt", "templateId", "sessionTriggerId"]) {
     assert.ok(setSchema.has(`properties.${field}`), `Missing trigger input description: ${field}`);
   }
-  for (const field of ["intervalMs", "roots", "events", "timeoutMs", "promptTemplate", "whenBusy"]) {
+  for (const field of ["intervalMs", "roots", "events", "timeoutMs", "runWithInstance", "promptTemplate", "whenBusy"]) {
     assert.ok([...setSchema.keys()].some((path) => path.endsWith(`.${field}`)), `Missing nested trigger input description: ${field}`);
   }
   for (const expected of [
     "{{event.summary}}",
-    "runs once per rule creation",
-    "file-change",
+    "once per subsequent instance start",
+    "active turn",
+    "matching files change",
     "IANA timezone",
     "Exit 0",
-    "while the concurrency limit is reached",
+    "while the trigger concurrency limit is reached",
   ]) {
     assert.ok([...setSchema.values()].some((description) => description.includes(expected)), `Missing trigger input guidance: ${expected}`);
   }

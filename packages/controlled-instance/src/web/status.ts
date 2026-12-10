@@ -297,6 +297,7 @@ export function controlledInstanceCapabilities(
         sourceSession: true,
         messageEvents: true,
         script: true,
+        scriptRunWithInstance: true,
         templatePropagation: true,
         crossInstance: true,
         revisionedEvents: true,

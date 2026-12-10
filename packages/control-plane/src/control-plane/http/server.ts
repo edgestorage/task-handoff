@@ -1148,6 +1148,12 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
   });
 
   app.setErrorHandler((error, request, reply) => {
+    if (reply.sent || reply.raw.destroyed) return;
+    if (reply.raw.headersSent || request.raw.aborted) {
+      request.log.warn({ err: error }, "control plane response interrupted");
+      reply.raw.destroy();
+      return;
+    }
     const requestId = requestCorrelationId(request.id);
     const payload = controlPlaneErrorPayload(error, { requestId });
     if (requestId) reply.header("x-request-id", requestId);
@@ -1169,7 +1175,11 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
         "control plane request failed",
       );
     }
-    reply.code(payload.statusCode).send(ControlPlaneHttpErrorResponseSchema.parse({
+    for (const header of ["content-disposition", "content-encoding", "content-length", "content-range"]) {
+      reply.removeHeader(header);
+      reply.raw.removeHeader(header);
+    }
+    reply.code(payload.statusCode).type("application/json; charset=utf-8").send(ControlPlaneHttpErrorResponseSchema.parse({
       error: {
         code: payload.code,
         message: payload.message,

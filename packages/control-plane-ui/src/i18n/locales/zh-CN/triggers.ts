@@ -75,6 +75,9 @@ export const triggers = {
     scriptArgs: "参数",
     scriptArgsPlaceholder: "每行一个参数",
     scriptTimeoutMs: "超时（毫秒）",
+    scriptNoTimeout: "不设超时",
+    scriptRunWithInstance: "随实例运行",
+    scriptRunWithInstanceDescription: "启用后立即启动，实例每次启动时也会自动拉起。实例停止时会停止脚本，不发送触发消息。关闭后只执行一次。",
     scriptMaxOutputBytes: "最大输出字节数",
     promptHint: "触发器运行时，此提示词会发送到目标会话。",
     promptTemplate: "提示词模板",
@@ -184,6 +187,7 @@ export const triggers = {
   busyPolicy: {
     skip: "跳过",
     queue: "排队",
+    steer: "调整（Steer）",
   },
   sourceHint: {
     fileChange: "监视工作区路径，并对匹配的文件变更进行防抖。",

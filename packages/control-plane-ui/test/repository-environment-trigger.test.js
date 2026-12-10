@@ -16,7 +16,7 @@ test("repository environment matches detail actions without changing the tab too
   assert.doesNotMatch(environment, /<TooltipTrigger as-child>\s*<PopoverTrigger as-child>/);
   assert.match(environment, /triggerAppearance === 'detail' && triggerBranchSummary[\s\S]*class="repository-environment-trigger-branch"/);
   assert.match(environment, /triggerAppearance === 'menu'[\s\S]*class="repository-environment-trigger-menu-branch">\{\{ triggerMenuLabel \}\}/);
-  assert.match(environment, /<FolderGit2 :size="triggerAppearance === 'menu' \? 14 : 15" \/>/);
+  assert.match(environment, /<FolderGit2 :size="triggerAppearance === 'menu' \? 16 : 15" \/>/);
   assert.match(environment, /const triggerMenuLabel = computed\(\(\) => triggerBranchSummary\.value \|\| t\("repository\.environment\.title"\)\)/);
   assert.match(environment, /<TooltipContent side="bottom" :side-offset="8">\{\{ triggerLabel \}\}<\/TooltipContent>/);
   assert.match(environment, /canQuery\.value && \(open\.value \|\| props\.triggerAppearance === "detail" \|\| props\.triggerAppearance === "menu"\)/);

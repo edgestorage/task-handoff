@@ -2338,6 +2338,7 @@ const storyBrowserSessionTabs = computed<Record<string, SessionTab[]>>(() => {
         browserTabId: resource.browserTabId,
         ...(resource.initialUrl ? { initialUrl: resource.initialUrl } : {}),
         ...(resource.currentUrl ? { currentUrl: resource.currentUrl } : {}),
+        ...(resource.faviconUrl ? { faviconUrl: resource.faviconUrl } : {}),
       },
     });
   }
@@ -2357,6 +2358,7 @@ const combinedBrowserPages = computed<Record<string, BrowserPageSurface[]>>(() =
       key: page.key,
       title: page.title,
       status: page.status,
+      ...(page.faviconUrl ? { faviconUrl: page.faviconUrl } : {}),
       initialUrl: page.initialUrl,
       currentUrl: page.currentUrl,
       creationRef: page.creationRef,
@@ -2382,7 +2384,7 @@ const browserLayerActiveInstanceId = computed(() => storyMode.value
   ? activeStoryBrowserResource.value?.instanceId || ""
   : activeInstanceId.value);
 
-function updateCombinedBrowserTab(instanceId: string, sessionKey: string, patch: { title?: string; url?: string; status?: string }) {
+function updateCombinedBrowserTab(instanceId: string, sessionKey: string, patch: { title?: string; url?: string; status?: string; faviconUrl?: string }) {
   const storyResource = storyResourceSidebar.allBrowserResources.value.find((resource) => (
     resource.instanceId === instanceId && storyResourceKey(resource) === sessionKey
   ));
@@ -2407,12 +2409,13 @@ function closeCombinedBrowserTab(instanceId: string, sessionKey: string) {
   if (session && instance) void stopSelectedAppSession(instance, session);
 }
 
-function combinedBrowserPageMetadata(instanceId: string, page: { key: string; title?: string; url?: string; status?: string }) {
+function combinedBrowserPageMetadata(instanceId: string, page: { key: string; title?: string; url?: string; status?: string; faviconUrl?: string }) {
   const surface = combinedBrowserPages.value[instanceId]?.find((candidate) => candidate.key === page.key);
   return {
     key: page.key,
     title: page.title?.trim() || surface?.title,
     status: page.status?.trim() || surface?.status,
+    faviconUrl: page.faviconUrl || surface?.faviconUrl,
     url: page.url?.trim() || surface?.currentUrl || surface?.initialUrl,
     initialUrl: surface?.initialUrl,
     currentUrl: page.url?.trim() || surface?.currentUrl,
@@ -2420,7 +2423,7 @@ function combinedBrowserPageMetadata(instanceId: string, page: { key: string; ti
   };
 }
 
-async function openCombinedBrowserPage(instanceId: string, page: { key: string; title?: string; url?: string; status?: string }) {
+async function openCombinedBrowserPage(instanceId: string, page: { key: string; title?: string; url?: string; status?: string; faviconUrl?: string }) {
   const pageKey = page.key?.trim();
   if (!pageKey) return;
   const metadata = combinedBrowserPageMetadata(instanceId, page);
@@ -2888,6 +2891,14 @@ const workbenchFileResults = useWorkbenchFileSearch(() => {
   const query = workbenchSearchQuery.value.trim();
   if (!scope || !query || !["all", "files"].includes(workbenchSearchCategory.value)) return;
   return {
+    key: JSON.stringify([
+      scope.target.instanceId,
+      scope.target.sessionId,
+      scope.target.sessionKind,
+      scope.runtime,
+      scope.cwd || "",
+      scope.cwdFolderId || "",
+    ]),
     query,
     search: async (input, signal) => {
       const context = scope.cwd && scope.runtime ? undefined : await getRepositoryContext(scope.target, { signal });

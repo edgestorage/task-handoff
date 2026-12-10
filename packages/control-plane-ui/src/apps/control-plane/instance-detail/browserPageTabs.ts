@@ -2,6 +2,7 @@ export type BrowserPageSurface = {
   key: string;
   title?: string;
   status?: string;
+  faviconUrl?: string;
   initialUrl?: string;
   currentUrl?: string;
   creationRef?: string;

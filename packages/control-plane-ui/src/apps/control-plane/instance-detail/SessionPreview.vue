@@ -86,7 +86,7 @@
                         <template #icon>
                           <FolderGit2 v-if="session.kind === 'repository'" :size="14" class="session-tab-icon" />
                           <LoaderCircle v-else-if="session.kind === 'embedded-browser' && session.status === 'loading'" :size="14" class="session-tab-icon session-tab-icon-loading" />
-                          <Globe2 v-else-if="session.kind === 'embedded-browser'" :size="14" class="session-tab-icon" />
+                          <BrowserTabIcon v-else-if="session.kind === 'embedded-browser'" :src="typeof session.source?.faviconUrl === 'string' ? session.source.faviconUrl : undefined" :size="14" class="session-tab-icon" />
                           <Monitor v-else-if="session.kind === 'remote-desktop'" :size="14" class="session-tab-icon" />
                           <Boxes v-else-if="session.kind === 'th-mini-app-catalog'" :size="14" class="session-tab-icon" />
                           <AppWindow v-else :size="14" class="session-tab-icon" />
@@ -317,7 +317,7 @@
       >
         <FolderGit2 v-if="sessionTabPointerDrag.session.kind === 'repository'" :size="14" class="session-tab-icon" />
         <LoaderCircle v-else-if="sessionTabPointerDrag.session.kind === 'embedded-browser' && sessionTabPointerDrag.session.status === 'loading'" :size="14" class="session-tab-icon session-tab-icon-loading" />
-        <Globe2 v-else-if="sessionTabPointerDrag.session.kind === 'embedded-browser'" :size="14" class="session-tab-icon" />
+        <BrowserTabIcon v-else-if="sessionTabPointerDrag.session.kind === 'embedded-browser'" :src="typeof sessionTabPointerDrag.session.source?.faviconUrl === 'string' ? sessionTabPointerDrag.session.source.faviconUrl : undefined" :size="14" class="session-tab-icon" />
         <Monitor v-else-if="sessionTabPointerDrag.session.kind === 'remote-desktop'" :size="14" class="session-tab-icon" />
         <Boxes v-else-if="sessionTabPointerDrag.session.kind === 'th-mini-app-catalog'" :size="14" class="session-tab-icon" />
         <AppWindow v-else :size="14" class="session-tab-icon" />
@@ -431,7 +431,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type ComponentPublicInstance } from "vue";
 import { useI18n } from "vue-i18n";
 import { useMediaQuery, useNow, useStorage } from "@vueuse/core";
-import { Activity, AppWindow, Bot, Boxes, ChevronDown, Columns2, Folder, FolderGit2, Globe2, LoaderCircle, Maximize2, Minimize2, Monitor, PanelLeft, PanelRight, PanelRightClose, Pencil, Plus, X } from "@lucide/vue";
+import { Activity, AppWindow, Bot, Boxes, ChevronDown, Columns2, Folder, FolderGit2, LoaderCircle, Maximize2, Minimize2, Monitor, PanelLeft, PanelRight, PanelRightClose, Pencil, Plus, X } from "@lucide/vue";
 import type { RepositorySessionKind } from "@task-handoff/protocol/repository";
 import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-apps";
 import type { AiSessionSummary, InstanceBoardItem, InstanceResourceMetrics, InstanceWithAiSessions, NodeLocalFolder } from "../../../api/types";
@@ -447,6 +447,7 @@ import AppLaunchMenuItems from "../shared/AppLaunchMenuItems.vue";
 import ProjectFolderPicker from "../shared/ProjectFolderPicker.vue";
 import RepositoryEnvironment from "./RepositoryEnvironment.vue";
 import WorkbenchLayoutContextMenu from "../shared/WorkbenchLayoutContextMenu.vue";
+import BrowserTabIcon from "../shared/BrowserTabIcon.vue";
 import ResourceTabItem from "../shared/ResourceTabItem.vue";
 import { focusResourceTabTitleInput } from "../shared/resourceTabRename.ts";
 import { animateResourceTabEnter } from "../shared/resourceTabEnter.ts";

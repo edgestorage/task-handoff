@@ -96,7 +96,7 @@ pub fn root_within_workspace(workspace: &Path, root: &str) -> Option<PathBuf> {
 
 fn root_within_workspace_from(workspace: &Path, root: &str, base: &Path) -> Option<PathBuf> {
     let workspace = resolve_from(workspace, base);
-    let root = resolve_from(Path::new(root), base);
+    let root = resolve_from(Path::new(root), &workspace);
     path_within(&workspace, &root).then_some(root)
 }
 
@@ -219,12 +219,20 @@ mod tests {
             None
         );
         assert_eq!(
-            root_within_workspace_from(workspace, "project/src", base),
+            root_within_workspace_from(workspace, "src", base),
             Some(PathBuf::from("/workspace/project/src"))
         );
         assert_eq!(
-            root_within_workspace_from(workspace, "./project/../project/src", base),
+            root_within_workspace_from(workspace, "./docs/../src", base),
             Some(PathBuf::from("/workspace/project/src"))
+        );
+        assert_eq!(
+            root_within_workspace_from(workspace, "../secret", base),
+            None
+        );
+        assert_eq!(
+            root_within_workspace_from(workspace, ".", base),
+            Some(PathBuf::from("/workspace/project"))
         );
         assert_eq!(
             root_within_workspace_from(workspace, "/workspace/project-other", base),

@@ -233,6 +233,29 @@ test("content growth retargets an explicit smooth follow without snapping", () =
   assert.deepEqual(target.scrollCalls, [{ top: 1200, behavior: "smooth" }]);
 });
 
+test("virtual-list anchoring immediately after send keeps explicit follow active", () => {
+  const frames = new FakeAnimationFrameScheduler();
+  const target = viewport();
+  const changes = [];
+  const follow = createStreamingScrollFollow(() => target, {
+    requestFrame: frames.requestAnimationFrame,
+    cancelFrame: frames.cancelAnimationFrame,
+    onFollowingChange: (value) => changes.push(value),
+  });
+
+  follow.followLatest();
+  frames.step();
+  assert.equal(follow.isAutoScrolling(), false);
+
+  target.scrollHeight = 1082;
+  target.scrollTop = 524;
+  follow.handleScroll();
+
+  assert.equal(target.scrollTop, 682);
+  assert.equal(follow.isFollowing(), true);
+  assert.deepEqual(changes, []);
+});
+
 test("content growth does not snap back after a user scrolls away in the same frame", () => {
   const frames = new FakeAnimationFrameScheduler();
   const target = viewport();

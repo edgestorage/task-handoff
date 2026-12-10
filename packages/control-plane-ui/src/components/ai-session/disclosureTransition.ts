@@ -49,6 +49,14 @@ function releaseScrollAnchorLock(element: Element) {
   unlockScrollAnchor(viewport);
 }
 
+export function acquireTransitionScrollAnchor(element: Element) {
+  adoptScrollAnchorLock(element);
+}
+
+export function releaseTransitionScrollAnchor(element: Element) {
+  releaseScrollAnchorLock(element);
+}
+
 function scheduleTransitionFrame(element: Element, update: () => void) {
   const frame = requestAnimationFrame(() => {
     transitionFrames.get(element)?.delete(frame);

@@ -30,7 +30,7 @@
             <template #icon>
               <Terminal v-if="item.kind === 'terminal'" :size="14" class="session-tab-icon" />
               <Monitor v-else-if="item.kind === 'remote-desktop'" :size="14" class="session-tab-icon" />
-              <Globe2 v-else-if="item.kind === 'embedded-browser'" :size="14" class="session-tab-icon" />
+              <BrowserTabIcon v-else-if="item.kind === 'embedded-browser'" :src="item.faviconUrl" :size="14" class="session-tab-icon" />
               <AppWindow v-else-if="item.kind === 'app'" :size="14" class="session-tab-icon" />
               <Boxes v-else-if="item.kind === 'th-mini-app'" :size="14" class="session-tab-icon" />
               <LayoutGrid v-else-if="item.kind === 'th-mini-app-catalog'" :size="14" class="session-tab-icon" />
@@ -103,6 +103,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
 import { composerHoverMentionKey, useComposerHoverMentionController } from "../../../components/ai-session/hoverMention";
 import { translateApiError } from "../../../i18n/apiError";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
+import BrowserTabIcon from "../shared/BrowserTabIcon.vue";
 import ResourceTabItem from "../shared/ResourceTabItem.vue";
 import { focusResourceTabTitleInput } from "../shared/resourceTabRename.ts";
 import { animateResourceTabEnter } from "../shared/resourceTabEnter.ts";
@@ -118,6 +119,7 @@ export type StoryResourceTabItem = {
   closeLabel: string;
   kind: "terminal" | "app" | "th-mini-app" | "th-mini-app-catalog" | "remote-desktop" | "embedded-browser" | "files" | "changes-review" | "worktrees";
   status?: string;
+  faviconUrl?: string;
   mentionCandidate?: ComposerMentionCandidate;
   closing?: boolean;
   rename?: "enabled" | "unavailable";

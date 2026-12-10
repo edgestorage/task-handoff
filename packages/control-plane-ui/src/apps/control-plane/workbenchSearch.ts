@@ -9,6 +9,23 @@ export const workbenchHistoryTarget = Symbol("workbench-history-target") as Inje
 export const newWorkbenchSession = Symbol("new-workbench-session") as InjectionKey<Ref<{ instanceId: string } | undefined>>;
 export const workbenchOpenFiles = Symbol("workbench-open-files") as InjectionKey<Set<() => { target: RepositorySessionTarget; files: string[] }>>;
 
+export function createWorkbenchHighlightIntent() {
+  let pending = false;
+  return {
+    request() {
+      pending = true;
+    },
+    reset() {
+      pending = false;
+    },
+    consume(hasResults: boolean) {
+      if (!pending || !hasResults) return false;
+      pending = false;
+      return true;
+    },
+  };
+}
+
 export function useWorkbenchOpenFiles(read: () => { target: RepositorySessionTarget; files: string[] }) {
   const readers = inject(workbenchOpenFiles, undefined);
   onMounted(() => readers?.add(read));
@@ -16,10 +33,14 @@ export function useWorkbenchOpenFiles(read: () => { target: RepositorySessionTar
 }
 
 export function useWorkbenchFileSearch<Result>(
-  input: () => { search: (query: string, signal: AbortSignal) => Promise<Result>; query: string } | undefined,
+  input: () => { key: string; search: (query: string, signal: AbortSignal) => Promise<Result>; query: string } | undefined,
 ) {
   const results = shallowRef<{ phase: "idle" | "loading" | "failed" } | { phase: "ready"; value: Result }>({ phase: "idle" });
-  watch(input, (request, _previous, onCleanup) => {
+  watch(() => {
+    const request = input();
+    return request ? JSON.stringify([request.key, request.query]) : undefined;
+  }, (_signature, _previous, onCleanup) => {
+    const request = input();
     results.value = { phase: request ? "loading" : "idle" };
     if (!request) return;
     const controller = new AbortController();

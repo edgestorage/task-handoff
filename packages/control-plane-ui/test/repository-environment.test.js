@@ -172,6 +172,7 @@ test("new-session worktree dialog restores branch selection and detached checkou
   assert.match(dialog, /id="new-worktree-start-ref"[\s\S]*v-model="startRef"[\s\S]*:branches="branches"/);
   assert.match(branchPicker, /\(!props\.selectableOnly \|\| branch\.worktreeSelectable\)/);
   assert.match(branchPicker, /showDetached && node\.branch\.worktreeCheckout === 'detached'/);
+  assert.match(branchPicker, /\.new-worktree-search \{[^}]*margin-bottom: 4px;[^}]*padding: 0 8px 4px;/);
   assert.match(dialog, /newWorktreeDetachedDescription/);
   assert.match(panel, /\{ mode: "worktree", branch: newSessionManagedWorktreeBranch\.value \}/);
   assert.match(panel, /\|\| newSessionManagedWorktreeBranch\.value[\s\S]*\? undefined/);
@@ -251,6 +252,8 @@ test("Repository workspace opens as a session tab with a floating searchable fil
   assert.match(environment, /emit\("openWorkspace", repositoryWorkspaceTarget\(\{ initialView: view \}\)\)/);
   assert.match(environment, /emit\("openWorkspace", repositoryWorkspaceTarget\(\{\s*aiAgent: props\.aiAgent,[\s\S]*page: "worktrees",/);
   assert.match(workspaceTab, /<RepositoryWorkspace[\s\S]*:context="contextQuery\.data\.value"/);
+  assert.match(workspaceTab, /<RepositoryWorkspace\s[^>]*:key="workspaceKey"/);
+  assert.match(workspaceTab, /workspaceKey = computed\(\(\) => JSON\.stringify\(\[props\.instanceId, sessionKind\.value, sessionId\.value\]\)\)/);
   assert.match(workspaceTab, /@open-changes="openWorkspaceFromPane"/);
   assert.match(workspaceTab, /function openWorkspaceFromPane\(target: \{[\s\S]*\.\.\.\(cwdFolderId\.value \? \{ cwdFolderId: cwdFolderId\.value \} : \{\}\)/);
   assert.doesNotMatch(workspaceTab, /dialogOpen|open-dialog|open-tab/);
@@ -296,7 +299,7 @@ test("Repository workspace opens as a session tab with a floating searchable fil
   assert.doesNotMatch(picker, /repository-file-picker-popover\) \{[^}]*height:/);
   assert.match(picker, /\.repository-file-picker \{[^}]*max-height: min\(\d+px, var\(--reka-popover-content-available-height/);
   assert.match(workspaceFileList, /repository\.workspace\.explorer/);
-  assert.match(workspace, /@click="openChangesReview"/);
+  assert.match(workspace, /<DropdownMenuItem v-if="gitBacked" @select="openChangesReview">/);
   assert.match(workspace, /emit\("openChanges", \{ initialView: "changes", page: "changes-review"/);
   assert.match(workspace, /<RepositoryFilePreview :content="activeTab\.content" :line="activeTab\.line" :path="activeTab\.path"/);
   assert.doesNotMatch(workspace, /<textarea|writeRepositoryFile|saveFile\(|activeTab\.draft/);
@@ -334,7 +337,7 @@ test("Repository file and directory failures preserve the file tree", async () =
     source("apps/control-plane/instance-detail/RepositoryWorkspaceFileList.vue"),
   ]);
   const openFile = workspace.slice(workspace.indexOf("async function openFile"), workspace.indexOf("watch(\n  [() => props.initialFileRequestId"));
-  const toggleDirectory = workspace.slice(workspace.indexOf("async function toggleDirectory"), workspace.indexOf("async function openFile"));
+  const toggleDirectory = workspace.slice(workspace.indexOf("async function toggleDirectory"), workspace.indexOf("function flattenLoadedDirectories"));
 
   assert.match(fileList, /<RepositoryErrorNotice v-else-if="workspaceLoadError"/);
   assert.match(fileList, /<template v-else>[\s\S]*directoryLoadError[\s\S]*<RepositoryFileTree/);
@@ -563,7 +566,7 @@ test("Repository file manager stays usable without a Git worktree", async () => 
   // Browsing and file mutations only need the server-resolved workspace root.
   assert.match(workspace, /const gitBacked = computed\(\(\) => props\.context\.availability === "available"\s*&& Boolean\(props\.context\.repositoryRoot\)\s*&& runtimePathWithin\(props\.context\.repositoryRoot!, currentDirectoryPath\.value\)\)/);
   assert.match(workspace, /gitBacked\.value \? getRepositoryChanges\(target\.value\) : Promise\.resolve\(undefined\)/);
-  assert.match(workspace, /v-if="gitBacked"[\s\S]{0,200}repository-workspace-view-switch/);
+  assert.match(workspace, /<DropdownMenuItem v-if="gitBacked" @select="openChangesReview">/);
   assert.match(workspace, /expectedSnapshotId: listing\.snapshotId/);
   assert.match(workspaceTab, /<RepositoryWorkspace[\s\S]*:context="contextQuery\.data\.value"/);
 

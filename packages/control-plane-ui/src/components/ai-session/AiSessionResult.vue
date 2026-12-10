@@ -122,7 +122,9 @@ import type { AiSessionSummary } from "../../api/types";
 import type { AiSessionTimelineActivity } from "@task-handoff/protocol/ai-sessions";
 import type { TimelineTurnNode } from "./timelineActivities";
 import { messageMatchesTurn, useStreamingMessagesStore } from "../../apps/control-plane/useStreamingMessagesStore";
+import { animateHeightReclaim } from "../../lib/height-reclaim-animation";
 import { createLatestTurnHeightBuffer } from "../../lib/latest-turn-height";
+import { acquireTransitionScrollAnchor, releaseTransitionScrollAnchor } from "./disclosureTransition";
 import AiSessionHeightTransition from "./AiSessionHeightTransition.vue";
 import AiSessionQueue from "./AiSessionQueue.vue";
 import AiSessionStreamingMarkdown from "./AiSessionStreamingMarkdown.vue";
@@ -205,6 +207,8 @@ const emit = defineEmits<{
   steerQueuedMessage: [queueId: string];
   layoutWillChange: [element: HTMLElement];
   layoutCommitted: [element: HTMLElement];
+  layoutAnimationStart: [];
+  layoutAnimationEnd: [];
   loadActivityHistory: [];
   loadToolActivity: [];
   retryActivityHistory: [];
@@ -238,13 +242,82 @@ const turnContentElement = ref<HTMLElement>();
 const turnMinHeight = ref(0);
 const turnHeightBuffer = createLatestTurnHeightBuffer(100);
 let turnResizeObserver: ResizeObserver | undefined;
+let heightReclaimAnimation: Animation | undefined;
+let heightReclaimAnchorElement: HTMLElement | undefined;
+let heightReclaimLayoutActive = false;
+
+function prefersReducedMotion() {
+  return typeof window !== "undefined"
+    && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+}
+
+function cancelHeightReclaim() {
+  heightReclaimAnimation?.cancel();
+  heightReclaimAnimation = undefined;
+  releaseHeightReclaimAnchor();
+}
+
+function beginHeightReclaimLayout() {
+  if (heightReclaimLayoutActive) return;
+  heightReclaimLayoutActive = true;
+  emit("layoutAnimationStart");
+}
+
+function endHeightReclaimLayout() {
+  if (!heightReclaimLayoutActive) return;
+  heightReclaimLayoutActive = false;
+  emit("layoutAnimationEnd");
+}
+
+function releaseHeightReclaimAnchor() {
+  if (heightReclaimAnchorElement) {
+    releaseTransitionScrollAnchor(heightReclaimAnchorElement);
+    heightReclaimAnchorElement = undefined;
+  }
+  endHeightReclaimLayout();
+}
+
+function startHeightReclaim(fromHeight: number, toHeight: number) {
+  cancelHeightReclaim();
+  const element = turnElement.value;
+  const animation = animateHeightReclaim(element, fromHeight, toHeight, {
+    reducedMotion: prefersReducedMotion(),
+  });
+  if (!animation) return;
+  if (element) {
+    acquireTransitionScrollAnchor(element);
+    heightReclaimAnchorElement = element;
+    beginHeightReclaimLayout();
+  }
+  heightReclaimAnimation = animation;
+  void animation.finished.then(() => {
+    if (heightReclaimAnimation !== animation) return;
+    heightReclaimAnimation = undefined;
+    animation.cancel();
+    releaseHeightReclaimAnchor();
+  }).catch(() => undefined);
+}
 
 function bufferLatestTurnHeight() {
   const content = turnContentElement.value;
   const enabled = props.isLatest && props.tone === "detail";
-  turnMinHeight.value = content
-    ? turnHeightBuffer.update(content.getBoundingClientRect().height, enabled)
-    : 0;
+  if (!content) {
+    cancelHeightReclaim();
+    turnMinHeight.value = 0;
+    return;
+  }
+  const previousHeight = turnMinHeight.value;
+  const nextHeight = turnHeightBuffer.update(content.getBoundingClientRect().height, enabled);
+  if (enabled && nextHeight < previousHeight) {
+    const renderedHeight = turnElement.value && typeof window !== "undefined"
+      ? Number.parseFloat(window.getComputedStyle(turnElement.value).minHeight)
+      : Number.NaN;
+    turnMinHeight.value = nextHeight;
+    startHeightReclaim(Number.isFinite(renderedHeight) ? renderedHeight : previousHeight, nextHeight);
+    return;
+  }
+  if (!enabled || nextHeight > previousHeight) cancelHeightReclaim();
+  turnMinHeight.value = nextHeight;
 }
 
 function observeTurnHeight() {
@@ -264,11 +337,15 @@ function observeTurnHeight() {
 
 watch(turnContentElement, () => void nextTick(observeTurnHeight), { flush: "post" });
 watch(() => [props.isLatest, props.tone] as const, () => {
+  cancelHeightReclaim();
   turnHeightBuffer.reset();
   turnMinHeight.value = 0;
   void nextTick(observeTurnHeight);
 });
-onBeforeUnmount(() => turnResizeObserver?.disconnect());
+onBeforeUnmount(() => {
+  turnResizeObserver?.disconnect();
+  cancelHeightReclaim();
+});
 onBeforeUpdate(() => {
   if (props.isLatest && props.tone === "detail" && turnElement.value) {
     emit("layoutWillChange", turnElement.value);

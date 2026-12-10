@@ -351,6 +351,10 @@ impl TriggerManager {
                 .map(|trigger| trigger.session_trigger_id.clone())
                 .collect::<HashSet<_>>();
             self.executor.cancel_inactive_scripts(&active_scripts);
+            self.started_scripts
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .retain(|id| active_scripts.contains(id));
             for trigger in runnable {
                 match trigger.source {
                     TriggerSourceV2::Trigger(TriggerSource::Schedule { .. }) => {
@@ -433,6 +437,10 @@ impl TriggerManager {
             self.executor.end_drain();
             self.start()
         }
+    }
+
+    pub async fn wait_for_scripts_to_stop(&self) {
+        self.executor.wait_for_scripts_to_stop().await;
     }
 
     pub fn handle_ai_sessions(self: &Arc<Self>, snapshot: &AiSessionsSnapshot) {
@@ -964,9 +972,11 @@ impl TriggerManager {
     }
 
     fn start_session_script(self: &Arc<Self>, trigger: SessionTrigger) {
-        if !matches!(trigger.source, TriggerSourceV2::Script(_))
-            || !trigger.is_runnable()
-            || trigger.runs_accepted > 0
+        let TriggerSourceV2::Script(source) = &trigger.source else {
+            return;
+        };
+        if !trigger.is_runnable()
+            || (source.run_with_instance != Some(true) && trigger.runs_accepted > 0)
             || !trigger.active_run_ids.is_empty()
         {
             return;
@@ -1438,6 +1448,7 @@ impl TriggerManager {
     }
 
     async fn execute_session_trigger_event(&self, event: SessionTriggerExecutionEvent) {
+        let managed_script = matches!(&event.trigger.source, TriggerSourceV2::Script(source) if source.run_with_instance == Some(true));
         let Some(trigger) = self
             .session_store()
             .and_then(|store| {
@@ -1470,10 +1481,24 @@ impl TriggerManager {
                 source_cursor.clone(),
             )
             .await;
-        self.started_scripts
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(&trigger.session_trigger_id);
+        if !managed_script {
+            self.started_scripts
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(&trigger.session_trigger_id);
+        }
+        if managed_script
+            && result
+                .as_ref()
+                .is_err_and(|error| error.code == "TRIGGER_SCRIPT_CANCELLED")
+        {
+            self.started_scripts
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(&trigger.session_trigger_id);
+            self.reconcile_session_triggers();
+            return;
+        }
         self.apply_session_trigger_result(
             &trigger,
             event_type,
@@ -2123,6 +2148,7 @@ mod tests {
     #[derive(Clone)]
     struct RecordingProvider {
         messages: Arc<StdMutex<Vec<String>>>,
+        supports_steering: bool,
     }
 
     #[async_trait::async_trait]
@@ -2136,6 +2162,7 @@ mod tests {
                 agent: "codex".to_string(),
                 actions: AiSessionProviderActions {
                     send: true,
+                    steer: self.supports_steering,
                     ..AiSessionProviderActions::default()
                 },
                 permission_modes: Vec::new(),
@@ -2164,6 +2191,23 @@ mod tests {
                 queue_id: None,
                 completion_text: None,
             })
+        }
+
+        async fn steer_message(
+            &self,
+            session: &AiSession,
+            input: ProviderMessage,
+        ) -> Result<ProviderAction, ProviderError> {
+            if !self.supports_steering {
+                return Err(ProviderError::new(
+                    "AI_SESSION_STEER_UNSUPPORTED",
+                    "This provider does not support turn steering.",
+                    400,
+                ));
+            }
+            assert_eq!(session.active_turn_id.as_deref(), Some("active-turn"));
+            self.messages.lock().unwrap().push(input.message);
+            Ok(ProviderAction::simple("steer"))
         }
     }
 
@@ -2324,6 +2368,7 @@ mod tests {
         let messages = Arc::new(StdMutex::new(Vec::new()));
         controller.register_provider(Arc::new(RecordingProvider {
             messages: messages.clone(),
+            supports_steering: false,
         }));
         let store = Arc::new(TriggerStore::new(data.join("triggers"), "instance"));
         let executor = Arc::new(TriggerExecutor::new(store.clone(), controller));
@@ -2362,6 +2407,7 @@ mod tests {
         let messages = Arc::new(StdMutex::new(Vec::new()));
         controller.register_provider(Arc::new(RecordingProvider {
             messages: messages.clone(),
+            supports_steering: false,
         }));
         let store = Arc::new(TriggerStore::new(data.join("triggers"), "instance"));
         let session_store = Arc::new(SessionTriggerStore::new(
@@ -2431,6 +2477,7 @@ mod tests {
 
     fn script_source_for_test(path: &str, timeout_ms: Option<u64>) -> TriggerSourceV2 {
         TriggerSourceV2::Script(ScriptTriggerSource {
+            run_with_instance: None,
             source_type: ScriptTriggerSourceType::Script,
             path: path.to_string(),
             args: Vec::new(),
@@ -2503,6 +2550,48 @@ mod tests {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())[0]
             .contains("src/main.rs"));
+        fixture.manager.stop();
+    }
+
+    #[tokio::test]
+    async fn session_file_watcher_delivers_repeated_changes_from_the_workspace_root() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        std::fs::create_dir(workspace.path().join("watched")).expect("watch directory");
+        let fixture = session_fixture(workspace.path()).await;
+        fixture
+            .session_store
+            .create_session_trigger(
+                session_trigger_input(
+                    TriggerSourceV2::Trigger(TriggerSource::FileChange {
+                        roots: vec!["watched".to_string()],
+                        globs: vec!["watched/result.txt".to_string()],
+                        ignore: None,
+                        debounce_ms: 100,
+                    }),
+                    "ses_target",
+                    None,
+                    "{{event.summary}}",
+                ),
+                None,
+                None,
+                false,
+            )
+            .expect("create trigger");
+        fixture.manager.restart().expect("restart manager");
+
+        let file = workspace.path().join("watched/result.txt");
+        std::fs::write(&file, "created").expect("create file");
+        wait_for_session_runs(&fixture.session_store, 1).await;
+        std::fs::write(&file, "changed file").expect("change file");
+        wait_for_session_runs(&fixture.session_store, 2).await;
+        std::fs::remove_file(&file).expect("remove file");
+        wait_for_session_runs(&fixture.session_store, 3).await;
+        let index = fixture.session_store.load().expect("trigger index");
+        assert_eq!(index.runs.len(), 3);
+        assert!(index.runs.iter().all(|run| {
+            run.event_type == SessionTriggerEventType::FileChange
+                && run.event_summary.as_deref() == Some("Changed files:\nwatched/result.txt")
+        }));
         fixture.manager.stop();
     }
 
@@ -2870,6 +2959,77 @@ mod tests {
         assert_eq!(
             fixture.messages.lock().unwrap().as_slice(),
             ["Stable identity"]
+        );
+        fixture.manager.stop();
+    }
+
+    #[tokio::test]
+    async fn session_trigger_adjust_uses_steer_only_when_busy() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let fixture = session_fixture(workspace.path()).await;
+        let mut input = session_trigger_input(
+            TriggerSourceV2::Trigger(TriggerSource::Schedule {
+                schedule_kind: controlled_instance_protocol::TriggerScheduleKind::Interval,
+                interval_ms: Some(60_000),
+                time_of_day: None,
+                timezone: None,
+                weekdays: None,
+                at: None,
+            }),
+            "ses_target",
+            None,
+            "Adjust the turn",
+        );
+        input.policy = Some(TriggerPolicyInput {
+            when_busy: Some(controlled_instance_protocol::TriggerWhenBusy::Steer),
+            ..TriggerPolicyInput::default()
+        });
+        let trigger = fixture
+            .session_store
+            .create_session_trigger(input, None, None, false)
+            .unwrap()
+            .trigger;
+        for (status, supports_steering, expected) in [
+            ("idle", true, "send"),
+            ("running", true, "steer"),
+            ("running", false, "failed"),
+        ] {
+            fixture
+                .controller
+                .register_provider(Arc::new(RecordingProvider {
+                    messages: fixture.messages.clone(),
+                    supports_steering,
+                }));
+            let mut session = named_session("ses_target", status, "unknown");
+            session.active_turn_id = (status == "running").then(|| "active-turn".to_string());
+            fixture.controller.runtime().save(session).unwrap();
+            let result = fixture
+                .executor
+                .execute_session_trigger(
+                    &trigger.session_trigger_id,
+                    SessionTriggerEventType::Manual,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .await;
+            if expected == "failed" {
+                let error = result.err().expect("unsupported steering must fail");
+                assert_eq!(error.code, "AI_SESSION_STEER_UNSUPPORTED");
+                assert_eq!(error.run.unwrap().status, SessionTriggerRunStatus::Failed);
+            } else {
+                let executed = result.unwrap();
+                assert_eq!(executed.result["action"], expected);
+                assert_eq!(
+                    executed.run.delivery.unwrap().state,
+                    TriggerDeliveryState::Written
+                );
+            }
+        }
+        assert_eq!(
+            fixture.messages.lock().unwrap().as_slice(),
+            ["Adjust the turn", "Adjust the turn"]
         );
         fixture.manager.stop();
     }
@@ -3309,6 +3469,108 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(fixture.messages.lock().unwrap().len(), 1);
         fixture.manager.stop();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn instance_lifetime_script_stops_silently_and_relaunches_on_startup() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        write_test_script(workspace.path(), "#!/bin/sh\necho $$ >> launches\nwhile [ ! -f finish ]; do sleep 0.05; done\nprintf 'natural exit\\n'\n");
+        let marker = workspace.path().join("launches");
+        let starts = || {
+            std::fs::read_to_string(&marker)
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|line| line.parse::<libc::pid_t>().ok())
+                .collect::<Vec<_>>()
+        };
+        let load_starts = &starts;
+        let wait_for_starts = |count| async move {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while load_starts().len() < count {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("script launch");
+        };
+        let fixture = session_fixture(workspace.path()).await;
+        let TriggerSourceV2::Script(mut source) = script_source_for_test("run.sh", None) else {
+            unreachable!()
+        };
+        source.run_with_instance = Some(true);
+        let trigger = fixture
+            .session_store
+            .create_session_trigger(
+                session_trigger_input(
+                    TriggerSourceV2::Script(source),
+                    "ses_target",
+                    None,
+                    "Result: {{event.summary}}",
+                ),
+                None,
+                Some(SessionTriggerLifecycle::Temporary),
+                false,
+            )
+            .expect("create script trigger")
+            .trigger;
+        fixture.manager.restart().expect("start script");
+        wait_for_starts(1).await;
+        fixture.manager.restart().expect("reload rules");
+        fixture.manager.set_draining(true).expect("stop scripts");
+        fixture.manager.wait_for_scripts_to_stop().await;
+        assert_eq!(starts().len(), 1);
+        assert_eq!(unsafe { libc::kill(starts()[0], 0) }, -1);
+        assert!(fixture.session_store.load().unwrap().runs.is_empty());
+        assert!(fixture.messages.lock().unwrap().is_empty());
+
+        let reopen = || {
+            let store = Arc::new(TriggerStore::new(
+                fixture._root.path().join("data/triggers"),
+                "instance",
+            ));
+            let reopened = Arc::new(SessionTriggerStore::new(
+                fixture._root.path().join("data/triggers"),
+                "instance",
+                super::super::session_store::SessionTriggerStoreOptions {
+                    runtime_store: store.clone(),
+                    workspace_root: Some(workspace.path().to_path_buf()),
+                },
+            ));
+            let executor = Arc::new(
+                TriggerExecutor::new(store.clone(), fixture.controller.clone())
+                    .with_workspace(workspace.path())
+                    .with_session_store(reopened.clone()),
+            );
+            let manager =
+                TriggerManager::new(store, executor, workspace.path(), Arc::new(|_, _| {}));
+            manager.attach_session_store(reopened.clone());
+            manager.start().expect("start reopened runtime");
+            (manager, reopened)
+        };
+        let (second, store) = reopen();
+        wait_for_starts(2).await;
+        std::fs::write(workspace.path().join("finish"), "").unwrap();
+        wait_for_session_runs(&store, 1).await;
+        second.restart().expect("reload rules after exit");
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(starts().len(), 2);
+        assert_eq!(fixture.messages.lock().unwrap().len(), 1);
+        second.set_draining(true).unwrap();
+        second.wait_for_scripts_to_stop().await;
+
+        let (third, store) = reopen();
+        wait_for_session_runs(&store, 2).await;
+        assert_eq!(starts().len(), 3);
+        assert_eq!(
+            store
+                .get_session_trigger(&trigger.session_trigger_id)
+                .unwrap()
+                .unwrap()
+                .runs_accepted,
+            2
+        );
+        third.stop();
     }
 
     #[cfg(unix)]
@@ -4185,6 +4447,7 @@ mod tests {
         } else {
             controller.register_provider(Arc::new(RecordingProvider {
                 messages: messages.clone(),
+                supports_steering: false,
             }));
         }
         let store = Arc::new(TriggerStore::new(data.join("triggers"), "instance"));

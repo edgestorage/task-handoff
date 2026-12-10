@@ -54,11 +54,19 @@ export const TriggerActionSchema = z.object({
   promptTemplate: NonEmptyTrimmedTextSchema.max(20_000).describe("Prompt delivered as a user message. Supports {{trigger.sessionTriggerId}}, {{trigger.name}}, {{trigger.configHash}}, {{event.type}}, and {{event.summary}}. Make it idempotent and state whether the agent should reply or stay quiet."),
 }).describe("Action prompt for the receiving Session.");
 
-export const TriggerPolicySchema = z.object({
+const TriggerMaxConcurrentRunsSchema = z.number().int().min(1).max(20).describe("Maximum concurrent runs, 1-20. Default 1.");
+const TriggerWhenBusySchema = z.enum(["skip", "queue", "steer"]).describe("skip drops a run while the trigger concurrency limit is reached; queue preserves it for the next slot. steer sends the prompt into the receiving Session's active turn or starts a new turn if idle. steer still skips when all trigger execution slots are full and fails without queueing if the active provider cannot steer. Default skip.");
+
+export const TriggerPolicyInputSchema = z.object({
   cooldownMs: z.number().int().min(0).max(86_400_000).optional().describe("Minimum interval between accepted runs in milliseconds, up to 86400000."),
-  maxConcurrentRuns: z.number().int().min(1).max(20).default(1).describe("Maximum concurrent runs, 1-20. Default 1."),
-  whenBusy: z.enum(["skip", "queue"]).default("skip").describe("skip drops a run while the concurrency limit is reached; queue preserves it for the next slot. Default skip."),
-}).describe("Run gating policy.");
+  maxConcurrentRuns: TriggerMaxConcurrentRunsSchema.optional(),
+  whenBusy: TriggerWhenBusySchema.optional(),
+}).describe("Run gating and delivery policy.");
+
+export const TriggerPolicySchema = TriggerPolicyInputSchema.extend({
+  maxConcurrentRuns: TriggerMaxConcurrentRunsSchema.default(1),
+  whenBusy: TriggerWhenBusySchema.default("skip"),
+});
 
 export const TriggerConfigSchema = z.object({
   configHash: TrimmedTextSchema.min(8).max(80),
@@ -75,9 +83,10 @@ export const ScriptTriggerSourceSchema = z.object({
   type: z.literal("script"),
   path: NonEmptyTrimmedTextSchema.max(4096).describe("Workspace-relative path to an existing executable script."),
   args: z.array(z.string().max(4096)).max(100).default([]).describe("Arguments passed to the script."),
-  timeoutMs: z.number().int().min(1_000).optional().describe("Maximum run time in milliseconds, minimum 1000, with no fixed upper bound. Default 600000. Choose an upper limit sized to the expected wait. The script runs once per rule creation; re-arm or use file-change for longer monitoring."),
+  runWithInstance: z.boolean().optional().describe("Defaults to true for new inline MCP rules. Start once when the enabled rule is created and once per subsequent instance start while the rule is active. Instance stop, pause, expiry, or removal stops the script without sending a prompt or using a run. An exit does not restart the script during the same instance run. Set false for a one-shot script. Templates retain their saved setting; rules saved without this field run once."),
+  timeoutMs: z.number().int().min(1_000).optional().describe("Optional maximum script runtime in milliseconds (minimum 1000). If omitted, an instance-lifetime script has no runtime timeout; a one-shot script defaults to 600000."),
   maxOutputBytes: z.number().int().min(1_024).max(10_000_000).optional().describe("Maximum captured stdout/stderr bytes, 1024-10000000. Default 65536. Exit 0 fires with output in {{event.summary}}; exit 2 settles silently as skipped."),
-}).strip().describe("Run a workspace script once per rule creation; its exit code controls whether the action fires.");
+}).strip().describe("Run a workspace script; its exit code controls whether the action fires. Use runWithInstance for long-lived listeners that should start again when the instance starts.");
 
 export const TriggerSourceV2Schema = z.union([
   TriggerSourceSchema,
@@ -116,6 +125,7 @@ export const TriggerCapabilitiesSchema = z.object({
   sourceSession: z.boolean().default(false),
   messageEvents: z.boolean().default(false),
   script: z.boolean().default(false),
+  scriptRunWithInstance: z.boolean().optional(),
   templatePropagation: z.boolean().default(false),
   crossInstance: z.boolean().default(false),
   revisionedEvents: z.boolean().default(false),
@@ -128,12 +138,16 @@ export function triggerTemplateSourceAvailable(
   source: TriggerSourceV2,
 ) {
   if (!capabilities.templates || !capabilities.sessionTriggers) return false;
-  if (source.type === "script" && !capabilities.script) return false;
+  if (source.type === "script" && (!capabilities.script || !triggerScriptLifetimeAvailable(capabilities, source))) return false;
   if (source.type === "ai-session") {
     if (!capabilities.sourceSession) return false;
     if (source.events?.length && !capabilities.messageEvents) return false;
   }
   return true;
+}
+
+export function triggerScriptLifetimeAvailable(capabilities: TriggerCapabilities, source: TriggerSourceV2) {
+  return source.type !== "script" || source.runWithInstance !== true || capabilities.scriptRunWithInstance === true;
 }
 
 export function emptyTriggerCapabilities(): z.infer<typeof TriggerCapabilitiesSchema> {
@@ -441,7 +455,7 @@ export const TriggerTemplateInputSchema = z.object({
   description: TriggerConfigSchema.shape.description,
   source: TriggerSourceV2Schema,
   action: TriggerActionSchema,
-  policy: TriggerPolicySchema.partial().optional(),
+  policy: TriggerPolicyInputSchema.optional(),
 }).strip();
 
 export const SessionTriggerCreateInputSchema = z.object({
@@ -449,7 +463,7 @@ export const SessionTriggerCreateInputSchema = z.object({
   description: TriggerConfigSchema.shape.description.describe("Optional rule description, at most 1000 characters."),
   source: TriggerSourceV2Schema.describe("What event fires the rule. Provide exactly one source."),
   action: TriggerActionSchema,
-  policy: TriggerPolicySchema.partial().optional().describe("Run gating policy. Use queue when an event must not be dropped."),
+  policy: TriggerPolicyInputSchema.optional().describe("Run gating and delivery policy. Use whenBusy=queue to preserve events when the trigger has no free execution slots."),
   target: TriggerTargetSchema,
   sourceRef: TriggerSourceRefSchema.optional().describe("Only valid for ai-session sources. Omit to observe this Session, or select another Session in the same Story that this Session may read."),
   maxRuns: SessionTriggerSchema.shape.maxRuns.describe("Optional cap on accepted runs, 1-1000000. Busy, cooldown, and terminal skips do not consume it."),
@@ -470,7 +484,7 @@ export const SessionTriggerUpdateInputSchema = z.object({
   description: TriggerConfigSchema.shape.description.nullable().optional(),
   source: TriggerSourceV2Schema.optional(),
   action: TriggerActionSchema.optional(),
-  policy: TriggerPolicySchema.partial().optional(),
+  policy: TriggerPolicyInputSchema.optional(),
   state: SessionTriggerStateSchema.optional(),
   maxRuns: SessionTriggerSchema.shape.maxRuns,
   expiresAt: SessionTriggerSchema.shape.expiresAt,
@@ -557,7 +571,7 @@ export const SessionTriggerPropagationItemSchema = z.object({
 export const SessionTriggerPropagationInputSchema = z.object({
   source: TriggerSourceV2Schema,
   action: TriggerActionSchema,
-  policy: TriggerPolicySchema.partial().optional(),
+  policy: TriggerPolicyInputSchema.optional(),
   definitionHash: TriggerDefinitionHashSchema,
   templateName: NonEmptyTrimmedTextSchema.max(160).optional(),
   items: z.array(SessionTriggerPropagationItemSchema).min(1).max(500),
@@ -699,7 +713,7 @@ export const ControlPlaneTriggerTemplateInputSchema = z.object({
   description: TriggerConfigSchema.shape.description,
   source: TriggerSourceV2Schema,
   action: TriggerActionSchema,
-  policy: TriggerPolicySchema.partial().optional(),
+  policy: TriggerPolicyInputSchema.optional(),
 });
 
 export const ControlPlaneTriggerTemplateCandidateSchema = z.object({

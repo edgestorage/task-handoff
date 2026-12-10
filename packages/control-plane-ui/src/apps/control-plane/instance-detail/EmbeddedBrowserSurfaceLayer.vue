@@ -62,9 +62,9 @@ const props = defineProps<{
 }>();
 
 defineEmits<{
-  updateBrowserTab: [instanceId: string, pageKey: string, patch: { title?: string; url?: string; status?: string }];
+  updateBrowserTab: [instanceId: string, pageKey: string, patch: { title?: string; url?: string; status?: string; faviconUrl?: string }];
   closeBrowserTab: [instanceId: string, slotKey: string];
-  openBrowserPage: [instanceId: string, page: { key: string; title?: string; url?: string; status?: string }];
+  openBrowserPage: [instanceId: string, page: { key: string; title?: string; url?: string; status?: string; faviconUrl?: string }];
   closeBrowserPage: [instanceId: string, pageKey: string];
 }>();
 
@@ -283,12 +283,13 @@ function syncStablePages() {
 }
 
 function openPagesFor(instanceId: string) {
-  const pages = new Map<string, { key: string; title?: string; status?: string; url?: string }>();
+  const pages = new Map<string, { key: string; title?: string; status?: string; url?: string; faviconUrl?: string }>();
   for (const page of props.browserPages[instanceId] || []) {
     pages.set(page.key, {
       key: page.key,
       title: page.title,
       status: page.status,
+      faviconUrl: page.faviconUrl,
       url: page.currentUrl || page.initialUrl || "about:blank",
     });
   }
@@ -302,6 +303,7 @@ function openPagesFor(instanceId: string) {
       key,
       title: current?.title || tab.title,
       status: current?.status || tab.status,
+      faviconUrl: current?.faviconUrl || (typeof tab.source?.faviconUrl === "string" ? tab.source.faviconUrl : undefined),
       url: current?.url || url,
     });
   }
@@ -313,6 +315,7 @@ function openPagesFor(instanceId: string) {
       key,
       title: tab.title || current?.title,
       status: tab.state || current?.status,
+      faviconUrl: current?.faviconUrl,
       url: tab.url || current?.url || "about:blank",
     });
   }

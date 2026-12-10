@@ -163,6 +163,8 @@
             activity-interactive
             @layout-will-change="$emit('layoutWillChange')"
             @layout-committed="commitVirtualTurnLayout(virtualTurn.index, $event)"
+            @layout-animation-start="beginLayoutAnimation"
+            @layout-animation-end="endLayoutAnimation"
             @edit-queued-message="$emit('editQueuedMessage', $event)"
             @open-file="$emit('openFile', $event)"
             @add-to-conversation="$emit('addToConversation', $event)"
@@ -354,15 +356,20 @@ const scrollElement = ref<HTMLElement>();
 const scrollMargin = ref(0);
 const timelineOverscan = ref(1);
 const disclosureAnimationActive = ref(false);
+const layoutAnimationCount = ref(0);
 let overscanRestoreTimer: ReturnType<typeof setTimeout> | undefined;
 let stickyUserMessageId = "";
 let stickyUserMessageFrame = 0;
 let copiedTurnTimer: ReturnType<typeof setTimeout> | undefined;
 let disclosureAnimationTimer: ReturnType<typeof setTimeout> | undefined;
+const VIRTUALIZER_ANCHOR = "end" as const;
+const scrollAdjustmentSuppressed = computed(() => disclosureAnimationActive.value || layoutAnimationCount.value > 0);
 const turnVirtualizer = useVirtualizer(computed(() => ({
   count: turns.value.length,
   estimateSize: () => 420,
-  anchorTo: "end",
+  // End anchoring queues per-frame height deltas behind scrollToFn; replaying
+  // them after a layout animation looks like one late scroll jump.
+  anchorTo: scrollAdjustmentSuppressed.value ? "start" : VIRTUALIZER_ANCHOR,
   gap: 24,
   initialOffset: () => {
     const estimatedHeight = turns.value.length * 420 + Math.max(0, turns.value.length - 1) * 24;
@@ -382,7 +389,7 @@ const turnVirtualizer = useVirtualizer(computed(() => ({
   measureElement: (element) => Math.ceil(element.getBoundingClientRect().height),
   scrollToFn: (offset, options, instance) => {
     const conversationStage = (timelineElement.value ?? scrollElement.value)?.closest(".ai-session-conversation-stage");
-    if (conversationStage && conversationStage.querySelectorAll(".ai-session-conversation-layer").length > 1) return;
+    if (conversationStage && conversationStage.querySelectorAll(":scope > .ai-session-conversation-layer:not(.is-outgoing-overlay)").length > 1) return;
     if (options.adjustments && (disclosureAnimationActive.value || scrollElement.value?.closest(".is-user-layout-changing"))) return;
     elementScroll(offset, options, instance);
   },
@@ -390,9 +397,9 @@ const turnVirtualizer = useVirtualizer(computed(() => ({
 const virtualTurns = computed(() => turnVirtualizer.value.getVirtualItems());
 const virtualTotalSize = computed(() => turnVirtualizer.value.getTotalSize());
 
-watch(disclosureAnimationActive, (active) => {
+watch(scrollAdjustmentSuppressed, (active) => {
   turnVirtualizer.value.shouldAdjustScrollPositionOnItemSizeChange = active ? () => false : undefined;
-}, { immediate: true });
+}, { immediate: true, flush: "sync" });
 
 function syncScrollElement() {
   const viewport = timelineElement.value?.closest<HTMLElement>("[data-task-handoff-scroll-viewport]");
@@ -429,6 +436,14 @@ function handleDisclosureClick(event: MouseEvent) {
   disclosureAnimationTimer = setTimeout(() => {
     disclosureAnimationActive.value = false;
   }, 240);
+}
+
+function beginLayoutAnimation() {
+  layoutAnimationCount.value += 1;
+}
+
+function endLayoutAnimation() {
+  layoutAnimationCount.value = Math.max(0, layoutAnimationCount.value - 1);
 }
 
 function handleViewportScroll() {

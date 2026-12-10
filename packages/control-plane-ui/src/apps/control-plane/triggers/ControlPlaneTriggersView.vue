@@ -119,9 +119,13 @@
                     <span>{{ t("triggers.create.scriptArgs") }}</span>
                     <Textarea v-model="createForm.scriptArgs" rows="3" :placeholder="t('triggers.create.scriptArgsPlaceholder')" />
                   </label>
+                  <div class="trigger-create-full-width trigger-weekday-option" :title="t('triggers.create.scriptRunWithInstanceDescription')">
+                    <Checkbox id="trigger-script-run-with-instance" :model-value="createForm.scriptRunWithInstance" :aria-description="t('triggers.create.scriptRunWithInstanceDescription')" @update:model-value="createForm.scriptRunWithInstance = $event === true" />
+                    <label for="trigger-script-run-with-instance">{{ t("triggers.create.scriptRunWithInstance") }}</label>
+                  </div>
                   <label>
                     <span>{{ t("triggers.create.scriptTimeoutMs") }}</span>
-                    <Input v-model="createForm.scriptTimeoutMs" type="number" min="1000" step="1000" placeholder="600000" />
+                    <Input v-model="createForm.scriptTimeoutMs" type="number" min="1000" step="1000" :placeholder="createForm.scriptRunWithInstance ? t('triggers.create.scriptNoTimeout') : '600000'" />
                   </label>
                   <label>
                     <span>{{ t("triggers.create.scriptMaxOutputBytes") }}</span>
@@ -210,6 +214,7 @@
                     <ControlPlaneSelect v-model="createForm.whenBusy" trigger-class="trigger-board-select" :placeholder="t('triggers.create.busyPolicy')">
                       <ControlPlaneSelectItem value="skip">{{ t("triggers.busyPolicy.skip") }}</ControlPlaneSelectItem>
                       <ControlPlaneSelectItem value="queue">{{ t("triggers.busyPolicy.queue") }}</ControlPlaneSelectItem>
+                      <ControlPlaneSelectItem value="steer">{{ t("triggers.busyPolicy.steer") }}</ControlPlaneSelectItem>
                     </ControlPlaneSelect>
                   </label>
                   <label>
@@ -592,12 +597,13 @@ const createForm = reactive({
   agent: "",
   scriptPath: "",
   scriptArgs: "",
-  scriptTimeoutMs: "600000",
+  scriptRunWithInstance: true,
+  scriptTimeoutMs: "",
   scriptMaxOutputBytes: "65536",
   cooldownPreset: "none" as CooldownPreset,
   customCooldownValue: "5",
   customCooldownUnit: "minute" as CooldownUnit,
-  whenBusy: "skip" as "skip" | "queue",
+  whenBusy: "skip" as TriggerTemplate["policy"]["whenBusy"],
   maxConcurrentRuns: "1",
   promptTemplate: "Please review the current context and continue with the next useful step.",
 });
@@ -870,7 +876,8 @@ function resetCreateForm() {
     agent: "",
     scriptPath: "",
     scriptArgs: "",
-    scriptTimeoutMs: "600000",
+    scriptRunWithInstance: true,
+    scriptTimeoutMs: "",
     scriptMaxOutputBytes: "65536",
     cooldownPreset: "none",
     customCooldownValue: "5",
@@ -1000,7 +1007,8 @@ function populateForm(config: TriggerTemplate) {
   } else if (config.source.type === "script") {
     createForm.scriptPath = config.source.path;
     createForm.scriptArgs = config.source.args.join("\n");
-    createForm.scriptTimeoutMs = String(config.source.timeoutMs || 600_000);
+    createForm.scriptRunWithInstance = config.source.runWithInstance === true;
+    createForm.scriptTimeoutMs = config.source.timeoutMs === undefined ? "" : String(config.source.timeoutMs);
     createForm.scriptMaxOutputBytes = String(config.source.maxOutputBytes || 65_536);
   } else if (config.source.scheduleKind === "once") {
     createForm.scheduleKind = "once";
@@ -1102,7 +1110,8 @@ function sourceFromForm(): TriggerTemplateSource {
       type: "script",
       path: createForm.scriptPath.trim() || ".",
       args: listFromLines(createForm.scriptArgs),
-      timeoutMs: boundedInteger(createForm.scriptTimeoutMs, 600_000, 1_000, Number.MAX_SAFE_INTEGER),
+      runWithInstance: createForm.scriptRunWithInstance,
+      ...(createForm.scriptTimeoutMs.trim() ? { timeoutMs: boundedInteger(createForm.scriptTimeoutMs, 600_000, 1_000, Number.MAX_SAFE_INTEGER) } : {}),
       maxOutputBytes: boundedInteger(createForm.scriptMaxOutputBytes, 65_536, 1_024, 10_000_000),
     };
   }

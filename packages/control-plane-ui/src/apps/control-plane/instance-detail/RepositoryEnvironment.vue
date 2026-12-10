@@ -14,7 +14,7 @@
           <Tooltip>
             <TooltipTrigger as-child>
               <span class="repository-environment-trigger-content">
-                <FolderGit2 :size="triggerAppearance === 'menu' ? 14 : 15" />
+                <FolderGit2 :size="triggerAppearance === 'menu' ? 16 : 15" />
                 <span v-if="triggerAppearance === 'menu'" class="repository-environment-trigger-menu-branch">{{ triggerMenuLabel }}</span>
                 <span v-else-if="triggerAppearance === 'detail' && triggerBranchSummary" class="repository-environment-trigger-branch" :title="triggerBranchSummary">{{ triggerBranchSummary }}</span>
               </span>

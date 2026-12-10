@@ -24,6 +24,7 @@ export function joinRuntimePath(base: string, value: string) {
 export function parentRuntimePath(absolutePath: string) {
   const normalized = normalizedRuntimePath(absolutePath).replace(/\/+$/, "");
   if (/^[a-zA-Z]:$/.test(normalized)) return `${normalized}/`;
+  if (/^\/\/[^/]+\/[^/]+$/.test(normalized)) return normalized;
   const index = normalized.lastIndexOf("/");
   if (index <= 0) return "/";
   if (index === 2 && /^[a-zA-Z]:\//.test(normalized)) return `${normalized.slice(0, 2)}/`;

@@ -739,7 +739,7 @@
                     <ChevronDown :size="13" />
                   </button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent class="session-ai-project-menu session-ai-project-picker-menu" align="start" :collision-padding="12" :side-offset="8">
+                <DropdownMenuContent class="session-ai-project-menu session-ai-project-picker-menu session-ai-project-picker-menu--scroll-only" align="start" :collision-padding="12" :side-offset="8">
                   <template v-if="usesExistingWorktreePicker">
                     <input v-model="newSessionWorktreeQuery" class="session-ai-project-search" :placeholder="t('sessions.panel.searchWorktrees')" :aria-label="t('sessions.panel.searchWorktrees')" />
                     <ScrollArea type="auto" :horizontal="false" class="session-ai-project-list">
@@ -970,7 +970,7 @@
                 />
                 <DropdownMenuSub v-if="detailHeadActionsInMenu">
                   <DropdownMenuSubTrigger class="session-ai-detail-actions-menu-item">
-                    <CircleHelp :size="14" />
+                    <CircleHelp :size="16" />
                     <span>{{ t("sessions.detail.sessionDetails") }}</span>
                   </DropdownMenuSubTrigger>
                   <DropdownMenuSubContent class="session-ai-detail-info-menu">
@@ -988,7 +988,7 @@
                   :disabled="openingAiSessionId === selectedSession.id"
                   @select="openSessionApp(selectedSession)"
                 >
-                  <ExternalLink :size="14" />
+                  <ExternalLink :size="16" />
                   <span>{{ t("sessions.actions.openApp") }}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem
@@ -996,7 +996,7 @@
                   class="session-ai-detail-actions-menu-item"
                   @select="openSelectedSessionRemoteDesktop"
                 >
-                  <Monitor :size="14" />
+                  <Monitor :size="16" />
                   <span>{{ t("instances.remoteDesktop.open") }}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem
@@ -1005,7 +1005,7 @@
                   :disabled="launchingApp"
                   @select="openSessionTerminal(selectedSession)"
                 >
-                  <SquareTerminal :size="14" />
+                  <SquareTerminal :size="16" />
                   <span>{{ t("sessions.actions.openTerminal") }}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem
@@ -1013,7 +1013,7 @@
                   class="session-ai-detail-actions-menu-item"
                   @select="renameSessionTarget = selectedSession"
                 >
-                  <Pencil :size="14" />
+                  <Pencil :size="16" />
                   <span>{{ t("sessions.actions.rename") }}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem
@@ -1022,7 +1022,7 @@
                   :disabled="markingUnreadSessionId === selectedSession.id"
                   @select="markSessionUnread(selectedSession)"
                 >
-                  <Mail :size="14" />
+                  <Mail :size="16" />
                   <span>{{ t("sessions.actions.markUnread") }}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem
@@ -1031,12 +1031,12 @@
                   :disabled="isForking(instance.id, selectedSession.id)"
                   @select="forkSession(selectedSession, 'current', selectedForkTurn.id)"
                 >
-                  <Split :size="14" />
+                  <Split :size="16" />
                   <span>{{ t("sessions.actions.continueFromTurn") }}</span>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem class="session-ai-detail-actions-menu-item danger" :disabled="stoppingAppSessionId === selectedSession.id" @select="closeSession(selectedSession)">
-                  <Square :size="14" />
+                  <Square :size="16" />
                   <span>{{ t("sessions.actions.closeSession") }}</span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -1808,6 +1808,7 @@ const props = defineProps<{
   sideChatAvailable?: boolean;
 }>();
 const emit = defineEmits<{
+  detailPresentationReady: [instanceId: string, sessionId: string];
   creationPresetSubmit: [draft: AiSessionCreationPresetDraft];
   createSideChat: [instanceId: string, parentAiSessionId: string, initialMessage?: string];
   instanceContextMenuCommand: [command: InstanceContextMenuCommand];
@@ -2816,6 +2817,7 @@ let composerResizeObserver: ResizeObserver | undefined;
 let detailActionsResizeObserver: ResizeObserver | undefined;
 let detailScrollViewport: HTMLElement | undefined;
 let detailScrollLayoutRevision = 0;
+let detailPresentationFrame = 0;
 let detailScrollLayoutPending = false;
 let detailStartScrollPending = false;
 let detailStickyThreshold = 0;
@@ -2916,8 +2918,17 @@ function applyDetailTransitionState(transitioning: boolean) {
   });
 }
 
-function applyDetailSessionStartPositionBeforeReveal() {
+function applyDetailSessionStartPositionBeforeReveal(state: "loading" | "ready" | "error") {
   applyPendingDetailSessionStartPosition(true);
+  const sessionId = selectedSession.value?.id;
+  const instanceId = props.instance.id;
+  cancelAnimationFrame(detailPresentationFrame);
+  detailPresentationFrame = requestAnimationFrame(() => {
+    detailPresentationFrame = 0;
+    if (sessionId && sessionId === selectedSession.value?.id && instanceId === props.instance.id && state === selectedSessionContentState.value) {
+      emit("detailPresentationReady", instanceId, sessionId);
+    }
+  });
 }
 
 function applyDetailSessionStartPosition() {
@@ -2927,6 +2938,7 @@ function applyDetailSessionStartPosition() {
 function applyPendingDetailSessionStartPosition(ignoreTransition: boolean) {
   const viewport = detailScrollViewport;
   if (!viewport || !detailStartScrollPending || detailScrollLayoutPending) return;
+  if (selectedSessionContentState.value === "loading") return;
   if (detailTransitioning.value && !ignoreTransition) return;
   detailStartScrollPending = false;
   if (effectiveTimelineViewMode.value === "full") {
@@ -4418,6 +4430,13 @@ async function sendSelectedSessionMessage(permissionMode?: AiSessionPermissionMo
 async function executeSelectedSessionCommand(input: AiSessionCommandInput) {
   const session = selectedSession.value;
   if (!session || aiSessionActionBusy.value) return;
+  if (input.command === "rename" && !input.argument) {
+    clearAiSessionDraft(session.id);
+    messageDraft.value = "";
+    messageMentionBindings.value = [];
+    if (session.actions?.rename === true) renameSessionTarget.value = session;
+    return;
+  }
   aiSessionActionBusy.value = true;
   try {
     const result = await executeAiSessionCommand(props.instance.id, session.id, input);
@@ -5209,6 +5228,7 @@ watch(() => props.instance.id, () => {
   sessionListOverlayOpen.value = false;
 });
 onBeforeUnmount(() => {
+  cancelAnimationFrame(detailPresentationFrame);
   window.removeEventListener("keydown", handleCompactTurnModifierDown);
   window.removeEventListener("keyup", handleCompactTurnModifierUp);
   window.removeEventListener("blur", deactivateCompactTurnNavigation);

@@ -3,6 +3,15 @@ import type { repository as englishRepository } from "../en-US/repository.ts";
 
 export const repository = {
   title: "仓库", files: "文件", changes: "变更", branches: "分支", worktrees: "工作树", empty: "没有仓库内容",
+  fileManager: {
+    actions: "文件管理器操作",
+    goToParent: "上一级目录",
+    openInSystemFileManager: "在系统文件管理器中打开",
+    openInSystemFileManagerError: "无法在系统文件管理器中打开此路径。",
+    copyPath: "复制路径",
+    pathCopied: "已复制路径。",
+    copyPathError: "无法复制路径。",
+  },
   common: { cancel: "取消", close: "关闭", refresh: "刷新", unknownBranch: "未知分支", unbornBranch: "尚无提交的分支", detachedAt: "游离于 {commit}", repositoryRoot: "仓库根目录", cwd: "当前目录：{path}" },
   errors: { workspaceLoad: "仓库工作区加载失败。", directoryLoad: "无法加载仓库目录。", fileLoad: "无法打开仓库文件。", contextLoad: "实例未返回仓库上下文。", branchesLoad: "实例未返回分支。", branchOperation: "分支操作失败。", worktreesLoad: "实例未返回工作树。", changesLoad: "仓库变更加载失败。", operation: "仓库操作失败。", diffLoad: "文件差异加载失败。", delivery: "仓库交付失败。" },
   workspace: { download: "下载", previewFailed: "无法预览此文件", previewUnavailable: "此格式暂不支持预览", downloadHint: "可下载后使用其他应用打开", markdownView: "Markdown 显示方式", preview: "预览", source: "源码", explorer: "文件浏览器", loading: "正在加载仓库…", fileLoading: "正在加载文件…", openChanges: "打开变更", changesCount: "变更 · {count}", newFile: "新建文件", searchFiles: "搜索文件或目录", searchUnavailable: "当前实例不支持搜索", searching: "正在搜索…", searchError: "无法搜索仓库路径。", noSearchResults: "没有匹配的文件或目录", searchTruncated: "结果较多，请输入更完整的路径", empty: "仓库目录为空", resizeSidebar: "调整仓库侧栏宽度", openFiles: "已打开的仓库文件", closeFile: "关闭 {path}", executable: "可执行", text: "文本", rename: "重命名", delete: "删除", openFile: "打开文件", browseHint: "从浏览器中选择仓库内的相对路径文件。", newFileTitle: "新建仓库文件", newFileDescription: "使用仓库相对路径创建空的 UTF-8 文本文件。", filePath: "文件路径", create: "创建文件", creating: "正在创建…", createError: "无法创建文件。", renameTitle: "重命名仓库文件", renameDescription: "目标路径不能已存在。", newPath: "新路径", renameFile: "重命名文件", renaming: "正在重命名…", renameError: "无法重命名文件。", deleteTitle: "删除仓库文件？", deleteDescription: "将永久删除 {path}。", deleteFile: "删除文件", deleting: "正在删除…", deleteError: "无法删除文件。", detached: "游离 {commit}", unborn: "尚无提交" },

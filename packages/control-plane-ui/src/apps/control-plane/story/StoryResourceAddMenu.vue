@@ -46,7 +46,7 @@
       </span>
     </DropdownMenuTrigger>
     <DropdownMenuContent
-      class="app-launch-menu"
+      class="app-launch-menu story-resource-add-menu"
       align="end"
       :collision-padding="12"
       :side-offset="8"

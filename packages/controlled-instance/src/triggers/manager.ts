@@ -1,9 +1,9 @@
 import path from "node:path";
 import { watch, type FSWatcher } from "chokidar";
 import picomatch from "picomatch";
-import { SchedulerExecutionRuntime, nextSchedulerTime, type SchedulerSkipReason } from "@task-handoff/core/core/scheduler-runtime";
+import { SchedulerExecutionRuntime, nextSchedulerTime, type SchedulerPolicy, type SchedulerSkipReason } from "@task-handoff/core/core/scheduler-runtime";
 import type { AiSessionsSnapshot, AiSessionSummary, AiSessionTimelineItem } from "@task-handoff/protocol/ai-sessions";
-import type { SessionTrigger, SessionTriggerRun, TriggerConfig, TriggerDeployment, TriggerRun, TriggerSourceEvent } from "@task-handoff/protocol/triggers";
+import type { SessionTrigger, SessionTriggerRun, TriggerConfig, TriggerDeployment, TriggerPolicy, TriggerRun, TriggerSourceEvent } from "@task-handoff/protocol/triggers";
 import type { TaskHandoffStoragePaths } from "@task-handoff/core/storage/paths";
 import type { SessionTriggerExecutor, TriggerExecutor } from "./executor.ts";
 import type { TriggerStore } from "./store.ts";
@@ -20,6 +20,10 @@ type WatchState = {
   debounce?: ReturnType<typeof setTimeout>;
   changed: Set<string>;
 };
+
+function triggerSchedulerPolicy(policy: TriggerPolicy): SchedulerPolicy {
+  return { ...policy, whenBusy: policy.whenBusy === "queue" ? "queue" : "skip" };
+}
 
 export class TriggerManager {
   private readonly watches = new Map<string, WatchState>();
@@ -133,7 +137,7 @@ export class TriggerManager {
     const source = config.source;
     const key = deploymentKey(deployment);
     const workspace = workspacePath();
-    const roots = source.roots.map((root) => path.resolve(root)).filter((root) => pathWithin(workspace, root));
+    const roots = resolveWatchRoots(workspace, source.roots);
     if (!roots.length) return;
     const matches = fileTriggerMatcher(source.globs, source.ignore || []);
     const watcher = watch(roots, {
@@ -183,7 +187,7 @@ export class TriggerManager {
   }
 
   private async execute(config: TriggerConfig, deployment: TriggerDeployment, eventType: TriggerRun["eventType"], eventSummary?: string) {
-    this.scheduler.submit(deploymentKey(deployment), { config, deployment, eventType, eventSummary }, config.policy);
+    this.scheduler.submit(deploymentKey(deployment), { config, deployment, eventType, eventSummary }, triggerSchedulerPolicy(config.policy));
   }
 
   private async executeNow({ config, deployment, eventType, eventSummary }: TriggerExecutionEvent) {
@@ -258,9 +262,9 @@ export class SessionTriggerManager {
     }
     this.reconcile();
     const runnable = this.store.list().sessionTriggers.filter(isRunnable);
-    this.executor.cancelInactiveScripts?.(new Set(
-      runnable.filter((trigger) => trigger.source.type === "script").map((trigger) => trigger.sessionTriggerId),
-    ));
+    const activeScripts = new Set(runnable.filter((trigger) => trigger.source.type === "script").map((trigger) => trigger.sessionTriggerId));
+    this.executor.cancelInactiveScripts?.(activeScripts);
+    for (const id of this.scriptStarts) if (!activeScripts.has(id)) this.scriptStarts.delete(id);
     for (const trigger of runnable) {
       if (trigger.source.type === "schedule") this.startSchedule(trigger);
       if (trigger.source.type === "file-change") this.startFileWatch(trigger);
@@ -437,7 +441,7 @@ export class SessionTriggerManager {
 
   private startScript(trigger: SessionTrigger) {
     if (trigger.source.type !== "script") return;
-    if (trigger.runsAccepted > 0 || trigger.activeRunIds.length) return;
+    if ((!trigger.source.runWithInstance && trigger.runsAccepted > 0) || trigger.activeRunIds.length) return;
     if (this.scriptStarts.has(trigger.sessionTriggerId)) return;
     this.scriptStarts.add(trigger.sessionTriggerId);
     const decision = this.execute(trigger, "script", `Script execution for ${trigger.name}`);
@@ -481,7 +485,7 @@ export class SessionTriggerManager {
     if (trigger.source.type !== "file-change") return;
     const source = trigger.source;
     const workspace = workspacePath();
-    const roots = source.roots.map((root) => path.resolve(root)).filter((root) => pathWithin(workspace, root));
+    const roots = resolveWatchRoots(workspace, source.roots);
     if (!roots.length) return;
     const matches = fileTriggerMatcher(source.globs, source.ignore || []);
     const watcher = watch(roots, {
@@ -507,7 +511,7 @@ export class SessionTriggerManager {
         state.changed.clear();
         const current = this.store.getSessionTrigger(trigger.sessionTriggerId);
         if (!current || !isRunnable(current)) return;
-        this.execute(current, "file-change", `Changed files:\n${files.join("\n")}`, files.join("\n"));
+        this.execute(current, "file-change", `Changed files:\n${files.join("\n")}`);
       }, source.debounceMs);
     });
     watcher.on("error", (error) => {
@@ -569,7 +573,7 @@ export class SessionTriggerManager {
     sourceEventId?: string,
     sourceCursor?: string,
   ) {
-    return this.scheduler.submit(trigger.sessionTriggerId, { trigger, eventType, eventSummary, sourceEventId, sourceCursor }, trigger.policy);
+    return this.scheduler.submit(trigger.sessionTriggerId, { trigger, eventType, eventSummary, sourceEventId, sourceCursor }, triggerSchedulerPolicy(trigger.policy));
   }
 
   private async executeNow(input: SessionTriggerExecutionEvent) {
@@ -582,6 +586,10 @@ export class SessionTriggerManager {
     } catch (error) {
       const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
       if (code === "TRIGGER_SOURCE_EVENT_DUPLICATE") return;
+      if (code === "TRIGGER_SCRIPT_CANCELLED" && input.trigger.source.type === "script" && input.trigger.source.runWithInstance) {
+        this.scriptStarts.delete(input.trigger.sessionTriggerId);
+        return;
+      }
       if (["TRIGGER_SESSION_TRIGGER_EXHAUSTED", "TRIGGER_SESSION_TRIGGER_EXPIRED", "TRIGGER_SESSION_TRIGGER_INACTIVE"].includes(code)) {
         this.recordSkip(trigger, input.eventType, reasonForStoreError(code), input);
         return;
@@ -597,7 +605,7 @@ export class SessionTriggerManager {
         error: error instanceof Error ? error.message : String(error),
       });
     } finally {
-      this.scriptStarts.delete(input.trigger.sessionTriggerId);
+      if (input.trigger.source.type === "script" && !input.trigger.source.runWithInstance) this.scriptStarts.delete(input.trigger.sessionTriggerId);
       this.reconcile();
     }
   }
@@ -687,6 +695,10 @@ export function fileTriggerMatcher(globs: string[], ignored: string[] = []) {
 function pathWithin(root: string, candidate: string) {
   const relative = path.relative(root, candidate);
   return relative === "" || (!relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative));
+}
+
+function resolveWatchRoots(workspace: string, roots: string[]) {
+  return roots.map((root) => path.resolve(workspace, root)).filter((root) => pathWithin(workspace, root));
 }
 
 function relativeWorkspacePath(workspace: string, file: string) {

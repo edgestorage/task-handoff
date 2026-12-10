@@ -24,10 +24,11 @@ export type TriggerFormDraft = {
   events: ('status' | 'message')[];
   scriptPath: string;
   scriptArgs: string;
+  scriptRunWithInstance: boolean;
   scriptTimeoutMs: string;
   scriptMaxOutputBytes: string;
   cooldownMs: string;
-  whenBusy: 'skip' | 'queue';
+  whenBusy: TriggerDefinition['policy']['whenBusy'];
   maxConcurrentRuns: string;
   promptTemplate: string;
 };
@@ -39,7 +40,7 @@ export function emptyTriggerDraft(): TriggerFormDraft {
     name: '', description: '', sourceType: 'schedule', scheduleKind: 'interval', intervalValue: '1', intervalUnit: 'hour',
     onceAt: '', timeOfDay: '09:00', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', weekdays: [1, 2, 3, 4, 5],
     roots: '/workspace', globs: '**/*', ignore: 'node_modules/**, .git/**', debounceMs: '1500', agent: '', statuses: ['idle', 'failed'], phases: [],
-    events: ['status'], scriptPath: '', scriptArgs: '', scriptTimeoutMs: '600000', scriptMaxOutputBytes: '65536',
+    events: ['status'], scriptPath: '', scriptArgs: '', scriptRunWithInstance: true, scriptTimeoutMs: '', scriptMaxOutputBytes: '65536',
     cooldownMs: '0', whenBusy: 'skip', maxConcurrentRuns: '1', promptTemplate: 'Please review the current context and continue with the next useful step.',
   };
 }
@@ -66,6 +67,7 @@ export function triggerDraft(config: TriggerDefinition | ControlPlaneTrigger['co
   } else if (config.source.type === 'script') {
     draft.scriptPath = config.source.path;
     draft.scriptArgs = config.source.args.join('\n');
+    draft.scriptRunWithInstance = config.source.runWithInstance === true;
     if (config.source.timeoutMs !== undefined) draft.scriptTimeoutMs = String(config.source.timeoutMs);
     if (config.source.maxOutputBytes !== undefined) draft.scriptMaxOutputBytes = String(config.source.maxOutputBytes);
   } else if (config.source.scheduleKind === 'interval') {
@@ -127,7 +129,8 @@ function triggerSource(draft: TriggerFormDraft): TriggerSourceV2 {
     type: 'script',
     path: draft.scriptPath.trim(),
     args: lines(draft.scriptArgs),
-    ...(draft.scriptTimeoutMs.trim() ? { timeoutMs: integer(draft.scriptTimeoutMs, 600_000, 1_000, 86_400_000) } : {}),
+    runWithInstance: draft.scriptRunWithInstance,
+    ...(draft.scriptTimeoutMs.trim() ? { timeoutMs: integer(draft.scriptTimeoutMs, 600_000, 1_000) } : {}),
     ...(draft.scriptMaxOutputBytes.trim() ? { maxOutputBytes: integer(draft.scriptMaxOutputBytes, 65_536, 1_024, 10_000_000) } : {}),
   };
   if (draft.scheduleKind === 'once') return { type: 'schedule', scheduleKind: 'once', at: new Date(draft.onceAt).toISOString() };

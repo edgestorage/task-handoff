@@ -1,7 +1,7 @@
 use super::{
     script_runner::{
         run_script_source, script_outcome_disposition, script_outcome_summary, ScriptCancellation,
-        ScriptOutcomeDisposition, SCRIPT_SILENT_EXIT_CODE,
+        ScriptOutcomeDisposition, ScriptRunError, ScriptRunOutcome, SCRIPT_SILENT_EXIT_CODE,
     },
     script_source::workspace_root_from_env,
     session_store::{SessionTriggerStore, SessionTriggerStoreError},
@@ -12,9 +12,9 @@ use controlled_instance_ai_session::{
     ProviderMessageInput,
 };
 use controlled_instance_protocol::{
-    SessionTrigger, SessionTriggerEventType, SessionTriggerRun, SessionTriggerRunStatus,
-    TriggerConfig, TriggerDelivery, TriggerDeliveryState, TriggerDeployment, TriggerEventType,
-    TriggerExecutionResult, TriggerSourceV2,
+    ScriptTriggerSource, SessionTrigger, SessionTriggerEventType, SessionTriggerRun,
+    SessionTriggerRunStatus, TriggerConfig, TriggerDelivery, TriggerDeliveryState,
+    TriggerDeployment, TriggerEventType, TriggerExecutionResult, TriggerSourceV2, TriggerWhenBusy,
 };
 use serde_json::{Map, Value};
 use std::sync::{
@@ -118,6 +118,7 @@ pub struct TriggerExecutor {
     draining: AtomicBool,
     workspace: PathBuf,
     script_runs: Mutex<HashMap<String, Vec<Arc<ScriptCancellation>>>>,
+    script_runs_changed: tokio::sync::Notify,
 }
 
 impl TriggerExecutor {
@@ -129,6 +130,7 @@ impl TriggerExecutor {
             draining: AtomicBool::new(false),
             workspace: workspace_root_from_env(),
             script_runs: Mutex::new(HashMap::new()),
+            script_runs_changed: tokio::sync::Notify::new(),
         }
     }
 
@@ -149,6 +151,23 @@ impl TriggerExecutor {
 
     pub fn end_drain(&self) {
         self.draining.store(false, Ordering::SeqCst);
+    }
+
+    pub async fn wait_for_scripts_to_stop(&self) {
+        loop {
+            let changed = self.script_runs_changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            if self
+                .script_runs
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .is_empty()
+            {
+                return;
+            }
+            changed.await;
+        }
     }
 
     pub fn is_draining(&self) -> bool {
@@ -186,9 +205,10 @@ impl TriggerExecutor {
         };
         let result = match self
             .ai_sessions
-            .send_message(
+            .send_message_with_steering(
                 &input.deployment.target.ai_session_id,
                 ProviderMessageInput::from_wire(&message),
+                input.config.policy.when_busy == TriggerWhenBusy::Steer,
             )
             .await
         {
@@ -246,7 +266,7 @@ impl TriggerExecutor {
                 run: None,
             });
         };
-        let trigger = store
+        let mut trigger = store
             .get_session_trigger(session_trigger_id)
             .map_err(SessionTriggerExecutionError::store)?
             .ok_or_else(|| SessionTriggerExecutionError {
@@ -256,6 +276,36 @@ impl TriggerExecutor {
                 trigger: None,
                 run: None,
             })?;
+        let observed = match &trigger.source {
+            TriggerSourceV2::Script(source)
+                if event_type == SessionTriggerEventType::Script
+                    && source.run_with_instance == Some(true) =>
+            {
+                let outcome = self.observe_script(store, &trigger, source).await;
+                let current = store
+                    .get_session_trigger(session_trigger_id)
+                    .map_err(SessionTriggerExecutionError::store)?;
+                let current = current
+                    .filter(|current| current.is_runnable() && current.source == trigger.source);
+                if self.is_draining()
+                    || outcome
+                        .as_ref()
+                        .is_err_and(|error| error.code == "TRIGGER_SCRIPT_CANCELLED")
+                    || current.is_none()
+                {
+                    return Err(SessionTriggerExecutionError {
+                        code: "TRIGGER_SCRIPT_CANCELLED".to_string(),
+                        status_code: 409,
+                        message: "Script execution was cancelled.".to_string(),
+                        trigger: None,
+                        run: None,
+                    });
+                }
+                trigger = current.expect("active script rule was checked");
+                Some(outcome)
+            }
+            _ => None,
+        };
         let (reserved_trigger, reservation) = store
             .reserve_run(
                 &trigger.session_trigger_id,
@@ -318,18 +368,10 @@ impl TriggerExecutor {
             let TriggerSourceV2::Script(source) = &trigger.source else {
                 unreachable!("script source was matched");
             };
-            let cancellation = Arc::new(ScriptCancellation::new());
-            self.register_script_run(&trigger.session_trigger_id, cancellation.clone());
-            let registered_state = store
-                .get_session_trigger(&trigger.session_trigger_id)
-                .ok()
-                .flatten()
-                .map(|trigger| trigger.state);
-            if registered_state != Some(controlled_instance_protocol::SessionTriggerState::Active) {
-                cancellation.cancel();
-            }
-            let outcome = run_script_source(source, self.workspace.as_path(), cancellation).await;
-            self.unregister_script_run(&trigger.session_trigger_id);
+            let outcome = match observed {
+                Some(outcome) => outcome,
+                None => self.observe_script(store, &trigger, source).await,
+            };
             match outcome {
                 Ok(outcome) => match script_outcome_disposition(&outcome) {
                     ScriptOutcomeDisposition::Skip => {
@@ -422,7 +464,11 @@ impl TriggerExecutor {
         provider_input.message_id = message_id.clone();
         let result = match self
             .ai_sessions
-            .send_message(&trigger.target.ai_session_id, provider_input)
+            .send_message_with_steering(
+                &trigger.target.ai_session_id,
+                provider_input,
+                trigger.policy.when_busy == TriggerWhenBusy::Steer,
+            )
             .await
         {
             Ok(result) => result,
@@ -512,6 +558,61 @@ impl TriggerExecutor {
         Ok(reconciled)
     }
 
+    async fn observe_script(
+        &self,
+        store: &SessionTriggerStore,
+        trigger: &SessionTrigger,
+        source: &ScriptTriggerSource,
+    ) -> Result<ScriptRunOutcome, ScriptRunError> {
+        let cancellation = Arc::new(ScriptCancellation::new());
+        self.register_script_run(&trigger.session_trigger_id, cancellation.clone());
+        if self.is_draining()
+            || !store
+                .get_session_trigger(&trigger.session_trigger_id)
+                .ok()
+                .flatten()
+                .is_some_and(|current| current.is_runnable())
+        {
+            cancellation.cancel();
+        }
+        let expiry = trigger
+            .expires_at
+            .as_deref()
+            .filter(|_| source.run_with_instance == Some(true))
+            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+            .map(|value| {
+                value
+                    .signed_duration_since(chrono::Utc::now())
+                    .to_std()
+                    .unwrap_or_default()
+            });
+        let run = run_script_source(source, self.workspace.as_path(), cancellation.clone());
+        tokio::pin!(run);
+        let outcome = tokio::select! {
+            biased;
+            _ = async {
+                if let Some(expiry) = expiry {
+                    tokio::time::sleep(expiry).await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            } => {
+                cancellation.cancel();
+                run.await
+            }
+            outcome = &mut run => outcome,
+        };
+        self.unregister_script_run(&trigger.session_trigger_id, &cancellation);
+        if cancellation.is_cancelled() {
+            return Err(ScriptRunError {
+                code: "TRIGGER_SCRIPT_CANCELLED",
+                status_code: 409,
+                message: "Script execution was cancelled.".to_string(),
+            });
+        }
+        outcome
+    }
+
     pub fn cancel_inactive_scripts(&self, active_session_trigger_ids: &HashSet<String>) {
         let runs = self
             .script_runs
@@ -536,11 +637,22 @@ impl TriggerExecutor {
             .push(cancellation);
     }
 
-    fn unregister_script_run(&self, session_trigger_id: &str) {
-        self.script_runs
+    fn unregister_script_run(
+        &self,
+        session_trigger_id: &str,
+        cancellation: &Arc<ScriptCancellation>,
+    ) {
+        let mut runs = self
+            .script_runs
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(session_trigger_id);
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(active) = runs.get_mut(session_trigger_id) {
+            active.retain(|entry| !Arc::ptr_eq(entry, cancellation));
+            if active.is_empty() {
+                runs.remove(session_trigger_id);
+            }
+        }
+        self.script_runs_changed.notify_waiters();
     }
 
     fn abort_all_scripts(&self) {

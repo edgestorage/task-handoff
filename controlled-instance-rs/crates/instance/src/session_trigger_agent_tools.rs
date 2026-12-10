@@ -145,11 +145,16 @@ pub(crate) fn set_session_trigger(
         ),
         None => None,
     };
-    let source = template
+    let mut source = template
         .as_ref()
         .map(|template| template.source.clone())
         .or(input.source.clone())
         .expect("inline source was validated");
+    if template.is_none() {
+        if let TriggerSourceV2::Script(script) = &mut source {
+            script.run_with_instance.get_or_insert(true);
+        }
+    }
     let source = normalize_script_source(&source, &state.config.workspace_path)
         .map_err(|error| StoryToolError::new(error.code, error.message, error.status_code))?;
     let source_ref = resolve_source_ref(state, session, &source, input.source_ref.clone())?;

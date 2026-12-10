@@ -94,7 +94,9 @@ export class SessionTriggerAgentToolService {
       throw toolError("TRIGGER_TEMPLATE_NOT_FOUND", `Trigger template ${input.templateId} was not found.`, 404);
     }
     const source = template?.source ?? input.source!;
-    const normalizedSource = source.type === "script" ? normalizeScriptSource(source) : source;
+    const normalizedSource = source.type === "script"
+      ? normalizeScriptSource(template ? source : { ...source, runWithInstance: source.runWithInstance ?? true })
+      : source;
     if (input.sourceRef && source.type !== "ai-session") {
       throw toolError(
         "TRIGGER_SOURCE_UNSUPPORTED",

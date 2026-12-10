@@ -63,7 +63,7 @@
                     :aria-current="page.key === currentPageKey ? 'page' : undefined"
                     @click="openPage(page)"
                   >
-                    <Globe2 :size="14" />
+                    <BrowserTabIcon :src="page.faviconUrl" :size="14" />
                     <span class="embedded-browser-page-copy"><span>{{ pageTitle(page) }}</span><small>{{ pageAddress(page) }}</small></span>
                     <span v-if="page.key === currentPageKey" class="embedded-browser-page-current">{{ t("sessions.browser.currentPage") }}</span>
                   </button>
@@ -344,7 +344,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, type CSSProperties } from "vue";
 import { useI18n } from "vue-i18n";
-import { ArrowLeft, ArrowRight, Bot, CircleAlert, Globe2, Layers, LoaderCircle, Monitor, MonitorSmartphone, Plus, RotateCcw, RotateCw, X } from "@lucide/vue";
+import { ArrowLeft, ArrowRight, Bot, CircleAlert, Layers, LoaderCircle, Monitor, MonitorSmartphone, Plus, RotateCcw, RotateCw, X } from "@lucide/vue";
 import { Badge } from "../../../components/ui/badge";
 import { Button } from "../../../components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
@@ -378,6 +378,8 @@ import { createBrowserUuid } from "../../../lib/random-id";
 import { browserFailureTarget, browserLoadFailureKey, isBrowserPageLoadFailure } from "./browserLoadFailure";
 import { browserDeviceEmulationParams, browserDevicePreset, browserDevicePresetForMetrics, browserDeviceZoomScale, BROWSER_DEVICE_MAX_DIMENSION, BROWSER_DEVICE_PRESETS, BROWSER_DEVICE_ZOOM_FIT, BROWSER_DEVICE_ZOOM_PERCENTAGES, CUSTOM_BROWSER_DEVICE_ID, DEFAULT_BROWSER_DEVICE_PRESET, normalizeBrowserDeviceDimension, rotateBrowserDeviceMetrics, type BrowserDeviceMetrics } from "./browserDeviceMetrics";
 import BrowserAddressBar from "./BrowserAddressBar.vue";
+import BrowserTabIcon from "../shared/BrowserTabIcon.vue";
+import { firstBrowserFaviconUrl } from "../shared/browserFavicon.ts";
 import { normalizeDesktopBrowserUrl } from "./browserAddressSuggestions";
 import { useBrowserStartPageData } from "./useBrowserStartPageData";
 import { translateApiError } from "../../../i18n/apiError";
@@ -401,11 +403,13 @@ type GuestWebView = HTMLElement & {
   stop(): void;
 };
 
-export type BrowserOpenPage = { key: string; title?: string; url?: string; status?: string };
+export type BrowserOpenPage = { key: string; title?: string; url?: string; status?: string; faviconUrl?: string };
+
+type BrowserTabPatch = { title?: string; url?: string; status?: string; faviconUrl?: string };
 
 const props = defineProps<{ instanceId: string; pageKey?: string; initialUrl?: string; creationRef?: string; backgroundThrottled?: boolean; captureActive?: boolean; openPages?: BrowserOpenPage[] }>();
 const emit = defineEmits<{
-  updateTab: [patch: { title?: string; url?: string; status?: string }];
+  updateTab: [patch: BrowserTabPatch];
   closeTab: [];
   openPage: [page: BrowserOpenPage];
   closePage: [pageKey: string];
@@ -542,7 +546,7 @@ function resetLoadFailure() {
   errorDetail.value = "";
 }
 
-function publishTabPatch(patch: { title?: string; url?: string; status?: string }) {
+function publishTabPatch(patch: BrowserTabPatch) {
   if (patch.title?.trim()) currentPageTitle.value = patch.title.trim();
   emit("updateTab", patch);
   if (!registeredTabRef) return;
@@ -1147,6 +1151,15 @@ function bindGuest() {
     logDesktopBrowserDiagnostic(`browser title event title=${title.slice(0, 160)}`, props.instanceId);
     if (title) publishTabPatch({ title, status: "running" });
   };
+  const faviconUpdated = (event: Event & { favicons?: string[] }) => {
+    const faviconUrl = firstBrowserFaviconUrl(event.favicons) || "";
+    logDesktopBrowserDiagnostic(`browser favicon event count=${Array.isArray(event.favicons) ? event.favicons.length : 0} selected=${Boolean(faviconUrl)}`, props.instanceId);
+    publishTabPatch({ faviconUrl });
+  };
+  const navigationStarted = (event: Event & { isMainFrame?: boolean }) => {
+    if (event.isMainFrame === false) return;
+    publishTabPatch({ faviconUrl: "" });
+  };
   const failed = (event: Event & { errorCode?: number; errorDescription?: string; validatedURL?: string; isMainFrame?: boolean }) => {
     if (!isBrowserPageLoadFailure(event)) return;
     loading.value = false;
@@ -1162,6 +1175,8 @@ function bindGuest() {
   view.addEventListener("did-navigate-in-page", sync);
   view.addEventListener("did-fail-load", failed as EventListener);
   view.addEventListener("page-title-updated", titleUpdated as EventListener);
+  view.addEventListener("page-favicon-updated", faviconUpdated as EventListener);
+  view.addEventListener("did-start-navigation", navigationStarted as EventListener);
   removeGuestListeners = () => {
     view.removeEventListener("did-start-loading", start);
     view.removeEventListener("did-stop-loading", stopLoading);
@@ -1170,6 +1185,8 @@ function bindGuest() {
     view.removeEventListener("did-navigate-in-page", sync);
     view.removeEventListener("did-fail-load", failed as EventListener);
     view.removeEventListener("page-title-updated", titleUpdated as EventListener);
+    view.removeEventListener("page-favicon-updated", faviconUpdated as EventListener);
+    view.removeEventListener("did-start-navigation", navigationStarted as EventListener);
   };
 }
 

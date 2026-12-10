@@ -60,7 +60,7 @@ export async function runScriptSource(
 ): Promise<ScriptRunOutcome> {
   const workspace = path.resolve(options.workspaceRoot ?? workspacePath());
   const executable = resolveScriptPath(workspace, source.path);
-  const timeoutMs = source.timeoutMs ?? options.timeoutMs ?? DEFAULT_SCRIPT_TIMEOUT_MS;
+  const timeoutMs = source.timeoutMs ?? options.timeoutMs ?? (source.runWithInstance ? undefined : DEFAULT_SCRIPT_TIMEOUT_MS);
   const maxOutputBytes = source.maxOutputBytes ?? options.maxOutputBytes ?? DEFAULT_SCRIPT_MAX_OUTPUT_BYTES;
   if (options.signal?.aborted) {
     throw new ScriptRunError("TRIGGER_SCRIPT_CANCELLED", "Script execution was cancelled.", 409);
@@ -96,10 +96,19 @@ export async function runScriptSource(
     child.stdout?.on("data", capture);
     child.stderr?.on("data", capture);
 
-    const timer = setTimeout(() => {
-      timedOut = true;
-      killProcessTree(child);
-    }, timeoutMs);
+    const clock = timeoutMs === undefined ? undefined : Date.now() + timeoutMs;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const armTimeout = () => {
+      if (clock === undefined) return;
+      const remaining = clock - Date.now();
+      if (remaining > 0) {
+        timer = setTimeout(armTimeout, Math.min(2_147_483_647, remaining));
+      } else {
+        timedOut = true;
+        killProcessTree(child);
+      }
+    };
+    armTimeout();
     const onAbort = () => {
       cancelled = true;
       killProcessTree(child);
@@ -128,6 +137,10 @@ export async function runScriptSource(
       );
     });
     child.on("close", (code, signal) => {
+      if (cancelled) {
+        finish(new ScriptRunError("TRIGGER_SCRIPT_CANCELLED", "Script execution was cancelled.", 409));
+        return;
+      }
       if (timedOut) {
         finish(
           new ScriptRunError(
@@ -136,10 +149,6 @@ export async function runScriptSource(
             504,
           ),
         );
-        return;
-      }
-      if (cancelled) {
-        finish(new ScriptRunError("TRIGGER_SCRIPT_CANCELLED", "Script execution was cancelled.", 409));
         return;
       }
       finish(undefined, {

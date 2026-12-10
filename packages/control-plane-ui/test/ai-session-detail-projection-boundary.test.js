@@ -62,27 +62,17 @@ test("AI Session detail does not render the list summary projection as conversat
   for (const source of [panel, board]) assert.match(source, /useAiSessionConversationProjection/);
 });
 
-test("conversation content fades in when a new session resolves from loading", () => {
+test("only the outer layer fades during a session switch", () => {
   assert.equal(conversation.match(/name="ai-session-message-fade"/g)?.length, 1);
-  assert.match(conversation, /:css="false"[\s\S]*?@leave-cancelled="cancelSessionLayerLeave"[\s\S]*?<div v-if="detailState !== 'ready'" key="conversation-pending"/);
-  assert.match(conversation, /v-else\s+key="conversation-ready"\s+class="ai-session-conversation-content-layer"\s+:class=/);
-  assert.match(conversation, /'is-content-reveal-pending': !contentRevealed/);
-  assert.match(conversation, /function startContentReveal\(\) \{[\s\S]*?requestAnimationFrame\(\(\) => \{\s*contentRevealFrame = requestAnimationFrame/);
-  assert.match(conversation, /emit\("contentWillReveal"\);\s*contentRevealed\.value = true;/);
-  assert.match(conversation, /function applySessionLayerCrossfade\(force = false\) \{[\s\S]*?if \(hasLeavingLayer && !sessionLayerContentReady && !force\) \{[\s\S]*?waitForSessionLayerCrossfade\(\);/);
-  assert.match(conversation, /function markSessionLayerContentReady\(\) \{\s*sessionLayerContentReady = true;\s*clearSessionLayerReadyTimeout\(\);\s*scheduleSessionLayerCrossfade\(\);/);
-  assert.match(conversation, /element\.animate\([\s\S]*?\[\{ opacity: [^\]]+\}, \{ opacity: targetOpacity \}\][\s\S]*?duration: SESSION_LAYER_FADE_DURATION_MS/);
-  assert.match(conversation, /if \(prefersReducedMotion\(\) \|\| typeof element\.animate !== "function"\) \{/);
-  assert.match(conversation, /watch\(\s*\[\(\) => props\.session\.id, \(\) => props\.detailState\] as const,\s*\(\) => startContentReveal\(\)/);
-  assert.match(conversation, /\.ai-session-conversation-content-layer\.is-content-reveal-pending \{[\s\S]*?opacity: 0;/);
-  assert.match(conversation, /\.ai-session-conversation-layer \{[\s\S]*?display: grid;[\s\S]*?grid-area: 1 \/ 1;/);
-  assert.match(conversation, /\.ai-session-conversation-layer > \* \{[\s\S]*?grid-area: 1 \/ 1;[\s\S]*?align-self: start;/);
+  assert.match(conversation, /name="ai-session-message-fade"\s+:css="!sessionLayerEntering"/);
+  assert.match(conversation, /\.is-loading-handoff \.ai-session-conversation-detail-skeleton \{\s*animation: none;\s*opacity: 1;/);
+  assert.doesNotMatch(conversation, /is-content-reveal-pending/);
 });
 
 test("compact session switches start at the top while conversation mode follows the latest content", () => {
   assert.match(panel, /@content-will-reveal="applyDetailSessionStartPositionBeforeReveal"/);
-  assert.match(panel, /function applyDetailSessionStartPositionBeforeReveal\(\) \{\s*applyPendingDetailSessionStartPosition\(true\);\s*\}/);
-  assert.match(panel, /function applyPendingDetailSessionStartPosition\(ignoreTransition: boolean\) \{[\s\S]*?if \(!viewport \|\| !detailStartScrollPending \|\| detailScrollLayoutPending\) return;[\s\S]*?if \(detailTransitioning\.value && !ignoreTransition\) return;[\s\S]*?if \(effectiveTimelineViewMode\.value === "full"\) \{\s*scrollFollow\?\.jumpLatest\(\);\s*\} else \{\s*scrollFollow\?\.stopFollowing\(\);\s*viewport\.scrollTop = 0;\s*\}/);
+  assert.match(panel, /function applyDetailSessionStartPositionBeforeReveal\([^)]*\) \{\s*applyPendingDetailSessionStartPosition\(true\);[\s\S]*?requestAnimationFrame\([\s\S]*?emit\("detailPresentationReady", instanceId, sessionId\)/);
+  assert.match(panel, /function applyPendingDetailSessionStartPosition\(ignoreTransition: boolean\) \{[\s\S]*?if \(!viewport \|\| !detailStartScrollPending \|\| detailScrollLayoutPending\) return;[\s\S]*?if \(selectedSessionContentState\.value === "loading"\) return;[\s\S]*?if \(detailTransitioning\.value && !ignoreTransition\) return;[\s\S]*?if \(effectiveTimelineViewMode\.value === "full"\) \{\s*scrollFollow\?\.jumpLatest\(\);\s*\} else \{\s*scrollFollow\?\.stopFollowing\(\);\s*viewport\.scrollTop = 0;\s*\}/);
   assert.match(panel, /function applyDetailTransitionState\(transitioning: boolean\) \{[\s\S]*?if \(detailTransitioning\.value \|\| detailScrollLayoutPending\) return;[\s\S]*?applyDetailSessionStartPosition\(\);/);
   assert.match(panel, /detailStartScrollPending = true;\s*detailScrollLayoutPending = true;/);
   assert.match(panel, /function commitDetailLayoutAnchor\(\) \{[\s\S]*?!userDetailLayoutGuard\.isActive\(\) && !detailScrollLayoutPending && !detailTransitioning\.value[\s\S]*?notifyContentResize\(\)/);
@@ -110,12 +100,13 @@ test("sticky prompt context expands over the user message without changing its l
   assert.doesNotMatch(stickyContext, /display: none/);
 });
 
-test("conversation transition keeps outgoing content in layout while it fades", () => {
+test("session switches preserve the outgoing prompt until the replacement is ready", () => {
   assert.match(panelCss, /\.session-ai-detail-prompt-stage \{[\s\S]*?position: relative;[\s\S]*?display: grid;/);
   assert.match(promptTransition, /\.ai-session-prompt-transition-content \{[\s\S]*?grid-area: 1 \/ 1;[\s\S]*?align-self: start;/);
   assert.match(promptTransition, /\.ai-session-prompt-transition-ghost \{[\s\S]*?position: absolute;[\s\S]*?inset: 0 0 auto;[\s\S]*?pointer-events: none;/);
   assert.match(conversation, /\.ai-session-conversation-stage \{[\s\S]*?position: relative;[\s\S]*?display: grid;/);
   assert.match(conversation, /\.ai-session-conversation-layer \{[\s\S]*?grid-area: 1 \/ 1;[\s\S]*?align-self: start;/);
+  assert.match(conversation, /\.ai-session-conversation-layer\.is-outgoing-overlay \{\s*position: absolute;[\s\S]*?overflow: clip;/);
   const conversationLeaveRule = [...conversation.matchAll(/\.ai-session-message-fade-leave-active \{([^}]*)\}/g)]
     .map((match) => match[1])
     .find((rule) => /pointer-events: none;/.test(rule));

@@ -4868,6 +4868,13 @@ pub async fn run_web(options: ServerOptions) -> anyhow::Result<()> {
     let shutdown_state = state.clone();
     let shutdown = async move {
         shutdown_signal(shutdown_state.shutdown_receiver()).await;
+        if let Err(error) = shutdown_state.trigger_manager.set_draining(true) {
+            warn!(%error, "failed to stop trigger runtime");
+        }
+        shutdown_state
+            .trigger_manager
+            .wait_for_scripts_to_stop()
+            .await;
         shutdown_state
             .instance_shell
             .shutdown(1001, "Controlled instance is shutting down.")
@@ -5767,13 +5774,18 @@ fn parse_trigger_policy_field(
         zod_optional_integer_field_at(object, "cooldownMs", 0, 86_400_000, &path, issues);
     let max_concurrent_runs =
         zod_optional_integer_field_at(object, "maxConcurrentRuns", 1, 20, &path, issues);
-    let when_busy =
-        zod_enum_field_at(object, "whenBusy", &["skip", "queue"], &path, issues).map(|value| {
-            match value.as_str() {
-                "queue" => TriggerWhenBusy::Queue,
-                _ => TriggerWhenBusy::Skip,
-            }
-        });
+    let when_busy = zod_enum_field_at(
+        object,
+        "whenBusy",
+        &["skip", "queue", "steer"],
+        &path,
+        issues,
+    )
+    .map(|value| match value.as_str() {
+        "queue" => TriggerWhenBusy::Queue,
+        "steer" => TriggerWhenBusy::Steer,
+        _ => TriggerWhenBusy::Skip,
+    });
     zod_unknown_object_keys(
         object,
         &["cooldownMs", "maxConcurrentRuns", "whenBusy"],
@@ -16146,6 +16158,7 @@ async fn drain(State(state): State<AppState>) -> Json<ApiEnvelope<Value>> {
         .shutdown(1001, "Controlled instance is draining.")
         .await;
     state.set_draining(true);
+    state.trigger_manager.wait_for_scripts_to_stop().await;
     let _ = state.desktop_service.close().await;
     state.app_runtime.stop_all().await;
     state.publish_app_session_snapshot("app-session-updated");
@@ -21325,7 +21338,7 @@ mod tests {
                     "intervalMs": 60000
                 },
                 "action": { "promptTemplate": "Run {{trigger.name}} for {{event.type}}" },
-                "policy": { "maxConcurrentRuns": 1, "whenBusy": "skip" },
+                "policy": { "maxConcurrentRuns": 1, "whenBusy": "steer" },
                 "deployment": {
                     "deploymentId": "dep-smoke",
                     "origin": "controlled-instance",

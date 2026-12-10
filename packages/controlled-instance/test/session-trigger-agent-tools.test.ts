@@ -113,17 +113,39 @@ test("session trigger tools reject live message sources without provider support
   assert.equal(store.list().sessionTriggers.length, 0);
 });
 
-test("set_session_trigger creates script triggers active without a separate approval step", () => {
+test("new inline MCP script triggers default to running with the instance and accept an explicit opt-out", () => {
   const { service } = fixture();
   const result = service.set(session("session-a", "story-1"), {
-    name: "Run once",
+    name: "Observe the instance",
     source: { type: "script", path: "run.sh" },
     action,
   }, "script-tool-call");
 
   assert.equal(result.created, true);
   assert.equal(result.snapshot.triggers[0].source.type, "script");
+  assert.equal((result.snapshot.triggers[0].source as { runWithInstance?: boolean }).runWithInstance, true);
   assert.equal(result.snapshot.triggers[0].state, "active");
+  const once = service.set(session("session-a", "story-1"), {
+    name: "Run once",
+    source: { type: "script", path: "run.sh", args: ["once"], runWithInstance: false },
+    action,
+  }, "one-shot-script-tool-call");
+  const oneShot = once.snapshot.triggers.find((trigger) => trigger.sessionTriggerId === once.sessionTriggerId);
+  assert.equal(oneShot?.source.type === "script" && oneShot.source.runWithInstance, false);
+});
+
+test("MCP can change the busy policy to Steer without replacing execution limits", () => {
+  const { service } = fixture();
+  const current = session("session-a", "story-1");
+  const { sessionTriggerId } = service.set(current, {
+    name: "Adjust", source: schedule, action,
+    policy: { whenBusy: "queue", cooldownMs: 3000, maxConcurrentRuns: 2 },
+  }, "create-steer-test");
+  for (const whenBusy of ["steer", "skip", "queue"]) {
+    const result = service.set(current, { sessionTriggerId, policy: { whenBusy } }, `adjust-${whenBusy}`);
+    assert.equal(result.updated, true);
+    assert.deepEqual(result.snapshot.triggers[0].policy, { whenBusy, cooldownMs: 3000, maxConcurrentRuns: 2 });
+  }
 });
 
 test("session trigger tool creation is idempotent even after temporary cleanup", () => {

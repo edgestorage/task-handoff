@@ -2,6 +2,16 @@
   <section class="repository-workspace">
     <div class="repository-workspace-content">
       <header class="repository-workspace-head">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          class="repository-workspace-toolbar-button"
+          :disabled="!parentDirectoryPath || loadingWorkspace || fileActionPending"
+          :aria-label="t('repository.fileManager.goToParent')"
+          :title="t('repository.fileManager.goToParent')"
+          @click="goToParentDirectory"
+        ><ArrowUp :size="14" aria-hidden="true" /></Button>
         <div
           ref="pathBar"
           class="repository-workspace-path"
@@ -62,20 +72,34 @@
             <ToggleGroupItem value="preview">{{ t("repository.workspace.preview") }}</ToggleGroupItem>
             <ToggleGroupItem value="source">{{ t("repository.workspace.source") }}</ToggleGroupItem>
           </ToggleGroup>
-          <Button v-if="activeTab?.kind === 'file' && !openingFilePath" variant="ghost" size="icon" :disabled="fileActionPending" :aria-label="t('repository.workspace.rename')" :title="t('repository.workspace.rename')" @click="openRenameDialog(activeTab)"><PencilLine :size="14" /></Button>
-          <Button v-if="activeTab?.kind === 'file' && !openingFilePath" variant="ghost" size="icon" :disabled="fileActionPending" :aria-label="t('repository.workspace.delete')" :title="t('repository.workspace.delete')" @click="openDeleteDialog(activeTab)"><Trash2 :size="14" /></Button>
-          <Button
-            v-if="gitBacked"
-            variant="ghost"
-            size="icon"
-            class="repository-workspace-view-switch"
-            :aria-label="t('repository.workspace.openChanges')"
-            :title="changeCount ? t('repository.workspace.changesCount', { count: changeCount }) : t('repository.changes')"
-            @click="openChangesReview"
-          >
-            <GitCompareArrows :size="14" />
-            <span v-if="changeCount" class="repository-workspace-view-count">{{ changeCount }}</span>
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger as-child>
+              <Button ref="actionsTrigger" type="button" variant="ghost" size="icon" class="repository-workspace-toolbar-button" :aria-label="t('repository.fileManager.actions')" :title="t('repository.fileManager.actions')">
+                <MoreHorizontal :size="16" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent class="repository-workspace-menu" align="end" :collision-padding="8" @close-auto-focus="holdFileDialogFocus">
+              <ScrollArea class="repository-workspace-menu-scroll" type="auto" :horizontal="false">
+                <DropdownMenuItem v-if="desktopPath" @select="openInSystemFileManager">
+                  <FolderOpen :size="14" aria-hidden="true" />{{ t('repository.fileManager.openInSystemFileManager') }}
+                </DropdownMenuItem>
+                <DropdownMenuItem @select="copyCurrentPath">
+                  <Copy :size="14" aria-hidden="true" />{{ t('repository.fileManager.copyPath') }}
+                </DropdownMenuItem>
+                <DropdownMenuItem v-if="gitBacked" @select="openChangesReview">
+                  <GitCompareArrows :size="14" aria-hidden="true" />{{ t('repository.workspace.openChanges') }}
+                  <span v-if="changeCount" class="repository-workspace-view-count">{{ changeCount }}</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator v-if="actionFile" />
+                <DropdownMenuItem v-if="actionFile" :disabled="fileActionPending" @select="openRenameDialog(actionFile)">
+                  <PencilLine :size="14" aria-hidden="true" />{{ t('repository.workspace.rename') }}
+                </DropdownMenuItem>
+                <DropdownMenuItem v-if="actionFile" class="repository-workspace-menu-delete" :disabled="fileActionPending" @select="openDeleteDialog(actionFile)">
+                  <Trash2 :size="14" aria-hidden="true" />{{ t('repository.workspace.delete') }}
+                </DropdownMenuItem>
+              </ScrollArea>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </span>
       </header>
 
@@ -145,7 +169,7 @@
       </Dialog>
 
       <Dialog v-model:open="renameDialogOpen">
-        <DialogContent class="repository-file-action-dialog">
+        <DialogContent class="repository-file-action-dialog" @close-auto-focus="restoreFileActionsFocus">
           <DialogHeader><DialogTitle>{{ t("repository.workspace.renameTitle") }}</DialogTitle><DialogDescription>{{ t("repository.workspace.renameDescription") }}</DialogDescription></DialogHeader>
           <form class="repository-file-action-form" @submit.prevent="renameFile">
             <label for="repository-rename-file-path">{{ t("repository.workspace.newPath") }}</label>
@@ -157,7 +181,7 @@
       </Dialog>
 
       <Dialog v-model:open="deleteDialogOpen">
-        <DialogContent class="repository-file-action-dialog">
+        <DialogContent class="repository-file-action-dialog" @close-auto-focus="restoreFileActionsFocus">
           <DialogHeader><DialogTitle>{{ t("repository.workspace.deleteTitle") }}</DialogTitle><DialogDescription>{{ t("repository.workspace.deleteDescription", { path: deleteTarget?.path }) }}</DialogDescription></DialogHeader>
           <RepositoryErrorNotice v-if="deleteError" :error="deleteError" :fallback="t('repository.workspace.deleteError')" />
           <DialogFooter><Button variant="outline" :disabled="fileActionPending" @click="deleteDialogOpen = false">{{ t("repository.common.cancel") }}</Button><Button variant="destructive" :disabled="fileActionPending" @click="deleteFile"><LoaderCircle v-if="fileActionPending" class="repository-workspace-spin" :size="13" /><Trash2 v-else :size="13" />{{ t(fileActionPending ? "repository.workspace.deleting" : "repository.workspace.deleteFile") }}</Button></DialogFooter>
@@ -180,7 +204,7 @@ import type {
   RuntimeFileMutationResult,
   RuntimeFileSearchResult,
 } from "@task-handoff/protocol/runtime-files";
-import { ChevronRight, FilePlus2, GitCompareArrows, LoaderCircle, PencilLine, Trash2 } from "@lucide/vue";
+import { ArrowUp, ChevronRight, Copy, FilePlus2, FolderOpen, GitCompareArrows, LoaderCircle, MoreHorizontal, PencilLine, Trash2 } from "@lucide/vue";
 import { useQueryClient } from "@tanstack/vue-query";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -188,9 +212,12 @@ import { ApiError } from "../../../api/client";
 import { createRuntimeFile, deleteRuntimeFile, getRepositoryChanges, getRepositoryContext, getRuntimeFile, getRuntimeFileContentHeaders, getRuntimeFileDirectory, renameRuntimeFile, runtimeFileContentUrl, searchRuntimeFiles } from "../../../api/repository";
 import { Button } from "../../../components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../../../components/ui/dropdown-menu";
 import { Input } from "../../../components/ui/input";
 import { ScrollArea } from "../../../components/ui/scroll-area";
 import { ToggleGroup, ToggleGroupItem } from "../../../components/ui/toggle-group";
+import { canOpenDesktopLocalPath, canRevealDesktopLocalPath, openDesktopLocalPath, revealDesktopLocalPath } from "../../../lib/desktopBridge";
+import { showControlPlaneToast } from "../useControlPlaneToasts";
 import RepositoryErrorNotice from "./RepositoryErrorNotice.vue";
 import RepositoryFilePicker from "./RepositoryFilePicker.vue";
 import RepositoryFilePreview from "./RepositoryFilePreview.vue";
@@ -229,6 +256,7 @@ const props = defineProps<{
   initialFileRequestId?: number;
   pathSearchSupported: boolean;
   fileContentSupported: boolean;
+  runtimePathAccess?: "desktop-local";
   sessionId: string;
   sessionKind: RepositorySessionKind;
 }>();
@@ -259,6 +287,7 @@ const activeTabId = ref("");
 const pickerRootPath = ref("");
 const openBreadcrumbIndex = ref<number>();
 const pathBar = ref<HTMLElement>();
+const actionsTrigger = ref<InstanceType<typeof Button>>();
 const breadcrumbExpanded = ref(false);
 const breadcrumbFirstCollapsedIndex = ref<number>();
 const fileSearch = ref("");
@@ -273,6 +302,7 @@ const fileOpenError = ref<ScopedRepositoryError>();
 const openingFilePath = ref<string>();
 const loadRevision = ref(0);
 let fileOpenRevision = 0;
+let directoryNavigationRevision = 0;
 const newFileDialogOpen = ref(false);
 const newFilePath = ref("");
 const newFileError = ref<unknown>();
@@ -296,11 +326,53 @@ watch(() => [activeTab.value?.path, activeTab.value?.line], () => {
   markdownView.value = activeTab.value?.line ? "source" : "preview";
 });
 const currentFilePath = computed(() => openingFilePath.value || activeTab.value?.path || fileOpenError.value?.path || "");
-const currentDirectoryPath = computed(() => {
-  const filePath = activeTab.value?.path || openingFilePath.value;
-  if (filePath) return parentPath(filePath);
-  return pickerRootPath.value || runtimeRoot.value;
+const currentDirectoryPath = computed(() => currentFilePath.value ? parentPath(currentFilePath.value) : pickerRootPath.value || runtimeRoot.value);
+const parentDirectoryPath = computed(() => {
+  const current = currentFilePath.value || currentDirectoryPath.value;
+  const parent = parentPath(current);
+  return parent.replace(/\/+$/, "") === current.replaceAll("\\", "/").replace(/\/+$/, "") ? undefined : parent;
 });
+const actionFile = computed(() => !openingFilePath.value && !fileOpenError.value && activeTab.value?.kind === "file" ? activeTab.value : undefined);
+const desktopPath = computed(() => {
+  if (props.runtimePathAccess !== "desktop-local" || openingFilePath.value || fileOpenError.value) return;
+  if (activeTab.value) return canRevealDesktopLocalPath() ? { path: activeTab.value.path, kind: "file" as const } : undefined;
+  const directory = directories.value.get(currentDirectoryPath.value);
+  return directory && canOpenDesktopLocalPath() ? { path: directory.path, kind: "directory" as const } : undefined;
+});
+
+async function openInSystemFileManager() {
+  const destination = desktopPath.value;
+  if (!destination) return;
+  try {
+    const open = destination.kind === "file" ? revealDesktopLocalPath : openDesktopLocalPath;
+    if ((await open(destination.path)).ok) return;
+  } catch {}
+  showControlPlaneToast(t("repository.fileManager.openInSystemFileManagerError"), "error");
+}
+
+async function copyCurrentPath() {
+  try {
+    await navigator.clipboard.writeText(currentFilePath.value || currentDirectoryPath.value);
+    showControlPlaneToast(t("repository.fileManager.pathCopied"), "success");
+  } catch {
+    showControlPlaneToast(t("repository.fileManager.copyPathError"), "error");
+  }
+}
+
+function goToParentDirectory() {
+  if (parentDirectoryPath.value && !loadingWorkspace.value && !fileActionPending.value) return revealDirectory(parentDirectoryPath.value, true);
+}
+
+function holdFileDialogFocus(event: Event) {
+  if (renameDialogOpen.value || deleteDialogOpen.value) event.preventDefault();
+}
+
+function restoreFileActionsFocus(event: Event) {
+  const trigger = actionsTrigger.value?.$el as HTMLElement | undefined;
+  if (!trigger?.isConnected) return;
+  event.preventDefault();
+  trigger.focus();
+}
 // Git actions describe the worktree containing the current directory, not a
 // session-wide mode. Browsing outside the repository must hide them entirely.
 const gitBacked = computed(() => props.context.availability === "available"
@@ -345,6 +417,7 @@ async function updateBreadcrumbPicker(index: number, segment: RepositoryBreadcru
     if (openBreadcrumbIndex.value === index) openBreadcrumbIndex.value = undefined;
     return;
   }
+  directoryNavigationRevision += 1;
   pickerRootPath.value = segment.directoryPath;
   openBreadcrumbIndex.value = index;
   fileSearch.value = "";
@@ -523,6 +596,7 @@ watch(openBreadcrumbIndex, (index) => {
 
 async function loadWorkspace() {
   const revision = ++loadRevision.value;
+  directoryNavigationRevision += 1;
   loadingWorkspace.value = true;
   workspaceLoadError.value = undefined;
   directoryLoadError.value = undefined;
@@ -600,19 +674,30 @@ function selectWorkspaceTreeNode(node: RepositoryFileTreeNode) {
   void openFile({ path: node.path });
 }
 
-async function revealDirectory(absolutePath: string) {
+async function revealDirectory(absolutePath: string, leavePreview = false) {
+  const revision = ++directoryNavigationRevision;
   directoryLoadError.value = undefined;
   try {
     await ensureDirectory(absolutePath);
+    if (revision !== directoryNavigationRevision) return;
     const nextExpanded = new Set(expandedPaths.value);
     nextExpanded.add(absolutePath);
     expandedPaths.value = nextExpanded;
     pickerRootPath.value = absolutePath;
   } catch (error) {
+    if (revision !== directoryNavigationRevision) return;
     directoryLoadError.value = { path: absolutePath, error };
+    if (leavePreview && (currentFilePath.value || normalizedFileSearch.value)) {
+      showControlPlaneToast(t("repository.errors.directoryLoad"), "error");
+    }
     return;
   }
   fileSearch.value = "";
+  if (leavePreview) {
+    openBreadcrumbIndex.value = undefined;
+    workspaceLoadError.value = undefined;
+    selectTab("");
+  }
 }
 
 async function ensureDirectory(absolutePath: string) {
@@ -633,6 +718,7 @@ function parentPath(absolutePath: string) {
 }
 
 async function openFile(entry: RuntimeFileDirectoryEntry | { path: string; line?: number }) {
+  directoryNavigationRevision += 1;
   const revision = ++fileOpenRevision;
   const id = `file:${entry.path}`;
   const line = "line" in entry ? entry.line : undefined;
@@ -851,9 +937,13 @@ function isStale(error: unknown) {
 }
 
 function closeTab(id: string) {
-  const index = tabs.value.findIndex((tab) => tab.id === id);
+  const closed = tabs.value.find((tab) => tab.id === id);
   tabs.value = tabs.value.filter((tab) => tab.id !== id);
-  if (activeTabId.value === id) activeTabId.value = tabs.value[Math.min(index, tabs.value.length - 1)]?.id || "";
+  if (closed && activeTabId.value === id && !openingFilePath.value) {
+    pickerRootPath.value = parentPath(closed.path);
+    fileSearch.value = "";
+    selectTab("");
+  }
 }
 
 </script>
@@ -880,10 +970,12 @@ function closeTab(id: string) {
 .repository-workspace-path-segment[data-current="true"] { flex: 0 1 auto; color: var(--text-strong); font-weight: 500; }
 .repository-workspace-path:not([data-expanded]):not([data-picker-open]) .repository-workspace-path-segment[data-current="true"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .repository-workspace-head-actions { display: flex; min-width: max-content; flex: 0 0 auto; align-items: center; gap: 2px; }
-.repository-workspace-head-actions > button { display: grid; width: 30px; height: 30px; place-items: center; border: 0; border-radius: 5px; background: transparent; color: var(--text-muted); cursor: pointer; }
-.repository-workspace-head-actions > button:hover, .repository-workspace-head-actions > button:focus-visible { background: var(--surface-subtle); color: var(--text); }
-.repository-workspace-head-actions :deep(.repository-workspace-view-switch) { display: inline-flex; width: auto; min-width: 30px; height: 30px; align-items: center; justify-content: center; gap: 5px; padding: 0 7px; white-space: nowrap; }
-.repository-workspace-view-count { display: inline-flex; min-width: 19px; height: 18px; align-items: center; justify-content: center; border: 1px solid var(--line-subtle); border-radius: 999px; background: var(--surface-subtle); color: var(--text); font-size: 11px; font-weight: 600; line-height: 1; padding: 0 5px; }
+.repository-workspace-toolbar-button { width: 30px; height: 30px; flex: 0 0 30px; color: var(--text-muted); }
+:global(.repository-workspace-menu) { min-width: min(180px, var(--reka-dropdown-menu-content-available-width)); max-width: var(--reka-dropdown-menu-content-available-width); }
+:global(.repository-workspace-menu [role="menuitem"]) { font-weight: 500; overflow-wrap: anywhere; }
+:global(.repository-workspace-menu .repository-workspace-menu-delete) { color: var(--status-danger); }
+.repository-workspace-menu-scroll :deep([data-task-handoff-scroll-viewport]) { max-height: max(0px, calc(var(--reka-dropdown-menu-content-available-height) - 10px)); }
+.repository-workspace-view-count { display: inline-flex; min-width: 19px; height: 18px; margin-inline-start: auto; align-items: center; justify-content: center; border: 1px solid var(--line-subtle); border-radius: 999px; background: var(--surface-subtle); color: var(--text); font-size: 11px; font-weight: 600; line-height: 1; padding: 0 5px; }
 .repository-workspace-body { min-width: 0; min-height: 0; overflow: hidden; }
 .repository-workspace-main { display: grid; width: 100%; height: 100%; min-width: 0; min-height: 0; grid-template-rows: minmax(0, 1fr); }
 .repository-workspace-editor { display: grid; min-height: 0; grid-template-rows: minmax(0, 1fr); }

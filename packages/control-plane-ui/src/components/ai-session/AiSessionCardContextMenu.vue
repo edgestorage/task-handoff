@@ -2,7 +2,7 @@
   <ContextMenuContent class="ai-session-context-menu">
     <ContextMenuSub v-if="showTriggerActions">
       <ContextMenuSubTrigger class="ai-session-context-menu-item">
-        <Zap :size="14" />
+        <Zap :size="16" />
         <span>{{ boundTriggerCount ? t("sessions.actions.triggersBound", { count: boundTriggerCount }) : t("sessions.actions.addTrigger") }}</span>
       </ContextMenuSubTrigger>
       <ContextMenuSubContent class="ai-session-context-menu ai-session-context-trigger-menu">
@@ -17,8 +17,8 @@
           :disabled="isTriggerBusy(trigger.definitionHash)"
           @select="$emit('toggleTrigger', trigger.definitionHash)"
         >
-          <Check v-if="isTriggerBound(trigger.definitionHash)" :size="13" />
-          <Zap v-else :size="13" />
+          <Check v-if="isTriggerBound(trigger.definitionHash)" :size="16" />
+          <Zap v-else :size="16" />
           <span>
             <strong>{{ trigger.name }}</strong>
             <small>{{ trigger.source.type }} · {{ shortHash(trigger.definitionHash) }}</small>
@@ -29,7 +29,7 @@
     </ContextMenuSub>
     <ContextMenuSub v-if="storyTarget" @update:open="onStoryMenuOpen">
       <ContextMenuSubTrigger class="ai-session-context-menu-item" :disabled="storyMenuBusy">
-        <BookOpen :size="14" />
+        <BookOpen :size="16" />
         <span>{{ t(currentStoryId ? "sessions.actions.moveToStory" : "sessions.actions.addToStory") }}</span>
       </ContextMenuSubTrigger>
       <ContextMenuSubContent class="ai-session-context-menu ai-session-context-story-menu">
@@ -49,8 +49,8 @@
               :disabled="storyMenuBusy"
               @select="assignToStory(story.id)"
             >
-              <Check v-if="story.id === currentStoryId" :size="13" />
-              <BookOpen v-else :size="13" />
+              <Check v-if="story.id === currentStoryId" :size="16" />
+              <BookOpen v-else :size="16" />
               <span>
                 <strong>{{ story.title }}</strong>
                 <small>{{ storyTargetNodeLabel(storyTarget, story.ownerNodeId) }}</small>
@@ -61,44 +61,44 @@
       </ContextMenuSubContent>
     </ContextMenuSub>
     <ContextMenuItem v-if="canMarkUnread && !isUnread" class="ai-session-context-menu-item" :disabled="isMarkingUnread" @select="$emit('markUnread')">
-      <Mail :size="14" />
+      <Mail :size="16" />
       <span>{{ t("sessions.actions.markUnread") }}</span>
     </ContextMenuItem>
     <ContextMenuItem v-if="canOpenApp" class="ai-session-context-menu-item" @select="$emit('openApp')">
-      <ExternalLink :size="14" />
+      <ExternalLink :size="16" />
       <span>{{ t("sessions.actions.openApp") }}</span>
     </ContextMenuItem>
     <ContextMenuItem v-if="canOpenTerminal" class="ai-session-context-menu-item" :disabled="isOpeningTerminal" @select="$emit('openTerminal')">
-      <SquareTerminal :size="14" />
+      <SquareTerminal :size="16" />
       <span>{{ t("sessions.actions.openTerminal") }}</span>
     </ContextMenuItem>
     <ContextMenuItem v-if="canRename" class="ai-session-context-menu-item" @select="$emit('renameSession')">
-      <Pencil :size="14" />
+      <Pencil :size="16" />
       <span>{{ t("sessions.actions.rename") }}</span>
     </ContextMenuItem>
     <ContextMenuSub>
       <ContextMenuSubTrigger class="ai-session-context-menu-item">
-        <Copy :size="14" />
+        <Copy :size="16" />
         <span>{{ t("sessions.actions.copy") }}</span>
       </ContextMenuSubTrigger>
       <ContextMenuSubContent class="ai-session-context-menu">
         <ContextMenuItem class="ai-session-context-menu-item" :disabled="!sessionPath" @select="copyValue(sessionPath)">
-          <Folder :size="14" />
+          <Folder :size="16" />
           <span>{{ t("sessions.actions.copyPath") }}</span>
         </ContextMenuItem>
         <ContextMenuItem class="ai-session-context-menu-item" :disabled="!sessionName" @select="copyValue(sessionName)">
-          <Type :size="14" />
+          <Type :size="16" />
           <span>{{ t("sessions.actions.copyName") }}</span>
         </ContextMenuItem>
         <ContextMenuItem class="ai-session-context-menu-item" @select="copyValue(sessionId)">
-          <Hash :size="14" />
+          <Hash :size="16" />
           <span>{{ t("sessions.actions.copySessionId") }}</span>
         </ContextMenuItem>
       </ContextMenuSubContent>
     </ContextMenuSub>
     <ContextMenuSub v-if="canFork">
       <ContextMenuSubTrigger class="ai-session-context-menu-item" :disabled="isForking">
-        <Split :size="14" />
+        <Split :size="16" />
         <span>{{ isForking ? t("sessions.actions.forking") : t("sessions.actions.fork") }}</span>
       </ContextMenuSubTrigger>
       <ContextMenuSubContent class="ai-session-context-menu">
@@ -108,7 +108,7 @@
     </ContextMenuSub>
     <ContextMenuSeparator v-if="canCloseSession" />
     <ContextMenuItem v-if="canCloseSession" class="ai-session-context-menu-item danger" :disabled="isStoppingAppSession" @select="$emit('closeSession')">
-      <Square :size="14" />
+      <Square :size="16" />
       <span>{{ isStoppingAppSession ? t("sessions.actions.closingSession") : t("sessions.actions.closeSession") }}</span>
     </ContextMenuItem>
   </ContextMenuContent>

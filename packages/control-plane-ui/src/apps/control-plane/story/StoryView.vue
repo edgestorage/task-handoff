@@ -232,6 +232,7 @@
             :node-local-folders="nodeLocalFoldersByNodeId[selectedSessionInstance?.nodeId || ''] || []"
             :selected-ai-session="selectedStorySession"
             :side-chat-available="selectedStorySideChatAvailable"
+            @detail-presentation-ready="revealStorySession"
             @create-side-chat="(instanceId, sessionId, message) => emit('create-side-chat', instanceId, sessionId, message)"
             @instance-context-menu-command="$emit('instanceContextMenuCommand', $event)"
             @select-ai-session="(instanceId, sessionId) => $emit('select-ai-session', instanceId, sessionId)"
@@ -267,7 +268,9 @@
             </div>
           </ScrollArea>
         </template>
-        <template v-else-if="selectedResource?.kind === 'story'">
+        <div v-else-if="!selectedResource" class="story-content-state">{{ t("stories.selectResource") }}</div>
+        <Transition :css="false" @leave="leaveStoryOverview">
+          <div v-if="selectedResource?.kind === 'story'" class="story-overview-pane">
           <ScrollArea type="auto" :horizontal="false" class="story-detail-scroll">
             <div ref="storyDetailScrollInnerEl" class="story-detail-scroll-inner">
               <div ref="storyDetailHeadEl" class="story-detail-head">
@@ -451,8 +454,8 @@
               </section>
             </div>
           </ScrollArea>
-        </template>
-        <div v-else class="story-content-state">{{ t("stories.selectResource") }}</div>
+          </div>
+        </Transition>
       </main>
     </div>
   </section>
@@ -896,6 +899,46 @@ const storyPausedNodeIds = computed(() => storyCatalog.pausedNodeIds.value);
 const retryingStoryNodeIds = ref<Set<string>>(new Set());
 const retryingUnavailableStoryNodes = computed(() => storyUnavailableNodeIds.value.some((nodeId) => retryingStoryNodeIds.value.has(nodeId)));
 const selectedResource = ref<Resource>(); const expandedStoryKeys = ref(storedExpandedStoryKeys()); const expandedDocumentStoryKeys = ref(new Set<string>()); const error = ref("");
+let storyOverviewExit: { finish: () => void; reveal: () => void } | undefined;
+
+function leaveStoryOverview(element: Element, done: () => void) {
+  if (selectedResource.value?.kind !== "session") {
+    done();
+    return;
+  }
+  const overview = element as HTMLElement;
+  overview.inert = true;
+  let animation: Animation | undefined;
+  const finish = () => {
+    if (storyOverviewExit?.finish !== finish) return;
+    storyOverviewExit = undefined;
+    animation?.cancel();
+    done();
+  };
+  storyOverviewExit = {
+    finish,
+    reveal() {
+      if (animation) return;
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || typeof overview.animate !== "function") {
+        finish();
+        return;
+      }
+      animation = overview.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: "ease", fill: "forwards" });
+      void animation.finished.then(finish, finish);
+    },
+  };
+}
+
+function revealStorySession(instanceId: string, sessionId: string) {
+  const resource = selectedResource.value;
+  if (resource?.kind === "session" && resource.entry.instance.id === instanceId && resource.entry.session.id === sessionId) {
+    storyOverviewExit?.reveal();
+  }
+}
+
+watch(() => selectedResource.value?.kind, (kind) => {
+  if (kind !== "session") storyOverviewExit?.finish();
+});
 type StoryDetailSection = "actions" | "documents" | "sessions" | "automations" | "decisions";
 type StoryAutomationView = StoryAutomationStatus & { recentRuns: StoryAutomationRun[] };
 const storyDetailSection = ref<StoryDetailSection>("actions");
@@ -2478,6 +2521,7 @@ async function deleteStory(story: Story) {
 async function renameDocument(story: Story, storyPath: string, title: string) { const next = window.prompt(t("stories.confirm.documentTitle"), title)?.trim(); if (!next || next === title) return; const response = await fetch(`/api/stories/${encodeURIComponent(story.id)}/documents/${encodeURIComponent(storyPath)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ nodeId: story.ownerNodeId, input: { title: next } }) }); if (!response.ok) { error.value = t("stories.errors.renameDocumentFailed"); return; } await load(story.ownerNodeId); const refreshed = stories.value.find((item) => item.id === story.id && item.ownerNodeId === story.ownerNodeId); if (refreshed) selectDocument(refreshed, storyPath); }
 async function deleteDocument(story: Story, storyPath: string) { if (!window.confirm(t("stories.confirm.deleteDocument"))) return; const response = await fetch(`/api/stories/${encodeURIComponent(story.id)}/documents/${encodeURIComponent(storyPath)}`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ nodeId: story.ownerNodeId }) }); if (!response.ok) { error.value = t("stories.errors.deleteDocumentFailed"); return; } await load(story.ownerNodeId); const refreshed = stories.value.find((item) => item.id === story.id && item.ownerNodeId === story.ownerNodeId); if (refreshed) selectStory(refreshed); }
 onBeforeUnmount(() => {
+  storyOverviewExit?.finish();
   cancelStoryPointerDrag();
   storyDetailHeadResizeObserver?.disconnect();
   storyDetailHeadResizeObserver = undefined;
@@ -2509,7 +2553,7 @@ onBeforeUnmount(() => {
 .story-view-mode-button:hover { color:var(--text-strong); }
 :global(.story-list-options-menu) { display:grid; width:176px; gap:2px; border:1px solid var(--line-strong); border-radius:8px; background:var(--surface-inset); box-shadow:var(--shadow-popover); padding:5px; }
 :global(.story-list-options-label) { color:var(--text-muted); font-size:11px; font-weight:500; line-height:1; padding:7px 8px 5px; }
-:global(.story-list-options-separator) { margin:4px -5px; background:var(--line); }
+:global(.story-list-options-separator) { margin:4px; background:var(--line); }
 :global(.story-list-options-item) { display:flex; align-items:center; gap:7px; width:100%; min-height:30px; border:0; border-radius:6px; background:transparent; color:var(--control-plane-menu-text); cursor:pointer; font-size:12px; font-weight:400; padding:0 8px 0 28px; text-align:left; }
 :global(.story-list-options-item:hover),:global(.story-list-options-item:focus-visible),:global(.story-list-options-item[data-highlighted]) { background:var(--surface-hover); color:var(--control-plane-menu-hover-text); outline:none; }
 :global(.story-list-options-item .absolute) { left:8px; width:12px; height:12px; }
@@ -2657,9 +2701,10 @@ onBeforeUnmount(() => {
 .story-tree-story-add:disabled { opacity:0; pointer-events:none; }
 .story-tree-story-row:hover .story-tree-story-add:disabled,.story-tree-story-row:focus-within .story-tree-story-add:disabled { opacity:1; color:color-mix(in srgb,var(--text-muted) 40%,var(--story-tree-row-bg)); }
 .story-tree-empty { padding:8px; }
-.story-content { display:flex; min-width:0; min-height:0; flex-direction:column; overflow:hidden; padding:0 20px; }
+.story-content { position:relative; display:flex; min-width:0; min-height:0; flex-direction:column; overflow:hidden; padding:0 20px; isolation:isolate; }
 .story-content.story-session-pane { padding:0; }
 .story-content.story-session-pane > .story-session-creator { padding:0 5px 0 0; background:transparent; }
+.story-overview-pane { position:absolute; z-index:1; inset:0; display:flex; flex-direction:column; padding:0 20px; background:var(--workspace-bg); }
 .story-detail-scroll { flex:1; min-height:0; margin-right:-16px; }
 .story-detail-scroll :deep([data-task-handoff-scroll-viewport]) { width:calc(100% - 16px); }
 .story-detail-scroll :deep([data-task-handoff-scroll-viewport] > div) { width:100%; min-width:0 !important; }

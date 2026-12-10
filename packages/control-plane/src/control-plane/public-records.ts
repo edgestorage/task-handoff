@@ -21,6 +21,7 @@ import {
   ControlPlaneInstanceDirectoryEntrySchema,
   ControlPlaneNodeDirectoryEntrySchema,
   instanceDirectoryAvailableActions,
+  projectControlPlaneDirectoryCapabilities,
 } from "@task-handoff/protocol/control-plane-directory";
 import type { InstanceBoardResult } from "./instances/board-reader.ts";
 
@@ -117,22 +118,7 @@ export function publicInstanceDirectory(item: InstanceBoardResult["items"][numbe
     health: item.health,
     connectionStatus: item.connectionStatus,
     ready: item.ready,
-    capabilities: {
-      aiSessionTimeline: item.capabilities.features.aiSessionTimeline,
-      aiSessionConversationAttachments: item.capabilities.features.aiSessionConversationAttachments,
-      aiSessionProviders: item.capabilities.features.aiSessionProviders,
-      browserTunnel: item.capabilities.features.browserTunnel,
-      aiSessionQueuePause: item.capabilities.features.aiSessionQueuePause,
-      aiSessionAttachmentOnlyMessages: item.capabilities.features.aiSessionAttachmentOnlyMessages,
-      aiSessionSendIdempotency: item.capabilities.features.aiSessionSendIdempotency,
-      aiSessionMessageMentions: item.capabilities.features.aiSessionMessageMentions,
-      aiSessionResourceMentions: item.capabilities.features.aiSessionResourceMentions,
-      aiSessionCreationMentions: item.capabilities.features.aiSessionCreationMentions,
-      instanceShell: item.capabilities.features.instanceShell,
-      remoteDesktop: item.capabilities.features.remoteDesktop,
-      thctlInstanceConnections: item.capabilities.features.thctlInstanceConnections,
-      thMiniApps: item.capabilities.features.thMiniApps,
-    },
+    capabilities: projectControlPlaneDirectoryCapabilities(item.capabilities.features),
     config: {
       defaultCodexPermissionMode: item.config.defaultCodexPermissionMode,
       aiSessionMaxFileAttachmentBytes: item.config.aiSessionMaxFileAttachmentBytes,

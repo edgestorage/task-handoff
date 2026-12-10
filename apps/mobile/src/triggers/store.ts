@@ -1,9 +1,10 @@
-import type { ControlPlaneTriggerTemplate, ControlPlaneTriggers, SessionTrigger } from '@task-handoff/protocol/triggers';
+import type { ControlPlaneTriggerTemplate, ControlPlaneTriggers, SessionTrigger, SessionTriggerPresence, TriggerPresenceSnapshot } from '@task-handoff/protocol/triggers';
 import type { SessionTriggerProjection } from '@task-handoff/control-plane-client';
 
 export type MobileTriggerState = {
   controlPlaneId: string;
   snapshot: ControlPlaneTriggers;
+  presence: TriggerPresenceSnapshot;
   templates?: ControlPlaneTriggerTemplate[];
   templatesLoaded: boolean;
   phase: 'idle' | 'loading' | 'ready' | 'stale' | 'offline' | 'error';
@@ -21,6 +22,7 @@ export type MobileSessionTriggerState = {
 };
 
 const emptySnapshot = (): ControlPlaneTriggers => ({ updatedAt: new Date(0).toISOString(), triggers: [] });
+const emptyPresence = (): TriggerPresenceSnapshot => ({ revision: 0, presences: [] });
 type Listener = () => void;
 
 function sessionKey(controlPlaneId: string, instanceId: string, sessionId: string) {
@@ -38,7 +40,7 @@ export class MobileTriggerStore {
   state(controlPlaneId: string) {
     const existing = this.states.get(controlPlaneId);
     if (existing) return existing;
-    const initial: MobileTriggerState = { controlPlaneId, snapshot: emptySnapshot(), templatesLoaded: false, phase: 'idle', canMutate: false };
+    const initial: MobileTriggerState = { controlPlaneId, snapshot: emptySnapshot(), presence: emptyPresence(), templatesLoaded: false, phase: 'idle', canMutate: false };
     this.states.set(controlPlaneId, initial);
     return initial;
   }
@@ -53,6 +55,16 @@ export class MobileTriggerStore {
     listeners.add(listener);
     this.listeners.set(controlPlaneId, listeners);
     return () => { listeners.delete(listener); };
+  }
+  applyPresence(controlPlaneId: string, presence: SessionTriggerPresence) {
+    const current = this.state(controlPlaneId).presence;
+    const existing = current.presences.find((entry) => entry.instanceId === presence.instanceId && entry.sessionId === presence.sessionId);
+    if (existing && existing.revision > presence.revision) return;
+    const presences = current.presences
+      .filter((entry) => entry.instanceId !== presence.instanceId || entry.sessionId !== presence.sessionId)
+      .concat(presence)
+      .sort((left, right) => left.instanceId.localeCompare(right.instanceId) || left.sessionId.localeCompare(right.sessionId));
+    this.set(controlPlaneId, { presence: { ...current, presences } });
   }
   sessionState(controlPlaneId: string, instanceId: string, sessionId: string): MobileSessionTriggerState {
     const key = sessionKey(controlPlaneId, instanceId, sessionId);

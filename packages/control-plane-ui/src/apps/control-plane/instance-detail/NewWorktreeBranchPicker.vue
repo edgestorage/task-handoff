@@ -182,7 +182,7 @@ function toggleFolder(event: Event, id: string) {
 
 .new-worktree-list { min-height: 0; overscroll-behavior: contain; }
 .new-worktree-list :deep([data-task-handoff-scroll-viewport]) { padding-right: 8px; }
-.new-worktree-search { width: 100%; height: 32px; border: 0; border-bottom: 1px solid var(--line); outline: none; background: transparent; color: var(--control-plane-menu-text); padding: 0 8px; font-size: 12px; }
+.new-worktree-search { width: 100%; height: 32px; margin-bottom: 4px; border: 0; border-bottom: 1px solid var(--line); outline: none; background: transparent; color: var(--control-plane-menu-text); padding: 0 8px 4px; font-size: 12px; }
 .new-worktree-search::placeholder { color: var(--text-muted); }
 .new-worktree-empty { display: grid; min-height: 72px; place-items: center; margin: 0; color: color-mix(in srgb, var(--text-muted) 72%, transparent); font-size: 12px; font-weight: 400; text-align: center; }
 

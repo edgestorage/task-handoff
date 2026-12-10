@@ -15,6 +15,7 @@
     <div :key="`session:${session.id}`" class="ai-session-conversation-layer">
     <Transition
       name="ai-session-message-fade"
+      :css="!sessionLayerEntering"
       @before-enter="beginConversationTransition"
       @after-enter="finishConversationTransition"
       @enter-cancelled="finishConversationTransition"
@@ -24,7 +25,7 @@
     >
     <div v-if="detailState !== 'ready'" key="conversation-pending" class="ai-session-conversation-detail-state" :data-state="detailState">
       <div v-if="detailState !== 'error'" class="ai-session-conversation-detail-loading">
-        <div class="ai-session-conversation-detail-skeleton" aria-hidden="true">
+        <div class="ai-session-conversation-detail-skeleton" aria-hidden="true" @animationend.self="onLoadingPlaceholderVisible">
           <div class="ai-session-conversation-detail-skeleton-meta">
             <span class="is-dot" />
             <span class="is-meta" />
@@ -49,12 +50,7 @@
         </Button>
       </div>
     </div>
-    <div
-      v-else
-      key="conversation-ready"
-      class="ai-session-conversation-content-layer"
-      :class="{ 'is-content-reveal-pending': !contentRevealed }"
-    >
+    <div v-else key="conversation-ready" class="ai-session-conversation-content-layer">
       <div v-if="mode === 'full'" class="ai-session-conversation-timeline-state">
         <AiSessionTimelineView
           v-if="aiSessionTurns(session).length"
@@ -222,7 +218,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   continueFromTurn: [turnId: string];
-  contentWillReveal: [];
+  contentWillReveal: [state: AiSessionDetailState];
   saveAsPreset: [payload: { turnId: string; prompt: string }];
   editQueuedMessage: [payload: { queueId: string; message: string }];
   layoutCommitted: [];
@@ -270,15 +266,11 @@ type SessionLayerState = {
   leavePending: boolean;
 };
 const sessionLayerStates = new WeakMap<HTMLElement, SessionLayerState>();
-let sessionLayerContentReady = false;
+const sessionLayerEntering = ref(true);
+let presentationPending = true;
 let sessionLayerCrossfadeFrame = 0;
 let sessionLayerReadyTimeout: ReturnType<typeof setTimeout> | undefined;
 let activeConversationTransitions = 0;
-const CONTENT_REVEAL_DURATION_MS = 180;
-const contentRevealed = ref(false);
-let contentRevealFrame = 0;
-let contentRevealFinishTimer: ReturnType<typeof setTimeout> | undefined;
-let contentRevealTransitionActive = false;
 
 function beginConversationTransition() {
   activeConversationTransitions += 1;
@@ -343,9 +335,9 @@ function beginSessionLayerLeave(element: Element) {
   const layer = element as HTMLElement;
   const state = sessionLayerState(layer);
   state.leavePending = true;
+  layer.inert = true;
   layer.style.pointerEvents = "none";
   layer.style.willChange = "opacity";
-  if (!sessionLayerContentReady) waitForSessionLayerCrossfade();
   scheduleSessionLayerCrossfade();
 }
 
@@ -365,6 +357,7 @@ function finishSessionLayerAnimation(element: HTMLElement, state: SessionLayerSt
   }
   if (targetOpacity === 1 && state.enterPending) {
     state.enterPending = false;
+    sessionLayerEntering.value = false;
     const done = state.enterDone;
     state.enterDone = undefined;
     done?.();
@@ -395,24 +388,62 @@ function animateSessionLayer(element: HTMLElement, state: SessionLayerState, tar
   }).catch(() => undefined);
 }
 
-function applySessionLayerCrossfade(force = false) {
+function placeOutgoingLayers(stage: HTMLElement, outgoing: HTMLElement[], reveal: () => void) {
+  const viewport = stage.closest<HTMLElement>("[data-task-handoff-scroll-viewport]");
+  const positions = outgoing.map((layer) => ({ layer, bounds: layer.getBoundingClientRect() }));
+  for (const { layer } of positions) {
+    layer.classList.add("is-outgoing-overlay");
+    layer.style.height = "0px";
+    layer.style.top = "0px";
+  }
+  reveal();
+  const viewportBottom = viewport
+    ? viewport.getBoundingClientRect().top + viewport.clientTop + viewport.clientHeight
+    : stage.getBoundingClientRect().bottom;
+  const origins = positions.map(({ layer }) => layer.getBoundingClientRect().top);
+  for (const [index, { layer, bounds }] of positions.entries()) {
+    const top = Math.min(bounds.top, viewportBottom);
+    layer.style.top = `${top - origins[index]}px`;
+    layer.style.height = `${Math.min(bounds.height, viewportBottom - top)}px`;
+  }
+}
+
+function notifyContentWillReveal() {
+  if (!presentationPending) return;
+  presentationPending = false;
+  emit("contentWillReveal", props.detailState);
+}
+
+function onLoadingPlaceholderVisible(event: AnimationEvent) {
+  const layer = (event.currentTarget as HTMLElement).closest<HTMLElement>(".ai-session-conversation-layer");
+  if (layer && !sessionLayerState(layer).leavePending && props.detailState === "loading") notifyContentWillReveal();
+}
+
+function applySessionLayerCrossfade(timedOut = false) {
   const stage = stageEl.value;
   if (!stage) return;
   const layers = [...stage.querySelectorAll<HTMLElement>(":scope > .ai-session-conversation-layer")];
-  const hasLeavingLayer = layers.some((layer) => sessionLayerState(layer).leavePending);
-  // Keep the outgoing conversation visible until the incoming content has had
-  // one paint. A heavy full timeline can otherwise consume the leave duration
-  // before its first visible frame, making the two fades look sequential.
-  if (hasLeavingLayer && !sessionLayerContentReady && !force) {
+  const outgoing = layers.filter((layer) => sessionLayerState(layer).leavePending);
+  const incoming = layers.find((layer) => !sessionLayerState(layer).leavePending);
+  if (!incoming) return;
+  const incomingState = sessionLayerState(incoming);
+  if (!incomingState.enterPending || incomingState.animation) {
+    if (props.detailState !== "loading") notifyContentWillReveal();
+    return;
+  }
+  if (outgoing.length && props.detailState === "loading" && !timedOut) {
     waitForSessionLayerCrossfade();
     return;
   }
   clearSessionLayerReadyTimeout();
-  for (const layer of layers) {
-    const state = sessionLayerState(layer);
-    if (state.enterPending) animateSessionLayer(layer, state, 1);
-    if (state.leavePending) animateSessionLayer(layer, state, 0);
+  if (outgoing.length) {
+    if (props.detailState === "loading") incoming.classList.add("is-loading-handoff");
+    placeOutgoingLayers(stage, outgoing, notifyContentWillReveal);
+  } else if (props.detailState !== "loading" || prefersReducedMotion()) {
+    notifyContentWillReveal();
   }
+  animateSessionLayer(incoming, incomingState, 1);
+  for (const layer of outgoing) animateSessionLayer(layer, sessionLayerState(layer), 0);
 }
 
 function cancelSessionLayerCrossfadeFrame() {
@@ -424,11 +455,11 @@ function cancelSessionLayerCrossfadeFrame() {
 function cancelSessionLayerEnter(element: Element) {
   const layer = element as HTMLElement;
   const state = sessionLayerState(layer);
+  layer.style.opacity = window.getComputedStyle(layer).opacity;
   state.enterPending = false;
   state.enterDone = undefined;
   state.animation?.cancel();
   state.animation = undefined;
-  layer.style.removeProperty("opacity");
   layer.style.removeProperty("pointer-events");
   layer.style.removeProperty("will-change");
   finishConversationTransition();
@@ -441,90 +472,31 @@ function cancelSessionLayerLeave(element: Element) {
   state.leaveDone = undefined;
   state.animation?.cancel();
   state.animation = undefined;
+  layer.inert = false;
+  layer.classList.remove("is-outgoing-overlay");
+  layer.style.removeProperty("height");
+  layer.style.removeProperty("top");
   layer.style.removeProperty("opacity");
   layer.style.removeProperty("pointer-events");
   layer.style.removeProperty("will-change");
   finishConversationTransition();
 }
 
-function markSessionLayerContentReady() {
-  sessionLayerContentReady = true;
-  clearSessionLayerReadyTimeout();
-  scheduleSessionLayerCrossfade();
-}
-
-function finishContentReveal() {
-  if (!contentRevealTransitionActive) return;
-  contentRevealTransitionActive = false;
-  finishConversationTransition();
-}
-
-function cancelContentReveal() {
-  if (contentRevealFrame) cancelAnimationFrame(contentRevealFrame);
-  contentRevealFrame = 0;
-  if (contentRevealFinishTimer) clearTimeout(contentRevealFinishTimer);
-  contentRevealFinishTimer = undefined;
-  finishContentReveal();
-}
-
 function prefersReducedMotion() {
   return typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 }
 
-function startContentReveal() {
-  cancelContentReveal();
-  contentRevealed.value = false;
-  sessionLayerContentReady = false;
-  if (props.detailState !== "ready") {
-    contentRevealed.value = true;
-    if (props.detailState === "error") markSessionLayerContentReady();
-    return;
-  }
-  if (prefersReducedMotion() || (typeof document !== "undefined" && document.visibilityState === "hidden")) {
-    contentRevealed.value = true;
-    markSessionLayerContentReady();
-    return;
-  }
+watch(() => props.session.id, () => {
+  sessionLayerEntering.value = true;
+  clearSessionLayerReadyTimeout();
+}, { flush: "pre" });
 
-  const sessionId = props.session.id;
-  const stillCurrent = () => props.session.id === sessionId && props.detailState === "ready";
-  contentRevealTransitionActive = true;
-  beginConversationTransition();
-
-  const reveal = () => {
-    if (!stillCurrent()) {
-      finishContentReveal();
-      return;
-    }
-    emit("contentWillReveal");
-    contentRevealed.value = true;
-    markSessionLayerContentReady();
-    contentRevealFinishTimer = setTimeout(() => {
-      contentRevealFinishTimer = undefined;
-      finishContentReveal();
-    }, CONTENT_REVEAL_DURATION_MS);
-  };
-
-  // Wait for an actual frame with the content painted at opacity 0 before
-  // starting the fade. Long conversations can block the first render longer
-  // than the transition itself, which otherwise makes the content appear at
-  // full opacity in its first visible frame.
-  contentRevealFrame = requestAnimationFrame(() => {
-    contentRevealFrame = requestAnimationFrame(() => {
-      contentRevealFrame = 0;
-      reveal();
-    });
-  });
-}
-
-watch(
-  [() => props.session.id, () => props.detailState] as const,
-  () => startContentReveal(),
-  { immediate: true, flush: "pre" },
-);
+watch([() => props.session.id, () => props.detailState], () => {
+  presentationPending = true;
+  scheduleSessionLayerCrossfade();
+}, { flush: "post" });
 
 onBeforeUnmount(() => {
-  cancelContentReveal();
   cancelSessionLayerCrossfadeFrame();
   clearSessionLayerReadyTimeout();
 });
@@ -550,12 +522,12 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
-.ai-session-conversation-content-layer {
-  transition: opacity 180ms ease;
-}
-
-.ai-session-conversation-content-layer.is-content-reveal-pending {
-  opacity: 0;
+.ai-session-conversation-layer.is-outgoing-overlay {
+  position: absolute;
+  inset-inline: 0;
+  align-content: start;
+  overflow: clip;
+  overflow-anchor: none;
 }
 
 .ai-session-message-fade-enter-active,
@@ -606,6 +578,11 @@ onBeforeUnmount(() => {
   width: min(820px, 88%);
 }
 
+.is-loading-handoff .ai-session-conversation-detail-skeleton {
+  animation: none;
+  opacity: 1;
+}
+
 .ai-session-conversation-detail-skeleton span {
   animation: ai-session-conversation-detail-pulse 1.2s ease-in-out infinite;
   background: var(--surface-hover);
@@ -652,7 +629,6 @@ onBeforeUnmount(() => {
 @media (prefers-reduced-motion: reduce) {
   .ai-session-message-fade-enter-active,
   .ai-session-message-fade-leave-active,
-  .ai-session-conversation-content-layer,
   .ai-session-conversation-detail-skeleton,
   .ai-session-conversation-detail-skeleton span {
     animation: none;

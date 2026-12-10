@@ -130,17 +130,23 @@ export function RepositoryResourceView({ active, client, cwdFolderId, fileReques
     if (runtimeFileMode) {
       const location = runtimeFileLocation(pendingFileRequest.href, pendingFileRequest.basePath ?? (path || runtimeRoot));
       if (!location) {
-        setHandledFileRequest(pendingFileRequest.id);
-        toast.show({ title: t('sessionResources.openFileFailed'), tone: 'error' });
+        queueMicrotask(() => {
+          setHandledFileRequest(pendingFileRequest.id);
+          toast.show({ title: t('sessionResources.openFileFailed'), tone: 'error' });
+        });
         return;
       }
-      navigate((current) => ({
-        ...current,
-        directories: directoriesForFile(location.path, true),
-        fileLine: location.line,
-        filePath: location.path,
-      }));
-      setHandledFileRequest(pendingFileRequest.id);
+      // File requests arrive as props. Apply the navigation after the effect
+      // commit so it does not synchronously schedule another render here.
+      queueMicrotask(() => {
+        navigate((current) => ({
+          ...current,
+          directories: directoriesForFile(location.path, true),
+          fileLine: location.line,
+          filePath: location.path,
+        }));
+        setHandledFileRequest(pendingFileRequest.id);
+      });
       return () => abort.abort();
     }
     void client.repository.context(target, { signal: abort.signal }).then((context) => {

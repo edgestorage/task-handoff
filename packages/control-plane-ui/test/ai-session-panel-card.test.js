@@ -67,11 +67,11 @@ test("session detail metadata keeps the same stacked layout in the tooltip and m
 
 test("AI session detail menu icons match the card context menu", () => {
   for (const icon of ["ExternalLink", "SquareTerminal", "Split"]) {
-    assert.match(panel, new RegExp(`<${icon} :size="14" \\/>`));
-    assert.match(contextMenu, new RegExp(`<${icon} :size="14" \\/>`));
+    assert.match(panel, new RegExp(`<${icon} :size="16" \\/>`));
+    assert.match(contextMenu, new RegExp(`<${icon} :size="16" \\/>`));
   }
-  assert.match(panel, /<Square :size="14" \/>/);
-  assert.match(contextMenu, /<Square :size="14" \/>/);
+  assert.match(panel, /<Square :size="16" \/>/);
+  assert.match(contextMenu, /<Square :size="16" \/>/);
 });
 
 test("AI session path groups share node-backed rename and desktop-local folder actions", () => {
@@ -477,11 +477,15 @@ test("existing-session attachment drafts follow the selected session independent
 });
 
 test("new-session folder picker keeps actions visible while long folder lists scroll", () => {
-  assert.match(panel, /<DropdownMenuContent class="session-ai-project-menu session-ai-project-picker-menu"[^>]*:collision-padding="12"/);
+  assert.match(panel, /<DropdownMenuContent class="session-ai-project-menu session-ai-project-picker-menu(?: session-ai-project-picker-menu--scroll-only)?"[^>]*:collision-padding="12"/);
+  assert.match(styles, /:global\(\.session-ai-project-menu > \[role="separator"\]\) \{\s*margin-block: 2px;\s*\}/);
   assert.match(panel, /<ScrollArea type="auto" :horizontal="false" class="session-ai-project-list">[\s\S]*?newSessionFolderGroups[\s\S]*?<\/ScrollArea>\s*<template v-if="instance\.source\.type === 'local-folder'">[\s\S]*?<DropdownMenuSeparator \/>[\s\S]*?openNewProject/);
   assert.match(styles, /:global\(\.session-ai-project-picker-menu\)\s*\{[^}]*--reka-dropdown-menu-content-available-height[^}]*grid-template-rows: auto minmax\(0, 1fr\) auto auto;[^}]*overflow: hidden;/s);
+  assert.match(panel, /class="session-ai-project-menu session-ai-project-picker-menu session-ai-project-picker-menu--scroll-only"/);
+  assert.match(styles, /:global\(\.session-ai-project-picker-menu--scroll-only\)\s*\{[^}]*grid-template-rows: auto minmax\(0, 1fr\);/s);
   assert.match(styles, /\.session-ai-project-list\s*\{[^}]*min-height: 0;/s);
   assert.doesNotMatch(styles, /\.session-ai-project-list\s*\{[^}]*overflow-y: auto;/s);
+  assert.match(styles, /\.session-ai-project-search\s*\{[^}]*padding: 0 8px 4px;[^}]*margin-bottom: 2px;/s);
   assert.match(scrollArea, /<ScrollBar v-if="horizontal" orientation="horizontal" \/>/);
 });
 

@@ -3299,6 +3299,7 @@ fn controlled_instance_capabilities(
         source_session: true,
         message_events: true,
         script: true,
+        script_run_with_instance: true,
         template_propagation: true,
         cross_instance: true,
         revisioned_events: true,

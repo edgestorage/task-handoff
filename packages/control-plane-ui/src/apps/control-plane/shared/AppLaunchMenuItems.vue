@@ -327,7 +327,8 @@ function defaultProfileLabel(profile: AppProfile) {
   height: 32px;
   border-bottom: 1px solid var(--line);
   color: var(--text-muted);
-  padding: 0 8px;
+  margin-bottom: 2px;
+  padding: 0 8px 4px;
 }
 
 :global(.app-launch-project-search input) {
