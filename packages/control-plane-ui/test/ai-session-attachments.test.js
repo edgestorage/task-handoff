@@ -57,7 +57,7 @@ test("attachment drafts follow the active composer key in instance and board ses
   const draft = fs.readFileSync(new URL("../src/apps/control-plane/useAiSessionAttachmentDraft.ts", import.meta.url), "utf8");
   const panel = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.vue", import.meta.url), "utf8");
   const board = fs.readFileSync(new URL("../src/apps/control-plane/ai-board/AiSessionBoardView.vue", import.meta.url), "utf8");
-  assert.match(draft, /watch\(\(\) => toValue\(draftKey\)[\s\S]*void restore\(nextDraftKey\)/);
+  assert.match(draft, /watch\(\(\) => toValue\(draftKey\)[\s\S]*const ready = restore\(nextDraftKey\);[\s\S]*options\.onRestore\?\.\(ready\)/);
   assert.match(draft, /activeDraftKey !== toValue\(draftKey\)/);
   assert.match(draft, /restoreRevision !== revision/);
   assert.match(panel, /useAiSessionAttachmentDraft\(newSessionAttachmentDraftKey\)/);

@@ -175,6 +175,168 @@ pub async fn repository_diff(
     })
 }
 
+pub async fn add_line_stats(state: &mut ResolvedRepository) {
+    use controlled_instance_protocol::RepositoryLineStats;
+    let (Some(root), Some(changes)) = (&state.worktree_root, &mut state.changes) else {
+        return;
+    };
+    let git = GitProcess::new(root);
+    for scope in [
+        RepositoryChangeScope::Staged,
+        RepositoryChangeScope::Unstaged,
+    ] {
+        let mut entries: HashMap<_, _> = changes
+            .entries
+            .iter_mut()
+            .filter(|entry| entry.scope == scope)
+            .map(|entry| (entry.path.clone(), entry))
+            .collect();
+        if entries.is_empty() {
+            continue;
+        }
+        let mut args = vec!["--numstat".to_string(), "-z".to_string()];
+        if scope == RepositoryChangeScope::Staged {
+            args.push("--cached".into());
+        }
+        let Ok(result) = git.run("diff", &args).await else {
+            continue;
+        };
+        let mut fields = result.stdout.split('\0');
+        while let Some(field) = fields.next() {
+            let mut parts = field.splitn(3, '\t');
+            let (Some(added), Some(removed), Some(mut path)) =
+                (parts.next(), parts.next(), parts.next())
+            else {
+                continue;
+            };
+            if path.is_empty() {
+                path = fields.nth(1).unwrap_or_default();
+            }
+            let Some(entry) = entries.get_mut(path) else {
+                continue;
+            };
+            if added == "-" {
+                entry.binary = true;
+            } else if let (Ok(additions), Ok(deletions)) = (added.parse(), removed.parse()) {
+                entry.line_stats = Some(RepositoryLineStats {
+                    additions,
+                    deletions,
+                });
+            }
+        }
+    }
+    let mut remaining = 8 * 1024 * 1024;
+    for entry in changes
+        .entries
+        .iter_mut()
+        .filter(|entry| entry.scope == RepositoryChangeScope::Untracked)
+    {
+        let file = root.join(&entry.path);
+        let Ok(stat) = tokio::fs::symlink_metadata(&file).await else {
+            continue;
+        };
+        if !stat.is_file()
+            || stat.len() > remaining
+            || remaining == 0
+            || tokio::fs::canonicalize(&file).await.ok().as_ref() != Some(&file)
+        {
+            continue;
+        }
+        remaining -= stat.len();
+        let Ok(bytes) = tokio::fs::read(file).await else {
+            continue;
+        };
+        if bytes.contains(&0) {
+            entry.binary = true;
+            continue;
+        }
+        let additions = bytes.iter().filter(|byte| **byte == b'\n').count() as u64
+            + u64::from(!bytes.is_empty() && !bytes.ends_with(b"\n"));
+        entry.line_stats = Some(RepositoryLineStats {
+            additions,
+            deletions: 0,
+        });
+    }
+}
+
+fn selected_hunk(raw: &str, id: &str) -> Option<String> {
+    if raw.contains('\u{fffd}') || raw.contains("\ndiff --git ") {
+        return None;
+    }
+    let (header, hunks) = raw.split_once("\n@@ -")?;
+    let (_, paths) = header.split_once("\n--- ")?;
+    if !paths.contains("\n+++ ") {
+        return None;
+    }
+    for hunk in hunks.split("\n@@ -") {
+        let heading = format!("@@ -{}", hunk.split('\n').next()?);
+        if structured_diff_lines(&heading).first()?.hunk_id.as_deref() == Some(id) {
+            return Some(format!(
+                "--- {paths}\n@@ -{hunk}{}",
+                if hunk.ends_with('\n') { "" } else { "\n" }
+            ));
+        }
+    }
+    None
+}
+
+pub async fn stage_hunk(
+    resolved: &ResolvedRepository,
+    request: &controlled_instance_protocol::RepositoryStageHunkRequest,
+) -> Result<(), RepositoryOperationError> {
+    let state = mutate_prepare(
+        resolved,
+        &request.expected_snapshot_id,
+        std::slice::from_ref(&request.file),
+        &[RepositoryChangeScope::Unstaged],
+        &[],
+    )?;
+    let file = &request.file.path;
+    if !state.changes.as_ref().unwrap().entries.iter().any(|entry| {
+        entry.scope == RepositoryChangeScope::Unstaged
+            && entry.path == *file
+            && entry.status == controlled_instance_protocol::RepositoryFileStatus::Modified
+    }) {
+        return Err(RepositoryOperationError::with_current(
+            "REPOSITORY_CONFLICT",
+            "Only modified text files support partial staging.",
+            &state,
+        ));
+    }
+    let git = GitProcess::new(state.worktree_root.as_ref().unwrap());
+    let diff = git
+        .run(
+            "diff",
+            &[
+                "--src-prefix=a/".into(),
+                "--dst-prefix=b/".into(),
+                "--unified=3".into(),
+                "--".into(),
+                file.clone(),
+            ],
+        )
+        .await
+        .map_err(|error| repository_git_error(error, &state))?;
+    let patch = selected_hunk(&diff.stdout, &request.hunk_id).ok_or_else(|| {
+        RepositoryOperationError::with_current(
+            "REPOSITORY_STATE_STALE",
+            "The selected change is unavailable.",
+            &state,
+        )
+    })?;
+    git.run_with_options(
+        "apply",
+        &["--cached".into(), "--whitespace=nowarn".into(), "-".into()],
+        GitProcessOptions {
+            input: Some(patch),
+            ..Default::default()
+        },
+    )
+    .await
+    .map_err(|error| repository_git_error(error, &state))?;
+    Ok(())
+}
+
 pub async fn stage_paths(
     resolved: &ResolvedRepository,
     expected_snapshot_id: &str,
@@ -984,6 +1146,93 @@ mod tests {
             exit_code: Some(1),
             stderr: stderr.to_string(),
         }
+    }
+
+    #[tokio::test]
+    async fn stages_only_the_selected_hunk() {
+        let root = tempfile::tempdir().unwrap();
+        let path = "space [1].txt";
+        let original = (0..25)
+            .map(|index| format!("line {index}\n"))
+            .collect::<String>();
+        let git = |args: &[&str]| {
+            let output = std::process::Command::new("git")
+                .args(args)
+                .current_dir(root.path())
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            String::from_utf8(output.stdout).unwrap()
+        };
+        git(&["init", "-q"]);
+        fs::write(root.path().join(path), &original).unwrap();
+        git(&["add", "--all"]);
+        git(&[
+            "-c",
+            "user.name=Parity",
+            "-c",
+            "user.email=parity@example.test",
+            "commit",
+            "--no-gpg-sign",
+            "-qm",
+            "initial",
+        ]);
+        fs::write(
+            root.path().join(path),
+            original
+                .replace("line 0", "first")
+                .replace("line 20", "last"),
+        )
+        .unwrap();
+        let service = crate::RepositoryService::new_with_managed_root(
+            Vec::new(),
+            root.path().join("managed"),
+        );
+        let state = service.resolve_workspace(root.path()).await;
+        let diff = repository_diff(
+            &state,
+            RepositoryChangeScope::Unstaged,
+            path,
+            DEFAULT_DIFF_BYTES,
+            false,
+            20,
+        )
+        .await
+        .unwrap();
+        let request = controlled_instance_protocol::RepositoryStageHunkRequest {
+            expected_snapshot_id: diff.snapshot_id,
+            file: RepositoryVersionedPath {
+                path: path.into(),
+                expected_version: diff.version,
+            },
+            hunk_id: diff
+                .lines
+                .into_iter()
+                .filter_map(|line| line.hunk_id)
+                .nth(1)
+                .unwrap(),
+        };
+        stage_hunk(&state, &request).await.unwrap();
+        assert_eq!(
+            git(&["show", &format!(":{path}")]),
+            original.replace("line 20", "last")
+        );
+        let mut refreshed = service.resolve_workspace(root.path()).await;
+        add_line_stats(&mut refreshed).await;
+        assert!(stage_hunk(&refreshed, &request).await.is_err());
+        assert_eq!(
+            refreshed
+                .changes
+                .unwrap()
+                .entries
+                .iter()
+                .filter(|entry| entry
+                    .line_stats
+                    .as_ref()
+                    .is_some_and(|stats| stats.additions == 1 && stats.deletions == 1))
+                .count(),
+            2
+        );
     }
 
     #[tokio::test]

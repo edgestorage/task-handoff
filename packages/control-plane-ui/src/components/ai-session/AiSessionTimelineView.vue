@@ -37,6 +37,7 @@
                 :code-tools="markdownCodeTools"
                 :open-path="fileLinks ? (path) => emit('openFile', path) : undefined"
                 :reference-action="referenceAction"
+                :resolve-image-src="markdownImageSrc"
               />
             </div>
             <template v-if="promptTurns[virtualTurn.index].adjustments.length">
@@ -86,6 +87,7 @@
                         :code-tools="markdownCodeTools"
                         :open-path="fileLinks ? (path) => emit('openFile', path) : undefined"
                         :reference-action="referenceAction"
+                        :resolve-image-src="markdownImageSrc"
                       />
                     </div>
                   </div>
@@ -109,6 +111,7 @@
                   :code-tools="markdownCodeTools"
                   :open-path="fileLinks ? (path) => emit('openFile', path) : undefined"
                   :reference-action="referenceAction"
+                  :resolve-image-src="markdownImageSrc"
                 />
               </div>
             </template>
@@ -148,6 +151,7 @@
             :response-content="turns[virtualTurn.index].latestResponse?.text || ''"
             :retry-warning="turns[virtualTurn.index].retryWarning"
             :runtime-path-access="runtimePathAccess"
+            :runtime-files-supported="runtimeFilesSupported"
             :turn-started-at="turns[virtualTurn.index].startedAt"
             :turn-ended-at="turns[virtualTurn.index].endedAt"
             :session="session"
@@ -220,6 +224,7 @@ import AiSessionResult from "./AiSessionResult.vue";
 import AiSessionTurnActions from "./AiSessionTurnActions.vue";
 import AiSessionMessageAttachments from "./AiSessionMessageAttachments.vue";
 import AiSessionUserMessageContent from "./AiSessionUserMessageContent.vue";
+import { createRuntimeMarkdownImageResolver } from "./markdown-runtime-image";
 import { joinAiSessionUserMessageText } from "./aiSessionUserMessages";
 import {
   beginDisclosureTransition,
@@ -252,11 +257,13 @@ const props = withDefaults(defineProps<{
   toolActivityWindows?: Record<string, AiSessionToolActivityWindowState>;
   supportsToolActivity?: boolean;
   runtimePathAccess?: "desktop-local";
+  runtimeFilesSupported?: boolean;
   referenceAction?: (reference: AiSessionReference) => AiSessionMentionReferenceAction | undefined;
 }>(), {
   allowSavePreset: true,
   approvalDecisions: () => ["allow", "deny", "skip"],
   storedTurns: () => [],
+  runtimeFilesSupported: false,
   turnBodiesReady: true,
   turnTimelines: () => ({}),
   toolActivityWindows: () => ({}),
@@ -284,6 +291,12 @@ const markdownCodeTools = computed(() => ({
   copiedLabel: t("sessions.markdown.copied"),
   copyLabel: t("sessions.markdown.copy"),
   plainTextLabel: t("sessions.markdown.plainText"),
+}));
+const markdownImageSrc = computed(() => createRuntimeMarkdownImageResolver({
+  instanceId: props.instanceId,
+  runtimeCwd: props.session?.cwd,
+  runtimeFilesSupported: props.runtimeFilesSupported,
+  sessionId: props.conversationSessionId,
 }));
 
 type DisplayConversationTurn = {

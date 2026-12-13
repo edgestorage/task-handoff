@@ -171,6 +171,7 @@ export const RepositoryFileContentSchema = z.object({
 });
 
 export const RepositoryChangeEntrySchema = z.object({
+  lineStats: z.object({ additions: z.number().int().nonnegative(), deletions: z.number().int().nonnegative() }).optional(),
   path: RelativePathSchema,
   oldPath: RelativePathSchema.optional(),
   scope: RepositoryChangeScopeSchema,
@@ -333,6 +334,7 @@ export const RepositoryDeleteFileRequestSchema = z.object({
 });
 
 export const RepositoryStageRequestSchema = SnapshotMutationSchema.extend({ paths: z.array(VersionedPathSchema).min(1).max(1000) });
+export const RepositoryStageHunkRequestSchema = SnapshotMutationSchema.extend({ file: VersionedPathSchema, hunkId: z.string().min(1).max(200) });
 export const RepositoryUnstageRequestSchema = SnapshotMutationSchema.extend({ paths: z.array(VersionedPathSchema).min(1).max(1000) });
 export const RepositoryDiscardWorktreeRequestSchema = SnapshotMutationSchema.extend({ paths: z.array(VersionedPathSchema).min(1).max(1000), confirm: z.literal(true) });
 export const RepositoryDiscardAllTrackedRequestSchema = SnapshotMutationSchema.extend({ paths: z.array(VersionedPathSchema).min(1).max(1000), confirm: z.literal(true) });

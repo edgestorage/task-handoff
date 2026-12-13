@@ -32,6 +32,7 @@ import {
   RepositoryRemoveWorktreeRequestSchema,
   RepositoryRenameFileRequestSchema,
   RepositoryStageRequestSchema,
+  RepositoryStageHunkRequestSchema,
   RepositoryStartAiSessionRequestSchema,
   RepositoryUnstageRequestSchema,
   RepositoryAiSessionWorkspaceInspectSchema,
@@ -47,7 +48,7 @@ import {
   type AiSessionCreateResult,
   type AiSessionMessageAttachment,
 } from "@task-handoff/protocol/ai-sessions";
-import { RepositoryChangesService, RepositoryOperationError } from "./changes";
+import { addLineStats, RepositoryChangesService, RepositoryOperationError } from "./changes";
 import { RepositoryBranchService } from "./branches";
 import { RepositoryFileError, RepositoryFileService } from "./files";
 import { RuntimeFileError, RuntimeFileService } from "./runtime-files";
@@ -437,6 +438,7 @@ export function registerRepositoryRoutes(app: FastifyInstance, options: Register
       try {
         EmptyQuerySchema.parse(request.query || {});
         const state = await requireWorkspace(servicesFor(kind, request.params.id).resolve);
+        await addLineStats(state);
         return { data: state.changes };
       } catch (error) { return sendRepositoryError(reply, error); }
     });
@@ -448,6 +450,10 @@ export function registerRepositoryRoutes(app: FastifyInstance, options: Register
       } catch (error) { return sendRepositoryError(reply, error); }
     });
 
+    app.post<{ Params: { id: string }; Body: unknown }>(`${base}/index/stage-hunk`, async (request, reply) => {
+      try { return { data: await servicesFor(kind, request.params.id).changes.stageHunk(RepositoryStageHunkRequestSchema.parse(request.body || {})) }; }
+      catch (error) { return sendRepositoryError(reply, error); }
+    });
     app.post<{ Params: { id: string }; Body: unknown }>(`${base}/index/stage`, async (request, reply) => {
       try { return { data: await servicesFor(kind, request.params.id).changes.stage(RepositoryStageRequestSchema.parse(request.body || {})) }; }
       catch (error) { return sendRepositoryError(reply, error); }

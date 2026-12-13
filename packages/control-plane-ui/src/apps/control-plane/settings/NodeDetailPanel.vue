@@ -74,14 +74,14 @@
                   </DropdownMenuTrigger>
                   <DropdownMenuContent class="node-detail-action-menu" align="end" :side-offset="6">
                     <DropdownMenuItem class="node-detail-action-item" :disabled="headerActionState.rename.disabled" @select="actions.openNodeRename(selectedNode)">
-                      <Pencil :size="14" />
+                      <Pencil />
                       <span>
                         <strong>{{ headerActionState.rename.label }}</strong>
                         <small>{{ t("settings.nodeDetail.renameDescription") }}</small>
                       </span>
                     </DropdownMenuItem>
                     <DropdownMenuItem class="node-detail-action-item" :disabled="headerActionState.pairingInvite.disabled" @select="actions.createPairingInviteForNode(selectedNode.id)">
-                      <KeyRound :size="14" />
+                      <KeyRound />
                       <span>
                         <strong>{{ headerActionState.pairingInvite.label }}</strong>
                         <small>{{ t("settings.nodeDetail.pairingDescription") }}</small>
@@ -90,7 +90,7 @@
                     <template v-if="headerActionState.canDelete">
                       <DropdownMenuSeparator />
                       <DropdownMenuItem class="node-detail-action-item danger" :disabled="headerActionState.remove.disabled" @select="actions.removeNode(selectedNode)">
-                        <Trash2 :size="14" />
+                        <Trash2 />
                         <span>
                           <strong>{{ headerActionState.remove.label }}</strong>
                           <small>{{ t("settings.nodeDetail.removeDescription") }}</small>
@@ -1121,7 +1121,6 @@ watch(
 :global(.node-detail-action-item) {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
   width: 100%;
   min-height: 50px;
   border: 0;
@@ -1134,9 +1133,6 @@ watch(
 }
 
 :global(.node-detail-action-item > svg) {
-  flex: 0 0 auto;
-  width: 14px;
-  height: 14px;
   margin-top: 2px;
 }
 

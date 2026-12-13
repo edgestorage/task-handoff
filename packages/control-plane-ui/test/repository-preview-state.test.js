@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import { JSDOM } from "jsdom";
 import ts from "typescript";
 import * as vue from "vue";
 import { compileScript, parse } from "vue/compiler-sfc";
 import * as previews from "../src/apps/control-plane/instance-detail/repositoryPreview.ts";
+import * as sourceLines from "../src/apps/control-plane/instance-detail/repositorySourceLines.ts";
+import * as reviewModel from "../src/apps/control-plane/instance-detail/reviewModel.ts";
+import * as diffPresentation from "../src/apps/control-plane/instance-detail/repositoryDiffPresentation.ts";
+import { sourceLanguageForPath } from "../src/components/source-code/sourceLanguage.ts";
+import * as explorer from "../src/apps/control-plane/instance-detail/fileExplorer.ts";
+import * as repositoryComposer from "../src/apps/control-plane/repositoryComposer.ts";
 import * as runtimeFiles from "../src/apps/control-plane/instance-detail/runtimeFilePath.ts";
 import * as links from "../src/components/ai-session/markdown-link-target.ts";
 
@@ -42,6 +49,199 @@ function mountComponent(name, initialProps, modules) {
   return { props, state, events, stop: () => app.unmount() };
 }
 
+test("review selection, hunk capability, stale recovery and staging follow the authoritative scope", async (t) => {
+  const calls = [];
+  const working = { path: "a.ts", scope: "unstaged", status: "modified", version: "work" };
+  const staged = { ...working, scope: "staged", version: "index" };
+  const next = { ...working, path: "b.ts", version: "other" };
+  let snapshot = { snapshotId: "one", entries: [working, staged, next] };
+  const context = () => ({ repositoryRoot: "/repo", availability: "available", snapshotId: snapshot.snapshotId });
+  const { props, state, stop } = mountComponent("RepositoryChangesReviewTab.vue", {
+    instanceId: "instance", session: { source: { sessionId: "session", sessionKind: "ai-session" } }, stageHunkSupported: false,
+  }, {
+    "@vueuse/core": { useElementSize: () => ({ width: vue.ref(1080) }), useStorage: (_, initial) => vue.ref(initial), useEventListener() {} },
+    "@tanstack/vue-query": { useQueryClient: () => ({ setQueryData() {} }) },
+    "@tanstack/vue-virtual": { useVirtualizer: () => vue.shallowRef({ getVirtualItems: () => [], scrollToIndex: index => calls.push(["focus", index]) }) },
+    "../../../api/client": { ApiError },
+    "../../../api/repository": {
+      getRepositoryContext: async () => context(), getRepositoryChanges: async () => snapshot,
+      stageRepositoryHunk: async (_, request) => {
+        calls.push(["hunk", request]);
+        snapshot = { ...snapshot, snapshotId: "two", entries: [{ ...working, version: "updated" }, staged, next] };
+        throw new ApiError("REPOSITORY_STATE_STALE");
+      },
+      stageRepositoryPaths: async (_, request) => {
+        calls.push(["stage", request]);
+        snapshot = { snapshotId: "three", entries: [staged, next] };
+        return { snapshotId: snapshot.snapshotId, changes: snapshot, context: context() };
+      },
+    },
+    "./reviewModel": reviewModel, "./repositoryAvailability": {}, "../useControlPlaneToasts": { showControlPlaneToast() {} },
+  });
+  t.after(stop);
+  await tick();
+  assert.equal(state.logicalFileCount.value, 2);
+  await state.focusChange(staged);
+  state.single.value = true;
+  await tick();
+  assert.equal(state.displayed.value[0].scope, "staged");
+  await state.focusChange(working);
+  state.toggleReviewed(working);
+  state.selected.add(reviewModel.versionKey(working));
+  await state.stageHunk(working, "block");
+  assert.equal(calls.some(call => call[0] === "hunk"), false);
+  props.stageHunkSupported = true;
+  await tick();
+  await state.stageHunk(working, "block");
+  await tick();
+  assert.equal(state.pageError.value.code, "REPOSITORY_STATE_STALE");
+  assert.equal(state.selected.size, 0);
+  assert.equal(state.reviewed.size, 0);
+  await state.batch([state.current.value]);
+  await tick();
+  assert.deepEqual(calls.find(call => call[0] === "stage")[1], { paths: [{ path: "a.ts", expectedVersion: "updated" }], expectedSnapshotId: "two" });
+  assert.equal(state.current.value.path, "b.ts");
+});
+
+test("a large diff joining the shared viewport reads the current offset without writing it", async (t) => {
+  const { window } = new JSDOM("<main></main>");
+  const viewport = window.document.querySelector("main");
+  Object.defineProperties(viewport, { offsetHeight: { value: 597 }, offsetWidth: { value: 900 } });
+  const writes = [];
+  viewport.scrollTo = ({ top }) => { writes.push(top); viewport.scrollTop = top; };
+  const data = vue.shallowRef();
+  const { state, props, stop } = mountComponent("RepositoryChangeDiffCard.vue", {
+    entry: { scope: "unstaged", path: "changes.rs", version: "v1" }, active: false, landing: 0, expandedGaps: new Map(),
+    viewport, start: 2000, collapsed: false, pending: false, busy: false, reviewed: false, wrap: false, viewMode: "unified",
+    base: "base", sessionId: "session", sessionKind: "ai-session", snapshotId: "one", instanceId: "test",
+  }, {
+    "@vueuse/core": { useElementSize: () => ({ width: vue.ref(900) }) },
+    "@tanstack/vue-virtual": await import("@tanstack/vue-virtual"),
+    "../../../api/repository": { useRepositoryDiffQuery: () => ({ data, error: vue.ref(), isPending: vue.ref(false) }) },
+    "./reviewWords": {}, "./repositoryDiffPresentation": diffPresentation, "./repositorySyntaxHighlight": {},
+  });
+  t.after(stop);
+  viewport.scrollTop = 2160;
+  data.value = { contextGaps: [], lines: Array.from({ length: 900 }, (_, index) => ({ kind: "addition", content: "row", newLine: index + 1 })) };
+  await tick();
+  assert.deepEqual(writes, []);
+  assert.equal(state.lines.value.scrollOffset, 2160);
+  viewport.scrollTop = 6036;
+  viewport.dispatchEvent(new window.Event("scroll"));
+  await tick();
+  assert.equal(state.lines.value.range.startIndex, 200);
+  props.collapsed = true;
+  await tick();
+  viewport.scrollTop = 8036;
+  props.collapsed = false;
+  await tick();
+  assert.equal(state.lines.value.range.startIndex, 300);
+  assert.deepEqual(writes, []);
+});
+
+test("split diff navigation visits each block once at the scroll limit and lands on the last block when going back", async (t) => {
+  const pane = '<div class="diff-lines"><div data-hunk-id="a" data-index="0"></div><div data-hunk-id="b" data-index="4"></div><div data-hunk-id="c" data-index="8"></div></div>';
+  const { document } = new JSDOM(`<main><article><section>${pane}${pane}</section></article></main>`).window;
+  const viewport = document.querySelector("main");
+  for (const head of document.querySelectorAll("[data-index]")) head.getBoundingClientRect = () => ({ top: 36 + 20 * Number(head.dataset.index) });
+  const { state, props, stop } = mountComponent("RepositoryChangeDiffCard.vue", {
+    entry: { scope: "unstaged", path: "a.ts", version: "v1" }, active: true, landing: -1, expandedGaps: new Map(),
+    viewport, start: 0, collapsed: false, pending: false, busy: false, reviewed: false, wrap: false, viewMode: "split",
+    base: "base", sessionId: "session", sessionKind: "ai-session", snapshotId: "one", instanceId: "test",
+  }, {
+    "@vueuse/core": { useElementSize: () => ({ width: vue.ref(1000) }) },
+    "@tanstack/vue-virtual": { useVirtualizer: () => vue.shallowRef({ measure() {} }) },
+    "../../../api/repository": { useRepositoryDiffQuery: () => ({ data: vue.ref(), error: vue.ref(), isPending: vue.ref(false) }) },
+    "./reviewWords": {}, "./repositoryDiffPresentation": diffPresentation, "./repositorySyntaxHighlight": {},
+  });
+  t.after(stop);
+  state.card.value = document.querySelector("article");
+  state.table.value = document.querySelector("section");
+  await tick();
+  assert.equal(state.blockCursor.value.index, 8);
+  props.landing = 0;
+  await tick();
+  assert.equal(state.jumpBlock(-1), true);
+  assert.equal(state.blockCursor.value.index, 4);
+  assert.equal(state.jumpBlock(-1), true);
+  assert.equal(state.blockCursor.value.index, 0);
+  assert.equal(state.jumpBlock(-1), false);
+  assert.equal(state.jumpBlock(1), true);
+  assert.equal(state.blockCursor.value.index, 4);
+  assert.equal(state.jumpBlock(1), true);
+  assert.equal(state.jumpBlock(1), false);
+});
+
+test("source rows retain multiline syntax, blank lines and escaped source", () => {
+  const document = new JSDOM("<code></code>").window.document;
+  const source = document.querySelector("code");
+  const text = "/* 注释\r\n * <img src=x>\r\n */\r\n\r\nconst text = `first\nsecond`;\n";
+  assert.equal(sourceLines.renderSourceLines(source, text, "typescript"), 7);
+  assert.deepEqual(Array.from(source.children, (row) => row.textContent), text.split(/\r?\n/));
+  assert.equal(source.querySelectorAll(".hljs-comment").length, 3);
+  assert.equal(source.querySelectorAll(".hljs-string").length, 2);
+  assert.equal(source.querySelector("img"), null);
+  assert.equal(source.lastElementChild.dataset.line, "7");
+  assert.equal(sourceLines.renderSourceLines(source, "", ""), 1);
+  assert.equal(source.childElementCount, 1);
+  assert.equal(source.textContent, "");
+});
+
+test("source preview uses actual row positions for jumps, wrapping and file switches", async (t) => {
+  const content = `# 标题\r\n${"中文长行".repeat(80)}\r\n\r\n正文\r\n`;
+  const mounted = mountComponent("RepositoryFilePreview.vue", { path: "README.md", content, line: 4 }, {
+    "./repositorySyntaxHighlight": { repositoryLanguageForPath: sourceLanguageForPath },
+    "./repositorySourceLines": sourceLines,
+    "../useControlPlaneToasts": { showControlPlaneToast() {} },
+  });
+  t.after(mounted.stop);
+  const { props, state } = mounted;
+  const dom = new JSDOM("<div data-task-handoff-scroll-viewport><pre><code></code></pre></div>");
+  const viewport = dom.window.document.querySelector("div");
+  const source = viewport.querySelector("code");
+  Object.defineProperty(viewport, "clientHeight", { value: 100 });
+  Object.defineProperties(dom.window.HTMLElement.prototype, {
+    offsetTop: { get() { return (state.wrapped.value ? [6, 26, 146, 166, 186] : [6, 26, 46, 66, 86])[this.dataset.line - 1]; } },
+    offsetHeight: { get() { return state.wrapped.value && this.dataset.line === "2" ? 120 : 20; } },
+  });
+  state.source.value = source;
+  await tick();
+  assert.equal(state.wrapped.value, true);
+  assert.equal(state.lineCount.value, 5);
+  assert.equal(viewport.scrollTop, 126);
+  assert.equal(source.querySelector("[data-active]").dataset.line, "4");
+  for (const input of ["", "0", "6", "2.5", "1e0"]) {
+    state.jumpInput.value = input;
+    state.jumpToLine();
+    assert.equal(viewport.scrollTop, 126);
+  }
+  state.jumpInput.value = "2";
+  state.jumpToLine();
+  assert.equal(viewport.scrollTop, 26);
+  assert.equal(source.querySelector("[data-active]").dataset.line, "2");
+  viewport.scrollTop = 150;
+  await state.changeWrap(false);
+  assert.equal(viewport.scrollTop, 50);
+  assert.equal(source.querySelectorAll("[data-active]").length, 1);
+  viewport.scrollLeft = 350;
+  props.path = "example.ts";
+  props.line = undefined;
+  await tick();
+  assert.equal(viewport.scrollLeft, 0);
+  assert.equal(viewport.scrollTop, 0);
+  assert.equal(source.querySelector("[data-active]"), null);
+  assert.equal(state.wrapped.value, false);
+  props.path = "README.MARKDOWN";
+  await tick();
+  assert.equal(state.wrapped.value, true);
+  const writes = [];
+  const original = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { clipboard: { writeText: (text) => writes.push(text) } } });
+  t.after(() => original ? Object.defineProperty(globalThis, "navigator", original) : delete globalThis.navigator);
+  await state.copySource();
+  assert.deepEqual(writes, [content]);
+});
+
 async function workspace(t, apiOverrides = {}, propOverrides = {}, desktopOverrides = {}) {
   const previousDocument = globalThis.document;
   const previousWindow = globalThis.window;
@@ -72,6 +272,8 @@ async function workspace(t, apiOverrides = {}, propOverrides = {}, desktopOverri
     "../../../lib/desktopBridge": { canOpenDesktopLocalPath: () => false, canRevealDesktopLocalPath: () => false, ...desktopOverrides },
     "./runtimeFilePath": runtimeFiles,
     "./repositoryPreview": previews,
+    "./fileExplorer": explorer,
+    "../repositoryComposer": repositoryComposer,
     "../useControlPlaneToasts": { showControlPlaneToast: (...args) => toasts.push(args) },
     "../workbenchSearch": { useWorkbenchOpenFiles: () => {} },
   });
@@ -197,7 +399,7 @@ test("runtime parent resolution keeps Windows drive and UNC share roots intact",
   assert.equal(runtimeFiles.parentRuntimePath("\\\\host\\share\\file.txt"), "//host/share");
 });
 
-test("the initial browser uses loaded root files and shares expanded/search state with the breadcrumb picker", async (t) => {
+test("the initial browser shares directory snapshots but keeps breadcrumb searches separate", async (t) => {
   const { state, calls } = await workspace(t);
   assert.equal(state.activeTab.value, undefined);
   assert.deepEqual(state.breadcrumbSegments.value.map((part) => part.label), ["/", "workspace", "project", "session", "subdir"]);
@@ -208,12 +410,197 @@ test("the initial browser uses loaded root files and shares expanded/search stat
   assert.deepEqual(state.workspaceTreeNodes.value.map((node) => node.path), [runtimePath("docs"), runtimePath("docs/guide.md"), runtimePath("README.md")]);
   assert.equal(calls.filter(([type, path]) => type === "directory" && path === runtimeRoot).length, 1);
   state.fileSearch.value = "read";
+  state.pickerSearch.value = "guide";
   await new Promise((resolve) => setTimeout(resolve, 210));
+  assert.equal(state.popupNodes.value[0].path, runtimePath("guide.md"));
   assert.equal(state.workspaceTreeNodes.value[0].path, runtimePath("read.md"));
-  state.openBreadcrumbIndex.value = undefined;
+  state.closePicker();
   await tick();
   assert.equal(state.fileSearch.value, "read");
   assert.equal(state.workspaceTreeNodes.value[0].path, runtimePath("read.md"));
+});
+
+test("explorer orders siblings naturally without changing the authoritative listing", () => {
+  const entries = [entry(".env"), entry("file10"), entry(".git", "directory"), entry("file2"), entry("apps", "directory")];
+  entries[1].size = 42;
+  entries[3].size = 12;
+  const view = explorer.defaultExplorerView();
+  const visible = () => explorer.visibleEntries(entries, view).map((item) => item.name);
+  assert.deepEqual(visible(), ["apps", ".git", "file2", "file10", ".env"]);
+  view.showHidden = false;
+  view.sort = "size";
+  assert.deepEqual(visible(), ["apps", "file10", "file2"]);
+  assert.equal(entries[0].name, ".env");
+  assert.equal(explorer.relativeExplorerPath("C:\\project", "C:\\project\\src\\main.ts"), "src/main.ts");
+  assert.equal(explorer.relativeExplorerPath("/project", "/project-other/file"), undefined);
+});
+
+test("row selection stays independent of an in-flight preview and survives history navigation", async (t) => {
+  let finish;
+  const { state } = await workspace(t, { getRuntimeFile: () => new Promise(resolve => { finish = resolve; }) });
+  const [folder, file] = state.workspaceTreeNodes.value;
+  const activePaths = () => state.workspaceTreeNodes.value.filter(node => node.active).map(node => node.path);
+  state.selectWorkspaceTreeNode(file);
+  assert.deepEqual(activePaths(), [file.path]);
+  state.selectedPath.value = folder.path;
+  finish({ path: file.path, content: "preview" });
+  await tick();
+  assert.equal(state.currentFilePath.value, file.path);
+  assert.deepEqual(activePaths(), [folder.path]);
+  assert.equal(state.expandedPaths.value.size, 0);
+  state.closePreview();
+  await state.travel(-1);
+  assert.equal(state.currentFilePath.value, file.path);
+  assert.deepEqual(activePaths(), [folder.path]);
+  state.selectWorkspaceTreeNode(file);
+  assert.deepEqual(activePaths(), [file.path]);
+});
+
+test("back restores search, selection, scroll and expansion; a new navigation discards forward history", async (t) => {
+  const { state } = await workspace(t);
+  const viewport = { scrollTop: 300 };
+  state.browserContent.value = { closest: () => viewport, querySelector: () => null };
+  await state.toggleDirectory(entry(runtimePath("docs"), "directory"));
+  state.fileSearch.value = "read";
+  await new Promise((resolve) => setTimeout(resolve, 210));
+  state.selectWorkspaceTreeNode(state.workspaceTreeNodes.value[0]);
+  await tick();
+  viewport.scrollTop = 0;
+  await state.travel(-1);
+  await tick();
+  assert.equal(state.currentFilePath.value, "");
+  assert.equal(state.fileSearch.value, "read");
+  assert.equal(viewport.scrollTop, 300);
+  assert.equal(state.workspaceTreeNodes.value[0].active, true);
+  assert.equal(state.expandedPaths.value.has(runtimePath("docs")), true);
+  await state.travel(1);
+  assert.equal(state.currentFilePath.value, runtimePath("read.md"));
+  await state.travel(-1);
+  await state.revealDirectory(runtimePath("docs"), true);
+  assert.equal(state.forwardStack.value.length, 0);
+  assert.equal(state.currentDirectoryPath.value, runtimePath("docs"));
+});
+
+test("typed paths enter a directory or open a file without overwriting the browser root", async (t) => {
+  const { state } = await workspace(t);
+  state.pathText.value = "docs";
+  await state.submitPath();
+  assert.equal(state.currentDirectoryPath.value, runtimePath("docs"));
+  state.pathText.value = runtimePath("README.md");
+  await state.submitPath();
+  assert.equal(state.currentFilePath.value, runtimePath("README.md"));
+  await state.travel(-1);
+  assert.equal(state.currentDirectoryPath.value, runtimePath("docs"));
+});
+
+test("row deletion reads a version, waits for confirmation and never opens a preview", async (t) => {
+  const requests = [];
+  const { state } = await workspace(t, { async deleteRuntimeFile(_target, input) { requests.push(input); return {}; } });
+  await state.prepareMutation(state.workspaceTreeNodes.value[1], "delete");
+  assert.equal(state.deleteDialogOpen.value, true);
+  assert.equal(requests.length, 0);
+  await state.deleteFile();
+  assert.deepEqual(requests, [{ path: runtimePath("README.md"), expectedVersion: "version", expectedSnapshotId: `snapshot:${runtimeRoot}`, confirm: true }]);
+  assert.equal(state.tabs.value.length, 0);
+  assert.equal(state.currentDirectoryPath.value, runtimeRoot);
+});
+
+test("parallel directory loads retain siblings and collapse wins over a late expansion", async (t) => {
+  const pending = new Map();
+  const folders = ["src", "docs", "tests"].map((name) => entry(runtimePath(name), "directory"));
+  const { state } = await workspace(t, {
+    async getRuntimeFileDirectory(_target, path) {
+      if (path === runtimeRoot) return { path, entries: folders };
+      return new Promise((resolve) => pending.set(path, () => resolve({ path, entries: [] })));
+    },
+  });
+  const first = state.toggleDirectory(folders[0]);
+  const second = state.toggleDirectory(folders[1]);
+  pending.get(folders[1].path)();
+  pending.get(folders[0].path)();
+  await Promise.all([first, second]);
+  assert.equal(state.expandedPaths.value.size, 2);
+  const last = state.toggleDirectory(folders[2]);
+  state.collapseAll();
+  pending.get(folders[2].path)();
+  await last;
+  assert.equal(state.expandedPaths.value.size, 0);
+});
+
+test("refresh replaces the current snapshot and invalidates its cached preview", async (t) => {
+  let version = 1;
+  const path = runtimePath("README.md");
+  const { state } = await workspace(t, {
+    async getRuntimeFileDirectory(_target, root) { return { path: root, entries: [{ ...entry(path), size: version }] }; },
+    async getRuntimeFile() { return { path, content: String(version), version: String(version) }; },
+  });
+  await state.openFile({ path });
+  await state.travel(-1);
+  version++;
+  await state.refreshBrowser();
+  assert.equal(state.workspaceTreeNodes.value[0].size, 2);
+  await state.travel(1);
+  assert.equal(state.activeTab.value.content, "2");
+});
+
+test("a failed Git request cannot prevent directory browsing", async (t) => {
+  const { state } = await workspace(t, {
+    async getRepositoryChanges() { throw new Error("Git unavailable"); },
+    async getRepositoryContext() { return context; },
+  }, { context: { ...context, availability: "available" } });
+  assert.equal(state.workspaceLoadError.value, undefined);
+  assert.equal(state.workspaceTreeNodes.value.length, 2);
+});
+
+test("Git badges keep both scopes, mark rename ancestors, and propagate conflicts to the browser root", async (t) => {
+  const gitContext = { ...context, availability: "available" };
+  const entries = [
+    { path: "session/subdir/README.md", status: "modified", scope: "unstaged" },
+    { path: "session/subdir/README.md", status: "added", scope: "staged" },
+    { path: "session/subdir/docs/new.md", oldPath: "old/old.md", status: "renamed", scope: "staged" },
+    { path: "session/subdir/docs/conflict.md", status: "unmerged", scope: "conflict" },
+  ];
+  const { state } = await workspace(t, {
+    async getRepositoryContext() { return gitContext; },
+    async getRepositoryChanges() { return { entries }; },
+  }, { context: gitContext });
+  assert.deepEqual(state.workspaceTreeNodes.value[1].changes.map((change) => change.symbol), ["A", "M"]);
+  assert.equal(state.workspaceTreeNodes.value[0].changes[0].scope, "conflict");
+  assert.equal(state.changeIndex.value.get("/workspace/project/old")[0].symbol, "●");
+  assert.equal(state.changeIndex.value.get(runtimeRoot)[0].scope, "conflict");
+  state.view.value.showGit = false;
+  assert.equal(state.workspaceTreeNodes.value[1].changes, undefined);
+  state.view.value.showGit = true;
+  assert.equal(state.workspaceTreeNodes.value[1].changes.length, 2);
+});
+
+test("leaving a Git worktree discards late status snapshots", async (t) => {
+  const gitContext = { ...context, availability: "available" };
+  let resolveChanges;
+  const { state } = await workspace(t, {
+    async getRepositoryContext() { return gitContext; },
+    getRepositoryChanges() { return new Promise((resolve) => { resolveChanges = resolve; }); },
+  }, { context: gitContext });
+  await state.revealDirectory("/outside", true);
+  await tick();
+  resolveChanges({ entries: [{ path: "README.md", status: "modified", scope: "unstaged" }] });
+  await tick();
+  assert.equal(state.changes.value, undefined);
+  assert.equal(state.changeIndex.value, undefined);
+});
+
+test("closing a pending preview preserves the browser and rejects the late file response", async (t) => {
+  let finish;
+  const { state } = await workspace(t, { getRuntimeFile: () => new Promise((resolve) => { finish = resolve; }) });
+  const path = runtimePath("README.md");
+  await state.toggleDirectory(entry(runtimePath("docs"), "directory"));
+  const opening = state.openFile({ path });
+  state.closePreview();
+  finish({ path, content: "late" });
+  await opening;
+  assert.equal(state.currentFilePath.value, "");
+  assert.equal(state.expandedPaths.value.has(runtimePath("docs")), true);
+  assert.equal(state.workspaceTreeNodes.value.find((item) => item.path === path).active, true);
 });
 
 test("Markdown defaults to rendered preview and source-line requests always select source, including cached files", async (t) => {

@@ -846,6 +846,10 @@ fn repository_routes(prefix: &str) -> Router<AppState> {
         )
         .route(&format!("{prefix}/diff"), get(repository_diff_route))
         .route(&format!("{prefix}/index/stage"), post(repository_stage))
+        .route(
+            &format!("{prefix}/index/stage-hunk"),
+            post(repository_stage_hunk),
+        )
         .route(&format!("{prefix}/index/unstage"), post(repository_unstage))
         .route(
             &format!("{prefix}/discard/worktree"),
@@ -4378,6 +4382,8 @@ async fn repository_changes(
         Ok(resolved) => resolved,
         Err(error) => return repository_error(error),
     };
+    let mut resolved = resolved;
+    controlled_instance_workspace::add_line_stats(&mut resolved).await;
     repository_data(resolved.changes)
 }
 
@@ -4408,6 +4414,52 @@ async fn repository_diff_route(
     }
 }
 
+async fn repository_stage_hunk(
+    State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
+    Path(id): Path<String>,
+    payload: Result<JsonValueBody, JsonRejection>,
+) -> Response {
+    let JsonValueBody(value) = match payload {
+        Ok(payload) => payload,
+        Err(error) => return repository_body_error(error),
+    };
+    let request: controlled_instance_protocol::RepositoryStageHunkRequest =
+        match parse_repository_body(value, |body| {
+            repository_validate_object(body, |object, issues| {
+                repository_id_field(object, "expectedSnapshotId", &[], issues);
+                repository_string_field(object, "hunkId", 1, 200, false, &[], issues);
+                let parent = vec![json!("file")];
+                match object.get_mut("file") {
+                    Some(Value::Object(file)) => {
+                        repository_relative_path_field(file, "path", &parent, issues);
+                        repository_file_version_field(file, "expectedVersion", &parent, issues);
+                    }
+                    Some(value) => {
+                        issues.push(zod_invalid_type("object", parent, zod_received_type(value)))
+                    }
+                    None => issues.push(zod_invalid_type("object", parent, "undefined")),
+                }
+            })
+        }) {
+            Ok(request) => request,
+            Err(response) => return response,
+        };
+    let initial = resolve_repository_target(&state, &uri, &id).await;
+    let _guard = state.repository_service.lock_worktree(&initial).await;
+    let resolved = resolve_repository_target(&state, &uri, &id).await;
+    if let Err(error) = controlled_instance_workspace::stage_hunk(&resolved, &request).await {
+        return repository_error(error);
+    }
+    repository_change_result(&state, &uri, &id).await
+}
+
+async fn repository_change_result(state: &AppState, uri: &Uri, id: &str) -> Response {
+    let mut refreshed = resolve_repository_target(state, uri, id).await;
+    controlled_instance_workspace::add_line_stats(&mut refreshed).await;
+    repository_data(mutation_result(&refreshed, None))
+}
+
 async fn repository_stage(
     State(state): State<AppState>,
     OriginalUri(uri): OriginalUri,
@@ -4430,8 +4482,7 @@ async fn repository_stage(
     {
         return repository_error(error);
     }
-    let refreshed = resolve_repository_target(&state, &uri, &id).await;
-    repository_data(mutation_result(&refreshed, None))
+    repository_change_result(&state, &uri, &id).await
 }
 
 async fn repository_unstage(
@@ -4457,8 +4508,7 @@ async fn repository_unstage(
     {
         return repository_error(error);
     }
-    let refreshed = resolve_repository_target(&state, &uri, &id).await;
-    repository_data(mutation_result(&refreshed, None))
+    repository_change_result(&state, &uri, &id).await
 }
 
 async fn repository_discard_worktree(
@@ -4484,8 +4534,7 @@ async fn repository_discard_worktree(
     {
         return repository_error(error);
     }
-    let refreshed = resolve_repository_target(&state, &uri, &id).await;
-    repository_data(mutation_result(&refreshed, None))
+    repository_change_result(&state, &uri, &id).await
 }
 
 async fn repository_discard_all_tracked(

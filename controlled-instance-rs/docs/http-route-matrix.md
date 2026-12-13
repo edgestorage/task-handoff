@@ -248,7 +248,7 @@ This section freezes 202 explicit Node registrations at tag `v0.0.47`, including
 
 ## Target-current Node extensions after `v0.0.47`
 
-These 92 registrations are outside the pinned `v0.0.47` release snapshot.
+These 94 registrations are outside the pinned `v0.0.47` release snapshot.
 
 | Method | Path | Auth | Transport | Success / notes |
 | --- | --- | --- | --- | --- |
@@ -279,6 +279,7 @@ These 92 registrations are outside the pinned `v0.0.47` release snapshot.
 | `GET` | `/api/internal/thctl-instance-ws` | Thctl instance connection | WebSocket | 101 then bridged |
 | `GET` | `/api/internal/thctl-instance-connection` | Thctl instance connection | WebSocket | 101 then framed |
 | `GET` | `/api/ai-sessions/:id/repository/files/content` | Web | File | 200 or 206 |
+| `POST` | `/api/ai-sessions/:id/repository/index/stage-hunk` | Web | JSON | 200 |
 | `GET` | `/api/ai-sessions/:id/runtime-files/content` | Web | File | 200 or 206 |
 | `GET` | `/api/ai-sessions/:id/runtime-files/directories` | Web | JSON | 200 |
 | `GET` | `/api/ai-sessions/:id/runtime-files/files` | Web | JSON | 200 |
@@ -290,6 +291,7 @@ These 92 registrations are outside the pinned `v0.0.47` release snapshot.
 | `GET` | `/api/ai-sessions/:id/active-message` | Web | JSON | 200, no-store; null when no active assistant message |
 | `POST` | `/api/ai-sessions/history/search` | Web | JSON | 200 |
 | `GET` | `/api/apps/sessions/:id/repository/files/content` | Web | File | 200 or 206 |
+| `POST` | `/api/apps/sessions/:id/repository/index/stage-hunk` | Web | JSON | 200 |
 | `GET` | `/api/apps/sessions/:id/runtime-files/content` | Web | File | 200 or 206 |
 | `GET` | `/api/apps/sessions/:id/runtime-files/directories` | Web | JSON | 200 |
 | `GET` | `/api/apps/sessions/:id/runtime-files/files` | Web | JSON | 200 |

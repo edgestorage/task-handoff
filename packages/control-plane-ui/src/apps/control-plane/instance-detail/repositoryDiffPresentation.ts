@@ -11,7 +11,7 @@ export type ContextControl = {
 };
 export type ContextControlRow = { kind: "context-control"; controls: ContextControl[]; hunk?: DiffLine };
 export type DiffPresentationRow = DiffLine | ContextControlRow;
-export type HighlightedDiffLine = DiffLine & { highlighted: string };
+export type HighlightedDiffLine = DiffLine & { highlighted?: string };
 export type HighlightedPresentationRow = HighlightedDiffLine | ContextControlRow;
 export type SplitRow =
   | { kind: "control"; control: ContextControlRow }
@@ -35,7 +35,7 @@ export function highlightedLine(line: DiffLine, language: string) {
   return highlighted;
 }
 
-export function diffPresentationRows(diff: RepositoryDiff | undefined, expandedGaps: ReadonlyMap<string, GapExpansion>): DiffPresentationRow[] {
+export function diffPresentationRows(diff: RepositoryDiff | undefined, expandedGaps: ReadonlyMap<string, GapExpansion>, showHunks = false): DiffPresentationRow[] {
   if (!diff) return [];
   const gaps = new Map(diff.contextGaps.map((gap) => [boundaryKey(gap.beforeHunkId, gap.afterHunkId), gap]));
   const result: DiffPresentationRow[] = [];
@@ -46,7 +46,7 @@ export function diffPresentationRows(diff: RepositoryDiff | undefined, expandedG
         const gap = gaps.get(boundaryKey(previousHunkId, line.hunkId));
         const presentation = gapPresentation(gap, expandedGaps);
         result.push(...presentation.upperLines);
-        if (presentation.controls.length) result.push({ kind: "context-control", controls: presentation.controls, hunk: line });
+        if (showHunks || presentation.controls.length) result.push({ kind: "context-control", controls: presentation.controls, hunk: line });
         result.push(...presentation.lowerLines);
         previousHunkId = line.hunkId;
         continue;
@@ -119,7 +119,7 @@ export function createSplitRows(lines: HighlightedPresentationRow[]) {
       if (changedLine.kind === "deletion") deletions.push(changedLine);
       else if (changedLine.kind === "addition") additions.push(changedLine);
     }
-    rows.push(...alignChangedLines(deletions, additions));
+    for (const row of alignChangedLines(deletions, additions)) rows.push(row);
   }
   return rows;
 }

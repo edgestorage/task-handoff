@@ -1,6 +1,6 @@
 <template>
   <MarkdownLinkContextMenu :labels="menuLabels" :repository-context="props.repositoryContext" :runtime-cwd="props.runtimeCwd" :runtime-path-access="props.runtimePathAccess" :on-open-file="handleContextFile" :on-open-builtin-browser="openBuiltinBrowser">
-    <div class="ai-session-streaming-markdown" @click="handleLinkClick">
+    <div class="ai-session-streaming-markdown" @click.capture="handleMarkdownImageClick" @click="handleLinkClick">
       <MarkdownRender
         :content="displayContent"
         :custom-id="markdownScopeId"
@@ -14,6 +14,12 @@
         :is-dark="theme === 'dark'"
         mode="chat"
       />
+      <AiSessionImagePreview
+        :open="Boolean(imagePreview)"
+        :src="imagePreview?.src"
+        :alt="imagePreview?.alt"
+        @update:open="(open) => { if (!open) imagePreview = undefined; }"
+      />
     </div>
   </MarkdownLinkContextMenu>
 </template>
@@ -26,8 +32,11 @@ import type { MarkdownCodeTools } from "@task-handoff/web-theme/markdown";
 import "markstream-vue/index.css";
 import { messageMatchesTurn, useStreamingMessagesStore } from "../../apps/control-plane/useStreamingMessagesStore";
 import AiSessionMarkdownNode from "./AiSessionMarkdownNode.vue";
+import AiSessionMarkdownImage from "./AiSessionMarkdownImage.vue";
+import AiSessionImagePreview from "./AiSessionImagePreview.vue";
 import { resolveFinalReadyAction } from "./aiSessionFinalReady";
 import { aiSessionMarkdownCodeToolsKey, defaultAiSessionMarkdownCodeTools } from "./markdown-code-tools";
+import { aiSessionMarkdownImageSrcKey, createRuntimeMarkdownImageResolver } from "./markdown-runtime-image";
 import MarkdownLinkContextMenu from "./MarkdownLinkContextMenu.vue";
 import type { MarkdownLinkTarget } from "./markdown-link-target";
 import { openDesktopExternalUrl } from "../../lib/desktopBridge";
@@ -40,6 +49,7 @@ enableMermaid();
 
 const markdownScopeId = "ai-session-streaming-markdown";
 setCustomComponents(markdownScopeId, {
+  image: AiSessionMarkdownImage,
   text: AiSessionMarkdownNode,
   code_block: AiSessionMarkdownNode,
   // The code_block override would otherwise swallow ```mermaid fences in the default
@@ -58,21 +68,31 @@ const props = withDefaults(defineProps<{
   repositoryContext?: RepositoryContext;
   runtimeCwd?: string;
   runtimePathAccess?: "desktop-local";
+  runtimeFilesSupported?: boolean;
   sessionId: string;
   turnId?: string;
 }>(), {
   fileLinks: false,
   htmlPolicy: "escape",
   isLatest: false,
+  runtimeFilesSupported: false,
 });
 
 provide(aiSessionMarkdownCodeToolsKey, computed(() => props.codeTools ?? defaultAiSessionMarkdownCodeTools));
+const runtimeImageResolver = computed(() => createRuntimeMarkdownImageResolver({
+  instanceId: props.instanceId,
+  runtimeCwd: props.runtimeCwd,
+  runtimeFilesSupported: props.runtimeFilesSupported,
+  sessionId: props.sessionId,
+}));
+provide(aiSessionMarkdownImageSrcKey, (href: string) => runtimeImageResolver.value?.(href));
 
 const emit = defineEmits<{
   openFile: [href: string];
 }>();
 const { t } = useI18n();
 const theme = useThemePreference();
+const imagePreview = ref<{ alt: string; src: string }>();
 const openStoryBrowser = inject(storyBrowserRequestKey, undefined);
 const menuLabels = computed(() => ({
   openFile: t("sessions.markdown.openFile"),
@@ -129,6 +149,14 @@ function handleLinkClick(event: MouseEvent) {
   if (!props.fileLinks || !isFileHref(href)) return;
   event.preventDefault();
   emit("openFile", href);
+}
+
+function handleMarkdownImageClick(event: MouseEvent) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const image = event.target instanceof Element ? event.target.closest<HTMLImageElement>("img") : undefined;
+  if (!image || image.closest("a")) return;
+  const src = image.currentSrc || image.src;
+  if (src) imagePreview.value = { alt: image.alt, src };
 }
 
 const streamingMessages = useStreamingMessagesStore();
@@ -622,5 +650,7 @@ watch(
 
 .ai-session-streaming-markdown :deep(.hljs-emphasis) { font-style: italic; }
 .ai-session-streaming-markdown :deep(.hljs-strong) { font-weight: 700; }
+
+.ai-session-streaming-markdown :deep(.image-node__img) { cursor: zoom-in; }
 
 </style>

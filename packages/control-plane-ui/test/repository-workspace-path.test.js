@@ -4,6 +4,16 @@ import test from "node:test";
 
 const workspaceUrl = new URL("../src/apps/control-plane/instance-detail/RepositoryWorkspace.vue", import.meta.url);
 
+test("preview layout keeps the browser mounted and uses pane width rather than window width", async () => {
+  const layout = await readFile(new URL("RepositoryPreviewLayout.vue", workspaceUrl), "utf8");
+  assert.match(layout, /<div class="explorer-pane"><slot name="browser" \/><\/div>\s*<template v-if="preview">/);
+  assert.match(layout, /@container \(min-width: 760px\)/);
+  assert.match(layout, /:not\(\[data-collapsed\]\) \.explorer-pane \{ display: grid;/);
+  assert.match(layout, /@pointerdown="!paneCollapsed && startResize\(\$event\)" @click="toggleCollapsed"/);
+  assert.match(layout, /@keydown\.left\.prevent/);
+  assert.match(layout, /@keydown\.right\.prevent/);
+});
+
 test("the toolbar exposes parent navigation and keeps file commands in the portal menu", async () => {
   const workspace = await readFile(workspaceUrl, "utf8");
   const head = workspace.slice(workspace.indexOf("<header"), workspace.indexOf("</header>"));

@@ -268,7 +268,6 @@ function defaultProfileLabel(profile: AppProfile) {
 :global(.app-launch-menu-item) {
   display: flex;
   align-items: center;
-  gap: 9px;
   width: 100%;
   min-height: 42px;
   border: 0;

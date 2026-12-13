@@ -257,9 +257,9 @@ export const stories = {
   },
   confirm: {
     deleteStory: "删除 Story“{title}”？关联的 AI 会话将被关闭，其文件目录也会被删除。",
-    documentTitle: "文档标题",
     deleteDocument: "删除此 Story 文档？",
   },
+  renameDocument: { title: "重命名文档", label: "文档标题" },
   run: {
     noTarget: "Story 所属节点上没有可用的目标实例。",
     confirm: "执行预设动作“{name}”并新建 AI 会话吗？",

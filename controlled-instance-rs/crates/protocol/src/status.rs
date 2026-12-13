@@ -181,6 +181,8 @@ pub struct FeatureCapabilities {
     #[serde(default)]
     pub runtime_files: bool,
     pub repository_worktree_move_to_main: bool,
+    #[serde(default)]
+    pub repository_stage_hunk: bool,
     pub ai_session_send_idempotency: bool,
     #[serde(default)]
     pub ai_session_message_mentions: bool,

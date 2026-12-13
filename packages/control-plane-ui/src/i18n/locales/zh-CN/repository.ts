@@ -3,8 +3,28 @@ import type { repository as englishRepository } from "../en-US/repository.ts";
 
 export const repository = {
   title: "仓库", files: "文件", changes: "变更", branches: "分支", worktrees: "工作树", empty: "没有仓库内容",
+  sourcePreview: {
+    lines: "{count} 行", jump: "跳转到行", lineNumber: "行号（1 至 {count}）", go: "跳转",
+    wrap: "自动换行", copy: "复制源码", copied: "已复制源码", copyError: "无法复制源码。",
+  },
+  reviewTools: {
+    tree: "目录树", flat: "平铺列表", expand: "全部展开", collapse: "全部折叠", select: "选择 {path}",
+    stage: "暂存 {count} 项", unstage: "取消暂存 {count} 项", stageHunk: "暂存此变更块", partial: "仅统计可用的文本差异",
+    continuous: "连续审查", single: "单文件审查", unread: "只看未审查", reviewed: "标记为已审查", undoReview: "标记为未审查",
+    previous: "上一项变更", next: "下一项变更", previousBlock: "上一处修改", nextBlock: "下一处修改", actions: "更多操作",
+    line: "打开第 {line} 行", clear: "清除选择", stale: "变更已更新，请刷新后重试。", partialBatch: "部分文件已处理，请刷新后核对剩余文件。",
+  },
   fileManager: {
     actions: "文件管理器操作",
+    showGit: "显示 Git 状态", hasChanges: "目录内有变更", hasConflicts: "目录内有冲突",
+    attach: "添加到 AI 会话附件", insertPath: "插入路径到 AI 输入框", alreadyAttached: "该文件已在附件中。",
+    composerBusy: "AI 输入框正在处理其他操作，请稍后重试。", outsideWorkspace: "只能添加此 AI 会话工作目录内的文件。", attachFailed: "无法将文件添加到 AI 会话草稿。",
+    back: "后退", forward: "前进", editPath: "编辑路径", enterDirectory: "进入目录", browseDirectory: "浏览 {path}",
+    view: "视图与排序", sort: "排序方式", name: "名称", type: "文件类型", size: "大小（从大到小）",
+    foldersFirst: "文件夹优先", showHidden: "显示隐藏文件", showSize: "显示文件大小", compact: "紧凑布局",
+    collapse: "全部折叠", empty: "没有可显示的项目", copyName: "复制名称", copyRelative: "复制相对路径",
+    createHere: "在此处新建文件", newTitle: "新建文件", newLocation: "所在目录：{path}",
+    renameTitle: "重命名文件", deleteTitle: "删除文件？", readFailed: "无法读取文件版本，仅支持操作可读取的文本文件。",
     goToParent: "上一级目录",
     openInSystemFileManager: "在系统文件管理器中打开",
     openInSystemFileManagerError: "无法在系统文件管理器中打开此路径。",

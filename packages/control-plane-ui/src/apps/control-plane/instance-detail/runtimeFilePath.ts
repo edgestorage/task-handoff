@@ -32,13 +32,13 @@ export function parentRuntimePath(absolutePath: string) {
 }
 
 export function runtimePathWithin(root: string, candidate: string) {
+  if (normalizedRuntimePath(root) === "/") return candidate.startsWith("/") && !candidate.startsWith("//");
   const normalizedRoot = normalizedRuntimePath(root).replace(/\/+$/, "");
   const normalizedCandidate = normalizedRuntimePath(candidate).replace(/\/+$/, "");
   if (!normalizedRoot) return false;
   const caseInsensitive = /^[a-zA-Z]:\//.test(normalizedRoot) || normalizedRoot.startsWith("//");
   const comparedRoot = caseInsensitive ? normalizedRoot.toLowerCase() : normalizedRoot;
   const comparedCandidate = caseInsensitive ? normalizedCandidate.toLowerCase() : normalizedCandidate;
-  if (comparedRoot === "/") return comparedCandidate.startsWith("/");
   return comparedCandidate === comparedRoot || comparedCandidate.startsWith(`${comparedRoot}/`);
 }
 

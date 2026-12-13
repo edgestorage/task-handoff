@@ -47,7 +47,7 @@
   --secondary: 240 8% 96%;
   --secondary-foreground: 240 8% 10%;
   --muted: 240 9% 98%;
-  --muted-foreground: 240 4% 37%;
+  --muted-foreground: 240 4% 44%;
   --accent: 240 7% 94%;
   --accent-foreground: 240 8% 10%;
   --border: 240 6% 92%;
@@ -63,7 +63,7 @@
   --titlebar-overflow-fade: #f4f4f6;
   --text: #19191b;
   --text-strong: #101012;
-  --text-muted: #56565d;
+  --text-muted: #6b6b73;
   --text-subtle: #85858c;
   --line: #e9e9ed;
   --line-subtle: #ececef;

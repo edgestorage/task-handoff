@@ -119,6 +119,8 @@
                     :instance-id="instance.id"
                     :is-latest="true"
                     :provider-turn-id="boardPrimaryAiSession(instance)?.activeTurnId"
+                    :runtime-cwd="boardPrimaryAiSession(instance)?.cwd"
+                    :runtime-files-supported="supportsControlledInstanceRuntimeFiles(instance.capabilities)"
                     :session-id="boardPrimaryAiSession(instance)?.id || ''"
                     :turn-id="boardPrimaryAiSession(instance)?.latestTurnRef?.id"
                   />
@@ -238,6 +240,7 @@ import { computed, ref, type ComponentPublicInstance } from "vue";
 import { useI18n } from "vue-i18n";
 import type { AiSessionSummary, InstanceBoardItem, InstanceWithAiSessions, NodeLocalFolder } from "../../../api/types";
 import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-apps";
+import { supportsControlledInstanceRuntimeFiles } from "@task-handoff/protocol/control-plane";
 import { Badge } from "../../../components/ui/badge";
 import { Button } from "../../../components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../../components/ui/dropdown-menu";
@@ -875,9 +878,8 @@ function canLaunchBoardApp(instance: InstanceBoardItem) {
 
 :global(.board-launch-menu .app-launch-menu-item) {
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) 16px;
+  grid-template-columns: var(--control-plane-menu-icon-size) minmax(0, 1fr) var(--control-plane-menu-icon-size);
   align-items: center;
-  gap: 8px;
   border-radius: 6px;
   cursor: pointer;
   padding: 8px;

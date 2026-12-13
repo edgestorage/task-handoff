@@ -52,8 +52,8 @@ test("repository-owned content and diagnostic values stay byte-for-byte unchange
     readFile(new URL("../src/apps/control-plane/instance-detail/RepositoryWorktreesPanel.vue", import.meta.url), "utf8"),
   ]);
   assert.match(workspace, /<RepositoryFilePreview :content="activeTab\.content"[^>]*:path="activeTab\.path"/);
-  assert.match(diffCard, /\{\{ line\.hunk\.content \}\}/);
-  assert.match(diffCard, /v-html="line\.highlighted \|\| ' '"/);
+  assert.match(diffCard, /\{\{ item\.row\.hunk\.content \}\}/);
+  assert.match(diffCard, /v-html="cell\.line \? renderLine\(cell\.line\) : ' '"/);
   assert.match(worktrees, /\{\{ worktree\.lockReason \}\}/);
   assert.doesNotMatch(`${workspace}\n${diffCard}\n${worktrees}`, /(?:^|[^\w.])t\(\s*(?:activeTab\.content|line\.content|worktree\.lockReason)/);
 });

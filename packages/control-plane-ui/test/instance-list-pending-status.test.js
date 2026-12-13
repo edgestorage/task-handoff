@@ -71,3 +71,8 @@ test("row pending copy is wired to the in-flight instance action", () => {
   assert.match(actions, /function activeInstanceActionLabel\(instance: InstanceBoardItem\) \{\n    if \(activeInstanceActionId\.value !== instance\.id \|\| !activeInstanceAction\.value\) return undefined;\n    return t\(actionLoadingKeys\[activeInstanceAction\.value\]\);/);
   assert.match(actions, /return t\(actionLoadingKeys\[action\]\);/);
 });
+
+test("collapsed instance rail uses the shared neutral hover border", () => {
+  const instanceList = read("apps/control-plane/instance-list/InstanceList.vue");
+  assert.match(instanceList, /\.instances-expand-rail:hover,[^}]*border-color: var\(--focus-ring\);/);
+});

@@ -52,9 +52,29 @@
               <div class="ai-session-detail-queue-copy">
                 <p v-if="item.message">{{ item.message }}</p>
                 <ul v-if="item.attachments.length" class="ai-session-detail-queue-attachments" role="list">
-                  <li v-for="attachment in item.attachments" :key="attachment.id">
-                    <Paperclip :size="13" aria-hidden="true" />
-                    <span>{{ attachment.name }}</span>
+                  <li v-for="attachment in queuedMessageAttachments(instanceId, sessionId, item)" :key="attachment.id">
+                    <AiSessionToolImagePreview
+                      v-if="attachment.previewUrl"
+                      :key="attachment.previewUrl"
+                      :url="attachment.previewUrl"
+                      :name="attachment.name"
+                      v-slot="{ openPreview }"
+                    >
+                      <button
+                        type="button"
+                        class="ai-session-detail-queue-image"
+                        aria-haspopup="dialog"
+                        :aria-label="t('sessions.composer.previewImage', { name: attachment.name })"
+                        @click="openPreview"
+                      >
+                        <Paperclip :size="13" aria-hidden="true" />
+                        <span>{{ attachment.name }}</span>
+                      </button>
+                    </AiSessionToolImagePreview>
+                    <template v-else>
+                      <Paperclip :size="13" aria-hidden="true" />
+                      <span>{{ attachment.name }}</span>
+                    </template>
                   </li>
                 </ul>
                 <small v-if="item.error">{{ item.error }}</small>
@@ -88,13 +108,17 @@ import type { AiSessionQueue } from "@task-handoff/protocol/ai-sessions";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ScrollArea } from "../ui/scroll-area";
+import AiSessionToolImagePreview from "./AiSessionToolImagePreview.vue";
+import { queuedMessageAttachments } from "./attachmentUpload";
 
 const props = withDefaults(defineProps<{
   busy?: boolean;
   canPause?: boolean;
   canInterrupt?: boolean;
+  instanceId: string;
   placement?: "detail" | "composer";
   queue: AiSessionQueue;
+  sessionId: string;
   tone?: "detail" | "board";
 }>(), {
   busy: false,
@@ -375,7 +399,8 @@ watch(() => props.queue.revision, cancelQueueDrag);
   font-size: 12px;
 }
 
-.ai-session-detail-queue-attachments li {
+.ai-session-detail-queue-attachments li,
+.ai-session-detail-queue-image {
   display: flex;
   align-items: baseline;
   gap: 4px;
@@ -383,6 +408,17 @@ watch(() => props.queue.revision, cancelQueueDrag);
   max-width: 100%;
 }
 
+.ai-session-detail-queue-image {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: zoom-in;
+}
+
+.ai-session-detail-queue-image:is(:hover, :focus-visible) { color: var(--queue-strong); }
 .ai-session-detail-queue-attachments svg { flex: none; align-self: start; margin-top: 2px; }
 .ai-session-detail-queue-attachments span { min-width: 0; overflow-wrap: anywhere; }
 .ai-session-detail-queue-item small { color: var(--queue-muted); font-size: 12px; overflow-wrap: anywhere; }

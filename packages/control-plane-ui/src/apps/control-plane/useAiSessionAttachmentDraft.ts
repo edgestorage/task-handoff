@@ -2,6 +2,7 @@ import type { AiSessionPastedTextPresentation } from "@task-handoff/control-plan
 import { onScopeDispose, ref, toRaw, toValue, watch, type MaybeRefOrGetter } from "vue";
 import type { AiSessionComposerAttachment } from "../../components/ai-session/AiSessionComposer.vue";
 import { AI_SESSION_DRAFT_TTL_MS } from "./useAiSessionDraft.ts";
+import { isAbsoluteRuntimePath } from "./instance-detail/runtimeFilePath.ts";
 
 const DATABASE_NAME = "task-handoff.control-plane.ai-session-drafts";
 const DATABASE_VERSION = 1;
@@ -92,7 +93,7 @@ function restoredAttachment(value: unknown): AiSessionComposerAttachment | undef
     || !attachment.source || typeof attachment.source !== "object") return undefined;
   const source = attachment.source.type === "inline"
     ? { type: "inline" as const }
-    : attachment.source.type === "runtime-path" && typeof attachment.source.path === "string" && attachment.source.path.startsWith("/")
+    : attachment.source.type === "runtime-path" && typeof attachment.source.path === "string" && isAbsoluteRuntimePath(attachment.source.path)
       ? { type: "runtime-path" as const, path: attachment.source.path }
       : undefined;
   if (!source || (source.type === "inline" && (typeof attachment.dataUrl !== "string" || !attachment.dataUrl.startsWith("data:")))) return undefined;
@@ -184,7 +185,7 @@ function revokeAttachmentPreviews(attachments: AiSessionComposerAttachment[]) {
 
 export function useAiSessionAttachmentDraft(
   draftKey: MaybeRefOrGetter<string>,
-  options: { persistWhen?: () => boolean } = {},
+  options: { persistWhen?: () => boolean; onRestore?: (ready: Promise<void>) => void } = {},
 ) {
   const attachments = ref<AiSessionComposerAttachment[]>([]);
   let activeDraftKey = "";
@@ -211,7 +212,8 @@ export function useAiSessionAttachmentDraft(
   }
 
   watch(() => toValue(draftKey), (nextDraftKey) => {
-    void restore(nextDraftKey);
+    const ready = restore(nextDraftKey);
+    options.onRestore?.(ready);
   }, { immediate: true, flush: "sync" });
 
   watch(attachments, (nextAttachments) => {

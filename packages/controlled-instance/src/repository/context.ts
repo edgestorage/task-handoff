@@ -269,10 +269,10 @@ export function repositoryChangeSummary(records: ParsedStatusRecord[]): Reposito
 function repositoryChanges(parsed: ParsedStatus, versions: Map<string, string>, snapshotId: string): RepositoryChanges {
   const entries: RepositoryChanges["entries"] = [];
   for (const record of parsed.records) {
-    const status = changeStatus(record);
-    const base = { path: record.path, oldPath: record.oldPath, status, binary: false };
     for (const scope of changeScopes(record)) {
-      entries.push({ ...base, scope, version: hashId("version", [versions.get(record.path)!, scope]) });
+      const status = changeStatus(record, scope);
+      const oldPath = status === "renamed" || status === "copied" ? record.oldPath : undefined;
+      entries.push({ path: record.path, oldPath, status, binary: false, scope, version: hashId("version", [versions.get(record.path)!, scope]) });
     }
   }
   return {
@@ -282,10 +282,10 @@ function repositoryChanges(parsed: ParsedStatus, versions: Map<string, string>, 
   };
 }
 
-function changeStatus(record: ParsedStatusRecord): RepositoryChanges["entries"][number]["status"] {
+function changeStatus(record: ParsedStatusRecord, scope: ParsedChangeScope): RepositoryChanges["entries"][number]["status"] {
   if (record.kind === "unmerged") return "unmerged";
   if (record.kind === "untracked") return "untracked";
-  const code = record.xy.replaceAll(".", "")[0];
+  const code = record.xy[scope === "staged" ? 0 : 1];
   return ({ A: "added", M: "modified", D: "deleted", R: "renamed", C: "copied", T: "type-changed" } as const)[code as "A"] || "modified";
 }
 

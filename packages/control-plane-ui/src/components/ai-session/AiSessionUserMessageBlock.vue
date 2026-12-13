@@ -27,6 +27,7 @@
         :code-tools="codeTools"
         :open-path="openPath"
         :reference-action="referenceAction"
+        :resolve-image-src="resolveImageSrc"
       />
     </div>
     <div
@@ -94,6 +95,7 @@ const props = withDefaults(defineProps<{
   message: Pick<AiSessionUserMessageDetail, "id" | "text" | "attachments" | "mentions">;
   openPath?: (path: string) => void;
   referenceAction?: (reference: AiSessionReference) => AiSessionMentionReferenceAction | undefined;
+  resolveImageSrc?: (href: string) => string | undefined;
   sessionId?: string;
   showMeta?: boolean;
   timestamp?: string;
@@ -102,6 +104,7 @@ const props = withDefaults(defineProps<{
   compactAttachments: false,
   codeTools: undefined,
   instanceId: "",
+  resolveImageSrc: undefined,
   sessionId: "",
   showMeta: true,
 });

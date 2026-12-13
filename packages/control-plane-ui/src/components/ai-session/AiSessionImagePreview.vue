@@ -251,7 +251,7 @@ function handleKeydown(event: KeyboardEvent) {
           </ContextMenuTrigger>
           <ContextMenuContent v-if="copyable">
             <ContextMenuItem @select="emit('copy')">
-              <Copy :size="15" />
+              <Copy />
               <span>{{ t("sessions.composer.copyImage") }}</span>
             </ContextMenuItem>
           </ContextMenuContent>

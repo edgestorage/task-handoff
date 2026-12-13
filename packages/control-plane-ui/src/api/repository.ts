@@ -214,6 +214,10 @@ export function getRepositoryChanges(target: RepositorySessionTarget, options?: 
 
 export type RepositoryVersionedPath = { path: string; expectedVersion: string };
 
+export function stageRepositoryHunk(target: RepositorySessionTarget, input: { file: RepositoryVersionedPath; hunkId: string; expectedSnapshotId: string }) {
+  return mutateRepositoryChanges(target, "index/stage-hunk", input);
+}
+
 function mutateRepositoryChanges(
   target: RepositorySessionTarget,
   resource: string,
@@ -259,7 +263,7 @@ export function getRepositoryDiff(
 
 export function useRepositoryDiffQuery(
   target: MaybeRefOrGetter<RepositorySessionTarget>,
-  input: MaybeRefOrGetter<{ path: string; scope: RepositoryChangeScope; snapshotId: string; version: string; contextLines?: number }>,
+  input: MaybeRefOrGetter<{ path: string; scope: RepositoryChangeScope; snapshotId: string; version: string; contextLines?: number; base?: string; enabled?: boolean }>,
 ) {
   const resolvedTarget = computed(() => toValue(target));
   const resolvedInput = computed(() => toValue(input));
@@ -268,7 +272,7 @@ export function useRepositoryDiffQuery(
     resolvedTarget.value.instanceId,
     resolvedTarget.value.sessionKind,
     resolvedTarget.value.sessionId,
-    resolvedInput.value.snapshotId,
+    resolvedInput.value.base ?? resolvedInput.value.snapshotId,
     resolvedInput.value.scope,
     resolvedInput.value.path,
     resolvedInput.value.version,
@@ -277,18 +281,24 @@ export function useRepositoryDiffQuery(
   ] as const);
   return useQuery({
     queryKey,
-    queryFn: ({ signal }) => getRepositoryDiff(resolvedTarget.value, {
-      path: resolvedInput.value.path,
-      scope: resolvedInput.value.scope,
-      includeContext: true,
-      contextLines: resolvedInput.value.contextLines || 20,
-    }, { signal }),
+    queryFn: async ({ signal }) => {
+      const input = resolvedInput.value;
+      const diff = await getRepositoryDiff(resolvedTarget.value, {
+        path: input.path,
+        scope: input.scope,
+        includeContext: true,
+        contextLines: input.contextLines || 20,
+      }, { signal });
+      if (diff.version !== input.version || diff.snapshotId !== input.snapshotId || diff.scope !== input.scope || diff.path !== input.path) throw new Error("REPOSITORY_STATE_STALE");
+      return diff;
+    },
     enabled: computed(() => Boolean(
       resolvedTarget.value.instanceId
       && resolvedTarget.value.sessionId
       && resolvedInput.value.snapshotId
       && resolvedInput.value.path
       && resolvedInput.value.version
+      && resolvedInput.value.enabled !== false
     )),
     placeholderData: (previousData, previousQuery) => sameDiffContext(previousQuery?.queryKey, queryKey.value) ? previousData : undefined,
     gcTime: 30 * 60 * 1000,

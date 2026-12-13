@@ -13,8 +13,8 @@
         <TooltipProvider :delay-duration="120">
           <Tooltip>
             <TooltipTrigger as-child>
-              <span class="repository-environment-trigger-content">
-                <FolderGit2 :size="triggerAppearance === 'menu' ? 16 : 15" />
+              <span class="repository-environment-trigger-content" :class="{ 'control-plane-menu-item': triggerAppearance === 'menu' }">
+                <FolderGit2 :size="15" />
                 <span v-if="triggerAppearance === 'menu'" class="repository-environment-trigger-menu-branch">{{ triggerMenuLabel }}</span>
                 <span v-else-if="triggerAppearance === 'detail' && triggerBranchSummary" class="repository-environment-trigger-branch" :title="triggerBranchSummary">{{ triggerBranchSummary }}</span>
               </span>
@@ -398,7 +398,6 @@ function runPrimaryAction(action: RepositoryPrimaryAction) {
   min-height: 32px;
   align-items: center;
   justify-content: flex-start;
-  gap: 8px;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -416,7 +415,6 @@ function runPrimaryAction(action: RepositoryPrimaryAction) {
 
 .repository-environment-trigger-menu .repository-environment-trigger-content {
   justify-content: flex-start;
-  gap: 8px;
   min-width: 0;
 }
 

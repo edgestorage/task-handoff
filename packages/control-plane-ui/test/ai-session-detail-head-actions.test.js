@@ -57,3 +57,9 @@ test("session detail reserves the head action width so the context truncates ins
   assert.match(panelCss, /\.session-ai-detail-context > \* \{\s*flex: 0 0 auto;\s*\}/);
   assert.match(panelCss, /\.session-ai-detail-context > \.session-ai-detail-folder,\s*\.session-ai-detail-context > \.session-ai-detail-context-path \{\s*flex: 0 1 auto;\s*\}/);
 });
+
+test("session list toolbar controls share the neutral hover border used by the detail head actions", () => {
+  assert.match(panelCss, /\.session-ai-new-button:hover,[^}]*border-color: var\(--focus-ring\);/);
+  assert.match(panelCss, /\.session-ai-filter-trigger:hover,[^}]*border-color: var\(--focus-ring\);/);
+  assert.match(panelCss, /\.session-ai-options-trigger:hover,[^}]*border-color: var\(--focus-ring\);/);
+});

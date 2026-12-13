@@ -427,6 +427,8 @@ pub struct RepositoryContext {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RepositoryChangeEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_stats: Option<RepositoryLineStats>,
     pub path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub old_path: Option<String>,
@@ -435,6 +437,13 @@ pub struct RepositoryChangeEntry {
     pub version: String,
     #[serde(default, skip_serializing_if = "is_false")]
     pub binary: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryLineStats {
+    pub additions: u64,
+    pub deletions: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -694,6 +703,14 @@ pub struct RepositoryPathMutationRequest {
     pub paths: Vec<RepositoryVersionedPath>,
     #[serde(default)]
     pub confirm: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryStageHunkRequest {
+    pub expected_snapshot_id: String,
+    pub file: RepositoryVersionedPath,
+    pub hunk_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

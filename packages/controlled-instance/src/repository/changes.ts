@@ -89,6 +89,17 @@ export class RepositoryChangesService {
     };
   }
 
+  stageHunk(request: SnapshotRequest & { file: VersionedPath; hunkId: string }) {
+    return this.mutate({ ...request, paths: [request.file] }, ["unstaged"], async (git, [file], state) => {
+      const entry = state.changes!.entries.find((candidate) => candidate.scope === "unstaged" && candidate.path === file);
+      if (entry?.status !== "modified") throw new RepositoryOperationError("REPOSITORY_CONFLICT", "Only modified text files support partial staging.", state);
+      const { stdout } = await git.run("diff", ["--src-prefix=a/", "--dst-prefix=b/", "--unified=3", "--", file]);
+      const patch = selectedHunk(stdout, request.hunkId);
+      if (!patch) throw new RepositoryOperationError("REPOSITORY_STATE_STALE", "The selected change is unavailable.", state);
+      await git.run("apply", ["--cached", "--whitespace=nowarn", "-"], { input: patch });
+    });
+  }
+
   stage(request: SnapshotRequest & { paths: VersionedPath[] }) {
     return this.mutate(request, ["unstaged", "untracked", "conflict"], async (git, paths) => {
       await git.run("add", ["--", ...paths]);
@@ -161,7 +172,9 @@ export class RepositoryChangesService {
       const paths = this.assertVersions(state, request.paths, allowedScopes);
       try {
         await operation(new GitProcess(state.worktreeRoot!, this.gitOptions), paths, state);
-        return this.result(await this.requireAvailable());
+        const refreshed = await this.requireAvailable();
+        await addLineStats(refreshed);
+        return this.result(refreshed);
       } catch (error) {
         if (error instanceof RepositoryOperationError) throw error;
         const current = await this.resolve();
@@ -207,6 +220,54 @@ export class RepositoryChangesService {
       changes: state.changes!,
       ...(commitOid ? { commitOid } : {}),
     };
+  }
+}
+
+function selectedHunk(raw: string, hunkId: string) {
+  if (raw.includes("\uFFFD") || raw.includes("\ndiff --git ")) return;
+  const [header, ...hunks] = raw.split(/(?=^@@ -)/m);
+  const paths = header.match(/^--- "?a\/.*\n\+\+\+ "?b\/.*\n/m);
+  if (!paths) return;
+  const hunk = hunks.find((part) => structuredDiffLines(part.slice(0, part.indexOf("\n")))[0]?.hunkId === hunkId);
+  return hunk && paths[0] + hunk;
+}
+
+export async function addLineStats(state: ResolvedRepository) {
+  if (!state.worktreeRoot || !state.changes?.entries.length) return;
+  const { entries } = state.changes;
+  const git = new GitProcess(state.worktreeRoot);
+  for (const scope of ["staged", "unstaged"] as const) {
+    const byPath = new Map(entries.filter((entry) => entry.scope === scope).map((entry) => [entry.path, entry]));
+    if (!byPath.size) continue;
+    const result = await git.run("diff", [...(scope === "staged" ? ["--cached"] : []), "--numstat", "-z"]).catch(() => undefined);
+    if (!result) continue;
+    const fields = result.stdout.split("\0");
+    for (let index = 0; index < fields.length; index++) {
+      const match = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(fields[index]);
+      if (!match) continue;
+      const file = match[3] || fields[index += 2];
+      const entry = byPath.get(file);
+      if (!entry) continue;
+      if (match[1] === "-") entry.binary = true;
+      else entry.lineStats = { additions: Number(match[1]), deletions: Number(match[2]) };
+    }
+  }
+  let remaining = 8 * 1024 * 1024;
+  for (const entry of entries) {
+    if (entry.scope !== "untracked" || !remaining) continue;
+    const file = path.join(state.worktreeRoot, entry.path);
+    try {
+      const stat = await fs.promises.lstat(file);
+      if (!stat.isFile() || stat.size > remaining || await fs.promises.realpath(file) !== file) continue;
+      remaining -= stat.size;
+      const bytes = await fs.promises.readFile(file);
+      if (bytes.includes(0)) entry.binary = true;
+      else {
+        let additions = bytes.length && bytes.at(-1) !== 10 ? 1 : 0;
+        for (const byte of bytes) if (byte === 10) additions++;
+        entry.lineStats = { additions, deletions: 0 };
+      }
+    } catch { continue; }
   }
 }
 

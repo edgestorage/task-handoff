@@ -318,11 +318,11 @@
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem class="remote-desktop-menu-danger" :disabled="switchingScope" @select="stop">
-                  <Square :size="13" aria-hidden="true" />
+                  <Square aria-hidden="true" />
                   <span>{{ t("instances.remoteDesktop.stop") }}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem v-if="canManage" class="remote-desktop-menu-danger" :disabled="switchingScope" @select="forceStopOpen = true">
-                  <OctagonX :size="15" aria-hidden="true" />
+                  <OctagonX aria-hidden="true" />
                   <span>{{ t("instances.remoteDesktop.forceStop") }}</span>
                 </DropdownMenuItem>
               </DropdownMenuContent>

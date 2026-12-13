@@ -102,7 +102,6 @@ async function openDefaultBrowser(url: string) {
 .markdown-link-context-menu .markdown-link-context-menu-item {
   display: flex;
   align-items: center;
-  gap: 8px;
   min-height: 32px;
   border-radius: 6px;
   padding: 6px 8px;

@@ -139,6 +139,7 @@
               :tool-activity-windows="toolActivityWindows"
               :supports-tool-activity="supportsToolActivity"
               :runtime-path-access="desktopRuntimePathAccess(card.instance)"
+              :runtime-files-supported="supportsControlledInstanceRuntimeFiles(card.instance.capabilities)"
               :reference-action="resourceMentionReferenceAction"
               file-links
               activity-interactive
@@ -181,6 +182,8 @@
           :busy="busy"
           :can-interrupt="canInterrupt"
           :can-pause="canPauseQueue"
+          :instance-id="card.instance.id"
+          :session-id="conversationSession.id"
           placement="composer"
           :queue="conversationSession.queue"
           tone="board"
@@ -271,6 +274,7 @@ import type { AiSessionMentionBinding } from "../../../components/ai-session/men
 import type { AiSessionCommandInput, AiSessionModelSelection, AiSessionNextInputSuggestion, AiSessionNextInputSuggestionError, AiSessionPermissionMode, AiSessionReasoningEffort, AiSessionReference } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionModelGroup } from "@task-handoff/control-plane-client";
 import { directoryAiSessionProviderCapability } from "@task-handoff/protocol/control-plane-directory";
+import { supportsControlledInstanceRuntimeFiles } from "@task-handoff/protocol/control-plane";
 import type { AiSessionMentionContext } from "../../../components/ai-session/useAiSessionMentions";
 import { desktopRuntimePathAccess } from "../../../components/ai-session/useAiSessionMentions";
 import { aiSessionPermissionKey } from "../useAiSessionPermissionMode";

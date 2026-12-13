@@ -732,6 +732,7 @@ test("app inventory protocol ignores unknown fields and discards stored legacy a
     runtimeFiles: false,
     // Compatibility for v0.0.33: a stored pre-upgrade instance has no worktree-move capability.
     repositoryWorktreeMoveToMain: false,
+    repositoryStageHunk: false,
     modelRelay: { protocols: [], streaming: false },
     // Compatibility for v0.0.35: a stored pre-upgrade instance gets the flat managed model environment only.
     managedModelEnvironment: { openCodeConfig: false },

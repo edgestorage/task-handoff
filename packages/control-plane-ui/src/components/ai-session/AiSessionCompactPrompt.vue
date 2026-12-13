@@ -10,6 +10,7 @@
         :message="firstMessage"
         :open-path="openPath"
         :reference-action="referenceAction"
+        :resolve-image-src="imageSrc"
         :session-id="sessionId"
         :show-meta="false"
         :timestamp="timestamp"
@@ -50,6 +51,7 @@
                 :message="message"
                 :open-path="openPath"
                 :reference-action="referenceAction"
+                :resolve-image-src="imageSrc"
                 :session-id="sessionId"
                 :show-meta="false"
                 :timestamp="timestamp"
@@ -67,6 +69,7 @@
           :message="lastAdjustment"
           :open-path="openPath"
           :reference-action="referenceAction"
+          :resolve-image-src="imageSrc"
           :session-id="sessionId"
           :show-meta="false"
           :timestamp="timestamp"
@@ -120,11 +123,14 @@ import {
 } from "./disclosureTransition";
 import { aiSessionUserMessageSegments, joinAiSessionUserMessageText } from "./aiSessionUserMessages";
 import type { AiSessionMentionReferenceAction } from "./resourceMentionNavigation";
+import { createRuntimeMarkdownImageResolver } from "./markdown-runtime-image";
 
 const props = withDefaults(defineProps<{
   codeTools?: { copiedLabel: string; copyLabel: string; plainTextLabel: string };
   content: string;
   instanceId?: string;
+  runtimeCwd?: string;
+  runtimeFilesSupported?: boolean;
   sessionId?: string;
   userMessages?: AiSessionUserMessageDetail[];
   openPath?: (path: string) => void;
@@ -134,10 +140,18 @@ const props = withDefaults(defineProps<{
 }>(), {
   codeTools: undefined,
   instanceId: "",
+  runtimeFilesSupported: false,
   sessionId: "",
   userMessages: () => [],
   tone: "detail",
 });
+
+const imageSrc = computed(() => createRuntimeMarkdownImageResolver({
+  instanceId: props.instanceId,
+  runtimeCwd: props.runtimeCwd,
+  runtimeFilesSupported: props.runtimeFilesSupported,
+  sessionId: props.sessionId,
+}));
 
 const { locale, t } = useI18n();
 const historyExpanded = ref(false);

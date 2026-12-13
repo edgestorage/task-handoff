@@ -116,7 +116,6 @@ defineEmits<{
 .instance-view-options-item {
   display: flex;
   align-items: center;
-  gap: 7px;
   width: 100%;
   min-height: 30px;
   border: 0;

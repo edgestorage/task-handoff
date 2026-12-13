@@ -112,30 +112,30 @@
             </ContextMenuTrigger>
             <ContextMenuContent v-if="group.node" class="instance-action-menu">
               <ContextMenuItem v-if="group.disconnected" class="instance-action-item" :disabled="group.busy" @select="requestNodeConnection(group.node, true)">
-                <Plug :size="14" />
+                <Plug />
                 <span>{{ t("instances.nodeConnection.reconnect") }}</span>
               </ContextMenuItem>
               <ContextMenuItem v-else class="instance-action-item danger" :disabled="group.busy" @select="requestNodeConnection(group.node, false)">
-                <Unplug :size="14" />
+                <Unplug />
                 <span>{{ t("instances.nodeConnection.disconnect") }}</span>
               </ContextMenuItem>
               <ContextMenuSeparator />
               <ContextMenuItem class="instance-action-item" :disabled="group.disconnected || group.busy" @select="requestNodeCheck(group.node)">
-                <RefreshCw :size="14" />
+                <RefreshCw />
                 <span>{{ t("instances.nodeConnection.check") }}</span>
               </ContextMenuItem>
               <ContextMenuSeparator />
               <ContextMenuItem class="instance-action-item" @select="requestNodeSettings(group.node)">
-                <Settings :size="14" />
+                <Settings />
                 <span>{{ t("instances.nodeActions.openSettings") }}</span>
               </ContextMenuItem>
               <ContextMenuItem class="instance-action-item" :disabled="group.busy" @select="requestNodeSettings(group.node, 'rename')">
-                <Pencil :size="14" />
+                <Pencil />
                 <span>{{ t("instances.nodeActions.rename") }}</span>
               </ContextMenuItem>
               <ContextMenuSeparator />
               <ContextMenuItem class="instance-action-item" @select="requestNodeCopyId(group.node)">
-                <Copy :size="14" />
+                <Copy />
                 <span>{{ t("instances.nodeActions.copyId") }}</span>
               </ContextMenuItem>
             </ContextMenuContent>
@@ -586,7 +586,7 @@ function openNewInstanceFromTemporaryList() {
 .instances-expand-rail:hover,
 .instances-expand-rail:focus-visible,
 .instances-expand-rail[data-state="open"] {
-  border-color: var(--brand-accent);
+  border-color: var(--focus-ring);
   background: var(--surface-active);
   outline: none;
 }

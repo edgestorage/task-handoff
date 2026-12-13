@@ -200,6 +200,7 @@ function defaultControlledInstanceFeatures() {
     repositoryFileContent: false,
     runtimeFiles: false,
     repositoryWorktreeMoveToMain: false,
+    repositoryStageHunk: false,
     modelRelay: emptyModelRelayCapabilities(),
     managedModelEnvironment: emptyManagedModelEnvironmentCapabilities(),
     appInstallEnvironment: emptyAppInstallEnvironmentCapabilities(),
@@ -400,6 +401,7 @@ export const ControlledInstanceFeatureCapabilitiesSchema = z.object({
   runtimeFiles: z.boolean().optional(),
   // Compatibility for v0.0.33: absence disables moving a worktree into the main worktree.
   repositoryWorktreeMoveToMain: z.boolean().optional(),
+  repositoryStageHunk: z.boolean().optional(),
   // Compatibility for v0.0.33: absence means the internal AI Session send route
   // does not accept `clientRequestId`, so node-agent degrades to its private
   // `resuming` ledger instead of a blind resend.
@@ -492,6 +494,7 @@ type NormalizedControlledInstanceCapabilities = ControlledInstanceCapabilities &
     repositoryFileContent: boolean;
     runtimeFiles: boolean;
     repositoryWorktreeMoveToMain: boolean;
+    repositoryStageHunk: boolean;
     aiSessionSendIdempotency: boolean;
     aiSessionMessageMentions: boolean;
     aiSessionResourceMentions: boolean;
@@ -547,6 +550,7 @@ export function normalizeControlledInstanceCapabilities(capabilities: unknown): 
     "repositoryFileContent",
     "runtimeFiles",
     "repositoryWorktreeMoveToMain",
+    "repositoryStageHunk",
     "aiSessionSendIdempotency",
     "aiSessionMessageMentions",
     "aiSessionResourceMentions",
@@ -769,6 +773,10 @@ export function supportsControlledInstanceRuntimeFiles(capabilities: unknown) {
 
 export function supportsRepositoryWorktreeMoveToMain(capabilities: unknown) {
   return normalizeControlledInstanceCapabilities(capabilities).features.repositoryWorktreeMoveToMain;
+}
+
+export function supportsRepositoryStageHunk(capabilities: unknown) {
+  return normalizeControlledInstanceCapabilities(capabilities).features.repositoryStageHunk;
 }
 
 /**

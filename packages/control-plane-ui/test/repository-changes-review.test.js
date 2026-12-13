@@ -2,6 +2,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import { JSDOM } from "jsdom";
+import { changeId, groupOf, lineSummary, reviewTree, versionKey, reviewFileHref, runReviewBatch } from "../src/apps/control-plane/instance-detail/reviewModel.ts";
+import { runtimeFileLocation } from "../src/apps/control-plane/instance-detail/runtimeFilePath.ts";
+import { repositoryFileLocation } from "@task-handoff/control-plane-client";
+import { markWords, wordChanges } from "../src/apps/control-plane/instance-detail/reviewWords.ts";
+import { diffPresentationRows } from "../src/apps/control-plane/instance-detail/repositoryDiffPresentation.ts";
+
 const detailRoot = new URL("../src/apps/control-plane/instance-detail/", import.meta.url);
 
 async function source(name) {
@@ -23,132 +30,135 @@ test("repository changes review opens as an independent reusable session tab", a
   assert.match(sessions, /page === "changes-review"/);
   assert.match(pane, /RepositoryChangesReviewTab[\s\S]*session\.source\?\.page === 'changes-review'/);
   assert.match(pane, /RepositoryWorkspaceTab v-else-if="session\?\.kind === 'repository'"/);
-  assert.match(review, /function openFiles\(\) \{[\s\S]*props\.session\.source\?\.cwdFolderId[\s\S]*\.\.\.\(typeof cwdFolderId === "string" && cwdFolderId \? \{ cwdFolderId \} : \{\}\)/);
+  assert.match(review, /function openFiles\(entry\?[\s\S]*props\.session\.source\?\.cwdFolderId[\s\S]*filePath: reviewFileHref/);
+  assert.match(pane, /supportsRepositoryStageHunk\(instance\.capabilities\)/);
 });
 
-test("changes review keeps a changed-file tree beside continuous authoritative diffs", async () => {
-  const [review, card, presentation, sourceLanguage, repositoryApi] = await Promise.all([
-    source("RepositoryChangesReviewTab.vue"),
-    source("RepositoryChangeDiffCard.vue"),
-    source("repositoryDiffPresentation.ts"),
-    readFile(new URL("../src/components/source-code/sourceLanguage.ts", import.meta.url), "utf8"),
+test("Git paths open in both file managers outside the session subdirectory", () => {
+  for (const root of ["/project root", "C:/project root"]) {
+    const path = "src/100% #1.ts";
+    const href = reviewFileHref(root, path, 51);
+    const legacy = repositoryFileLocation(href, { repositoryRoot: root, cwdRelativePath: "docs" });
+    assert.equal(legacy.path, path);
+    assert.equal(legacy.line, 51);
+    assert.deepEqual(runtimeFileLocation(href, `${root}/docs`), { path: `${root}/${path}`, line: 51 });
+  }
+});
+
+test("batch stages only selected versions, advances the snapshot and stops after errors or target switches", async () => {
+  const entries = Array.from({ length: 2001 }, (_, index) => ({ path: String(index), version: `v${index}` }));
+  const calls = [];
+  const send = async input => {
+    calls.push(input);
+    if (calls.length === 2) throw new Error("stale");
+    return { snapshotId: "next" };
+  };
+  await assert.rejects(runReviewBatch(entries, "start", send, () => true), /stale/);
+  assert.deepEqual(calls.map(input => [input.expectedSnapshotId, input.paths.length]), [["start", 1000], ["next", 1000]]);
+  assert.deepEqual(calls[1].paths[0], { path: "1000", expectedVersion: "v1000" });
+  calls.length = 0;
+  await runReviewBatch(entries, "start", send, () => false);
+  assert.equal(calls.length, 1);
+});
+
+test("review preserves independent scopes, directory selections, rename stats and versioned review state", () => {
+  const file = { path: "src/a.ts", scope: "unstaged", version: "a", lineStats: { additions: 2, deletions: 1 } };
+  const staged = { ...file, scope: "staged", version: "b", oldPath: "src/b.ts" };
+  const untracked = { path: "src/sub/file.ts", version: "c", scope: "untracked" };
+  const entries = [file, staged, untracked];
+  const working = entries.filter(entry => groupOf(entry) === "working");
+  let active = changeId(file);
+  const tree = reviewTree(working, false, new Set(), () => active);
+  assert.deepEqual(tree.nodes[0].entries, [file, untracked]);
+  assert.equal(tree.nodes.find(node => node.active).id, "unstaged:src/a.ts");
+  const closed = new Set(tree.directories);
+  assert.equal(reviewTree(working, false, closed, () => active).nodes.length, 1);
+  assert.equal(reviewTree([staged], false, closed, () => active).nodes[1].active, false);
+  active = changeId(untracked);
+  assert.equal(tree.nodes.find(node => node.active).id, active);
+  assert.equal(reviewTree(working, true, closed, () => active).nodes[1].description, "src/sub");
+  assert.notEqual(versionKey(file), versionKey({ ...file, version: "new" }));
+  assert.notEqual(changeId(file), changeId(staged));
+  assert.deepEqual(lineSummary(entries), { additions: 4, deletions: 2, known: 2, partial: true });
+});
+
+test("review compacts only single-directory chains and keeps file paths, scopes and visible depth", () => {
+  const root = "packages/control-plane-ui/src";
+  const board = `${root}/apps/control-plane/ai-board`;
+  const entries = [`${board}/card.vue`, `${board}/view.vue`, `${root}/api/card.vue`]
+    .map(path => ({ path, scope: "unstaged", version: path }));
+  const active = () => changeId(entries[1]);
+  const tree = reviewTree(entries, false, new Set(), active);
+  assert.deepEqual(tree.nodes.map(node => [node.name, node.depth]), [
+    [root, 0], ["api", 1], ["card.vue", 2], ["apps/control-plane/ai-board", 1], ["card.vue", 2], ["view.vue", 2],
+  ]);
+  assert.deepEqual(tree.nodes[3].entries, entries.slice(0, 2));
+  assert.equal(tree.nodes[3].path, board);
+  assert.equal(tree.nodes[5].active, true);
+  const closed = new Set([`dir:working:${board}`]);
+  assert.deepEqual(reviewTree(entries, false, closed, active).nodes.map(node => node.path), [root, `${root}/api`, entries[2].path, board]);
+  const staged = entries.slice(0, 2).map(entry => ({ ...entry, scope: "staged" }));
+  assert.equal(reviewTree(staged, false, closed, active).nodes.length, 3);
+  assert.deepEqual(reviewTree(entries, true, closed, active).nodes.map(node => node.depth), [0, 0, 0]);
+});
+
+test("word changes keep identical syntax, escape markup, and handle Chinese and multiple edits", () => {
+  const document = new JSDOM("<div></div>").window.document;
+  const before = "const 内容 = '<old>' + 10";
+  const after = "const 内容 = '<new>' + 20";
+  const [removed, added] = wordChanges(before, after);
+  const root = document.querySelector("div");
+  root.innerHTML = markWords("<span class='hljs-keyword'>const</span> 内容 = '&lt;old&gt;' + 10", removed, document);
+  assert.equal(root.textContent, before);
+  assert.ok(root.querySelector(".hljs-keyword"));
+  assert.equal(root.querySelector("old"), null);
+  assert.deepEqual(Array.from(root.querySelectorAll("mark"), mark => mark.textContent), ["old", "10"]);
+  assert.deepEqual(added.map(([start, end]) => after.slice(start, end)), ["new", "20"]);
+  assert.deepEqual(wordChanges("x".repeat(5000), after), [[], []]);
+});
+
+test("all returned rows including blocks without expandable gaps remain reachable", () => {
+  const hunk = { kind: "hunk", hunkId: "first", content: "@@ -0,0 +1,4500 @@" };
+  const lines = [hunk, ...Array.from({ length: 4500 }, (_, index) => ({ kind: "addition", content: "line", newLine: index + 1 }))];
+  const result = diffPresentationRows({ lines, contextGaps: [] }, new Map(), true);
+  assert.equal(result[0].hunk.hunkId, "first");
+  assert.equal(result.at(-1).newLine, 4500);
+});
+
+test("tree, continuous and single review share the same selection and authoritative diffs", async () => {
+  const [review, files, card, api] = await Promise.all([
+    source("RepositoryChangesReviewTab.vue"), source("RepositoryReviewFiles.vue"), source("RepositoryChangeDiffCard.vue"),
     readFile(new URL("../src/api/repository.ts", import.meta.url), "utf8"),
   ]);
-
-  assert.match(review, /<RepositoryFilePicker v-model:open="filesOpen" v-model:search="filter"/);
-  assert.match(review, /<RepositoryFileTree[^>]*:nodes="reviewTreeNodes"/);
-  assert.match(review, /class="repository-review-files-trigger"/);
-  assert.match(review, /filesOpen\.value = false;[\s\S]*rowVirtualizer\.value\.scrollToIndex/);
-  assert.doesNotMatch(review, /repository-review-body \{[^}]*grid-template-columns:/);
-  assert.match(review, /reviewTreeNodes = computed<RepositoryFileTreeNode\[\]>/);
-  assert.match(review, /function buildTree\(entries: RepositoryChangeEntry\[\]\)/);
-  assert.match(review, /useVirtualizer\(computed/);
-  assert.match(review, /<ScrollArea type="auto" :horizontal="false" class="repository-review-content">/);
-  assert.match(review, /\.repository-review-content \{[^}]*grid-row: 2;/);
-  assert.match(review, /\.repository-review-content :deep\(\[data-task-handoff-scroll-viewport\] > div\) \{[^}]*min-height: 100%;[^}]*flex-direction: column;/);
-  assert.match(review, /\.repository-review-content-viewport \{[^}]*display: flex;[^}]*flex: 1 1 auto;[^}]*flex-direction: column;/);
-  assert.match(review, /scrollContent\.value\?\.closest<HTMLElement>\("\[data-task-handoff-scroll-viewport\]"\)/);
-  assert.match(review, /getScrollElement: \(\) => scrollViewport\.value \|\| null/);
-  assert.match(review, /v-for="virtualRow in virtualRows"/);
-  assert.match(review, /:ref="measureVirtualRow"/);
-  assert.match(review, /rowVirtualizer\.value\.measureElement/);
-  assert.match(review, /overscan: 3/);
-  assert.match(review, /repository\.reviewExtra\.all[\s\S]*repository\.review\.working[\s\S]*repository\.review\.staged[\s\S]*repository\.review\.conflicts/);
-  assert.match(review, /stageRepositoryPaths/);
-  assert.match(review, /unstageRepositoryPaths/);
-  assert.match(review, /discardRepositoryWorktree/);
-  assert.match(review, /expectedSnapshotId: requireSnapshotId\(\)/);
-  assert.match(review, /:snapshot-id="changes\?\.snapshotId \|\| ''"/);
-  assert.match(review, /:expanded-gaps="expandedGapsFor/);
-  assert.match(review, /expandedGaps = reactive\(new Map/);
-  assert.match(review, /:collapsed="collapsedChanges\.has\(changeId/);
-  assert.match(review, /collapsedChanges = reactive\(new Set<string>\(\)\)/);
-  assert.match(review, /function toggleCollapsed\(entry: RepositoryChangeEntry\)/);
-  assert.match(card, /class="repository-review-diff-head" @click="\$emit\('toggleCollapsed', entry\)"/);
-  assert.match(card, /<button type="button" class="repository-review-diff-title" :aria-expanded="!collapsed">/);
-  assert.match(card, /<template v-if="!collapsed">/);
-  assert.match(review, /function expandContext\(entry: RepositoryChangeEntry, gapId: string, direction: ContextDirection, lineCount: number\)/);
-  assert.match(review, /function collapseContexts\(entry: RepositoryChangeEntry\)[\s\S]*expandedGaps\.delete\(key\)/);
+  assert.match(review, /<RepositoryPreviewLayout preview review>/);
+  assert.match(review, /<Popover v-if="!wide"/);
+  assert.match(review, /<PopoverContent[^>]*\bgrid-rows-1\b[^>]*--reka-popover-content-available-height[^>]*>\s*<RepositoryReviewFiles/);
+  assert.match(files, /<RepositoryFileTree/);
+  assert.match(files, /<Checkbox/);
+  assert.match(review, /useVirtualizer/);
+  assert.match(review, /rowVirtualizer\.value\.scrollToIndex/);
   assert.match(review, /<ToggleGroup[\s\S]*value="unified"[\s\S]*value="split"/);
-  assert.match(review, /function setViewMode\(value: unknown\)/);
-  assert.match(review, /:view-mode="viewMode"/);
+  assert.match(review, /:snapshot-id="changes\?\.snapshotId/);
+  assert.match(review, /stageHunkSupported \|\| entry\.scope !== "unstaged"/);
+  assert.match(review, /expectedSnapshotId: requireSnapshotId\(\)/);
+  assert.match(review, /REPOSITORY_STATE_STALE/);
+  assert.match(card, /position: sticky; top: 0/);
+  assert.match(card, /:aria-expanded="!collapsed"/);
+  assert.match(card, /:horizontal="!wrap"/);
+  assert.match(card, /createSplitRows\(source\.value\)/);
+  assert.match(card, /repeat\(2, minmax\(0, 1fr\)\)/);
+  assert.match(card, /useVirtualizer/);
+  assert.match(card, /lines\.value\.measureElement/);
   assert.match(card, /useRepositoryDiffQuery/);
-  assert.match(card, /class="repository-review-hunk-controls"/);
-  assert.match(card, /\.repository-review-hunk-controls \{[^}]*grid-column: 1 \/ 3;/);
-  assert.match(card, /v-for="control in line\.controls"/);
-  assert.match(card, /control\.direction === 'up'/);
-  assert.doesNotMatch(card, /contextControls/);
-  assert.match(card, /line\.hunk\.content/);
-  assert.match(card, /class="repository-review-diff-line repository-review-context-tail"/);
-  assert.match(card, /\.repository-review-diff-line\[data-kind="hunk"\] code \{ grid-column: 4; \}/);
-  assert.match(card, /v-if="hasExpandedContexts"[\s\S]*repository\.diff\.collapse/);
-  assert.match(card, /contextControlLabel[\s\S]*emit\("expandContext", props\.entry, control\.gapId, control\.direction, control\.lineCount\)/);
-  assert.doesNotMatch(card, /repository-review-context-control|data-expanded/);
-  assert.match(card, /containingHunkId = anchor\?\.closest<HTMLElement>\("\[data-hunk-id\]"\)/);
-  assert.match(card, /if \(control\.direction === "up"\) return;/);
+  assert.match(card, /enabled: !props\.collapsed/);
+  assert.match(card, /diff\.truncated/);
+  assert.match(card, /stageHunkSupported[\s\S]*diff\.complete/);
+  assert.match(card, /<DropdownMenuItem v-if="entry.scope === 'unstaged'"[\s\S]*repository\.diff\.discard/);
   assert.match(card, /contextControlElement\(control\.gapId, control\.direction\)[\s\S]*diffHunkElement\(containingHunkId\)/);
-  assert.match(card, /const scrollContainer = pageScrollViewport\(\);/);
-  assert.match(card, /function pageScrollViewport\(\)[\s\S]*hasAttribute\("data-task-handoff-scroll-viewport"\)/);
   assert.match(card, /scrollContainer\.scrollTop \+= nextAnchor\.getBoundingClientRect\(\)\.top - anchorTop/);
-  assert.match(card, /card\.value\.getBoundingClientRect\(\)\.height - cardHeight/);
-  assert.match(card, /function hunkTitle/);
-  assert.match(card, /viewMode === 'unified'/);
-  assert.match(card, /class="repository-review-split-pane" :data-side="side"/);
-  assert.match(card, /\.repository-review-split-table \{[^}]*grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\);/);
-  assert.match(card, /\.repository-review-split-lines \.repository-review-diff-line \{[^}]*grid-template-columns: 44px 20px minmax\(max-content, 1fr\);/);
-  assert.match(card, /\.repository-review-split-lines \.repository-review-hunk-controls \{ grid-column: 1; \}/);
-  assert.match(card, /\.repository-review-split-lines \.repository-review-context-tail code,[\s\S]*\.repository-review-context-tail \.repository-review-context-tail-fill \{ grid-column: 3; \}/);
-  assert.doesNotMatch(card, /\.repository-review-split-side|min-width: 900px/);
-  assert.match(card, /createSplitRows\(visibleLines\.value\)/);
-  assert.match(card, /@container repository-review \(max-width: 720px\)[\s\S]*\.repository-review-diff-card \{[^}]*border-radius: 0;[^}]*box-shadow: none;[^}]*\}/);
-  assert.match(card, /\.repository-review-diff-actions :deep\(button\) \{[^}]*justify-content: center;[^}]*gap: 0;[^}]*font-size: 0;/);
-  assert.match(presentation, /export function createSplitRows/);
-  assert.match(presentation, /function alignChangedLines/);
-  assert.match(presentation, /lineSimilarity/);
-  assert.doesNotMatch(card, /const diff = ref|const requested = ref|loadObserver/);
-  assert.match(repositoryApi, /"repository-diff"[\s\S]*snapshotId[\s\S]*scope[\s\S]*path[\s\S]*version/);
-  assert.match(repositoryApi, /placeholderData:[\s\S]*sameDiffContext/);
-  assert.match(repositoryApi, /previousKey\.slice\(0, -1\)[\s\S]*currentKey\[index\]/);
-  assert.match(presentation, /WeakMap/);
-  assert.match(presentation, /diffPresentationRows/);
-  assert.match(presentation, /expandedGaps: ReadonlyMap<string, GapExpansion>/);
-  assert.match(presentation, /remainingLoaded <= contextChunkSize/);
-  assert.match(card, /maxRenderedLines = 3_000/);
-  assert.deepEqual(review.match(/font(?:-size|):\s*(?:8|9|10|11)px/g), ["font-size: 10px", "font-size: 10px"]);
-  assert.match(review, /\.repository-review-files-trigger b \{[^}]*font-size: 10px;/);
-  assert.match(review, /\.repository-review-scopes b \{[^}]*font-size: 10px;/);
-  assert.match(review, /\.repository-review-page \{[^}]*container: repository-review \/ inline-size;/);
-  assert.match(review, /@container repository-review \(max-width: 720px\)/);
-  assert.match(review, /compactLayout = computed\(\(\) => reviewWidth\.value > 0 && reviewWidth\.value <= 720\)/);
-  assert.match(review, /gap: compactLayout\.value \? 0 : 13/);
-  assert.match(review, /\.repository-review-toolbar-left \{[^}]*grid-template-columns: auto minmax\(0, 1fr\);/);
-  assert.match(review, /\.repository-review-page \{[^}]*grid-template-columns: minmax\(0, 1fr\);/);
-  assert.match(review, /\.repository-review-scopes \{[^}]*grid-auto-columns: minmax\(max-content, 1fr\);[^}]*overflow-x: auto;/);
-  assert.match(review, /@container repository-review \(max-width: 560px\)[\s\S]*\.repository-review-view-options :deep\(button\) \{ width: 28px;[^}]*font-size: 0;/);
-  assert.match(card, /<ScrollArea v-if="viewMode === 'unified'" type="auto" class="repository-review-diff-table"/);
-  assert.match(card, /<ScrollArea v-for="side in splitSides" :key="side" type="auto" class="repository-review-split-pane"/);
-  assert.match(card, /\.repository-review-diff-lines, \.repository-review-split-lines \{ min-width: 100%; width: max-content;/);
-  assert.match(card, /\.repository-review-diff-line > \.repository-review-line-number,[\s\S]*\.repository-review-diff-line > \.repository-review-hunk-controls \{ position: sticky; z-index: 1;/);
-  assert.match(card, /\.repository-review-diff-lines \.repository-review-line-number\.new \{ left: 44px; \}/);
-  assert.match(card, /\.repository-review-split-lines \.repository-review-line-marker \{ left: 44px; \}/);
-  assert.doesNotMatch(card, /\.repository-review-diff-table \{[^}]*min-width: max-content/);
-  assert.match(review, /\.repository-review-virtual-list \{ width: 100%; margin: 0; \}/);
-  assert.doesNotMatch(review, /@media \(max-width: 760px\)/);
-  assert.doesNotMatch(card, /font(?:-size|):\s*(?:8|9|10|11)px/);
-  assert.match(card, /v-for="\(line, index\) in visibleLines"/);
-  assert.match(card, /function isPatchHeader[\s\S]*diff --git[\s\S]*index[\s\S]*---[\s\S]*\\\+\\\+\\\+/);
-  assert.match(card, /highlightedLine\(line, language\.value\)/);
-  assert.match(card, /repositoryLanguageForPath\(props\.entry\.path\)/);
-  assert.match(sourceLanguage, /tsx: "typescript"[\s\S]*vue: "xml"/);
-  assert.match(card, /v-html="line\.highlighted/);
-  assert.match(card, /\.repository-review-diff-card \{[^}]*flex: 0 0 auto;[^}]*overflow: clip;/);
-  assert.match(card, /\.repository-review-diff-head \{[^}]*position: sticky;[^}]*top: 0;/);
-  assert.match(review, /:style="\{ top: `\$\{virtualRow\.start\}px` \}"/);
-  assert.doesNotMatch(review, /translateY\(\$\{virtualRow\.start\}/);
-  assert.doesNotMatch(card, /split\("\\n"\)|parseUnified|content\.split/);
-  assert.match(card, /entry\.scope === 'staged'[\s\S]*repository\.diff\.unstage/);
-  assert.match(card, /entry\.scope === 'unstaged'[\s\S]*repository\.diff\.discard/);
-  assert.doesNotMatch(card, /<Button[^>]*variant="ghost"[^>]*repository\.diff\.(?:collapse|discard)/);
-  assert.match(card, /\.repository-review-diff-actions :deep\(button\) \{[^}]*height: 28px;[^}]*border-color: var\(--line-subtle\);[^}]*background: var\(--surface-inset\);[^}]*box-shadow: none;/);
-  assert.match(card, /\.repository-review-diff-actions \.repository-review-discard:hover \{[^}]*background: var\(--status-danger-bg\);/);
+  assert.doesNotMatch(card, /maxRenderedLines|parseUnified|content\.split/);
+  assert.match(api, /"index\/stage-hunk"/);
+  assert.match(api, /"repository-diff"[\s\S]*base[\s\S]*scope[\s\S]*path[\s\S]*version/);
+  assert.match(api, /placeholderData:[\s\S]*sameDiffContext/);
+  assert.match(api, /diff\.version !== input\.version/);
 });

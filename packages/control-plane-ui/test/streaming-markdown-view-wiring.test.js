@@ -11,6 +11,10 @@ const message = fs.readFileSync(new URL("../src/components/ai-session/AiSessionS
 const timeline = fs.readFileSync(new URL("../src/components/ai-session/AiSessionTimelineView.vue", import.meta.url), "utf8");
 const animatedText = fs.readFileSync(new URL("../src/components/ai-session/AiSessionAnimatedTextNode.vue", import.meta.url), "utf8");
 const codeBlock = fs.readFileSync(new URL("../src/components/ai-session/AiSessionCodeBlock.vue", import.meta.url), "utf8");
+const markdownImage = fs.readFileSync(new URL("../src/components/ai-session/AiSessionMarkdownImage.vue", import.meta.url), "utf8");
+const userMessageContent = fs.readFileSync(new URL("../src/components/ai-session/AiSessionUserMessageContent.vue", import.meta.url), "utf8");
+const runtimeImage = fs.readFileSync(new URL("../src/components/ai-session/markdown-runtime-image.ts", import.meta.url), "utf8");
+const markdownContent = fs.readFileSync(new URL("../../web-theme/MarkdownContent.vue", import.meta.url), "utf8");
 const panelStyles = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.css", import.meta.url), "utf8");
 const markdownNode = fs.readFileSync(new URL("../src/components/ai-session/AiSessionMarkdownNode.vue", import.meta.url), "utf8");
 const storyView = fs.readFileSync(new URL("../src/apps/control-plane/story/StoryView.vue", import.meta.url), "utf8");
@@ -102,7 +106,7 @@ test("streaming Markdown link context menu only captures anchor context menus", 
   assert.match(menu, /class="markdown-link-context-menu-item"/);
   assert.match(menu, /\.markdown-link-context-menu\.markdown-link-context-menu\s*\{[\s\S]*--ai-board-column-border[\s\S]*backdrop-filter: blur\(16px\) saturate\(1\.16\);/);
   assert.doesNotMatch(menu, /\.markdown-link-context-menu\.markdown-link-context-menu\s*\{[^}]*?(?:min-width|background|padding):/);
-  assert.match(menu, /\.markdown-link-context-menu \.markdown-link-context-menu-item\s*\{[\s\S]*gap: 8px;[\s\S]*min-height: 32px;[\s\S]*border-radius: 6px;[\s\S]*padding: 6px 8px;[\s\S]*font-size: 13px;/);
+  assert.match(menu, /\.markdown-link-context-menu \.markdown-link-context-menu-item\s*\{[^}]*min-height: 32px;[^}]*border-radius: 6px;[^}]*padding: 6px 8px;[^}]*font-size: 13px;/);
   assert.match(menu, /target\.value = undefined;[\s\S]*if \(!href\) \{\s*return;/);
   assert.match(menu, /const classified = classifyMarkdownLink\(href, props\.repositoryContext\);[\s\S]*if \(classified\.kind === "unsupported"\) \{\s*return;\s*\}[\s\S]*target\.value = classified;/);
   assert.doesNotMatch(captureSource, /event\.(?:stopPropagation|preventDefault)\(\)/);
@@ -130,6 +134,32 @@ test("local session content forwards desktop path access to Markdown links", () 
   assert.match(conversation, /:runtime-path-access="runtimePathAccess"/);
   assert.match(timeline, /:runtime-path-access="runtimePathAccess"/);
   assert.match(result, /:runtime-path-access="runtimePathAccess"/);
+});
+
+test("session Markdown images resolve local files through the capability-gated runtime endpoint", () => {
+  assert.match(message, /image: AiSessionMarkdownImage/);
+  assert.match(message, /provide\(aiSessionMarkdownImageSrcKey/);
+  assert.match(markdownImage, /inject\(aiSessionMarkdownImageSrcKey/);
+  assert.match(runtimeImage, /runtimeFileContentUrl\(target, decodePath\(path\)\)/);
+  assert.match(runtimeImage, /runtimeFilesSupported/);
+  assert.match(userMessageContent, /:resolve-image-src="resolveImageSrc"/);
+  assert.match(timeline, /:resolve-image-src="markdownImageSrc"/);
+  assert.match(timeline, /:runtime-files-supported="runtimeFilesSupported"/);
+  assert.match(conversation, /:runtime-files-supported="runtimeFilesSupported"/);
+  assert.match(result, /:runtime-files-supported="runtimeFilesSupported"/);
+  assert.match(panel, /supportsControlledInstanceRuntimeFiles\(props\.instance\.capabilities\)/);
+  assert.match(panel, /:runtime-files-supported="supportsRuntimeFiles"/);
+});
+
+test("Markdown images open the shared zoomable preview", () => {
+  assert.match(markdownContent, /imageClick:/);
+  assert.match(markdownContent, /emit\("imageClick", \{ alt: image\.alt, src \}\)/);
+  assert.match(userMessageContent, /@image-click="imagePreview = \$event"/);
+  assert.match(userMessageContent, /<AiSessionImagePreview/);
+  assert.match(message, /@click\.capture="handleMarkdownImageClick"/);
+  assert.match(message, /function handleMarkdownImageClick/);
+  assert.match(message, /imagePreview\.value = \{ alt: image\.alt, src \}/);
+  assert.match(message, /<AiSessionImagePreview/);
 });
 
 test("streaming Markdown keeps the existing session typography, semantic colors, code blocks, and tables", () => {

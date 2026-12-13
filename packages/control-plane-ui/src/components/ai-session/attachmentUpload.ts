@@ -40,21 +40,31 @@ export type AiSessionQueueEditAttachmentRef = AiSessionMessageAttachmentRef | {
   source: { type: "retained" };
 };
 
-export function queuedMessageComposerAttachments(
+export function queuedMessageAttachments(
   instanceId: string,
   sessionId: string,
   item: AiSessionQueuedMessage,
-): AiSessionComposerAttachment[] {
+) {
   return item.attachments.map((attachment) => ({
     id: attachment.id,
     kind: attachment.kind,
     name: attachment.name,
     mime: attachment.mime,
     size: attachment.size,
-    source: { type: "retained" },
     ...(attachment.kind === "image" && item.messageId ? {
       previewUrl: `/api/controlled-instances/${encodeURIComponent(instanceId)}/ai-sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(item.messageId)}/attachments/${encodeURIComponent(attachment.id)}/content`,
     } : {}),
+  }));
+}
+
+export function queuedMessageComposerAttachments(
+  instanceId: string,
+  sessionId: string,
+  item: AiSessionQueuedMessage,
+): AiSessionComposerAttachment[] {
+  return queuedMessageAttachments(instanceId, sessionId, item).map((attachment) => ({
+    ...attachment,
+    source: { type: "retained" },
   }));
 }
 

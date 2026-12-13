@@ -52,9 +52,9 @@ test("AI session card and detail menus open Terminal at the authoritative sessio
   assert.match(panel, /<AiSessionCardContextMenu[\s\S]*:can-open-terminal="Boolean\(terminalLaunchAppId\)"[\s\S]*@open-terminal="openSessionTerminal\(session\)"/);
   assert.match(panel, /<DropdownMenuItem[\s\S]*v-if="terminalLaunchAppId"[\s\S]*@select="openSessionTerminal\(selectedSession\)"[\s\S]*sessions\.actions\.openTerminal/);
   assert.match(panel, /function openSessionTerminal\(session: AiSessionSummary\) \{[\s\S]*emit\("launchApp", props\.instance, appId, undefined, \{ cwd: session\.cwd \}\);/);
-  assert.match(contextMenu, /\.ai-session-context-menu \.ai-session-context-menu-item\) \{[\s\S]*font-size: 13px;/);
+  assert.match(contextMenu, /\.ai-session-context-menu \.ai-session-context-menu-item\) \{[^}]*font-size: 13px;/);
   assert.match(contextMenu, /\.ai-session-context-trigger-item strong\) \{[\s\S]*font-size: 13px;/);
-  assert.match(styles, /\.session-ai-detail-actions-menu \.session-ai-detail-actions-menu-item\) \{[\s\S]*font-size: 13px;/);
+  assert.match(styles, /\.session-ai-detail-actions-menu \.session-ai-detail-actions-menu-item\) \{[^}]*font-size: 13px;/);
 });
 
 test("session detail metadata keeps the same stacked layout in the tooltip and menu", () => {
@@ -65,13 +65,15 @@ test("session detail metadata keeps the same stacked layout in the tooltip and m
   assert.match(styles, /:global\(\.session-ai-detail-info-menu dd\) \{[^}]*font-size: 12px;[^}]*line-height: 1\.35;/s);
 });
 
-test("AI session detail menu icons match the card context menu", () => {
-  for (const icon of ["ExternalLink", "SquareTerminal", "Split"]) {
-    assert.match(panel, new RegExp(`<${icon} :size="16" \\/>`));
-    assert.match(contextMenu, new RegExp(`<${icon} :size="16" \\/>`));
+test("AI session detail and card context menus use shared icon sizing", () => {
+  const detailMenu = panel.match(/<DropdownMenuContent class="session-ai-detail-actions-menu"[\s\S]*?<\/DropdownMenuContent>/)?.[0] || "";
+  for (const icon of ["ExternalLink", "SquareTerminal", "Pencil", "Mail", "Split", "Square"]) {
+    assert.ok(detailMenu.includes(`<${icon} />`));
+    assert.ok(contextMenu.includes(`<${icon} />`));
   }
-  assert.match(panel, /<Square :size="16" \/>/);
-  assert.match(contextMenu, /<Square :size="16" \/>/);
+  assert.match(contextMenu, /<Copy \/>/);
+  assert.doesNotMatch(contextMenu, /\.ai-session-context-menu-item > svg/);
+  assert.doesNotMatch(styles, /\.session-ai-detail-actions-menu-item > svg/);
 });
 
 test("AI session path groups share node-backed rename and desktop-local folder actions", () => {
@@ -87,7 +89,7 @@ test("AI session path groups share node-backed rename and desktop-local folder a
   assert.match(pathContextMenu, /ContextMenuItem v-if="canCopy" class="ai-session-path-group-menu-item"[\s\S]*sessions\.actions\.copyPath/);
   assert.match(pathContextMenu, /ContextMenuItem v-if="canOpen" class="ai-session-path-group-menu-item"[\s\S]*sessions\.panel\.openInFileManager/);
   assert.match(pathContextMenu, /ContextMenuItem v-if="canRename" class="ai-session-path-group-menu-item"[\s\S]*sessions\.panel\.renameProject/);
-  assert.match(pathContextMenu, /\.ai-session-context-menu \.ai-session-path-group-menu-item\) \{\s*gap: 8px;\s*font-size: 13px;/);
+  assert.match(pathContextMenu, /\.ai-session-context-menu \.ai-session-path-group-menu-item\) \{\s*font-size: 13px;/);
 });
 
 test("instance AI session cards always show the latest turn independently of detail navigation", () => {

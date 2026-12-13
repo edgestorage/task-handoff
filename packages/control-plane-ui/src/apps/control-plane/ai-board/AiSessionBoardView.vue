@@ -1,5 +1,5 @@
 <template>
-  <section class="ai-board-view" :aria-label="t('sessions.board.label')">
+  <section class="ai-board-view" :aria-label="t('sessions.board.label')" :style="{ '--ai-board-card-height': `${AI_BOARD_CARD_HEIGHT}px` }">
     <div v-if="loading" class="ai-board-empty">{{ t("sessions.board.loading") }}</div>
     <div v-else-if="error" class="ai-board-empty error">{{ error }}</div>
     <template v-else>
@@ -61,8 +61,8 @@
       </div>
 
       <ScrollArea v-if="layoutMode === 'columns'" class="ai-board-columns-scroll">
-        <div class="ai-board-columns" :style="boardColumnGridStyle">
-          <section v-for="column in boardColumns" :key="column.key" class="ai-board-column" :data-tone="column.tone">
+        <div ref="columnsGrid" class="ai-board-columns" :style="boardColumnGridStyle">
+          <section v-for="column in boardColumns" :key="column.key" :ref="(element) => setColumnSection(column.key, element)" class="ai-board-column" :data-tone="column.tone">
             <div class="ai-board-column-head-mask">
               <header class="ai-board-column-head">
                 <span>
@@ -74,43 +74,51 @@
             </div>
 
             <div class="ai-board-column-body-content">
-              <AiSessionCard
-                v-for="card in column.cards"
-                :key="card.key"
-                :approval-busy-key="approvalBusyKey"
-                :bound-triggers="boundTriggers"
-                :card="card"
-                :folder-name="aiBoardCardPath(card).folderName"
-                :instance-display-name="instanceDisplayName"
-                :is-trigger-bound="isTriggerBound"
-                :marking-unread-session-key="markingUnreadSessionKey"
-                :prompt-count="promptCount(card.session)"
-                :prompt-index="promptIndexFor(card)"
-                :selected="selectedCardKey === card.key"
-                :show-workspace="true"
-                :short-hash="shortTriggerHash"
-                :stopping-app-session-key="stoppingAppSessionKey"
-                :forking-session-key="forkingSessionKey"
-                :trigger-action-key="triggerActionKey"
-                :trigger-busy-key="triggerBusyKey"
-                :trigger-templates="triggerTemplates"
-                @next-prompt="nextPrompt"
-                @mark-unread="markCardUnread"
-                @open-ai-session-app="openCardApp"
-                @previous-prompt="previousPrompt"
-                @resolve-approval="(instance, session, decision) => emit('resolveApproval', instance, session, decision)"
-                @rename-session="renameSessionTarget = $event"
-                @select-card="selectCard"
-                @select-instance="emit('selectInstance', $event)"
-                @stop-app-session="stopCardAppSession"
-                @fork-session="forkCardSession"
-                @toggle-trigger="toggleTrigger"
-                @story-assigned="onStoryAssigned"
-                @story-assign-failed="onStoryAssignFailed"
-              />
+              <div class="ai-board-column-rows">
+                <AiSessionBoardColumnCards
+                  v-if="column.cards.length"
+                  :cards="column.cards"
+                  :scroll-element="columnScrollMargins.has(column.key) ? columnsViewport : null"
+                  :scroll-margin="columnScrollMargins.get(column.key) ?? 0"
+                  v-slot="{ card }"
+                >
+                  <AiSessionCard
+                    :approval-busy-key="approvalBusyKey"
+                    :bound-triggers="boundTriggers"
+                    :card="card"
+                    :folder-name="aiBoardCardPath(card).folderName"
+                    :instance-display-name="instanceDisplayName"
+                    :is-trigger-bound="isTriggerBound"
+                    :marking-unread-session-key="markingUnreadSessionKey"
+                    :prompt-count="promptCount(card.session)"
+                    :prompt-index="promptIndexFor(card)"
+                    :selected="selectedCardKey === card.key"
+                    :show-workspace="true"
+                    :short-hash="shortTriggerHash"
+                    :stopping-app-session-key="stoppingAppSessionKey"
+                    :forking-session-key="forkingSessionKey"
+                    :trigger-action-key="triggerActionKey"
+                    :trigger-busy-key="triggerBusyKey"
+                    :trigger-templates="triggerTemplates"
+                    @next-prompt="nextPrompt"
+                    @mark-unread="markCardUnread"
+                    @open-ai-session-app="openCardApp"
+                    @previous-prompt="previousPrompt"
+                    @resolve-approval="(instance, session, decision) => emit('resolveApproval', instance, session, decision)"
+                    @rename-session="renameSessionTarget = $event"
+                    @select-card="selectCard"
+                    @select-instance="emit('selectInstance', $event)"
+                    @stop-app-session="stopCardAppSession"
+                    @fork-session="forkCardSession"
+                    @toggle-trigger="toggleTrigger"
+                    @story-assigned="onStoryAssigned"
+                    @story-assign-failed="onStoryAssignFailed"
+                  />
+                </AiSessionBoardColumnCards>
 
-              <div v-if="!column.cards.length" class="ai-board-column-empty">
-                {{ column.empty }}
+                <div v-else class="ai-board-column-empty">
+                  {{ column.empty }}
+                </div>
               </div>
             </div>
           </section>
@@ -270,13 +278,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, ref, shallowReactive, shallowRef, useTemplateRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { compareNaturalText, compareTechnicalIdentifiers } from "../../../i18n/presentation";
 import type { SupportedLocale } from "../../../i18n/locale";
 import { translateApiError } from "../../../i18n/apiError";
 import { useAiSessionFork, type AiSessionForkMode } from "../useAiSessionFork";
-import { useEventListener } from "@vueuse/core";
+import { useEventListener, useResizeObserver } from "@vueuse/core";
 import { ArrowUpDown, Bot, Boxes, Columns3, Folder, LayoutGrid, Search, Server, SlidersHorizontal, Ungroup } from "@lucide/vue";
 import { useQueryClient } from "@tanstack/vue-query";
 import { closeAiSession, editAiSessionQueuedMessage, interruptAiSession, markAiSessionRead, markAiSessionUnread, openAiSessionApp, removeAiSessionQueuedMessage, reorderAiSessionQueuedMessages, resolveAiSessionApproval, retryAiSessionQueuedMessage, sendAiSessionMessage, setAiSessionQueuePaused, steerAiSessionQueuedMessage, updateAiSessionModelSelection, updateAiSessionReasoningEffort, uploadAiSessionAttachment, useControlPlaneSettingsQuery, useModelsQuery } from "../../../api/queries";
@@ -327,9 +335,10 @@ import {
   sessionDisplayName,
 } from "../useInstanceSessions";
 import AiSessionCard from "./AiSessionCard.vue";
+import AiSessionBoardColumnCards from "./AiSessionBoardColumnCards.vue";
 import AiSessionRenameDialog from "../../../components/ai-session/AiSessionRenameDialog.vue";
 import AiSessionFloatingDock from "./AiSessionFloatingDock.vue";
-import type { AiBoardCard, AiBoardColumnKey } from "./aiBoardTypes";
+import { AI_BOARD_CARD_HEIGHT, type AiBoardCard, type AiBoardColumnKey } from "./aiBoardTypes";
 import { useAiBoardTriggers } from "./useAiBoardTriggers";
 import { shortTriggerHash } from "../triggerDisplay";
 import { nodeLocalFolderDisplayName } from "../nodePath";
@@ -671,6 +680,38 @@ const visibleColumnKeysSignature = computed(() => Array.from(visibleColumnKeys.v
 const boardColumnGridStyle = computed(() => ({
   "--ai-board-visible-column-count": String(Math.max(boardColumns.value.length, 1)),
 }));
+const columnsGrid = useTemplateRef<HTMLElement>("columnsGrid");
+const columnSections = shallowReactive(new Map<AiBoardColumnKey, HTMLElement>());
+const columnsViewport = computed(() => columnsGrid.value?.closest<HTMLElement>("[data-task-handoff-scroll-viewport]") ?? null);
+const columnScrollMargins = shallowRef(new Map<AiBoardColumnKey, number>());
+
+function setColumnSection(key: AiBoardColumnKey, element: unknown) {
+  if (element instanceof HTMLElement) columnSections.set(key, element);
+  else columnSections.delete(key);
+}
+
+useResizeObserver(() => [
+  columnsViewport.value,
+  ...Array.from(columnSections.values()).flatMap((section) => [
+    section,
+    section.querySelector<HTMLElement>(".ai-board-column-head-mask"),
+  ]),
+], () => {
+  const viewport = columnsViewport.value;
+  if (!viewport) return;
+  const scrollOrigin = viewport.getBoundingClientRect().top + viewport.clientTop - viewport.scrollTop;
+  const margins = new Map<AiBoardColumnKey, number>();
+  for (const [key, section] of columnSections) {
+    const rows = section.querySelector(".ai-board-column-rows");
+    if (rows) margins.set(key, Math.round(rows.getBoundingClientRect().top - scrollOrigin));
+  }
+  const previous = columnScrollMargins.value;
+  if (previous.size !== margins.size || [...margins].some(([key, margin]) => previous.get(key) !== margin)) {
+    columnScrollMargins.value = margins;
+  }
+}, { box: "border-box" });
+
+watch(columnsViewport, () => { columnScrollMargins.value = new Map(); });
 
 function cardColumnKey(card: AiBoardCard): AiBoardColumnKey {
   const status = card.session.status;
@@ -1501,7 +1542,6 @@ watch([() => selectedCard.value?.session.id, messageDraft, messageMentionBinding
 .ai-board-options-item {
   display: flex;
   align-items: center;
-  gap: 7px;
   width: 100%;
   min-height: 30px;
   border: 0;
@@ -1529,15 +1569,9 @@ watch([() => selectedCard.value?.session.id, messageDraft, messageMentionBinding
   height: 12px;
 }
 
-.ai-board-options-item :deep(svg) {
+.ai-board-options-item :deep(.absolute svg) {
   width: 9px;
   height: 9px;
-}
-
-.ai-board-options-item :deep(.ai-board-option-icon) {
-  flex: 0 0 auto;
-  width: 14px;
-  height: 14px;
 }
 
 .ai-board-filter-group,
@@ -1812,7 +1846,6 @@ watch([() => selectedCard.value?.session.id, messageDraft, messageMentionBinding
   z-index: 1;
   flex: 1 0 auto;
   flex-direction: column;
-  gap: 8px;
   min-width: 0;
   min-height: 0;
   border: solid var(--ai-board-column-border);

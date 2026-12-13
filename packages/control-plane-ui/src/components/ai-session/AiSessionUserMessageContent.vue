@@ -1,5 +1,5 @@
 <template>
-  <MarkdownContent :content="content" :code-tools="codeTools" :inline-slots="mentions" @inline-targets="targets = $event" />
+  <MarkdownContent :content="content" :code-tools="codeTools" :inline-slots="mentions" :resolve-image-src="resolveImageSrc" @image-click="imagePreview = $event" @inline-targets="targets = $event" />
   <Teleport v-for="target in targets" :key="target.index" :to="target.element">
     <AiSessionMentionLabel
       v-if="mentions[target.index]"
@@ -8,14 +8,21 @@
       :reference-action="referenceAction"
     />
   </Teleport>
+  <AiSessionImagePreview
+    :open="Boolean(imagePreview)"
+    :src="imagePreview?.src"
+    :alt="imagePreview?.alt"
+    @update:open="(open) => { if (!open) imagePreview = undefined; }"
+  />
 </template>
 
 <script setup lang="ts">
 import MarkdownContent from "@task-handoff/web-theme/MarkdownContent.vue";
 import type { MarkdownCodeTools } from "@task-handoff/web-theme/markdown";
 import type { AiSessionMentionSpan, AiSessionReference } from "@task-handoff/protocol/ai-sessions";
-import { computed, shallowRef } from "vue";
+import { computed, ref, shallowRef } from "vue";
 import AiSessionMentionLabel from "./AiSessionMentionLabel.vue";
+import AiSessionImagePreview from "./AiSessionImagePreview.vue";
 import type { AiSessionMentionReferenceAction } from "./resourceMentionNavigation";
 
 const props = withDefaults(defineProps<{
@@ -24,9 +31,15 @@ const props = withDefaults(defineProps<{
   mentions?: AiSessionMentionSpan[];
   openPath?: (path: string) => void;
   referenceAction?: (reference: AiSessionReference) => AiSessionMentionReferenceAction | undefined;
+  resolveImageSrc?: (href: string) => string | undefined;
 }>(), { mentions: () => [] });
 const targets = shallowRef<Array<{ index: number; element: HTMLElement }>>([]);
+const imagePreview = ref<{ alt: string; src: string }>();
 const openMentionPath = computed(() => props.openPath
   ? (path: string) => props.openPath?.(path.split("/").map(encodeURIComponent).join("/"))
   : undefined);
 </script>
+
+<style scoped>
+:deep(.markdown-content img) { cursor: zoom-in; }
+</style>

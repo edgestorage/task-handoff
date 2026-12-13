@@ -169,14 +169,14 @@
                   <DropdownMenu>
                     <DropdownMenuTrigger as-child><Button variant="ghost" size="icon" :aria-label="t('settings.modelRegistry.moreActions')" :disabled="savingModelId === model.id || deletingModelId === model.id"><MoreHorizontal :size="16" /></Button></DropdownMenuTrigger>
                     <DropdownMenuContent align="end" :side-offset="6">
-                      <DropdownMenuItem @select="openCopyDialog(model)"><Copy :size="14" /><span>{{ t("settings.modelRegistry.copy") }}</span></DropdownMenuItem>
+                      <DropdownMenuItem @select="openCopyDialog(model)"><Copy /><span>{{ t("settings.modelRegistry.copy") }}</span></DropdownMenuItem>
                       <DropdownMenuSeparator v-if="model.locations?.some((location) => location.type === 'control-plane')" />
-                      <DropdownMenuItem v-if="model.locations?.some((location) => location.type === 'control-plane')" :disabled="!canMoveModel(model.id, -1)" @select="moveModel(model.id, -1)"><ChevronUp :size="14" /><span>{{ t("settings.modelRegistry.moveUp") }}</span></DropdownMenuItem>
-                      <DropdownMenuItem v-if="model.locations?.some((location) => location.type === 'control-plane')" :disabled="!canMoveModel(model.id, 1)" @select="moveModel(model.id, 1)"><ChevronDown :size="14" /><span>{{ t("settings.modelRegistry.moveDown") }}</span></DropdownMenuItem>
+                      <DropdownMenuItem v-if="model.locations?.some((location) => location.type === 'control-plane')" :disabled="!canMoveModel(model.id, -1)" @select="moveModel(model.id, -1)"><ChevronUp /><span>{{ t("settings.modelRegistry.moveUp") }}</span></DropdownMenuItem>
+                      <DropdownMenuItem v-if="model.locations?.some((location) => location.type === 'control-plane')" :disabled="!canMoveModel(model.id, 1)" @select="moveModel(model.id, 1)"><ChevronDown /><span>{{ t("settings.modelRegistry.moveDown") }}</span></DropdownMenuItem>
                       <DropdownMenuSeparator v-if="model.locations?.some((location) => location.type === 'control-plane')" />
-                      <DropdownMenuItem v-if="staleLocations(model).length" :disabled="syncingModelId === model.id" @select="syncModelLocations(model)"><RefreshCw :size="14" /><span>{{ t("settings.modelRegistry.syncLocations") }}</span></DropdownMenuItem>
+                      <DropdownMenuItem v-if="staleLocations(model).length" :disabled="syncingModelId === model.id" @select="syncModelLocations(model)"><RefreshCw /><span>{{ t("settings.modelRegistry.syncLocations") }}</span></DropdownMenuItem>
                       <DropdownMenuSub v-if="mergeCandidates(model).length">
-                        <DropdownMenuSubTrigger><Combine :size="14" /><span>{{ t("settings.modelRegistry.mergeInto") }}</span></DropdownMenuSubTrigger>
+                        <DropdownMenuSubTrigger><Combine /><span>{{ t("settings.modelRegistry.mergeInto") }}</span></DropdownMenuSubTrigger>
                         <DropdownMenuSubContent class="model-merge-menu">
                           <DropdownMenuItem v-for="candidate in mergeCandidates(model)" :key="candidate.id" @select="requestMerge(model, candidate)">
                             <span class="model-menu-copy">
@@ -188,14 +188,14 @@
                       </DropdownMenuSub>
                       <DropdownMenuSeparator v-if="staleLocations(model).length || mergeCandidates(model).length" />
                       <DropdownMenuSub>
-                        <DropdownMenuSubTrigger><Trash2 :size="14" /><span>{{ t("settings.modelRegistry.deleteFrom") }}</span></DropdownMenuSubTrigger>
+                        <DropdownMenuSubTrigger><Trash2 /><span>{{ t("settings.modelRegistry.deleteFrom") }}</span></DropdownMenuSubTrigger>
                         <DropdownMenuSubContent class="model-delete-location-menu">
                           <DropdownMenuItem v-for="location in model.locations || []" :key="modelLocationKey(location)" :disabled="location.type === 'node' && location.referenceCount > 0" @select="requestDelete(model, location)">
-                            <MapPin :size="14" /><span class="model-menu-copy"><strong>{{ modelLocationLabel(location) }}</strong><small v-if="location.type === 'node' && location.referenceCount > 0">{{ t("settings.modelRegistry.inUseBy", { count: location.referenceCount }) }}</small><small v-else>{{ t("settings.modelRegistry.deleteLocation") }}</small></span>
+                            <MapPin /><span class="model-menu-copy"><strong>{{ modelLocationLabel(location) }}</strong><small v-if="location.type === 'node' && location.referenceCount > 0">{{ t("settings.modelRegistry.inUseBy", { count: location.referenceCount }) }}</small><small v-else>{{ t("settings.modelRegistry.deleteLocation") }}</small></span>
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem :disabled="!canDeleteModelEverywhere(model)" @select="requestDelete(model, 'all')">
-                            <Trash2 :size="14" /><span class="model-menu-copy"><strong>{{ t("settings.modelRegistry.deleteAll") }}</strong><small>{{ t("settings.modelRegistry.deleteAllDescription") }}</small></span>
+                            <Trash2 /><span class="model-menu-copy"><strong>{{ t("settings.modelRegistry.deleteAll") }}</strong><small>{{ t("settings.modelRegistry.deleteAllDescription") }}</small></span>
                           </DropdownMenuItem>
                         </DropdownMenuSubContent>
                       </DropdownMenuSub>

@@ -16,9 +16,10 @@ const appStyles = read("src/styles/app.css");
 
 test("workbench navigation orders Story before Board and AI", () => {
   assert.match(workbench, /const workbenchViewOptions[^]*?value: "instance"[^]*?value: "story"[^]*?value: "board"[^]*?value: "ai"[^]*?\]\);/);
-  assert.match(workbenchStyles, /\[data-active-view="story"\]::before \{\s*left: calc\(2px \+ \(100% - 4px\) \/ 4\);/);
-  assert.match(workbenchStyles, /\[data-active-view="board"\]::before \{\s*left: calc\(2px \+ \(100% - 4px\) \/ 2\);/);
-  assert.match(workbenchStyles, /\[data-active-view="ai"\]::before \{\s*left: calc\(2px \+ \(100% - 4px\) \/ 4 \+ \(100% - 4px\) \/ 2\);/);
+  assert.match(workbenchStyles, /\[data-active-view="story"\]::before \{\s*left: calc\(100% \/ 4\);/);
+  assert.match(workbenchStyles, /\[data-active-view="board"\]::before \{\s*left: calc\(100% \/ 2\);/);
+  assert.match(workbenchStyles, /\[data-active-view="ai"\]::before \{\s*left: calc\(100% \/ 4 \+ 100% \/ 2\);/);
+  assert.match(workbench, /"--workbench-view-active-offset": activeIndex === 0 \? "0px" : `calc\(100% \/ \$\{count\} \* \$\{activeIndex\}\)`/);
 });
 
 test("Story and Agent views share the top-bar node filter", () => {

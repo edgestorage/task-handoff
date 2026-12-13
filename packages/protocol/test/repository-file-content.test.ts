@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { normalizeControlledInstanceCapabilities, supportsControlledInstanceRuntimeFiles, supportsRepositoryFileContent, supportsRepositoryPathSearch } from "../src/control-plane.ts";
+import { normalizeControlledInstanceCapabilities, supportsControlledInstanceRuntimeFiles, supportsRepositoryFileContent, supportsRepositoryPathSearch, supportsRepositoryStageHunk } from "../src/control-plane.ts";
+
+test("v0.0.72 instances never enable hunk staging without an explicit capability", () => {
+  const features = { repositoryPathSearch: true, repositoryWorktreeMoveToMain: true };
+  assert.equal(supportsRepositoryStageHunk({ features }), false);
+  assert.equal(supportsRepositoryStageHunk({ features: { ...features, repositoryStageHunk: "true" } }), false);
+  assert.equal(supportsRepositoryStageHunk({ features: { ...features, repositoryStageHunk: true, future: true } }), true);
+});
 
 test("v0.0.49 capability documents keep basic repository access when raw content is absent", () => {
   const previous = { features: { repositoryPathSearch: true } };

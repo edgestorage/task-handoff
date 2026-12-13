@@ -617,11 +617,17 @@ fn repository_changes(
     let version_by_path = versions.iter().cloned().collect::<HashMap<_, _>>();
     let mut entries = Vec::new();
     for record in &parsed.records {
-        let status = change_status(record);
         for scope in change_scopes(record) {
+            let status = change_status(record, scope);
             entries.push(RepositoryChangeEntry {
+                line_stats: None,
                 path: record.path.clone(),
-                old_path: record.old_path.clone(),
+                old_path: match status {
+                    RepositoryFileStatus::Renamed | RepositoryFileStatus::Copied => {
+                        record.old_path.clone()
+                    }
+                    _ => None,
+                },
                 scope,
                 status,
                 version: hash_id(
@@ -713,18 +719,17 @@ pub(crate) async fn read_worktree_status(root: &Path) -> Result<WorktreeStatus, 
     })
 }
 
-fn change_status(record: &ParsedStatusRecord) -> RepositoryFileStatus {
+fn change_status(
+    record: &ParsedStatusRecord,
+    scope: RepositoryChangeScope,
+) -> RepositoryFileStatus {
     match record.kind {
         StatusRecordKind::Unmerged => return RepositoryFileStatus::Unmerged,
         StatusRecordKind::Untracked => return RepositoryFileStatus::Untracked,
         _ => {}
     }
-    match record
-        .xy
-        .chars()
-        .find(|character| *character != '.')
-        .unwrap_or('M')
-    {
+    let index = usize::from(scope == RepositoryChangeScope::Unstaged);
+    match record.xy.chars().nth(index).unwrap_or('M') {
         'A' => RepositoryFileStatus::Added,
         'D' => RepositoryFileStatus::Deleted,
         'R' => RepositoryFileStatus::Renamed,
@@ -841,6 +846,24 @@ fn file_mode_bits(_metadata: &fs::Metadata) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mixed_changes_keep_status_and_rename_in_their_own_scope() {
+        let parsed = parse_porcelain_v2(concat!(
+            "1 AM N... 000000 100644 100644 0 1 new.txt\0",
+            "2 RM N... 100644 100644 100644 1 1 R100 renamed.txt\0old.txt\0"
+        ));
+        let changes = repository_changes(&parsed, &[], String::new());
+        let entries = changes.entries;
+        assert_eq!(entries[0].status, RepositoryFileStatus::Added);
+        assert_eq!(entries[2].status, RepositoryFileStatus::Renamed);
+        assert_eq!(entries[2].old_path.as_deref(), Some("old.txt"));
+        for entry in [&entries[1], &entries[3]] {
+            assert_eq!(entry.scope, RepositoryChangeScope::Unstaged);
+            assert_eq!(entry.status, RepositoryFileStatus::Modified);
+            assert_eq!(entry.old_path, None);
+        }
+    }
 
     fn target() -> RepositorySessionTarget {
         RepositorySessionTarget {

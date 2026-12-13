@@ -94,7 +94,7 @@
                 <DropdownMenu>
                   <DropdownMenuTrigger as-child><Button variant="ghost" size="icon" :aria-label="t('settings.projectRegistry.moreActions')"><MoreHorizontal :size="16" /></Button></DropdownMenuTrigger>
                   <DropdownMenuContent align="end" :side-offset="6">
-                    <DropdownMenuItem :disabled="projectReferences(project.id).length > 0 || deletingProjectId === project.id" @select="requestDelete(project)"><Trash2 :size="14" /><span>{{ t("common.actions.delete") }}</span></DropdownMenuItem>
+                    <DropdownMenuItem :disabled="projectReferences(project.id).length > 0 || deletingProjectId === project.id" @select="requestDelete(project)"><Trash2 /><span>{{ t("common.actions.delete") }}</span></DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>

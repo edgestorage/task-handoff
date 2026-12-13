@@ -51,6 +51,7 @@
                 :search-query="normalizedFileSearch"
                 :search-truncated="searchResult?.truncated"
                 :workspace-load-error="workspaceLoadError"
+                @highlight="selectedPath = $event.path"
                 @select="selectWorkspaceTreeNode"
                 @toggle="toggleWorkspaceTreeNode"
               />
@@ -122,6 +123,7 @@
                   :search-query="normalizedFileSearch"
                   :search-truncated="searchResult?.truncated"
                   :workspace-load-error="workspaceLoadError"
+                  @highlight="selectedPath = $event.path"
                   @select="selectWorkspaceTreeNode"
                   @toggle="toggleWorkspaceTreeNode"
                 />
@@ -294,6 +296,7 @@ watch(() => [activeTab.value?.path, activeTab.value?.line], () => {
   markdownView.value = activeTab.value?.line ? "source" : "preview";
 });
 const currentFilePath = computed(() => openingFilePath.value || activeTab.value?.path || fileOpenError.value?.path || "");
+const selectedPath = ref("");
 const breadcrumbSegments = computed<RepositoryBreadcrumbSegment[]>(() => {
   const rootLabel = props.context.displayName || t("repository.title");
   const root = { directoryPath: "", label: rootLabel, title: props.context.repositoryRoot || rootLabel };
@@ -317,7 +320,7 @@ const workspaceTreeNodes = computed<RepositoryFileTreeNode[]>(() => {
       kind: entry.kind,
       depth: 0,
       selectable: true,
-      active: entry.kind === "file" && activeTab.value?.path === entry.path,
+      active: entry.path === selectedPath.value,
     }));
   }
   return flattenLoadedDirectories(pickerRootPath.value);
@@ -435,7 +438,8 @@ watch(openBreadcrumbIndex, (index) => {
   if (index !== undefined) scrollBreadcrumbTo(0);
 });
 
-watch(currentFilePath, () => {
+watch(currentFilePath, (path) => {
+  if (path) selectedPath.value = path;
   if (!breadcrumbExpanded.value && openBreadcrumbIndex.value === undefined) scrollBreadcrumbTo(0);
 }, { immediate: true });
 
@@ -497,6 +501,7 @@ watch(openBreadcrumbIndex, (index) => {
 });
 
 async function loadWorkspace() {
+  selectedPath.value = "";
   const revision = ++loadRevision.value;
   loadingWorkspace.value = true;
   workspaceLoadError.value = undefined;
@@ -552,7 +557,7 @@ function flattenLoadedDirectories(path = "", depth = 0, result: RepositoryFileTr
       expandable: entry.traversable,
       expanded: entry.traversable && expandedPaths.value.has(entry.path),
       selectable: entry.kind === "file",
-      active: entry.kind === "file" && activeTab.value?.path === entry.path,
+      active: entry.path === selectedPath.value,
     });
     if (entry.traversable && expandedPaths.value.has(entry.path)) flattenLoadedDirectories(entry.path, depth + 1, result);
   }
@@ -605,6 +610,7 @@ function parentPath(relativePath: string) {
 }
 
 async function openFile(entry: RepositoryDirectoryEntry | { path: string; line?: number }) {
+  selectedPath.value = entry.path;
   const revision = ++fileOpenRevision;
   const id = `file:${entry.path}`;
   const line = "line" in entry ? entry.line : undefined;

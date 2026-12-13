@@ -1113,8 +1113,8 @@ watch(() => props.busy, (busy) => {
       @scroll="updateHorizontalOverflowFromEvent"
       @wheel="scrollHorizontalOverflow"
     >
-      <figure v-for="attachment in attachments" :key="attachment.id" :class="{ 'ai-session-composer__file': attachment.kind === 'file' }">
-        <ContextMenu v-if="attachment.kind === 'image'">
+      <figure v-for="attachment in attachments" :key="attachment.id" :class="{ 'ai-session-composer__file': attachment.kind === 'file' || !(attachment.previewUrl || attachment.dataUrl) }">
+        <ContextMenu v-if="attachment.kind === 'image' && (attachment.previewUrl || attachment.dataUrl)">
           <ContextMenuTrigger as-child>
             <button
               type="button"
@@ -1128,7 +1128,7 @@ watch(() => props.busy, (busy) => {
           </ContextMenuTrigger>
           <ContextMenuContent>
             <ContextMenuItem @select="copyAttachmentImage(attachment)">
-              <Copy :size="15" />
+              <Copy />
               <span>{{ t("sessions.composer.copyImage") }}</span>
             </ContextMenuItem>
           </ContextMenuContent>
@@ -1395,12 +1395,12 @@ watch(() => props.busy, (busy) => {
               :data-danger="option.danger || undefined"
               @select="permissionMode = option.value"
             >
-              <component :is="option.icon" :size="18" />
+              <component :is="option.icon" />
               <span class="ai-session-permission-menu__copy">
                 <strong>{{ option.label }}</strong>
                 <small>{{ option.description }}</small>
               </span>
-              <Check v-if="permissionMode === option.value" class="ai-session-permission-menu__check" :size="16" />
+              <Check v-if="permissionMode === option.value" class="ai-session-permission-menu__check" />
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -1425,7 +1425,7 @@ watch(() => props.busy, (busy) => {
                 class="ai-session-session-trigger-menu__item"
                 :disabled="sessionTriggersBusy || sessionTriggersCanMutate === false"
               >
-                <Zap :size="15" />
+                <Zap />
                 <span class="ai-session-session-trigger-menu__copy">
                   <strong>{{ trigger.name }}</strong>
                   <small>{{ sessionTriggerStateLabel(trigger.state) }}</small>
@@ -1453,7 +1453,7 @@ watch(() => props.busy, (busy) => {
                   :disabled="sessionTriggersBusy || sessionTriggersCanMutate === false || !template.templateId"
                   @select="template.templateId && emit('applySessionTriggerTemplate', template.templateId)"
                 >
-                  <Zap :size="15" />
+                  <Zap />
                   <span>{{ template.name }}</span>
                 </DropdownMenuItem>
               </DropdownMenuSubContent>
@@ -2113,10 +2113,6 @@ watch(() => props.busy, (busy) => {
   gap: 2px;
 }
 
-.ai-session-session-trigger-menu__item {
-  gap: 8px;
-}
-
 .ai-session-session-trigger-menu__delete {
   display: inline-flex;
   width: 22px;
@@ -2275,7 +2271,6 @@ watch(() => props.busy, (busy) => {
 :global(.ai-session-permission-menu__item) {
   min-height: 58px;
   align-items: flex-start;
-  gap: 10px;
   border-radius: 10px;
   padding: 9px 10px;
 }

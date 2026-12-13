@@ -10,8 +10,10 @@
       <small>{{ directoryLoadError.path }}</small>
       <RepositoryErrorNotice :error="directoryLoadError.error" :fallback="t('repository.errors.directoryLoad')" />
     </div>
-    <RepositoryFileTree :label="t('repository.workspace.explorer')" :nodes="nodes" @select="$emit('select', $event)" @toggle="$emit('toggle', $event)" />
-    <div v-if="!nodes.length" class="repository-workspace-picker-empty">{{ t(searchQuery ? "repository.workspace.noSearchResults" : "repository.workspace.empty") }}</div>
+    <RepositoryFileTree :label="t('repository.workspace.explorer')" :nodes="nodes" :view="view"
+      @highlight="$emit('highlight', $event)" @select="$emit('select', $event)" @enter-directory="$emit('select', $event)"
+      @toggle="$emit('toggle', $event)" @rename="$emit('rename', $event)" />
+    <div v-if="!nodes.length" class="repository-workspace-picker-empty">{{ t(searchQuery ? "repository.workspace.noSearchResults" : view ? "repository.fileManager.empty" : "repository.workspace.empty") }}</div>
     <div v-if="searchTruncated" class="repository-workspace-picker-note">{{ t("repository.workspace.searchTruncated") }}</div>
   </template>
 </template>
@@ -21,11 +23,13 @@ import { LoaderCircle } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 import RepositoryErrorNotice from "./RepositoryErrorNotice.vue";
 import RepositoryFileTree, { type RepositoryFileTreeNode } from "./RepositoryFileTree.vue";
+import type { ExplorerView } from "./fileExplorer";
 
 defineProps<{
   directoryLoadError?: { path: string; error: unknown };
   loading: boolean;
   nodes: RepositoryFileTreeNode[];
+  view?: ExplorerView;
   searchError?: unknown;
   searching: boolean;
   searchQuery: string;
@@ -34,8 +38,10 @@ defineProps<{
 }>();
 
 defineEmits<{
+  highlight: [node: RepositoryFileTreeNode];
   select: [node: RepositoryFileTreeNode];
   toggle: [node: RepositoryFileTreeNode];
+  rename: [node: RepositoryFileTreeNode];
 }>();
 
 const { t } = useI18n();

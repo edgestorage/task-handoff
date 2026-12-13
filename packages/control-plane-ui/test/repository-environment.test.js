@@ -264,8 +264,8 @@ test("Repository workspace opens as a session tab with a floating searchable fil
   assert.match(workspace, /<RepositoryFilePicker/);
   assert.match(workspace, /class="repository-workspace-path"/);
   assert.match(workspace, /v-for="\(segment, index\) in breadcrumbSegments"[\s\S]*:open="openBreadcrumbIndex === index"/);
-  assert.match(workspace, /<ChevronRight\s+v-if="index"/);
-  assert.match(workspace, /updateBreadcrumbPicker\(index, segment, \$event\)/);
+  assert.match(workspace, /<RepositoryFilePicker\s+v-if="index"[\s\S]*class="repository-workspace-path-separator"[\s\S]*<ChevronRight/);
+  assert.match(workspace, /updateBreadcrumbPicker\(index, breadcrumbSegments\[index - 1\], \$event\)/);
   assert.match(workspace, /@wheel="scrollBreadcrumb"/);
   assert.match(workspace, /element\.scrollLeft \+= event\.deltaY/);
   assert.match(workspace, /scrollbar-width: none/);
@@ -290,7 +290,7 @@ test("Repository workspace opens as a session tab with a floating searchable fil
   const expandedBreadcrumbRule = workspace.match(/\[data-picker-open\] \.repository-workspace-path-segment\[data-collapsed="true"\],[\s\S]*?\{([^}]*)\}/);
   assert.ok(expandedBreadcrumbRule, "collapsed breadcrumb group must expand on hover");
   assert.doesNotMatch(expandedBreadcrumbRule[1], /background/);
-  assert.match(workspace, /searchRuntimeFiles\(target\.value, pickerRootPath\.value \|\| runtimeRoot\.value, query, 100/);
+  assert.match(workspace, /searchRuntimeFiles\(target\.value, path, value\.trim\(\), 100/);
   assert.match(workspace, /function flattenLoadedDirectories/);
   assert.match(workspace, /function revealDirectory/);
   assert.doesNotMatch(workspace, /repository-workspace-sidebar|startSidebarResize|sidebarWidth/);
@@ -303,20 +303,12 @@ test("Repository workspace opens as a session tab with a floating searchable fil
   assert.match(workspace, /emit\("openChanges", \{ initialView: "changes", page: "changes-review"/);
   assert.match(workspace, /<RepositoryFilePreview :content="activeTab\.content" :line="activeTab\.line" :path="activeTab\.path"/);
   assert.doesNotMatch(workspace, /<textarea|writeRepositoryFile|saveFile\(|activeTab\.draft/);
-  assert.match(fileEditor, /highlightSource\(props\.content, language\.value\)/);
-  assert.match(fileEditor, /<ScrollArea ref="previewRoot" type="always" class="repository-file-preview-scroll">/);
-  assert.match(fileEditor, /data-task-handoff-scroll-viewport/);
-  assert.match(fileEditor, /viewport\.scrollTop/);
-  assert.match(fileEditor, /repository-file-preview-scroll :deep\(\[data-task-handoff-scroll-viewport\]/);
-  assert.match(fileEditor, /<div class="repository-file-preview-gutter" aria-hidden="true">/);
-  assert.match(fileEditor, /repository-file-preview-gutter-numbers/);
-  assert.match(fileEditor, /const lineNumbers = computed\(\(\) => \{/);
-  assert.match(fileEditor, /function lineNumberSequence\(from: number, to: number\)/);
-  assert.match(fileEditor, /function measureLineHeight\(\) \{[\s\S]*?gutterLines\.value\?\.getBoundingClientRect\(\)\.height[\s\S]*?height \/ lineCount\.value/);
-  assert.match(fileEditor, /\.repository-file-preview-gutter-lines \{ display: block; \}/);
-  assert.match(fileEditor, /\.repository-file-preview-gutter \{[^}]*position: sticky;[^}]*left: 0;[^}]*\}/);
-  assert.match(fileEditor, /\.repository-file-preview-gutter-numbers \{[^}]*display: block; white-space: pre;/);
-  assert.match(fileEditor, /\.repository-file-preview-scroll :deep\(\[data-task-handoff-scroll-viewport\] > div\) \{[^}]*display: flex;/);
+  assert.match(fileEditor, /<ScrollArea type="auto" :horizontal="!wrapped"/);
+  assert.match(fileEditor, /data-orientation="horizontal"[^{}]+data-task-handoff-scroll-viewport[^{}]+\{ height: calc\(100% - /);
+  assert.match(fileEditor, /white-space: pre-wrap; overflow-wrap: anywhere/);
+  assert.match(fileEditor, /content: attr\(data-line\); position: sticky; left: 0;[^}]*user-select: none/);
+  assert.match(fileEditor, /cursor: text; -webkit-user-select: text; user-select: text/);
+  assert.doesNotMatch(fileEditor, /measureLineHeight|lineNumberSequence|contenteditable/);
   assert.match(sourceLanguage, /tsx: "typescript"/);
   assert.doesNotMatch(workspace, /stageRepositoryPaths|unstageRepositoryPaths|discardRepositoryWorktree|commitRepositoryIndex/);
   assert.doesNotMatch(workspace, /repository-workspace-tabs|role="tablist"|data-repository-tab/);
@@ -386,11 +378,11 @@ test("Repository file actions keep previews read-only and refresh stale server c
     source("api/repository.ts"),
   ]);
 
-  assert.match(workspace, /repository\.workspace\.newFileTitle/);
-  assert.match(workspace, /repository\.workspace\.renameTitle/);
-  assert.match(workspace, /repository\.workspace\.deleteTitle/);
+  assert.match(workspace, /repository\.fileManager\.newTitle/);
+  assert.match(workspace, /repository\.fileManager\.renameTitle/);
+  assert.match(workspace, /repository\.fileManager\.deleteTitle/);
   assert.match(workspace, /confirm: true/);
-  assert.match(workspace, /refreshOpenFiles\(\)/);
+  assert.match(workspace, /refreshOpenFile\(tab\)/);
   assert.match(workspace, /Object\.assign\(tab, await getRuntimeFile\(target\.value, tab\.path\)\)/);
   assert.doesNotMatch(workspace, /draft|staleServer|writeRepositoryFile/);
   assert.match(repositoryApi, /postUrlData<RuntimeFileMutationResult>\(`\$\{runtimeFileBasePath\(target\)\}\/files`/);
@@ -565,7 +557,7 @@ test("Repository file manager stays usable without a Git worktree", async () => 
 
   // Browsing and file mutations only need the server-resolved workspace root.
   assert.match(workspace, /const gitBacked = computed\(\(\) => props\.context\.availability === "available"\s*&& Boolean\(props\.context\.repositoryRoot\)\s*&& runtimePathWithin\(props\.context\.repositoryRoot!, currentDirectoryPath\.value\)\)/);
-  assert.match(workspace, /gitBacked\.value \? getRepositoryChanges\(target\.value\) : Promise\.resolve\(undefined\)/);
+  assert.match(workspace, /if \(gitBacked\.value\) void refreshRepositoryState\(\)/);
   assert.match(workspace, /<DropdownMenuItem v-if="gitBacked" @select="openChangesReview">/);
   assert.match(workspace, /expectedSnapshotId: listing\.snapshotId/);
   assert.match(workspaceTab, /<RepositoryWorkspace[\s\S]*:context="contextQuery\.data\.value"/);

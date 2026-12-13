@@ -10,7 +10,7 @@ import { createControlPlaneI18nForTest } from "../src/i18n/testing.ts";
 const root = new URL("../src/", import.meta.url);
 const read = (path) => fs.readFileSync(new URL(path, root), "utf8");
 
-test("queued messages render attachment names even without text", async (context) => {
+test("queued messages show names without text and only preview images with a message ID", async (context) => {
   const server = await createServer({
     appType: "custom",
     logLevel: "silent",
@@ -20,18 +20,19 @@ test("queued messages render attachment names even without text", async (context
   context.after(() => server.close());
   const { default: AiSessionQueue } = await server.ssrLoadModule("/src/components/ai-session/AiSessionQueue.vue");
   const items = [
-    { id: "queue-image", message: "", names: ["screenshot.png", "notes.txt"] },
+    { id: "queue-image", messageId: "message-1", message: "", names: ["screenshot.png", "notes.txt"] },
     { id: "queue-report", message: "", names: ["report.pdf"] },
-    { id: "queue-mixed", message: "Review this", names: ["data.csv"] },
+    { id: "queue-mixed", message: "Review this", names: ["data.csv", "legacy.png"] },
     { id: "queue-text", message: "Text only", names: [] },
-  ].map(({ id, message, names }) => ({
+  ].map(({ id, messageId, message, names }) => ({
     id,
+    messageId,
     message,
     status: "queued",
-    attachments: names.map((name) => ({ id: `${id}-${name}`, name })),
+    attachments: names.map((name) => ({ id: `${id}-${name}`, name, kind: name.endsWith(".png") ? "image" : "file" })),
   }));
   const app = createSSRApp({
-    render: () => h(AiSessionQueue, { queue: { revision: 1, pendingCount: items.length, items } }),
+    render: () => h(AiSessionQueue, { instanceId: "instance-1", sessionId: "session-1", queue: { revision: 1, pendingCount: items.length, items } }),
   });
   app.use(createControlPlaneI18nForTest());
 
@@ -39,9 +40,11 @@ test("queued messages render attachment names even without text", async (context
   const rows = [...html.matchAll(/<article\b[^>]*>([\s\S]*?)<\/article>/g)].map((match) => match[1]);
   assert.equal(rows.length, 4);
   assert.match(rows[0], />screenshot\.png<.*>notes\.txt</s);
+  assert.match(rows[0], /<button[^>]*aria-haspopup="dialog"[^>]*>.*>screenshot\.png<.*?<\/button>.*>notes\.txt</s);
+  assert.equal(html.match(/aria-haspopup="dialog"/g)?.length, 1);
   assert.match(rows[1], />report\.pdf</);
   assert.doesNotMatch(rows[0] + rows[1], /<p\b[^>]*>\s*<\/p>/);
-  assert.match(rows[2], />Review this<.*>data\.csv</s);
+  assert.match(rows[2], />Review this<.*>data\.csv<.*>legacy\.png</s);
   assert.match(rows[3], />Text only</);
   assert.doesNotMatch(rows[3], /<ul\b/);
 });

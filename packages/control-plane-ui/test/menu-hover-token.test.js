@@ -15,7 +15,7 @@ function ruleBody(source, selector) {
   return source.slice(open + 1, close);
 }
 
-const sharedMenuItems = [
+const actionMenuItems = [
   "components/ui/dropdown-menu/DropdownMenuItem.vue",
   "components/ui/dropdown-menu/DropdownMenuSubTrigger.vue",
   "components/ui/dropdown-menu/DropdownMenuCheckboxItem.vue",
@@ -24,9 +24,41 @@ const sharedMenuItems = [
   "components/ui/context-menu/ContextMenuSubTrigger.vue",
   "components/ui/context-menu/ContextMenuCheckboxItem.vue",
   "components/ui/context-menu/ContextMenuRadioItem.vue",
+];
+
+const sharedMenuItems = [
+  ...actionMenuItems,
   "components/ui/select/SelectItem.vue",
   "components/ui/command/CommandItem.vue",
 ];
+
+test("dropdown and context menu items share 14px icons and a 6px horizontal gap", () => {
+  const styles = read("styles/app.css");
+  assert.match(ruleBody(styles, ":root {"), /--control-plane-menu-icon-size: 14px;/);
+  assert.match(ruleBody(styles, ":root {"), /--control-plane-menu-icon-gap: 6px;/);
+  assert.match(ruleBody(styles, ".control-plane-menu-item {"), /column-gap: var\(--control-plane-menu-icon-gap\);/);
+  const icons = ruleBody(styles, ".control-plane-menu-item > :is(svg, .ai-agent-icon)");
+  assert.match(icons, /width: var\(--control-plane-menu-icon-size\);/);
+  assert.match(icons, /height: var\(--control-plane-menu-icon-size\);/);
+  for (const path of actionMenuItems) {
+    const source = read(path);
+    assert.match(source, /\bcontrol-plane-menu-item\b/, path);
+    assert.doesNotMatch(source, /\bgap-2\b|\[&>svg\]:size-4/, path);
+  }
+});
+
+test("instance, settings and file menus leave icon spacing to the shared menu item", () => {
+  for (const [path, selector] of [
+    ["apps/control-plane/shared/InstanceActionMenu.css", ".instance-action-menu .instance-action-item {"],
+    ["apps/control-plane/ControlPlaneWorkbench.css", ".control-plane-instance-menu .control-plane-instance-menu-item)"],
+    ["apps/control-plane/ControlPlaneWorkbench.css", ".control-plane-settings-menu .control-plane-settings-menu-item)"],
+    ["apps/control-plane/settings/SettingsModal.vue", ".node-add-menu-item)"],
+    ["apps/control-plane/settings/NodeDetailPanel.vue", ".node-detail-action-item)"],
+    ["apps/control-plane/instance-detail/RepositoryWorkspace.vue", '.repository-row-menu-scroll :deep([role="menuitem"])'],
+  ]) {
+    assert.doesNotMatch(ruleBody(read(path), selector), /\bgap:/, path);
+  }
+});
 
 test("shared menu primitives highlight with the hover surface token", () => {
   for (const path of sharedMenuItems) {

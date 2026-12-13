@@ -68,6 +68,7 @@
           :tool-activity-windows="toolActivityWindows"
           :supports-tool-activity="supportsToolActivity"
           :runtime-path-access="runtimePathAccess"
+          :runtime-files-supported="runtimeFilesSupported"
           :reference-action="referenceAction"
           @edit-queued-message="$emit('editQueuedMessage', $event)"
           @open-file="$emit('openFile', $event)"
@@ -116,6 +117,7 @@
         :activity-unavailable="!supportsToolActivity"
         :defer-activity-expansion="mode === 'compact'"
         :runtime-path-access="runtimePathAccess"
+        :runtime-files-supported="runtimeFilesSupported"
         @layout-will-change="$emit('layoutWillChange')"
         @layout-committed="$emit('layoutCommitted')"
         @load-activity-history="$emit('loadTurnTimeline', selectedTurn?.id || '')"
@@ -198,6 +200,7 @@ const props = withDefaults(defineProps<{
   toolActivityWindows?: Record<string, AiSessionToolActivityWindowState>;
   supportsToolActivity?: boolean;
   runtimePathAccess?: "desktop-local";
+  runtimeFilesSupported?: boolean;
   referenceAction?: (reference: AiSessionReference) => AiSessionMentionReferenceAction | undefined;
 }>(), {
   activityInteractive: true,
@@ -209,6 +212,7 @@ const props = withDefaults(defineProps<{
   approvalDecisions: () => ["allow", "deny", "skip"],
   fileLinks: false,
   detailState: "ready",
+  runtimeFilesSupported: false,
   selectedTurnState: () => ({ status: "ready", items: [] }),
   turnBodiesReady: true,
   turnTimelines: () => ({}),

@@ -435,10 +435,6 @@
   grid-template-rows: minmax(0, 1fr) auto;
 }
 
-.session-preview[data-state="online"] {
-  border-color: var(--brand-accent-muted);
-}
-
 .session-pane-layout {
   position: relative;
   display: grid;
@@ -803,7 +799,7 @@
 }
 
 .session-preview[data-state="online"] {
-  border-color: var(--brand-accent);
+  border-color: var(--line);
 }
 
 .session-preview-toolbar,

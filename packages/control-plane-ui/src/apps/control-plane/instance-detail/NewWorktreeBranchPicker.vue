@@ -31,7 +31,7 @@
             <GitBranch :size="14" />
             <span :title="node.branch.name">{{ node.label }}</span>
             <small v-if="showDetached && node.branch.worktreeCheckout === 'detached'">{{ t("sessions.panel.detached") }}</small>
-            <Check v-if="modelValue === node.branch.name" :size="15" />
+            <Check v-if="modelValue === node.branch.name" />
           </template>
         </DropdownMenuItem>
         <p v-if="!visibleBranches.length" class="new-worktree-empty">{{ t("sessions.panel.noBranches") }}</p>
@@ -186,9 +186,8 @@ function toggleFolder(event: Event, id: string) {
 .new-worktree-search::placeholder { color: var(--text-muted); }
 .new-worktree-empty { display: grid; min-height: 72px; place-items: center; margin: 0; color: color-mix(in srgb, var(--text-muted) 72%, transparent); font-size: 12px; font-weight: 400; text-align: center; }
 
-:global(.new-worktree-branch-item) { display: flex; min-height: 30px; align-items: center; gap: 6px; border-radius: 6px; color: var(--control-plane-menu-text); font-size: 12px; font-weight: 500; line-height: 1; padding: 0 8px; }
+:global(.new-worktree-branch-item) { display: flex; min-height: 30px; align-items: center; border-radius: 6px; color: var(--control-plane-menu-text); font-size: 12px; font-weight: 500; line-height: 1; padding: 0 8px; }
 :global(.new-worktree-branch-item > span) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-:global(.new-worktree-branch-item > svg) { width: 13px; height: 13px; }
 :global(.new-worktree-branch-item.is-folder) { color: var(--text-muted); }
 :global(.new-worktree-branch-item small) { margin-left: auto; color: var(--text-muted); font-size: 12px; font-weight: 400; }
 :global(.new-worktree-branch-item:hover),

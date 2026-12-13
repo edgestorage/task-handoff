@@ -76,7 +76,7 @@
               <DropdownMenu v-else>
                 <DropdownMenuTrigger as-child><Button variant="ghost" size="icon" :aria-label="t('settings.imageRegistry.moreActions')" :disabled="deletingImageId === image.id"><MoreHorizontal :size="16" /></Button></DropdownMenuTrigger>
                 <DropdownMenuContent align="end" :side-offset="6">
-                  <DropdownMenuItem class="text-destructive focus:text-destructive" @select="deleteTarget = image"><Trash2 :size="14" /><span>{{ t("common.actions.delete") }}</span></DropdownMenuItem>
+                  <DropdownMenuItem class="text-destructive focus:text-destructive" @select="deleteTarget = image"><Trash2 /><span>{{ t("common.actions.delete") }}</span></DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>

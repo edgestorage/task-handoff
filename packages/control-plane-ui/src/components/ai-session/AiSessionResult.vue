@@ -15,6 +15,8 @@
           :busy="busy"
           :can-interrupt="canInterrupt"
           :can-pause="canPauseQueue"
+          :instance-id="instanceId"
+          :session-id="session.id"
           :queue="session.queue"
           :tone="tone"
           @edit-queued-message="$emit('editQueuedMessage', $event)"
@@ -56,7 +58,7 @@
       <ContextMenu v-if="displayContent" v-model:open="responseMenuOpen">
         <ContextMenuTrigger as-child>
           <section class="ai-session-detail-response" :class="{ 'ai-session-detail-response-active': active }" @contextmenu="handleResponseContextMenu">
-            <AiSessionStreamingMarkdown :code-tools="markdownCodeTools" :content="responseContent" :file-links="fileLinks" :instance-id="instanceId" :is-latest="isLatest" :provider-turn-id="providerTurnId" :runtime-cwd="session.cwd" :runtime-path-access="runtimePathAccess" :session-id="session.id" :turn-id="turnId" @open-file="$emit('openFile', $event)" />
+            <AiSessionStreamingMarkdown :code-tools="markdownCodeTools" :content="responseContent" :file-links="fileLinks" :instance-id="instanceId" :is-latest="isLatest" :provider-turn-id="providerTurnId" :runtime-cwd="session.cwd" :runtime-path-access="runtimePathAccess" :runtime-files-supported="runtimeFilesSupported" :session-id="session.id" :turn-id="turnId" @open-file="$emit('openFile', $event)" />
           </section>
         </ContextMenuTrigger>
         <ContextMenuContent class="ai-session-response-context-menu">
@@ -154,6 +156,7 @@ const props = withDefaults(defineProps<{
   retryWarning?: string;
   providerTurnId?: string;
   runtimePathAccess?: "desktop-local";
+  runtimeFilesSupported?: boolean;
   turnId?: string;
   turnStartedAt?: string;
   turnEndedAt?: string;
@@ -178,6 +181,7 @@ const props = withDefaults(defineProps<{
   approvalDecisions: () => ["allow", "deny", "skip"],
   fileLinks: false,
   isLatest: false,
+  runtimeFilesSupported: false,
   responseContent: "",
   showQueue: false,
   retryWarning: "",
@@ -525,7 +529,6 @@ const displayContent = computed(() => streamingContent.value || props.responseCo
 :global(.ai-session-response-context-menu [role="menuitem"]) {
   display: flex;
   align-items: center;
-  gap: 8px;
   min-height: 32px;
   border-radius: 5px;
   color: inherit;

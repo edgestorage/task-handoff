@@ -115,7 +115,7 @@
                       <FileText :size="14" /><span class="story-tree-item-copy" :class="{ 'story-tree-item-detail': treeViewMode === 'detailed' }"><strong>{{ document.title }}</strong><small v-if="treeViewMode === 'detailed'">{{ document.storyPath }}</small></span><small v-if="treeViewMode === 'compact'" class="story-tree-item-hint" aria-hidden="true">{{ document.storyPath }}</small>
                     </button>
                   </ContextMenuTrigger>
-                  <DocumentTreeContextMenu :disabled="Boolean(story.archivedAt)" @open="selectDocument(story, document.storyPath)" @download="downloadDocument(story, document.storyPath)" @rename="renameDocument(story, document.storyPath, document.title)" @delete="deleteDocument(story, document.storyPath)" />
+                  <DocumentTreeContextMenu :disabled="Boolean(story.archivedAt)" @open="selectDocument(story, document.storyPath)" @download="downloadDocument(story, document.storyPath)" @rename="openDocumentRename(story, document)" @delete="deleteDocument(story, document.storyPath)" />
                 </ContextMenu>
                 <button v-if="hasMoreTreeDocuments(story)" type="button" class="story-tree-more-documents" @click="showAllTreeDocuments(story)">{{ t("stories.moreDocuments") }}</button>
                 <TransitionGroup name="story-session-tree" tag="div" class="story-session-tree-list">
@@ -250,7 +250,7 @@
         <template v-else-if="selectedResource?.kind === 'document'">
           <header class="story-content-header">
             <div class="story-content-title"><h2>{{ selectedResource.document.title }}</h2><small>{{ selectedResource.document.storyPath }}</small></div>
-            <div class="story-content-actions"><a class="story-content-download" :href="downloadUrl(selectedResource.story, selectedResource.document.storyPath)" :download="selectedResource.document.storyPath.split('/').pop()"><Download :size="14" /> {{ t("common.actions.download") }}</a><Button variant="outline" size="sm" :disabled="Boolean(selectedResource.story.archivedAt)" @click="renameDocument(selectedResource.story, selectedResource.document.storyPath, selectedResource.document.title)">{{ t("common.actions.rename") }}</Button><Button variant="outline" size="sm" :disabled="Boolean(selectedResource.story.archivedAt)" @click="deleteDocument(selectedResource.story, selectedResource.document.storyPath)">{{ t("common.actions.delete") }}</Button></div>
+            <div class="story-content-actions"><a class="story-content-download" :href="downloadUrl(selectedResource.story, selectedResource.document.storyPath)" :download="selectedResource.document.storyPath.split('/').pop()"><Download :size="14" /> {{ t("common.actions.download") }}</a><Button variant="outline" size="sm" :disabled="Boolean(selectedResource.story.archivedAt)" @click="openDocumentRename(selectedResource.story, selectedResource.document)">{{ t("common.actions.rename") }}</Button><Button variant="outline" size="sm" :disabled="Boolean(selectedResource.story.archivedAt)" @click="deleteDocument(selectedResource.story, selectedResource.document.storyPath)">{{ t("common.actions.delete") }}</Button></div>
           </header>
           <div v-if="previewLoading" class="story-content-state">{{ t("stories.loadingDocument") }}</div>
           <div v-else-if="previewError" class="story-content-state story-error">{{ previewError }}</div>
@@ -478,6 +478,11 @@
     @update:open="(open) => !open && (pendingBusyFork = undefined)"
     @confirm="confirmBusyFork"
   />
+  <StoryDocumentRenameDialog
+    :target="documentRenameTarget"
+    @close="documentRenameTarget = undefined"
+    @renamed="load"
+  />
 
   <Dialog v-model:open="editorOpen">
     <DialogContent class="story-editor-dialog story-details-dialog"><DialogHeader class="story-dialog-header story-details-header"><div>
@@ -638,6 +643,7 @@ import { aiSessionStoryTarget, type AiSessionStoryTarget } from "../../../compon
 import StoryTreeContextMenu from "./StoryTreeContextMenu.vue";
 import { closeAiSessionBatch } from "../closeAiSessionBatch";
 import DocumentTreeContextMenu from "./DocumentTreeContextMenu.vue";
+import StoryDocumentRenameDialog from "./StoryDocumentRenameDialog.vue";
 import StoryActionEditorContent from "./StoryActionEditorContent.vue";
 import StoryActionAutomations from "./StoryActionAutomations.vue";
 import StoryDecisionPanel from "./StoryDecisionPanel.vue";
@@ -899,6 +905,7 @@ const storyPausedNodeIds = computed(() => storyCatalog.pausedNodeIds.value);
 const retryingStoryNodeIds = ref<Set<string>>(new Set());
 const retryingUnavailableStoryNodes = computed(() => storyUnavailableNodeIds.value.some((nodeId) => retryingStoryNodeIds.value.has(nodeId)));
 const selectedResource = ref<Resource>(); const expandedStoryKeys = ref(storedExpandedStoryKeys()); const expandedDocumentStoryKeys = ref(new Set<string>()); const error = ref("");
+const documentRenameTarget = ref<{ storyId: string; nodeId: string; document: Story["documents"][number] }>();
 let storyOverviewExit: { finish: () => void; reveal: () => void } | undefined;
 
 function leaveStoryOverview(element: Element, done: () => void) {
@@ -2518,7 +2525,9 @@ async function deleteStory(story: Story) {
     showControlPlaneToast(translateApiError(cause, t, t("stories.errors.deleteFailed")), "error");
   }
 }
-async function renameDocument(story: Story, storyPath: string, title: string) { const next = window.prompt(t("stories.confirm.documentTitle"), title)?.trim(); if (!next || next === title) return; const response = await fetch(`/api/stories/${encodeURIComponent(story.id)}/documents/${encodeURIComponent(storyPath)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ nodeId: story.ownerNodeId, input: { title: next } }) }); if (!response.ok) { error.value = t("stories.errors.renameDocumentFailed"); return; } await load(story.ownerNodeId); const refreshed = stories.value.find((item) => item.id === story.id && item.ownerNodeId === story.ownerNodeId); if (refreshed) selectDocument(refreshed, storyPath); }
+function openDocumentRename(story: Story, document: Story["documents"][number]) {
+  documentRenameTarget.value = { storyId: story.id, nodeId: story.ownerNodeId, document };
+}
 async function deleteDocument(story: Story, storyPath: string) { if (!window.confirm(t("stories.confirm.deleteDocument"))) return; const response = await fetch(`/api/stories/${encodeURIComponent(story.id)}/documents/${encodeURIComponent(storyPath)}`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ nodeId: story.ownerNodeId }) }); if (!response.ok) { error.value = t("stories.errors.deleteDocumentFailed"); return; } await load(story.ownerNodeId); const refreshed = stories.value.find((item) => item.id === story.id && item.ownerNodeId === story.ownerNodeId); if (refreshed) selectStory(refreshed); }
 onBeforeUnmount(() => {
   storyOverviewExit?.finish();
@@ -2554,7 +2563,7 @@ onBeforeUnmount(() => {
 :global(.story-list-options-menu) { display:grid; width:176px; gap:2px; border:1px solid var(--line-strong); border-radius:8px; background:var(--surface-inset); box-shadow:var(--shadow-popover); padding:5px; }
 :global(.story-list-options-label) { color:var(--text-muted); font-size:11px; font-weight:500; line-height:1; padding:7px 8px 5px; }
 :global(.story-list-options-separator) { margin:4px; background:var(--line); }
-:global(.story-list-options-item) { display:flex; align-items:center; gap:7px; width:100%; min-height:30px; border:0; border-radius:6px; background:transparent; color:var(--control-plane-menu-text); cursor:pointer; font-size:12px; font-weight:400; padding:0 8px 0 28px; text-align:left; }
+:global(.story-list-options-item) { display:flex; align-items:center; width:100%; min-height:30px; border:0; border-radius:6px; background:transparent; color:var(--control-plane-menu-text); cursor:pointer; font-size:12px; font-weight:400; padding:0 8px 0 28px; text-align:left; }
 :global(.story-list-options-item:hover),:global(.story-list-options-item:focus-visible),:global(.story-list-options-item[data-highlighted]) { background:var(--surface-hover); color:var(--control-plane-menu-hover-text); outline:none; }
 :global(.story-list-options-item .absolute) { left:8px; width:12px; height:12px; }
 :global(.story-list-options-item .absolute svg) { width:9px; height:9px; }

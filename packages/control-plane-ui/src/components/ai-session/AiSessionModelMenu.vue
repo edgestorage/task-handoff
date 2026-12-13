@@ -19,12 +19,12 @@
               :class="{ 'ai-session-model-menu__item--selected': followSessionSelected }"
               @select="emit('selectFollowSession')"
             >
-              <Bot class="ai-session-model-menu__icon" :size="17" />
+              <Bot class="ai-session-model-menu__icon" />
               <span class="ai-session-model-menu__copy">
                 <strong>{{ followSessionLabel }}</strong>
                 <small v-if="followSessionDescription">{{ followSessionDescription }}</small>
               </span>
-              <Check v-if="followSessionSelected" class="ai-session-model-menu__check" :size="16" />
+              <Check v-if="followSessionSelected" class="ai-session-model-menu__check" />
             </DropdownMenuItem>
             <DropdownMenuSeparator v-if="modelGroups.length || noModelConfigured" />
           </template>
@@ -33,7 +33,7 @@
               class="ai-session-model-menu__item ai-session-model-menu__provider-item"
               @select="emit('openModelSettings')"
             >
-              <Settings class="ai-session-model-menu__icon" :size="17" />
+              <Settings class="ai-session-model-menu__icon" />
               <span class="ai-session-model-menu__copy">
                 <strong>{{ t("sessions.composer.noModelConfigured") }}</strong>
                 <small>{{ t("sessions.composer.openModelSettings") }}</small>
@@ -47,7 +47,7 @@
                 class="ai-session-model-menu__item ai-session-model-menu__provider-item"
                 :class="{ 'ai-session-model-menu__item--selected': selectedModelNameForGroup(group) }"
               >
-                <Waypoints class="ai-session-model-menu__icon" :size="17" />
+                <Waypoints class="ai-session-model-menu__icon" />
                 <span class="ai-session-model-menu__copy">
                   <strong>{{ group.providerName }}</strong>
                   <small v-if="modelGroupSubtitle(group)">{{ modelGroupSubtitle(group) }}</small>
@@ -62,7 +62,7 @@
                   @select="emit('selectModel', { modelEntityId: model.modelEntityId, modelName: model.modelName, modelUpstreamName: model.modelUpstreamName })"
                 >
                   <span class="ai-session-model-menu__copy"><strong>{{ model.modelName }}</strong></span>
-                  <Check v-if="isSelectedModel(model)" class="ai-session-model-menu__check" :size="16" />
+                  <Check v-if="isSelectedModel(model)" class="ai-session-model-menu__check" />
                 </DropdownMenuItem>
               </DropdownMenuSubContent>
             </DropdownMenuSub>
@@ -72,12 +72,12 @@
               :class="{ 'ai-session-model-menu__item--selected': isSelectedModel(group.models[0]) }"
               @select="emit('selectModel', { modelEntityId: group.models[0].modelEntityId, modelName: group.models[0].modelName, modelUpstreamName: group.models[0].modelUpstreamName })"
             >
-              <Waypoints class="ai-session-model-menu__icon" :size="17" />
+              <Waypoints class="ai-session-model-menu__icon" />
               <span class="ai-session-model-menu__copy">
                 <strong>{{ group.providerName }}</strong>
                 <small>{{ group.models[0].modelName }}</small>
               </span>
-              <Check v-if="isSelectedModel(group.models[0])" class="ai-session-model-menu__check" :size="16" />
+              <Check v-if="isSelectedModel(group.models[0])" class="ai-session-model-menu__check" />
             </DropdownMenuItem>
           </template>
         </div>
@@ -86,7 +86,7 @@
         <DropdownMenuSeparator v-if="showFollowSession || noModelConfigured || modelGroups.length" />
         <DropdownMenuSub>
           <DropdownMenuSubTrigger class="ai-session-model-menu__item ai-session-model-menu__provider-item">
-            <BrainCircuit class="ai-session-model-menu__icon" :size="17" />
+            <BrainCircuit class="ai-session-model-menu__icon" />
             <span class="ai-session-model-menu__copy">
               <strong>{{ t("sessions.composer.reasoningEffort") }}</strong>
               <small v-if="reasoningEffortLabel">{{ reasoningEffortLabel }}</small>
@@ -100,7 +100,7 @@
               @select="emit('selectReasoningFollowSession')"
             >
               <span class="ai-session-model-menu__copy"><strong>{{ reasoningFollowSessionLabel }}</strong></span>
-              <Check v-if="reasoningEffort === 'session'" class="ai-session-model-menu__check" :size="16" />
+              <Check v-if="reasoningEffort === 'session'" class="ai-session-model-menu__check" />
             </DropdownMenuItem>
             <DropdownMenuSeparator v-if="reasoningFollowSessionLabel && availableReasoningEfforts.length" />
             <DropdownMenuItem
@@ -111,7 +111,7 @@
               @select="emit('selectReasoningEffort', effort)"
             >
               <span class="ai-session-model-menu__copy"><strong>{{ effort }}</strong></span>
-              <Check v-if="reasoningEffort === effort" class="ai-session-model-menu__check" :size="16" />
+              <Check v-if="reasoningEffort === effort" class="ai-session-model-menu__check" />
             </DropdownMenuItem>
           </DropdownMenuSubContent>
         </DropdownMenuSub>
@@ -237,7 +237,6 @@ function modelGroupSubtitle(group: AiSessionModelGroup) {
 
 :global(.ai-session-model-menu__item) {
   min-height: 42px;
-  gap: 10px;
   border-radius: 6px;
   padding: 7px 9px;
 }
@@ -305,7 +304,6 @@ function modelGroupSubtitle(group: AiSessionModelGroup) {
 
 :global(.ai-session-model-menu--nested .ai-session-model-menu__item) {
   min-height: 32px;
-  gap: 8px;
   padding: 5px 8px;
 }
 

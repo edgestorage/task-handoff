@@ -36,6 +36,44 @@ function selected(state, scope, paths) {
   });
 }
 
+test("mixed changes keep status and rename in their own scope", async (t) => {
+  const fixture = createGitFixture();
+  t.after(() => fs.rmSync(fixture.base, { recursive: true, force: true }));
+  fixture.write("new.txt", "created\n");
+  fixture.git(["add", "new.txt"]);
+  fixture.git(["mv", "tracked.txt", "renamed.txt"]);
+  fixture.write("new.txt", "revised\n");
+  fixture.write("renamed.txt", "revised\n");
+  const { changes } = await services(fixture).resolve();
+  const entry = (file, scope) => changes.entries.find(item => item.path === file && item.scope === scope);
+  assert.equal(entry("new.txt", "staged").status, "added");
+  assert.equal(entry("renamed.txt", "staged").status, "renamed");
+  assert.equal(entry("renamed.txt", "staged").oldPath, "tracked.txt");
+  for (const file of ["new.txt", "renamed.txt"]) {
+    assert.equal(entry(file, "unstaged").status, "modified");
+    assert.equal(entry(file, "unstaged").oldPath, undefined);
+  }
+});
+
+test("stageHunk stages only the requested block and rejects stale snapshots", async (t) => {
+  const fixture = createGitFixture();
+  t.after(() => fs.rmSync(fixture.base, { recursive: true, force: true }));
+  const file = "space [1].txt";
+  const original = Array.from({ length: 25 }, (_, index) => `line ${index}\n`).join("");
+  fixture.write(file, original);
+  fixture.commit();
+  fixture.write(file, original.replace("line 0", "first").replace("line 20", "last"));
+  const { resolve, changes } = services(fixture);
+  const state = await resolve();
+  const diff = await changes.diff("unstaged", file);
+  const request = { file: selected(state, "unstaged", [file])[0], expectedSnapshotId: state.changes.snapshotId, hunkId: diff.lines.filter((line) => line.hunkId)[1].hunkId };
+  await assert.rejects(changes.stageHunk({ ...request, hunkId: "unknown" }), { code: "REPOSITORY_STATE_STALE" });
+  const result = await changes.stageHunk(request);
+  assert.deepEqual(result.changes.entries.map((entry) => entry.lineStats), [{ additions: 1, deletions: 1 }, { additions: 1, deletions: 1 }]);
+  assert.equal(fixture.git(["show", `:${file}`]).trim(), original.replace("line 20", "last").trim());
+  await assert.rejects(changes.stageHunk(request), { code: "REPOSITORY_STATE_STALE" });
+});
+
 test("diff responses match shared Node/Rust byte and binary fixtures", async () => {
   const fixtures = JSON.parse(fs.readFileSync(path.join(__dirname, "../controlled-instance-rs/crates/workspace/tests/fixtures/repository-diff-parity.json"), "utf8"));
   for (const fixture of fixtures) {

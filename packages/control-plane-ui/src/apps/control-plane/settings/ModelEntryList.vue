@@ -28,8 +28,8 @@
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" :side-offset="6">
-            <DropdownMenuItem :disabled="index === 0" @select="moveEntry(index, -1)"><ChevronUp :size="14" /><span>{{ moveUpLabel }}</span></DropdownMenuItem>
-            <DropdownMenuItem :disabled="index === entries.length - 1" @select="moveEntry(index, 1)"><ChevronDown :size="14" /><span>{{ moveDownLabel }}</span></DropdownMenuItem>
+            <DropdownMenuItem :disabled="index === 0" @select="moveEntry(index, -1)"><ChevronUp /><span>{{ moveUpLabel }}</span></DropdownMenuItem>
+            <DropdownMenuItem :disabled="index === entries.length - 1" @select="moveEntry(index, 1)"><ChevronDown /><span>{{ moveDownLabel }}</span></DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
         <label class="model-entry-field">

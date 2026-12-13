@@ -5,16 +5,16 @@
     </ContextMenuTrigger>
     <ContextMenuContent class="ai-session-context-menu">
       <ContextMenuItem v-if="canOpen" class="ai-session-path-group-menu-item" @select="emit('open')">
-        <FolderOpen :size="14" />
+        <FolderOpen />
         <span>{{ t("sessions.panel.openInFileManager") }}</span>
       </ContextMenuItem>
       <ContextMenuItem v-if="canCopy" class="ai-session-path-group-menu-item" @select="emit('copy')">
-        <Copy :size="14" />
+        <Copy />
         <span>{{ t("sessions.actions.copyPath") }}</span>
       </ContextMenuItem>
       <ContextMenuSeparator v-if="canRename && (canCopy || canOpen)" />
       <ContextMenuItem v-if="canRename" class="ai-session-path-group-menu-item" @select="emit('rename')">
-        <Pencil :size="14" />
+        <Pencil />
         <span>{{ t("sessions.panel.renameProject") }}</span>
       </ContextMenuItem>
     </ContextMenuContent>
@@ -43,7 +43,6 @@ const { t } = useI18n();
 
 <style scoped>
 :global(.ai-session-context-menu .ai-session-path-group-menu-item) {
-  gap: 8px;
   font-size: 13px;
 }
 </style>

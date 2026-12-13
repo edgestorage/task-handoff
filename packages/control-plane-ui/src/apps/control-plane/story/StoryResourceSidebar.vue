@@ -52,7 +52,7 @@
             >
               <template v-if="desktopAvailable" #app-actions>
                 <DropdownMenuItem class="app-launch-menu-item story-resource-menu-item" @select="openDesktop">
-                  <Monitor :size="16" />{{ t("instances.remoteDesktop.title") }}
+                  <Monitor />{{ t("instances.remoteDesktop.title") }}
                 </DropdownMenuItem>
               </template>
             </AppLaunchMenuItems>
@@ -60,19 +60,19 @@
             <DropdownMenuSeparator />
             <DropdownMenuLabel>{{ t("stories.resources.repository") }}</DropdownMenuLabel>
             <DropdownMenuItem v-for="option in repositoryOpenOptions" :key="option.key" class="app-launch-menu-item story-resource-menu-item" @select="runOpenOption(option)">
-              <component :is="option.icon" :size="16" />{{ option.label }}
+              <component :is="option.icon" />{{ option.label }}
             </DropdownMenuItem>
             <template v-if="sideChatAvailable">
               <DropdownMenuSeparator />
               <DropdownMenuItem class="app-launch-menu-item story-resource-menu-item" @select="requestSideChat">
-                <MessageCircle :size="16" />{{ t("stories.resources.sideChat") }}
+                <MessageCircle />{{ t("stories.resources.sideChat") }}
               </DropdownMenuItem>
             </template>
             <template v-if="browserAvailable">
               <DropdownMenuSeparator />
               <DropdownMenuLabel>{{ t("sessions.tabs.embeddedBrowser") }}</DropdownMenuLabel>
               <DropdownMenuItem class="app-launch-menu-item story-resource-menu-item" @select="openTargetBrowser()">
-                <Globe2 :size="16" />{{ t("sessions.browser.newTab") }}
+                <Globe2 />{{ t("sessions.browser.newTab") }}
               </DropdownMenuItem>
             </template>
       </StoryResourceAddMenu>
@@ -653,7 +653,7 @@ const noSelectedAiSession = (_instance: InstanceBoardItem, _sessions?: AiSession
 .story-resource-spinner { animation: story-resource-spin 1.1s linear infinite; }
 @keyframes story-resource-spin { to { transform:rotate(360deg); } }
 :global(.story-resource-target-label) { display:flex; align-items:center; gap:6px; min-width:0; }
-:global(.story-resource-target-instance), :global(.story-resource-target-node) { display:inline-flex; align-items:center; gap:5px; min-width:0; }
+:global(.story-resource-target-instance), :global(.story-resource-target-node) { display:inline-flex; align-items:center; gap:var(--control-plane-menu-icon-gap); min-width:0; }
 :global(.story-resource-target-instance > strong), :global(.story-resource-target-node > span) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; letter-spacing:0; }
 :global(.story-resource-target-instance > strong) { font-size:12px; font-weight:500; }
 :global(.story-resource-target-node) { color:var(--text-muted); font-size:12px; font-weight:400; }
@@ -662,8 +662,6 @@ const noSelectedAiSession = (_instance: InstanceBoardItem, _sessions?: AiSession
 :global(.app-launch-menu-item.story-resource-menu-item) { min-height:32px; }
 :global(.app-launch-menu.story-resource-add-menu .app-launch-menu-item) { font-size:13px; font-weight:400; }
 :global(.app-launch-menu.story-resource-add-menu .app-launch-menu-item strong) { font-size:13px; font-weight:400; }
-:global(.app-launch-menu.story-resource-add-menu .app-launch-menu-item > svg),
-:global(.app-launch-menu.story-resource-add-menu .app-launch-menu-item > .ai-agent-icon) { flex:0 0 16px; width:16px; height:16px; }
 .story-resource-instance-status { width:7px; height:7px; flex:0 0 auto; border-radius:50%; background:var(--text-muted); }
 .story-resource-instance-status[data-state="online"] { background:var(--status-success); }
 </style>

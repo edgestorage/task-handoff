@@ -6,7 +6,7 @@
     :disabled="isInstanceActionBusy(instance)"
     @select="emit('runAction', 'start')"
   >
-    <Play :size="14" />
+    <Play />
     <span>{{ activeActionLabel(instance, "start", t("instances.actions.start")) }}</span>
   </component>
   <component
@@ -16,7 +16,7 @@
     :disabled="isInstanceActionBusy(instance)"
     @select="emit('runAction', 'stop')"
   >
-    <Square :size="14" />
+    <Square />
     <span>{{ activeActionLabel(instance, "stop", t("instances.actions.stop")) }}</span>
   </component>
   <component
@@ -26,7 +26,7 @@
     :disabled="isInstanceActionBusy(instance)"
     @select="emit('runAction', 'restart')"
   >
-    <RotateCw :size="14" />
+    <RotateCw />
     <span>{{ activeActionLabel(instance, "restart", t("instances.actions.restart")) }}</span>
   </component>
   <component
@@ -36,36 +36,36 @@
     :disabled="isInstanceActionBusy(instance)"
     @select="emit('runAction', provisioningRetry.action)"
   >
-    <RotateCw :size="14" />
+    <RotateCw />
     <span>{{ activeActionLabel(instance, provisioningRetry.action, provisioningRetry.label) }}</span>
   </component>
   <component :is="itemComponent" class="instance-action-item" @select="emit('openConfigSync', 'import')">
-    <Download :size="14" />
+    <Download />
     <span>{{ t("instances.actions.importConfig") }}</span>
   </component>
   <component :is="itemComponent" class="instance-action-item" :disabled="!canExportConfig(instance)" @select="emit('openConfigSync', 'export')">
-    <Upload :size="14" />
+    <Upload />
     <span>{{ t("instances.actions.exportConfig") }}</span>
   </component>
   <component :is="itemComponent" class="instance-action-item" @select="emit('openSettings')">
-    <Settings :size="14" />
+    <Settings />
     <span>{{ t("navigation.settings") }}</span>
   </component>
   <component :is="itemComponent" class="instance-action-item" @select="emit('openWindow')">
-    <ExternalLink :size="14" />
+    <ExternalLink />
     <span>{{ t("instances.window.openInNewWindow") }}</span>
   </component>
   <component :is="itemComponent" class="instance-action-item" :disabled="instance.runtime?.type !== 'docker' || isInstanceActionBusy(instance)" @select="emit('saveTemplate')">
-    <PackagePlus :size="14" />
+    <PackagePlus />
     <span>{{ t("instances.actions.saveEnvironmentTemplate") }}</span>
   </component>
   <component :is="separatorComponent" class="instance-action-separator" />
   <component :is="itemComponent" class="instance-action-item danger" :disabled="!aiSessionCount(instance) || isInstanceActionBusy(instance) || isClosingAllSessions(instance)" @select="emit('closeAllSessions')">
-    <CircleX :size="14" />
+    <CircleX />
     <span>{{ t(isClosingAllSessions(instance) ? "instances.actions.closingAllSessions" : "instances.actions.closeAllSessions") }}</span>
   </component>
   <component :is="itemComponent" class="instance-action-item danger" :disabled="isInstanceActionBusy(instance)" @select="emit('runAction', 'delete')">
-    <Trash2 :size="14" />
+    <Trash2 />
     <span>{{ activeActionLabel(instance, "delete", t("instances.actions.delete")) }}</span>
   </component>
 </template>

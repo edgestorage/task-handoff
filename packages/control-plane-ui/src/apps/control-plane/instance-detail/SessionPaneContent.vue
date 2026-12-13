@@ -111,7 +111,7 @@
       @open-settings="(instanceId, section) => $emit('openSettings', instanceId, section)"
       @select-ai-session="(instanceId, sessionId) => $emit('selectAiSession', instanceId, sessionId)"
     />
-    <RepositoryChangesReviewTab v-else-if="session?.kind === 'repository' && session.source?.page === 'changes-review'" :instance-id="instance.id" :session="session" @open-workspace="$emit('openRepositoryWorkspace', $event)" />
+    <RepositoryChangesReviewTab v-else-if="session?.kind === 'repository' && session.source?.page === 'changes-review'" :instance-id="instance.id" :session="session" :stage-hunk-supported="supportsRepositoryStageHunk(instance.capabilities)" @open-workspace="$emit('openRepositoryWorkspace', $event)" />
     <RepositoryWorktreesTab v-else-if="session?.kind === 'repository' && session.source?.page === 'worktrees'" :instance-id="instance.id" :move-to-main-supported="supportsRepositoryWorktreeMoveToMain(instance.capabilities)" :session="session" />
     <RepositoryWorkspaceTab v-else-if="session?.kind === 'repository'" :instance-id="instance.id" :path-search-supported="supportsRepositoryPathSearch(instance.capabilities)" :file-content-supported="supportsRepositoryFileContent(instance.capabilities)" :runtime-files-supported="supportsControlledInstanceRuntimeFiles(instance.capabilities)" :runtime-path-access="desktopRuntimePathAccess(instance)" :session="session" @open-workspace="$emit('openRepositoryWorkspace', $event)" />
     <ThMiniAppsCatalog
@@ -164,7 +164,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { supportsControlledInstanceRuntimeFiles, supportsRepositoryFileContent, supportsRepositoryPathSearch, supportsRepositoryWorktreeMoveToMain } from "@task-handoff/protocol/control-plane";
+import { supportsControlledInstanceRuntimeFiles, supportsRepositoryFileContent, supportsRepositoryPathSearch, supportsRepositoryStageHunk, supportsRepositoryWorktreeMoveToMain } from "@task-handoff/protocol/control-plane";
 import type { SupportedLocale } from "../../../i18n/locale";
 import type { ThMiniAppRecord } from "@task-handoff/protocol/th-mini-apps";
 import { CircleAlert, Monitor, Play, Plus, PowerOff, RefreshCw, RotateCw, Square, Terminal } from "@lucide/vue";

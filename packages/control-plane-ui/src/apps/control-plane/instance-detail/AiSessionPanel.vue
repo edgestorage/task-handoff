@@ -66,7 +66,7 @@
                   :data-selected="sessionStatusFilter === option.key ? 'true' : undefined"
                   @select="sessionStatusFilter = option.key"
                 >
-                  <Check v-if="sessionStatusFilter === option.key" :size="13" />
+                  <Check v-if="sessionStatusFilter === option.key" />
                   <span v-else class="session-ai-filter-check-spacer" />
                   <span>{{ option.label }}</span>
                   <strong>{{ option.count }}</strong>
@@ -285,6 +285,7 @@
                       :provider-turn-id="session.activeTurnId"
                       :runtime-cwd="session.cwd"
                       :runtime-path-access="desktopRuntimePathAccess(instance)"
+                      :runtime-files-supported="supportsRuntimeFiles"
                       :session-id="session.id"
                       :turn-id="session.latestTurnRef?.id"
                       @open-file="openMarkdownFile(session, $event)"
@@ -629,7 +630,7 @@
               </DropdownMenuTrigger>
               <DropdownMenuContent class="session-ai-project-menu" align="center" :side-offset="8">
                 <DropdownMenuItem v-for="candidate in creationInstances" :key="candidate.id" class="session-ai-project-item" :disabled="creationInstanceDisabled?.(candidate)" @select="emit('update:creationInstance', candidate.id)">
-                  <Server :size="15" /><span>{{ candidate.name }}</span><Check v-if="candidate.id === instance.id" :size="15" />
+                  <Server /><span>{{ candidate.name }}</span><Check v-if="candidate.id === instance.id" />
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -654,12 +655,12 @@
                 </DropdownMenuTrigger>
                 <DropdownMenuContent class="session-ai-project-menu" align="start" :side-offset="8">
                   <DropdownMenuItem v-for="candidate in creationInstances" :key="candidate.id" class="session-ai-project-item" :disabled="creationInstanceDisabled?.(candidate)" @select="emit('update:creationInstance', candidate.id)">
-                    <Server :size="15" />
+                    <Server />
                     <span class="session-ai-project-folder-copy">
                       <strong>{{ candidate.name }}</strong>
                       <small>{{ instanceStatusLabel(candidate.status) }}</small>
                     </span>
-                    <Check v-if="candidate.id === instance.id" :size="15" />
+                    <Check v-if="candidate.id === instance.id" />
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -693,20 +694,20 @@
                     <template v-for="(group, index) in newSessionFolderGroups" :key="group.id">
                       <DropdownMenuSeparator v-if="index > 0" />
                       <DropdownMenuItem v-for="folder in group.folders" :key="folder.id" class="session-ai-project-item session-ai-project-folder-item" @select="newSessionFolderId = folder.id">
-                        <Sparkles v-if="folder.origin === 'builtin'" :size="15" />
-                        <Folder v-else :size="15" />
+                        <Sparkles v-if="folder.origin === 'builtin'" />
+                        <Folder v-else />
                         <span class="session-ai-project-folder-copy">
                           <strong>{{ nodeLocalFolderDisplayName(folder, locale) }}</strong>
                           <small>{{ folder.path }}</small>
                         </span>
-                        <Check v-if="newSessionFolderId === folder.id" :size="15" />
+                        <Check v-if="newSessionFolderId === folder.id" />
                       </DropdownMenuItem>
                     </template>
                     <p v-if="!newSessionFolderGroups.length" class="session-ai-project-empty">{{ t("sessions.panel.noProjects") }}</p>
                   </ScrollArea>
                   <template v-if="instance.source.type === 'local-folder'">
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem class="session-ai-project-item" @select="openNewProject"><Plus :size="15" /><span>{{ t("sessions.panel.newProject") }}</span></DropdownMenuItem>
+                    <DropdownMenuItem class="session-ai-project-item" @select="openNewProject"><Plus /><span>{{ t("sessions.panel.newProject") }}</span></DropdownMenuItem>
                   </template>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -722,10 +723,10 @@
                 </DropdownMenuTrigger>
                 <DropdownMenuContent class="session-ai-project-menu" align="start" :side-offset="8">
                   <DropdownMenuItem class="session-ai-project-item" @select="selectNewSessionWorkspaceMode('current-folder')">
-                    <Folder :size="14" /><span>{{ t(creationMode === "preset" ? "sessions.panel.currentBranchMode" : "sessions.panel.currentFolderMode") }}</span><Check v-if="newSessionWorkspaceMode === 'current-folder'" :size="15" />
+                    <Folder /><span>{{ t(creationMode === "preset" ? "sessions.panel.currentBranchMode" : "sessions.panel.currentFolderMode") }}</span><Check v-if="newSessionWorkspaceMode === 'current-folder'" />
                   </DropdownMenuItem>
                   <DropdownMenuItem class="session-ai-project-item" :disabled="!canSelectNewSessionWorktreeMode" @select="selectNewSessionWorkspaceMode('worktree')">
-                    <GitBranch :size="14" /><span>{{ t("sessions.panel.worktreeMode") }}</span><Check v-if="newSessionWorkspaceMode === 'worktree'" :size="15" />
+                    <GitBranch /><span>{{ t("sessions.panel.worktreeMode") }}</span><Check v-if="newSessionWorkspaceMode === 'worktree'" />
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -744,16 +745,16 @@
                     <input v-model="newSessionWorktreeQuery" class="session-ai-project-search" :placeholder="t('sessions.panel.searchWorktrees')" :aria-label="t('sessions.panel.searchWorktrees')" />
                     <ScrollArea type="auto" :horizontal="false" class="session-ai-project-list">
                       <DropdownMenuItem v-for="worktree in filteredNewSessionWorktrees" :key="worktree.id" class="session-ai-project-item" :disabled="!worktree.canCreateAiSession" @select="selectNewSessionWorktree(worktree)">
-                        <Boxes :size="14" />
+                        <Boxes />
                         <span :title="newSessionWorktreeLabel(worktree)">{{ newSessionWorktreeLabel(worktree) }}</span>
                         <small>{{ newSessionWorktreeMeta(worktree) }}</small>
-                        <Check v-if="newSessionWorktreeId === worktree.id" :size="15" />
+                        <Check v-if="newSessionWorktreeId === worktree.id" />
                       </DropdownMenuItem>
                       <p v-if="!filteredNewSessionWorktrees.length" class="session-ai-project-empty">{{ t("sessions.panel.noWorktrees") }}</p>
                     </ScrollArea>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem class="session-ai-project-item" @select="openNewSessionWorktreeDialog">
-                      <Plus :size="14" /><span>{{ t("sessions.panel.newWorktree") }}</span>
+                      <Plus /><span>{{ t("sessions.panel.newWorktree") }}</span>
                     </DropdownMenuItem>
                   </template>
                   <template v-else>
@@ -770,11 +771,11 @@
                       >
                         <template v-if="node.kind === 'folder'">
                           <i class="session-ai-branch-tree-toggle" aria-hidden="true"><ChevronRight :class="{ expanded: node.expanded }" :size="9" /></i>
-                          <FolderOpen v-if="node.expanded" :size="14" /><Folder v-else :size="14" /><span>{{ node.label }}</span><small>{{ node.count }}</small>
+                          <FolderOpen v-if="node.expanded" /><Folder v-else /><span>{{ node.label }}</span><small>{{ node.count }}</small>
                         </template>
                         <template v-else>
                           <i class="session-ai-branch-tree-toggle" aria-hidden="true" />
-                          <GitBranch :size="14" /><span :title="node.branch.name">{{ node.label }}</span><small v-if="newSessionBranchDetached(node.branch)">{{ t("sessions.panel.detached") }}</small><Check v-if="newSessionBranch === node.branch.name" :size="15" />
+                          <GitBranch /><span :title="node.branch.name">{{ node.label }}</span><small v-if="newSessionBranchDetached(node.branch)">{{ t("sessions.panel.detached") }}</small><Check v-if="newSessionBranch === node.branch.name" />
                         </template>
                       </DropdownMenuItem>
                     </ScrollArea>
@@ -792,11 +793,11 @@
                 <DropdownMenuContent class="session-ai-project-menu" align="start" :side-offset="8">
                   <DropdownMenuItem v-for="app in aiSessionLaunchableApps" :key="app.id" class="session-ai-project-item" @select="chooseNewSessionApp(app.id)">
                     <AiAgentIcon :agent="agentIcon(app.id)" :size="14" />
-                    <span>{{ app.label }}</span><Check v-if="newSessionApp === app.id" :size="15" />
+                    <span>{{ app.label }}</span><Check v-if="newSessionApp === app.id" />
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem class="session-ai-project-item" @select="emit('openSettings', instance.id, 'apps')">
-                    <Boxes :size="14" aria-hidden="true" />
+                    <Boxes aria-hidden="true" />
                     <span>{{ t("sessions.panel.manageApps") }}</span>
                   </DropdownMenuItem>
                 </DropdownMenuContent>
@@ -970,7 +971,7 @@
                 />
                 <DropdownMenuSub v-if="detailHeadActionsInMenu">
                   <DropdownMenuSubTrigger class="session-ai-detail-actions-menu-item">
-                    <CircleHelp :size="16" />
+                    <CircleHelp />
                     <span>{{ t("sessions.detail.sessionDetails") }}</span>
                   </DropdownMenuSubTrigger>
                   <DropdownMenuSubContent class="session-ai-detail-info-menu">
@@ -988,7 +989,7 @@
                   :disabled="openingAiSessionId === selectedSession.id"
                   @select="openSessionApp(selectedSession)"
                 >
-                  <ExternalLink :size="16" />
+                  <ExternalLink />
                   <span>{{ t("sessions.actions.openApp") }}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem
@@ -996,7 +997,7 @@
                   class="session-ai-detail-actions-menu-item"
                   @select="openSelectedSessionRemoteDesktop"
                 >
-                  <Monitor :size="16" />
+                  <Monitor />
                   <span>{{ t("instances.remoteDesktop.open") }}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem
@@ -1005,7 +1006,7 @@
                   :disabled="launchingApp"
                   @select="openSessionTerminal(selectedSession)"
                 >
-                  <SquareTerminal :size="16" />
+                  <SquareTerminal />
                   <span>{{ t("sessions.actions.openTerminal") }}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem
@@ -1013,7 +1014,7 @@
                   class="session-ai-detail-actions-menu-item"
                   @select="renameSessionTarget = selectedSession"
                 >
-                  <Pencil :size="16" />
+                  <Pencil />
                   <span>{{ t("sessions.actions.rename") }}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem
@@ -1022,7 +1023,7 @@
                   :disabled="markingUnreadSessionId === selectedSession.id"
                   @select="markSessionUnread(selectedSession)"
                 >
-                  <Mail :size="16" />
+                  <Mail />
                   <span>{{ t("sessions.actions.markUnread") }}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem
@@ -1031,12 +1032,12 @@
                   :disabled="isForking(instance.id, selectedSession.id)"
                   @select="forkSession(selectedSession, 'current', selectedForkTurn.id)"
                 >
-                  <Split :size="16" />
+                  <Split />
                   <span>{{ t("sessions.actions.continueFromTurn") }}</span>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem class="session-ai-detail-actions-menu-item danger" :disabled="stoppingAppSessionId === selectedSession.id" @select="closeSession(selectedSession)">
-                  <Square :size="16" />
+                  <Square />
                   <span>{{ t("sessions.actions.closeSession") }}</span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -1128,6 +1129,8 @@
                   :user-messages="displayedPromptSnapshot.userMessages"
                   :open-path="selectedSession.id === displayedPromptSnapshot.sessionId ? (path) => openMarkdownFile(selectedSession, path) : undefined"
                   :reference-action="resourceMentionReferenceAction"
+                  :runtime-cwd="selectedSessionRuntimePath"
+                  :runtime-files-supported="supportsRuntimeFiles"
                 />
               </section>
             </AiSessionPromptTransition>
@@ -1153,6 +1156,7 @@
             :tool-activity-windows="conversationToolActivityWindows"
             :supports-tool-activity="supportsToolActivity"
             :runtime-path-access="desktopRuntimePathAccess(instance)"
+            :runtime-files-supported="supportsRuntimeFiles"
             :reference-action="resourceMentionReferenceAction"
             activity-interactive
             @layout-will-change="beginDetailLayoutAnchor"
@@ -1283,6 +1287,8 @@
               :busy="aiSessionActionBusy"
               :can-pause="canPauseAiSessionQueue"
               :can-interrupt="canInterrupt(selectedSession)"
+              :instance-id="instance.id"
+              :session-id="selectedConversationSession.id"
               placement="composer"
               :queue="selectedConversationSession.queue"
               @edit-queued-message="editQueuedMessage(selectedSession.id, $event)"
@@ -1406,6 +1412,7 @@
                 :provider-turn-id="sessionListPreviewSession.activeTurnId"
                 :runtime-cwd="sessionListPreviewSession.cwd"
                 :runtime-path-access="desktopRuntimePathAccess(instance)"
+                :runtime-files-supported="supportsRuntimeFiles"
                 :session-id="sessionListPreviewSession.id"
                 :turn-id="sessionListPreviewSession.latestTurnRef?.id"
                 @open-file="openMarkdownFile(sessionListPreviewSession, $event)"
@@ -1569,7 +1576,7 @@ import type { StorySessionPreset } from "@task-handoff/protocol/stories";
 import { normalizeAiSessionModelSelectionCapabilities, normalizeAiSessionReasoningEffortCapabilities, supportsAiSessionHistoryResume } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import type { AiSessionWorkspaceSelection, RepositoryAiSessionWorkspace, RepositoryAiSessionWorkspaceBranch, RepositoryWorktree } from "@task-handoff/protocol/repository";
 import { directoryAiSessionProviderCapability, supportsDirectoryBrowserTunnel } from "@task-handoff/protocol/control-plane-directory";
-import { supportsAiSessionAttachmentOnlyMessages, supportsAiSessionMessageMentions, supportsAiSessionQueuePause, supportsAiSessionWorkspaceCheckout, supportsBrowserTunnel } from "@task-handoff/protocol/control-plane";
+import { supportsAiSessionAttachmentOnlyMessages, supportsAiSessionMessageMentions, supportsAiSessionQueuePause, supportsAiSessionWorkspaceCheckout, supportsBrowserTunnel, supportsControlledInstanceRuntimeFiles } from "@task-handoff/protocol/control-plane";
 import { supportsControlledInstanceThMiniAppWidgets } from "@task-handoff/protocol/control-plane";
 import { sharedControlPlaneClient } from "../../../api/sharedClient.ts";
 import { isFeatureEnabled } from "../../../lib/featureFlags";
@@ -1654,6 +1661,7 @@ import { useSessionRemoteDesktopPreviewPresentation } from "./sessionRemoteDeskt
 import { loadAiSessionCreationPreferences, persistAiSessionCreationAgent, persistAiSessionCreationPreferences, preferredAiSessionCreationAgent } from "./aiSessionCreationPreferences";
 import { aiSessionCreationDraftKey, aiSessionMessageText, aiSessionStoryCreationDraftKey, clearAiSessionDraft, loadAiSessionDraftPayload, persistAiSessionDraftPayload } from "../useAiSessionDraft";
 import { useAiSessionAttachmentDraft } from "../useAiSessionAttachmentDraft";
+import { appendRepositoryInput, repositoryComposerKey } from "../repositoryComposer";
 import {
   aiSessionPermissionKey,
   clearAiSessionPermissionMode,
@@ -1835,6 +1843,7 @@ const markdownCodeTools = computed(() => ({
 const instanceStatusLabel = (status: string) => translateStatus(instanceStatusKeys, status, t);
 
 const visibleAiSessions = computed(() => props.instance.aiSessions?.sessions || []);
+const supportsRuntimeFiles = computed(() => supportsControlledInstanceRuntimeFiles(props.instance.capabilities));
 const remoteDesktopAvailableForInstance = computed(() => props.canInteractRemoteDesktop === true && remoteDesktopAvailable(props.instance));
 const sessionListOverlayOpen = ref(false);
 const panelEl = ref<HTMLElement | null>(null);
@@ -2743,9 +2752,10 @@ const goalComposerEdit = ref<{
   previousMentionBindings: AiSessionMentionBinding[];
 }>();
 const newSessionAttachments = useAiSessionAttachmentDraft(newSessionAttachmentDraftKey);
+let attachmentDraftReady = Promise.resolve();
 const messageAttachments = useAiSessionAttachmentDraft(
   computed(() => selectedSession.value?.id || ""),
-  { persistWhen: () => !queueComposerEdit.value && !goalComposerEdit.value },
+  { persistWhen: () => !queueComposerEdit.value && !goalComposerEdit.value, onRestore: (ready) => { attachmentDraftReady = ready; } },
 );
 const controlPlaneSettings = useControlPlaneSettingsQuery();
 const mentionTrigger = computed(() => controlPlaneSettings.data.value?.mentionTrigger || "@");
@@ -2864,6 +2874,23 @@ let compactTurnWheelDelta = 0;
 let compactTurnWheelResetTimer: ReturnType<typeof setTimeout> | undefined;
 let sidebarResizeCleanup: (() => void) | undefined;
 const aiSessionActionBusy = ref(false);
+const repositoryComposer = inject(repositoryComposerKey, undefined);
+watch([() => repositoryComposer?.pending.value, composerEl, () => selectedSession.value?.id, () => props.instance.id], async ([input, composer, sessionId, instanceId], _previous, onCleanup) => {
+  if (!input || !composer || input.instanceId !== instanceId || input.sessionId !== sessionId) return;
+  let cancelled = false;
+  onCleanup(() => { cancelled = true; });
+  await attachmentDraftReady;
+  if (cancelled || repositoryComposer?.pending.value !== input || composerEl.value !== composer) return;
+  const result = appendRepositoryInput(input, {
+    instanceId: props.instance.id, sessionId: selectedSession.value?.id || "", cwd: selectedSession.value?.cwd,
+    busy: aiSessionActionBusy.value || !!queueComposerEdit.value || !!goalComposerEdit.value,
+    text: messageDraft.value, attachments: messageAttachments.value,
+  });
+  if (result.attachments) messageAttachments.value = result.attachments;
+  if (result.text !== undefined) messageDraft.value = result.text;
+  input.finish(result.error);
+  if (!result.error) void nextTick(() => composer.focus());
+}, { immediate: true, flush: "post" });
 const stoppingAppSessionId = ref("");
 const markingUnreadSessionId = ref("");
 const renameSessionTarget = ref<AiSessionSummary>();

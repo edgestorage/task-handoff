@@ -72,12 +72,12 @@
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" :side-offset="6">
                   <DropdownMenuItem @select="toggleStatus(credential)">
-                    <Power :size="14" />
+                    <Power />
                     <span>{{ t(`settings.gitCredentials.${credential.status === 'enabled' ? 'disable' : 'enable'}`) }}</span>
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem class="text-destructive focus:text-destructive" @select="pendingDelete = credential">
-                    <Trash2 :size="14" />
+                    <Trash2 />
                     <span>{{ t("settings.gitCredentials.delete") }}</span>
                   </DropdownMenuItem>
                 </DropdownMenuContent>

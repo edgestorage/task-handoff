@@ -38,6 +38,11 @@ test("main and standalone windows persist expanded preview independently", () =>
   assert.match(workbench, /const MAIN_SESSION_PREVIEW_EXPANDED_STORAGE_KEY = "task-handoff\.control-plane\.session-preview-expanded";/);
   assert.match(workbench, /const STANDALONE_SESSION_PREVIEW_EXPANDED_STORAGE_KEY = "task-handoff\.control-plane\.instance-window\.session-preview-expanded";/);
   assert.match(workbench, /const stored = window\.localStorage\?\.getItem\(standaloneMode\.value\s*\? STANDALONE_SESSION_PREVIEW_EXPANDED_STORAGE_KEY\s*: MAIN_SESSION_PREVIEW_EXPANDED_STORAGE_KEY\);/);
-  assert.match(workbench, /return stored === null \|\| stored === undefined \? standaloneMode\.value : stored === "true";/);
+  assert.match(workbench, /return stored === null \|\| stored === undefined \? true : stored === "true";/);
   assert.match(workbench, /watch\(sessionPreviewExpanded, \(expanded\) => \{\s*window\.localStorage\?\.setItem\(standaloneMode\.value\s*\? STANDALONE_SESSION_PREVIEW_EXPANDED_STORAGE_KEY\s*: MAIN_SESSION_PREVIEW_EXPANDED_STORAGE_KEY, String\(expanded\)\);/);
+});
+
+test("online session preview keeps the neutral line border instead of the brand accent", () => {
+  assert.match(previewStyles, /\.session-preview\[data-state="online"\]\s*{\s*border-color: var\(--line\);\s*}/);
+  assert.doesNotMatch(previewStyles, /\.session-preview\[data-state="online"\]\s*{[^}]*border-color: var\(--brand-accent/);
 });

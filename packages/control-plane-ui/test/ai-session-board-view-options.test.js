@@ -18,7 +18,7 @@ test("AI board grid alone exposes status sorting and grouping options", () => {
   assert.match(board, /value="instance"><Boxes class="ai-board-option-icon"[^>]*>\{\{ t\("sessions\.board\.groupInstance"\) \}\}/);
   assert.match(board, /value="node"><Server class="ai-board-option-icon"[^>]*>\{\{ t\("sessions\.board\.groupNode"\) \}\}/);
   assert.match(board, /value="agent"><Bot class="ai-board-option-icon"[^>]*>\{\{ t\("sessions\.board\.groupAgent"\) \}\}/);
-  assert.match(board, /\.ai-board-options-item :deep\(\.ai-board-option-icon\) \{[\s\S]*?width: 14px;[\s\S]*?height: 14px;/);
+  assert.match(board, /\.ai-board-options-item :deep\(\.absolute svg\) \{[^}]*width: 9px;[^}]*height: 9px;/);
   assert.doesNotMatch(board, /type AiBoardGridGroupBy = [^;]*status/);
 });
 

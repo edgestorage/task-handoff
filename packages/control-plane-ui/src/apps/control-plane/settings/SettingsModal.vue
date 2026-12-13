@@ -161,7 +161,7 @@
                   </DropdownMenuTrigger>
                   <DropdownMenuContent class="node-add-menu" align="end" :side-offset="6">
                     <DropdownMenuItem class="node-add-menu-item node-onboarding-menu-item" @select="openNodeOnboarding">
-                      <Sparkles :size="16" aria-hidden="true" />
+                      <Sparkles aria-hidden="true" />
                       <span>
                         <strong>{{ t("settings.nodeOnboarding.title") }}</strong>
                         <small>{{ t("settings.nodeOnboarding.description") }}</small>
@@ -169,7 +169,7 @@
                       <Badge class="node-onboarding-menu-badge" variant="secondary">{{ t("settings.nodeOnboarding.recommended") }}</Badge>
                     </DropdownMenuItem>
                     <DropdownMenuItem v-if="isFeatureEnabled('officialAccount') && canManageSettings" class="node-add-menu-item" @select="openCloudNodeOnboarding">
-                      <Cloud :size="16" aria-hidden="true" />
+                      <Cloud aria-hidden="true" />
                       <span>
                         <strong>{{ t("settings.nodeRelay.onboardingTitle") }}</strong>
                         <small>{{ t("settings.nodeRelay.onboardingDescription") }}</small>
@@ -177,28 +177,28 @@
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem v-if="!hasLocalNode" class="node-add-menu-item" :disabled="syncingLocalNode" @select="addLocalNode">
-                      <MonitorCog :size="16" aria-hidden="true" />
+                      <MonitorCog aria-hidden="true" />
                       <span>
                         <strong>{{ syncingLocalNode ? t("settings.nodeRegistry.addingLocal") : t("settings.nodeRegistry.addLocal") }}</strong>
                         <small>{{ t("settings.nodeRegistry.localDescription") }}</small>
                       </span>
                     </DropdownMenuItem>
                     <DropdownMenuItem class="node-add-menu-item" @select="openRemoteNodeDialog">
-                      <Server :size="16" aria-hidden="true" />
+                      <Server aria-hidden="true" />
                       <span>
                         <strong>{{ t("settings.nodeRegistry.addRemote") }}</strong>
                         <small>{{ t("settings.nodeRegistry.remoteDescription") }}</small>
                       </span>
                     </DropdownMenuItem>
                     <DropdownMenuItem class="node-add-menu-item" :disabled="creatingJoinInvite" @select="createJoinInvite">
-                      <KeyRound :size="16" aria-hidden="true" />
+                      <KeyRound aria-hidden="true" />
                       <span>
                         <strong>{{ creatingJoinInvite ? t("settings.nodeRegistry.generatingToken") : t("settings.nodeRegistry.generateToken") }}</strong>
                         <small>{{ t("settings.nodeRegistry.tokenDescription") }}</small>
                       </span>
                     </DropdownMenuItem>
                     <DropdownMenuItem class="node-add-menu-item" :disabled="creatingJoinInvite" @select="openNodeAgentInstallGuide">
-                      <Download :size="16" aria-hidden="true" />
+                      <Download aria-hidden="true" />
                       <span>
                         <strong>{{ creatingNodeAgentInstall ? t("settings.nodeRegistry.preparingGuide") : t("settings.nodeRegistry.installScript") }}</strong>
                         <small>{{ t("settings.nodeRegistry.installDescription") }}</small>
@@ -2198,7 +2198,6 @@ function errorText(error: unknown) {
 
 :global(.node-add-menu-item) {
   align-items: flex-start !important;
-  gap: 10px !important;
   min-height: 50px;
   padding: 8px 10px !important;
 }

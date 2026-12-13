@@ -28,7 +28,7 @@ export function useResizablePane(options: ResizablePaneOptions) {
 
   function storedWidth() {
     try {
-      const value = Number(window.localStorage?.getItem(widthStorageKey));
+      const value = Number(window.localStorage?.getItem(widthStorageKey) ?? defaultWidth);
       return Number.isFinite(value) ? Math.min(maxWidth, Math.max(minWidth, value)) : defaultWidth;
     } catch { return defaultWidth; }
   }

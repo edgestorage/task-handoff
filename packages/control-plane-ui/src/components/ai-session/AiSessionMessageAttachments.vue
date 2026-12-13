@@ -78,7 +78,7 @@
             </ContextMenuTrigger>
             <ContextMenuContent>
               <ContextMenuItem @select="copyImage(attachment)">
-                <Copy :size="15" />
+                <Copy />
                 <span>{{ t('sessions.composer.copyImage') }}</span>
               </ContextMenuItem>
             </ContextMenuContent>

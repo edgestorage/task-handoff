@@ -45,7 +45,7 @@ test("long-running session actions use a delayed loading toast", () => {
 });
 
 test("Story deletion failures use the global toast instead of the page error surface", () => {
-  const deleteStory = storyView.match(/async function deleteStory[\s\S]*?(?=\nasync function renameDocument)/)?.[0] || "";
+  const deleteStory = storyView.match(/async function deleteStory[\s\S]*?(?=\n(?:async )?function )/)?.[0] || "";
   assert.match(deleteStory, /showControlPlaneToast\(translateApiError\(/);
   assert.doesNotMatch(deleteStory, /error\.value\s*=/);
 });

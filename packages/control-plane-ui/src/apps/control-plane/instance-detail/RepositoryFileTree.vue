@@ -1,24 +1,34 @@
 <template>
-  <div class="repository-file-tree" role="tree" :aria-label="label">
+  <div class="repository-file-tree" role="tree" :aria-label="label" :data-density="view ? (view.compact ? 'compact' : 'standard') : undefined">
+    <div v-for="(node, index) in nodes" :key="node.id" class="repository-tree-item" :data-tools="$slots.actions ? '' : undefined" :style="{ '--repository-tree-depth': node.depth }" role="none">
+    <slot name="leading" :node="node" />
     <button
-      v-for="node in nodes"
-      :key="node.id"
       type="button"
       class="repository-file-tree-row"
       role="treeitem"
       :aria-level="node.depth + 1"
       :aria-expanded="node.expandable ? Boolean(node.expanded) : undefined"
-      :aria-selected="node.selectable ? Boolean(node.active) : undefined"
+      :aria-selected="enabled(node) ? Boolean(node.active) : undefined"
       :data-active="node.active ? 'true' : undefined"
       :data-kind="node.kind"
+      :data-hidden-entry="view && node.name.startsWith('.') ? 'true' : undefined"
+      :data-node-index="index"
+      :tabindex="view ? (index === focusIndex ? 0 : -1) : undefined"
       :disabled="node.disabled || (!node.expandable && !node.selectable)"
-      :style="{ '--repository-tree-depth': node.depth }"
       :title="node.path"
-      @click="activate(node)"
+      @focus="focusedId = node.id"
+      @keydown="handleKey($event, node, index)"
+      @click.capture="enabled(node) && emit('highlight', node)"
+      @contextmenu="enabled(node) && emit('highlight', node)"
+      @click="($slots.leading || !hasDisclosure(node)) && enabled(node) && $event.detail < 2 && emit('select', node)"
+      @dblclick="node.kind === 'directory' && enabled(node) && emit('enterDirectory', node)"
     >
-      <ChevronRight v-if="node.expandable" class="repository-file-tree-chevron" :class="{ open: node.expanded }" :size="13" />
-      <span v-else class="repository-file-tree-spacer" />
-      <Folder v-if="node.kind === 'directory'" :size="14" />
+      <span v-if="!$slots.leading && hasDisclosure(node)" class="repository-file-tree-disclosure" :title="node.expandable ? undefined : t('repository.fileManager.enterDirectory')" @click.stop="activateDisclosure(node)" @dblclick.stop>
+        <ChevronRight class="repository-file-tree-chevron" :class="{ open: node.expanded }" :size="13" />
+      </span>
+      <span v-else-if="!$slots.leading" class="repository-file-tree-spacer" />
+      <RepositoryEntryIcon v-if="view" :node="node" />
+      <Folder v-else-if="node.kind === 'directory'" :size="14" />
       <FileDiff v-else-if="node.icon === 'diff'" :size="14" />
       <FileCode2 v-else-if="node.kind === 'file'" :size="14" />
       <FolderLock v-else-if="node.kind === 'submodule' || node.kind === 'nested-repository'" :size="14" />
@@ -28,14 +38,26 @@
         <span>{{ node.name }}</span>
         <small v-if="node.description">{{ node.description }}</small>
       </span>
+      <span v-if="view?.showSize && node.size !== undefined" class="repository-file-tree-size">{{ formatBytes(node.size, locale as SupportedLocale) }}</span>
+      <span v-if="node.changes?.length" class="repository-file-tree-git">
+        <span v-for="change in node.changes" :key="change.scope" :data-scope="change.scope" :data-status="change.status" :title="changeLabel(change)" :aria-label="changeLabel(change)">{{ change.symbol }}</span>
+      </span>
       <span v-if="$slots.trailing" class="repository-file-tree-trailing"><slot name="trailing" :node="node" /></span>
     </button>
+    <div v-if="$slots.actions" class="repository-tree-actions"><slot name="actions" :node="node" /></div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import type { RepositoryDirectoryEntry } from "@task-handoff/protocol/repository";
 import { ChevronRight, FileCode2, FileDiff, FileWarning, Folder, FolderLock, Link } from "@lucide/vue";
+import { computed, ref } from "vue";
+import { useI18n } from "vue-i18n";
+import { formatBytes } from "../../../i18n/presentation";
+import type { SupportedLocale } from "../../../i18n/locale";
+import type { ExplorerChange, ExplorerView } from "./fileExplorer";
+import RepositoryEntryIcon from "./RepositoryEntryIcon.vue";
 
 export type RepositoryFileTreeNode = {
   id: string;
@@ -50,30 +72,134 @@ export type RepositoryFileTreeNode = {
   disabled?: boolean;
   description?: string;
   icon?: "file" | "diff";
+  size?: number;
+  editable?: boolean;
+  changes?: ExplorerChange[];
 };
 
-defineProps<{ label: string; nodes: RepositoryFileTreeNode[] }>();
-const emit = defineEmits<{ select: [node: RepositoryFileTreeNode]; toggle: [node: RepositoryFileTreeNode] }>();
+const props = defineProps<{ label: string; nodes: RepositoryFileTreeNode[]; view?: ExplorerView }>();
+const emit = defineEmits<{
+  highlight: [node: RepositoryFileTreeNode];
+  select: [node: RepositoryFileTreeNode];
+  enterDirectory: [node: RepositoryFileTreeNode];
+  toggle: [node: RepositoryFileTreeNode];
+  rename: [node: RepositoryFileTreeNode];
+}>();
+const { locale, t } = useI18n();
+function changeLabel(change: ExplorerChange) {
+  if (change.symbol === "●") return t(change.scope === "conflict" ? "repository.fileManager.hasConflicts" : "repository.fileManager.hasChanges");
+  return `${t(`repository.diff.scope.${change.scope}`)} · ${t(`repository.diff.status.${change.status === "type-changed" ? "typeChanged" : change.status}`)}`;
+}
+const focusedId = ref("");
+const enabled = (node: RepositoryFileTreeNode) => !node.disabled && (node.expandable || node.selectable);
+const focusIndex = computed(() => {
+  const focused = props.nodes.findIndex((node) => node.id === focusedId.value && enabled(node));
+  if (focused >= 0) return focused;
+  const active = props.nodes.findIndex((node) => node.active && enabled(node));
+  return active >= 0 ? active : props.nodes.findIndex(enabled);
+});
 
-function activate(node: RepositoryFileTreeNode) {
+function hasDisclosure(node: RepositoryFileTreeNode) {
+  return node.expandable || (node.kind === "directory" && node.selectable);
+}
+
+function activateDisclosure(node: RepositoryFileTreeNode) {
+  if (node.disabled) return;
   if (node.expandable) emit("toggle", node);
-  else if (node.selectable) emit("select", node);
+  else emit("select", node);
+}
+
+function handleKey(event: KeyboardEvent, node: RepositoryFileTreeNode, index: number) {
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  if (hasDisclosure(node) && (event.key === " " || (!props.view && event.key === "Enter"))) {
+    event.preventDefault();
+    activateDisclosure(node);
+    return;
+  }
+  if (!props.view) return;
+  const rows = props.nodes;
+  let next = index;
+  switch (event.key) {
+    case "Enter": emit("select", node); break;
+    case "F2": emit("rename", node); break;
+    case "ArrowDown": next++; break;
+    case "ArrowUp": next--; break;
+    case "Home": next = 0; break;
+    case "End": next = rows.length - 1; break;
+    case "ArrowRight":
+      if (node.expandable && !node.expanded) emit("toggle", node);
+      else if (rows[index + 1]?.depth > node.depth) next++;
+      break;
+    case "ArrowLeft":
+      if (node.expanded) emit("toggle", node);
+      else if (node.depth) while (next > 0 && rows[next].depth >= node.depth) next--;
+      break;
+    default: return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  if (next === index) return;
+  const direction = event.key === "Home" || event.key === "ArrowDown" ? 1 : -1;
+  while (rows[next] && !enabled(rows[next])) {
+    if (event.key === "ArrowRight") return;
+    next += direction;
+  }
+  const tree = (event.currentTarget as HTMLElement).closest('[role="tree"]');
+  if (rows[next]) tree?.querySelector<HTMLElement>(`[data-node-index="${next}"]`)?.focus();
 }
 </script>
 
 <style scoped>
 .repository-file-tree { display: grid; min-width: 0; }
+.repository-tree-item { display: contents; }
 .repository-file-tree-row { display: flex; width: 100%; min-height: 31px; align-items: center; gap: 6px; border: 0; border-radius: 4px; background: transparent; color: var(--text); cursor: pointer; padding: 3px 6px 3px calc(6px + var(--repository-tree-depth) * 14px); text-align: left; }
 .repository-file-tree-row:hover:not(:disabled), .repository-file-tree-row:focus-visible { background: var(--surface-subtle); color: var(--text); }
 .repository-file-tree-row[data-active="true"] { background: color-mix(in srgb, var(--brand-accent) 10%, transparent); color: var(--text); }
+.repository-file-tree-row:has(> .repository-file-tree-disclosure) { cursor: default; }
 .repository-file-tree-row:disabled { cursor: not-allowed; opacity: 0.55; }
 .repository-file-tree-row > svg { flex: 0 0 auto; }
 .repository-file-tree-label { display: grid; min-width: 0; flex: 1 1 auto; font-size: 12px; font-weight: 400; line-height: 16px; }
 .repository-file-tree-label > span, .repository-file-tree-label > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .repository-file-tree-label > small { color: var(--text-faint); font-size: 12px; font-weight: 400; }
+.repository-file-tree-disclosure { display: grid; place-items: center; flex: 0 0 21px; margin: -3px -4px; align-self: stretch; cursor: pointer; }
 .repository-file-tree-chevron { transition: transform 120ms ease; }
 .repository-file-tree-chevron.open { transform: rotate(90deg); }
 .repository-file-tree-spacer { width: 13px; flex: 0 0 13px; }
 .repository-file-tree-trailing { display: flex; flex: 0 0 auto; align-items: center; gap: 3px; }
+.repository-file-tree[data-density] { grid-template-columns: minmax(0, 1fr); }
+.repository-file-tree[data-density] .repository-file-tree-row { position: relative; min-width: 0; min-height: 32px; padding-inline: calc(5px + var(--repository-tree-depth) * 16px) 10px; gap: 5px; }
+.repository-file-tree[data-density="compact"] .repository-file-tree-row { min-height: 26px; }
+.repository-file-tree[data-density] .repository-file-tree-row::before { content: ""; position: absolute; inset: 0 auto 0 11px; width: calc(var(--repository-tree-depth) * 16px); background: repeating-linear-gradient(to right, var(--line-subtle) 0 1px, transparent 1px 16px); pointer-events: none; }
+.repository-file-tree[data-density] .repository-file-tree-row:focus-visible { outline: 1px solid var(--brand-accent); outline-offset: -1px; }
+.repository-file-tree[data-density] .repository-file-tree-label { font-size: 13px; line-height: 18px; }
+.repository-file-tree-row[data-hidden-entry]:not(:hover, :focus-visible, [data-active]) .repository-file-tree-label { color: var(--text-muted); }
+.repository-file-tree-size { flex: none; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.repository-file-tree-git { display: inline-flex; flex: none; justify-content: flex-end; gap: 3px; min-width: 14px; font: 500 12px/16px ui-monospace, monospace; color: var(--status-warning); }
+.repository-file-tree-git [data-scope="staged"], .repository-file-tree-git [data-status="added"], .repository-file-tree-git [data-status="untracked"] { color: var(--status-success); }
+.repository-file-tree-git [data-status="renamed"], .repository-file-tree-git [data-status="copied"] { color: var(--status-info); }
+.repository-file-tree-git [data-scope="conflict"], .repository-file-tree-git [data-status="deleted"] { color: var(--status-danger); }
+.repository-tree-item[data-tools] {
+  --tree-indent: calc((var(--repository-tree-depth) + 1) * clamp(10px, 4cqi, 14px));
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: calc(var(--tree-indent) + 164px);
+  padding-inline: var(--tree-indent) 3px;
+  border-radius: 4px;
+  background: var(--tree-row-bg, transparent);
+}
+.repository-tree-item[data-tools]:is(:hover, :focus-within, :has([data-state="open"])) { --tree-row-bg: var(--sidebar-row-hover-bg); }
+.repository-tree-item[data-tools]:has([data-active]) { --tree-row-bg: color-mix(in srgb, var(--brand-accent) 17%, var(--workspace-bg)); }
+.repository-tree-item[data-tools] .repository-file-tree-row { flex: 1; padding-inline: 6px 0; background: transparent; cursor: pointer; }
+.repository-tree-item[data-tools] .repository-file-tree-row::before, .repository-file-tree-trailing:empty { display: none; }
+.repository-tree-item[data-tools] [data-kind="directory"] .repository-file-tree-label { flex: 0 1 auto; }
+.repository-tree-actions { display: flex; align-items: center; flex: none; }
+@media (hover: hover) {
+  .repository-tree-actions { position: absolute; inset-inline-end: 3px; background: var(--tree-row-bg); }
+  .repository-tree-actions:not(:empty)::before { content: ""; position: absolute; inset: 0 100% 0 -12px; background: linear-gradient(to right, transparent, var(--tree-row-bg)); pointer-events: none; }
+  .repository-tree-item:not(:hover, :focus-within, :has([data-state="open"])) .repository-tree-actions { opacity: 0; pointer-events: none; }
+}
+@container (max-width: 320px) { .repository-file-tree-size { display: none; } }
+@media (pointer: coarse) { .repository-file-tree[data-density] .repository-file-tree-row { min-height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .repository-file-tree-chevron { transition: none; } }
 </style>

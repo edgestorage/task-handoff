@@ -19,7 +19,7 @@
             <DropdownMenuContent align="end" :side-offset="6">
               <DropdownMenuLabel>{{ t("settings.chatBridge.chooseChannel") }}</DropdownMenuLabel>
               <DropdownMenuItem v-for="channel in chatChannels" :key="channel" @select="createAndEdit(channel)">
-                <MessageCircle :size="14" />
+                <MessageCircle />
                 <span>{{ chatChannelLabel(channel) }}</span>
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -85,9 +85,9 @@
                 <DropdownMenu>
                   <DropdownMenuTrigger as-child><Button variant="ghost" size="icon" :disabled="chatBridgeBusy" :aria-label="t('settings.chatBridge.moreActions')"><MoreHorizontal :size="16" /></Button></DropdownMenuTrigger>
                   <DropdownMenuContent align="end" :side-offset="6">
-                    <DropdownMenuItem @select="toggleChatBridge(bridge)"><Power :size="14" /><span>{{ chatBridgeRunning(bridge.id) ? t("instances.actions.stop") : t("instances.actions.start") }}</span></DropdownMenuItem>
+                    <DropdownMenuItem @select="toggleChatBridge(bridge)"><Power /><span>{{ chatBridgeRunning(bridge.id) ? t("instances.actions.stop") : t("instances.actions.start") }}</span></DropdownMenuItem>
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem class="text-destructive focus:text-destructive" @select="requestDelete(bridge)"><Trash2 :size="14" /><span>{{ t("common.actions.delete") }}</span></DropdownMenuItem>
+                    <DropdownMenuItem class="text-destructive focus:text-destructive" @select="requestDelete(bridge)"><Trash2 /><span>{{ t("common.actions.delete") }}</span></DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>

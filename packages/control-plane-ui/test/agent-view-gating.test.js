@@ -374,7 +374,7 @@ test("the agent graph header keeps identity, save state and actions on one band"
   assert.match(graph, /function requestDetail\(agentKey\?: string\) \{[\s\S]*?window\.confirm\(t\("agents\.graph\.discardOnSwitch", \{ count: dirtyCount\.value \}\)\)[\s\S]*?emit\("show-detail", agentKey\);[\s\S]*?\n\}/);
   assert.match(view, /@show-detail="showAgentDetail"/);
   // 菜单条目：名称占满剩余宽度，名称与「默认」标记、草稿圆点之间留出间距。
-  assert.match(switcher, /\.agent-view-switcher-item\) \{[^}]*gap:8px;/);
+  assert.doesNotMatch(switcher, /\.agent-view-switcher-item\) \{[^}]*gap:/);
   assert.match(switcher, /\.agent-view-switcher-name\) \{[^}]*flex:1 1 auto;/);
 });
 

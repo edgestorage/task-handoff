@@ -70,6 +70,8 @@
           :instance-id="card.instance.id"
           :is-latest="promptIndex >= promptCount - 1"
           :provider-turn-id="card.session.activeTurnId"
+          :runtime-cwd="card.session.cwd"
+          :runtime-files-supported="supportsControlledInstanceRuntimeFiles(card.instance.capabilities)"
           :session-id="card.session.id"
           :turn-id="card.session.latestTurnRef?.id"
         />
@@ -169,7 +171,7 @@ import {
   displayAiSessionTitle,
 } from "../useInstanceSessions";
 import type { AiBoardCard } from "./aiBoardTypes";
-import { controlledInstanceTriggerCapabilities } from "@task-handoff/protocol/control-plane";
+import { controlledInstanceTriggerCapabilities, supportsControlledInstanceRuntimeFiles } from "@task-handoff/protocol/control-plane";
 import { triggerTemplateAvailable } from "../useAiSessionTriggers";
 
 const { t } = useI18n();
@@ -244,7 +246,7 @@ const agentDisplayName = computed(() => {
   position: relative;
   flex: 0 0 auto;
   width: 100%;
-  height: 214px;
+  height: var(--ai-board-card-height);
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--ai-session-card-border);

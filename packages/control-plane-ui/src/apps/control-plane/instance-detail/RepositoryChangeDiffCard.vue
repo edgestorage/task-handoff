@@ -1,82 +1,56 @@
 <template>
-  <article ref="card" class="repository-review-diff-card repository-syntax-highlight" :data-change-id="changeId">
-    <header class="repository-review-diff-head" @click="$emit('toggleCollapsed', entry)">
-      <button type="button" class="repository-review-diff-title" :aria-expanded="!collapsed">
-        <ChevronRight class="repository-review-diff-collapse-icon" :class="{ expanded: !collapsed }" :size="14" />
-        <FileDiff :size="15" />
-        <span><strong>{{ entry.path }}</strong><small>{{ scopeLabel }} · {{ statusLabel }}</small></span>
-      </button>
-      <span class="repository-review-diff-actions" @click.stop @keydown.stop>
-        <Button v-if="hasExpandedContexts" variant="outline" size="sm" :aria-label="t('repository.diff.collapse')" :title="t('repository.diff.collapse')" @click="$emit('collapseContexts', entry)"><FoldVertical :size="13" /> {{ t("repository.diff.collapse") }}</Button>
-        <Button variant="outline" size="sm" :aria-label="t('repository.diff.openFiles')" :title="t('repository.diff.openFiles')" @click="$emit('openFiles', entry)"><FileCode2 :size="13" /> {{ t("repository.diff.openFiles") }}</Button>
-        <Button v-if="entry.scope === 'staged'" variant="outline" size="sm" :aria-label="t('repository.diff.unstage')" :title="t('repository.diff.unstage')" :disabled="pending" @click="$emit('unstage', entry)"><ListMinus :size="13" /> {{ t("repository.diff.unstage") }}</Button>
-        <Button v-else-if="entry.scope !== 'conflict' || entry.status !== 'unmerged'" variant="outline" size="sm" :aria-label="t('repository.diff.stage')" :title="t('repository.diff.stage')" :disabled="pending" @click="$emit('stage', entry)"><ListPlus :size="13" /> {{ t("repository.diff.stage") }}</Button>
-        <Button v-else variant="outline" size="sm" :aria-label="t('repository.diff.resolved')" :title="t('repository.diff.resolved')" :disabled="pending" @click="$emit('stage', entry)"><CheckCircle2 :size="13" /> {{ t("repository.diff.resolved") }}</Button>
-        <Button v-if="entry.scope === 'unstaged'" variant="outline" size="sm" class="repository-review-discard" :aria-label="t('repository.diff.discard')" :title="t('repository.diff.discard')" :disabled="pending" @click="$emit('discard', entry)"><RotateCcw :size="13" /> {{ t("repository.diff.discard") }}</Button>
-      </span>
+  <article ref="card" class="repository-review-diff-card repository-syntax-highlight" :data-change-id="changeId" :data-wrap="wrap" :style="{ '--digits': digits + 'ch' }">
+    <header class="repository-review-diff-head">
+      <Button class="file-title" size="xs" variant="ghost" :aria-expanded="!collapsed" :title="entry.oldPath ? entry.oldPath + ' → ' + entry.path : entry.path" @click="emit('toggleCollapsed', entry)">
+        <component :is="collapsed ? ChevronRight : ChevronDown" /><span>{{ filename }}</span><small>{{ directory }}</small>
+      </Button>
+      <span class="status" :title="scopeLabel + ' · ' + statusLabel">{{ scopeLabel }} · {{ statusLabel }}</span>
+      <span v-if="entry.lineStats" class="line-count"><span>+{{ entry.lineStats.additions }}</span> −{{ entry.lineStats.deletions }}</span>
+      <Toggle size="xs" :model-value="reviewed" :aria-label="reviewLabel" :title="reviewLabel" @update:model-value="emit('toggleReviewed', entry)"><CheckCheck /></Toggle>
+      <Button v-if="entry.status !== 'deleted'" size="icon-sm" variant="ghost" :title="t('repository.diff.openFiles')" :aria-label="t('repository.diff.openFiles')" @click="emit('openFiles', entry)"><FileCode2 /></Button>
+      <Button variant="ghost" size="icon-sm" :aria-label="actionLabel" :title="actionLabel" :disabled="busy" @click="entry.scope === 'staged' ? emit('unstage', entry) : emit('stage', entry)">
+        <LoaderCircle v-if="pending" class="animate-spin" /><component v-else :is="entry.scope === 'staged' ? Minus : entry.scope === 'conflict' ? CheckCircle2 : Plus" />
+      </Button>
+      <DropdownMenu v-if="hasExpandedContexts || entry.scope === 'unstaged'">
+        <DropdownMenuTrigger as-child><Button size="icon-sm" variant="ghost" :title="t('repository.reviewTools.actions')" :aria-label="t('repository.reviewTools.actions')"><Ellipsis /></Button></DropdownMenuTrigger>
+        <DropdownMenuContent align="end" :collision-padding="8">
+          <DropdownMenuItem v-if="hasExpandedContexts" @select="emit('collapseContexts', entry)"><FoldVertical />{{ t('repository.diff.collapse') }}</DropdownMenuItem>
+          <DropdownMenuItem v-if="entry.scope === 'unstaged'" class="text-destructive" :disabled="busy" @select="emit('discard', entry)"><RotateCcw />{{ t('repository.diff.discard') }}</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </header>
-
     <template v-if="!collapsed">
-      <div v-if="pending" class="repository-review-diff-state"><LoaderCircle class="spin" :size="16" /> {{ t("repository.diff.updating") }}</div>
-      <div v-else-if="diffPending" class="repository-review-diff-state"><LoaderCircle class="spin" :size="16" /> {{ t("repository.diff.loading") }}</div>
+      <div v-if="diffPending" class="state"><LoaderCircle class="animate-spin" :size="16" />{{ t('repository.diff.loading') }}</div>
+      <div v-else-if="error?.message === 'REPOSITORY_STATE_STALE'" class="state">{{ t('repository.reviewTools.stale') }}</div>
       <RepositoryErrorNotice v-else-if="error" :error="error" :fallback="t('repository.errors.diffLoad')" />
-      <div v-else-if="diff?.binary" class="repository-review-diff-state"><FileWarning :size="22" /><span><strong>{{ t("repository.diff.binary") }}</strong><small>{{ t("repository.diff.binaryHint") }}</small></span></div>
+      <div v-else-if="diff?.binary" class="state"><FileWarning :size="16" />{{ t('repository.diff.binary') }} · {{ t('repository.diff.binaryHint') }}</div>
       <template v-else-if="diff">
-        <div v-if="diff.truncated" class="repository-review-diff-warning"><FileWarning :size="14" /><span>{{ t("repository.diff.truncatedBytes", { count: diff.byteLimit }) }}</span></div>
-        <div v-if="renderLimitReached" class="repository-review-diff-warning"><FileWarning :size="14" /><span>{{ t("repository.diff.truncatedLines", { count: maxRenderedLines }) }}</span></div>
-        <ScrollArea v-if="viewMode === 'unified'" type="auto" class="repository-review-diff-table" role="table" :aria-label="t('repository.diff.unifiedAria', { path: entry.path, scope: scopeLabel })">
-          <div class="repository-review-diff-lines">
-            <template v-for="(line, index) in visibleLines" :key="index">
-              <div v-if="line.kind === 'context-control'" class="repository-review-diff-line repository-review-context-tail" :data-kind="line.hunk ? 'hunk' : undefined" :data-hunk-id="line.hunk?.hunkId" role="row">
-                <span class="repository-review-hunk-controls" role="cell">
-                  <button v-for="control in line.controls" :key="contextControlKey(control)" type="button" :data-context-key="contextControlKey(control)" :aria-label="contextControlLabel(control)" :title="contextControlLabel(control)" @click="expandContext(control)">
-                    <ChevronUp v-if="control.direction === 'up'" :size="13" />
-                    <ChevronDown v-else :size="13" />
-                  </button>
-                </span>
-                <code v-if="line.hunk" role="cell" :title="hunkTitle(line.hunk)">{{ line.hunk.content }}</code>
-                <span v-else class="repository-review-context-tail-fill" aria-hidden="true"></span>
-              </div>
-              <div v-else class="repository-review-diff-line" :data-kind="line.kind" :data-hunk-id="line.kind === 'hunk' ? line.hunkId : undefined" role="row">
-                <span class="repository-review-line-number old" role="cell">{{ line.oldLine || "" }}</span>
-                <span class="repository-review-line-number new" role="cell">{{ line.newLine || "" }}</span>
-                <span class="repository-review-line-marker" aria-hidden="true">{{ lineMarker(line.kind) }}</span>
-                <code role="cell" :title="line.kind === 'hunk' ? hunkTitle(line) : undefined" v-html="line.highlighted || ' '"></code>
-              </div>
-            </template>
-          </div>
-        </ScrollArea>
-        <div v-else class="repository-review-split-table" role="table" :aria-label="t('repository.diff.splitAria', { path: entry.path, scope: scopeLabel })">
-          <ScrollArea v-for="side in splitSides" :key="side" type="auto" class="repository-review-split-pane" :data-side="side" role="rowgroup">
-            <div class="repository-review-split-lines">
-              <template v-for="(row, index) in splitRows" :key="index">
-                <div v-if="row.kind === 'control'" class="repository-review-diff-line repository-review-context-tail" :data-kind="row.control.hunk ? 'hunk' : undefined" :data-hunk-id="row.control.hunk?.hunkId" role="row">
-                  <span class="repository-review-hunk-controls" role="cell">
-                    <template v-if="side === 'old'">
-                      <button v-for="control in row.control.controls" :key="contextControlKey(control)" type="button" :data-context-key="contextControlKey(control)" :aria-label="contextControlLabel(control)" :title="contextControlLabel(control)" @click="expandContext(control)">
-                        <ChevronUp v-if="control.direction === 'up'" :size="13" />
-                        <ChevronDown v-else :size="13" />
-                      </button>
-                    </template>
+        <div v-if="diff.truncated" class="warning"><FileWarning :size="14" />{{ t('repository.diff.truncatedBytes', { count: diff.byteLimit }) }}</div>
+        <div v-if="!rows.length" class="state">{{ t('repository.diff.noText') }}</div>
+        <div v-else ref="table" class="diff-table" :class="{ separate }" role="table" :aria-label="t(viewMode === 'split' ? 'repository.diff.splitAria' : 'repository.diff.unifiedAria', { path: entry.path, scope: scopeLabel })">
+          <ScrollArea v-for="pane in panes" :key="pane" type="auto" :horizontal="!wrap" class="diff-pane">
+            <div class="diff-lines" :style="{ paddingTop: topSpace + 'px', paddingBottom: bottomSpace + 'px' }">
+              <div v-for="item in visible" :key="item.index" :ref="measure" class="diff-row" role="row" :data-index="item.index" :data-hunk-id="item.row.hunk?.hunkId" :class="{ paired: !separate && viewMode === 'split' && !item.row.control }">
+                <div v-if="item.row.control" class="block-head" :data-current="blockCursor?.index === item.index || undefined">
+                  <span class="block-tools" v-if="pane !== 'new'">
+                    <Button v-for="control in item.row.control.controls" :key="contextControlKey(control)" variant="ghost" size="xs" :data-context-key="contextControlKey(control)" :title="contextControlLabel(control)" :aria-label="contextControlLabel(control)" @click="expandContext(control)"><component :is="control.direction === 'up' ? ChevronUp : ChevronDown" /></Button>
+                    <Button v-if="stageHunkSupported && entry.scope === 'unstaged' && entry.status === 'modified' && diff.complete && item.row.hunk?.hunkId" variant="ghost" size="xs" :disabled="busy" :title="t('repository.reviewTools.stageHunk')" :aria-label="t('repository.reviewTools.stageHunk')" @click="emit('stageHunk', entry, item.row.hunk.hunkId)"><Plus /></Button>
                   </span>
-                  <code v-if="row.control.hunk" role="cell" :title="hunkTitle(row.control.hunk)">{{ row.control.hunk.content }}</code>
-                  <span v-else class="repository-review-context-tail-fill" aria-hidden="true"></span>
+                  <code v-if="item.row.hunk" :title="hunkTitle(item.row.hunk)">{{ item.row.hunk.content }}</code>
                 </div>
-                <div v-else-if="row.kind === 'full'" class="repository-review-diff-line" :data-kind="row.line.kind" :data-hunk-id="row.line.kind === 'hunk' ? row.line.hunkId : undefined" role="row">
-                  <span class="repository-review-line-number" role="cell"></span>
-                  <span class="repository-review-line-marker" aria-hidden="true"></span>
-                  <code role="cell" :title="row.line.kind === 'hunk' ? hunkTitle(row.line) : undefined" v-html="row.line.highlighted || ' '"></code>
-                </div>
-                <div v-else class="repository-review-diff-line repository-review-split-line" :data-kind="splitLine(row, side)?.kind" :data-empty="splitLine(row, side) ? undefined : 'true'" role="row">
-                  <span class="repository-review-line-number" role="cell">{{ splitLineNumber(row, side) }}</span>
-                  <span class="repository-review-line-marker" aria-hidden="true">{{ splitLineMarker(row, side) }}</span>
-                  <code role="cell" v-html="splitLine(row, side)?.highlighted || ' '"></code>
-                </div>
-              </template>
+                <template v-else>
+                  <div v-for="cell in cells(item.row, pane)" :key="cell.side" role="cell" class="diff-line" :data-kind="cell.line?.kind" :data-side="cell.side">
+                    <span v-if="cell.side !== 'new'" class="number">{{ cell.line?.oldLine }}</span>
+                    <button v-if="cell.side !== 'old' && cell.line?.newLine && entry.status !== 'deleted'" type="button" class="number jump" :aria-label="t('repository.reviewTools.line', { line: cell.line.newLine })" @click="emit('openFiles', entry, cell.line.newLine)">{{ cell.line.newLine }}</button>
+                    <span v-else-if="cell.side !== 'old'" class="number">{{ cell.line?.newLine }}</span>
+                    <span class="marker" aria-hidden="true">{{ cell.line ? lineMarker(cell.line.kind) : '' }}</span>
+                    <code v-html="cell.line ? renderLine(cell.line) : ' '"></code>
+                  </div>
+                </template>
+              </div>
             </div>
           </ScrollArea>
         </div>
-        <div v-if="!visibleLines.length" class="repository-review-diff-state">{{ t("repository.diff.noText") }}</div>
       </template>
     </template>
   </article>
@@ -84,22 +58,36 @@
 
 <script setup lang="ts">
 import type { RepositoryChangeEntry, RepositoryDiff, RepositorySessionKind } from "@task-handoff/protocol/repository";
-import { CheckCircle2, ChevronDown, ChevronRight, ChevronUp, FileCode2, FileDiff, FileWarning, FoldVertical, ListMinus, ListPlus, LoaderCircle, RotateCcw } from "@lucide/vue";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { CheckCheck, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, Ellipsis, FileCode2, FileWarning, FoldVertical, LoaderCircle, Minus, Plus, RotateCcw } from "@lucide/vue";
+import { computed, nextTick, ref, watch } from "vue";
+import { observeElementOffset, useVirtualizer } from "@tanstack/vue-virtual";
+import { useElementSize } from "@vueuse/core";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../../components/ui/dropdown-menu";
+import { Toggle } from "../../../components/ui/toggle";
+import { markWords, wordChanges } from "./reviewWords";
 import { useI18n } from "vue-i18n";
 import { useRepositoryDiffQuery } from "../../../api/repository";
 import { Button } from "../../../components/ui/button";
 import { ScrollArea } from "../../../components/ui/scroll-area";
 import RepositoryErrorNotice from "./RepositoryErrorNotice.vue";
-import { createSplitRows, diffPresentationRows, highlightedLine, type ContextControl, type ContextDirection, type GapExpansion, type HighlightedDiffLine, type SplitRow } from "./repositoryDiffPresentation";
+import { createSplitRows, diffPresentationRows, highlightedLine, type ContextControl, type ContextDirection, type GapExpansion, type HighlightedDiffLine, type ContextControlRow } from "./repositoryDiffPresentation";
 import { repositoryLanguageForPath } from "./repositorySyntaxHighlight";
 
 const props = defineProps<{
+  active: boolean;
+  landing: number;
   collapsed: boolean;
   entry: RepositoryChangeEntry;
   expandedGaps: ReadonlyMap<string, GapExpansion>;
   instanceId: string;
   pending: boolean;
+  busy: boolean;
+  reviewed: boolean;
+  wrap: boolean;
+  viewport?: HTMLElement;
+  start: number;
+  base: string;
+  stageHunkSupported?: boolean;
   sessionId: string;
   sessionKind: RepositorySessionKind;
   snapshotId: string;
@@ -108,76 +96,140 @@ const props = defineProps<{
 const { t } = useI18n();
 
 const emit = defineEmits<{
+  landed: [];
+  scrollBlock: [offset: number];
   collapseContexts: [entry: RepositoryChangeEntry];
   discard: [entry: RepositoryChangeEntry];
   expandContext: [entry: RepositoryChangeEntry, gapId: string, direction: ContextDirection, lineCount: number];
-  openFiles: [entry: RepositoryChangeEntry];
+  openFiles: [entry: RepositoryChangeEntry, line?: number];
   stage: [entry: RepositoryChangeEntry];
   toggleCollapsed: [entry: RepositoryChangeEntry];
   unstage: [entry: RepositoryChangeEntry];
-  visible: [entry: RepositoryChangeEntry];
+  stageHunk: [entry: RepositoryChangeEntry, hunkId: string];
+  toggleReviewed: [entry: RepositoryChangeEntry];
 }>();
 
+
 const card = ref<HTMLElement>();
-let visibilityObserver: IntersectionObserver | undefined;
-const maxRenderedLines = 3_000;
+const table = ref<HTMLElement>();
+const filename = computed(() => props.entry.path.split("/").at(-1));
+const directory = computed(() => props.entry.path.slice(0, Math.max(0, props.entry.path.lastIndexOf("/"))));
+const reviewLabel = computed(() => t(props.reviewed ? "repository.reviewTools.undoReview" : "repository.reviewTools.reviewed"));
+const actionLabel = computed(() => t(props.entry.scope === "staged" ? "repository.diff.unstage" : props.entry.scope === "conflict" ? "repository.diff.resolved" : "repository.diff.stage"));
 const contextLineLimit = computed(() => Math.min(3_000, Math.max(20, Math.max(0, ...[...props.expandedGaps.values()].flatMap((gap) => [gap.fromStart, gap.fromEnd])) + 20)));
 
-const { data: diff, error, isPending: diffPending } = useRepositoryDiffQuery(
+const { data: diff, error, isPending: diffPending, refetch } = useRepositoryDiffQuery(
   computed(() => ({ instanceId: props.instanceId, sessionId: props.sessionId, sessionKind: props.sessionKind })),
-  computed(() => ({ path: props.entry.path, scope: props.entry.scope, snapshotId: props.snapshotId, version: props.entry.version, contextLines: contextLineLimit.value })),
+  computed(() => ({ path: props.entry.path, scope: props.entry.scope, snapshotId: props.snapshotId, version: props.entry.version, contextLines: contextLineLimit.value, base: props.base, enabled: !props.collapsed })),
 );
+watch(() => props.entry, () => {
+  if (error.value && !props.collapsed) void refetch();
+}, { flush: "post" });
 
 const changeId = computed(() => `${props.entry.scope}:${props.entry.path}`);
 const scopeLabel = computed(() => t(`repository.diff.scope.${props.entry.scope}`));
 const statusLabel = computed(() => t(`repository.diff.status.${props.entry.status === "type-changed" ? "typeChanged" : props.entry.status}`));
 const language = computed(() => repositoryLanguageForPath(props.entry.path));
 const hasExpandedContexts = computed(() => [...props.expandedGaps.values()].some((gap) => gap.fromStart > 0 || gap.fromEnd > 0));
-const displaySourceLines = computed(() => diffPresentationRows(diff.value, props.expandedGaps).filter((line) => line.kind === "context-control" || !isPatchHeader(line)));
-const renderLimitReached = computed(() => displaySourceLines.value.length > maxRenderedLines);
-const visibleLines = computed(() => displaySourceLines.value.slice(0, maxRenderedLines)
-  .map((line) => line.kind === "context-control" ? line : ({ ...line, highlighted: highlightedLine(line, language.value) })));
-const splitRows = computed(() => createSplitRows(visibleLines.value));
-const splitSides = ["old", "new"] as const;
-type SplitSide = (typeof splitSides)[number];
 
-onMounted(() => {
-  visibilityObserver = new IntersectionObserver((records) => {
-    if (records.some((record) => record.isIntersecting && record.intersectionRatio >= 0.15)) emitVisible();
-  }, { threshold: [0.15, 0.5] });
-  if (card.value) visibilityObserver.observe(card.value);
-});
-
-onBeforeUnmount(() => {
-  visibilityObserver?.disconnect();
-});
-
-function emitVisible() {
-  emit("visible", props.entry);
+type Line = HighlightedDiffLine;
+type Row = { control?: ContextControlRow; hunk?: Line; old?: Line; new?: Line; both?: Line };
+type Side = "old" | "new" | "both";
+const separate = computed(() => props.viewMode === "split" && !props.wrap);
+const panes = computed<Side[]>(() => separate.value ? ["old", "new"] : ["both"]);
+const source = computed(() => diffPresentationRows(diff.value, props.expandedGaps, true).filter(line => line.kind === "context-control" || !isPatchHeader(line)));
+const paired = computed(() => createSplitRows(source.value));
+const rows = computed<Row[]>(() => props.viewMode === "unified"
+  ? source.value.map(line => line.kind === "context-control" ? { control: line, hunk: line.hunk } : { both: line })
+  : paired.value.map(row => row.kind === "control" ? { control: row.control, hunk: row.control.hunk } : row.kind === "full" ? { old: row.line, new: row.line } : { old: row.oldLine, new: row.newLine }));
+function cells(row: Row, pane: Side) {
+  const sides: Side[] = pane === "both" && props.viewMode === "split" ? ["old", "new"] : [pane];
+  return sides.map(side => ({ line: row[side], side }));
 }
+const digits = computed(() => {
+  let largest = 99;
+  for (const line of source.value) if (line.kind !== "context-control") largest = Math.max(largest, line.newLine || 0, line.oldLine || 0);
+  return String(largest).length;
+});
+const rendered = computed(() => {
+  const html = new WeakMap<Line, string>();
+  const pairs = new WeakMap<Line, [Line, Line]>();
+  for (const row of paired.value) {
+    if (row.kind !== "pair" || row.oldLine?.kind !== "deletion" || !row.newLine) continue;
+    const pair: [Line, Line] = [row.oldLine, row.newLine];
+    pairs.set(row.oldLine, pair);
+    pairs.set(row.newLine, pair);
+  }
+  return { pairs, html, language: language.value };
+});
+function renderLine(line: Line) {
+  const { pairs, html, language } = rendered.value;
+  const pair = pairs.get(line);
+  if (!pair) return highlightedLine(line, language) || " ";
+  if (!html.has(line)) {
+    const spans = wordChanges(pair[0].content, pair[1].content);
+    pair.forEach((part, index) => html.set(part, markWords(highlightedLine(part, language), spans[index], document)));
+  }
+  return html.get(line) || " ";
+}
+const { width } = useElementSize(table);
+const margin = computed(() => props.start + 36 + (diff.value?.truncated ? 32 : 0));
+const virtual = computed(() => rows.value.length > 250);
+const lines = useVirtualizer<HTMLElement, HTMLElement>(computed(() => ({
+  count: rows.value.length,
+  getScrollElement: () => props.viewport ?? null,
+  observeElementOffset: (instance, notify) => {
+    if (instance.scrollElement) notify(instance.scrollElement.scrollTop, false);
+    return observeElementOffset(instance, notify);
+  },
+  scrollToFn: () => {},
+  scrollMargin: margin.value,
+  estimateSize: (index: number) => rows.value[index]?.control ? 26 : 20,
+  overscan: 18,
+  enabled: virtual.value && !props.collapsed,
+})));
+watch([width, rows, () => props.wrap], () => lines.value.measure(), { flush: "post" });
+const windowRows = computed(() => virtual.value ? lines.value.getVirtualItems() : []);
+const visible = computed(() => virtual.value ? windowRows.value.map(item => ({ index: item.index, row: rows.value[item.index] })) : rows.value.map((row, index) => ({ row, index })));
+const topSpace = computed(() => Math.max(0, (windowRows.value[0]?.start ?? 0) - margin.value));
+const bottomSpace = computed(() => virtual.value ? Math.max(0, lines.value.getTotalSize() - ((windowRows.value.at(-1)?.end ?? margin.value) - margin.value)) : 0);
+function measure(element: unknown) {
+  if (virtual.value && props.wrap && element instanceof HTMLElement) lines.value.measureElement(element);
+}
+const blockCursor = ref<{ index: number; scrollTop: number }>();
+watch([rows, () => props.active, () => props.collapsed], () => { blockCursor.value = undefined; });
+watch([() => props.landing, table, diffPending, card], ([step, element, pending, mounted]) => {
+  if (!step || pending || !mounted) return;
+  if (element) jumpBlock(step, true);
+  emit("landed");
+}, { flush: "post" });
+function jumpBlock(step: number, fromEdge = false) {
+  if (!table.value || !props.viewport) return false;
+  const viewport = props.viewport;
+  const scrollTop = viewport.scrollTop;
+  const cursor = blockCursor.value;
+  const blocks = virtual.value
+    ? rows.value.flatMap((row, index) => row.hunk && lines.value.measurementsCache[index] ? [lines.value.measurementsCache[index]] : [])
+    : Array.from(table.value.querySelector(".diff-lines")?.querySelectorAll<HTMLElement>("[data-hunk-id]") ?? [], element => ({
+        index: Number(element.dataset.index), start: element.getBoundingClientRect().top - viewport.getBoundingClientRect().top + scrollTop,
+      }));
+  if (step < 0) blocks.reverse();
+  const target = blocks.find(block => {
+    if (fromEdge) return true;
+    if (cursor && Math.abs(cursor.scrollTop - scrollTop) < 2) return (block.index - cursor.index) * step > 0;
+    return (block.start - scrollTop - 36) * step > 2;
+  });
+  if (!target) return false;
+  emit("scrollBlock", target.start - 36);
+  blockCursor.value = { index: target.index, scrollTop: viewport.scrollTop };
+  return true;
+}
+defineExpose({ jumpBlock });
 
 function lineMarker(kind: RepositoryDiff["lines"][number]["kind"]) {
   if (kind === "addition") return "+";
   if (kind === "deletion") return "−";
   return "";
-}
-
-function splitLine(row: SplitRow, side: SplitSide): HighlightedDiffLine | undefined {
-  if (row.kind !== "pair") return undefined;
-  return side === "old" ? row.oldLine : row.newLine;
-}
-
-function splitLineNumber(row: SplitRow, side: SplitSide) {
-  const line = splitLine(row, side);
-  if (!line) return "";
-  return (side === "old" ? line.oldLine : line.newLine) || "";
-}
-
-function splitLineMarker(row: SplitRow, side: SplitSide) {
-  const line = splitLine(row, side);
-  if (!line) return "";
-  if (side === "old") return line.kind === "deletion" ? "−" : "";
-  return line.kind === "addition" ? "+" : "";
 }
 
 function contextControlLabel(control: ContextControl) {
@@ -189,7 +241,7 @@ function contextControlKey(control: ContextControl) {
 }
 
 async function expandContext(control: ContextControl) {
-  const scrollContainer = pageScrollViewport();
+  const scrollContainer = props.viewport;
   const anchor = contextControlElement(control.gapId, control.direction);
   const containingHunkId = anchor?.closest<HTMLElement>("[data-hunk-id]")?.dataset.hunkId;
   const anchorTop = anchor?.getBoundingClientRect().top;
@@ -207,17 +259,6 @@ async function expandContext(control: ContextControl) {
       scrollContainer.scrollTop += card.value.getBoundingClientRect().height - cardHeight;
     }
   });
-}
-
-// Cards host their own scroll areas, so anchor adjustments must target the outermost page viewport.
-function pageScrollViewport() {
-  let element: HTMLElement | null = card.value?.parentElement ?? null;
-  let viewport: HTMLElement | undefined;
-  while (element) {
-    if (element.hasAttribute("data-task-handoff-scroll-viewport")) viewport = element;
-    element = element.parentElement;
-  }
-  return viewport;
 }
 
 function contextControlElement(gapId: string, direction: ContextDirection) {
@@ -243,69 +284,47 @@ function isPatchHeader(line: RepositoryDiff["lines"][number]) {
   return /^(?:diff --git |index |--- |\+\+\+ |new file mode |deleted file mode |old mode |new mode |similarity index |dissimilarity index |rename from |rename to |copy from |copy to )/.test(line.content);
 }
 
+
 </script>
 
 <style scoped>
-.repository-review-diff-card { flex: 0 0 auto; overflow: clip; border: 1px solid var(--line-subtle); border-radius: 9px; background: var(--surface); box-shadow: var(--shadow-soft); }
-.repository-review-diff-head { position: sticky; top: 0; z-index: 3; display: flex; min-height: 48px; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line-subtle); background: color-mix(in srgb, var(--surface-raised) 96%, transparent); padding: 7px 9px 7px 12px; cursor: pointer; }
-.repository-review-diff-title { display: flex; min-width: 0; align-items: center; gap: 8px; border: 0; outline: 0; background: transparent; color: inherit; padding: 0; text-align: left; }
-.repository-review-diff-title:focus-visible { border-radius: 4px; outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.repository-review-diff-collapse-icon { flex: 0 0 auto; color: var(--text-muted); transition: transform 120ms ease; }
-.repository-review-diff-collapse-icon.expanded { transform: rotate(90deg); }
-.repository-review-diff-title > svg { flex: 0 0 auto; color: var(--brand-accent); }
-.repository-review-diff-title > span { display: grid; min-width: 0; gap: 1px; }
-.repository-review-diff-title strong { overflow: hidden; color: var(--text-strong); font: 12px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; text-overflow: ellipsis; white-space: nowrap; }
-.repository-review-diff-title small { color: var(--text-muted); font-size: 12px; }
-.repository-review-diff-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 5px; }
-.repository-review-diff-actions :deep(button) { height: 28px; gap: 5px; border-color: var(--line-subtle); background: var(--surface-inset); box-shadow: none; color: var(--text-muted); padding: 0 8px; font-size: 12px; font-weight: 400; }
-.repository-review-diff-actions :deep(button:hover) { border-color: var(--line); background: var(--surface-active); color: var(--text-strong); }
-.repository-review-diff-actions :deep(button svg) { width: 14px; height: 14px; }
-.repository-review-diff-actions .repository-review-discard { color: var(--status-danger); }
-.repository-review-diff-actions .repository-review-discard:hover { border-color: color-mix(in srgb, var(--status-danger) 35%, var(--line-subtle)); background: var(--status-danger-bg); color: var(--status-danger); }
-.repository-review-diff-state { display: flex; min-height: 150px; align-items: center; justify-content: center; gap: 8px; color: var(--text-muted); font-size: 12px; }
-.repository-review-diff-state > span { display: grid; gap: 2px; }
-.repository-review-diff-state strong { color: var(--text); }
-.repository-review-diff-warning { display: flex; align-items: center; gap: 7px; border-bottom: 1px solid color-mix(in srgb, var(--status-warning) 30%, var(--line-subtle)); background: var(--status-warning-bg); color: var(--status-warning); padding: 7px 12px; font-size: 12px; }
-.repository-review-diff-table { width: 100%; min-width: 0; background: var(--surface); }
-/* Reka wraps slot content in a viewport child; the line grid keeps every row at the widest line and fills the pane. */
-.repository-review-diff-lines, .repository-review-split-lines { min-width: 100%; width: max-content; padding-bottom: 10px; }
-.repository-review-split-table { display: grid; width: 100%; min-width: 0; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1px; background: var(--line-subtle); }
-.repository-review-split-pane { min-width: 0; background: var(--surface); }
-.repository-review-diff-line { display: grid; min-height: 20px; grid-template-columns: 44px 44px 20px minmax(max-content, 1fr); align-items: stretch; background: var(--repository-diff-line-bg, var(--surface)); font: 12px/20px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
-.repository-review-split-lines .repository-review-diff-line { grid-template-columns: 44px 20px minmax(max-content, 1fr); }
-.repository-review-diff-line[data-kind="addition"] { --repository-diff-line-bg: color-mix(in srgb, var(--status-success) 13%, var(--surface)); }
-.repository-review-diff-line[data-kind="deletion"] { --repository-diff-line-bg: color-mix(in srgb, var(--status-danger) 12%, var(--surface)); }
-.repository-review-diff-line[data-kind="hunk"] { --repository-diff-line-bg: color-mix(in srgb, var(--status-info) 12%, var(--surface)); color: var(--status-info); }
-.repository-review-diff-line[data-kind="metadata"] { color: var(--text-muted); }
-.repository-review-diff-line[data-empty="true"] { --repository-diff-line-bg: var(--surface-inset); }
-.repository-review-context-tail { --repository-diff-line-bg: color-mix(in srgb, var(--status-info) 12%, var(--surface)); }
-/* Line numbers and markers stay pinned while the code scrolls sideways. */
-.repository-review-diff-line > .repository-review-line-number, .repository-review-diff-line > .repository-review-line-marker, .repository-review-diff-line > .repository-review-hunk-controls { position: sticky; z-index: 1; background: var(--repository-diff-line-bg, var(--surface)); }
-.repository-review-diff-lines .repository-review-line-number.old, .repository-review-diff-lines .repository-review-hunk-controls, .repository-review-split-lines .repository-review-line-number, .repository-review-split-lines .repository-review-hunk-controls { left: 0; }
-.repository-review-diff-lines .repository-review-line-number.new { left: 44px; }
-.repository-review-diff-lines .repository-review-line-marker { left: 88px; }
-.repository-review-split-lines .repository-review-line-marker { left: 44px; }
-.repository-review-hunk-controls { display: flex; grid-column: 1 / 3; align-items: stretch; justify-content: center; border-right: 1px solid color-mix(in srgb, var(--status-info) 22%, var(--line-subtle)); }
-.repository-review-hunk-controls button { display: inline-flex; width: 100%; min-height: 20px; align-items: center; justify-content: center; border: 0; background: transparent; color: var(--status-info); cursor: pointer; padding: 0; }
-.repository-review-hunk-controls button:hover, .repository-review-hunk-controls button:focus-visible { outline: 0; background: color-mix(in srgb, var(--status-info) 16%, transparent); }
-.repository-review-diff-lines .repository-review-diff-line[data-kind="hunk"] code { grid-column: 4; }
-.repository-review-context-tail-fill { grid-column: 4; }
-.repository-review-split-lines .repository-review-hunk-controls { grid-column: 1; }
-.repository-review-split-lines .repository-review-context-tail code,
-.repository-review-split-lines .repository-review-context-tail .repository-review-context-tail-fill { grid-column: 3; }
-.repository-review-line-number { border-right: 1px solid color-mix(in srgb, var(--line-subtle) 70%, transparent); color: var(--text-subtle); padding: 0 7px; text-align: right; -webkit-user-select: none; user-select: none; }
-.repository-review-line-marker { color: var(--text-muted); text-align: center; -webkit-user-select: none; user-select: none; }
-.repository-review-diff-line code { padding-right: 18px; color: inherit; white-space: pre; cursor: text; -webkit-user-select: text; user-select: text; }
-.spin { animation: repository-review-spin 0.9s linear infinite; }
-@keyframes repository-review-spin { to { transform: rotate(360deg); } }
-@container repository-review (max-width: 720px) {
-  .repository-review-diff-card { border-right: 0; border-left: 0; border-radius: 0; box-shadow: none; }
-  .repository-review-diff-head { min-height: 40px; gap: 8px; padding: 5px 8px; }
-  .repository-review-diff-title { gap: 6px; }
-  .repository-review-diff-title > span { display: flex; align-items: baseline; gap: 6px; }
-  .repository-review-diff-title small { flex: 0 0 auto; white-space: nowrap; }
-  .repository-review-diff-actions { gap: 3px; }
-  .repository-review-diff-actions :deep(button) { width: 28px; justify-content: center; gap: 0; padding: 0; font-size: 0; }
-}
+.repository-review-diff-card { overflow: clip; background: var(--surface); border-bottom: 1px solid var(--line-subtle); container-type: inline-size; font-size: 12px; }
+.repository-review-diff-head { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 3px; height: 36px; padding: 0 6px; background: var(--surface-raised); border-bottom: 1px solid var(--line-subtle); }
+.repository-review-diff-head button, .block-tools button { height: 26px; min-width: 24px; width: 26px; padding: 0 3px; font: inherit; }
+.repository-review-diff-head .file-title { flex: 1; min-width: 0; justify-content: start; gap: 5px; }
+.file-title span, .file-title small { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.file-title span { font-weight: 500; flex-shrink: 0; max-width: 75%; }
+.file-title small, .status { color: var(--text-muted); font-size: 12px; }
+.line-count { margin-inline: 5px; color: var(--status-danger); font-variant-numeric: tabular-nums; }
+.line-count span { color: var(--status-success); }
+.state, .warning { display: flex; align-items: center; gap: 6px; padding: 10px; color: var(--text-muted); }
+.warning { padding: 6px; min-height: 32px; color: var(--status-warning); }
+.diff-table { font: 12px/20px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; --gutter: calc(var(--digits) + 12px); }
+.diff-table.separate, .paired { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.diff-pane { min-width: 0; }
+.diff-pane:has(> [data-orientation="horizontal"]) { padding-bottom: 0.625rem; }
+.diff-lines { width: max-content; min-width: 100%; }
+.diff-row { min-height: 20px; }
+.diff-line { display: grid; grid-template-columns: var(--gutter) 18px minmax(0, 1fr); min-width: 0; background: var(--row-bg, var(--surface)); }
+.diff-line[data-side="both"] { grid-template-columns: var(--gutter) var(--gutter) 18px minmax(0, 1fr); }
+.diff-line[data-side="new"] { border-left: 1px solid var(--line-subtle); }
+.diff-line[data-kind="addition"] { --tone: var(--status-success); --row-bg: color-mix(in srgb, var(--tone) 9%, var(--surface)); }
+.diff-line[data-kind="deletion"] { --tone: var(--status-danger); --row-bg: color-mix(in srgb, var(--tone) 8%, var(--surface)); }
+.diff-line :deep(mark) { color: inherit; background: color-mix(in srgb, var(--tone) 23%, transparent); border-radius: 2px; }
+.diff-line code, .block-head code { font: inherit; padding-right: 12px; white-space: pre; cursor: text; -webkit-user-select: text; user-select: text; tab-size: 2; }
+[data-wrap="true"] .diff-lines { width: 100%; }
+[data-wrap="true"] .diff-line code { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+.number, .marker, .block-tools { position: sticky; left: 0; z-index: 1; background: var(--row-bg, var(--surface)); user-select: none; -webkit-user-select: none; }
+.number { display: flex; justify-content: end; align-items: start; border: 0; border-right: 1px solid var(--line-subtle); color: var(--text-subtle); padding: 0 5px; font: inherit; }
+.jump:hover, .jump:focus-visible { text-decoration: underline; color: var(--brand-accent); cursor: pointer; }
+.number + .number, .marker { left: var(--gutter); }
+.marker { text-align: center; color: var(--tone, var(--text-muted)); }
+[data-side="both"] .marker { left: calc(2 * var(--gutter)); }
+.block-head { display: flex; align-items: center; height: 26px; color: var(--status-info); --row-bg: color-mix(in srgb, var(--status-info) 8%, var(--surface)); background: var(--row-bg); }
+.block-tools { display: flex; min-width: calc(2 * var(--gutter) + 18px); justify-content: center; }
+.block-head code { overflow: hidden; text-overflow: ellipsis; }
+.block-head[data-current] { box-shadow: inset 3px 0 var(--brand-accent); --row-bg: color-mix(in srgb, var(--brand-accent) 14%, var(--surface)); }
+@container (max-width: 530px) { .file-title small, .status { display: none; } }
+@container (max-width: 340px) { .line-count { display: none; } }
 </style>
 <style scoped src="./RepositorySyntaxHighlight.css"></style>

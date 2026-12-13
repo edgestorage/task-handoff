@@ -3313,6 +3313,7 @@ fn controlled_instance_capabilities(
     capabilities.features.repository_file_content = true;
     capabilities.features.runtime_files = true;
     capabilities.features.repository_worktree_move_to_main = true;
+    capabilities.features.repository_stage_hunk = true;
     capabilities.features.model_relay.protocols = vec![
         "openai-responses".to_string(),
         "openai-chat-completions".to_string(),

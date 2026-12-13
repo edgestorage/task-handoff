@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 
 const ALLOWED_SUBCOMMANDS = new Set([
   "add",
+  "apply",
   "branch",
   "checkout",
   "commit",
@@ -28,6 +29,7 @@ const ALLOWED_SUBCOMMANDS = new Set([
 ]);
 
 export type GitProcessOptions = {
+  input?: string;
   gitCommand?: string;
   timeoutMs?: number;
   outputLimitBytes?: number;
@@ -87,6 +89,7 @@ export class GitProcess {
       "-c", "diff.external=",
       "-c", "diff.trustExitCode=false",
       "-c", "diff.colorMoved=false",
+      ...(["diff", "add", "restore", "reset"].includes(subcommand) && args.includes("--") ? ["--literal-pathspecs"] : []),
       subcommand,
       ...safeArgs,
     ];
@@ -101,7 +104,7 @@ export class GitProcess {
         cwd: this.cwd,
         shell: false,
         windowsHide: true,
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
         env: gitEnvironment(remote),
       });
       const finish = (error?: Error, result?: GitProcessResult) => {
@@ -120,6 +123,11 @@ export class GitProcess {
       const timer = setTimeout(() => terminate(new GitProcessError("GIT_TIMEOUT", `Git operation exceeded ${timeoutMs}ms.`)), timeoutMs);
       signal?.addEventListener("abort", onAbort, { once: true });
       if (signal?.aborted) return onAbort();
+
+      child.stdin?.on("error", (error: NodeJS.ErrnoException) => {
+        if (error.code !== "EPIPE") terminate(new GitProcessError("GIT_EXIT", error.message));
+      });
+      child.stdin?.end(options.input);
 
       child.stdout.on("data", (chunk: Buffer) => {
         stdoutBytes += chunk.length;

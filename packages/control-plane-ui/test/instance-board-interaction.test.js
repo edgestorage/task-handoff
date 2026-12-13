@@ -140,7 +140,7 @@ test("board app launch menus keep parent and project flyout layouts consistent",
   assert.match(board, /<DropdownMenuContent class="board-launch-menu"[\s\S]*?<ScrollArea type="auto" :horizontal="false" class="app-launch-menu-scroll">[\s\S]*?<AppLaunchMenuItems/);
   assert.match(appLaunchItems, /<DropdownMenuSubContent :class="submenuClass \|\| 'app-launch-menu'">/);
   assert.match(appLaunchItems, /selectableInstanceCwdFolders\(props\.instance, props\.folders \|\| \[\]\)/);
-  assert.match(board, /:global\(\.board-launch-menu \.app-launch-menu-item\) \{[\s\S]*?grid-template-columns: 18px minmax\(0, 1fr\) 16px;/);
+  assert.match(board, /:global\(\.board-launch-menu \.app-launch-menu-item\) \{[^}]*grid-template-columns: var\(--control-plane-menu-icon-size\) minmax\(0, 1fr\) var\(--control-plane-menu-icon-size\);/);
   assert.match(board, /:global\(\.board-launch-menu \.app-launch-menu-item span\) \{[\s\S]*?display: grid;[\s\S]*?gap: 2px;/);
   assert.doesNotMatch(board, /board-launch-menu-item/);
 });

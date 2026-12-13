@@ -14,7 +14,10 @@ const props = defineProps<{
   resolveImageSrc?: (href: string) => string | undefined;
   inlineSlots?: readonly MarkdownInlineSlot[];
 }>();
-const emit = defineEmits<{ inlineTargets: [targets: Array<{ index: number; element: HTMLElement }>] }>();
+const emit = defineEmits<{
+  imageClick: [image: { alt: string; src: string }];
+  inlineTargets: [targets: Array<{ index: number; element: HTMLElement }>];
+}>();
 
 const root = ref<HTMLElement>();
 const html = computed(() => {
@@ -39,6 +42,11 @@ async function handleMarkdownClick(event: MouseEvent) {
     event.preventDefault();
     window.open(anchor.href, "_blank", "noopener,noreferrer");
     return;
+  }
+  const image = event.target instanceof Element ? event.target.closest<HTMLImageElement>("img") : undefined;
+  if (image && !image.closest("a")) {
+    const src = image.currentSrc || image.src;
+    if (src) emit("imageClick", { alt: image.alt, src });
   }
   await handleMarkdownCodeCopy(event);
 }

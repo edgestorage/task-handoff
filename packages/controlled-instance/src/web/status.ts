@@ -271,6 +271,7 @@ export function controlledInstanceCapabilities(
       repositoryFileContent: true,
       runtimeFiles: true,
       repositoryWorktreeMoveToMain: true,
+      repositoryStageHunk: true,
       aiSessionSendIdempotency: true,
       aiSessionMessageMentions: true,
       aiSessionResourceMentions: true,

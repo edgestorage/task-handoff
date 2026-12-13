@@ -55,7 +55,7 @@
                     @select="settingsSection = item.id"
                   >
                     <span>{{ item.label }}</span>
-                    <Check v-if="item.id === currentSettingsSection?.id" :size="16" aria-hidden="true" />
+                    <Check v-if="item.id === currentSettingsSection?.id" aria-hidden="true" />
                   </DropdownMenuItem>
                 </div>
               </ScrollArea>
@@ -95,7 +95,7 @@
                     <span class="control-plane-node-filter-menu-copy">
                       <strong>{{ t("instances.board.allNodes") }}</strong>
                     </span>
-                    <Check v-if="nodeFilter.kind === 'all'" class="control-plane-node-filter-menu-check" :size="16" aria-hidden="true" />
+                    <Check v-if="nodeFilter.kind === 'all'" class="control-plane-node-filter-menu-check" aria-hidden="true" />
                   </DropdownMenuItem>
                   <div
                     v-for="node in nodeFilterOptions"
@@ -197,7 +197,7 @@
                       <strong>{{ switcherInstanceName(instance) }}</strong>
                       <small v-if="!switcherGroupedByNode">{{ switcherNodeName(instance) }}</small>
                     </span>
-                    <Check v-if="instance.id === selectedInstanceId" class="control-plane-instance-menu-check" :size="16" aria-hidden="true" />
+                    <Check v-if="instance.id === selectedInstanceId" class="control-plane-instance-menu-check" aria-hidden="true" />
                   </DropdownMenuItem>
                 </template>
                 <DropdownMenuLabel v-if="!switcherInstances.length" class="control-plane-instance-menu-empty">
@@ -274,16 +274,16 @@
             </DropdownMenuLabel>
             <DropdownMenuSeparator v-if="authSession.data.value?.enabled" />
             <DropdownMenuItem v-if="authSession.data.value?.enabled" @select="openAccountSecurity">
-              <UserRound :size="14" />
+              <UserRound />
               <span>{{ t("settings.account.navigation") }}</span>
             </DropdownMenuItem>
             <DropdownMenuItem @select="openSettings()">
-              <Settings :size="14" />
+              <Settings />
               <span>{{ t("navigation.settings") }}</span>
             </DropdownMenuItem>
             <DropdownMenuSeparator v-if="authSession.data.value?.enabled" />
             <DropdownMenuItem v-if="authSession.data.value?.enabled" :disabled="signingOut" class="control-plane-user-menu-sign-out" @select="signOut">
-              <LogOut :size="14" />
+              <LogOut />
               <span>{{ signingOut ? t("auth.signingOut") : t("auth.signOut") }}</span>
             </DropdownMenuItem>
           </DropdownMenuContent>
@@ -898,6 +898,7 @@ import InstanceDetail from "./instance-detail/InstanceDetail.vue";
 import InstanceSelectionEmpty from "./instance-detail/InstanceSelectionEmpty.vue";
 import WorkbenchSearchPalette from "./WorkbenchSearchPalette.vue";
 import { newWorkbenchSession, useWorkbenchFileSearch, useWorkbenchSearchShortcut, workbenchHistoryTarget, workbenchOpenFiles, type SearchCategory, type SearchGroup } from "./workbenchSearch";
+import { createRepositoryComposer, repositoryComposerKey } from "./repositoryComposer";
 import { getRepositoryContext, searchRepositoryPaths, searchRuntimeFiles, type RepositorySessionTarget } from "../../api/repository";
 import { joinRuntimePath, runtimePathWithin } from "./instance-detail/runtimeFilePath";
 import { supportsControlledInstanceRuntimeFiles, supportsRepositoryPathSearch } from "@task-handoff/protocol/control-plane";
@@ -1040,7 +1041,7 @@ function storedSessionPreviewExpanded() {
   const stored = window.localStorage?.getItem(standaloneMode.value
     ? STANDALONE_SESSION_PREVIEW_EXPANDED_STORAGE_KEY
     : MAIN_SESSION_PREVIEW_EXPANDED_STORAGE_KEY);
-  return stored === null || stored === undefined ? standaloneMode.value : stored === "true";
+  return stored === null || stored === undefined ? true : stored === "true";
 }
 
 const queryClient = useQueryClient();
@@ -1128,13 +1129,13 @@ const workbenchViewOptions = computed<Array<{ value: WorkbenchView; label: strin
 ]);
 const workbenchViewSwitcherStyle = computed<Record<string, string>>(() => {
   const count = workbenchViewOptions.value.length;
-  const width = count * 76 + 4;
+  const width = count * 76;
   const activeIndex = Math.max(0, workbenchViewOptions.value.findIndex((option) => option.value === workbenchView.value));
   return {
     "--workbench-view-count": String(count),
     "--workbench-view-width": `${width}px`,
-    "--workbench-view-item-width": `calc((100% - 4px) / ${count})`,
-    "--workbench-view-active-offset": activeIndex === 0 ? "0px" : `calc((100% - 4px) / ${count} * ${activeIndex})`,
+    "--workbench-view-item-width": `calc(100% / ${count})`,
+    "--workbench-view-active-offset": activeIndex === 0 ? "0px" : `calc(100% / ${count} * ${activeIndex})`,
   };
 });
 const instanceViewMode = computed(() => workbenchView.value === "instance");
@@ -2762,6 +2763,10 @@ const workbenchHistorySelection = ref<{ instanceId: string; sessionId: string; t
 provide(workbenchHistoryTarget, workbenchHistorySelection);
 const workbenchFileReaders = reactive(new Set<() => { target: RepositorySessionTarget; files: string[] }>());
 provide(workbenchOpenFiles, workbenchFileReaders);
+provide(repositoryComposerKey, createRepositoryComposer(
+  ({ instanceId, sessionId }) => boardInstancesWithAiSessions.value.find((instance) => instance.id === instanceId)?.aiSessions.sessions.find((session) => session.id === sessionId),
+  selectAiSessionTarget,
+));
 let workbenchSearchPreviousFocus: HTMLElement | undefined;
 let workbenchSearchResultActivated = false;
 

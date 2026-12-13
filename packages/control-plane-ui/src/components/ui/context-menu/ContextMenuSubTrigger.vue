@@ -20,12 +20,12 @@ const forwardedProps = useForwardProps(delegatedProps)
   <ContextMenuSubTrigger
     v-bind="forwardedProps"
     :class="cn(
-      'flex cursor-default select-none items-center rounded-sm gap-2 px-2 py-1.5 text-sm outline-none focus:bg-[var(--surface-hover)] focus:text-accent-foreground data-[state=open]:bg-[var(--surface-hover)] data-[state=open]:text-accent-foreground [&>svg]:size-4 [&>svg]:shrink-0',
+      'control-plane-menu-item flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none focus:bg-[var(--surface-hover)] focus:text-accent-foreground data-[state=open]:bg-[var(--surface-hover)] data-[state=open]:text-accent-foreground',
       inset && 'pl-8',
       props.class,
     )"
   >
     <slot />
-    <ChevronRight class="ml-auto h-4 w-4" />
+    <ChevronRight class="ml-auto" />
   </ContextMenuSubTrigger>
 </template>

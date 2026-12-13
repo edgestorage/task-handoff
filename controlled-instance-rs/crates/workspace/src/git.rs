@@ -12,7 +12,7 @@ use std::{
 };
 use thiserror::Error;
 use tokio::{
-    io::{AsyncRead, AsyncReadExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     process::{Child, Command},
     sync::{watch, Notify},
     task::JoinHandle,
@@ -20,6 +20,7 @@ use tokio::{
 
 const ALLOWED_SUBCOMMANDS: &[&str] = &[
     "add",
+    "apply",
     "branch",
     "checkout",
     "commit",
@@ -45,6 +46,7 @@ const ALLOWED_SUBCOMMANDS: &[&str] = &[
 
 #[derive(Debug, Clone)]
 pub struct GitProcessOptions {
+    pub input: Option<String>,
     pub git_command: Option<String>,
     pub timeout: Duration,
     pub output_limit_bytes: usize,
@@ -57,6 +59,7 @@ impl Default for GitProcessOptions {
     fn default() -> Self {
         Self {
             git_command: None,
+            input: None,
             timeout: Duration::from_secs(15),
             output_limit_bytes: 8 * 1024 * 1024,
             remote: false,
@@ -238,8 +241,13 @@ impl GitProcess {
             "diff.trustExitCode=false".to_string(),
             "-c".to_string(),
             "diff.colorMoved=false".to_string(),
-            subcommand.to_string(),
         ];
+        if matches!(subcommand, "diff" | "add" | "restore" | "reset")
+            && args.iter().any(|arg| arg == "--")
+        {
+            command_args.push("--literal-pathspecs".to_string());
+        }
+        command_args.push(subcommand.to_string());
         if matches!(subcommand, "diff" | "show") {
             command_args.push("--no-ext-diff".to_string());
             command_args.push("--no-textconv".to_string());
@@ -250,7 +258,11 @@ impl GitProcess {
         command
             .args(command_args)
             .current_dir(&self.cwd)
-            .stdin(Stdio::null())
+            .stdin(if options.input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
@@ -285,6 +297,9 @@ impl GitProcess {
                 GitError::Process(error.to_string())
             }
         })?;
+        if let (Some(mut stdin), Some(input)) = (child.stdin.take(), options.input) {
+            tokio::spawn(async move { stdin.write_all(input.as_bytes()).await });
+        }
         let stdout = child
             .stdout
             .take()

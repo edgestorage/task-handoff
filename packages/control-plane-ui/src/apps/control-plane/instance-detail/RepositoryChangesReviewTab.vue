@@ -1,89 +1,69 @@
 <template>
-  <section ref="pageElement" class="repository-review-page">
-    <header class="repository-review-head">
-      <span class="repository-review-title">
-        <GitCompareArrows :size="17" />
-        <span><strong>{{ t("repository.review.title") }}</strong><small>{{ repositorySubtitle }}</small></span>
-      </span>
-      <span class="repository-review-summary">
-        <Button variant="ghost" size="icon" :aria-label="t('repository.review.openExplorer')" :title="t('repository.review.explorer')" @click="openFiles"><Files :size="14" /></Button>
-        <b>{{ t("repository.reviewExtra.fileCount", { count: logicalFileCount }) }}</b>
-        <small>{{ summaryLabel }}</small>
-        <Button variant="outline" size="sm" :aria-label="t('repository.common.refresh')" :title="t('repository.common.refresh')" :disabled="loading || mutationPending" @click="refresh"><RefreshCw :class="{ spin: loading }" :size="13" /><span>{{ t("repository.common.refresh") }}</span></Button>
-      </span>
+  <section class="repository-review-page" @keydown="onKey">
+    <header class="review-bar">
+      <GitBranch :size="15" /><span class="branch" :title="repositorySubtitle">{{ repositorySubtitle }}</span>
+      <span :title="summaryLabel">{{ t('repository.reviewExtra.fileCount', { count: logicalFileCount }) }}</span>
+      <span v-if="stats.known" :title="stats.partial ? t('repository.reviewTools.partial') : undefined" class="stats"><span>+{{ stats.additions }}</span> −{{ stats.deletions }}{{ stats.partial ? '*' : '' }}</span>
+      <Button variant="ghost" size="icon-sm" :title="t('repository.review.openExplorer')" :aria-label="t('repository.review.openExplorer')" @click="openFiles()"><Files /></Button>
+      <Button variant="ghost" size="icon-sm" :title="t('repository.common.refresh')" :aria-label="t('repository.common.refresh')" :disabled="busy" @click="refresh"><RefreshCw :class="{ 'animate-spin': loading }" /></Button>
     </header>
-
-    <div class="repository-review-toolbar">
-      <div class="repository-review-toolbar-left">
-        <RepositoryFilePicker v-model:open="filesOpen" v-model:search="filter" :search-label="t('repository.review.filter')" :search-placeholder="t('repository.review.filter')">
-          <template #trigger>
-            <Button variant="outline" size="sm" class="repository-review-files-trigger"><PanelLeftOpen :size="13" /> {{ t("repository.review.files") }} <b>{{ logicalFileCount }}</b></Button>
-          </template>
-          <RepositoryFileTree :label="t('repository.review.changedFiles')" :nodes="reviewTreeNodes" @select="selectReviewTreeNode" @toggle="toggleReviewTreeNode">
-            <template #trailing="{ node }">
-              <b v-if="reviewTreeNode(node.id)?.kind === 'directory'" class="repository-review-tree-count">{{ reviewTreeNode(node.id)?.fileCount }}</b>
-              <small v-else class="repository-review-tree-badges"><b v-for="entry in reviewTreeNode(node.id)?.entries || []" :key="changeId(entry)" :data-scope="entry.scope">{{ scopeBadge(entry.scope) }}</b></small>
-            </template>
-          </RepositoryFileTree>
-          <div v-if="!reviewTreeNodes.length" class="repository-review-tree-empty">{{ t("repository.review.noMatch") }}</div>
-        </RepositoryFilePicker>
-        <div class="repository-review-scopes" role="tablist" :aria-label="t('repository.review.scope')">
-          <button v-for="option in scopeOptions" :key="option.value" type="button" role="tab" :aria-selected="scope === option.value" :class="{ active: scope === option.value }" @click="scope = option.value">
-            {{ option.label }} <b>{{ option.count }}</b>
-          </button>
+    <RepositoryPreviewLayout preview review>
+      <template #browser><RepositoryReviewFiles v-if="wide" v-bind="treeProps" v-model:search="filter" v-on="treeActions" /></template>
+      <div ref="reader" class="review-reader">
+        <div class="review-bar">
+          <Popover v-if="!wide" v-model:open="filesOpen">
+            <PopoverTrigger as-child><Button variant="ghost" size="icon-sm" :aria-label="t('repository.review.files')" :title="t('repository.review.files')"><PanelLeftOpen /></Button></PopoverTrigger>
+            <PopoverContent class="grid grid-rows-1 w-[min(340px,var(--reka-popover-content-available-width))] max-h-[var(--reka-popover-content-available-height)] overflow-hidden p-1" :collision-padding="8" align="start">
+              <RepositoryReviewFiles v-bind="treeProps" v-model:search="filter" v-on="treeActions" />
+            </PopoverContent>
+          </Popover>
+          <ToggleGroup type="single" :model-value="scope" class="scopes" :aria-label="t('repository.review.scope')" @update:model-value="value => { if (value) scope = value as ReviewScope; }">
+            <ToggleGroupItem v-for="option in scopeOptions" :key="option.value" :value="option.value">{{ option.label }} {{ option.count }}</ToggleGroupItem>
+          </ToggleGroup>
+          <ToggleGroup type="single" :model-value="viewMode" :aria-label="t('repository.review.layout')" @update:model-value="setViewMode">
+            <ToggleGroupItem value="unified" :aria-label="t('repository.review.unifiedDiff')" :title="t('repository.review.unifiedDiff')"><Rows3 /></ToggleGroupItem>
+            <ToggleGroupItem value="split" :disabled="!splitAvailable" :aria-label="t('repository.review.splitDiff')" :title="t(splitAvailable ? 'repository.review.splitDiff' : 'repository.review.splitWide')"><Columns2 /></ToggleGroupItem>
+          </ToggleGroup>
+          <DropdownMenu>
+            <DropdownMenuTrigger as-child><Button variant="ghost" size="icon-sm" :aria-label="t('repository.reviewTools.actions')" :title="t('repository.reviewTools.actions')"><Ellipsis /></Button></DropdownMenuTrigger>
+            <DropdownMenuContent align="end" :collision-padding="8">
+              <DropdownMenuCheckboxItem v-model="single">{{ t('repository.reviewTools.single') }}</DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem v-model="unread">{{ t('repository.reviewTools.unread') }}</DropdownMenuCheckboxItem>
+              <DropdownMenuItem @select="collapsedChanges.clear()"><ChevronsUpDown />{{ t('repository.reviewTools.expand') }}</DropdownMenuItem>
+              <DropdownMenuItem @select="filteredEntries.forEach(entry => collapsedChanges.add(changeId(entry)))"><ChevronsDownUp />{{ t('repository.reviewTools.collapse') }}</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
-      </div>
-      <ToggleGroup :model-value="viewMode" class="repository-review-view-options" type="single" :aria-label="t('repository.review.layout')" @update:model-value="setViewMode">
-        <ToggleGroupItem value="unified" :aria-label="t('repository.review.unifiedDiff')"><Rows3 :size="13" /> {{ t("repository.review.unified") }}</ToggleGroupItem>
-        <ToggleGroupItem value="split" :aria-label="t('repository.review.splitDiff')" :disabled="!splitAvailable" :title="splitAvailable ? undefined : t('repository.review.splitWide')"><Columns2 :size="13" /> {{ t("repository.review.split") }}</ToggleGroupItem>
-      </ToggleGroup>
-    </div>
-
-    <div v-if="loading && !changes" class="repository-review-page-state"><LoaderCircle class="spin" :size="20" /> {{ t("repository.review.loading") }}</div>
-    <RepositoryErrorNotice v-else-if="pageError && !changes" :error="pageError" :fallback="t('repository.errors.changesLoad')" />
-    <div v-else class="repository-review-body">
-      <div v-if="mutationMessageKey || pageError" class="repository-review-notices">
-        <div v-if="mutationMessageKey" class="repository-review-message success"><CheckCircle2 :size="13" />{{ t(mutationMessageKey) }}</div>
-        <RepositoryErrorNotice v-if="pageError" :error="pageError" :fallback="t('repository.errors.operation')" />
-      </div>
-      <ScrollArea type="auto" :horizontal="false" class="repository-review-content">
-        <main ref="scrollContent" class="repository-review-content-viewport">
-          <div v-if="!filteredEntries.length" class="repository-review-empty"><CheckCircle2 :size="32" /><strong>{{ t("repository.review.noScope") }}</strong><span>{{ t("repository.review.noScopeHint") }}</span></div>
-          <div v-else class="repository-review-virtual-list" :style="{ height: `${virtualTotalSize}px` }">
-            <div
-              v-for="virtualRow in virtualRows"
-              :key="changeId(filteredEntries[virtualRow.index])"
-              :ref="measureVirtualRow"
-              class="repository-review-virtual-row"
-              :data-index="virtualRow.index"
-              :style="{ top: `${virtualRow.start}px` }"
-            >
-              <RepositoryChangeDiffCard
-                :id="cardDomId(filteredEntries[virtualRow.index])"
-                :collapsed="collapsedChanges.has(changeId(filteredEntries[virtualRow.index]))"
-                :entry="filteredEntries[virtualRow.index]"
-                :instance-id="instanceId"
-                :expanded-gaps="expandedGapsFor(filteredEntries[virtualRow.index])"
-                :pending="mutationPending === changeId(filteredEntries[virtualRow.index])"
-                :session-id="sessionId"
-                :session-kind="sessionKind"
-                :snapshot-id="changes?.snapshotId || ''"
-                :view-mode="viewMode"
-                @collapse-contexts="collapseContexts"
-                @discard="confirmDiscard"
-                @expand-context="expandContext"
-                @open-files="openFiles"
-                @stage="stageEntry"
-                @toggle-collapsed="toggleCollapsed"
-                @unstage="unstageEntry"
-                @visible="setActiveChange"
-              />
+        <div v-if="filter || unread || pageError || partialBatch" class="notices">
+          <Button v-if="filter" variant="outline" size="xs" @click="filter = ''">{{ filter }} <X /></Button>
+          <Button v-if="unread" variant="outline" size="xs" @click="unread = false">{{ t('repository.reviewTools.unread') }} <X /></Button>
+          <span v-if="partialBatch">{{ t('repository.reviewTools.partialBatch') }}</span>
+          <RepositoryErrorNotice v-if="pageError" :error="pageError" :fallback="t('repository.errors.changesLoad')" />
+        </div>
+        <ScrollArea type="auto" :horizontal="false" class="repository-review-content">
+          <main ref="scrollContent" class="review-list" :style="{ height: virtualTotalSize + 'px' }">
+            <div v-if="loading && !changes" class="empty"><LoaderCircle class="animate-spin" />{{ t('repository.review.loading') }}</div>
+            <div v-else-if="!filteredEntries.length && !pageError" class="empty">{{ t(filter || unread ? 'repository.review.noMatch' : 'repository.review.noScope') }}</div>
+            <div v-for="row in virtualRows" :key="row.key.toString()" :ref="measureVirtualRow" class="review-row" :data-index="row.index" :style="{ top: row.start + 'px' }">
+              <RepositoryChangeDiffCard v-for="entry in [displayed[row.index]]" :key="changeId(entry)" :ref="element => registerCard(entry, element)"
+                :entry="entry" :collapsed="collapsedChanges.has(changeId(entry))" :expanded-gaps="expandedGapsFor(entry)"
+                :instance-id="instanceId" :session-id="sessionId" :session-kind="sessionKind" :snapshot-id="changes?.snapshotId || ''"
+                :base="cacheBase" :start="row.start" :pending="mutationPending === changeId(entry)" :busy="busy" :stage-hunk-supported="stageHunkSupported"
+                :view-mode="viewMode" :wrap="wrap" :reviewed="reviewed.has(versionKey(entry))" :viewport="scrollViewport"
+                :active="current === entry" :landing="current === entry ? landing : 0" @landed="landing = 0" @scroll-block="rowVirtualizer.scrollToOffset($event)"
+                @toggle-reviewed="toggleReviewed" @collapse-contexts="collapseContexts" @discard="confirmDiscard" @expand-context="expandContext"
+                @open-files="openFiles" @stage="batch([$event])" @unstage="batch([$event])" @stage-hunk="stageHunk" @toggle-collapsed="toggleCollapsed" />
             </div>
-          </div>
-        </main>
-      </ScrollArea>
-    </div>
-
+          </main>
+        </ScrollArea>
+        <footer class="review-bar">
+          <span>{{ activeIndex + 1 }} / {{ filteredEntries.length }}</span>
+          <Button v-for="tool in navTools" :key="tool.label" size="icon-sm" variant="ghost" :disabled="tool.disabled" :aria-label="tool.label" :title="tool.label" @click="tool.run"><component :is="tool.icon" /></Button>
+          <Toggle v-model="single" size="xs" :aria-label="t('repository.reviewTools.single')" :title="t(single ? 'repository.reviewTools.continuous' : 'repository.reviewTools.single')"><FileText /></Toggle>
+          <Toggle v-model="wrap" size="xs" :aria-label="t('repository.sourcePreview.wrap')" :title="t('repository.sourcePreview.wrap')"><WrapText /></Toggle>
+        </footer>
+      </div>
+    </RepositoryPreviewLayout>
     <Dialog v-model:open="discardOpen">
       <DialogContent class="repository-review-discard-dialog">
         <DialogHeader><DialogTitle>{{ t("repository.review.discardTitle") }}</DialogTitle><DialogDescription>{{ t("repository.review.discardDescription", { path: discardTarget?.path }) }}</DialogDescription></DialogHeader>
@@ -94,75 +74,93 @@
   </section>
 </template>
 
+
 <script setup lang="ts">
 import type { RepositoryChangeEntry, RepositoryChanges, RepositoryContext, RepositoryMutationResult, RepositorySessionKind } from "@task-handoff/protocol/repository";
-import { CheckCircle2, Columns2, Files, GitCompareArrows, LoaderCircle, PanelLeftOpen, RefreshCw, RotateCcw, Rows3 } from "@lucide/vue";
+import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, ChevronsDownUp, ChevronsUpDown, Columns2, Ellipsis, Files, FileText, GitBranch, LoaderCircle, PanelLeftOpen, RefreshCw, RotateCcw, Rows3, WrapText, X } from "@lucide/vue";
+import { useElementSize, useEventListener, useStorage } from "@vueuse/core";
+import { computed, nextTick, onMounted, reactive, ref, shallowRef, watch } from "vue";
 import { useVirtualizer } from "@tanstack/vue-virtual";
-import { useElementSize, useMediaQuery } from "@vueuse/core";
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../../components/ui/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "../../../components/ui/popover";
+import { Toggle } from "../../../components/ui/toggle";
+import RepositoryPreviewLayout from "./RepositoryPreviewLayout.vue";
+import RepositoryReviewFiles from "./RepositoryReviewFiles.vue";
+import { changeId, compareEntries, groupOf, lineSummary, reviewFileHref, runReviewBatch, versionKey } from "./reviewModel";
+import { showControlPlaneToast } from "../useControlPlaneToasts";
 import { useI18n } from "vue-i18n";
 import { useQueryClient } from "@tanstack/vue-query";
 import { ApiError } from "../../../api/client";
-import { discardRepositoryWorktree, getRepositoryChanges, getRepositoryContext, stageRepositoryPaths, unstageRepositoryPaths } from "../../../api/repository";
+import { discardRepositoryWorktree, getRepositoryChanges, getRepositoryContext, stageRepositoryHunk, stageRepositoryPaths, unstageRepositoryPaths } from "../../../api/repository";
 import { Button } from "../../../components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
 import { ScrollArea } from "../../../components/ui/scroll-area";
 import { ToggleGroup, ToggleGroupItem } from "../../../components/ui/toggle-group";
 import RepositoryChangeDiffCard from "./RepositoryChangeDiffCard.vue";
 import RepositoryErrorNotice from "./RepositoryErrorNotice.vue";
-import RepositoryFilePicker from "./RepositoryFilePicker.vue";
-import RepositoryFileTree, { type RepositoryFileTreeNode } from "./RepositoryFileTree.vue";
 import { repositoryAvailabilityMessage } from "./repositoryAvailability";
 import type { ContextDirection, GapExpansion } from "./repositoryDiffPresentation";
 
 type ReviewScope = "all" | "working" | "staged" | "conflict";
 type DiffViewMode = "unified" | "split";
-type ReviewTreeNode = {
-  key: string;
-  kind: "directory" | "file";
-  name: string;
-  path: string;
-  children: ReviewTreeNode[];
-  entries: RepositoryChangeEntry[];
-  depth: number;
-  fileCount: number;
-};
 
-const props = defineProps<{ instanceId: string; session: { source?: Record<string, unknown> } }>();
+const props = defineProps<{ instanceId: string; stageHunkSupported?: boolean; session: { source?: Record<string, unknown> } }>();
 const { t } = useI18n();
-const emit = defineEmits<{ openWorkspace: [target: { cwdFolderId?: string; initialView: "files" | "changes"; page?: "workspace" | "changes-review"; sessionId: string; sessionKind: RepositorySessionKind }] }>();
+const emit = defineEmits<{ openWorkspace: [target: { cwdFolderId?: string; filePath?: string; initialView: "files" | "changes"; page?: "workspace" | "changes-review"; sessionId: string; sessionKind: RepositorySessionKind }] }>();
 const queryClient = useQueryClient();
 const sessionId = computed(() => typeof props.session.source?.sessionId === "string" ? props.session.source.sessionId : "");
 const sessionKind = computed<RepositorySessionKind>(() => props.session.source?.sessionKind === "ai-session" ? "ai-session" : "app-session");
 const target = computed(() => ({ instanceId: props.instanceId, sessionId: sessionId.value, sessionKind: sessionKind.value }));
 const context = ref<RepositoryContext>();
-const changes = ref<RepositoryChanges>();
+const changes = shallowRef<RepositoryChanges>();
 const loading = ref(false);
 const pageError = ref<unknown>();
 const mutationPending = ref("");
-const mutationMessageKey = ref("");
+const partialBatch = ref(false);
 const scope = ref<ReviewScope>("all");
 const filter = ref("");
 const filesOpen = ref(false);
-const viewMode = ref<DiffViewMode>("unified");
-const splitAvailable = useMediaQuery("(min-width: 900px)");
-const expandedDirectories = reactive(new Set<string>());
+
+const reader = ref<HTMLElement>();
+const { width: available } = useElementSize(reader);
+const page = computed(() => reader.value?.closest<HTMLElement>(".repository-review-page"));
+const { width } = useElementSize(page);
+const wide = computed(() => width.value >= 760);
+const splitAvailable = computed(() => available.value >= 640);
+const preferredMode = useStorage<DiffViewMode>("task-handoff.review.diff", "unified");
+const viewMode = computed(() => splitAvailable.value ? preferredMode.value : "unified");
+const wrap = useStorage("task-handoff.review.wrap", false);
+const single = useStorage("task-handoff.review.single", false);
+const unread = ref(false);
+const selected = reactive(new Set<string>());
+const reviewed = reactive(new Set<string>());
+const closed = reactive(new Set<string>());
+const busy = computed(() => loading.value || !!mutationPending.value);
 const activeChangeId = ref("");
+const landing = ref(0);
 const discardOpen = ref(false);
 const discardTarget = ref<RepositoryChangeEntry>();
-const pageElement = ref<HTMLElement>();
+
 const scrollContent = ref<HTMLElement>();
 const scrollViewport = ref<HTMLElement>();
-const expandedGaps = reactive(new Map<string, GapExpansion>());
+const expandedGaps = reactive(new Map<string, Map<string, GapExpansion>>());
+const emptyGaps = new Map<string, GapExpansion>();
 const collapsedChanges = reactive(new Set<string>());
-const { width: reviewWidth } = useElementSize(pageElement);
-const compactLayout = computed(() => reviewWidth.value > 0 && reviewWidth.value <= 720);
 
 const allEntries = computed(() => changes.value?.entries || []);
-const filteredEntries = computed(() => allEntries.value
-  .filter(matchesScope)
-  .filter((entry) => !filter.value.trim() || entry.path.toLowerCase().includes(filter.value.trim().toLowerCase()))
-  .sort(compareEntries));
+const stats = computed(() => lineSummary(allEntries.value));
+const cacheBase = computed(() => JSON.stringify([context.value?.repositoryRoot, context.value?.head?.oid]));
+const filteredEntries = computed(() => {
+  const query = filter.value.trim().toLowerCase();
+  return allEntries.value.filter(entry => (scope.value === "all" || groupOf(entry) === scope.value)
+    && (!unread.value || !reviewed.has(versionKey(entry)))
+    && (!query || entry.path.toLowerCase().includes(query) || entry.oldPath?.toLowerCase().includes(query))).sort(compareEntries);
+});
+const activeIndex = computed(() => filteredEntries.value.length ? Math.max(0, filteredEntries.value.findIndex(entry => changeId(entry) === activeChangeId.value)) : -1);
+const current = computed(() => filteredEntries.value[activeIndex.value]);
+const displayed = computed(() => single.value && current.value ? [current.value] : filteredEntries.value);
+const treeProps = computed(() => ({ entries: filteredEntries.value, active: current.value ? changeId(current.value) : "", reviewed, selected, closed, busy: busy.value }));
+const treeActions = { pick: focusChange, batch, openFiles, toggleReviewed, discard: confirmDiscard };
 const logicalFileCount = computed(() => new Set(allEntries.value.map((entry) => entry.path)).size);
 const repositorySubtitle = computed(() => {
   const name = context.value?.displayName || t("repository.title");
@@ -186,146 +184,87 @@ const scopeOptions = computed(() => {
     { value: "conflict" as const, label: t("repository.review.conflicts"), count: summary.conflicts },
   ];
 });
-const flatTree = computed(() => flattenTree(buildTree(filteredEntries.value)));
-const reviewTreeNodeMap = computed(() => new Map(flatTree.value.map((node) => [node.key, node])));
-const reviewTreeNodes = computed<RepositoryFileTreeNode[]>(() => flatTree.value.map((node) => ({
-  id: node.key,
-  path: node.path,
-  name: node.name,
-  kind: node.kind,
-  depth: node.depth,
-  expandable: node.kind === "directory",
-  expanded: node.kind === "directory" && expandedDirectories.has(node.path),
-  selectable: node.kind === "file",
-  active: node.entries.some((entry) => changeId(entry) === activeChangeId.value),
-  icon: node.kind === "file" ? "diff" : undefined,
-})));
+
 const rowVirtualizer = useVirtualizer(computed(() => ({
-  count: filteredEntries.value.length,
-  estimateSize: () => 360,
-  getItemKey: (index: number) => changeId(filteredEntries.value[index]),
-  getScrollElement: () => scrollViewport.value || null,
-  gap: compactLayout.value ? 0 : 13,
-  overscan: 3,
-  paddingEnd: compactLayout.value ? 0 : 13,
-  paddingStart: compactLayout.value ? 0 : 13,
+  count: displayed.value.length, getScrollElement: () => scrollViewport.value || null,
+  estimateSize: (index: number) => collapsedChanges.has(changeId(displayed.value[index])) ? 36 : 360,
+  getItemKey: (index: number) => changeId(displayed.value[index]), overscan: 2,
 })));
+useEventListener(scrollViewport, "scroll", () => {
+  const viewport = scrollViewport.value;
+  if (!viewport || single.value) return;
+  const atEnd = viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 1;
+  const active = rowVirtualizer.value.measurementsCache[activeIndex.value];
+  if (atEnd && active && active.start >= viewport.scrollTop - 1 && active.start < viewport.scrollTop + viewport.clientHeight) return;
+  const row = rowVirtualizer.value.getVirtualItemForOffset(viewport.scrollTop + 1);
+  const entry = row && displayed.value[row.index];
+  if (entry && entry !== current.value) {
+    landing.value = 0;
+    activeChangeId.value = changeId(entry);
+  }
+}, { passive: true });
+watch(allEntries, entries => {
+  const valid = new Set(entries.map(versionKey));
+  for (const collection of [reviewed, selected, expandedGaps]) {
+    for (const key of collection.keys()) if (!valid.has(key)) collection.delete(key);
+  }
+});
 const virtualRows = computed(() => rowVirtualizer.value.getVirtualItems());
 const virtualTotalSize = computed(() => rowVirtualizer.value.getTotalSize());
-
-onMounted(() => {
-  syncScrollViewport();
-  void refresh();
-});
+const cards = new Map<string, InstanceType<typeof RepositoryChangeDiffCard>>();
+function registerCard(entry: RepositoryChangeEntry, element: unknown) {
+  if (element) cards.set(changeId(entry), element as InstanceType<typeof RepositoryChangeDiffCard>);
+  else cards.delete(changeId(entry));
+}
 watch(scrollContent, syncScrollViewport, { flush: "post" });
+watch([scope, filter, unread], () => { if (filteredEntries.value[0]) focusChange(filteredEntries.value[0], false); });
+watch(single, () => { if (current.value) focusChange(current.value); });
+watch(wide, () => { filesOpen.value = false; });
+onMounted(() => void refresh());
+let generation = 0;
 watch([() => props.instanceId, sessionId, sessionKind], () => {
+  generation++;
+  loading.value = false;
+  mutationPending.value = "";
+  context.value = undefined;
+  changes.value = undefined;
+  discardOpen.value = false;
+  selected.clear(); reviewed.clear(); collapsedChanges.clear(); expandedGaps.clear(); closed.clear();
+  activeChangeId.value = "";
   void refresh();
 });
-watch(splitAvailable, (available) => {
-  if (!available && viewMode.value === "split") viewMode.value = "unified";
-});
-
+function cacheContext(value: RepositoryContext) {
+  context.value = value;
+  queryClient.setQueryData(["repository-context", props.instanceId, sessionKind.value, sessionId.value], value);
+}
 async function refresh() {
   if (!props.instanceId || !sessionId.value || loading.value) return;
+  const ticket = generation;
   loading.value = true;
   pageError.value = undefined;
-  mutationMessageKey.value = "";
+  partialBatch.value = false;
   try {
     const [nextContext, nextChanges] = await Promise.all([getRepositoryContext(target.value), getRepositoryChanges(target.value)]);
-    context.value = nextContext;
+    if (ticket !== generation) return;
+    if (nextContext.snapshotId && nextContext.snapshotId !== nextChanges.snapshotId) throw new ApiError(t("repository.reviewTools.stale"), "REPOSITORY_STATE_STALE");
+    const anchor = current.value && changeId(current.value);
+    const anchorRow = virtualRows.value.find(row => row.key === anchor);
+    const offset = (scrollViewport.value?.scrollTop || 0) - (anchorRow?.start || 0);
+    cacheContext(nextContext);
     changes.value = nextChanges;
-    initializeExpandedDirectories(nextChanges.entries);
-    queryClient.setQueryData(["repository-context", props.instanceId, sessionKind.value, sessionId.value], nextContext);
+    await nextTick();
+    if (ticket !== generation || !anchorRow || !anchor || !scrollViewport.value) return;
+    const index = displayed.value.findIndex(entry => changeId(entry) === anchor);
+    if (index >= 0 && index !== anchorRow.index) {
+      const position = rowVirtualizer.value.measurementsCache[index];
+      if (position) scrollViewport.value.scrollTop = position.start + offset;
+    }
   } catch (cause) {
-    pageError.value = cause;
+    if (ticket === generation) pageError.value = cause;
   } finally {
-    loading.value = false;
+    if (ticket === generation) loading.value = false;
   }
 }
-
-function matchesScope(entry: RepositoryChangeEntry) {
-  if (scope.value === "all") return true;
-  if (scope.value === "working") return entry.scope === "unstaged" || entry.scope === "untracked";
-  if (scope.value === "staged") return entry.scope === "staged";
-  return entry.scope === "conflict";
-}
-
-function compareEntries(left: RepositoryChangeEntry, right: RepositoryChangeEntry) {
-  const pathDelta = left.path.localeCompare(right.path);
-  if (pathDelta) return pathDelta;
-  const order = { conflict: 0, staged: 1, unstaged: 2, untracked: 3 };
-  return order[left.scope] - order[right.scope];
-}
-
-function buildTree(entries: RepositoryChangeEntry[]) {
-  const root: ReviewTreeNode = { key: "root", kind: "directory", name: "", path: "", children: [], entries: [], depth: -1, fileCount: 0 };
-  const files = new Map<string, RepositoryChangeEntry[]>();
-  for (const entry of entries) files.set(entry.path, [...(files.get(entry.path) || []), entry]);
-  for (const [filePath, fileEntries] of files) {
-    const segments = filePath.split("/");
-    let parent = root;
-    segments.forEach((segment, index) => {
-      const nodePath = segments.slice(0, index + 1).join("/");
-      const isFile = index === segments.length - 1;
-      let node = parent.children.find((candidate) => candidate.name === segment && candidate.kind === (isFile ? "file" : "directory"));
-      if (!node) {
-        node = { key: `${isFile ? "file" : "directory"}:${nodePath}`, kind: isFile ? "file" : "directory", name: segment, path: nodePath, children: [], entries: isFile ? fileEntries : [], depth: index, fileCount: isFile ? 1 : 0 };
-        parent.children.push(node);
-      }
-      parent = node;
-    });
-  }
-  countFiles(root);
-  sortTree(root);
-  return root.children;
-}
-
-function countFiles(node: ReviewTreeNode): number {
-  if (node.kind === "file") return 1;
-  node.fileCount = node.children.reduce((total, child) => total + countFiles(child), 0);
-  return node.fileCount;
-}
-
-function sortTree(node: ReviewTreeNode) {
-  node.children.sort((left, right) => Number(left.kind === "file") - Number(right.kind === "file") || left.name.localeCompare(right.name));
-  node.children.forEach(sortTree);
-}
-
-function flattenTree(nodes: ReviewTreeNode[], result: ReviewTreeNode[] = []) {
-  for (const node of nodes) {
-    result.push(node);
-    if (node.kind === "directory" && expandedDirectories.has(node.path)) flattenTree(node.children, result);
-  }
-  return result;
-}
-
-function initializeExpandedDirectories(entries: RepositoryChangeEntry[]) {
-  if (expandedDirectories.size) return;
-  for (const entry of entries) {
-    const segments = entry.path.split("/").slice(0, -1);
-    segments.forEach((_, index) => expandedDirectories.add(segments.slice(0, index + 1).join("/")));
-  }
-}
-
-function toggleDirectory(path: string) {
-  if (expandedDirectories.has(path)) expandedDirectories.delete(path);
-  else expandedDirectories.add(path);
-}
-
-function reviewTreeNode(id: string) {
-  return reviewTreeNodeMap.value.get(id);
-}
-
-function toggleReviewTreeNode(node: RepositoryFileTreeNode) {
-  toggleDirectory(node.path);
-}
-
-function selectReviewTreeNode(node: RepositoryFileTreeNode) {
-  const entry = reviewTreeNode(node.id)?.entries[0];
-  if (entry) focusChange(entry);
-}
-
-function changeId(entry: RepositoryChangeEntry) { return `${entry.scope}:${entry.path}`; }
 function syncScrollViewport() {
   scrollViewport.value = scrollContent.value?.closest<HTMLElement>("[data-task-handoff-scroll-viewport]") || undefined;
 }
@@ -334,47 +273,93 @@ function toggleCollapsed(entry: RepositoryChangeEntry) {
   if (collapsedChanges.has(id)) collapsedChanges.delete(id);
   else collapsedChanges.add(id);
 }
-function cardDomId(entry: RepositoryChangeEntry) { return `repository-review-${encodeURIComponent(changeId(entry))}`; }
-function expandedGapKey(entry: RepositoryChangeEntry, gapId: string) { return `${changeId(entry)}\0${entry.version}\0${gapId}`; }
+
 function expandedGapsFor(entry: RepositoryChangeEntry) {
-  const prefix = `${changeId(entry)}\0${entry.version}\0`;
-  return new Map([...expandedGaps].filter(([key]) => key.startsWith(prefix)).map(([key, expansion]) => [key.slice(prefix.length), expansion]));
+  return expandedGaps.get(versionKey(entry)) ?? emptyGaps;
 }
 function setViewMode(value: unknown) {
-  if (value === "unified" || value === "split") viewMode.value = value;
+  if (value === "unified" || value === "split") preferredMode.value = value;
 }
 function expandContext(entry: RepositoryChangeEntry, gapId: string, direction: ContextDirection, lineCount: number) {
-  const key = expandedGapKey(entry, gapId);
-  const current = expandedGaps.get(key) || { fromStart: 0, fromEnd: 0 };
-  expandedGaps.set(key, direction === "up"
+  const key = versionKey(entry);
+  if (!expandedGaps.has(key)) expandedGaps.set(key, new Map());
+  const gaps = expandedGaps.get(key)!;
+  const current = gaps.get(gapId) || { fromStart: 0, fromEnd: 0 };
+  gaps.set(gapId, direction === "up"
     ? { ...current, fromEnd: Math.min(3_000, current.fromEnd + lineCount) }
     : { ...current, fromStart: Math.min(3_000, current.fromStart + lineCount) });
 }
 function collapseContexts(entry: RepositoryChangeEntry) {
-  const prefix = `${changeId(entry)}\0${entry.version}\0`;
-  for (const key of expandedGaps.keys()) if (key.startsWith(prefix)) expandedGaps.delete(key);
+  expandedGaps.delete(versionKey(entry));
 }
 function measureVirtualRow(element: unknown) {
   if (element instanceof HTMLElement) rowVirtualizer.value.measureElement(element);
 }
-function focusChange(entry: RepositoryChangeEntry) {
-  activeChangeId.value = changeId(entry);
-  filesOpen.value = false;
-  const index = filteredEntries.value.findIndex((candidate) => changeId(candidate) === changeId(entry));
-  if (index >= 0) rowVirtualizer.value.scrollToIndex(index, { align: "start" });
-}
-function setActiveChange(entry: RepositoryChangeEntry) { activeChangeId.value = changeId(entry); }
-function scopeBadge(value: RepositoryChangeEntry["scope"]) { return ({ conflict: "C", staged: "S", unstaged: "W", untracked: "U" }[value]); }
 
-async function stageEntry(entry: RepositoryChangeEntry) {
-  await mutateEntry(entry, () => stageRepositoryPaths(target.value, { paths: [{ path: entry.path, expectedVersion: entry.version }], expectedSnapshotId: requireSnapshotId() }), entry.scope === "conflict" ? "repository.review.markedResolved" : "repository.review.stagedSuccess");
+async function focusChange(entry: RepositoryChangeEntry, reveal = true, blockStep = 0) {
+  const id = changeId(entry);
+  landing.value = 0;
+  activeChangeId.value = id;
+  if (reveal) { filesOpen.value = false; collapsedChanges.delete(id); }
+  await nextTick();
+  const index = displayed.value.findIndex(candidate => changeId(candidate) === id);
+  if (index < 0 || id !== activeChangeId.value) return;
+  rowVirtualizer.value.scrollToIndex(index, { align: "start" });
+  landing.value = blockStep;
 }
-
-async function unstageEntry(entry: RepositoryChangeEntry) {
-  await mutateEntry(entry, () => unstageRepositoryPaths(target.value, { paths: [{ path: entry.path, expectedVersion: entry.version }], expectedSnapshotId: requireSnapshotId() }), "repository.review.unstagedSuccess");
+function toggleReviewed(entry: RepositoryChangeEntry) {
+  const key = versionKey(entry);
+  const index = activeIndex.value;
+  if (!reviewed.delete(key)) reviewed.add(key);
+  if (unread.value && filteredEntries.value.length) focusChange(filteredEntries.value[Math.min(index, filteredEntries.value.length - 1)]);
 }
-
+function navigate(step: number, block = false) {
+  if (block && current.value && cards.get(changeId(current.value))?.jumpBlock(step)) return;
+  const next = filteredEntries.value[activeIndex.value + step];
+  if (next) void focusChange(next, true, block ? step : 0);
+}
+const navTools = computed(() => [
+  { label: t("repository.reviewTools.previous"), icon: ArrowUp, disabled: activeIndex.value <= 0, run: () => navigate(-1) },
+  { label: t("repository.reviewTools.next"), icon: ArrowDown, disabled: activeIndex.value + 1 >= filteredEntries.value.length, run: () => navigate(1) },
+  { label: t("repository.reviewTools.previousBlock"), icon: ChevronUp, disabled: !current.value, run: () => navigate(-1, true) },
+  { label: t("repository.reviewTools.nextBlock"), icon: ChevronDown, disabled: !current.value, run: () => navigate(1, true) },
+]);
+function onKey(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || (event.target as HTMLElement).closest('input,textarea,[contenteditable=true]')) return;
+  if (event.key === "F7" || (event.altKey && ["ArrowUp", "ArrowDown"].includes(event.key))) {
+    event.preventDefault();
+    navigate(event.shiftKey || event.key === "ArrowUp" ? -1 : 1, event.key === "F7");
+  }
+}
+function batch(entries: RepositoryChangeEntry[]) {
+  const first = entries[0];
+  if (!first || entries.some(entry => groupOf(entry) !== groupOf(first)) || (first.scope === "conflict" && entries.length !== 1)) return;
+  const unstage = first.scope === "staged";
+  return mutateEntry(first, async () => {
+    const ticket = generation;
+    let processed = false;
+    try {
+      return await runReviewBatch(entries, requireSnapshotId(),
+        input => unstage ? unstageRepositoryPaths(target.value, input) : stageRepositoryPaths(target.value, input),
+        result => {
+          if (ticket !== generation) return false;
+          processed = true;
+          if (result.changes) changes.value = result.changes;
+          cacheContext(result.context);
+          return true;
+        });
+    } catch (error) {
+      if (ticket === generation) partialBatch.value = processed;
+      throw error;
+    }
+  }, unstage ? "repository.review.unstagedSuccess" : first.scope === "conflict" ? "repository.review.markedResolved" : "repository.review.stagedSuccess");
+}
+function stageHunk(entry: RepositoryChangeEntry, hunkId: string) {
+  if (!props.stageHunkSupported || entry.scope !== "unstaged") return;
+  return mutateEntry(entry, () => stageRepositoryHunk(target.value, { file: { path: entry.path, expectedVersion: entry.version }, hunkId, expectedSnapshotId: requireSnapshotId() }), "repository.review.stagedSuccess", true);
+}
 function confirmDiscard(entry: RepositoryChangeEntry) {
+  filesOpen.value = false;
   discardTarget.value = entry;
   pageError.value = undefined;
   discardOpen.value = true;
@@ -387,49 +372,49 @@ async function discardEntry() {
   if (!pageError.value) discardOpen.value = false;
 }
 
-async function mutateEntry(entry: RepositoryChangeEntry, operation: () => Promise<RepositoryMutationResult>, successKey: string) {
-  if (mutationPending.value) return;
+
+async function mutateEntry(entry: RepositoryChangeEntry, operation: () => Promise<RepositoryMutationResult>, successKey: string, keep = false) {
+  if (busy.value) return;
+  const ticket = generation;
+  const order = filteredEntries.value;
+  const index = order.findIndex(candidate => changeId(candidate) === changeId(entry));
   mutationPending.value = changeId(entry);
   pageError.value = undefined;
-  mutationMessageKey.value = "";
+  partialBatch.value = false;
   try {
     const result = await operation();
-    context.value = result.context;
+    if (ticket !== generation) return;
+    cacheContext(result.context);
     if (result.changes) changes.value = result.changes;
     else await refresh();
-    queryClient.setQueryData(["repository-context", props.instanceId, sessionKind.value, sessionId.value], result.context);
-    mutationMessageKey.value = successKey;
+    if (ticket !== generation) return;
+    showControlPlaneToast(t(successKey), "success");
+    const remaining = new Map(filteredEntries.value.map(item => [changeId(item), item]));
+    const next = order.slice(index + (keep ? 0 : 1)).find(item => remaining.has(changeId(item))) ?? filteredEntries.value[Math.min(index, filteredEntries.value.length - 1)];
+    if (next && !(keep && changeId(entry) === changeId(next))) void focusChange(next);
   } catch (cause) {
-    pageError.value = cause;
+    if (ticket !== generation) return;
     if (cause instanceof ApiError && cause.code === "REPOSITORY_STATE_STALE") {
-      await recoverAuthority();
-      pageError.value = cause;
+      const partial = partialBatch.value;
+      await refresh();
+      if (ticket === generation) partialBatch.value = partial;
     }
+    if (ticket === generation) pageError.value = cause;
   } finally {
-    mutationPending.value = "";
+    if (ticket === generation) mutationPending.value = "";
   }
 }
-
-async function recoverAuthority() {
-  try {
-    const [nextContext, nextChanges] = await Promise.all([getRepositoryContext(target.value), getRepositoryChanges(target.value)]);
-    context.value = nextContext;
-    changes.value = nextChanges;
-    queryClient.setQueryData(["repository-context", props.instanceId, sessionKind.value, sessionId.value], nextContext);
-  } catch {
-    // Keep the original mutation error visible; an explicit Refresh remains available.
-  }
-}
-
 function requireSnapshotId() {
   if (!changes.value?.snapshotId) throw new Error("Repository snapshot is unavailable.");
   return changes.value.snapshotId;
 }
 
-function openFiles() {
+function openFiles(entry?: RepositoryChangeEntry, line?: number) {
+  filesOpen.value = false;
   const cwdFolderId = props.session.source?.cwdFolderId;
   emit("openWorkspace", {
     initialView: "files",
+    ...(entry && context.value?.repositoryRoot ? { filePath: reviewFileHref(context.value.repositoryRoot, entry.path, line) } : {}),
     page: "workspace",
     sessionId: sessionId.value,
     sessionKind: sessionKind.value,
@@ -437,71 +422,27 @@ function openFiles() {
   });
 }
 
+
 </script>
 
 <style scoped>
-.repository-review-page { container: repository-review / inline-size; display: grid; width: 100%; height: 100%; min-width: 0; min-height: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); overflow: hidden; background: var(--workspace-bg); color: var(--text); }
-.repository-review-head { display: flex; min-height: 52px; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line-subtle); background: var(--surface); padding: 0 11px 0 15px; }
-.repository-review-title, .repository-review-summary { display: flex; min-width: 0; align-items: center; gap: 9px; }
-.repository-review-title > svg { flex: 0 0 auto; color: var(--brand-accent); }
-.repository-review-title > span { display: grid; min-width: 0; gap: 1px; }
-.repository-review-title strong { color: var(--text-strong); font-size: 13px; }
-.repository-review-title small, .repository-review-summary small { overflow: hidden; color: var(--text-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.repository-review-summary { flex: 0 0 auto; }
-.repository-review-summary b { color: var(--text); font-size: 12px; }
-.repository-review-summary :deep(button) { height: 28px; gap: 5px; font-size: 12px; }
-.repository-review-toolbar { display: flex; min-height: 42px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line-subtle); background: var(--surface-raised); padding: 5px 9px; }
-.repository-review-toolbar-left { display: flex; min-width: 0; align-items: center; gap: 7px; }
-.repository-review-files-trigger { height: 29px; gap: 6px; font-size: 12px; }
-.repository-review-files-trigger b { min-width: 17px; border-radius: 999px; background: var(--workspace-bg); padding: 1px 5px; font-size: 10px; }
-.repository-review-scopes { display: flex; align-items: center; gap: 4px; }
-.repository-review-scopes button { display: flex; height: 29px; align-items: center; gap: 6px; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); cursor: pointer; padding: 0 9px; font-size: 12px; }
-.repository-review-scopes button:hover, .repository-review-scopes button.active { background: var(--surface-active); color: var(--text-strong); }
-.repository-review-scopes b { min-width: 17px; border-radius: 999px; background: var(--workspace-bg); padding: 1px 5px; font-size: 10px; }
-.repository-review-view-options { gap: 2px; border: 1px solid var(--line-subtle); border-radius: 6px; background: var(--surface-inset); padding: 2px; }
-.repository-review-view-options :deep(button) { height: 24px; min-width: 0; gap: 5px; border-radius: 4px; color: var(--text-muted); padding: 0 7px; font-size: 12px; }
-.repository-review-view-options :deep(button[data-state="on"]) { background: var(--surface); color: var(--text-strong); box-shadow: var(--shadow-soft); }
-.repository-review-body { display: grid; min-width: 0; min-height: 0; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
-.repository-review-message { display: flex; flex: 0 0 auto; align-items: center; gap: 6px; border-radius: 6px; padding: 7px; font-size: 12px; }
-.repository-review-message.success { background: var(--status-success-bg); color: var(--status-success); }
-.repository-review-notices { display: grid; gap: 6px; padding: 8px 13px 0; }
-.repository-review-tree-count { color: var(--text-subtle); font-size: 12px; font-weight: 400; }
-.repository-review-tree-badges { display: flex; align-items: center; gap: 3px; }
-.repository-review-tree-badges b { min-width: 16px; border-radius: 4px; padding: 1px 4px; color: var(--text-muted); font-size: 12px; font-weight: 500; text-align: center; }
-.repository-review-tree-badges b[data-scope="conflict"] { background: var(--status-danger-bg); color: var(--status-danger); }
-.repository-review-tree-badges b[data-scope="staged"] { background: var(--status-success-bg); color: var(--status-success); }
-.repository-review-tree-badges b[data-scope="unstaged"], .repository-review-tree-badges b[data-scope="untracked"] { background: var(--status-warning-bg); color: var(--status-warning); }
-.repository-review-tree-empty { color: var(--text-muted); padding: 18px 12px; font-size: 12px; text-align: center; }
-.repository-review-content { min-width: 0; min-height: 0; grid-row: 2; }
-.repository-review-content :deep([data-task-handoff-scroll-viewport]) { scroll-padding-top: 13px; }
-/* The Reka viewport wraps the slot in an auto-height block; stretch it so `.repository-review-empty` can center in the visible area. */
-.repository-review-content :deep([data-task-handoff-scroll-viewport] > div) { display: flex; width: 100%; min-width: 0 !important; min-height: 100%; flex-direction: column; }
-.repository-review-content-viewport { display: flex; width: 100%; min-width: 0; min-height: 0; flex: 1 1 auto; flex-direction: column; }
-.repository-review-virtual-list { position: relative; width: calc(100% - 26px); min-width: 0; margin: 0 13px; }
-/* Rows are offset with `top`, not `transform`: a transformed row makes Chromium offset descendant sticky headers by the scroll position. */
-.repository-review-virtual-row { position: absolute; top: 0; left: 0; width: 100%; }
-.repository-review-empty, .repository-review-page-state { display: flex; min-height: 0; flex: 1 1 auto; align-items: center; justify-content: center; flex-direction: column; gap: 7px; color: var(--text-muted); font-size: 12px; }
-.repository-review-empty strong { color: var(--text-strong); font-size: 13px; }
-:global([role="dialog"].repository-review-discard-dialog) { width: min(480px, calc(100vw - 32px)); border-color: var(--line-subtle); background: hsl(var(--background)); color: var(--text); }
-.spin { animation: repository-review-spin 0.9s linear infinite; }
-@keyframes repository-review-spin { to { transform: rotate(360deg); } }
-@container repository-review (max-width: 720px) {
-  .repository-review-head { min-height: 40px; gap: 8px; padding: 5px 8px; }
-  .repository-review-title { flex: 1 1 auto; gap: 6px; }
-  .repository-review-title > span { display: flex; align-items: baseline; gap: 6px; }
-  .repository-review-title strong { flex: 0 0 auto; }
-  .repository-review-summary { flex: 0 0 auto; gap: 6px; }
-  .repository-review-summary small, .repository-review-summary button span { display: none; }
-  .repository-review-summary :deep(button) { width: 28px; padding: 0; }
-  .repository-review-toolbar { display: grid; min-height: 38px; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; padding: 4px 8px; }
-  .repository-review-toolbar-left { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px; }
-  .repository-review-scopes { display: grid; min-width: 0; grid-auto-flow: column; grid-auto-columns: minmax(max-content, 1fr); gap: 2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-  .repository-review-scopes::-webkit-scrollbar { display: none; }
-  .repository-review-scopes button { justify-content: center; padding: 0 6px; white-space: nowrap; }
-  .repository-review-virtual-list { width: 100%; margin: 0; }
-}
-@container repository-review (max-width: 560px) {
-  .repository-review-scopes button b { display: none; }
-  .repository-review-view-options :deep(button) { width: 28px; justify-content: center; gap: 0; padding: 0; font-size: 0; }
-}
+.repository-review-page, .review-reader { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100%; min-width: 0; min-height: 0; overflow: hidden; container-type: inline-size; font-size: 12px; background: var(--workspace-bg); color: var(--text); }
+.review-reader { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.review-bar { display: flex; align-items: center; gap: 5px; padding: 3px 7px; min-width: 0; border-bottom: 1px solid var(--line-subtle); background: var(--surface); color: var(--text-muted); white-space: nowrap; }
+.review-bar :deep(button) { min-width: 26px; height: 27px; padding: 0 5px; font: inherit; }
+.review-bar :deep(button[data-state=on]) { color: var(--brand-accent); background: var(--surface-active); }
+.branch, .scopes { min-width: 0; margin-right: auto; }
+.branch { overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+.scopes { overflow-x: auto; scrollbar-width: none; justify-content: flex-start; }
+.scopes :deep(button) { flex: none; }
+.stats { color: var(--status-danger); font-variant-numeric: tabular-nums; }
+.stats span { color: var(--status-success); }
+footer.review-bar { grid-row: 4; border-top: 1px solid var(--line-subtle); border-bottom: 0; gap: 1px; }
+footer > span { margin-right: auto; font-variant-numeric: tabular-nums; }
+.notices { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; }
+.notices button { max-width: 100%; overflow: hidden; font-size: 12px; }
+.repository-review-content { grid-row: 3; min-height: 0; min-width: 0; }
+.review-list { position: relative; width: 100%; }
+.review-row { position: absolute; width: 100%; }
+.empty { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 24px; color: var(--text-muted); }
 </style>

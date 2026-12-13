@@ -254,9 +254,9 @@ export const stories = {
   },
   confirm: {
     deleteStory: "Delete Story \"{title}\"? This closes its linked AI Sessions and removes its file directory.",
-    documentTitle: "Document title",
     deleteDocument: "Delete this Story document?",
   },
+  renameDocument: { title: "Rename document", label: "Document title" },
   run: {
     noTarget: "No target instance is available on the Story owner node.",
     confirm: "Run preset action \"{name}\" and create a new AI Session?",
