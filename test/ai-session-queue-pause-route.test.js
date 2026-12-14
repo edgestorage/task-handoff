@@ -160,16 +160,17 @@ test("color tag writes produce a recoverable patch without advancing revision on
     await request(action("red", true));
     const initial = await snapshot();
     assert.deepEqual(initial.snapshot.sessions.find(({ id }) => id === session.id)?.colorTags, ["red"]);
-    assert.deepEqual(await request(action("blue", true)), { sessionId: session.id, disposition: "updated" });
-    assert.deepEqual(await request(action("blue", true)), { sessionId: session.id, disposition: "unchanged" });
-    assert.equal((await app.inject(action("blue", "true"))).statusCode, 400);
+    assert.deepEqual(await request(action("purple", true)), { sessionId: session.id, disposition: "updated" });
+    assert.deepEqual(await request(action("purple", true)), { sessionId: session.id, disposition: "unchanged" });
+    assert.equal((await app.inject(action("purple", "true"))).statusCode, 400);
+    assert.equal((await app.inject(action("blue", true))).statusCode, 400);
     assert.equal((await app.inject(action("future", true))).statusCode, 400);
     await request(action("red", false));
-    await request(action("blue", false));
+    await request(action("purple", false));
     const delta = await request({ method: "GET", url: `/api/ai-sessions?streamId=${encodeURIComponent(initial.streamId)}&sinceRevision=${initial.revision}` });
     assert.equal(delta.syncRequired, false);
     assert.equal(delta.latestRevision, initial.revision + 3);
-    assert.deepEqual(delta.events.map(({ payload }) => payload.upserted.find(({ id }) => id === session.id)?.colorTags), [["red", "blue"], ["blue"], []]);
+    assert.deepEqual(delta.events.map(({ payload }) => payload.upserted.find(({ id }) => id === session.id)?.colorTags), [["red", "purple"], ["purple"], []]);
     assert.deepEqual((await snapshot()).snapshot.sessions.find(({ id }) => id === session.id)?.colorTags, []);
   } finally {
     await app.close();

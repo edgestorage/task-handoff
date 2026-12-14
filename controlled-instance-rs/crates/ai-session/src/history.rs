@@ -853,7 +853,9 @@ fn sanitize_item_value(value: &Value) -> Option<AiSessionHistoryItem> {
         reasoning_effort,
         story_id,
         title,
-        color_tags: controlled_instance_protocol::normalize_ai_session_color_tags(record.get("colorTags")),
+        color_tags: controlled_instance_protocol::normalize_ai_session_color_tags(
+            record.get("colorTags"),
+        ),
         user_prompt,
         last_message,
         cwd,

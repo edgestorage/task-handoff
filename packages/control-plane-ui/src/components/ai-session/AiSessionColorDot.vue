@@ -22,7 +22,6 @@ defineProps<{ color: AiSessionTagColor }>();
 .session-color-dot[data-color="orange"] { --session-tag-color: #f49748; }
 .session-color-dot[data-color="yellow"] { --session-tag-color: #e5bd42; }
 .session-color-dot[data-color="green"] { --session-tag-color: #53b876; }
-.session-color-dot[data-color="blue"] { --session-tag-color: #5799ee; }
 .session-color-dot[data-color="purple"] { --session-tag-color: #a681dc; }
 .session-color-dot[data-color="gray"] { --session-tag-color: #90949f; }
 </style>

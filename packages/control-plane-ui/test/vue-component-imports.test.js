@@ -15,16 +15,16 @@ const vueBuiltins = new Set([
   "TransitionGroup",
 ]);
 
-test("PascalCase components used by Vue templates are locally imported", () => {
+test("PascalCase components used by Vue templates are locally imported or defined", () => {
   const missing = [];
 
   for (const file of vueFiles(sourceRoot)) {
     const source = fs.readFileSync(file, "utf8");
-    const imports = importedBindings(file, source);
+    const bindings = localComponentBindings(file, source);
     const componentName = path.basename(file, ".vue");
 
     for (const tag of templateComponentTags(source)) {
-      if (!imports.has(tag) && !vueBuiltins.has(tag) && tag !== componentName) {
+      if (!bindings.has(tag) && !vueBuiltins.has(tag) && tag !== componentName) {
         missing.push(`${path.relative(sourceRoot, file)}: ${tag}`);
       }
     }
@@ -41,26 +41,38 @@ function vueFiles(root) {
   });
 }
 
-function importedBindings(file, source) {
-  const imports = new Set();
+function localComponentBindings(file, source) {
+  const bindings = new Set();
   const scripts = [...source.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)]
     .map((match) => match[1])
     .join("\n");
   const script = ts.createSourceFile(`${file}.ts`, scripts, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 
   for (const statement of script.statements) {
-    if (!ts.isImportDeclaration(statement) || !statement.importClause) continue;
-    const clause = statement.importClause;
-    if (clause.name) imports.add(clause.name.text);
-    if (!clause.namedBindings) continue;
-    if (ts.isNamespaceImport(clause.namedBindings)) {
-      imports.add(clause.namedBindings.name.text);
+    if (ts.isImportDeclaration(statement) && statement.importClause) {
+      const clause = statement.importClause;
+      if (clause.name) bindings.add(clause.name.text);
+      if (!clause.namedBindings) continue;
+      if (ts.isNamespaceImport(clause.namedBindings)) {
+        bindings.add(clause.namedBindings.name.text);
+        continue;
+      }
+      for (const element of clause.namedBindings.elements) bindings.add(element.name.text);
       continue;
     }
-    for (const element of clause.namedBindings.elements) imports.add(element.name.text);
+    if (!ts.isVariableStatement(statement)) continue;
+    for (const declaration of statement.declarationList.declarations) {
+      if (!ts.isArrayBindingPattern(declaration.name) || !declaration.initializer) continue;
+      if (!ts.isCallExpression(declaration.initializer)) continue;
+      if (!ts.isIdentifier(declaration.initializer.expression)) continue;
+      if (declaration.initializer.expression.text !== "createReusableTemplate") continue;
+      for (const element of declaration.name.elements) {
+        if (ts.isBindingElement(element) && ts.isIdentifier(element.name)) bindings.add(element.name.text);
+      }
+    }
   }
 
-  return imports;
+  return bindings;
 }
 
 function templateComponentTags(source) {

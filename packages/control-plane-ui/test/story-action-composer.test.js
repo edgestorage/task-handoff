@@ -33,7 +33,7 @@ test("preset composer mode keeps unsupported attachments out of Story actions", 
   assert.match(panel, /:attachments-disabled="creationMode === 'preset'"/);
   assert.match(composer, /function handlePaste\(event: ClipboardEvent\) \{\s*if \(editing\.value \|\| props\.attachmentsDisabled\) return;/);
   assert.match(composer, /function handleDrop\(event: DragEvent\) \{\s*if \(props\.attachmentsDisabled\)/);
-  assert.match(composer, /v-if="!submitHidden"\s*type="submit"/);
+  assert.match(composer, /<button\b(?=[^>]*\bv-if="!submitHidden")(?=[^>]*\btype="submit")[^>]*>/);
 });
 
 test("preset mode does not mutate session defaults or persisted new-session drafts", () => {

@@ -52,7 +52,7 @@ export const sessions = {
   },
   colorTags: {
     label: "Color tags", summary: "Color tags: {colors}", separator: ", ", failed: "Could not confirm the color tag change.",
-    red: "Red", orange: "Orange", yellow: "Yellow", green: "Green", blue: "Blue", purple: "Purple", gray: "Gray",
+    red: "Red", orange: "Orange", yellow: "Yellow", green: "Green", purple: "Purple", gray: "Gray",
   },
   actions: {
     allow: "Allow", skip: "Skip", deny: "Deny", controls: "AI session card controls", searchTriggers: "Search triggers", noTriggers: "No trigger templates",

@@ -1851,7 +1851,7 @@ mod tests {
     #[test]
     fn color_tags_merge_by_color_and_survive_refresh_restart_and_history() {
         use AiSessionColorTagDisposition::{Unchanged, Updated};
-        use AiSessionTagColor::{Blue, Red};
+        use AiSessionTagColor::{Green, Red};
 
         let root = tempfile::tempdir().expect("tempdir");
         let directory = root.path().join("sessions");
@@ -1860,9 +1860,9 @@ mod tests {
         let id = original.id.as_str();
         runtime.save(original.clone()).expect("save");
         std::thread::scope(|scope| {
-            let blue = scope.spawn(|| runtime.set_color_tag(id, Blue, true));
+            let green = scope.spawn(|| runtime.set_color_tag(id, Green, true));
             let red = scope.spawn(|| runtime.set_color_tag(id, Red, true));
-            assert_eq!(blue.join().unwrap().unwrap().disposition, Updated);
+            assert_eq!(green.join().unwrap().unwrap().disposition, Updated);
             assert_eq!(red.join().unwrap().unwrap().disposition, Updated);
         });
         let revision = runtime.revision();
@@ -1879,19 +1879,22 @@ mod tests {
         drop(frozen);
         let committed = runtime.save(original.clone()).expect("provider refresh");
         assert_eq!(committed.updated_at, original.updated_at);
-        assert_eq!(committed.color_tags, Some(vec![Red, Blue]));
+        assert_eq!(committed.color_tags, Some(vec![Red, Green]));
         let restarted = AiSessionRuntime::new("test", Some(directory));
-        assert_eq!(restarted.get(id).unwrap().color_tags, Some(vec![Red, Blue]));
+        assert_eq!(
+            restarted.get(id).unwrap().color_tags,
+            Some(vec![Red, Green])
+        );
         let item =
             AiSessionHistoryStore::from_session(&committed, original.updated_at.clone()).unwrap();
-        assert_eq!(item.color_tags, Some(vec![Red, Blue]));
+        assert_eq!(item.color_tags, Some(vec![Red, Green]));
         assert_eq!(
             restarted.set_color_tag(id, Red, false).unwrap().disposition,
             Updated
         );
         assert_eq!(
             restarted
-                .set_color_tag(id, Blue, false)
+                .set_color_tag(id, Green, false)
                 .unwrap()
                 .disposition,
             Updated

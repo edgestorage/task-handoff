@@ -92,7 +92,7 @@ test('sends only the selected color and gets checkmarks from the session snapsho
   </AiSessionActionsMenu>);
   const options = () => menuActions.find((action) => action.id === 'tags')?.subactions;
   expect(options()?.map(({ id, state }) => [id, state])).toEqual([
-    ['tag:red', 'on'], ['tag:orange', 'off'], ['tag:yellow', 'off'], ['tag:green', 'off'], ['tag:blue', 'off'], ['tag:purple', 'off'], ['tag:gray', 'off'],
+    ['tag:red', 'on'], ['tag:orange', 'off'], ['tag:yellow', 'off'], ['tag:green', 'off'], ['tag:purple', 'off'], ['tag:gray', 'off'],
   ]);
   await act(async () => { pressAction({ nativeEvent: { event: 'tag:red' } }); });
   expect(actions.setColorTag).toHaveBeenCalledWith('instance-1', 'session-1', 'red', false);

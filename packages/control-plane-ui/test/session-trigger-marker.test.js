@@ -35,7 +35,7 @@ test("story, instance, and board session entries render the marker when a trigge
 test("the compact session list renders the marker beside the session title", () => {
   assert.match(
     panel,
-    /class="session-ai-compact-label"[\s\S]{0,300}<AiSessionTriggerMark v-if="hasActiveSessionTrigger\(props\.instance, session\.id\)"/,
+    /class="session-ai-compact-label">\s*<AiSessionTitleWithTags[^>]*>[\s\S]*?<\/AiSessionTitleWithTags>\s*<AiSessionTriggerMark v-if="hasActiveSessionTrigger\(props\.instance, session\.id\)"/,
   );
 });
 

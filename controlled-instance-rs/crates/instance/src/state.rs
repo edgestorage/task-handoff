@@ -2741,8 +2741,12 @@ impl AppState {
         let Some(subtree) = derive_subtree(&records, target_id) else {
             return Ok(None);
         };
-        let _tag_freeze = self.ai_sessions.freeze_color_tags(subtree.postorder.clone());
-        let originals = self.ai_sessions.list()
+        let _tag_freeze = self
+            .ai_sessions
+            .freeze_color_tags(subtree.postorder.clone());
+        let originals = self
+            .ai_sessions
+            .list()
             .iter()
             .map(|session| (session.id.clone(), session.clone()))
             .collect::<std::collections::HashMap<_, _>>();
@@ -2891,8 +2895,12 @@ impl AppState {
             Some(subtree) => subtree,
             None => return Ok(Vec::new()),
         };
-        let _tag_freeze = self.ai_sessions.freeze_color_tags(subtree.postorder.clone());
-        let originals = self.ai_sessions.list()
+        let _tag_freeze = self
+            .ai_sessions
+            .freeze_color_tags(subtree.postorder.clone());
+        let originals = self
+            .ai_sessions
+            .list()
             .iter()
             .map(|session| (session.id.clone(), session.clone()))
             .collect::<std::collections::HashMap<_, _>>();

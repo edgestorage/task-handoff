@@ -356,6 +356,7 @@ export function decodePersistedAiSession(value: unknown): AiSessionStatus | unde
   const goal = normalizeAiSessionGoal(record.goal);
   const nextInputSuggestion = normalizeAiSessionNextInputSuggestion(record.nextInputSuggestion);
   const nextInputSuggestionError = normalizeAiSessionNextInputSuggestionError(record.nextInputSuggestionError);
+  const colorTags = normalizeAiSessionColorTags(record.colorTags);
   const completedAt = typeof record.completedAt === "string" && AiSessionStatusSchema.shape.completedAt.safeParse(record.completedAt).success
     ? record.completedAt
     : undefined;
@@ -375,7 +376,7 @@ export function decodePersistedAiSession(value: unknown): AiSessionStatus | unde
     ...(actions ? { actions } : {}),
     ...(typeof record.activeTurnId === "string" && record.activeTurnId ? { activeTurnId: compact(record.activeTurnId, 240) } : {}),
     ...(typeof record.title === "string" && record.title ? { title: compact(record.title, 240) } : {}),
-    colorTags: normalizeAiSessionColorTags(record.colorTags),
+    ...(colorTags ? { colorTags } : {}),
     ...(typeof record.cwd === "string" && record.cwd ? { cwd: compact(record.cwd, 4096) } : {}),
     ...(typeof record.cwdFolderId === "string" && record.cwdFolderId ? { cwdFolderId: compact(record.cwdFolderId, 120) } : {}),
     ...(typeof record.userPrompt === "string" && record.userPrompt ? { userPrompt: messageText(record.userPrompt) } : {}),

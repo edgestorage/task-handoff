@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import { ref } from "vue";
+import { parse } from "vue/compiler-sfc";
 import {
   AI_SESSION_COMPOSER_DEFAULT_ROWS,
   AI_SESSION_COMPOSER_MAX_ROWS,
@@ -148,11 +149,18 @@ test("floating resize steps preserve the original bar and a separate one-row too
   }
 });
 
-test("only floating hosts opt in to the single strip with nested options", () => {
-  assert.match(panel, /class="session-ai-compose session-ai-history-composer"\s+floating/);
-  assert.match(panel, /class="session-ai-compose"\s+floating/);
-  assert.doesNotMatch(panel.match(/<AiSessionComposer\s+ref="newSessionComposerEl"[\s\S]*?\/>/)[0], /\bfloating\b/);
-  assert.match(floatingDock, /class="ai-board-floating-compose"\s+floating/);
+test("only the board dock uses floating preferences, not history, creation or session details", () => {
+  function composerModes(node) {
+    if (node.tag === "AiSessionComposer") {
+      return [node.props.some((prop) => prop.name === "floating" || prop.arg?.content === "floating")];
+    }
+    return node.children?.flatMap(composerModes) ?? [];
+  }
+  assert.deepEqual(composerModes(parse(panel).descriptor.template.ast), [false, false, false]);
+  assert.deepEqual(composerModes(parse(floatingDock).descriptor.template.ast), [true]);
+});
+
+test("the compact strip groups secondary options into nested menus", () => {
   assert.match(composer, /grid-template-areas: "files files files" "leading input actions"/);
   assert.match(composer, /\.is-compact \.ai-session-composer__toolbar \{\s*display: contents;/);
   const options = composer.match(/<DropdownMenu v-if="compact">[\s\S]*?<\/DropdownMenu>/)[0];

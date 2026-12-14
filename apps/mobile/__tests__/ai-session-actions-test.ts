@@ -60,11 +60,11 @@ test('color tag actions block only the pending color and wait for authoritative 
   const coordinator = new MobileAiSessionActionCoordinator('cp', client({ setColorTag, refresh }), store);
   const red = coordinator.setColorTag('instance', 'session', 'red', true);
   expect(await coordinator.setColorTag('instance', 'session', 'red', false)).toEqual({ disposition: 'duplicate-blocked' });
-  const blue = coordinator.setColorTag('instance', 'session', 'blue', true);
+  const purple = coordinator.setColorTag('instance', 'session', 'purple', true);
   expect(store.session('cp', 'instance', 'session')?.colorTags).toEqual([]);
-  store.replaceSnapshot('cp', snapshot(['red', 'blue'], 2));
+  store.replaceSnapshot('cp', snapshot(['red', 'purple'], 2));
   expect((await red).disposition).toBe('accepted');
-  expect((await blue).disposition).toBe('accepted');
+  expect((await purple).disposition).toBe('accepted');
   expect(setColorTag).toHaveBeenCalledTimes(2);
   expect(refresh).not.toHaveBeenCalled();
 });

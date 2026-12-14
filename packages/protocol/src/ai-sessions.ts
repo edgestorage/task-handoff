@@ -299,7 +299,7 @@ const AiSessionSideChatCapabilityReadSchema = z.preprocess(
   AiSessionSideChatCapabilitiesSchema.optional(),
 );
 
-export const AI_SESSION_TAG_COLORS = ["red", "orange", "yellow", "green", "blue", "purple", "gray"] as const;
+export const AI_SESSION_TAG_COLORS = ["red", "orange", "yellow", "green", "purple", "gray"] as const;
 export const AiSessionTagColorSchema = z.enum(AI_SESSION_TAG_COLORS);
 export type AiSessionTagColor = z.infer<typeof AiSessionTagColorSchema>;
 

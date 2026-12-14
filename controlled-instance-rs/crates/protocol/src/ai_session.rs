@@ -85,7 +85,6 @@ pub enum AiSessionTagColor {
     Orange,
     Yellow,
     Green,
-    Blue,
     Purple,
     Gray,
 }
@@ -1112,12 +1111,13 @@ mod tests {
 
     #[test]
     fn color_tags_ignore_unknown_reads_and_require_an_explicit_boolean_on_write() {
-        let mixed = serde_json::json!(["blue", "red", "future", "blue", 42]);
+        let mixed = serde_json::json!(["green", "red", "future", "blue", "green", 42]);
         assert_eq!(
             normalize_ai_session_color_tags(Some(&mixed)),
-            Some(vec![AiSessionTagColor::Red, AiSessionTagColor::Blue])
+            Some(vec![AiSessionTagColor::Red, AiSessionTagColor::Green])
         );
         assert_eq!(normalize_ai_session_color_tags(None), None);
+        assert!(serde_json::from_value::<AiSessionTagColor>(serde_json::json!("blue")).is_err());
         assert!(serde_json::from_value::<AiSessionTagColor>(serde_json::json!("future")).is_err());
         assert!(serde_json::from_value::<AiSessionSetColorTagInput>(
             serde_json::json!({"selected": "true"})
