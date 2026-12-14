@@ -9,6 +9,8 @@ test("the update indicator opens the update center and keeps details in a toolti
   assert.match(workbench, /<TooltipProvider v-if="updateIndicatorVisible" :delay-duration="120">/);
   assert.match(workbench, /class="control-plane-icon-button update-indicator"[\s\S]*?@click="openUpdateCenter\(\$event, updatesIndicator\.targetId\)"/);
   assert.match(workbench, /<TooltipContent side="bottom" :side-offset="8">\{\{ updateIndicatorLabel \}\}<\/TooltipContent>/);
+  assert.match(workbench, /useUpdateReadState\(\{[\s\S]*?summary: updateCenter\.summary,[\s\S]*?open: updateCenter\.open/);
+  assert.match(workbench, /updatesIndicator\.value\.local\.ready[\s\S]*?updateReadState\.unreadAvailable\.value/);
   assert.doesNotMatch(workbench, /<span>\{\{ t\("settings\.appearance\.updateAvailableVersion"/);
 });
 

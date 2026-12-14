@@ -922,6 +922,7 @@ import SettingsModal from "./settings/SettingsModal.vue";
 import { useDesktopUpdates } from "./settings/useDesktopUpdates";
 import UpdateCenterDialog from "./updates/UpdateCenterDialog.vue";
 import { useUpdateCenter } from "./updates/useUpdateCenter";
+import { useUpdateReadState } from "./updates/useUpdateReadState";
 import { updateIndicator, updateStatusLabel } from "./updates/updateCenterPresentation";
 import { updateCenterAppKey } from "@task-handoff/protocol/update-center";
 import { buildSettingsSections, findSettingsSectionGroup, type SettingsSection } from "./settings/settingsSections";
@@ -1384,8 +1385,19 @@ const updateScope = computed(() => {
   return session.enabled ? (session.authenticated ? currentAccessEpoch(currentAccess.data.value) || undefined : undefined) : "local";
 });
 const updateCenter = useUpdateCenter(updateScope);
-const updatesIndicator = computed(() => updateIndicator(updateCenter.summary.value, updateScope.value && !updateCenter.disabled.value ? desktopUpdates.state.value : undefined));
-const updateIndicatorVisible = computed(() => Boolean(updatesIndicator.value.active || updatesIndicator.value.available));
+const desktopUpdateIndicatorState = computed(() => (
+  updateScope.value && !updateCenter.disabled.value ? desktopUpdates.state.value : undefined
+));
+const updateReadState = useUpdateReadState({
+  scope: updateScope,
+  summary: updateCenter.summary,
+  open: updateCenter.open,
+  desktop: desktopUpdateIndicatorState,
+});
+const updatesIndicator = computed(() => updateIndicator(updateCenter.summary.value, desktopUpdateIndicatorState.value));
+const updateIndicatorVisible = computed(() => Boolean(
+  updatesIndicator.value.active || updatesIndicator.value.local.ready || updateReadState.unreadAvailable.value,
+));
 const updateIndicatorLabel = computed(() => {
   const { active, available, local } = updatesIndicator.value;
   const first = updateCenter.summary.value?.firstActive;
@@ -1412,7 +1424,7 @@ function focusUpdateFallback() {
 }
 
 watch(updateIndicatorVisible, (visible) => {
-  if (!visible && document.activeElement?.classList.contains("update-indicator")) focusUpdateFallback();
+  if (!visible && !updateCenter.open.value && document.activeElement?.classList.contains("update-indicator")) focusUpdateFallback();
 }, { flush: "sync" });
 
 function openUpdateCenter(event?: Event, targetId?: string) {

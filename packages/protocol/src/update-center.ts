@@ -40,6 +40,9 @@ export const UpdateCenterSummarySchema = UpdateCenterCursorSchema.extend({
   channel: UpdateChannelSchema,
   available: revision,
   active: revision,
+  // Advances only when a new available target/version is discovered. Older
+  // control planes omit it; clients must keep the notification visible.
+  availabilityRevision: revision.optional(),
   firstActive: UpdateCenterTargetSchema.optional(),
   canCheck: z.boolean(),
 }).strip();

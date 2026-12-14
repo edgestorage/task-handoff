@@ -31,7 +31,12 @@ type Source = Pick<ControlPlaneService, "listNodes" | "getSettings" | "readNodeU
   "listNodeUpdateJobs" | "nodeUpdateObservationSupported" | "instanceAppManagement" | "requestInstanceAppUpdateCheck" | "observedInstancesForUpdates">;
 type AppOwner = Pick<ControlledInstance, "id" | "nodeId" | "name">;
 type Change = { revision: number; row: UpdateCenterTarget };
-type View = UpdateCenterCursor & { actor: ControlPlaneActor; changes: Change[] };
+type View = UpdateCenterCursor & {
+  actor: ControlPlaneActor;
+  changes: Change[];
+  availabilityKeys: Set<string>;
+  availabilityRevision: number;
+};
 const HISTORY_LIMIT = 2048;
 const VIEW_LIMIT = 128;
 const PAGE_SIZE = 50;
@@ -53,6 +58,14 @@ function mayRead(actor: ControlPlaneActor, row: UpdateCenterTarget) {
 
 function mayUpdate(actor: ControlPlaneActor, row: UpdateCenterTarget) {
   return hasScope(actor, row) && can(actor, row.kind === "app" ? "update" : "manage-node-auth", resource(row));
+}
+
+function isAvailableUpdate(actor: ControlPlaneActor, row: UpdateCenterTarget) {
+  return row.status === "available" && row.task?.state !== "active" && row.canUpdate && mayUpdate(actor, row);
+}
+
+function availabilityKey(row: UpdateCenterTarget) {
+  return JSON.stringify([row.id, row.channel ?? "", row.availableVersion ?? ""]);
 }
 
 function viewKey(actor: ControlPlaneActor) {
@@ -390,7 +403,9 @@ export class ControlPlaneUpdateCenter {
     const key = viewKey(actor);
     const previous = this.views.get(key);
     if (previous) this.views.delete(key);
-    const view = previous ?? { actor, streamId: randomUUID(), revision: 0, changes: [] };
+    const view = previous ?? {
+      actor, streamId: randomUUID(), revision: 0, changes: [], availabilityKeys: new Set<string>(), availabilityRevision: 0,
+    };
     this.views.set(key, view);
     if (this.views.size > VIEW_LIMIT) this.views.delete(this.views.keys().next().value!);
     return view;
@@ -401,13 +416,25 @@ export class ControlPlaneUpdateCenter {
   }
 
   summary(actor: ControlPlaneActor): UpdateCenterSummary {
-    const { streamId, revision } = this.view(actor);
+    const view = this.view(actor);
+    const { streamId, revision } = view;
     const visible = [...this.rows.values()].filter((row) => mayRead(actor, row));
     const active = visible.filter((row) => row.task?.state === "active");
+    const available = visible.filter((row) => isAvailableUpdate(actor, row));
+    const availabilityKeys = new Set(available.map(availabilityKey));
+    // Removals (for example after applying an update) must not make the
+    // remaining, already-read updates unread again.
+    for (const key of availabilityKeys) {
+      if (view.availabilityKeys.has(key)) continue;
+      view.availabilityRevision++;
+      break;
+    }
+    view.availabilityKeys = availabilityKeys;
     return {
       streamId, revision,
       channel: this.source.getSettings().updateChannel,
-      available: visible.filter((row) => row.status === "available" && row.task?.state !== "active" && row.canUpdate && mayUpdate(actor, row)).length,
+      available: available.length,
+      availabilityRevision: view.availabilityRevision,
       active: active.length,
       ...(active.length ? { firstActive: this.project(actor, active[0]) } : {}),
       canCheck: visible.some((row) => row.status !== "offline" && row.status !== "unsupported" && mayUpdate(actor, row)),
