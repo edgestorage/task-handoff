@@ -940,7 +940,7 @@ import { isInstanceAppReady, needsInstanceBoardConnectionRefresh } from "./useIn
 import { applyInstanceBoardTargetSnapshot } from "./instanceBoardCache.ts";
 import { useResizableInstancesSidebar } from "./instance-list/useResizableInstancesSidebar";
 import { useWorkbenchInstances } from "./instance-list/useWorkbenchInstances";
-import { useAiSessionStore } from "./useAiSessionStore";
+import { canManageAiSessionsKey, useAiSessionStore } from "./useAiSessionStore";
 import { useAppSessionStore } from "./useAppSessionStore";
 import { useControlPlaneEvents } from "./useControlPlaneEvents";
 import { useThMiniAppCatalog } from "./useThMiniAppCatalog";
@@ -1052,6 +1052,8 @@ provide(sessionRemoteDesktopSurfacesKey, sessionDesktopSurfaces);
 provideComposerHoverMentionController();
 const authSession = useAuthSessionQuery();
 const currentAccess = useCurrentAccessQuery(computed(() => Boolean(authSession.data.value?.authenticated)));
+provide(canManageAiSessionsKey, computed(() => authSession.data.value?.enabled === false
+  || currentAccess.data.value?.permissionIds.includes("ai-sessions:manage") === true));
 const canManageUsers = computed(() => currentAccess.data.value?.permissionIds.includes("users:manage") === true);
 const canManageSettings = computed(() => currentAccess.data.value?.permissionIds.includes("settings:manage") === true);
 const canManageSecrets = computed(() => authSession.data.value?.enabled !== true || currentAccess.data.value?.permissionIds.includes("secrets:manage") === true);

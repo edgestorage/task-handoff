@@ -1,4 +1,4 @@
-import { computed, watch } from "vue";
+import { computed, provide, watch, type InjectionKey, type Ref } from "vue";
 import { useQueryClient } from "@tanstack/vue-query";
 import type { AiSessionMessagePosition, AiSessionStreamEvent, AiSessionTimelineItemDeltaEvent, AiSessionTimelineItemEvent } from "@task-handoff/protocol/ai-sessions";
 import { aiSessionActiveMessageDisposition, applyControlPlaneAiSessionStreamEvent } from "@task-handoff/control-plane-client";
@@ -20,6 +20,9 @@ import {
 import { createSessionStreamRecovery, type SessionStreamRecoveryRetryOptions } from "./sessionStreamRecovery.ts";
 import { streamingSessionKey, useStreamingMessagesStore } from "./useStreamingMessagesStore.ts";
 import { useAiSessionTimelineStore } from "./useAiSessionTimelineStore.ts";
+
+export const verifyAiSessionSnapshotKey: InjectionKey<(instanceId: string) => Promise<void>> = Symbol("verifyAiSessionSnapshot");
+export const canManageAiSessionsKey: InjectionKey<Readonly<Ref<boolean>>> = Symbol("canManageAiSessions");
 
 export function useAiSessionStore(input: {
   boardInstances: () => InstanceBoardItemWithAppSessions[];
@@ -204,6 +207,22 @@ export function useAiSessionStore(input: {
       generatedAt: snapshot.lastEventAt || snapshot.aiSessions.updatedAt,
     });
   }
+
+  provide(verifyAiSessionSnapshotKey, async (instanceId) => {
+    const queryKey = input.queryKey();
+    const getEntry = () => queryClient.getQueryData<ControlPlaneAiSessions>(queryKey)
+      ?.instances.find((entry) => entry.instanceId === instanceId);
+    const before = getEntry();
+    if (!acceptsInstance(instanceId)) return;
+    const snapshot = (await aiSessionsApi.refresh(undefined, instanceId, { sideChats: true }))
+      .instances.find((entry) => entry.instanceId === instanceId);
+    if (!snapshot || input.queryKey()[1] !== queryKey[1]) return;
+    const current = getEntry();
+    if (current && (current.streamId === snapshot.streamId
+      ? (current.revision ?? 0) >= (snapshot.revision ?? 0)
+      : current.streamId !== before?.streamId)) return;
+    applyRecoveredSnapshot(snapshot);
+  });
 
   return {
     boardInstancesWithAiSessions,

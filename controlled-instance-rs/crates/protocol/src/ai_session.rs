@@ -78,6 +78,54 @@ pub struct AiSessionNextInputSuggestionError {
     pub generated_at: String,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+pub enum AiSessionTagColor {
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Blue,
+    Purple,
+    Gray,
+}
+
+pub fn normalize_ai_session_color_tags(value: Option<&Value>) -> Option<Vec<AiSessionTagColor>> {
+    let mut colors: Vec<AiSessionTagColor> = value?
+        .as_array()?
+        .iter()
+        .filter_map(|entry| serde_json::from_value(entry.clone()).ok())
+        .collect();
+    colors.sort_unstable();
+    colors.dedup();
+    Some(colors)
+}
+
+pub fn deserialize_ai_session_color_tags<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<AiSessionTagColor>>, D::Error> {
+    Value::deserialize(deserializer).map(|value| normalize_ai_session_color_tags(Some(&value)))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AiSessionSetColorTagInput {
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum AiSessionColorTagDisposition {
+    Updated,
+    Unchanged,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiSessionSetColorTagResult {
+    pub session_id: String,
+    pub disposition: AiSessionColorTagDisposition,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AiSessionSummary {
@@ -109,6 +157,12 @@ pub struct AiSessionSummary {
     pub active_turn_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_ai_session_color_tags",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub color_tags: Option<Vec<AiSessionTagColor>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -204,6 +258,12 @@ pub struct AiSessionHistoryItem {
     pub story_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_ai_session_color_tags",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub color_tags: Option<Vec<AiSessionTagColor>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_prompt: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1051,6 +1111,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn color_tags_ignore_unknown_reads_and_require_an_explicit_boolean_on_write() {
+        let mixed = serde_json::json!(["blue", "red", "future", "blue", 42]);
+        assert_eq!(
+            normalize_ai_session_color_tags(Some(&mixed)),
+            Some(vec![AiSessionTagColor::Red, AiSessionTagColor::Blue])
+        );
+        assert_eq!(normalize_ai_session_color_tags(None), None);
+        assert!(serde_json::from_value::<AiSessionTagColor>(serde_json::json!("future")).is_err());
+        assert!(serde_json::from_value::<AiSessionSetColorTagInput>(
+            serde_json::json!({"selected": "true"})
+        )
+        .is_err());
+        let input = serde_json::from_value::<AiSessionSetColorTagInput>(
+            serde_json::json!({"selected": false, "future": true}),
+        )
+        .unwrap();
+        assert!(!input.selected);
+    }
+
+    #[test]
     fn summary_uses_camel_case_and_the_existing_defaults() {
         let summary = AiSessionSummary {
             id: "ses_0000000000000".to_string(),
@@ -1068,6 +1148,7 @@ mod tests {
             actions: None,
             active_turn_id: None,
             title: Some("Test".to_string()),
+            color_tags: None,
             cwd: Some("/workspace".to_string()),
             cwd_folder_id: None,
             user_prompt: None,

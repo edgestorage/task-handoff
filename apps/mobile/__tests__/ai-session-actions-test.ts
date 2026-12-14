@@ -1,4 +1,4 @@
-import type { ControlPlaneClient } from '@task-handoff/control-plane-client';
+import { ControlPlaneAiSessionsSchema, type ControlPlaneClient } from '@task-handoff/control-plane-client';
 import { aiSessionMessageForMentionSpans, type AiSessionMentionSpan } from '@task-handoff/protocol/ai-sessions';
 
 import { MobileAiSessionActionCoordinator, MobileAiSessionDraftStore, mobileAiSessionBusyKey } from '../src/ai-sessions/actions';
@@ -43,6 +43,30 @@ test('blocks duplicate action submission while the first request is unresolved',
   resolve({});
   expect((await first).disposition).toBe('accepted');
   expect(api.aiSessions.interrupt).toHaveBeenCalledTimes(1);
+});
+
+test('color tag actions block only the pending color and wait for authoritative data', async () => {
+  const timestamp = '2026-12-08T00:00:00.000Z';
+  const snapshot = (colorTags: string[], revision: number) => ControlPlaneAiSessionsSchema.parse({
+    updatedAt: timestamp,
+    instances: [{ instanceId: 'instance', streamId: 'stream', revision, aiSessions: { updatedAt: timestamp, sessions: [{
+      id: 'session', agent: 'codex', status: 'idle', phase: 'unknown', startedAt: timestamp, updatedAt: timestamp, colorTags,
+    }] } }],
+  });
+  const refresh = jest.fn();
+  const setColorTag = jest.fn().mockResolvedValue({ sessionId: 'session', disposition: 'updated' });
+  const store = new MobileAiSessionStore();
+  store.replaceSnapshot('cp', snapshot([], 1));
+  const coordinator = new MobileAiSessionActionCoordinator('cp', client({ setColorTag, refresh }), store);
+  const red = coordinator.setColorTag('instance', 'session', 'red', true);
+  expect(await coordinator.setColorTag('instance', 'session', 'red', false)).toEqual({ disposition: 'duplicate-blocked' });
+  const blue = coordinator.setColorTag('instance', 'session', 'blue', true);
+  expect(store.session('cp', 'instance', 'session')?.colorTags).toEqual([]);
+  store.replaceSnapshot('cp', snapshot(['red', 'blue'], 2));
+  expect((await red).disposition).toBe('accepted');
+  expect((await blue).disposition).toBe('accepted');
+  expect(setColorTag).toHaveBeenCalledTimes(2);
+  expect(refresh).not.toHaveBeenCalled();
 });
 
 test('closes through the shared client with an idempotency key and waits for authoritative events', async () => {

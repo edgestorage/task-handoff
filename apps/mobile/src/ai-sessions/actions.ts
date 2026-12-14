@@ -1,12 +1,13 @@
-import type { ControlPlaneClient } from '@task-handoff/control-plane-client';
+import { waitForAiSessionAuthority, type ControlPlaneClient } from '@task-handoff/control-plane-client';
 import { readAiSessionMentionSpans, type AiSessionCommandInput, type AiSessionForkResult, type AiSessionMentionSpan, type AiSessionMessageAttachmentRef, type AiSessionMessageRefInput, type AiSessionModelSelection, type AiSessionPermissionMode, type AiSessionQueueEditInput, type AiSessionReasoningEffort, type AiSessionRenameInput, type AiSessionSendMode } from '@task-handoff/protocol/ai-sessions';
 import { randomUUID } from 'expo-crypto';
+import type { AiSessionTagColor } from '@task-handoff/protocol/ai-sessions';
 
 import type { ValueStore } from '../platform/secure-storage';
 import type { MobileAiSessionStore } from './store';
 import { mobileMetrics } from '../observability/mobile-metrics';
 
-export type MobileAiSessionAction = 'send' | 'command' | 'approval' | 'interrupt' | 'close' | 'rename' | 'mark-unread' | 'goal' | 'fork' | 'model-selection' | 'reasoning-effort' | 'queue-steer' | 'queue-retry' | 'queue-remove' | 'queue-edit' | 'queue-reorder' | 'queue-pause';
+export type MobileAiSessionAction = 'send' | 'command' | 'approval' | 'interrupt' | 'close' | 'rename' | 'mark-unread' | 'color-tag' | 'goal' | 'fork' | 'model-selection' | 'reasoning-effort' | 'queue-steer' | 'queue-retry' | 'queue-remove' | 'queue-edit' | 'queue-reorder' | 'queue-pause';
 export type MobileAiSessionGoalCommand = 'pause' | 'resume' | 'clear';
 export type MobileAiSessionGoalEdit = `edit ${string}`;
 export type MobileAiSessionSendOptions = { idempotent?: boolean } & Partial<Pick<AiSessionMessageRefInput, 'mentions' | 'references'>>;
@@ -38,6 +39,19 @@ export class MobileAiSessionActionCoordinator {
 
   state(key: string) { return this.states.get(key) ?? { phase: 'idle' as const }; }
   subscribe(listener: () => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
+
+  async setColorTag(instanceId: string, sessionId: string, color: AiSessionTagColor, selected: boolean) {
+    const isSelected = () => Boolean(this.store.session(this.controlPlaneId, instanceId, sessionId)?.colorTags?.includes(color));
+    return this.run(instanceId, sessionId, 'color-tag', color, async () => {
+      const result = await this.client.aiSessions.setColorTag(instanceId, sessionId, color, selected);
+      const observed = await waitForAiSessionAuthority(
+        () => isSelected() === selected,
+        (notify) => this.store.subscribeSession(this.controlPlaneId, instanceId, sessionId, notify),
+      );
+      if (!observed) await this.recover(instanceId).catch(() => undefined);
+      return result;
+    }, () => String(isSelected()));
+  }
 
   async send(instanceId: string, sessionId: string, message: string, permissionMode?: AiSessionPermissionMode, attachments: AiSessionMessageAttachmentRef[] = [], mode: AiSessionSendMode = 'auto', options: MobileAiSessionSendOptions = {}) {
     const key = mobileAiSessionBusyKey(this.controlPlaneId, instanceId, sessionId, 'send');
@@ -178,9 +192,9 @@ export class MobileAiSessionActionCoordinator {
       });
       mobileMetrics.record('action.error', { action, result: uncertain ? 'unknown' : 'failed' });
       if (uncertain) {
-        await this.recover().then(() => {
+        await this.recover(action === 'color-tag' ? instanceId : undefined).then(() => {
           if (!this.store.isGeneration(this.controlPlaneId, this.storeGeneration)) return;
-          if (!retryUncertain && authoritativeFingerprint() !== before) this.set(key, { phase: 'idle' });
+          if (action === 'color-tag' || (!retryUncertain && authoritativeFingerprint() !== before)) this.set(key, { phase: 'idle' });
         }).catch(() => undefined);
       }
       return { disposition: uncertain ? 'result-unknown' : 'failed', error };
@@ -189,7 +203,19 @@ export class MobileAiSessionActionCoordinator {
     return { disposition: 'accepted' as const, result };
   }
 
-  private async recover() {
+  private async recover(instanceId?: string) {
+    if (instanceId) {
+      const getEntry = () => this.store.snapshot(this.controlPlaneId)?.instances.find((entry) => entry.instanceId === instanceId);
+      const before = getEntry();
+      const snapshot = await this.client.aiSessions.refresh(undefined, instanceId, { sideChats: true });
+      if (!this.store.isGeneration(this.controlPlaneId, this.storeGeneration)) return;
+      const current = getEntry();
+      const entry = snapshot.instances.find((candidate) => candidate.instanceId === instanceId);
+      if (entry && (current === before || current?.streamId === entry.streamId)) {
+        this.store.replaceInstances(this.controlPlaneId, [entry], [], snapshot.updatedAt);
+      }
+      return;
+    }
     const snapshot = await this.client.aiSessions.list();
     if (this.store.isGeneration(this.controlPlaneId, this.storeGeneration)) this.store.replaceSnapshot(this.controlPlaneId, snapshot);
   }

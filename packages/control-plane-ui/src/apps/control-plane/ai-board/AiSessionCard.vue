@@ -61,7 +61,9 @@
 
     <div class="ai-board-content">
       <div class="ai-board-preview-field ai-board-preview-field-user">
-        <MarkdownContent class="ai-board-question" :content="displayAiSessionTitle(card.session, promptIndex, t)" />
+        <AiSessionTitleWithTags as="div" :tags="card.session.colorTags">
+          <MarkdownContent class="ai-board-question" :content="displayAiSessionTitle(card.session, promptIndex, t)" />
+        </AiSessionTitleWithTags>
       </div>
       <div class="ai-board-preview-field ai-board-preview-field-assistant">
         <AiSessionStreamingMarkdown
@@ -126,6 +128,7 @@
       :is-unread="card.session.unread"
       :show-trigger-actions="triggerCapabilities.sessionTriggers"
       :session-id="card.session.id"
+      :color-target="{ instanceId: card.instance.id, session: card.session }"
       :session-name="card.session.title || displayAiSessionTitle(card.session, undefined, t) || card.session.id"
       :session-path="card.session.cwd"
       :is-trigger-bound="(configHash) => isTriggerBound(card, configHash)"
@@ -154,6 +157,7 @@ import AiAgentIcon from "../../../components/AiAgentIcon.vue";
 import { isAiAgentId, type AiAgentId } from "../../../components/aiAgentIcon";
 import AiSessionCardContextMenu from "../../../components/ai-session/AiSessionCardContextMenu.vue";
 import AiSessionCardMarks from "../../../components/ai-session/AiSessionCardMarks.vue";
+import AiSessionTitleWithTags from "../../../components/ai-session/AiSessionTitleWithTags.vue";
 import AiSessionStatusIndicator from "../../../components/ai-session/AiSessionStatusIndicator.vue";
 import AiSessionTriggerMark from "../../../components/ai-session/AiSessionTriggerMark.vue";
 import AiSessionToolActivity from "../../../components/ai-session/AiSessionToolActivity.vue";

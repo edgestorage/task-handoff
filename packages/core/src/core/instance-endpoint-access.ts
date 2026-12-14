@@ -5,6 +5,7 @@ export type InstanceEndpointAccess =
   | "generic"
   | "remote-desktop-private"
   | "thctl-instance-private"
+  | "ai-session-color-tag-action"
   | "invalid";
 
 function hasEncodedDotSegment(path: string) {
@@ -35,6 +36,7 @@ export function instanceEndpointAccess(input: string): InstanceEndpointAccess {
     // They must never be reachable through the caller-controlled generic proxy.
     if (segments[0]==="api" && segments[1]==="thctl-instance-connections") return "thctl-instance-private";
     if (segments[0]==="api" && segments[1]==="internal" && (segments[2]==="thctl-instance-connection" || segments[2]==="thctl-instance-http")) return "thctl-instance-private";
+    if (segments[0] === "api" && segments[1] === "ai-sessions" && segments[3] === "color-tags") return "ai-session-color-tag-action";
     return "generic";
   }catch{return "invalid";}
 }

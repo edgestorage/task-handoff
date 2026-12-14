@@ -1,5 +1,5 @@
 <template>
-  <ContextMenuContent class="ai-session-context-menu">
+  <ContextMenuContent class="ai-session-context-menu" :collision-padding="8">
     <ContextMenuSub v-if="showTriggerActions">
       <ContextMenuSubTrigger class="ai-session-context-menu-item">
         <Zap />
@@ -106,6 +106,24 @@
         <ContextMenuItem class="ai-session-context-menu-item" @select="$emit('forkSession', 'managed-worktree')">{{ t("sessions.actions.forkWorktree") }}</ContextMenuItem>
       </ContextMenuSubContent>
     </ContextMenuSub>
+    <template v-if="colorTarget && canEditColors">
+      <ContextMenuSeparator />
+      <ContextMenuGroup class="session-color-picker" :aria-label="t('sessions.colorTags.label')">
+        <ContextMenuCheckboxItem
+          v-for="color in AI_SESSION_TAG_COLORS"
+          :key="color"
+          class="session-color-choice"
+          :model-value="colorTarget.session.colorTags?.includes(color) ?? false"
+          :aria-label="t(`sessions.colorTags.${color}`)"
+          :aria-disabled="pendingColors.has(color) || undefined"
+          :title="t(`sessions.colorTags.${color}`)"
+          @select.prevent="toggleColor(color)"
+        >
+          <template #indicator><Check class="session-color-check" :size="12" /></template>
+          <AiSessionColorDot :color="color" />
+        </ContextMenuCheckboxItem>
+      </ContextMenuGroup>
+    </template>
     <ContextMenuSeparator v-if="canCloseSession" />
     <ContextMenuItem v-if="canCloseSession" class="ai-session-context-menu-item danger" :disabled="isStoppingAppSession" @select="$emit('closeSession')">
       <Square />
@@ -116,15 +134,23 @@
 
 <script setup lang="ts">
 import { BookOpen, Check, Copy, ExternalLink, Folder, Hash, Mail, Pencil, Split, Square, SquareTerminal, Type, Zap } from "@lucide/vue";
-import { computed, ref } from "vue";
+import { computed, inject, reactive, ref, watch } from "vue";
+import { waitForAiSessionAuthority } from "@task-handoff/control-plane-client";
 import { useI18n } from "vue-i18n";
 import type { ControlPlaneTriggerTemplate } from "../../api/types";
 import { assignAiSessionToStory, listStories } from "../../api/queries";
 import type { Story } from "@task-handoff/protocol/stories";
 import { showControlPlaneToast } from "../../apps/control-plane/useControlPlaneToasts";
+import { canManageAiSessionsKey, verifyAiSessionSnapshotKey } from "../../apps/control-plane/useAiSessionStore";
+import { sharedAiSessionsApi } from "../../api/sharedClient";
+import { ApiError } from "../../api/client";
+import { AI_SESSION_TAG_COLORS, supportsAiSessionColorTags, type AiSessionSummary, type AiSessionTagColor } from "@task-handoff/protocol/ai-sessions";
+import AiSessionColorDot from "./AiSessionColorDot.vue";
 import { storyTargetNodeLabel, type AiSessionStoryTarget } from "./storyTarget";
 import {
   ContextMenuContent,
+  ContextMenuCheckboxItem,
+  ContextMenuGroup,
   ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuSub,
@@ -152,6 +178,7 @@ const props = withDefaults(defineProps<{
   sessionPath?: string;
   showTriggerActions?: boolean;
   canCloseSession?: boolean;
+  colorTarget?: { instanceId: string; session: Pick<AiSessionSummary, "id" | "actions" | "colorTags"> };
   storyTarget?: AiSessionStoryTarget;
   isTriggerBound: (configHash: string) => boolean;
   isTriggerBusy: (configHash: string) => boolean;
@@ -182,6 +209,36 @@ const assigningStoryId = ref<string>();
 const storyMenuBusy = computed(() => Boolean(assigningStoryId.value));
 const currentStoryId = computed(() => props.storyTarget?.storyId || undefined);
 const availableStories = computed(() => stories.value.filter((story) => !story.archivedAt));
+const verifySnapshot = inject(verifyAiSessionSnapshotKey, undefined);
+const canManageAiSessions = inject(canManageAiSessionsKey, undefined);
+const canEditColors = computed(() => canManageAiSessions?.value !== false && supportsAiSessionColorTags(props.colorTarget?.session.actions));
+const pendingColors = reactive(new Set<AiSessionTagColor>());
+
+async function toggleColor(color: AiSessionTagColor) {
+  const target = props.colorTarget;
+  if (!target || pendingColors.has(color) || !canEditColors.value) return;
+  const selected = !target.session.colorTags?.includes(color);
+  pendingColors.add(color);
+  try {
+    try {
+      await sharedAiSessionsApi.setColorTag(target.instanceId, target.session.id, color, selected);
+    } catch (error) {
+      showControlPlaneToast(t("sessions.colorTags.failed"), "error");
+      if (!(error instanceof ApiError) || !error.status || error.retryable || error.status >= 500) {
+        await verifySnapshot?.(target.instanceId).catch(() => undefined);
+      }
+      return;
+    }
+    const matches = () => props.colorTarget?.instanceId !== target.instanceId
+      || props.colorTarget?.session.id !== target.session.id
+      || Boolean(props.colorTarget.session.colorTags?.includes(color)) === selected;
+    if (!(await waitForAiSessionAuthority(matches, (notify) => watch(matches, notify)))) {
+      await verifySnapshot?.(target.instanceId).catch(() => showControlPlaneToast(t("sessions.colorTags.failed"), "error"));
+    }
+  } finally {
+    pendingColors.delete(color);
+  }
+}
 
 async function copyValue(value: string | undefined) {
   if (!value || !navigator.clipboard?.writeText) {
@@ -239,12 +296,38 @@ async function assignToStory(storyId: string) {
 
 <style scoped>
 :global(.ai-session-context-menu) {
-  min-width: 190px;
+  min-width: min(216px, var(--reka-context-menu-content-available-width, 216px));
+  max-width: var(--reka-context-menu-content-available-width);
   border: 1px solid var(--ai-board-column-border);
   background: var(--surface-inset);
   color: var(--ai-board-title);
   padding: 6px;
 }
+
+.session-color-picker {
+  --session-color-choice-size: 28px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px;
+}
+
+.session-color-choice {
+  --session-color-dot-size: 16px;
+  flex: none;
+  width: var(--session-color-choice-size);
+  height: var(--session-color-choice-size);
+  justify-content: center;
+  padding: 0;
+}
+
+.session-color-choice:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+.session-color-choice[aria-disabled="true"] { opacity: 0.55; }
+.session-color-choice > :deep(span:first-child) { left: auto; z-index: 1; }
+.session-color-check { color: #17171a; }
 
 :global(.ai-session-context-menu .ai-session-context-menu-item) {
   display: flex;

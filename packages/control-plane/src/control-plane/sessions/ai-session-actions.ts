@@ -41,6 +41,12 @@ import {
   AiSessionReadResultSchema,
   AiSessionRenameInputSchema,
   AiSessionRenameResultSchema,
+  AiSessionSetColorTagInputSchema,
+  AiSessionSetColorTagResultSchema,
+  AiSessionTagColorSchema,
+  supportsAiSessionColorTags,
+  type AiSessionSetColorTagInput,
+  type AiSessionTagColor,
   AiSessionStatusSchema,
   AiSessionDetailSchema,
   AiSessionDetailReadSchema,
@@ -691,6 +697,20 @@ export class AiSessionActionService {
 
   async executeCommand(instanceId: string, sessionId: string, input: AiSessionCommandInput): Promise<AiSessionCommandResult> {
     return parseResponse(AiSessionCommandResultSchema, await this.post(instanceId, sessionRoute(sessionId, "commands"), input));
+  }
+
+  async setColorTag(instanceId: string, sessionId: string, color: AiSessionTagColor, input: AiSessionSetColorTagInput, requestId: string) {
+    const instance = await this.options.requireInstance(instanceId);
+    const session = instance.aiSessions.sessions.find((candidate) => candidate.id === sessionId);
+    if (!session) throw Object.assign(new Error("AI Session was not found."), { statusCode: 404, code: "AI_SESSION_NOT_FOUND" });
+    if (!supportsAiSessionColorTags(session.actions)) {
+      throw Object.assign(new Error("This AI Session does not support color tags."), { statusCode: 409, code: "AI_SESSION_COLOR_TAGS_UNAVAILABLE" });
+    }
+    return parseResponse(AiSessionSetColorTagResultSchema, await this.options.request(instance, sessionRoute(sessionId, `color-tags/${AiSessionTagColorSchema.parse(color)}`), {
+      method: "PUT",
+      headers: { "content-type": "application/json", ...clientRequestTraceHeader(requestId) },
+      body: JSON.stringify(AiSessionSetColorTagInputSchema.parse(input)),
+    }));
   }
 
   async rename(instanceId: string, sessionId: string, input: AiSessionRenameInput): Promise<AiSessionRenameResult> {

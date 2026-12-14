@@ -25,6 +25,10 @@ export class AiSessionCloseCoordinator {
 
   constructor(private readonly options: AiSessionCloseCoordinatorOptions) {}
 
+  isTransitioning(session: AiSessionStatus) {
+    return this.pendingClears.has(session.id) || this.keys(session).some((key) => this.pending.has(key));
+  }
+
   close(aiSessionId: string): Promise<AiSessionCloseResult> {
     return this.closeSubtree(aiSessionId, new Set());
   }
@@ -76,7 +80,7 @@ export class AiSessionCloseCoordinator {
       sessionIds: new Set(frozen.map((session) => session.id)),
       promise: undefined as unknown as Promise<AiSessionCloseResult>,
     };
-    operation.promise = this.performSubtree(frozen, forest, providerAbsentIds).finally(() => {
+    operation.promise = Promise.resolve().then(() => this.performSubtree(frozen, forest, providerAbsentIds)).finally(() => {
       for (const key of keys) if (this.pending.get(key) === operation) this.pending.delete(key);
     });
     for (const key of keys) this.pending.set(key, operation);
@@ -108,7 +112,7 @@ export class AiSessionCloseCoordinator {
     ];
     const forest = deriveAiSessionForest(records);
     const frozen = aiSessionSubtreePostorder(forest, aiSessionId).map((node) => node.session);
-    const operation = this.performClearSubtree(frozen, forest, providerAbsentIds).finally(() => {
+    const operation = Promise.resolve().then(() => this.performClearSubtree(frozen, forest, providerAbsentIds)).finally(() => {
       for (const session of frozen) if (this.pendingClears.get(session.id) === operation) this.pendingClears.delete(session.id);
     });
     for (const session of frozen) this.pendingClears.set(session.id, operation);

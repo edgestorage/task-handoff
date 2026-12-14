@@ -28,7 +28,7 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits)
   >
     <span class="absolute left-2 flex h-3.5 w-3.5 items-center justify-center">
       <ContextMenuItemIndicator>
-        <Check class="h-4 w-4" />
+        <slot name="indicator"><Check class="h-4 w-4" /></slot>
       </ContextMenuItemIndicator>
     </span>
     <slot />

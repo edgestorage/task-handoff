@@ -27,7 +27,8 @@ const {
   AiSessionHistoryStore,
   sanitizeAiSessionHistoryIndex,
 } = require("../packages/ai-session-runtime/src/ai-session-history-store.ts");
-const { AiSessionHistoryLifecycle } = require("../packages/ai-session-runtime/src/ai-session-history-lifecycle.ts");
+const { AiSessionHistoryLifecycle, aiSessionHistoryItem } = require("../packages/ai-session-runtime/src/ai-session-history-lifecycle.ts");
+const { AiSessionSetColorTagInputSchema, AiSessionTagColorSchema, supportsAiSessionColorTags } = require("@task-handoff/protocol/ai-sessions");
 const { AiSessionPersistenceSettingsStore } = require("../packages/ai-session-runtime/src/ai-session-persistence-settings.ts");
 const { AiSessionResumeCoordinator } = require("../packages/ai-session-runtime/src/ai-session-resume.ts");
 const { createAiSessionRegistry } = require("../packages/ai-session-runtime/src/ai-session-registry.ts");
@@ -54,6 +55,45 @@ function historyItem(index, overrides = {}) {
     ...overrides,
   };
 }
+
+test("AI session color tags commit per color and survive refresh, restart, and archive", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-ai-session-tags-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const dir = path.join(root, "active");
+  const registry = createAiSessionRegistry({ dir });
+  const item = historyItem(2, { colorTags: ["blue", "future", "blue"] });
+  registry.restoreHistory(item);
+  const original = registry.get(item.id);
+  assert.deepEqual(original.colorTags, ["blue"]);
+  let changes = 0;
+  registry.onChange(() => { changes += 1; });
+  assert.equal(registry.setColorTag(item.id, "red", true).disposition, "updated");
+  assert.equal(registry.setColorTag(item.id, "yellow", true).disposition, "updated");
+  assert.equal(registry.setColorTag(item.id, "red", true).disposition, "unchanged");
+  assert.equal(changes, 2);
+  const summary = registry.snapshot().sessions[0];
+  assert.deepEqual(summary.colorTags, ["red", "yellow", "blue"]);
+  assert.equal(summary.updatedAt, original.updatedAt);
+  assert.equal(summary.actions.setColorTag, true);
+  registry.applyAdapterSnapshot({ agent: item.agent, providerSessionId: item.providerSessionId, cwd: item.cwd, status: "idle" });
+  const restarted = createAiSessionRegistry({ dir });
+  assert.deepEqual(restarted.get(item.id).colorTags, ["red", "yellow", "blue"]);
+  new AiSessionHistoryStore({ dataDir: root }).upsert(aiSessionHistoryItem(restarted.get(item.id)));
+  const history = new AiSessionHistoryStore({ dataDir: root });
+  assert.deepEqual(history.get(item.id).colorTags, ["red", "yellow", "blue"]);
+  for (const color of summary.colorTags) restarted.setColorTag(item.id, color, false);
+  restarted.restoreHistory(history.get(item.id));
+  assert.deepEqual(restarted.snapshot().sessions[0].colorTags, []);
+});
+
+test("AI session color tag wire accepts additive fields but requires a valid color and boolean", () => {
+  assert.equal(supportsAiSessionColorTags({ close: true }), false);
+  assert.equal(supportsAiSessionColorTags({ setColorTag: "true" }), false);
+  assert.equal(supportsAiSessionColorTags({ setColorTag: true, future: true }), true);
+  assert.equal(AiSessionTagColorSchema.safeParse("future").success, false);
+  assert.equal(AiSessionSetColorTagInputSchema.safeParse({ selected: "true" }).success, false);
+  assert.deepEqual(AiSessionSetColorTagInputSchema.parse({ selected: false, future: true }), { selected: false });
+});
 
 test("AI session history store persists atomically and isolates instance data", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-ai-history-"));

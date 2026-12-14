@@ -51,6 +51,7 @@ function coordinator() {
     close: jest.fn().mockResolvedValue({ disposition: 'accepted', result: {} }),
     markUnread: jest.fn().mockResolvedValue({ disposition: 'accepted', result: {} }),
     rename: jest.fn().mockResolvedValue({ disposition: 'accepted', result: {} }),
+    setColorTag: jest.fn().mockResolvedValue({ disposition: 'accepted', result: { disposition: 'updated' } }),
   } as unknown as MobileAiSessionActionCoordinator;
 }
 
@@ -82,4 +83,22 @@ test('hides mark-unread for an unread session and respects close capability', as
     <View testID="session-trigger" />
   </AiSessionActionsMenu>);
   expect(menuActions.map((action) => action.id)).toEqual(['mark-unread']);
+});
+
+test('sends only the selected color and gets checkmarks from the session snapshot', async () => {
+  const actions = coordinator();
+  const screen = await render(<AiSessionActionsMenu actions={actions} instanceId="instance-1" session={session({ actions: { setColorTag: true }, colorTags: ['red'] })}>
+    <View />
+  </AiSessionActionsMenu>);
+  const options = () => menuActions.find((action) => action.id === 'tags')?.subactions;
+  expect(options()?.map(({ id, state }) => [id, state])).toEqual([
+    ['tag:red', 'on'], ['tag:orange', 'off'], ['tag:yellow', 'off'], ['tag:green', 'off'], ['tag:blue', 'off'], ['tag:purple', 'off'], ['tag:gray', 'off'],
+  ]);
+  await act(async () => { pressAction({ nativeEvent: { event: 'tag:red' } }); });
+  expect(actions.setColorTag).toHaveBeenCalledWith('instance-1', 'session-1', 'red', false);
+  expect(options()?.[0].state).toBe('on');
+  await screen.rerender(<AiSessionActionsMenu actions={actions} disabled instanceId="instance-1" session={session({ actions: { setColorTag: true } })}>
+    <View />
+  </AiSessionActionsMenu>);
+  expect(options()).toBeUndefined();
 });

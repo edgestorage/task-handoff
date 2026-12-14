@@ -23,6 +23,7 @@ import { usePullToRefresh } from '../components/use-pull-to-refresh';
 import { useMobileToast } from '../components/MobileToast';
 import { markdownPlainText } from '../components/SafeMarkdown';
 import { AiSessionActionsMenu } from './AiSessionActionsMenu';
+import { AiSessionTaggedTitle } from './AiSessionTaggedTitle';
 import { sessionActivityText } from './SessionDetail';
 import { ToolActivityText } from './ToolActivityText';
 import { SessionStatusIndicator } from './SessionStatusIndicator';
@@ -284,7 +285,7 @@ export function AiSessionInbox({
         ><Icon color={colors.textMuted} name={expandedSessionIds.has(item.session.id) ? 'chevron-down' : 'chevron-forward'} size={17} /></Pressable> : <View style={styles.listStatus} testID="session-status-leading"><SessionStatusIndicator group={statusGroup} hideIdle label={statusLabel} /></View>}
         <View style={styles.listCopy}>
           <View style={styles.listTitleRow}>
-            <Text numberOfLines={1} style={[styles.listTitle, { color: colors.text }]}>{markdownPlainText(content.prompt)}</Text>
+            <AiSessionTaggedTitle tags={item.session.colorTags}><Text numberOfLines={1} style={[styles.listTitle, { color: colors.text }]}>{markdownPlainText(content.prompt)}</Text></AiSessionTaggedTitle>
             {triggerActive ? <TriggerMark /> : null}
           </View>
           <Text numberOfLines={1} style={[styles.listMeta, { color: colors.textMuted }]}>{instanceName} · {workspace}</Text>
@@ -316,7 +317,7 @@ export function AiSessionInbox({
             {triggerActive ? <TriggerMark /> : null}
           </View>
         </View>
-        <Text numberOfLines={2} style={[styles.promptPreview, { color: colors.text }]}>{markdownPlainText(content.prompt)}</Text>
+        <AiSessionTaggedTitle tags={item.session.colorTags}><Text numberOfLines={2} style={[styles.promptPreview, { color: colors.text }]}>{markdownPlainText(content.prompt)}</Text></AiSessionTaggedTitle>
         <Text numberOfLines={3} style={[styles.responsePreview, { color: colors.textMuted }]}>{markdownPlainText(content.response)}</Text>
         {approvalPending ? <View style={styles.activity}><Icon color={colors.noticeText} name="hand-left" size={13} /><Text style={[styles.activityText, { color: colors.noticeText }]}>{t('sessions.approvalNeeded')}</Text></View> : null}
         <View style={styles.footerRow} testID="session-card-footer-row">

@@ -27,10 +27,12 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use chrono::{SecondsFormat, Utc};
 use controlled_instance_core::atomic::write_atomic;
 use controlled_instance_protocol::{
-    ai_session_side_chat_parent_provider_session_id, is_ai_session_root_lineage,
-    is_ai_session_side_chat_lineage, AiSessionCounters, AiSessionGoal, AiSessionHistoryItem,
-    AiSessionLatestTurnRef, AiSessionNextInputSuggestion, AiSessionNextInputSuggestionError,
-    AiSessionQueue, AiSessionSummary, AiSessionsSnapshot, AI_SESSION_SNAPSHOT_LIMIT,
+    ai_session_side_chat_parent_provider_session_id, deserialize_ai_session_color_tags,
+    is_ai_session_root_lineage, is_ai_session_side_chat_lineage, AiSessionColorTagDisposition,
+    AiSessionCounters, AiSessionGoal, AiSessionHistoryItem, AiSessionLatestTurnRef,
+    AiSessionNextInputSuggestion, AiSessionNextInputSuggestionError, AiSessionQueue,
+    AiSessionSetColorTagResult, AiSessionSummary, AiSessionTagColor, AiSessionsSnapshot,
+    AI_SESSION_SNAPSHOT_LIMIT,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -120,6 +122,8 @@ pub use workspace_mentions::{workspace_mention_source, WorkspaceMentionSource};
 
 #[derive(Debug, Error)]
 pub enum AiSessionStoreError {
+    #[error("AI Session is changing lifecycle or does not support color tags.")]
+    ColorTagsUnavailable,
     #[error("AI Session id is invalid.")]
     InvalidId,
     #[error("AI Session was not found.")]
@@ -173,6 +177,12 @@ pub struct AiSession {
     pub active_turn_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_ai_session_color_tags",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub color_tags: Option<Vec<AiSessionTagColor>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -297,6 +307,10 @@ impl AiSession {
             actions: None,
             active_turn_id: None,
             title: item.title.clone(),
+            color_tags: match previous {
+                Some(current) => Some(current.color_tags.clone().unwrap_or_default()),
+                None => item.color_tags.clone(),
+            },
             cwd: Some(item.cwd.clone()),
             cwd_folder_id: item.cwd_folder_id.clone(),
             user_prompt: item.user_prompt.clone(),
@@ -370,6 +384,7 @@ impl AiSession {
                 && configured_bool("approval").unwrap_or(true),
             "fork": configured_bool("fork").unwrap_or(false),
             "rename": configured_bool("rename").unwrap_or(false),
+            "setColorTag": true,
             "openApp": configured_bool("openApp")
                 .unwrap_or(has_provider_session && !has_app_session),
             "close": configured_bool("close").unwrap_or(has_provider_session),
@@ -456,6 +471,7 @@ impl AiSession {
             actions: Some(self.summary_actions()),
             active_turn_id: self.active_turn_id.clone(),
             title: self.title.clone(),
+            color_tags: Some(self.color_tags.clone().unwrap_or_default()),
             cwd: self.cwd.as_deref().map(|value| compact_text(value, 512)),
             cwd_folder_id: self.cwd_folder_id.clone(),
             user_prompt: self
@@ -604,7 +620,34 @@ pub struct AiSessionRuntime {
     persistence_status: RwLock<AiSessionPersistenceStatus>,
     persistence_dir: Option<PathBuf>,
     mutation: Mutex<()>,
+    color_tag_freezes: Mutex<BTreeMap<String, usize>>,
     conversation_attachments: RwLock<Option<std::sync::Arc<AiSessionConversationAttachmentStore>>>,
+}
+
+pub struct AiSessionColorTagFreeze<'a> {
+    runtime: &'a AiSessionRuntime,
+    ids: Vec<String>,
+}
+
+impl Drop for AiSessionColorTagFreeze<'_> {
+    fn drop(&mut self) {
+        let mut frozen = self
+            .runtime
+            .color_tag_freezes
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        for id in &self.ids {
+            if let std::collections::btree_map::Entry::Occupied(mut entry) =
+                frozen.entry(id.clone())
+            {
+                if *entry.get() == 1 {
+                    entry.remove();
+                } else {
+                    *entry.get_mut() -= 1;
+                }
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -638,6 +681,7 @@ impl AiSessionRuntime {
             persistence_status: RwLock::new(AiSessionPersistenceStatus::default()),
             persistence_dir,
             mutation: Mutex::new(()),
+            color_tag_freezes: Mutex::new(BTreeMap::new()),
             conversation_attachments: RwLock::new(None),
         };
         if let Some(directory) = runtime.persistence_dir.as_deref() {
@@ -768,6 +812,9 @@ impl AiSessionRuntime {
             .mutation
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(current) = self.get(&session.id) {
+            session.color_tags = current.color_tags;
+        }
         self.save_locked(&mut session)
     }
 
@@ -883,6 +930,55 @@ impl AiSessionRuntime {
         }
         session.unread = true;
         self.save_locked(&mut session)
+    }
+
+    pub fn freeze_color_tags(&self, ids: Vec<String>) -> AiSessionColorTagFreeze<'_> {
+        let _mutation = self.mutation.lock().unwrap_or_else(|err| err.into_inner());
+        let mut frozen = self
+            .color_tag_freezes
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        for id in &ids {
+            *frozen.entry(id.clone()).or_default() += 1;
+        }
+        AiSessionColorTagFreeze { runtime: self, ids }
+    }
+
+    pub fn set_color_tag(
+        &self,
+        id: &str,
+        color: AiSessionTagColor,
+        selected: bool,
+    ) -> Result<AiSessionSetColorTagResult, AiSessionStoreError> {
+        let _mutation = self.mutation.lock().unwrap_or_else(|err| err.into_inner());
+        let mut session = self.get(id).ok_or(AiSessionStoreError::NotFound)?;
+        if is_ai_session_side_chat_lineage(session.lineage.as_ref())
+            || self
+                .color_tag_freezes
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .contains_key(id)
+        {
+            return Err(AiSessionStoreError::ColorTagsUnavailable);
+        }
+        let tags = session.color_tags.get_or_insert_with(Vec::new);
+        match (tags.binary_search(&color), selected) {
+            (Ok(index), false) => {
+                tags.remove(index);
+            }
+            (Err(index), true) => tags.insert(index, color),
+            _ => {
+                return Ok(AiSessionSetColorTagResult {
+                    session_id: id.to_string(),
+                    disposition: AiSessionColorTagDisposition::Unchanged,
+                })
+            }
+        }
+        self.save_locked(&mut session)?;
+        Ok(AiSessionSetColorTagResult {
+            session_id: id.to_string(),
+            disposition: AiSessionColorTagDisposition::Updated,
+        })
     }
 
     pub fn update<F>(&self, id: &str, mutate: F) -> Result<AiSession, AiSessionStoreError>
@@ -1675,6 +1771,7 @@ mod tests {
             model_selection: None,
             reasoning_effort: None,
             story_id: None,
+            color_tags: None,
             app_binding_keys: None,
             actions: None,
             active_turn_id: None,
@@ -1749,6 +1846,60 @@ mod tests {
                 "{unsupported} must not be exposed on a side chat"
             );
         }
+    }
+
+    #[test]
+    fn color_tags_merge_by_color_and_survive_refresh_restart_and_history() {
+        use AiSessionColorTagDisposition::{Unchanged, Updated};
+        use AiSessionTagColor::{Blue, Red};
+
+        let root = tempfile::tempdir().expect("tempdir");
+        let directory = root.path().join("sessions");
+        let runtime = AiSessionRuntime::new("test", Some(directory.clone()));
+        let original = session("ses_0000000000001", None, "idle");
+        let id = original.id.as_str();
+        runtime.save(original.clone()).expect("save");
+        std::thread::scope(|scope| {
+            let blue = scope.spawn(|| runtime.set_color_tag(id, Blue, true));
+            let red = scope.spawn(|| runtime.set_color_tag(id, Red, true));
+            assert_eq!(blue.join().unwrap().unwrap().disposition, Updated);
+            assert_eq!(red.join().unwrap().unwrap().disposition, Updated);
+        });
+        let revision = runtime.revision();
+        assert_eq!(
+            runtime.set_color_tag(id, Red, true).unwrap().disposition,
+            Unchanged
+        );
+        assert_eq!(runtime.revision(), revision);
+        let frozen = runtime.freeze_color_tags(vec![id.to_string()]);
+        assert!(matches!(
+            runtime.set_color_tag(id, Red, false),
+            Err(AiSessionStoreError::ColorTagsUnavailable)
+        ));
+        drop(frozen);
+        let committed = runtime.save(original.clone()).expect("provider refresh");
+        assert_eq!(committed.updated_at, original.updated_at);
+        assert_eq!(committed.color_tags, Some(vec![Red, Blue]));
+        let restarted = AiSessionRuntime::new("test", Some(directory));
+        assert_eq!(restarted.get(id).unwrap().color_tags, Some(vec![Red, Blue]));
+        let item =
+            AiSessionHistoryStore::from_session(&committed, original.updated_at.clone()).unwrap();
+        assert_eq!(item.color_tags, Some(vec![Red, Blue]));
+        assert_eq!(
+            restarted.set_color_tag(id, Red, false).unwrap().disposition,
+            Updated
+        );
+        assert_eq!(
+            restarted
+                .set_color_tag(id, Blue, false)
+                .unwrap()
+                .disposition,
+            Updated
+        );
+        assert_eq!(
+            restarted.get(id).unwrap().summary().color_tags,
+            Some(vec![])
+        );
     }
 
     #[test]

@@ -9,6 +9,7 @@ import { nodeAgentCapabilitiesFromPublicNode, nodeStoryAgentToolCapabilities } f
 
 import { SessionStatusIndicator } from '../ai-sessions/SessionStatusIndicator';
 import { AiSessionActionsMenu } from '../ai-sessions/AiSessionActionsMenu';
+import { AiSessionTaggedTitle } from '../ai-sessions/AiSessionTaggedTitle';
 import { mobileAiSessionStatusLabel } from '../ai-sessions/SessionDetail';
 import { storyAiSessionCreationDefaults } from '../ai-sessions/new-session-types';
 import { useActiveAiSessions, useActiveAiSessionsSnapshot } from '../ai-sessions/use-active-sessions';
@@ -469,7 +470,7 @@ export function StoryDetail({ storyId, nodeId, embeddedHeader = false, onDeleted
         >
           <Pressable accessibilityRole="button" onPress={() => onOpenSession(entry.instanceId, session.id)} style={[styles.item, entry.depth ? { marginLeft: entry.depth * 14 } : null, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             {entry.hasChildren ? <Pressable accessibilityLabel={t(expanded ? 'sessions.collapseSubSessions' : 'sessions.expandSubSessions')} accessibilityRole="button" accessibilityState={{ expanded }} hitSlop={8} onPress={(event) => { event.stopPropagation(); setExpandedSessionIds((current) => { const next = new Set(current); if (next.has(session.id)) next.delete(session.id); else next.add(session.id); return next; }); }} style={styles.sessionLeading} testID="story-detail-session-disclosure"><Icon color={colors.textMuted} name={expanded ? 'chevron-down' : 'chevron-forward'} size={19} /></Pressable> : session.status === 'running' ? <View style={styles.sessionLeading}><SessionStatusIndicator group={statusGroup} label={statusLabel} size={20} /></View> : <View style={[styles.sessionIcon, styles.sessionLeading]}><Icon color={colors.textMuted} name="chatbubble-outline" size={18} /><View style={styles.sessionIconStatus}><SessionStatusIndicator group={statusGroup} label={statusLabel} /></View></View>}
-            <View style={styles.itemCopy}><Text ellipsizeMode="tail" numberOfLines={2} style={[styles.itemTitle, { color: colors.text }]}>{session.title || session.userPrompt || session.summary || session.lastMessage || t('sessions.untitled')}</Text><Text style={[styles.meta, { color: colors.textMuted }]}>{instanceNames.get(entry.instanceId) || entry.instanceId}</Text></View><Icon color={colors.textMuted} name="chevron-forward" size={17} />
+            <View style={styles.itemCopy}><AiSessionTaggedTitle tags={session.colorTags}><Text ellipsizeMode="tail" numberOfLines={2} style={[styles.itemTitle, { color: colors.text }]}>{session.title || session.userPrompt || session.summary || session.lastMessage || t('sessions.untitled')}</Text></AiSessionTaggedTitle><Text style={[styles.meta, { color: colors.textMuted }]}>{instanceNames.get(entry.instanceId) || entry.instanceId}</Text></View><Icon color={colors.textMuted} name="chevron-forward" size={17} />
           </Pressable>
         </AiSessionActionsMenu>;
       }) : <Text style={[styles.muted, { color: colors.textMuted }]}>{t('stories.noSessions')}</Text>}

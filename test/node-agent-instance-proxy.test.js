@@ -287,3 +287,27 @@ test("all generic proxy modes reject desktop private endpoints before credential
   assert.equal(forwarded,0);assert.equal(metrics.active,0);
   assert.deepEqual(diagnostics,[]);
 });
+
+test("AI Session tag writes reach upstream only through the action request transport", async (t) => {
+  const app = Fastify({ logger: false });
+  t.after(() => app.close());
+  const forwarded = [];
+  registerInstanceProxyRoutes(app, {
+    metrics: createInstanceProxyMetrics(),
+    diagnostic: () => undefined,
+    fetchImpl: async (url, init) => {
+      forwarded.push([url, init.method]);
+      return Response.json({ data: { sessionId: "test", disposition: "updated" } });
+    },
+    instanceBase: () => "http://instance.invalid",
+    syncModelEnvironment: async () => undefined,
+  });
+  const path = "/api/ai-sessions/test/color-tags/red";
+  const proxy = "/api/node-agent/instances/inst_proxy/proxy";
+  const payload = { path, method: "PUT", body: JSON.stringify({ selected: true }) };
+  for (const suffix of ["/stream", "/raw"]) {
+    assert.equal((await app.inject({ method: "POST", url: `${proxy}${suffix}`, payload })).statusCode, 403);
+  }
+  assert.equal((await app.inject({ method: "POST", url: proxy, payload })).statusCode, 200);
+  assert.deepEqual(forwarded, [[`http://instance.invalid${path}`, "PUT"]]);
+});

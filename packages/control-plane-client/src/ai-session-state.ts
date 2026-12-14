@@ -16,6 +16,26 @@ import type { ControlPlaneAiSessions } from "./ai-sessions.ts";
 export type AiSessionStatusGroup = "waiting" | "problem" | "active" | "idle";
 export type AiSessionStreamingMessageStatus = "streaming" | "complete" | "waiting" | "failed" | "interrupted";
 
+export function waitForAiSessionAuthority(
+  matches: () => boolean,
+  subscribe: (notify: () => void) => () => void,
+  timeoutMs = 1_200,
+): Promise<boolean> {
+  if (matches()) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let unsubscribe: (() => void) | undefined;
+    const finish = (matched: boolean) => {
+      clearTimeout(timeout);
+      unsubscribe?.();
+      resolve(matched);
+    };
+    const check = () => { if (matches()) finish(true); };
+    const timeout = setTimeout(() => finish(matches()), timeoutMs);
+    unsubscribe = subscribe(check);
+    check();
+  });
+}
+
 export function aiSessionElapsedSeconds(
   startedAt: string | undefined,
   endedAt: string | undefined,

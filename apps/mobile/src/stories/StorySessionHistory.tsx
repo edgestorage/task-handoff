@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { loadStorySessionHistory, storySessionHistoryTitle, type StorySessionHistoryEntry } from '@task-handoff/control-plane-client';
 import type { AiSessionHistoryList } from '@task-handoff/protocol/ai-sessions';
+import { AiSessionTaggedTitle } from '../ai-sessions/AiSessionTaggedTitle';
 import type { ControlPlaneInstanceDirectoryEntry } from '@task-handoff/protocol/control-plane-directory';
 
 import { Icon } from '../components/Icon';
@@ -55,7 +56,7 @@ export function StorySessionHistory({ instances, nodeOnline, readHistory, storyI
       >
         <Icon color={colors.textMuted} name="time-outline" size={18} style={styles.icon} />
         <View style={styles.copy}>
-          <Text numberOfLines={2} style={[styles.title, { color: colors.text }]}>{storySessionHistoryTitle(item) || t('sessions.untitled')}</Text>
+          <AiSessionTaggedTitle tags={item.colorTags}><Text numberOfLines={2} style={[styles.title, { color: colors.text }]}>{storySessionHistoryTitle(item) || t('sessions.untitled')}</Text></AiSessionTaggedTitle>
           <Text style={[styles.meta, { color: colors.textMuted }]}>{[instance.name, agent, new Date(item.lastActiveAt).toLocaleString(locale), !online && t('status.offline')].filter(Boolean).join(' · ')}</Text>
         </View>
         {online ? <Icon color={colors.textMuted} name="chevron-forward" size={17} /> : null}

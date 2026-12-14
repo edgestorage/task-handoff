@@ -6,6 +6,7 @@ import { z } from "zod";
 import { PROXY_HOP_BY_HOP_HEADERS } from "@task-handoff/core/core/http-proxy";
 import { AI_SESSION_ATTACHMENT_DRAFT_STREAM_BODY_LIMIT, AI_SESSION_ATTACHMENT_DRAFT_STREAM_CHUNK_BYTES, AI_SESSION_ATTACHMENT_UPLOAD_BODY_LIMIT, AI_SESSION_DEFAULT_MAX_FILE_ATTACHMENT_BYTES, AiSessionApprovalInputSchema, AiSessionAttachmentDraftSchema, AiSessionAttachmentDraftStreamCreateInputSchema, AiSessionAttachmentDraftStreamIdSchema, AiSessionAttachmentDraftStreamOffsetQuerySchema, AiSessionAttachmentDraftStreamOffsetSchema, AiSessionAttachmentDraftUploadQuerySchema, AiSessionCloseInputSchema, AiSessionCommandInputSchema, AiSessionCreateRefInputSchema, AiSessionForkInputSchema, AiSessionMentionFileSearchInputSchema, AiSessionMessageRefInputSchema, AiSessionModelSelectionInputSchema, AiSessionOpenAppInputSchema, AiSessionQueueEditInputSchema, AiSessionQueuePauseInputSchema, AiSessionQueueReorderInputSchema, AiSessionReasoningEffortInputSchema, AiSessionRenameInputSchema, AiSessionResumeInputSchema, AiSessionResourceMentionQuerySchema, AiSessionSideChatCreateInputSchema, AiSessionTimelineSyncInputSchema, AiSessionWorkspaceCheckoutInputSchema, AiSessionsSyncRequestSchema, isAiSessionInlineImageMime, projectAiSessionDeltaForConsumer, projectAiSessionHistoryItemForConsumer, projectAiSessionsSnapshotForConsumer, type AiSessionsSyncResponse } from "@task-handoff/protocol/ai-sessions";
 import type { ControlPlaneService } from "../application/service.ts";
+import { AiSessionSetColorTagInputSchema, AiSessionTagColorSchema } from "@task-handoff/protocol/ai-sessions";
 import { AppProfileCreateInputSchema, AppProfileRenameInputSchema } from "@task-handoff/protocol/app-profiles";
 import type { ControlPlaneEventBus } from "../events/bus.ts";
 import type { ControlPlaneAiSessionAggregator } from "../sessions/ai-session-aggregator.ts";
@@ -756,6 +757,11 @@ export function registerSessionRoutes({
     const params = InstanceSessionParamsSchema.parse(request.params);
     const parsed = AiSessionReasoningEffortInputSchema.parse(request.body || {});
     return { data: await service.updateAiSessionReasoningEffort(params.id, params.sessionId, parsed.clientRequestId, parsed.reasoningEffort) };
+  });
+  app.put("/api/controlled-instances/:id/ai-sessions/:sessionId/color-tags/:color", async (request) => {
+    const params = InstanceSessionParamsSchema.extend({ color: AiSessionTagColorSchema }).parse(request.params);
+    const input = AiSessionSetColorTagInputSchema.parse(request.body);
+    return { data: await service.setAiSessionColorTag(params.id, params.sessionId, params.color, input, String(request.id)) };
   });
   app.put("/api/controlled-instances/:id/ai-sessions/:sessionId/title", async (request) => {
     const params = InstanceSessionParamsSchema.parse(request.params);

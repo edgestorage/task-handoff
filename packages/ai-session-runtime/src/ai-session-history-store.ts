@@ -29,6 +29,7 @@ const HISTORY_ITEM_FIELDS = new Set([
   "reasoningEffort",
   "storyId",
   "title",
+  "colorTags",
   "userPrompt",
   "lastMessage",
   "cwd",

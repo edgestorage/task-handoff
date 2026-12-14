@@ -1,9 +1,10 @@
 import { Button, Form, Host, HStack, Image, Label, LabeledContent, ProgressView, Section, Text, VStack } from '@expo/ui/swift-ui';
-import { background, buttonStyle, font, foregroundStyle, frame, lineLimit, listSectionSpacing, scrollContentBackground } from '@expo/ui/swift-ui/modifiers';
+import { accessibilityHidden, accessibilityLabel, background, buttonStyle, font, foregroundStyle, frame, lineLimit, listSectionSpacing, scrollContentBackground, strokeBorder, zIndex } from '@expo/ui/swift-ui/modifiers';
 import { StyleSheet } from 'react-native';
 
 import { useMobileTheme } from '../components/theme';
 import { useI18n } from '../i18n';
+import { sessionTagColors } from '../ai-sessions/session-tag-colors';
 import type { InstanceHistoryProps, InstanceOverviewProps } from './instance-section-types';
 
 export function InstanceOverview(props: InstanceOverviewProps) {
@@ -59,7 +60,15 @@ export function InstanceHistory({ items, loading, onOpen, standalone = false }: 
           <HStack spacing={10}>
             <Image color={colors.textMuted} size={18} systemName="clock.arrow.circlepath" />
             <VStack alignment="leading" spacing={3} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
-              <Text modifiers={[font({ weight: 'semibold' }), lineLimit(2)]}>{item.title || item.userPrompt || t('instance.archivedSession')}</Text>
+              <HStack spacing={5}>
+                <Text modifiers={[font({ weight: 'semibold' }), lineLimit(2), ...(item.colorTags?.length ? [accessibilityLabel(`${item.title || item.userPrompt || t('instance.archivedSession')}. ${t('sessions.colorTagsSummary', { colors: item.colorTags.map((color) => t(`sessions.colorTag.${color}`)).join(t('sessions.colorTagsSeparator')) })}`)] : [])]}>{item.title || item.userPrompt || t('instance.archivedSession')}</Text>
+                {item.colorTags?.length ? <HStack spacing={3} modifiers={[accessibilityHidden()]}>
+                  <HStack spacing={-4}>
+                    {item.colorTags.slice(0, 3).map((color, index) => <Image key={color} color={sessionTagColors[color]} size={10} systemName="circle.fill" modifiers={[zIndex(3 - index), strokeBorder({ content: '#fff', style: { lineWidth: 1 }, shape: 'circle' })]} />)}
+                  </HStack>
+                  {item.colorTags.length > 3 ? <Text modifiers={[font({ size: 11 }), foregroundStyle('secondary')]}>+{item.colorTags.length - 3}</Text> : null}
+                </HStack> : null}
+              </HStack>
               <Text modifiers={[font({ size: 12 }), foregroundStyle('secondary'), lineLimit(1)]}>{item.agent} · {new Date(item.lastActiveAt).toLocaleString(locale)}</Text>
             </VStack>
             <Image color={colors.textMuted} size={12} systemName="chevron.right" />

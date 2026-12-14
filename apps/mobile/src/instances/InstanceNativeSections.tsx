@@ -7,6 +7,7 @@ import {
   useAdaptiveContentLayout,
 } from '../components/adaptive-layout';
 import { useI18n } from '../i18n';
+import { AiSessionTaggedTitle } from '../ai-sessions/AiSessionTaggedTitle';
 import type { InstanceHistoryProps, InstanceOverviewProps } from './instance-section-types';
 
 export function InstanceOverview(props: InstanceOverviewProps) {
@@ -63,7 +64,7 @@ export function InstanceHistory({ items, loading, onOpen, standalone = false }: 
       {index ? <Separator /> : null}
       <Pressable accessibilityRole="button" onPress={() => onOpen(item)} style={({ pressed }) => [styles.history, pressed && styles.pressed]}>
         <View style={[styles.historyIcon, { backgroundColor: colors.surface }]}><Icon color={colors.textMuted} name="time-outline" size={18} /></View>
-        <View style={styles.historyText}><Text numberOfLines={2} style={[styles.historyTitle, { color: colors.text }]}>{item.title || item.userPrompt || t('instance.archivedSession')}</Text><Text style={[styles.meta, { color: colors.textMuted }]}>{item.agent} · {new Date(item.lastActiveAt).toLocaleString(locale)}</Text></View>
+        <View style={styles.historyText}><AiSessionTaggedTitle tags={item.colorTags}><Text numberOfLines={2} style={[styles.historyTitle, { color: colors.text }]}>{item.title || item.userPrompt || t('instance.archivedSession')}</Text></AiSessionTaggedTitle><Text style={[styles.meta, { color: colors.textMuted }]}>{item.agent} · {new Date(item.lastActiveAt).toLocaleString(locale)}</Text></View>
         <Icon color={colors.textMuted} name="chevron-forward" size={13} />
       </Pressable>
     </View>)}

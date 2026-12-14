@@ -5,6 +5,7 @@ import {
   type AiSessionModelSelection,
   type AiSessionReasoningEffort,
   type AiSessionResumeResult,
+  type AiSessionStatus,
 } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionAgentToolName } from "@task-handoff/protocol/ai-session-agent-tools";
 import type { AiSessionRegistry } from "./ai-session-registry";
@@ -33,6 +34,11 @@ export class AiSessionResumeCoordinator {
     this.options = options;
   }
 
+  isTransitioning(session: AiSessionStatus) {
+    return this.pending.has(`ai:${session.id}`)
+      || this.pending.has(`provider:${session.agent}:${session.providerSessionId}`);
+  }
+
   resume(aiSessionId: string, modelSelection?: AiSessionModelSelection, reasoningEffort?: AiSessionReasoningEffort) {
     const item = this.options.history.get(aiSessionId);
     if (!item) {
@@ -41,7 +47,7 @@ export class AiSessionResumeCoordinator {
     const keys = [`ai:${item.id}`, `provider:${item.agent}:${item.providerSessionId}`];
     const active = keys.map((key) => this.pending.get(key)).find(Boolean);
     if (active) return active;
-    const promise = this.perform(item, modelSelection, reasoningEffort).finally(() => {
+    const promise = Promise.resolve().then(() => this.perform(item, modelSelection, reasoningEffort)).finally(() => {
       for (const key of keys) {
         if (this.pending.get(key) === promise) this.pending.delete(key);
       }
@@ -76,7 +82,10 @@ export class AiSessionResumeCoordinator {
     const previous = this.options.registry.get(item.id);
     const previousProvider = providerSession?.id === item.id ? undefined : providerSession;
     if (providerSession && providerSession.id !== item.id) this.options.registry.discard(providerSession.id);
-    this.options.registry.restoreHistory(resumeItem);
+    this.options.registry.restoreHistory({
+      ...resumeItem,
+      colorTags: previousProvider ? previousProvider.colorTags ?? [] : resumeItem.colorTags,
+    });
     try {
       if (item.creationSource === "ai-session") {
         if (!this.options.resumeProvider) throw new Error("Provider does not support direct AI session resume.");

@@ -88,6 +88,7 @@ async function createRuntime() {
       async ensureReady() {},
       supportsThreadSettingsUpdate: () => true,
       supportsProviderReload: () => false,
+      supportsEphemeralSideChat: () => false,
       async startMessage(session, input) {
         sent.push(input.message);
         if (input.mentions?.length) {
@@ -142,6 +143,38 @@ test("the controlled-instance queue pause route reports an unknown session as no
   } finally {
     await app.close();
     restore();
+  }
+});
+
+test("color tag writes produce a recoverable patch without advancing revision on duplicate or invalid writes", async () => {
+  const { aiSessions, app, restore, dataRoot } = await createRuntime();
+  try {
+    const session = aiSessions.start({ agent: "codex", creationSource: "ai-session", providerSessionId: "tag-thread", status: "idle" });
+    const request = async (options) => {
+      const response = await app.inject(options);
+      assert.equal(response.statusCode, 200, response.body);
+      return response.json().data;
+    };
+    const snapshot = () => request({ method: "GET", url: "/api/ai-sessions" });
+    const action = (color, selected) => ({ method: "PUT", url: `/api/ai-sessions/${session.id}/color-tags/${color}`, payload: { selected } });
+    await request(action("red", true));
+    const initial = await snapshot();
+    assert.deepEqual(initial.snapshot.sessions.find(({ id }) => id === session.id)?.colorTags, ["red"]);
+    assert.deepEqual(await request(action("blue", true)), { sessionId: session.id, disposition: "updated" });
+    assert.deepEqual(await request(action("blue", true)), { sessionId: session.id, disposition: "unchanged" });
+    assert.equal((await app.inject(action("blue", "true"))).statusCode, 400);
+    assert.equal((await app.inject(action("future", true))).statusCode, 400);
+    await request(action("red", false));
+    await request(action("blue", false));
+    const delta = await request({ method: "GET", url: `/api/ai-sessions?streamId=${encodeURIComponent(initial.streamId)}&sinceRevision=${initial.revision}` });
+    assert.equal(delta.syncRequired, false);
+    assert.equal(delta.latestRevision, initial.revision + 3);
+    assert.deepEqual(delta.events.map(({ payload }) => payload.upserted.find(({ id }) => id === session.id)?.colorTags), [["red", "blue"], ["blue"], []]);
+    assert.deepEqual((await snapshot()).snapshot.sessions.find(({ id }) => id === session.id)?.colorTags, []);
+  } finally {
+    await app.close();
+    restore();
+    fs.rmSync(dataRoot, { recursive: true, force: true });
   }
 });
 

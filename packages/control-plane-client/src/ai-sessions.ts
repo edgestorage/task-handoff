@@ -43,6 +43,10 @@ import {
   AiSessionWorkspaceCheckoutInputSchema,
   AiSessionRenameInputSchema,
   AiSessionRenameResultSchema,
+  AiSessionSetColorTagInputSchema,
+  AiSessionSetColorTagResultSchema,
+  AiSessionTagColorSchema,
+  type AiSessionTagColor,
   AiSessionOpenAppInputSchema,
   AiSessionOpenAppResultSchema,
   AiSessionQueueEditInputSchema,
@@ -274,6 +278,9 @@ export function createControlPlaneAiSessionsApi(transport: ControlPlaneClientTra
     updateReasoningEffort(instanceId: string, aiSessionId: string, clientRequestId: string, reasoningEffort: AiSessionReasoningEffort) {
       const body = AiSessionReasoningEffortInputSchema.parse({ clientRequestId, reasoningEffort });
       return requestData(`${sessionRoute(instanceId, aiSessionId)}/reasoning-effort`, AiSessionReasoningEffortActionResponseSchema, jsonRequest("PUT", body));
+    },
+    setColorTag(instanceId: string, aiSessionId: string, color: AiSessionTagColor, selected: boolean) {
+      return requestData(`${sessionRoute(instanceId, aiSessionId)}/color-tags/${AiSessionTagColorSchema.parse(color)}`, AiSessionSetColorTagResultSchema, jsonRequest("PUT", AiSessionSetColorTagInputSchema.parse({ selected })));
     },
     rename(instanceId: string, aiSessionId: string, input: AiSessionRenameInput) {
       return requestData(`${sessionRoute(instanceId, aiSessionId)}/title`, AiSessionRenameResultSchema, jsonRequest("PUT", AiSessionRenameInputSchema.parse(input)));

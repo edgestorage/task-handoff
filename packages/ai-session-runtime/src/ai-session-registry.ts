@@ -19,6 +19,7 @@ import type {
   AiSessionSnapshotInput,
   AiSessionSource,
   AiSessionStatus,
+  AiSessionTagColor,
   AiSessionSummary,
   AiSessionTimelineItem,
   AiSessionTimelineItemRevision,
@@ -26,7 +27,7 @@ import type {
   AiSessionTimelineVersionedItem,
   AiSessionsSnapshot,
 } from "@task-handoff/protocol/ai-sessions";
-import { isAiSessionRootSession, isAiSessionSideChat } from "@task-handoff/protocol/ai-sessions";
+import { AI_SESSION_TAG_COLORS, isAiSessionRootSession, isAiSessionSideChat } from "@task-handoff/protocol/ai-sessions";
 import { AiSessionConversationAttachmentStore, type RetainedAiSessionMessageAttachment } from "./ai-session-conversation-attachment-store";
 import {
   compact,
@@ -325,6 +326,7 @@ function summaryForHeartbeat(session: AiSessionStatus): AiSessionSummary {
     actions: actionsForSession(session),
     activeTurnId: session.activeTurnId,
     title: session.title,
+    colorTags: session.colorTags ?? [],
     cwd: session.cwd ? compact(session.cwd, 512) : undefined,
     cwdFolderId: session.cwdFolderId,
     userPrompt: session.userPrompt ? compact(session.userPrompt, 400) : undefined,
@@ -385,6 +387,7 @@ function actionsForSession(session: AiSessionStatus): AiSessionStatus["actions"]
     fork: configured.fork ?? false,
     ...(configured.sideChat ? { sideChat: configured.sideChat } : {}),
     rename: configured.rename ?? false,
+    setColorTag: true,
     openApp: configured.openApp ?? Boolean(session.providerSessionId && !session.appSessionId),
     close: configured.close ?? Boolean(session.providerSessionId),
   };
@@ -571,6 +574,7 @@ export class AiSessionRegistry {
       reasoningEffort: item.reasoningEffort,
       storyId: item.storyId,
       title: item.title,
+      colorTags: current ? current.colorTags ?? [] : item.colorTags,
       cwd: item.cwd,
       cwdFolderId: item.cwdFolderId,
       userPrompt: item.userPrompt,
@@ -745,6 +749,17 @@ export class AiSessionRegistry {
 
   markUnread(id: string) {
     return this.update(id, { unread: true }, { preserveUpdatedAt: true });
+  }
+
+  setColorTag(id: string, color: AiSessionTagColor, selected: boolean) {
+    const current = this.get(id);
+    if (!current || isAiSessionSideChat(current)) return undefined;
+    const tags = new Set(current.colorTags);
+    if (tags.has(color) === selected) return { sessionId: id, disposition: "unchanged" as const };
+    if (selected) tags.add(color);
+    else tags.delete(color);
+    this.put({ ...current, colorTags: AI_SESSION_TAG_COLORS.filter((tag) => tags.has(tag)) });
+    return { sessionId: id, disposition: "updated" as const };
   }
 
   restoreAuthority(session: AiSessionStatus) {

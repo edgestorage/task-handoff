@@ -53,6 +53,10 @@ export const sessions = {
     unknownPath: "未知路径", unknownFolder: "未知文件夹", unknownNode: "未知节点",
     activity: "AI 活动", countActive: "{count} 个活跃", countIdle: "{count} 个空闲", countWaiting: "{count} 个等待中", updated: "AI · {time}",
   },
+  colorTags: {
+    label: "颜色标签", summary: "颜色标签：{colors}", separator: "、", failed: "无法确认颜色标签是否已更新。",
+    red: "红色", orange: "橙色", yellow: "黄色", green: "绿色", blue: "蓝色", purple: "紫色", gray: "灰色",
+  },
   actions: {
     allow: "允许", skip: "跳过", deny: "拒绝", controls: "AI 会话卡片控制", searchTriggers: "搜索触发器", noTriggers: "没有触发器模板",
     noMatchingTriggers: "没有匹配的触发器", remove: "移除", add: "添加", openAppFor: "打开 {agent} 的应用会话", openApp: "打开应用会话", openTerminal: "打开 Terminal",

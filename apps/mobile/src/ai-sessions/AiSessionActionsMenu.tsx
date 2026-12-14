@@ -2,12 +2,14 @@ import { useState, type ReactElement } from 'react';
 import { Alert, type StyleProp, type ViewStyle } from 'react-native';
 import * as Crypto from 'expo-crypto';
 import type { ControlPlaneAiSessionSummary } from '@task-handoff/control-plane-client';
+import { AI_SESSION_TAG_COLORS, AiSessionTagColorSchema, supportsAiSessionColorTags, type AiSessionTagColor } from '@task-handoff/protocol/ai-sessions';
 
 import { MenuView, type MenuAction } from '../components/InlineMenuView';
 import { useMobileToast } from '../components/MobileToast';
 import { SessionRenameModal } from '../components/SessionRenameModal';
 import type { MobileAiSessionActionCoordinator } from './actions';
 import { useI18n } from '../i18n';
+import { sessionTagColors } from './session-tag-colors';
 
 export function AiSessionActionsMenu({ actions, children, disabled = false, instanceId, onOpen, session, style }: {
   actions?: MobileAiSessionActionCoordinator;
@@ -22,6 +24,7 @@ export function AiSessionActionsMenu({ actions, children, disabled = false, inst
   const toast = useMobileToast();
   const [closing, setClosing] = useState(false);
   const [markingUnread, setMarkingUnread] = useState(false);
+  const [pendingColors, setPendingColors] = useState<ReadonlySet<AiSessionTagColor>>(() => new Set());
   const [renameError, setRenameError] = useState('');
   const [renameOpen, setRenameOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -31,6 +34,20 @@ export function AiSessionActionsMenu({ actions, children, disabled = false, inst
   const canClose = canMutate && session.actions?.close !== false;
   const canRename = canMutate && session.actions?.rename === true;
   const canMarkUnread = canMutate && !session.unread;
+  const canSetColor = canMutate && supportsAiSessionColorTags(session.actions);
+
+  const setColor = async (color: AiSessionTagColor) => {
+    if (!actions || !canSetColor || pendingColors.has(color)) return;
+    setPendingColors((current) => new Set([...current, color]));
+    try {
+      const result = await actions.setColorTag(instanceId, session.id, color, !session.colorTags?.includes(color));
+      if (result.disposition === 'failed' || result.disposition === 'result-unknown') {
+        toast.show({ title: t('sessions.colorTagsFailed'), tone: 'error' });
+      }
+    } finally {
+      setPendingColors((current) => new Set([...current].filter((candidate) => candidate !== color)));
+    }
+  };
 
   const markUnread = () => {
     if (!actions || markingUnread) return;
@@ -108,6 +125,19 @@ export function AiSessionActionsMenu({ actions, children, disabled = false, inst
       image: 'pencil' as const,
       title: t('sessions.rename'),
     }] : []),
+    ...(canSetColor ? [{
+      id: 'tags',
+      image: 'tag' as const,
+      title: t('sessions.colorTagsMenu'),
+      subactions: AI_SESSION_TAG_COLORS.map((color): MenuAction => ({
+        id: `tag:${color}`,
+        title: t(`sessions.colorTag.${color}`),
+        image: 'circle.fill',
+        imageColor: sessionTagColors[color],
+        state: session.colorTags?.includes(color) ? 'on' : 'off',
+        attributes: { disabled: pendingColors.has(color) },
+      })),
+    }] : []),
     ...(canClose ? [{
       attributes: { destructive: true, disabled: closing || !actions },
       id: 'close',
@@ -124,6 +154,10 @@ export function AiSessionActionsMenu({ actions, children, disabled = false, inst
         else if (nativeEvent.event === 'mark-unread') markUnread();
         else if (nativeEvent.event === 'rename') openRename();
         else if (nativeEvent.event === 'close') requestClose();
+        else if (nativeEvent.event.startsWith('tag:')) {
+          const color = AiSessionTagColorSchema.safeParse(nativeEvent.event.slice(4));
+          if (color.success) void setColor(color.data);
+        }
       }}
       shouldOpenOnLongPress
       style={style}

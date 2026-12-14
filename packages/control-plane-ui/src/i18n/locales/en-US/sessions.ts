@@ -50,6 +50,10 @@ export const sessions = {
     unknownPath: "Unknown path", unknownFolder: "Unknown folder", unknownNode: "Unknown node",
     activity: "AI activity", countActive: "{count} active", countIdle: "{count} idle", countWaiting: "{count} waiting", updated: "AI · {time}",
   },
+  colorTags: {
+    label: "Color tags", summary: "Color tags: {colors}", separator: ", ", failed: "Could not confirm the color tag change.",
+    red: "Red", orange: "Orange", yellow: "Yellow", green: "Green", blue: "Blue", purple: "Purple", gray: "Gray",
+  },
   actions: {
     allow: "Allow", skip: "Skip", deny: "Deny", controls: "AI session card controls", searchTriggers: "Search triggers", noTriggers: "No trigger templates",
     noMatchingTriggers: "No matching triggers", remove: "Remove", add: "Add", openAppFor: "Open app session for {agent}", openApp: "Open app session", openTerminal: "Open Terminal",

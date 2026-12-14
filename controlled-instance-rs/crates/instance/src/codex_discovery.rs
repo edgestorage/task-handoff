@@ -147,6 +147,7 @@ pub(crate) fn project_new_codex_session(
         reasoning_effort: valid_reasoning_effort(snapshot.reasoning_effort.as_deref()),
         story_id: None,
         app_binding_keys: Some(vec![format!("app:{}", binding.app_session_id)]),
+        color_tags: None,
         actions: Some(codex_actions(
             &snapshot.status,
             &snapshot.phase,

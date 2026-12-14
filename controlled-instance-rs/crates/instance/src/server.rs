@@ -559,6 +559,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/ai-sessions/{id}/unread", post(unread_ai_session))
         .route("/api/ai-sessions/{id}/title", put(rename_ai_session))
         .route(
+            "/api/ai-sessions/{id}/color-tags/{color}",
+            put(set_ai_session_color_tag),
+        )
+        .route(
             "/api/ai-sessions/{id}",
             get(ai_session_detail).delete(delete_ai_session),
         )
@@ -9990,6 +9994,37 @@ struct RenameAiSessionRequest {
     client_request_id: String,
 }
 
+async fn set_ai_session_color_tag(
+    State(state): State<AppState>,
+    Path((id, color)): Path<(String, String)>,
+    payload: Result<Json<controlled_instance_protocol::AiSessionSetColorTagInput>, JsonRejection>,
+) -> Response {
+    use controlled_instance_protocol::{AiSessionColorTagDisposition, AiSessionTagColor};
+    let Ok(color) = serde_json::from_value::<AiSessionTagColor>(Value::String(color)) else {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "VALIDATION_ERROR",
+            "Unknown AI session tag color.",
+        );
+    };
+    let Ok(Json(input)) = payload else {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "VALIDATION_ERROR",
+            "A boolean selected value is required.",
+        );
+    };
+    match state.ai_sessions.set_color_tag(&id, color, input.selected) {
+        Ok(data) => {
+            if data.disposition == AiSessionColorTagDisposition::Updated {
+                state.publish_ai_session_snapshot("control-action");
+            }
+            Json(ApiEnvelope { data }).into_response()
+        }
+        Err(error) => ai_session_store_error(error),
+    }
+}
+
 async fn rename_ai_session(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -15530,6 +15565,11 @@ fn queue_mutation_response(
 fn ai_session_store_error(error: controlled_instance_ai_session::AiSessionStoreError) -> Response {
     use controlled_instance_ai_session::AiSessionStoreError;
     match error {
+        AiSessionStoreError::ColorTagsUnavailable => api_error(
+            StatusCode::CONFLICT,
+            "AI_SESSION_COLOR_TAGS_UNAVAILABLE",
+            &error.to_string(),
+        ),
         AiSessionStoreError::NotFound => ai_session_not_found(),
         AiSessionStoreError::QueueRevisionConflict { current_revision } => api_error(
             StatusCode::CONFLICT,
@@ -19702,6 +19742,7 @@ mod tests {
                         reasoning_effort: None,
                         story_id: None,
                         title: None,
+                        color_tags: None,
                         user_prompt: None,
                         last_message: None,
                         cwd: state.config.storage_paths.data_dir.display().to_string(),
@@ -23588,6 +23629,60 @@ mod tests {
         let oversized = body_json(oversized).await;
         assert_eq!(oversized["data"]["syncRequired"], true);
         assert_eq!(oversized["data"]["sinceRevision"].as_f64(), Some(1e20));
+    }
+
+    #[tokio::test]
+    async fn color_tag_actions_publish_replayable_patches_and_ignore_duplicates() {
+        let (state, _root) = test_state();
+        let app_id = "aps_0000000000330";
+        let id = "ses_0000000000330";
+        state
+            .app_runtime
+            .insert_session(app_session_record(app_id, "codex", "running"));
+        state
+            .ai_sessions
+            .save(ai_session_record(id, app_id))
+            .unwrap();
+        state.publish_ai_session_snapshot("startup").unwrap();
+        let app = router(state);
+        let initial = body_json(get_json(&app, "/api/ai-sessions/state").await).await;
+        let stream_id = initial["data"]["streamId"].as_str().unwrap();
+        let revision = initial["data"]["revision"].as_u64().unwrap();
+        assert_eq!(
+            initial["data"]["snapshot"]["sessions"][0]["actions"]["setColorTag"],
+            true
+        );
+
+        for (selected, expected) in [(true, "updated"), (true, "unchanged"), (false, "updated")] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("PUT")
+                        .uri(format!("/api/ai-sessions/{id}/color-tags/red"))
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(json!({"selected": selected}).to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(body_json(response).await["data"]["disposition"], expected);
+        }
+        let delta = get_json(
+            &app,
+            &format!("/api/ai-sessions?streamId={stream_id}&sinceRevision={revision}"),
+        )
+        .await;
+        assert_eq!(delta.status(), StatusCode::OK);
+        let delta = body_json(delta).await;
+        assert_eq!(delta["data"]["latestRevision"], revision + 2);
+        let events = delta["data"]["events"].as_array().unwrap();
+        assert_eq!(
+            events[0]["payload"]["upserted"][0]["colorTags"],
+            json!(["red"])
+        );
+        assert_eq!(events[1]["payload"]["upserted"][0]["colorTags"], json!([]));
     }
 
     #[tokio::test]

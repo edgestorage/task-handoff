@@ -299,6 +299,28 @@ const AiSessionSideChatCapabilityReadSchema = z.preprocess(
   AiSessionSideChatCapabilitiesSchema.optional(),
 );
 
+export const AI_SESSION_TAG_COLORS = ["red", "orange", "yellow", "green", "blue", "purple", "gray"] as const;
+export const AiSessionTagColorSchema = z.enum(AI_SESSION_TAG_COLORS);
+export type AiSessionTagColor = z.infer<typeof AiSessionTagColorSchema>;
+
+export function normalizeAiSessionColorTags(value: unknown): AiSessionTagColor[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const entries = new Set(value);
+  return AI_SESSION_TAG_COLORS.filter((color) => entries.has(color));
+}
+
+const AiSessionColorTagsReadSchema = z.preprocess(normalizeAiSessionColorTags, z.array(AiSessionTagColorSchema).optional());
+export const AiSessionSetColorTagInputSchema = z.object({ selected: z.boolean() });
+export const AiSessionSetColorTagResultSchema = z.object({
+  sessionId: NonEmptyTrimmedTextSchema.max(120),
+  disposition: z.enum(["updated", "unchanged"]),
+});
+export type AiSessionSetColorTagInput = z.infer<typeof AiSessionSetColorTagInputSchema>;
+
+export function supportsAiSessionColorTags(actions: unknown): boolean {
+  return AiSessionActionsSchema.safeParse(actions).data?.setColorTag === true;
+}
+
 export const AiSessionActionsSchema = z
   .object({
     send: z.boolean().optional(),
@@ -307,6 +329,7 @@ export const AiSessionActionsSchema = z
     approvalRequest: AiSessionApprovalRequestSchema.optional(),
     fork: z.boolean().optional(),
     rename: z.boolean().optional(),
+    setColorTag: z.preprocess((value) => typeof value === "boolean" ? value : undefined, z.boolean().optional()),
     openApp: z.boolean().optional(),
     close: z.boolean().optional(),
     // Compatibility for v0.0.67: absence disables only the Story side-chat
@@ -1529,6 +1552,7 @@ export const AiSessionStatusSchema = z
     actions: AiSessionActionsSchema.optional(),
     activeTurnId: TrimmedTextSchema.max(240).optional(),
     title: TrimmedTextSchema.max(240).optional(),
+    colorTags: AiSessionColorTagsReadSchema,
     cwd: TrimmedTextSchema.max(4096).optional(),
     cwdFolderId: NonEmptyTrimmedTextSchema.max(120).optional(),
     userPrompt: TrimmedTextSchema.optional(),
@@ -1797,6 +1821,7 @@ export const AiSessionHistoryItemSchema = z.object({
   reasoningEffort: AiSessionReasoningEffortSchema.optional(),
   storyId: StoryIdSchema.optional(),
   title: TrimmedTextSchema.max(240).optional(),
+  colorTags: AiSessionColorTagsReadSchema,
   userPrompt: TrimmedTextSchema.optional(),
   lastMessage: TrimmedTextSchema.optional(),
   cwd: NonEmptyTrimmedTextSchema.max(4096),
@@ -1850,6 +1875,7 @@ export const AiSessionSummarySchema = AiSessionStatusSchema.pick({
   actions: true,
   activeTurnId: true,
   title: true,
+  colorTags: true,
   cwd: true,
   cwdFolderId: true,
   userPrompt: true,

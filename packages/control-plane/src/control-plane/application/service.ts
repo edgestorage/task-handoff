@@ -97,6 +97,8 @@ import {
   type AiSessionForkInput,
   type AiSessionSideChatCreateInput,
   type AiSessionRenameInput,
+  type AiSessionSetColorTagInput,
+  type AiSessionTagColor,
   type AiSessionMessageAttachment,
   type AiSessionMessageAttachmentRef,
   type AiSessionPermissionMode,
@@ -3054,6 +3056,10 @@ export class ControlPlaneService {
 
   renameAiSession(instanceId: string, aiSessionId: string, input: AiSessionRenameInput) {
     return this.aiSessionActionService.rename(instanceId, aiSessionId, input);
+  }
+
+  setAiSessionColorTag(instanceId: string, sessionId: string, color: AiSessionTagColor, input: AiSessionSetColorTagInput, requestId: string) {
+    return this.aiSessionActionService.setColorTag(instanceId, sessionId, color, input, requestId);
   }
 
   readAiSession(instanceId: string, aiSessionId: string) {

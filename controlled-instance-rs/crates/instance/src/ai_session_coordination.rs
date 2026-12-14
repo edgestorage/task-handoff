@@ -239,11 +239,25 @@ async fn perform_resume(
         }
     }
 
+    let mut freeze_ids = vec![item.id.clone()];
+    if let Some(session) = provider_session
+        .as_ref()
+        .filter(|session| session.id != item.id)
+    {
+        freeze_ids.push(session.id.clone());
+    }
+    let _tag_freeze = state.ai_sessions.freeze_color_tags(freeze_ids);
     let previous = state.ai_sessions.get(&item.id);
     let previous_provider = provider_session
         .as_ref()
         .filter(|session| session.id != item.id)
-        .cloned();
+        .and_then(|session| state.ai_sessions.get(&session.id));
+    let mut item = item;
+    if previous.is_none() {
+        if let Some(current) = previous_provider.as_ref() {
+            item.color_tags = Some(current.color_tags.clone().unwrap_or_default());
+        }
+    }
     if let Some(provider_session) = previous_provider.as_ref() {
         let _ = state.ai_sessions.remove(&provider_session.id);
     }

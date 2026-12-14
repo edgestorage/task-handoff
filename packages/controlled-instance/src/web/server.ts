@@ -172,6 +172,8 @@ import {
   AiSessionReasoningEffortInputSchema,
   AiSessionReasoningEffortActionResponseSchema,
   AiSessionRenameInputSchema,
+  AiSessionTagColorSchema,
+  AiSessionSetColorTagInputSchema,
   AiSessionRenameResultSchema,
   AiSessionStoryInputSchema,
   AiSessionStoryActionResponseSchema,
@@ -3604,6 +3606,21 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     }
   });
 
+  app.put<{ Params: { id: string; color: string }; Body: unknown }>("/api/ai-sessions/:id/color-tags/:color", async (request, reply) => {
+    try {
+      const color = AiSessionTagColorSchema.parse(request.params.color);
+      const { selected } = AiSessionSetColorTagInputSchema.parse(request.body);
+      const session = aiSessions.get(request.params.id);
+      if (!session) return reply.code(404).send({ error: { code: "AI_SESSION_NOT_FOUND", message: "AI session not found." } });
+      const data = aiSessionClose?.isTransitioning(session) || aiSessionResume.isTransitioning(session)
+        ? undefined : aiSessions.setColorTag(session.id, color, selected);
+      if (!data) return reply.code(409).send({ error: { code: "AI_SESSION_COLOR_TAGS_UNAVAILABLE", message: "AI session is changing lifecycle or does not support color tags." } });
+      if (data.disposition === "updated") publishAiSessionSnapshot("control-action");
+      return { data };
+    } catch (error: unknown) {
+      return sendAiSessionControlError(reply, error);
+    }
+  });
   app.put<{ Params: { id: string }; Body: unknown }>("/api/ai-sessions/:id/title", async (request, reply) => {
     try {
       const input = AiSessionRenameInputSchema.parse(request.body || {});

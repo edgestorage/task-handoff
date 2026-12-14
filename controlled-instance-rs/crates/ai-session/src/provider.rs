@@ -1661,6 +1661,7 @@ impl AiSessionController {
                     .clone()
                     .or(input.reasoning_effort.clone()),
                 story_id: input.story_id.clone(),
+                color_tags: None,
                 app_binding_keys: None,
                 actions: Some(actions),
                 active_turn_id: None,
@@ -2220,6 +2221,7 @@ impl AiSessionController {
                 .clone()
                 .or_else(|| source.reasoning_effort.clone()),
             story_id: source.story_id.clone(),
+            color_tags: None,
             app_binding_keys: None,
             actions: Some(self.actions_for_agent(&source.agent, None)),
             active_turn_id: None,
@@ -2345,6 +2347,7 @@ impl AiSessionController {
                 .clone()
                 .or_else(|| source.reasoning_effort.clone()),
             story_id: None,
+            color_tags: None,
             app_binding_keys: None,
             actions: None,
             active_turn_id: None,
@@ -3562,6 +3565,7 @@ impl AiSessionController {
                         .and_then(|selection| serde_json::to_value(selection).ok()),
                     reasoning_effort,
                     story_id: None,
+                    color_tags: None,
                     app_binding_keys: None,
                     actions: Some(self.actions_for_agent(agent, Some(&status))),
                     active_turn_id,
@@ -4963,6 +4967,7 @@ mod tests {
             model_selection: None,
             reasoning_effort: None,
             story_id: None,
+            color_tags: None,
             app_binding_keys: None,
             actions: None,
             active_turn_id: Some("turn-1".to_string()),

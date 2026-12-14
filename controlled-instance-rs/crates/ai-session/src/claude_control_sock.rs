@@ -710,6 +710,7 @@ mod tests {
             reasoning_effort: None,
             story_id: None,
             app_binding_keys: None,
+            color_tags: None,
             actions: None,
             active_turn_id: None,
             title: None,

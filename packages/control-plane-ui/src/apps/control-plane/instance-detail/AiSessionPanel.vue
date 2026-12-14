@@ -209,7 +209,9 @@
                     </button>
                   </span>
                   <span class="session-ai-compact-label">
-                    <span class="session-ai-compact-title">{{ session.title || displayAiSessionTitle(session, latestPromptIndex(session), t) || session.id }}</span>
+                    <AiSessionTitleWithTags :tags="session.colorTags">
+                      <span class="session-ai-compact-title">{{ session.title || displayAiSessionTitle(session, latestPromptIndex(session), t) || session.id }}</span>
+                    </AiSessionTitleWithTags>
                     <AiSessionTriggerMark v-if="hasActiveSessionTrigger(props.instance, session.id)" />
                   </span>
                   <span v-if="session.unread" class="session-ai-compact-unread" :aria-label="t('sessions.actions.unread')" :title="t('sessions.actions.unread')" />
@@ -272,7 +274,9 @@
                     </span>
                   </div>
                   <div class="session-ai-preview-field session-ai-preview-field-user">
-                    <MarkdownContent class="session-ai-question" :content="displayAiSessionTitle(session, latestPromptIndex(session), t)" />
+                    <AiSessionTitleWithTags as="div" :tags="session.colorTags">
+                      <MarkdownContent class="session-ai-question" :content="displayAiSessionTitle(session, latestPromptIndex(session), t)" />
+                    </AiSessionTitleWithTags>
                   </div>
                   <div class="session-ai-preview-field session-ai-preview-field-assistant">
                     <AiSessionStreamingMarkdown
@@ -330,6 +334,7 @@
                     :is-stopping-app-session="stoppingAppSessionId === session.id"
                     :is-unread="session.unread"
                     :session-id="session.id"
+                    :color-target="{ instanceId: instance.id, session }"
                     :session-name="session.title || displayAiSessionTitle(session, undefined, t) || session.id"
                     :session-path="session.cwd"
                     :show-trigger-actions="triggerCapabilities.sessionTriggers"
@@ -463,7 +468,7 @@
                           <strong>{{ agentDisplayName(item.agent) }}</strong>
                           <time :datetime="item.lastActiveAt">{{ relativeHistoryTime(item.lastActiveAt) }}</time>
                         </div>
-                        <p>{{ historyItemTitle(item) }}</p>
+                        <AiSessionTitleWithTags as="div" :tags="item.colorTags"><p>{{ historyItemTitle(item) }}</p></AiSessionTitleWithTags>
                         <small :title="item.cwd">{{ item.cwd }}</small>
                       </div>
                     </div>
@@ -1554,6 +1559,7 @@ import AiSessionCardContextMenu from "../../../components/ai-session/AiSessionCa
 import AiSessionRenameDialog from "../../../components/ai-session/AiSessionRenameDialog.vue";
 import AiSessionCardMarks from "../../../components/ai-session/AiSessionCardMarks.vue";
 import AiSessionTriggerMark from "../../../components/ai-session/AiSessionTriggerMark.vue";
+import AiSessionTitleWithTags from "../../../components/ai-session/AiSessionTitleWithTags.vue";
 import AiSessionStatusIndicator from "../../../components/ai-session/AiSessionStatusIndicator.vue";
 import ThctlInstanceConnectionsPopover from "./ThctlInstanceConnectionsPopover.vue";
 import AiSessionGoalBadge from "../../../components/ai-session/AiSessionGoalBadge.vue";

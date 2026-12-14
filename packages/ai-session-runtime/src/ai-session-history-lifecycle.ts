@@ -1,5 +1,6 @@
 import {
   AiSessionHistoryItemSchema,
+  normalizeAiSessionColorTags,
   AiSessionHistoryTurnSchema,
   type AiSessionHistoryItem,
   type AiSessionHistoryTurn,
@@ -59,6 +60,7 @@ export function aiSessionHistoryItem(
     reasoningEffort: session.reasoningEffort,
     storyId: session.storyId,
     title: session.title,
+    colorTags: normalizeAiSessionColorTags(session.colorTags) ?? [],
     userPrompt: session.userPrompt,
     lastMessage: session.lastMessage,
     cwd: session.cwd,

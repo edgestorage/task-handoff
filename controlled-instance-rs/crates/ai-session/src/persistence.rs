@@ -77,6 +77,7 @@ fn decode_session(value: &Value) -> Option<AiSession> {
         actions: normalize_actions(record.get("actions")),
         active_turn_id: optional_text(record.get("activeTurnId"), 240),
         title: optional_text(record.get("title"), 240),
+        color_tags: controlled_instance_protocol::normalize_ai_session_color_tags(record.get("colorTags")),
         cwd: optional_text(record.get("cwd"), 4096),
         cwd_folder_id: {
             let value = optional_text(record.get("cwdFolderId"), 120);

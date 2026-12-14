@@ -195,6 +195,7 @@ const AI_SESSION_BUSINESS_KEYS = [
   "actions",
   "activeTurnId",
   "title",
+  "colorTags",
   "cwd",
   "cwdFolderId",
   "userPrompt",
