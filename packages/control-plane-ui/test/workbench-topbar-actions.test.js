@@ -4,6 +4,21 @@ import test from "node:test";
 
 const source = async (path) => fs.readFile(new URL(`../src/${path}`, import.meta.url), "utf8");
 
+test("update and floating panel share one trailing divider and a fixed flight target during width transitions", async () => {
+  const [workbench, styles, minimizer] = await Promise.all([
+    source("apps/control-plane/ControlPlaneWorkbench.vue"),
+    source("apps/control-plane/ControlPlaneWorkbench.css"),
+    source("apps/control-plane/FloatingPanelMinimizer.vue"),
+  ]);
+  const leading = workbench.slice(workbench.indexOf('ref="workbenchActions"'), workbench.indexOf('class="workbench-view-switcher"'));
+  assert.match(leading, /update-indicator[\s\S]*id="workbench-floating-panel-actions"[\s\S]*story-resource-toggle-divider workbench-leading-divider/);
+  assert.equal(leading.match(/story-resource-toggle-divider/g)?.length, 1);
+  assert.match(styles, /:not\(:has\(\.update-indicator, #workbench-floating-panel-actions > \*\)\) \.workbench-leading-divider \{\s*display: none;/);
+  assert.match(minimizer, /<Transition name="floating-panel-slot">\s*<span v-if="minimized" class="floating-panel-slot">\s*<span ref="anchor"/);
+  assert.match(minimizer, /\.floating-panel-slot \{[^}]*justify-content: flex-end;[^}]*width: 30px;/);
+  assert.match(styles, /floating-panel-slot-enter-active\),[^{}]*action-inbox-slot-leave-active \{[^}]*transition: width 180ms/);
+});
+
 test("topbar navigation uses fill states without nested control borders", async () => {
   const [workbench, styles, appStyles] = await Promise.all([
     source("apps/control-plane/ControlPlaneWorkbench.vue"),

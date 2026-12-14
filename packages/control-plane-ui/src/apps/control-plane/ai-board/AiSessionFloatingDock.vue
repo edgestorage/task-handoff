@@ -1,19 +1,51 @@
 <template>
-  <aside ref="dockRoot" class="ai-board-floating-dock" :aria-label="t('sessions.detail.selected')" :style="dockStyle" @click.stop>
-    <Transition name="ai-board-floating-panel-fade" mode="out-in">
+  <aside
+    ref="dockRoot"
+    class="ai-board-floating-dock"
+    :data-mode="dockMode"
+    :inert="mode === 'minimized'"
+    :data-position="dockPosition"
+    :data-dragging="dragLeft !== undefined || undefined"
+    :aria-label="t('sessions.detail.selected')"
+    :style="dockStyle"
+    @pointerenter="previewHeader"
+    @pointerleave="leaveDock"
+    @click.stop
+  >
+    <FloatingPanelMinimizer
+      v-if="collapsed"
+      :panel="dockRoot"
+      :minimized="mode === 'minimized'"
+      :busy="sessionBusy"
+      :label="t('sessions.detail.restoreDock', { title: card.session.title || displayAiSessionTitle(card.session, undefined, t) || card.session.id })"
+      @restore="$emit('update:mode', 'composer')"
+      @restored="focusComposer"
+    />
+    <div class="ai-board-floating-resize ai-board-floating-resize-left" @pointerdown.stop.prevent="startResize('left', $event)" />
+    <div class="ai-board-floating-resize ai-board-floating-resize-right" @pointerdown.stop.prevent="startResize('right', $event)" />
+    <template v-if="!collapsed">
+      <div class="ai-board-floating-resize ai-board-floating-resize-top" @pointerdown.stop.prevent="startResize('top', $event)" />
+      <div class="ai-board-floating-resize ai-board-floating-resize-top-left" @pointerdown.stop.prevent="startResize('top-left', $event)" />
+      <div class="ai-board-floating-resize ai-board-floating-resize-top-right" @pointerdown.stop.prevent="startResize('top-right', $event)" />
+    </template>
+    <div class="ai-board-floating-detail-clip" :inert="dockMode === 'composer'">
       <section
-        v-if="!collapsed"
         class="ai-board-floating-detail"
         :class="{ 'is-scrolled': detailScrolled }"
       >
-        <div class="ai-board-floating-resize ai-board-floating-resize-top" @pointerdown.stop.prevent="startResize('top', $event)" />
-        <div class="ai-board-floating-resize ai-board-floating-resize-left" @pointerdown.stop.prevent="startResize('left', $event)" />
-        <div class="ai-board-floating-resize ai-board-floating-resize-right" @pointerdown.stop.prevent="startResize('right', $event)" />
-        <div class="ai-board-floating-resize ai-board-floating-resize-top-left" @pointerdown.stop.prevent="startResize('top-left', $event)" />
-        <div class="ai-board-floating-resize ai-board-floating-resize-top-right" @pointerdown.stop.prevent="startResize('top-right', $event)" />
-        <header class="ai-board-floating-head">
+        <header class="ai-board-floating-head" @pointerdown="startDockDrag" @focusout="leaveHeader">
           <TooltipProvider :delay-duration="120">
-            <div class="ai-board-floating-context">
+            <div
+              class="ai-board-floating-context"
+              role="slider"
+              tabindex="0"
+              :aria-label="t('sessions.detail.dockPosition')"
+              :aria-valuemin="0"
+              :aria-valuemax="dockPositions.length - 1"
+              :aria-valuenow="dockPositions.indexOf(dockPosition)"
+              :aria-valuetext="t(`sessions.detail.dockPositions.${dockPosition}`)"
+              @keydown="handleDockKey"
+            >
               <Tooltip>
                 <TooltipTrigger as-child>
                   <span class="ai-board-floating-context-item">
@@ -46,7 +78,7 @@
               </template>
             </div>
           </TooltipProvider>
-          <div class="ai-board-floating-head-actions">
+          <div class="ai-board-floating-head-actions" @pointerdown.stop>
             <AiSessionTurnNavigator
               v-if="timelineMode === 'compact'"
               :count="promptCount"
@@ -91,13 +123,24 @@
             <button type="button" :title="t('sessions.actions.openApp')" :aria-label="t('sessions.actions.openApp')" @click="$emit('openAiSessionApp', card.instance, card.session)">
               <ExternalLink :size="15" />
             </button>
-            <button type="button" :title="t('sessions.detail.collapse')" @click="$emit('update:collapsed', true)">
-              <ChevronDown :size="15" />
+            <button
+              type="button"
+              class="ai-board-floating-toggle"
+              :title="toggleLabel"
+              :aria-label="toggleLabel"
+              :aria-expanded="!collapsed"
+              @click="$emit('update:mode', collapsed ? 'expanded' : 'composer')"
+            >
+              <ChevronDown v-if="!collapsed" :size="15" />
+              <ChevronUp v-else :size="15" />
+            </button>
+            <button v-if="collapsed" type="button" :title="t('common.actions.minimize')" :aria-label="t('common.actions.minimize')" @click="$emit('update:mode', 'minimized')">
+              <Minus :size="15" />
             </button>
           </div>
         </header>
 
-        <ScrollArea class="ai-board-floating-scroll">
+        <ScrollArea class="ai-board-floating-scroll" :inert="collapsed">
           <div class="ai-board-floating-content">
             <section v-if="timelineMode === 'compact'" ref="promptSectionEl" class="ai-board-floating-block ai-board-floating-block-user">
               <AiSessionCompactPrompt
@@ -159,15 +202,11 @@
           </div>
         </ScrollArea>
       </section>
-
-      <button v-else type="button" class="ai-board-floating-restore" @click="$emit('update:collapsed', false)">
-        <ChevronUp :size="14" />
-        <span>{{ aiSessionAppDisplayName(card.appTab, card.session.agent, t) }} · {{ aiSessionBasename(card.session.cwd) || t("sessions.board.unknownFolder") }}</span>
-      </button>
-    </Transition>
+    </div>
 
     <div class="ai-board-floating-compose-stack">
       <AiSessionRunningTurnCapsule
+        v-if="!collapsed"
         :prompt-count="promptCount"
         :prompt-index="promptIndex"
         :session="conversationSession"
@@ -209,6 +248,7 @@
       <AiSessionComposer
         ref="composerEl"
         class="ai-board-floating-compose"
+        floating
         :model-value="draft"
         :attachments="attachments"
         :cancel-edit-label="cancelEditLabel"
@@ -249,15 +289,28 @@
         @open-model-settings="$emit('openModelSettings')"
         @open-suggestion-settings="$emit('openSuggestionSettings')"
         @select-reasoning-effort="$emit('selectReasoningEffort', $event)"
-      />
+      >
+        <template #before-actions>
+          <button
+            v-if="collapsed"
+            type="button"
+            class="ai-board-floating-restore"
+            :title="t('sessions.detail.showDockControls')"
+            :aria-label="t('sessions.detail.showDockControls')"
+            @click="focusHeader"
+          >
+            <ChevronUp :size="16" />
+          </button>
+        </template>
+      </AiSessionComposer>
     </div>
   </aside>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeMount, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { Boxes, ChevronDown, ChevronUp, CircleHelp, ExternalLink, Folder } from "@lucide/vue";
+import { Boxes, ChevronDown, ChevronUp, CircleHelp, ExternalLink, Folder, Minus } from "@lucide/vue";
 import MarkdownContent from "@task-handoff/web-theme/MarkdownContent.vue";
 import type { AiSessionSummary, InstanceBoardItem, InstanceWithAiSessions } from "../../../api/types";
 import AiSessionGoalBadge from "../../../components/ai-session/AiSessionGoalBadge.vue";
@@ -286,13 +339,14 @@ import { ScrollArea } from "../../../components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../../components/ui/tooltip";
 import { distanceFromBottom, STREAMING_SCROLL_FOLLOW_THRESHOLD } from "../../../lib/streaming-scroll-follow";
 import {
-  aiSessionAppDisplayName,
-  aiSessionBasename,
   aiSessionTurns,
   aiSessionTurnMenuItems,
   displayAiSessionTitle,
 } from "../useInstanceSessions";
 import type { AiBoardCard } from "./aiBoardTypes";
+import FloatingPanelMinimizer from "../FloatingPanelMinimizer.vue";
+import type { FloatingPanelMode } from "../floatingPanelMotion";
+import { dockPositions, dockWidthChange, nearestDockPosition, readDockPosition, type DockPosition } from "./aiBoardDockPosition";
 import { aiSessionMentionNavigationTarget, aiSessionMentionSessionId, browserTabMentionNavigationTarget, terminalMentionAppSessionId, type AiSessionMentionReferenceAction } from "../../../components/ai-session/resourceMentionNavigation";
 
 const { t } = useI18n();
@@ -309,7 +363,7 @@ const props = defineProps<{
   card: AiBoardCard;
   conversationSession: AiSessionSummary;
   detailState: AiSessionDetailState;
-  collapsed: boolean;
+  mode: FloatingPanelMode;
   attachments: AiSessionComposerAttachment[];
   cancelEditLabel?: string;
   draft: string;
@@ -370,7 +424,7 @@ const emit = defineEmits<{
   selectReasoningEffort: [reasoningEffort: AiSessionReasoningEffort];
   steer: [];
   steerQueuedMessage: [queueId: string];
-  "update:collapsed": [value: boolean];
+  "update:mode": [value: FloatingPanelMode];
   "update:attachments": [value: AiSessionComposerAttachment[]];
   "update:draft": [value: string];
   "update:mentionBindings": [value: AiSessionMentionBinding[]];
@@ -384,16 +438,65 @@ type ResizeHandle = "top" | "left" | "right" | "top-left" | "top-right";
 
 const MIN_DOCK_WIDTH = 420;
 const DEFAULT_DOCK_WIDTH = 760;
-const MIN_DETAIL_HEIGHT = 180;
-const DEFAULT_DETAIL_HEIGHT = 420;
+const DEFAULT_COMPOSER_SPACE = 100;
+const MIN_DOCK_HEIGHT = 280;
+const DEFAULT_DOCK_HEIGHT = 520;
 const DOCK_SIDE_GUTTER = 48;
-const DOCK_VERTICAL_RESERVE = 260;
+const DOCK_VERTICAL_GUTTER = 36;
 const DOCK_SIZE_STORAGE_KEY = "task-handoff:ai-board:floating-dock-size";
 
 const dockWidth = ref(DEFAULT_DOCK_WIDTH);
-const detailHeight = ref(DEFAULT_DETAIL_HEIGHT);
+const dockHeight = ref(DEFAULT_DOCK_HEIGHT);
+const dockPosition = ref<DockPosition>("center");
+const dragLeft = ref<number>();
 const dockRoot = ref<HTMLElement>();
 const composerEl = ref<InstanceType<typeof AiSessionComposer>>();
+const collapsed = computed(() => props.mode !== "expanded");
+const headerHovered = ref(false);
+const headerFocused = ref(false);
+const dockMode = computed(() => props.mode === "composer" && (headerHovered.value || headerFocused.value) ? "header" : props.mode);
+const toggleLabel = computed(() => collapsed.value ? t("sessions.tabs.expand") : t("sessions.detail.collapse"));
+
+async function focusHeader() {
+  headerFocused.value = true;
+  await nextTick();
+  dockRoot.value?.querySelector<HTMLButtonElement>(".ai-board-floating-toggle")?.focus({ preventScroll: true });
+}
+
+function leaveHeader(event: FocusEvent) {
+  if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) headerFocused.value = false;
+}
+
+function previewHeader(event: PointerEvent) {
+  if (props.mode === "composer" && event.pointerType === "mouse") headerHovered.value = true;
+}
+
+function leaveDock() {
+  if (!activeDrag) headerHovered.value = false;
+}
+
+watch([() => props.mode, () => props.card.key], () => {
+  headerFocused.value = false;
+  headerHovered.value = false;
+});
+
+let foldMotion: Animation | undefined;
+watch(dockMode, async (mode, previous) => {
+  const dock = dockRoot.value;
+  if (!dock?.animate) return;
+  const before = dock.getBoundingClientRect().height;
+  foldMotion?.cancel();
+  if (mode === "minimized" || previous === "minimized") return;
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  await nextTick();
+  if (!dock.isConnected || dockMode.value !== mode) return;
+  const after = dock.getBoundingClientRect().height;
+  if (before === after) return;
+  foldMotion = dock.animate(
+    { height: [`${before}px`, `${after}px`], minHeight: ["0px", "0px"], gridTemplateRows: ["minmax(0px, 1fr) auto", "minmax(0px, 1fr) auto"] },
+    { duration: 220, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+  );
+});
 const detailScrolled = ref(false);
 const promptSectionEl = ref<HTMLElement>();
 const promptTimestamp = computed(() => (
@@ -472,13 +575,17 @@ const latestVisible = computed(() => props.timelineMode === "compact"
   ? props.promptCount > 0 && props.promptIndex >= props.promptCount - 1
   : detailAtLatest.value);
 watch(latestVisible, (visible) => emit("latestVisibilityChange", visible), { immediate: true });
-defineExpose({ focusComposer: () => composerEl.value?.focus() });
+function focusComposer() {
+  if (props.mode !== "minimized") composerEl.value?.focus();
+}
+defineExpose({ focusComposer });
 let detailScrollViewport: HTMLElement | undefined;
 let detailScrollLayoutRevision = 0;
 let detailScrollLayoutPending = false;
 let promptStickyThreshold = 0;
 let promptResizeObserver: ResizeObserver | undefined;
 let contentResizeObserver: ResizeObserver | undefined;
+let activeDrag: { pointerId: number; startX: number; startLeft: number; travel: number } | undefined;
 let activeResize:
   | {
       handle: ResizeHandle;
@@ -492,7 +599,9 @@ let activeResize:
 
 const dockStyle = computed(() => ({
   "--ai-board-floating-width": `${dockWidth.value}px`,
-  "--ai-board-floating-detail-height": `${detailHeight.value}px`,
+  "--ai-board-floating-height": `${dockHeight.value}px`,
+  "--ai-board-floating-inset": `${DOCK_SIDE_GUTTER / 2}px`,
+  ...(dragLeft.value === undefined ? {} : { left: `${dragLeft.value}px`, transform: "none" }),
 }));
 
 function clamp(value: number, min: number, max: number) {
@@ -505,13 +614,14 @@ function maxDockWidth() {
   return Math.max(MIN_DOCK_WIDTH, parentWidth - DOCK_SIDE_GUTTER);
 }
 
-function maxDetailHeight() {
-  return Math.max(MIN_DETAIL_HEIGHT, window.innerHeight - DOCK_VERTICAL_RESERVE);
+function maxDockHeight() {
+  const available = dockRoot.value?.offsetParent?.clientHeight || window.innerHeight;
+  return Math.max(MIN_DOCK_HEIGHT, available - DOCK_VERTICAL_GUTTER);
 }
 
 function clampCurrentSize() {
   dockWidth.value = clamp(dockWidth.value, MIN_DOCK_WIDTH, maxDockWidth());
-  detailHeight.value = clamp(detailHeight.value, MIN_DETAIL_HEIGHT, maxDetailHeight());
+  dockHeight.value = clamp(dockHeight.value, MIN_DOCK_HEIGHT, maxDockHeight());
 }
 
 function loadSavedSize() {
@@ -520,29 +630,97 @@ function loadSavedSize() {
     if (!saved) {
       return;
     }
-    const parsed = JSON.parse(saved) as Partial<{ width: unknown; detailHeight: unknown }>;
+    const parsed = JSON.parse(saved) as Partial<{ width: unknown; detailHeight: unknown; position: unknown }>;
+    dockPosition.value = readDockPosition(parsed.position);
     if (typeof parsed.width === "number" && Number.isFinite(parsed.width)) {
       dockWidth.value = parsed.width;
     }
     if (typeof parsed.detailHeight === "number" && Number.isFinite(parsed.detailHeight)) {
-      detailHeight.value = parsed.detailHeight;
+      dockHeight.value = parsed.detailHeight + DEFAULT_COMPOSER_SPACE;
     }
   } catch {
-    window.localStorage.removeItem(DOCK_SIZE_STORAGE_KEY);
+    return;
   }
 }
 
 function saveSize() {
-  window.localStorage.setItem(
-    DOCK_SIZE_STORAGE_KEY,
-    JSON.stringify({
+  try {
+    window.localStorage.setItem(DOCK_SIZE_STORAGE_KEY, JSON.stringify({
       width: dockWidth.value,
-      detailHeight: detailHeight.value,
-    }),
-  );
+      detailHeight: dockHeight.value - DEFAULT_COMPOSER_SPACE,
+      position: dockPosition.value,
+    }));
+  } catch {
+    return;
+  }
+}
+
+function handleDockKey(event: KeyboardEvent) {
+  if (activeDrag || activeResize) return;
+  const index = dockPositions.indexOf(dockPosition.value);
+  const last = dockPositions.length - 1;
+  let next: number;
+  switch (event.key) {
+    case "ArrowLeft": next = Math.max(0, index - 1); break;
+    case "ArrowRight": next = Math.min(last, index + 1); break;
+    case "Home": next = 0; break;
+    case "End": next = last; break;
+    default: return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  dockPosition.value = dockPositions[next];
+  saveSize();
+}
+
+function startDockDrag(event: PointerEvent) {
+  const dock = dockRoot.value;
+  const parent = dock?.offsetParent;
+  if (!dock || !parent || activeResize || activeDrag || event.button !== 0 || !event.isPrimary) return;
+  const rect = dock.getBoundingClientRect();
+  const travel = parent.clientWidth - rect.width - DOCK_SIDE_GUTTER;
+  if (travel < 1) return;
+  event.preventDefault();
+  const startLeft = rect.left - parent.getBoundingClientRect().left - parent.clientLeft;
+  activeDrag = { pointerId: event.pointerId, startX: event.clientX, startLeft, travel };
+  window.addEventListener("pointermove", moveDock);
+  window.addEventListener("pointerup", finishDockDrag);
+  window.addEventListener("pointercancel", cancelDockDrag);
+  window.addEventListener("blur", cancelDockDrag);
+}
+
+function moveDock(event: PointerEvent) {
+  if (!activeDrag || event.pointerId !== activeDrag.pointerId) return;
+  const distance = event.clientX - activeDrag.startX;
+  if (dragLeft.value === undefined && Math.abs(distance) < 4) return;
+  const inset = DOCK_SIDE_GUTTER / 2;
+  dragLeft.value = clamp(activeDrag.startLeft + distance, inset, inset + activeDrag.travel);
+}
+
+function finishDockDrag(event: PointerEvent) {
+  if (!activeDrag || event.pointerId !== activeDrag.pointerId) return;
+  moveDock(event);
+  if (dragLeft.value !== undefined) {
+    dockPosition.value = nearestDockPosition(dragLeft.value - DOCK_SIDE_GUTTER / 2, activeDrag.travel);
+    saveSize();
+  }
+  cancelDockDrag();
+}
+
+function cancelDockDrag(event?: Event) {
+  if (!activeDrag || (event instanceof PointerEvent && event.pointerId !== activeDrag.pointerId)) return;
+  activeDrag = undefined;
+  dragLeft.value = undefined;
+  window.removeEventListener("pointermove", moveDock);
+  window.removeEventListener("pointerup", finishDockDrag);
+  window.removeEventListener("pointercancel", cancelDockDrag);
+  window.removeEventListener("blur", cancelDockDrag);
+  if (!dockRoot.value?.matches(":hover")) headerHovered.value = false;
 }
 
 function startResize(handle: ResizeHandle, event: PointerEvent) {
+  if (activeDrag || activeResize || event.button !== 0 || !event.isPrimary) return;
+  foldMotion?.cancel();
   clampCurrentSize();
   activeResize = {
     handle,
@@ -550,7 +728,7 @@ function startResize(handle: ResizeHandle, event: PointerEvent) {
     startX: event.clientX,
     startY: event.clientY,
     startWidth: dockWidth.value,
-    startHeight: detailHeight.value,
+    startHeight: dockHeight.value,
   };
   document.body.dataset.aiBoardResizing = "true";
   window.addEventListener("pointermove", handleResizeMove);
@@ -564,17 +742,17 @@ function handleResizeMove(event: PointerEvent) {
   }
   const { handle, startHeight, startWidth, startX, startY } = activeResize;
   if (handle.includes("top")) {
-    detailHeight.value = clamp(startHeight + startY - event.clientY, MIN_DETAIL_HEIGHT, maxDetailHeight());
+    dockHeight.value = clamp(startHeight + startY - event.clientY, MIN_DOCK_HEIGHT, maxDockHeight());
   }
-  if (handle.includes("left")) {
-    dockWidth.value = clamp(startWidth + (startX - event.clientX) * 2, MIN_DOCK_WIDTH, maxDockWidth());
-  } else if (handle.includes("right")) {
-    dockWidth.value = clamp(startWidth + (event.clientX - startX) * 2, MIN_DOCK_WIDTH, maxDockWidth());
+  if (handle !== "top") {
+    const edge = handle.includes("left") ? "left" : "right";
+    const change = dockWidthChange(dockPosition.value, edge, event.clientX - startX);
+    dockWidth.value = clamp(startWidth + change, MIN_DOCK_WIDTH, maxDockWidth());
   }
 }
 
 function stopResize(event?: PointerEvent) {
-  if (event && activeResize && event.pointerId !== activeResize.pointerId) {
+  if (!activeResize || (event && event.pointerId !== activeResize.pointerId)) {
     return;
   }
   activeResize = undefined;
@@ -587,6 +765,7 @@ function stopResize(event?: PointerEvent) {
 }
 
 function handleViewportResize() {
+  cancelDockDrag();
   clampCurrentSize();
 }
 
@@ -639,6 +818,7 @@ function observeDetailScroll() {
     if (content) {
       contentResizeObserver = new ResizeObserver(updateDetailAtLatest);
       contentResizeObserver.observe(content);
+      contentResizeObserver.observe(viewport);
     }
   }
   updatePromptStickyThreshold();
@@ -723,16 +903,9 @@ watch(
   },
 );
 
-watch(
-  () => props.collapsed,
-  () => void nextTick(() => {
-    observePrompt();
-    observeDetailScroll();
-  }),
-);
+onBeforeMount(loadSavedSize);
 
 onMounted(() => {
-  loadSavedSize();
   clampCurrentSize();
   window.addEventListener("resize", handleViewportResize);
   void nextTick(() => {
@@ -742,6 +915,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  foldMotion?.cancel();
+  cancelDockDrag();
   stopResize();
   stopObservingDetailScroll();
   promptResizeObserver?.disconnect();
@@ -755,20 +930,18 @@ onBeforeUnmount(() => {
   --ai-board-floating-radius: 20px;
   --ai-board-floating-surface-border: var(--line-strong);
   display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   position: absolute;
   bottom: 18px;
   left: 50%;
   z-index: 20;
-  gap: 8px;
   width: min(var(--ai-board-floating-width, 760px), calc(100% - 48px));
   min-width: min(420px, calc(100% - 48px));
+  max-height: calc(100% - 36px);
   color: var(--text);
   transform: translateX(-50%);
-}
-
-.ai-board-floating-detail,
-.ai-board-floating-restore {
-  overflow: hidden;
+  overflow: clip;
   border: 1px solid var(--ai-board-floating-surface-border);
   border-radius: var(--ai-board-floating-radius);
   background: color-mix(in srgb, var(--ai-board-column-bg) 82%, transparent);
@@ -777,28 +950,54 @@ onBeforeUnmount(() => {
   box-shadow: var(--ai-board-floating-shadow, 0 18px 48px rgb(0 0 0 / 34%));
 }
 
+.ai-board-floating-dock[data-mode="expanded"] {
+  height: var(--ai-board-floating-height);
+  min-height: min-content;
+  grid-template-rows: minmax(96px, 1fr) auto;
+}
+
+.ai-board-floating-dock[data-position="left"] {
+  left: var(--ai-board-floating-inset);
+  transform: none;
+}
+
+.ai-board-floating-dock[data-position="right"] {
+  left: calc(100% - var(--ai-board-floating-inset));
+  transform: translateX(-100%);
+}
+
+.ai-board-floating-dock[data-position="left"] :is(.ai-board-floating-resize-left, .ai-board-floating-resize-top-left),
+.ai-board-floating-dock[data-position="right"] :is(.ai-board-floating-resize-right, .ai-board-floating-resize-top-right) {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ai-board-floating-dock:not([data-dragging]) {
+    transition: left 180ms ease-out, transform 180ms ease-out;
+  }
+}
+
+.ai-board-floating-detail-clip {
+  min-height: 0;
+  overflow: clip;
+}
+
+.ai-board-floating-dock[data-mode="minimized"] {
+  visibility: hidden;
+}
+
+.ai-board-floating-dock[data-mode="composer"] .ai-board-floating-detail-clip {
+  contain: size;
+}
+
 .ai-board-floating-detail {
   --ai-board-floating-sticky-padding-block: 10px;
   --ai-board-floating-sticky-border-width: 1px;
-}
-
-.ai-board-floating-detail {
   display: grid;
   position: relative;
+  height: 100%;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
-  height: min(var(--ai-board-floating-detail-height, 420px), calc(100vh - 260px));
-  min-height: 180px;
-  max-height: calc(100vh - 260px);
-}
-
-.ai-board-floating-panel-fade-enter-active,
-.ai-board-floating-panel-fade-leave-active {
-  transition: opacity 90ms ease;
-}
-
-.ai-board-floating-panel-fade-enter-from,
-.ai-board-floating-panel-fade-leave-to {
-  opacity: 0;
 }
 
 .ai-board-floating-resize {
@@ -871,9 +1070,22 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--ai-board-column-border);
   background: var(--ai-board-column-head-bg);
   padding: 10px 12px;
+  cursor: grab;
+  user-select: none;
+}
+
+.ai-board-floating-dock[data-dragging] .ai-board-floating-head {
+  cursor: grabbing;
+}
+
+.ai-board-floating-context:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
 .ai-board-floating-context {
+  touch-action: pan-y;
   display: flex;
   align-items: center;
   flex: 1 1 auto;
@@ -920,14 +1132,14 @@ onBeforeUnmount(() => {
 }
 
 .ai-board-floating-head .ai-board-floating-head-actions {
+  cursor: default;
   display: flex;
   align-items: center;
   flex: 0 0 auto;
   gap: 6px;
 }
 
-.ai-board-floating-head-actions button,
-.ai-board-floating-restore {
+.ai-board-floating-head-actions button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -935,9 +1147,6 @@ onBeforeUnmount(() => {
   background: var(--ai-board-floating-bg);
   color: var(--ai-board-floating-text);
   cursor: pointer;
-}
-
-.ai-board-floating-head-actions button {
   width: 26px;
   height: 26px;
   border-radius: 6px;
@@ -954,6 +1163,7 @@ onBeforeUnmount(() => {
 
 .ai-board-floating-scroll {
   min-height: 0;
+  contain: size;
 }
 
 .ai-board-floating-content {
@@ -1038,35 +1248,42 @@ onBeforeUnmount(() => {
 }
 
 .ai-board-floating-restore {
-  gap: 8px;
-  justify-self: center;
-  min-width: 0;
-  max-width: 100%;
-  min-height: 34px;
-  padding: 0 12px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ai-board-muted);
+  cursor: pointer;
 }
 
-.ai-board-floating-restore span {
-  overflow: hidden;
-  font-size: 12px;
-  font-weight: 800;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+@media (hover: hover) and (pointer: fine) {
+  .ai-board-floating-restore:not(:focus-visible) {
+    position: absolute;
+    clip-path: inset(50%);
+    pointer-events: none;
+  }
 }
 
 .ai-board-floating-compose {
-  --ai-composer-radius: var(--ai-board-floating-radius);
-  --ai-composer-border: var(--ai-board-floating-surface-border);
-  --ai-composer-bg: color-mix(in srgb, var(--ai-board-card-bg) 82%, transparent);
+  --ai-composer-radius: 0;
+  --ai-composer-border: transparent;
+  --ai-composer-bg: transparent;
   --ai-composer-text: var(--ai-board-title);
   --ai-composer-muted: var(--ai-board-muted);
   --ai-composer-primary-bg: var(--ai-board-active-border);
   --ai-composer-primary-text: var(--ai-board-title);
   --ai-composer-danger: var(--status-danger);
-  --ai-composer-shadow: var(--ai-board-floating-shadow, 0 18px 48px rgb(0 0 0 / 34%));
   max-height: min(280px, calc(100vh - 144px));
-  -webkit-backdrop-filter: blur(16px) saturate(1.24);
-  backdrop-filter: blur(16px) saturate(1.24);
+}
+
+.ai-board-floating-dock[data-mode="expanded"] .ai-board-floating-compose,
+.ai-board-floating-compose-stack > :not(.ai-board-floating-compose) + .ai-board-floating-compose {
+  border-top-color: var(--ai-board-column-border);
 }
 
 .ai-board-floating-compose-stack {
@@ -1163,9 +1380,13 @@ onBeforeUnmount(() => {
     min-width: 0;
   }
 
-  .ai-board-floating-detail {
-    height: min(var(--ai-board-floating-detail-height, 380px), calc(100vh - 220px));
-    max-height: calc(100vh - 220px);
+  .ai-board-floating-dock[data-position] {
+    left: 12px;
+    transform: none;
+  }
+
+  .ai-board-floating-head {
+    cursor: default;
   }
 }
 </style>

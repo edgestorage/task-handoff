@@ -13,7 +13,7 @@ const appStyles = fs.readFileSync(new URL("../src/styles/app.css", import.meta.u
 test("AI board floating dock uses a lighter shadow only in the light theme", () => {
   assert.match(appStyles, /:root:not\(\.dark\):not\(\[data-theme="dark"\]\),[\s\S]*--ai-board-floating-shadow: 0 14px 34px rgb\(0 0 0 \/ 14%\);/);
   assert.match(dock, /box-shadow: var\(--ai-board-floating-shadow, 0 18px 48px rgb\(0 0 0 \/ 34%\)\);/);
-  assert.match(dock, /--ai-composer-shadow: var\(--ai-board-floating-shadow, 0 18px 48px rgb\(0 0 0 \/ 34%\)\);/);
+  assert.doesNotMatch(dock, /--ai-composer-shadow:/);
 });
 
 test("ai session card navigation stops at the first and last messages", () => {
@@ -49,7 +49,7 @@ test("ai session board cards omit context already supplied by the grid group", (
   assert.match(dock, /<Folder :size="14"[\s\S]*\{\{ folderName \}\}[\s\S]*<Boxes :size="14"[\s\S]*instanceDisplayName\(card\.instance\)[\s\S]*<AiAgentIcon :agent="agentIcon"/);
   assert.match(dock, /const agentDisplayName = computed\(\(\) => \{[\s\S]*props\.card\.session\.agent[\s\S]*common\.products\.\$\{agent\}/);
   assert.match(board, /:folder-name="aiBoardCardPath\(selectedCard\)\.label"/);
-  assert.match(dock, /aiSessionBasename\(card\.session\.cwd\)/);
+  assert.equal((dock.match(/\{\{ folderName \}\}/g) || []).length, 1);
   assert.match(card, /<TooltipTrigger as-child>\s*<span class="ai-board-card-context-item">/);
   assert.match(card, /<TooltipContent[^>]*>\{\{ card\.session\.cwd \|\| t\("sessions\.board\.unknownPath"\) \}\}<\/TooltipContent>/);
   assert.match(dock, /<TooltipTrigger as-child>[\s\S]*class="ai-board-floating-context-item"/);
@@ -66,7 +66,8 @@ test("ai session board cards omit context already supplied by the grid group", (
 });
 
 test("reselecting the selected AI session card restores collapsed details", () => {
-  assert.match(board, /function selectCard\(key: string\) \{\s*if \(selectedCardKey\.value === key && detailCollapsed\.value\) \{\s*detailCollapsed\.value = false;\s*\}\s*if \(selectedCardKey\.value !== key\) selectedCardAtLatest\.value = false;\s*selectedCardKey\.value = key;\s*void nextTick\(\(\) => floatingDockEl\.value\?\.focusComposer\(\)\);\s*\}/);
+  assert.match(board, /function selectCard\(key: string\) \{\s*if \(selectedCardKey\.value === key \|\| detailMode\.value === "minimized"\) \{\s*detailMode\.value = "expanded";/);
+  assert.match(board, /function closeBoardOverlays\(event: MouseEvent\) \{\s*if \(detailMode\.value === "minimized"\) return;/);
 });
 
 test("selecting an AI board conversation focuses its floating composer", () => {

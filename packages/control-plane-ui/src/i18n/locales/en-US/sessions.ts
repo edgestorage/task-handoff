@@ -91,6 +91,8 @@ export const sessions = {
   },
   rename: { title: "Rename AI session", description: "Leave blank to use the latest prompt.", label: "Session title", failed: "Failed to rename AI session." },
   detail: {
+    dockPosition: "Floating panel position", dockPositions: { left: "Left", center: "Center", right: "Right" },
+    restoreDock: "Restore floating panel: {title}", showDockControls: "Show floating panel controls",
     conversationWidth: { label: "Conversation width", full: "Full width", bounded: "Maximum width" },
     selected: "Selected AI session", sessionDetails: "Session details", workspace: "Workspace", session: "Session", appBinding: "App binding", forkedFrom: "Forked from", unknown: "Unknown",
     notBound: "Not bound", collapse: "Collapse details", expand: "Expand", collapsePrompt: "Collapse",
@@ -130,6 +132,8 @@ export const sessions = {
     resumePending: "The conversation started, but its runtime state is not confirmed yet. Please try again shortly.", continueFailed: "Failed to continue this conversation.",
   },
   composer: {
+    options: "Composer options",
+    resizeCompactHeight: "Resize the composer (compact bar)",
     plugins: "Plugins", skills: "Skills", files: "Files", directories: "Directories", apps: "Apps", terminal: "Terminal", aiSessions: "AI Sessions", browserTabs: "Browser Tabs", openTerminal: "Open Terminal", openAiSession: "Open AI Session", goTo: "Go to", terminalUnavailable: "Terminal unavailable", aiSessionUnavailable: "AI Session unavailable", browserTabUnavailable: "Browser tab unavailable", browserTargetId: "TargetId: {targetId}", stopTurn: "Stop current AI turn", send: "Send message", sending: "Sending…", stopping: "Stopping…", editingQueuedMessage: "Editing queued message", editingGoal: "Editing goal", saveQueuedMessage: "Save queued message", saveGoal: "Save goal", saving: "Saving…", cancelQueuedEdit: "Cancel queued message editing", cancelGoalEdit: "Cancel goal editing",
     askDescription: "Ask before accessing the internet or editing files outside the workspace.", autoReviewDescription: "Only ask for actions detected as potentially unsafe.",
     fullAccessDescription: "Unrestricted internet and file access without approval.", localPath: "Local path", removeAttachment: "Remove attachment", previewImage: "Preview {name}", zoomIn: "Zoom in", zoomOut: "Zoom out", copyImage: "Copy image", imageCopied: "Image copied", copyImageFailed: "Could not copy the image.", uploadProgress: "Uploading: {progress}%", blankPastedText: "Blank text", textLength: "{count} characters", followUp: "Ask for follow-up changes", suggestionLabel: "AI", suggestionKey: "Tab", acceptSuggestionHint: "Press Tab to fill this suggested message", acceptHoverMentionHint: "Press Tab to mention {'@'}{name}", suggestionErrorLabel: "Generation failed", suggestionErrorHint: "Click to open AI settings", suggestionErrorAria: "AI suggestion generation failed: {reason}. Click to open AI settings.",

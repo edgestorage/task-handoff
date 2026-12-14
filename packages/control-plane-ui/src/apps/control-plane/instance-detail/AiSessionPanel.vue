@@ -584,6 +584,7 @@
             v-model="historyMessageDraft"
             v-model:attachments="historyMessageAttachments"
             class="session-ai-compose session-ai-history-composer"
+            floating
             :busy="resumingHistoryId === historyDetail.item.id"
             :can-interrupt="false"
             :provider="historyDetail.item.agent"
@@ -1316,6 +1317,7 @@
             v-model:attachments="messageAttachments"
             v-model:mention-bindings="messageMentionBindings"
             class="session-ai-compose"
+            floating
             :busy="aiSessionActionBusy"
             :can-interrupt="canInterrupt(selectedSession)"
             :provider="selectedSession.agent"

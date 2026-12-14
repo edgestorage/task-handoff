@@ -1,10 +1,9 @@
 <template>
-  <DropdownMenuContent
+  <component
+    :is="submenu ? DropdownMenuSubContent : DropdownMenuContent"
     class="ai-session-model-menu"
-    :side="side"
-    :align="align"
+    v-bind="submenu ? {} : { side, align, sideOffset }"
     :collision-padding="collisionPadding"
-    :side-offset="sideOffset"
   >
     <div class="ai-session-model-menu__body">
       <ScrollArea
@@ -117,7 +116,7 @@
         </DropdownMenuSub>
       </template>
     </div>
-  </DropdownMenuContent>
+  </component>
 </template>
 
 <script setup lang="ts">
@@ -136,6 +135,7 @@ import { sameModelSelectionRef } from "./modelSelectionRef";
  * 组内选择具体模型，推理档位作为同一菜单里的子项。
  */
 const props = withDefaults(defineProps<{
+  submenu?: boolean;
   modelGroups: AiSessionModelGroup[];
   modelSelection?: AiSessionModelSelection;
   reasoningEffort?: AiSessionReasoningEffort | "session";

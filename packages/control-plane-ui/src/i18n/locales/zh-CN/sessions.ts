@@ -94,6 +94,8 @@ export const sessions = {
   },
   rename: { title: "重命名 AI 会话", description: "留空时显示最近一轮提示词。", label: "会话标题", failed: "无法重命名 AI 会话。" },
   detail: {
+    dockPosition: "悬浮面板位置", dockPositions: { left: "靠左", center: "居中", right: "靠右" },
+    restoreDock: "恢复悬浮面板：{title}", showDockControls: "显示悬浮面板操作栏",
     conversationWidth: { label: "对话宽度", full: "全宽", bounded: "最大宽度" },
     selected: "已选 AI 会话", sessionDetails: "会话详情", workspace: "工作区", session: "会话", appBinding: "应用绑定", forkedFrom: "分支来源", unknown: "未知",
     notBound: "未绑定", collapse: "收起详情", expand: "展开", collapsePrompt: "收起",
@@ -133,6 +135,8 @@ export const sessions = {
     resumePending: "对话已经启动，但运行状态尚未确认，请稍后重试。", continueFailed: "无法继续该对话。",
   },
   composer: {
+    options: "输入选项",
+    resizeCompactHeight: "拖动调整输入框高度，当前为紧凑横条",
     plugins: "插件", skills: "技能", files: "文件", directories: "目录", apps: "应用", terminal: "终端", aiSessions: "AI 会话", browserTabs: "浏览器标签页", openTerminal: "打开终端", openAiSession: "打开 AI 会话", goTo: "前往", terminalUnavailable: "终端不可用", aiSessionUnavailable: "AI 会话不可用", browserTabUnavailable: "浏览器标签页不可用", browserTargetId: "TargetId：{targetId}", stopTurn: "停止当前 AI 回合", send: "发送消息", sending: "正在发送…", stopping: "正在停止…", editingQueuedMessage: "正在编辑排队消息", editingGoal: "正在编辑目标", saveQueuedMessage: "保存排队消息", saveGoal: "保存目标", saving: "正在保存…", cancelQueuedEdit: "取消编辑排队消息", cancelGoalEdit: "取消编辑目标",
     askDescription: "访问互联网或编辑工作区外文件前进行询问。", autoReviewDescription: "仅对检测为可能不安全的操作进行询问。",
     fullAccessDescription: "无需审批即可无限制访问互联网和文件。", localPath: "本地路径", removeAttachment: "移除附件", previewImage: "预览 {name}", zoomIn: "放大", zoomOut: "缩小", copyImage: "复制图片", imageCopied: "图片已复制", copyImageFailed: "无法复制图片。", uploadProgress: "正在上传：{progress}%", blankPastedText: "空白文本", textLength: "{count} 个字符", followUp: "请求后续修改", suggestionLabel: "AI", suggestionKey: "Tab", acceptSuggestionHint: "按 Tab 填入这条建议消息", acceptHoverMentionHint: "按 Tab 插入 {'@'}{name} 的 mention", suggestionErrorLabel: "生成失败", suggestionErrorHint: "点击打开 AI 设置", suggestionErrorAria: "AI 建议生成失败：{reason}。点击打开 AI 设置。",

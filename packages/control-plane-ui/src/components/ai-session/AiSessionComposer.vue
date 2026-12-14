@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
+import { createReusableTemplate } from "@vueuse/core";
 import { useI18n } from "vue-i18n";
 import { supportsAiSessionMentionReferenceKind } from "@task-handoff/protocol/ai-session-provider-capabilities";
 import { formatBytes, formatNumber } from "../../i18n/presentation";
 import type { SupportedLocale } from "../../i18n/locale";
-import { AppWindow, ArrowUp, Box, Check, Copy, CornerDownRight, File, FileDiff, FileText, Folder, Globe2, Hand, History, LoaderCircle, MessagesSquare, Minimize2, Pencil, Plus, Puzzle, ScanSearch, ShieldAlert, ShieldCheck, Split, Square, SquareTerminal, Target, Trash2, TriangleAlert, WandSparkles, X, Zap } from "@lucide/vue";
+import { AppWindow, ArrowUp, Box, Check, Copy, CornerDownRight, File, FileDiff, FileText, Folder, Globe2, Hand, History, LoaderCircle, MessagesSquare, Minimize2, Pencil, Plus, Puzzle, ScanSearch, ShieldAlert, ShieldCheck, SlidersHorizontal, Split, Square, SquareTerminal, Target, Trash2, TriangleAlert, WandSparkles, Waypoints, X, Zap } from "@lucide/vue";
 import { PopoverAnchor } from "reka-ui";
 import type { AiSessionCommandInput, AiSessionPermissionMode, AiSessionReference } from "@task-handoff/protocol/ai-sessions";
 import type { AiSessionModelSelection, AiSessionNextInputSuggestion, AiSessionNextInputSuggestionError, AiSessionReasoningEffort } from "@task-handoff/protocol/ai-sessions";
@@ -28,7 +29,7 @@ import {
 } from "./composerCommandActions";
 import { useAiSessionMentions, type AiSessionMentionContext } from "./useAiSessionMentions";
 import { useAiSessionPermissionMode } from "../../apps/control-plane/useAiSessionPermissionMode";
-import { AI_SESSION_COMPOSER_MAX_ROWS, AI_SESSION_COMPOSER_MIN_ROWS, useAiSessionComposerMinRows } from "../../apps/control-plane/useAiSessionComposerMinRows";
+import { AI_SESSION_COMPOSER_MAX_ROWS, useAiSessionComposerMinRows } from "../../apps/control-plane/useAiSessionComposerMinRows";
 import { sameModelSelectionRef } from "./modelSelectionRef";
 import { showControlPlaneToast } from "../../apps/control-plane/useControlPlaneToasts";
 import { classifyAiSessionPastedText, type AiSessionPastedTextPresentation } from "@task-handoff/control-plane-client";
@@ -63,6 +64,7 @@ type DesktopFileBridge = {
 
 const props = defineProps<{
   modelValue: string;
+  floating?: boolean;
   attachments?: AiSessionComposerAttachment[];
   busy?: boolean;
   disabled?: boolean;
@@ -128,6 +130,8 @@ const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 const MAX_TOTAL_ATTACHMENT_BYTES = 40 * 1024 * 1024;
 const SUPPORTED_IMAGE_MIME = new Set(["image/bmp", "image/gif", "image/jpeg", "image/png", "image/webp"]);
 const composerEl = ref<HTMLFormElement>();
+const commandButton = ref<HTMLButtonElement>();
+const submitButton = ref<HTMLButtonElement>();
 const inputEl = ref<InstanceType<typeof AiSessionComposerInput>>();
 const mentionNavigation = computed<ComposerMentionNavigation | undefined>(() => {
   if (!props.mentionOpenPath && !props.mentionReferenceAction) return undefined;
@@ -146,7 +150,13 @@ const inputKey = computed(() => {
     context?.instanceId, context?.provider, context?.cwd,
     context?.kind === "session" ? context.sessionId : context?.cwdFolderId]);
 });
-const { composerMinRows, setComposerMinRows } = useAiSessionComposerMinRows();
+const { composerMinRows, compact, heightStep, minHeightStep, setHeightStep } = useAiSessionComposerMinRows(() => props.floating);
+const heightLabel = computed(() => compact.value
+  ? t("sessions.composer.resizeCompactHeight")
+  : t("sessions.composer.resizeMinimumHeight", { count: composerMinRows.value }));
+const [DefinePermissions, PermissionItems] = createReusableTemplate();
+const [DefineTriggers, TriggerItems] = createReusableTemplate();
+const [DefineModels, ModelMenu] = createReusableTemplate();
 const attachments = computed(() => props.attachments || []);
 const mentionBindings = computed(() => props.mentionBindings || []);
 const mentionTrigger = computed(() => props.mentionTrigger || "@");
@@ -450,9 +460,14 @@ function resizeInput() {
   if (!element) {
     return;
   }
+  if (compact.value) {
+    element.style.height = "1lh";
+    element.style.overflowY = "auto";
+    return;
+  }
+  const minInputHeight = Number.parseFloat(getComputedStyle(element).minHeight) || 42;
   const composer = composerEl.value;
   const maxComposerHeight = composer ? composerMaxHeight(composer) : 0;
-  const minInputHeight = Number.parseFloat(getComputedStyle(element).minHeight) || 42;
   const reservedHeight = composer
     ? Array.from(composer.children).reduce((sum, child) => child === element || child.contains(element) ? sum : sum + child.getBoundingClientRect().height, 0)
     : 0;
@@ -478,11 +493,11 @@ function startComposerHeightResize(event: PointerEvent) {
     // Window-level listeners keep resizing functional when pointer capture is unavailable.
   }
   const startY = event.clientY;
-  const startRows = composerMinRows.value;
+  const startStep = heightStep.value;
   document.body.classList.add("ai-session-composer-height-resizing");
   const resize = (moveEvent: PointerEvent) => {
     if (moveEvent.pointerId !== event.pointerId) return;
-    setComposerMinRows(startRows + (startY - moveEvent.clientY) / lineHeight);
+    setHeightStep(startStep + (startY - moveEvent.clientY) / lineHeight);
   };
   const stop = () => {
     document.body.classList.remove("ai-session-composer-height-resizing");
@@ -506,7 +521,7 @@ function handleComposerHeightKeydown(event: KeyboardEvent) {
   if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
   event.preventDefault();
   event.stopPropagation();
-  setComposerMinRows(composerMinRows.value + (event.key === "ArrowUp" ? 1 : -1));
+  setHeightStep(heightStep.value + (event.key === "ArrowUp" ? 1 : -1));
 }
 
 onBeforeUnmount(() => stopComposerHeightResize?.());
@@ -544,9 +559,34 @@ watch(() => props.modelValue, () => {
   void nextTick(resizeInput);
 }, { immediate: true });
 
-watch(composerMinRows, () => {
-  void nextTick(resizeInput);
+watch(heightStep, resizeInput, { flush: "post" });
+
+let buttonMotions: Animation[] = [];
+function cancelButtonMotions() {
+  for (const motion of buttonMotions) motion.cancel();
+  buttonMotions = [];
+}
+
+watch(compact, async (isCompact) => {
+  const buttons = [commandButton.value, submitButton.value].filter((button): button is HTMLButtonElement => Boolean(button?.animate));
+  const before = buttons.map((button) => button.getBoundingClientRect());
+  cancelButtonMotions();
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  await nextTick();
+  if (compact.value !== isCompact) return;
+  for (const [index, button] of buttons.entries()) {
+    if (!button.isConnected) continue;
+    const after = button.getBoundingClientRect();
+    const deltaX = before[index].left - after.left;
+    const deltaY = before[index].top - after.top;
+    if (!deltaX && !deltaY) continue;
+    buttonMotions.push(button.animate(
+      [{ translate: `${deltaX}px ${deltaY}px` }, { translate: "0px 0px" }],
+      { duration: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+    ));
+  }
 });
+onBeforeUnmount(cancelButtonMotions);
 
 watch(attachments, (next, previous) => {
   for (const attachment of previous || []) {
@@ -1090,18 +1130,19 @@ watch(() => props.busy, (busy) => {
 </script>
 
 <template>
-  <form ref="composerEl" class="ai-session-composer" :style="{ '--ai-composer-min-rows': composerMinRows }" :aria-busy="busy" @drop="handleDrop" @dragover.prevent @submit.prevent="submit">
+  <form ref="composerEl" class="ai-session-composer" :class="{ 'is-compact': compact }" :style="{ '--ai-composer-min-rows': composerMinRows }" :aria-busy="busy" @drop="handleDrop" @dragover.prevent @submit.prevent="submit">
     <div class="ai-session-composer__height-hover-zone">
       <button
         type="button"
         class="ai-session-composer__height-handle"
         role="separator"
         aria-orientation="horizontal"
-        :aria-label="t('sessions.composer.resizeMinimumHeight', { count: composerMinRows })"
-        :title="t('sessions.composer.resizeMinimumHeight', { count: composerMinRows })"
-        :aria-valuemin="AI_SESSION_COMPOSER_MIN_ROWS"
+        :aria-label="heightLabel"
+        :title="heightLabel"
+        :aria-valuemin="minHeightStep"
         :aria-valuemax="AI_SESSION_COMPOSER_MAX_ROWS"
-        :aria-valuenow="composerMinRows"
+        :aria-valuenow="heightStep"
+        :aria-valuetext="heightLabel"
         @pointerdown="startComposerHeightResize"
         @keydown="handleComposerHeightKeydown"
       />
@@ -1354,6 +1395,86 @@ watch(() => props.busy, (busy) => {
         </ScrollArea>
       </PopoverContent>
     </Popover>
+    <DefinePermissions>
+      <ScrollArea class="ai-session-composer-menu-scroll" type="auto" :horizontal="false">
+        <DropdownMenuItem
+          v-for="option in permissionOptions"
+          :key="option.value"
+          class="ai-session-permission-menu__item"
+          :data-danger="option.danger || undefined"
+          @select="permissionMode = option.value"
+        >
+          <component :is="option.icon" />
+          <span class="ai-session-permission-menu__copy">
+            <strong>{{ option.label }}</strong>
+            <small>{{ option.description }}</small>
+          </span>
+          <Check v-if="permissionMode === option.value" class="ai-session-permission-menu__check" />
+        </DropdownMenuItem>
+      </ScrollArea>
+    </DefinePermissions>
+    <DefineTriggers>
+      <template v-if="sessionTriggers">
+        <DropdownMenuLabel>{{ t("triggers.session.current") }}</DropdownMenuLabel>
+        <ScrollArea class="ai-session-composer-menu-scroll" type="auto" :horizontal="false">
+          <DropdownMenuItem v-if="!sessionTriggers.length" disabled>{{ t("triggers.session.empty") }}</DropdownMenuItem>
+          <template v-for="trigger in sessionTriggers" :key="trigger.sessionTriggerId">
+            <DropdownMenuItem
+              class="ai-session-session-trigger-menu__item"
+              :disabled="sessionTriggersBusy || sessionTriggersCanMutate === false"
+            >
+              <Zap />
+              <span class="ai-session-session-trigger-menu__copy">
+                <strong>{{ trigger.name }}</strong>
+                <small>{{ sessionTriggerStateLabel(trigger.state) }}</small>
+              </span>
+              <button
+                type="button"
+                class="ai-session-session-trigger-menu__delete"
+                :aria-label="t('triggers.session.remove')"
+                :title="t('triggers.session.remove')"
+                :disabled="sessionTriggersBusy || sessionTriggersCanMutate === false"
+                @click.stop="emit('removeSessionTrigger', trigger.sessionTriggerId)"
+                @pointerdown.stop
+              >
+                <Trash2 :size="14" />
+              </button>
+            </DropdownMenuItem>
+          </template>
+        </ScrollArea>
+        <DropdownMenuSeparator v-if="sessionTriggerTemplates?.length" />
+        <DropdownMenuSub v-if="sessionTriggerTemplates?.length">
+          <DropdownMenuSubTrigger>{{ t("triggers.session.applyTemplate") }}</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent class="ai-session-session-trigger-template-menu" :collision-padding="12">
+            <ScrollArea class="ai-session-composer-menu-scroll" type="auto" :horizontal="false">
+              <DropdownMenuItem
+                v-for="template in sessionTriggerTemplates"
+                :key="template.templateId"
+                :disabled="sessionTriggersBusy || sessionTriggersCanMutate === false || !template.templateId"
+                @select="template.templateId && emit('applySessionTriggerTemplate', template.templateId)"
+              >
+                <Zap />
+                <span>{{ template.name }}</span>
+              </DropdownMenuItem>
+            </ScrollArea>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+      </template>
+    </DefineTriggers>
+    <DefineModels>
+      <AiSessionModelMenu
+        :agent="provider"
+        :model-groups="modelGroups"
+        :model-selection="displayedModelSelection"
+        :reasoning-effort="reasoningEffort"
+        :reasoning-effort-enabled="reasoningEffortEnabled"
+        :no-model-configured="noModelConfigured"
+        :submenu="compact"
+        @select-model="emit('selectModel', $event)"
+        @select-reasoning-effort="emit('selectReasoningEffort', $event)"
+        @open-model-settings="emit('openModelSettings')"
+      />
+    </DefineModels>
     <div class="ai-session-composer__toolbar">
       <div v-if="editingLabel" class="ai-session-composer__editing">
         <Pencil :size="15" />
@@ -1364,6 +1485,7 @@ watch(() => props.busy, (busy) => {
       </div>
       <div v-else class="ai-session-composer__leading">
         <button
+          ref="commandButton"
           type="button"
           class="ai-session-composer__tool"
           :title="t('sessions.composer.commands')"
@@ -1373,95 +1495,46 @@ watch(() => props.busy, (busy) => {
         >
           <Plus :size="18" />
         </button>
-        <DropdownMenu v-if="permissionOptions.length">
-          <DropdownMenuTrigger as-child>
-            <button
-              type="button"
-              class="ai-session-composer__permission-trigger"
-              :data-danger="selectedPermission.danger || undefined"
-              :disabled="busy || sessionBusy"
-              :aria-label="t('sessions.composer.permissionMode', { mode: selectedPermission.label })"
-              :title="t('sessions.composer.choosePermission')"
-            >
-              <component :is="selectedPermission.icon" :size="16" />
-              <span>{{ selectedPermission.label }}</span>
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent class="ai-session-permission-menu" side="top" align="start" :side-offset="8">
-            <DropdownMenuItem
-              v-for="option in permissionOptions"
-              :key="option.value"
-              class="ai-session-permission-menu__item"
-              :data-danger="option.danger || undefined"
-              @select="permissionMode = option.value"
-            >
-              <component :is="option.icon" />
-              <span class="ai-session-permission-menu__copy">
-                <strong>{{ option.label }}</strong>
-                <small>{{ option.description }}</small>
-              </span>
-              <Check v-if="permissionMode === option.value" class="ai-session-permission-menu__check" />
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <DropdownMenu v-if="sessionTriggers">
-          <DropdownMenuTrigger as-child>
-            <button
-              type="button"
-              class="ai-session-composer__session-trigger-trigger"
-              :class="{ 'has-count': sessionTriggers.length }"
-              :aria-label="t('triggers.session.entry', { count: sessionTriggers.length })"
-              :title="t('triggers.session.entry', { count: sessionTriggers.length })"
-            >
-              <Zap :size="16" />
-              <span v-if="sessionTriggers.length" class="ai-session-composer__session-trigger-count">{{ sessionTriggers.length }}</span>
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent class="ai-session-session-trigger-menu" side="top" align="start" :side-offset="8">
-            <DropdownMenuLabel>{{ t("triggers.session.current") }}</DropdownMenuLabel>
-            <DropdownMenuItem v-if="!sessionTriggers.length" disabled>{{ t("triggers.session.empty") }}</DropdownMenuItem>
-            <template v-for="trigger in sessionTriggers" :key="trigger.sessionTriggerId">
-              <DropdownMenuItem
-                class="ai-session-session-trigger-menu__item"
-                :disabled="sessionTriggersBusy || sessionTriggersCanMutate === false"
+        <template v-if="!compact">
+          <DropdownMenu v-if="permissionOptions.length">
+            <DropdownMenuTrigger as-child>
+              <button
+                type="button"
+                class="ai-session-composer__permission-trigger"
+                :data-danger="selectedPermission.danger || undefined"
+                :disabled="busy || sessionBusy"
+                :aria-label="t('sessions.composer.permissionMode', { mode: selectedPermission.label })"
+                :title="t('sessions.composer.choosePermission')"
               >
-                <Zap />
-                <span class="ai-session-session-trigger-menu__copy">
-                  <strong>{{ trigger.name }}</strong>
-                  <small>{{ sessionTriggerStateLabel(trigger.state) }}</small>
-                </span>
-                <button
-                  type="button"
-                  class="ai-session-session-trigger-menu__delete"
-                  :aria-label="t('triggers.session.remove')"
-                  :title="t('triggers.session.remove')"
-                  :disabled="sessionTriggersBusy || sessionTriggersCanMutate === false"
-                  @click.stop="emit('removeSessionTrigger', trigger.sessionTriggerId)"
-                  @pointerdown.stop
-                >
-                  <Trash2 :size="14" />
-                </button>
-              </DropdownMenuItem>
-            </template>
-            <DropdownMenuSeparator v-if="sessionTriggerTemplates?.length" />
-            <DropdownMenuSub v-if="sessionTriggerTemplates?.length">
-              <DropdownMenuSubTrigger>{{ t("triggers.session.applyTemplate") }}</DropdownMenuSubTrigger>
-              <DropdownMenuSubContent class="ai-session-session-trigger-template-menu">
-                <DropdownMenuItem
-                  v-for="template in sessionTriggerTemplates"
-                  :key="template.templateId"
-                  :disabled="sessionTriggersBusy || sessionTriggersCanMutate === false || !template.templateId"
-                  @select="template.templateId && emit('applySessionTriggerTemplate', template.templateId)"
-                >
-                  <Zap />
-                  <span>{{ template.name }}</span>
-                </DropdownMenuItem>
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-          </DropdownMenuContent>
-        </DropdownMenu>
+                <component :is="selectedPermission.icon" :size="16" />
+                <span>{{ selectedPermission.label }}</span>
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent class="ai-session-permission-menu" side="top" align="start" :side-offset="8">
+              <PermissionItems />
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <DropdownMenu v-if="sessionTriggers">
+            <DropdownMenuTrigger as-child>
+              <button
+                type="button"
+                class="ai-session-composer__session-trigger-trigger"
+                :class="{ 'has-count': sessionTriggers.length }"
+                :aria-label="t('triggers.session.entry', { count: sessionTriggers.length })"
+                :title="t('triggers.session.entry', { count: sessionTriggers.length })"
+              >
+                <Zap :size="16" />
+                <span v-if="sessionTriggers.length" class="ai-session-composer__session-trigger-count">{{ sessionTriggers.length }}</span>
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent class="ai-session-session-trigger-menu" side="top" align="start" :side-offset="8">
+              <TriggerItems />
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </template>
       </div>
       <div class="ai-session-composer__actions">
+        <slot name="before-actions" />
         <button
           v-if="canSteer"
           type="button"
@@ -1473,95 +1546,134 @@ watch(() => props.busy, (busy) => {
         >
           <CornerDownRight :size="18" />
         </button>
-        <TooltipProvider v-if="modelSelectionLocked" :delay-duration="200">
-          <Tooltip>
-            <TooltipTrigger as-child>
-              <button
-                type="button"
-                class="ai-session-composer__model-trigger"
-                disabled
-                :aria-label="t('sessions.composer.modelSelectionTitle', { model: displayedModelName })"
-              >
-                <span>{{ displayedModelName }}</span>
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="top" :side-offset="8">{{ t("sessions.composer.modelSelectionUnavailable") }}</TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-        <TooltipProvider v-else-if="noModelAvailable" :delay-duration="200">
-          <Tooltip>
-            <TooltipTrigger as-child>
-              <button
-                type="button"
-                class="ai-session-composer__model-trigger"
-                :aria-label="t('sessions.composer.noModelConfigured')"
-                :disabled="busy || sessionBusy || modelSelectionPending"
-                @click="emit('openModelSettings')"
-              >
-                <span>{{ t("sessions.composer.noModelConfigured") }}</span>
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="top" :side-offset="8">{{ t("sessions.composer.openModelSettings") }}</TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-        <DropdownMenu v-else-if="modelOptions.length || reasoningEffortEnabled" @update:open="updateModelMenuOpen">
+        <DropdownMenu v-if="compact">
           <DropdownMenuTrigger as-child>
             <button
-              ref="modelTriggerEl"
               type="button"
-              class="ai-session-composer__model-trigger"
-              :disabled="modelMenuDisabled"
-              :aria-label="t('sessions.composer.modelSelectionTitle', { model: displayedModelName })"
-              :aria-busy="modelSelectionPending || undefined"
-              @pointerenter="showModelSummaryTooltip"
-              @pointerleave="hideModelSummaryTooltip"
+              class="ai-session-composer__tool"
+              :aria-label="t('sessions.composer.options')"
+              :title="t('sessions.composer.options')"
             >
-              <LoaderCircle v-if="modelSelectionPending" class="animate-spin motion-reduce:animate-none" :size="14" />
-              <span>{{ displayedModelName }}</span>
+              <SlidersHorizontal :size="16" />
             </button>
           </DropdownMenuTrigger>
-          <TooltipProvider :delay-duration="200">
-            <Tooltip :open="modelSummaryTooltipOpen">
-              <TooltipTrigger
-                :reference="modelTriggerEl"
-                as="span"
-                aria-hidden="true"
-                class="ai-session-composer__model-tooltip-anchor"
-              />
-              <TooltipContent class="ai-session-model-summary-tooltip" align="end" side="top" :side-offset="8">
-                <dl>
-                  <div>
-                    <dt>{{ t("sessions.composer.provider") }}</dt>
-                    <dd>{{ displayedProviderName }}</dd>
-                  </div>
-                  <div>
-                    <dt>{{ t("sessions.composer.model") }}</dt>
-                    <dd>{{ displayedModelLabel }}</dd>
-                  </div>
-                  <div>
-                    <dt>{{ t("sessions.composer.reasoningEffort") }}</dt>
-                    <dd>{{ reasoningEffort || t("sessions.composer.selectionNotSet") }}</dd>
-                  </div>
-                </dl>
-              </TooltipContent>
+          <DropdownMenuContent class="ai-session-composer-options" side="top" align="end" :side-offset="8" :collision-padding="12">
+            <DropdownMenuSub v-if="!editingLabel && sessionTriggers">
+              <DropdownMenuSubTrigger>
+                <Zap />
+                <span>{{ t('triggers.session.entry', { count: sessionTriggers.length }) }}</span>
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent class="ai-session-session-trigger-menu" :collision-padding="12">
+                <TriggerItems />
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            <DropdownMenuSub v-if="!editingLabel && permissionOptions.length">
+              <DropdownMenuSubTrigger :disabled="busy || sessionBusy" :data-danger="selectedPermission.danger || undefined">
+                <component :is="selectedPermission.icon" />
+                <span>{{ t('sessions.composer.permissionMode', { mode: selectedPermission.label }) }}</span>
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent class="ai-session-permission-menu" :collision-padding="12">
+                <PermissionItems />
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            <DropdownMenuItem v-if="modelSelectionLocked" disabled :title="t('sessions.composer.modelSelectionUnavailable')">
+              <Waypoints />
+              <span>{{ t('sessions.composer.modelSelectionTitle', { model: displayedModelName }) }}</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem v-else-if="noModelAvailable" :disabled="busy || sessionBusy || modelSelectionPending" @select="emit('openModelSettings')">
+              <Waypoints />
+              <span>{{ t('sessions.composer.noModelConfigured') }} · {{ t('sessions.composer.openModelSettings') }}</span>
+            </DropdownMenuItem>
+            <DropdownMenuSub v-else>
+              <DropdownMenuSubTrigger :disabled="modelMenuDisabled">
+                <LoaderCircle v-if="modelSelectionPending" class="animate-spin motion-reduce:animate-none" />
+                <Waypoints v-else />
+                <span>{{ t('sessions.composer.modelSelectionTitle', { model: displayedModelName }) }}</span>
+              </DropdownMenuSubTrigger>
+              <ModelMenu />
+            </DropdownMenuSub>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <template v-else>
+          <TooltipProvider v-if="modelSelectionLocked" :delay-duration="200">
+            <Tooltip>
+              <TooltipTrigger as-child>
+                <button
+                  type="button"
+                  class="ai-session-composer__model-trigger"
+                  disabled
+                  :aria-label="t('sessions.composer.modelSelectionTitle', { model: displayedModelName })"
+                >
+                  <span>{{ displayedModelName }}</span>
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="top" :side-offset="8">{{ t("sessions.composer.modelSelectionUnavailable") }}</TooltipContent>
             </Tooltip>
           </TooltipProvider>
-          <AiSessionModelMenu
-            :agent="provider"
-            :model-groups="modelGroups"
-            :model-selection="displayedModelSelection"
-            :reasoning-effort="reasoningEffort"
-            :reasoning-effort-enabled="reasoningEffortEnabled"
-            :no-model-configured="noModelConfigured"
-            side="top"
-            align="end"
-            @select-model="emit('selectModel', $event)"
-            @select-reasoning-effort="emit('selectReasoningEffort', $event)"
-            @open-model-settings="emit('openModelSettings')"
-          />
-        </DropdownMenu>
+          <TooltipProvider v-else-if="noModelAvailable" :delay-duration="200">
+            <Tooltip>
+              <TooltipTrigger as-child>
+                <button
+                  type="button"
+                  class="ai-session-composer__model-trigger"
+                  :aria-label="t('sessions.composer.noModelConfigured')"
+                  :disabled="busy || sessionBusy || modelSelectionPending"
+                  @click="emit('openModelSettings')"
+                >
+                  <span>{{ t("sessions.composer.noModelConfigured") }}</span>
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="top" :side-offset="8">{{ t("sessions.composer.openModelSettings") }}</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+          <DropdownMenu v-else-if="modelOptions.length || reasoningEffortEnabled" @update:open="updateModelMenuOpen">
+            <DropdownMenuTrigger as-child>
+              <button
+                ref="modelTriggerEl"
+                type="button"
+                class="ai-session-composer__model-trigger"
+                :disabled="modelMenuDisabled"
+                :aria-label="t('sessions.composer.modelSelectionTitle', { model: displayedModelName })"
+                :aria-busy="modelSelectionPending || undefined"
+                @pointerenter="showModelSummaryTooltip"
+                @pointerleave="hideModelSummaryTooltip"
+              >
+                <LoaderCircle v-if="modelSelectionPending" class="animate-spin motion-reduce:animate-none" :size="14" />
+                <span>{{ displayedModelName }}</span>
+              </button>
+            </DropdownMenuTrigger>
+            <TooltipProvider :delay-duration="200">
+              <Tooltip :open="modelSummaryTooltipOpen">
+                <TooltipTrigger
+                  :reference="modelTriggerEl"
+                  as="span"
+                  aria-hidden="true"
+                  class="ai-session-composer__model-tooltip-anchor"
+                />
+                <TooltipContent class="ai-session-model-summary-tooltip" align="end" side="top" :side-offset="8">
+                  <dl>
+                    <div>
+                      <dt>{{ t("sessions.composer.provider") }}</dt>
+                      <dd>{{ displayedProviderName }}</dd>
+                    </div>
+                    <div>
+                      <dt>{{ t("sessions.composer.model") }}</dt>
+                      <dd>{{ displayedModelLabel }}</dd>
+                    </div>
+                    <div>
+                      <dt>{{ t("sessions.composer.reasoningEffort") }}</dt>
+                      <dd>{{ reasoningEffort || t("sessions.composer.selectionNotSet") }}</dd>
+                    </div>
+                  </dl>
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+            <ModelMenu />
+          </DropdownMenu>
+        </template>
         <button
           v-if="!submitHidden"
+          ref="submitButton"
           type="submit"
           class="ai-session-composer__primary"
           :data-action="actionKind"
@@ -1599,6 +1711,67 @@ watch(() => props.busy, (busy) => {
   --ai-composer-input-chrome: 20px;
   --ai-composer-input-font-size: 14px;
   --ai-composer-input-line-height: 1.45;
+}
+
+.ai-session-composer.is-compact {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(42px, auto);
+  grid-template-areas: "files files files" "leading input actions";
+  align-items: center;
+}
+
+.is-compact .ai-session-composer__attachments {
+  grid-area: files;
+}
+
+.is-compact .ai-session-composer__toolbar {
+  display: contents;
+}
+
+.is-compact :is(.ai-session-composer__leading, .ai-session-composer__editing) {
+  grid-area: leading;
+  padding-left: 6px;
+}
+
+.is-compact .ai-session-composer__editing {
+  max-width: min(35cqi, 180px);
+}
+
+.is-compact .ai-session-composer__input-anchor {
+  grid-area: input;
+  --ai-composer-input-chrome: 0px;
+}
+
+.is-compact .ai-session-composer__input-anchor :deep(.ai-session-composer-input) {
+  --ai-session-composer-input-padding: 0 var(--ai-composer-input-padding-right, 4px) 0 6px;
+}
+
+.is-compact .ai-session-composer__input-hint {
+  top: 50%;
+  right: 4px;
+  max-width: calc(100% - 8px);
+  transform: translateY(-50%);
+}
+
+.is-compact .ai-session-composer__actions {
+  grid-area: actions;
+  gap: 4px;
+  padding-right: 6px;
+}
+
+:global(.ai-session-composer-options) {
+  width: min(256px, var(--reka-dropdown-menu-content-available-width));
+}
+
+:global(.ai-session-composer-options [role="menuitem"] > span) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:global(.ai-session-composer-options [data-danger="true"]) {
+  color: var(--status-danger);
 }
 
 .ai-session-composer__attachments {
@@ -2102,8 +2275,22 @@ watch(() => props.busy, (busy) => {
   place-items: center;
 }
 
-.ai-session-session-trigger-menu {
-  min-width: 240px;
+:global(.ai-session-session-trigger-menu) {
+  width: min(280px, var(--reka-dropdown-menu-content-available-width));
+}
+
+:global(.ai-session-session-trigger-template-menu) {
+  max-width: var(--reka-dropdown-menu-content-available-width);
+}
+
+:global(:is(.ai-session-session-trigger-menu, .ai-session-session-trigger-template-menu, .ai-session-permission-menu)) {
+  display: flex;
+  flex-direction: column;
+  max-height: var(--reka-dropdown-menu-content-available-height);
+}
+
+.ai-session-composer-menu-scroll {
+  min-height: 0;
 }
 
 .ai-session-session-trigger-menu__copy {
@@ -2264,7 +2451,7 @@ watch(() => props.busy, (busy) => {
 }
 
 :global(.ai-session-permission-menu) {
-  width: min(460px, calc(100vw - 24px));
+  width: min(460px, var(--reka-dropdown-menu-content-available-width));
   padding: 6px;
 }
 

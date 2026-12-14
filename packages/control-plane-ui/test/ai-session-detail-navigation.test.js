@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import { dockWidthChange, nearestDockPosition, readDockPosition } from "../src/apps/control-plane/ai-board/aiBoardDockPosition.ts";
+import { floatingPanelFrames } from "../src/apps/control-plane/floatingPanelMotion.ts";
 
 const navigator = fs.readFileSync(new URL("../src/components/ai-session/AiSessionTurnNavigator.vue", import.meta.url), "utf8");
 const panel = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.vue", import.meta.url), "utf8");
@@ -41,7 +43,7 @@ test("turn navigation stays in the sticky top-right actions before Environment",
   assert.match(panel, /class="session-ai-detail-fixed-actions session-ai-detail-head-actions">[\s\S]*?<AiSessionTurnNavigator[\s\S]*?<template v-if="!detailHeadActionsInMenu">[\s\S]*?<RepositoryEnvironment/);
   assert.match(panelCss, /\.session-ai-detail-fixed-actions \{[\s\S]*?position: sticky;[\s\S]*?top: 0;[\s\S]*?justify-self: end;/);
   assert.doesNotMatch(panel, /session-ai-timeline-sticky-turn-navigator|has-turn-navigation/);
-  assert.match(floatingDock, /class="ai-board-floating-head-actions">[\s\S]*?<AiSessionTurnNavigator[\s\S]*?<CircleHelp/);
+  assert.match(floatingDock, /class="ai-board-floating-head-actions" @pointerdown\.stop>[\s\S]*?<AiSessionTurnNavigator[\s\S]*?<CircleHelp/);
   assert.doesNotMatch(floatingDock, /ai-board-floating-turn-navigator|has-turn-navigator/);
   assert.equal((floatingDock.match(/<AiSessionTurnNavigator/g) || []).length, 1);
 });
@@ -182,6 +184,111 @@ test("compact turn counter opens the complete turn list and jumps to the selecte
   assert.match(panel, /:items="turnNavigatorItems\(selectedSession\)"[\s\S]*?@open="loadAllSelectedSessionTurns"[\s\S]*?@select="setPromptIndex\(selectedSession, \$event\)"/);
   assert.match(floatingDock, /:items="turnNavigatorItems"[\s\S]*?@open="\$emit\('loadTurnBodies'\)"[\s\S]*?@select="\$emit\('selectPrompt', \$event\)"/);
   assert.match(board, /@load-turn-bodies="loadAllSelectedCardTurns"[\s\S]*?@select-prompt="setPromptIndex\(selectedCard, \$event\)"/);
+});
+
+test("floating dock snaps to the nearest of three positions and breaks ties toward the center", () => {
+  for (const travel of [100, 731.75]) {
+    assert.equal(nearestDockPosition(0, travel), "left");
+    assert.equal(nearestDockPosition(travel / 4 - 0.01, travel), "left");
+    assert.equal(nearestDockPosition(travel / 4, travel), "center");
+    assert.equal(nearestDockPosition(travel / 2, travel), "center");
+    assert.equal(nearestDockPosition(travel * 0.75, travel), "center");
+    assert.equal(nearestDockPosition(travel * 0.75 + 0.01, travel), "right");
+    assert.equal(nearestDockPosition(travel, travel), "right");
+  }
+  assert.equal(nearestDockPosition(0, 0), "center");
+});
+
+test("floating dock restores only named positions and centers legacy size preferences", () => {
+  for (const value of [undefined, null, 25, "unknown", {}, "center"]) assert.equal(readDockPosition(value), "center");
+  for (const value of ["left", "right"]) assert.equal(readDockPosition(value), value);
+});
+
+test("floating dock restores the saved anchor before rendering its first frame", () => {
+  assert.match(floatingDock, /onBeforeMount\(loadSavedSize\);/);
+  assert.match(floatingDock, /onMounted\(\(\) => \{\s*clampCurrentSize\(\);/);
+  assert.match(board, /<Transition name="ai-board-floating-dock-fade" type="animation">/);
+  assert.match(board, /@media \(prefers-reduced-motion: no-preference\) \{\s*\.ai-board-floating-dock-fade-enter-active \{\s*animation: ai-board-dock-appear/);
+  assert.match(board, /@keyframes ai-board-dock-appear \{\s*from \{ opacity: 0; translate: 0 \d+px; \}\s*to \{ opacity: 1; translate: 0 0; \}/);
+});
+
+test("resizing keeps the snapped edge fixed and grows symmetrically in the center", () => {
+  assert.equal(dockWidthChange("center", "left", -35), 70);
+  assert.equal(dockWidthChange("center", "right", 35), 70);
+  assert.equal(dockWidthChange("left", "right", 35), 35);
+  assert.equal(dockWidthChange("right", "left", 35), -35);
+  for (const edge of ["left", "right"]) assert.equal(dockWidthChange(edge, edge, 35), 0);
+});
+
+test("floating details and composer share a bottom-anchored panel without remounting the scroll area", () => {
+  assert.match(floatingDock, /\.ai-board-floating-dock \{[\s\S]*?grid-template-rows: minmax\(0, 1fr\) auto;[\s\S]*?bottom: 18px;/);
+  assert.match(floatingDock, /\[data-mode="expanded"\] \{\s*height: var\(--ai-board-floating-height\)/);
+  assert.match(floatingDock, /<ScrollArea class="ai-board-floating-scroll" :inert="collapsed">/);
+  assert.doesNotMatch(floatingDock, /ai-board-floating-panel-fade|<button v-else[^>]+ai-board-floating-restore/);
+  assert.match(floatingDock, /dockHeight\.value = parsed\.detailHeight \+ DEFAULT_COMPOSER_SPACE/);
+  assert.match(floatingDock, /detailHeight: dockHeight\.value - DEFAULT_COMPOSER_SPACE/);
+});
+
+test("the collapsed dock only reveals its header for hover or keyboard and touch controls", () => {
+  assert.equal((floatingDock.match(/<header class="ai-board-floating-head"/g) || []).length, 1);
+  assert.match(floatingDock, /:aria-expanded="!collapsed"[\s\S]*?update:mode', collapsed \? 'expanded' : 'composer'/);
+  assert.match(floatingDock, /props.mode === "composer" && \(headerHovered.value \|\| headerFocused.value\) \? "header" : props.mode/);
+  assert.match(floatingDock, /:inert="mode === 'minimized'"/);
+  assert.match(floatingDock, /@restore="\$emit\('update:mode', 'composer'\)"/);
+  assert.match(floatingDock, /@pointerenter="previewHeader"[\s\S]*?@pointerleave="leaveDock"/);
+  assert.match(floatingDock, /<template #before-actions>[\s\S]*?ai-board-floating-restore/);
+  assert.match(floatingDock, /watch\(dockMode,[\s\S]*?foldMotion\?\.cancel\(\)[\s\S]*?prefers-reduced-motion: reduce[\s\S]*?dock\.animate\(/);
+});
+
+test("a floating panel at any snap position shrinks along an arc into the titlebar button", () => {
+  const target = { left: 838, top: 6.5, width: 30, height: 30 };
+  for (const left of [24, 495, 966]) {
+    const panel = { left, top: 816, width: 492, height: 91 };
+    const frames = floatingPanelFrames(panel, target).map((frame) => frame.shell);
+    assert.equal(frames[0].transform, `translate3d(${left}px, 816px, 0)`);
+    assert.equal(frames[0].width, "492px");
+    assert.equal(frames.at(-1).transform, "translate3d(838px, 6.5px, 0)");
+    assert.equal(frames.at(-1).width, "30px");
+    assert.equal(frames.at(-1).height, "30px");
+    const middle = frames.find((frame) => frame.offset === 0.5);
+    const [middleLeft, middleTop] = middle.transform.slice("translate3d(".length).split(",").map(parseFloat);
+    const center = middleLeft + parseFloat(middle.width) / 2;
+    const travel = (861.5 - middleTop - parseFloat(middle.height) / 2) / (861.5 - 21.5);
+    const straight = left + 246 + (853 - left - 246) * travel;
+    assert.ok(Math.abs(center - straight) > 60);
+    assert.ok(travel > 0.3 && travel < 0.45);
+    assert.ok(parseFloat(middle.width) > 200);
+    assert.match(middle.transform, /perspective\(.+rotateX\(.+skewX\(/);
+    for (const [index, frame] of frames.entries()) {
+      if (index === 0) continue;
+      assert.ok(parseFloat(frame.width) < parseFloat(frames[index - 1].width));
+      assert.ok(parseFloat(frame.height) < parseFloat(frames[index - 1].height));
+    }
+  }
+});
+
+test("restoring the composer reveals live content along the shell trajectory before landing", () => {
+  const target = { left: 828.48, top: 6.5, width: 30, height: 30 };
+  for (const [left, shift] of [[24, 0], [495, -246], [966, -492]]) {
+    const bounds = { left, top: 786.7, width: 492, height: 80.3 };
+    const anchor = `matrix(1, 0, 0, 1, ${shift}, 0)`;
+    const frames = floatingPanelFrames(bounds, target, anchor).reverse();
+    assert.equal(frames[0].panel.opacity, 0);
+    assert.ok(frames[16].panel.opacity > 0.3);
+    assert.equal(frames[24].panel.opacity, 1);
+    assert.equal(frames.at(-1).panel.transform, `${anchor} translate3d(0px, 0px, 0) scale(1, 1)`);
+    for (const [index, { panel, shell }] of frames.entries()) {
+      assert.ok(panel.transform.startsWith(anchor));
+      if (index) assert.ok(panel.opacity >= frames[index - 1].panel.opacity);
+      if (!panel.opacity) continue;
+      assert.equal(panel.opacity + shell.opacity, 1);
+      const [deltaX, deltaY] = panel.transform.split("translate3d(")[1].split(",").map(parseFloat);
+      const [scaleX, scaleY] = panel.transform.split("scale(")[1].split(",").map(parseFloat);
+      const [shellLeft, shellTop] = shell.transform.slice("translate3d(".length).split(",").map(parseFloat);
+      assert.ok(Math.abs(bounds.left + deltaX + bounds.width * (1 - scaleX) / 2 - shellLeft) < 0.001);
+      assert.ok(Math.abs(bounds.top + deltaY + bounds.height * (1 - scaleY) / 2 - shellTop) < 0.001);
+    }
+  }
 });
 
 test("running turn capsule floats above the composer stack without contributing to its height", () => {

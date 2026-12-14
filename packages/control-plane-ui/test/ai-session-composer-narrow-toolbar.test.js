@@ -1,17 +1,21 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import { ref } from "vue";
 import {
   AI_SESSION_COMPOSER_DEFAULT_ROWS,
   AI_SESSION_COMPOSER_MAX_ROWS,
   AI_SESSION_COMPOSER_MIN_ROWS,
+  AI_SESSION_COMPOSER_MIN_ROWS_STORAGE_KEY,
+  AI_SESSION_FLOATING_COMPOSER_MIN_ROWS_STORAGE_KEY,
   sanitizeAiSessionComposerMinRows,
+  useAiSessionComposerMinRows,
 } from "../src/apps/control-plane/useAiSessionComposerMinRows.ts";
 
 const composer = fs.readFileSync(new URL("../src/components/ai-session/AiSessionComposer.vue", import.meta.url), "utf8");
 const panelCss = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.css", import.meta.url), "utf8");
 const floatingDock = fs.readFileSync(new URL("../src/apps/control-plane/ai-board/AiSessionFloatingDock.vue", import.meta.url), "utf8");
-const composerMinRows = fs.readFileSync(new URL("../src/apps/control-plane/useAiSessionComposerMinRows.ts", import.meta.url), "utf8");
+const panel = fs.readFileSync(new URL("../src/apps/control-plane/instance-detail/AiSessionPanel.vue", import.meta.url), "utf8");
 
 test("the composer measures its own width for narrow toolbar layouts", () => {
   assert.match(composer, /\.ai-session-composer \{\s*container: ai-session-composer \/ inline-size;/);
@@ -36,7 +40,7 @@ test("the stop action uses a theme-adaptive neutral treatment instead of danger 
   assert.doesNotMatch(floatingDock, /--ai-composer-stop-(?:bg|text): var\(--status-danger/);
 });
 
-test("the composer editor retains the two-row minimum and compact overrides", () => {
+test("the composer editor retains the two-row default and compact overrides", () => {
   const input = fs.readFileSync(new URL("../src/components/ai-session/AiSessionComposerInput.vue", import.meta.url), "utf8");
   assert.match(composer, /<AiSessionComposerInput/);
   assert.match(composer, /\.ai-session-composer__input-anchor \{[\s\S]*?min-width: 0;[\s\S]*?min-height: calc\([\s\S]*?var\(--ai-composer-min-rows, 2\)[\s\S]*?var\(--ai-composer-input-line-height\)[\s\S]*?var\(--ai-composer-input-font-size\)[\s\S]*?var\(--ai-composer-input-chrome\)/);
@@ -63,10 +67,98 @@ test("the composer height handle snaps the persisted minimum to one through four
   assert.equal(sanitizeAiSessionComposerMinRows(null), 2);
   assert.equal(sanitizeAiSessionComposerMinRows("invalid"), 2);
   assert.match(composer, /:style="\{ '--ai-composer-min-rows': composerMinRows \}"/);
-  assert.match(composer, /class="ai-session-composer__height-handle"[\s\S]*?role="separator"[\s\S]*?:aria-valuemin="AI_SESSION_COMPOSER_MIN_ROWS"[\s\S]*?:aria-valuemax="AI_SESSION_COMPOSER_MAX_ROWS"[\s\S]*?:aria-valuenow="composerMinRows"[\s\S]*?@pointerdown="startComposerHeightResize"[\s\S]*?@keydown="handleComposerHeightKeydown"/);
-  assert.match(composer, /setComposerMinRows\(startRows \+ \(startY - moveEvent\.clientY\) \/ lineHeight\)/);
-  assert.match(composerMinRows, /task-handoff\.control-plane\.ai-session-composer-min-rows/);
-  assert.match(composerMinRows, /localStorage\?\.setItem\(AI_SESSION_COMPOSER_MIN_ROWS_STORAGE_KEY, String\(next\)\)/);
+  assert.match(composer, /class="ai-session-composer__height-handle"[\s\S]*?role="separator"[\s\S]*?:aria-valuemin="minHeightStep"[\s\S]*?:aria-valuemax="AI_SESSION_COMPOSER_MAX_ROWS"[\s\S]*?:aria-valuenow="heightStep"[\s\S]*?:aria-valuetext="heightLabel"[\s\S]*?@pointerdown="startComposerHeightResize"[\s\S]*?@keydown="handleComposerHeightKeydown"/);
+  assert.match(composer, /setHeightStep\(startStep \+ \(startY - moveEvent\.clientY\) \/ lineHeight\)/);
+  assert.match(composer, /setHeightStep\(heightStep\.value \+ \(event.key === "ArrowUp" \? 1 : -1\)\)/);
+});
+
+test("without saved heights the floating composer starts compact and the inline composer starts with two rows", async () => {
+  const { useAiSessionComposerMinRows } = await import("../src/apps/control-plane/useAiSessionComposerMinRows.ts?defaults");
+  const browser = new EventTarget();
+  browser.localStorage = { getItem: () => null };
+  globalThis.window = browser;
+  try {
+    const floating = useAiSessionComposerMinRows(() => true);
+    assert.equal(floating.heightStep.value, 0);
+    assert.equal(floating.compact.value, true);
+    assert.equal(floating.composerMinRows.value, 1);
+    assert.equal(useAiSessionComposerMinRows().composerMinRows.value, 2);
+  } finally {
+    delete globalThis.window;
+  }
+});
+
+test("floating resize steps preserve the original bar and a separate one-row toolbar layout", () => {
+  const legacyKey = "task-handoff.control-plane.ai-session-composer-min-rows";
+  const floatingKey = AI_SESSION_FLOATING_COMPOSER_MIN_ROWS_STORAGE_KEY;
+  assert.equal(AI_SESSION_COMPOSER_MIN_ROWS_STORAGE_KEY, legacyKey);
+  const storage = new Map([[legacyKey, "3"], [floatingKey, "1"]]);
+  const browser = new EventTarget();
+  browser.localStorage = { getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value) };
+  globalThis.window = browser;
+  try {
+    const floating = ref(true);
+    const current = useAiSessionComposerMinRows(() => floating.value);
+    const other = useAiSessionComposerMinRows(() => true);
+    const inline = useAiSessionComposerMinRows();
+    assert.equal(inline.composerMinRows.value, 3);
+    assert.equal(inline.minHeightStep.value, 1);
+    assert.equal(current.minHeightStep.value, 0);
+    assert.equal(current.compact.value, true);
+    assert.equal(current.heightStep.value, 0);
+    for (const step of [1, 2, 3, 4, 3, 2, 1, 0]) {
+      current.setHeightStep(step);
+      assert.equal(other.heightStep.value, step);
+      assert.equal(other.composerMinRows.value, Math.max(1, step));
+      assert.equal(other.compact.value, step === 0);
+      assert.equal(storage.get(floatingKey), step === 0 ? "compact" : `rows:${step}`);
+      assert.equal(storage.get(legacyKey), "3");
+    }
+    assert.equal(current.setHeightStep(-1), false);
+    current.setHeightStep(4);
+    assert.equal(current.compact.value, false);
+    assert.equal(other.composerMinRows.value, 4);
+    assert.equal(storage.get(floatingKey), "rows:4");
+    assert.equal(storage.get(legacyKey), "3");
+    floating.value = false;
+    current.setHeightStep(0);
+    assert.equal(inline.composerMinRows.value, 1);
+    assert.equal(current.compact.value, false);
+    assert.equal(storage.get(legacyKey), "1");
+    assert.equal(storage.get(floatingKey), "rows:4");
+    browser.dispatchEvent(Object.assign(new Event("storage"), { key: floatingKey, newValue: "rows:1" }));
+    assert.equal(other.composerMinRows.value, 1);
+    assert.equal(other.compact.value, false);
+    browser.dispatchEvent(Object.assign(new Event("storage"), { key: floatingKey, newValue: "compact" }));
+    assert.equal(other.compact.value, true);
+    floating.value = true;
+    assert.equal(current.compact.value, true);
+    current.setHeightStep(2);
+    browser.dispatchEvent(Object.assign(new Event("storage"), { key: floatingKey, newValue: null }));
+    assert.equal(current.heightStep.value, 0);
+    assert.equal(current.compact.value, true);
+    assert.equal(current.composerMinRows.value, 1);
+    assert.equal(inline.composerMinRows.value, 1);
+    current.setHeightStep(3);
+    browser.dispatchEvent(Object.assign(new Event("storage"), { key: null, newValue: null }));
+    assert.equal(current.compact.value, true);
+    assert.equal(inline.composerMinRows.value, 2);
+  } finally {
+    delete globalThis.window;
+  }
+});
+
+test("only floating hosts opt in to the single strip with nested options", () => {
+  assert.match(panel, /class="session-ai-compose session-ai-history-composer"\s+floating/);
+  assert.match(panel, /class="session-ai-compose"\s+floating/);
+  assert.doesNotMatch(panel.match(/<AiSessionComposer\s+ref="newSessionComposerEl"[\s\S]*?\/>/)[0], /\bfloating\b/);
+  assert.match(floatingDock, /class="ai-board-floating-compose"\s+floating/);
+  assert.match(composer, /grid-template-areas: "files files files" "leading input actions"/);
+  assert.match(composer, /\.is-compact \.ai-session-composer__toolbar \{\s*display: contents;/);
+  const options = composer.match(/<DropdownMenu v-if="compact">[\s\S]*?<\/DropdownMenu>/)[0];
+  assert.match(options, /<DropdownMenuSub v-if="!editingLabel && sessionTriggers">[\s\S]*?<TriggerItems \/>/);
+  assert.match(options, /<DropdownMenuSub v-if="!editingLabel && permissionOptions.length">[\s\S]*?<PermissionItems \/>/);
+  assert.match(options, /<DropdownMenuSubTrigger :disabled="modelMenuDisabled">[\s\S]*?<ModelMenu \/>/);
 });
 
 test("the height handle stays hidden until hovered and stays on the composer's top edge", () => {

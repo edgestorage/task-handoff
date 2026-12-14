@@ -1102,6 +1102,7 @@
   flex: 0 0 30px;
 }
 
+#workbench-floating-panel-actions :deep(.control-plane-icon-button.inline-flex),
 .control-plane-actions .control-plane-icon-button.inline-flex {
   position: relative;
   width: 30px;
@@ -1116,11 +1117,13 @@
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 
+#workbench-floating-panel-actions :deep(.control-plane-icon-button.inline-flex:not(.active):hover),
 .control-plane-actions .control-plane-icon-button.inline-flex:not(.active):hover {
   background: var(--surface-hover);
   color: hsl(var(--accent-foreground));
 }
 
+#workbench-floating-panel-actions :deep(.control-plane-icon-button.inline-flex:focus-visible),
 .control-plane-actions .control-plane-icon-button.inline-flex:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
@@ -1168,6 +1171,10 @@
   background: var(--topbar-divider-color);
 }
 
+.control-plane-actions:not(:has(.update-indicator, #workbench-floating-panel-actions > *)) .workbench-leading-divider {
+  display: none;
+}
+
 /*
  * The approval trigger owns both its divider and the collapsed width of the
  * slot, so appearing/disappearing animates the toolbar push instead of
@@ -1188,12 +1195,16 @@
   padding: 4px 4px 0 0;
 }
 
+.control-plane-actions :deep(.floating-panel-slot-enter-active),
+.control-plane-actions :deep(.floating-panel-slot-leave-active),
 .action-inbox-slot-enter-active,
 .action-inbox-slot-leave-active {
   overflow: hidden;
   transition: width 180ms cubic-bezier(0.2, 0, 0, 1), margin-left 180ms cubic-bezier(0.2, 0, 0, 1), opacity 140ms ease;
 }
 
+.control-plane-actions :deep(.floating-panel-slot-enter-from),
+.control-plane-actions :deep(.floating-panel-slot-leave-to),
 .action-inbox-slot-enter-from,
 .action-inbox-slot-leave-to {
   width: 0;
@@ -1201,6 +1212,7 @@
   opacity: 0;
 }
 
+.control-plane-actions :deep(.floating-panel-slot-leave-active),
 .action-inbox-slot-leave-active {
   pointer-events: none;
 }
@@ -1346,6 +1358,8 @@
   .story-resource-panel-leave-active,
   .story-resource-scrim-enter-active,
   .story-resource-scrim-leave-active,
+  .control-plane-actions :deep(.floating-panel-slot-enter-active),
+  .control-plane-actions :deep(.floating-panel-slot-leave-active),
   .action-inbox-slot-enter-active,
   .action-inbox-slot-leave-active {
     transition-duration: 0.01ms;

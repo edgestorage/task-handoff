@@ -187,11 +187,11 @@
         </div>
       </ScrollArea>
 
-      <Transition name="ai-board-floating-dock-fade">
+      <Transition name="ai-board-floating-dock-fade" type="animation">
         <AiSessionFloatingDock
           ref="floatingDockEl"
           v-if="selectedCard"
-          v-model:collapsed="detailCollapsed"
+          v-model:mode="detailMode"
           :busy="aiSessionActionBusy"
           :can-interrupt="canInterrupt(selectedCard.session)"
           :can-pause-queue="canPauseQueue(selectedCard.instance)"
@@ -338,6 +338,7 @@ import AiSessionCard from "./AiSessionCard.vue";
 import AiSessionBoardColumnCards from "./AiSessionBoardColumnCards.vue";
 import AiSessionRenameDialog from "../../../components/ai-session/AiSessionRenameDialog.vue";
 import AiSessionFloatingDock from "./AiSessionFloatingDock.vue";
+import type { FloatingPanelMode } from "../floatingPanelMotion";
 import { AI_BOARD_CARD_HEIGHT, type AiBoardCard, type AiBoardColumnKey } from "./aiBoardTypes";
 import { useAiBoardTriggers } from "./useAiBoardTriggers";
 import { shortTriggerHash } from "../triggerDisplay";
@@ -389,7 +390,7 @@ const layoutMode = ref<AiBoardLayoutMode>(loadLayoutMode());
 const gridGroupBy = ref<AiBoardGridGroupBy>(loadGridGroupBy());
 const gridSortByStatus = ref(loadGridSortByStatus());
 const selectedCardKey = ref("");
-const detailCollapsed = ref(false);
+const detailMode = ref<FloatingPanelMode>("expanded");
 const selectedCardAtLatest = ref(false);
 const messageDraft = ref("");
 const messageMentionBindings = ref<AiSessionMentionBinding[]>([]);
@@ -951,8 +952,8 @@ function canPauseQueue(instance: InstanceWithAiSessions) {
 }
 
 function selectCard(key: string) {
-  if (selectedCardKey.value === key && detailCollapsed.value) {
-    detailCollapsed.value = false;
+  if (selectedCardKey.value === key || detailMode.value === "minimized") {
+    detailMode.value = "expanded";
   }
   if (selectedCardKey.value !== key) selectedCardAtLatest.value = false;
   selectedCardKey.value = key;
@@ -976,6 +977,7 @@ function clearSelectedCard() {
 }
 
 function closeBoardOverlays(event: MouseEvent) {
+  if (detailMode.value === "minimized") return;
   const target = event.target instanceof Element ? event.target : undefined;
   if (!target) {
     return;
@@ -1187,7 +1189,7 @@ function editSelectedQueuedMessage(payload: { queueId: string; message: string }
   messageDraft.value = payload.message;
   messageAttachments.value = queuedMessageComposerAttachments(card.instance.id, card.session.id, item);
   messageMentionBindings.value = [];
-  detailCollapsed.value = false;
+  detailMode.value = "expanded";
   void nextTick(() => floatingDockEl.value?.focusComposer());
 }
 
@@ -1207,7 +1209,7 @@ function editSelectedGoal() {
   messageDraft.value = card.session.goal.objective;
   messageAttachments.value = [];
   messageMentionBindings.value = [];
-  detailCollapsed.value = false;
+  detailMode.value = "expanded";
   void nextTick(() => floatingDockEl.value?.focusComposer());
 }
 
@@ -1445,7 +1447,7 @@ watch(() => ({
   key: selectedCard.value?.key,
   unread: selectedCard.value?.session.unread,
   updatedAt: selectedCard.value?.session.updatedAt,
-  showsLatest: !detailCollapsed.value && selectedCardShowsLatest.value,
+  showsLatest: detailMode.value === "expanded" && selectedCardShowsLatest.value,
 }), (current) => {
   const card = selectedCard.value;
   if (!card || !current.unread || !current.showsLatest) return;
@@ -1978,14 +1980,20 @@ watch([() => selectedCard.value?.session.id, messageDraft, messageMentionBinding
   text-align: center;
 }
 
-.ai-board-floating-dock-fade-enter-active,
-.ai-board-floating-dock-fade-leave-active {
-  transition: opacity 100ms ease;
+@media (prefers-reduced-motion: no-preference) {
+  .ai-board-floating-dock-fade-enter-active {
+    animation: ai-board-dock-appear 230ms cubic-bezier(0.22, 0.75, 0.3, 1);
+  }
+
+  .ai-board-floating-dock-fade-leave-active {
+    animation: ai-board-dock-appear 130ms ease-in reverse;
+    pointer-events: none;
+  }
 }
 
-.ai-board-floating-dock-fade-enter-from,
-.ai-board-floating-dock-fade-leave-to {
-  opacity: 0;
+@keyframes ai-board-dock-appear {
+  from { opacity: 0; translate: 0 8px; }
+  to { opacity: 1; translate: 0 0; }
 }
 
 @media (max-width: 780px) {

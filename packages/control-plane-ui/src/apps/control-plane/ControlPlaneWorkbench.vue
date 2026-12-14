@@ -234,7 +234,8 @@
             <TooltipContent side="bottom" :side-offset="8">{{ updateIndicatorLabel }}</TooltipContent>
           </Tooltip>
         </TooltipProvider>
-        <span v-if="updateIndicatorVisible" class="story-resource-toggle-divider" aria-hidden="true" />
+        <div id="workbench-floating-panel-actions" class="contents" />
+        <span class="story-resource-toggle-divider workbench-leading-divider" aria-hidden="true" />
         <div class="workbench-view-switcher" :class="{ inactive: settingsMode }" :data-active-view="workbenchView" :data-option-count="workbenchViewOptions.length" :style="workbenchViewSwitcherStyle" :aria-label="t('navigation.workbenchView')">
           <button
             v-for="option in workbenchViewOptions"
