@@ -20,7 +20,7 @@ import { z } from "zod";
 import { TtyStreamSnapshotMessageSchema } from "@task-handoff/protocol/app-sessions";
 import { RelayTtySnapshotEnvelopeSchema, UpdateControlPlaneAvailableRolesSchema } from "@task-handoff/cloud-contracts";
 import type { CloudDeviceTrustRoleOption } from "@task-handoff/protocol/device-trust";
-import { CONTROL_PLANE_PROTOCOL_VERSION, ControlPlaneHealthResponseSchema, ControlPlaneSecurityWarningCode, GitProvisioningTerminalEventType, ImagePullTerminalEventType, NodeStateProjectionEventSchema, type BuildInfo, type ControlPlaneSecurityWarning, type Node } from "@task-handoff/protocol/control-plane";
+import { CONTROL_PLANE_PROTOCOL_VERSION, ControlPlaneHealthResponseSchema, ControlPlaneSecurityWarningCode, GitProvisioningTerminalEventType, ImagePullTerminalEventType, NodeStateProjectionEventSchema, UpdateControlPlaneSettingsSchema, type BuildInfo, type ControlPlaneSecurityWarning, type Node } from "@task-handoff/protocol/control-plane";
 import { createId } from "@task-handoff/runtime-shared/persistence/store";
 import {
   ControlPlaneCliAuthorizationApprovalResponseSchema,
@@ -595,6 +595,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     desktopBundle: process.env.TASK_HANDOFF_DESKTOP_BUNDLED_RUNTIME === "1",
   });
   const connectedUpdateGenerations = new Map<string, number>();
+  let reconcileBrowserPolicy: ((nodeId?: string, instanceId?: string) => void) | undefined;
   nodeConnectionRuntime.onChange((observation) => {
     // Deletion and an in-flight connection observation can race. The
     // `node.deleted` event is authoritative, so a stale observation must never
@@ -603,6 +604,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     if (observation.phase === "healthy" && connectedUpdateGenerations.get(observation.nodeId) !== observation.generation) {
       connectedUpdateGenerations.set(observation.nodeId, observation.generation);
       updateCenter?.refreshNode(observation.nodeId, true);
+      reconcileBrowserPolicy?.(observation.nodeId);
     } else if (observation.phase === "offline" || observation.phase === "reconnecting") updateCenter?.refreshNode(observation.nodeId);
     events.publish(
       "node.connection.updated",
@@ -970,6 +972,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
     onInstanceAppInventory: (nodeId, inventory) => service.applyInstanceAppInventory(nodeId, inventory),
     onInstanceLifecycle: async (nodeId, lifecycle) => {
       const applied = await service.applyInstanceLifecycle(nodeId, lifecycle);
+      if (applied && lifecycle.ready) reconcileBrowserPolicy?.(nodeId, lifecycle.instanceId);
       if (applied && updateCenter) {
         const instance = service.observedInstanceForUpdates(nodeId, lifecycle.instanceId);
         if (instance) updateCenter.observeInstance(instance, instance.ready === true && instance.connectionStatus === "online");
@@ -1942,14 +1945,20 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
       ...(securityWarnings.length ? { securityWarnings } : {}),
     },
   }));
-  app.get("/api/control-plane/settings", async () => ({ data: service.getSettings() }));
+  const settingsView = () => ({ ...service.getSettings(), embeddedBrowser: service.browserPolicy.get() });
+  app.get("/api/control-plane/settings", async () => ({ data: settingsView() }));
   registerUpdateCenterRoutes(app, updateCenter);
   app.patch("/api/control-plane/settings", async (request) => {
     const previousChannel = service.getSettings().updateChannel;
-    const settings = service.updateSettings(request.body || {});
+    const { embeddedBrowser, ...ordinarySettings } = UpdateControlPlaneSettingsSchema.parse(request.body || {});
+    const settings = Object.keys(ordinarySettings).length ? service.updateSettings(ordinarySettings) : service.getSettings();
+    if (embeddedBrowser && await service.browserPolicy.update(embeddedBrowser)) {
+      reconcileBrowserPolicy?.();
+      events.publish("browser.policy.changed", { revision: service.browserPolicy.get().revision }, { topic: "control-plane-settings" });
+    }
     diagnosticLogsEnabled = settings.diagnosticLogs;
     if (settings.updateChannel !== previousChannel) updateCenter?.setChannel();
-    return { data: settings };
+    return { data: settingsView() };
   });
   app.get("/api/control-plane/diagnostic-logs/export", async (_request, reply) => {
     const archive = await createDiagnosticLogsArchive({
@@ -2068,7 +2077,7 @@ export async function createControlPlaneApp(options: CreateControlPlaneAppOption
   const releaseDesktopLogout = auth.sessions.onSessionRevoked(id => { void desktopAccess?.invalidate(p => p.actor.type === "user" && p.deviceSessionId === id); });
   app.addHook("onClose", async () => { releaseDesktopLogout(); });
   registerBrowserRelayRoutes({ app, service, auth, authorizationConnections, events, browserAccess, browserRelay });
-  registerEmbeddedBrowserControlRoutes({ app, service, auth, authorizationConnections, events });
+  reconcileBrowserPolicy = registerEmbeddedBrowserControlRoutes({ app, service, auth, authorizationConnections, events }).reconcile;
   const executeThctlInternalWebSocket: ThctlInternalWebSocketExecutor = async (actor, input, socket) => {
     let url: URL;
     try {

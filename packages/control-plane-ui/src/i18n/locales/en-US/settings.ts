@@ -1,4 +1,22 @@
 export const settings = {
+  browser: {
+    automation: "Automation", enabled: "Allow AI browser automation (CDP)", mode: "Access approval", create: "Allow AI to create pages via CDP",
+    automatic: "Automatic on a matching Control Plane", approval: "Require approval", manual: "Manual grants only", unavailable: "Browser policy unavailable",
+    access: "Instance access", refresh: "Refresh access", empty: "No instances support automation", loading: "Loading", unknown: "Unconfirmed", offline: "Offline",
+    granted: "Authorized", inactive: "Not authorized", pending: "Awaiting approval", approve: "Approve", deny: "Deny", grant: "Grant access", revoke: "Revoke", revokeAll: "Revoke all online grants",
+    preferences: "Browsing on this device", engine: "Default search engine", baidu: "Baidu", custom: "Custom URL", searchUrl: "Search URL with %s for the query",
+    invalidSearch: "Enter an HTTP or HTTPS search URL containing %s.", newTab: "New tabs", home: "Start page", blank: "Blank page", homeUrl: "New tab URL",
+    zoom: "Default page zoom", restore: "Restore previously open pages", privacy: "Privacy and data on this device", record: "Record recent visits", recent: "Show recent visits", suggest: "Suggest history in address bar",
+    scope: "Clear data for", history: "Recent visits", siteData: "Cookies, site data and cache", clearHistory: "Clear history", clearData: "Clear site data", cleared: "Site data cleared.",
+    disable: "Disable browser automation", disableConfirm: "This revokes grants, cancels pending requests and disconnects AI clients. Offline instances sync on reconnect. Manual browsing is unaffected.",
+    automationConfirm: "Changing the global policy revokes existing grants and cancels pending requests. Instances will need new grants.",
+    automaticConfirm: "A matching Control Plane with a desktop browser will approve requests automatically. All AI sessions on the instance can interact with signed-in sites. Existing grants will be revoked.",
+    grantConfirm: "Allow all AI sessions on {name} to access and control this instance’s browser pages, including signed-in sites?",
+    revokeAllConfirm: "Revoke confirmed online grants and disconnect AI clients. Offline and unconfirmed instances are excluded. New requests can still be approved automatically.",
+    clearHistoryConfirm: "Clear recent visits for {name} on this device? Pinned web apps will be kept.",
+    clearDataConfirm: "Clear cookies, site data and cache for {name} on this device? This affects all windows sharing this partition and may sign you out of websites.",
+    failed: "The operation failed. Refresh and try again.", partial: "Could not revoke access for: {names}.",
+  },
   desktopTurn: {
     "navigation": "Remote desktop",
     "title": "Custom TURN",

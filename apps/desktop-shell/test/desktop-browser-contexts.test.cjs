@@ -42,6 +42,8 @@ test("desktop browser contexts share one instance partition and release by refer
           on(event, handler) { this.listener = { event, handler }; },
           removeListener(event, handler) { if (this.listener?.event === event && this.listener.handler === handler) this.listener = undefined; },
           async closeAllConnections() { this.closed = true; },
+          async clearStorageData() { this.storageCleared = true; },
+          async clearCache() { this.cacheCleared = true; },
         };
         sessions.push(item);
         return item;
@@ -60,6 +62,10 @@ test("desktop browser contexts share one instance partition and release by refer
   assert.equal(manager.instanceIdForSession(10, sessions[0]), "instance_1");
   assert.equal(manager.instanceIdForSession(11, sessions[0]), undefined);
   assert.equal(manager.instanceIdForSession(10, { partition: first.partition }), undefined);
+  await manager.clearSiteData({ controlPlaneUrl: "https://cp.example/", instanceId: "instance_1", senderId: 10 });
+  assert.equal(sessions[0].storageCleared, true);
+  assert.equal(sessions[0].cacheCleared, true);
+  assert.equal(sessions[0].closed, false);
   assert.equal(await manager.release(first.contextId, 11), false);
   assert.equal(await manager.release(first.contextId, 10), true);
   assert.equal(channels[0].closed, false);

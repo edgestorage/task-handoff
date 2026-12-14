@@ -9,6 +9,8 @@ import {
   EMBEDDED_BROWSER_MAX_SOURCES,
   EMBEDDED_BROWSER_SNAPSHOT_MAX_PAGES_PER_CHUNK,
   EmbeddedBrowserAccessViewSchema,
+  defaultBrowserAutomationPolicy,
+  type BrowserAutomationPolicy,
   EmbeddedBrowserAccessRequestViewSchema,
   EmbeddedBrowserBrowserContextSchema,
   EmbeddedBrowserChannelCapabilitiesSchema,
@@ -324,6 +326,7 @@ export class BrowserControlService {
   private readonly leases = new Map<string, LeaseRecord>();
   private readonly tabLease = new Map<string, string>();
   private accessState: InstanceAccessState = { active: false, revision: 0 };
+  private policy = defaultBrowserAutomationPolicy;
   private readonly accessRequests = new Map<string, AccessRequestRecord>();
   private pendingAccessRequestRef: string | undefined;
   private readonly accessWaiters = new Set<() => void>();
@@ -709,6 +712,13 @@ export class BrowserControlService {
     return expired;
   }
 
+  applyAutomationPolicy(policy: BrowserAutomationPolicy) {
+    if (policy.revision < this.policy.revision) throw new BrowserControlError("BROWSER_REQUEST_CONFLICT", "Browser policy is stale.", 409);
+    if (policy.revision === this.policy.revision) return;
+    this.policy = policy;
+    this.revokeInstanceAccess();
+  }
+
   access(): EmbeddedBrowserAccessView {
     const pendingRequest = this.expireAccessRequestIfNeeded(nowMs());
     return EmbeddedBrowserAccessViewSchema.parse({
@@ -720,9 +730,12 @@ export class BrowserControlService {
 
   requestInstanceAccess(sessionRef: string, expectedControlPlaneId?: string): EmbeddedBrowserAccessRequestView | undefined {
     const now = nowMs();
-    const expected = expectedControlPlaneId?.trim() || undefined;
+    const expected = this.policy.authorizationMode === "automatic" ? expectedControlPlaneId?.trim() || undefined : undefined;
     this.expireAccessRequestIfNeeded(now);
     if (this.accessState.active) return undefined;
+    if (!this.policy.automationEnabled || this.policy.authorizationMode === "manual") {
+      throw new BrowserControlError("BROWSER_AUTHORIZATION_REQUIRED", "Browser automation requires manual authorization or is disabled by policy.", 403);
+    }
     if (this.pendingAccessRequestRef) {
       const pending = this.accessRequests.get(this.pendingAccessRequestRef);
       if (pending?.state === "pending") {
@@ -753,6 +766,7 @@ export class BrowserControlService {
   }
 
   grantInstanceAccess(options: { requestRef?: string; expectedRevision?: number } = {}) {
+    if (!this.policy.automationEnabled) throw new BrowserControlError("BROWSER_AUTHORIZATION_REVOKED", "Browser automation is disabled.", 403);
     const now = nowMs();
     this.expireAccessRequestIfNeeded(now);
     const pendingRef = this.pendingAccessRequestRef;
@@ -1019,6 +1033,9 @@ export class BrowserControlService {
   }
 
   requestCreation(sessionRef: string, url: string, title?: string, options: { browserContextId?: string } = {}) {
+    if (!this.policy.automationEnabled || !this.policy.allowPageCreation) {
+      throw new BrowserControlError("BROWSER_OPERATION_UNSUPPORTED", "Browser page creation is disabled by policy.", 403);
+    }
     const now = nowMs();
     this.pruneCreations(now);
     const active = [...this.creations.values()].filter((creation) => ["pending", "claimed", "creating"].includes(creation.view.state)).length;
@@ -1277,6 +1294,7 @@ export class BrowserControlService {
       drivers: ["electron-page-cdp"],
       pageHosts: ["renderer-webview", "main-page-pool"],
       targetCdp: true,
+      automationPolicy: true,
     });
   }
 

@@ -1,4 +1,5 @@
 import { controlledInstanceEmbeddedBrowserChannelCapabilities } from "@task-handoff/protocol/control-plane";
+import { directoryBrowserChannel } from "@task-handoff/protocol/control-plane-directory";
 
 export type BrowserAccessRequestInstance = {
   id: string;
@@ -7,7 +8,7 @@ export type BrowserAccessRequestInstance = {
 };
 
 export function isBrowserAccessRequestEligible(instance: BrowserAccessRequestInstance) {
-  const capabilities = controlledInstanceEmbeddedBrowserChannelCapabilities(instance.capabilities);
+  const capabilities = directoryBrowserChannel(instance.capabilities) ?? controlledInstanceEmbeddedBrowserChannelCapabilities(instance.capabilities);
   return capabilities.supported && capabilities.targetCdp;
 }
 

@@ -177,6 +177,10 @@ export type ControlPlaneDatabaseRepository = {
   readonly triggerTemplates: ControlPlaneTriggerTemplateCollection;
   readonly triggerCatalog: ControlPlaneTriggerCatalogRepository;
   readonly desktopTurn: DesktopTurnRepository;
+  readonly browserPolicy: {
+    get(): Promise<unknown>;
+    put(value: import("@task-handoff/protocol/embedded-browser-control").BrowserAutomationPolicy): Promise<void>;
+  };
   metadata(): Promise<ControlPlaneUserStoreMetadata>;
   putMetadata(metadata: ControlPlaneUserStoreMetadata): Promise<void>;
   migration(id: string): Promise<ControlPlaneMigrationLedgerRecord | undefined>;

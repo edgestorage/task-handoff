@@ -109,6 +109,7 @@
 
       <UserAccessSettingsSection v-else-if="settingsSection === 'users'" :nodes="nodes.data.value || []" :instances="instances" :read-only="authSession.data.value?.enabled === false" />
 
+      <EmbeddedBrowserSettingsSection v-else-if="settingsSection === 'embedded-browser'" :instances="instances" :manage="canManageSettings || authSession.data.value?.enabled === false" />
       <RemoteDesktopSettingsSection v-else-if="settingsSection === 'remote-desktop'" />
 
       <CloudConnectivitySettingsSection v-else-if="settingsSection === 'cloud-connectivity'" />
@@ -565,6 +566,7 @@ import EnvironmentTemplatesSettings from "./EnvironmentTemplatesSettings.vue";
 import ImageSettingsSection from "./ImageSettingsSection.vue";
 import InstanceSettingsSection from "./InstanceSettingsSection.vue";
 import RemoteDesktopSettingsSection from "./RemoteDesktopSettingsSection.vue";
+import EmbeddedBrowserSettingsSection from "./EmbeddedBrowserSettingsSection.vue";
 import CloudConnectivitySettingsSection from "./CloudConnectivitySettingsSection.vue";
 import GitCredentialsSettingsSection from "./GitCredentialsSettingsSection.vue";
 import ModelSettingsSection from "./ModelSettingsSection.vue";

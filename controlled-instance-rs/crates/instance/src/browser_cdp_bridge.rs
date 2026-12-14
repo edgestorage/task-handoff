@@ -793,7 +793,7 @@ async fn devtools_page(
             handle_page_socket(
                 state,
                 socket,
-                auth.session_ref,
+                auth,
                 holder_ref,
                 lease,
                 page.tab_ref,
@@ -824,12 +824,21 @@ async fn devtools_browser(
     }
     websocket
         .on_upgrade(move |socket| async move {
-            handle_browser_socket(state, socket, auth.session_ref).await;
+            handle_browser_socket(state, socket, auth).await;
         })
         .into_response()
 }
 
-async fn handle_browser_socket(state: AppState, socket: WebSocket, session_ref: String) {
+async fn handle_browser_socket(state: AppState, socket: WebSocket, auth: CdpRequestAuth) {
+    let mut access = state.browser_control.access_changes();
+    if state
+        .browser_control
+        .validate_cdp_token(&auth.token)
+        .is_none()
+    {
+        return;
+    }
+    let session_ref = auth.session_ref;
     let (mut sink, mut stream) = socket.split();
     let (outbound, mut outbound_rx) = mpsc::channel::<Message>(WS_OUTBOUND_QUEUE);
     let writer = tokio::spawn(async move {
@@ -844,6 +853,8 @@ async fn handle_browser_socket(state: AppState, socket: WebSocket, session_ref: 
 
     loop {
         tokio::select! {
+            biased;
+            _ = access.changed() => break,
             incoming = stream.next() => {
                 let Some(Ok(message)) = incoming else { break; };
                 match message {
@@ -2447,12 +2458,21 @@ fn discovery_notifications(state: &AppState, connection: &mut BrowserCdpConnecti
 async fn handle_page_socket(
     state: AppState,
     socket: WebSocket,
-    session_ref: String,
+    auth: CdpRequestAuth,
     holder_ref: String,
     lease: controlled_instance_protocol::EmbeddedBrowserLease,
     tab_ref: String,
     main_frame_id: Option<String>,
 ) {
+    let mut access = state.browser_control.access_changes();
+    if state
+        .browser_control
+        .validate_cdp_token(&auth.token)
+        .is_none()
+    {
+        return;
+    }
+    let session_ref = auth.session_ref;
     let (mut sink, mut stream) = socket.split();
     let (outbound, mut outbound_rx) = mpsc::channel::<Message>(WS_OUTBOUND_QUEUE);
     let writer = tokio::spawn(async move {
@@ -2467,6 +2487,8 @@ async fn handle_page_socket(
 
     loop {
         tokio::select! {
+            biased;
+            _ = access.changed() => break,
             incoming = stream.next() => {
                 let Some(Ok(message)) = incoming else { break; };
                 match message {

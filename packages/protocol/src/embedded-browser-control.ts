@@ -1201,6 +1201,17 @@ export const EmbeddedBrowserTargetDetachParamsSchema = z.object({
 });
 export type EmbeddedBrowserTargetDetachParams = z.infer<typeof EmbeddedBrowserTargetDetachParamsSchema>;
 
+export const BrowserAutomationPolicySchema = z.object({
+  automationEnabled: z.boolean(),
+  authorizationMode: z.enum(["automatic", "approval", "manual"]),
+  allowPageCreation: z.boolean(),
+  revision: z.number().int().nonnegative(),
+});
+export type BrowserAutomationPolicy = z.infer<typeof BrowserAutomationPolicySchema>;
+export const defaultBrowserAutomationPolicy: BrowserAutomationPolicy = {
+  automationEnabled: true, authorizationMode: "automatic", allowPageCreation: true, revision: 0,
+};
+
 export const EmbeddedBrowserChannelCapabilitiesSchema = z.object({
   supported: z.boolean().default(false),
   transports: z.array(z.literal("reverse-websocket")).max(4).default([]),
@@ -1210,6 +1221,7 @@ export const EmbeddedBrowserChannelCapabilitiesSchema = z.object({
   // Compatibility: older capability documents omit this additive domain and
   // therefore keep browser-level Target CDP disabled.
   targetCdp: z.preprocess((value) => value === true, z.boolean()),
+  automationPolicy: z.boolean().optional(),
 }).strip();
 export type EmbeddedBrowserChannelCapabilities = z.infer<typeof EmbeddedBrowserChannelCapabilitiesSchema>;
 
@@ -1229,7 +1241,8 @@ export function normalizeEmbeddedBrowserChannelCapabilities(value: unknown): Emb
   if (!transports.includes("reverse-websocket") || !streamKinds.includes("control") || !drivers.includes("electron-page-cdp")) {
     return unsupportedEmbeddedBrowserChannelCapabilities();
   }
-  return { supported: true, transports, streamKinds, drivers, pageHosts, targetCdp: record.targetCdp === true };
+  return { supported: true, transports, streamKinds, drivers, pageHosts, targetCdp: record.targetCdp === true,
+    ...(record.automationPolicy === true ? { automationPolicy: true } : {}) };
 }
 
 export function supportsEmbeddedBrowserChannel(capabilities: unknown) {

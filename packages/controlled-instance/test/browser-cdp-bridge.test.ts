@@ -205,6 +205,31 @@ async function startBridge(
   return { app, port: address.port };
 }
 
+test("disabling automation closes browser and page sockets and invalidates the token", { timeout: 5000 }, async context => {
+  const app = Fastify({ logger: false });
+  await app.register(websocket);
+  const service = new BrowserControlService();
+  const relay = fakeRelay();
+  const source = service.registerSource(registration());
+  syncSource(service, source, [page(source, "tab_one")]);
+  service.grantInstanceAccess();
+  const { token } = service.issueCdpToken("session_one");
+  registerBrowserControlRoutes({ app, service, relay, registrationToken: "managed-token" });
+  registerBrowserCdpBridgeRoutes({ app, service, relay, httpEndpoint: "http://localhost", sessionExists: () => true });
+  await app.ready();
+  context.after(() => app.close());
+  const browser = await app.injectWS(`/devtools/browser/${service.registryEpochValue()}?token=${token}`);
+  const tab = await app.injectWS(`/devtools/page/tab_one?token=${token}`);
+  const closed = [browser, tab].map(socket => new Promise<number>(resolve => socket.once("close", resolve)));
+  const result = await app.inject({
+    method: "PUT", url: "/api/browser-control/policy", headers: creationHeaders("control_plane_one", "user_one"),
+    payload: { automationEnabled: false, authorizationMode: "automatic", allowPageCreation: true, revision: 1 },
+  });
+  assert.equal(result.statusCode, 200);
+  assert.deepEqual(await Promise.all(closed), [4001, 4001]);
+  assert.equal((await app.inject({ url: `/json/list?token=${token}` })).statusCode, 401);
+});
+
 test("browser CDP exposes contexts, targets, sessions, discovery and disconnect cleanup", async () => {
   const service = new BrowserControlService();
   const relay = fakeRelay();

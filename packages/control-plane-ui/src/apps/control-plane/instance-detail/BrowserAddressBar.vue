@@ -73,6 +73,7 @@ import { Input } from "../../../components/ui/input";
 import { Popover, PopoverAnchor, PopoverContent } from "../../../components/ui/popover";
 import { ScrollArea } from "../../../components/ui/scroll-area";
 import { browserAddressSuggestions, type PinnedBrowserShortcut, type RecentBrowserPage } from "./browserAddressSuggestions";
+import { browserDestination, useBrowserPreferences } from "./browserPreferences";
 
 const props = defineProps<{ pinned: readonly PinnedBrowserShortcut[]; recent: readonly RecentBrowserPage[]; home?: boolean; inactive?: boolean; invalid?: boolean; errorId?: string }>();
 const address = defineModel<string>({ required: true });
@@ -82,7 +83,13 @@ const addressAnchor = ref<HTMLFormElement>();
 const showSuggestions = ref(false);
 const activeSuggestionIndex = ref(-1);
 const suggestionsListId = useId();
-const suggestions = computed(() => browserAddressSuggestions(props.pinned, props.recent, address.value));
+const preferences = useBrowserPreferences();
+const suggestions = computed(() => browserAddressSuggestions(props.pinned, preferences.value.suggest ? props.recent : [], address.value)
+  .map(item => item.kind === "typed" ? { ...item, url: destination(address.value) } : item));
+function destination(value: string) {
+  try { return browserDestination(value, preferences.value); }
+  catch { return value; }
+}
 const suggestionsOpen = computed(() => showSuggestions.value && !props.inactive && suggestions.value.length > 0);
 const activeSuggestion = computed(() => suggestionsOpen.value ? suggestions.value[activeSuggestionIndex.value] : undefined);
 
@@ -139,7 +146,7 @@ function handleAddressKeydown(event: KeyboardEvent) {
 }
 
 function submitAddress() {
-  openAddress(activeSuggestion.value?.url || address.value);
+  openAddress(activeSuggestion.value?.url || destination(address.value));
 }
 
 function openAddress(value: string) {

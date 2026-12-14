@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
   EmbeddedBrowserDefaultContextClaimRequestSchema,
+  BrowserAutomationPolicySchema,
   EmbeddedBrowserSourceDeltaSchema,
   EmbeddedBrowserSourceRegistrationRequestSchema,
   EmbeddedBrowserSourceRegistrationViewSchema,
@@ -258,6 +259,17 @@ export function registerBrowserControlRoutes(options: RegisterBrowserControlRout
       return {
         data: service.clearDefaultContext({ ...revocation, panelId: context.panelId, ownerRef: context.userId }),
       };
+    } catch (error) {
+      return sendBrowserError(reply, error);
+    }
+  });
+
+  app.put("/api/browser-control/policy", PUBLIC_ROUTE, async (request, reply) => {
+    try {
+      browserProxyContext(request, registrationToken);
+      const policy = BrowserAutomationPolicySchema.parse(request.body);
+      service.applyAutomationPolicy(policy);
+      return { data: { revision: policy.revision } };
     } catch (error) {
       return sendBrowserError(reply, error);
     }

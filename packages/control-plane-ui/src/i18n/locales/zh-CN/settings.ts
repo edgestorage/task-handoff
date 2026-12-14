@@ -2,6 +2,24 @@ import type { MessageShape } from "../en-US/index.ts";
 import type { settings as englishSettings } from "../en-US/settings.ts";
 
 export const settings = {
+  browser: {
+    automation: "自动化控制", enabled: "允许 AI 自动化操作（CDP）", mode: "访问授权方式", create: "允许 AI 通过 CDP 新建页面",
+    automatic: "匹配控制面时自动授权", approval: "需要审批", manual: "仅手动授权", unavailable: "浏览器策略不可用",
+    access: "实例授权管理", refresh: "刷新授权状态", empty: "暂无支持自动化的实例", loading: "读取中", unknown: "未确认", offline: "离线",
+    granted: "已授权", inactive: "未授权", pending: "等待审批", approve: "批准", deny: "拒绝", grant: "授权访问", revoke: "撤销授权", revokeAll: "撤销全部在线授权",
+    preferences: "本机浏览偏好", engine: "默认搜索引擎", baidu: "百度", custom: "自定义网址", searchUrl: "搜索网址（关键词位置填 %s）",
+    invalidSearch: "请输入包含 %s 的 HTTP 或 HTTPS 搜索网址。", newTab: "新标签页", home: "启动页", blank: "空白页", homeUrl: "新标签页网址",
+    zoom: "默认页面缩放", restore: "恢复上次打开的网页", privacy: "本机隐私与数据", record: "记录最近访问", recent: "显示最近访问", suggest: "地址栏历史建议",
+    scope: "清理范围", history: "最近访问记录", siteData: "Cookie、网站数据和缓存", clearHistory: "清除历史", clearData: "清除网站数据", cleared: "已清除网站数据。",
+    disable: "关闭浏览器自动化", disableConfirm: "将撤销各实例的授权，取消待审批请求并断开 AI 连接。离线实例将在重连后同步。手动浏览不受影响。",
+    automationConfirm: "更改全局策略将撤销已有授权并取消待审批请求，实例需要重新授权。",
+    automaticConfirm: "匹配控制面且桌面浏览器可用时将自动批准该实例的访问请求。所有 AI 会话都可操作已登录的网页。更改策略会撤销原有授权。",
+    grantConfirm: "允许“{name}”中的所有 AI 会话访问并操作此实例的浏览器页面，包括已登录的网站？",
+    revokeAllConfirm: "撤销列表中已确认在线实例的授权并断开 AI 连接。离线和未确认的实例不受影响。自动授权模式下，新的请求仍可获得授权。",
+    clearHistoryConfirm: "清除本机“{name}”的最近访问记录？固定的 Web 应用将保留。",
+    clearDataConfirm: "清除本机“{name}”的 Cookie、网站数据和缓存？这会影响所有使用该分区的窗口，可能需要重新登录。",
+    failed: "操作未完成，请刷新后重试。", partial: "以下实例撤销失败：{names}。",
+  },
   desktopTurn: {
     "navigation": "远程桌面",
     "title": "自定义 TURN",

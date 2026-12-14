@@ -1,5 +1,5 @@
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
-import type { EmbeddedBrowserAccessRequestView } from "@task-handoff/protocol/embedded-browser-control";
+import { onBeforeUnmount, onMounted, ref, shallowReactive, watch, type InjectionKey } from "vue";
+import type { EmbeddedBrowserAccessRequestView, EmbeddedBrowserAccessView } from "@task-handoff/protocol/embedded-browser-control";
 import {
   denyBrowserControlAccessRequest,
   getBrowserControlAccess,
@@ -8,6 +8,7 @@ import {
 import { ensureDesktopBrowserAgentControl, logDesktopBrowserDiagnostic } from "../../../lib/desktopBridge";
 import {
   BROWSER_ACCESS_REQUEST_CHANGED_EVENT,
+  BROWSER_ACCESS_CHANGED_EVENT,
   BROWSER_CDP_SOURCE_ENSURE_REQUESTED_EVENT,
   type BrowserCreationEventDetail,
 } from "../instance-detail/browserCreationEvents";
@@ -18,6 +19,7 @@ import {
 } from "./browserAccessRecovery";
 
 export type { BrowserAccessRequestInstance } from "./browserAccessRecovery";
+export const browserAccessKey: InjectionKey<ReturnType<typeof useBrowserAccessRequests>> = Symbol("browserAccess");
 
 export type BrowserAccessRequestItem = {
   type: "browser-access-request";
@@ -31,8 +33,9 @@ export type BrowserAccessRequestItem = {
 export function useBrowserAccessRequests(
   instances: () => readonly BrowserAccessRequestInstance[],
   enabled: () => boolean = () => true,
-  options: { currentControlPlaneId?: () => string | undefined } = {},
+  options: { currentControlPlaneId?: () => string | undefined; automatic?: () => boolean } = {},
 ) {
+  const snapshots = shallowReactive(new Map<string, EmbeddedBrowserAccessView | null>());
   const items = ref<BrowserAccessRequestItem[]>([]);
   const requestEpochs = new Map<string, number>();
   const inFlight = new Map<string, Promise<void>>();
@@ -54,7 +57,7 @@ export function useBrowserAccessRequests(
   async function maybeAutoApprove(instance: BrowserAccessRequestInstance, item: BrowserAccessRequestItem) {
     const expected = item.request.expectedControlPlaneId;
     const current = options.currentControlPlaneId?.();
-    if (!expected || !current || expected !== current || deniedRequestRefs.has(item.request.requestRef)) return;
+    if (!expected || !current || expected !== current || options.automatic?.() === false || deniedRequestRefs.has(item.request.requestRef)) return;
     const attemptKey = `${item.request.requestRef}:${item.request.revision}`;
     if (autoApprovalAttempts.has(attemptKey)) return;
     autoApprovalAttempts.add(attemptKey);
@@ -70,6 +73,7 @@ export function useBrowserAccessRequests(
       );
       if (
         !control.ok
+        || options.automatic?.() === false
         || !enabled()
         || options.currentControlPlaneId?.() !== expected
         || deniedRequestRefs.has(item.request.requestRef)
@@ -101,6 +105,7 @@ export function useBrowserAccessRequests(
       try {
         const access = await getBrowserControlAccess(instance.id);
         if (!enabled() || requestEpochs.get(instance.id) !== epoch) return;
+        snapshots.set(instance.id, access);
         const item = itemFor(instance, access.pendingRequest);
         items.value = [
           ...items.value.filter((entry) => entry.instanceId !== instance.id),
@@ -108,8 +113,9 @@ export function useBrowserAccessRequests(
         ];
         if (item) void maybeAutoApprove(instance, item);
       } catch {
-        // A missing instance, revoked permission, or an older instance without
-        // Target CDP simply contributes no approval item.
+        if (requestEpochs.get(instance.id) !== epoch) return;
+        snapshots.set(instance.id, null);
+        items.value = items.value.filter(entry => entry.instanceId !== instance.id);
       }
     })();
     inFlight.set(instance.id, request);
@@ -121,6 +127,7 @@ export function useBrowserAccessRequests(
 
   async function recover() {
     if (!enabled()) {
+      snapshots.clear();
       items.value = [];
       return;
     }
@@ -129,6 +136,7 @@ export function useBrowserAccessRequests(
     await Promise.allSettled(targets.map((instance) => refreshInstance(instance)));
     if (epoch !== recoveryEpoch) return;
     const known = new Set(targets.map((instance) => instance.id));
+    for (const id of snapshots.keys()) if (!known.has(id)) snapshots.delete(id);
     items.value = items.value.filter((item) => known.has(item.instanceId));
   }
 
@@ -195,11 +203,13 @@ export function useBrowserAccessRequests(
   }
 
   onMounted(() => {
+    window.addEventListener(BROWSER_ACCESS_CHANGED_EVENT, handleEvent);
     window.addEventListener(BROWSER_ACCESS_REQUEST_CHANGED_EVENT, handleEvent);
     window.addEventListener(BROWSER_CDP_SOURCE_ENSURE_REQUESTED_EVENT, handleCdpSourceEnsureRequested);
     void recover();
   });
   onBeforeUnmount(() => {
+    window.removeEventListener(BROWSER_ACCESS_CHANGED_EVENT, handleEvent);
     window.removeEventListener(BROWSER_ACCESS_REQUEST_CHANGED_EVENT, handleEvent);
     window.removeEventListener(BROWSER_CDP_SOURCE_ENSURE_REQUESTED_EVENT, handleCdpSourceEnsureRequested);
   });
@@ -208,8 +218,8 @@ export function useBrowserAccessRequests(
     () => void recover(),
   );
   watch(
-    () => options.currentControlPlaneId?.(),
-    (controlPlaneId) => {
+    [() => options.currentControlPlaneId?.(), () => options.automatic?.()],
+    ([controlPlaneId]) => {
       if (controlPlaneId) void recover();
     },
   );
@@ -224,5 +234,5 @@ export function useBrowserAccessRequests(
     }
   }, { immediate: true });
 
-  return { items, recover, approve, deny };
+  return { items, snapshots, recover, refreshInstance, approve, deny };
 }

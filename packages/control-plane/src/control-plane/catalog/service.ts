@@ -51,7 +51,7 @@ export class ControlPlaneCatalogService {
   }
 
   updateSettings(input: unknown) {
-    const parsed = UpdateControlPlaneSettingsSchema.parse(input);
+    const parsed = UpdateControlPlaneSettingsSchema.omit({ embeddedBrowser: true }).parse(input);
     const next = ControlPlaneSettingsSchema.parse({
       ...this.getSettings(),
       ...parsed,

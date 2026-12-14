@@ -17,6 +17,29 @@ test("browser control advertises target CDP support", () => {
   assert.equal(new BrowserControlService().capabilities().targetCdp, true);
 });
 
+test("browser policy revokes existing access and blocks requests, stale policy and page creation", () => {
+  const service = new BrowserControlService();
+  service.grantInstanceAccess();
+  const { token } = service.issueCdpToken("session_1");
+  const disabled = { automationEnabled: false, authorizationMode: "automatic" as const, allowPageCreation: false, revision: 1 };
+  service.applyAutomationPolicy(disabled);
+  assert.equal(service.validateCdpToken(token), undefined);
+  assert.throws(() => service.grantInstanceAccess());
+  assert.throws(() => service.requestInstanceAccess("session_1"));
+  service.applyAutomationPolicy({ ...disabled, automationEnabled: true, authorizationMode: "approval", revision: 2 });
+  assert.equal(service.access().active, false);
+  assert.equal(service.requestInstanceAccess("session_1", "panel")!.expectedControlPlaneId, undefined);
+  const manual = { ...disabled, automationEnabled: true, authorizationMode: "manual" as const, revision: 3 };
+  service.applyAutomationPolicy(manual);
+  assert.equal(service.access().pendingRequest, undefined);
+  assert.throws(() => service.requestInstanceAccess("session_1"));
+  service.grantInstanceAccess();
+  service.applyAutomationPolicy(manual);
+  assert.equal(service.access().active, true);
+  assert.throws(() => service.applyAutomationPolicy(disabled));
+  assert.throws(() => service.requestCreation("session_1", "about:blank"), { code: "BROWSER_OPERATION_UNSUPPORTED" });
+});
+
 type RegistrationOptions = {
   panelId?: string;
   ownerRef?: string;

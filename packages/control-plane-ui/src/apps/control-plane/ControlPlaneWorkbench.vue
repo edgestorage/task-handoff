@@ -873,7 +873,7 @@ import { canReadOperationApprovals } from "./action-inbox/operationApprovalState
 import { useDeviceTrustStore } from "./action-inbox/useDeviceTrustStore";
 import { useNodeControlPlaneTrustInbox } from "./action-inbox/useNodeControlPlaneTrustInbox";
 import { useStoryDecisionInbox } from "./action-inbox/useStoryDecisionInbox";
-import { useBrowserAccessRequests } from "./action-inbox/useBrowserAccessRequests";
+import { browserAccessKey, useBrowserAccessRequests } from "./action-inbox/useBrowserAccessRequests";
 import { useThMiniAppDebugRequests } from "./action-inbox/useThMiniAppDebugRequests";
 import { thctlInstanceConnectionsContextKey, useThctlInstanceConnections } from "./action-inbox/useThctlInstanceConnections";
 import { thctlConnectionInstancesForMode } from "./action-inbox/thctlInstanceConnectionProjection";
@@ -1506,8 +1506,15 @@ const storyDecisionInbox = useStoryDecisionInbox(() => !standaloneMode.value);
 const browserAccessRequests = useBrowserAccessRequests(
   () => boardInstancesWithAiSessions.value,
   () => !standaloneMode.value,
-  { currentControlPlaneId: () => currentControlPlaneId.value },
+  {
+    currentControlPlaneId: () => currentControlPlaneId.value,
+    automatic: () => {
+      const policy = controlPlaneSettings.data.value?.embeddedBrowser;
+      return controlPlaneSettings.isSuccess.value && (!policy || (policy.automationEnabled && policy.authorizationMode === "automatic"));
+    },
+  },
 );
+provide(browserAccessKey, browserAccessRequests);
 const thMiniAppDebugRequests = useThMiniAppDebugRequests(
   () => boardInstancesWithAiSessions.value,
   () => !standaloneMode.value && canUseDesktopThMiniAppDebug(),

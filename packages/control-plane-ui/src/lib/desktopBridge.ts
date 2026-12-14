@@ -132,6 +132,7 @@ type DesktopBridge = {
   revealLocalPath?: (path: string) => Promise<OpenLocalPathResult>;
   openExternalUrl?: (url: string) => Promise<OpenLocalPathResult>;
   prepareBrowserContext?: (instanceId: string) => Promise<DesktopBrowserContextResult>;
+  clearBrowserSiteData?: (instanceId: string) => Promise<{ ok: boolean }>;
   releaseBrowserContext?: (contextId: string) => Promise<{ ok: boolean }>;
   touchBrowserContext?: (contextId: string) => Promise<{ ok: boolean }>;
   getBrowserControlInfo?: (instanceId?: string) => Promise<DesktopBrowserControlInfo>;
@@ -259,6 +260,14 @@ export async function openDesktopExternalUrl(url: string) {
   const openExternalUrl = desktopBridge()?.openExternalUrl;
   if (!openExternalUrl) return { ok: false, code: "desktop-bridge-unavailable" } satisfies OpenLocalPathResult;
   return openExternalUrl(url);
+}
+
+export function canClearBrowserSiteData() {
+  return typeof desktopBridge()?.clearBrowserSiteData === "function";
+}
+
+export function clearBrowserSiteData(instanceId: string) {
+  return desktopBridge()?.clearBrowserSiteData?.(instanceId) ?? Promise.resolve({ ok: false });
 }
 
 export function canUseDesktopBrowserContext() {

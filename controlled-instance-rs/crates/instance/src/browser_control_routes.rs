@@ -63,6 +63,7 @@ pub(crate) fn is_browser_control_path(path: &str) -> bool {
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/browser-control/sources", post(register_source))
+        .route("/api/browser-control/policy", put(apply_browser_policy))
         .route(
             "/api/browser-control/sources/{source_ref}/snapshot",
             put(commit_snapshot),
@@ -406,6 +407,26 @@ async fn revoke_source(
         Ok(()) => {
             publish_browser_events(&state);
             Json(ApiEnvelope { data: () }).into_response()
+        }
+        Err(error) => browser_error(error),
+    }
+}
+
+async fn apply_browser_policy(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(policy): Json<crate::browser_control::BrowserAutomationPolicy>,
+) -> Response {
+    if let Err(response) = require_browser_proxy(&state, &headers) {
+        return response;
+    }
+    match state.browser_control.apply_automation_policy(policy) {
+        Ok(()) => {
+            publish_browser_events(&state);
+            Json(ApiEnvelope {
+                data: serde_json::json!({ "revision": policy.revision }),
+            })
+            .into_response()
         }
         Err(error) => browser_error(error),
     }

@@ -84,6 +84,7 @@ contextBridge.exposeInMainWorld("taskHandoffDesktop", {
   },
   openAppWindow: (url) => ipcRenderer.invoke("task-handoff:open-app-window", url),
   prepareBrowserContext: (instanceId) => ipcRenderer.invoke("task-handoff:browser-context-prepare", instanceId),
+  clearBrowserSiteData: (instanceId) => ipcRenderer.invoke("task-handoff:browser-clear-site-data", instanceId),
   releaseBrowserContext: (contextId) => ipcRenderer.invoke("task-handoff:browser-context-release", contextId),
   touchBrowserContext: (contextId) => ipcRenderer.invoke("task-handoff:browser-context-touch", contextId),
   getBrowserControlInfo: (instanceId) => ipcRenderer.invoke("task-handoff:browser-control-info", instanceId ? { instanceId } : {}),

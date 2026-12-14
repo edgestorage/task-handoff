@@ -42,6 +42,7 @@ test("history expands the same grid and the inset star does not open its resourc
     "../../../components/ui/button": { Button: { setup: (_, { slots }) => () => vue.h("button", slots.default?.()) } },
     "../instance-detail/BrowserAddressBar.vue": { render: () => vue.h("input") },
     "../instance-detail/browserAddressSuggestions": { normalizeDesktopBrowserUrl: value => value },
+    "../instance-detail/browserPreferences": { useBrowserPreferences: () => vue.ref({ recent: true }) },
     "../instance-detail/useBrowserStartPageData": { useBrowserStartPageData: () => ({ pinned: vue.ref([]), recent }) },
   };
   modules["./StoryResourceHomeRow.vue"] = compileComponent("StoryResourceHomeRow.vue", modules);

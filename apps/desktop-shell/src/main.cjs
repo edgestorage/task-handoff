@@ -1645,6 +1645,17 @@ ipcMain.handle("task-handoff:browser-context-prepare", async (event, instanceId)
   }
 });
 
+ipcMain.handle("task-handoff:browser-clear-site-data", async (event, instanceId) => {
+  try {
+    const controlPlaneUrl = trustedControlPlaneSenderUrl(event.sender);
+    if (!desktopBrowserContexts || typeof instanceId !== "string" || !instanceId.trim() || instanceId.length > 160) return { ok: false };
+    await desktopBrowserContexts.clearSiteData({ controlPlaneUrl, instanceId: instanceId.trim(), senderId: event.sender.id });
+    return { ok: true };
+  } catch (error) {
+    return browserControlFailure(error);
+  }
+});
+
 ipcMain.handle("task-handoff:browser-context-release", async (event, contextId) => ({
   ok: Boolean(desktopBrowserContexts && await desktopBrowserContexts.release(String(contextId || ""), event.sender.id)),
 }));

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { normalizeEmbeddedBrowserChannelCapabilities } from "./embedded-browser-control.ts";
 import { AI_SESSION_DEFAULT_MAX_FILE_ATTACHMENT_BYTES, AiSessionPermissionModeSchema, InstanceBoardAiSummarySchema } from "./ai-sessions.ts";
 import {
   AiSessionProviderCapabilitiesSchema,
@@ -51,6 +52,7 @@ export const ControlPlaneInstanceDirectoryCapabilitiesSchema = z.object({
   aiSessionConversationAttachments: ControlPlaneDirectoryConversationAttachmentCapabilitiesSchema.optional(),
   aiSessionProviders: AiSessionProviderCapabilitiesSchema.optional(),
   browserTunnel: z.boolean().optional(),
+  embeddedBrowserChannel: z.unknown().transform(normalizeEmbeddedBrowserChannelCapabilities).optional(),
   // Compatibility for v0.0.35: older directory producers omit this additive
   // projection, so the AI Session queue pause control normalizes to unsupported.
   aiSessionQueuePause: z.boolean().optional(),
@@ -131,6 +133,11 @@ export function supportsDirectoryInstanceShell(capabilities: unknown) {
   const shell = directoryInstanceShellCapabilities(capabilities);
   return shell?.protocolVersion === INSTANCE_SHELL_PROTOCOL_VERSION
     && (shell.interactive || shell.exec || shell.execTty);
+}
+
+export function directoryBrowserChannel(capabilities: unknown) {
+  const parsed = ControlPlaneInstanceDirectoryCapabilitiesSchema.safeParse(capabilities);
+  return parsed.success ? parsed.data.embeddedBrowserChannel : undefined;
 }
 
 export function supportsDirectoryBrowserTunnel(capabilities: unknown) {

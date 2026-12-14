@@ -11,7 +11,7 @@
       @submit="submitAddress"
     />
     <p v-if="invalidAddress" :id="`${historyId}-address-error`" class="browser-quick-open-error" role="alert">{{ t("sessions.browser.invalidUrl") }}</p>
-    <div v-if="recent.length" class="browser-quick-open-recent">
+    <div v-if="preferences.recent && recent.length" class="browser-quick-open-recent">
       <div class="browser-quick-open-recent-header">
         <h2><History :size="14" aria-hidden="true" />{{ t("sessions.browser.recent") }}</h2>
         <Button
@@ -60,12 +60,14 @@ import { Button } from "../../../components/ui/button";
 import BrowserAddressBar from "../instance-detail/BrowserAddressBar.vue";
 import { normalizeDesktopBrowserUrl } from "../instance-detail/browserAddressSuggestions";
 import { useBrowserStartPageData } from "../instance-detail/useBrowserStartPageData";
+import { useBrowserPreferences } from "../instance-detail/browserPreferences";
 import StoryResourceHomeRow from "./StoryResourceHomeRow.vue";
 
 const props = defineProps<{ instanceId: string; favoriteUrls: ReadonlySet<string>; websiteFavoritesFull: boolean }>();
 const emit = defineEmits<{ open: [url: string]; toggleFavorite: [url: string, title: string] }>();
 const { t } = useI18n();
 const { pinned, recent } = useBrowserStartPageData(() => props.instanceId);
+const preferences = useBrowserPreferences();
 const address = ref("");
 const invalidAddress = ref(false);
 const historyId = useId();

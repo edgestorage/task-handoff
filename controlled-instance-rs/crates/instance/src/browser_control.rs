@@ -257,7 +257,25 @@ struct RegistryHistoryEntry {
     delta: EmbeddedBrowserRegistryDelta,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AuthorizationMode {
+    Automatic,
+    Approval,
+    Manual,
+}
+
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserAutomationPolicy {
+    automation_enabled: bool,
+    authorization_mode: AuthorizationMode,
+    allow_page_creation: bool,
+    pub revision: u64,
+}
+
 struct BrowserControlInner {
+    policy: BrowserAutomationPolicy,
     registry_epoch: String,
     registry_revision: u64,
     sources: HashMap<String, SourceRecord>,
@@ -296,6 +314,12 @@ impl BrowserControlService {
         let (source_changed, _) = watch::channel(0);
         Self {
             inner: Mutex::new(BrowserControlInner {
+                policy: BrowserAutomationPolicy {
+                    automation_enabled: true,
+                    authorization_mode: AuthorizationMode::Automatic,
+                    allow_page_creation: true,
+                    revision: 0,
+                },
                 registry_epoch: mint_entity_id("bep"),
                 registry_revision: 0,
                 sources: HashMap::new(),
@@ -766,6 +790,28 @@ impl BrowserControlService {
         expired_sources.len() + expired_creations.len()
     }
 
+    pub fn apply_automation_policy(
+        &self,
+        policy: BrowserAutomationPolicy,
+    ) -> Result<(), BrowserControlError> {
+        let mut inner = self.lock();
+        if policy.revision < inner.policy.revision {
+            return Err(BrowserControlError::conflict(
+                "BROWSER_REQUEST_CONFLICT",
+                "Browser policy is stale.",
+            ));
+        }
+        if policy.revision != inner.policy.revision {
+            inner.policy = policy;
+            Self::revoke_locked(&mut inner);
+        }
+        Ok(())
+    }
+
+    pub fn access_changes(&self) -> watch::Receiver<u64> {
+        self.lock().access_changed.subscribe()
+    }
+
     pub fn access(&self) -> EmbeddedBrowserAccessView {
         let mut inner = self.lock();
         expire_access_request_if_needed(&mut inner, Utc::now());
@@ -790,9 +836,14 @@ impl BrowserControlService {
             .filter(|value| !value.is_empty());
         let mut inner = self.lock();
         expire_access_request_if_needed(&mut inner, now);
-        if inner.access.active {
+        if inner.access.active
+            || !inner.policy.automation_enabled
+            || inner.policy.authorization_mode == AuthorizationMode::Manual
+        {
             return None;
         }
+        let expected_control_plane_id = expected_control_plane_id
+            .filter(|_| inner.policy.authorization_mode == AuthorizationMode::Automatic);
         if let Some(request_ref) = inner.pending_access_request_ref.clone() {
             let updated = inner
                 .access_requests
@@ -854,6 +905,13 @@ impl BrowserControlService {
         let mut inner = self.lock();
         expire_access_request_if_needed(&mut inner, now);
         let pending_ref = inner.pending_access_request_ref.clone();
+        if !inner.policy.automation_enabled {
+            return Err(BrowserControlError::new(
+                "BROWSER_AUTHORIZATION_REVOKED",
+                "Browser automation is disabled.",
+                403,
+            ));
+        }
         if let Some(request_ref) = request_ref {
             let record = inner.access_requests.get(request_ref);
             let pending = matches!(
@@ -1076,8 +1134,11 @@ impl BrowserControlService {
     }
 
     pub fn revoke_instance_access(&self) -> usize {
+        Self::revoke_locked(&mut self.lock())
+    }
+
+    fn revoke_locked(mut inner: &mut BrowserControlInner) -> usize {
         let now = Utc::now();
-        let mut inner = self.lock();
         let cancelled = inner
             .pending_access_request_ref
             .take()
@@ -1379,6 +1440,13 @@ impl BrowserControlService {
     ) -> Result<EmbeddedBrowserCreationView, BrowserControlError> {
         let now = Utc::now();
         let mut inner = self.lock();
+        if !inner.policy.automation_enabled || !inner.policy.allow_page_creation {
+            return Err(BrowserControlError::new(
+                "BROWSER_OPERATION_UNSUPPORTED",
+                "Browser page creation is disabled by policy.",
+                403,
+            ));
+        }
         expire_active_creations(&mut inner, now);
         if inner
             .creations
@@ -2206,6 +2274,7 @@ impl BrowserControlService {
     pub fn capabilities(&self) -> EmbeddedBrowserChannelCapabilities {
         let mut capabilities = EmbeddedBrowserChannelCapabilities::supported();
         capabilities.target_cdp = true;
+        capabilities.automation_policy = Some(true);
         capabilities
     }
 
@@ -3012,6 +3081,55 @@ fn rfc3339(value: DateTime<Utc>) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn browser_policy_revokes_and_restricts_automation() {
+        let service = BrowserControlService::new();
+        service.grant_instance_access();
+        let token = service.issue_cdp_token("session_1").unwrap().0;
+        let disabled = super::BrowserAutomationPolicy {
+            automation_enabled: false,
+            authorization_mode: super::AuthorizationMode::Automatic,
+            allow_page_creation: false,
+            revision: 1,
+        };
+        service.apply_automation_policy(disabled).unwrap();
+        assert!(service.validate_cdp_token(&token).is_none());
+        assert!(service.grant_instance_access_with(None, None).is_err());
+        assert!(service.request_instance_access("session_1").is_none());
+        let approval = super::BrowserAutomationPolicy {
+            automation_enabled: true,
+            authorization_mode: super::AuthorizationMode::Approval,
+            revision: 2,
+            ..disabled
+        };
+        service.apply_automation_policy(approval).unwrap();
+        assert!(!service.access().active);
+        assert!(service
+            .request_instance_access_for("session_1", Some("panel"))
+            .unwrap()
+            .expected_control_plane_id
+            .is_none());
+        let manual = super::BrowserAutomationPolicy {
+            authorization_mode: super::AuthorizationMode::Manual,
+            revision: 3,
+            ..approval
+        };
+        service.apply_automation_policy(manual).unwrap();
+        assert!(service.access().pending_request.is_none());
+        assert!(service.request_instance_access("session_1").is_none());
+        service.grant_instance_access();
+        service.apply_automation_policy(manual).unwrap();
+        assert!(service.access().active);
+        assert!(service.apply_automation_policy(disabled).is_err());
+        assert_eq!(
+            service
+                .request_creation("session_1", "about:blank", None)
+                .unwrap_err()
+                .code,
+            "BROWSER_OPERATION_UNSUPPORTED"
+        );
+    }
+
     use super::*;
     use std::sync::Arc;
 

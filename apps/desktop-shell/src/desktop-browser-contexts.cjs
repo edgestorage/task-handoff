@@ -80,6 +80,18 @@ class DesktopBrowserContextManager {
     }
   }
 
+  async clearSiteData(input) {
+    const { contextId } = await this.prepare(input);
+    try {
+      const reference = this.references.get(contextId);
+      if (!reference || reference.senderId !== input.senderId) throw browserContextCancelled();
+      const { browserSession } = reference.context;
+      await Promise.all([browserSession.clearStorageData(), browserSession.clearCache()]);
+    } finally {
+      await this.release(contextId, input.senderId);
+    }
+  }
+
   async acquireContext(input) {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       await this.contextDisposals.get(input.key);

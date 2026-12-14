@@ -30,6 +30,8 @@ import { remoteDesktopAvailable } from "../remoteDesktopCapability";
 import { CLOSE_SESSION_REMOTE_DESKTOP_EVENT, OPEN_SESSION_REMOTE_DESKTOP_EVENT, type CloseSessionRemoteDesktopDetail, type OpenSessionRemoteDesktopDetail } from "./sessionRemoteDesktopEvents";
 import { ensureBrowserPageSlot, type BrowserPageSurface, type BrowserTabSlot } from "./browserPageTabs";
 import { normalizeBrowserFaviconUrl } from "../shared/browserFavicon.ts";
+import { restorableBrowserUrls, useBrowserPreferences } from "./browserPreferences";
+import { useStorage } from "@vueuse/core";
 import { thMiniAppTabRenderMode, thMiniAppTabSource, syncThMiniAppTabSources } from "./thMiniAppTabs";
 export type { BrowserPageSurface } from "./browserPageTabs";
 import {
@@ -147,6 +149,9 @@ export function useActiveInstanceSessions({
   const repositorySessionTabs = reactive<Record<string, SessionTab[]>>({});
   const browserPages = reactive<Record<string, BrowserPageRecord[]>>({});
   const browserTabSlots = reactive<Record<string, BrowserTabSlot[]>>({});
+  const browserPreferences = useBrowserPreferences();
+  const savedTabs = useStorage<Record<string, string[]>>("taskhandoff.browser.restore", {}, undefined, { writeDefaults: false });
+  const restoredInstances = new Set<string>();
   const remoteDesktopSessionTabs = reactive<Record<string, SessionTab[]>>(loadRemoteDesktopSessionTabs(t));
   const thMiniAppSessionTabs = reactive<Record<string, SessionTab[]>>({});
   const thMiniAppCatalogSessionTabs = reactive<Record<string, SessionTab>>({});
@@ -1091,6 +1096,24 @@ export function useActiveInstanceSessions({
     }
   }
 
+  watch(() => [activeInstance.value?.id, browserPreferences.value.restore, launchableApps.value.some(app => app.id === EMBEDDED_BROWSER_APP_ID)] as const, ([id, restore, supported]) => {
+    if (!restore) {
+      savedTabs.value = {};
+      return;
+    }
+    if (!id || !supported || restoredInstances.has(id)) return;
+    restoredInstances.add(id);
+    if (browserTabSlots[id]?.length) return;
+    for (const url of restorableBrowserUrls(savedTabs.value[id])) openBrowserTab(id, url, { activate: false });
+  }, { immediate: true });
+  watch([browserPages, () => browserPreferences.value.restore], () => {
+    if (!browserPreferences.value.restore) return;
+    for (const [id, pages] of Object.entries(browserPages)) {
+      const urls = restorableBrowserUrls(pages.map(page => page.currentUrl));
+      if (urls.length) savedTabs.value[id] = urls;
+      else delete savedTabs.value[id];
+    }
+  }, { deep: true });
   watch(remoteDesktopSessionTabs, (tabs) => persistRemoteDesktopSessionTabs(tabs), { deep: true });
 
   return {

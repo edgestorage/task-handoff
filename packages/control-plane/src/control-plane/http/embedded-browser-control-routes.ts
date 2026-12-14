@@ -65,6 +65,56 @@ type ProxyHttpInit = { method?: string; headers?: Record<string, string>; body?:
 export function registerEmbeddedBrowserControlRoutes(options: RegisterEmbeddedBrowserControlRoutesOptions) {
   const { app, service, auth, authorizationConnections, events } = options;
   const access = options.access || new EmbeddedBrowserChannelAccessService();
+  const syncing = new Map<string, Promise<void>>();
+  type BrowserInstance = { id: string; capabilities?: unknown };
+  const policyBlocked = () => Object.assign(new Error("Browser automation is disabled or requires an instance update."), {
+    statusCode: 403, code: "BROWSER_AUTOMATION_DISABLED",
+  });
+  const synchronize = async (instance: BrowserInstance, background = false) => {
+    const policy = service.browserPolicy.get();
+    if (!policy.revision) return;
+    const capabilities = controlledInstanceEmbeddedBrowserChannelCapabilities(instance.capabilities);
+    if (!capabilities.supported) return;
+    const restricted = !policy.automationEnabled || !policy.allowPageCreation || policy.authorizationMode !== "automatic";
+    if (!capabilities.automationPolicy && restricted && !background) throw policyBlocked();
+    const key = `${instance.id}:${policy.revision}`;
+    const pending = syncing.get(key);
+    if (pending) return pending;
+    const task = (async () => {
+      const headers = {
+        "x-task-handoff-control-plane-id": service.proxyPrivateStore.controlPlaneId(),
+        "x-task-handoff-user-id": "system:browser-policy",
+      };
+      if (!capabilities.automationPolicy) {
+        // Compatibility for v0.0.73: older instances cannot enforce a restrictive policy.
+        if (!restricted) return;
+        access.closeInstance(instance.id);
+        await readProxyData(await service.proxyInstanceHttp(instance.id, "/api/browser-control/access", { method: "DELETE", headers }));
+        return;
+      }
+      if (!policy.automationEnabled) access.closeInstance(instance.id);
+      const result = await service.proxyInstanceHttp(instance.id, "/api/browser-control/policy", {
+        method: "PUT", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(policy),
+      });
+      const ack = z.object({ revision: z.number() }).parse(await readProxyData(result));
+      if (ack.revision !== service.browserPolicy.get().revision) throw policyBlocked();
+    })();
+    syncing.set(key, task);
+    try { await task; } finally { syncing.delete(key); }
+  };
+  const reconcile = (nodeId?: string, instanceId?: string) => {
+    if (!service.browserPolicy.get().revision) return;
+    const nodes = nodeId ? [nodeId] : service.nodes.list().map((node) => node.id);
+    for (const id of nodes) {
+      for (const instance of service.observedInstancesForUpdates(id)) {
+        if ((instanceId && instanceId !== instance.id) || instance.connectionStatus === "offline") continue;
+        void synchronize(instance, true).catch((error) => {
+          access.closeInstance(instance.id);
+          app.log.warn({ err: error, instanceId: instance.id }, "Browser policy not acknowledged");
+        });
+      }
+    }
+  };
 
   const authorizeInstance = async (actor: ControlPlaneUserAuthorizationContext, instanceId: string) => {
     const instance = await service.requireControlledInstance(instanceId, true);
@@ -100,7 +150,8 @@ export function registerEmbeddedBrowserControlRoutes(options: RegisterEmbeddedBr
   app.post("/api/controlled-instances/:id/browser-control/sources", async (request) => {
     const { id } = IdParamsSchema.parse(request.params);
     const actor = requireUserActor(request);
-    await authorizeInstance(actor, id);
+    await synchronize(await authorizeInstance(actor, id));
+    if (!service.browserPolicy.get().automationEnabled) throw policyBlocked();
     const body = EmbeddedBrowserSourceRegistrationRequestSchema.parse(request.body);
     const registered = await proxyData<unknown>(id, actor, "/api/browser-control/sources", {
       method: "POST",
@@ -154,14 +205,15 @@ export function registerEmbeddedBrowserControlRoutes(options: RegisterEmbeddedBr
   app.get("/api/controlled-instances/:id/browser-control/access", async (request) => {
     const { id } = IdParamsSchema.parse(request.params);
     const actor = requireUserActor(request);
-    await authorizeInstance(actor, id);
+    await synchronize(await authorizeInstance(actor, id));
     return { data: EmbeddedBrowserAccessViewSchema.parse(await proxyData(id, actor, "/api/browser-control/access")) };
   });
 
   app.post("/api/controlled-instances/:id/browser-control/access", async (request) => {
     const { id } = IdParamsSchema.parse(request.params);
     const actor = requireUserActor(request);
-    await authorizeInstance(actor, id);
+    await synchronize(await authorizeInstance(actor, id));
+    if (!service.browserPolicy.get().automationEnabled) throw policyBlocked();
     const body = BrowserAccessGrantRequestSchema.parse(request.body ?? {});
     return { data: EmbeddedBrowserAccessViewSchema.parse(await proxyData(id, actor, "/api/browser-control/access", { method: "POST", body: JSON.stringify(body) })) };
   });
@@ -234,6 +286,7 @@ export function registerEmbeddedBrowserControlRoutes(options: RegisterEmbeddedBr
           nodeId: (await service.requireControlledInstance(channelAccess.instanceId, true)).nodeId,
         });
       }
+      if (!service.browserPolicy.get().automationEnabled) throw policyBlocked();
       const close = () => proxySocket.close(4001, "Browser channel authorization ended.");
       releaseAccess = access.track(channelAccess, close);
       releaseAuthorization = authorizationConnections.track(channelAccess.authorization, close);
@@ -260,12 +313,14 @@ export function registerEmbeddedBrowserControlRoutes(options: RegisterEmbeddedBr
   });
 
   events.on((event) => {
+    if (event.type === "node.fleet.updated" && event.topic === "instances") reconcile(event.scope?.nodeId);
     if (!["instance.stopped", "instance.deleted", "instance.restarted"].includes(event.type)) return;
     const payload = event.payload && typeof event.payload === "object" ? event.payload as Record<string, unknown> : {};
     if (typeof payload.instanceId === "string") access.closeInstance(payload.instanceId);
   });
 
-  return access;
+  reconcile();
+  return { access, reconcile };
 }
 
 function instanceChannelHeaders(

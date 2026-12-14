@@ -71,6 +71,8 @@ const EVENT_PERMISSION_PREFIXES: ReadonlyArray<readonly [string, ControlPlanePer
   ["cloud-node-relay", "settings:manage"],
   ["desktop-turn.", "settings:manage"],
   ["desktop-connection-options.", "instances:interactive"],
+  ["browser.policy.changed", "instances:interactive"],
+  ["browser.access.", "instances:interactive"],
 ];
 
 /** Events are a read surface. Unknown families fail closed instead of inheriting a broad allow. */
@@ -190,6 +192,7 @@ function apiRouteAuthorization(method: string, path: string): { action: ControlP
       return { action: management ? "update" : "interactive-access", resource: { type: "instance" } };
     }
     if (/^\/api\/controlled-instances\/[^/]+\/(?:shell|browser-access)$/.test(path)) return { action: "interactive-access", resource: { type: "instance" } };
+    if (/^\/api\/controlled-instances\/[^/]+\/browser-control\//.test(path)) return { action: "interactive-access", resource: { type: "instance" } };
     if (/\/apps\/sessions\/[^/]+\/access$/.test(path)) return { action: "interactive-access", resource: { type: "app-session" } };
     if (method === "GET" && /\/apps\/sessions\/[^/]+\/terminal-snapshot$/.test(path)) {
       return { action: "read", resource: { type: "app-session" } };

@@ -3,6 +3,7 @@ import test from "node:test";
 import Fastify from "fastify";
 import { registerEmbeddedBrowserControlRoutes } from "../src/control-plane/http/embedded-browser-control-routes.ts";
 import { setControlPlaneRequestActor } from "../src/control-plane/http/request-actor.ts";
+import { defaultBrowserAutomationPolicy } from "@task-handoff/protocol/embedded-browser-control";
 
 const actor = {
   type: "user" as const,
@@ -16,7 +17,7 @@ const actor = {
   requiresPasswordChange: false,
 };
 
-function targetCdpInstance(targetCdp = true) {
+function targetCdpInstance(targetCdp = true, automationPolicy = false) {
   return {
     id: "inst_1",
     nodeId: "node_1",
@@ -29,6 +30,7 @@ function targetCdpInstance(targetCdp = true) {
           drivers: ["electron-page-cdp"],
           pageHosts: ["renderer-webview", "main-page-pool"],
           targetCdp,
+          ...(automationPolicy ? { automationPolicy } : {}),
         },
       },
     },
@@ -45,7 +47,7 @@ function errorResponse(error: Record<string, unknown>, status = 409) {
   return { status, headers: Object.fromEntries(response.headers), body: response.body };
 }
 
-async function harness(capabilities = targetCdpInstance(), downstream?: (route: string, init: Record<string, unknown>) => unknown) {
+async function harness(capabilities = targetCdpInstance(), downstream?: (route: string, init: Record<string, unknown>) => unknown, policy = defaultBrowserAutomationPolicy) {
   const app = Fastify({ logger: false });
   app.setErrorHandler((error, _request, reply) => {
     const record = error as { statusCode?: number; code?: string; message?: string; details?: unknown };
@@ -60,6 +62,9 @@ async function harness(capabilities = targetCdpInstance(), downstream?: (route: 
   app.addHook("onRequest", async (request) => setControlPlaneRequestActor(request, actor));
   const calls: Array<{ route: string; init: Record<string, unknown> }> = [];
   const service = {
+    browserPolicy: { get: () => policy },
+    nodes: { list: () => [] },
+    observedInstancesForUpdates: () => [capabilities],
     async requireControlledInstance() {
       return capabilities;
     },
@@ -69,7 +74,7 @@ async function harness(capabilities = targetCdpInstance(), downstream?: (route: 
       return downstream ? downstream(route, init) : jsonResponse({});
     },
   };
-  registerEmbeddedBrowserControlRoutes({
+  const { reconcile } = registerEmbeddedBrowserControlRoutes({
     app,
     service: service as never,
     auth: { enabled: () => false } as never,
@@ -77,8 +82,27 @@ async function harness(capabilities = targetCdpInstance(), downstream?: (route: 
     events: { on: () => undefined } as never,
   });
   await app.ready();
-  return { app, calls };
+  return { app, calls, reconcile };
 }
+
+test("a disabled policy is applied before access and forbids grants even from an old panel", async context => {
+  const policy = { ...defaultBrowserAutomationPolicy, automationEnabled: false, revision: 3 };
+  const { app, calls } = await harness(targetCdpInstance(true, true), () => jsonResponse({ revision: 3 }), policy);
+  context.after(() => app.close());
+  const response = await app.inject({ method: "POST", url: "/api/controlled-instances/inst_1/browser-control/access", payload: {} });
+  assert.equal(response.statusCode, 403);
+  assert.deepEqual(calls.map(call => call.route), ["/api/browser-control/policy"]);
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), policy);
+});
+
+test("v0.0.73 receives revocation on reconnect, not on every access read", async context => {
+  const { app, calls, reconcile } = await harness(targetCdpInstance(), undefined, { ...defaultBrowserAutomationPolicy, automationEnabled: false, revision: 1 });
+  context.after(() => app.close());
+  reconcile("node_1");
+  const response = await app.inject({ method: "GET", url: "/api/controlled-instances/inst_1/browser-control/access" });
+  assert.equal(response.statusCode, 403);
+  assert.deepEqual(calls.map(call => [call.route, call.init.method]), [["/api/browser-control/access", "DELETE"]]);
+});
 
 test("creation context GET forwards the caller source and verifies targetCdp capability", async (t) => {
   const snapshot = {

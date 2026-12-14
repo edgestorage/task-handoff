@@ -1139,6 +1139,8 @@ pub struct EmbeddedBrowserChannelCapabilities {
     pub page_hosts: Vec<EmbeddedBrowserPageHost>,
     #[serde(default)]
     pub target_cdp: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automation_policy: Option<bool>,
 }
 
 impl EmbeddedBrowserChannelCapabilities {
@@ -1150,6 +1152,7 @@ impl EmbeddedBrowserChannelCapabilities {
             drivers: Vec::new(),
             page_hosts: Vec::new(),
             target_cdp: false,
+            automation_policy: None,
         }
     }
 
@@ -1166,6 +1169,7 @@ impl EmbeddedBrowserChannelCapabilities {
             // Protocol exposes the optional flag; the actual instance advertises
             // it only after the browser-level bridge is implemented.
             target_cdp: false,
+            automation_policy: None,
         }
     }
 }
@@ -1800,6 +1804,7 @@ pub fn normalize_embedded_browser_channel_capabilities(
         drivers,
         page_hosts,
         target_cdp: record.get("targetCdp").and_then(Value::as_bool) == Some(true),
+        automation_policy: record.get("automationPolicy").and_then(Value::as_bool),
     }
 }
 

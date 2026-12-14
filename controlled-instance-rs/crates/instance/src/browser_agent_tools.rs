@@ -87,6 +87,12 @@ pub async fn invoke(
         }
     }
 
+    if !state.browser_control.access().active {
+        return Err(tool_error(
+            "BROWSER_AUTHORIZATION_REQUIRED",
+            "Browser automation requires manual authorization or is disabled by policy.",
+        ));
+    }
     if state.browser_control.list_sources().is_empty() {
         state.browser_control.request_cdp_source_ensure();
         crate::browser_control_routes::publish_browser_events(state);

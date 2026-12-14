@@ -101,6 +101,7 @@
             variant="ghost"
             size="icon"
             class="embedded-browser-agent-access"
+            :disabled="policy?.automationEnabled === false"
             :class="{ 'embedded-browser-agent-access-active': browserControlAccess.active }"
             :title="agentAccessTitle"
             :aria-label="agentAccessTitle"
@@ -114,7 +115,7 @@
               <strong><Bot :size="15" aria-hidden="true" />{{ agentAccessTitle }}</strong>
               <Badge variant="outline" class="embedded-browser-agent-access-state" :data-active="browserControlAccess.active">
                 <span class="embedded-browser-agent-access-state-dot" aria-hidden="true" />
-                {{ t(browserControlAccess.active ? "sessions.browser.agentAccessActive" : "sessions.browser.agentAccessInactive") }}
+                {{ t(!accessConfirmed ? "settings.browser.unknown" : browserControlAccess.active ? "sessions.browser.agentAccessActive" : "sessions.browser.agentAccessInactive") }}
               </Badge>
             </div>
             <p>{{ agentAccessHint }}</p>
@@ -122,13 +123,13 @@
               size="sm"
               class="embedded-browser-agent-access-action"
               :variant="browserControlAccess.active ? 'outline' : 'default'"
-              :disabled="agentAccessBusy || agentAccessLoading"
+              :disabled="agentAccessBusy || agentAccessLoading || !accessConfirmed"
               @click="browserControlAccess.active ? revokeBrowserControlAccessForInstance() : grantBrowserControlAccessForInstance()"
             >
               {{ t(browserControlAccess.active ? "sessions.browser.agentAccessRevoke" : "sessions.browser.agentAccessGrant") }}
             </Button>
           </div>
-          <section v-if="!creationContextUnsupported" class="embedded-browser-creation-context">
+          <section v-if="!creationContextUnsupported && policy?.allowPageCreation !== false" class="embedded-browser-creation-context">
             <div class="embedded-browser-creation-context-head">
               <strong class="embedded-browser-creation-context-title">{{ t("sessions.browser.creationContextLabel") }}</strong>
               <div class="embedded-browser-creation-context-value">
@@ -302,7 +303,7 @@
           </div>
           <p v-else class="embedded-browser-start-empty">{{ t("sessions.browser.noPinned") }}</p>
         </section>
-        <section class="embedded-browser-start-section">
+        <section v-if="preferences.recent" class="embedded-browser-start-section">
           <div class="embedded-browser-start-heading"><h2>{{ t("sessions.browser.recent") }}</h2><button v-if="recent.length" type="button" class="embedded-browser-clear" @click="clearRecent">{{ t("sessions.browser.clearRecent") }}</button></div>
           <div v-if="recent.length" class="embedded-browser-start-list"><button v-for="item in recent" :key="item.url" type="button" class="embedded-browser-recent-item" @click="navigate(item.url)"><span>{{ item.title || item.url }}</span><small>{{ item.url }}</small></button></div>
           <p v-else class="embedded-browser-start-empty">{{ t("sessions.browser.noRecent") }}</p>
@@ -382,6 +383,8 @@ import BrowserTabIcon from "../shared/BrowserTabIcon.vue";
 import { firstBrowserFaviconUrl } from "../shared/browserFavicon.ts";
 import { normalizeDesktopBrowserUrl } from "./browserAddressSuggestions";
 import { useBrowserStartPageData } from "./useBrowserStartPageData";
+import { useBrowserPreferences, validBrowserPreferenceUrl } from "./browserPreferences";
+import { useControlPlaneSettingsQuery } from "../../../api/queries";
 import { translateApiError } from "../../../i18n/apiError";
 import { showControlPlaneToast } from "../useControlPlaneToasts";
 import {
@@ -395,6 +398,7 @@ type GuestWebView = HTMLElement & {
   getURL(): string;
   getTitle?(): string;
   getWebContentsId?(): number;
+  setZoomFactor?(factor: number): void;
   canGoBack(): boolean;
   canGoForward(): boolean;
   goBack(): void;
@@ -454,6 +458,7 @@ const browserSourceRef = ref<string>();
 const pagesOpen = ref(false);
 const agentAccessOpen = ref(false);
 const browserControlAccess = ref<EmbeddedBrowserAccessView>({ active: false, revision: 0 });
+const accessConfirmed = ref(false);
 const agentAccessLoading = ref(false);
 const agentAccessBusy = ref(false);
 let agentAccessRequestRevision = 0;
@@ -483,6 +488,10 @@ const defaultCreationOffline = computed(() => Boolean(creationContext.value?.def
 const currentPageKey = computed(() => props.pageKey || "");
 const loading = ref(false);
 const { pinned, recent, update: updateStartPageData } = useBrowserStartPageData(() => props.instanceId);
+const preferences = useBrowserPreferences();
+const settings = useControlPlaneSettingsQuery();
+const policy = computed(() => settings.data.value?.embeddedBrowser);
+watch(policy, value => { if (value?.automationEnabled === false) agentAccessOpen.value = false; });
 const localSessionKey = props.pageKey?.trim() || `embedded-browser:${createBrowserUuid()}`;
 const deviceScalerStyle = computed(() => deviceMode.value
   ? {
@@ -504,7 +513,8 @@ const deviceGuestStyle = computed<CSSProperties>(() => (
     ? { transform: `scale(${hostZoomFactor.value})`, transformOrigin: "top left" }
     : {}
 ));
-const showStartPage = ref(true);
+const blankTab = preferences.value.newTab === "blank" && !props.creationRef;
+const showStartPage = ref(!blankTab);
 const pinnedDialogOpen = ref(false);
 const pinnedName = ref("");
 const pinnedUrl = ref("");
@@ -913,7 +923,7 @@ async function establishContext() {
   bindGuest();
   state.value = "ready";
   startContextHeartbeat(result.contextId);
-  const initialUrl = props.initialUrl?.trim();
+  const initialUrl = props.initialUrl?.trim() || (!props.creationRef && preferences.value.newTab === "custom" && validBrowserPreferenceUrl(preferences.value.homeUrl) ? preferences.value.homeUrl : undefined);
   if (!initialUrl || initialUrl === "about:blank") {
     logDesktopBrowserDiagnostic("browser start page ready", props.instanceId);
     publishTabPatch({ status: "running" });
@@ -1118,7 +1128,7 @@ function bindGuest() {
   if (!view) return;
   const sync = () => {
     const url = view.getURL();
-    if ((!url || url === "about:blank") && !suppressBlankNavigation && !pendingNavigation.value && !loading.value) showStartPage.value = true;
+    if ((!url || url === "about:blank") && !suppressBlankNavigation && !pendingNavigation.value && !loading.value) showStartPage.value = !blankTab;
     if (!url || url === "about:blank") {
       address.value = "";
       publishTabPatch({ url: "about:blank" });
@@ -1209,9 +1219,15 @@ function waitForGuestReady() {
   ]);
 }
 
+function applyBrowserZoom() {
+  guest.value?.setZoomFactor?.(deviceMode.value ? 1 : preferences.value.zoom / 100);
+}
+watch([() => preferences.value.zoom, deviceMode], () => { if (guestDomReady) applyBrowserZoom(); });
+
 function handleGuestDomReady() {
   applyBackgroundThrottling();
   scheduleGuestRegistration("dom-ready");
+  applyBrowserZoom();
   if (guestDomReady) return;
   guestDomReady = true;
   // Popup tabs mount their webview after the initial component tick. Bind here
@@ -1261,6 +1277,7 @@ async function dispatchPendingNavigation(sequence: number) {
 }
 
 function addRecent(url: string, title: string) {
+  if (!preferences.value.record) return;
   updateStartPageData({ recent: [{ url, title, visitedAt: Date.now() }, ...recent.value.filter((item) => item.url !== url)] });
 }
 function addPinned() {
@@ -1300,10 +1317,13 @@ async function refreshBrowserControlAccess() {
   agentAccessLoading.value = true;
   try {
     const access = await getBrowserControlAccess(props.instanceId);
-    if (revision === agentAccessRequestRevision) browserControlAccess.value = access;
+    if (revision === agentAccessRequestRevision) {
+      browserControlAccess.value = access;
+      accessConfirmed.value = true;
+    }
   } catch {
     if (revision === agentAccessRequestRevision) {
-      browserControlAccess.value = { active: false, revision: browserControlAccess.value.revision };
+      accessConfirmed.value = false;
     }
   } finally {
     if (revision === agentAccessRequestRevision) agentAccessLoading.value = false;
@@ -1329,8 +1349,7 @@ async function revokeBrowserControlAccessForInstance() {
   agentAccessBusy.value = true;
   try {
     await revokeBrowserControlAccess(props.instanceId);
-    browserControlAccess.value = { active: false, revision: browserControlAccess.value.revision + 1 };
-    await refreshBrowserCreationContext();
+    await Promise.all([refreshBrowserControlAccess(), refreshBrowserCreationContext()]);
     showControlPlaneToast(t("sessions.browser.agentAccessRevoked"), "success");
   } catch (error) {
     showControlPlaneToast(translateApiError(error, t, t("sessions.browser.agentAccessFailed")), "error");

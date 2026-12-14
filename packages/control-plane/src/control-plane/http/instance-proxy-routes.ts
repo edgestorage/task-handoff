@@ -198,6 +198,7 @@ function proxyHeaders(headers: Record<string, unknown>) {
       .flatMap(([key, value]) => {
         const lower = key.toLowerCase();
         if (PROXY_HOP_BY_HOP_HEADERS.has(lower) || lower === "authorization" || typeof value === "undefined") return [];
+        if (lower === "x-task-handoff-control-plane-id" || lower === "x-task-handoff-user-id") return [];
         const text = Array.isArray(value) ? value.join(", ") : String(value);
         if (lower !== "cookie") return [[key, text]];
         const forwarded = withoutControlPlaneSessionCookie(text);

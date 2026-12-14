@@ -338,6 +338,7 @@ export function useControlPlaneEvents(input: {
         // Every mounted browser surface refetches its authoritative snapshot.
         dispatchBrowserCreationEvent(BROWSER_CREATION_CONTEXT_CHANGED_EVENT, {});
         dispatchBrowserCreationEvent(BROWSER_ACCESS_REQUEST_CHANGED_EVENT, {});
+        void queryClient.invalidateQueries({ queryKey: controlPlaneQueryKeys.settings });
         for (const descriptor of hello.streams.filter((stream) => !instanceId || stream.instanceId === instanceId)) {
           if (descriptor.topic === "app.sessions") void input.appSessions.recoverDescriptor(descriptor);
           if (descriptor.topic === "ai.sessions") void input.aiSessions.recoverDescriptor(descriptor);
@@ -348,6 +349,7 @@ export function useControlPlaneEvents(input: {
       // approval center even while another instance detail is open.
       const events = normalizedEvents(message).filter((event) =>
         event.type === "browser.access.request.changed"
+        || event.type === "browser.access.changed"
         || event.type === "browser.cdp-access.source-ensure-requested"
         || !instanceId
         || !eventInstanceId(event)
@@ -381,6 +383,11 @@ export function useControlPlaneEvents(input: {
         instanceId: eventInstanceId(event),
         payload: event.payload,
       });
+      return true;
+    }
+    if (event.type === "browser.policy.changed") {
+      void queryClient.invalidateQueries({ queryKey: controlPlaneQueryKeys.settings });
+      dispatchBrowserCreationEvent(BROWSER_ACCESS_REQUEST_CHANGED_EVENT, {});
       return true;
     }
     if (event.type === "browser.access.changed") {

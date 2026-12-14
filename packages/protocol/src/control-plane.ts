@@ -1,5 +1,5 @@
 import { RemoteDesktopCapabilitiesSchema, normalizeRemoteDesktopCapabilities, unsupportedRemoteDesktopCapabilities, type RemoteDesktopCapabilities } from "./remote-desktop.ts";
-import { EmbeddedBrowserChannelCapabilitiesSchema, normalizeEmbeddedBrowserChannelCapabilities, unsupportedEmbeddedBrowserChannelCapabilities, type EmbeddedBrowserChannelCapabilities } from "./embedded-browser-control.ts";
+import { BrowserAutomationPolicySchema, EmbeddedBrowserChannelCapabilitiesSchema, normalizeEmbeddedBrowserChannelCapabilities, unsupportedEmbeddedBrowserChannelCapabilities, type EmbeddedBrowserChannelCapabilities } from "./embedded-browser-control.ts";
 import { z } from "zod";
 import {
   ThctlInstanceConnectionsCapabilitiesSchema,
@@ -4413,6 +4413,7 @@ export function isValidCommandTrigger(value: string) {
 export const CommandTriggerSchema = z.string().refine(isValidCommandTrigger, "Command trigger must be one printable non-alphanumeric character other than \\.");
 
 export const ControlPlaneSettingsSchema = z.object({
+  embeddedBrowser: BrowserAutomationPolicySchema.optional(),
   publicBaseUrl: TrimmedTextSchema.max(2048).optional(),
   updateChannel: UpdateChannelSchema.default("stable"),
   mentionTrigger: MentionTriggerSchema.default(DEFAULT_MENTION_TRIGGER),
@@ -4423,6 +4424,7 @@ export const ControlPlaneSettingsSchema = z.object({
 });
 
 export const UpdateControlPlaneSettingsSchema = z.object({
+  embeddedBrowser: BrowserAutomationPolicySchema.optional(),
   publicBaseUrl: TrimmedTextSchema.max(2048).optional(),
   updateChannel: UpdateChannelSchema.optional(),
   mentionTrigger: MentionTriggerSchema.optional(),
@@ -4433,6 +4435,7 @@ export const UpdateControlPlaneSettingsSchema = z.object({
 export function sanitizeStoredControlPlaneSettings(value: unknown, defaults: { diagnosticLogs?: boolean } = {}) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
   const record = { ...(value as Record<string, unknown>) };
+  delete record.embeddedBrowser;
   if (typeof record.mentionTrigger !== "string" || !isValidMentionTrigger(record.mentionTrigger)) {
     record.mentionTrigger = DEFAULT_MENTION_TRIGGER;
   }

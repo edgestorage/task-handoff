@@ -541,6 +541,15 @@ function repositoryFor(db: any, close: () => Promise<void>, inTransaction = fals
       revisions: schema.triggerCatalogRevisions,
       changes: schema.triggerCatalogChanges,
     }),
+    browserPolicy: {
+      async get() {
+        const [row] = await db.select().from(schema.metadata).where(eq(schema.metadata.key, "embedded_browser")).limit(1);
+        return row?.value;
+      },
+      async put(value) {
+        await db.insert(schema.metadata).values({ key: "embedded_browser", value }).onConflictDoUpdate({ target: schema.metadata.key, set: { value } });
+      },
+    },
     desktopTurn: {
       async get() {
         const rows = await db.select().from(schema.metadata).where(eq(schema.metadata.key, "desktop_turn")).limit(1);

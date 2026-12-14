@@ -109,6 +109,7 @@ export type ControlPlaneSettings = {
   mentionTrigger: string;
   commandTrigger: string;
   diagnosticLogs: boolean;
+  embeddedBrowser?: import("@task-handoff/protocol/embedded-browser-control").BrowserAutomationPolicy;
 };
 
 export type CloudConnectivity = {

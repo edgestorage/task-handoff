@@ -1,4 +1,5 @@
 import { DesktopTurnSettingsService } from "../remote-desktop/turn-settings.ts";
+import { BrowserPolicyStore } from "../instances/browser-policy.ts";
 import type { DesktopManagedOperation } from "@task-handoff/runtime-shared/remote-desktop-managed";
 import {
   CONTROL_PLANE_PROTOCOL_VERSION,
@@ -388,6 +389,7 @@ export class ControlPlaneService {
   private readonly marketCatalogRemote: RemoteMarketCatalogProvider | undefined;
   private marketCatalogRefreshTimer: NodeJS.Timeout | undefined;
   readonly desktopTurn: DesktopTurnSettingsService;
+  readonly browserPolicy: BrowserPolicyStore;
   readonly gitCredentials: ControlPlaneGitCredentialService;
   private readonly chatBridgeService: ChatBridgeService;
   private readonly chatSessionService: ChatSessionService;
@@ -418,6 +420,7 @@ export class ControlPlaneService {
   constructor(paths: ControlPlaneStorePaths, options: ControlPlaneServiceOptions = {}) {
     if (!options.database || !options.secrets) throw new Error("Control Plane database and secret envelope service are required.");
     this.desktopTurn = new DesktopTurnSettingsService(options.database.desktopTurn, options.secrets);
+    this.browserPolicy = new BrowserPolicyStore(options.database.browserPolicy);
     this.paths = paths;
     this.fetchImpl = options.fetchImpl || fetch;
     this.dockerCommandRunner = options.dockerCommandRunner;
@@ -911,6 +914,7 @@ export class ControlPlaneService {
     await this.chatStore.init();
     await this.gitCredentials.init();
     await this.desktopTurn.init();
+    await this.browserPolicy.init();
     this.proxyPrivateStore.init();
     this.proxyPrivateStore.gcNodeCredentials((credential) => {
       const node = this.nodes.get(credential.nodeId);

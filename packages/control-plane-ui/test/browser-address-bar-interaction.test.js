@@ -18,8 +18,8 @@ function compileComponent(path, modules) {
 }
 
 test("the address bar portals local suggestions and keeps focus for keyboard selection", async (context) => {
-  const { window } = new JSDOM('<main id="app"></main><button id="outside">Outside</button>', { pretendToBeVisual: true });
-  for (const key of ["window", "document", "Document", "ShadowRoot", "Node", "NodeFilter", "Element", "HTMLElement", "SVGElement", "MutationObserver", "CustomEvent", "Event", "MouseEvent", "KeyboardEvent"]) {
+  const { window } = new JSDOM('<main id="app"></main><button id="outside">Outside</button>', { pretendToBeVisual: true, url: "https://panel.example/" });
+  for (const key of ["window", "document", "Document", "ShadowRoot", "Node", "NodeFilter", "Element", "HTMLElement", "SVGElement", "MutationObserver", "CustomEvent", "Event", "MouseEvent", "KeyboardEvent", "Storage", "StorageEvent"]) {
     globalThis[key] = window[key];
   }
   for (const key of ["getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"]) globalThis[key] = window[key].bind(window);
@@ -37,6 +37,7 @@ test("the address bar portals local suggestions and keeps focus for keyboard sel
     "../../../components/ui/button": { Button: stub("button") },
     "../../../components/ui/scroll-area": { ScrollArea: stub("div") },
     "./browserAddressSuggestions": await import("../src/apps/control-plane/instance-detail/browserAddressSuggestions.ts"),
+    "./browserPreferences": await import("../src/apps/control-plane/instance-detail/browserPreferences.ts"),
   };
   modules["../../../components/ui/input"] = { Input: compileComponent("components/ui/input/Input.vue", modules) };
   modules["../../../components/ui/popover"] = {
@@ -61,6 +62,7 @@ test("the address bar portals local suggestions and keeps focus for keyboard sel
   } } }));
   app.mount("#app");
   context.after(() => { app.unmount(); window.close(); });
+  assert.deepEqual(errors, []);
 
   const settle = async () => { await vue.nextTick(); await new Promise(resolve => setTimeout(resolve, 0)); await vue.nextTick(); };
   const input = document.querySelector('input[role="combobox"]');
@@ -89,7 +91,7 @@ test("the address bar portals local suggestions and keeps focus for keyboard sel
 
   type("dashboard");
   await settle();
-  assert.deepEqual(options().map(option => option.querySelector("small").textContent), ["http://dashboard/", recent[0].url]);
+  assert.deepEqual(options().map(option => option.querySelector("small").textContent), ["https://www.google.com/search?q=dashboard", recent[0].url]);
   keydown("ArrowDown");
   await settle();
   assert.equal(input.getAttribute("aria-activedescendant"), options()[1].id);

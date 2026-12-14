@@ -1333,6 +1333,12 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
       browserSessions: new Set(),
     };
     browserConnections.add(connection);
+    const unsubscribeAccess = service.subscribe((event) => {
+      if (event.type === "browser.access.changed" && !service.access().active) {
+        close();
+        socket.close(4001, "Browser access revoked.");
+      }
+    });
     const unsubscribeRelay = relay.subscribeCdpEvent((event: BrowserControlCdpEvent) => {
       rememberDefaultExecutionContext(event);
       if (connection.closed) return;
@@ -1374,6 +1380,7 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
       if (connection.closed) return;
       connection.closed = true;
       browserConnections.delete(connection);
+      unsubscribeAccess();
       unsubscribeRelay();
       unsubscribeDownloads();
       const leases = new Map<string, BrowserTargetSession>();
@@ -1470,6 +1477,11 @@ export function registerBrowserCdpBridgeRoutes(options: BrowserCdpBridgeOptions)
     }
     const mainFrameId = await prefetchMainFrameId(lease);
     stopCapturingEarlyMessages();
+    if (!service.validateCdpToken(auth.token)) {
+      await releaseLease(auth.sessionRef, lease.leaseRef, holderRef, "page.access.revoked");
+      socket.close(4001, "Browser access revoked.");
+      return;
+    }
     handlePageSocket({
       socket: socket as never,
       service,
@@ -1515,9 +1527,16 @@ function handlePageSocket(options: PageSocketOptions) {
       ...(event.frameSessionRef ? { sessionId: event.frameSessionRef } : {}),
     });
   });
+  const unsubscribeAccess = service.subscribe((event) => {
+    if (event.type === "browser.access.changed" && !service.access().active) {
+      close();
+      socket.close(4001, "Browser access revoked.");
+    }
+  });
   const close = () => {
     if (closed) return;
     closed = true;
+    unsubscribeAccess();
     unsubscribe();
     void releaseLease(sessionRef, lease.leaseRef, holderRef, "cdp-websocket-closed");
   };
