@@ -112,7 +112,7 @@ test("AI session list supports persistent card and compact-list layouts", () => 
   assert.match(panel, /<DropdownMenuRadioItem[^>]*value="cards"/);
   assert.match(panel, /<DropdownMenuRadioItem[^>]*value="list"/);
   assert.match(panel, /v-if="sessionListLayout === 'list'"[\s\S]*class="session-ai-compact-row"/);
-  assert.match(panel, /<span v-if="session\.unread" class="session-ai-compact-unread"[^>]*>/);
+  assert.match(panel, /<AiSessionMarks[\s\S]{0,300}:unread="session\.unread"/);
   assert.match(panel, /:class="\{ 'is-compact-list': sessionListLayout === 'list' \}"/);
   assert.match(panel, /:data-collapsed="groupSessionsByPath && collapsedPathGroups\[group\.key\] \? 'true' : undefined"/);
   assert.match(panel, /v-if="groupSessionsByPath"[^>]*:model-value="showEmptyPathGroups"/);
@@ -121,7 +121,7 @@ test("AI session list supports persistent card and compact-list layouts", () => 
   assert.match(panel, /watch\(showEmptyPathGroups, \(value\) => \{[\s\S]*localStorage\?\.setItem\(SHOW_EMPTY_PATH_GROUPS_STORAGE_KEY, String\(value\)\)/);
   assert.match(panel, /watch\(sessionListLayout, \(value\) => \{[\s\S]*localStorage\?\.setItem\(SESSION_LIST_LAYOUT_STORAGE_KEY, value\)/);
   assert.match(styles, /\.session-ai-compact-row\s*\{[\s\S]*grid-template-columns: 12px minmax\(0, 1fr\) auto;[\s\S]*gap: 6px;[\s\S]*min-height: 32px;/);
-  assert.match(styles, /\.session-ai-compact-unread\s*\{[\s\S]*justify-self: end;[\s\S]*width: 7px;[\s\S]*height: 7px;[\s\S]*background: var\(--status-info\);/);
+  assert.doesNotMatch(styles, /\.session-ai-compact-unread/);
   assert.match(styles, /\.session-ai-path-group\.is-compact-list\s*\{\s*gap: 2px;/);
   assert.match(styles, /\.session-ai-path-group-collapse-content\s*\{[\s\S]*padding-bottom: 6px;/);
   assert.doesNotMatch(styles, /\.session-ai-path-group\.is-compact-list[^}]*margin-bottom:/);
@@ -197,10 +197,9 @@ test("AI session cards show the agent mark beside the optional terminal-origin m
   assert.match(boardCard, /<AiSessionCardMarks :agent="card\.session\.agent" :creation-source="card\.session\.creationSource" :show-agent="false"/);
   assert.match(styles, /\.session-ai-row:hover :deep\(\.ai-session-card-marks\),[\s\S]*?opacity: 1;/);
   assert.match(boardCard, /\.ai-board-card:hover :deep\(\.ai-session-card-marks\),[\s\S]*?opacity: 1;/);
-  assert.match(styles, /\.ai-session-unread-dot \{[\s\S]*?right: 32px;/);
-  assert.match(styles, /data-app-session-origin="true"\] \.ai-session-unread-dot \{\s*right: 50px;/);
-  assert.match(boardCard, /\.ai-session-unread-dot \{[\s\S]*?right: 32px;/);
-  assert.doesNotMatch(boardCard, /data-app-session-origin="true"\] \.ai-session-unread-dot/);
+  assert.match(boardCard, /<AiSessionMarks[\s\S]{0,300}:unread="card\.session\.unread"/);
+  assert.doesNotMatch(styles, /\.ai-session-unread-dot/);
+  assert.doesNotMatch(boardCard, /\.ai-session-unread-dot/);
   assert.doesNotMatch(originMark, /appSessionId/);
 });
 

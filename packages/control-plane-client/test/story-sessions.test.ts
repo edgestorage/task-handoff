@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { AiSessionHistoryItemSchema, type AiSessionSummary } from "@task-handoff/protocol/ai-sessions";
 import { deriveAiSessionForest } from "@task-handoff/protocol/ai-session-hierarchy";
-import { latestStorySessionForCreation, loadStorySessionHistory, storySessionAttentionByKey, storySessionHistoryTitle, storySessionRootsInForest } from "../src/story-sessions.ts";
+import { latestStorySessionForCreation, loadStorySessionHistory, orderStorySessionRootsByPin, storySessionAttentionByKey, storySessionHistoryTitle, storySessionRootsInForest } from "../src/story-sessions.ts";
 
 const startedAt = "2026-09-04T00:00:00.000Z";
 
@@ -56,6 +56,19 @@ test("Story roots are the newest first and stay scoped to the Story node", () =>
   ), "story-1", ["instance-1"]);
 
   assert.deepEqual(roots.map((root) => root.session.id), ["new", "old"]);
+});
+
+test("Story pin ordering is a stable partition above unpinned roots", () => {
+  const roots = storySessionRootsInForest(forest(
+    session({ id: "new", storyId: "story-1", lastUserMessageAt: "2026-09-04T00:05:00.000Z" }),
+    session({ id: "pinned-old", storyId: "story-1", pinned: true, lastUserMessageAt: "2026-09-04T00:01:00.000Z" }),
+    session({ id: "middle", storyId: "story-1", lastUserMessageAt: "2026-09-04T00:03:00.000Z" }),
+    session({ id: "pinned-middle", storyId: "story-1", pinned: true, lastUserMessageAt: "2026-09-04T00:02:00.000Z" }),
+  ), "story-1", ["instance-1"]);
+
+  assert.deepEqual(orderStorySessionRootsByPin(roots).map((root) => root.session.id), [
+    "pinned-middle", "pinned-old", "new", "middle",
+  ]);
 });
 
 test("closed Story sessions never seed creation defaults", () => {

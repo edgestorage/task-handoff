@@ -7,7 +7,7 @@ import type { ValueStore } from '../platform/secure-storage';
 import type { MobileAiSessionStore } from './store';
 import { mobileMetrics } from '../observability/mobile-metrics';
 
-export type MobileAiSessionAction = 'send' | 'command' | 'approval' | 'interrupt' | 'close' | 'rename' | 'mark-unread' | 'color-tag' | 'goal' | 'fork' | 'model-selection' | 'reasoning-effort' | 'queue-steer' | 'queue-retry' | 'queue-remove' | 'queue-edit' | 'queue-reorder' | 'queue-pause';
+export type MobileAiSessionAction = 'send' | 'command' | 'approval' | 'interrupt' | 'close' | 'rename' | 'mark-unread' | 'color-tag' | 'pin' | 'goal' | 'fork' | 'model-selection' | 'reasoning-effort' | 'queue-steer' | 'queue-retry' | 'queue-remove' | 'queue-edit' | 'queue-reorder' | 'queue-pause';
 export type MobileAiSessionGoalCommand = 'pause' | 'resume' | 'clear';
 export type MobileAiSessionGoalEdit = `edit ${string}`;
 export type MobileAiSessionSendOptions = { idempotent?: boolean } & Partial<Pick<AiSessionMessageRefInput, 'mentions' | 'references'>>;
@@ -51,6 +51,19 @@ export class MobileAiSessionActionCoordinator {
       if (!observed) await this.recover(instanceId).catch(() => undefined);
       return result;
     }, () => String(isSelected()));
+  }
+
+  async setPinned(instanceId: string, sessionId: string, pinned: boolean) {
+    const isPinned = () => this.store.session(this.controlPlaneId, instanceId, sessionId)?.pinned === true;
+    return this.run(instanceId, sessionId, 'pin', undefined, async () => {
+      const result = await this.client.aiSessions.setPinned(instanceId, sessionId, pinned);
+      const observed = await waitForAiSessionAuthority(
+        () => isPinned() === pinned,
+        (notify) => this.store.subscribeSession(this.controlPlaneId, instanceId, sessionId, notify),
+      );
+      if (!observed) await this.recover(instanceId).catch(() => undefined);
+      return result;
+    }, () => String(isPinned()));
   }
 
   async send(instanceId: string, sessionId: string, message: string, permissionMode?: AiSessionPermissionMode, attachments: AiSessionMessageAttachmentRef[] = [], mode: AiSessionSendMode = 'auto', options: MobileAiSessionSendOptions = {}) {
@@ -192,9 +205,9 @@ export class MobileAiSessionActionCoordinator {
       });
       mobileMetrics.record('action.error', { action, result: uncertain ? 'unknown' : 'failed' });
       if (uncertain) {
-        await this.recover(action === 'color-tag' ? instanceId : undefined).then(() => {
+        await this.recover(action === 'color-tag' || action === 'pin' ? instanceId : undefined).then(() => {
           if (!this.store.isGeneration(this.controlPlaneId, this.storeGeneration)) return;
-          if (action === 'color-tag' || (!retryUncertain && authoritativeFingerprint() !== before)) this.set(key, { phase: 'idle' });
+          if (action === 'color-tag' || action === 'pin' || (!retryUncertain && authoritativeFingerprint() !== before)) this.set(key, { phase: 'idle' });
         }).catch(() => undefined);
       }
       return { disposition: uncertain ? 'result-unknown' : 'failed', error };
@@ -229,7 +242,7 @@ export class MobileAiSessionActionCoordinator {
     const session = this.store.session(this.controlPlaneId, instanceId, sessionId);
     if (!session) return 'missing';
     if (queueId) return JSON.stringify(session.queue.items.find((item) => item.id === queueId) ?? null);
-    return JSON.stringify({ title: session.title, status: session.status, phase: session.phase, updatedAt: session.updatedAt, unread: session.unread, actions: session.actions, queue: session.queue, modelSelection: session.modelSelection, goal: session.goal });
+    return JSON.stringify({ title: session.title, status: session.status, phase: session.phase, updatedAt: session.updatedAt, unread: session.unread, pinned: session.pinned, actions: session.actions, queue: session.queue, modelSelection: session.modelSelection, goal: session.goal });
   }
 
   private matchingForks(instanceId: string, sessionId: string, throughTurnId: string) {

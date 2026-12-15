@@ -200,7 +200,7 @@ function apiRouteAuthorization(method: string, path: string): { action: ControlP
     // 自定义应用目录可能携带启动环境变量；读取与写入都要求实例 update 权限，不能按普通 read 放开。
     if (/\/apps\/catalog\/custom$/.test(path)) return { action: "update", resource: { type: "instance" } };
     if (path.includes("/ai-sessions")) {
-      if (method === "PUT" && /^\/api\/controlled-instances\/[^/]+\/ai-sessions\/[^/]+\/color-tags\/[^/]+$/.test(path)) return { action: "update", resource: { type: "ai-session" } };
+      if (method === "PUT" && (/^\/api\/controlled-instances\/[^/]+\/ai-sessions\/[^/]+\/color-tags\/[^/]+$/.test(path) || /^\/api\/controlled-instances\/[^/]+\/ai-sessions\/[^/]+\/pinned$/.test(path))) return { action: "update", resource: { type: "ai-session" } };
       if (path.includes("/triggers")) return { action, resource: { type: "trigger-deployment" } };
       if (/\/(?:messages\/[^/]+\/attachments\/[^/]+\/content|turns\/[^/]+\/tool-activity\/[^/]+\/image)$/.test(path)) {
         return { action: "read-file-content", resource: { type: "attachment" } };

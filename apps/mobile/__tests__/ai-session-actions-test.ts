@@ -12,6 +12,7 @@ function client(overrides: Partial<ControlPlaneClient['aiSessions']> = {}) {
     list: jest.fn().mockResolvedValue(snapshot),
     sendMessage: jest.fn().mockResolvedValue({}), approval: jest.fn().mockResolvedValue({}), interrupt: jest.fn().mockResolvedValue({}),
     close: jest.fn().mockResolvedValue({}),
+    setPinned: jest.fn().mockResolvedValue({ sessionId: 'session', disposition: 'updated' }),
     markUnread: jest.fn().mockResolvedValue({ sessionId: 'session', unread: true }),
     executeCommand: jest.fn().mockResolvedValue({ command: 'goal' }),
     rename: jest.fn().mockResolvedValue({ disposition: 'renamed', aiSessionId: 'session', title: 'Renamed' }),
@@ -66,6 +67,29 @@ test('color tag actions block only the pending color and wait for authoritative 
   expect((await red).disposition).toBe('accepted');
   expect((await purple).disposition).toBe('accepted');
   expect(setColorTag).toHaveBeenCalledTimes(2);
+  expect(refresh).not.toHaveBeenCalled();
+});
+
+test('pin actions wait for authoritative data without mutating the local store', async () => {
+  const timestamp = '2026-12-08T00:00:00.000Z';
+  const snapshot = (pinned: boolean, revision: number) => ControlPlaneAiSessionsSchema.parse({
+    updatedAt: timestamp,
+    instances: [{ instanceId: 'instance', streamId: 'stream', revision, aiSessions: { updatedAt: timestamp, sessions: [{
+      id: 'session', agent: 'codex', status: 'idle', phase: 'unknown', startedAt: timestamp, updatedAt: timestamp,
+      ...(pinned ? { pinned: true } : {}),
+    }] } }],
+  });
+  const refresh = jest.fn();
+  const setPinned = jest.fn().mockResolvedValue({ sessionId: 'session', disposition: 'updated' });
+  const store = new MobileAiSessionStore();
+  store.replaceSnapshot('cp', snapshot(false, 1));
+  const coordinator = new MobileAiSessionActionCoordinator('cp', client({ setPinned, refresh }), store);
+  const request = coordinator.setPinned('instance', 'session', true);
+  expect(await coordinator.setPinned('instance', 'session', false)).toEqual({ disposition: 'duplicate-blocked' });
+  expect(store.session('cp', 'instance', 'session')?.pinned).toBeUndefined();
+  store.replaceSnapshot('cp', snapshot(true, 2));
+  expect((await request).disposition).toBe('accepted');
+  expect(setPinned).toHaveBeenCalledWith('instance', 'session', true);
   expect(refresh).not.toHaveBeenCalled();
 });
 

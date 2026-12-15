@@ -1965,6 +1965,7 @@ mod story_prompt_tests {
             story_id: None,
             app_binding_keys: None,
             color_tags: None,
+            pinned: false,
             actions: None,
             active_turn_id: Some("turn-1".to_string()),
             title: None,

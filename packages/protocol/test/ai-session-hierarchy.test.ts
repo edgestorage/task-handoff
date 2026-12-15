@@ -134,3 +134,18 @@ test("filtering retains ancestor paths and retention counts only wholly idle roo
   assert.deepEqual(candidates[0].sessionIds, ["old-child", "old-root"]);
   assert.equal(candidates[0].lastActiveAt, at(4));
 });
+
+test("retention excludes a root tree when any node is pinned", () => {
+  const forest = deriveAiSessionForest([
+    session("pinned-root", "pinned-root", { pinned: true, updatedAt: at(1) }),
+    child("pinned-root-child", "pinned-root-child", "pinned-root", { updatedAt: at(2) }),
+    session("pinned-child-root", "pinned-child-root", { updatedAt: at(3) }),
+    child("pinned-child", "pinned-child", "pinned-child-root", { pinned: true, updatedAt: at(4) }),
+    session("ordinary-root", "ordinary-root", { updatedAt: at(5) }),
+  ]);
+
+  assert.deepEqual(
+    aiSessionRetentionCandidates(forest).map((candidate) => candidate.root.id),
+    ["ordinary-root"],
+  );
+});

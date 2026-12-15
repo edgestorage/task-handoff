@@ -30,6 +30,7 @@ const HISTORY_ITEM_FIELDS = new Set([
   "storyId",
   "title",
   "colorTags",
+  "pinned",
   "userPrompt",
   "lastMessage",
   "cwd",

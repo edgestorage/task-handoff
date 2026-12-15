@@ -37,6 +37,7 @@ fn input(epoch: &str, base: i64, revision: u64) -> Snapshot {
         });
         if revision > 1 {
             record["storyId"] = json!(format!("{epoch}-{revision}"));
+            record["actions"]["setPinned"] = json!(true);
         }
         json!({"runningCount":0,"waitingCount":0,"staleCount":0,"sessions":[record],"updatedAt":at(now)})
     };

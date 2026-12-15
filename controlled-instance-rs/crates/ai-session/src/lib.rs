@@ -30,9 +30,9 @@ use controlled_instance_protocol::{
     ai_session_side_chat_parent_provider_session_id, deserialize_ai_session_color_tags,
     is_ai_session_root_lineage, is_ai_session_side_chat_lineage, AiSessionColorTagDisposition,
     AiSessionCounters, AiSessionGoal, AiSessionHistoryItem, AiSessionLatestTurnRef,
-    AiSessionNextInputSuggestion, AiSessionNextInputSuggestionError, AiSessionQueue,
-    AiSessionSetColorTagResult, AiSessionSummary, AiSessionTagColor, AiSessionsSnapshot,
-    AI_SESSION_SNAPSHOT_LIMIT,
+    AiSessionNextInputSuggestion, AiSessionNextInputSuggestionError, AiSessionPinDisposition,
+    AiSessionQueue, AiSessionSetColorTagResult, AiSessionSetPinnedResult, AiSessionSummary,
+    AiSessionTagColor, AiSessionsSnapshot, AI_SESSION_SNAPSHOT_LIMIT,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -124,6 +124,8 @@ pub use workspace_mentions::{workspace_mention_source, WorkspaceMentionSource};
 pub enum AiSessionStoreError {
     #[error("AI Session is changing lifecycle or does not support color tags.")]
     ColorTagsUnavailable,
+    #[error("AI Session is changing lifecycle or does not support pinning.")]
+    PinnedUnavailable,
     #[error("AI Session id is invalid.")]
     InvalidId,
     #[error("AI Session was not found.")]
@@ -183,6 +185,8 @@ pub struct AiSession {
         skip_serializing_if = "Option::is_none"
     )]
     pub color_tags: Option<Vec<AiSessionTagColor>>,
+    #[serde(default)]
+    pub pinned: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -233,6 +237,23 @@ pub struct AiSession {
     pub next_input_suggestion_error: Option<AiSessionNextInputSuggestionError>,
     #[serde(default)]
     pub unread: bool,
+}
+
+fn ai_session_pin_eligible(story_id: Option<&str>, lineage: Option<&Value>) -> bool {
+    story_id.is_some_and(|story_id| !story_id.trim().is_empty())
+        && is_ai_session_root_lineage(lineage)
+}
+
+fn normalize_ai_session_pin(session: &mut AiSession, current: Option<&AiSession>) {
+    if !ai_session_pin_eligible(session.story_id.as_deref(), session.lineage.as_ref()) {
+        session.pinned = false;
+        return;
+    }
+    session.pinned = match current {
+        Some(current) if current.story_id == session.story_id => current.pinned,
+        Some(_) => false,
+        None => session.pinned,
+    };
 }
 
 impl AiSession {
@@ -311,6 +332,13 @@ impl AiSession {
                 Some(current) => Some(current.color_tags.clone().unwrap_or_default()),
                 None => item.color_tags.clone(),
             },
+            pinned: ai_session_pin_eligible(item.story_id.as_deref(), item.lineage.as_ref())
+                && match previous {
+                    Some(current) => {
+                        current.story_id == item.story_id && current.pinned
+                    }
+                    None => item.pinned,
+                },
             cwd: Some(item.cwd.clone()),
             cwd_folder_id: item.cwd_folder_id.clone(),
             user_prompt: item.user_prompt.clone(),
@@ -392,6 +420,9 @@ impl AiSession {
         if let Some(side_chat) = configured.and_then(|actions| actions.get("sideChat")) {
             actions["sideChat"] = side_chat.clone();
         }
+        if ai_session_pin_eligible(self.story_id.as_deref(), self.lineage.as_ref()) {
+            actions["setPinned"] = Value::Bool(true);
+        }
         if actions["approval"] == true {
             if let Some(request) = configured.and_then(|actions| actions.get("approvalRequest")) {
                 actions["approvalRequest"] = request.clone();
@@ -472,6 +503,7 @@ impl AiSession {
             active_turn_id: self.active_turn_id.clone(),
             title: self.title.clone(),
             color_tags: Some(self.color_tags.clone().unwrap_or_default()),
+            pinned: self.pinned,
             cwd: self.cwd.as_deref().map(|value| compact_text(value, 512)),
             cwd_folder_id: self.cwd_folder_id.clone(),
             user_prompt: self
@@ -621,10 +653,16 @@ pub struct AiSessionRuntime {
     persistence_dir: Option<PathBuf>,
     mutation: Mutex<()>,
     color_tag_freezes: Mutex<BTreeMap<String, usize>>,
+    pin_freezes: Mutex<BTreeMap<String, usize>>,
     conversation_attachments: RwLock<Option<std::sync::Arc<AiSessionConversationAttachmentStore>>>,
 }
 
 pub struct AiSessionColorTagFreeze<'a> {
+    runtime: &'a AiSessionRuntime,
+    ids: Vec<String>,
+}
+
+pub struct AiSessionPinFreeze<'a> {
     runtime: &'a AiSessionRuntime,
     ids: Vec<String>,
 }
@@ -634,6 +672,27 @@ impl Drop for AiSessionColorTagFreeze<'_> {
         let mut frozen = self
             .runtime
             .color_tag_freezes
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        for id in &self.ids {
+            if let std::collections::btree_map::Entry::Occupied(mut entry) =
+                frozen.entry(id.clone())
+            {
+                if *entry.get() == 1 {
+                    entry.remove();
+                } else {
+                    *entry.get_mut() -= 1;
+                }
+            }
+        }
+    }
+}
+
+impl Drop for AiSessionPinFreeze<'_> {
+    fn drop(&mut self) {
+        let mut frozen = self
+            .runtime
+            .pin_freezes
             .lock()
             .unwrap_or_else(|err| err.into_inner());
         for id in &self.ids {
@@ -682,6 +741,7 @@ impl AiSessionRuntime {
             persistence_dir,
             mutation: Mutex::new(()),
             color_tag_freezes: Mutex::new(BTreeMap::new()),
+            pin_freezes: Mutex::new(BTreeMap::new()),
             conversation_attachments: RwLock::new(None),
         };
         if let Some(directory) = runtime.persistence_dir.as_deref() {
@@ -813,7 +873,10 @@ impl AiSessionRuntime {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(current) = self.get(&session.id) {
-            session.color_tags = current.color_tags;
+            session.color_tags = current.color_tags.clone();
+            normalize_ai_session_pin(&mut session, Some(&current));
+        } else {
+            normalize_ai_session_pin(&mut session, None);
         }
         self.save_locked(&mut session)
     }
@@ -981,6 +1044,48 @@ impl AiSessionRuntime {
         })
     }
 
+    pub fn freeze_pinned(&self, ids: Vec<String>) -> AiSessionPinFreeze<'_> {
+        let _mutation = self.mutation.lock().unwrap_or_else(|err| err.into_inner());
+        let mut frozen = self
+            .pin_freezes
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        for id in &ids {
+            *frozen.entry(id.clone()).or_default() += 1;
+        }
+        AiSessionPinFreeze { runtime: self, ids }
+    }
+
+    pub fn set_pinned(
+        &self,
+        id: &str,
+        pinned: bool,
+    ) -> Result<AiSessionSetPinnedResult, AiSessionStoreError> {
+        let _mutation = self.mutation.lock().unwrap_or_else(|err| err.into_inner());
+        let mut session = self.get(id).ok_or(AiSessionStoreError::NotFound)?;
+        if !ai_session_pin_eligible(session.story_id.as_deref(), session.lineage.as_ref())
+            || self
+                .pin_freezes
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .contains_key(id)
+        {
+            return Err(AiSessionStoreError::PinnedUnavailable);
+        }
+        if session.pinned == pinned {
+            return Ok(AiSessionSetPinnedResult {
+                session_id: id.to_string(),
+                disposition: AiSessionPinDisposition::Unchanged,
+            });
+        }
+        session.pinned = pinned;
+        self.save_locked(&mut session)?;
+        Ok(AiSessionSetPinnedResult {
+            session_id: id.to_string(),
+            disposition: AiSessionPinDisposition::Updated,
+        })
+    }
+
     pub fn update<F>(&self, id: &str, mutate: F) -> Result<AiSession, AiSessionStoreError>
     where
         F: FnOnce(&mut AiSession) -> Result<bool, AiSessionStoreError>,
@@ -990,8 +1095,10 @@ impl AiSessionRuntime {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut session = self.get(id).ok_or(AiSessionStoreError::NotFound)?;
+        let current = session.clone();
         let changed = mutate(&mut session)?;
-        if !changed {
+        normalize_ai_session_pin(&mut session, Some(&current));
+        if !changed && session.pinned == current.pinned {
             return Ok(session);
         }
         session.updated_at = now_iso();
@@ -1772,6 +1879,7 @@ mod tests {
             reasoning_effort: None,
             story_id: None,
             color_tags: None,
+            pinned: false,
             app_binding_keys: None,
             actions: None,
             active_turn_id: None,
@@ -1903,6 +2011,60 @@ mod tests {
             restarted.get(id).unwrap().summary().color_tags,
             Some(vec![])
         );
+    }
+
+    #[test]
+    fn pins_are_story_root_only_and_survive_refresh_restart_and_history() {
+        use AiSessionPinDisposition::{Unchanged, Updated};
+
+        let root = tempfile::tempdir().expect("tempdir");
+        let directory = root.path().join("sessions");
+        let runtime = AiSessionRuntime::new("test", Some(directory.clone()));
+        let mut eligible = session("ses_0000000000001", None, "idle");
+        eligible.story_id = Some("story_1".to_string());
+        let id = eligible.id.clone();
+        runtime.save(eligible.clone()).expect("save");
+        let updated_at = runtime.get(&id).unwrap().updated_at;
+        assert_eq!(runtime.get(&id).unwrap().summary().actions.unwrap()["setPinned"], true);
+
+        assert_eq!(runtime.set_pinned(&id, true).unwrap().disposition, Updated);
+        assert_eq!(
+            runtime.set_pinned(&id, true).unwrap().disposition,
+            Unchanged
+        );
+        assert_eq!(runtime.get(&id).unwrap().updated_at, updated_at);
+        assert!(runtime.get(&id).unwrap().summary().pinned);
+        assert_eq!(runtime.save(eligible.clone()).unwrap().pinned, true);
+
+        let frozen = runtime.freeze_pinned(vec![id.clone()]);
+        assert!(matches!(
+            runtime.set_pinned(&id, false),
+            Err(AiSessionStoreError::PinnedUnavailable)
+        ));
+        drop(frozen);
+
+        let committed = runtime.get(&id).unwrap();
+        let item = AiSessionHistoryStore::from_session(&committed, updated_at.clone()).unwrap();
+        assert!(item.pinned);
+        assert!(AiSession::from_history_item(&item, Some(&committed), None, None).pinned);
+        let restarted = AiSessionRuntime::new("test", Some(directory));
+        assert!(restarted.get(&id).unwrap().pinned);
+
+        let rebound = runtime
+            .update(&id, |session| {
+                session.story_id = Some("story_2".to_string());
+                Ok(true)
+            })
+            .unwrap();
+        assert!(!rebound.pinned);
+        assert_eq!(runtime.set_pinned(&id, true).unwrap().disposition, Updated);
+
+        let direct = session("ses_0000000000002", None, "idle");
+        runtime.save(direct.clone()).expect("save direct");
+        assert!(matches!(
+            runtime.set_pinned(&direct.id, true),
+            Err(AiSessionStoreError::PinnedUnavailable)
+        ));
     }
 
     #[test]

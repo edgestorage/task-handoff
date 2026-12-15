@@ -23,7 +23,7 @@ import { usePullToRefresh } from '../components/use-pull-to-refresh';
 import { useMobileToast } from '../components/MobileToast';
 import { markdownPlainText } from '../components/SafeMarkdown';
 import { AiSessionActionsMenu } from './AiSessionActionsMenu';
-import { AiSessionTaggedTitle } from './AiSessionTaggedTitle';
+import { AiSessionMarks } from './AiSessionMarks';
 import { sessionActivityText } from './SessionDetail';
 import { ToolActivityText } from './ToolActivityText';
 import { SessionStatusIndicator } from './SessionStatusIndicator';
@@ -46,7 +46,6 @@ import {
 import { getAiSessionInboxViewPreferences, subscribeAiSessionInboxViewPreferences, updateAiSessionInboxViewPreferences } from './inbox-view-preferences';
 import { mobileAiSessionBusyKey, type MobileAiSessionActionCoordinator } from './actions';
 import { formatSessionUpdatedTime } from '../session-time';
-import { TriggerMark } from '../triggers/TriggerMark';
 import { sessionTriggerPresenceKey } from '../triggers/presence';
 
 export { inboxCardContent, inboxEntries, sessionScopeOptions } from './InboxModel';
@@ -285,12 +284,11 @@ export function AiSessionInbox({
         ><Icon color={colors.textMuted} name={expandedSessionIds.has(item.session.id) ? 'chevron-down' : 'chevron-forward'} size={17} /></Pressable> : <View style={styles.listStatus} testID="session-status-leading"><SessionStatusIndicator group={statusGroup} hideIdle label={statusLabel} /></View>}
         <View style={styles.listCopy}>
           <View style={styles.listTitleRow}>
-            <AiSessionTaggedTitle tags={item.session.colorTags}><Text numberOfLines={1} style={[styles.listTitle, { color: colors.text }]}>{markdownPlainText(content.prompt)}</Text></AiSessionTaggedTitle>
-            {triggerActive ? <TriggerMark /> : null}
+            <Text numberOfLines={1} style={[styles.listTitle, { color: colors.text }]}>{markdownPlainText(content.prompt)}</Text>
+            <AiSessionMarks pinned={item.session.pinned === true} tags={item.session.colorTags} triggered={triggerActive} unread={item.session.unread} />
           </View>
           <Text numberOfLines={1} style={[styles.listMeta, { color: colors.textMuted }]}>{instanceName} · {workspace}</Text>
         </View>
-        {item.session.unread ? <View accessibilityLabel={t('sessions.unread')} style={[styles.listUnread, { backgroundColor: colors.primary }]} /> : null}
         <Text style={[styles.listTime, { color: colors.textMuted }]}>{timeLabel}</Text>
       </Pressable>
     );
@@ -299,8 +297,7 @@ export function AiSessionInbox({
         backgroundColor: isSelected ? colors.workbenchSelectionBackground : colors.surface,
         borderColor: isSelected ? colors.workbenchSelectionBorder : colors.workbenchCardBorder,
       }]} testID="session-card">
-        {item.session.unread ? <View accessibilityLabel={t('sessions.unread')} style={styles.unread} /> : null}
-        <View style={[styles.row, item.session.unread && styles.rowWithUnread]}>
+        <View style={styles.row}>
           <View style={styles.sessionIdentity} testID="session-identity">
             {item.hasChildren ? <Pressable
               accessibilityLabel={t(expandedSessionIds.has(item.session.id) ? 'sessions.collapseSubSessions' : 'sessions.expandSubSessions')}
@@ -314,10 +311,10 @@ export function AiSessionInbox({
             <View style={styles.sessionIdentityText}>
               <SessionContextRow agent={item.session.agent} instanceName={instanceName} style={styles.workspaceContext} workspace={workspace} />
             </View>
-            {triggerActive ? <TriggerMark /> : null}
+            <AiSessionMarks pinned={item.session.pinned === true} tags={item.session.colorTags} triggered={triggerActive} unread={item.session.unread} />
           </View>
         </View>
-        <AiSessionTaggedTitle tags={item.session.colorTags}><Text numberOfLines={2} style={[styles.promptPreview, { color: colors.text }]}>{markdownPlainText(content.prompt)}</Text></AiSessionTaggedTitle>
+        <Text numberOfLines={2} style={[styles.promptPreview, { color: colors.text }]}>{markdownPlainText(content.prompt)}</Text>
         <Text numberOfLines={3} style={[styles.responsePreview, { color: colors.textMuted }]}>{markdownPlainText(content.response)}</Text>
         {approvalPending ? <View style={styles.activity}><Icon color={colors.noticeText} name="hand-left" size={13} /><Text style={[styles.activityText, { color: colors.noticeText }]}>{t('sessions.approvalNeeded')}</Text></View> : null}
         <View style={styles.footerRow} testID="session-card-footer-row">
@@ -426,13 +423,11 @@ const styles = StyleSheet.create({
   listStatus: { alignItems: 'center', height: 24, justifyContent: 'center', width: LIST_LEADING_SLOT_WIDTH },
   listCopy: { flex: 1, gap: 1, minWidth: 0 },
   listTitleRow: { alignItems: 'center', flexDirection: 'row', gap: 4, minWidth: 0 },
-  listTitle: { flexShrink: 1, fontSize: 15, fontWeight: '500', lineHeight: 20 },
+  listTitle: { flexShrink: 1, fontSize: 15, fontWeight: '500', lineHeight: 20, minWidth: 0 },
   listMeta: { fontSize: 12, lineHeight: 16 },
-  listUnread: { borderRadius: 999, flexShrink: 0, height: 7, width: 7 },
   listTime: { flexShrink: 0, fontSize: 12, lineHeight: 17 },
   pressed: { opacity: 0.65 },
   row: { alignItems: 'center', flexDirection: 'row', minHeight: 20 },
-  rowWithUnread: { paddingRight: 18 },
   footerRow: { alignItems: 'center', flexDirection: 'row', gap: 12, justifyContent: 'flex-end', minHeight: 18 },
   footerActivity: { alignItems: 'center', flex: 1, flexDirection: 'row', gap: 8, minWidth: 0 },
   sessionIdentity: { alignItems: 'center', flex: 1, flexDirection: 'row', gap: 6, minWidth: 0 },
@@ -442,7 +437,6 @@ const styles = StyleSheet.create({
   workspaceContext: { flex: 1 },
   promptPreview: { fontSize: 17, fontWeight: '600', lineHeight: 22 },
   responsePreview: { fontSize: 15, lineHeight: 20, minHeight: 60 },
-  unread: { backgroundColor: '#2563eb', borderRadius: 5, height: 10, position: 'absolute', right: 16, top: 16, width: 10, zIndex: 1 },
   activity: { alignItems: 'center', alignSelf: 'stretch', flexDirection: 'row', gap: 8, minHeight: 24 },
   activityTextContainer: { flexShrink: 1 },
   activityText: { fontSize: 13, fontWeight: '500', lineHeight: 18 },

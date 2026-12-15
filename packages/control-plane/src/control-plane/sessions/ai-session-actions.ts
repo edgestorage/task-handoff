@@ -43,9 +43,13 @@ import {
   AiSessionRenameResultSchema,
   AiSessionSetColorTagInputSchema,
   AiSessionSetColorTagResultSchema,
+  AiSessionSetPinnedInputSchema,
+  AiSessionSetPinnedResultSchema,
   AiSessionTagColorSchema,
   supportsAiSessionColorTags,
+  supportsAiSessionPinned,
   type AiSessionSetColorTagInput,
+  type AiSessionSetPinnedInput,
   type AiSessionTagColor,
   AiSessionStatusSchema,
   AiSessionDetailSchema,
@@ -710,6 +714,20 @@ export class AiSessionActionService {
       method: "PUT",
       headers: { "content-type": "application/json", ...clientRequestTraceHeader(requestId) },
       body: JSON.stringify(AiSessionSetColorTagInputSchema.parse(input)),
+    }));
+  }
+
+  async setPinned(instanceId: string, sessionId: string, input: AiSessionSetPinnedInput, requestId: string) {
+    const instance = await this.options.requireInstance(instanceId);
+    const session = instance.aiSessions.sessions.find((candidate) => candidate.id === sessionId);
+    if (!session) throw Object.assign(new Error("AI Session was not found."), { statusCode: 404, code: "AI_SESSION_NOT_FOUND" });
+    if (!supportsAiSessionPinned(session.actions)) {
+      throw Object.assign(new Error("This AI Session does not support pinning."), { statusCode: 409, code: "AI_SESSION_PIN_UNAVAILABLE" });
+    }
+    return parseResponse(AiSessionSetPinnedResultSchema, await this.options.request(instance, sessionRoute(sessionId, "pinned"), {
+      method: "PUT",
+      headers: { "content-type": "application/json", ...clientRequestTraceHeader(requestId) },
+      body: JSON.stringify(AiSessionSetPinnedInputSchema.parse(input)),
     }));
   }
 

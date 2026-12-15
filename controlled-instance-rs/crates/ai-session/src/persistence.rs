@@ -2,9 +2,10 @@ use crate::AiSession;
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, SecondsFormat, TimeZone, Utc};
 use controlled_instance_core::text::js_string;
 use controlled_instance_protocol::{
-    normalize_ai_session_lineage, AiSessionCounters, AiSessionGoal, AiSessionGoalStatus,
-    AiSessionNextInputSuggestion, AiSessionNextInputSuggestionError, AiSessionQueue,
-    AI_SESSION_NEXT_INPUT_SUGGESTION_ERROR_MAX_CHARS, AI_SESSION_NEXT_INPUT_SUGGESTION_MAX_CHARS,
+    is_ai_session_root_lineage, normalize_ai_session_lineage, AiSessionCounters, AiSessionGoal,
+    AiSessionGoalStatus, AiSessionNextInputSuggestion, AiSessionNextInputSuggestionError,
+    AiSessionQueue, AI_SESSION_NEXT_INPUT_SUGGESTION_ERROR_MAX_CHARS,
+    AI_SESSION_NEXT_INPUT_SUGGESTION_MAX_CHARS,
 };
 use serde_json::{Map, Value};
 use sha1::{Digest, Sha1};
@@ -50,6 +51,11 @@ fn decode_session(value: &Value) -> Option<AiSession> {
     let status = normalize_lifecycle(record.get("status"));
     let phase = normalize_phase(record.get("phase"))?;
     let queue = normalize_queue(record.get("queue"))?;
+    let lineage = normalize_lineage(record.get("lineage"));
+    let story_id = normalize_story_id(record.get("storyId"));
+    let pinned = record.get("pinned") == Some(&Value::Bool(true))
+        && story_id.is_some()
+        && is_ai_session_root_lineage(lineage.as_ref());
 
     let mut session = AiSession {
         id,
@@ -65,14 +71,14 @@ fn decode_session(value: &Value) -> Option<AiSession> {
         app_session_id: optional_text(record.get("appSessionId"), 120),
         app_id: optional_text(record.get("appId"), 120),
         provider_session_id: optional_text(record.get("providerSessionId"), 240),
-        lineage: normalize_lineage(record.get("lineage")),
+        lineage,
         provider_meta: record
             .get("providerMeta")
             .and_then(Value::as_object)
             .map(|value| Value::Object(value.clone())),
         model_selection: normalize_model_selection(record.get("modelSelection")),
         reasoning_effort: normalize_reasoning_effort(record.get("reasoningEffort")),
-        story_id: normalize_story_id(record.get("storyId")),
+        story_id,
         app_binding_keys: normalize_string_array(record.get("appBindingKeys"), 20, 240),
         actions: normalize_actions(record.get("actions")),
         active_turn_id: optional_text(record.get("activeTurnId"), 240),
@@ -80,6 +86,7 @@ fn decode_session(value: &Value) -> Option<AiSession> {
         color_tags: controlled_instance_protocol::normalize_ai_session_color_tags(
             record.get("colorTags"),
         ),
+        pinned,
         cwd: optional_text(record.get("cwd"), 4096),
         cwd_folder_id: {
             let value = optional_text(record.get("cwdFolderId"), 120);

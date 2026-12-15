@@ -7,7 +7,7 @@ import {
   useAdaptiveContentLayout,
 } from '../components/adaptive-layout';
 import { useI18n } from '../i18n';
-import { AiSessionTaggedTitle } from '../ai-sessions/AiSessionTaggedTitle';
+import { AiSessionMarks } from '../ai-sessions/AiSessionMarks';
 import type { InstanceHistoryProps, InstanceOverviewProps } from './instance-section-types';
 
 export function InstanceOverview(props: InstanceOverviewProps) {
@@ -64,7 +64,7 @@ export function InstanceHistory({ items, loading, onOpen, standalone = false }: 
       {index ? <Separator /> : null}
       <Pressable accessibilityRole="button" onPress={() => onOpen(item)} style={({ pressed }) => [styles.history, pressed && styles.pressed]}>
         <View style={[styles.historyIcon, { backgroundColor: colors.surface }]}><Icon color={colors.textMuted} name="time-outline" size={18} /></View>
-        <View style={styles.historyText}><AiSessionTaggedTitle tags={item.colorTags}><Text numberOfLines={2} style={[styles.historyTitle, { color: colors.text }]}>{item.title || item.userPrompt || t('instance.archivedSession')}</Text></AiSessionTaggedTitle><Text style={[styles.meta, { color: colors.textMuted }]}>{item.agent} · {new Date(item.lastActiveAt).toLocaleString(locale)}</Text></View>
+        <View style={styles.historyText}><View style={styles.historyTitleRow}><Text numberOfLines={2} style={[styles.historyTitle, { color: colors.text }]}>{item.title || item.userPrompt || t('instance.archivedSession')}</Text><AiSessionMarks pinned={item.pinned === true} tags={item.colorTags} /></View><Text style={[styles.meta, { color: colors.textMuted }]}>{item.agent} · {new Date(item.lastActiveAt).toLocaleString(locale)}</Text></View>
         <Icon color={colors.textMuted} name="chevron-forward" size={13} />
       </Pressable>
     </View>)}
@@ -89,6 +89,6 @@ const styles = StyleSheet.create({
   infoRow: { alignItems: 'center', flexDirection: 'row', gap: 10, minHeight: 47, paddingVertical: 8 }, infoLabel: { fontSize: 14, fontWeight: '600', width: 80 }, infoValue: { flex: 1, fontSize: 13, lineHeight: 18, textAlign: 'right' }, monospace: { fontFamily: 'monospace' }, separator: { height: StyleSheet.hairlineWidth, marginLeft: 28, opacity: 0.7 },
   sessionLink: { alignItems: 'center', borderRadius: 14, flexDirection: 'row', gap: 11, minHeight: 67, padding: 12 }, linkIcon: { alignItems: 'center', borderRadius: 11, height: 42, justifyContent: 'center', width: 42 }, linkText: { flex: 1, gap: 2 }, linkTitle: { fontSize: 16, fontWeight: '700' },
   createLink: { alignItems: 'center', borderRadius: 14, flexDirection: 'row', gap: 11, minHeight: 54, paddingHorizontal: 14 }, createLinkText: { flex: 1, fontSize: 16, fontWeight: '600' },
-  pressed: { opacity: 0.68 }, meta: { fontSize: 12, lineHeight: 17 }, loadingRow: { alignItems: 'center', flexDirection: 'row', gap: 9, minHeight: 58 }, history: { alignItems: 'center', flexDirection: 'row', gap: 10, minHeight: 66, paddingVertical: 10 }, historyIcon: { alignItems: 'center', borderRadius: 9, height: 36, justifyContent: 'center', width: 36 }, historyText: { flex: 1, gap: 3 }, historyTitle: { fontSize: 14, fontWeight: '600', lineHeight: 19 }, emptyHistory: { alignItems: 'center', gap: 7, justifyContent: 'center', minHeight: 92 },
+  pressed: { opacity: 0.68 }, meta: { fontSize: 12, lineHeight: 17 }, loadingRow: { alignItems: 'center', flexDirection: 'row', gap: 9, minHeight: 58 }, history: { alignItems: 'center', flexDirection: 'row', gap: 10, minHeight: 66, paddingVertical: 10 }, historyIcon: { alignItems: 'center', borderRadius: 9, height: 36, justifyContent: 'center', width: 36 }, historyText: { flex: 1, gap: 3 }, historyTitleRow: { alignItems: 'center', flexDirection: 'row', gap: 4, minWidth: 0 }, historyTitle: { flexShrink: 1, fontSize: 14, fontWeight: '600', lineHeight: 19, minWidth: 0 }, emptyHistory: { alignItems: 'center', gap: 7, justifyContent: 'center', minHeight: 92 },
   historyPage: { padding: 16 }, historyScroll: { flex: 1 },
 });

@@ -563,6 +563,10 @@ pub fn router(state: AppState) -> Router {
             put(set_ai_session_color_tag),
         )
         .route(
+            "/api/ai-sessions/{id}/pinned",
+            put(set_ai_session_pinned),
+        )
+        .route(
             "/api/ai-sessions/{id}",
             get(ai_session_detail).delete(delete_ai_session),
         )
@@ -10025,6 +10029,30 @@ async fn set_ai_session_color_tag(
     }
 }
 
+async fn set_ai_session_pinned(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    payload: Result<Json<controlled_instance_protocol::AiSessionSetPinnedInput>, JsonRejection>,
+) -> Response {
+    use controlled_instance_protocol::AiSessionPinDisposition;
+    let Ok(Json(input)) = payload else {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "VALIDATION_ERROR",
+            "A boolean pinned value is required.",
+        );
+    };
+    match state.ai_sessions.set_pinned(&id, input.pinned) {
+        Ok(data) => {
+            if data.disposition == AiSessionPinDisposition::Updated {
+                state.publish_ai_session_snapshot("control-action");
+            }
+            Json(ApiEnvelope { data }).into_response()
+        }
+        Err(error) => ai_session_store_error(error),
+    }
+}
+
 async fn rename_ai_session(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -15570,6 +15598,11 @@ fn ai_session_store_error(error: controlled_instance_ai_session::AiSessionStoreE
             "AI_SESSION_COLOR_TAGS_UNAVAILABLE",
             &error.to_string(),
         ),
+        AiSessionStoreError::PinnedUnavailable => api_error(
+            StatusCode::CONFLICT,
+            "AI_SESSION_PIN_UNAVAILABLE",
+            &error.to_string(),
+        ),
         AiSessionStoreError::NotFound => ai_session_not_found(),
         AiSessionStoreError::QueueRevisionConflict { current_revision } => api_error(
             StatusCode::CONFLICT,
@@ -19743,6 +19776,7 @@ mod tests {
                         story_id: None,
                         title: None,
                         color_tags: None,
+                        pinned: false,
                         user_prompt: None,
                         last_message: None,
                         cwd: state.config.storage_paths.data_dir.display().to_string(),
@@ -21030,6 +21064,34 @@ mod tests {
                 Request::builder()
                     .uri(uri)
                     .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response")
+    }
+
+    async fn node_agent_get_json(app: &Router, uri: &str) -> Response {
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .uri(uri)
+                    .header(header::AUTHORIZATION, "Bearer test-registration-token")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response")
+    }
+
+    async fn node_agent_post_json(app: &Router, uri: &str, body: Value) -> Response {
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .header(header::AUTHORIZATION, "Bearer test-registration-token")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(serde_json::to_vec(&body).expect("json body")))
                     .expect("request"),
             )
             .await
@@ -25967,6 +26029,261 @@ mod tests {
             json!(["ses_0000000000011", "ses_0000000000010"])
         );
         assert!(state.ai_session_history.list(None).is_empty());
+    }
+
+    #[tokio::test]
+    async fn ai_session_pin_route_is_story_root_only_and_idempotent() {
+        let (state, _root) = test_state();
+        let mut root = ai_session_record("ses_0000000000400", "aps_0000000000400");
+        root.story_id = Some("story-pin-route".to_string());
+        let original_updated_at = root.updated_at.clone();
+        state.ai_sessions.save(root).expect("save Story root");
+
+        let mut child = ai_session_record("ses_0000000000401", "aps_0000000000401");
+        child.provider_session_id = Some("provider-subagent".to_string());
+        child.story_id = Some("story-pin-route".to_string());
+        child.lineage = Some(json!({
+            "kind": "subagent",
+            "parentProviderSessionId": "provider-thread"
+        }));
+        state.ai_sessions.save(child).expect("save subagent");
+
+        let direct = ai_session_record("ses_0000000000402", "aps_0000000000402");
+        state.ai_sessions.save(direct).expect("save direct session");
+        let app = router(state.clone());
+
+        let updated = put_json(
+            &app,
+            "/api/ai-sessions/ses_0000000000400/pinned",
+            json!({ "pinned": true }),
+        )
+        .await;
+        assert_eq!(updated.status(), StatusCode::OK);
+        assert_eq!(
+            body_json(updated).await,
+            json!({
+                "data": {
+                    "sessionId": "ses_0000000000400",
+                    "disposition": "updated"
+                }
+            })
+        );
+        let stored = state
+            .ai_sessions
+            .get("ses_0000000000400")
+            .expect("pinned root");
+        assert!(stored.pinned);
+        assert_eq!(stored.updated_at, original_updated_at);
+
+        let unchanged = put_json(
+            &app,
+            "/api/ai-sessions/ses_0000000000400/pinned",
+            json!({ "pinned": true }),
+        )
+        .await;
+        assert_eq!(unchanged.status(), StatusCode::OK);
+        assert_eq!(
+            body_json(unchanged).await["data"]["disposition"],
+            "unchanged"
+        );
+
+        let unavailable_child = put_json(
+            &app,
+            "/api/ai-sessions/ses_0000000000401/pinned",
+            json!({ "pinned": true }),
+        )
+        .await;
+        assert_eq!(unavailable_child.status(), StatusCode::CONFLICT);
+        assert_eq!(
+            body_json(unavailable_child).await["error"]["code"],
+            "AI_SESSION_PIN_UNAVAILABLE"
+        );
+
+        let unavailable_direct = put_json(
+            &app,
+            "/api/ai-sessions/ses_0000000000402/pinned",
+            json!({ "pinned": true }),
+        )
+        .await;
+        assert_eq!(unavailable_direct.status(), StatusCode::CONFLICT);
+        assert_eq!(
+            body_json(unavailable_direct).await["error"]["code"],
+            "AI_SESSION_PIN_UNAVAILABLE"
+        );
+
+        let invalid = put_json(
+            &app,
+            "/api/ai-sessions/ses_0000000000400/pinned",
+            json!({ "pinned": "true" }),
+        )
+        .await;
+        assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(body_json(invalid).await["error"]["code"], "VALIDATION_ERROR");
+    }
+
+    #[tokio::test]
+    async fn pinned_story_roots_skip_idle_retention_and_private_close_but_still_close_manually() {
+        let (state, root) = test_state();
+        state
+            .ai_session_controller
+            .register_provider(Arc::new(DurableTimelineProvider(
+                controlled_instance_ai_session::AiSessionTimelineStore::new(
+                    &root.path().join("data"),
+                ),
+            )));
+        let idle_session = |id: &str, provider_session_id: &str, story_id: Option<&str>| {
+            let mut session = ai_session_record(id, &format!("app-{id}"));
+            session.creation_source = "ai-session".to_string();
+            session.app_session_id = None;
+            session.provider_session_id = Some(provider_session_id.to_string());
+            session.story_id = story_id.map(ToString::to_string);
+            session.status = "idle".to_string();
+            session.phase = "unknown".to_string();
+            session.active_turn_id = None;
+            session
+        };
+
+        let mut pinned_root = idle_session(
+            "ses_0000000000410",
+            "thread-pinned-story-root",
+            Some("story-pinned"),
+        );
+        pinned_root.updated_at = "2026-11-02T00:00:00.000Z".to_string();
+        state
+            .ai_sessions
+            .save(pinned_root)
+            .expect("save pinned root");
+
+        let mut pinned_child = idle_session(
+            "ses_0000000000411",
+            "thread-pinned-story-child",
+            Some("story-pinned"),
+        );
+        pinned_child.lineage = Some(json!({
+            "kind": "subagent",
+            "parentProviderSessionId": "thread-pinned-story-root"
+        }));
+        pinned_child.updated_at = "2026-11-02T00:01:00.000Z".to_string();
+        state
+            .ai_sessions
+            .save(pinned_child)
+            .expect("save pinned child");
+
+        let mut manual_root = idle_session(
+            "ses_0000000000412",
+            "thread-manual-story-root",
+            Some("story-manual"),
+        );
+        manual_root.updated_at = "2026-11-02T00:02:00.000Z".to_string();
+        state
+            .ai_sessions
+            .save(manual_root)
+            .expect("save manual root");
+
+        let mut unpinned_story = idle_session(
+            "ses_0000000000413",
+            "thread-plain-story-root",
+            Some("story-plain"),
+        );
+        unpinned_story.updated_at = "2026-11-02T00:03:00.000Z".to_string();
+        state
+            .ai_sessions
+            .save(unpinned_story)
+            .expect("save unpinned Story root");
+
+        let mut direct = idle_session("ses_0000000000414", "thread-direct", None);
+        direct.updated_at = "2026-11-02T00:04:00.000Z".to_string();
+        state.ai_sessions.save(direct).expect("save direct session");
+
+        let app = router(state.clone());
+        for session_id in ["ses_0000000000410", "ses_0000000000412"] {
+            let pinned = put_json(
+                &app,
+                &format!("/api/ai-sessions/{session_id}/pinned"),
+                json!({ "pinned": true }),
+            )
+            .await;
+            assert_eq!(pinned.status(), StatusCode::OK);
+            assert_eq!(body_json(pinned).await["data"]["disposition"], "updated");
+        }
+
+        let story_retention = node_agent_get_json(
+            &app,
+            "/api/internal/node-agent/ai-sessions/idle-retention",
+        )
+        .await;
+        assert_eq!(story_retention.status(), StatusCode::OK);
+        assert_eq!(
+            body_json(story_retention).await["data"],
+            json!([{
+                "sessionId": "ses_0000000000413",
+                "storyId": "story-plain",
+                "status": "idle",
+                "updatedAt": "2026-11-02T00:03:00.000Z"
+            }])
+        );
+
+        let instance_retention = node_agent_get_json(
+            &app,
+            "/api/internal/node-agent/ai-sessions/instance-idle-retention",
+        )
+        .await;
+        assert_eq!(instance_retention.status(), StatusCode::OK);
+        assert_eq!(
+            body_json(instance_retention).await["data"],
+            json!([
+                {
+                    "sessionId": "ses_0000000000413",
+                    "status": "idle",
+                    "updatedAt": "2026-11-02T00:03:00.000Z"
+                },
+                {
+                    "sessionId": "ses_0000000000414",
+                    "status": "idle",
+                    "updatedAt": "2026-11-02T00:04:00.000Z"
+                }
+            ])
+        );
+
+        let skipped = node_agent_post_json(
+            &app,
+            "/api/internal/node-agent/ai-sessions/ses_0000000000410/close",
+            json!({ "clientRequestId": "private-close-pinned" }),
+        )
+        .await;
+        assert_eq!(skipped.status(), StatusCode::NO_CONTENT);
+        assert!(state.ai_sessions.get("ses_0000000000410").is_some());
+        assert!(state.ai_sessions.get("ses_0000000000411").is_some());
+
+        let manual = post_json(
+            &app,
+            "/api/ai-sessions/ses_0000000000412/close",
+            json!({ "clientRequestId": "manual-close-pinned" }),
+        )
+        .await;
+        assert_eq!(manual.status(), StatusCode::OK);
+        assert_eq!(body_json(manual).await["data"]["disposition"], "closed");
+        assert!(state.ai_sessions.get("ses_0000000000412").is_none());
+
+        let unpinned = put_json(
+            &app,
+            "/api/ai-sessions/ses_0000000000410/pinned",
+            json!({ "pinned": false }),
+        )
+        .await;
+        assert_eq!(unpinned.status(), StatusCode::OK);
+        assert_eq!(body_json(unpinned).await["data"]["disposition"], "updated");
+
+        let closed = node_agent_post_json(
+            &app,
+            "/api/internal/node-agent/ai-sessions/ses_0000000000410/close",
+            json!({ "clientRequestId": "private-close-unpinned" }),
+        )
+        .await;
+        assert_eq!(closed.status(), StatusCode::OK);
+        assert_eq!(body_json(closed).await["data"]["disposition"], "closed");
+        assert!(state.ai_sessions.get("ses_0000000000410").is_none());
+        assert!(state.ai_sessions.get("ses_0000000000411").is_none());
     }
 
     #[tokio::test]

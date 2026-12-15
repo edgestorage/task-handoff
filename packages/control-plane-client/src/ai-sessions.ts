@@ -45,6 +45,8 @@ import {
   AiSessionRenameResultSchema,
   AiSessionSetColorTagInputSchema,
   AiSessionSetColorTagResultSchema,
+  AiSessionSetPinnedInputSchema,
+  AiSessionSetPinnedResultSchema,
   AiSessionTagColorSchema,
   type AiSessionTagColor,
   AiSessionOpenAppInputSchema,
@@ -281,6 +283,9 @@ export function createControlPlaneAiSessionsApi(transport: ControlPlaneClientTra
     },
     setColorTag(instanceId: string, aiSessionId: string, color: AiSessionTagColor, selected: boolean) {
       return requestData(`${sessionRoute(instanceId, aiSessionId)}/color-tags/${AiSessionTagColorSchema.parse(color)}`, AiSessionSetColorTagResultSchema, jsonRequest("PUT", AiSessionSetColorTagInputSchema.parse({ selected })));
+    },
+    setPinned(instanceId: string, aiSessionId: string, pinned: boolean) {
+      return requestData(`${sessionRoute(instanceId, aiSessionId)}/pinned`, AiSessionSetPinnedResultSchema, jsonRequest("PUT", AiSessionSetPinnedInputSchema.parse({ pinned })));
     },
     rename(instanceId: string, aiSessionId: string, input: AiSessionRenameInput) {
       return requestData(`${sessionRoute(instanceId, aiSessionId)}/title`, AiSessionRenameResultSchema, jsonRequest("PUT", AiSessionRenameInputSchema.parse(input)));

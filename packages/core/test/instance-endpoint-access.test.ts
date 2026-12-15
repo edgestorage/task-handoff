@@ -15,4 +15,6 @@ test("managed thctl endpoints are private to their dedicated transport", () => {
   assert.equal(instanceEndpointAccess("/api/browser-control/relay"), "generic");
   assert.equal(instanceEndpointAccess("/api/internal/remote-desktop/attach"), "remote-desktop-private");
   assert.equal(instanceEndpointAccess("/api/%2e%2e/internal/remote-desktop/attach"), "invalid");
+  assert.equal(instanceEndpointAccess("/api/ai-sessions/ais_1/color-tags/red"), "ai-session-color-tag-action");
+  assert.equal(instanceEndpointAccess("/api/ai-sessions/ais_1/pinned"), "ai-session-pin-action");
 });

@@ -327,6 +327,7 @@ function summaryForHeartbeat(session: AiSessionStatus): AiSessionSummary {
     activeTurnId: session.activeTurnId,
     title: session.title,
     colorTags: session.colorTags ?? [],
+    ...(session.pinned === true ? { pinned: true } : {}),
     cwd: session.cwd ? compact(session.cwd, 512) : undefined,
     cwdFolderId: session.cwdFolderId,
     userPrompt: session.userPrompt ? compact(session.userPrompt, 400) : undefined,
@@ -388,6 +389,7 @@ function actionsForSession(session: AiSessionStatus): AiSessionStatus["actions"]
     ...(configured.sideChat ? { sideChat: configured.sideChat } : {}),
     rename: configured.rename ?? false,
     setColorTag: true,
+    ...(isAiSessionRootSession(session) && session.storyId ? { setPinned: true } : {}),
     openApp: configured.openApp ?? Boolean(session.providerSessionId && !session.appSessionId),
     close: configured.close ?? Boolean(session.providerSessionId),
   };
@@ -524,6 +526,7 @@ export class AiSessionRegistry {
       status: normalizeLifecycle(input.status || "idle"),
       phase: normalizePhase(input.phase || "unknown"),
       unread: false,
+      pinned: false,
       summary: input.summary ? compact(input.summary, 1000) : undefined,
       toolCallsSinceLastMessage: 0,
       subAgents: [],
@@ -575,6 +578,9 @@ export class AiSessionRegistry {
       storyId: item.storyId,
       title: item.title,
       colorTags: current ? current.colorTags ?? [] : item.colorTags,
+      pinned: Boolean(item.storyId)
+        && isAiSessionRootSession(item)
+        && (current ? current.storyId === item.storyId && current.pinned === true : item.pinned === true),
       cwd: item.cwd,
       cwdFolderId: item.cwdFolderId,
       userPrompt: item.userPrompt,
@@ -759,6 +765,14 @@ export class AiSessionRegistry {
     if (selected) tags.add(color);
     else tags.delete(color);
     this.put({ ...current, colorTags: AI_SESSION_TAG_COLORS.filter((tag) => tags.has(tag)) });
+    return { sessionId: id, disposition: "updated" as const };
+  }
+
+  setPinned(id: string, pinned: boolean) {
+    const current = this.get(id);
+    if (!current || isAiSessionSideChat(current) || !isAiSessionRootSession(current) || !current.storyId) return undefined;
+    if ((current.pinned === true) === pinned) return { sessionId: id, disposition: "unchanged" as const };
+    this.put({ ...current, pinned });
     return { sessionId: id, disposition: "updated" as const };
   }
 

@@ -2947,6 +2947,7 @@ test("control plane mutation route policies never degrade privileged operations 
     ["POST", "/api/controlled-instances/:id/ai-sessions/:sessionId/fork", "send-message", "ai-session"],
     ["POST", "/api/controlled-instances/:id/ai-sessions/:sessionId/commands", "send-message", "ai-session"],
     ["PUT", "/api/controlled-instances/:id/ai-sessions/:sessionId/color-tags/red", "update", "ai-session"],
+    ["PUT", "/api/controlled-instances/:id/ai-sessions/:sessionId/pinned", "update", "ai-session"],
     ["POST", "/api/controlled-instances/:id/ai-sessions/:sessionId/triggers", "create", "trigger-deployment"],
     ["DELETE", "/api/controlled-instances/:id/ai-sessions/:sessionId/triggers/:configHash", "delete", "trigger-deployment"],
   ];

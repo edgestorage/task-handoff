@@ -27,7 +27,7 @@ test("the presence helper only checks the authoritative active session id set", 
 
 test("story, instance, and board session entries render the marker when a trigger is present", () => {
   for (const file of [story, panel, card]) {
-    assert.match(file, /<AiSessionTriggerMark v-if="hasActiveSessionTrigger\(/);
+    assert.match(file, /<AiSessionMarks[\s\S]{0,300}:triggered="hasActiveSessionTrigger\(/);
     assert.match(file, /from "[^"]*sessionTriggerPresence/);
   }
 });
@@ -35,7 +35,7 @@ test("story, instance, and board session entries render the marker when a trigge
 test("the compact session list renders the marker beside the session title", () => {
   assert.match(
     panel,
-    /class="session-ai-compact-label">\s*<AiSessionTitleWithTags[^>]*>[\s\S]*?<\/AiSessionTitleWithTags>\s*<AiSessionTriggerMark v-if="hasActiveSessionTrigger\(props\.instance, session\.id\)"/,
+    /class="session-ai-compact-title">[\s\S]*?<\/span>\s*<AiSessionMarks[\s\S]{0,300}:triggered="hasActiveSessionTrigger\(props\.instance, session\.id\)"/,
   );
 });
 

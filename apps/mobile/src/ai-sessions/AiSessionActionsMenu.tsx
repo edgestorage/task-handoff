@@ -2,7 +2,7 @@ import { useState, type ReactElement } from 'react';
 import { Alert, type StyleProp, type ViewStyle } from 'react-native';
 import * as Crypto from 'expo-crypto';
 import type { ControlPlaneAiSessionSummary } from '@task-handoff/control-plane-client';
-import { AI_SESSION_TAG_COLORS, AiSessionTagColorSchema, supportsAiSessionColorTags, type AiSessionTagColor } from '@task-handoff/protocol/ai-sessions';
+import { AI_SESSION_TAG_COLORS, AiSessionTagColorSchema, supportsAiSessionColorTags, supportsAiSessionPinned, type AiSessionTagColor } from '@task-handoff/protocol/ai-sessions';
 
 import { MenuView, type MenuAction } from '../components/InlineMenuView';
 import { useMobileToast } from '../components/MobileToast';
@@ -24,6 +24,7 @@ export function AiSessionActionsMenu({ actions, children, disabled = false, inst
   const toast = useMobileToast();
   const [closing, setClosing] = useState(false);
   const [markingUnread, setMarkingUnread] = useState(false);
+  const [pinning, setPinning] = useState(false);
   const [pendingColors, setPendingColors] = useState<ReadonlySet<AiSessionTagColor>>(() => new Set());
   const [renameError, setRenameError] = useState('');
   const [renameOpen, setRenameOpen] = useState(false);
@@ -35,6 +36,7 @@ export function AiSessionActionsMenu({ actions, children, disabled = false, inst
   const canRename = canMutate && session.actions?.rename === true;
   const canMarkUnread = canMutate && !session.unread;
   const canSetColor = canMutate && supportsAiSessionColorTags(session.actions);
+  const canPin = canMutate && supportsAiSessionPinned(session.actions);
 
   const setColor = async (color: AiSessionTagColor) => {
     if (!actions || !canSetColor || pendingColors.has(color)) return;
@@ -63,6 +65,19 @@ export function AiSessionActionsMenu({ actions, children, disabled = false, inst
         tone: 'error',
       });
     }).finally(() => setMarkingUnread(false));
+  };
+
+  const togglePin = async () => {
+    if (!actions || !canPin || pinning) return;
+    setPinning(true);
+    try {
+      const result = await actions.setPinned(instanceId, session.id, session.pinned !== true);
+      if (result.disposition === 'failed' || result.disposition === 'result-unknown') {
+        toast.show({ title: t('sessions.pinFailed'), tone: 'error' });
+      }
+    } finally {
+      setPinning(false);
+    }
   };
 
   const openRename = () => {
@@ -119,6 +134,12 @@ export function AiSessionActionsMenu({ actions, children, disabled = false, inst
       image: 'envelope' as const,
       title: t('sessions.markUnread'),
     }] : []),
+    ...(canPin ? [{
+      attributes: { disabled: pinning || !actions },
+      id: 'pin',
+      image: 'pin' as const,
+      title: session.pinned === true ? t('sessions.unpin') : t('sessions.pin'),
+    }] : []),
     ...(canRename ? [{
       attributes: { disabled: renaming || !actions },
       id: 'rename',
@@ -152,6 +173,7 @@ export function AiSessionActionsMenu({ actions, children, disabled = false, inst
       onPressAction={({ nativeEvent }) => {
         if (nativeEvent.event === 'open') onOpen?.();
         else if (nativeEvent.event === 'mark-unread') markUnread();
+        else if (nativeEvent.event === 'pin') void togglePin();
         else if (nativeEvent.event === 'rename') openRename();
         else if (nativeEvent.event === 'close') requestClose();
         else if (nativeEvent.event.startsWith('tag:')) {

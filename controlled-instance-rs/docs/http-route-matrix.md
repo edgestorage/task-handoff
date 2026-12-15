@@ -1,6 +1,6 @@
 # Controlled Instance HTTP and WebSocket Route Matrix
 
-This matrix separates the frozen 202-route `v0.0.47` release snapshot from 112 target-current Node additions. The snapshot includes the instance-shell WebSocket route introduced in `v0.0.47`. This is static registration evidence, not per-route behavioral parity; the earlier release comparison remains tracked in `baseline-v0.0.47.md`.
+This matrix separates the frozen 202-route `v0.0.47` release snapshot from 113 target-current Node additions. The snapshot includes the instance-shell WebSocket route introduced in `v0.0.47`. This is static registration evidence, not per-route behavioral parity; the earlier release comparison remains tracked in `baseline-v0.0.47.md`.
 
 ## Authority and scope
 
@@ -307,6 +307,7 @@ These 112 registrations are outside the pinned `v0.0.47` release snapshot.
 | `GET` | `/api/ai-sessions/:id/turns/:turnId/tool-activity/:activityId/image` | Web | Raster stream | 200, 404 if unavailable |
 | `POST` | `/api/ai-sessions/:id/unread` | Web | JSON | 200 |
 | `PUT` | `/api/ai-sessions/:id/color-tags/:color` | Web | JSON | 200 |
+| `PUT` | `/api/ai-sessions/:id/pinned` | Web | JSON | 200 |
 | `GET` | `/api/ai-sessions/:id/side-chats` | Web | JSON | 200 |
 | `POST` | `/api/ai-sessions/:id/side-chats` | Web | JSON | 201 |
 | `DELETE` | `/api/ai-sessions/:id/side-chats/:sideChatId` | Web | JSON | 200 |
@@ -382,7 +383,7 @@ These 112 registrations are outside the pinned `v0.0.47` release snapshot.
 - HTTP, WebSocket, Node Agent, private model/config, agent-tool, App Runtime, repository, Trigger, Config Sync, Story and Git credential domains have Rust handlers and contract tests in their owning crates.
 - AI Session message and Timeline deltas use the same 20-50ms coalescing window (32ms default), insertion order, authoritative-event flush and `event-source-close` behavior as Node. Diagnostics expose the live coalescer counters instead of placeholders.
 - Non-`/api` paths use the frozen UI's `index.html` with HTTP `200` for SPA route refreshes; unmatched `/api/*` paths remain structured `404` responses.
-- Tests compare the pinned release snapshot, the 314-route target-current matrix, and the Node/Rust registrations. Compatibility fixtures still need a separate per-route body/error corpus; registration parity alone is not a behavioral differential proof.
+- Tests compare the pinned release snapshot, the 315-route target-current matrix, and the Node/Rust registrations. Compatibility fixtures still need a separate per-route body/error corpus; registration parity alone is not a behavioral differential proof.
 
 ## Remaining fixture work
 

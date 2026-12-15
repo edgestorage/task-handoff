@@ -1562,6 +1562,39 @@ test("idle retention close skips a session that became active before close execu
   assert.equal(registry.get(session.id).status, "running");
 });
 
+test("idle retention close skips pinned Story roots until the pin is removed", async () => {
+  const { registry, controller } = runtime();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-ai-pinned-close-"));
+  const archived = [];
+  controller.register({
+    agent: "codex",
+    async archiveSession(id) { archived.push(id); },
+  });
+  const session = registry.applyAdapterSnapshot({
+    agent: "codex",
+    creationSource: "ai-session",
+    providerSessionId: "thread-pinned-close",
+    cwd: "/workspace",
+    storyId: "story_1",
+    status: "idle",
+  });
+  const coordinator = new AiSessionCloseCoordinator({
+    registry,
+    controller,
+    history: new AiSessionHistoryStore({ dataDir: root }),
+    stopApp: () => {},
+  });
+
+  assert.equal(registry.setPinned(session.id, true).disposition, "updated");
+  assert.equal(await coordinator.closeIfIdle(session.id), undefined);
+  assert.deepEqual(archived, []);
+  assert.equal(registry.get(session.id).pinned, true);
+
+  assert.equal(registry.setPinned(session.id, false).disposition, "updated");
+  assert.equal((await coordinator.closeIfIdle(session.id)).disposition, "closed");
+  assert.deepEqual(archived, ["thread-pinned-close"]);
+});
+
 test("Close AI Session restores the authoritative current session when provider archive fails", async () => {
   const { registry, controller } = runtime();
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-ai-close-fail-"));

@@ -54,6 +54,7 @@ export const sessions = {
     label: "Color tags", summary: "Color tags: {colors}", separator: ", ", failed: "Could not confirm the color tag change.",
     red: "Red", orange: "Orange", yellow: "Yellow", green: "Green", purple: "Purple", gray: "Gray",
   },
+  pinned: "Pinned session",
   actions: {
     allow: "Allow", skip: "Skip", deny: "Deny", controls: "AI session card controls", searchTriggers: "Search triggers", noTriggers: "No trigger templates",
     noMatchingTriggers: "No matching triggers", remove: "Remove", add: "Add", openAppFor: "Open app session for {agent}", openApp: "Open app session", openTerminal: "Open Terminal",
@@ -61,6 +62,7 @@ export const sessions = {
     previousMessage: "Previous user message for {agent}", nextMessage: "Next user message for {agent}", addTrigger: "Add trigger", triggersBound: "{count} triggers bound",
     addToStory: "Add to Story", moveToStory: "Move to Story", addToConversation: "Add to conversation", saveAsPreset: "Save as preset action", loadingStories: "Loading stories…", storiesLoadFailed: "Could not load stories.", noStories: "No Story yet", storyAssigned: "Added to Story", storyMoved: "Moved to Story", storyAssignFailed: "Could not add AI session to Story",
     copy: "Copy", copyPath: "Copy path", copyName: "Copy name", copySessionId: "Copy Session ID", copied: "Copied", copyFailed: "Could not copy the value.",
+    pin: "Pin to top", unpin: "Unpin from top", pinFailed: "Could not confirm the pin change.",
   },
   thctlConnections: {
     title: "Instance connections",

@@ -7,6 +7,7 @@ pub struct AiSessionHierarchyRecord {
     pub agent: String,
     pub provider_session_id: Option<String>,
     pub lineage: Option<Value>,
+    pub pinned: bool,
     pub updated_at: String,
 }
 
@@ -35,6 +36,22 @@ pub fn derive_subtree(
         postorder: derive_postorder(records, &parent_by_id, target_id),
         parent_by_id,
     })
+}
+
+pub fn derive_root_id(records: &[AiSessionHierarchyRecord], target_id: &str) -> Option<String> {
+    if !records.iter().any(|record| record.id == target_id) {
+        return None;
+    }
+    let parent_by_id = derive_parent_map(records);
+    let mut current = target_id.to_string();
+    let mut seen = HashSet::new();
+    while let Some(parent_id) = parent_by_id.get(&current) {
+        if !seen.insert(current.clone()) {
+            break;
+        }
+        current = parent_id.clone();
+    }
+    Some(current)
 }
 
 pub fn derive_retention_candidates(
@@ -66,6 +83,13 @@ pub fn derive_retention_candidates(
                 .iter()
                 .all(|id| status_by_id.get(id).is_some_and(|status| status == "idle"))
             {
+                return None;
+            }
+            if session_ids.iter().any(|id| {
+                by_id
+                    .get(id.as_str())
+                    .is_some_and(|record| record.pinned)
+            }) {
                 return None;
             }
             let last_active_at = session_ids
@@ -243,6 +267,7 @@ mod tests {
             agent: "codex".to_string(),
             provider_session_id: Some(provider_session_id.to_string()),
             lineage,
+            pinned: false,
             updated_at: updated_at.to_string(),
         }
     }
@@ -390,6 +415,45 @@ mod tests {
         )];
         let statuses = HashMap::from([("ses_subagent_root".to_string(), "idle".to_string())]);
         assert!(derive_retention_candidates(&records, &statuses, &HashMap::new()).is_empty());
+    }
+
+    #[test]
+    fn retention_excludes_a_tree_when_any_node_is_pinned() {
+        let mut records = vec![
+            record("ses_pinned", "thread-pinned", None, "2026-11-02T00:00:00.000Z"),
+            record(
+                "ses_pinned_child",
+                "thread-pinned-child",
+                subagent("thread-pinned"),
+                "2026-11-02T00:01:00.000Z",
+            ),
+            record("ses_child_pin", "thread-child-pin", None, "2026-11-02T00:02:00.000Z"),
+            record(
+                "ses_child_pin_node",
+                "thread-child-pin-node",
+                subagent("thread-child-pin"),
+                "2026-11-02T00:03:00.000Z",
+            ),
+            record("ses_plain", "thread-plain", None, "2026-11-02T00:04:00.000Z"),
+        ];
+        records[0].pinned = true;
+        records[3].pinned = true;
+        let statuses = records
+            .iter()
+            .map(|record| (record.id.clone(), "idle".to_string()))
+            .collect::<HashMap<_, _>>();
+        let candidates = derive_retention_candidates(&records, &statuses, &HashMap::new());
+        assert_eq!(
+            candidates
+                .iter()
+                .map(|candidate| candidate.root_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["ses_plain"]
+        );
+        assert_eq!(
+            derive_root_id(&records, "ses_child_pin_node").as_deref(),
+            Some("ses_child_pin")
+        );
     }
 
     #[test]

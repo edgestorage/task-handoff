@@ -208,13 +208,13 @@
                       />
                     </button>
                   </span>
-                  <span class="session-ai-compact-label">
-                    <AiSessionTitleWithTags :tags="session.colorTags">
-                      <span class="session-ai-compact-title">{{ session.title || displayAiSessionTitle(session, latestPromptIndex(session), t) || session.id }}</span>
-                    </AiSessionTitleWithTags>
-                    <AiSessionTriggerMark v-if="hasActiveSessionTrigger(props.instance, session.id)" />
-                  </span>
-                  <span v-if="session.unread" class="session-ai-compact-unread" :aria-label="t('sessions.actions.unread')" :title="t('sessions.actions.unread')" />
+                  <span class="session-ai-compact-title">{{ session.title || displayAiSessionTitle(session, latestPromptIndex(session), t) || session.id }}</span>
+                  <AiSessionMarks
+                    :pinned="session.pinned === true"
+                    :triggered="hasActiveSessionTrigger(props.instance, session.id)"
+                    :tags="session.colorTags"
+                    :unread="session.unread"
+                  />
                 </div>
                 <article
                   v-else
@@ -228,7 +228,6 @@
                   @pointerenter="scheduleSessionHoverMention(session)"
                   @pointerleave="cancelSessionHoverMention(session)"
                 >
-                <span v-if="session.unread" class="ai-session-unread-dot" :aria-label="t('sessions.actions.unread')" :title="t('sessions.actions.unread')" />
                 <AiSessionCardMarks :agent="session.agent" :creation-source="session.creationSource" />
                 <div
                   class="session-ai-select"
@@ -259,7 +258,12 @@
                     </span>
                     <span class="session-ai-state-line">
                       <strong>{{ aiSessionAppDisplayName(aiSessionAppTab(instance, session), session.agent, t) }}</strong>
-                      <AiSessionTriggerMark v-if="hasActiveSessionTrigger(props.instance, session.id)" />
+                      <AiSessionMarks
+                        :pinned="session.pinned === true"
+                        :triggered="hasActiveSessionTrigger(props.instance, session.id)"
+                        :tags="session.colorTags"
+                        :unread="session.unread"
+                      />
                       <span v-if="!groupSessionsByPath" class="session-ai-card-workspace">
                         <span aria-hidden="true">·</span>
                         <TooltipProvider :delay-duration="120">
@@ -274,9 +278,7 @@
                     </span>
                   </div>
                   <div class="session-ai-preview-field session-ai-preview-field-user">
-                    <AiSessionTitleWithTags as="div" :tags="session.colorTags">
-                      <MarkdownContent class="session-ai-question" :content="displayAiSessionTitle(session, latestPromptIndex(session), t)" />
-                    </AiSessionTitleWithTags>
+                    <MarkdownContent class="session-ai-question" :content="displayAiSessionTitle(session, latestPromptIndex(session), t)" />
                   </div>
                   <div class="session-ai-preview-field session-ai-preview-field-assistant">
                     <AiSessionStreamingMarkdown
@@ -467,8 +469,9 @@
                         <div class="session-ai-history-row-head">
                           <strong>{{ agentDisplayName(item.agent) }}</strong>
                           <time :datetime="item.lastActiveAt">{{ relativeHistoryTime(item.lastActiveAt) }}</time>
+                          <AiSessionMarks :pinned="item.pinned === true" :tags="item.colorTags" />
                         </div>
-                        <AiSessionTitleWithTags as="div" :tags="item.colorTags"><p>{{ historyItemTitle(item) }}</p></AiSessionTitleWithTags>
+                        <p>{{ historyItemTitle(item) }}</p>
                         <small :title="item.cwd">{{ item.cwd }}</small>
                       </div>
                     </div>
@@ -1383,7 +1386,6 @@
           @mouseenter="cancelSessionListPreviewClose"
           @mouseleave="scheduleSessionListPreviewClose"
         >
-          <span v-if="sessionListPreviewSession.unread" class="ai-session-unread-dot" :aria-label="t('sessions.actions.unread')" :title="t('sessions.actions.unread')" />
           <AiSessionCardMarks :agent="sessionListPreviewSession.agent" :creation-source="sessionListPreviewSession.creationSource" />
           <div
             class="session-ai-select"
@@ -1397,6 +1399,12 @@
               <AiSessionStatusIndicator :status="sessionListPreviewSession.status" />
               <span class="session-ai-state-line">
                 <strong>{{ aiSessionAppDisplayName(aiSessionAppTab(instance, sessionListPreviewSession), sessionListPreviewSession.agent, t) }}</strong>
+                <AiSessionMarks
+                  :pinned="sessionListPreviewSession.pinned === true"
+                  :triggered="hasActiveSessionTrigger(props.instance, sessionListPreviewSession.id)"
+                  :tags="sessionListPreviewSession.colorTags"
+                  :unread="sessionListPreviewSession.unread"
+                />
                 <span class="session-ai-card-workspace">
                   <span aria-hidden="true">·</span>
                   <b>{{ aiSessionBasename(sessionListPreviewSession.cwd) || t("sessions.board.unknownFolder") }}</b>
@@ -1556,8 +1564,7 @@ import MarkdownContent from "@task-handoff/web-theme/MarkdownContent.vue";
 import AiSessionCardContextMenu from "../../../components/ai-session/AiSessionCardContextMenu.vue";
 import AiSessionRenameDialog from "../../../components/ai-session/AiSessionRenameDialog.vue";
 import AiSessionCardMarks from "../../../components/ai-session/AiSessionCardMarks.vue";
-import AiSessionTriggerMark from "../../../components/ai-session/AiSessionTriggerMark.vue";
-import AiSessionTitleWithTags from "../../../components/ai-session/AiSessionTitleWithTags.vue";
+import AiSessionMarks from "../../../components/ai-session/AiSessionMarks.vue";
 import AiSessionStatusIndicator from "../../../components/ai-session/AiSessionStatusIndicator.vue";
 import ThctlInstanceConnectionsPopover from "./ThctlInstanceConnectionsPopover.vue";
 import AiSessionGoalBadge from "../../../components/ai-session/AiSessionGoalBadge.vue";

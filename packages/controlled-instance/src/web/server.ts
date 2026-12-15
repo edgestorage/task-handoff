@@ -174,6 +174,7 @@ import {
   AiSessionRenameInputSchema,
   AiSessionTagColorSchema,
   AiSessionSetColorTagInputSchema,
+  AiSessionSetPinnedInputSchema,
   AiSessionRenameResultSchema,
   AiSessionStoryInputSchema,
   AiSessionStoryActionResponseSchema,
@@ -2525,7 +2526,9 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       AiSessionCloseInputSchema.parse(request.body || {});
       const session = aiSessions.get(request.params.id);
       if (session) {
-        const subtree = aiSessionSubtreePostorder(deriveAiSessionForest(aiSessions.all()), session.id);
+        const forest = deriveAiSessionForest(aiSessions.all());
+        const root = aiSessionRootNode(forest, session.id);
+        const subtree = root ? aiSessionSubtreePostorder(forest, root.session.id) : [];
         if (subtree.some((node) => triggers.hasActiveSessionTriggers(node.session.id))) {
           return reply.code(204).send();
         }
@@ -3615,6 +3618,20 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
       const data = aiSessionClose?.isTransitioning(session) || aiSessionResume.isTransitioning(session)
         ? undefined : aiSessions.setColorTag(session.id, color, selected);
       if (!data) return reply.code(409).send({ error: { code: "AI_SESSION_COLOR_TAGS_UNAVAILABLE", message: "AI session is changing lifecycle or does not support color tags." } });
+      if (data.disposition === "updated") publishAiSessionSnapshot("control-action");
+      return { data };
+    } catch (error: unknown) {
+      return sendAiSessionControlError(reply, error);
+    }
+  });
+  app.put<{ Params: { id: string }; Body: unknown }>("/api/ai-sessions/:id/pinned", async (request, reply) => {
+    try {
+      const { pinned } = AiSessionSetPinnedInputSchema.parse(request.body);
+      const session = aiSessions.get(request.params.id);
+      if (!session) return reply.code(404).send({ error: { code: "AI_SESSION_NOT_FOUND", message: "AI session not found." } });
+      const data = aiSessionClose?.isTransitioning(session) || aiSessionResume.isTransitioning(session)
+        ? undefined : aiSessions.setPinned(session.id, pinned);
+      if (!data) return reply.code(409).send({ error: { code: "AI_SESSION_PIN_UNAVAILABLE", message: "AI session is changing lifecycle or does not support pinning." } });
       if (data.disposition === "updated") publishAiSessionSnapshot("control-action");
       return { data };
     } catch (error: unknown) {

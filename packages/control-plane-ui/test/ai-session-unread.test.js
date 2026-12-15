@@ -26,10 +26,10 @@ test("AI session unread travels with the instance session stream and is cleared 
   assert.match(board, /selectedCardShowsLatest[\s\S]*markAiSessionRead\(card\.instance\.id, card\.session\.id\)/);
   assert.doesNotMatch(sessions, /markAiSessionRead/);
   assert.match(panel, /selectedSessionShowsLatest[\s\S]*markAiSessionRead\(props\.instance\.id, current\.id\)/);
-  assert.match(card, /:data-unread="card\.session\.unread \? 'true' : undefined"[\s\S]*?<span v-if="card\.session\.unread" class="ai-session-unread-dot"/);
-  assert.match(panel, /:data-unread="session\.unread \? 'true' : undefined"[\s\S]*?<span v-if="session\.unread" class="ai-session-unread-dot"/);
-  assert.match(card, /\.ai-session-unread-dot \{[\s\S]*?position: absolute;[\s\S]*?top: 13px;[\s\S]*?right: 32px;[\s\S]*?background: var\(--status-info\);/);
-  assert.match(panelStyles, /\.ai-session-unread-dot \{[\s\S]*?position: absolute;[\s\S]*?top: 13px;[\s\S]*?right: 32px;[\s\S]*?background: var\(--status-info\);/);
+  assert.match(card, /:data-unread="card\.session\.unread \? 'true' : undefined"[\s\S]*?<AiSessionMarks[\s\S]*?:unread="card\.session\.unread"/);
+  assert.match(panel, /:data-unread="session\.unread \? 'true' : undefined"[\s\S]*?<AiSessionMarks[\s\S]*?:unread="session\.unread"/);
+  assert.doesNotMatch(card, /ai-session-unread-dot/);
+  assert.doesNotMatch(panelStyles, /ai-session-unread-dot/);
   assert.doesNotMatch(card, /ai-board-card-tools/);
   assert.doesNotMatch(panel, /session-ai-card-tools/);
   assert.match(capsule, /latestTurnRunning\.value \|\| Boolean\(props\.session\?\.unread\)/);

@@ -164,6 +164,25 @@ describe('mobile Story tree model', () => {
     expect(unassignedStoryRootInstanceIds(snapshot)).toEqual(new Set());
   });
 
+  test('orders pinned Story roots above newer unpinned roots', () => {
+    const stories = [story('story-1', 'node-a', 'A')];
+    const instances = [{ id: 'instance-a', nodeId: 'node-a', name: 'Instance A' }] as ControlPlaneInstanceResourceEntry[];
+    const base = { agent: 'codex', status: 'idle' as const, startedAt: '2026-09-04T00:00:00.000Z', unread: false };
+    const snapshot = ControlPlaneAiSessionsSchema.parse({
+      updatedAt: '2026-09-04T03:00:00.000Z',
+      instances: [{ instanceId: 'instance-a', streamId: 'a', aiSessions: { updatedAt: '2026-09-04T03:00:00.000Z', sessions: [
+        { ...base, id: 'pinned', providerSessionId: 'provider-pinned', storyId: 'story-1', pinned: true, updatedAt: '2026-09-04T01:00:00.000Z', lastUserMessageAt: '2026-09-04T01:00:00.000Z' },
+        { ...base, id: 'newer', providerSessionId: 'provider-newer', storyId: 'story-1', updatedAt: '2026-09-04T03:00:00.000Z', lastUserMessageAt: '2026-09-04T03:00:00.000Z' },
+        { ...base, id: 'middle', providerSessionId: 'provider-middle', storyId: 'story-1', updatedAt: '2026-09-04T02:00:00.000Z', lastUserMessageAt: '2026-09-04T02:00:00.000Z' },
+      ] } }],
+    });
+
+    const forest = storyTreeSessionForest(snapshot);
+    expect(groupStoryTreeSessions(stories, instances, forest).get('node-a:story-1')?.map((entry) => entry.session.id)).toEqual([
+      'pinned', 'newer', 'middle',
+    ]);
+  });
+
   test('shows only the latest five documents until expanded', () => {
     const documents = Array.from({ length: 7 }, (_, index) => ({ title: `Doc ${index + 1}`, storyPath: `doc-${index + 1}.md`, revision: 'r1' }));
     expect(visibleStoryTreeDocuments(documents, false).map((item) => item.storyPath)).toEqual(['doc-3.md', 'doc-4.md', 'doc-5.md', 'doc-6.md', 'doc-7.md']);

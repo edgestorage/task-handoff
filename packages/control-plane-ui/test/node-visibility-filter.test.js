@@ -153,9 +153,9 @@ test("Story action folders resolve through the target instance node", () => {
 test("Story AI sessions expose status and unread indicators", () => {
   assert.match(storyView, /v-if="entry\.session\.status === 'running'" class="story-session-status"><AiSessionStatusIndicator :status="entry\.session\.status" size="large" \/>/);
   assert.match(storyView, /v-else class="story-session-icon"><MessageSquare :size="14" \/><AiSessionStatusIndicator class="story-session-icon-status" :status="entry\.session\.status" size="compact" \/>/);
-  assert.match(storyView, /v-if="entry\.session\.unread" class="story-session-unread"/);
+  assert.match(storyView, /<AiSessionMarks[\s\S]{0,300}:unread="entry\.session\.unread"/);
   assert.match(storyView, /\.story-session-icon-status\s*\{[^}]*position:absolute;[^}]*top:-2px;[^}]*right:-5px;/s);
-  assert.match(storyView, /\.story-session-unread\s*\{[^}]*background:var\(--status-info\);/s);
+  assert.doesNotMatch(storyView, /story-session-unread/);
   assert.match(storyView, /type SessionEntry = \{ instance: InstanceWithAiSessions; session: AiSessionSummary; depth\?: number; hasChildren\?: boolean \};/);
 });
 

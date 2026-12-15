@@ -246,7 +246,8 @@ async fn perform_resume(
     {
         freeze_ids.push(session.id.clone());
     }
-    let _tag_freeze = state.ai_sessions.freeze_color_tags(freeze_ids);
+    let _tag_freeze = state.ai_sessions.freeze_color_tags(freeze_ids.clone());
+    let _pin_freeze = state.ai_sessions.freeze_pinned(freeze_ids.clone());
     let previous = state.ai_sessions.get(&item.id);
     let previous_provider = provider_session
         .as_ref()
@@ -257,6 +258,9 @@ async fn perform_resume(
         if let Some(current) = previous_provider.as_ref() {
             item.color_tags = Some(current.color_tags.clone().unwrap_or_default());
         }
+    }
+    if let Some(current) = previous_provider.as_ref() {
+        item.pinned = current.story_id == item.story_id && current.pinned;
     }
     if let Some(provider_session) = previous_provider.as_ref() {
         let _ = state.ai_sessions.remove(&provider_session.id);

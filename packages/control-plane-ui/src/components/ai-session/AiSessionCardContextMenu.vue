@@ -64,6 +64,10 @@
       <Mail />
       <span>{{ t("sessions.actions.markUnread") }}</span>
     </ContextMenuItem>
+    <ContextMenuItem v-if="canPin" class="ai-session-context-menu-item" :disabled="pinning" @select="togglePin">
+      <Pin />
+      <span>{{ isPinned ? t("sessions.actions.unpin") : t("sessions.actions.pin") }}</span>
+    </ContextMenuItem>
     <ContextMenuItem v-if="canOpenApp" class="ai-session-context-menu-item" @select="$emit('openApp')">
       <ExternalLink />
       <span>{{ t("sessions.actions.openApp") }}</span>
@@ -133,7 +137,7 @@
 </template>
 
 <script setup lang="ts">
-import { BookOpen, Check, Copy, ExternalLink, Folder, Hash, Mail, Pencil, Split, Square, SquareTerminal, Type, Zap } from "@lucide/vue";
+import { BookOpen, Check, Copy, ExternalLink, Folder, Hash, Mail, Pencil, Pin, Split, Square, SquareTerminal, Type, Zap } from "@lucide/vue";
 import { computed, inject, reactive, ref, watch } from "vue";
 import { waitForAiSessionAuthority } from "@task-handoff/control-plane-client";
 import { useI18n } from "vue-i18n";
@@ -144,7 +148,7 @@ import { showControlPlaneToast } from "../../apps/control-plane/useControlPlaneT
 import { canManageAiSessionsKey, verifyAiSessionSnapshotKey } from "../../apps/control-plane/useAiSessionStore";
 import { sharedAiSessionsApi } from "../../api/sharedClient";
 import { ApiError } from "../../api/client";
-import { AI_SESSION_TAG_COLORS, supportsAiSessionColorTags, type AiSessionSummary, type AiSessionTagColor } from "@task-handoff/protocol/ai-sessions";
+import { AI_SESSION_TAG_COLORS, supportsAiSessionColorTags, supportsAiSessionPinned, type AiSessionSummary, type AiSessionTagColor } from "@task-handoff/protocol/ai-sessions";
 import AiSessionColorDot from "./AiSessionColorDot.vue";
 import { storyTargetNodeLabel, type AiSessionStoryTarget } from "./storyTarget";
 import {
@@ -179,6 +183,7 @@ const props = withDefaults(defineProps<{
   showTriggerActions?: boolean;
   canCloseSession?: boolean;
   colorTarget?: { instanceId: string; session: Pick<AiSessionSummary, "id" | "actions" | "colorTags"> };
+  pinTarget?: { instanceId: string; session: Pick<AiSessionSummary, "id" | "actions" | "pinned"> };
   storyTarget?: AiSessionStoryTarget;
   isTriggerBound: (configHash: string) => boolean;
   isTriggerBusy: (configHash: string) => boolean;
@@ -213,6 +218,9 @@ const verifySnapshot = inject(verifyAiSessionSnapshotKey, undefined);
 const canManageAiSessions = inject(canManageAiSessionsKey, undefined);
 const canEditColors = computed(() => canManageAiSessions?.value !== false && supportsAiSessionColorTags(props.colorTarget?.session.actions));
 const pendingColors = reactive(new Set<AiSessionTagColor>());
+const canPin = computed(() => canManageAiSessions?.value !== false && supportsAiSessionPinned(props.pinTarget?.session.actions));
+const isPinned = computed(() => props.pinTarget?.session.pinned === true);
+const pinning = ref(false);
 
 async function toggleColor(color: AiSessionTagColor) {
   const target = props.colorTarget;
@@ -237,6 +245,32 @@ async function toggleColor(color: AiSessionTagColor) {
     }
   } finally {
     pendingColors.delete(color);
+  }
+}
+
+async function togglePin() {
+  const target = props.pinTarget;
+  if (!target || pinning.value || !canPin.value) return;
+  const pinned = target.session.pinned !== true;
+  pinning.value = true;
+  try {
+    try {
+      await sharedAiSessionsApi.setPinned(target.instanceId, target.session.id, pinned);
+    } catch (error) {
+      showControlPlaneToast(t("sessions.actions.pinFailed"), "error");
+      if (!(error instanceof ApiError) || !error.status || error.retryable || error.status >= 500) {
+        await verifySnapshot?.(target.instanceId).catch(() => undefined);
+      }
+      return;
+    }
+    const matches = () => props.pinTarget?.instanceId !== target.instanceId
+      || props.pinTarget?.session.id !== target.session.id
+      || (props.pinTarget.session.pinned === true) === pinned;
+    if (!(await waitForAiSessionAuthority(matches, (notify) => watch(matches, notify)))) {
+      await verifySnapshot?.(target.instanceId).catch(() => showControlPlaneToast(t("sessions.actions.pinFailed"), "error"));
+    }
+  } finally {
+    pinning.value = false;
   }
 }
 

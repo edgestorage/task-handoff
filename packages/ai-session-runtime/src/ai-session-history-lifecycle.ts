@@ -61,6 +61,7 @@ export function aiSessionHistoryItem(
     storyId: session.storyId,
     title: session.title,
     colorTags: normalizeAiSessionColorTags(session.colorTags) ?? [],
+    ...(session.pinned === true ? { pinned: true } : {}),
     userPrompt: session.userPrompt,
     lastMessage: session.lastMessage,
     cwd: session.cwd,

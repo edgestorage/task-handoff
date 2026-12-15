@@ -18,4 +18,9 @@ test("Story assignment menu displays the node name with an id fallback", () => {
 
   const menu = fs.readFileSync(path.join(root, "src/components/ai-session/AiSessionCardContextMenu.vue"), "utf8");
   assert.match(menu, /storyTargetNodeLabel\(storyTarget, story\.ownerNodeId\)/);
+  assert.match(menu, /supportsAiSessionPinned\(props\.pinTarget\?\.session\.actions\)/);
+  assert.match(menu, /sharedAiSessionsApi\.setPinned\(target\.instanceId, target\.session\.id, pinned\)/);
+  const storyView = fs.readFileSync(path.join(root, "src/apps/control-plane/story/StoryView.vue"), "utf8");
+  assert.match(storyView, /:pin-target="\{ instanceId: entry\.instance\.id, session: entry\.session \}"/);
+  assert.match(storyView, /:pinned="entry\.session\.pinned === true"/);
 });

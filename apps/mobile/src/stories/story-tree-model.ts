@@ -3,7 +3,7 @@ import type {
   ControlPlaneAiSessionSummary,
   ControlPlaneInstanceResourceEntry,
 } from '@task-handoff/control-plane-client';
-import { normalizeManualStoryOrder, reorderStoryKeys } from '@task-handoff/control-plane-client';
+import { normalizeManualStoryOrder, orderStorySessionRootsByPin, reorderStoryKeys } from '@task-handoff/control-plane-client';
 import type { Story, StoryDocument } from '@task-handoff/protocol/stories';
 import type { StorySortMode } from './story-view-preferences';
 import { deriveAiSessionForest, flattenAiSessionForest } from '@task-handoff/protocol/ai-session-hierarchy';
@@ -111,7 +111,7 @@ export function groupStoryTreeSessions(
   const instanceDirectory = new Map(instances.map((instance) => [instance.id, instance]));
   const grouped = new Map<string, StoryTreeSession[]>();
 
-  for (const root of forest.roots) {
+  for (const root of orderStorySessionRootsByPin(forest.roots)) {
     const instance = instanceDirectory.get(root.session.instanceId);
     if (!instance || !root.session.storyId) continue;
     const key = `${instance.nodeId}:${root.session.storyId}`;

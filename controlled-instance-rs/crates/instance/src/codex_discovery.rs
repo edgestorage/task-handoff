@@ -148,6 +148,7 @@ pub(crate) fn project_new_codex_session(
         story_id: None,
         app_binding_keys: Some(vec![format!("app:{}", binding.app_session_id)]),
         color_tags: None,
+        pinned: false,
         actions: Some(codex_actions(
             &snapshot.status,
             &snapshot.phase,

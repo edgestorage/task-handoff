@@ -28,7 +28,7 @@ const {
   sanitizeAiSessionHistoryIndex,
 } = require("../packages/ai-session-runtime/src/ai-session-history-store.ts");
 const { AiSessionHistoryLifecycle, aiSessionHistoryItem } = require("../packages/ai-session-runtime/src/ai-session-history-lifecycle.ts");
-const { AiSessionSetColorTagInputSchema, AiSessionTagColorSchema, supportsAiSessionColorTags } = require("@task-handoff/protocol/ai-sessions");
+const { AiSessionSetColorTagInputSchema, AiSessionTagColorSchema, supportsAiSessionColorTags, supportsAiSessionPinned } = require("@task-handoff/protocol/ai-sessions");
 const { AiSessionPersistenceSettingsStore } = require("../packages/ai-session-runtime/src/ai-session-persistence-settings.ts");
 const { AiSessionResumeCoordinator } = require("../packages/ai-session-runtime/src/ai-session-resume.ts");
 const { createAiSessionRegistry } = require("../packages/ai-session-runtime/src/ai-session-registry.ts");
@@ -94,6 +94,39 @@ test("AI session color tag wire accepts additive fields but requires a valid col
   assert.equal(AiSessionTagColorSchema.safeParse("future").success, false);
   assert.equal(AiSessionSetColorTagInputSchema.safeParse({ selected: "true" }).success, false);
   assert.deepEqual(AiSessionSetColorTagInputSchema.parse({ selected: false, future: true }), { selected: false });
+});
+
+test("AI session pins stay on Story roots across refresh, restart, and Story reassignment", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-ai-session-pins-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const dir = path.join(root, "active");
+  const registry = createAiSessionRegistry({ dir });
+  const item = historyItem(4, { storyId: "story_1", pinned: true });
+  registry.restoreHistory(item);
+  const restored = registry.get(item.id);
+  const updatedAt = restored.updatedAt;
+  assert.equal(restored.pinned, true);
+  assert.equal(registry.snapshot().sessions[0].actions.setPinned, true);
+  assert.equal(supportsAiSessionPinned(registry.snapshot().sessions[0].actions), true);
+
+  assert.equal(registry.setPinned(item.id, false).disposition, "updated");
+  assert.equal(registry.get(item.id).updatedAt, updatedAt);
+  assert.equal(registry.setPinned(item.id, false).disposition, "unchanged");
+  assert.equal(registry.setPinned(item.id, true).disposition, "updated");
+  assert.equal(registry.get(item.id).updatedAt, updatedAt);
+
+  registry.patch(item.id, { storyId: "story_2" });
+  assert.equal(registry.get(item.id).pinned, false);
+  assert.equal(registry.setPinned(item.id, true).disposition, "updated");
+
+  const restarted = createAiSessionRegistry({ dir });
+  assert.equal(restarted.get(item.id).pinned, true);
+  new AiSessionHistoryStore({ dataDir: root }).upsert(aiSessionHistoryItem(restarted.get(item.id)));
+  assert.equal(new AiSessionHistoryStore({ dataDir: root }).get(item.id).pinned, true);
+
+  const direct = historyItem(5);
+  restarted.restoreHistory(direct);
+  assert.equal(restarted.setPinned(direct.id, true), undefined);
 });
 
 test("AI session history store persists atomically and isolates instance data", () => {

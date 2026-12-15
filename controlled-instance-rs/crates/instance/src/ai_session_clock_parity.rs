@@ -34,6 +34,7 @@ fn input(story: Option<&str>, now: i64) -> AiSessionsSnapshot {
     });
     if let Some(story) = story {
         record["storyId"] = json!(story);
+        record["actions"]["setPinned"] = json!(true);
     }
     AiSessionsSnapshot {
         running_count: 0,

@@ -52,6 +52,7 @@ function coordinator() {
     markUnread: jest.fn().mockResolvedValue({ disposition: 'accepted', result: {} }),
     rename: jest.fn().mockResolvedValue({ disposition: 'accepted', result: {} }),
     setColorTag: jest.fn().mockResolvedValue({ disposition: 'accepted', result: { disposition: 'updated' } }),
+    setPinned: jest.fn().mockResolvedValue({ disposition: 'accepted', result: { disposition: 'updated' } }),
   } as unknown as MobileAiSessionActionCoordinator;
 }
 
@@ -101,4 +102,19 @@ test('sends only the selected color and gets checkmarks from the session snapsho
     <View />
   </AiSessionActionsMenu>);
   expect(options()).toBeUndefined();
+});
+
+test('toggles a Story root pin using the authoritative pinned value', async () => {
+  const actions = coordinator();
+  const screen = await render(<AiSessionActionsMenu actions={actions} instanceId="instance-1" session={session({ actions: { setPinned: true }, pinned: true })}>
+    <View />
+  </AiSessionActionsMenu>);
+  const pin = () => menuActions.find((action) => action.id === 'pin');
+  expect(pin()?.title).toBe('Unpin from top');
+  await act(async () => { pressAction({ nativeEvent: { event: 'pin' } }); });
+  expect(actions.setPinned).toHaveBeenCalledWith('instance-1', 'session-1', false);
+  await screen.rerender(<AiSessionActionsMenu actions={actions} instanceId="instance-1" session={session({ actions: { setPinned: true } })}>
+    <View />
+  </AiSessionActionsMenu>);
+  expect(pin()?.title).toBe('Pin to top');
 });

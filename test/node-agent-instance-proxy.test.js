@@ -288,7 +288,7 @@ test("all generic proxy modes reject desktop private endpoints before credential
   assert.deepEqual(diagnostics,[]);
 });
 
-test("AI Session tag writes reach upstream only through the action request transport", async (t) => {
+test("AI Session tag and pin writes reach upstream only through the action request transport", async (t) => {
   const app = Fastify({ logger: false });
   t.after(() => app.close());
   const forwarded = [];
@@ -302,12 +302,17 @@ test("AI Session tag writes reach upstream only through the action request trans
     instanceBase: () => "http://instance.invalid",
     syncModelEnvironment: async () => undefined,
   });
-  const path = "/api/ai-sessions/test/color-tags/red";
   const proxy = "/api/node-agent/instances/inst_proxy/proxy";
-  const payload = { path, method: "PUT", body: JSON.stringify({ selected: true }) };
-  for (const suffix of ["/stream", "/raw"]) {
-    assert.equal((await app.inject({ method: "POST", url: `${proxy}${suffix}`, payload })).statusCode, 403);
+  const requests = [
+    ["/api/ai-sessions/test/color-tags/red", { selected: true }],
+    ["/api/ai-sessions/test/pinned", { pinned: true }],
+  ];
+  for (const [path, body] of requests) {
+    const payload = { path, method: "PUT", body: JSON.stringify(body) };
+    for (const suffix of ["/stream", "/raw"]) {
+      assert.equal((await app.inject({ method: "POST", url: `${proxy}${suffix}`, payload })).statusCode, 403);
+    }
+    assert.equal((await app.inject({ method: "POST", url: proxy, payload })).statusCode, 200);
   }
-  assert.equal((await app.inject({ method: "POST", url: proxy, payload })).statusCode, 200);
-  assert.deepEqual(forwarded, [[`http://instance.invalid${path}`, "PUT"]]);
+  assert.deepEqual(forwarded, requests.map(([path]) => [`http://instance.invalid${path}`, "PUT"]));
 });

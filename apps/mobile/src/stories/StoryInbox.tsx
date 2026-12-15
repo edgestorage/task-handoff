@@ -18,7 +18,7 @@ import type { Story, StoryDocument } from '@task-handoff/protocol/stories';
 
 import { mobileAiSessionStatusLabel } from '../ai-sessions/SessionDetail';
 import { AiSessionActionsMenu } from '../ai-sessions/AiSessionActionsMenu';
-import { AiSessionTaggedTitle } from '../ai-sessions/AiSessionTaggedTitle';
+import { AiSessionMarks } from '../ai-sessions/AiSessionMarks';
 import { SessionStatusIndicator } from '../ai-sessions/SessionStatusIndicator';
 import { storyAiSessionCreationDefaults } from '../ai-sessions/new-session-types';
 import { useActiveAiSessionsRuntime, useActiveAiSessionsSnapshot } from '../ai-sessions/use-active-sessions';
@@ -514,7 +514,7 @@ export function StoryInbox({ onAddAction, onAddAutomation, onAddExisting, onEdit
                 ><Icon color={colors.textMuted} name={expandedSessionIds.has(entry.session.id) ? 'chevron-down' : 'chevron-forward'} size={18} /></Pressable> : entry.session.status === 'running'
                   ? <View style={styles.nodeIcon}><SessionStatusIndicator group={statusGroup} label={mobileAiSessionStatusLabel(entry.session, t)} size={18} /></View>
                   : <View style={styles.sessionIcon}><MessageSquare color={colors.textMuted} size={18} />{entry.session.status !== 'idle' ? <View style={styles.sessionIconStatus}><SessionStatusIndicator group={statusGroup} label={mobileAiSessionStatusLabel(entry.session, t)} size={16} /></View> : null}</View>}
-                <View style={styles.rowCopy}><View style={styles.sessionTitleRow}><AiSessionTaggedTitle tags={entry.session.colorTags}><Text numberOfLines={1} style={[styles.childTitle, { color: colors.text }]}>{entry.session.title || entry.session.userPrompt || entry.session.id}</Text></AiSessionTaggedTitle>{entry.session.unread ? <View accessibilityLabel={t('sessions.unread')} style={[styles.unread, { backgroundColor: colors.primary }]} /> : null}</View>{preferences.viewMode === 'detailed' ? <Text numberOfLines={1} style={[styles.meta, { color: colors.textMuted }]}>{entry.instanceName} · {mobileAiSessionStatusLabel(entry.session, t)}</Text> : null}</View>
+                <View style={styles.rowCopy}><View style={styles.sessionTitleRow}><Text numberOfLines={1} style={[styles.childTitle, { color: colors.text }]}>{entry.session.title || entry.session.userPrompt || entry.session.id}</Text><AiSessionMarks pinned={entry.session.pinned === true} tags={entry.session.colorTags} unread={entry.session.unread} /></View>{preferences.viewMode === 'detailed' ? <Text numberOfLines={1} style={[styles.meta, { color: colors.textMuted }]}>{entry.instanceName} · {mobileAiSessionStatusLabel(entry.session, t)}</Text> : null}</View>
               </Pressable>
             </AiSessionActionsMenu>;
           })}
@@ -570,7 +570,6 @@ const styles = StyleSheet.create({
   meta: { fontSize: 12, lineHeight: 16 },
   unavailable: { fontSize: 12, lineHeight: 16 },
   moreText: { fontSize: 14, fontWeight: '600', lineHeight: 20 },
-  unread: { borderRadius: 4, height: 8, width: 8 },
   sessionIcon: { alignItems: 'center', height: 22, justifyContent: 'center', position: 'relative', width: 24 },
   sessionIconStatus: { bottom: -4, position: 'absolute', right: -3, transform: [{ scale: 0.62 }] },
   pressed: { opacity: 0.62 },

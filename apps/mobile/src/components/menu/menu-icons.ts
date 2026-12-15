@@ -38,6 +38,7 @@ const SF_SYMBOL_TO_ICON: Partial<Record<string, IconName>> = {
   'paperclip': 'attach-outline',
   'pencil': 'pencil',
   'photo': 'image-outline',
+  'pin': 'pin-outline',
   'play.circle': 'play-circle-outline',
   'play.fill': 'play',
   'plus.bubble': 'add-circle-outline',

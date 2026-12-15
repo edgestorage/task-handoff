@@ -1,5 +1,6 @@
 import {
   isCurrentAiSessionSubAgent,
+  isAiSessionRootSession,
   normalizeAiSessionLineage,
   normalizeAiSessionColorTags,
   normalizeAiSessionSideChatCapabilities,
@@ -35,7 +36,7 @@ import { compact, messageText, normalizeTurns } from "../ai-session-turns";
 
 const PERSISTED_AI_SESSION_FIELD_NAMES = [
   "id", "agent", "creationSource", "appSessionId", "appId", "providerSessionId", "lineage", "providerMeta", "modelSelection", "reasoningEffort", "storyId", "appBindingKeys", "actions",
-  "activeTurnId", "title", "colorTags", "cwd", "cwdFolderId", "userPrompt", "turns", "status", "phase", "summary", "lastMessage", "lastMessageItemId",
+  "activeTurnId", "title", "colorTags", "pinned", "cwd", "cwdFolderId", "userPrompt", "turns", "status", "phase", "summary", "lastMessage", "lastMessageItemId",
   "currentTool", "toolCallsSinceLastMessage", "subAgents", "goal", "transcriptPath", "transcriptSize", "startedAt", "updatedAt",
   "completedAt", "error", "counters", "queue", "lastMessageControlPlaneId", "nextInputSuggestion", "nextInputSuggestionError", "unread",
 ] as const satisfies readonly (keyof AiSessionStatus)[];
@@ -377,6 +378,7 @@ export function decodePersistedAiSession(value: unknown): AiSessionStatus | unde
     ...(typeof record.activeTurnId === "string" && record.activeTurnId ? { activeTurnId: compact(record.activeTurnId, 240) } : {}),
     ...(typeof record.title === "string" && record.title ? { title: compact(record.title, 240) } : {}),
     ...(colorTags ? { colorTags } : {}),
+    pinned: record.pinned === true && storyId.success && isAiSessionRootSession({ lineage }),
     ...(typeof record.cwd === "string" && record.cwd ? { cwd: compact(record.cwd, 4096) } : {}),
     ...(typeof record.cwdFolderId === "string" && record.cwdFolderId ? { cwdFolderId: compact(record.cwdFolderId, 120) } : {}),
     ...(typeof record.userPrompt === "string" && record.userPrompt ? { userPrompt: messageText(record.userPrompt) } : {}),

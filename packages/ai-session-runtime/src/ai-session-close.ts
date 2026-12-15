@@ -1,5 +1,5 @@
 import { AiSessionClearResultSchema, AiSessionCloseResultSchema, isAiSessionSideChat, type AiSessionClearResult, type AiSessionCloseResult, type AiSessionHistoryItem, type AiSessionStatus } from "@task-handoff/protocol/ai-sessions";
-import { aiSessionSubtreePostorder, deriveAiSessionForest, type AiSessionForest } from "@task-handoff/protocol/ai-session-hierarchy";
+import { aiSessionRootNode, aiSessionSubtreePostorder, deriveAiSessionForest, type AiSessionForest } from "@task-handoff/protocol/ai-session-hierarchy";
 import { aiSessionHistoryItem, aiSessionHistoryTurns } from "./ai-session-history-lifecycle";
 import type { AiSessionHistoryStore } from "./ai-session-history-store";
 import { aiSessionControlError, type AiSessionControlProvider, type AiSessionController } from "./ai-session-control";
@@ -123,7 +123,9 @@ export class AiSessionCloseCoordinator {
     const session = this.options.registry.get(aiSessionId);
     if (session) {
       const forest = deriveAiSessionForest(this.options.registry.all());
-      if (aiSessionSubtreePostorder(forest, session.id).some((node) => node.session.status !== "idle")) {
+      const root = aiSessionRootNode(forest, session.id);
+      const nodes = root ? aiSessionSubtreePostorder(forest, root.session.id) : [];
+      if (nodes.some((node) => node.session.status !== "idle" || node.session.pinned === true)) {
         return Promise.resolve(undefined);
       }
     }

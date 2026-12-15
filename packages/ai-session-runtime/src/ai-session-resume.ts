@@ -85,6 +85,9 @@ export class AiSessionResumeCoordinator {
     this.options.registry.restoreHistory({
       ...resumeItem,
       colorTags: previousProvider ? previousProvider.colorTags ?? [] : resumeItem.colorTags,
+      pinned: previousProvider
+        ? previousProvider.storyId === resumeItem.storyId && previousProvider.pinned === true
+        : resumeItem.pinned === true,
     });
     try {
       if (item.creationSource === "ai-session") {

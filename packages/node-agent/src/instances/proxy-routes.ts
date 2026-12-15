@@ -123,7 +123,8 @@ export function registerInstanceProxyRoutes(app: FastifyInstance, options: Optio
     const instanceBase = await options.instanceBase(id);
     const proxyPath = normalizedPath(parsed.path);
     const access = instanceEndpointAccess(proxyPath);
-    if (access !== "generic" && !(access === "ai-session-color-tag-action" && parsed.method === "PUT")) return reply.code(403).send({ error:{code:"INSTANCE_ENDPOINT_PRIVATE",message:"This endpoint requires its dedicated managed transport."} });
+    const aiSessionAction = access === "ai-session-color-tag-action" || access === "ai-session-pin-action";
+    if (access !== "generic" && !(aiSessionAction && parsed.method === "PUT")) return reply.code(403).send({ error:{code:"INSTANCE_ENDPOINT_PRIVATE",message:"This endpoint requires its dedicated managed transport."} });
     if (parsed.method === "POST" && proxyPath === "/api/apps/sessions") await options.syncModelEnvironment(id);
     const upstreamHeaders = await options.httpUpstreamHeaders?.(id, proxyPath, request) || {};
     diagnostic({ instanceId: id, action: "proxy", method: parsed.method, path: proxyPath, instanceBase }, "node instance proxy requested");

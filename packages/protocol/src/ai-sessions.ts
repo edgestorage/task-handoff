@@ -321,6 +321,17 @@ export function supportsAiSessionColorTags(actions: unknown): boolean {
   return AiSessionActionsSchema.safeParse(actions).data?.setColorTag === true;
 }
 
+export const AiSessionSetPinnedInputSchema = z.object({ pinned: z.boolean() });
+export const AiSessionSetPinnedResultSchema = z.object({
+  sessionId: NonEmptyTrimmedTextSchema.max(120),
+  disposition: z.enum(["updated", "unchanged"]),
+});
+export type AiSessionSetPinnedInput = z.infer<typeof AiSessionSetPinnedInputSchema>;
+
+export function supportsAiSessionPinned(actions: unknown): boolean {
+  return AiSessionActionsSchema.safeParse(actions).data?.setPinned === true;
+}
+
 export const AiSessionActionsSchema = z
   .object({
     send: z.boolean().optional(),
@@ -330,6 +341,7 @@ export const AiSessionActionsSchema = z
     fork: z.boolean().optional(),
     rename: z.boolean().optional(),
     setColorTag: z.preprocess((value) => typeof value === "boolean" ? value : undefined, z.boolean().optional()),
+    setPinned: z.preprocess((value) => typeof value === "boolean" ? value : undefined, z.boolean().optional()),
     openApp: z.boolean().optional(),
     close: z.boolean().optional(),
     // Compatibility for v0.0.67: absence disables only the Story side-chat
@@ -1553,6 +1565,7 @@ export const AiSessionStatusSchema = z
     activeTurnId: TrimmedTextSchema.max(240).optional(),
     title: TrimmedTextSchema.max(240).optional(),
     colorTags: AiSessionColorTagsReadSchema,
+    pinned: z.boolean().optional(),
     cwd: TrimmedTextSchema.max(4096).optional(),
     cwdFolderId: NonEmptyTrimmedTextSchema.max(120).optional(),
     userPrompt: TrimmedTextSchema.optional(),
@@ -1822,6 +1835,7 @@ export const AiSessionHistoryItemSchema = z.object({
   storyId: StoryIdSchema.optional(),
   title: TrimmedTextSchema.max(240).optional(),
   colorTags: AiSessionColorTagsReadSchema,
+  pinned: z.boolean().optional(),
   userPrompt: TrimmedTextSchema.optional(),
   lastMessage: TrimmedTextSchema.optional(),
   cwd: NonEmptyTrimmedTextSchema.max(4096),
@@ -1876,6 +1890,7 @@ export const AiSessionSummarySchema = AiSessionStatusSchema.pick({
   activeTurnId: true,
   title: true,
   colorTags: true,
+  pinned: true,
   cwd: true,
   cwdFolderId: true,
   userPrompt: true,

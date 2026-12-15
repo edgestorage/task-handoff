@@ -6,6 +6,7 @@ import type {
   AiSessionStatus,
   AiSessionUserMessageDetail,
 } from "@task-handoff/protocol/ai-sessions";
+import { isAiSessionRootSession } from "@task-handoff/protocol/ai-sessions";
 import {
   compact,
   currentActiveTurnIsPending,
@@ -44,6 +45,7 @@ export type AiSessionPatch = Partial<
     | "actions"
     | "activeTurnId"
     | "title"
+    | "pinned"
     | "cwd"
     | "cwdFolderId"
     | "userPrompt"
@@ -129,6 +131,15 @@ function buildAiSessionPatch(
   };
   if (status !== "waiting") delete actions.approvalRequest;
 
+  const storyIdChanged = Object.prototype.hasOwnProperty.call(patch, "storyId")
+    && patch.storyId !== current.storyId;
+  const nextLineage = Object.prototype.hasOwnProperty.call(patch, "lineage") ? patch.lineage : current.lineage;
+  const nextStoryId = Object.prototype.hasOwnProperty.call(patch, "storyId") ? patch.storyId : current.storyId;
+  const pinEligible = isAiSessionRootSession({ lineage: nextLineage }) && Boolean(nextStoryId);
+  const pinned = pinEligible
+    ? storyIdChanged ? false : patch.pinned !== undefined ? patch.pinned : current.pinned === true
+    : false;
+
   const { userMessage: _userMessage, goal: goalPatch, ...sessionPatch } = patch;
   const goal = goalPatch === null
     ? undefined
@@ -145,6 +156,7 @@ function buildAiSessionPatch(
     updatedAt,
     status,
     unread,
+    pinned,
     phase: patch.phase ? normalizeAiSessionPhase(patch.phase) : current.phase,
     actions,
     summary: options.replaceActivity
@@ -196,6 +208,7 @@ const AI_SESSION_BUSINESS_KEYS = [
   "activeTurnId",
   "title",
   "colorTags",
+  "pinned",
   "cwd",
   "cwdFolderId",
   "userPrompt",

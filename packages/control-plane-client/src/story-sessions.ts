@@ -55,6 +55,13 @@ export function storySessionRootsInForest<T extends AiSessionHierarchyRecord & {
   return forest.roots.filter((root) => root.session.storyId === storyId && owned.has(root.session.instanceId));
 }
 
+export function orderStorySessionRootsByPin<T extends { session: { pinned?: boolean } }>(roots: readonly T[]): T[] {
+  return [
+    ...roots.filter((root) => root.session.pinned === true),
+    ...roots.filter((root) => root.session.pinned !== true),
+  ];
+}
+
 export function latestStorySessionForCreation<T extends StorySessionInheritanceRecord>(
   forest: AiSessionForest<T>,
   storyId: string,

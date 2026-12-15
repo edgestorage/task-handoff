@@ -50,7 +50,7 @@ use crate::{
     },
     ai_session_delta_coalescer::{AiSessionDeltaCoalescer, AiSessionDeltaKey, FlushReason},
     ai_session_hierarchy::{
-        derive_retention_candidates, derive_subtree, AiSessionHierarchyRecord,
+        derive_retention_candidates, derive_root_id, derive_subtree, AiSessionHierarchyRecord,
         AiSessionRetentionCandidate,
     },
     ai_session_next_input::AiSessionNextInputSuggestionCoordinator,
@@ -2744,6 +2744,7 @@ impl AppState {
         let _tag_freeze = self
             .ai_sessions
             .freeze_color_tags(subtree.postorder.clone());
+        let _pin_freeze = self.ai_sessions.freeze_pinned(subtree.postorder.clone());
         let originals = self
             .ai_sessions
             .list()
@@ -2835,23 +2836,33 @@ impl AppState {
         &self,
         target_id: &str,
     ) -> Result<Option<controlled_instance_ai_session::AiSession>, ProviderError> {
-        if let Some(session) = self.ai_sessions.get(target_id) {
-            let sessions = self.ai_sessions.list();
-            let records = sessions
+        let session = match self.ai_sessions.get(target_id) {
+            Some(session) => session,
+            None => return self.close_ai_session_subtree(target_id).await,
+        };
+        let sessions = self.ai_sessions.list();
+        let records = sessions
+            .iter()
+            .map(hierarchy_record_for_session)
+            .collect::<Vec<_>>();
+        let Some(root_id) = derive_root_id(&records, &session.id) else {
+            return Ok(None);
+        };
+        let Some(subtree) = derive_subtree(&records, &root_id) else {
+            return Ok(None);
+        };
+        let _pin_freeze = self.ai_sessions.freeze_pinned(subtree.postorder.clone());
+        let tree_sessions = subtree
+            .postorder
+            .iter()
+            .filter_map(|id| self.ai_sessions.get(id))
+            .collect::<Vec<_>>();
+        if self.session_tree_has_active_triggers(&subtree.postorder)
+            || tree_sessions
                 .iter()
-                .map(hierarchy_record_for_session)
-                .collect::<Vec<_>>();
-            if let Some(subtree) = derive_subtree(&records, &session.id) {
-                if self.session_tree_has_active_triggers(&subtree.postorder)
-                    || subtree
-                        .postorder
-                        .iter()
-                        .filter_map(|id| self.ai_sessions.get(id))
-                        .any(|session| session.status != "idle")
-                {
-                    return Ok(None);
-                }
-            }
+                .any(|session| session.status != "idle" || session.pinned)
+        {
+            return Ok(None);
         }
         self.close_ai_session_subtree(target_id).await
     }
@@ -2898,6 +2909,7 @@ impl AppState {
         let _tag_freeze = self
             .ai_sessions
             .freeze_color_tags(subtree.postorder.clone());
+        let _pin_freeze = self.ai_sessions.freeze_pinned(subtree.postorder.clone());
         let originals = self
             .ai_sessions
             .list()
@@ -3154,6 +3166,7 @@ fn hierarchy_record_for_session(
         agent: session.agent.clone(),
         provider_session_id: session.provider_session_id.clone(),
         lineage: session.lineage.clone(),
+        pinned: session.pinned,
         updated_at: session.updated_at.clone(),
     }
 }
@@ -3164,6 +3177,7 @@ fn hierarchy_record_for_history(item: &AiSessionHistoryItem) -> AiSessionHierarc
         agent: item.agent.clone(),
         provider_session_id: Some(item.provider_session_id.clone()),
         lineage: item.lineage.clone(),
+        pinned: item.pinned,
         updated_at: item.last_active_at.clone(),
     }
 }

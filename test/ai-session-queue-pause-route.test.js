@@ -179,6 +179,43 @@ test("color tag writes produce a recoverable patch without advancing revision on
   }
 });
 
+test("pin writes are limited to Story roots and produce a recoverable patch", async () => {
+  const { aiSessions, app, restore, dataRoot } = await createRuntime();
+  try {
+    const session = aiSessions.start({ agent: "codex", creationSource: "ai-session", providerSessionId: "pin-thread", storyId: "story_1", status: "idle" });
+    const request = async (options) => {
+      const response = await app.inject(options);
+      assert.equal(response.statusCode, 200, response.body);
+      return response.json().data;
+    };
+    const snapshot = () => request({ method: "GET", url: "/api/ai-sessions" });
+    const action = (pinned) => ({ method: "PUT", url: `/api/ai-sessions/${session.id}/pinned`, payload: { pinned } });
+    const before = await snapshot();
+    assert.equal(before.snapshot.sessions.find(({ id }) => id === session.id)?.actions.setPinned, true);
+    assert.deepEqual(await request(action(true)), { sessionId: session.id, disposition: "updated" });
+    const updated = await snapshot();
+    assert.equal(updated.snapshot.sessions.find(({ id }) => id === session.id)?.pinned, true);
+    assert.equal(updated.revision > before.revision, true);
+    const delta = await request({ method: "GET", url: `/api/ai-sessions?streamId=${encodeURIComponent(before.streamId)}&sinceRevision=${before.revision}` });
+    assert.equal(delta.syncRequired, false);
+    assert.equal(delta.events.at(-1).payload.upserted.find(({ id }) => id === session.id)?.pinned, true);
+    assert.deepEqual(await request(action(true)), { sessionId: session.id, disposition: "unchanged" });
+    assert.equal((await snapshot()).revision, updated.revision);
+    assert.equal((await app.inject({ method: "PUT", url: `/api/ai-sessions/${session.id}/pinned`, payload: { pinned: "true" } })).statusCode, 400);
+
+    const direct = aiSessions.start({ agent: "codex", creationSource: "ai-session", providerSessionId: "pin-direct-thread", status: "idle" });
+    const unavailable = await app.inject({ method: "PUT", url: `/api/ai-sessions/${direct.id}/pinned`, payload: { pinned: true } });
+    assert.equal(unavailable.statusCode, 409);
+    assert.equal(unavailable.json().error.code, "AI_SESSION_PIN_UNAVAILABLE");
+    assert.equal(unavailable.json().error.message, "AI session is changing lifecycle or does not support pinning.");
+    assert.equal(aiSessions.get(direct.id).pinned, false);
+  } finally {
+    await app.close();
+    restore();
+    fs.rmSync(dataRoot, { recursive: true, force: true });
+  }
+});
+
 test("an annotated queued send reaches the retained turn body without changing the v0.0.65 read shape", async () => {
   const { aiSessions, app, restore, dataRoot } = await createRuntime();
   try {

@@ -415,6 +415,7 @@ impl AiSessionHistoryStore {
             story_id: session.story_id.clone(),
             title: session.title.clone(),
             color_tags: Some(session.color_tags.clone().unwrap_or_default()),
+            pinned: session.pinned,
             user_prompt: session.user_prompt.clone(),
             last_message: session.last_message.clone(),
             cwd: session.cwd.clone()?,
@@ -836,6 +837,9 @@ fn sanitize_item_value(value: &Value) -> Option<AiSessionHistoryItem> {
         Some(value) => Some(sanitize_reasoning_effort(value)?),
     };
     let story_id = optional_trimmed(record.get("storyId"), Some(120), true)?;
+    let pinned = record.get("pinned") == Some(&Value::Bool(true))
+        && story_id.is_some()
+        && controlled_instance_protocol::is_ai_session_root_lineage(lineage.as_ref());
     let title = optional_trimmed(record.get("title"), Some(240), false)?;
     let user_prompt = optional_trimmed(record.get("userPrompt"), None, false)?;
     let last_message = optional_trimmed(record.get("lastMessage"), None, false)?;
@@ -856,6 +860,7 @@ fn sanitize_item_value(value: &Value) -> Option<AiSessionHistoryItem> {
         color_tags: controlled_instance_protocol::normalize_ai_session_color_tags(
             record.get("colorTags"),
         ),
+        pinned,
         user_prompt,
         last_message,
         cwd,
@@ -1295,6 +1300,7 @@ mod tests {
             story_id: None,
             title: Some("Archived".to_string()),
             color_tags: None,
+            pinned: false,
             user_prompt: Some("Prompt".to_string()),
             last_message: Some("Answer".to_string()),
             cwd: "/workspace".to_string(),

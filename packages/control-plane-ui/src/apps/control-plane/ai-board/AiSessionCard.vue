@@ -14,7 +14,6 @@
         @keydown.enter.prevent="$emit('selectCard', card.key)"
         @keydown.space.prevent="$emit('selectCard', card.key)"
       >
-    <span v-if="card.session.unread" class="ai-session-unread-dot" :aria-label="t('sessions.actions.unread')" :title="t('sessions.actions.unread')" />
     <AiSessionCardMarks :agent="card.session.agent" :creation-source="card.session.creationSource" :show-agent="false" />
     <div class="ai-board-card-headline">
       <TooltipProvider :delay-duration="120">
@@ -53,7 +52,12 @@
                 <TooltipContent side="top" :side-offset="8">{{ agentDisplayName }}</TooltipContent>
               </Tooltip>
             </template>
-            <AiSessionTriggerMark v-if="hasActiveSessionTrigger(card.instance, card.session.id)" />
+            <AiSessionMarks
+              :pinned="card.session.pinned === true"
+              :triggered="hasActiveSessionTrigger(card.instance, card.session.id)"
+              :tags="card.session.colorTags"
+              :unread="card.session.unread"
+            />
           </span>
         </button>
       </TooltipProvider>
@@ -61,9 +65,7 @@
 
     <div class="ai-board-content">
       <div class="ai-board-preview-field ai-board-preview-field-user">
-        <AiSessionTitleWithTags as="div" :tags="card.session.colorTags">
-          <MarkdownContent class="ai-board-question" :content="displayAiSessionTitle(card.session, promptIndex, t)" />
-        </AiSessionTitleWithTags>
+        <MarkdownContent class="ai-board-question" :content="displayAiSessionTitle(card.session, promptIndex, t)" />
       </div>
       <div class="ai-board-preview-field ai-board-preview-field-assistant">
         <AiSessionStreamingMarkdown
@@ -157,9 +159,8 @@ import AiAgentIcon from "../../../components/AiAgentIcon.vue";
 import { isAiAgentId, type AiAgentId } from "../../../components/aiAgentIcon";
 import AiSessionCardContextMenu from "../../../components/ai-session/AiSessionCardContextMenu.vue";
 import AiSessionCardMarks from "../../../components/ai-session/AiSessionCardMarks.vue";
-import AiSessionTitleWithTags from "../../../components/ai-session/AiSessionTitleWithTags.vue";
+import AiSessionMarks from "../../../components/ai-session/AiSessionMarks.vue";
 import AiSessionStatusIndicator from "../../../components/ai-session/AiSessionStatusIndicator.vue";
-import AiSessionTriggerMark from "../../../components/ai-session/AiSessionTriggerMark.vue";
 import AiSessionToolActivity from "../../../components/ai-session/AiSessionToolActivity.vue";
 import { aiSessionApprovalDecisions } from "../action-inbox/aiSessionApprovals";
 import { aiSessionStoryTarget, type AiSessionStoryTarget } from "../../../components/ai-session/storyTarget";
@@ -329,18 +330,6 @@ const agentDisplayName = computed(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-}
-
-.ai-session-unread-dot {
-  position: absolute;
-  top: 13px;
-  right: 32px;
-  z-index: 4;
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: var(--status-info);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--status-info) 18%, transparent);
 }
 
 .ai-board-card:hover :deep(.ai-session-card-marks),

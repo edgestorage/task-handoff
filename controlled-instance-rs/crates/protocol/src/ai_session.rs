@@ -3,6 +3,10 @@ use serde_json::Value;
 
 use crate::EmbeddedBrowserPageHost;
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 pub const AI_SESSION_SNAPSHOT_LIMIT: usize = 150;
 pub const AI_SESSION_HISTORY_DEFAULT_LIMIT: usize = 50;
 pub const AI_SESSION_HISTORY_MAX_LIMIT: usize = 500;
@@ -125,6 +129,26 @@ pub struct AiSessionSetColorTagResult {
     pub disposition: AiSessionColorTagDisposition,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiSessionSetPinnedInput {
+    pub pinned: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum AiSessionPinDisposition {
+    Updated,
+    Unchanged,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiSessionSetPinnedResult {
+    pub session_id: String,
+    pub disposition: AiSessionPinDisposition,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AiSessionSummary {
@@ -162,6 +186,8 @@ pub struct AiSessionSummary {
         skip_serializing_if = "Option::is_none"
     )]
     pub color_tags: Option<Vec<AiSessionTagColor>>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pinned: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -263,6 +289,8 @@ pub struct AiSessionHistoryItem {
         skip_serializing_if = "Option::is_none"
     )]
     pub color_tags: Option<Vec<AiSessionTagColor>>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pinned: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_prompt: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1131,6 +1159,30 @@ mod tests {
     }
 
     #[test]
+    fn pinned_writes_require_a_boolean_and_only_true_is_serialized() {
+        let input = serde_json::from_value::<AiSessionSetPinnedInput>(
+            serde_json::json!({"pinned": true, "future": "ignored"}),
+        )
+        .expect("unknown fields are additive");
+        assert!(input.pinned);
+        assert!(serde_json::from_value::<AiSessionSetPinnedInput>(
+            serde_json::json!({"pinned": "true"})
+        )
+        .is_err());
+        let result = AiSessionSetPinnedResult {
+            session_id: "ses_0000000000000".to_string(),
+            disposition: AiSessionPinDisposition::Updated,
+        };
+        assert_eq!(
+            serde_json::to_value(result).expect("pin result"),
+            serde_json::json!({
+                "sessionId": "ses_0000000000000",
+                "disposition": "updated"
+            })
+        );
+    }
+
+    #[test]
     fn summary_uses_camel_case_and_the_existing_defaults() {
         let summary = AiSessionSummary {
             id: "ses_0000000000000".to_string(),
@@ -1149,6 +1201,7 @@ mod tests {
             active_turn_id: None,
             title: Some("Test".to_string()),
             color_tags: None,
+            pinned: false,
             cwd: Some("/workspace".to_string()),
             cwd_folder_id: None,
             user_prompt: None,
@@ -1182,6 +1235,7 @@ mod tests {
         assert!(value.get("appSessionId").is_none());
         assert!(value.get("completedAt").is_none());
         assert!(value.get("counters").is_none());
+        assert!(value.get("pinned").is_none());
     }
 
     #[test]

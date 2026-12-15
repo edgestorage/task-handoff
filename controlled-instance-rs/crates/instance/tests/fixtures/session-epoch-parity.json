@@ -73,6 +73,7 @@
                     "fork": false,
                     "rename": false,
                     "setColorTag": true,
+                    "setPinned": true,
                     "openApp": true,
                     "close": true
                   },
@@ -121,6 +122,7 @@
                     "fork": false,
                     "rename": false,
                     "setColorTag": true,
+                    "setPinned": true,
                     "openApp": true,
                     "close": true
                   },
@@ -231,6 +233,7 @@
                     "fork": false,
                     "rename": false,
                     "setColorTag": true,
+                    "setPinned": true,
                     "openApp": true,
                     "close": true
                   },
@@ -283,6 +286,7 @@
                     "fork": false,
                     "rename": false,
                     "setColorTag": true,
+                    "setPinned": true,
                     "openApp": true,
                     "close": true
                   },
@@ -344,6 +348,7 @@
                       "fork": false,
                       "rename": false,
                       "setColorTag": true,
+                      "setPinned": true,
                       "openApp": true,
                       "close": true
                     },
@@ -396,6 +401,7 @@
                       "fork": false,
                       "rename": false,
                       "setColorTag": true,
+                      "setPinned": true,
                       "openApp": true,
                       "close": true
                     },
@@ -496,6 +502,7 @@
                     "fork": false,
                     "rename": false,
                     "setColorTag": true,
+                    "setPinned": true,
                     "openApp": true,
                     "close": true
                   },
@@ -544,6 +551,7 @@
                     "fork": false,
                     "rename": false,
                     "setColorTag": true,
+                    "setPinned": true,
                     "openApp": true,
                     "close": true
                   },
@@ -654,6 +662,7 @@
                     "fork": false,
                     "rename": false,
                     "setColorTag": true,
+                    "setPinned": true,
                     "openApp": true,
                     "close": true
                   },
@@ -706,6 +715,7 @@
                     "fork": false,
                     "rename": false,
                     "setColorTag": true,
+                    "setPinned": true,
                     "openApp": true,
                     "close": true
                   },
@@ -767,6 +777,7 @@
                       "fork": false,
                       "rename": false,
                       "setColorTag": true,
+                      "setPinned": true,
                       "openApp": true,
                       "close": true
                     },
@@ -819,6 +830,7 @@
                       "fork": false,
                       "rename": false,
                       "setColorTag": true,
+                      "setPinned": true,
                       "openApp": true,
                       "close": true
                     },

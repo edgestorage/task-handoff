@@ -56,24 +56,32 @@ export function InstanceHistory({ items, loading, onOpen, standalone = false }: 
     <Form modifiers={[listSectionSpacing('compact'), scrollContentBackground('hidden'), background(colors.background)]}>
       <Section title={standalone ? undefined : `${t('instance.history')}${items.length ? ` · ${items.length}` : ''}`}>
         {loading ? <HStack spacing={9}><ProgressView /><Text modifiers={[foregroundStyle('secondary')]}>{t('history.loading')}</Text></HStack> : null}
-        {!loading && items.map((item) => <Button key={item.id} onPress={() => onOpen(item)} modifiers={[buttonStyle('plain')]}>
-          <HStack spacing={10}>
-            <Image color={colors.textMuted} size={18} systemName="clock.arrow.circlepath" />
-            <VStack alignment="leading" spacing={3} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
-              <HStack spacing={5}>
-                <Text modifiers={[font({ weight: 'semibold' }), lineLimit(2), ...(item.colorTags?.length ? [accessibilityLabel(`${item.title || item.userPrompt || t('instance.archivedSession')}. ${t('sessions.colorTagsSummary', { colors: item.colorTags.map((color) => t(`sessions.colorTag.${color}`)).join(t('sessions.colorTagsSeparator')) })}`)] : [])]}>{item.title || item.userPrompt || t('instance.archivedSession')}</Text>
-                {item.colorTags?.length ? <HStack spacing={3} modifiers={[accessibilityHidden()]}>
-                  <HStack spacing={-4}>
-                    {item.colorTags.slice(0, 3).map((color, index) => <Image key={color} color={sessionTagColors[color]} size={10} systemName="circle.fill" modifiers={[zIndex(3 - index), strokeBorder({ content: '#fff', style: { lineWidth: 1 }, shape: 'circle' })]} />)}
-                  </HStack>
-                  {item.colorTags.length > 3 ? <Text modifiers={[font({ size: 11 }), foregroundStyle('secondary')]}>+{item.colorTags.length - 3}</Text> : null}
-                </HStack> : null}
-              </HStack>
-              <Text modifiers={[font({ size: 12 }), foregroundStyle('secondary'), lineLimit(1)]}>{item.agent} · {new Date(item.lastActiveAt).toLocaleString(locale)}</Text>
-            </VStack>
-            <Image color={colors.textMuted} size={12} systemName="chevron.right" />
-          </HStack>
-        </Button>)}
+        {!loading && items.map((item) => {
+          const title = item.title || item.userPrompt || t('instance.archivedSession');
+          const colorLabel = item.colorTags?.length
+            ? t('sessions.colorTagsSummary', { colors: item.colorTags.map((color) => t(`sessions.colorTag.${color}`)).join(t('sessions.colorTagsSeparator')) })
+            : '';
+          const markLabel = [item.pinned === true ? t('sessions.pinned') : '', colorLabel].filter(Boolean).join('. ');
+          return <Button key={item.id} onPress={() => onOpen(item)} modifiers={[buttonStyle('plain')]}>
+            <HStack spacing={10}>
+              <Image color={colors.textMuted} size={18} systemName="clock.arrow.circlepath" />
+              <VStack alignment="leading" spacing={3} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+                <HStack alignment="center" spacing={5}>
+                  <Text modifiers={[font({ weight: 'semibold' }), lineLimit(2), ...(markLabel ? [accessibilityLabel(`${title}. ${markLabel}`)] : [])]}>{title}</Text>
+                  {item.pinned === true || item.colorTags?.length ? <HStack alignment="center" spacing={3} modifiers={[accessibilityHidden()]}>
+                    {item.pinned === true ? <Image color={colors.textMuted} size={13} systemName="pin.fill" modifiers={[frame({ width: 16, height: 16 })]} /> : null}
+                    {item.colorTags?.length ? <HStack alignment="center" spacing={-4}>
+                      {item.colorTags.slice(0, 3).map((color, index) => <Image key={color} color={sessionTagColors[color]} size={10} systemName="circle.fill" modifiers={[zIndex(3 - index), strokeBorder({ content: '#fff', style: { lineWidth: 1 }, shape: 'circle' })]} />)}
+                    </HStack> : null}
+                    {item.colorTags && item.colorTags.length > 3 ? <Text modifiers={[font({ size: 11 }), foregroundStyle('secondary')]}>+{item.colorTags.length - 3}</Text> : null}
+                  </HStack> : null}
+                </HStack>
+                <Text modifiers={[font({ size: 12 }), foregroundStyle('secondary'), lineLimit(1)]}>{item.agent} · {new Date(item.lastActiveAt).toLocaleString(locale)}</Text>
+              </VStack>
+              <Image color={colors.textMuted} size={12} systemName="chevron.right" />
+            </HStack>
+          </Button>;
+        })}
         {!loading && !items.length ? <Label title={t('instance.archivedEmpty')} systemImage="clock.arrow.circlepath" modifiers={[foregroundStyle('secondary')]} /> : null}
       </Section>
     </Form>

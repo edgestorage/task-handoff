@@ -57,6 +57,7 @@ export const sessions = {
     label: "颜色标签", summary: "颜色标签：{colors}", separator: "、", failed: "无法确认颜色标签是否已更新。",
     red: "红色", orange: "橙色", yellow: "黄色", green: "绿色", purple: "紫色", gray: "灰色",
   },
+  pinned: "已置顶会话",
   actions: {
     allow: "允许", skip: "跳过", deny: "拒绝", controls: "AI 会话卡片控制", searchTriggers: "搜索触发器", noTriggers: "没有触发器模板",
     noMatchingTriggers: "没有匹配的触发器", remove: "移除", add: "添加", openAppFor: "打开 {agent} 的应用会话", openApp: "打开应用会话", openTerminal: "打开 Terminal",
@@ -64,6 +65,7 @@ export const sessions = {
     previousMessage: "{agent} 的上一条用户消息", nextMessage: "{agent} 的下一条用户消息", addTrigger: "添加触发器", triggersBound: "已绑定 {count} 个触发器",
     addToStory: "添加到 Story", moveToStory: "移动到 Story", addToConversation: "添加到对话", saveAsPreset: "保存为预设动作", loadingStories: "正在加载 Story…", storiesLoadFailed: "无法加载 Story。", noStories: "暂无 Story", storyAssigned: "已添加到 Story", storyMoved: "已移动到 Story", storyAssignFailed: "无法将 AI 会话添加到 Story",
     copy: "复制", copyPath: "复制路径", copyName: "复制名称", copySessionId: "复制 Session ID", copied: "已复制", copyFailed: "无法复制该内容。",
+    pin: "置顶", unpin: "取消置顶", pinFailed: "无法确认置顶状态是否已更新。",
   },
   thctlConnections: {
     title: "实例连接",

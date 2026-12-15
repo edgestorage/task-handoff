@@ -125,10 +125,16 @@
                     <div class="story-tree-item story-session-tree-row" :class="{ active: isSessionSelected(story, entry.session.id), 'story-tree-item-detailed': treeViewMode === 'detailed', 'story-tree-item-unread': entry.session.unread, 'story-tree-item-unavailable': !sessionIsOnline(story, entry) }" :style="storySessionTreeStyle(entry.depth)" :data-state="entry.session.status" :data-unread="entry.session.unread ? 'true' : undefined" role="button" :aria-disabled="!sessionIsOnline(story, entry)" :tabindex="sessionIsOnline(story, entry) ? 0 : -1" @pointerenter="scheduleSessionHoverMention(entry)" @pointerleave="cancelSessionHoverMention(entry)" @click="selectSession(story, entry)" @keydown.enter.prevent="selectSession(story, entry)" @keydown.space.prevent="selectSession(story, entry)">
                       <span class="story-session-leading"><span class="story-session-semantic"><span v-if="entry.session.status === 'running'" class="story-session-status"><AiSessionStatusIndicator :status="entry.session.status" size="large" /></span><span v-else class="story-session-icon"><MessageSquare :size="14" /><AiSessionStatusIndicator class="story-session-icon-status" :status="entry.session.status" size="compact" /></span></span><button v-if="entry.hasChildren" type="button" class="story-session-disclosure" :aria-expanded="isStorySessionExpanded(entry.session.id)" :aria-label="sessionDisclosureLabel(isStorySessionExpanded(entry.session.id))" @click.stop="toggleStorySessionExpanded(entry.session.id)" @keydown.stop><ChevronRight class="story-session-chevron" :class="{ expanded: isStorySessionExpanded(entry.session.id) }" :size="14" /></button></span>
                       <span class="story-tree-item-copy" :class="{ 'story-tree-item-detail': treeViewMode === 'detailed' }">
-                        <AiSessionTitleWithTags :tags="entry.session.colorTags"><strong>{{ entry.session.title || entry.session.userPrompt || entry.session.id }}</strong></AiSessionTitleWithTags>
+                        <strong>{{ entry.session.title || entry.session.userPrompt || entry.session.id }}</strong>
                         <small v-if="treeViewMode === 'detailed'">{{ entry.instance.name }} · {{ sessionStatusLabel(entry.session.status, t) }}</small>
                       </span>
-                      <small v-if="treeViewMode === 'compact'" class="story-tree-item-hint" aria-hidden="true">{{ entry.instance.name }}</small><AiSessionTriggerMark v-if="hasActiveSessionTrigger(entry.instance, entry.session.id)" /><span v-if="entry.session.unread" class="story-session-unread" :aria-label="t('sessions.actions.unread')" :title="t('sessions.actions.unread')" />
+                      <small v-if="treeViewMode === 'compact'" class="story-tree-item-hint" aria-hidden="true">{{ entry.instance.name }}</small>
+                      <AiSessionMarks
+                        :pinned="entry.session.pinned === true"
+                        :triggered="hasActiveSessionTrigger(entry.instance, entry.session.id)"
+                        :tags="entry.session.colorTags"
+                        :unread="entry.session.unread"
+                      />
                     </div>
                   </ContextMenuTrigger>
                   <AiSessionCardContextMenu
@@ -145,6 +151,7 @@
                     :is-unread="entry.session.unread"
                     :session-id="entry.session.id"
                     :color-target="{ instanceId: entry.instance.id, session: entry.session }"
+                    :pin-target="{ instanceId: entry.instance.id, session: entry.session }"
                     :session-name="entry.session.title || entry.session.userPrompt || entry.session.id"
                     :session-path="entry.session.cwd"
                     :story-target="storyTargetFor(entry)"
@@ -415,7 +422,8 @@
                   <div v-else-if="!storyHistoryEntries.length" class="story-empty">{{ t("stories.noHistorySessions") }}</div>
                   <button v-for="entry in pagedStoryHistoryEntries" :key="`${entry.instance.id}:${entry.item.id}`" type="button" class="story-resource-item" :class="{ 'story-resource-item-unavailable': !storyHistoryEntryIsOnline(entry) }" :disabled="!storyHistoryEntryIsOnline(entry)" @click="openStoryHistoryEntry(entry)">
                     <span class="story-resource-icon"><History :size="15" /></span>
-                    <span class="story-resource-copy"><AiSessionTitleWithTags :tags="entry.item.colorTags"><strong>{{ storyHistoryItemTitle(entry.item) }}</strong></AiSessionTitleWithTags><small>{{ entry.instance.name }} · {{ actionAgentLabel(entry.item.agent) }} · {{ formatStoryHistoryTime(entry.item.lastActiveAt) }}</small></span>
+                    <span class="story-resource-copy"><strong>{{ storyHistoryItemTitle(entry.item) }}</strong><small>{{ entry.instance.name }} · {{ actionAgentLabel(entry.item.agent) }} · {{ formatStoryHistoryTime(entry.item.lastActiveAt) }}</small></span>
+                    <AiSessionMarks :pinned="entry.item.pinned === true" :tags="entry.item.colorTags" />
                   </button>
                   <div v-if="storyHistoryPageCount > 1" class="story-pagination">
                     <span>{{ t("stories.pagination", { page: storyHistoryPage, total: storyHistoryPageCount }) }}</span>
@@ -428,7 +436,12 @@
                   <div v-for="entry in pagedStoryCurrentSessions" :key="entry.session.id" class="story-resource-item story-session-resource-row" :class="{ active: isSessionSelected(selectedResource.story, entry.session.id), 'story-resource-item-unavailable': !sessionIsOnline(selectedResource.story, entry) }" :style="storySessionTreeStyle(entry.depth)" role="button" :aria-disabled="!sessionIsOnline(selectedResource.story, entry)" :tabindex="sessionIsOnline(selectedResource.story, entry) ? 0 : -1" @pointerenter="scheduleSessionHoverMention(entry)" @pointerleave="cancelSessionHoverMention(entry)" @click="selectSession(selectedResource.story, entry)" @keydown.enter.prevent="selectSession(selectedResource.story, entry)" @keydown.space.prevent="selectSession(selectedResource.story, entry)">
                     <span class="story-resource-icon story-session-leading"><span class="story-session-semantic"><AiSessionStatusIndicator v-if="entry.session.status === 'running'" :status="entry.session.status" /><span v-else class="story-resource-session-icon"><MessageSquare :size="15" /><AiSessionStatusIndicator class="story-resource-session-status" :status="entry.session.status" size="compact" /></span></span><button v-if="entry.hasChildren" type="button" class="story-session-disclosure story-session-resource-disclosure" :aria-expanded="isStorySessionExpanded(entry.session.id)" :aria-label="sessionDisclosureLabel(isStorySessionExpanded(entry.session.id))" @click.stop="toggleStorySessionExpanded(entry.session.id)" @keydown.stop><ChevronRight class="story-session-chevron" :class="{ expanded: isStorySessionExpanded(entry.session.id) }" :size="16" /></button></span>
                     <span class="story-resource-copy"><strong>{{ entry.session.title || entry.session.userPrompt || entry.session.id }}</strong><small>{{ entry.instance.name }} · {{ sessionStatusLabel(entry.session.status, t) }}</small></span>
-                    <span v-if="entry.session.unread" class="story-resource-unread" :aria-label="t('sessions.actions.unread')" :title="t('sessions.actions.unread')" />
+                    <AiSessionMarks
+                      :pinned="entry.session.pinned === true"
+                      :triggered="hasActiveSessionTrigger(entry.instance, entry.session.id)"
+                      :tags="entry.session.colorTags"
+                      :unread="entry.session.unread"
+                    />
                   </div>
                   </div>
                   <div v-if="storyCurrentSessionPageCount > 1" class="story-pagination">
@@ -642,10 +655,9 @@ import ControlPlaneSelectItem from "../shared/ControlPlaneSelectItem.vue";
 import { useResizablePane } from "../shared/useResizablePane";
 import { ContextMenu, ContextMenuTrigger } from "../../../components/ui/context-menu";
 import AiSessionCardContextMenu from "../../../components/ai-session/AiSessionCardContextMenu.vue";
-import AiSessionTitleWithTags from "../../../components/ai-session/AiSessionTitleWithTags.vue";
+import AiSessionMarks from "../../../components/ai-session/AiSessionMarks.vue";
 import AiSessionForkConfirmDialog from "../../../components/ai-session/AiSessionForkConfirmDialog.vue";
 import AiSessionRenameDialog from "../../../components/ai-session/AiSessionRenameDialog.vue";
-import AiSessionTriggerMark from "../../../components/ai-session/AiSessionTriggerMark.vue";
 import { aiSessionStoryTarget, type AiSessionStoryTarget } from "../../../components/ai-session/storyTarget";
 import StoryTreeContextMenu from "./StoryTreeContextMenu.vue";
 import { closeAiSessionBatch } from "../closeAiSessionBatch";
@@ -707,7 +719,7 @@ import { useAiSessionTriggers } from "../useAiSessionTriggers";
 import { shortTriggerHash } from "../triggerDisplay";
 import { hasActiveSessionTrigger } from "../sessionTriggerPresence";
 import { useAiSessionFork, type AiSessionForkMode } from "../useAiSessionFork";
-import { allNodesVisible, controlPlaneAgentCapabilities, latestStorySessionForCreation, loadStorySessionHistory, nodeIsVisible, storySessionAttentionByKey, storySessionHistoryTitle, storySessionRootsInForest, type NodeVisibilityFilter } from "@task-handoff/control-plane-client";
+import { allNodesVisible, controlPlaneAgentCapabilities, latestStorySessionForCreation, loadStorySessionHistory, nodeIsVisible, orderStorySessionRootsByPin, storySessionAttentionByKey, storySessionHistoryTitle, storySessionRootsInForest, type NodeVisibilityFilter } from "@task-handoff/control-plane-client";
 import { isAiAgentId } from "../../../components/aiAgentIcon";
 import type { AgentDefinition } from "@task-handoff/protocol/agent-definitions";
 import { defaultAgentOrchestrationId, isDefaultAgentOrchestrationId } from "@task-handoff/protocol/agent-orchestrations";
@@ -1276,6 +1288,7 @@ const storySessionRootsFor = (story: Story) => storySessionRootsInForest(
   story.id,
   instancesForStory(story).map((instance) => instance.id),
 );
+const orderedStorySessionRootsFor = (story: Story) => orderStorySessionRootsByPin(storySessionRootsFor(story));
 const sessionEntriesForRoots = (roots: AiSessionTreeNode<StorySessionRecord>[]): SessionEntry[] => flattenAiSessionForest({
   ...storySessionForest.value,
   roots,
@@ -1288,7 +1301,7 @@ const sessionEntriesForRoots = (roots: AiSessionTreeNode<StorySessionRecord>[]):
   depth,
   hasChildren: node.children.length > 0,
 })).filter((entry) => Boolean(entry.instance));
-const sessionsFor = (story: Story): SessionEntry[] => sessionEntriesForRoots(storySessionRootsFor(story));
+const sessionsFor = (story: Story): SessionEntry[] => sessionEntriesForRoots(orderedStorySessionRootsFor(story));
 type AgentRunMemberDescendant = Pick<AgentRunMember, "agentId" | "memberId" | "status"> & { key: string; runId: string; depth: number };
 function agentRunMemberDescendants(sessionId: string): AgentRunMemberDescendant[] {
   const runs = agentRunsQuery.data.value?.runs ?? [];
@@ -1341,7 +1354,7 @@ const storyHistoryEntries = ref<StoryHistoryEntry[]>([]);
 const storyDetail = computed(() => selectedResource.value?.kind === "story" ? selectedResource.value.story : undefined);
 const storyDetailDocuments = computed(() => storyDetail.value?.documents || []);
 const storyCurrentSessions = computed(() => storyDetail.value ? sessionsFor(storyDetail.value) : []);
-const storyCurrentSessionRoots = computed(() => storyDetail.value ? storySessionRootsFor(storyDetail.value) : []);
+const storyCurrentSessionRoots = computed(() => storyDetail.value ? orderedStorySessionRootsFor(storyDetail.value) : []);
 const pageCount = (length: number) => Math.max(1, Math.ceil(length / STORY_DETAIL_PAGE_SIZE));
 const pageItems = <T,>(items: T[], page: number) => items.slice((page - 1) * STORY_DETAIL_PAGE_SIZE, page * STORY_DETAIL_PAGE_SIZE);
 const storyDocumentPageCount = computed(() => pageCount(storyDetailDocuments.value.length));
@@ -2707,7 +2720,6 @@ onBeforeUnmount(() => {
 .story-tree-story-row:hover .story-tree-node-name,.story-tree-story-row:focus-within .story-tree-node-name { opacity:0; }
 .story-tree-archived .story-tree-node-name { right:68px; color:var(--story-tree-archived-foreground); }
 .story-tree-item-unread > .story-tree-item-hint { right:24px; }
-.story-session-unread { width:7px; height:7px; flex:0 0 auto; border-radius:999px; background:var(--status-info); }
 .story-tree-add { display:grid; grid:1fr/1fr; width:18px; height:18px; place-items:center; border:0; border-radius:4px; background:transparent; color:var(--text-muted); cursor:pointer; padding:0; }
 .story-tree-story-add { position:absolute; z-index:2; isolation:isolate; top:50%; right:6px; width:24px; height:24px; background:var(--story-tree-row-bg); transform:translateY(-50%); opacity:0; pointer-events:none; transition:opacity 120ms ease; }
 .story-tree-story-add::before { position:absolute; z-index:-1; inset:0 100% 0 -18px; background:linear-gradient(90deg,transparent,var(--story-tree-row-bg)); pointer-events:none; content:""; }
@@ -2770,7 +2782,6 @@ onBeforeUnmount(() => {
 .story-resource-copy { display:grid; gap:3px; min-width:0; }
 .story-resource-copy strong { color:var(--text-strong); font-size:13px; font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .story-resource-copy small { color:var(--text-muted); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.story-resource-unread { width:7px; height:7px; border-radius:999px; background:var(--status-info); }
 .story-action-item { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:10px; background:transparent; }
 .story-action-item + .story-action-item { border-top:1px solid var(--line); }
 .story-action-item:hover { background:var(--surface-active); }

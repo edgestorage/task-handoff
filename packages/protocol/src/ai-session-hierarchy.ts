@@ -7,6 +7,7 @@ export type AiSessionHierarchyRecord = {
   providerSessionId?: string;
   lineage?: AiSessionLineage;
   status?: AiSessionLifecycle;
+  pinned?: boolean;
   lastUserMessageAt?: string;
   updatedAt: string;
   completedAt?: string;
@@ -326,6 +327,7 @@ export function aiSessionRetentionCandidates<T extends AiSessionHierarchyRecord>
     if (root.session.lineage?.kind === "subagent") return [];
     const nodes = aiSessionSubtreePostorder(forest, root.session.id);
     if (!nodes.every((node) => isIdle(node.session))) return [];
+    if (nodes.some((node) => node.session.pinned === true)) return [];
     return [{
       root: root.session,
       sessionIds: nodes.map((node) => node.session.id),

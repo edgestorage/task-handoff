@@ -157,3 +157,62 @@ test("Story idle retention excludes root trees with active SessionTriggers", asy
     restore();
   }
 });
+
+test("idle retention and private close skip pinned Story roots", async () => {
+  const { aiSessions, app, restore } = await createRuntime();
+  try {
+    const root = idleSession(aiSessions, {
+      providerSessionId: "thread-pinned-root",
+      storyId: "story-pinned-retention",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const direct = idleSession(aiSessions, {
+      providerSessionId: "thread-pinned-direct",
+      updatedAt: "2026-01-01T00:01:00.000Z",
+    });
+
+    const pinned = await app.inject({
+      method: "PUT",
+      url: `/api/ai-sessions/${encodeURIComponent(root.id)}/pinned`,
+      payload: { pinned: true },
+    });
+    assert.equal(pinned.statusCode, 200, JSON.stringify(pinned.json()));
+    assert.equal(pinned.json().data.disposition, "updated");
+
+    const storyRetention = await app.inject({
+      method: "GET",
+      url: "/api/internal/node-agent/ai-sessions/idle-retention",
+      headers: authorization,
+    });
+    assert.equal(storyRetention.statusCode, 200, JSON.stringify(storyRetention.json()));
+    assert.deepEqual(storyRetention.json().data, []);
+
+    const instanceRetention = await app.inject({
+      method: "GET",
+      url: "/api/internal/node-agent/ai-sessions/instance-idle-retention",
+      headers: authorization,
+    });
+    assert.equal(instanceRetention.statusCode, 200, JSON.stringify(instanceRetention.json()));
+    assert.deepEqual(instanceRetention.json().data.map((candidate) => candidate.sessionId), [direct.id]);
+
+    const close = await app.inject({
+      method: "POST",
+      url: `/api/internal/node-agent/ai-sessions/${encodeURIComponent(root.id)}/close`,
+      headers: authorization,
+      payload: { clientRequestId: "pinned-root-close" },
+    });
+    assert.equal(close.statusCode, 204);
+    assert.ok(aiSessions.get(root.id));
+
+    const directPin = await app.inject({
+      method: "PUT",
+      url: `/api/ai-sessions/${encodeURIComponent(direct.id)}/pinned`,
+      payload: { pinned: true },
+    });
+    assert.equal(directPin.statusCode, 409);
+    assert.equal(directPin.json().error.code, "AI_SESSION_PIN_UNAVAILABLE");
+  } finally {
+    await app.close();
+    restore();
+  }
+});
