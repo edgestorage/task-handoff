@@ -3,8 +3,8 @@ use controlled_instance_protocol::{
     GitCredentialHttpsResolveResponse, GitCredentialSshAgentResponse,
     GitCredentialSshPrepareResponse, InstanceStatusSnapshot, StoryAgentContentListResult,
     StoryAgentPagination, StoryContentPageResult, StoryContentSetResult, StoryContextCaller,
-    StoryContextPurpose, StoryContextResolution, StoryContextResolveInput,
-    AI_SESSION_RENAME_PROTOCOL_VERSION, APP_PROFILES_PROTOCOL_VERSION,
+    StoryContextPurpose, StoryContextResolution, StoryContextResolveInput, TriggerSourceRef,
+    TriggerSourceV2, AI_SESSION_RENAME_PROTOCOL_VERSION, APP_PROFILES_PROTOCOL_VERSION,
     NODE_AGENT_PROTOCOL_VERSION_HEADER,
 };
 use reqwest::{Method, StatusCode};
@@ -80,6 +80,8 @@ pub enum NodeAgentClientError {
     InvalidManagedGitResponse(&'static str),
     #[error("Node agent assistant Story response was invalid: {0}")]
     InvalidAssistantStoryResponse(&'static str),
+    #[error("Node agent session trigger source authorization response was invalid.")]
+    InvalidSessionTriggerSourceAuthorization,
     #[error("Node agent request failed with HTTP {status}: {message}")]
     Response {
         status: StatusCode,
@@ -353,6 +355,35 @@ impl NodeAgentClient {
             ));
         }
         Ok(response)
+    }
+
+    pub async fn authorize_session_trigger_source(
+        &self,
+        session_id: &str,
+        source: &TriggerSourceV2,
+        source_ref: &TriggerSourceRef,
+    ) -> Result<(), NodeAgentClientError> {
+        let instance_id = self.required_instance_id()?;
+        self.require_enabled()?;
+        let response = self
+            .request(
+                Method::POST,
+                &format!(
+                    "node-agent/instances/{}/session-trigger-agent-tools/authorize",
+                    encode_path(&instance_id)
+                ),
+                Some(json!({
+                    "sessionId": session_id,
+                    "source": source,
+                    "sourceRef": source_ref,
+                })),
+            )
+            .await?;
+        let data = response_data(response).await?;
+        if data.get("authorized").and_then(Value::as_bool) != Some(true) {
+            return Err(NodeAgentClientError::InvalidSessionTriggerSourceAuthorization);
+        }
+        Ok(())
     }
 
     pub async fn prepare_git_ssh(

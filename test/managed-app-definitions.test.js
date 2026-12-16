@@ -379,6 +379,25 @@ test("installed launchers report their version without caller-provided probing",
   assert.match(detected.version || "", /^v\d+\./);
 });
 
+test("version probing uses the supplied runtime environment", (context) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "managed-version-env-"));
+  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const privateBin = path.join(root, "private-bin");
+  const tool = path.join(root, "tool");
+  fs.mkdirSync(privateBin, { recursive: true });
+  fs.writeFileSync(path.join(privateBin, "node"), "#!/bin/sh\nprintf 'private-node 1.2.3\\n'\n", { mode: 0o755 });
+  fs.writeFileSync(tool, "#!/usr/bin/env node\nconsole.log('host-node');\n", { mode: 0o755 });
+  const app = definition({
+    launcher: { id: "tool", name: "tool", kind: "tty", command: tool },
+    detection: [{ type: "launcher-executable", versionArgs: ["--version"] }],
+  });
+
+  const detected = detectManagedApp(app, { env: { ...process.env, PATH: privateBin } });
+
+  assert.equal(detected.state, "installed");
+  assert.equal(detected.version, "private-node 1.2.3");
+});
+
 test("managed projection derives actions without exposing trusted recipe details", () => {
   const app = definition();
   const capabilities = { platform: "linux", arch: "x64", installers: ["apt"], privilege: "passwordless-sudo" };

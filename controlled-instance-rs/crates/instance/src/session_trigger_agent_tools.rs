@@ -1,3 +1,4 @@
+use crate::node_agent_client::NodeAgentClientError;
 use crate::session_trigger_sources::resolve_session_trigger_source_ref;
 use crate::{
     server::trigger_routes::publish_session_change, state::AppState, story_tools::StoryToolError,
@@ -6,7 +7,8 @@ use controlled_instance_ai_session::AiSession;
 use controlled_instance_protocol::{
     SessionTriggerApplyTemplateInput, SessionTriggerCreateInput, SessionTriggerLifecycle,
     SessionTriggerSnapshot, SessionTriggerState, SessionTriggerUpdateInput, TriggerAction,
-    TriggerPolicyInput, TriggerSessionChange, TriggerSourceRef, TriggerSourceV2, TriggerTarget,
+    TriggerPolicyInput, TriggerSessionChange, TriggerSource, TriggerSourceRef, TriggerSourceV2,
+    TriggerTarget,
 };
 use controlled_instance_workspace::triggers::{normalize_script_source, SessionTriggerStoreError};
 use serde::Deserialize;
@@ -62,7 +64,7 @@ pub(crate) fn list_session_triggers(
     Ok(serde_json::to_value(snapshot).expect("SessionTrigger snapshot serializes"))
 }
 
-pub(crate) fn set_session_trigger(
+pub(crate) async fn set_session_trigger(
     state: &AppState,
     session: &AiSession,
     arguments: Value,
@@ -105,7 +107,7 @@ pub(crate) fn set_session_trigger(
                 400,
             ));
         }
-        return patch_session_trigger(state, session, &session_trigger_id, input);
+        return patch_session_trigger(state, session, &session_trigger_id, input).await;
     }
     let inline_definition_present = input.name.is_some()
         || input.description.is_some()
@@ -157,7 +159,7 @@ pub(crate) fn set_session_trigger(
     }
     let source = normalize_script_source(&source, &state.config.workspace_path)
         .map_err(|error| StoryToolError::new(error.code, error.message, error.status_code))?;
-    let source_ref = resolve_source_ref(state, session, &source, input.source_ref.clone())?;
+    let source_ref = resolve_source_ref(state, session, &source, input.source_ref.clone()).await?;
 
     let result = match template_id.as_deref() {
         Some(template_id) => state.session_trigger_store.apply_template(
@@ -212,49 +214,48 @@ pub(crate) fn set_session_trigger(
     }
 }
 
-fn patch_session_trigger(
+async fn patch_session_trigger(
     state: &AppState,
     session: &AiSession,
     session_trigger_id: &str,
     input: SetSessionTriggerToolInput,
 ) -> Result<Value, StoryToolError> {
-    let current = state
-        .session_trigger_store
-        .get_session_trigger(session_trigger_id)
-        .map_err(store_error)?
-        .filter(|trigger| trigger.target.ai_session_id == session.id)
-        .ok_or_else(session_trigger_not_found)?;
-    let effective_source = input
-        .source
-        .clone()
-        .unwrap_or_else(|| current.source.clone());
-    let requested_source_ref = input.source_ref.clone().or_else(|| {
-        matches!(
-            &effective_source,
-            TriggerSourceV2::Trigger(controlled_instance_protocol::TriggerSource::AiSession { .. })
-        )
-        .then(|| current.source_ref.clone())
-        .flatten()
-    });
-    let source_ref = resolve_source_ref(state, session, &effective_source, requested_source_ref)?;
-    let outcome = state
-        .session_trigger_store
-        .update_session_trigger_with_source_ref(
-            session_trigger_id,
-            SessionTriggerUpdateInput {
-                name: input.name,
-                description: input.description.map(Some),
-                source: input.source,
-                action: input.action,
-                policy: input.policy,
-                max_runs: input.max_runs,
-                expires_at: input.expires_at,
-                ..SessionTriggerUpdateInput::default()
-            },
-            source_ref,
-        )
-        .map_err(store_error)?
-        .ok_or_else(session_trigger_not_found)?;
+    let patch = SessionTriggerUpdateInput {
+        name: input.name,
+        description: input.description.map(Some),
+        source: input.source,
+        action: input.action,
+        policy: input.policy,
+        max_runs: input.max_runs,
+        expires_at: input.expires_at,
+        ..SessionTriggerUpdateInput::default()
+    };
+    let mut retries = 2;
+    let outcome = loop {
+        let current = state
+            .session_trigger_store
+            .get_session_trigger(session_trigger_id)
+            .map_err(store_error)?
+            .filter(|trigger| trigger.target.ai_session_id == session.id)
+            .ok_or_else(session_trigger_not_found)?;
+        let source = patch.source.as_ref().unwrap_or(&current.source);
+        let requested = input.source_ref.clone().or_else(|| match source {
+            TriggerSourceV2::Trigger(TriggerSource::AiSession { .. }) => current.source_ref.clone(),
+            _ => None,
+        });
+        let source_ref = resolve_source_ref(state, session, source, requested).await?;
+        match state
+            .session_trigger_store
+            .update_session_trigger_with_source_ref(&current, patch.clone(), source_ref)
+        {
+            Err(SessionTriggerStoreError::SourceChanged) if retries > 0 => retries -= 1,
+            result => {
+                break result
+                    .map_err(store_error)?
+                    .ok_or_else(session_trigger_not_found)?
+            }
+        }
+    };
     if outcome.updated {
         publish_session_change(state, &outcome.trigger, TriggerSessionChange::Updated);
     }
@@ -356,19 +357,37 @@ fn contains_patchable_field(arguments: &Value) -> bool {
     })
 }
 
-fn resolve_source_ref(
+async fn resolve_source_ref(
     state: &AppState,
     session: &AiSession,
     source: &TriggerSourceV2,
     requested: Option<TriggerSourceRef>,
 ) -> Result<Option<TriggerSourceRef>, StoryToolError> {
+    let instance_id = state.session_trigger_store.instance_id().to_string();
+    let cross_instance = matches!(
+        (source, requested.as_ref()),
+        (
+            TriggerSourceV2::Trigger(TriggerSource::AiSession { .. }),
+            Some(source_ref)
+        ) if source_ref.instance_id != instance_id
+    );
+    if cross_instance {
+        let source_ref = requested
+            .as_ref()
+            .expect("cross-instance source authorization requires a sourceRef");
+        state
+            .node_agent_client
+            .authorize_session_trigger_source(&session.id, source, source_ref)
+            .await
+            .map_err(cross_instance_authorization_error)?;
+    }
     resolve_session_trigger_source_ref(
-        state.session_trigger_store.instance_id(),
+        &instance_id,
         &session.id,
         session.story_id.as_deref(),
         source,
         requested,
-        false,
+        cross_instance,
         |session_id| {
             state
                 .ai_sessions
@@ -387,6 +406,30 @@ fn resolve_source_ref(
         },
     )
     .map_err(|error| StoryToolError::new(error.code, error.message, error.status_code))
+}
+
+fn cross_instance_authorization_error(error: NodeAgentClientError) -> StoryToolError {
+    match error {
+        NodeAgentClientError::Disabled => StoryToolError::new(
+            "TRIGGER_SOURCE_SCOPE_UNSUPPORTED",
+            "Cross-instance source sessions require an authorized Node Agent request.",
+            409,
+        ),
+        NodeAgentClientError::Response {
+            status,
+            code,
+            message,
+        } => StoryToolError::new(
+            code.unwrap_or_else(|| "TRIGGER_SOURCE_AUTHORIZATION_FAILED".to_string()),
+            message,
+            status.as_u16(),
+        ),
+        error => StoryToolError::new(
+            "TRIGGER_SOURCE_AUTHORIZATION_FAILED",
+            format!("Cross-instance source authorization failed: {error}"),
+            502,
+        ),
+    }
 }
 
 fn reject_model_owned_input_fields(

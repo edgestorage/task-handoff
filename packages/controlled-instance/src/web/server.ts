@@ -1208,6 +1208,9 @@ export async function createWebApp(options: Partial<CreateWebAppOptions> = {}) {
     store: triggers,
     resolveSessionById: (sessionId) => aiSessions.get(sessionId),
     supportsLiveMessageEvents: (agent) => Boolean(agent && aiSessionController.timelineCapabilities().liveItemAgents.includes(agent)),
+    ...(nodeAgentClient.enabled() ? {
+      authorizeCrossInstanceSource: async (input) => { await nodeAgentClient.authorizeSessionTriggerSource(input); },
+    } : {}),
     onChanged: (trigger, change) => {
       publishSessionChange(trigger, change);
       triggerManager.restart();

@@ -60,10 +60,15 @@ function recipeTarget(capabilities: FinalComputerCapabilities): ManagedAppRecipe
   return detectManagedAppRecipeTarget({ platform: capabilities.platform as NodeJS.Platform });
 }
 
-function definitionWithManagedLauncher(definition: ManagedAppDefinition, installBaseDir: string, capabilities: FinalComputerCapabilities) {
+function definitionWithManagedLauncher(
+  definition: ManagedAppDefinition,
+  installBaseDir: string,
+  capabilities: FinalComputerCapabilities,
+  env: NodeJS.ProcessEnv = process.env,
+) {
   const target = managedAppLauncherPath(installBaseDir, definition, capabilities.platform as NodeJS.Platform, capabilities.arch, recipeTarget(capabilities));
   if (!target) return definition;
-  const resolved = resolveApp(definition.launcher, process.env, {
+  const resolved = resolveApp(definition.launcher, env, {
     managedAppRoot: installBaseDir,
     managedAppIds: new Set([definition.launcher.id]),
     managedAppTargets: new Map([[definition.launcher.id, target]]),
@@ -272,7 +277,10 @@ export class AppManagementManager {
     this.refreshCapabilities = options.capabilities
       ? async () => withInstallEnvironment(options.capabilities!())
       : async () => withInstallEnvironment(await detectFinalComputerCapabilitiesAsync());
-    const detect = options.detection || ((definition: ManagedAppDefinition) => detectManagedApp(definitionWithManagedLauncher(definition, options.installBaseDir, this.capabilities())));
+    const detect = options.detection || ((definition: ManagedAppDefinition) => {
+      const env = { ...process.env, ...(this.installEnvironment?.runtimeOverrides() || {}) };
+      return detectManagedApp(definitionWithManagedLauncher(definition, options.installBaseDir, this.capabilities(), env), { env });
+    });
     this.detection = (definition) => fs.existsSync(path.join(options.stateDir,"manifests",`${definition.launcher.id}.json.transaction`))
       ? {state:"broken",executablePaths:[]} : detect(definition);
     const defaultOwnership = (definition: ManagedAppDefinition, detection: ManagedAppDetectionResult, capabilities: FinalComputerCapabilities) => {

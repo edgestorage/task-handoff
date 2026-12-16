@@ -562,10 +562,7 @@ pub fn router(state: AppState) -> Router {
             "/api/ai-sessions/{id}/color-tags/{color}",
             put(set_ai_session_color_tag),
         )
-        .route(
-            "/api/ai-sessions/{id}/pinned",
-            put(set_ai_session_pinned),
-        )
+        .route("/api/ai-sessions/{id}/pinned", put(set_ai_session_pinned))
         .route(
             "/api/ai-sessions/{id}",
             get(ai_session_detail).delete(delete_ai_session),
@@ -19454,7 +19451,7 @@ mod tests {
 
     #[tokio::test]
     async fn session_trigger_tools_require_an_authorized_same_story_source() {
-        let (state, _root) = test_state();
+        let (state, _root) = test_state_standalone();
         for (id, thread, story) in [
             ("ses_0000000000001", "thread-a", Some("story-1")),
             ("ses_0000000000002", "thread-b", Some("story-1")),
@@ -19526,6 +19523,280 @@ mod tests {
         .await
         .expect_err("sourceRef requires an ai-session source");
         assert_eq!(error.code, "TRIGGER_SOURCE_UNSUPPORTED");
+    }
+
+    #[derive(Clone)]
+    struct TriggerAuthorizationMockState {
+        requests: std::sync::Arc<std::sync::Mutex<Vec<Value>>>,
+        authorization: std::sync::Arc<std::sync::Mutex<Vec<Option<String>>>>,
+        pause_next: Arc<std::sync::atomic::AtomicBool>,
+        paused: Arc<tokio::sync::Notify>,
+        resume: Arc<tokio::sync::Notify>,
+        deny: bool,
+    }
+
+    async fn trigger_authorization_mock(
+        State(mock): State<TriggerAuthorizationMockState>,
+        Path(instance_id): Path<String>,
+        headers: HeaderMap,
+        Json(body): Json<Value>,
+    ) -> Response {
+        mock.requests
+            .lock()
+            .expect("requests")
+            .push(json!({ "instanceId": instance_id, "body": body }));
+        mock.authorization.lock().expect("authorization").push(
+            headers
+                .get("authorization")
+                .and_then(|value| value.to_str().ok())
+                .map(ToString::to_string),
+        );
+        if mock
+            .pause_next
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            mock.paused.notify_one();
+            mock.resume.notified().await;
+        }
+        if mock.deny {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "error": {
+                        "code": "TRIGGER_SOURCE_DISCLOSURE_FORBIDDEN",
+                        "message": "Cross-instance source is not authorized."
+                    }
+                })),
+            )
+                .into_response();
+        }
+        Json(json!({ "data": { "authorized": true } })).into_response()
+    }
+
+    async fn start_trigger_authorization_mock(
+        deny: bool,
+    ) -> (
+        SocketAddr,
+        TriggerAuthorizationMockState,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let mock = TriggerAuthorizationMockState {
+            requests: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            authorization: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            pause_next: Arc::default(),
+            paused: Arc::default(),
+            resume: Arc::default(),
+            deny,
+        };
+        let app = Router::new()
+            .route(
+                "/api/node-agent/instances/{id}/session-trigger-agent-tools/authorize",
+                post(trigger_authorization_mock),
+            )
+            .with_state(mock.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let address = listener.local_addr().expect("address");
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("mock node agent");
+        });
+        (address, mock, server)
+    }
+
+    #[tokio::test]
+    async fn session_trigger_tools_authorize_cross_instance_sources_through_node_agent() {
+        let (state, _root) = test_state();
+        let (address, mock, server) = start_trigger_authorization_mock(false).await;
+        state
+            .node_agent_client
+            .update_node_agent_url(&format!("http://{address}"))
+            .expect("node agent url");
+        state
+            .ai_sessions
+            .save(trigger_tool_session(
+                "ses_0000000000001",
+                "thread-a",
+                Some("story-1"),
+            ))
+            .expect("seed session");
+
+        let created = invoke_session_trigger_tool(
+            &state,
+            "thread-a",
+            controlled_instance_protocol::AiSessionAgentToolName::SetSessionTrigger,
+            json!({
+                "name": "Watch cross-instance source",
+                "source": { "type": "ai-session", "events": ["message"] },
+                "action": { "promptTemplate": "Tell A" },
+                "sourceRef": { "instanceId": "ins_source", "sessionId": "ses_source" }
+            }),
+            Some("cross-instance-create"),
+        )
+        .await
+        .expect("cross-instance source is authorized");
+        assert_eq!(created["created"], true);
+        assert_eq!(
+            created["snapshot"]["triggers"][0]["sourceRef"],
+            json!({ "instanceId": "ins_source", "sessionId": "ses_source" })
+        );
+        let session_trigger_id = created["sessionTriggerId"]
+            .as_str()
+            .expect("session trigger id")
+            .to_string();
+
+        let patched = invoke_session_trigger_tool(
+            &state,
+            "thread-a",
+            controlled_instance_protocol::AiSessionAgentToolName::SetSessionTrigger,
+            json!({
+                "sessionTriggerId": session_trigger_id,
+                "name": "Renamed cross-instance source"
+            }),
+            Some("cross-instance-patch"),
+        )
+        .await
+        .expect("cross-instance patch is authorized");
+        assert_eq!(patched["updated"], true);
+        assert_eq!(
+            patched["snapshot"]["triggers"][0]["name"],
+            "Renamed cross-instance source"
+        );
+
+        let requests = mock.requests.lock().expect("requests").clone();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0]["instanceId"], "ins_0000000000000");
+        assert_eq!(
+            requests[0]["body"],
+            json!({
+                "sessionId": "ses_0000000000001",
+                "source": { "type": "ai-session", "events": ["message"] },
+                "sourceRef": { "instanceId": "ins_source", "sessionId": "ses_source" }
+            })
+        );
+        assert_eq!(
+            requests[1]["body"]["sourceRef"],
+            json!({ "instanceId": "ins_source", "sessionId": "ses_source" })
+        );
+        assert_eq!(
+            mock.authorization.lock().expect("authorization").as_slice(),
+            &[
+                Some("Bearer test-registration-token".to_string()),
+                Some("Bearer test-registration-token".to_string()),
+            ]
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn session_trigger_tools_reauthorize_a_pending_rename_after_rebinding() {
+        use controlled_instance_protocol::AiSessionAgentToolName::SetSessionTrigger;
+
+        let (state, _root) = test_state();
+        let (address, mock, server) = start_trigger_authorization_mock(false).await;
+        state
+            .node_agent_client
+            .update_node_agent_url(&format!("http://{address}"))
+            .expect("node agent url");
+        state
+            .ai_sessions
+            .save(trigger_tool_session(
+                "ses_0000000000001",
+                "thread-a",
+                Some("story-1"),
+            ))
+            .expect("seed session");
+        let created = invoke_session_trigger_tool(
+            &state,
+            "thread-a",
+            SetSessionTrigger,
+            json!({
+                "name": "Original",
+                "source": { "type": "ai-session", "statuses": ["idle"] },
+                "action": { "promptTemplate": "Tell A" },
+                "sourceRef": { "instanceId": "ins_source", "sessionId": "source-a" }
+            }),
+            Some("create"),
+        )
+        .await
+        .expect("create trigger");
+        let id = &created["sessionTriggerId"];
+        let new_ref = json!({ "instanceId": "ins_source", "sessionId": "source-b" });
+        mock.pause_next
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let rename = invoke_session_trigger_tool(
+            &state,
+            "thread-a",
+            SetSessionTrigger,
+            json!({ "sessionTriggerId": id, "name": "Renamed" }),
+            Some("rename"),
+        );
+        let rebind = async {
+            tokio::time::timeout(std::time::Duration::from_secs(5), mock.paused.notified())
+                .await
+                .expect("rename authorization started");
+            invoke_session_trigger_tool(
+                &state,
+                "thread-a",
+                SetSessionTrigger,
+                json!({ "sessionTriggerId": id, "sourceRef": new_ref }),
+                Some("rebind"),
+            )
+            .await
+            .expect("rebind trigger");
+            mock.resume.notify_one();
+        };
+        let (result, ()) = tokio::join!(rename, rebind);
+        server.abort();
+        let renamed = result.expect("rename trigger");
+        let trigger = &renamed["snapshot"]["triggers"][0];
+        assert_eq!(trigger["sourceRef"], new_ref);
+        assert_eq!(trigger["name"], "Renamed");
+        let requests = mock.requests.lock().expect("requests");
+        assert_eq!(requests.len(), 4);
+        assert_eq!(requests[3]["body"]["sourceRef"], new_ref);
+    }
+
+    #[tokio::test]
+    async fn session_trigger_tools_do_not_write_when_cross_instance_authorization_fails() {
+        let (state, _root) = test_state();
+        let (address, _mock, server) = start_trigger_authorization_mock(true).await;
+        state
+            .node_agent_client
+            .update_node_agent_url(&format!("http://{address}"))
+            .expect("node agent url");
+        state
+            .ai_sessions
+            .save(trigger_tool_session(
+                "ses_0000000000001",
+                "thread-a",
+                Some("story-1"),
+            ))
+            .expect("seed session");
+
+        let error = invoke_session_trigger_tool(
+            &state,
+            "thread-a",
+            controlled_instance_protocol::AiSessionAgentToolName::SetSessionTrigger,
+            json!({
+                "name": "Forbidden cross-instance source",
+                "source": { "type": "ai-session", "events": ["message"] },
+                "action": { "promptTemplate": "Should not exist" },
+                "sourceRef": { "instanceId": "ins_source", "sessionId": "ses_source" }
+            }),
+            Some("cross-instance-denied"),
+        )
+        .await
+        .expect_err("cross-instance source authorization must fail");
+        assert_eq!(error.code, "TRIGGER_SOURCE_DISCLOSURE_FORBIDDEN");
+        assert_eq!(error.status_code, 403);
+        assert!(state
+            .session_trigger_store
+            .session_snapshot("ses_0000000000001")
+            .expect("snapshot")
+            .triggers
+            .is_empty());
+        server.abort();
     }
 
     #[tokio::test]
@@ -26118,7 +26389,10 @@ mod tests {
         )
         .await;
         assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
-        assert_eq!(body_json(invalid).await["error"]["code"], "VALIDATION_ERROR");
+        assert_eq!(
+            body_json(invalid).await["error"]["code"],
+            "VALIDATION_ERROR"
+        );
     }
 
     #[tokio::test]
@@ -26207,11 +26481,8 @@ mod tests {
             assert_eq!(body_json(pinned).await["data"]["disposition"], "updated");
         }
 
-        let story_retention = node_agent_get_json(
-            &app,
-            "/api/internal/node-agent/ai-sessions/idle-retention",
-        )
-        .await;
+        let story_retention =
+            node_agent_get_json(&app, "/api/internal/node-agent/ai-sessions/idle-retention").await;
         assert_eq!(story_retention.status(), StatusCode::OK);
         assert_eq!(
             body_json(story_retention).await["data"],

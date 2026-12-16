@@ -3451,7 +3451,7 @@ mod tests {
         let edited = fixture
             .session_store
             .update_session_trigger_with_source_ref(
-                &trigger.session_trigger_id,
+                &current,
                 SessionTriggerUpdateInput {
                     name: Some("Edited script trigger".to_string()),
                     source: Some(script_source_for_test("run.sh", Some(60_000))),

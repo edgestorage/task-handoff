@@ -45,6 +45,7 @@ export function buildSettingsSections(t: (key: string) => string, access: Settin
       label: t("settings.directory.development"),
       items: [
         { id: "models", label: t("settings.models"), icon: Cpu, keywords: "API Key Codex Claude" },
+        { id: "embedded-browser", label: t("sessions.tabs.embeddedBrowser"), icon: Globe, keywords: t("settings.directory.browserTerms") },
         { id: "projects", label: t("settings.projects"), icon: GitBranch, keywords: t("settings.directory.projectTerms") },
         ...(access.manageSecrets ? [{ id: "git-credentials" as const, label: t("settings.gitCredentials.navigation"), icon: KeyRound, keywords: t("settings.gitCredentials.description") }] : []),
         { id: "triggers", label: t("settings.directory.triggers"), icon: Zap, keywords: t("settings.directory.triggerTerms") },
@@ -54,7 +55,6 @@ export function buildSettingsSections(t: (key: string) => string, access: Settin
       label: t("settings.directory.integrations"),
       items: [
         { id: "chat", label: t("settings.chat"), icon: MessagesSquare, keywords: t("settings.chatBridge.pageDescription") },
-        { id: "embedded-browser", label: t("sessions.tabs.embeddedBrowser"), icon: Globe, keywords: t("settings.directory.browserTerms") },
         ...(access.manageSettings ? [{ id: "remote-desktop" as const, label: t("settings.desktopTurn.navigation"), icon: Monitor, keywords: "TURN WebRTC" }] : []),
       ],
     },

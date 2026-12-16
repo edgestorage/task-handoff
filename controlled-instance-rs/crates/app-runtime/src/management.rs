@@ -25,8 +25,9 @@ use tokio::sync::OnceCell;
 use crate::{
     builtin_managed_app_definitions, detect_final_computer_capabilities,
     detect_final_computer_capabilities_sync, detect_managed_app_ownership_with_context,
-    detect_managed_app_recipe_target, detect_managed_app_with_managed_root_for_target,
+    detect_managed_app_recipe_target,
     install_environment::{AppInstallEnvironmentManager, AppInstallExecutionPolicy},
+    managed::detect_managed_app_with_managed_root_for_target_and_env,
     managed_app_projection, resolve_registry_native_package, select_install_recipe,
     AppRecipeExecutionContext, AppRecipeExecutionError, AppRecipeExecutor, AppRecipeRunner,
     AppUpdateCheckResult, AppUpdateChecker, InstallRecipe, ManagedAppDefinition,
@@ -393,17 +394,22 @@ impl AppManagementManager {
         }
         let capabilities = self.lock().capabilities.clone();
         let target = detect_managed_app_recipe_target(capabilities.platform);
+        let runtime_overrides = self
+            .install_environment
+            .as_ref()
+            .map(AppInstallEnvironmentManager::runtime_overrides);
         let detections = definitions
             .iter()
             .map(|definition| {
                 (
                     definition.clone(),
-                    detect_managed_app_with_managed_root_for_target(
+                    detect_managed_app_with_managed_root_for_target_and_env(
                         definition,
                         Some(&self.install_base_dir),
                         capabilities.platform,
                         capabilities.arch,
                         target,
+                        runtime_overrides.as_ref(),
                     ),
                 )
             })
@@ -473,14 +479,19 @@ impl AppManagementManager {
                 )
             })?;
         let state = self.lock();
+        let runtime_overrides = self
+            .install_environment
+            .as_ref()
+            .map(AppInstallEnvironmentManager::runtime_overrides);
         let (capabilities, detection, selected, source) = {
             let target = detect_managed_app_recipe_target(state.capabilities.platform);
-            let detection = detect_managed_app_with_managed_root_for_target(
+            let detection = detect_managed_app_with_managed_root_for_target_and_env(
                 &definition,
                 Some(&self.install_base_dir),
                 state.capabilities.platform,
                 state.capabilities.arch,
                 target,
+                runtime_overrides.as_ref(),
             );
             let selected = select_install_recipe(&definition, &state.capabilities);
             let fingerprint = ownership_fingerprint(&detection, &state.capabilities);
@@ -796,12 +807,17 @@ impl AppManagementManager {
             }
         }
         let target = detect_managed_app_recipe_target(state.capabilities.platform);
-        let detection = detect_managed_app_with_managed_root_for_target(
+        let runtime_overrides = self
+            .install_environment
+            .as_ref()
+            .map(AppInstallEnvironmentManager::runtime_overrides);
+        let detection = detect_managed_app_with_managed_root_for_target_and_env(
             &definition,
             Some(&self.install_base_dir),
             state.capabilities.platform,
             state.capabilities.arch,
             target,
+            runtime_overrides.as_ref(),
         );
         let selected = select_install_recipe(&definition, &state.capabilities);
         let fingerprint = ownership_fingerprint(&detection, &state.capabilities);
@@ -1100,12 +1116,17 @@ impl AppManagementManager {
         let mut terminal = match result {
             Ok(_) => {
                 let target = detect_managed_app_recipe_target(context.capabilities.platform);
-                let detection = detect_managed_app_with_managed_root_for_target(
+                let runtime_overrides = self
+                    .install_environment
+                    .as_ref()
+                    .map(AppInstallEnvironmentManager::runtime_overrides);
+                let detection = detect_managed_app_with_managed_root_for_target_and_env(
                     &definition,
                     Some(&self.install_base_dir),
                     context.capabilities.platform,
                     context.capabilities.arch,
                     target,
+                    runtime_overrides.as_ref(),
                 );
                 let satisfied = if operation == AppManagementOperation::Uninstall {
                     detection.state == controlled_instance_protocol::ManagedAppState::NotInstalled
@@ -1317,6 +1338,8 @@ fn snapshot_locked(
     state_dir: &Path,
     install_environment: Option<&AppInstallEnvironmentManager>,
 ) -> AppManagementSnapshot {
+    let runtime_overrides =
+        install_environment.map(AppInstallEnvironmentManager::runtime_overrides);
     let mut jobs = state.jobs.values().cloned().collect::<Vec<_>>();
     jobs.sort_by(|left, right| right.requested_at.cmp(&left.requested_at));
     let active_jobs = jobs
@@ -1333,12 +1356,13 @@ fn snapshot_locked(
         .filter(|definition| !definition.hidden_from_app_management)
         .map(|definition| {
             let target = detect_managed_app_recipe_target(state.capabilities.platform);
-            let detection = detect_managed_app_with_managed_root_for_target(
+            let detection = detect_managed_app_with_managed_root_for_target_and_env(
                 definition,
                 Some(install_base_dir),
                 state.capabilities.platform,
                 state.capabilities.arch,
                 target,
+                runtime_overrides.as_ref(),
             );
             let detection =
                 if crate::archive_transaction::pending(state_dir, &definition.launcher.id) {
@@ -3064,5 +3088,77 @@ mod tests {
             Some(1)
         );
         assert_eq!(events.lock().expect("events").len(), 1);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn managed_node_package_snapshot_uses_private_runtime_environment() {
+        use crate::install_environment::MANAGED_NODE_VERSION;
+        use std::os::unix::fs::PermissionsExt;
+
+        let temporary = tempfile::tempdir().expect("temporary directory");
+        let data_dir = temporary.path().join("data");
+        let state_dir = temporary.path().join("state");
+        let install_base_dir = temporary.path().join("managed-apps");
+        let node_root = data_dir
+            .join("toolchains")
+            .join("node")
+            .join(format!("v{MANAGED_NODE_VERSION}"));
+        let node_bin = node_root.join("bin");
+        std::fs::create_dir_all(&node_bin).expect("private node bin");
+        let node = node_bin.join("node");
+        std::fs::write(&node, "#!/bin/sh\nprintf 'private-node 0.0.63\\n'\n")
+            .expect("private node");
+        std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755))
+            .expect("private node executable");
+        let npm = node_bin.join("npm");
+        std::fs::write(&npm, "#!/bin/sh\nprintf '10.0.0\\n'\n").expect("private npm");
+        std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755))
+            .expect("private npm executable");
+        std::fs::write(
+            data_dir
+                .join("toolchains")
+                .join("node")
+                .join("current.json"),
+            serde_json::json!({
+                "version": MANAGED_NODE_VERSION,
+                "root": node_root,
+            })
+            .to_string(),
+        )
+        .expect("toolchain manifest");
+        let thctl_bin = install_base_dir
+            .join("node-package")
+            .join("thctl")
+            .join("node_modules")
+            .join(".bin");
+        std::fs::create_dir_all(&thctl_bin).expect("thctl bin");
+        let thctl = thctl_bin.join("thctl");
+        std::fs::write(&thctl, "#!/usr/bin/env node\nconsole.log('host-node');\n")
+            .expect("thctl launcher");
+        std::fs::set_permissions(&thctl, std::fs::Permissions::from_mode(0o755))
+            .expect("thctl executable");
+        let install_environment = AppInstallEnvironmentManager::new(&data_dir, &state_dir);
+        let manager = AppManagementManager::new_with_runtime_hook_and_install_environment(
+            state_dir,
+            install_base_dir,
+            || Vec::new(),
+            |_| {},
+            |_| {},
+            install_environment,
+        );
+
+        let snapshot = manager.snapshot();
+        let thctl = snapshot
+            .apps
+            .iter()
+            .find(|app| app.id == "thctl")
+            .expect("thctl projection");
+
+        assert_eq!(
+            thctl.state,
+            controlled_instance_protocol::ManagedAppState::Installed
+        );
+        assert_eq!(thctl.version.as_deref(), Some("private-node 0.0.63"));
     }
 }

@@ -85,11 +85,10 @@ pub fn derive_retention_candidates(
             {
                 return None;
             }
-            if session_ids.iter().any(|id| {
-                by_id
-                    .get(id.as_str())
-                    .is_some_and(|record| record.pinned)
-            }) {
+            if session_ids
+                .iter()
+                .any(|id| by_id.get(id.as_str()).is_some_and(|record| record.pinned))
+            {
                 return None;
             }
             let last_active_at = session_ids
@@ -420,21 +419,36 @@ mod tests {
     #[test]
     fn retention_excludes_a_tree_when_any_node_is_pinned() {
         let mut records = vec![
-            record("ses_pinned", "thread-pinned", None, "2026-11-02T00:00:00.000Z"),
+            record(
+                "ses_pinned",
+                "thread-pinned",
+                None,
+                "2026-11-02T00:00:00.000Z",
+            ),
             record(
                 "ses_pinned_child",
                 "thread-pinned-child",
                 subagent("thread-pinned"),
                 "2026-11-02T00:01:00.000Z",
             ),
-            record("ses_child_pin", "thread-child-pin", None, "2026-11-02T00:02:00.000Z"),
+            record(
+                "ses_child_pin",
+                "thread-child-pin",
+                None,
+                "2026-11-02T00:02:00.000Z",
+            ),
             record(
                 "ses_child_pin_node",
                 "thread-child-pin-node",
                 subagent("thread-child-pin"),
                 "2026-11-02T00:03:00.000Z",
             ),
-            record("ses_plain", "thread-plain", None, "2026-11-02T00:04:00.000Z"),
+            record(
+                "ses_plain",
+                "thread-plain",
+                None,
+                "2026-11-02T00:04:00.000Z",
+            ),
         ];
         records[0].pinned = true;
         records[3].pinned = true;

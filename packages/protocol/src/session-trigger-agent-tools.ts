@@ -4,6 +4,7 @@ import {
   SessionTriggerCreateInputSchema,
   SessionTriggerSchema,
   SessionTriggerSnapshotSchema,
+  TriggerSourceV2Schema,
   TriggerSourceRefSchema,
 } from "./triggers.ts";
 
@@ -40,6 +41,21 @@ export const SessionTriggerSetResultSchema = z.object({
   settled: z.boolean().default(false),
   sessionTriggerId: SessionTriggerSchema.shape.sessionTriggerId.optional(),
   snapshot: SessionTriggerSnapshotSchema,
+}).strip();
+
+/**
+ * Internal Node Agent authorization boundary for a cross-instance source
+ * selected by an in-instance Agent tool. Only identifiers and source metadata
+ * cross the boundary; message bodies never do.
+ */
+export const SessionTriggerSourceAuthorizationInputSchema = z.object({
+  sessionId: z.string().trim().min(1).max(160),
+  source: TriggerSourceV2Schema,
+  sourceRef: TriggerSourceRefSchema,
+}).strip();
+
+export const SessionTriggerSourceAuthorizationResultSchema = z.object({
+  authorized: z.literal(true),
 }).strip();
 
 export const RemoveSessionTriggerInputSchema = z.object({
@@ -82,5 +98,7 @@ export type ListSessionTriggersInput = z.infer<typeof ListSessionTriggersInputSc
 export type ListSessionTriggersResult = z.infer<typeof ListSessionTriggersResultSchema>;
 export type SetSessionTriggerInput = z.infer<typeof SetSessionTriggerInputSchema>;
 export type SessionTriggerSetResult = z.infer<typeof SessionTriggerSetResultSchema>;
+export type SessionTriggerSourceAuthorizationInput = z.infer<typeof SessionTriggerSourceAuthorizationInputSchema>;
+export type SessionTriggerSourceAuthorizationResult = z.infer<typeof SessionTriggerSourceAuthorizationResultSchema>;
 export type RemoveSessionTriggerInput = z.infer<typeof RemoveSessionTriggerInputSchema>;
 export type SessionTriggerRemoveResult = z.infer<typeof SessionTriggerRemoveResultSchema>;

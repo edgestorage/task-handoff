@@ -970,13 +970,37 @@ pub fn detect_managed_app_with_managed_root_for_target(
     arch: FinalComputerArch,
     target: ManagedAppRecipeTarget,
 ) -> ManagedAppDetectionResult {
-    let Some(root) = managed_root else {
-        return detect_managed_app_with_version(definition);
-    };
-    let Some(launcher) = managed_app_launcher_path(root, definition, platform, arch, target) else {
-        return detect_managed_app_with_version(definition);
-    };
+    detect_managed_app_with_managed_root_for_target_and_env(
+        definition,
+        managed_root,
+        platform,
+        arch,
+        target,
+        None,
+    )
+}
+
+pub fn detect_managed_app_with_managed_root_for_target_and_env(
+    definition: &ManagedAppDefinition,
+    managed_root: Option<&Path>,
+    platform: FinalComputerPlatform,
+    arch: FinalComputerArch,
+    target: ManagedAppRecipeTarget,
+    environment: Option<&BTreeMap<String, String>>,
+) -> ManagedAppDetectionResult {
     let mut scoped = definition.clone();
+    if let Some(environment) = environment {
+        let env = scoped.launcher.env.get_or_insert_with(BTreeMap::new);
+        for (key, value) in environment {
+            env.entry(key.clone()).or_insert_with(|| value.clone());
+        }
+    }
+    let Some(root) = managed_root else {
+        return detect_managed_app_with_version(&scoped);
+    };
+    let Some(launcher) = managed_app_launcher_path(root, &scoped, platform, arch, target) else {
+        return detect_managed_app_with_version(&scoped);
+    };
     let directory = launcher
         .parent()
         .map(Path::to_path_buf)
@@ -2162,6 +2186,58 @@ mod tests {
             version_args: vec!["--version".to_string()],
         };
         assert_eq!(little_version(&rule, &launcher).as_deref(), Some("1.2.3"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn managed_node_package_version_probe_uses_runtime_environment() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().expect("tempdir");
+        let package_bin = root.path().join("node-package/tool/node_modules/.bin");
+        std::fs::create_dir_all(&package_bin).expect("package bin");
+        let tool = package_bin.join("tool");
+        std::fs::write(&tool, "#!/usr/bin/env node\nconsole.log('host-node');\n")
+            .expect("tool launcher");
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755))
+            .expect("tool executable");
+        let private_bin = root.path().join("private-bin");
+        std::fs::create_dir_all(&private_bin).expect("private bin");
+        let node = private_bin.join("node");
+        std::fs::write(&node, "#!/bin/sh\nprintf 'private-node 1.2.3\\n'\n").expect("private node");
+        std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755))
+            .expect("private node executable");
+        let definition = ManagedAppDefinition {
+            launcher: serde_json::from_value(serde_json::json!({
+                "id": "tool", "name": "Tool", "kind": "tty", "command": "tool"
+            }))
+            .expect("launcher"),
+            launchable: false,
+            hidden_from_app_management: false,
+            detection: launcher_detection(),
+            recipes: vec![InstallRecipe::NodePackage {
+                platforms: vec![FinalComputerPlatform::Linux],
+                arches: Some(vec![FinalComputerArch::X64]),
+                privilege: Some(AppInstallPrivilege::User),
+                installer: AppInstaller::Npm,
+                packages: vec!["@vendor/tool".to_string()],
+                managed: true,
+                version: Some("1.2.3".to_string()),
+                bin_name: None,
+            }],
+        };
+        let environment = BTreeMap::from([("PATH".to_string(), private_bin.display().to_string())]);
+
+        let detection = detect_managed_app_with_managed_root_for_target_and_env(
+            &definition,
+            Some(root.path()),
+            FinalComputerPlatform::Linux,
+            FinalComputerArch::X64,
+            ManagedAppRecipeTarget { libc: None },
+            Some(&environment),
+        );
+
+        assert_eq!(detection.state, ManagedAppState::Installed);
+        assert_eq!(detection.version.as_deref(), Some("private-node 1.2.3"));
     }
 
     #[cfg(unix)]

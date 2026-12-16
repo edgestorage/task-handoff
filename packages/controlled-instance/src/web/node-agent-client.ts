@@ -36,6 +36,11 @@ import {
 import { aiSessionAgentToolNames, type AiSessionAgentToolName } from "@task-handoff/protocol/ai-session-agent-tools";
 import { AgentInvocationRequestSchema, AgentInvocationToolInputSchema } from "@task-handoff/protocol/agent-invocation-tools";
 import { AgentRunToolResultSchema } from "@task-handoff/protocol/agent-runs";
+import {
+  SessionTriggerSourceAuthorizationInputSchema,
+  SessionTriggerSourceAuthorizationResultSchema,
+} from "@task-handoff/protocol/session-trigger-agent-tools";
+import type { TriggerSourceRef, TriggerSourceV2 } from "@task-handoff/protocol/triggers";
 import { StoryToolPolicyCache } from "./story-tool-policy-cache.ts";
 import {
   sanitizeStoryContextResolution,
@@ -318,6 +323,19 @@ export class NodeAgentRegistrationClient {
       `node-agent/agent-runs/${encodeURIComponent(runId)}/members/${encodeURIComponent(memberId)}/ai-sessions/${encodeURIComponent(sessionId)}/agent-runs`,
       request,
     ));
+  }
+
+  async authorizeSessionTriggerSource(input: {
+    sessionId: string;
+    source: TriggerSourceV2;
+    sourceRef: TriggerSourceRef;
+  }) {
+    const parsed = SessionTriggerSourceAuthorizationInputSchema.parse(input);
+    const result = await this.request(
+      `node-agent/instances/${encodeURIComponent(this.requiredInstanceId())}/session-trigger-agent-tools/authorize`,
+      parsed,
+    );
+    return SessionTriggerSourceAuthorizationResultSchema.parse(result);
   }
 
   async resolveStoryAgentToolsForStory(storyId: string): Promise<StoryAgentToolAccess> {

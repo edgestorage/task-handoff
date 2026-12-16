@@ -98,6 +98,7 @@ async fn invoke_for_session(
             arguments,
             &request_id,
         )
+        .await
     } else if tool == AiSessionAgentToolName::RemoveSessionTrigger {
         crate::session_trigger_agent_tools::remove_session_trigger(state, session, arguments)
     } else if tool.is_browser() {

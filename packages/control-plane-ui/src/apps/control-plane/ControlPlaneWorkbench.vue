@@ -582,6 +582,7 @@
         :initial-section="settingsSection"
         :initial-node-action="settingsNodeAction"
         :initial-node-id="settingsNodeId"
+        :header-density="effectiveHeaderDensity"
         :instances="sortedInstances"
         :node-joined-event="lastNodeJoinedEvent"
         @open-instance-settings="openInstanceSettings"

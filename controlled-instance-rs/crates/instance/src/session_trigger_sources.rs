@@ -60,7 +60,7 @@ pub(crate) fn resolve_session_trigger_source_ref(
         if !allow_cross_instance {
             return Err(TriggerSourceAuthorizationError::new(
                 "TRIGGER_SOURCE_SCOPE_UNSUPPORTED",
-                "Cross-instance source sessions require an authorized Control Plane request.",
+                "Cross-instance source sessions require an authorized Node Agent request.",
                 409,
             ));
         }

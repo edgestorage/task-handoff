@@ -10,8 +10,10 @@ import {
 import type {
   SessionTrigger,
   SessionTriggerSnapshot,
+  TriggerSourceRef,
+  TriggerSourceV2,
 } from "@task-handoff/protocol/triggers";
-import type { SessionTriggerStore } from "../triggers/session-trigger-store.ts";
+import { SessionTriggerSourceChangedError, type SessionTriggerStore } from "../triggers/session-trigger-store.ts";
 import { resolveSessionTriggerSourceRef } from "../triggers/source-authorization.ts";
 import { normalizeScriptSource } from "../triggers/script-runner.ts";
 
@@ -19,6 +21,11 @@ type SessionTriggerAgentToolServiceOptions = {
   store: SessionTriggerStore;
   resolveSessionById(sessionId: string): AiSessionStatus | undefined;
   supportsLiveMessageEvents(agent: string | undefined): boolean;
+  authorizeCrossInstanceSource?(input: {
+    sessionId: string;
+    source: TriggerSourceV2;
+    sourceRef: TriggerSourceRef;
+  }): Promise<void> | void;
   onChanged(trigger: SessionTrigger, change: "created" | "updated" | "removed"): void;
 };
 
@@ -52,7 +59,7 @@ export class SessionTriggerAgentToolService {
     return listableSnapshot(this.options.store, session.id);
   }
 
-  set(session: AiSessionStatus, argumentsValue: unknown, clientRequestId: string): SessionTriggerSetResult {
+  async set(session: AiSessionStatus, argumentsValue: unknown, clientRequestId: string): Promise<SessionTriggerSetResult> {
     rejectModelOwnedInputFields(argumentsValue, "set_session_trigger");
     const input = SetSessionTriggerInputSchema.parse(argumentsValue ?? {});
     if (input.templateId && input.sessionTriggerId) {
@@ -70,7 +77,13 @@ export class SessionTriggerAgentToolService {
           400,
         );
       }
-      return this.patch(session, input);
+      for (let retries = 2; ; retries--) {
+        try {
+          return await this.patch(session, input);
+        } catch (error) {
+          if (!(error instanceof SessionTriggerSourceChangedError) || retries === 0) throw error;
+        }
+      }
     }
     const inlineFieldsPresent = [input.name, input.description, input.source, input.action, input.policy]
       .some((value) => value !== undefined);
@@ -104,11 +117,13 @@ export class SessionTriggerAgentToolService {
         400,
       );
     }
+    const crossInstance = await this.authorizeCrossInstanceSourceIfNeeded(session, normalizedSource, input.sourceRef);
     const sourceRef = resolveSessionTriggerSourceRef({
       source: normalizedSource,
       sourceRef: input.sourceRef,
       target: session,
       instanceId: this.options.store.instanceIdValue(),
+      allowCrossInstance: crossInstance,
       resolveSessionById: this.options.resolveSessionById,
       sourceSessionSupportsLiveMessages: (source) => this.options.supportsLiveMessageEvents(source.agent),
     });
@@ -177,16 +192,16 @@ export class SessionTriggerAgentToolService {
     };
   }
 
-  invoke(session: AiSessionStatus, name: SessionTriggerAgentToolName, argumentsValue: unknown, clientRequestId: string) {
+  async invoke(session: AiSessionStatus, name: SessionTriggerAgentToolName, argumentsValue: unknown, clientRequestId: string) {
     if (name === "list_session_triggers") return this.list(session);
     if (name === "set_session_trigger") return this.set(session, argumentsValue, clientRequestId);
     return this.remove(session, argumentsValue);
   }
 
-  private patch(
+  private async patch(
     session: AiSessionStatus,
     input: SetSessionTriggerInput,
-  ): SessionTriggerSetResult {
+  ): Promise<SessionTriggerSetResult> {
     const current = this.options.store.getSessionTrigger(input.sessionTriggerId!);
     if (!current || current.target.aiSessionId !== session.id) {
       throw toolError("TRIGGER_SESSION_TRIGGER_NOT_FOUND", "Session trigger not found.", 404);
@@ -195,15 +210,17 @@ export class SessionTriggerAgentToolService {
     const normalizedSource = effectiveSource.type === "script" ? normalizeScriptSource(effectiveSource) : effectiveSource;
     const requestedSourceRef = input.sourceRef
       ?? (effectiveSource.type === "ai-session" ? current.sourceRef : undefined);
+    const crossInstance = await this.authorizeCrossInstanceSourceIfNeeded(session, normalizedSource, requestedSourceRef);
     const sourceRef = resolveSessionTriggerSourceRef({
       source: normalizedSource,
       sourceRef: requestedSourceRef,
       target: session,
       instanceId: this.options.store.instanceIdValue(),
+      allowCrossInstance: crossInstance,
       resolveSessionById: this.options.resolveSessionById,
       sourceSessionSupportsLiveMessages: (source) => this.options.supportsLiveMessageEvents(source.agent),
     });
-    const result = this.options.store.patchSessionTrigger(current.sessionTriggerId, {
+    const result = this.options.store.patchSessionTriggerIfUnchanged(current, {
       ...(input.name !== undefined ? { name: input.name } : {}),
       ...(input.description !== undefined ? { description: input.description } : {}),
       ...(input.source !== undefined ? { source: normalizedSource } : {}),
@@ -224,6 +241,31 @@ export class SessionTriggerAgentToolService {
       sessionTriggerId: result.trigger.sessionTriggerId,
       snapshot: listableSnapshot(this.options.store, session.id),
     };
+  }
+
+  private async authorizeCrossInstanceSourceIfNeeded(
+    session: AiSessionStatus,
+    source: TriggerSourceV2,
+    sourceRef: TriggerSourceRef | undefined,
+  ) {
+    if (source.type !== "ai-session"
+      || !sourceRef
+      || sourceRef.instanceId === this.options.store.instanceIdValue()) {
+      return false;
+    }
+    if (!this.options.authorizeCrossInstanceSource) {
+      throw toolError(
+        "TRIGGER_SOURCE_SCOPE_UNSUPPORTED",
+        "Cross-instance source sessions require an authorized Node Agent request.",
+        409,
+      );
+    }
+    await this.options.authorizeCrossInstanceSource({
+      sessionId: session.id,
+      source,
+      sourceRef,
+    });
+    return true;
   }
 }
 

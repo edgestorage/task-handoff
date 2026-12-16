@@ -72,6 +72,7 @@ import { ModelRelayService } from "./models/relay/server.ts";
 import type { InstancePrivateModelCatalog } from "./models/private-catalog.ts";
 import { registerNodeGitCredentialRoutes } from "./git-credentials/routes.ts";
 import { registerNodeStoryRoutes } from "./stories/routes.ts";
+import { registerSessionTriggerSourceAuthorizationRoutes } from "./session-trigger-source-authorization.ts";
 import { ThMiniAppService } from "./th-mini-apps/service.ts";
 import { registerThMiniAppRoutes } from "./th-mini-apps/routes.ts";
 import { createThMiniAppEventPublisher } from "./th-mini-apps/events.ts";
@@ -378,6 +379,7 @@ function isUnixSocketRequest(request: { ip?: string; socket: { remoteAddress?: s
 function isInstanceReportRoute(url: string) {
   const path = url.split("?")[0];
   return /^\/api\/node-agent\/instances\/[^/]+\/(register|heartbeat|capabilities)$/.test(path)
+    || /^\/api\/node-agent\/instances\/[^/]+\/session-trigger-agent-tools\/authorize$/.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/git-credentials\//.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/stories\/[^/]+\/context\/resolve$/.test(path)
     || /^\/api\/node-agent\/instances\/[^/]+\/assistant-story-policy$/.test(path)
@@ -2297,6 +2299,7 @@ export async function createNodeAgentApp(options: CreateNodeAgentAppOptions = {}
     onToolPolicyInvalidated: (event) => storyToolPolicyInvalidation.notify(event),
     assistantStories,
   });
+  registerSessionTriggerSourceAuthorizationRoutes(app, state, { aiSessionProjection: eventForwarder });
 
   registerEnvironmentTemplateRoutes(app, environmentTemplates);
 

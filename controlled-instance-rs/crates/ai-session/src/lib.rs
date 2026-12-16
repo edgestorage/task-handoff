@@ -334,9 +334,7 @@ impl AiSession {
             },
             pinned: ai_session_pin_eligible(item.story_id.as_deref(), item.lineage.as_ref())
                 && match previous {
-                    Some(current) => {
-                        current.story_id == item.story_id && current.pinned
-                    }
+                    Some(current) => current.story_id == item.story_id && current.pinned,
                     None => item.pinned,
                 },
             cwd: Some(item.cwd.clone()),
@@ -2025,7 +2023,10 @@ mod tests {
         let id = eligible.id.clone();
         runtime.save(eligible.clone()).expect("save");
         let updated_at = runtime.get(&id).unwrap().updated_at;
-        assert_eq!(runtime.get(&id).unwrap().summary().actions.unwrap()["setPinned"], true);
+        assert_eq!(
+            runtime.get(&id).unwrap().summary().actions.unwrap()["setPinned"],
+            true
+        );
 
         assert_eq!(runtime.set_pinned(&id, true).unwrap().disposition, Updated);
         assert_eq!(

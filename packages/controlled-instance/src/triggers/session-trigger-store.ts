@@ -88,6 +88,15 @@ type SessionTriggerUpdateResult = {
   updated: boolean;
 };
 
+export class SessionTriggerSourceChangedError extends Error {
+  readonly code = "TRIGGER_CONFLICT";
+  readonly statusCode = 409;
+
+  constructor() {
+    super("Session trigger source changed during authorization. Retry the patch.");
+  }
+}
+
 type SkipRunInput = {
   sessionTriggerId: string;
   eventType: SessionTriggerRun["eventType"];
@@ -420,15 +429,24 @@ export class SessionTriggerStore {
     return this.applySessionTriggerPatch(sessionTriggerId, patch, false);
   }
 
+  patchSessionTriggerIfUnchanged(expected: SessionTrigger, patch: SessionTriggerPatch): SessionTriggerUpdateResult | undefined {
+    return this.applySessionTriggerPatch(expected.sessionTriggerId, patch, false, expected);
+  }
+
   private applySessionTriggerPatch(
     sessionTriggerId: string,
     patch: SessionTriggerPatch,
     commitUnchanged: boolean,
+    expected?: SessionTrigger,
   ): SessionTriggerUpdateResult | undefined {
     const index = this.list();
     const existing = index.sessionTriggers.find((trigger) => trigger.sessionTriggerId === sessionTriggerId);
-    if (!existing) {
+    if (!existing || (expected && existing.target.aiSessionId !== expected.target.aiSessionId)) {
       return undefined;
+    }
+    if (expected && (!isDeepStrictEqual(existing.source, expected.source)
+      || !isDeepStrictEqual(existing.sourceRef, expected.sourceRef))) {
+      throw new SessionTriggerSourceChangedError();
     }
     const timestamp = nowIso();
     const source = normalizeStoredSource(patch.source ?? existing.source, this.workspaceRoot, existing.source);

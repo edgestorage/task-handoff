@@ -42,7 +42,7 @@ export function resolveSessionTriggerSourceRef(input: {
     if (input.allowCrossInstance !== true) {
       throw sourceError(
         "TRIGGER_SOURCE_SCOPE_UNSUPPORTED",
-        "Cross-instance source sessions require an authorized Control Plane request.",
+        "Cross-instance source sessions require an authorized Node Agent request.",
         409,
       );
     }

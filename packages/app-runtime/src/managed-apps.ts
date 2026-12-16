@@ -123,14 +123,16 @@ export async function detectFinalComputerCapabilitiesAsync(options: {
 export function detectManagedApp(
   definition: ManagedAppDefinition,
   options: {
+    env?: NodeJS.ProcessEnv;
     executable?: (command: string, env?: NodeJS.ProcessEnv, cwd?: string) => string | undefined;
     version?: (command: string, args: string[]) => string | undefined;
   } = {},
 ): ManagedAppDetectionResult {
+  const env = { ...(options.env || process.env), ...definition.launcher.env };
   const executable = options.executable || ((command: string, env?: NodeJS.ProcessEnv, cwd?: string) => findManagedExecutable(command, { env, cwd }));
   const paths = definition.detection.map((rule) => {
     const command = rule.type === "launcher-executable" ? definition.launcher.command : rule.command;
-    return command ? executable(command, { ...process.env, ...definition.launcher.env }, definition.launcher.cwd) : undefined;
+    return command ? executable(command, env, definition.launcher.cwd) : undefined;
   });
   const executablePaths = paths.filter((value): value is string => Boolean(value));
   const state = executablePaths.length === 0
@@ -141,7 +143,7 @@ export function detectManagedApp(
   const versionRule = state === "installed" ? definition.detection.find((rule) => rule.versionArgs?.length) : undefined;
   const versionCommand = versionRule?.type === "launcher-executable" ? definition.launcher.command : versionRule?.command;
   const version = versionRule && versionCommand
-    ? (options.version || ((command, args) => probeManagedAppVersion(definition, executable, command, args)))(versionCommand, versionRule.versionArgs || [])
+    ? (options.version || ((command, args) => probeManagedAppVersion(definition, executable, command, args, env)))(versionCommand, versionRule.versionArgs || [])
     : undefined;
   return { state, executablePaths, ...(version?.trim() ? { version: version.trim().slice(0, 120) } : {}) };
 }
@@ -151,8 +153,8 @@ function probeManagedAppVersion(
   executable: (command: string, env?: NodeJS.ProcessEnv, cwd?: string) => string | undefined,
   command: string,
   args: string[],
+  env: NodeJS.ProcessEnv,
 ) {
-  const env = { ...process.env, ...definition.launcher.env };
   const resolved = executable(command, env, definition.launcher.cwd);
   if (!resolved) return undefined;
   const invocation = commandInvocation(resolved, args, { env, cwd: definition.launcher.cwd });

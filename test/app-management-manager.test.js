@@ -18,7 +18,7 @@ require.extensions[".ts"] = (module, filename) => {
 
 const { AppManagementManager, AppManagementRequestError } = require("../packages/controlled-instance/src/web/app-management.ts");
 const { AppRecipeExecutionError, createAppRecipeExecutor } = require("../packages/controlled-instance/src/web/app-recipe-executor.ts");
-const { AppInstallEnvironmentManager } = require("../packages/controlled-instance/src/web/app-install-environment.ts");
+const { AppInstallEnvironmentManager, MANAGED_NODE_VERSION } = require("../packages/controlled-instance/src/web/app-install-environment.ts");
 const { createWebApp } = require("../packages/controlled-instance/src/web/server.ts");
 const { AppProcessStopTimeoutError } = require("../packages/app-runtime/src/runtime.ts");
 
@@ -1186,6 +1186,58 @@ test("package changes wait for the app runtime stop before mutating package file
   await manager.waitForIdle();
   assert.equal(manager.getJob(job.id).state, "succeeded");
   assert.deepEqual(order, ["stop-start", "stop-done", "mutate"]);
+});
+
+test("managed node package detection uses the instance private Node runtime", { skip: process.platform === "win32" }, (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "task-handoff-managed-node-detection-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const dataDir = path.join(root, "data");
+  const stateDir = path.join(root, "state");
+  const installBaseDir = path.join(root, "managed-apps");
+  const nodeRoot = path.join(dataDir, "toolchains", "node", `v${MANAGED_NODE_VERSION}`);
+  const nodeBin = path.join(nodeRoot, "bin");
+  fs.mkdirSync(nodeBin, { recursive: true });
+  fs.writeFileSync(path.join(nodeBin, "node"), "#!/bin/sh\nprintf 'private-node 0.0.63\\n'\n", { mode: 0o755 });
+  fs.writeFileSync(path.join(nodeBin, "npm"), "#!/bin/sh\nprintf '10.0.0\\n'\n", { mode: 0o755 });
+  fs.writeFileSync(path.join(dataDir, "toolchains", "node", "current.json"), JSON.stringify({ version: MANAGED_NODE_VERSION, root: nodeRoot }));
+  const launcherBin = path.join(installBaseDir, "node-package", "thctl", "node_modules", ".bin");
+  fs.mkdirSync(launcherBin, { recursive: true });
+  fs.writeFileSync(path.join(launcherBin, "thctl"), "#!/usr/bin/env node\nconsole.log('host-node');\n", { mode: 0o755 });
+  const installEnvironment = new AppInstallEnvironmentManager({
+    dataDir,
+    stateDir,
+    env: { PATH: "" },
+    platform: process.platform,
+    arch: process.arch,
+  });
+  const definition = {
+    launcher: { id: "thctl", name: "thctl", kind: "tty", command: "thctl" },
+    detection: [{ type: "launcher-executable", versionArgs: ["--version"] }],
+    distribution: {
+      recipes: [{
+        type: "node-package",
+        platforms: [process.platform],
+        arches: [process.arch],
+        installer: "npm",
+        packages: ["@task-handoff/thctl"],
+        managed: true,
+        version: "0.0.63",
+        privilege: "user",
+      }],
+    },
+  };
+  const manager = new AppManagementManager({
+    stateDir,
+    installBaseDir,
+    installEnvironment,
+    definitions: () => [definition],
+    capabilities: () => ({ platform: process.platform, arch: process.arch, installers: ["npm"], privilege: "user" }),
+  });
+
+  const thctl = manager.snapshot().apps.find((entry) => entry.id === "thctl");
+
+  assert.equal(thctl.state, "installed");
+  assert.equal(thctl.version, "private-node 0.0.63");
 });
 
 test("a process stop timeout fails the job before the package executor runs", async () => {

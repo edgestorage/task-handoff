@@ -91,16 +91,38 @@ test("narrowing the window preserves a rail until 800px and never overrides manu
 test("settings navigation uses the same searchable icon groups in the sidebar, rail and drawer", () => {
   const modal = read("src/apps/control-plane/settings/SettingsModal.vue");
   const directory = read("src/apps/control-plane/settings/SettingsNavigation.vue");
+  const directoryStyles = read("src/apps/control-plane/settings/SettingsNavigation.css");
   const workbench = read("src/apps/control-plane/ControlPlaneWorkbench.vue");
   assert.match(workbench, /v-model:collapsed="settingsNavigationCollapsed"/);
   assert.match(workbench, /const settingsSection = ref<SettingsSection>\("nodes"\)/);
+  assert.match(workbench, /<SettingsModal[\s\S]*?:header-density="effectiveHeaderDensity"/);
   assert.match(modal, /<SettingsNavigation\s+v-if="navigationMode !== 'drawer'"/);
   assert.match(modal, /<SheetTrigger v-if="navigationMode === 'drawer'"[\s\S]*?settings\.directory\.menu[\s\S]*?<SheetContent\s+side="left"[\s\S]*?<SettingsNavigation ref="drawer"/);
+  assert.match(modal, /<SheetContent[\s\S]*?side="left"[\s\S]*?:show-close="false"[\s\S]*?:data-header-density="headerDensity"/);
+  assert.match(modal, /class="settings-drawer-drag-region" aria-hidden="true"/);
+  assert.match(modal, /class="settings-drawer-close"[\s\S]*?<X :size="16" \/>/);
+  assert.match(modal, /:global\(\.settings-drawer\[role="dialog"\]\) \{[\s\S]*?grid-template-rows: var\(--control-plane-titlebar-height\) auto minmax\(0, 1fr\);/);
+  assert.match(modal, /:global\(\.settings-drawer\[data-header-density="compact"\]\) \{\s+--control-plane-titlebar-height: 44px;\s+\}/);
+  assert.match(modal, /:global\(\.settings-drawer\[data-header-density="normal"\]\) \{\s+--control-plane-titlebar-height: 56px;\s+\}/);
+  assert.match(modal, /\.settings-drawer-drag-region \{\s+-webkit-app-region: drag;\s+height: var\(--control-plane-titlebar-height\);/);
   assert.match(modal, /currentGroup\.label/);
   assert.match(modal, /drawer\.value\.focusSearch\(\)/);
   assert.match(directory, /<TooltipContent v-if="rail"[^>]*>\{\{ group.label \}\} · \{\{ item.label \}\}/);
+  assert.match(directory, /<h2 class="settings-nav-label settings-nav-group-label"><span>\{\{ group\.label \}\}<\/span><\/h2>/);
+  assert.match(directory, /class="settings-nav-item-label"/);
+  assert.match(directory, /class="settings-search"[^>]*:inert="rail \|\| undefined"/);
+  assert.match(directory, /\.settings-nav-tools \{[^}]*grid-template-columns: minmax\(0, 1fr\) auto;[^}]*justify-content: center;/);
+  assert.match(directory, /\.settings-rail \.settings-nav-tools \{[^}]*grid-template-columns: minmax\(0, 0fr\) auto;[^}]*column-gap: 0;/);
+  assert.match(directory, /\.settings-rail-search \{[^}]*grid-area: 2 \/ 1 \/ 3 \/ -1;[^}]*place-self: end center;/);
   assert.match(directory, /:is="item.icon"/);
   assert.match(directory, /filterSettingsSections\(props.groups, query.value\)/);
+  assert.match(modal, /\.control-settings-page \{[^}]*transition: grid-template-columns 180ms cubic-bezier\(\.2, 0, 0, 1\);/);
+  assert.match(modal, /@media \(prefers-reduced-motion: reduce\) \{\s+\.control-settings-page \{\s+transition: none;/);
+  assert.match(directory, /\.settings-nav-item-label \{[^}]*flex: 1;[^}]*min-width: 0;[^}]*white-space: nowrap;/);
+  assert.match(directory, /\.settings-nav-group-label > span \{[^}]*overflow: hidden;[^}]*white-space: nowrap;/);
+  assert.match(directory, /\.settings-rail \.settings-nav-label\.settings-nav-group-label \{\s+grid-template-rows: 0fr;\s+opacity: 0;/);
+  assert.match(directory, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.settings-rail-search \{\s+animation: none;/);
+  assert.match(directoryStyles, /\.settings-nav-label \{\s+margin: 0;\s+padding: 0 10px 4px;/);
   assert.doesNotMatch(workbench, /control-plane-settings-menu/);
 });
 
@@ -114,6 +136,8 @@ test("the directory has unique destinations and search never exposes hidden entr
   const full = groups(true);
   assert.deepEqual(full.map((group) => group.label), ["计算资源", "常规", "开发与 AI", "连接与集成", "云平台", "系统管理"]);
   assert.equal(ids(full)[0], "nodes");
+  assert.deepEqual(ids([full[2]]), ["models", "embedded-browser", "projects", "git-credentials", "triggers"]);
+  assert.deepEqual(ids([full[3]]), ["chat", "remote-desktop"]);
   assert.deepEqual(ids([full[4]]), ["cloud-connectivity"]);
   assert.equal(new Set(ids(full)).size, 18);
   assert.equal(ids(full).length, 18);

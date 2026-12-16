@@ -166,7 +166,7 @@ export class StoryAgentToolBridge {
         if (!session) throw Object.assign(new Error("AI Session was not found for the Story tool call."), { code: "AI_SESSION_NOT_FOUND", statusCode: 404 });
         const sessionTriggerTool = SessionTriggerAgentToolNameSchema.safeParse(input.tool);
         const data = sessionTriggerTool.success
-          ? this.sessionTriggerTools().invoke(
+          ? await this.sessionTriggerTools().invoke(
             session,
             sessionTriggerTool.data,
             input.arguments,
@@ -286,14 +286,14 @@ export class StoryAgentToolBridge {
           inputSchema: SESSION_TRIGGER_AGENT_TOOL_SCHEMAS[name].input,
           outputSchema: SESSION_TRIGGER_AGENT_TOOL_SCHEMAS[name].output,
           ...(SESSION_TRIGGER_AGENT_READ_ONLY_TOOLS.has(name) ? { annotations: { readOnlyHint: true } } : {}),
-        }, (args, extra) => {
+        }, async (args, extra) => {
           const threadId = typeof extra._meta?.threadId === "string" ? extra._meta.threadId : undefined;
           if (!threadId) throw Object.assign(new Error("Codex did not provide a thread identity for the Session trigger tool call."), { code: "AI_SESSION_IDENTITY_REQUIRED", statusCode: 400 });
           const session = this.options.resolveSession("codex", threadId);
           if (!session) throw Object.assign(new Error("AI Session was not found for the Session trigger tool call."), { code: "AI_SESSION_NOT_FOUND", statusCode: 404 });
           const callId = [extra._meta?.toolCallId, extra._meta?.callId].find((value): value is string => typeof value === "string" && value.length > 0);
           const result = SESSION_TRIGGER_AGENT_TOOL_SCHEMAS[name].output.parse(
-            this.sessionTriggerTools().invoke(
+            await this.sessionTriggerTools().invoke(
               session,
               name,
               args,

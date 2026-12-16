@@ -19,11 +19,15 @@
             </Button>
           </SheetTrigger>
           <SheetContent
-            side="left" class="settings-drawer" :aria-describedby="undefined"
+            side="left" :show-close="false" class="settings-drawer" :data-header-density="headerDensity" :aria-describedby="undefined"
             @open-auto-focus="focusNavigation"
             @close-auto-focus="restoreNavigationFocus"
           >
+            <div class="settings-drawer-drag-region" aria-hidden="true" />
             <SheetTitle class="settings-drawer-title">{{ t('settings.directory.menu') }}</SheetTitle>
+            <SheetClose as-child>
+              <button type="button" class="settings-drawer-close" :aria-label="t('common.actions.close')"><X :size="16" /></button>
+            </SheetClose>
             <SettingsNavigation ref="drawer" mode="drawer" :groups="settingsSections" :active="settingsSection" @select="setSettingsSection" />
           </SheetContent>
         </Sheet>
@@ -510,7 +514,7 @@ import { computed, nextTick, ref, watch } from "vue";
 import { useWindowSize } from "@vueuse/core";
 import { useI18n } from "vue-i18n";
 import { useQueryClient } from "@tanstack/vue-query";
-import { AlertTriangle, ChevronDown, Cloud, Download, Eye, EyeOff, KeyRound, Menu, MonitorCog, Plus, RefreshCw, Server, ShieldAlert, Sparkles, Trash2 } from "@lucide/vue";
+import { AlertTriangle, ChevronDown, Cloud, Download, Eye, EyeOff, KeyRound, Menu, MonitorCog, Plus, RefreshCw, Server, ShieldAlert, Sparkles, Trash2, X } from "@lucide/vue";
 import { cancelControlPlaneProxyClaim, claimControlPlaneProxyNode, controlPlaneQueryKeys, downloadControlPlaneDiagnosticLogs, getNodeExternalListener, getNodeModelRelay, resumeControlPlaneProxyClaim, updateControlPlaneSettings, updateNodeExternalListener, updateNodeModelRelay, useAuthSessionQuery, useChatBridgesQuery, useChatGatewayStatusQuery, useControlPlaneSettingsQuery, useCurrentAccessQuery, useInstanceBoardPayloadQuery, useModelsQuery, useCloudNodeRelayQuery, useNodeRuntimesPayloadQuery, useNodesQuery, usePendingControlPlaneProxyClaimsQuery, useServerUpdateCheckQuery } from "../../../api/queries";
 import { invalidateControlPlaneDomains } from "../../../api/queryInvalidation";
 import type { BuildInfo, ControlPlaneSettings, InstanceBoardItem, Node, NodeAgentEventTransportHealth, NodeAgentExternalListener, NodeAgentModelRelay, NodeAgentModelRelayImagePruning, NodeAgentModelRelayUnknownModelPolicy, UpdateChannel } from "../../../api/types";
@@ -521,7 +525,7 @@ import { Button } from "../../../components/ui/button";
 import { Checkbox } from "../../../components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../../../components/ui/dropdown-menu";
-import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "../../../components/ui/sheet";
+import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from "../../../components/ui/sheet";
 import { ScrollArea } from "../../../components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../../components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../../../components/ui/tooltip";
@@ -568,6 +572,7 @@ import type { NodeJoinedEvent } from "@task-handoff/protocol/control-plane";
 import { buildSettingsSections, settingsNavigationMode, type SettingsSection } from "./settingsSections";
 import SettingsNavigation from "./SettingsNavigation.vue";
 import { isFeatureEnabled } from "../../../lib/featureFlags";
+import type { HeaderDensity } from "../useWorkbenchLayoutPreferences";
 
 type NodeDiagnosticLog = {
   route: string;
@@ -578,7 +583,7 @@ type NodeDiagnosticLog = {
   issues?: Array<{ path: string; message: string }>;
 };
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   chooseProjectFolder?: () => Promise<string | { path: string; ownerNodeId?: string } | undefined>;
   desktopUpdates: ReturnType<typeof useDesktopUpdates>;
   updateCenterSupported?: boolean;
@@ -587,9 +592,12 @@ const props = defineProps<{
   initialNodeAction?: "rename";
   initialNodeId?: string;
   initialSection?: SettingsSection;
+  headerDensity?: HeaderDensity;
   instances: InstanceBoardItem[];
   nodeJoinedEvent?: NodeJoinedEvent;
-}>();
+}>(), {
+  headerDensity: "normal",
+});
 
 const emit = defineEmits<{
   "open-update-center": [event: Event, targetId?: string];
@@ -1741,6 +1749,13 @@ function errorText(error: unknown) {
   overflow: hidden;
   background: var(--control-plane-settings-background, var(--surface-inset));
   color: var(--text);
+  transition: grid-template-columns 180ms cubic-bezier(.2, 0, 0, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .control-settings-page {
+    transition: none;
+  }
 }
 
 .settings-sidebar {
@@ -1782,17 +1797,60 @@ function errorText(error: unknown) {
 }
 
 :global(.settings-drawer[role="dialog"]) {
+  -webkit-app-region: no-drag;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: var(--control-plane-titlebar-height) auto minmax(0, 1fr);
   width: min(296px, 92%);
   padding: 0;
   gap: 0;
   background: var(--surface-raised);
 }
 
+:global(.settings-drawer[data-header-density="compact"]) {
+  --control-plane-titlebar-height: 44px;
+}
+
+:global(.settings-drawer[data-header-density="normal"]) {
+  --control-plane-titlebar-height: 56px;
+}
+
+.settings-drawer-drag-region {
+  -webkit-app-region: drag;
+  height: var(--control-plane-titlebar-height);
+  border-bottom: 1px solid var(--line);
+}
+
 .settings-drawer-title {
   padding: 14px 48px 0 16px;
   font-size: 16px;
+}
+
+.settings-drawer-close {
+  -webkit-app-region: no-drag;
+  position: absolute;
+  top: calc(var(--control-plane-titlebar-height) + 14px);
+  right: 12px;
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0;
+}
+
+.settings-drawer-close:hover,
+.settings-drawer-close:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+
+.settings-drawer-close:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: -2px;
 }
 
 .settings-menu-trigger {

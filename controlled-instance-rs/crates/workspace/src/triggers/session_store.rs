@@ -36,9 +36,12 @@ pub struct SessionTriggerUpdateOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SessionTriggerSourceRefUpdate {
+pub enum SessionTriggerSourceRefUpdate<'a> {
     Preserve,
-    Replace(Option<TriggerSourceRef>),
+    Replace {
+        expected: &'a SessionTrigger,
+        source_ref: Option<TriggerSourceRef>,
+    },
 }
 
 #[derive(Debug, Error)]
@@ -51,6 +54,8 @@ pub enum SessionTriggerStoreError {
     RunNotFound(String),
     #[error("{0}")]
     Conflict(String),
+    #[error("Session trigger source changed during authorization. Retry the patch.")]
+    SourceChanged,
     #[error("{0}")]
     DuplicateSourceEvent(String),
     #[error("{0}")]
@@ -85,7 +90,7 @@ impl SessionTriggerStoreError {
             }
             Self::Settled(_) => "TRIGGER_REQUEST_ALREADY_SETTLED",
             Self::DuplicateSourceEvent(_) => "TRIGGER_SOURCE_EVENT_DUPLICATE",
-            Self::Conflict(_) => "TRIGGER_CONFLICT",
+            Self::Conflict(_) | Self::SourceChanged => "TRIGGER_CONFLICT",
             Self::Io(_) | Self::Json(_) | Self::Runtime(_) => "TRIGGER_PERSISTENCE_FAILED",
         }
     }
@@ -94,7 +99,10 @@ impl SessionTriggerStoreError {
         match self {
             Self::Invalid(_) => 400,
             Self::NotFound(_) | Self::RunNotFound(_) => 404,
-            Self::Conflict(_) | Self::Settled(_) | Self::DuplicateSourceEvent(_) => 409,
+            Self::Conflict(_)
+            | Self::SourceChanged
+            | Self::Settled(_)
+            | Self::DuplicateSourceEvent(_) => 409,
             Self::Io(_) | Self::Json(_) | Self::Runtime(_) => 500,
         }
     }
@@ -644,14 +652,17 @@ impl SessionTriggerStore {
 
     pub fn update_session_trigger_with_source_ref(
         &self,
-        session_trigger_id: &str,
+        expected: &SessionTrigger,
         patch: SessionTriggerUpdateInput,
         source_ref: Option<TriggerSourceRef>,
     ) -> Result<Option<SessionTriggerUpdateOutcome>, SessionTriggerStoreError> {
         self.update_session_trigger_internal(
-            session_trigger_id,
+            &expected.session_trigger_id,
             patch,
-            SessionTriggerSourceRefUpdate::Replace(source_ref),
+            SessionTriggerSourceRefUpdate::Replace {
+                expected,
+                source_ref,
+            },
             false,
         )
     }
@@ -660,7 +671,7 @@ impl SessionTriggerStore {
         &self,
         session_trigger_id: &str,
         patch: SessionTriggerUpdateInput,
-        source_ref_update: SessionTriggerSourceRefUpdate,
+        source_ref_update: SessionTriggerSourceRefUpdate<'_>,
         commit_unchanged: bool,
     ) -> Result<Option<SessionTriggerUpdateOutcome>, SessionTriggerStoreError> {
         let guard = self
@@ -700,7 +711,17 @@ impl SessionTriggerStore {
                     None
                 }
             }
-            SessionTriggerSourceRefUpdate::Replace(source_ref) => {
+            SessionTriggerSourceRefUpdate::Replace {
+                expected,
+                source_ref,
+            } => {
+                if existing.target != expected.target {
+                    return Ok(None);
+                }
+                if existing.source != expected.source || existing.source_ref != expected.source_ref
+                {
+                    return Err(SessionTriggerStoreError::SourceChanged);
+                }
                 if matches!(
                     &source,
                     TriggerSourceV2::Trigger(TriggerSource::AiSession { .. })
@@ -2422,6 +2443,44 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![applied.session_trigger_id.as_str()]
         );
+    }
+
+    #[test]
+    fn changed_source_with_unchanged_ref_rejects_a_stale_patch_without_a_commit() {
+        let (_directory, store) = fixture();
+        let original = store
+            .create_session_trigger(
+                session_input("Original", "ses_target", 60_000, "Continue", None),
+                None,
+                None,
+                false,
+            )
+            .expect("create trigger")
+            .trigger;
+        store
+            .update_session_trigger(
+                &original.session_trigger_id,
+                SessionTriggerUpdateInput {
+                    source: Some(schedule_source(120_000)),
+                    ..Default::default()
+                },
+            )
+            .expect("change source");
+        let revision = store.revision().expect("revision");
+        let error = store
+            .update_session_trigger_with_source_ref(
+                &original,
+                SessionTriggerUpdateInput {
+                    name: Some("Renamed".to_string()),
+                    ..Default::default()
+                },
+                None,
+            )
+            .expect_err("stale source");
+        assert!(matches!(error, SessionTriggerStoreError::SourceChanged));
+        assert_eq!(error.code(), "TRIGGER_CONFLICT");
+        assert_eq!(error.status_code(), 409);
+        assert_eq!(store.revision().expect("revision"), revision);
     }
 
     #[test]
